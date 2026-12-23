@@ -93,6 +93,22 @@ func TestEstimate(t *testing.T) {
 	if got := Estimate([]byte(`{"requests":[{"content":{"parts":[{"text":"abc"}]}},{"content":{"parts":[{"text":"abcdef"}]}},{"content":{"parts":[{"text":"ab"}]}}]}`), 0, Price{InputUSD: "0.000001", BytesPerToken: 2}); got.Input != 6 || got.ContextInput != 3 {
 		t.Fatalf("%+v", got)
 	}
+	// A native Gemini countTokens request counts the same wrapped in
+	// generateContentRequest as flat.
+	for _, fields := range []string{
+		`"contents":[{"role":"user","parts":[{"text":"abcdefgh"}]}]`,
+		`"contents":[{"role":"user","parts":[{"text":"abcdefgh"}]}],"systemInstruction":{"parts":[{"text":"be brief"}]},"tools":[{"functionDeclarations":[{"name":"read"}]}]`,
+	} {
+		price := Price{InputUSD: "0.000001", BytesPerToken: 2}
+		flat := Estimate([]byte(`{`+fields+`}`), 0, price)
+		wrapped := Estimate([]byte(`{"generateContentRequest":{"model":"models/code",`+fields+`}}`), 0, price)
+		if !wrapped.Known || flat.Input == 0 || wrapped.Input != flat.Input || wrapped.ContextInput != flat.ContextInput || wrapped.Expected != flat.Expected {
+			t.Fatalf("%+v %+v", flat, wrapped)
+		}
+	}
+	if Estimate([]byte(`{"generateContentRequest":{"contents":[{"parts":[{"inlineData":{"mimeType":"audio/wav","data":"..."}}]}]}}`), 0, p).Known {
+		t.Fatal("wrapped attachment counted as free")
+	}
 	if got := Estimate([]byte(`{"prompt":"abcdefgh"}`), 0, Price{InputUSD: "0.000001", BytesPerToken: 2}); got.ContextInput != got.Input || got.Input != 4 {
 		t.Fatalf("%+v", got)
 	}

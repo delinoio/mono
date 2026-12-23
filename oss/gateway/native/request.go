@@ -297,16 +297,24 @@ func (q *Request) inspect() error {
 	if q.validateFields(fields) != nil || uniqueFields(q.Body) != nil {
 		return ErrInvalid
 	}
-	for _, name := range []string{"generationConfig", "generation_config"} {
-		if raw, ok := fields[name]; ok {
-			var conf map[string]json.RawMessage
-			if json.Unmarshal(raw, &conf) != nil {
-				return ErrInvalid
-			}
-			for _, capName := range []string{"maxOutputTokens", "max_output_tokens"} {
-				if cap, ok := conf[capName]; ok {
-					if q.MaxTokens != 0 || json.Unmarshal(cap, &q.MaxTokens) != nil || q.MaxTokens <= 0 {
-						return ErrInvalid
+	// A wrapped countTokens request carries the same settings and tools in
+	// generateContentRequest, which validateFields has already checked.
+	var nested map[string]json.RawMessage
+	if raw, ok := fields["generateContentRequest"]; ok && json.Unmarshal(raw, &nested) != nil {
+		return ErrInvalid
+	}
+	for _, settings := range []map[string]json.RawMessage{fields, nested} {
+		for _, name := range []string{"generationConfig", "generation_config"} {
+			if raw, ok := settings[name]; ok {
+				var conf map[string]json.RawMessage
+				if json.Unmarshal(raw, &conf) != nil {
+					return ErrInvalid
+				}
+				for _, capName := range []string{"maxOutputTokens", "max_output_tokens"} {
+					if cap, ok := conf[capName]; ok {
+						if q.MaxTokens != 0 || json.Unmarshal(cap, &q.MaxTokens) != nil || q.MaxTokens <= 0 {
+							return ErrInvalid
+						}
 					}
 				}
 			}
@@ -318,7 +326,7 @@ func (q *Request) inspect() error {
 	if fields["tools"] != nil && fields["functions"] != nil {
 		return ErrInvalid
 	}
-	q.Tools = fields["tools"] != nil || fields["functions"] != nil || fields["tool_choice"] != nil
+	q.Tools = fields["tools"] != nil || fields["functions"] != nil || fields["tool_choice"] != nil || nested["tools"] != nil
 	q.Structured = fields["response_format"] != nil && !strings.HasPrefix(q.Path, "/v1/audio/") && !strings.HasPrefix(q.Path, "/v1/images/")
 	q.Reasoning = fields["reasoning"] != nil || fields["reasoning_effort"] != nil || fields["thinking"] != nil
 	q.Images = strings.HasPrefix(q.Path, "/v1/images/")

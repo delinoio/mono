@@ -190,6 +190,7 @@ func TestGeminiEmbedContentModel(t *testing.T) {
 			`{"model":null,"content":{}}`,
 			`{"model":"","content":{}}`,
 			`{"model":"models/code","model":"models/code","content":{}}`,
+			`{"content":{},"generateContentRequest":{"model":"models/code"}}`,
 		} {
 			if _, err := Parse(httptest.NewRequest("POST", path, nil), []byte(invalid)); err == nil {
 				t.Error(invalid)
@@ -199,6 +200,54 @@ func TestGeminiEmbedContentModel(t *testing.T) {
 	for _, method := range []string{"generateContent", "streamGenerateContent", "countTokens", "predict"} {
 		if _, err := Parse(httptest.NewRequest("POST", "/v1beta/models/code:"+method, nil), []byte(`{"model":"models/code"}`)); err == nil {
 			t.Error("body model accepted on", method)
+		}
+	}
+}
+
+func TestGeminiCountTokensGenerateContentRequest(t *testing.T) {
+	nested := `"model":"models/code","contents":[{"role":"user","parts":[{"text":"hi"}]}],"systemInstruction":{"parts":[{"text":"s"}]},"tools":[{"functionDeclarations":[{"name":"f"}]}],"generationConfig":{"maxOutputTokens":9,"responseMimeType":"application/json","seed":9007199254740993}`
+	body := `{"generateContentRequest":{` + nested + `}}`
+	for _, version := range []string{"v1", "v1beta"} {
+		path := "/" + version + "/models/code:countTokens"
+		_, q := parsed(t, path, body)
+		if q.Model != "code" || !q.Tools || !q.Structured || q.MaxTokens != 9 || string(q.Body) != body {
+			t.Fatal(q)
+		}
+		actual, err := q.Resolve("model-b")
+		if err != nil || actual.Path != "/"+version+"/models/model-b:countTokens" {
+			t.Fatal(actual, err)
+		}
+		got := string(actual.Body)
+		if strings.Contains(got, `models/code`) || strings.Count(got, `"model":"models/model-b"`) != 1 || !strings.Contains(got, `9007199254740993`) {
+			t.Fatal(got)
+		}
+		parsed(t, path, `{"contents":[{"role":"user","parts":[{"text":"hi"}]}]}`)
+		for _, invalid := range []string{
+			`{"generateContentRequest":null}`,
+			`{"generateContentRequest":[]}`,
+			`{"generateContentRequest":{"contents":[]}}`,
+			`{"generateContentRequest":{"model":"models/other","contents":[]}}`,
+			`{"generateContentRequest":{"model":"code","contents":[]}}`,
+			`{"generateContentRequest":{"model":1,"contents":[]}}`,
+			`{"generateContentRequest":{"model":"","contents":[]}}`,
+			`{"contents":[],"generateContentRequest":{"model":"models/code","contents":[]}}`,
+			`{"generateContentRequest":{"model":"models/code","provider":"other"}}`,
+			`{"generateContentRequest":{"model":"models/code","api_key":"x"}}`,
+			`{"generateContentRequest":{"model":"models/code","content":{}}}`,
+			`{"generateContentRequest":{"model":"models/code","generateContentRequest":{}}}`,
+			`{"generateContentRequest":{"model":"models/code","generationConfig":1}}`,
+			`{"generateContentRequest":{"model":"models/code","contents":[],"contents":[]}}`,
+			`{"generationConfig":{"maxOutputTokens":1},"generateContentRequest":{"model":"models/code","generationConfig":{"maxOutputTokens":1}}}`,
+			`{"model":"models/code","generateContentRequest":{"model":"models/code"}}`,
+		} {
+			if _, err := Parse(httptest.NewRequest("POST", path, nil), []byte(invalid)); err == nil {
+				t.Error(invalid)
+			}
+		}
+	}
+	for _, method := range []string{"generateContent", "streamGenerateContent", "embedContent", "batchEmbedContents", "predict"} {
+		if _, err := Parse(httptest.NewRequest("POST", "/v1beta/models/code:"+method, nil), []byte(body)); err == nil {
+			t.Error("generateContentRequest accepted on", method)
 		}
 	}
 }
