@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createHash, randomUUID } from "node:crypto";
 import {
+  lstat,
   mkdir,
   open,
   readFile,
@@ -93,6 +94,10 @@ export async function writeJson(path, data) {
 
 export async function files(directory) {
   try {
+    // readdir follows a link at the directory itself, so check the requested
+    // directory too. Its descendants are checked as entries below.
+    if ((await lstat(directory)).isSymbolicLink())
+      throw new Error("Translation inputs must not be symbolic links.");
     const entries = await readdir(directory, { withFileTypes: true });
     const nested = await Promise.all(
       entries.map(async (entry) => {
