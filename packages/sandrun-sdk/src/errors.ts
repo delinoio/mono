@@ -72,6 +72,31 @@ function readCause(error: Error): unknown {
   }
 }
 
+/**
+ * Reads the name of an error. A throwing getter yields undefined instead of an
+ * exception that would replace the diagnostic of the error.
+ */
+function readName(error: Error): string | undefined {
+  try {
+    return error.name;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * `instanceof ConnectError` reads `name`, so it throws for some errors whose
+ * name is unreadable. Check only the prototype chain of those.
+ */
+function isConnectError(
+  error: Error,
+  name: string | undefined,
+): error is ConnectError {
+  return name === undefined
+    ? Object.prototype.isPrototypeOf.call(ConnectError.prototype, error)
+    : error instanceof ConnectError;
+}
+
 const redactedWireErrors = new WeakSet<ConnectError>();
 
 function isServerStreamError(error: ConnectError): boolean {
@@ -151,7 +176,8 @@ function hasConfigErrorCause(error: Error): boolean {
 /**
  * Redacts error messages and strings in causes and aggregate entries.
  * Preserves Connect diagnostics and error classes. Drops links that cannot
- * be checked within the traversal limits.
+ * be checked within the traversal limits. Copies an error whose `name` cannot
+ * be read and gives the copy a readable name.
  */
 export function redactError(
   error: unknown,
@@ -247,9 +273,13 @@ function redactChain(
 
   const cause = checkedCause === DROPPED ? undefined : checkedCause;
   const causeChanged = !Object.is(checkedCause, originalCause);
-  if (!aggregate && value instanceof ConnectError) {
+  // Never return an error whose name is unreadable: Connect reads `name` when
+  // it normalizes a transport failure, and the getter's exception would replace
+  // the diagnostic.
+  const name = readName(value);
+  if (!aggregate && isConnectError(value, name)) {
     const raw = redactText(value.rawMessage, secrets);
-    if (raw === value.rawMessage && !causeChanged) {
+    if (raw === value.rawMessage && !causeChanged && name !== undefined) {
       return value;
     }
     const copy = new ConnectError(
@@ -266,7 +296,12 @@ function redactChain(
     return copy;
   }
   const message = redactText(value.message, secrets);
-  if (message === value.message && !causeChanged && !aggregate?.changed) {
+  if (
+    message === value.message &&
+    !causeChanged &&
+    !aggregate?.changed &&
+    name !== undefined
+  ) {
     return value;
   }
   const prototype = Object.getPrototypeOf(value);
@@ -277,7 +312,7 @@ function redactChain(
     Object.defineProperty(copy, "name", {
       configurable: true,
       writable: true,
-      value: value.name,
+      value: name ?? "AggregateError",
     });
     try {
       const stack = value.stack;
@@ -291,9 +326,17 @@ function redactChain(
   }
   if (typeof DOMException === "function" && value instanceof DOMException) {
     // DOMException getters require internal slots from the constructor.
-    const copy = new DOMException(message, value.name);
+    const copy = new DOMException(message, name ?? "Error");
     if (prototype !== DOMException.prototype) {
       Object.setPrototypeOf(copy, prototype);
+    }
+    if (name === undefined) {
+      // Shadow the throwing getter that the restored prototype can carry.
+      Object.defineProperty(copy, "name", {
+        configurable: true,
+        writable: true,
+        value: "Error",
+      });
     }
     if (cause !== undefined) {
       Object.defineProperty(copy, "cause", {
@@ -309,7 +352,7 @@ function redactChain(
   // read-only name or a getter that requires state from the original error.
   const copy = new Error(message, cause === undefined ? undefined : { cause });
   Object.defineProperty(copy, "name", {
-    value: value.name,
+    value: name ?? "Error",
     writable: true,
     enumerable: false,
     configurable: true,

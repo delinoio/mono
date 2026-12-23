@@ -215,22 +215,26 @@ func (e fixtureEnv) waitState(pid int, stopped bool, budget time.Duration) error
 }
 
 // waitReaped waits until every pid is gone, with one deadline for all of them.
-// While a PID is alive, each iteration records its ps state as diagnostics.
-// After the deadline it starts no probe: the error names the pending PID with
-// the last diagnostics recorded.
+// A PID that is first seen gone after the deadline does not pass: a diagnostic
+// probe can return late, and a later PID gets no time of its own. While a PID is
+// alive, each iteration records its ps state as diagnostics. After the deadline
+// it starts no probe: the error names the pending PID with the last diagnostics
+// recorded.
 func (e fixtureEnv) waitReaped(deadline time.Time, pids ...int) error {
 	for _, pid := range pids {
 		last := "no probe finished"
 		for {
 			// Signal 0 cannot block, so it may run once at the deadline.
 			err := e.signal(pid, 0)
-			if errors.Is(err, syscall.ESRCH) {
+			gone := errors.Is(err, syscall.ESRCH)
+			if gone && !e.now().After(deadline) {
 				break
 			}
-			if err != nil {
+			if !gone && err != nil {
 				return fmt.Errorf("fixture process %d was not reaped: probe %v; %s", pid, err, last)
 			}
-			if !e.now().Before(deadline) {
+			// A late ESRCH times out like a process that is still alive.
+			if gone || !e.now().Before(deadline) {
 				return fmt.Errorf("fixture process %d was not reaped before the deadline: %s", pid, last)
 			}
 			ctx, cancel := context.WithDeadline(context.Background(), deadline)

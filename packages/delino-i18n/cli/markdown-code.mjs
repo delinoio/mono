@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import yaml from "js-yaml";
 
 export const LINK_WHITESPACE = /^[ \t]*(?:\r?\n[ \t]*)?/u;
 export const ANGLE_DESTINATION = /^<(?:\\[\\<>]|\\(?![\\<>])|[^\\<>\r\n])*>/u;
@@ -901,6 +902,45 @@ function scanInlineComments(text, start, end, code, codeIndex, rawHtml) {
   }
 }
 
+// The source ranges of the scalars in a frontmatter block, in document order.
+// Invalid YAML has no scalars; the frontmatter check rejects such a page.
+function yamlScalarRanges(frontmatter) {
+  const opened = [];
+  const ranges = [];
+  try {
+    // `loadAll` accepts the delimiters: the closing `---` starts an empty
+    // second document.
+    yaml.loadAll(frontmatter, null, {
+      listener(event, state) {
+        if (event === "open") opened.push(state.position);
+        else {
+          const start = opened.pop();
+          if (state.kind === "scalar")
+            ranges.push({ start, end: state.position });
+        }
+      },
+    });
+  } catch (error) {
+    if (!(error instanceof yaml.YAMLException)) throw error;
+    return [];
+  }
+  // A node can open before the comments that precede its value, and the parser
+  // can report one scalar twice through nested nodes.
+  const leading = /(?:[ \t\r\n]|#[^\r\n]*)*/uy;
+  let covered = 0;
+  return ranges
+    .sort((left, right) => left.start - right.start)
+    .filter(({ start, end }) => {
+      if (start < covered) return false;
+      covered = end;
+      return true;
+    })
+    .map(({ start, end }) => {
+      leading.lastIndex = start;
+      return { start: start + leading.exec(frontmatter)[0].length, end };
+    });
+}
+
 // `rawHtml` holds, in document order, the ranges of the HTML blocks (comment
 // blocks included) and of the inline HTML comments. Their text is not Markdown,
 // so link scanning and route localization skip it.
@@ -924,16 +964,11 @@ export function scanMarkdown(text, bodyStart = 0) {
   // block quote's `> ` and a list item's indentation are not part of an inline
   // link that continues on the line.
   const prefixes = new Map();
-  // Frontmatter keeps its existing inline-code masking for route processing.
-  let offset = 0;
-  for (const [index, part] of text
-    .slice(0, bodyStart)
-    .split(/(\r?\n[ \t]*\r?\n)/u)
-    .entries()) {
-    if (index % 2 === 0)
-      scanInlineCode(text, offset, offset + part.length, code);
-    offset += part.length;
-  }
+  // Frontmatter keeps inline-code masking for route processing, but backticks
+  // pair only within one YAML scalar. A pair across two values would hide the
+  // keys between them, such as a `link` field.
+  for (const { start, end } of yamlScalarRanges(text.slice(0, bodyStart)))
+    scanInlineCode(text, start, end, code);
   for (const block of markdownBlocks(text, bodyStart)) {
     if (block.kind === "fence" || block.kind === "indentedCode") {
       code.push({ start: block.start, end: block.end, block: true });
