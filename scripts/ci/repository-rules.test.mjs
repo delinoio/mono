@@ -432,6 +432,23 @@ test("comments are written in English, string literals may be localized", (t) =>
   ]);
 });
 
+test("Objective-C and C header comments are written in English", (t) => {
+  const header = "// SPDX-License-Identifier: Apache-2.0\n";
+  const source = `${header}// 설명\n  /* ガイド */\n/*\n * 说明\n */\n// keeps \`설명\` here\n#define GREETING "설명"\n`;
+  const root = fixture(t, {
+    "apps/demo/demo.h": source,
+    "apps/demo/demo.m": source,
+  });
+  assert.deepEqual(rulesOf(root).sort(), [
+    `${RuleKind.NonEnglishComment} apps/demo/demo.h:2`,
+    `${RuleKind.NonEnglishComment} apps/demo/demo.h:3`,
+    `${RuleKind.NonEnglishComment} apps/demo/demo.h:5`,
+    `${RuleKind.NonEnglishComment} apps/demo/demo.m:2`,
+    `${RuleKind.NonEnglishComment} apps/demo/demo.m:3`,
+    `${RuleKind.NonEnglishComment} apps/demo/demo.m:5`,
+  ]);
+});
+
 test("money fields are int64 micro-USD", (t) => {
   const root = fixture(t, {
     "protos/delino/demo/v1/demo.proto":
