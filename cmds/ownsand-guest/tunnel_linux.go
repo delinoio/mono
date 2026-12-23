@@ -28,6 +28,9 @@ import (
 // to the agent's userspace network stack, which applies the network policy.
 const tunnelParam = "ownsand.tunnel="
 
+// cmdlinePath is the kernel command line, which holds tunnelParam.
+const cmdlinePath = "/proc/cmdline"
+
 // tunnelInterface is the name of the TAP device of the tunnel.
 const tunnelInterface = "eth0"
 
@@ -75,6 +78,7 @@ const resolverPath = "/etc/resolv.conf"
 // tunnelDeps holds the system operations of the tunnel setup, so that a test
 // can inject failures without root, /dev/net/tun or a vsock listener.
 type tunnelDeps struct {
+	readFile           func(path string) ([]byte, error)
 	openTap            func(name string) (io.ReadWriteCloser, error)
 	configureInterface func(name string, addr netip.Prefix, gateway netip.Addr) error
 	writeResolver      func(path string, data []byte) error
@@ -84,6 +88,7 @@ type tunnelDeps struct {
 // systemTunnelDeps returns the operations that act on the real system.
 func systemTunnelDeps() tunnelDeps {
 	return tunnelDeps{
+		readFile: os.ReadFile,
 		openTap: func(name string) (io.ReadWriteCloser, error) {
 			f, err := openTap(name)
 			if err != nil {
@@ -108,18 +113,25 @@ func systemTunnelDeps() tunnelDeps {
 // the listener failed) after the tunnel closed its connections, listener
 // and TAP device; the caller must then end the helper so that the init
 // process restarts it and the host reconnects. A setup failure, including a
-// failed write of the resolver configuration, is returned as an error and
-// leaves no tunnel running.
+// failed read of the command line or a failed write of the resolver
+// configuration, is returned as an error and leaves no tunnel running.
 func startTunnel(logger *slog.Logger) (<-chan error, error) {
-	cmdline, err := os.ReadFile("/proc/cmdline")
+	return startTunnelFromCmdline(systemTunnelDeps(), logger)
+}
+
+// startTunnelFromCmdline is startTunnel with the given operations. A failed
+// read is an error, because the command line can ask for a tunnel. A command
+// line without tunnelParam returns neither a channel nor an error.
+func startTunnelFromCmdline(deps tunnelDeps, logger *slog.Logger) (<-chan error, error) {
+	cmdline, err := deps.readFile(cmdlinePath)
 	if err != nil {
-		return nil, nil
+		return nil, fmt.Errorf("tunnel: read %s: %w", cmdlinePath, err)
 	}
 	spec, ok, err := parseTunnelSpec(string(cmdline))
 	if !ok || err != nil {
 		return nil, err
 	}
-	return startTunnelWith(spec, systemTunnelDeps(), logger)
+	return startTunnelWith(spec, deps, logger)
 }
 
 // startTunnelWith sets the tunnel of spec up with the given operations. Every

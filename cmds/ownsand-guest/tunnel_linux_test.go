@@ -613,3 +613,49 @@ func TestTunnelSetupConfigureFailureClosesTapBeforeResolverAndListener(t *testin
 		t.Errorf("tap closed %v, resolver writes %d, listen calls %d", rec.tap.isClosed(), resolverWrites, rec.listenCalls)
 	}
 }
+
+func TestTunnelSetupCmdlineReadFailureReturnsNamedError(t *testing.T) {
+	rec := newSetupRecorder()
+	deps := rec.deps()
+	readErr := errors.New("permission denied")
+	deps.readFile = func(string) ([]byte, error) { return nil, readErr }
+	tapOpens := 0
+	deps.openTap = func(string) (io.ReadWriteCloser, error) { tapOpens++; return rec.tap, nil }
+
+	fatal, err := startTunnelFromCmdline(deps, testLogger())
+	if !errors.Is(err, readErr) {
+		t.Fatalf("error %v, want it to wrap %v", err, readErr)
+	}
+	if !strings.Contains(err.Error(), "/proc/cmdline") {
+		t.Errorf("error %q does not name /proc/cmdline", err)
+	}
+	if fatal != nil {
+		t.Error("a failed setup returned a fatal channel")
+	}
+	if tapOpens != 0 || rec.listenCalls != 0 || rec.resolverPath != "" {
+		t.Errorf("TAP opens %d, listen calls %d, resolver %q", tapOpens, rec.listenCalls, rec.resolverPath)
+	}
+}
+
+func TestTunnelSetupCmdlineWithoutParameterIsSilent(t *testing.T) {
+	rec := newSetupRecorder()
+	deps := rec.deps()
+	var readPath string
+	deps.readFile = func(path string) ([]byte, error) {
+		readPath = path
+		return []byte("console=ttyS0 root=/dev/sda rw\n"), nil
+	}
+	tapOpens := 0
+	deps.openTap = func(string) (io.ReadWriteCloser, error) { tapOpens++; return rec.tap, nil }
+
+	fatal, err := startTunnelFromCmdline(deps, testLogger())
+	if err != nil || fatal != nil {
+		t.Fatalf("fatal %v, err %v", fatal, err)
+	}
+	if readPath != "/proc/cmdline" {
+		t.Errorf("read %q", readPath)
+	}
+	if tapOpens != 0 || rec.listenCalls != 0 {
+		t.Errorf("TAP opens %d, listen calls %d", tapOpens, rec.listenCalls)
+	}
+}
