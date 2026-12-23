@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -276,13 +277,20 @@ func TestFinishRemovalDeletesStatusWrittenAfterWipe(t *testing.T) {
 // directory lists Agent.json while agent.json still resolves to it. A
 // case-sensitive volume cannot do that, so the helper emulates it with a hard
 // link: both names then resolve to one file, as os.SameFile sees on the real
-// volume. emulated reports the second case, in which a deletion of the
-// canonical name leaves the variant name behind.
+// volume, and the cleanup's listing hides the canonical name, as the real
+// volume lists only the stored spelling. emulated reports the second case, in
+// which a deletion of the canonical name leaves the variant name behind.
 func recordCaseVariant(t *testing.T, dir string) (variant string, emulated bool) {
 	t.Helper()
 	canonical := filepath.Join(dir, AgentFile)
 	variant = filepath.Join(dir, "Agent.json")
 	if err := os.Link(canonical, variant); err == nil {
+		orig := readStateDir
+		t.Cleanup(func() { readStateDir = orig })
+		readStateDir = func(name string) ([]os.DirEntry, error) {
+			entries, err := orig(name)
+			return slices.DeleteFunc(entries, func(e os.DirEntry) bool { return e.Name() == AgentFile }), err
+		}
 		return variant, true
 	} else if !errors.Is(err, os.ErrExist) {
 		t.Fatal(err)
