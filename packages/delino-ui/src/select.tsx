@@ -83,6 +83,7 @@ export function Select({
   const hasError =
     error !== undefined && error !== null && error !== false && error !== "";
   const options = withBigintOptionLabels(children);
+  const labelId = React.useId();
   // The labels that the options in the list report once they mount.
   const [listedOptions] = React.useState(createOptionReports);
   const matchesSelectValue = createSelectValueMatcher(
@@ -96,7 +97,17 @@ export function Select({
       disabled={disabled}
       invalid={hasError && !disabled ? true : undefined}
     >
-      <FieldLabel className="dui-text-field-label">{label}</FieldLabel>
+      {/* Workaround: the UI SDK names the list after the trigger id
+          (`${selectId}-trigger`), but the Field replaces that id with its own,
+          so an initially open list in server-rendered markup points at a
+          missing element. The list is named by this element instead, which
+          holds only the label text. It is not the label itself, because a
+          custom label id would break the Field's prediction of the reference
+          from the trigger. Remove when the UI SDK names the list after the
+          Field's control id before the client binds. */}
+      <FieldLabel className="dui-text-field-label">
+        <span id={labelId}>{label}</span>
+      </FieldLabel>
       <ListedOptionContext.Provider value={listedOptions.report}>
         <SelectRoot disabled={disabled} {...rootProps}>
           <SelectTrigger
@@ -178,7 +189,10 @@ export function Select({
               </>
             )}
           </SelectTrigger>
-          <SelectContent className="dui-select-content">
+          <SelectContent
+            aria-labelledby={labelId}
+            className="dui-select-content"
+          >
             {options}
           </SelectContent>
         </SelectRoot>
