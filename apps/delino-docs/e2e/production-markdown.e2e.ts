@@ -345,6 +345,118 @@ async function checkLlmsTxtLocalization(outDir: string) {
   }
 }
 
+// The HTML `description` and Open Graph `og:description` meta tags of a page.
+const descriptionMeta = [
+  { tag: "meta description", attribute: 'name="description"' },
+  { tag: "og:description", attribute: 'property="og:description"' },
+];
+
+/** Returns the text of an HTML attribute value with its entities decoded. */
+function decodeAttributeValue(value: string): string {
+  return value
+    .replaceAll("&quot;", '"')
+    .replaceAll("&#39;", "'")
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&amp;", "&");
+}
+
+/**
+ * Returns the `content` of every `<meta>` tag whose attribute list contains
+ * `attribute` (for example `name="description"`), in document order.
+ */
+export function metaContents(html: string, attribute: string): string[] {
+  return [...html.matchAll(/<meta\b[^>]*>/g)]
+    .map((match) => match[0])
+    .filter((tag) => tag.includes(` ${attribute}`))
+    .map((tag) => tag.match(/\scontent="([^"]*)"/)?.[1])
+    .filter((content): content is string => content !== undefined)
+    .map(decodeAttributeValue);
+}
+
+/**
+ * Returns the problems of the description meta tags of one page: the meta
+ * description and the Open Graph description must each appear once and equal
+ * the expected text.
+ */
+export function descriptionMetaProblems(
+  name: string,
+  html: string,
+  expected: string,
+): string[] {
+  const problems: string[] = [];
+  for (const { tag, attribute } of descriptionMeta) {
+    const contents = metaContents(html, attribute);
+    if (contents.length !== 1 || contents[0] !== expected) {
+      problems.push(
+        `${name} must have one ${tag} ${JSON.stringify(expected)}, found ${JSON.stringify(contents)}`,
+      );
+    }
+  }
+  return problems;
+}
+
+// Returns the `description` text of a language catalog, or the English source
+// text when the catalog has no entry (the fallback of `rspress.config.ts`).
+async function readCatalogDescription(lang: string) {
+  const read = async (name: string) => {
+    try {
+      return (
+        JSON.parse(
+          await readFile(
+            join(appDirectory, "i18n", "messages", `${name}.json`),
+            "utf8",
+          ),
+        ) as Record<string, string>
+      ).description;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        return undefined;
+      }
+      throw error;
+    }
+  };
+  const description = (await read(lang)) ?? (await read(registry.sourceLang));
+  assert.ok(description, `${lang} must have a description`);
+  return description;
+}
+
+/**
+ * Asserts that the home page of every registered language publishes its own
+ * language description in the meta description and the Open Graph
+ * description, not the English source text, and that an introduction page
+ * keeps the description of its own first paragraph.
+ */
+async function checkDescriptionMeta(outDir: string) {
+  const english = await readCatalogDescription(registry.sourceLang);
+  for (const lang of languages) {
+    const file = `${bundleDirectory(lang)}index.html`;
+    const expected = await readCatalogDescription(lang);
+    if (lang !== registry.sourceLang) {
+      assert.notEqual(expected, english, `${lang} must translate description`);
+    }
+    assert.deepEqual(
+      descriptionMetaProblems(
+        file,
+        await readFile(join(outDir, file), "utf8"),
+        expected,
+      ),
+      [],
+    );
+  }
+  for (const { bundleDir, sourceDir } of introductionBundles) {
+    const file = `${bundleDir}guide/introduction.html`;
+    assert.deepEqual(
+      descriptionMetaProblems(
+        file,
+        await readFile(join(outDir, file), "utf8"),
+        await readIntroductionParagraph(sourceDir),
+      ),
+      [],
+    );
+  }
+}
+
 // The hero of every translated home page keeps the sibling site URL
 // unprefixed in its frontmatter. The Markdown output and the aggregate bundle
 // of that language must link to the same-language sibling home page, and
@@ -631,6 +743,7 @@ describe("production Markdown discovery", () => {
       await checkLlmsTxtLocalization(outDir);
       await checkBundleContent(outDir);
       await checkHomeSiblingLinks(outDir);
+      await checkDescriptionMeta(outDir);
     } finally {
       await rm(outDir, { recursive: true, force: true });
     }
@@ -852,6 +965,69 @@ describe("home sibling link problems", () => {
   test("rejects a bundle without the home section", () => {
     const bundle = section(guideUrl, heroLine(koLink));
     assert.notDeepEqual(homeSiblingLinkProblems(bundle, koHome, koLink), []);
+  });
+});
+
+describe("description meta problems", () => {
+  const page = (meta: string, og: string) =>
+    `<head><meta name="description" content="${meta}">` +
+    `<meta property="og:description" content="${og}"></head>`;
+
+  test("reads both description tags and decodes entities", () => {
+    const html = page("Delino &amp; docs", "Delino &amp; docs");
+    assert.deepEqual(metaContents(html, 'name="description"'), [
+      "Delino & docs",
+    ]);
+    assert.deepEqual(metaContents(html, 'property="og:description"'), [
+      "Delino & docs",
+    ]);
+  });
+
+  test("accepts the expected description in both tags", () => {
+    assert.deepEqual(
+      descriptionMetaProblems(
+        "ko/index.html",
+        page("Delino 문서", "Delino 문서"),
+        "Delino 문서",
+      ),
+      [],
+    );
+  });
+
+  test("rejects the English description on a translated home", () => {
+    const english = page("Delino documentation", "Delino documentation");
+    assert.equal(
+      descriptionMetaProblems("ko/index.html", english, "Delino 문서").length,
+      2,
+    );
+  });
+
+  test("rejects a page where only one tag is localized", () => {
+    assert.equal(
+      descriptionMetaProblems(
+        "ko/index.html",
+        page("Delino 문서", "Delino documentation"),
+        "Delino 문서",
+      ).length,
+      1,
+    );
+  });
+
+  test("rejects a missing or repeated tag", () => {
+    assert.equal(
+      descriptionMetaProblems("ko/index.html", "<head></head>", "Delino 문서")
+        .length,
+      2,
+    );
+    assert.equal(
+      descriptionMetaProblems(
+        "ko/index.html",
+        page("Delino 문서", "Delino 문서") +
+          '<meta name="description" content="Delino 문서">',
+        "Delino 문서",
+      ).length,
+      1,
+    );
   });
 });
 

@@ -220,7 +220,15 @@ require(${JSON.stringify(join(npmCli, "tauri.js"))});
       {
         cwd: root,
         encoding: "utf8",
-        env: { ...process.env, TMPDIR: staging, ...env },
+        // The fixture owns the icon refresh selector so that a value in the
+        // invoking shell cannot change which branch a default-mode check
+        // exercises. A call opts in through its own `env`.
+        env: {
+          ...process.env,
+          DELIDEV_REFRESH_LAUNCHER_ICONS: undefined,
+          TMPDIR: staging,
+          ...env,
+        },
         ...options,
       },
     );
@@ -2483,16 +2491,48 @@ function coldCacheFixture(t, platform = "linux") {
     join(root, "fetch-stub.cjs"),
     `const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
-globalThis.fetch = async (url) =>
-  new Response(readFileSync(join(process.env.DELIDEV_TEST_CRATES, String(url).split("/").pop())));
+globalThis.fetch = async (url) => {
+  // Record each download, so a test can prove that none started.
+  if (process.env.FIXTURE_FETCH_LOG) require("node:fs").appendFileSync(process.env.FIXTURE_FETCH_LOG, url + "\\n");
+  return new Response(readFileSync(join(process.env.DELIDEV_TEST_CRATES, String(url).split("/").pop())));
+};
 `,
   );
 
   const bin = join(workspace, "bin");
   mkdirSync(bin);
+  // The probe modes hold "rustc -vV" like a slow toolchain, with a child in the
+  // probe's process group. "term" exits when it receives the forwarded signal.
+  // "stubborn" and its child ignore SIGTERM and SIGINT, so only the SIGKILL
+  // escalation ends them. "no-host" succeeds without a "host:" line.
   writeFileSync(
     join(bin, "rustc"),
-    `#!/bin/sh\necho 'host: x86_64-${windows ? "pc-windows-msvc" : "unknown-linux-gnu"}'\n`,
+    `#!/usr/bin/env node
+import { spawn } from "node:child_process";
+import { renameSync, writeFileSync } from "node:fs";
+const { FIXTURE_RUSTC_MODE: mode, FIXTURE_RUSTC_PIDS: pids } = process.env;
+if (mode === "no-host") {
+  console.log("release: 1.0.0");
+} else if (mode === "term" || mode === "stubborn") {
+  const ignore = mode === "stubborn" ? "process.on('SIGTERM', () => {}); process.on('SIGINT', () => {});" : "";
+  const child = spawn(process.execPath, ["-e", ignore + "setTimeout(() => {}, 60000)"], {
+    stdio: "ignore",
+  });
+  for (const signal of ["SIGINT", "SIGTERM"]) {
+    process.on(signal, () => {
+      // A probe that handles the signal and exits with status zero.
+      if (mode === "term") process.exit(0);
+    });
+  }
+  // The pids file is the readiness signal. The wrapper captures the standard output.
+  writeFileSync(pids + ".tmp", JSON.stringify({ probePid: process.pid, probeChildPid: child.pid }));
+  renameSync(pids + ".tmp", pids);
+  // Bound the fixture lifetime so a process that escapes teardown still exits.
+  setTimeout(() => process.exit(1), 60000);
+} else {
+  console.log('host: x86_64-${windows ? "pc-windows-msvc" : "unknown-linux-gnu"}');
+}
+`,
     { mode: 0o755 },
   );
   writeFileSync(
@@ -2560,7 +2600,9 @@ if (FIXTURE_CARGO_MODE === "block" || FIXTURE_CARGO_MODE === "stall") {
 
   const cache = join(workspace, "cache");
   const pidFile = join(workspace, "cargo-pids.json");
-  const env = (mode) => ({
+  const rustcPidFile = join(workspace, "rustc-pids.json");
+  const fetchLog = join(workspace, "fetches");
+  const env = (mode, rustcMode = "host") => ({
     PATH: `${bin}:${process.env.PATH}`,
     XDG_CACHE_HOME: cache,
     LOCALAPPDATA: cache,
@@ -2568,10 +2610,13 @@ if (FIXTURE_CARGO_MODE === "block" || FIXTURE_CARGO_MODE === "stall") {
     FIXTURE_CARGO_MODE: mode,
     FIXTURE_CARGO_RUNS: join(workspace, "cargo-runs"),
     FIXTURE_CARGO_PIDS: pidFile,
+    FIXTURE_RUSTC_MODE: rustcMode,
+    FIXTURE_RUSTC_PIDS: rustcPidFile,
+    FIXTURE_FETCH_LOG: fetchLog,
   });
   const cacheEntries = () =>
     existsSync(cache) ? readdirSync(cache, { recursive: true }) : [];
-  return { ...base, env, cacheEntries, pidFile };
+  return { ...base, env, cacheEntries, pidFile, rustcPidFile, fetchLog };
 }
 
 // Read the pids that the Cargo stub recorded. A missing or half-written file
@@ -2590,13 +2635,14 @@ function recordedPids(pidFile) {
 // wrapper's stdout pipe open, so killing only the wrapper group leaves
 // "close" pending. The recorded pids cover the Cargo group, and destroying
 // the pipe and bounding the wait keep a held pipe from hanging the test.
-async function reapColdCacheFixture(wrapper, closed, pidFile) {
+async function reapColdCacheFixture(wrapper, closed, ...pidFiles) {
+  const recorded = () => pidFiles.flatMap(recordedPids);
   wrapper.stdout.destroy();
   try {
-    await reapFixture(wrapper, closed, recordedPids(pidFile));
+    await reapFixture(wrapper, closed, recorded());
   } finally {
     // A Cargo that started while the wrapper was dying records its pids late.
-    for (const pid of recordedPids(pidFile)) {
+    for (const pid of recorded()) {
       killFixtureGroups(pid);
       try {
         process.kill(pid, "SIGKILL");
@@ -2671,6 +2717,112 @@ for (const [signal, status] of [
     },
   );
 }
+
+// Cancel while "rustc -vV" runs, before the wrapper picks a cache entry. The
+// wrapper must stop the probe group before it exits, whether the probe handles
+// the signal or ignores it until the SIGKILL escalation.
+for (const [signal, status] of [
+  ["SIGTERM", 143],
+  ["SIGINT", 130],
+]) {
+  for (const [rustcMode, escalates] of [
+    ["term", false],
+    ["stubborn", true],
+  ]) {
+    test(
+      `stops the ${rustcMode} Rust host probe on ${signal} before the wrapper exits`,
+      { ...linuxOnly, timeout: 15000 },
+      async (t) => {
+        const {
+          staging,
+          start,
+          invoke,
+          env,
+          cacheEntries,
+          workspace,
+          pidFile,
+          rustcPidFile,
+          fetchLog,
+        } = coldCacheFixture(t);
+        const wrapper = start(debianArgs("build"), env("build", rustcMode));
+        const closed = once(wrapper, "close");
+        let stdout = "";
+        wrapper.stdout.setEncoding("utf8");
+        wrapper.stdout.on("data", (chunk) => {
+          stdout += chunk;
+        });
+        let completed = false;
+        t.after(async () => {
+          if (completed) await closed;
+          else
+            await reapColdCacheFixture(wrapper, closed, rustcPidFile, pidFile);
+        });
+
+        // The probe records its pids once it runs and holds its child.
+        const deadline = Date.now() + READINESS_TIMEOUT_MS;
+        while (recordedPids(rustcPidFile).length < 2 && Date.now() < deadline) {
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        const pids = recordedPids(rustcPidFile);
+        assert.equal(pids.length, 2, "the rustc stub never recorded its pids");
+        assert.ok(pids.every(isRunning));
+        // No cache entry exists before the host is known.
+        assert.deepEqual(cacheEntries(), []);
+
+        const canceledAt = Date.now();
+        // A terminal Ctrl-C goes only to the foreground process group.
+        process.kill(signal === "SIGINT" ? -wrapper.pid : wrapper.pid, signal);
+        assert.deepEqual(await closed, [status, null]);
+        for (const pid of pids) {
+          assert.equal(isRunning(pid), false, `${pid} survived the wrapper`);
+        }
+        if (escalates) {
+          // Only the SIGKILL escalation after one second ends this probe.
+          assert.ok(Date.now() - canceledAt >= 900);
+        }
+        assert.deepEqual(cacheEntries(), []);
+        assert.deepEqual(readdirSync(staging), []);
+        assert.equal(existsSync(fetchLog), false, "a download started");
+        assert.equal(
+          existsSync(join(workspace, "cargo-runs")),
+          false,
+          "Cargo started",
+        );
+        assert.equal(stdout, "", "the packaging CLI started");
+        completed = true;
+
+        // The canceled probe left the cache ready: a retry builds and
+        // publishes the executable once, and later runs reuse it.
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const result = invoke(debianArgs("build"), env("build"));
+          assert.equal(result.status, 0, result.stderr);
+          assert.equal(JSON.parse(result.stdout).cli, "built");
+          assert.equal(
+            readFileSync(join(workspace, "cargo-runs"), "utf8"),
+            "run\n",
+          );
+          assert.deepEqual(
+            cacheEntries().filter((entry) => /build-/.test(entry)),
+            [],
+          );
+          assert.equal(
+            cacheEntries().filter((entry) => /cargo-tauri$/.test(entry)).length,
+            1,
+          );
+        }
+      },
+    );
+  }
+}
+
+test("keeps the host diagnostic when the Rust probe prints no host", (t) => {
+  const { invoke, env, cacheEntries, workspace } = coldCacheFixture(t);
+  const result = invoke(debianArgs("build"), env("build", "no-host"));
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /Could not determine the Rust host target/);
+  assert.deepEqual(cacheEntries(), []);
+  assert.equal(existsSync(join(workspace, "cargo-runs")), false);
+});
 
 test(
   "stops a cold-cache build fixture that never reports readiness within the bounded timeouts",

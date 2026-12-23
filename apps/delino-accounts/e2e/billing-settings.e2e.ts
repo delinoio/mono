@@ -342,6 +342,37 @@ async function installCapUsageClock(
   }, msBeforeRollover);
 }
 
+describe("billing settings after the caller becomes a viewer", () => {
+  test("show the saved values, not the unsaved drafts, and no Save action", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await app.open("/billing-settings");
+    await screen.getByRole("link", "Settings").click();
+    const name = screen.getByRole("textbox", "Billing account name");
+    const alert = screen.getByRole("textbox", "Alert threshold (USD)");
+    const threshold = screen.getByRole("textbox", "Threshold (USD)");
+    await name.fill("Unsaved draft");
+    await alert.fill("42");
+    await threshold.fill("20");
+
+    await browser.evaluate(() =>
+      window.alertSettingsFixture.demoteCallerToViewer(),
+    );
+
+    await expect(screen.getByText("Your role: Viewer")).toBeVisible();
+    await expect(name).toBeDisabled();
+    await expect(name).toHaveValue("Acme Robotics");
+    await expect(alert).toBeDisabled();
+    await expect(alert).toHaveValue("10.00");
+    await expect(threshold).toBeDisabled();
+    await expect(threshold).toHaveValue("");
+    await expect(screen.getByRole("button", "Save")).toBeHidden();
+    await app.screenshot("viewer-sees-saved-settings");
+  });
+});
+
 describe("billing account deletion requirements", () => {
   test("lists all three conditions before the confirmation opens", async ({
     app,

@@ -76,6 +76,12 @@ const exitPendingCleanupFailed = 2
 // exitNotFound is the exit code of the download probe for a missing path.
 const exitNotFound = 66
 
+// exitUnsupportedType is the exit code of the POSIX download probe for an
+// existing path that is neither a directory nor a regular file, for example a
+// FIFO, a socket or a device. It keeps exitNotFound reserved for a missing
+// path.
+const exitUnsupportedType = 67
+
 // linkFailedPrefix starts each stdout line of the Windows apply command for
 // a symbolic link that the guest could not create.
 const linkFailedPrefix = "SANDRUN-LINK-FAILED "
@@ -192,6 +198,8 @@ if [ -d "$p" ]; then
   p="$SANDRUN_DOWNLOAD_ARCHIVE"
 elif [ -f "$p" ]; then
   kind=file
+elif [ -e "$p" ]; then
+  exit 67
 else
   exit 66
 fi
