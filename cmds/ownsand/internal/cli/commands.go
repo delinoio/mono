@@ -344,8 +344,17 @@ func (a *app) printDone(res proto.Message, text string) error {
 	if a.fmt == FormatJSON {
 		return a.printMessage(res)
 	}
-	_, err := fmt.Fprintln(a.env.Stderr, safeText(text))
-	return err
+	line := safeText(text) + "\n"
+	n, err := io.WriteString(a.env.Stderr, line)
+	if err != nil {
+		return err
+	}
+	// A writer that accepts only a prefix with a nil error leaves a partial
+	// confirmation, so report it instead of exiting successfully.
+	if n < len(line) {
+		return io.ErrShortWrite
+	}
+	return nil
 }
 
 // ---- member ----
