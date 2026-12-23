@@ -604,6 +604,13 @@ func TestPrintTableAlignment(t *testing.T) {
 			want:    "NAME  ROLE\n\u2122\ufe0f    owner\n\u2122     owner\n漢字  owner\nabcd  owner\n",
 		},
 		{
+			// The qualified circled M takes two cells, the plain one one cell.
+			name:    "qualified and plain circled m",
+			headers: []string{"NAME", "ROLE"},
+			rows:    [][]string{{"\u24c2\ufe0f", "owner"}, {"\u24c2", "owner"}, {"ab", "owner"}},
+			want:    "NAME  ROLE\n\u24c2\ufe0f    owner\n\u24c2     owner\nab    owner\n",
+		},
+		{
 			name:    "keycaps",
 			headers: []string{"NAME", "ROLE"},
 			rows:    [][]string{{"1\ufe0f\u20e3", "owner"}, {"ab", "owner"}, {"#\ufe0f\u20e3", "owner"}, {"1", "owner"}},
@@ -677,6 +684,9 @@ func TestDisplayWidth(t *testing.T) {
 		{"qualified copyright sign", "\u00a9\ufe0f", 2},
 		{"qualified registered sign", "\u00ae\ufe0f", 2},
 		{"qualified trade mark sign then text", "\u2122\ufe0fab", 4},
+		{"qualified circled m", "\u24c2\ufe0f", 2},
+		{"plain circled m", "\u24c2", 1},
+		{"qualified circled m then text", "\u24c2\ufe0fab", 4},
 		{"plain digit", "1", 1},
 		{"plain digits", "123", 3},
 		{"unqualified keycap", "1\u20e3", 1},
