@@ -461,6 +461,9 @@ func (h *Hub) checkStarting(ctx context.Context) {
 	starting, err := h.heldClaims(ctx, bestEffortClaimLookup, `r.state = $1 AND EXISTS (SELECT 1 FROM runners n WHERE n.request_id = r.request_id AND n.state = $2)`,
 		int16(sandrunv1.RequestState_REQUEST_STATE_STARTING), int16(sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK))
 	if err != nil {
+		if ctx.Err() == nil {
+			h.log.WarnContext(ctx, "agent_starting_claims_poll_failed", slog.Any("error", err))
+		}
 		return
 	}
 	byIntegration := map[string][]heldClaim{}
@@ -471,6 +474,10 @@ func (h *Hub) checkStarting(ctx context.Context) {
 		c0 := list[0].claim
 		in, err := h.integrations.Get(ctx, h.svc.DB.Pool, c0.OrganizationID, id)
 		if err != nil {
+			if ctx.Err() == nil {
+				h.log.WarnContext(ctx, "agent_starting_integration_load_failed", slog.String("organization_id", c0.OrganizationID),
+					slog.String("agent_integration_id", id), slog.Any("error", err))
+			}
 			continue
 		}
 		v := h.vendors[in.Vendor]
