@@ -78,6 +78,34 @@ test("a linked target locale root receives no generated page", async (t) => {
   assert.deepEqual(await listing(external), ["keep.txt"]);
 });
 
+test("a linked documentation directory cannot take pages out of the app", async (t) => {
+  const { root, external } = await fixture(t);
+  await writePage(join(external, "en"));
+  await link(external, join(root, "docs"));
+  const before = await listing(external);
+  await assert.rejects(
+    generate(await loadProject(root), async () =>
+      assert.fail("no request is expected"),
+    ),
+    /resolves outside the app/u,
+  );
+  assert.deepEqual(await listing(external), before);
+  await assert.rejects(readFile(join(root, "i18n/messages/ko.json")), {
+    code: "ENOENT",
+  });
+});
+
+test("a documentation directory linked inside the app still generates", async (t) => {
+  const { root } = await fixture(t);
+  await writePage(join(root, "content/en"));
+  await link(join(root, "content"), join(root, "docs"));
+  assert.equal(await generate(await loadProject(root), echo), 2);
+  assert.equal(
+    await readFile(join(root, "content/ko/guide/page.md"), "utf8"),
+    page,
+  );
+});
+
 test("missing and existing locale directories still generate", async (t) => {
   for (const existing of [false, true]) {
     const { root } = await fixture(t);
