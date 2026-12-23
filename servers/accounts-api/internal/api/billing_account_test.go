@@ -1219,8 +1219,18 @@ func TestMembers(t *testing.T) {
 	// Display names are empty while Logto is unavailable.
 	env.Directory.SetErr(errors.New("logto down"))
 	resp, err = f.Owner.Client.ListMembers(ctx(), connect.NewRequest(&accountsv1.ListMembersRequest{BillingAccountId: f.AccountID}))
-	if err != nil || resp.Msg.GetMembers()[0].GetDisplayName() != "" {
-		t.Fatalf("ListMembers without Logto = %v, %v", resp, err)
+	if err != nil {
+		t.Fatalf("ListMembers without Logto: %v", err)
+	}
+	var outage []string
+	for _, m := range resp.Msg.GetMembers() {
+		outage = append(outage, m.GetUserId()+"="+m.GetRole().String())
+		if m.GetDisplayName() != "" {
+			t.Fatalf("display_name of %s = %q without Logto, want empty", m.GetUserId(), m.GetDisplayName())
+		}
+	}
+	if !slices.Equal(outage, want) {
+		t.Fatalf("members without Logto = %v, want %v (join order)", outage, want)
 	}
 	env.Directory.SetErr(nil)
 
