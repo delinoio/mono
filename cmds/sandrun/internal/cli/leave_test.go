@@ -56,8 +56,11 @@ func TestMemberLeaveRefreshesOnce(t *testing.T) {
 	if calls := f.srv.Calls(sandrunv1connect.MemberServiceRemoveMemberProcedure); calls != 1 {
 		t.Fatalf("RemoveMember calls = %d, want 1", calls)
 	}
-	if refreshes != 1 {
-		t.Fatalf("Logto refreshes = %d, want 1", refreshes)
+	mu.Lock()
+	gotRefreshes := refreshes
+	mu.Unlock()
+	if gotRefreshes != 1 {
+		t.Fatalf("Logto refreshes = %d, want 1", gotRefreshes)
 	}
 	creds, err := st.Load()
 	if err != nil {
