@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/codex/codexfake"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/webhook"
 )
 
 type roundTripFunc func(*http.Request) (*http.Response, error)
@@ -71,9 +72,25 @@ func TestSenderErrHonorsContext(t *testing.T) {
 
 func TestSenderErrReportsSigningError(t *testing.T) {
 	t.Parallel()
-	sender := &codexfake.Sender{URL: "http://sandrun.invalid/", Secret: "not a valid key"}
-	if status, err := sender.SendErr(t.Context(), codexfake.Delivery{ID: "wh_sign", Body: []byte("{}")}); err == nil || status != 0 {
-		t.Fatalf("SendErr = %d, %v, want a signing error", status, err)
+	// StandardWebhookKey uses a secret without the whsec_ prefix as raw key
+	// bytes, so only a whsec_ secret with a bad base64 value fails signing.
+	const badSecret = "whsec_not base64"
+	_, keyErr := webhook.StandardWebhookKey(badSecret)
+	if keyErr == nil {
+		t.Fatalf("StandardWebhookKey(%q) accepted the secret", badSecret)
+	}
+	sender := &codexfake.Sender{
+		URL: "http://sandrun.invalid/", Secret: badSecret,
+		Client: &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			t.Error("SendErr sent a request that it could not sign")
+			return nil, errors.New("unexpected request")
+		})},
+	}
+	status, err := sender.SendErr(t.Context(), codexfake.Delivery{ID: "wh_sign", Body: []byte("{}")})
+	// StandardWebhookKey returns a new error value per call, so compare the
+	// text of the wrapped error.
+	if wrapped := errors.Unwrap(err); wrapped == nil || wrapped.Error() != keyErr.Error() || status != 0 {
+		t.Fatalf("SendErr = %d, %v, want 0 and an error that wraps %v", status, err, keyErr)
 	}
 }
 
