@@ -103,6 +103,15 @@ func normalizeListProfileID(value string) (string, error) {
 	return normalizeRunnerProfileID(value)
 }
 
+// requireRunnerProfileID applies the sandrun-api rules to a required runner
+// profile ID and returns its lowercase canonical form.
+func requireRunnerProfileID(value string) (string, error) {
+	if value == "" {
+		return "", connect.NewError(connect.CodeInvalidArgument, errors.New("invalid runner_profile_id: is required"))
+	}
+	return normalizeRunnerProfileID(value)
+}
+
 func normalizeRunnerProfileID(value string) (string, error) {
 	id, err := uuidv7.Parse(value)
 	if err != nil {

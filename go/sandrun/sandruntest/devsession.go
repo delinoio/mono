@@ -118,11 +118,7 @@ func (d *devSessionService) CreateDevSession(_ context.Context, req *connect.Req
 	if err != nil {
 		return nil, err
 	}
-	profileID := req.Msg.GetRunnerProfileId()
-	if profileID == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("invalid runner_profile_id: is required"))
-	}
-	profileID, err = normalizeRunnerProfileID(profileID)
+	profileID, err := requireRunnerProfileID(req.Msg.GetRunnerProfileId())
 	if err != nil {
 		return nil, err
 	}

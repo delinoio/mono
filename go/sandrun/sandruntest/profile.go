@@ -82,8 +82,12 @@ func (p *profileService) GetRunnerProfile(_ context.Context, req *connect.Reques
 	if _, err := p.s.requireOrg(req.Msg.GetOrganizationId()); err != nil {
 		return nil, err
 	}
+	id, err := requireRunnerProfileID(req.Msg.GetRunnerProfileId())
+	if err != nil {
+		return nil, err
+	}
 	for _, it := range p.s.profiles {
-		if it.GetOrganizationId() == req.Msg.GetOrganizationId() && it.GetRunnerProfileId() == req.Msg.GetRunnerProfileId() {
+		if it.GetOrganizationId() == req.Msg.GetOrganizationId() && it.GetRunnerProfileId() == id {
 			return connect.NewResponse(&sandrunv1.GetRunnerProfileResponse{Profile: proto.CloneOf(it)}), nil
 		}
 	}
@@ -132,14 +136,18 @@ func (p *profileService) DeleteRunnerProfile(_ context.Context, req *connect.Req
 	if _, err := p.s.requireOrg(req.Msg.GetOrganizationId()); err != nil {
 		return nil, err
 	}
+	id, err := requireRunnerProfileID(req.Msg.GetRunnerProfileId())
+	if err != nil {
+		return nil, err
+	}
 	n := len(p.s.profiles)
 	p.s.profiles = slices.DeleteFunc(p.s.profiles, func(x *sandrunv1.RunnerProfile) bool {
-		return x.GetOrganizationId() == req.Msg.GetOrganizationId() && x.GetRunnerProfileId() == req.Msg.GetRunnerProfileId()
+		return x.GetOrganizationId() == req.Msg.GetOrganizationId() && x.GetRunnerProfileId() == id
 	})
 	if len(p.s.profiles) == n {
 		return nil, notFound("runner profile")
 	}
-	p.s.endQueuedWorkForProfileLocked(req.Msg.GetOrganizationId(), req.Msg.GetRunnerProfileId())
+	p.s.endQueuedWorkForProfileLocked(req.Msg.GetOrganizationId(), id)
 	return connect.NewResponse(&sandrunv1.DeleteRunnerProfileResponse{}), nil
 }
 
