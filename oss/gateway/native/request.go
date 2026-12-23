@@ -172,7 +172,7 @@ func Parse(r *http.Request, body []byte) (Request, error) {
 	} else {
 		return Request{}, ErrInvalid
 	}
-	if q.Model == "" && q.ResourceID == "" {
+	if q.Model == "" && q.ResourceID == "" && !q.NeedsDefaultAlias() {
 		switch q.Path {
 		case "/v1/files", "/v1/batches", "/v1/search", "/v1/moderations", "/v1/images/generations", "/v1/images/edits":
 		default:
@@ -180,6 +180,21 @@ func Parse(r *http.Request, body []byte) (Request, error) {
 		}
 	}
 	return q, nil
+}
+
+// NeedsDefaultAlias reports whether q omits the model on an inference path
+// that routes through the workspace default alias instead. The model stays
+// empty so that Resolve writes the routed model into the upstream body. The
+// caller must reject the request when the workspace has no default alias.
+func (q Request) NeedsDefaultAlias() bool {
+	if q.Model != "" {
+		return false
+	}
+	switch q.Path {
+	case "/v1/chat/completions", "/v1/embeddings", "/v1/messages", "/v1/responses", "/v1/audio/speech":
+		return true
+	}
+	return false
 }
 
 func (q *Request) multipart(boundary, model string) ([]byte, error) {

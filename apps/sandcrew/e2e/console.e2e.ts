@@ -1586,6 +1586,101 @@ describe("chat view", () => {
     await expectReplyAboveComposer("Resume following");
   });
 
+  test("keeps following when a delayed Markdown image grows the transcript", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    const gates: Array<() => void> = [];
+    const imageUrl = (name: string) =>
+      new URL(`/${name}.svg`, app.baseUrl).href;
+    for (const name of ["delayed-follow-image", "delayed-reading-image"]) {
+      await browser.route(imageUrl(name), async (route) => {
+        // Hold the response so the image grows after the transcript rendered.
+        await new Promise<void>((resolve) => gates.push(resolve));
+        await route.fulfill({
+          contentType: "image/svg+xml",
+          body: '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="900"><rect width="400" height="900" fill="steelblue"/></svg>',
+        });
+      });
+    }
+    await browser.setViewport({ width: 1000, height: 720 });
+    await signInAndOpen(
+      { app, screen },
+      `/orgs/${ACME}/sessions/${ACTIVE_SESSION}`,
+    );
+    await screen.getByRole("button", "Allow once").tap();
+    const endedTurns = screen.getByText("Turn ended", { exact: true });
+    await expect(endedTurns).toHaveCount(2);
+    const composer = screen.getByRole("textbox", "Message", { exact: true });
+    const send = async (name: string) => {
+      await composer.fill(`![Delayed ${name}](${imageUrl(name)})`);
+      await screen.getByRole("button", "Send", { exact: true }).tap();
+    };
+    const release = async (index: number) => {
+      await expect.poll(() => gates.length).toBeGreaterThan(index);
+      gates[index]();
+    };
+    const endAboveComposer = () =>
+      browser.evaluate(() => {
+        const marker = document.querySelector(".chat")!.lastElementChild!;
+        const composer = document.querySelector(".composer")!;
+        return (
+          marker.getBoundingClientRect().top <=
+          composer.getBoundingClientRect().top
+        );
+      });
+
+    // Wait for each turn to end first: the later reply would otherwise
+    // re-apply following by itself and hide a missing layout observer.
+    await send("delayed-follow-image");
+    await expect(endedTurns).toHaveCount(3);
+    await release(0);
+    await expect
+      .poll(() =>
+        browser.evaluate(
+          () =>
+            document.querySelector<HTMLImageElement>(
+              'img[alt="Delayed delayed-follow-image"]',
+            )?.naturalHeight ?? 0,
+        ),
+      )
+      .toBe(900);
+    await expect.poll(endAboveComposer).toBe(true);
+    await app.screenshot("delayed-image-followed-above-composer");
+
+    // A reader who scrolled away keeps the position while the image loads.
+    await send("delayed-reading-image");
+    await expect(endedTurns).toHaveCount(4);
+    const reading = await browser.evaluate(async () => {
+      window.scrollTo(0, 0);
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+      const item = document.querySelector(".chat")!.children[0];
+      return item.getBoundingClientRect().top;
+    });
+    await release(1);
+    await expect
+      .poll(() =>
+        browser.evaluate(
+          () =>
+            document.querySelector<HTMLImageElement>(
+              'img[alt="Delayed delayed-reading-image"]',
+            )?.naturalHeight ?? 0,
+        ),
+      )
+      .toBe(900);
+    expect(
+      await browser.evaluate(
+        () =>
+          document.querySelector(".chat")!.children[0].getBoundingClientRect()
+            .top,
+      ),
+    ).toBe(reading);
+    expect(await browser.evaluate(() => window.scrollY)).toBe(0);
+  });
+
   test("wraps long resource link labels inside the tool details at 320 px", async ({
     app,
     browser,
@@ -2325,9 +2420,14 @@ describe("chat view", () => {
       const pending: Array<() => void> = [];
       window.addEventListener(
         "restore-mock-session-timers",
-        () => {
+        (event) => {
           timers.setTimeout = schedule;
-          pending.splice(0).forEach((next) => next());
+          const released = pending.splice(0);
+          // Report how many held timers the release reached, so the test can
+          // prove a waiting resume existed. The dispatch is synchronous.
+          (event as CustomEvent<{ released: number }>).detail.released =
+            released.length;
+          released.forEach((next) => next());
         },
         { once: true },
       );
@@ -2365,9 +2465,20 @@ describe("chat view", () => {
     await expect(screen.getByRole("status", "Session state")).toContainText(
       "The session is resuming.",
     );
-    await browser.evaluate(() =>
-      window.dispatchEvent(new Event("restore-mock-session-timers")),
-    );
+    // Neither prompt may reach the transcript before the resume completes:
+    // both sends sit in the resume input queue.
+    await expect(transcript.getByText(first, { exact: true })).toHaveCount(0);
+    await expect(transcript.getByText(second, { exact: true })).toHaveCount(0);
+    const released = await browser.evaluate(() => {
+      const detail = { released: 0 };
+      window.dispatchEvent(
+        new CustomEvent("restore-mock-session-timers", { detail }),
+      );
+      return detail.released;
+    });
+    // The release must have reached a waiting resume; zero means the hold was
+    // not installed or the resume had already finished.
+    expect(released).toBeGreaterThan(0);
 
     // Both prompts and both replies arrive, each once and in order.
     await expect(

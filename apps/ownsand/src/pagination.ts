@@ -25,7 +25,11 @@ export function hasRepeatedContinuation(data: PagedData | undefined): boolean {
   );
 }
 
-function getNextPageParam(
+/**
+ * The `getNextPageParam` of a list that has no used-token loop of its own: it
+ * offers the next token unless the current chain already used it.
+ */
+export function getNextPageParam(
   last: TokenPage,
   _pages: readonly TokenPage[],
   _lastPageParam: unknown,
@@ -36,7 +40,14 @@ function getNextPageParam(
     : last.nextPageToken || undefined;
 }
 
-const repeatedContinuationError = new Error("Repeated list continuation token");
+/**
+ * Stands for a successful response that repeats a continuation token already
+ * used in the list. A plain error, so `ErrorNotice` offers **Try again**, which
+ * restarts from the first page instead of sending the token again.
+ */
+export const repeatedContinuationError = new Error(
+  "Repeated list continuation token",
+);
 
 /**
  * Stands for a continuation request that the server rejected with
@@ -80,11 +91,30 @@ export function lastRequestFailedOnLaterPage(
  * Suppresses automatic refresh while a retryable continuation error is visible.
  * A refresh reloads cached pages and can clear the error without retrying the token.
  */
-export function refetchUnlessRetryableLaterPageFailed(
+function refetchUnlessRetryableLaterPageFailed(
   query: QueryRequestState & { state: { error: Error | null } },
 ): boolean {
   return (
     !lastRequestFailedOnLaterPage(query) || isTerminalError(query.state.error)
+  );
+}
+
+/**
+ * Suppresses automatic refresh like `refetchUnlessRetryableLaterPageFailed`,
+ * and also while the loaded pages end with a repeated continuation token, for
+ * a list that the user pages by hand. A refresh replays the cached token chain
+ * and cannot clear the repeated token on its own. A terminal full refresh error
+ * can still retry.
+ */
+export function refetchUnlessRetryableOrRepeated(
+  query: QueryRequestState & {
+    state: { data: PagedData | undefined; error: Error | null };
+  },
+): boolean {
+  return (
+    refetchUnlessRetryableLaterPageFailed(query) &&
+    (!hasRepeatedContinuation(query.state.data) ||
+      isTerminalError(query.state.error))
   );
 }
 

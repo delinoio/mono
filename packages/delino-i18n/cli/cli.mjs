@@ -37,6 +37,7 @@ try {
   ) {
     let project;
     let concurrency;
+    let upToDate = false;
     if (command === "translate") {
       concurrency = parseConcurrency(
         process.env.DELINO_TRANSLATION_CONCURRENCY,
@@ -52,11 +53,12 @@ try {
         throw new Error("Unknown target language.");
       const { obsolete, pending } = await inspect(project, argument);
       if (obsolete.length) throw new Error(obsolete.join("\n"));
-      if (
-        !pending.some(
-          (item) => argument === undefined || item.locale.lang === argument,
-        )
-      ) {
+      upToDate = !pending.some(
+        (item) => argument === undefined || item.locale.lang === argument,
+      );
+      // Do not force the exit here: it discards a status line that is still
+      // queued on a full stdout pipe.
+      if (upToDate)
         console.log(
           JSON.stringify({
             event: "translations_up_to_date",
@@ -65,8 +67,6 @@ try {
             units: 0,
           }),
         );
-        process.exit(0);
-      }
     }
     // Load auth only for commands that need it. Builds and checks never read credentials.
     const action = async (client) => {
@@ -127,9 +127,11 @@ try {
         concurrency,
       );
     };
-    const client = new ChatGPT();
-    if (command === "translate") await action(client);
-    else await client.run(action);
+    if (!upToDate) {
+      const client = new ChatGPT();
+      if (command === "translate") await action(client);
+      else await client.run(action);
+    }
   } else {
     throw new Error(
       "Expected localization command: check, translate [language], login [profile|--new], profiles, models, logout.",

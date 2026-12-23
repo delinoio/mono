@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { createClient } from "@connectrpc/connect";
+import { Code, ConnectError, createClient } from "@connectrpc/connect";
 import {
   callUnaryMethod,
   createConnectQueryKey,
@@ -75,7 +75,16 @@ export function useSessionTranscript(
             { signal: controller.signal },
           );
           addEvents(page.events);
-          if (page.nextSequence === 0n || page.nextSequence <= after) break;
+          if (page.nextSequence === 0n) break;
+          // Only zero completes the history. A cursor that does not advance
+          // would loop forever, and the events read so far can be only a part
+          // of the history, so it fails the load instead.
+          if (page.nextSequence <= after) {
+            throw new ConnectError(
+              "the history cursor did not advance",
+              Code.Internal,
+            );
+          }
           after = page.nextSequence;
         }
         if (!controller.signal.aborted) setLoaded(true);
