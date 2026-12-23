@@ -218,11 +218,22 @@ func (m *Manager) Tick(ctx context.Context, resend bool) {
 			// A queued end must still own the registered sandbox to proceed.
 			m.mu.Lock()
 			admitted := !m.removing && m.sandboxes[e.sb.rec.SandboxID] == e.sb
+			// An end that held cmdMu first, such as a caller delete whose
+			// runtime stop failed, may have recorded its reason after the tick
+			// selected e.reason. This end then retries it and keeps that reason.
+			reason := e.reason
+			if kept := e.sb.rec.keptEndReason(); kept != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED {
+				reason = kept
+			}
 			m.mu.Unlock()
 			if !admitted {
 				return
 			}
-			if _, err := m.endLocked(ctx, e.sb, finalStateFor(e.reason), e.reason); err != nil {
+			if reason != e.reason {
+				m.logger.Info("keeping the recorded sandbox end reason", "sandbox_id", e.sb.rec.SandboxID,
+					"end_reason", reason.String(), "queued_end_reason", e.reason.String())
+			}
+			if _, err := m.endLocked(ctx, e.sb, finalStateFor(reason), reason); err != nil {
 				m.logger.Error("end sandbox failed", "sandbox_id", e.sb.rec.SandboxID, "error", err)
 			}
 		}(e)
