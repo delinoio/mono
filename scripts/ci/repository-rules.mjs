@@ -10,7 +10,9 @@
 // instruction files. A rule that a program cannot decide stays in `AGENTS.md`.
 //
 // The check reads only tracked files (`git ls-files`), so untracked build
-// output and local configuration do not change the result. `--untracked`
+// output and local configuration do not change the result. A file that was
+// deleted from the working tree counts as removed, and a symbolic link with a
+// missing target is checked by its path only. `--untracked`
 // also reads new files that .gitignore does not exclude; `pnpm check:changed`
 // uses it so that files an agent has not committed yet are checked too. It prints one
 // `repository_rules_problem rule=<kind> path=<path> <message>` line for each
@@ -164,11 +166,26 @@ export function licenseZone(path) {
     : SpdxLicense.Apache;
 }
 
+// Whether the working tree has a file or a symbolic link at `path`. `lstat`
+// does not follow a link, so a link with a missing target counts. A directory
+// means that the listed file was replaced.
+function hasEntry(path) {
+  try {
+    return !lstatSync(path).isDirectory();
+  } catch (error) {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return false;
+    throw error;
+  }
+}
+
 // The repository view that the rules read. Tests build one over a fixture
 // repository with `loadRepository`.
 // With `untracked`, files that Git does not track yet but does not ignore
 // count as repository files too, so a check before a commit sees new files.
-// Tracked files that were deleted from the working tree are left out.
+// Tracked files that were deleted from the working tree are left out in both
+// modes. `entries` holds every other listed path, for rules that read no
+// content. `files` and `tracked` hold only the entries that have content, so
+// they leave out symbolic links with a missing target.
 export function loadRepository(root, { untracked = false } = {}) {
   const run = (args, input) =>
     execFileSync("git", args, {
@@ -180,9 +197,10 @@ export function loadRepository(root, { untracked = false } = {}) {
   const listed = untracked
     ? run(["ls-files", "-z", "--cached", "--others", "--exclude-standard"])
     : run(["ls-files", "-z"]);
-  const files = [...new Set(listed.split("\0").filter(Boolean))].filter(
-    (path) => !untracked || existsSync(join(root, path)),
+  const entries = [...new Set(listed.split("\0").filter(Boolean))].filter(
+    (path) => hasEntry(join(root, path)),
   );
+  const files = entries.filter((path) => existsSync(join(root, path)));
   const tracked = new Set(files);
   const cache = new Map();
   const read = (path) => {
@@ -211,7 +229,7 @@ export function loadRepository(root, { untracked = false } = {}) {
       .find((line) => line.endsWith(`\t${path}`));
     return entry ? entry.slice(0, entry.indexOf(" ")) : null;
   };
-  return { root, files, tracked, read, lfsFiles, indexMode };
+  return { root, entries, files, tracked, read, lfsFiles, indexMode };
 }
 
 function problem(rule, path, message) {
@@ -245,7 +263,7 @@ export function ownedAgentText(repo) {
 }
 
 export function checkClaudeInstructionFiles(repo) {
-  return repo.files
+  return repo.entries
     .filter((path) => /(^|\/)(CLAUDE|CLAUDE\.local)\.md$/.test(path))
     .map((path) =>
       problem(
@@ -297,7 +315,7 @@ export function checkClaudeSkillsLink(repo) {
 }
 
 export function checkTrackedDist(repo) {
-  return repo.files
+  return repo.entries
     .filter((path) => /(^|\/)dist\//.test(path))
     .map((path) =>
       problem(
@@ -330,7 +348,7 @@ export function checkLargeFiles(repo) {
 }
 
 export function checkGoModules(repo) {
-  return repo.files
+  return repo.entries
     .filter((path) => /(^|\/)go\.(mod|work)$/.test(path) && path !== "go.mod")
     .map((path) =>
       problem(
@@ -408,7 +426,7 @@ export function checkCargoWorkspace(repo) {
 
 export function checkSecretConfigFiles(repo) {
   const problems = [];
-  for (const path of repo.files) {
+  for (const path of repo.entries) {
     const base = posix.basename(path);
     if (path === ".env.example") {
       problems.push(
@@ -536,7 +554,7 @@ export function checkMarkdownLinks(repo) {
 
 export function checkDocsCatalog(repo) {
   const problems = [];
-  const docs = repo.files.filter((path) => /^docs\/[^/]+$/.test(path));
+  const docs = repo.entries.filter((path) => /^docs\/[^/]+$/.test(path));
   const catalog = repo.tracked.has("docs/README.md")
     ? new Set(
         markdownLinks(repo.read("docs/README.md")).map((target) =>
@@ -576,7 +594,7 @@ export function checkComponentRegistration(repo) {
     .map((path) => repo.read(path))
     .join("\n");
   const components = new Set();
-  for (const path of repo.files) {
+  for (const path of repo.entries) {
     for (const root of ComponentRoots) {
       if (!path.startsWith(root)) continue;
       const rest = path.slice(root.length).split("/");
@@ -684,7 +702,7 @@ function frontMatter(text) {
 export function checkSkillInvocationPolicy(repo) {
   const imported = importedSkillNames(repo);
   const skills = new Set();
-  for (const path of repo.files) {
+  for (const path of repo.entries) {
     const match = /^\.agents\/skills\/([^/]+)\//.exec(path);
     if (match && !imported.has(match[1])) skills.add(match[1]);
   }
