@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"sync"
 	"testing"
 	"time"
 
@@ -21,39 +22,70 @@ import (
 // transport does, although the caller's context is still live.
 var errRelayTimeout = fmt.Errorf("relay request timed out: %w", context.DeadlineExceeded)
 
+// relayTimeoutCaller is the caller of one case of
+// TestExecRecoveryRelayTimeoutEndsWithDataPathError. It starts its own end
+// from the first injected relay timeout and not before the call, so the caller
+// cannot end during startup and before the relay call that the case needs.
+type relayTimeoutCaller struct {
+	ctx context.Context
+	// endAfter makes the caller end d after it runs. It is nil for a caller
+	// that never ends. Only the first call has an effect.
+	endAfter func(d time.Duration)
+	// abort ends the caller at once. The fixture watchdog uses it when the
+	// relay timeout is never injected, so the call cannot hang.
+	abort func()
+}
+
 // TestExecRecoveryRelayTimeoutEndsWithDataPathError checks how an exec ends
 // when every relay call fails with a local timeout that wraps
 // context.DeadlineExceeded. A live caller gets a DataPathError for the exec
 // with the transport cause, because the data path failed and the caller did
 // not cancel. A caller whose own deadline or cancellation ends first keeps its
 // context error.
+//
+// A case that ends the caller proves the order of the two events: the caller
+// ends only after the fake transport returned the first relay timeout, and the
+// caller was live at that instant. The fixture bounds the wait for the first
+// relay timeout with agentGateTimeout, independent of the caller deadline.
 func TestExecRecoveryRelayTimeoutEndsWithDataPathError(t *testing.T) {
 	t.Parallel()
 	const window = 200 * time.Millisecond
 	for _, tc := range []struct {
 		name         string
-		callerCtx    func(context.Context) (context.Context, context.CancelFunc)
+		newCaller    func(*testing.T) relayTimeoutCaller
 		wantCtxErr   error
 		wantDataPath bool
 	}{
 		{
-			name:         "live caller",
-			callerCtx:    func(ctx context.Context) (context.Context, context.CancelFunc) { return context.WithCancel(ctx) },
+			name: "live caller",
+			newCaller: func(t *testing.T) relayTimeoutCaller {
+				ctx, cancel := context.WithCancel(t.Context())
+				t.Cleanup(cancel)
+				return relayTimeoutCaller{ctx: ctx, abort: cancel}
+			},
 			wantDataPath: true,
 		},
 		{
 			name: "caller deadline first",
-			callerCtx: func(ctx context.Context) (context.Context, context.CancelFunc) {
-				return context.WithTimeout(ctx, window/4)
+			newCaller: func(t *testing.T) relayTimeoutCaller {
+				ctx := newFirstFailureDeadlineCtx(t)
+				return relayTimeoutCaller{ctx: ctx, endAfter: ctx.arm, abort: ctx.expire}
 			},
 			wantCtxErr: context.DeadlineExceeded,
 		},
 		{
 			name: "caller cancellation first",
-			callerCtx: func(ctx context.Context) (context.Context, context.CancelFunc) {
-				ctx, cancel := context.WithCancel(ctx)
-				time.AfterFunc(window/4, cancel)
-				return ctx, cancel
+			newCaller: func(t *testing.T) relayTimeoutCaller {
+				ctx, cancel := context.WithCancel(t.Context())
+				t.Cleanup(cancel)
+				var once sync.Once
+				return relayTimeoutCaller{
+					ctx: ctx,
+					endAfter: func(d time.Duration) {
+						once.Do(func() { time.AfterFunc(d, cancel) })
+					},
+					abort: cancel,
+				}
 			},
 			wantCtxErr: context.Canceled,
 		},
@@ -62,18 +94,51 @@ func TestExecRecoveryRelayTimeoutEndsWithDataPathError(t *testing.T) {
 			t.Parallel()
 			cp := newFakeCP(t)
 			c := recoveryDeadlineClient(t, cp, window)
+			caller := tc.newCaller(t)
+			ctx := caller.ctx
+			var (
+				injected    = make(chan struct{})
+				injectOnce  sync.Once
+				liveAtFirst bool
+			)
 			transport := c.httpClient.Transport
 			c.httpClient.Transport = relayReadRoundTripFunc(func(req *http.Request) (*http.Response, error) {
 				switch req.URL.Path {
 				case ownsandv1connect.RelayServiceExecProcedure, ownsandv1connect.RelayServiceAttachExecProcedure:
+					injectOnce.Do(func() {
+						// The recorded state is read only after injected is
+						// closed, which orders the write before the read.
+						liveAtFirst = ctx.Err() == nil && req.Context().Err() == nil
+						close(injected)
+						if caller.endAfter != nil {
+							caller.endAfter(window / 4)
+						}
+					})
 					return nil, errRelayTimeout
 				}
 				return transport.RoundTrip(req)
 			})
 			s := cp.handle(t, c)
-			ctx, cancel := tc.callerCtx(t.Context())
-			defer cancel()
+			// The caller ends only after the first relay timeout, so a call
+			// that never reaches a relay request would wait for ever. The
+			// watchdog ends such a call, and the check after Exec reports it.
+			watchdog := time.AfterFunc(agentGateTimeout, func() {
+				select {
+				case <-injected:
+				default:
+					caller.abort()
+				}
+			})
+			defer watchdog.Stop()
 			_, err := s.Exec(ctx, ExecParams{Command: []string{"run"}})
+			select {
+			case <-injected:
+			default:
+				t.Fatalf("the fake transport never injected the relay timeout within %v, Exec returned %v", agentGateTimeout, err)
+			}
+			if !liveAtFirst {
+				t.Fatalf("the caller had ended before the first relay timeout, so the case does not check the order of the two events")
+			}
 			if !tc.wantDataPath {
 				if !errors.Is(err, tc.wantCtxErr) || errors.Is(err, errRecoveryDeadline) {
 					t.Fatalf("want the caller's %v, got %v", tc.wantCtxErr, err)
