@@ -102,10 +102,17 @@ type NewSessionResponse struct {
 	ConfigOptions []json.RawMessage `json:"configOptions"`
 }
 
-// SessionModeState is the mode state of a session.
+// SessionModeState is the mode state of a session. ACP requires both fields
+// of a present state. A field that is absent or null decodes to nil, while an
+// explicit empty string or array does not; see HasRequiredFields.
 type SessionModeState struct {
-	CurrentModeID  string        `json:"currentModeId"`
+	CurrentModeID  *string       `json:"currentModeId"`
 	AvailableModes []SessionMode `json:"availableModes"`
+}
+
+// HasRequiredFields reports whether the agent sent both required fields.
+func (s SessionModeState) HasRequiredFields() bool {
+	return s.CurrentModeID != nil && s.AvailableModes != nil
 }
 
 // SessionMode is one mode that the agent offers.

@@ -118,16 +118,23 @@ func (b *Bridge) startAgent(ctx context.Context, startErr error) (ExitCode, bool
 	if err != nil {
 		b.ProtocolError(err)
 	}
+	modes := info.Modes
+	if modes != nil && !modes.HasRequiredFields() {
+		// A partial state is not valid mode information: the start continues
+		// as for a session without dedicated modes.
+		b.ProtocolError(errors.New("agent: session/new returned modes without a required currentModeId or availableModes"))
+		modes = nil
+	}
 	permissionMode := b.start.GetPermissionMode()
 	if permissionMode == sandcrewv1.PermissionMode_PERMISSION_MODE_UNSPECIFIED {
 		permissionMode = sandcrewv1.PermissionMode_PERMISSION_MODE_AUTO_APPROVE
 	}
 	b.mu.Lock()
-	if info.Modes != nil {
+	if modes != nil {
 		if b.sessionModeUpdate < info.Sequence {
-			b.currentModeID = info.Modes.CurrentModeID
+			b.currentModeID = *modes.CurrentModeID
 		}
-		b.availableModes = info.Modes.AvailableModes
+		b.availableModes = modes.AvailableModes
 	}
 	if err == nil && info.ConfigOptions != nil {
 		b.replaceConfigOptionsLocked(options, info.Sequence, false)
