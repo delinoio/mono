@@ -139,6 +139,9 @@ type Engine struct {
 	// bounds the concurrent expiry work (maxExpiryOrganizations) and keeps one
 	// round per organization.
 	expiring map[string]struct{}
+	// expiryLine holds the organizations of the latest expiry scan in the order
+	// in which they get free slots (see admitExpiry).
+	expiryLine []string
 	// initialCreates holds runner IDs while the dispatcher calls CreateSandbox.
 	initialCreates sync.Map
 	// runCtx and runWG belong to the running reconciler component.
