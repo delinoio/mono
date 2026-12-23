@@ -37,7 +37,7 @@ import {
 } from "./focus.ts";
 import { ACCOUNTS_URL } from "../config.ts";
 import { errorMessage, labels } from "../format.ts";
-import { useI18n } from "../i18n.ts";
+import { useI18n, useLatestTranslate } from "../i18n.ts";
 import type { FollowedPages } from "../pagination.ts";
 import { useRouter } from "../router.tsx";
 import { enumText, type MessageKey } from "../text.ts";
@@ -80,10 +80,11 @@ export interface ActionAttempt {
  * completed attempt with the highest number decides the sign-in notice: a
  * success clears it and an authentication failure sets it, so an older
  * completion never overrides a newer one. A completion from an earlier visit
- * is ignored.
+ * is ignored. An error toast uses the language that is active when the action
+ * fails.
  */
 export function useActionSignInNotice() {
-  const i18n = useI18n();
+  const latestT = useLatestTranslate();
   const { isCurrentVisit } = useRouter();
   const [outcome, setOutcome] = useState<{
     visit: typeof isCurrentVisit;
@@ -123,10 +124,13 @@ export function useActionSignInNotice() {
           return;
         }
 
-        const message = errorMessage(error, i18n);
+        const message = errorMessage(error, { t: latestT });
         if (billingReasonOf(error) !== undefined) {
           toast.error(message, {
-            action: { label: i18n.t("common.openBilling"), href: ACCOUNTS_URL },
+            action: {
+              label: latestT("common.openBilling"),
+              href: ACCOUNTS_URL,
+            },
           });
           return;
         }

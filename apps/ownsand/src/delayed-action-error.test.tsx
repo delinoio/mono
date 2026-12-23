@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: Apache-2.0
+import { Code, ConnectError, createClient } from "@connectrpc/connect";
+import {
+  BillingReason,
+  ErrorDetailSchema,
+} from "@delino/ownsand-protos/v1/common_pb";
+import { SnapshotService } from "@delino/ownsand-protos/v1/snapshot_pb";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  rs,
+  test,
+} from "@rstest/core";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { toast } from "delino-ui/toast";
+import koreanMessages from "../i18n/messages/ko.json";
+import { shortIdText } from "./components/ui.tsx";
+import { ACCOUNTS_URL } from "./config.ts";
+import { I18nProvider, loadInitialLanguage, useI18n } from "./i18n.ts";
+import { MOCK_IDS } from "./mock/mock-api.ts";
+import { holdingTransport, renderConsole, settle } from "./test-support.tsx";
+
+// The error toast of a direct action is created when the request fails, so it
+// uses the language active at that moment.
+
+const STORAGE_KEY = "delino.language";
+const UNAVAILABLE =
+  "OwnSand is not available right now. Try again in a moment.";
+const WAIT = { timeout: 10_000 };
+
+// Page renders in happy-dom can exceed the 5-second default on a busy runner.
+rs.setConfig({ testTimeout: 30_000 });
+
+const unavailable = () => new ConnectError("no agent", Code.Unavailable);
+const blocked = () =>
+  new ConnectError(
+    "The billing account is blocked.",
+    Code.ResourceExhausted,
+    undefined,
+    [
+      {
+        desc: ErrorDetailSchema,
+        value: { billingReason: BillingReason.BLOCKED },
+      },
+    ],
+  );
+
+beforeEach(() => {
+  window.sessionStorage.clear();
+  window.localStorage.clear();
+});
+
+afterEach(() => {
+  cleanup();
+  toast.dismiss();
+  window.localStorage.removeItem(STORAGE_KEY);
+  document.documentElement.lang = "en";
+});
+
+const click = (element: HTMLElement) =>
+  act(async () => {
+    fireEvent.click(element);
+  });
+
+function ChangeLanguage() {
+  const { setLanguage } = useI18n();
+  return (
+    <button type="button" onClick={() => setLanguage("ko")}>
+      Switch to Korean
+    </button>
+  );
+}
+
+/** Renders the snapshots page in English with `extra` more ready snapshots. */
+async function snapshotsPage(extra = 0) {
+  const held = holdingTransport(["ExportSnapshot"]);
+  const client = createClient(SnapshotService, held.transport);
+  const ids: string[] = [MOCK_IDS.snapshot];
+  for (let i = 0; i < extra; i++) {
+    const { snapshot } = await client.createSnapshot({
+      organizationId: MOCK_IDS.acme,
+      sandboxId: MOCK_IDS.runningSandbox,
+    });
+    ids.push(snapshot!.snapshotId);
+  }
+  const initial = await loadInitialLanguage(["en"]);
+  renderConsole(`/orgs/${MOCK_IDS.acme}/snapshots`, {
+    transport: held.transport,
+    wrap: (console) => (
+      <I18nProvider initial={initial}>
+        <ChangeLanguage />
+        {console}
+      </I18nProvider>
+    ),
+  });
+  await screen.findByRole("list", { name: "Snapshots" }, WAIT);
+  await settle(60);
+  const calls = () => held.calls.ExportSnapshot ?? [];
+  return {
+    /** Starts one export on each of the first `count` rows, in order. */
+    async startExports(count: number) {
+      const before = calls().length;
+      for (const id of ids.slice(0, count)) {
+        await click(
+          screen.getByRole("button", {
+            name: `Export snapshot ${shortIdText(id)}`,
+          }),
+        );
+      }
+      await waitFor(() => expect(calls()).toHaveLength(before + count), WAIT);
+    },
+    async release(index: number, error?: ConnectError) {
+      await act(async () => {
+        calls()[index]!.settle(error);
+        await new Promise((resolve) => setTimeout(resolve, 30));
+      });
+    },
+  };
+}
+
+async function switchToKorean(visible: string) {
+  await click(
+    screen.getByRole("button", { name: "Switch to Korean", hidden: true }),
+  );
+  await screen.findAllByText(visible, {}, WAIT);
+}
+
+describe("language of a delayed direct action error", () => {
+  test("uses Korean when the language changes during the export", async () => {
+    const page = await snapshotsPage();
+    await page.startExports(1);
+    await switchToKorean(koreanMessages["snapshots.title"]);
+    await page.release(0, unavailable());
+
+    expect(
+      await screen.findAllByText(
+        koreanMessages["errors.unavailable"],
+        {},
+        WAIT,
+      ),
+    ).toHaveLength(1);
+    expect(screen.queryByText(UNAVAILABLE)).toBeNull();
+  });
+
+  test("uses Korean when the user left the page before the export failed", async () => {
+    const page = await snapshotsPage();
+    await page.startExports(1);
+    await click(screen.getByRole("link", { name: "Members" }));
+    await screen.findByRole("heading", { name: "Members" }, WAIT);
+    await switchToKorean(koreanMessages["members.title"]);
+    await page.release(0, unavailable());
+
+    expect(
+      await screen.findAllByText(
+        koreanMessages["errors.unavailable"],
+        {},
+        WAIT,
+      ),
+    ).toHaveLength(1);
+    expect(screen.queryByText(UNAVAILABLE)).toBeNull();
+  });
+
+  test("keeps the server text and links the Korean billing label", async () => {
+    const page = await snapshotsPage();
+    await page.startExports(1);
+    await switchToKorean(koreanMessages["snapshots.title"]);
+    await page.release(0, blocked());
+
+    const link = await screen.findByRole(
+      "link",
+      { name: koreanMessages["common.openBilling"] },
+      WAIT,
+    );
+    expect(link.getAttribute("href")).toBe(ACCOUNTS_URL);
+    expect(screen.getByText("The billing account is blocked.")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Open billing" })).toBeNull();
+  });
+
+  test("stays English when the language does not change", async () => {
+    const page = await snapshotsPage();
+    await page.startExports(1);
+    await page.release(0, blocked());
+
+    const link = await screen.findByRole(
+      "link",
+      { name: "Open billing" },
+      WAIT,
+    );
+    expect(link.getAttribute("href")).toBe(ACCOUNTS_URL);
+  });
+});
