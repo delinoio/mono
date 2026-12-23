@@ -24,7 +24,7 @@ func (f *fixture) startCheckout(acct string) (string, error) {
 	var txnID string
 	err := f.db.InTx(ctx(), func(tx pgx.Tx) error {
 		var err error
-		txnID, _, _, err = f.s.StartSubscription(ctx(), tx, &TxObservations{}, acct)
+		txnID, _, _, err = f.s.StartSubscription(ctx(), tx, &TxObservations{}, acct, f.s.timestamp())
 		return err
 	})
 	return txnID, err
@@ -393,7 +393,7 @@ func TestStartSubscriptionRecomputesStatusesForANewCheckout(t *testing.T) {
 		f.clock.Set(blocked.SuspendTime.Add(time.Second))
 		rollback := errors.New("roll back")
 		err := f.db.InTx(ctx(), func(tx pgx.Tx) error {
-			if _, _, _, err := f.s.StartSubscription(ctx(), tx, &TxObservations{}, acct); err != nil {
+			if _, _, _, err := f.s.StartSubscription(ctx(), tx, &TxObservations{}, acct, f.s.timestamp()); err != nil {
 				return err
 			}
 			return rollback
