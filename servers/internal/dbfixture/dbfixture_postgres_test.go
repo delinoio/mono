@@ -11,17 +11,26 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const postgresTestEnvVar = "DBFIXTURE_TEST_DATABASE_URL"
 
 func databaseExists(t *testing.T, conn *pgx.Conn, name string) bool {
 	t.Helper()
-	var exists bool
-	if err := conn.QueryRow(t.Context(), "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)", name).Scan(&exists); err != nil {
+	exists, err := queryDatabaseExists(t.Context(), conn, name)
+	if err != nil {
 		t.Fatalf("check database existence: %v", err)
 	}
 	return exists
+}
+
+// queryDatabaseExists reads pg_database by the exact database name and returns
+// the query error to the caller, so that a test can choose its own context.
+func queryDatabaseExists(ctx context.Context, conn *pgx.Conn, name string) (bool, error) {
+	var exists bool
+	err := conn.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM pg_database WHERE datname = $1)", name).Scan(&exists)
+	return exists, err
 }
 
 // dropLeakedDatabase is the leak guard of a Postgres-backed test. It drops the
@@ -184,23 +193,70 @@ func TestPostgresCleanupWaitsForCreatorSession(t *testing.T) {
 }
 
 // TestPostgresFixtureCreatesAndDropsDatabase covers the unchanged success path
-// against a real server.
+// against a real server. A parent-owned observer session on the admin URL
+// reads pg_database, so the final check does not depend on whether a new
+// connection to the generated database fails.
 func TestPostgresFixtureCreatesAndDropsDatabase(t *testing.T) {
 	f := Fixture{EnvVar: postgresTestEnvVar, NamePrefix: "dbfixture_ok_"}
-	f.AdminURL(t) // Skips without a server.
+	admin := f.AdminURL(t) // Skips without a server.
 
-	var child string
-	t.Run("fixture", func(t *testing.T) {
-		child = f.NewEmptyURL(t)
+	// Parse the pool options without sending them as Postgres session settings.
+	cfg, err := pgxpool.ParseConfig(admin)
+	if err != nil {
+		t.Fatalf("parse %s: invalid database configuration", postgresTestEnvVar)
+	}
+	connectCtx, cancelConnect := context.WithTimeout(t.Context(), setupTimeout)
+	defer cancelConnect()
+	observer, err := pgx.ConnectConfig(connectCtx, cfg.ConnConfig)
+	if err != nil {
+		t.Fatal("connect observer session failed")
+	}
+	// Cleanups run last-in first-out: the leak guard below runs while the
+	// observer session is still open, and this registration closes it after.
+	t.Cleanup(func() { _ = observer.Close(context.Background()) })
+	var name string
+	t.Cleanup(func() {
+		if name != "" {
+			dropLeakedDatabase(t, observer, name)
+		}
+	})
+
+	ok := t.Run("fixture", func(t *testing.T) {
+		child := f.NewEmptyURL(t)
 		conn, err := Connect(t.Context(), child)
 		if err != nil {
 			t.Fatal("connect to generated database failed")
 		}
-		_ = conn.Close(t.Context())
+		defer func() { _ = conn.Close(t.Context()) }()
+		var current string
+		if err := conn.QueryRow(t.Context(), "SELECT current_database()").Scan(&current); err != nil {
+			t.Fatalf("read the generated database name: %v", err)
+		}
+		name = current
+		exists, err := queryDatabaseExists(t.Context(), observer, name)
+		if err != nil {
+			t.Fatalf("observer could not look up the generated database: %v", err)
+		}
+		if !exists {
+			t.Fatal("observer does not see the generated database while the test runs")
+		}
 	})
+	if !ok {
+		t.Fatal("fixture subtest failed")
+	}
+	if name == "" {
+		t.Fatal("fixture subtest did not report the generated database name")
+	}
 
-	if conn, err := Connect(t.Context(), child); err == nil {
-		_ = conn.Close(t.Context())
-		t.Fatal("generated database still accepts connections after the test cleanup")
+	// The subtest cleanup has returned. Use a fresh context: the context of the
+	// parent test is still valid, but the check must not depend on it.
+	ctx, cancel := context.WithTimeout(context.Background(), cleanupTimeout)
+	defer cancel()
+	exists, err := queryDatabaseExists(ctx, observer, name)
+	if err != nil {
+		t.Fatalf("observer could not look up the generated database after the test cleanup: %v", err)
+	}
+	if exists {
+		t.Fatal("generated database is still listed in pg_database after the test cleanup")
 	}
 }
