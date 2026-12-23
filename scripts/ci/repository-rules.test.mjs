@@ -478,7 +478,7 @@ test("headings inside backtick and tilde code fences are not anchors", () => {
     // An item without content ends at a blank line.
     ["- \n\n  ~~~\n## In\n", []],
     // A setext underline ends the paragraph before indented code.
-    ['Title\n-\n    <a name="in"></a>\n## Out\n', ["out"]],
+    ['Title\n-\n    <a name="in"></a>\n## Out\n', ["title", "out"]],
     // List items and blockquotes nest in either order.
     ['- > ```html\n  > <a name="in"></a>\n  > ```\n## Out\n', ["out"]],
     ['> - > ~~~\n>   > <a name="in"></a>\n## Out\n', ["out"]],
@@ -611,6 +611,66 @@ test("a link to a heading with a link uses the link text", (t) => {
         .map((problem) => problem.message),
       expected,
       `${heading} #${fragment}`,
+    );
+  }
+});
+
+test("setext headings define anchors", () => {
+  for (const [markdown, expected] of [
+    ["Setup\n-----\n", ["setup"]],
+    ["Setup\n=====\n", ["setup"]],
+    ["  Setup  \n   -  \n", ["setup"]],
+    ["Setup\r\n---\r\n", ["setup"]],
+    // GitHub drops the line breaks of a heading from its anchor.
+    ["Foo\nbar\n---\n", ["foobar"]],
+    ["C#\n--\nFoo ###\n---\n", ["c", "foo-"]],
+    ["[Foo](x.md) `b`\n===\n", ["foo-b"]],
+    // Duplicates are numbered in document order with ATX headings.
+    ["## A\n\nA\n---\n\n## A\n", ["a", "a-1", "a-2"]],
+    ['<a name="custom"></a>\nSetup\n---\n', ["setup", "custom"]],
+    ["[r]: x.md\nSetup\n---\n", ["setup"]],
+    ["a | b\n---\n", ["a--b"]],
+    ["---\ntitle: a\n---\n\nSetup\n---\n", ["setup"]],
+    ["---\n\nSetup\n---\n", ["setup"]],
+    ["---\ntitle: a\n---\n", []],
+    ["text\n\n---\n", []],
+    ["text\n***\n", []],
+    ["text\n- - -\n", []],
+    ["- item\n---\n", []],
+    ["- item\ntext\n===\n", []],
+    ["> quote\n---\n", []],
+    ["> quote\ntext\n===\n", []],
+    ["| a |\n| - |\n| b |\n---\n", []],
+    ["a | b\n--|--\n1 | 2\n---\n", []],
+    ["[^1]: note\ntext\n---\n", []],
+    ["[r]: x.md\n---\n", []],
+    ["```md\ntext\n---\n```\n~~~\ntext\n===\n~~~\n", []],
+    ["text\n```\n```\n---\n", []],
+    ["    text\n---\n", []],
+    ["<div>\ntext\n---\n</div>\n", []],
+    ["## text\n---\n", ["text"]],
+  ]) {
+    assert.deepEqual([...markdownAnchors(markdown)], expected, markdown);
+  }
+});
+
+test("a link to a setext heading needs that heading", (t) => {
+  for (const [body, expected] of [
+    ["Setup\n-----\n", []],
+    ["Setup\n=====\n", []],
+    ["Other\n-----\n", ["link target b.md#setup has no such heading"]],
+  ]) {
+    const root = fixture(t, {
+      "docs/README.md": `${baseFiles["docs/README.md"]}\n[a](repository-a.md) [b](b.md)\n`,
+      "docs/repository-a.md": "[x](b.md#setup)\n",
+      "docs/b.md": body,
+    });
+    assert.deepEqual(
+      verifyRepositoryRules(root)
+        .filter((problem) => problem.rule === RuleKind.MarkdownLink)
+        .map((problem) => problem.message),
+      expected,
+      body,
     );
   }
 });
