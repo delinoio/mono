@@ -84,63 +84,155 @@ func TestRunSlowPollDoesNotDelayMaintenance(t *testing.T) {
 	}
 }
 
+// TestRunOverdueStatusPollRunsOnce holds the first poll across three Poll
+// intervals while the instance keeps the lease. After the release, exactly one
+// follow-up poll starts, even though three intervals elapsed. The next poll
+// is due one full interval after the follow-up started. The test controls the
+// clock and the poll timer, so a worker that queued one poll for each missed
+// interval makes the exact-count checks fail.
+func TestRunOverdueStatusPollRunsOnce(t *testing.T) {
+	t.Parallel()
+	const (
+		poll = 200 * time.Millisecond
+		tick = 50 * time.Millisecond
+		// noPollWait is the real time that a check waits to see that no
+		// poll arrives. A queued poll that runs on its own goroutine is the
+		// only case that needs it. The timer resets already prove that the
+		// worker started no poll before it went idle.
+		noPollWait = 100 * time.Millisecond
+	)
+	base := time.Date(2026, 11, 7, 9, 0, 0, 0, time.UTC)
+	f := newStatusFixture(t, base)
+	closed := make(chan struct{})
+	client := &blockingPolls{UsageServiceClient: f.fake.Client(), called: make(chan struct{}), release: make(chan struct{}, 1), closed: closed}
+	timer := &fakeReportTimer{fire: make(chan time.Time, 1), resets: make(chan time.Duration, 1)}
+	cadence := &clock{}
+	cadence.Set(base)
+	timing := billing.DefaultStatusTiming()
+	timing.Poll, timing.Tick = poll, tick
+	statuses := billing.NewStatuses(billing.StatusOptions{
+		DB: f.db, Logger: f.logger, Client: client, Timing: &timing,
+		// The instance holds the lease of one epoch during the whole test.
+		Ownership: func() (uint64, bool) { return 0, true },
+	})
+	billing.SetRunSeamsForTest(statuses, cadence.Now, func(time.Duration) billing.TestStatusPollTimer {
+		return timer
+	})
+	startStatusRunWithTimer(t, statuses, timer)
+	t.Cleanup(func() { close(closed) })
+
+	// idle waits until the worker goes idle on its timer and returns the
+	// delay it asked for. The worker reaches the timer only after it
+	// finished every poll that it dispatched, so a poll request first fails
+	// the test.
+	idle := func(what string) time.Duration {
+		t.Helper()
+		select {
+		case <-client.called:
+			t.Fatalf("a poll started before the worker went idle: %s", what)
+		case d := <-timer.resets:
+			return d
+		case <-time.After(statusWorkerTimeout):
+			t.Fatalf("timed out waiting for the poll timer reset: %s", what)
+		}
+		return 0
+	}
+	noPoll := func(what string) {
+		t.Helper()
+		select {
+		case <-client.called:
+			t.Fatalf("an unexpected poll request: %s", what)
+		case d := <-timer.resets:
+			t.Fatalf("the worker went idle (timer delay %v) while it should be polling: %s", d, what)
+		case <-time.After(noPollWait):
+		}
+	}
+
+	receive(t, client.called, "the first poll")
+	first := cadence.Now()
+	if !first.Equal(base) {
+		t.Fatalf("first poll started at %v, want %v", first, base)
+	}
+	// The first poll takes three intervals. No other poll can reach Accounts
+	// while it holds the lease, and the worker cannot reach its timer.
+	cadence.Advance(3 * poll)
+	noPoll("while the first poll was active")
+	client.release <- struct{}{}
+
+	// Three intervals are overdue and the worker starts one poll for them.
+	receive(t, client.called, "the overdue follow-up poll")
+	followUp := cadence.Now()
+	if want := base.Add(3 * poll); !followUp.Equal(want) {
+		t.Fatalf("follow-up poll started at %v, want %v", followUp, want)
+	}
+	// The follow-up is slow too. The next poll is due one interval after its
+	// start, not after its end.
+	cadence.Advance(tick)
+	client.release <- struct{}{}
+
+	deadline := followUp.Add(poll)
+	for cadence.Now().Before(deadline) {
+		want := min(tick, deadline.Sub(cadence.Now()))
+		if got := idle("after the follow-up poll or a timer tick"); got != want {
+			t.Fatalf("poll timer delay at %v = %v, want %v", cadence.Now(), got, want)
+		}
+		cadence.Advance(want)
+		timer.Fire(t)
+	}
+
+	receive(t, client.called, "the poll one interval after the follow-up")
+	if got := cadence.Now(); !got.Equal(deadline) {
+		t.Fatalf("next poll started at %v, want %v", got, deadline)
+	}
+	client.release <- struct{}{}
+	// Only one poll starts for the due interval. Then the worker waits for
+	// the interval after it.
+	if got, want := idle("after the next poll"), tick; got != want {
+		t.Fatalf("poll timer delay after the next poll = %v, want %v", got, want)
+	}
+	noPoll("after the next poll finished")
+}
+
 func TestRunSlowPollIsSingleFlight(t *testing.T) {
 	t.Parallel()
 	const tick = 20 * time.Millisecond
-	for _, tc := range []struct {
-		name string
-		poll time.Duration
-		kick bool
-	}{
-		{name: "overdue interval", poll: 100 * time.Millisecond},
-		{name: "kicks across lease loss", poll: time.Hour, kick: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newStatusFixture(t, time.Date(2026, 11, 7, 9, 0, 0, 0, time.UTC))
-			gate := f.fake.Hold(accountstest.MethodListBillingStatusChanges)
-			var held atomic.Bool
-			held.Store(true)
-			timing := billing.DefaultStatusTiming()
-			timing.Tick, timing.Poll = tick, tc.poll
-			statuses, _ := f.runStatuses(t, timing, f.fake.Client(), func() (uint64, bool) { return 0, held.Load() }, gate)
-			eventually(t, "the first poll at the Accounts endpoint", func() bool { return len(gate.Entered) == 1 })
+	// The overdue-interval case has its own fake-clock test,
+	// TestRunOverdueStatusPollRunsOnce.
+	t.Run("kicks across lease loss", func(t *testing.T) {
+		f := newStatusFixture(t, time.Date(2026, 11, 7, 9, 0, 0, 0, time.UTC))
+		gate := f.fake.Hold(accountstest.MethodListBillingStatusChanges)
+		var held atomic.Bool
+		held.Store(true)
+		timing := billing.DefaultStatusTiming()
+		timing.Tick, timing.Poll = tick, time.Hour
+		statuses, _ := f.runStatuses(t, timing, f.fake.Client(), func() (uint64, bool) { return 0, held.Load() }, gate)
+		eventually(t, "the first poll at the Accounts endpoint", func() bool { return len(gate.Entered) == 1 })
 
-			if tc.kick {
-				for range 5 {
-					statuses.KickPoll()
-					time.Sleep(tick)
-				}
-			} else {
-				time.Sleep(3 * tc.poll)
-			}
-			polls := func() int { return f.fake.Calls(accountstest.MethodListBillingStatusChanges) }
-			if got := polls(); got != 1 {
-				t.Fatalf("poll requests while the first was still active = %d, want 1", got)
-			}
-			if tc.kick {
-				held.Store(false)
-			}
-			gate.Release()
+		for range 5 {
+			statuses.KickPoll()
+			time.Sleep(tick)
+		}
+		polls := func() int { return f.fake.Calls(accountstest.MethodListBillingStatusChanges) }
+		if got := polls(); got != 1 {
+			t.Fatalf("poll requests while the first was still active = %d, want 1", got)
+		}
+		held.Store(false)
+		gate.Release()
 
-			if tc.kick {
-				eventually(t, "the finished first poll", func() bool {
-					return strings.Contains(f.logText(), `"msg":"billing_status_polled"`)
-				})
-				time.Sleep(5 * tick)
-				if got := polls(); got != 1 {
-					t.Fatalf("poll requests without the lease = %d, want 1", got)
-				}
-				held.Store(true)
-				eventually(t, "the coalesced follow-up after reacquiring the lease", func() bool { return polls() == 2 })
-				time.Sleep(5 * tick)
-				if got := polls(); got != 2 {
-					t.Fatalf("poll requests after multiple kicks = %d, want 2", got)
-				}
-			} else {
-				eventually(t, "the next interval poll after release", func() bool { return polls() >= 2 })
-			}
+		eventually(t, "the finished first poll", func() bool {
+			return strings.Contains(f.logText(), `"msg":"billing_status_polled"`)
 		})
-	}
+		time.Sleep(5 * tick)
+		if got := polls(); got != 1 {
+			t.Fatalf("poll requests without the lease = %d, want 1", got)
+		}
+		held.Store(true)
+		eventually(t, "the coalesced follow-up after reacquiring the lease", func() bool { return polls() == 2 })
+		time.Sleep(5 * tick)
+		if got := polls(); got != 2 {
+			t.Fatalf("poll requests after multiple kicks = %d, want 2", got)
+		}
+	})
 }
 
 // cancelingPollClient waits for the test to let a canceled poll exit.
