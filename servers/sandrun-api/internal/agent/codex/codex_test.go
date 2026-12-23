@@ -235,12 +235,13 @@ func TestInstallScript(t *testing.T) {
 		"node 14, no download": {
 			stubs: map[string]string{
 				"node": "echo 14", "npm": npm, "curl": "echo 'stub download failed'; exit 22", "tar": "exit 1",
+				"sha256sum": "exit 7",
 			},
 			hostTools: downloadTools, code: 12, output: "stub download failed\n",
 		},
 		"no node, no tar": {code: 11},
 		"no node, no downloader": {
-			stubs: map[string]string{"tar": "exit 1"}, hostTools: downloadTools, code: 10,
+			stubs: map[string]string{"tar": "exit 1", "sha256sum": "exit 7"}, hostTools: downloadTools, code: 10,
 		},
 		// The downloaded Node.js comes before Node.js 14 on PATH. The curl stub writes a marker at its -o path.
 		// The sha256sum and tar stubs pass only when the archive path they receive holds that marker, so the
