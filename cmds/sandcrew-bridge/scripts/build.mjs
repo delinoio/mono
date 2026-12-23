@@ -9,24 +9,28 @@
 // build` of the CI workspace jobs does not cross-compile release binaries that
 // no pull request check uses.
 //
-// A build holds an exclusive lock on its output directory (the sibling
-// directory <out>.lock) from before it touches the output until it finishes. A
-// second build of the same output directory fails at once with a diagnostic and
+// A build holds an exclusive lock on the real directory that it writes (the
+// sibling directory <out>.lock, with symbolic links resolved) from before it
+// touches the output until it finishes. A second build of that directory, or of
+// a directory that contains it or is inside it, fails with a diagnostic and
 // leaves the output untouched, so the output never mixes binaries of two
-// invocations. Builds of different output directories do not interact.
+// invocations. Builds of disjoint output directories do not block each other.
 //
 // Usage: node scripts/build.mjs [--out <dir>] [--version <v>] [--commit <sha>]
 // SANDCREW_BRIDGE_VERSION and SANDCREW_BRIDGE_COMMIT are the defaults of
 // --version and --commit.
 import { execFileSync } from "node:child_process";
 import {
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const packageDir = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -169,22 +173,111 @@ function lockOwner(lock) {
   }
 }
 
+// Returns the directory that writes to path reach: every symbolic link is
+// resolved, also one whose target does not exist yet, and missing components are
+// kept.
+function realPath(path) {
+  try {
+    return realpathSync(path);
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+  }
+  const parent = dirname(path);
+  if (parent === path) return path;
+  const candidate = join(realPath(parent), basename(path));
+  let target;
+  try {
+    target = readlinkSync(candidate);
+  } catch (error) {
+    // ENOENT: the component is missing. EINVAL: it is not a link.
+    if (error.code === "ENOENT" || error.code === "EINVAL") return candidate;
+    throw error;
+  }
+  return realPath(resolve(dirname(candidate), target));
+}
+
+// Returns the directory whose tree a build changes. A build that clears its
+// output replaces a link in the last component instead of following it.
+function outputRoot(out, { clearsOutput = false } = {}) {
+  return clearsOutput
+    ? join(realPath(dirname(out)), basename(out))
+    : realPath(out);
+}
+
+// A build lock is a directory that is empty until its owner file is written, and
+// holds only that file afterwards. Other `.lock` entries are not build locks.
+function isBuildLock(path) {
+  try {
+    return readdirSync(path).every((name) => name === "owner.json");
+  } catch (error) {
+    if (error.code === "ENOENT" || error.code === "ENOTDIR") return false;
+    throw error;
+  }
+}
+
+// Returns the lock of a build whose output directory contains root.
+function findLockAbove(root) {
+  for (let dir = dirname(root); dir !== dirname(dir); dir = dirname(dir)) {
+    if (isBuildLock(`${dir}.lock`)) return `${dir}.lock`;
+  }
+  return undefined;
+}
+
+// Returns the lock of a build whose output directory is inside dir. It does not
+// follow links, because clearing dir does not follow them either.
+function findLockBelow(dir) {
+  let entries;
+  try {
+    if (!lstatSync(dir).isDirectory()) return undefined;
+    entries = readdirSync(dir, { withFileTypes: true });
+  } catch (error) {
+    if (error.code === "ENOENT") return undefined;
+    throw error;
+  }
+  for (const entry of entries) {
+    if (!entry.isDirectory()) continue;
+    const child = join(dir, entry.name);
+    if (entry.name.endsWith(".lock") && isBuildLock(child)) return child;
+    const found = findLockBelow(child);
+    if (found) return found;
+  }
+  return undefined;
+}
+
+function lockedError(subject, lock) {
+  return new Error(
+    `build: ${subject} (lock ${lock}).${lockOwner(lock)} Wait for it to finish, or build into another directory with --out. If no build is running, delete ${lock} and retry.`,
+  );
+}
+
 // Takes the exclusive build lock of an output directory and returns a function
 // that releases it. mkdir without recursion is an atomic exclusive create on
-// Linux, macOS and Windows, so exactly one of several overlapping builds wins.
+// Linux, macOS and Windows, so exactly one of several overlapping builds of one
+// directory wins. For nested directories, every build creates its own lock first
+// and then looks for the locks of the others, so at least one of two overlapping
+// builds sees the other; both can fail when they start at the same moment.
+// clearsOutput is for a build that removes the whole output tree, which must
+// also not run while another build writes inside it.
 // A lock left behind by a killed build is not removed automatically, because
 // deciding that an owner is dead cannot be made race free without an OS file
 // lock; the diagnostic names the directory to delete.
-export function acquireBuildLock(out) {
-  const lock = `${out}.lock`;
+export function acquireBuildLock(out, { clearsOutput = false } = {}) {
+  const root = outputRoot(out, { clearsOutput });
+  const lock = `${root}.lock`;
+  const overlap = `another build is in progress in a directory that overlaps ${root}`;
+  const refuseLockAbove = () => {
+    const above = findLockAbove(root);
+    if (above) throw lockedError(overlap, above);
+  };
+  // Check before the first write too: the lock and its parent directories would
+  // otherwise appear inside the output of the outer build.
+  refuseLockAbove();
   mkdirSync(dirname(lock), { recursive: true });
   try {
     mkdirSync(lock);
   } catch (error) {
     if (error.code === "EEXIST") {
-      throw new Error(
-        `build: another build of ${out} is in progress (lock ${lock}).${lockOwner(lock)} Wait for it to finish, or build into another directory with --out. If no build is running, delete ${lock} and retry.`,
-      );
+      throw lockedError(`another build of ${root} is in progress`, lock);
     }
     throw error;
   }
@@ -194,6 +287,9 @@ export function acquireBuildLock(out) {
       join(lock, "owner.json"),
       JSON.stringify({ pid: process.pid }),
     );
+    refuseLockAbove();
+    const below = clearsOutput ? findLockBelow(root) : undefined;
+    if (below) throw lockedError(overlap, below);
   } catch (error) {
     release();
     throw error;
@@ -205,15 +301,19 @@ function main() {
   const options = parseArgs(process.argv.slice(2), process.env);
   requireMatchingNodeVersion();
   if (options.commit === "") options.commit = headCommit();
-  const release = acquireBuildLock(options.out);
+  const clearsOutput = !options.customOut;
+  // Write through the locked path, so that a link on the way to the output can
+  // be removed by another build without redirecting this one.
+  const out = outputRoot(options.out, { clearsOutput });
+  const release = acquireBuildLock(out, { clearsOutput });
   try {
     if (options.customOut) {
       requireEmptyOutputDirectory(options.out);
-      mkdirSync(options.out, { recursive: true });
+      mkdirSync(out, { recursive: true });
     } else {
-      rmSync(options.out, { recursive: true, force: true });
+      rmSync(out, { recursive: true, force: true });
     }
-    for (const step of buildPlan(options)) {
+    for (const step of buildPlan({ ...options, out })) {
       // A concurrent custom build must not reuse a target directory.
       mkdirSync(dirname(step.output), { recursive: !options.customOut });
       console.log(
