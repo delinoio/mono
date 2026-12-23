@@ -306,6 +306,17 @@ func (a *app) parseUntil(fs *flag.FlagSet, args []string, stopAfter int) ([]stri
 		if err != nil {
 			if errors.Is(err, flag.ErrHelp) {
 				if strictHelp {
+					// The flag package treats the unregistered help flag as
+					// a valueless trigger and drops an attached value such as
+					// "--help=bogus". The help flag takes no value, so reject
+					// any attached value, also a valid boolean, before it
+					// can request help.
+					if consumed := args[:len(args)-len(rest)]; len(consumed) > 0 {
+						token := consumed[len(consumed)-1]
+						if _, value, hasValue := strings.Cut(token, "="); hasValue {
+							return nil, false, usageErr("%s: help flag takes no value, got %q", fs.Name(), value)
+						}
+					}
 					// The flag package stops at the help flag and leaves
 					// the tokens after it in fs.Args(). Keep parsing them
 					// and print the usage after all of them are validated.
