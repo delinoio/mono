@@ -408,3 +408,204 @@ describe("sandboxes page when the server rejects the Show more token", () => {
     );
   }
 });
+
+/** What a token of `cyclingTransport` returns: which mock page, and the next token. */
+interface TokenReply {
+  page: number;
+  next: string;
+}
+
+/**
+ * Serves a chain of three pages (50, 50 and 1 sandboxes) with continuation
+ * tokens that the test chooses, as a server that repeats a token on a
+ * successful response. `state.replies` maps each token to the page it reads
+ * and the next token it returns; an empty `next` ends the list. While
+ * `state.failToken` is set, a request with that token fails with
+ * `Unavailable`.
+ */
+function cyclingTransport(replies: Record<string, TokenReply>) {
+  const mock = createMockTransport({ extraSandboxes: 98 });
+  const state = {
+    tokens: [] as string[],
+    replies,
+    failToken: null as string | null,
+  };
+  // The mock token that starts each page, learned while the pages load in order.
+  const mockTokens = [""];
+  const transport: Transport = {
+    ...mock,
+    async unary(m, signal, timeout, header, input, contextValues) {
+      if (m.name !== "ListSandboxes") {
+        return mock.unary(m, signal, timeout, header, input, contextValues);
+      }
+      const request = input as typeof input & { pageToken: string };
+      state.tokens.push(request.pageToken);
+      if (request.pageToken === state.failToken) {
+        throw new ConnectError("the page failed", Code.Unavailable);
+      }
+      const reply = state.replies[request.pageToken];
+      if (reply === undefined) {
+        throw new ConnectError("unknown page token", Code.InvalidArgument);
+      }
+      const response = await mock.unary(
+        m,
+        signal,
+        timeout,
+        header,
+        {
+          ...request,
+          pageToken: mockTokens[reply.page] ?? "",
+        },
+        contextValues,
+      );
+      const message = response.message as ListSandboxesResponse;
+      mockTokens[reply.page + 1] = message.nextPageToken;
+      message.nextPageToken = reply.next;
+      return response;
+    },
+  };
+  return { transport, state };
+}
+
+/** Clicks Show more once the button is on the page. */
+async function clickShowMore() {
+  const more = await screen.findByRole("button", { name: "Show more" }, WAIT);
+  await act(async () => {
+    fireEvent.click(more);
+  });
+}
+
+describe("sandboxes page when a successful page repeats a used token", () => {
+  const cycles: Array<{
+    name: string;
+    replies: Record<string, TokenReply>;
+    shows: number;
+    requests: string[];
+    extraClicks: number;
+  }> = [
+    {
+      name: "A to A",
+      replies: {
+        "": { page: 0, next: "A" },
+        A: { page: 1, next: "A" },
+      },
+      shows: 100,
+      requests: ["", "A"],
+      // The second page already repeats A.
+      extraClicks: 0,
+    },
+    {
+      name: "A to B to A",
+      replies: {
+        "": { page: 0, next: "A" },
+        A: { page: 1, next: "B" },
+        B: { page: 2, next: "A" },
+      },
+      shows: 101,
+      requests: ["", "A", "B"],
+      // B is new, so Show more stays until the page that returns A.
+      extraClicks: 1,
+    },
+  ];
+
+  for (const cycle of cycles) {
+    test(
+      `stops on ${cycle.name} and restarts from the first page on Try again`,
+      async () => {
+        const { transport, state } = cyclingTransport(cycle.replies);
+        renderConsole(`/orgs/${MOCK_IDS.acme}/sandboxes`, { transport });
+        await clickShowMore();
+        await waitFor(() => expect(state.tokens).toHaveLength(2), WAIT);
+        if (cycle.extraClicks > 0) {
+          await waitFor(() => expect(rows()).toHaveLength(100), WAIT);
+          expect(notices()).toHaveLength(0);
+          await clickShowMore();
+        }
+        await waitFor(() => expect(notices()).toHaveLength(1), WAIT);
+        expect(state.tokens).toEqual(cycle.requests);
+        // Each received row shows once, and the used token is not offered.
+        expect(rows()).toHaveLength(cycle.shows);
+        expect(new Set([...rows()].map((row) => row.textContent)).size).toBe(
+          cycle.shows,
+        );
+        expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+
+        // Neither a refetch trigger nor time replays the cycle.
+        await act(async () => {
+          window.dispatchEvent(new Event("focus"));
+          window.dispatchEvent(new Event("online"));
+        });
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        expect(state.tokens).toEqual(cycle.requests);
+
+        // The server now returns a valid chain.
+        state.replies = {
+          "": { page: 0, next: "C" },
+          C: { page: 1, next: "" },
+        };
+        await act(async () => {
+          fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+        });
+        await waitFor(() => expect(notices()).toHaveLength(0), WAIT);
+        expect(state.tokens.slice(cycle.requests.length)).toEqual(["", "C"]);
+        expect(rows()).toHaveLength(100);
+        expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+      },
+      6 * WAIT.timeout + TEST_SETUP_MS,
+    );
+  }
+
+  test(
+    "still repeats a cycle that survives Try again without sending a used token twice in one chain",
+    async () => {
+      const { transport, state } = cyclingTransport({
+        "": { page: 0, next: "A" },
+        A: { page: 1, next: "A" },
+      });
+      renderConsole(`/orgs/${MOCK_IDS.acme}/sandboxes`, { transport });
+      await clickShowMore();
+      await waitFor(() => expect(notices()).toHaveLength(1), WAIT);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      });
+      await waitFor(() => expect(state.tokens).toHaveLength(4), WAIT);
+      await waitFor(() => expect(notices()).toHaveLength(1), WAIT);
+      expect(state.tokens).toEqual(["", "A", "", "A"]);
+      expect(rows()).toHaveLength(100);
+      expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+    },
+    5 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
+    "retries a transient failure with the same token and ends on an empty final token",
+    async () => {
+      const { transport, state } = cyclingTransport({
+        "": { page: 0, next: "A" },
+        A: { page: 1, next: "B" },
+        B: { page: 2, next: "" },
+      });
+      state.failToken = "A";
+      renderConsole(`/orgs/${MOCK_IDS.acme}/sandboxes`, { transport });
+      await clickShowMore();
+      await waitFor(() => expect(notices()).toHaveLength(1), WAIT);
+      expect(state.tokens).toEqual(["", "A"]);
+      expect(rows()).toHaveLength(50);
+
+      state.failToken = null;
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      });
+      await waitFor(() => expect(rows()).toHaveLength(100), WAIT);
+      expect(state.tokens).toEqual(["", "A", "A"]);
+      expect(notices()).toHaveLength(0);
+
+      await clickShowMore();
+      await waitFor(() => expect(rows()).toHaveLength(101), WAIT);
+      expect(state.tokens).toEqual(["", "A", "A", "B"]);
+      expect(notices()).toHaveLength(0);
+      expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+    },
+    5 * WAIT.timeout + TEST_SETUP_MS,
+  );
+});
