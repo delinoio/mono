@@ -1652,8 +1652,9 @@ function createMockTransportFor(
   // terminal sandbox keeps its stored state; otherwise the test hook may hold a
   // pending-delete DELETING first, and a sandbox on a device that is not ONLINE
   // then shows as UNREACHABLE with that underlying state as lastKnownState.
-  // It returns a copy and never changes the stored row, the allocation or the
-  // mutation handlers, which branch on the stored state.
+  // It returns a copy and never changes the stored row or the allocation.
+  // PauseSandbox, ResumeSandbox and CreateSnapshot reject a sandbox that this
+  // shows as UNREACHABLE; their other state checks use the stored state.
   const shownSandbox = (org: OrgState, s: Sandbox): Sandbox => {
     if (s.state === SandboxState.DELETED || s.state === SandboxState.FAILED)
       return s;
@@ -2504,7 +2505,7 @@ function createMockTransportFor(
       pauseSandbox(req) {
         const { org } = membership(req.organizationId);
         const s = findSandbox(org, req.sandboxId);
-        if (s.state === SandboxState.UNREACHABLE) {
+        if (shownSandbox(org, s).state === SandboxState.UNREACHABLE) {
           throw new ConnectError(
             "the sandbox's device is offline",
             Code.Unavailable,
@@ -2527,7 +2528,7 @@ function createMockTransportFor(
         const { org } = membership(req.organizationId);
         requireBillingAllowed(org);
         const s = findSandbox(org, req.sandboxId);
-        if (s.state === SandboxState.UNREACHABLE) {
+        if (shownSandbox(org, s).state === SandboxState.UNREACHABLE) {
           throw new ConnectError(
             "the sandbox's device is offline",
             Code.Unavailable,
@@ -2552,7 +2553,7 @@ function createMockTransportFor(
         const { org } = membership(req.organizationId);
         requireBillingAllowed(org);
         const s = findSandbox(org, req.sandboxId);
-        if (s.state === SandboxState.UNREACHABLE) {
+        if (shownSandbox(org, s).state === SandboxState.UNREACHABLE) {
           throw new ConnectError(
             "the sandbox's device is offline",
             Code.Unavailable,
