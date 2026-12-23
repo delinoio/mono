@@ -64,6 +64,8 @@ type Lease struct {
 	// expiry of the new ownership period: OnAcquire runs while the
 	// transition lock is held, and the expiry transition (and so OnLose)
 	// waits for it, so any I/O of OnAcquire must stop with its context.
+	// OnLose runs before the lease_lost log, so it does not wait for the log
+	// output.
 	OnAcquire func(ctx context.Context)
 	OnLose    func()
 
@@ -329,7 +331,7 @@ func lockLeaseName(ctx context.Context, tx pgx.Tx) error {
 
 // loseLocked ends the current ownership period. The caller holds
 // transitionMu and mu and has checked that the instance owns the lease;
-// loseLocked releases mu and runs the callback.
+// loseLocked releases mu, runs the callback and then logs the loss.
 func (l *Lease) loseLocked(reason string) {
 	l.held = false
 	l.period.cancel()
@@ -338,10 +340,14 @@ func (l *Lease) loseLocked(reason string) {
 	l.epoch++
 	l.acquired = make(chan struct{})
 	l.mu.Unlock()
-	l.Logger.Warn("lease_lost", slog.String("instance_id", l.InstanceID), slog.String("reason", reason))
+	// OnLose closes the agent channels. It runs before the log because the
+	// log call is synchronous and does not return while its output is
+	// blocked, and the channels of a former holder must not stay open for
+	// that time.
 	if l.OnLose != nil {
 		l.OnLose()
 	}
+	l.Logger.Warn("lease_lost", slog.String("instance_id", l.InstanceID), slog.String("reason", reason))
 }
 
 // lose ends the ownership period when there is one and reports whether it did.
