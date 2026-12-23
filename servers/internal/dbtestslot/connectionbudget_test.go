@@ -262,7 +262,7 @@ func TestOnlyProcessesThatHoldASlotKeepASession(t *testing.T) {
 	waitSessions(t, probe, holderName, 1)
 
 	// A round that takes no slot ends the session of the waiter.
-	if _, _, ok, err := waiter.tryLock(t.Context()); err != nil || ok {
+	if _, _, ok, err := waiter.tryLock(t.Context(), ""); err != nil || ok {
 		t.Fatalf("tryLock with the slot taken = ok %v, err %v; want no slot", ok, err)
 	}
 	if waiter.connected() {

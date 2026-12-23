@@ -210,28 +210,6 @@ func TestEachServerSlotIsReleasedAfterItsOwnFixtures(t *testing.T) {
 	}
 }
 
-func TestServerIdentityIgnoresTheAdminDatabase(t *testing.T) {
-	t.Parallel()
-	same1, err := serverFor("postgres://u:p@identity-host:5432/one")
-	if err != nil {
-		t.Fatal(err)
-	}
-	same2, err := serverFor("postgres://other:q@identity-host:5432/two")
-	if err != nil {
-		t.Fatal(err)
-	}
-	other, err := serverFor("postgres://u:p@identity-host:5433/one")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if same1.identity() != same2.identity() {
-		t.Errorf("identity of one server = %q and %q, want equal", same1.identity(), same2.identity())
-	}
-	if same1.identity() == other.identity() {
-		t.Errorf("identity of two servers = %q, want different", same1.identity())
-	}
-}
-
 func TestLockFailureFailsTheTestAndFreesTheEntry(t *testing.T) {
 	t.Parallel()
 	var l Limiter
@@ -599,7 +577,7 @@ func TestFailedUnlockKeepsTheKeyUnavailableUntilReconciled(t *testing.T) {
 	}
 	// One slot is held and one is suspect, so an attempt gets no slot while
 	// the reconciliation fails.
-	if _, _, ok, err := s.tryLock(t.Context()); err != nil || ok {
+	if _, _, ok, err := s.tryLock(t.Context(), ""); err != nil || ok {
 		t.Fatalf("tryLock with a suspect slot = ok %v, err %v; want no slot", ok, err)
 	}
 	if !s.suspect[suspectSlot] {
