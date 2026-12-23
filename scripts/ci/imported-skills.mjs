@@ -110,7 +110,8 @@ export function hashFile(path) {
 // valid UTF-8 sequences stay as they are, every other byte (and every ASCII
 // control character, which would break a one-line diagnostic) becomes `\xNN`.
 export function escapeInvalidUtf8(name) {
-  const decoder = new TextDecoder("utf-8", { fatal: true });
+  // Without `ignoreBOM`, the decoder drops every U+FEFF that it decodes.
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
   let escaped = "";
   let index = 0;
   while (index < name.length) {

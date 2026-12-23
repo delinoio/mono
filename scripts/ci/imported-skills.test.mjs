@@ -17,6 +17,7 @@ import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   buildManifest,
+  escapeInvalidUtf8,
   LockFile,
   ManifestFile,
   ManifestVersion,
@@ -971,6 +972,38 @@ test("the command line reports an invalid name and exits with status 1", (t) => 
   assert.match(
     result.stderr,
     /^imported_skills_problem kind=invalid-filename \.agents\/skills\/licensed\/bad-\\xff has a name/mu,
+  );
+  assert.match(result.stderr, /^imported_skills_failed problems=1$/mu);
+});
+
+test("the escaped form of an invalid name keeps every valid U+FEFF", () => {
+  const invalid = Buffer.from([0xff]);
+  const escape = (...parts) =>
+    escapeInvalidUtf8(Buffer.concat(parts.map((part) => Buffer.from(part))));
+  assert.equal(escape("dir\uFEFFname", invalid), "dir\uFEFFname\\xff");
+  assert.equal(escape("\uFEFFname", invalid), "\uFEFFname\\xff");
+  assert.equal(escape("name", invalid, "\uFEFF"), "name\\xff\uFEFF");
+  assert.equal(escape("a\uFEFF\uFEFFb", invalid), "a\uFEFF\uFEFFb\\xff");
+  assert.equal(escape("bad-", invalid), "bad-\\xff");
+  assert.equal(escape("a\n\x7F", invalid), "a\\x0a\\x7f\\xff");
+});
+
+test("the command line keeps U+FEFF in the name that it reports", (t) => {
+  const f = fixture(t);
+  const name = Buffer.concat([
+    Buffer.from("dir\uFEFFname"),
+    Buffer.from([0xff]),
+  ]);
+  if (!writeRawName(t, f, `${SkillsDirectory}/demo/rules`, name)) {
+    return;
+  }
+  const result = spawnSync(process.execPath, [script, "--root", f.root], {
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(
+    result.stderr,
+    /^imported_skills_problem kind=invalid-filename \.agents\/skills\/demo\/rules\/dir\uFEFFname\\xff has a name/mu,
   );
   assert.match(result.stderr, /^imported_skills_failed problems=1$/mu);
 });
