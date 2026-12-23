@@ -39,3 +39,9 @@ func verifyWriteReservationACL(dir int) error {
 	}
 	return nil
 }
+
+// renameNoReplaceAt renames an entry between two open directories and fails
+// when the new name already holds an entry. It never follows a symlink.
+func renameNoReplaceAt(fromDir int, from string, toDir int, to string) error {
+	return unix.RenameatxNp(fromDir, from, toDir, to, unix.RENAME_EXCL)
+}
