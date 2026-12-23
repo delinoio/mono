@@ -1265,10 +1265,15 @@ func TestNoteReadTimeout(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			o, _ := newTestObserver()
-			o.now = func() time.Time { return now }
+			clock := now
+			o.now = func() time.Time { return clock }
 			tc.setup(o)
 			if tc.deadline != 0 {
 				o.setReadDeadline(now.Add(tc.deadline))
+				// A timer fires only after its deadline, so the read timeout is
+				// reported once the clock passed the deadline. deadlineSetAt keeps
+				// the time of the setReadDeadline call.
+				clock = now.Add(max(tc.deadline, 0) + time.Second)
 			}
 			o.noteReadTimeout()
 			if o.timeoutPending != tc.wantPending {
@@ -1297,9 +1302,12 @@ func TestNoteReadTimeoutFourByteRule(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			o, _ := newTestObserver()
-			o.now = func() time.Time { return now }
+			clock := now
+			o.now = func() time.Time { return clock }
 			o.feed([]byte(tc.feed))
 			o.setReadDeadline(now.Add(time.Second))
+			// The timer fires after its deadline: advance the clock past it.
+			clock = now.Add(2 * time.Second)
 			o.noteReadTimeout()
 			if o.timeoutPending != tc.wantPending {
 				t.Errorf("timeoutPending = %v, want %v", o.timeoutPending, tc.wantPending)
