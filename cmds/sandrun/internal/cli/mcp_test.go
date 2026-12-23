@@ -192,6 +192,22 @@ func checkMCPListSessions(t *testing.T, ctx context.Context, cs *mcp.ClientSessi
 
 func startMCPCommand(t *testing.T, f *fixture) (context.Context, *mcp.ClientSession) {
 	t.Helper()
+	ctx, cs, _ := startMCPCommandExit(t, f)
+	return ctx, cs
+}
+
+// mcpExit reports how a sandrun mcp command that a test started ended.
+type mcpExit struct {
+	// done closes when the command returned.
+	done chan struct{}
+	// code is the exit status; read it after done closed.
+	code int
+}
+
+// startMCPCommandExit starts sandrun mcp like startMCPCommand and also returns
+// the exit report, for tests that end the client session and observe the exit.
+func startMCPCommandExit(t *testing.T, f *fixture) (context.Context, *mcp.ClientSession, *mcpExit) {
+	t.Helper()
 	serverT, clientT := mcp.NewInMemoryTransports()
 	old := mcpTransport
 	mcpTransport = func(Env) mcp.Transport { return serverT }
@@ -199,13 +215,13 @@ func startMCPCommand(t *testing.T, f *fixture) (context.Context, *mcp.ClientSess
 
 	var out, errb bytes.Buffer
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	done := make(chan int, 1)
+	exit := &mcpExit{done: make(chan struct{})}
 	t.Cleanup(func() {
 		cancel()
 		select {
-		case code := <-done:
-			if code != 0 {
-				t.Fatalf("sandrun mcp exited %d: %s", code, errb.String())
+		case <-exit.done:
+			if exit.code != 0 {
+				t.Fatalf("sandrun mcp exited %d: %s", exit.code, errb.String())
 			}
 		case <-time.After(5 * time.Second):
 			t.Fatal("sandrun mcp did not stop")
@@ -218,19 +234,20 @@ func startMCPCommand(t *testing.T, f *fixture) (context.Context, *mcp.ClientSess
 		}
 	})
 	go func() {
-		done <- Run(ctx, Env{
+		exit.code = Run(ctx, Env{
 			Args: []string{"mcp", "--org", f.org, "--pass-env", "NPM_TOKEN"}, Stdin: strings.NewReader(""), Stdout: &out, Stderr: &errb,
 			LookupEnv:  func(k string) (string, bool) { v, ok := f.env[k]; return v, ok },
 			HTTPClient: f.httpClient,
 			Getwd:      func() (string, error) { return f.wd, nil },
 		})
+		close(exit.done)
 	}()
 	cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(ctx, clientT, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cs.Close() })
-	return ctx, cs
+	return ctx, cs, exit
 }
 
 func checkMCPCommandUnauthenticated(t *testing.T, ctx context.Context, cs *mcp.ClientSession) string {

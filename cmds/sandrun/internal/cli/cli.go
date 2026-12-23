@@ -138,6 +138,10 @@ type app struct {
 	// invocation context here to keep the first credential read cancelable.
 	// It is nil until run sets it; invocationContext handles that case.
 	ctx context.Context
+	// publications tracks the refresh results that the MCP server has yet to
+	// store. It is nil outside sandrun mcp, where the process waits for each
+	// refresh itself.
+	publications *publicationGroup
 }
 
 // invocationContext returns the context of the running invocation, or the
