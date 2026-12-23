@@ -16,6 +16,7 @@
 package guestlisten
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net"
@@ -45,6 +46,14 @@ const DefaultVsockPort uint32 = 1024
 
 // vsockPortAny is VMADDR_PORT_ANY, which asks the kernel to choose a port.
 const vsockPortAny = 1<<32 - 1
+
+// The names of the private staging directory of listenLiteralAt and of the
+// socket in it. They are short because a unix socket address is short.
+const (
+	stagingDirPrefix    = "."
+	stagingDirRandomLen = 6
+	stagedSocketName    = "s"
+)
 
 // DefaultSpec is the listener of the guest helper inside a sandbox guest.
 var DefaultSpec = fmt.Sprintf("vsock://:%d", DefaultVsockPort)
@@ -165,17 +174,19 @@ func Listen(spec string) (net.Listener, error) {
 		if err := prepareUnixAddress(s.Address); err != nil {
 			return nil, err
 		}
-		bound, err := net.Listen("unix", s.Address)
-		if err != nil {
-			return nil, bindError(err)
+		if runtime.GOOS == "darwin" && strings.HasPrefix(s.Address, "@") {
+			return listenLiteralAt(s.Address)
 		}
-		l := unlinkingListener(bound, s.Address, runtime.GOOS)
+		bound, err := bindUnix(s.Address)
+		if err != nil {
+			return nil, err
+		}
 		if err := allowOwnerConnect(s.Address); err != nil {
-			// Close removes the socket file that this call bound.
-			_ = l.Close()
+			// The standard library removes the path that this call bound.
+			_ = bound.Close()
 			return nil, pathFreeError(ErrBindFailed, err)
 		}
-		return l, nil
+		return bound, nil
 	case SchemeTCP:
 		return net.Listen("tcp", s.Address)
 	}
@@ -187,6 +198,15 @@ func Listen(spec string) (net.Listener, error) {
 // on macOS such a name is a literal path.
 func isAbstractUnixAddress(address string) bool {
 	return (runtime.GOOS == "linux" || runtime.GOOS == "windows") && strings.HasPrefix(address, "@")
+}
+
+// bindUnix binds a unix listener at address and returns a path-free error.
+func bindUnix(address string) (*net.UnixListener, error) {
+	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: address, Net: "unix"})
+	if err != nil {
+		return nil, bindError(err)
+	}
+	return l, nil
 }
 
 // allowOwnerConnect adds the owner read and write bits to the socket file that
@@ -212,9 +232,92 @@ func allowOwnerConnect(address string) error {
 	return os.Chmod(address, info.Mode().Perm()|0o600)
 }
 
+// listenLiteralAt opens the listener of a literal "@" socket file of macOS and
+// proves which socket file is its own. A lookup of address after a bind cannot
+// prove that: another process can replace the entry in between, and Close would
+// then remove the socket of that process. The listener therefore binds in a new
+// 0700 directory with an unpredictable name next to address, records the
+// identity of the socket file there, and only then publishes it at address
+// with a hard link, which never replaces an existing entry. The caller holds
+// the path lock (lockUnixAddress).
+//
+// When the staging path does not fit in a unix socket address, the listener
+// binds address directly. It then cannot prove ownership, so Close leaves the
+// socket file, and the next start removes it as stale.
+func listenLiteralAt(address string) (net.Listener, error) {
+	// Keep the directory part byte for byte. filepath.Dir would clean it, and
+	// a cleaned ".." can name another directory behind a symlink.
+	dir := address[:strings.LastIndexByte(address, '/')+1] + stagingDirPrefix + rand.Text()[:stagingDirRandomLen]
+	staged := dir + "/" + stagedSocketName
+	if len(staged) >= len(syscall.RawSockaddrUnix{}.Path) {
+		l, err := bindUnix(address)
+		if err != nil {
+			return nil, err
+		}
+		if afterUnixBind != nil {
+			afterUnixBind()
+		}
+		if err := allowOwnerConnect(address); err != nil {
+			_ = l.Close()
+			return nil, pathFreeError(ErrBindFailed, err)
+		}
+		return unlinkingListener(l, address, "darwin", nil), nil
+	}
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		return nil, pathFreeError(ErrBindFailed, err)
+	}
+	// Removes the directory after its socket, which the defer below removes.
+	defer func() { _ = os.Remove(dir) }()
+	// The process umask can remove owner access from the new directory.
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return nil, pathFreeError(ErrBindFailed, err)
+	}
+	l, err := bindUnix(staged)
+	if err != nil {
+		return nil, err
+	}
+	// Close of the standard library would unlink the staged path, which is
+	// gone by then.
+	l.SetUnlinkOnClose(false)
+	defer func() { _ = os.Remove(staged) }()
+	info, err := publishSocket(staged, address)
+	if err != nil {
+		_ = l.Close()
+		return nil, err
+	}
+	if afterUnixBind != nil {
+		afterUnixBind()
+	}
+	return unlinkingListener(l, address, "darwin", info), nil
+}
+
+// publishSocket makes the socket file at staged reachable at address too and
+// returns its identity, which it reads before the publication. It never
+// replaces an entry at address.
+func publishSocket(staged, address string) (os.FileInfo, error) {
+	// The hard link shares the mode, so the published socket is connectable
+	// from its first moment.
+	if err := allowOwnerConnect(staged); err != nil {
+		return nil, pathFreeError(ErrBindFailed, err)
+	}
+	info, err := os.Lstat(staged)
+	if err != nil {
+		return nil, pathFreeError(ErrBindFailed, err)
+	}
+	if err := os.Link(staged, address); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			return nil, ErrAddressInUse
+		}
+		return nil, pathFreeError(ErrBindFailed, err)
+	}
+	return info, nil
+}
+
 // unlinkingListener returns the listener that Listen hands out for a bound
 // unix address. goos selects the platform; the parameter exists so that tests
-// cover both platform branches on any host.
+// cover both platform branches on any host. bound is the identity of the
+// socket file that the listener created at address, or nil when that is
+// unknown.
 //
 // Workaround for the standard library: UnixListener.Close never unlinks a
 // path that starts with "@", because Go reads such a path as a Linux abstract
@@ -224,21 +327,15 @@ func allowOwnerConnect(address string) error {
 // on Windows: the Go syscall package encodes a leading "@" as an abstract
 // (null-prefixed) address there too, so the bind creates no file named
 // "@name", and removing such a name could delete an unrelated entry. Remove
-// this wrapper when the standard library unlinks a literal "@" path on macOS.
-// Every other address keeps the listener of the standard library and its own
-// unlink.
-func unlinkingListener(l net.Listener, address, goos string) net.Listener {
+// this wrapper and listenLiteralAt when the standard library unlinks a literal
+// "@" path on macOS. Every other address keeps the listener of the standard
+// library and its own unlink.
+func unlinkingListener(l net.Listener, address, goos string, bound os.FileInfo) net.Listener {
 	unixListener, ok := l.(*net.UnixListener)
 	if !ok || goos != "darwin" || !strings.HasPrefix(address, "@") {
 		return l
 	}
-	// Record the identity of the bound entry, so that Close removes only
-	// that entry. When the lookup fails, Close leaves the path alone.
-	info, err := os.Lstat(address)
-	if err != nil || info.Mode().Type() != os.ModeSocket {
-		info = nil
-	}
-	return &literalAtListener{UnixListener: unixListener, path: address, bound: info, unlink: true}
+	return &literalAtListener{UnixListener: unixListener, path: address, bound: bound, unlink: true}
 }
 
 // literalAtListener is a unix listener on a socket file whose relative path
@@ -248,12 +345,18 @@ type literalAtListener struct {
 	*net.UnixListener
 	path string
 	// bound is the socket file that the bind created, or nil when its
-	// identity is unknown.
+	// identity is unknown. Close then removes nothing.
 	bound os.FileInfo
 
 	mu     sync.Mutex
 	unlink bool
 	done   bool
+}
+
+// Addr returns the published address. The embedded listener would report the
+// staging path that it bound.
+func (l *literalAtListener) Addr() net.Addr {
+	return &net.UnixAddr{Name: l.path, Net: "unix"}
 }
 
 // SetUnlinkOnClose sets whether Close removes the socket file, like
