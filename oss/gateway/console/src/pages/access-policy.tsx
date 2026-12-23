@@ -13,7 +13,13 @@ import {
   isZeroTime,
   redactValue,
 } from "../format";
-import { canOperate, execute, friendly, type Values } from "../operations";
+import {
+  canOperate,
+  execute,
+  friendly,
+  secretMask,
+  type Values,
+} from "../operations";
 import {
   Badge,
   EmptyState,
@@ -409,7 +415,7 @@ const guardToolLists = [
 function maskGuardPatterns(policy: Values): Values {
   return JSON.parse(
     JSON.stringify(policy, (key, item) =>
-      key === "Pattern" ? "••••••" : item,
+      key === "Pattern" ? secretMask : item,
     ),
   ) as Values;
 }
