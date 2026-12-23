@@ -223,6 +223,11 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
                   const models = asArray<string>(row.Models);
                   const providers = asArray<string>(row.Providers);
                   const grants = [...models, ...providers];
+                  // An omitted (null) list inherits the enclosing scope, but
+                  // an explicit empty list grants nothing.
+                  const grantsNothing = [row.Models, row.Providers].some(
+                    (list) => Array.isArray(list) && list.length === 0,
+                  );
                   const rotation = asRecord(row.Rotation);
                   const hasScheduledRotation = isRotationPending(rotation);
                   const parentRow = row.ParentID
@@ -300,6 +305,8 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
                       <td>
                         {state.revoked ? (
                           <span className="caption">—</span>
+                        ) : grantsNothing ? (
+                          <Badge tone={BadgeTone.Warning}>Grants nothing</Badge>
                         ) : grants.length === 0 ? (
                           <Badge>All aliases</Badge>
                         ) : (
@@ -797,17 +804,17 @@ export function PoliciesPage({
             <div className="kv-row">
               <dt>Max queue depth</dt>
               <dd className="tabular">
-                {typeof queue.MaxDepth === "number" && queue.MaxDepth > 0
-                  ? `${formatNumber(queue.MaxDepth)} requests`
+                {typeof queue.Depth === "number" && queue.Depth > 0
+                  ? `${formatNumber(queue.Depth)} requests`
                   : "Default"}
               </dd>
             </div>
             <div className="kv-row">
               <dt>Queue deadline</dt>
               <dd className="tabular">
-                {typeof queue.DeadlineSeconds === "number" &&
-                queue.DeadlineSeconds > 0
-                  ? `${queue.DeadlineSeconds} s`
+                {typeof queue.MaxWaitSeconds === "number" &&
+                queue.MaxWaitSeconds > 0
+                  ? `${queue.MaxWaitSeconds} s`
                   : "Default"}
               </dd>
             </div>

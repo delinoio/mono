@@ -157,6 +157,12 @@ type readManager struct {
 	// openHook runs between the first stat of the source path and the open
 	// of it; tests use it to swap the path deterministically.
 	openHook func()
+	// statSourceFile reads the metadata of the open source descriptor; nil
+	// means (*os.File).Stat. Tests replace it to fail the descriptor stat.
+	statSourceFile func(*os.File) (os.FileInfo, error)
+	// reflinkFile clones the source into the snapshot; nil means reflink.
+	// Tests replace it to take the reflink branch on any file system.
+	reflinkFile func(dst, src *os.File) error
 	// openSnapshot opens a snapshot file for reading chunks; nil means
 	// os.Open. Tests replace it to stall a chunk read.
 	openSnapshot func(path string) (snapshotFile, error)
@@ -300,8 +306,10 @@ func markerStateOf(active bool) byte {
 // file exists, the call removes the file it created, so that no marker outlives
 // a preparation that published nothing (a retry of the read_id would otherwise
 // fail with aborted although no snapshot was ever served). A marker that
-// predates the call is never removed. It performs file system calls: never call
-// it with m.mu held.
+// predates the call is never removed. A rollback whose removal fails is
+// recorded in m.pendingMarkers, so that the marker of an unpublished
+// preparation is not forgotten. It performs file system calls: never call it
+// with m.mu held.
 func (m *readManager) writeReadIDMarker(readID string, at time.Time, create, active bool) error {
 	if m.touchMarker != nil {
 		return m.touchMarker(m.readIDMarker(readID), at, create)
@@ -354,9 +362,12 @@ func (m *readManager) writeReadIDMarker(readID string, at time.Time, create, act
 		if m.markerOpsClosed() {
 			m.logger.Warn("keep read marker of a failed publication after close", "read_id", readID)
 		} else {
-			// Best effort: the failure is logged, and the marker of an
-			// unpublished preparation is not an expired read to retry.
-			_ = m.deleteReadIDMarker(readID)
+			// A removal that fails stays pending (see pendingMarkers), so that the
+			// next preparation of the read_id retries it and the sweep clears it
+			// even when no read comes. Otherwise the leftover marker would make
+			// that preparation fail with aborted, as if a snapshot had been served.
+			// The record exists before the caller sees the failure.
+			m.removeExpiredMarker(readID)
 		}
 	}
 	return err
@@ -505,10 +516,11 @@ func (m *readManager) deleteReadIDMarker(readID string) error {
 	return nil
 }
 
-// removeExpiredMarker deletes the marker of an expired readID and reports
-// whether it is gone. A failed removal is recorded in m.pendingMarkers, so that
-// a later sweep retries it. It performs file system calls: never call it with
-// m.mu held.
+// removeExpiredMarker deletes the marker of an expired readID, or the marker
+// that a failed publication of readID created (see writeReadIDMarker), and
+// reports whether it is gone. A failed removal is recorded in m.pendingMarkers,
+// so that a later sweep or preparation of the same read_id retries it. It
+// performs file system calls: never call it with m.mu held.
 func (m *readManager) removeExpiredMarker(readID string) bool {
 	err := m.deleteReadIDMarker(readID)
 	m.mu.Lock()
@@ -1020,7 +1032,17 @@ func (m *readManager) makeSnapshot(src, dst string) (kind SnapshotKind, size int
 	defer in.Close()
 	// The pathname may have been swapped between the stat and the open, so
 	// the descriptor that is copied must itself be the validated file.
-	if inInfo, err := in.Stat(); err != nil || !inInfo.Mode().IsRegular() || !os.SameFile(before, inInfo) {
+	// A descriptor that cannot be read for metadata is a file system failure,
+	// not a change of the file, unless the file is gone.
+	inInfo, statErr := m.statSourceDescriptor(in)
+	if statErr != nil {
+		if errors.Is(statErr, fs.ErrNotExist) {
+			return 0, 0, false, errorf(ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "read: file changed during the snapshot copy")
+		}
+		m.logSourceStatFailure("before_create", statErr)
+		return 0, 0, false, fsError("read", statErr)
+	}
+	if !inInfo.Mode().IsRegular() || !os.SameFile(before, inInfo) {
 		return 0, 0, false, errorf(ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "read: file changed during the snapshot copy")
 	}
 	// Reserve creation under mu. The registered worker owns dst and the
@@ -1059,12 +1081,21 @@ func (m *readManager) makeSnapshot(src, dst string) (kind SnapshotKind, size int
 		return 0, 0, true, errReadsClosed()
 	default:
 	}
-	if !m.forceCopy && reflink(out, in) == nil {
+	cloneFile := m.reflinkFile
+	if cloneFile == nil {
+		cloneFile = reflink
+	}
+	if !m.forceCopy && cloneFile(out, in) == nil {
 		st, err := out.Stat()
 		if err != nil {
 			return 0, 0, true, fsError("read snapshot", err)
 		}
-		if !sourceUnchanged(before, in, src) {
+		unchanged, statErr := m.sourceUnchanged(before, in, src)
+		if statErr != nil {
+			m.logSourceStatFailure("after_reflink", statErr)
+			return 0, 0, true, fsError("read", statErr)
+		}
+		if !unchanged {
 			return 0, 0, true, errorf(ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "read: file changed during the snapshot copy")
 		}
 		return SnapshotKindReflink, st.Size(), true, nil
@@ -1089,7 +1120,12 @@ func (m *readManager) makeSnapshot(src, dst string) (kind SnapshotKind, size int
 	if m.copyHook != nil {
 		m.copyHook()
 	}
-	if !sourceUnchanged(before, in, src) {
+	unchanged, statErr := m.sourceUnchanged(before, in, src)
+	if statErr != nil {
+		m.logSourceStatFailure("after_copy", statErr)
+		return 0, 0, true, fsError("read", statErr)
+	}
+	if !unchanged {
 		return 0, 0, true, errorf(ownsandv1.ErrorCode_ERROR_CODE_ABORTED, "read: file changed during the snapshot copy")
 	}
 	if n != before.Size() && !allowsSnapshotSizeMismatch(in, before.Size()) {
@@ -1098,24 +1134,43 @@ func (m *readManager) makeSnapshot(src, dst string) (kind SnapshotKind, size int
 	return SnapshotKindCopy, n, true, nil
 }
 
+// statSourceDescriptor reads the metadata of the open source descriptor.
+func (m *readManager) statSourceDescriptor(in *os.File) (os.FileInfo, error) {
+	if m.statSourceFile != nil {
+		return m.statSourceFile(in)
+	}
+	return in.Stat()
+}
+
+// logSourceStatFailure records a failed metadata read of the source
+// descriptor. The error is reduced to its reason: the helper never logs paths.
+func (m *readManager) logSourceStatFailure(stage string, err error) {
+	m.logger.Warn("read source descriptor stat failed", "stage", stage, "error", sanitizedError(err))
+}
+
 // sourceUnchanged reports whether both the open descriptor and the pathname
 // still identify the file that was validated before the copy, with the same
-// size and modification time.
-func sourceUnchanged(before os.FileInfo, in *os.File, src string) bool {
-	inInfo, err := in.Stat()
+// size and modification time. A descriptor stat that fails for a reason other
+// than a missing file is returned as an error, not as a change of the file.
+// A missing descriptor file and a failed pathname stat report false.
+func (m *readManager) sourceUnchanged(before os.FileInfo, in *os.File, src string) (bool, error) {
+	inInfo, err := m.statSourceDescriptor(in)
 	if err != nil {
-		return false
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		return false, err
 	}
 	pathInfo, err := statSource(src)
 	if err != nil {
-		return false
+		return false, nil
 	}
 	for _, after := range []os.FileInfo{inInfo, pathInfo} {
 		if !os.SameFile(before, after) || before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) {
-			return false
+			return false, nil
 		}
 	}
-	return true
+	return true, nil
 }
 
 // removeSnapshot performs a reserved removal. The caller sets removal.active,

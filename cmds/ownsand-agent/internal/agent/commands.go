@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"syscall"
 	"time"
@@ -412,9 +413,17 @@ func (a *Agent) importSnapshot(ctx context.Context, cmd *ownsandv1.ImportSnapsho
 	}
 	var total int64
 	for _, p := range cmd.GetParts() {
-		total += p.GetSizeBytes()
+		// A total outside int64 fits no disk, and a wrapped sum would pass the
+		// check below, so it is refused also when the free disk is unknown.
+		size := p.GetSizeBytes()
+		if size < 0 || size > math.MaxInt64-total {
+			a.logger.Warn("snapshot import refused for unrepresentable part sizes", "snapshot_id", snapshotID, "part_number", p.GetPartNumber(), "size_bytes", size)
+			return nil, &sandboxes.CommandError{Code: ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, Message: "snapshot part sizes are out of range"}
+		}
+		total += size
 	}
-	if free, err := a.opts.FreeDisk(); err == nil && free < 2*total {
+	// total > free/2 means free < 2*total, without a product that can wrap.
+	if free, err := a.opts.FreeDisk(); err == nil && total > free/2 {
 		return nil, &sandboxes.CommandError{Code: ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, Message: "free disk does not fit the snapshot import"}
 	}
 	dir, err := a.Sandboxes.ImportDir(snapshotID)

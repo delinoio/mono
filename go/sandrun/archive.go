@@ -255,6 +255,11 @@ func (e archiveExtractor) extractArchive(ctx context.Context, r io.Reader, dir s
 			}
 			targetIsSymlink := symlinks[target]
 			entry := archiveFileName{local: name, archive: hdr.Name}
+			if targetIsSymlink {
+				// The collision check skips a record whose type differs from the
+				// staged entry, so record what the link creates.
+				entry.modeType = fs.ModeSymlink
+			}
 			key := archiveIndexKey(name)
 			names := fileNames[key]
 			previous, err := checkArchiveNameCollision(root, entry, names)

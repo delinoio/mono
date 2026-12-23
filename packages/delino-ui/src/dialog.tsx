@@ -15,6 +15,8 @@ import { ButtonSize, ButtonVariant } from "./button.tsx";
 import { mergeClassName } from "./class-name.ts";
 import {
   getDialogAutoFocusTarget,
+  getFocusedElement,
+  isFocusHolder,
   PanelAutoFocus,
   PanelAutoFocusContext,
 } from "./panel-autofocus.ts";
@@ -99,7 +101,7 @@ function OpenerRecorder({
   openerRef: React.RefObject<Element | null>;
 }) {
   React.useLayoutEffect(() => {
-    openerRef.current = open ? document.activeElement : null;
+    openerRef.current = open ? getFocusedElement() : null;
   }, [open, openerRef]);
   return null;
 }
@@ -126,26 +128,19 @@ function DialogAutoFocusScope({
     // Children run their layout effects first, so the focus that React moved
     // is visible here. Remember that control for automatic initial focus, and
     // put focus back on the opener so that the SDK captures it as the element
-    // to return to when the dialog closes.
+    // to return to when the dialog closes. The panel can render into a
+    // same-origin iframe, so both readings look through iframe documents.
     nativeTargetRef.current = null;
     if (!open) {
       return;
     }
     const opener = openerRef.current;
-    const active = document.activeElement;
-    if (
-      !(active instanceof HTMLElement) ||
-      active === document.body ||
-      active === opener
-    ) {
+    const active = getFocusedElement();
+    if (!isFocusHolder(active) || active === opener) {
       return;
     }
     nativeTargetRef.current = active;
-    if (
-      opener instanceof HTMLElement &&
-      opener !== document.body &&
-      opener.isConnected
-    ) {
+    if (isFocusHolder(opener) && opener.isConnected) {
       opener.focus({ preventScroll: true });
     } else {
       active.blur();

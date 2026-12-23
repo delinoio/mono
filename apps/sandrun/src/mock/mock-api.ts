@@ -1075,13 +1075,10 @@ function activeRunnerPage(items: Runner[], req: PageRequest) {
   const size = listPageSize(req.pageSize);
   const prefix = "r1:";
   if (req.pageToken !== "") {
-    if (
-      !req.pageToken.startsWith(prefix) ||
-      req.pageToken.length === prefix.length
-    ) {
+    const boundary = req.pageToken.slice(prefix.length);
+    if (!req.pageToken.startsWith(prefix) || !isUuidV7(boundary)) {
       throw invalidPageToken();
     }
-    const boundary = req.pageToken.slice(prefix.length);
     items = items.filter((item) => item.runnerId > boundary);
   }
   items.sort((a, b) =>
