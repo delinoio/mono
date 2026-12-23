@@ -352,6 +352,36 @@ test("SPDX headers match the license zone", (t) => {
   ]);
 });
 
+test("Objective-C and C header files carry the license zone header", (t) => {
+  const directory = "cmds/ownsand-agent/internal/imagebuild";
+  const project =
+    "# Demo\n\n`apps/demo/`, `internal/util/`, `cmds/ownsand-agent/`.\n";
+  const apache = "// SPDX-License-Identifier: Apache-2.0\n";
+  const wrong = fixture(t, {
+    [`${directory}/missing.m`]: "#import <Foundation/Foundation.h>\n",
+    [`${directory}/wrong.h`]: `${apache}#pragma once\n`,
+    "docs/project-demo.md": project,
+  });
+  assert.deepEqual(
+    verifyRepositoryRules(wrong).map(
+      ({ rule, path, message }) =>
+        `${rule} ${path} ${message.includes("FSL-1.1-ALv2")}`,
+    ),
+    [
+      `${RuleKind.SpdxHeader} ${directory}/missing.m true`,
+      `${RuleKind.SpdxHeader} ${directory}/wrong.h true`,
+    ],
+  );
+
+  const fsl = "// SPDX-License-Identifier: FSL-1.1-ALv2\n";
+  const correct = fixture(t, {
+    [`${directory}/install.m`]: `${fsl}#import "install.h"\n`,
+    [`${directory}/install.h`]: `${fsl}#pragma once\n`,
+    "docs/project-demo.md": project,
+  });
+  assert.deepEqual(rulesOf(correct), []);
+});
+
 test("FSL license copies equal servers/LICENSE", (t) => {
   const root = fixture(t, {
     "servers/LICENSE": "FSL text\n",
@@ -399,6 +429,23 @@ test("comments are written in English, string literals may be localized", (t) =>
   assert.deepEqual(rulesOf(root), [
     `${RuleKind.NonEnglishComment} apps/demo/main.ts:2`,
     `${RuleKind.NonEnglishComment} apps/demo/main.ts:5`,
+  ]);
+});
+
+test("Objective-C and C header comments are written in English", (t) => {
+  const header = "// SPDX-License-Identifier: Apache-2.0\n";
+  const source = `${header}// 설명\n  /* ガイド */\n/*\n * 说明\n */\n// keeps \`설명\` here\n#define GREETING "설명"\n`;
+  const root = fixture(t, {
+    "apps/demo/demo.h": source,
+    "apps/demo/demo.m": source,
+  });
+  assert.deepEqual(rulesOf(root).sort(), [
+    `${RuleKind.NonEnglishComment} apps/demo/demo.h:2`,
+    `${RuleKind.NonEnglishComment} apps/demo/demo.h:3`,
+    `${RuleKind.NonEnglishComment} apps/demo/demo.h:5`,
+    `${RuleKind.NonEnglishComment} apps/demo/demo.m:2`,
+    `${RuleKind.NonEnglishComment} apps/demo/demo.m:3`,
+    `${RuleKind.NonEnglishComment} apps/demo/demo.m:5`,
   ]);
 });
 
