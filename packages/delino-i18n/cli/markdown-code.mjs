@@ -206,11 +206,16 @@ const thematicBreak = /^ {0,3}(?:(?:- *){3,}|(?:\* *){3,}|(?:_ *){3,})$/u;
 const atxHeading = /^ {0,3}(#{1,6})(?= |$)/u;
 const setextUnderline = /^ {0,3}(=+|-+) *$/u;
 const blankLine = /^ *$/u;
-// A line of a paragraph, after its container markers and list item indentation,
-// that opens a link label. With four or more columns left it is indented code
-// (or paragraph text), never a reference definition. The paragraph
-// records these line starts as the places where a definition can begin.
+// A line, after its container markers and list item indentation, that opens a
+// link label. The paragraph records these line starts as the places where a
+// definition can begin. On the line that starts a paragraph, at most three
+// columns can remain: four or more make indented code.
 const definitionLine = /^ {0,3}\[/u;
+// A paragraph continuation line cannot start indented code, and the parser
+// drops all of its indentation. It can thus open a definition at any
+// indentation, but only after another definition: the definition readers accept
+// it only when the previous definition ends on the line before it.
+const continuationDefinitionLine = /^ *\[/u;
 const commentStart = /^ {0,3}<!--/u;
 // CommonMark HTML blocks other than comments (type 2). The scan tracks them
 // only to find where they end, because their lines are raw HTML: a fence
@@ -440,7 +445,8 @@ function* markdownBlocks(text, bodyStart) {
       // container markers. Keep its original container for the next line.
       block.end = end;
       if (afterTable) block.underlineRow = end;
-      if (definitionLine.test(content)) block.definitions.push(start);
+      if (continuationDefinitionLine.test(content))
+        block.definitions.push(start);
       // The table scan needs to know these lines.
       if (!sameContainer) block.lazyLines.add(start);
       // A quote marker is missing, so this line left the block quote.
@@ -1053,8 +1059,9 @@ export function scanMarkdown(text, bodyStart = 0) {
   const blocks = [];
   // The offsets of the lines where a reference definition can begin, in
   // document order: the paragraph lines whose text, after the container
-  // markers and list item indentation, has at most three leading spaces and
-  // opens a label. Indented code, fences and comments hold none.
+  // markers, list item indentation and leading blanks, opens a label. The first
+  // line of a paragraph has at most three leading spaces. Indented code, fences
+  // and comments hold none.
   const definitionStarts = [];
   // The end of the container markers that each paragraph continuation line
   // consumes, keyed by the offset of the line start, for the whole document. A
