@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5/pgproto3"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db/dbtest"
@@ -506,6 +507,20 @@ func TestCommitProxyClosesStalledCommit(t *testing.T) {
 
 func (f *proxiedFixture) meteringViaProxy() *billing.Metering {
 	return f.metering(nil, func(o *billing.Options) { o.DB = f.writer })
+}
+
+// counter shadows the embedded fixture helper, so every counter assertion in a
+// proxied case observes the fixture deadline and a stalled read fails the test
+// instead of blocking it until the package timeout.
+func (f *proxiedFixture) counter(t *testing.T, org string, meter ownsandv1.BillingMeter, window time.Time) int64 {
+	t.Helper()
+	return f.counterContext(f.ctx, t, org, meter, window)
+}
+
+// outbox shadows the embedded fixture helper for the same reason as counter.
+func (f *proxiedFixture) outbox(t *testing.T, org string, meter ownsandv1.BillingMeter, window time.Time) (outboxState, bool) {
+	t.Helper()
+	return f.outboxContext(f.ctx, t, org, meter, window)
 }
 
 func (f *proxiedFixture) receipts(t *testing.T) int {
