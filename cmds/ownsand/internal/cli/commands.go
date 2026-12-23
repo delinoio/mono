@@ -442,6 +442,19 @@ func (a *app) memberAccept(ctx context.Context, name string, args []string) erro
 	if _, err := a.positional(fs, args); err != nil {
 		return err
 	}
+	// The empty default cannot tell an omitted flag from an explicit empty
+	// path, and an empty path would silently read standard input, where a
+	// wrapper that meant to pass a file can block. Reject it before any input
+	// handling.
+	secretFileSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "secret-file" {
+			secretFileSet = true
+		}
+	})
+	if secretFileSet && *secretFile == "" {
+		return usageErr("--secret-file: path must not be empty")
+	}
 	// Standard input can block without data, for example on a terminal, and a
 	// blocked read cannot observe ctx: read it through a reader that returns
 	// when ctx ends.
