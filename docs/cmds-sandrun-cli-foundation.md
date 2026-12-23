@@ -144,7 +144,7 @@ Only the stored Logto tokens, the selected organization and the departure record
 
 ## Logging
 
-`--verbose` writes structured debug logs to standard error. `sandrun mcp` always logs to standard error. Logs never contain tokens, credentials, command arguments, environment values, command output or file contents.
+`--verbose` writes structured debug logs to standard error. `sandrun mcp` always logs to standard error. The log handler escapes control characters, nonprintable Unicode and invalid UTF-8 in messages, keys and values like it does for diagnostics, so each record stays on one line. Logs never contain tokens, credentials, command arguments, environment values, command output or file contents.
 
 ## Build and Test
 

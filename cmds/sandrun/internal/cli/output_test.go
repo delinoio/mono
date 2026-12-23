@@ -4,8 +4,10 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -460,5 +462,25 @@ func TestDisplayWidth(t *testing.T) {
 				t.Fatalf("displayWidth(%q) = %d, want %d", tc.text, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestLogHandlerEscapesControlCharacters(t *testing.T) {
+	for _, color := range []bool{false, true} {
+		var buf bytes.Buffer
+		logger := slog.New(newLogHandler(&buf, color, slog.LevelDebug))
+		logger.InfoContext(context.Background(), "start\nforged", "organization_id", "a\nb\x1b[31m\xff", "k\ney", "v")
+		out := buf.String()
+		if strings.Count(out, "\n") != 1 || !strings.HasSuffix(out, "\n") {
+			t.Fatalf("color=%v: want one line, got %q", color, out)
+		}
+		for _, want := range []string{`start\nforged`, `organization_id=a\nb\x1b[31m\xff`, `k\ney=v`} {
+			if !strings.Contains(out, want) {
+				t.Errorf("color=%v: missing %q in %q", color, want, out)
+			}
+		}
+		if color != strings.Contains(out, ansiReset) {
+			t.Errorf("color=%v: level color sequences changed: %q", color, out)
+		}
 	}
 }
