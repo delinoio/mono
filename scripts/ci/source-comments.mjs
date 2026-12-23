@@ -393,13 +393,22 @@ function parseJsxElement(state, start) {
   const name = matchAt(JsxNamePattern, text, index)?.[0] ?? "";
   index += name.length;
   if (name === "" && text[index] !== ">") return null;
-  // Type arguments of a generic component.
+  // Type arguments of a generic component, which may hold comments and
+  // literals.
   if (text[index] === "<") {
     let depth = 0;
     do {
-      if (text[index] === "<") depth += 1;
-      else if (text[index] === ">" && text[index - 1] !== "=") depth -= 1;
-      index += 1;
+      index = skipTrivia(state, index);
+      const char = text[index];
+      if (char === '"' || char === "'") {
+        index = skipQuoted(text, index);
+      } else if (char === "`") {
+        index = skipTemplate(state, index);
+      } else {
+        if (char === "<") depth += 1;
+        else if (char === ">" && text[index - 1] !== "=") depth -= 1;
+        index += 1;
+      }
     } while (depth > 0 && index < text.length);
   }
 

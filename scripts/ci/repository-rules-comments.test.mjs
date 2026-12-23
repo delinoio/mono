@@ -248,3 +248,19 @@ test("JSX text is not code, and comments inside JSX are comments", () => {
     [1, 2, 3],
   );
 });
+
+test("comments inside JSX type arguments are comments", () => {
+  assert.deepEqual(
+    reported(
+      "a.tsx",
+      "const view = <List</* 설명 */ string> />;",
+      "const list = (",
+      "  <List<",
+      "    // 설명",
+      '    { id: ">//설명"; key: `>//설명` }',
+      "  > />",
+      "); // 설명",
+    ),
+    [1, 4, 7],
+  );
+});
