@@ -46,7 +46,9 @@ const enrollLockWait = 45 * time.Second
 // has the deadline cp.EnrollTimeout (30 seconds by default): a control plane
 // that accepts the call and never answers ends it with ErrEnrollTimeout, and
 // the pending key stays for a retry. An earlier deadline or cancellation of
-// ctx ends the call at once, with its own error.
+// ctx ends the call at once, with its own error. A reply or an RPC error that
+// returns after ctx ended also ends with ctx's error, and an RPC error stays
+// identifiable in it.
 //
 // The whole sequence (the identity read, the pending key write or flush,
 // the Enroll call and the completion write) runs under the state directory's
@@ -135,13 +137,19 @@ func Enroll(ctx context.Context, st *store.Store, cp *cpclient.Client, token, na
 			logger.Error("enrollment timed out", "timeout", cp.EnrollTimeout().String())
 			return nil, fmt.Errorf("agent: enroll: no answer within %s: %w: %w", cp.EnrollTimeout(), ErrEnrollTimeout, context.DeadlineExceeded)
 		}
-		if connect.CodeOf(err) == connect.CodeDeadlineExceeded && !errors.Is(err, context.DeadlineExceeded) && callerDeadlineFirst(ctx, rctx) {
-			// The server answered the caller's own deadline before the client
-			// timer fired, so the error carries no context error. Report the
-			// caller's deadline as the context error.
-			err = fmt.Errorf("%w: %w", err, context.DeadlineExceeded)
+		// An RPC error can return after the caller's context ended and carry
+		// no context error: the client can already hold the response when
+		// the context ends, and the server can answer the caller's own
+		// deadline before the client timer fires. Report the caller's error
+		// with the RPC error.
+		cerr := callerEndError(ctx, rctx)
+		if cerr == nil && connect.CodeOf(err) == connect.CodeDeadlineExceeded && callerDeadlineFirst(ctx, rctx) {
+			cerr = context.DeadlineExceeded
 		}
-		logger.Error("enrollment failed", "code", connect.CodeOf(err).String())
+		if cerr != nil && !errors.Is(err, cerr) {
+			err = fmt.Errorf("%w: %w", err, cerr)
+		}
+		logger.Error("enrollment failed", "code", connect.CodeOf(err).String(), "caller_error", cerr)
 		return nil, fmt.Errorf("agent: enroll: %w", err)
 	}
 	// A reply that arrives after the caller's cancellation or the enrollment
@@ -237,6 +245,19 @@ func callerDeadlineFirst(ctx, rctx context.Context) bool {
 	}
 	enrollDeadline, _ := rctx.Deadline()
 	return !callerDeadline.After(enrollDeadline)
+}
+
+// callerEndError returns the error of a caller context that has ended, and
+// nil while it is active. A caller deadline that has been reached counts as
+// ended before its timer publishes the error (see enrollDeadlineElapsed).
+func callerEndError(ctx, rctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if callerDeadlineFirst(ctx, rctx) && enrollDeadlineElapsed(rctx) {
+		return context.DeadlineExceeded
+	}
+	return nil
 }
 
 // enrollDeadlineEnded reports whether the enrollment deadline, and not the
