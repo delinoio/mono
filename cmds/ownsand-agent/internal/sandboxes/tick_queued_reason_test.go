@@ -23,14 +23,14 @@ type tickDispatchHook struct {
 }
 
 func (h *tickDispatchHook) Handle(_ context.Context, record slog.Record) error {
-	if h.beforeWorker == nil {
-		return nil
-	}
+	// Only Tick logs these messages, on the goroutine that called it. Check
+	// the message first, because end workers log concurrently.
 	switch record.Message {
 	case "sandbox TTL expired", "retrying sandbox cleanup":
-		run := h.beforeWorker
-		h.beforeWorker = nil
-		run()
+		if run := h.beforeWorker; run != nil {
+			h.beforeWorker = nil
+			run()
+		}
 	}
 	return nil
 }
