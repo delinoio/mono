@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"path/filepath"
 	"strconv"
@@ -41,7 +42,10 @@ type commitProxy struct {
 	cancel context.CancelFunc
 }
 
-func newCommitProxy(t *testing.T, ctx context.Context, network, address string) *commitProxy {
+// newCommitProxy starts a proxy to the PostgreSQL endpoint of upstream. The
+// client side of the proxy is always plaintext on loopback. The upstream side
+// follows the resolved TLS settings of upstream, see dialCommitProxyUpstream.
+func newCommitProxy(t *testing.T, ctx context.Context, upstream *pgconn.Config) *commitProxy {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -60,7 +64,7 @@ func newCommitProxy(t *testing.T, ctx context.Context, network, address string) 
 			p.wg.Add(1)
 			go func() {
 				defer p.wg.Done()
-				p.serve(ctx, c, network, address)
+				p.serve(ctx, c, upstream)
 			}()
 		}
 	}()
@@ -90,10 +94,14 @@ func (p *commitProxy) claim() bool {
 	}
 }
 
-func (p *commitProxy) serve(ctx context.Context, client net.Conn, network, address string) {
-	var dialer net.Dialer
-	server, err := dialer.DialContext(ctx, network, address)
+func (p *commitProxy) serve(ctx context.Context, client net.Conn, upstream *pgconn.Config) {
+	// A failed connection or TLS negotiation closes the client before the
+	// proxy forwards the startup message.
+	server, err := dialCommitProxyUpstream(ctx, upstream)
 	if err != nil {
+		if ctx.Err() == nil {
+			slog.Warn("commit proxy upstream failed", "error", err)
+		}
 		_ = client.Close()
 		return
 	}
@@ -233,8 +241,7 @@ func newProxiedFixture(t *testing.T, start time.Time) *proxiedFixture {
 	t.Cleanup(reader.Close)
 
 	directConfig := reader.Pool.Config()
-	network, address := pgconn.NetworkAddress(directConfig.ConnConfig.Host, directConfig.ConnConfig.Port)
-	proxy := newCommitProxy(t, ctx, network, address)
+	proxy := newCommitProxy(t, ctx, directConfig.ConnConfig.Config.Copy())
 	pool, err := pgxpool.NewWithConfig(ctx, commitProxyWriterConfig(t, directConfig, proxy.addr))
 	if err != nil {
 		t.Fatal(err)
@@ -448,7 +455,7 @@ func TestCommitProxyClosesStalledCommit(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
-	proxy := newCommitProxy(t, ctx, "tcp", upstream.Addr().String())
+	proxy := newCommitProxy(t, ctx, &pgconn.Config{Host: "127.0.0.1", Port: uint16(upstream.Addr().(*net.TCPAddr).Port)})
 	client, err := net.DialTimeout("tcp", proxy.addr, guard)
 	if err != nil {
 		t.Fatal(err)
