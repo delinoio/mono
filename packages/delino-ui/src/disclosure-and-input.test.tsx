@@ -2383,6 +2383,25 @@ describe("NumberInput", () => {
     expect(increase.hasAttribute("data-disabled")).toBe(true);
   });
 
+  test("steps to an exact maximum beyond the safe-integer range", async () => {
+    const values: (number | null)[] = [];
+    render(
+      <NumberInput
+        label="Tickets"
+        defaultValue={9007199254740990}
+        min={0}
+        max={9007199254740992}
+        step={2}
+        onValueChange={(value) => values.push(value)}
+      />,
+    );
+
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "Increase" })),
+    );
+    expect(values).toEqual([9007199254740992]);
+  });
+
   test("keeps Increase available at zero when the maximum is one", async () => {
     const values: (number | null)[] = [];
     render(

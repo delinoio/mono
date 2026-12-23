@@ -124,7 +124,7 @@ index 184d3fe81e8a77c619b476d6cdb43ec4c85a0571..1fe4aeeda9068cf639b8e1ec555a3a8b
        (result, item, index) => moveThumb(result, index, item, range()),
        sorted
 diff --git a/dist/foundation/number/steps.js b/dist/foundation/number/steps.js
-index 418cafe84ee281a7c530c771b14dbf85c5533882..352f3c0fc0ad6fdb8124d0b26a3dc2481db519d7 100644
+index 418cafe84ee281a7c530c771b14dbf85c5533882..9b2431f06e58cef6bf8277d5494131d0ae8f5609 100644
 --- a/dist/foundation/number/steps.js
 +++ b/dist/foundation/number/steps.js
 @@ -14,6 +14,14 @@ function roundTo(value, decimals) {
@@ -142,7 +142,7 @@ index 418cafe84ee281a7c530c771b14dbf85c5533882..352f3c0fc0ad6fdb8124d0b26a3dc248
    return Number((distance / step).toPrecision(15));
  }
  function stepBase(range) {
-@@ -22,10 +30,73 @@ function stepBase(range) {
+@@ -22,10 +30,80 @@ function stepBase(range) {
  function precisionOf(range) {
    return Math.max(decimalsOf(range.step), decimalsOf(stepBase(range)));
  }
@@ -189,16 +189,23 @@ index 418cafe84ee281a7c530c771b14dbf85c5533882..352f3c0fc0ad6fdb8124d0b26a3dc248
 +// converting it, so a point past the safe range ends on the last (or first)
 +// grid point inside it. Without the clamp the conversion fails and the float
 +// path rounds to a lower point (for example MAX_SAFE_INTEGER with step 13).
-+// Remove this helper when the SDK keeps exact offsets for wide safe-integer
-+// ranges.
-+function safeGridPoint(exact, grid) {
++// A side saturates only when the range bound on that side is itself inside the
++// safe-integer range; for a bound beyond it (for example a maximum of 2^53)
++// the helper returns undefined and the caller keeps the floating-point path,
++// which can still reach exactly representable points past the limit. Remove
++// this helper when the SDK keeps exact offsets for wide safe-integer ranges.
++function safeGridPoint(exact, grid, range) {
 +  const min = BigInt(Number.MIN_SAFE_INTEGER);
 +  const max = BigInt(Number.MAX_SAFE_INTEGER);
 +  if (exact > max) {
-+    return Number(max - ((max - grid.base) % grid.step));
++    return range.max <= Number.MAX_SAFE_INTEGER
++      ? Number(max - ((max - grid.base) % grid.step))
++      : void 0;
 +  }
 +  if (exact < min) {
-+    return Number(min + ((grid.base - min) % grid.step));
++    return range.min >= Number.MIN_SAFE_INTEGER
++      ? Number(min + ((grid.base - min) % grid.step))
++      : void 0;
 +  }
 +  return Number(exact);
 +}
@@ -216,18 +223,21 @@ index 418cafe84ee281a7c530c771b14dbf85c5533882..352f3c0fc0ad6fdb8124d0b26a3dc248
    const base = stepBase(range);
    const steps = Math.floor(stepCount(range.max - base, range.step));
    return roundTo(base + steps * range.step, precisionOf(range));
-@@ -34,6 +105,10 @@ function onGrid(value, range, round = Math.round) {
+@@ -34,6 +112,13 @@ function onGrid(value, range, round = Math.round) {
    if (!(range.step > 0)) {
      return value;
    }
 +  const grid = integerGrid(value, range);
 +  if (grid) {
-+    return safeGridPoint(grid.base + (grid.index + BigInt(round(grid.fraction))) * grid.step, grid);
++    const exact = safeGridPoint(grid.base + (grid.index + BigInt(round(grid.fraction))) * grid.step, grid, range);
++    if (exact !== void 0) {
++      return exact;
++    }
 +  }
    const base = stepBase(range);
    return roundTo(
      base + round(stepCount(value - base, range.step)) * range.step,
-@@ -53,6 +128,16 @@ function stepValue(value, steps, range) {
+@@ -53,6 +138,15 @@ function stepValue(value, steps, range) {
    if (!(range.step > 0)) {
      return clamp(value + steps, range.min, range.max);
    }
@@ -235,11 +245,10 @@ index 418cafe84ee281a7c530c771b14dbf85c5533882..352f3c0fc0ad6fdb8124d0b26a3dc248
 +  if (grid) {
 +    // Off-grid values move to the next grid point in the stepping direction.
 +    const from = grid.fraction !== 0 && !(steps > 0) ? grid.index + 1n : grid.index;
-+    return clamp(
-+      safeGridPoint(grid.base + (from + BigInt(steps)) * grid.step, grid),
-+      range.min,
-+      maxOnGrid(range)
-+    );
++    const exact = safeGridPoint(grid.base + (from + BigInt(steps)) * grid.step, grid, range);
++    if (exact !== void 0) {
++      return clamp(exact, range.min, maxOnGrid(range));
++    }
 +  }
    const base = stepBase(range);
    const position = stepCount(value - base, range.step);
