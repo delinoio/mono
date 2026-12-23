@@ -133,12 +133,15 @@ cleanup() {
   exit "$status"
 }
 trap cleanup EXIT
-# Turn the termination signals into an orderly exit so that the EXIT trap runs
+# Turns the termination signals into an orderly exit so that the EXIT trap runs
 # its restore while the shell still decides what happens. Bash runs these traps
 # only after the foreground command returns.
-trap 'exit 129' HUP
-trap 'exit 130' INT
-trap 'exit 143' TERM
+exit_on_signals() {
+  trap 'exit 129' HUP
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+}
+exit_on_signals
 
 # Sets lock_owner to the PID that holds the lock directory $1 (empty when the
 # directory does not record one) and lock_generation to the number of the next
@@ -165,11 +168,13 @@ read_lock_owner() {
 # directory: it creates the next takeover link, which fails when another run
 # created it first, so only one run can succeed a given owner. A run that dies
 # after its takeover is a dead owner too, and the next run succeeds it.
-acquire_generate_lock() {
+take_generate_lock() {
   local dir git_dir previous claim
   git_dir="$(git -C "$root" rev-parse --absolute-git-dir)" || return 1
   dir="$git_dir/protos-generate.lock"
-  if mkdir -- "$dir" 2>/dev/null; then
+  # A signal to the whole process group must not end mkdir after it created the
+  # directory, because this run would then not know that it owns the lock.
+  if (trap '' HUP INT TERM && exec mkdir -- "$dir") 2>/dev/null; then
     if ! echo "$$" > "$dir/pid"; then
       rm -rf -- "$dir"
       return 1
@@ -181,7 +186,8 @@ acquire_generate_lock() {
   if [[ "$lock_owner" =~ ^[0-9]+$ ]] && ! kill -0 "$lock_owner" 2>/dev/null; then
     previous="$lock_owner"
     claim="$dir/takeover.$lock_generation.$previous"
-    if ln -s "$$" "$claim" 2>/dev/null; then
+    # Like mkdir above, ln must finish when the signal reaches the whole group.
+    if (trap '' HUP INT TERM && exec ln -s "$$" "$claim") 2>/dev/null; then
       # The lock can be released and created again after the read above. The
       # link then belongs to no chain, so take the lock only when the chain
       # still ends at this process. The owner check covers a reused PID.
@@ -197,6 +203,28 @@ acquire_generate_lock() {
   fi
   echo "protos: another scripts/protos.sh generate is running (lock: $dir${lock_owner:+, pid $lock_owner}); wait for it, or remove the lock directory when no run is active" >&2
   return 1
+}
+
+# The exit status for a termination signal that arrived while this run took the
+# lock. It is 0 when none arrived.
+deferred_signal_status=0
+
+# Takes the lock with the termination signals deferred. An exit between the
+# creation of the lock directory and the assignment of lock_dir would leave a
+# lock without an owner, which every later run treats as held. The signals are
+# therefore only recorded until lock_dir and the owner are set. The script then
+# exits with the recorded status, and the EXIT trap releases the lock.
+acquire_generate_lock() {
+  local status=0
+  trap 'deferred_signal_status=129' HUP
+  trap 'deferred_signal_status=130' INT
+  trap 'deferred_signal_status=143' TERM
+  take_generate_lock || status=$?
+  exit_on_signals
+  if [[ "$deferred_signal_status" -ne 0 ]]; then
+    exit "$deferred_signal_status"
+  fi
+  return "$status"
 }
 
 # Removes the lock only while it records this process. The rename takes the

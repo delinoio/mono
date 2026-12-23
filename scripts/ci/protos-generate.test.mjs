@@ -829,6 +829,74 @@ test(
   },
 );
 
+// Fake `mkdir` and `ln`. The real command runs first. When the path is the lock
+// or lies in it, $FAKE_LOCK_SIGNAL then goes to the generator shell and to this
+// process, as a signal to the whole process group does. The generator has to
+// keep this process from ending, or it cannot know that it created the lock.
+const fakeLockTool = `#!/usr/bin/env bash
+set -euo pipefail
+export PATH="$FAKE_FIND_PATH"
+status=0
+"\${0##*/}" "$@" || status=$?
+if [[ -n "\${FAKE_LOCK_SIGNAL:-}" && "\${@: -1}" == */protos-generate.lock* ]]; then
+  kill -s "$FAKE_LOCK_SIGNAL" "$PPID" "$$"
+fi
+exit "$status"
+`;
+
+function installFakeLockTool(f, name) {
+  const tool = join(dirname(f.repo), "bin", name);
+  write(tool, fakeLockTool);
+  chmodSync(tool, 0o755);
+}
+
+// A signal that arrives between the creation of the lock and the record of its
+// owner must not leave a lock that blocks every later run.
+for (const [signal, status] of [
+  ["HUP", 129],
+  ["INT", 130],
+  ["TERM", 143],
+]) {
+  for (const { tool, label, seed } of [
+    { tool: "mkdir", label: "creates the lock", seed: () => {} },
+    { tool: "ln", label: "takes a stale lock over", seed: seedStaleLock },
+  ]) {
+    test(
+      `a SIG${signal} while a run ${label} releases the lock`,
+      { skip },
+      (t) => {
+        const f = fixture(t);
+        installFakeLockTool(f, tool);
+        seed(f);
+        const before = bindings(f.repo);
+        const stopped = run(f, "generate", { FAKE_LOCK_SIGNAL: signal });
+        assert.equal(stopped.status, status, stopped.stderr);
+        assert.equal(existsSync(lockPath(f)), false);
+        assert.deepEqual(bindings(f.repo), before);
+        assert.deepEqual(readdirSync(f.scratch), []);
+        const rerun = run(f, "generate");
+        assert.equal(rerun.status, 0, rerun.stderr);
+      },
+    );
+  }
+}
+
+test(
+  "a SIGTERM while a run is refused keeps the lock of the running owner",
+  { skip },
+  (t) => {
+    const f = fixture(t);
+    installFakeLockTool(f, "mkdir");
+    const pid = join(lockPath(f), "pid");
+    // The owner is this test process, which is running.
+    write(pid, `${process.pid}\n`);
+
+    const refused = run(f, "generate", { FAKE_LOCK_SIGNAL: "TERM" });
+    assert.equal(refused.status, 143, refused.stderr);
+    assert.equal(readFileSync(pid, "utf8"), `${process.pid}\n`);
+  },
+);
+
 test(
   "a generate run takes over a stale lock and releases it",
   { skip },
