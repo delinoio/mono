@@ -232,6 +232,11 @@ func TestReadFileDescriptorStatFailureLeavesNoState(t *testing.T) {
 					t.Fatalf("files after the failed preparation: %v", files)
 				}
 
+				// The handler sends the error frame before it ends the call
+				// and forgets the failed entry. A retry that reaches the helper
+				// first joins the failed entry and gets its error, so wait for
+				// the helper to end the first call before the retry.
+				h.waitReadCallsEnded(req.GetReadId())
 				fault.arm(0)
 				data, size, detail = h.readAll(req)
 				if detail != nil || string(data) != string(payload) || size != int64(len(payload)) {
