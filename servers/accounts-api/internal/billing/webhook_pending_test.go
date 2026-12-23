@@ -93,7 +93,16 @@ func TestAdjustmentBeforePurchaseMatchesGrantFirst(t *testing.T) {
 			}
 
 			data := purchase("txn_late", late, tc.kind, tc.cents)
-			for range 3 {
+			// The first payment creates the grant and must apply the queued refund
+			// in the same transaction. Check right after it: a later repeat
+			// delivery goes through the existing-grant path and could otherwise
+			// hide a skipped drain on the new-grant path.
+			deliverOK(paddle.EventTransactionCompleted, data)
+			f.wantLedger(late, tc.want...)
+			if f.pendingCount() != 0 || f.refundCount() != 2 {
+				t.Fatalf("after the first payment: pending %d, refunds %d, want 0 and 2", f.pendingCount(), f.refundCount())
+			}
+			for range 2 {
 				deliverOK(paddle.EventTransactionCompleted, data)
 			}
 			// Adjustments that follow the grant are no-ops.
