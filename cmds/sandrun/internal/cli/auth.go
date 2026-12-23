@@ -289,6 +289,19 @@ func requestLoadDeadline(ctx context.Context, now time.Time) time.Time {
 	return deadline
 }
 
+// callerEnded returns the context error of a caller that has ended. It also
+// treats an elapsed absolute deadline as ended while ctx.Err is still nil,
+// because the context timer publishes the error some time after the deadline.
+func callerEnded(ctx context.Context, now time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if d, ok := ctx.Deadline(); ok && !now.Before(d) {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
 func awaitRefreshRotation(
 	ctx context.Context,
 	load func(context.Context, time.Time) (*credstore.Credentials, error),
@@ -305,7 +318,7 @@ func awaitRefreshRotation(
 		case <-expiry.C:
 		case <-tick.C:
 		}
-		if err := ctx.Err(); err != nil {
+		if err := callerEnded(ctx, time.Now()); err != nil {
 			return false, fmt.Errorf("wait for the rotated Logto refresh token: %w", err)
 		}
 		retryDeadline := deadline
@@ -314,7 +327,9 @@ func awaitRefreshRotation(
 			retryDeadline = time.Time{}
 		}
 		stored, err := load(ctx, retryDeadline)
-		if ctxErr := ctx.Err(); ctxErr != nil {
+		// A read that returns after the caller deadline is discarded, even
+		// when its read error or the context timer has not published yet.
+		if ctxErr := callerEnded(ctx, time.Now()); ctxErr != nil {
 			return false, fmt.Errorf("wait for the rotated Logto refresh token: %w", ctxErr)
 		}
 		// Discard a successful late poll and let the expiry path read the

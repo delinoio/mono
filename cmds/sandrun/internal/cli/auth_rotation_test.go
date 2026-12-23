@@ -455,6 +455,48 @@ func TestAwaitRefreshRotationDropsLatePollResult(t *testing.T) {
 	}
 }
 
+// unpublishedDeadlineContext reports an elapsed absolute deadline while Err is
+// still nil and Done never closes, like a context whose timer has not run yet.
+type unpublishedDeadlineContext struct {
+	context.Context
+	deadline time.Time
+}
+
+func (c unpublishedDeadlineContext) Deadline() (time.Time, bool) { return c.deadline, true }
+func (c unpublishedDeadlineContext) Err() error                  { return nil }
+func (c unpublishedDeadlineContext) Done() <-chan struct{}       { return nil }
+
+func TestAwaitRefreshRotationDiscardsReadAfterUnpublishedCallerDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		stored  *credstore.Credentials
+		readErr error
+	}{
+		{"newer rotation", &credstore.Credentials{RefreshToken: "new"}, nil},
+		{"read error", nil, errors.New("credential file sharing violation")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				callerDeadline := time.Now().Add(refreshAdoptPoll + refreshAdoptPoll/2)
+				ctx := unpublishedDeadlineContext{Context: t.Context(), deadline: callerDeadline}
+				rotated, err := awaitRefreshRotation(ctx,
+					func(context.Context, time.Time) (*credstore.Credentials, error) {
+						time.Sleep(time.Until(callerDeadline) + time.Millisecond)
+						return tc.stored, tc.readErr
+					},
+					func(*credstore.Credentials, error) (bool, error) {
+						t.Fatal("adopted a read that returned after the caller deadline")
+						return false, nil
+					},
+				)
+				if rotated || !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("rotation = %v, error = %v, want false and context.DeadlineExceeded", rotated, err)
+				}
+			})
+		})
+	}
+}
+
 func TestTokenSourceRejectsChangedSession(t *testing.T) {
 	for _, change := range []struct {
 		name  string
