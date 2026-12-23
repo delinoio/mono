@@ -132,6 +132,51 @@ async function checkMarkdown(outDir: string, lang: Language) {
   }
 }
 
+/**
+ * Runs in the page. Returns true when React can deliver a click to the
+ * feature card at `cardIndex`: its `onClick` prop is attached and its fiber is
+ * committed.
+ *
+ * Rspress hydrates inside `startTransition`, so React slices the hydration
+ * render and yields to the browser between slices. A card that the render has
+ * reached already carries its `onClick` prop and its fiber, but the fiber
+ * keeps the `Hydrating` flag until the commit. React ignores a click on such a
+ * node (`getNearestMountedFiber` does not return the card's fiber) and does
+ * not replay it, so a click in that window is lost for good. The prop alone
+ * does not prove that the click is delivered, so this repeats the check of
+ * `getNearestMountedFiber`. The flags are the `Placement` (2) and `Hydrating`
+ * (4096) fiber flags, which are the same in React 18 and 19. The function must
+ * not use values of the test module: the runner serializes it into the page.
+ */
+function isCardHydrated(cardIndex: number) {
+  interface Fiber {
+    alternate: Fiber | null;
+    flags: number;
+    return: Fiber | null;
+  }
+  const element = document.querySelectorAll(".rp-home-feature__card")[
+    cardIndex
+  ] as unknown as Record<string, unknown> | undefined;
+  if (!element) return false;
+  const propsKey = Object.keys(element).find((key) =>
+    key.startsWith("__reactProps$"),
+  );
+  const fiberKey = Object.keys(element).find((key) =>
+    key.startsWith("__reactFiber$"),
+  );
+  if (propsKey === undefined || fiberKey === undefined) return false;
+  const props = element[propsKey] as { onClick?: unknown };
+  if (typeof props.onClick !== "function") return false;
+  // A fiber with an alternate has committed at least once; a fiber without
+  // one must not carry a flag that marks it as not committed.
+  let fiber = element[fiberKey] as Fiber | null;
+  while (fiber && !fiber.alternate) {
+    if ((fiber.flags & (2 | 4096)) !== 0) return false;
+    fiber = fiber.return;
+  }
+  return true;
+}
+
 describe("home feature card links", () => {
   test("keep the selected language in Markdown and in the click destination", async ({
     browser,
@@ -198,26 +243,11 @@ describe("home feature card links", () => {
           const item = browser.locator(".rp-home-feature__card").nth(index);
           await expect(item).toBeVisible();
           // The stock card navigates from a React `onClick` on the card, not
-          // from an anchor, so a click before hydration does nothing. Neither
-          // the visible card nor `networkidle` implies hydration; wait until
-          // React has attached the handler to this card.
+          // from an anchor, so a click that React does not deliver does
+          // nothing. Neither the visible card nor `networkidle` implies that
+          // React can deliver it; wait for the committed handler.
           await expect
-            .poll(() =>
-              browser.evaluate((cardIndex) => {
-                const element = document.querySelectorAll(
-                  ".rp-home-feature__card",
-                )[cardIndex];
-                if (!element) return false;
-                const propsKey = Object.keys(element).find((key) =>
-                  key.startsWith("__reactProps$"),
-                );
-                if (propsKey === undefined) return false;
-                const props = (element as unknown as Record<string, unknown>)[
-                  propsKey
-                ] as { onClick?: unknown };
-                return typeof props.onClick === "function";
-              }, index),
-            )
+            .poll(() => browser.evaluate(isCardHydrated, index))
             .toBe(true);
           navigations.length = 0;
           await item.click();
