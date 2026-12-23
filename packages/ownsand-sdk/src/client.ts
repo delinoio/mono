@@ -67,6 +67,8 @@ import { canonicalizeUuidV7, UuidV7Generator } from "./uuidv7.ts";
 import {
   durationFromMs,
   validateLabels,
+  validateNetworkMode,
+  validatePlacement,
   validateResources,
   validateSandboxSource,
   validateTtl,
@@ -262,9 +264,10 @@ export class OwnSandClient {
   }
 
   /**
-   * Creates a sandbox. It validates the source, TTLs and resources before the
-   * request, generates one idempotency key for this create and reuses it for
-   * every retry after a lost response. Normally the sandbox starts in
+   * Creates a sandbox. It validates the source, TTLs, resources, labels,
+   * network mode and placement filters before the request, generates one
+   * idempotency key for this create and reuses it for every retry after a lost
+   * response. Normally the sandbox starts in
    * `CREATING`. A replay of the same idempotency key, or a create whose
    * reservation reconciliation ended before dispatch, returns the sandbox in
    * its current state, which can be `RUNNING`, `PAUSED`, `FAILED` or
@@ -283,6 +286,20 @@ export class OwnSandClient {
     validateResources(input.resources);
     validateLabels(input.labels);
     const source = validateSandboxSource(input.source);
+    const network = input.network;
+    validateNetworkMode(network);
+    // Detach the placement from the caller. `create` keeps a typed message by
+    // reference, so a later caller change to it would change the body of every
+    // retry that re-encodes this request under the same idempotency key.
+    // `create` converts a plain object, and `clone` copies a typed message with
+    // its unknown fields. An absent placement stays absent and an empty one
+    // stays an empty message. The check below reads this copy, the one that is
+    // sent.
+    const placement =
+      input.placement === undefined
+        ? undefined
+        : clone(PlacementSchema, create(PlacementSchema, input.placement));
+    validatePlacement(placement);
     const organizationId = this.#org(input.organizationId);
     const request = create(CreateSandboxRequestSchema, {
       organizationId,
@@ -295,18 +312,8 @@ export class OwnSandClient {
       },
       idleTtl: durationFromMs(input.idleTtl),
       maxTtl: durationFromMs(input.maxTtl),
-      // Detach the placement from the caller. `create` keeps a typed message
-      // by reference, so a later caller change to it would change the body of
-      // every retry that re-encodes this request under the same idempotency
-      // key. `create` converts a plain object, and `clone` copies a typed
-      // message with its unknown fields. An absent placement stays absent and
-      // an empty one stays an empty message.
-      placement:
-        input.placement === undefined
-          ? undefined
-          : clone(PlacementSchema, create(PlacementSchema, input.placement)),
-      network:
-        input.network === undefined ? undefined : { mode: input.network },
+      placement,
+      network: network === undefined ? undefined : { mode: network },
       labels: { ...input.labels },
     });
     const hookResult = input.onCreateRequest?.(request);
