@@ -272,10 +272,22 @@ func TestEnrollmentLockRejectsUnexpectedEntries(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			before, err := os.Lstat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
 			unlock, err := s.LockEnrollment(t.Context())
 			if err == nil {
 				unlock()
 				t.Fatal("acquired lock on unexpected entry")
+			}
+			// The rejected entry itself must keep its type, identity and permission bits.
+			after, err := os.Lstat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if after.Mode() != before.Mode() || !os.SameFile(before, after) {
+				t.Fatalf("rejected entry changed: mode %v -> %v, same file = %t", before.Mode(), after.Mode(), os.SameFile(before, after))
 			}
 			info, err := os.Stat(target)
 			if err != nil {
