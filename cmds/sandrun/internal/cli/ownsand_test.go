@@ -3,6 +3,8 @@
 package cli
 
 import (
+	"bytes"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -71,4 +73,57 @@ func TestOwnSandLinkAPIKeyInputSize(t *testing.T) {
 			}
 		})
 	}
+}
+
+type unreadOwnSandKey struct{ t *testing.T }
+
+func (r unreadOwnSandKey) Read([]byte) (int, error) {
+	r.t.Error("the CLI read the OwnSand API key from standard input")
+	return 0, io.EOF
+}
+
+func TestOwnSandLinkEmptyAPIKeyFile(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		flags []string
+	}{
+		{name: "equals form", flags: []string{"--api-key-file="}},
+		{name: "separate value", flags: []string{"--api-key-file", ""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			requests := 0
+			var mu sync.Mutex
+			f.httpClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				mu.Lock()
+				requests++
+				mu.Unlock()
+				return http.DefaultTransport.RoundTrip(r)
+			})}
+			var stdout, stderr bytes.Buffer
+			args := append([]string{"--org", f.org, "ownsand", "link", "--ownsand-org", "os-org"}, tc.flags...)
+			code := Run(t.Context(), Env{
+				Args: args, Stdin: unreadOwnSandKey{t}, Stdout: &stdout, Stderr: &stderr,
+				LookupEnv:  func(k string) (string, bool) { v, ok := f.env[k]; return v, ok },
+				Getwd:      func() (string, error) { return f.wd, nil },
+				HTTPClient: f.httpClient,
+			})
+			if code != ExitUsage || !strings.Contains(stderr.String(), "--api-key-file requires a nonempty path") {
+				t.Fatalf("exit = %d, stderr = %q, want %d and the nonempty path diagnostic", code, stderr.String(), ExitUsage)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if requests != 0 {
+				t.Fatalf("requests = %d, want 0", requests)
+			}
+		})
+	}
+
+	t.Run("omitted reads standard input", func(t *testing.T) {
+		f := newFixture(t)
+		f.ok("stdin-key\n", "--org", f.org, "ownsand", "link", "--ownsand-org", "os-org")
+		if _, key := f.srv.OwnSandLink(f.org); key != "stdin-key" {
+			t.Fatalf("stored key = %q, want stdin-key", key)
+		}
+	})
 }

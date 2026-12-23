@@ -309,3 +309,36 @@ func (r unreadIntegrationCredentials) Read([]byte) (int, error) {
 	r.t.Error("the CLI read credentials from standard input")
 	return 0, io.EOF
 }
+
+func TestIntegrationCreateEmptyCredentialsFile(t *testing.T) {
+	vendor := sandrunv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX
+	for _, tc := range []struct {
+		name  string
+		flags []string
+	}{
+		{name: "equals form", flags: []string{"--credentials-file="}},
+		{name: "separate value", flags: []string{"--credentials-file", ""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newIntegrationFixture(t, vendor)
+			args := append([]string{"integration", "create", "--vendor", "openai-codex", "--name", "new"}, tc.flags...)
+			r := f.run(t, args, unreadIntegrationCredentials{t})
+			checkIntegrationResult(t, r, "--credentials-file requires a nonempty path")
+			f.checkRequests(t)
+		})
+	}
+
+	t.Run("omitted reads standard input", func(t *testing.T) {
+		f := newIntegrationFixture(t, vendor)
+		args := []string{"integration", "create", "--vendor", "openai-codex", "--name", "new"}
+		r := f.run(t, args, strings.NewReader(`{"environment_key":"synthetic-environment-key"}`))
+		checkIntegrationResult(t, r, "")
+		f.checkRequests(t, &sandrunv1.CreateAgentIntegrationRequest{
+			OrganizationId: integrationTestOrg, Vendor: vendor, Name: "new",
+			Settings: &sandrunv1.CreateAgentIntegrationRequest_OpenaiCodex{OpenaiCodex: &sandrunv1.OpenAiCodexSettings{}},
+			Credentials: &sandrunv1.CreateAgentIntegrationRequest_OpenaiCodexCredentials{
+				OpenaiCodexCredentials: &sandrunv1.OpenAiCodexCredentials{EnvironmentKey: "synthetic-environment-key"},
+			},
+		})
+	})
+}

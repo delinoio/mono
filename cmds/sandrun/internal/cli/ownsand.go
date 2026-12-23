@@ -16,18 +16,24 @@ import (
 func (a *app) ownsandLink(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
 	osOrg := fs.String("ownsand-org", "", "OwnSand organization ID")
-	keyFile := fs.String("api-key-file", "", "file with the OwnSand organization API key (default: standard input)")
+	var keyFile stringFlag
+	fs.Var(&keyFile, "api-key-file", "file with the OwnSand organization API key (default: standard input)")
 	if _, err := a.positional(fs, args); err != nil {
 		return err
 	}
 	if *osOrg == "" {
 		return usageErr("--ownsand-org is required")
 	}
+	// An explicitly empty --api-key-file would otherwise look omitted, so the
+	// command would read the key from standard input instead of failing.
+	if keyFile.set && keyFile.v == "" {
+		return usageErr("--api-key-file requires a nonempty path")
+	}
 	org, c, err := a.orgSetup()
 	if err != nil {
 		return err
 	}
-	key, err := a.readSecret(*keyFile, "OwnSand API key")
+	key, err := a.readSecret(keyFile.v, "OwnSand API key")
 	if err != nil {
 		return err
 	}

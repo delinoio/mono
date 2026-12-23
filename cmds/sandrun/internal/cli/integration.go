@@ -120,6 +120,11 @@ func (a *app) integrationCreate(ctx context.Context, name string, args []string)
 	if f.name.v == "" {
 		return usageErr("--name is required")
 	}
+	// An explicitly empty --credentials-file would otherwise look omitted, so the
+	// command would read credentials from standard input instead of failing.
+	if f.credentialsFile.set && f.credentialsFile.v == "" {
+		return usageErr("--credentials-file requires a nonempty path")
+	}
 	org, c, err := a.orgSetup()
 	if err != nil {
 		return err
