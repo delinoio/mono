@@ -10,11 +10,19 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/proto"
 
 	sandcrewv1 "github.com/delinoio/mono/protos/delino/sandcrew/v1"
 )
+
+// fixedNow is the event time of the line-size tests. The default clock gives
+// the time a JSON form with 0, 3, 6 or 9 fractional digits, so the line length
+// of a message chunk would vary between runs by up to nine bytes.
+func fixedNow() time.Time {
+	return time.Date(2026, time.December, 23, 12, 34, 56, 123456789, time.UTC)
+}
 
 func messageChunk(text string) *sandcrewv1.BridgeEvent {
 	return &sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_AgentMessageChunk{AgentMessageChunk: &sandcrewv1.ContentChunk{
@@ -32,7 +40,7 @@ func textLenForLine(t *testing.T, size int) int {
 	// offset has the same number of digits as in the real line.
 	probe := size - 2000
 	path := filepath.Join(t.TempDir(), "events.jsonl")
-	log, err := Open(path, Options{})
+	log, err := Open(path, Options{Now: fixedNow})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +60,7 @@ func TestLineAtTheLimitIsAcceptedAndOneByteAboveIsNot(t *testing.T) {
 	n := textLenForLine(t, MaxLineBytes)
 	path := filepath.Join(t.TempDir(), "events.jsonl")
 	var stdout bytes.Buffer
-	log, err := Open(path, Options{Stdout: &stdout})
+	log, err := Open(path, Options{Stdout: &stdout, Now: fixedNow})
 	if err != nil {
 		t.Fatal(err)
 	}
