@@ -2,7 +2,11 @@
 
 package link
 
-import "github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
+import (
+	"context"
+
+	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
+)
 
 func (l *Links) CachedClientForTest(orgID string) ownsandclient.Client {
 	l.mu.Lock()
@@ -20,4 +24,10 @@ func (l *Links) CachedRevisionForTest(orgID string) (string, bool) {
 // a caller that observed the client cached at revision.
 func (l *Links) EvictObservedForTest(orgID, revision string) {
 	l.evictObserved(orgID, cachedClient{revision: revision}, true)
+}
+
+// ReconcileUncertainRemovalForTest runs the reconciliation that follows a
+// failed final removal transaction.
+func (l *Links) ReconcileUncertainRemovalForTest(ctx context.Context, orgID string) {
+	l.reconcileUncertainRemoval(ctx, orgID)
 }
