@@ -6618,7 +6618,7 @@ describe("web push opt-in", () => {
       name: "Acme Robotics",
       callerRole: Role.OWNER,
     });
-    render(
+    return render(
       <AuthContextProvider value={auth()}>
         <TransportProvider transport={transport}>
           <QueryClientProvider client={testQueryClient()}>
@@ -6841,6 +6841,101 @@ describe("web push opt-in", () => {
         name: "Turn on notifications on this browser",
       }),
     ).toBeNull();
+  });
+
+  function watchedEnvironment(permission: NotificationPermission) {
+    const listeners = new Set<() => void>();
+    const calls: string[] = [];
+    const notification = {
+      permission,
+      requestPermission: async () => {
+        calls.push("requestPermission");
+        return "granted" as NotificationPermission;
+      },
+    };
+    const env: PushEnvironment = {
+      hasPushManager: true,
+      notification,
+      serviceWorker: {
+        register: async () => {
+          calls.push("register");
+          throw new Error("not called");
+        },
+      },
+      watchPermission: (onChange) => {
+        listeners.add(onChange);
+        return () => listeners.delete(onChange);
+      },
+    };
+    const change = (next: NotificationPermission) => {
+      notification.permission = next;
+      act(() => {
+        for (const listener of [...listeners]) listener();
+      });
+    };
+    return { env, listeners, calls, change };
+  }
+
+  const turnOnName = "Turn on notifications on this browser";
+
+  test("shows the opt-in button after the user allows a blocked site", async () => {
+    const { env, calls, change } = watchedEnvironment("denied");
+    renderSettings(env);
+    expect(
+      await screen.findByText(/Notifications are blocked for this site/),
+    ).toBeTruthy();
+    // Let the subscription list settle so that no other render can help.
+    expect(
+      await screen.findByText("No browser gets notifications"),
+    ).toBeTruthy();
+    change("default");
+    expect(
+      await screen.findByRole("button", { name: turnOnName }),
+    ).toBeTruthy();
+    expect(
+      screen.queryByText(/Notifications are blocked for this site/),
+    ).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  test("shows the blocked notice after the user blocks the site", async () => {
+    const { env, calls, change } = watchedEnvironment("default");
+    renderSettings(env);
+    expect(
+      await screen.findByRole("button", { name: turnOnName }),
+    ).toBeTruthy();
+    change("denied");
+    expect(
+      await screen.findByText(/Notifications are blocked for this site/),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: turnOnName })).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  test("stops watching the permission when the page closes", async () => {
+    const { env, listeners } = watchedEnvironment("default");
+    const view = renderSettings(env);
+    await screen.findByRole("button", { name: turnOnName });
+    expect(listeners.size).toBe(1);
+    view.unmount();
+    expect(listeners.size).toBe(0);
+  });
+
+  test("does not watch the permission in an unsupported browser", async () => {
+    let watched = 0;
+    renderSettings({
+      hasPushManager: false,
+      notification: undefined,
+      serviceWorker: undefined,
+      watchPermission: () => {
+        watched++;
+        return () => {};
+      },
+    });
+    expect(
+      await screen.findByText(/does not support notifications/),
+    ).toBeTruthy();
+    expect(watched).toBe(0);
   });
 });
 
