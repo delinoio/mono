@@ -3,11 +3,11 @@
 package db_test
 
 import (
+	"context"
 	"io"
 	"log/slog"
 	"testing"
 
-	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db/dbtest"
 )
 
@@ -18,14 +18,13 @@ import (
 // backfill does not advance the change sequence or the watch transaction ID.
 func TestMigrateBackfillsDevSessionProfileSnapshots(t *testing.T) {
 	t.Parallel()
-	ctx := t.Context()
 	// The snapshot migration is 00029. Version 27 is below it and below any
 	// migration between them, so the test stays valid when another migration
 	// takes the number 28.
 	const beforeSnapshot = 27
-	d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, beforeSnapshot))
+	d, err := dbtest.OpenWithin(t.Context(), dbtest.NewURLAtVersion(t, beforeSnapshot), dbtest.OpenTimeout)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("open version-%d fixture pool: %v", beforeSnapshot, err)
 	}
 	t.Cleanup(d.Close)
 
@@ -40,9 +39,10 @@ func TestMigrateBackfillsDevSessionProfileSnapshots(t *testing.T) {
 	)
 	exec := func(sql string, args ...any) {
 		t.Helper()
-		if _, err := d.Pool.Exec(ctx, sql, args...); err != nil {
-			t.Fatalf("%s: %v", sql, err)
-		}
+		withinStage(t, sql, func(ctx context.Context) error {
+			_, err := d.Pool.Exec(ctx, sql, args...)
+			return err
+		})
 	}
 	exec("INSERT INTO organizations (organization_id, name, create_time) VALUES ($1, 'org', now())", orgID)
 	// Guest OS 2 is MACOS; the kind column holds WorkloadKind values.
@@ -65,34 +65,34 @@ func TestMigrateBackfillsDevSessionProfileSnapshots(t *testing.T) {
 		seq  int64
 		xact string
 	}
-	changes := func() map[string]change {
+	changes := func(stage string) map[string]change {
 		t.Helper()
-		rows, err := d.Pool.Query(ctx, "SELECT request_id::text, change_seq, watch_xact_id::text FROM requests")
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer rows.Close()
 		out := map[string]change{}
-		for rows.Next() {
-			var id string
-			var c change
-			if err := rows.Scan(&id, &c.seq, &c.xact); err != nil {
-				t.Fatal(err)
+		withinStage(t, stage, func(ctx context.Context) error {
+			rows, err := d.Pool.Query(ctx, "SELECT request_id::text, change_seq, watch_xact_id::text FROM requests")
+			if err != nil {
+				return err
 			}
-			out[id] = c
-		}
-		if err := rows.Err(); err != nil {
-			t.Fatal(err)
-		}
+			defer rows.Close()
+			for rows.Next() {
+				var id string
+				var c change
+				if err := rows.Scan(&id, &c.seq, &c.xact); err != nil {
+					return err
+				}
+				out[id] = c
+			}
+			return rows.Err()
+		})
 		return out
 	}
 	// The pre-snapshot rows have no transaction ID before migration 9 only;
 	// at version 27 the touch trigger set it.
-	before := changes()
+	before := changes("read changes before the migration")
 
-	if err := d.Migrate(ctx, slog.New(slog.NewJSONHandler(io.Discard, nil))); err != nil {
-		t.Fatalf("Migrate() error = %v", err)
-	}
+	withinStage(t, "Migrate()", func(ctx context.Context) error {
+		return d.Migrate(ctx, slog.New(slog.NewJSONHandler(io.Discard, nil)))
+	})
 
 	for _, want := range []struct {
 		id        string
@@ -106,15 +106,15 @@ func TestMigrateBackfillsDevSessionProfileSnapshots(t *testing.T) {
 	} {
 		var name, workspace *string
 		var guest *int16
-		if err := d.Pool.QueryRow(ctx, "SELECT dev_profile_name, dev_guest_os, dev_workspace_path FROM requests WHERE request_id = $1", want.id).
-			Scan(&name, &guest, &workspace); err != nil {
-			t.Fatal(err)
-		}
+		withinStage(t, "read the snapshot of request "+want.id, func(ctx context.Context) error {
+			return d.Pool.QueryRow(ctx, "SELECT dev_profile_name, dev_guest_os, dev_workspace_path FROM requests WHERE request_id = $1", want.id).
+				Scan(&name, &guest, &workspace)
+		})
 		if !equalPtr(name, want.name) || !equalPtr(guest, want.guest) || !equalPtr(workspace, want.workspace) {
 			t.Errorf("request %s snapshot = %v %v %v, want %v %v %v", want.id, deref(name), deref(guest), deref(workspace), deref(want.name), deref(want.guest), deref(want.workspace))
 		}
 	}
-	after := changes()
+	after := changes("read changes after the migration")
 	for id, c := range before {
 		if after[id] != c {
 			t.Errorf("request %s change = %+v after the backfill, want %+v", id, after[id], c)
@@ -122,11 +122,14 @@ func TestMigrateBackfillsDevSessionProfileSnapshots(t *testing.T) {
 	}
 	// The touch trigger is enabled again.
 	var enabled string
-	if err := d.Pool.QueryRow(ctx, "SELECT tgenabled::text FROM pg_trigger WHERE tgname = 'requests_touch' AND tgrelid = 'requests'::regclass").Scan(&enabled); err != nil || enabled != "O" {
-		t.Errorf("requests_touch tgenabled = %q (%v), want O", enabled, err)
+	withinStage(t, "read the requests_touch trigger state", func(ctx context.Context) error {
+		return d.Pool.QueryRow(ctx, "SELECT tgenabled::text FROM pg_trigger WHERE tgname = 'requests_touch' AND tgrelid = 'requests'::regclass").Scan(&enabled)
+	})
+	if enabled != "O" {
+		t.Errorf("requests_touch tgenabled = %q, want O", enabled)
 	}
 	exec("UPDATE requests SET label = 'x' WHERE request_id = $1", liveDev)
-	if got := changes()[liveDev]; got == before[liveDev] {
+	if got := changes("read changes after the write")[liveDev]; got == before[liveDev] {
 		t.Errorf("a write after the migration kept the change %+v", got)
 	}
 }
