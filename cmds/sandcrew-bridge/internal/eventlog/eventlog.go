@@ -173,7 +173,10 @@ func (l *Log) recover(path string) (bool, error) {
 		// complete event, that event counts: Open adds the newline, so the
 		// event stays in the log, and the next event must not reuse its
 		// sequence or apply its input again.
-		if len(bytes.TrimSpace(line)) > 0 {
+		// err is nil only for a line that ends with a newline. Such a line
+		// is a record even when it holds only whitespace, which does not
+		// parse. The empty read at the end of the log is not a record.
+		if len(bytes.TrimSpace(line)) > 0 || err == nil {
 			var event sandcrewv1.BridgeEvent
 			if unmarshal.Unmarshal(bytes.TrimSpace(line), &event) != nil {
 				l.opts.Logger.Warn("event log line does not parse", "log_end_offset", l.offset)

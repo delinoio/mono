@@ -33,12 +33,21 @@ var fieldsByPath = map[string]string{
 // client can send in each batchEmbedContents item, in both JSON spellings.
 const geminiEmbedFields = "model content taskType task_type title outputDimensionality output_dimensionality"
 
+// geminiGenerateFields are the GenerateContentRequest fields that a native
+// Gemini client can nest in countTokens as generateContentRequest.
+const geminiGenerateFields = "model contents generationConfig generation_config tools toolConfig tool_config systemInstruction system_instruction safetySettings safety_settings"
+
 func (q Request) validateFields(fields map[string]json.RawMessage) error {
 	allowed := fieldsByPath[q.Path]
 	if gemini.MatchString(q.Path) {
 		allowed = "contents generationConfig generation_config tools toolConfig tool_config systemInstruction system_instruction safetySettings safety_settings content taskType task_type title outputDimensionality output_dimensionality instances parameters"
-		if q.geminiBatchEmbed() {
+		switch {
+		case q.geminiBatchEmbed():
 			allowed = "requests"
+		case q.geminiEmbedContent():
+			allowed += " model"
+		case q.geminiCountTokens():
+			allowed += " generateContentRequest"
 		}
 	}
 	if err := allowedFields(fields, allowed); err != nil {
@@ -46,6 +55,9 @@ func (q Request) validateFields(fields map[string]json.RawMessage) error {
 	}
 	if q.geminiBatchEmbed() {
 		return q.validateBatchEmbed(fields["requests"])
+	}
+	if raw, ok := fields["generateContentRequest"]; ok {
+		return q.validateGenerateContentRequest(fields, raw)
 	}
 	return nil
 }
@@ -63,9 +75,38 @@ func (q Request) geminiBatchEmbed() bool {
 	return strings.HasSuffix(q.Operation, ":batchEmbedContents")
 }
 
+func (q Request) geminiEmbedContent() bool {
+	return strings.HasSuffix(q.Operation, ":embedContent")
+}
+
+func (q Request) geminiCountTokens() bool {
+	return strings.HasSuffix(q.Operation, ":countTokens")
+}
+
+// namesPathModel reports whether a body model selector repeats the path model.
+// The path model is the only selector that admission and routing evaluate, so
+// a body that names another model must not reach the provider.
+func (q Request) namesPathModel(raw json.RawMessage) bool {
+	var name string
+	return json.Unmarshal(raw, &name) == nil && name == "models/"+q.Model
+}
+
+// validateGenerateContentRequest checks the wrapped countTokens shape. Gemini
+// accepts either contents or generateContentRequest, never both, and requires
+// the nested model.
+func (q Request) validateGenerateContentRequest(fields map[string]json.RawMessage, raw json.RawMessage) error {
+	if _, ok := fields["contents"]; ok {
+		return ErrInvalid
+	}
+	var nested map[string]json.RawMessage
+	if json.Unmarshal(raw, &nested) != nil || allowedFields(nested, geminiGenerateFields) != nil || !q.namesPathModel(nested["model"]) {
+		return ErrInvalid
+	}
+	return nil
+}
+
 // validateBatchEmbed checks the native batchEmbedContents envelope. Gemini
-// requires that the model of each item matches the batch model. The path model
-// is the only selector that admission and routing evaluate, so an item that
+// requires that the model of each item matches the batch model, so an item that
 // names another model is rejected instead of being sent to the provider.
 func (q Request) validateBatchEmbed(raw json.RawMessage) error {
 	var items []map[string]json.RawMessage
@@ -76,14 +117,44 @@ func (q Request) validateBatchEmbed(raw json.RawMessage) error {
 		if item == nil || allowedFields(item, geminiEmbedFields) != nil {
 			return ErrInvalid
 		}
-		if model, ok := item["model"]; ok {
-			var name string
-			if json.Unmarshal(model, &name) != nil || name != "models/"+q.Model {
-				return ErrInvalid
-			}
+		if model, ok := item["model"]; ok && !q.namesPathModel(model) {
+			return ErrInvalid
 		}
 	}
 	return nil
+}
+
+// resolveGeminiModel rewrites the model selectors that a native Gemini body
+// repeats, so that they keep matching the rewritten path model. Other bodies
+// stay unchanged.
+func (q Request) resolveGeminiModel(model string) ([]byte, error) {
+	switch {
+	case q.geminiBatchEmbed():
+		return resolveBatchEmbed(q.Body, model)
+	case !q.geminiEmbedContent() && !q.geminiCountTokens():
+		return q.Body, nil
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(q.Body, &fields) != nil || fields == nil {
+		return nil, ErrInvalid
+	}
+	name, _ := json.Marshal("models/" + model)
+	if raw, ok := fields["generateContentRequest"]; ok {
+		var nested map[string]json.RawMessage
+		if json.Unmarshal(raw, &nested) != nil || nested == nil {
+			return nil, ErrInvalid
+		}
+		nested["model"] = name
+		var err error
+		if fields["generateContentRequest"], err = json.Marshal(nested); err != nil {
+			return nil, err
+		}
+	} else if _, ok := fields["model"]; ok {
+		fields["model"] = name
+	} else {
+		return q.Body, nil
+	}
+	return json.Marshal(fields)
 }
 
 // resolveBatchEmbed sets the model of each batchEmbedContents item that names

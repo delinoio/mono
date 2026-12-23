@@ -24,3 +24,11 @@ func (l *Logto) RefreshWaiters() int {
 func (l *Logto) SetBeforeRefreshWait(hook func(ctx context.Context, done <-chan struct{})) {
 	l.beforeRefreshWait = hook
 }
+
+// LockCache takes the mutex that guards the token cache and returns the
+// function that releases it. Tests use it to simulate code that runs while the
+// mutex is held.
+func (l *Logto) LockCache() func() {
+	l.mu.Lock()
+	return l.mu.Unlock
+}
