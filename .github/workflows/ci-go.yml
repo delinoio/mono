@@ -100,7 +100,18 @@ jobs:
       matrix:
         # Keep the Accounts, OwnSand and SandRun suites on separate Postgres instances.
         # Isolate the two longest packages from other tests that compete for CPU and database I/O.
-        shard: [core, ownsand, ownsand-api, sandrun, sandrun-layers, servers]
+        # The gateway shard runs the Gateway race tests beside the core packages
+        # instead of before them, which cuts the wall time of the longest job.
+        shard:
+          [
+            core,
+            ownsand,
+            ownsand-api,
+            sandrun,
+            sandrun-layers,
+            servers,
+            gateway,
+          ]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
@@ -144,12 +155,21 @@ jobs:
         shell: bash
         env:
           CACHE_INPUTS_HASH: ${{ hashFiles('go.sum') }}
+          SHARD: ${{ matrix.shard }}
         run: |
           set -euo pipefail
           # Only this job uses the `go-test-` prefix, so no other job saves a
           # different cache under its keys. The key names the runner OS,
           # image and architecture, the Go version and the `go.sum` hash.
-          prefix="go-test-$RUNNER_OS-$RUNNER_ARCH-${ImageOS:-unknown}-$(go env GOVERSION)-"
+          # The gateway shard builds with the race detector and keeps its own
+          # entry under `go-test-race-`, so it and the core shard never save
+          # the same key. The `go-test-` restore key of the other jobs does
+          # not match `go-test-race-`, so they never restore the race build.
+          race=""
+          if [[ "$SHARD" == gateway ]]; then
+            race="race-"
+          fi
+          prefix="go-test-${race}$RUNNER_OS-$RUNNER_ARCH-${ImageOS:-unknown}-$(go env GOVERSION)-"
           {
             echo "prefix=$prefix"
             echo "key=$prefix$CACHE_INPUTS_HASH"
@@ -178,7 +198,7 @@ jobs:
       - if: matrix.shard == 'ownsand'
         run: pnpm install --frozen-lockfile --ignore-scripts
       - name: Check the module and run Gateway replica tests with the race detector
-        if: matrix.shard == 'core'
+        if: matrix.shard == 'gateway'
         env:
           DELINO_GATEWAY_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable
         run: |
@@ -186,6 +206,7 @@ jobs:
           go mod tidy -diff
           go test -race -count=1 ./oss/gateway/...
       - name: Test Go module
+        if: matrix.shard != 'gateway'
         shell: bash
         env:
           SHARD: ${{ matrix.shard }}
@@ -222,8 +243,9 @@ jobs:
           echo "Testing ${#packages[@]} packages in $SHARD"
           go test -count=1 "${packages[@]}"
       - name: Save Go module and build caches
-        # Only core saves the shared key. It also builds with the race detector.
-        if: matrix.shard == 'core' && github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
+        # Only core saves the shared key, and only gateway saves the race
+        # build key. Their keys differ, so the two jobs cannot race to save.
+        if: (matrix.shard == 'core' || matrix.shard == 'gateway') && github.ref == 'refs/heads/main' && steps.go-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.go-cache-key.outputs.paths }}
@@ -238,13 +260,14 @@ jobs:
         run: |
           {
             echo "Comparison: $COMPARISON_BASE..$COMPARISON_HEAD"
-            if [[ "$SHARD" == core ]]; then
+            if [[ "$SHARD" == gateway ]]; then
               echo 'Gateway with PostgreSQL: go mod verify; go mod tidy -diff; go test -race -count=1 ./oss/gateway/...'
+            else
+              if [[ "$SHARD" == ownsand ]]; then
+                echo 'OwnSand SDK setup: pnpm install --frozen-lockfile --ignore-scripts'
+              fi
+              echo "Shard: $SHARD. Commands: go list ./...; go test -count=1 for the selected packages with Postgres and OWNSAND_E2E=1"
             fi
-            if [[ "$SHARD" == ownsand ]]; then
-              echo 'OwnSand SDK setup: pnpm install --frozen-lockfile --ignore-scripts'
-            fi
-            echo "Shard: $SHARD. Commands: go list ./...; go test -count=1 for the selected packages with Postgres and OWNSAND_E2E=1"
             echo "Result: $RESULT"
             echo 'Runtime, deployment and release acceptance: not performed. The OwnSand end-to-end suite uses the process test runtime, not a hypervisor. The go-fmt and go-vet jobs check formatting and vet findings, and the protos job checks the protobuf schemas and bindings.'
           } >> "$GITHUB_STEP_SUMMARY"
