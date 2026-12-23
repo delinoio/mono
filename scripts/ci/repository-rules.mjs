@@ -17,7 +17,7 @@
 // problem and exits with 1 when it finds one.
 import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, readlinkSync } from "node:fs";
-import { join, normalize, posix, resolve } from "node:path";
+import { join, normalize, posix, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { isWorkspaceCli } from "./workspace-node.mjs";
 
@@ -200,7 +200,14 @@ export function loadRepository(root, { untracked = false } = {}) {
     }
     return result;
   };
-  return { root, files, tracked, read, lfsFiles };
+  // The mode that the Git index records for a path, or null when it has none.
+  const indexMode = (path) => {
+    const entry = run(["ls-files", "-z", "--stage", "--", path])
+      .split("\0")
+      .find((line) => line.endsWith(`\t${path}`));
+    return entry ? entry.slice(0, entry.indexOf(" ")) : null;
+  };
+  return { root, files, tracked, read, lfsFiles, indexMode };
 }
 
 function problem(rule, path, message) {
@@ -245,17 +252,36 @@ export function checkClaudeInstructionFiles(repo) {
     );
 }
 
+// Git index mode of a symbolic link.
+const SymlinkMode = "120000";
+
+// The target of the symbolic link at `path` in the worktree, or null when the
+// path is missing or is not a link.
+function linkTarget(repo, path) {
+  const absolute = join(repo.root, path);
+  let stats;
+  try {
+    stats = lstatSync(absolute);
+  } catch {
+    return null;
+  }
+  // Windows stores the separators of a link target as `\`.
+  if (stats.isSymbolicLink()) {
+    return readlinkSync(absolute).split(sep).join("/");
+  }
+  // A checkout without symlink support (`core.symlinks=false`, common with Git
+  // for Windows) writes a link as a regular file that holds the target. Only
+  // the index mode distinguishes it from a regular file.
+  if (stats.isFile() && repo.indexMode(path) === SymlinkMode) {
+    return readFileSync(absolute, "utf8");
+  }
+  return null;
+}
+
 export function checkClaudeSkillsLink(repo) {
   const path = ".claude/skills";
-  const absolute = join(repo.root, path);
   if (!existsSync(join(repo.root, ".agents/skills"))) return [];
-  let target = null;
-  try {
-    if (lstatSync(absolute).isSymbolicLink()) target = readlinkSync(absolute);
-  } catch {
-    target = null;
-  }
-  return target === "../.agents/skills"
+  return linkTarget(repo, path) === "../.agents/skills"
     ? []
     : [
         problem(
