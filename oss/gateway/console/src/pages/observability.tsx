@@ -1508,68 +1508,103 @@ export function AgentRunsPage({
                       <h3>Timeline</h3>
                       {trace.Timeline && trace.Timeline.length > 0 ? (
                         <div className="timeline-list">
-                          {trace.Timeline.map((item, idx) => {
-                            const blocked =
-                              String(item.Outcome ?? "").toLowerCase() ===
-                              "blocked";
-                            return (
-                              <div
-                                key={idx}
-                                className={
-                                  blocked
-                                    ? "timeline-item timeline-item-danger"
-                                    : "timeline-item"
-                                }
-                              >
-                                <div className="timeline-head">
-                                  <div className="row">
-                                    <span className="cell-strong">
-                                      {item.Name
-                                        ? `${item.Kind} · ${item.Name}`
-                                        : item.Kind}
-                                    </span>
-                                    {item.Outcome && (
-                                      <Badge tone={statusTone(item.Outcome)}>
-                                        {item.Outcome}
-                                      </Badge>
-                                    )}
-                                    {item.Rule && (
-                                      <Badge tone={BadgeTone.Danger} mono>
-                                        rule: {item.Rule}
-                                      </Badge>
-                                    )}
-                                    <Badge mono>
-                                      {formatDuration(item.DurationMS)}
-                                    </Badge>
-                                  </div>
-                                  <span className="caption tabular">
-                                    {formatDateTime(item.At)}
+                          {trace.Timeline.map((item, idx) => (
+                            <div key={idx} className="timeline-item">
+                              <div className="timeline-head">
+                                <div className="row">
+                                  <span className="cell-strong">
+                                    {item.Kind}
                                   </span>
+                                  <Badge mono>
+                                    {formatDuration(item.DurationMS)}
+                                  </Badge>
                                 </div>
-                                {item.RequestID && (
-                                  <div>
-                                    <button
-                                      type="button"
-                                      className="text-link mono"
-                                      onClick={() =>
-                                        navigate("Requests", {
-                                          tab: "log",
-                                          requestId: item.RequestID,
-                                        })
-                                      }
-                                    >
-                                      {item.RequestID} →
-                                    </button>
-                                  </div>
-                                )}
+                                <span className="caption tabular">
+                                  {formatDateTime(item.At)}
+                                </span>
                               </div>
-                            );
-                          })}
+                              {item.RequestID && (
+                                <div>
+                                  <button
+                                    type="button"
+                                    className="text-link mono"
+                                    onClick={() =>
+                                      navigate("Requests", {
+                                        tab: "log",
+                                        requestId: item.RequestID,
+                                      })
+                                    }
+                                  >
+                                    {item.RequestID} →
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          ))}
                         </div>
                       ) : (
                         <p className="caption">No timeline events recorded.</p>
                       )}
                     </div>
+                    {trace.Tools && trace.Tools.length > 0 && (
+                      <section
+                        className="section-stack"
+                        aria-labelledby="run-tool-calls"
+                      >
+                        <h3 id="run-tool-calls">Tool calls</h3>
+                        <div className="timeline-list">
+                          {trace.Tools.map((tool) => (
+                            <div
+                              key={`${tool.RunID}/${tool.RequestID}/${tool.CallID}`}
+                              className={
+                                tool.Outcome === "blocked"
+                                  ? "timeline-item timeline-item-danger"
+                                  : "timeline-item"
+                              }
+                            >
+                              <div className="timeline-head">
+                                <div className="row">
+                                  <span className="cell-strong">
+                                    {tool.Name}
+                                  </span>
+                                  <Badge tone={statusTone(tool.Outcome)}>
+                                    {tool.Outcome}
+                                  </Badge>
+                                  {tool.Rule && (
+                                    <Badge tone={BadgeTone.Danger} mono>
+                                      rule: {tool.Rule}
+                                    </Badge>
+                                  )}
+                                  <Badge mono>
+                                    {formatDuration(tool.DurationMS)}
+                                  </Badge>
+                                </div>
+                                <span className="caption tabular">
+                                  {formatDateTime(tool.At)}
+                                </span>
+                              </div>
+                              <span className="caption mono">
+                                Run {tool.RunID}
+                              </span>
+                              <div>
+                                <button
+                                  type="button"
+                                  className="text-link mono"
+                                  onClick={() =>
+                                    navigate("Requests", {
+                                      tab: "log",
+                                      requestId: tool.RequestID,
+                                    })
+                                  }
+                                >
+                                  {tool.RequestID} →
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </section>
+                    )}
                     <RawJsonDetails value={trace} />
                   </>
                 ) : null}
@@ -1581,6 +1616,39 @@ export function AgentRunsPage({
         </div>
       )}
     </>
+  );
+}
+
+function BudgetAlertRow({ alert }: { alert: Values }) {
+  const kind = String(alert.Kind ?? "");
+  const scope = String(alert.ScopeID ?? "");
+  const period = String(alert.Period ?? "");
+  // Unpriced and unverified alerts carry no scope or budget, and only
+  // threshold alerts carry a crossed percentage.
+  const details = [
+    ...(kind === "threshold" ? [`Threshold ${String(alert.Percent)}%`] : []),
+    ...(period
+      ? [
+          `${period} budget`,
+          `used ${formatMicroUSD(alert.Used)} of ${formatMicroUSD(alert.Amount)}`,
+        ]
+      : []),
+  ].join(" · ");
+  return (
+    <div className="inset-row">
+      <div className="cell-stack">
+        <span className="cell-strong">
+          <Badge
+            tone={kind === "overage" ? BadgeTone.Danger : BadgeTone.Warning}
+          >
+            {kind}
+          </Badge>
+          {scope && ` ${scope}`}
+        </span>
+        {details && <span className="caption tabular">{details}</span>}
+      </div>
+      <span className="caption tabular">{formatDateTime(alert.At)}</span>
+    </div>
   );
 }
 
@@ -2019,20 +2087,7 @@ export function HealthPage({
           ) : budgetAlerts && budgetAlerts.length > 0 ? (
             <div className="inset-list mt-md">
               {budgetAlerts.map((alert, idx) => (
-                <div className="inset-row" key={idx}>
-                  <div className="cell-stack">
-                    <span className="cell-strong">
-                      {String(alert.Scope ?? alert.Key ?? "Workspace")}
-                    </span>
-                    <span className="caption">
-                      Threshold {String(alert.Threshold ?? "—")}% · Observed{" "}
-                      {String(alert.Observed ?? alert.Percent ?? "—")}%
-                    </span>
-                  </div>
-                  <span className="caption tabular">
-                    {formatDateTime(alert.At)}
-                  </span>
-                </div>
+                <BudgetAlertRow alert={alert} key={idx} />
               ))}
             </div>
           ) : (

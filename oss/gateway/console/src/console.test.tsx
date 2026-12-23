@@ -584,7 +584,15 @@ test("policies mask secrets and virtual key issuance exposes one-time copy contr
     "policy.get": {
       Secret: "top-secret",
       Limits: { Budget: 1000000, RPM: 60 },
-      Direct: { Guard: { RedactSecrets: true } },
+      Direct: {
+        Guard: {
+          Rules: null,
+          AllowNames: null,
+          DenyNames: null,
+          AllowTypes: null,
+          DenyTypes: null,
+        },
+      },
       Effective: { Models: ["coding-primary"], Providers: ["openai"] },
       Rules: [{ Name: "default", Secret: "nested-secret", Enabled: true }],
     },
@@ -796,6 +804,108 @@ test("redesigned Models multi-select comparison, Requests trace waterfall, and H
   fireEvent.click(within(screen.getByRole("navigation")).getByText("Health"));
   await screen.findByText("openai / gpt-5");
   expect(screen.getByText("Healthy")).toBeTruthy();
+});
+
+const traceEvent = {
+  RunID: "run-1",
+  Kind: "attempt",
+  RequestID: "req-1",
+  At: "2026-01-01T00:00:00Z",
+  DurationMS: 12,
+};
+
+function toolCall(overrides: Values) {
+  return {
+    RunID: "run-1",
+    RequestID: "req-1",
+    CallID: "call-1",
+    Name: "shell",
+    Rule: "",
+    Outcome: "success",
+    DurationMS: 5,
+    At: "2026-01-01T00:00:01Z",
+    ...overrides,
+  };
+}
+
+async function openRunTrace(trace: Values) {
+  const runs = [{ ID: "run-1", KeyID: "key-1" }];
+  mockGateway({ "run.list": runs, "run.get": { Runs: runs, ...trace } });
+  rememberSession(window, { ID: "local" });
+  window.history.replaceState(null, "", "#!/agent-runs");
+  render(<Console />);
+  await screen.findByRole("heading", { name: "Run tree" });
+}
+
+// The Raw JSON block repeats every trace value, so look outside it.
+function visibleTrace(text: string | RegExp) {
+  return screen.queryAllByText(text, { ignore: "script, style, pre" });
+}
+
+function toolEntry(name: string) {
+  const section = screen.getByRole("region", { name: "Tool calls" });
+  return within(section)
+    .getByText(name)
+    .closest<HTMLElement>(".timeline-item")!;
+}
+
+test("the run trace shows blocked, failed and successful tool calls", async () => {
+  await openRunTrace({
+    Timeline: [traceEvent],
+    Tools: [
+      toolCall({ Outcome: "blocked", Rule: "no-network" }),
+      toolCall({ CallID: "call-2", Name: "fetch", Outcome: "failed" }),
+      toolCall({ CallID: "call-3", Name: "read", DurationMS: 7 }),
+    ],
+  });
+
+  const blocked = toolEntry("shell");
+  expect(within(blocked).getByText("blocked")).toBeTruthy();
+  expect(within(blocked).getByText("rule: no-network")).toBeTruthy();
+  expect(within(blocked).getByText("5 ms")).toBeTruthy();
+  expect(within(blocked).getByText("Run run-1")).toBeTruthy();
+  expect(blocked.classList.contains("timeline-item-danger")).toBe(true);
+
+  const failed = toolEntry("fetch");
+  expect(within(failed).getByText("failed")).toBeTruthy();
+  expect(within(failed).queryByText(/rule:/)).toBeNull();
+
+  const succeeded = toolEntry("read");
+  expect(within(succeeded).getByText("success")).toBeTruthy();
+  expect(within(succeeded).getByText("7 ms")).toBeTruthy();
+  expect(succeeded.classList.contains("timeline-item-danger")).toBe(false);
+  fireEvent.click(within(succeeded).getByRole("button", { name: "req-1 →" }));
+  expect(location.hash).toBe("#!/requests/log");
+});
+
+test("the run trace attributes a tool call to the child run that reported it", async () => {
+  await openRunTrace({
+    Runs: [
+      { ID: "run-1", KeyID: "key-1" },
+      { ID: "run-child", ParentID: "run-1", KeyID: "key-1" },
+    ],
+    Timeline: [{ ...traceEvent, RunID: "run-child" }],
+    Tools: [toolCall({ RunID: "run-child" })],
+  });
+
+  const entry = toolEntry("shell");
+  expect(within(entry).getByText("Run run-child")).toBeTruthy();
+  expect(within(entry).queryByText("Run run-1")).toBeNull();
+});
+
+test("a run trace without tool calls keeps only the request timeline", async () => {
+  await openRunTrace({ Timeline: [traceEvent], Tools: null });
+
+  expect(visibleTrace("attempt")).toHaveLength(1);
+  expect(button("req-1 →")).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Tool calls" })).toBeNull();
+});
+
+test("an empty run trace still reports that no timeline events exist", async () => {
+  await openRunTrace({ Timeline: [], Tools: [] });
+
+  expect(screen.getByText("No timeline events recorded.")).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Tool calls" })).toBeNull();
 });
 
 test("unified suite shell renders top bar brand, actor chip, sign-in highlights, and overview readiness badge", async () => {

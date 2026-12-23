@@ -132,8 +132,19 @@ function run(id: string, patch: Values = {}) {
 function trace(item: Values, patch: Values = {}) {
   return {
     Runs: [item],
-    Timeline: [{ Kind: "tool", Name: "call-" + item.ID, At: now }],
-    Tools: [],
+    Timeline: [],
+    Tools: [
+      {
+        RunID: item.ID,
+        RequestID: "req-" + item.ID,
+        CallID: "call",
+        Name: "call-" + item.ID,
+        Rule: "",
+        Outcome: "success",
+        DurationMS: 5,
+        At: now,
+      },
+    ],
     Usage: {},
     ...patch,
   };
@@ -288,7 +299,7 @@ test("an unchanged refresh keeps the selected run panel", async () => {
   await open("agent-runs");
   await screen.findByText("Run tree");
   select("run-b");
-  await screen.findByText("tool · call-run-b");
+  await screen.findByText("call-run-b");
   const shown = panel().innerHTML;
 
   await refresh(calls, "run.get");
@@ -313,6 +324,6 @@ test("a failed run detail stays readable and recovers on refresh", async () => {
 
   fail = false;
   await refresh(calls, "run.get");
-  await screen.findByText("tool · call-run-a");
+  await screen.findByText("call-run-a");
   expect(within(panel()).queryByRole("alert")).toBeNull();
 });
