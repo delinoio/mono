@@ -32,11 +32,19 @@ import (
 
 const fixtureHelperVersion = "first-boot-fixture"
 
+// commandEntryTimeout bounds how long a provisioning case waits for the guest
+// to hold the command that the case interrupts. It is independent of the
+// deadline that the case tests.
+const commandEntryTimeout = 30 * time.Second
+
 type firstBootGuest struct {
 	ownsandv1connect.UnimplementedGuestServiceHandler
 	mu       sync.Mutex
 	commands [][]string
 	shutdown func()
+	// readyDelay delays each readiness reply, as a slow guest startup does.
+	// It must be shorter than the attempt budget of the readiness poll.
+	readyDelay time.Duration
 	// blockOn, when set, makes the guest hold the command with this first
 	// element open until the RPC context ends, after signaling blocked.
 	blockOn string
@@ -49,7 +57,12 @@ type firstBootGuest struct {
 	rpcErrOn string
 }
 
-func (*firstBootGuest) CheckReady(context.Context, *connect.Request[ownsandv1.CheckReadyRequest]) (*connect.Response[ownsandv1.CheckReadyResponse], error) {
+func (g *firstBootGuest) CheckReady(ctx context.Context, _ *connect.Request[ownsandv1.CheckReadyRequest]) (*connect.Response[ownsandv1.CheckReadyResponse], error) {
+	select {
+	case <-time.After(g.readyDelay):
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	return connect.NewResponse(&ownsandv1.CheckReadyResponse{HelperVersion: fixtureHelperVersion}), nil
 }
 
@@ -205,7 +218,7 @@ func TestMacOSImageProvisioningCommandFailures(t *testing.T) {
 		guest *firstBootGuest
 		// cancel cancels the parent after the guest holds a command open.
 		cancel bool
-		// deadline gives the parent a bounded deadline that expires while the
+		// deadline gives the parent a deadline budget that starts after the
 		// guest holds a command open.
 		deadline time.Duration
 		// noPrevious runs the build without an installed image.
@@ -238,15 +251,15 @@ func TestMacOSImageProvisioningCommandFailures(t *testing.T) {
 		},
 		{
 			name:         "deadline expires during the first provisioning command",
-			guest:        &firstBootGuest{blockOn: detectHardware, blocked: make(chan struct{}, 1)},
-			deadline:     3 * time.Second,
+			guest:        &firstBootGuest{blockOn: detectHardware, blocked: make(chan struct{}, 1), readyDelay: 500 * time.Millisecond},
+			deadline:     100 * time.Millisecond,
 			wantCommands: 1,
 			wantErr:      []string{detectHardware, "interrupted"},
 		},
 		{
 			name:         "deadline expires during the first provisioning command without a previous image",
-			guest:        &firstBootGuest{blockOn: detectHardware, blocked: make(chan struct{}, 1)},
-			deadline:     3 * time.Second,
+			guest:        &firstBootGuest{blockOn: detectHardware, blocked: make(chan struct{}, 1), readyDelay: 500 * time.Millisecond},
+			deadline:     100 * time.Millisecond,
 			noPrevious:   true,
 			wantCommands: 1,
 			wantErr:      []string{detectHardware, "interrupted"},
@@ -277,10 +290,11 @@ func TestMacOSImageProvisioningCommandFailures(t *testing.T) {
 			}
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
+			// interrupt ends the build context while the guest holds a command.
+			interrupt := cancel
 			if tt.deadline > 0 {
-				var stop context.CancelFunc
-				ctx, stop = context.WithTimeout(ctx, tt.deadline)
-				defer stop()
+				deadlineCtx := newArmedDeadlineContext(ctx)
+				ctx, interrupt = deadlineCtx, func() { deadlineCtx.arm(tt.deadline) }
 			}
 			states := make(chan vz.VirtualMachineState, 1)
 			exit := vzrt.WatchVMExit(states)
@@ -296,15 +310,6 @@ func TestMacOSImageProvisioningCommandFailures(t *testing.T) {
 				var d net.Dialer
 				return d.DialContext(ctx, "tcp", srv.Listener.Addr().String())
 			}
-			if tt.cancel {
-				go func() {
-					select {
-					case <-tt.guest.blocked:
-						cancel()
-					case <-ctx.Done():
-					}
-				}()
-			}
 			logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 			done := make(chan error, 1)
 			go func() {
@@ -312,6 +317,12 @@ func TestMacOSImageProvisioningCommandFailures(t *testing.T) {
 					return provisionAndShutdownMacOS(ctx, dial, exit, logger, time.Now(), 100*time.Millisecond)
 				})
 			}()
+			if tt.guest.blockOn != "" {
+				if err := waitSeamEntered(tt.guest.blocked, done, commandEntryTimeout); err != nil {
+					t.Fatalf("the guest did not become ready and hold %q: %v", tt.guest.blockOn, err)
+				}
+				interrupt()
+			}
 			var err error
 			select {
 			case err = <-done:
