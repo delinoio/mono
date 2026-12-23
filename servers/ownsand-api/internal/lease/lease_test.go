@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"runtime"
@@ -1166,6 +1167,47 @@ func TestTakeoverAfterExpiryDuringLockWait(t *testing.T) {
 	}
 }
 
+// releaseDrainJoinTimeout bounds the cleanup join of TestLeaseReleaseDrain, so a
+// stuck worker cannot hold the cleanup until the Go package timeout.
+const releaseDrainJoinTimeout = 5 * time.Second
+
+// joinWithin waits for done for at most d. When the worker does not exit in
+// time, it reports a diagnostic through errorf and returns false.
+func joinWithin(errorf func(format string, args ...any), done <-chan struct{}, d time.Duration, name string) bool {
+	select {
+	case <-done:
+		return true
+	case <-time.After(d):
+		select {
+		case <-done:
+			return true
+		default:
+		}
+		errorf("%s worker did not exit before the cleanup deadline", name)
+		return false
+	}
+}
+
+// TestJoinWithin checks that the bounded join joins a normal worker and
+// reports a stuck worker without waiting for it.
+func TestJoinWithin(t *testing.T) {
+	exited := make(chan struct{})
+	close(exited)
+	if !joinWithin(t.Errorf, exited, time.Second, "normal") {
+		t.Fatal("a worker that exited was not joined")
+	}
+	stuck := make(chan struct{})
+	var reports []string
+	errorf := func(format string, args ...any) { reports = append(reports, fmt.Sprintf(format, args...)) }
+	if joinWithin(errorf, stuck, 20*time.Millisecond, "stuck") {
+		t.Fatal("a stuck worker was reported as joined")
+	}
+	if len(reports) != 1 || !strings.Contains(reports[0], "stuck worker did not exit") {
+		t.Fatalf("unexpected diagnostics: %q", reports)
+	}
+	close(stuck) // release the synthetic worker after the result
+}
+
 // TestLeaseReleaseDrain checks that releasing the lease still gives it up at
 // once: OnLose runs once, the row is deleted and another instance takes it
 // without waiting for the TTL.
@@ -1180,7 +1222,10 @@ func TestLeaseReleaseDrain(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { defer close(done); a.Run(ctx) }()
-	t.Cleanup(func() { cancel(); <-done })
+	t.Cleanup(func() {
+		cancel()
+		joinWithin(t.Errorf, done, releaseDrainJoinTimeout, "lease")
+	})
 	waitHeldBounded(t, a, done)
 	if held, err := b.TryAcquire(context.Background()); err != nil || held {
 		t.Fatalf("the other instance took a valid lease: %v %v", held, err)
