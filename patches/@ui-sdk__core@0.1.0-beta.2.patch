@@ -85,6 +85,30 @@ index c779e644be509861cb92a50518f8152c4e508aed..b9a80a78199f3c225b0aa14a2fbbda69
          report("loading", "src-change");
        }
      };
+diff --git a/dist/components/field/field-attrs.js b/dist/components/field/field-attrs.js
+index 6c9c73d297e6d05eec2532e44c33d8d6fb4abbab..0c62fd152c36cf06cd042be4cef5c88e7aa93f6b 100644
+--- a/dist/components/field/field-attrs.js
++++ b/dist/components/field/field-attrs.js
+@@ -4,11 +4,17 @@ import { madeLabel } from "../../foundation/kernel/part.js";
+ function fieldState(state, api) {
+   const show = api.shown();
+   const bad = api.invalid();
++  const disabled = api.disabled();
+   return {
+-    disabled: api.disabled(),
++    disabled,
+     required: state.required,
+     focused: state.focused,
+-    invalid: show && bad,
++    // A disabled field shows no error (see `errorShown`), so it is not invalid
++    // either. `api.disabled()` includes the state that a native disabled
++    // <fieldset> gives after the field binds, which the `invalid` option of
++    // the caller cannot know. Remove this guard when the SDK gates the
++    // invalid state of a field on its effective disabled state.
++    invalid: !disabled && show && bad,
+     // Only the browser's own validation says a value is valid.
+     valid: state.external === void 0 && show && !bad
+   };
 diff --git a/dist/components/radio/radio-api.js b/dist/components/radio/radio-api.js
 index 953cda6467abdfbd54fb958309570509db1440be..eead262a4a41609b22edde0d7d89fcf9c8d2995d 100644
 --- a/dist/components/radio/radio-api.js

@@ -4675,6 +4675,14 @@ for (const [name, source, expected = source] of [
     `> [a\n${">   word\n".repeat(40)}> ]: /guide\n`,
     `> [a\n${">   word\n".repeat(40)}> ]: /ko/guide\n`,
   ],
+  [
+    "a table with many underline-shaped rows",
+    `a|b\n-|-\n${"--\n".repeat(8_000)}`,
+  ],
+  [
+    "an open definition title before such a table",
+    `[a]: /guide "x\na|b\n-|-\n${"===\n".repeat(8_000)}`,
+  ],
 ])
   test(`scanning ${name} finishes in bounded time`, () => {
     const child = spawnSync(

@@ -504,8 +504,11 @@ func validateUsageReport(r *accountsv1.UsageReport, now time.Time) error {
 		return errors.New("meter must be a known meter")
 	}
 	window := r.GetWindowStart()
-	if window.CheckValid() != nil {
+	if window == nil {
 		return errors.New("window_start is required")
+	}
+	if window.CheckValid() != nil {
+		return errors.New("window_start must be a valid timestamp")
 	}
 	if window.GetNanos() != 0 || window.GetSeconds()%int64(usageReportWindow/time.Second) != 0 {
 		return errors.New("window_start must be aligned to 5 minutes")

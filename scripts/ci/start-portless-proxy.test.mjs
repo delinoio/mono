@@ -173,20 +173,22 @@ test("starts the proxy once with the portless of a portless app", (t) => {
   ]);
 });
 
-test("ignores Portless proxy settings exported in the parent shell", (t) => {
+// This test covers the scrubbing in `run()`, not a launcher behavior: the
+// launcher honors these variables when they reach it. Either value changes the
+// recorded calls if the fixture passes it on. `run()` also scrubs
+// PORTLESS_HTTPS and PORTLESS_UNPRIVILEGED, but they do not change these calls.
+test("fixture keeps the shell's PORTLESS and PORTLESS_PORT away from the launcher", (t) => {
   const dir = fixture(t, [
     { name: "web", dev: "portless run --prefix=", installed: true },
   ]);
-  const names = ["PORTLESS_PORT", "PORTLESS_HTTPS", "PORTLESS_UNPRIVILEGED"];
-  const saved = names.map((name) => process.env[name]);
-  names.forEach((name) => {
-    process.env[name] = "12345";
-  });
+  const shell = { PORTLESS: "0", PORTLESS_PORT: "12345" };
+  const saved = Object.keys(shell).map((name) => [name, process.env[name]]);
+  Object.assign(process.env, shell);
   t.after(() => {
-    names.forEach((name, index) => {
-      if (saved[index] === undefined) delete process.env[name];
-      else process.env[name] = saved[index];
-    });
+    for (const [name, value] of saved) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
   });
   const result = run(dir);
   assert.equal(result.status, 0, result.stderr);
