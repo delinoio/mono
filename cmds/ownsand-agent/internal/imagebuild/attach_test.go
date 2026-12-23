@@ -164,6 +164,10 @@ type fakeHdiutil struct {
 	calls     [][]string
 	ctxErrs   []error // ctx.Err() of each call when the call starts
 	deadlines []time.Time
+	// detachDelay is how long a failing normal detach runs before it returns.
+	// It consumes part of that attempt's budget, so a forced attempt that
+	// reuses the first deadline is distinguishable from one with a fresh budget.
+	detachDelay time.Duration
 }
 
 // fakeInfo is one scripted answer of `hdiutil info -plist`.
@@ -202,6 +206,9 @@ func (f *fakeHdiutil) run(ctx context.Context, name string, args ...string) ([]b
 	if len(f.detachErrs) > 0 {
 		err := f.detachErrs[0]
 		f.detachErrs = f.detachErrs[1:]
+		if err != nil && f.detachDelay > 0 {
+			time.Sleep(f.detachDelay)
+		}
 		return nil, err
 	}
 	return nil, nil
@@ -768,6 +775,8 @@ func TestWithAttachedDiskChecksOwnershipBeforeEachDetach(t *testing.T) {
 	info := []string{"info", "-plist"}
 	detach := []string{"detach", "/dev/disk4"}
 	force := []string{"detach", "-force", "/dev/disk4"}
+	// normalDetachDelay is the budget that the failing normal detach consumes.
+	const normalDetachDelay = 30 * time.Millisecond
 
 	for _, tc := range []struct {
 		name       string
@@ -807,7 +816,7 @@ func TestWithAttachedDiskChecksOwnershipBeforeEachDetach(t *testing.T) {
 			}
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
-				f := &fakeHdiutil{attachOut: attachPlist, disk: disk, infos: tc.infos, detachErrs: tc.detachErrs}
+				f := &fakeHdiutil{attachOut: attachPlist, disk: disk, infos: tc.infos, detachErrs: tc.detachErrs, detachDelay: normalDetachDelay}
 				err := withAttachedDisk(context.Background(), f.run, disk, discardLogger(), func(string) error {
 					if provisioningFails {
 						return useErr
@@ -825,6 +834,23 @@ func TestWithAttachedDiskChecksOwnershipBeforeEachDetach(t *testing.T) {
 					}
 					if f.ctxErrs[i+1] != nil || deadline.IsZero() || time.Until(deadline) > timeout {
 						t.Fatalf("%v used an unbounded or canceled context (deadline %v, error %v)", call, deadline, f.ctxErrs[i+1])
+					}
+				}
+				// The forced attempt starts after the normal attempt consumed
+				// normalDetachDelay, so its own timeout ends at least that much
+				// later. A forced attempt that reuses the first deadline fails.
+				var normalDeadline, forceDeadline time.Time
+				for i, call := range f.calls {
+					switch {
+					case reflect.DeepEqual(call[1:], detach):
+						normalDeadline = f.deadlines[i]
+					case reflect.DeepEqual(call[1:], force):
+						forceDeadline = f.deadlines[i]
+					}
+				}
+				if !forceDeadline.IsZero() {
+					if got := forceDeadline.Sub(normalDeadline); got < normalDetachDelay {
+						t.Fatalf("forced detach deadline is %v after the normal one, want at least %v (an independent budget)", got, normalDetachDelay)
 					}
 				}
 				if errors.Is(err, useErr) != provisioningFails {
