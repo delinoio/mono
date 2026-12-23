@@ -2373,7 +2373,7 @@ func TestObservedHTTP10ExpectationFailedWithoutKeepAlives(t *testing.T) {
 		{"HTTP/1.1 keeps Connection close", "HTTP/1.1", true, "HTTP/1.1 417 "},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			addr, logs, _ := serveObservedWith(t, func(w http.ResponseWriter, r *http.Request) {
+			addr, logs, closed := serveObservedWith(t, func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(http.StatusOK)
 			}, func(srv *http.Server) {
 				srv.SetKeepAlivesEnabled(false)
@@ -2395,12 +2395,90 @@ func TestObservedHTTP10ExpectationFailedWithoutKeepAlives(t *testing.T) {
 			if got := strings.Contains(response, "\r\nConnection: close\r\n"); got != tc.wantConnClose {
 				t.Fatalf("response = %q, Connection: close present = %v, want %v", response, got, tc.wantConnClose)
 			}
-			want := []requestRecord{{Path: "/bad", Status: 417, Bytes: 0}}
-			if got := requestRecords(t, logs); !reflect.DeepEqual(got, want) {
-				t.Errorf("records = %+v, want %+v: %s", got, want, logs.String())
-			}
-			if !strings.Contains(logs.String(), `"method":"GET"`) {
-				t.Errorf("record has no method GET: %s", logs.String())
+			// Wait for the close hook so that the event stream is complete,
+			// then count every observer event, rejected ones included.
+			closed.wait(t)
+			requireSingleRequestEvent(t, logs.String(), observerEvent{Msg: "http_request", Path: "/bad", Status: 417, Bytes: 0, Method: http.MethodGet})
+		})
+	}
+}
+
+// observerEvent is the part of an http_request or http_request_rejected
+// record that the 417 tests compare.
+type observerEvent struct {
+	Msg    string `json:"msg"`
+	Path   string `json:"path"`
+	Status int    `json:"status"`
+	Bytes  int64  `json:"bytes"`
+	Method string `json:"method"`
+}
+
+// errorReporter is the part of testing.TB that requireSingleRequestEvent
+// needs, so that a test can run the helper against a fake reporter.
+type errorReporter interface {
+	Helper()
+	Errorf(format string, args ...any)
+}
+
+// requireSingleRequestEvent reports an error unless logs holds exactly one
+// request event, http_request or http_request_rejected, and that event equals
+// want. Records with other messages are ignored.
+func requireSingleRequestEvent(t errorReporter, logs string, want observerEvent) {
+	t.Helper()
+	var events []observerEvent
+	for _, line := range strings.Split(strings.TrimSpace(logs), "\n") {
+		if line == "" {
+			continue
+		}
+		var entry observerEvent
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			t.Errorf("log line %q is not JSON: %v", line, err)
+			return
+		}
+		if entry.Msg == "http_request" || entry.Msg == "http_request_rejected" {
+			events = append(events, entry)
+		}
+	}
+	if len(events) != 1 || events[0] != want {
+		t.Errorf("request events = %+v, want exactly [%+v]: %s", events, want, logs)
+	}
+}
+
+// fakeReporter records the errors that requireSingleRequestEvent reports.
+type fakeReporter struct{ errors []string }
+
+func (f *fakeReporter) Helper() {}
+
+func (f *fakeReporter) Errorf(format string, args ...any) {
+	f.errors = append(f.errors, fmt.Sprintf(format, args...))
+}
+
+// TestRequireSingleRequestEvent is the negative control of the 417 fixture: the
+// helper accepts one matching event and rejects extra, missing or different
+// events, including an added http_request_rejected record.
+func TestRequireSingleRequestEvent(t *testing.T) {
+	want := observerEvent{Msg: "http_request", Path: "/bad", Status: 417, Method: "GET"}
+	good := `{"msg":"http_request","path":"/bad","status":417,"bytes":0,"method":"GET"}` + "\n"
+	rejected := `{"msg":"http_request_rejected","path":"/bad","status":417,"bytes":0,"method":"GET"}` + "\n"
+	other := `{"msg":"server_started"}` + "\n"
+	for _, tc := range []struct {
+		name    string
+		logs    string
+		wantErr bool
+	}{
+		{"one matching event", other + good, false},
+		{"extra rejected record", good + rejected, true},
+		{"extra second record", good + good, true},
+		{"only a rejected record", rejected, true},
+		{"no event", other, true},
+		{"wrong method", strings.Replace(good, "GET", "POST", 1), true},
+		{"wrong status", strings.Replace(good, "417", "400", 1), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var reporter fakeReporter
+			requireSingleRequestEvent(&reporter, tc.logs, want)
+			if got := len(reporter.errors) > 0; got != tc.wantErr {
+				t.Errorf("reported errors = %v, want error = %v", reporter.errors, tc.wantErr)
 			}
 		})
 	}
