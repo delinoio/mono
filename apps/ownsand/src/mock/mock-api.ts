@@ -1603,7 +1603,10 @@ function createMockTransportFor(
 
   // Organization IDs are stored in canonical lowercase; like the server, match
   // a caller's spelling case-insensitively for every organization-scoped RPC.
+  // The server also validates the ID before it authorizes the caller, so a
+  // malformed ID is invalid_argument and only a UUID v7 can be not_found.
   const membership = (orgId: string): { org: OrgState; role: Role } => {
+    requireUuidV7(orgId, "organization_id");
     const org = orgs.get(orgId.toLowerCase());
     const m = org?.members.find(
       ({ member }) => member.userId === userId,
@@ -2768,13 +2771,25 @@ function createMockTransportFor(
       linkBillingAccount(req) {
         const { org, role } = membership(req.organizationId);
         requireOwner(role);
+        requireUuidV7(req.billingAccountId, "billing_account_id");
         // The control plane accepts either hex case and stores the lower-case
         // ID, so the lookup is case-insensitive like the other mock handlers.
         const requestedId = req.billingAccountId.toLowerCase();
-        const account = linkable.find(
-          (a) => a.billingAccountId.toLowerCase() === requestedId,
-        );
+        const isRequested = (a: MockBillingAccount) =>
+          a.billingAccountId.toLowerCase() === requestedId;
+        const account = linkable.find(isRequested);
         if (account === undefined) {
+          // Like accounts-api, a viewer learns that the role is too low, while
+          // an account without a membership stays not found.
+          const viewed = [...billingAccounts.values()].some(
+            (a) => isRequested(a) && a.role === BillingAccountRole.VIEWER,
+          );
+          if (viewed) {
+            throw new ConnectError(
+              "needs the owner or admin role of the billing account",
+              Code.PermissionDenied,
+            );
+          }
           throw new ConnectError("billing account not found", Code.NotFound);
         }
         const current = org.billing.billingAccountId;

@@ -641,6 +641,12 @@ h1[tabindex="-1"]:focus {
   flex: 1 1 220px;
 }
 
+/* The live region stays in the accessibility tree while it has no offer, and
+   takes no gap in the form. */
+.create-recovery:empty {
+  position: absolute;
+}
+
 .device-filter-status:not(:empty) {
   margin-bottom: 16px;
   overflow-wrap: anywhere;

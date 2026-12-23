@@ -31,7 +31,16 @@ const SECRET = "osi_TESTSECRET";
 const FAILURE_TEXT =
   "Sign-in did not start. Check your connection and try again.";
 const SDK_WAIT_MS = 20_000;
-const TEST_TIMEOUT_MS = 2 * SDK_WAIT_MS + 5_000;
+const TEST_HEADROOM_MS = 5_000;
+
+/**
+ * The timeout of a case that awaits `sdkWaits` checks in sequence. Each check
+ * has its own `SDK_WAIT_MS` window, so a smaller case timeout can end the case
+ * before the pending check reports what it waits for.
+ */
+function testTimeout(sdkWaits: number) {
+  return sdkWaits * SDK_WAIT_MS + TEST_HEADROOM_MS;
+}
 
 const CONFIG = {
   apiOrigin: API_RESOURCE,
@@ -220,7 +229,7 @@ describe("sign-in that fails before the redirect (real SDK)", () => {
       // The SDK navigated to the authorization endpoint of the tenant.
       expect(window.location.href).toContain(`${LOGTO_ENDPOINT}/oidc/auth`);
     },
-    TEST_TIMEOUT_MS,
+    testTimeout(6),
   );
 
   test(
@@ -257,7 +266,7 @@ describe("sign-in that fails before the redirect (real SDK)", () => {
       await expectAlertGone();
       expect(pendingInvitation.read()).toBe(replacement);
     },
-    TEST_TIMEOUT_MS,
+    testTimeout(4),
   );
 
   test(
@@ -317,6 +326,6 @@ describe("sign-in that fails before the redirect (real SDK)", () => {
         `${LOGTO_ENDPOINT}/oidc/auth`,
       );
     },
-    TEST_TIMEOUT_MS + SDK_WAIT_MS,
+    testTimeout(3),
   );
 });
