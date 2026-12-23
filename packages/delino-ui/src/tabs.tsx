@@ -5,7 +5,7 @@ import {
   TabsPanel as TabsPanelPart,
   TabsTab as TabsTabPart,
 } from "@ui-sdk/react/tabs";
-import type * as React from "react";
+import * as React from "react";
 import { mergeClassName } from "./class-name.ts";
 
 /**
@@ -18,18 +18,86 @@ export type TabsProps<
   Controller = unknown,
 > = React.ComponentProps<typeof TabsRoot<Value, Controller>>;
 
+/** The tab panels that a `Tabs` element tree declares. */
+type DeclaredPanels = {
+  /** The `value` of every panel in the tree. */
+  declaredPanels: string[];
+  /** The `value` of every panel that stays in the page while unselected. */
+  keptPanels: string[];
+};
+
+/**
+ * Reads the panels that `children` declares, to let a tab name its panel in
+ * the server markup. A tab renders before its panels, so the UI SDK cannot
+ * know them yet; it names a panel in the browser once the panel mounts.
+ *
+ * Workaround: the walk only finds panels that appear as elements in the tree.
+ * A panel that a component or a function child renders is not found, and its tab gets its
+ * reference after hydration, as before. A nested `Tabs` owns its own panels
+ * and a panel owns its content, so the walk enters neither. Remove this
+ * walk and the private `declaredPanels` and `keptPanels` options of the UI SDK
+ * patch when UI SDK `Tabs` lets a tab know its panel at render.
+ */
+function declarePanels(
+  children: React.ReactNode | ((...args: never[]) => unknown),
+  hiddenUntilFound: boolean,
+): DeclaredPanels {
+  const declaredPanels = new Set<string>();
+  const keptPanels = new Set<string>();
+  const walk = (nodes: React.ReactNode) => {
+    React.Children.forEach(nodes, (node) => {
+      if (
+        !React.isValidElement<TabsPanelProps & { children?: React.ReactNode }>(
+          node,
+        )
+      ) {
+        return;
+      }
+      if (node.type === Tabs || node.type === TabsRoot) {
+        return;
+      }
+      if (node.type === TabsPanel || node.type === TabsPanelPart) {
+        const {
+          value,
+          keepMounted,
+          hiddenUntilFound: panelFindable,
+        } = node.props;
+        if (typeof value === "string") {
+          declaredPanels.add(value);
+          if (keepMounted || (panelFindable ?? hiddenUntilFound)) {
+            keptPanels.add(value);
+          }
+        }
+        return;
+      }
+      walk(node.props.children);
+    });
+  };
+  // Children that are a function of the state have no elements to read.
+  if (typeof children !== "function") {
+    walk(children);
+  }
+  return { declaredPanels: [...declaredPanels], keptPanels: [...keptPanels] };
+}
+
 /**
  * Sections of content with one shown at a time, built from UI SDK `Tabs`.
- * Give each `TabsTab` and its `TabsPanel` the same `value`.
+ * Give each `TabsTab` and its `TabsPanel` the same `value`. In the server
+ * markup, a tab has `aria-controls` for each panel that is in the page and
+ * that this element tree declares directly.
  */
 export function Tabs<Value extends string = string, Controller = unknown>({
   className,
   ...props
 }: TabsProps<Value, Controller>) {
+  // The options are private to the Delino UI patch of UI SDK, so the types of
+  // UI SDK do not list them.
+  const panels = declarePanels(props.children, props.hiddenUntilFound === true);
   return (
     <TabsRoot<Value, Controller>
       className={mergeClassName("dui-tabs", className)}
       {...props}
+      {...(panels as object)}
     />
   );
 }
