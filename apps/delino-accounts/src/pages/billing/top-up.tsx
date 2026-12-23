@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
-import { Code, ConnectError } from "@connectrpc/connect";
 import {
-  createConnectQueryKey,
-  useMutation,
-  useTransport,
-} from "@connectrpc/connect-query";
+  Code,
+  ConnectError,
+  createClient,
+  createContextValues,
+} from "@connectrpc/connect";
+import { createConnectQueryKey, useTransport } from "@connectrpc/connect-query";
 import { CreditService } from "@delino/accounts-protos/v1/credit_pb";
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button, ButtonVariant } from "delino-ui/button";
 import {
   Dialog,
@@ -19,7 +20,12 @@ import {
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
 import { useEffect, useRef, useState } from "react";
-import { cancelPendingFirstRead, invalidateServices } from "../../api.ts";
+import {
+  cancelPendingFirstRead,
+  invalidateServices,
+  sendAllowedKey,
+  SendNotAllowedError,
+} from "../../api.ts";
 import { useBillingAccount } from "../../components/shell.tsx";
 import { ErrorNotice, useDialogSubmission } from "../../components/ui.tsx";
 import {
@@ -88,6 +94,13 @@ function isDefinitiveFailure(error: unknown, replay: boolean): boolean {
   );
 }
 
+/** Whether the transport stopped a retry because its window had closed. */
+function notSent(error: unknown): boolean {
+  return (
+    error instanceof ConnectError && error.cause instanceof SendNotAllowedError
+  );
+}
+
 /** Retains submitted attempts for this billing overview, across dialog openings. */
 export function TopUpActions({
   canPay,
@@ -101,7 +114,27 @@ export function TopUpActions({
   const { t } = useI18n();
   const queryClient = useQueryClient();
   const transport = useTransport();
-  const topUp = useMutation(CreditService.method.createTopUp);
+  // connect-query's mutation cannot pass call options, so call the client.
+  const topUp = useMutation({
+    mutationFn: ({
+      attempt,
+      replay,
+    }: {
+      attempt: TopUpAttempt;
+      replay: boolean;
+    }) =>
+      createClient(CreditService, transport).createTopUp(attempt.request, {
+        // A retry that leaves after the replay window can start a new
+        // charge, so check again at the time of sending. A first submission
+        // opens the window.
+        contextValues: replay
+          ? createContextValues().set(
+              sendAllowedKey,
+              () => replayTimeRemaining(attempt) > 0,
+            )
+          : undefined,
+      }),
+  });
   const [attempts, setAttempts] = useState<TopUpAttempt[]>([]);
   const [dialog, setDialog] = useState<{
     opening: number;
@@ -135,7 +168,7 @@ export function TopUpActions({
         ),
       );
     try {
-      await topUp.mutateAsync(attempt.request);
+      await topUp.mutateAsync({ attempt, replay });
     } catch (error) {
       finish(
         isDefinitiveFailure(error, replay)
@@ -265,9 +298,15 @@ function TopUpForm({
       (!expired || attempt.status === AttemptStatus.Pending));
   const send = (next: TopUpAttempt) =>
     submit(
-      () => {
+      async () => {
         setAttemptKey(next.request.idempotencyKey);
-        return onSend(next, replay);
+        try {
+          await onSend(next, replay);
+        } catch (error) {
+          // The expiry timer can be late, for example after a wall-clock jump.
+          if (notSent(error)) setExpired(true);
+          throw error;
+        }
       },
       () => {
         onClose();
@@ -347,7 +386,10 @@ function TopUpForm({
         ) : (
           <p role="status">{topUpStatus(attempt, expired, i18n)}</p>
         )}
-        {error !== undefined ? <ErrorNotice error={error} /> : null}
+        {/* The expired status already explains a retry that was not sent. */}
+        {error !== undefined && !notSent(error) ? (
+          <ErrorNotice error={error} />
+        ) : null}
         {attempt !== undefined
           ? attempts
               .filter((item) => item !== attempt && unresolved(item))

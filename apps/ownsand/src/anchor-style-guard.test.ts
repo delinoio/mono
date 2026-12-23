@@ -13,19 +13,26 @@ import { describe, expect, test } from "@rstest/core";
 const css = readFileSync(new URL("./index.css", import.meta.url), "utf8");
 
 /**
+ * A comment, a quoted string (a raw newline ends an unterminated one) and an
+ * escape are each one token, so a brace, semicolon, bracket or comma inside
+ * them has no structural meaning. Every other character is a token by itself.
+ */
+const cssToken =
+  /\/\*[\s\S]*?(?:\*\/|$)|"(?:\\[\s\S]|[^"\\\n])*"?|'(?:\\[\s\S]|[^'\\\n])*'?|\\[\s\S]|[\s\S]/g;
+
+/**
  * The normalized selector list of every top-level rule that targets the `a`
  * element. A small scanner replaces a line-anchored regular expression so
- * that indentation, an opening brace on its own line, comments and nested
- * rules (inside `@media` or `@layer`) are handled the same way as the
- * standard formatting.
+ * that indentation, an opening brace on its own line, comments, quoted strings
+ * and nested rules (inside `@media` or `@layer`) are handled the same way as
+ * the standard formatting.
  */
 function anchorSelectors(source: string): string[] {
-  const text = source.replace(/\/\*[\s\S]*?\*\//g, "");
   const selectors: string[] = [];
   let depth = 0;
   let prelude = "";
-  for (const char of text) {
-    if (char === "{") {
+  for (const [token] of source.matchAll(cssToken)) {
+    if (token === "{") {
       if (depth === 0) {
         const normalized = prelude.replace(/\s+/g, " ").trim();
         if (!normalized.startsWith("@") && targetsAnchor(normalized)) {
@@ -34,36 +41,67 @@ function anchorSelectors(source: string): string[] {
       }
       depth += 1;
       prelude = "";
-    } else if (char === "}") {
+    } else if (token === "}") {
       depth = Math.max(0, depth - 1);
       prelude = "";
     } else if (depth === 0) {
-      if (char === ";") {
+      if (token === ";") {
         prelude = "";
-      } else {
-        prelude += char;
+      } else if (!token.startsWith("/*")) {
+        prelude += token;
       }
     }
   }
   return selectors;
 }
 
-/** Whether any selector of a comma-separated list starts with the `a` element. */
-function targetsAnchor(selectorList: string): boolean {
+/** The selectors of a comma-separated list, not split inside brackets. */
+function splitSelectorList(selectorList: string): string[] {
   let depth = 0;
   let start = 0;
   const parts: string[] = [];
-  for (let i = 0; i < selectorList.length; i += 1) {
-    const char = selectorList[i];
-    if (char === "(" || char === "[") depth += 1;
-    else if (char === ")" || char === "]") depth -= 1;
-    else if (char === "," && depth === 0) {
-      parts.push(selectorList.slice(start, i));
-      start = i + 1;
+  for (const match of selectorList.matchAll(cssToken)) {
+    const token = match[0];
+    if (token === "(" || token === "[") depth += 1;
+    else if (token === ")" || token === "]") depth -= 1;
+    else if (token === "," && depth === 0) {
+      parts.push(selectorList.slice(start, match.index));
+      start = match.index + 1;
     }
   }
   parts.push(selectorList.slice(start));
-  return parts.some((part) => /^a(?![\w-])/.test(part.trim()));
+  return parts;
+}
+
+/** The argument of an `:is()` that starts `selector`, or `null` without one. */
+function leadingIsArgument(selector: string): string | null {
+  const open = /^:is\(/i.exec(selector);
+  if (open === null) return null;
+  let depth = 1;
+  for (const match of selector.slice(open[0].length).matchAll(cssToken)) {
+    if (match[0] === "(") depth += 1;
+    else if (match[0] === ")") {
+      depth -= 1;
+      if (depth === 0) {
+        return selector.slice(open[0].length, open[0].length + match.index);
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Whether any selector of a comma-separated list starts with the `a` element,
+ * or with an `:is()` whose own list does. `:is()` matches what its arguments
+ * match, so an unlayered `:is(a)` rule styles Button anchors too.
+ */
+function targetsAnchor(selectorList: string): boolean {
+  return splitSelectorList(selectorList).some((part) => {
+    const selector = part.trim();
+    if (/^a(?![\w-])/.test(selector)) return true;
+    const argument = leadingIsArgument(selector);
+    return argument !== null && targetsAnchor(argument);
+  });
 }
 
 describe("global anchor rules", () => {
@@ -100,6 +138,64 @@ describe("global anchor rules", () => {
       "article { color: red; }",
       "a-b { color: red; }",
       ".a { color: red; }",
+    ].join("\n");
+    expect(anchorSelectors(source)).toEqual([]);
+  });
+
+  test("report a rule after a quoted brace or comment marker", () => {
+    const declarations = [
+      "content: '{';",
+      'content: "{";',
+      "content: '\\'{';",
+      "content: '/*';",
+    ];
+    for (const declaration of declarations) {
+      const rules = `.x::before { ${declaration} } a:hover { color: red; } /* */`;
+      expect(anchorSelectors(`${css}\n${rules}\n`)).toEqual([
+        ...anchorSelectors(css),
+        "a:hover",
+      ]);
+    }
+  });
+
+  test("keep braces in escapes and attribute strings out of the nesting", () => {
+    const source = [
+      ".x\\' { color: red; }",
+      ".x\\{ { color: red; }",
+      'a[title="{;"] { color: red; }',
+      "a:active { color: red; }",
+    ].join("\n");
+    expect(anchorSelectors(source)).toEqual(['a[title="{;"]', "a:active"]);
+  });
+
+  test("ignore a nested rule after a quoted closing brace", () => {
+    const source = ".card { content: '}'; a { color: red; } }";
+    expect(anchorSelectors(source)).toEqual([]);
+  });
+
+  test("report a rule that targets anchors through a leading :is()", () => {
+    const selectors = [
+      ":is(a)",
+      "b, :is(a)",
+      ":is(b, a):hover",
+      ":IS(:is(a):focus-visible)",
+      ':is([title=")"], a)',
+    ];
+    for (const selector of selectors) {
+      const source = `${css}\n${selector} { color: red; }\n`;
+      expect(anchorSelectors(source)).toEqual([
+        ...anchorSelectors(css),
+        selector,
+      ]);
+    }
+  });
+
+  test("ignore an :is() that does not list anchors", () => {
+    const source = [
+      ":is(abbr, .a) { color: red; }",
+      ':is([title=", a"]) { color: red; }',
+      ":where(:not(:is(a))) { color: red; }",
+      ":is(b):not(a) { color: red; }",
     ].join("\n");
     expect(anchorSelectors(source)).toEqual([]);
   });
