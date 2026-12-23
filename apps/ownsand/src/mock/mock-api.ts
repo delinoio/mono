@@ -2486,6 +2486,7 @@ function createMockTransportFor(
       },
       getSandbox(req) {
         const { org } = membership(req.organizationId);
+        requireUuidV7(req.sandboxId, "sandbox_id");
         const s = findSandbox(org, req.sandboxId);
         return { sandbox: shownSandbox(org, s) };
       },
@@ -2525,6 +2526,7 @@ function createMockTransportFor(
       },
       deleteSandbox(req) {
         const { org } = membership(req.organizationId);
+        requireUuidV7(req.sandboxId, "sandbox_id");
         const s = findSandbox(org, req.sandboxId);
         if (
           s.state !== SandboxState.DELETED &&
@@ -2543,6 +2545,7 @@ function createMockTransportFor(
       },
       pauseSandbox(req) {
         const { org } = membership(req.organizationId);
+        requireUuidV7(req.sandboxId, "sandbox_id");
         const s = findSandbox(org, req.sandboxId);
         if (shownSandbox(org, s).state === SandboxState.UNREACHABLE) {
           throw new ConnectError(
@@ -2566,6 +2569,7 @@ function createMockTransportFor(
       resumeSandbox(req) {
         const { org } = membership(req.organizationId);
         requireBillingAllowed(org);
+        requireUuidV7(req.sandboxId, "sandbox_id");
         const s = findSandbox(org, req.sandboxId);
         if (shownSandbox(org, s).state === SandboxState.UNREACHABLE) {
           throw new ConnectError(
@@ -2591,6 +2595,7 @@ function createMockTransportFor(
       createSnapshot(req) {
         const { org } = membership(req.organizationId);
         requireBillingAllowed(org);
+        requireUuidV7(req.sandboxId, "sandbox_id");
         const s = findSandbox(org, req.sandboxId);
         if (shownSandbox(org, s).state === SandboxState.UNREACHABLE) {
           throw new ConnectError(
@@ -2629,6 +2634,7 @@ function createMockTransportFor(
       },
       getSnapshot(req) {
         const { org } = membership(req.organizationId);
+        requireUuidV7(req.snapshotId, "snapshot_id");
         return { snapshot: findSnapshot(org, req.snapshotId) };
       },
       listSnapshots(req) {
@@ -2661,6 +2667,7 @@ function createMockTransportFor(
       },
       deleteSnapshot(req) {
         const { org } = membership(req.organizationId);
+        requireUuidV7(req.snapshotId, "snapshot_id");
         const { snapshotId } = findSnapshot(org, req.snapshotId);
         if (org.templates.some((t) => t.snapshotId === snapshotId)) {
           throw new ConnectError(
@@ -2676,6 +2683,7 @@ function createMockTransportFor(
       exportSnapshot(req) {
         const { org } = membership(req.organizationId);
         requireBillingAllowed(org);
+        requireUuidV7(req.snapshotId, "snapshot_id");
         const s = findSnapshot(org, req.snapshotId);
         // An exported snapshot stays idempotent. A first export needs a live
         // agent channel on the device that holds the snapshot.
@@ -2694,6 +2702,7 @@ function createMockTransportFor(
       createTemplate(req) {
         const { org } = membership(req.organizationId);
         requireBillingAllowed(org);
+        requireUuidV7(req.snapshotId, "snapshot_id");
         const { snapshotId } = findSnapshot(org, req.snapshotId);
         const name = requireDisplayName(req.name);
         if (org.templates.some((template) => template.name === name)) {
