@@ -226,11 +226,15 @@ func (r *Registry) removeLocked(id string, outcome Outcome) {
 }
 
 // countsLocked counts the slots in use per device and principal. A pending
-// successor shares the slot of its predecessor.
-func (r *Registry) countsLocked(deviceID string, p auth.Principal) (int, int) {
+// successor shares the slot of its predecessor. A non-nil without counts as
+// already removed.
+func (r *Registry) countsLocked(deviceID string, p auth.Principal, without *Grant) (int, int) {
 	var device, principal int
 	for _, g := range r.byID {
-		if g.Replaces != "" && r.byID[g.Replaces] != nil {
+		if g == without {
+			continue
+		}
+		if pred := r.byID[g.Replaces]; pred != nil && pred != without {
 			continue
 		}
 		if g.DeviceID == deviceID {
@@ -245,13 +249,16 @@ func (r *Registry) countsLocked(deviceID string, p auth.Principal) (int, int) {
 
 // Reserve creates a pending grant for req, or returns the existing grant of
 // a known authorization ID (existing is true). A grant that was sent on an
-// older channel generation than req.ChannelGen is removed and replaced with a
-// new pending grant. newID creates grant IDs.
+// older channel generation than req.ChannelGen is replaced with a new pending
+// grant; when that reservation fails, the old grant and its request binding
+// stay. newID creates grant IDs.
 func (r *Registry) Reserve(req Request, newID func() string) (g *Grant, existing bool, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := r.Now()
 	r.sweepLocked(now)
+	// stale is the grant of a replaced channel that the new grant takes over.
+	var stale *Grant
 	if old := r.byAuth[req.AuthorizationID]; old != nil {
 		if !req.sameRequest(old) {
 			return nil, false, ErrReuse
@@ -260,8 +267,8 @@ func (r *Registry) Reserve(req Request, newID func() string) (g *Grant, existing
 		case old.ChannelGen < req.ChannelGen:
 			// Only the agent of the replaced channel got this grant, and relay
 			// admission rejects it. The replaced channel removes its grants
-			// only when it unregisters, so remove it here and send a new one.
-			r.removeLocked(old.ID, OutcomeRemoved)
+			// only when it unregisters, so send a new one and remove this one.
+			stale = old
 		case old.State != Installed || admittable(old, now):
 			return old, true, nil
 		}
@@ -277,10 +284,15 @@ func (r *Registry) Reserve(req Request, newID func() string) (g *Grant, existing
 		}
 	}
 	if predecessor == nil {
-		device, principal := r.countsLocked(req.DeviceID, req.Principal)
+		device, principal := r.countsLocked(req.DeviceID, req.Principal, stale)
 		if device >= MaxPerDevice || principal >= MaxPerPrincipal {
 			return nil, false, ErrLimit
 		}
+	}
+	// Remove the stale grant only now: a failed reservation must keep the
+	// request binding of the authorization ID.
+	if stale != nil {
+		r.removeLocked(stale.ID, OutcomeRemoved)
 	}
 	g = &Grant{
 		Request: req, ID: newID(), State: Pending,
