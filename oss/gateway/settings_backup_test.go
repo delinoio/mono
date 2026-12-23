@@ -5,12 +5,14 @@ package gateway
 import (
 	"encoding/json"
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
 	"github.com/delinoio/mono/oss/gateway/config"
 	"github.com/delinoio/mono/oss/gateway/identity"
 	"github.com/delinoio/mono/oss/gateway/ledger"
+	"github.com/delinoio/mono/oss/gateway/metering"
 )
 
 func TestPortableBalances(t *testing.T) {
@@ -113,4 +115,76 @@ func TestPortableGrants(t *testing.T) {
 	if !s.Identity.Authorize(person.Actor, ws, identity.Use) || s.Identity.Authorize(person.Actor, ws, identity.Manage) || len(s.Audit) != 1 || s.Audit[0].Action != "role.bind" {
 		t.Fatal("bad grant")
 	}
+}
+
+// Inference records caller labels as sent, so every one of them must survive an
+// archive, including those that look like inline secrets.
+func TestBackupKeepsUsageLabels(t *testing.T) {
+	const page = "https://app.example.com/page"
+	for name, record := range map[string]metering.Record{
+		"query":         {Tags: map[string]string{"source": page + "?utm=1"}},
+		"fragment":      {Tags: map[string]string{"source": page + "#a"}},
+		"userinfo":      {Tags: map[string]string{"referrer": "https://u:p@example.com/"}},
+		"token":         {Tags: map[string]string{"token": "x"}},
+		"password":      {Tags: map[string]string{"password": "x"}},
+		"secret":        {Tags: map[string]string{"secret": "x"}},
+		"headers":       {Tags: map[string]string{"headers": "x"}},
+		"authorization": {Tags: map[string]string{"authorization": "x"}},
+		"customer":      {Customer: "https://c.example.com/?id=1"},
+		"run":           {Run: page + "?run=1"},
+		"plain":         {Tags: map[string]string{"project": "alpha"}},
+		"untagged":      {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			record.ID, record.Workspace, record.At = "r", "src", time.Unix(900, 0).UTC()
+			record.Usage = metering.Usage{Input: 10, Output: 5}
+			record.Price = metering.Price{InputUSD: "0.001", OutputUSD: "0.002"}
+			var s state
+			if err := s.Usage.Record(record); err != nil {
+				t.Fatal(err)
+			}
+			report := func(ws string) (any, any) {
+				return settingsUsage(t, &s, ws, "usage.list", `{}`), settingsUsage(t, &s, ws, "usage.get", `{"GroupBy":"tag:project"}`)
+			}
+			records, groups := report("src")
+			input := map[string]any{"Password": "example-password"}
+			archive := settingsCall(t, &s, "src", "backup.create", input, true).(map[string][]byte)["Archive"]
+			// Restore in place, first with the records live and then without them,
+			// so that both the merged and the archived records are inspected.
+			input["Archive"] = archive
+			for _, live := range []bool{true, false} {
+				if !live {
+					delete(s.Usage.Records, "src")
+				}
+				delete(input, "Confirmation")
+				input["Confirmation"] = settingsCall(t, &s, "src", "backup.restore", input, true).(config.Preview).Confirmation
+				settingsCall(t, &s, "src", "backup.restore", input, true)
+				if gotRecords, gotGroups := report("src"); !reflect.DeepEqual(gotRecords, records) || !reflect.DeepEqual(gotGroups, groups) {
+					t.Fatal("changed usage", live, gotRecords, gotGroups)
+				}
+			}
+			// A transfer to an empty workspace changes only the record's workspace.
+			delete(input, "Confirmation")
+			input["SourceWorkspace"] = "src"
+			input["Confirmation"] = settingsCall(t, &s, "dst", "backup.restore", input, true).(config.Preview).Confirmation
+			settingsCall(t, &s, "dst", "backup.restore", input, true)
+			moved := s.Usage.Records["dst"]["r"]
+			moved.Workspace = "src"
+			if !reflect.DeepEqual(moved, s.Usage.Records["src"]["r"]) {
+				t.Fatal("changed transferred record", moved)
+			}
+			if _, got := report("dst"); !reflect.DeepEqual(got, groups) {
+				t.Fatal("changed transferred groups", got)
+			}
+		})
+	}
+}
+
+func settingsUsage(t *testing.T, s *state, ws, action, input string) any {
+	t.Helper()
+	result, err := s.Usage.Execute(ws, action, json.RawMessage(input), time.Unix(1000, 0))
+	if err != nil {
+		t.Fatal(action, err)
+	}
+	return result
 }
