@@ -371,20 +371,54 @@ public static class SandRunSymbolicLink {
     [return: MarshalAs(UnmanagedType.U1)]
     private static extern bool CreateSymbolicLinkW(string link, string target, uint flags);
 
-    public static void Create(string link, string target) {
+    private static string Resolve(string link, string target) {
+        return Path.IsPathRooted(target) ? target : Path.Combine(Path.GetDirectoryName(link), target);
+    }
+
+    public static bool NamesDirectory(string link, string target) {
+        return Directory.Exists(Resolve(link, target));
+    }
+
+    // Reports whether the target of link is path or a path below it.
+    public static bool NamesPath(string link, string target, string path) {
+        try {
+            string named = Path.GetFullPath(Resolve(link, target)) + "\\";
+            return named.StartsWith(Path.GetFullPath(path) + "\\", StringComparison.OrdinalIgnoreCase);
+        } catch (ArgumentException) {
+        } catch (NotSupportedException) {
+        } catch (PathTooLongException) {
+        }
+        // A path that .NET cannot normalize, such as a failed link with a
+        // colon in its name, names no link that Windows can create.
+        return false;
+    }
+
+    // Returns true when it made a directory link.
+    public static bool Create(string link, string target) {
         const uint directory = 0x1, allowUnprivilegedCreate = 0x2;
-        string resolved = Path.IsPathRooted(target) ? target : Path.Combine(Path.GetDirectoryName(link), target);
-        uint flags = Directory.Exists(resolved) ? directory : 0;
+        uint flags = NamesDirectory(link, target) ? directory : 0;
         // Developer mode lets an unelevated process create links; hosts that
         // predate the flag reject it as an invalid parameter.
-        if (CreateSymbolicLinkW(link, target, flags | allowUnprivilegedCreate)) return;
+        if (CreateSymbolicLinkW(link, target, flags | allowUnprivilegedCreate)) return flags == directory;
         int error = Marshal.GetLastWin32Error();
         const int invalidParameter = 87;
-        if (error == invalidParameter && CreateSymbolicLinkW(link, target, flags)) return;
+        if (error == invalidParameter && CreateSymbolicLinkW(link, target, flags)) return flags == directory;
         throw new Win32Exception(error == invalidParameter ? Marshal.GetLastWin32Error() : error);
     }
 }
 '@
+  $failed = New-Object System.Collections.Generic.List[string]
+  function Write-LinkFailure($rel) {
+    $failed.Add((Join-Path $ws $rel))
+    # Write UTF-8 bytes without a BOM to the raw stdout stream. Console.Out
+    # encodes with the console code page, which turns non-ASCII paths into
+    # replacement characters that the host cannot match to a link.
+    $b = (New-Object System.Text.UTF8Encoding($false)).GetBytes('SANDRUN-LINK-FAILED ' + $rel + [char]10)
+    $o = [Console]::OpenStandardOutput()
+    $o.Write($b, 0, $b.Length)
+    $o.Flush()
+  }
+  $fileLinks = New-Object System.Collections.Generic.List[object]
   foreach ($line in [System.IO.File]::ReadAllLines($env:SANDRUN_SYNC_LINK_LIST, [System.Text.Encoding]::UTF8)) {
     if ($line -eq '') { continue }
     $parts = $line.Split([char]9, 2)
@@ -392,17 +426,38 @@ public static class SandRunSymbolicLink {
     try {
       [System.IO.Directory]::CreateDirectory((Split-Path -Parent $t)) | Out-Null
       if (Test-Path -LiteralPath $t) { Remove-Item -LiteralPath $t -Force }
-      [SandRunSymbolicLink]::Create($t, $parts[1])
+      if (-not [SandRunSymbolicLink]::Create($t, $parts[1])) { $fileLinks.Add(@($parts[0], $t, $parts[1])) }
     } catch {
-      # Write UTF-8 bytes without a BOM to the raw stdout stream. Console.Out
-      # encodes with the console code page, which turns non-ASCII paths into
-      # replacement characters that the host cannot match to a link.
-      $b = (New-Object System.Text.UTF8Encoding($false)).GetBytes('SANDRUN-LINK-FAILED ' + $parts[0] + [char]10)
-      $o = [Console]::OpenStandardOutput()
-      $o.Write($b, 0, $b.Length)
-      $o.Flush()
+      Write-LinkFailure $parts[0]
     }
   }
+  # A link gets the type that its target has when the link is created, so a
+  # link that names a later link of the list can be a file link to a
+  # directory. Recreate such links until a pass changes nothing. Also remove
+  # and report a file link whose target is, or is below, a failed link,
+  # because only a later sync can tell the type of that target.
+  do {
+    $changed = $false
+    foreach ($l in $fileLinks.ToArray()) {
+      $rel, $t, $target = $l
+      try {
+        $isDirectory = [SandRunSymbolicLink]::NamesDirectory($t, $target)
+        $blocked = $false
+        if (-not $isDirectory) {
+          foreach ($f in $failed) {
+            if ([SandRunSymbolicLink]::NamesPath($t, $target, $f)) { $blocked = $true; break }
+          }
+        }
+        if (-not ($isDirectory -or $blocked)) { continue }
+        [System.IO.File]::Delete($t)
+        if ($isDirectory) { [SandRunSymbolicLink]::Create($t, $target) | Out-Null } else { Write-LinkFailure $rel }
+      } catch {
+        Write-LinkFailure $rel
+      }
+      $fileLinks.Remove($l) | Out-Null
+      $changed = $true
+    }
+  } while ($changed)
 }
 exit 0`,
 	// The inspect command follows the contract of the POSIX command. Its list

@@ -338,3 +338,19 @@ func TestWindowsProbeScriptReadsHiddenEntries(t *testing.T) {
 		t.Errorf("probe script has %d Get-Item calls, want the archive size and the file size", reads)
 	}
 }
+
+// TestGuestCommandsFitWindowsCommandLine checks that each Windows guest
+// command fits in the 32,767 characters of a CreateProcessW command line,
+// which the base64 form of a script reaches at about 12,000 characters.
+func TestGuestCommandsFitWindowsCommandLine(t *testing.T) {
+	const limit = 32767
+	for op := range windowsScripts {
+		cmd, err := guestCommand(sandrunv1.GuestOs_GUEST_OS_WINDOWS, op)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := len(strings.Join(cmd, " ")); n >= limit {
+			t.Errorf("the %s command has %d characters, want fewer than %d", op, n, limit)
+		}
+	}
+}
