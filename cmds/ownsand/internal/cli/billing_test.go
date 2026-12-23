@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math/big"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -133,19 +134,24 @@ func (r *runner) signInAs(role string) {
 	}
 }
 
+// meterCellGap splits a usage table line into cells. The table pads cells with
+// a gap of at least two spaces, and a cell holds single spaces only.
+var meterCellGap = regexp.MustCompile(`\s{2,}`)
+
 // meterRowMismatch returns why no single stdout line holds the meter label,
-// its quantity and its cost together, or "" when one does. The usage table
-// starts every row with its meter label, so the line that starts with the
-// label is the whole row.
+// its quantity and its cost as complete cells, or "" when one does. The usage
+// table starts every row with its meter label, so the line whose first cell
+// equals the label is the whole row, and its cells must equal the expected
+// values exactly.
 func meterRowMismatch(stdout, label, quantity, cost string) string {
+	want := []string{label, quantity, cost}
 	for _, line := range strings.Split(stdout, "\n") {
-		if !strings.HasPrefix(strings.TrimSpace(line), label) {
+		cells := meterCellGap.Split(strings.TrimSpace(line), -1)
+		if cells[0] != label {
 			continue
 		}
-		for _, want := range []string{quantity, cost} {
-			if !strings.Contains(line, want) {
-				return "row for meter " + label + " misses " + want + ": " + line
-			}
+		if !slices.Equal(cells, want) {
+			return "row for meter " + label + " has cells " + strings.Join(cells, " | ") + ", want " + strings.Join(want, " | ") + ": " + line
 		}
 		return ""
 	}
@@ -183,6 +189,18 @@ func TestMeterRowMismatchRejectsSwappedCosts(t *testing.T) {
 	}
 	if meterRowMismatch(swapped, "R2 storage", "0.25 GiB-months", "$0.0075") == "" {
 		t.Fatal("swapped costs passed the R2 storage row check")
+	}
+	for _, row := range []struct{ name, line string }{
+		{"a longer quantity", "relay egress  11.50 GiB        $0.14"},
+		{"a longer unit", "relay egress  1.50 GiB-months  $0.14"},
+		{"a different number", "relay egress  1.51 GiB        $0.14"},
+		{"a longer cost", "relay egress  1.50 GiB        $0.145"},
+		{"an extra cell", "relay egress  1.50 GiB        $0.14  extra"},
+		{"a longer label", "relay egress total  1.50 GiB  $0.14"},
+	} {
+		if meterRowMismatch(row.line+"\n", "relay egress", "1.50 GiB", "$0.14") == "" {
+			t.Fatalf("%s passed the relay egress row check", row.name)
+		}
 	}
 	if meterRowMismatch("meter  usage  cost\n", "relay egress", "1.50 GiB", "$0.14") == "" {
 		t.Fatal("a missing row passed the row check")
