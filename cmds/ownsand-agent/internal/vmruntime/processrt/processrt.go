@@ -670,9 +670,11 @@ func (r *Runtime) keepAbandoned(v *vm, verdict helperExit, reconfirm func(contex
 
 // deleteAfterFailedStart removes a sandbox whose helper did not become ready.
 //
-// The caller records a failed create as terminal and does not delete the
-// sandbox again, so this cleanup has no retry path through Delete and must not
-// depend on the process listing that Delete uses to find exec workers. The
+// Create returns the failure after this cleanup ran once. The manager then
+// persists a failed-create cleanup marker and calls Delete from its tick until
+// Delete succeeds, so a sandbox that stays tracked here can be finished by that
+// retry. This first attempt still must not depend on the process listing that
+// Delete uses to find exec workers. The
 // helper was never handed out, so no caller could start an exec worker below
 // it, and the cleanup kills the helper's process group directly. A cleanup
 // error is logged and the sandbox stays tracked; Close kills a helper that is still alive.

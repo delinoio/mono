@@ -1983,9 +1983,10 @@ func runFailedReadinessFixtureWith(t *testing.T, binary string, opts failedReadi
 
 // TestFailedStartCleanupDoesNotNeedProcessListing checks that a Create whose
 // helper started but does not become ready kills the helper and removes the
-// sandbox even when the process listing is unavailable. The caller records a
-// failed create as terminal and never deletes the sandbox again, so the
-// runtime must finish the cleanup itself. The helper was never handed out, so
+// sandbox even when the process listing is unavailable. The runtime
+// runs this cleanup once inside Create; the manager retries Delete from its
+// tick only when the sandbox stays tracked, so the first attempt must finish
+// the cleanup itself. The helper was never handed out, so
 // it has no exec workers that the listing would have to find.
 func TestFailedStartCleanupDoesNotNeedProcessListing(t *testing.T) {
 	script := filepath.Join(t.TempDir(), "silent-guest")
