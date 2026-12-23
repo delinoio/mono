@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -237,21 +238,26 @@ func TestMutationConfirmation(t *testing.T) {
 		{[]string{"template", "delete", resource}, ownsandv1connect.SnapshotServiceDeleteTemplateProcedure, "Deleted template " + resource + ".\n", resource},
 	} {
 		writeDiagnostic := "error: " + errDiskFull.Error() + "\n"
+		shortDiagnostic := "error: " + io.ErrShortWrite.Error() + "\n"
 		const rpcDiagnostic = "error: permission_denied: fixture rejection\n"
 		for _, scenario := range []struct {
 			name, format          string
 			stderrFailures        int
 			failStdout, rejectRPC bool
-			wantCode              int
-			wantStdout            string
-			wantStderrWrites      []string
+			// shortConfirmation makes the first stderr write accept all but its last
+			// byte with a nil error, as an io.Writer must not.
+			shortConfirmation bool
+			wantCode          int
+			wantStdout        string
+			wantStderrWrites  []string
 		}{
-			{"text success", "text", 0, false, false, ExitOK, "", []string{command.confirmation}},
-			{"text confirmation write error", "text", 1, false, false, ExitError, "", []string{command.confirmation, writeDiagnostic}},
-			{"text stderr unavailable", "text", 2, false, false, ExitError, "", []string{command.confirmation, writeDiagnostic}},
-			{"JSON success", "json", 0, false, false, ExitOK, "{}\n", nil},
-			{"JSON stdout write error", "json", 0, true, false, ExitError, "", []string{writeDiagnostic}},
-			{"RPC rejected", "text", 0, false, true, ExitError, "", []string{rpcDiagnostic}},
+			{"text success", "text", 0, false, false, false, ExitOK, "", []string{command.confirmation}},
+			{"text confirmation write error", "text", 1, false, false, false, ExitError, "", []string{command.confirmation, writeDiagnostic}},
+			{"text stderr unavailable", "text", 2, false, false, false, ExitError, "", []string{command.confirmation, writeDiagnostic}},
+			{"text confirmation short write", "text", 0, false, false, true, ExitError, "", []string{command.confirmation, shortDiagnostic}},
+			{"JSON success", "json", 0, false, false, false, ExitOK, "{}\n", nil},
+			{"JSON stdout write error", "json", 0, true, false, false, ExitError, "", []string{writeDiagnostic}},
+			{"RPC rejected", "text", 0, false, true, false, ExitError, "", []string{rpcDiagnostic}},
 		} {
 			name := strings.Join(command.args[:2], " ")
 			if strings.Contains(command.wantBody, "\n") {
@@ -288,6 +294,9 @@ func TestMutationConfirmation(t *testing.T) {
 					}
 					if len(stderrWrites) <= scenario.stderrFailures {
 						return 0, errDiskFull
+					}
+					if scenario.shortConfirmation && len(stderrWrites) == 1 {
+						return len(p) - 1, nil
 					}
 					return len(p), nil
 				})
@@ -373,7 +382,7 @@ func TestBillingStatusUsageTextWriteErrors(t *testing.T) {
 		{name: "text field", marker: "billing account:", preceding: "status:"},
 		{name: "usage table", marker: "relay egress", preceding: "month start:"},
 		{name: "freshness note", marker: freshness, preceding: "Class B RPCs"},
-		{name: "suspension note", marker: "running sandboxes are paused", preceding: freshness, suspended: true},
+		{name: "suspension note", marker: "which can still be pending", preceding: freshness, suspended: true},
 	} {
 		// A short write with a nil error is a failed write too: the command
 		// reports io.ErrShortWrite and writes nothing after it.
@@ -604,6 +613,13 @@ func TestPrintTableAlignment(t *testing.T) {
 			want:    "NAME  ROLE\n\u2122\ufe0f    owner\n\u2122     owner\n漢字  owner\nabcd  owner\n",
 		},
 		{
+			// The qualified circled M takes two cells, the plain one one cell.
+			name:    "qualified and plain circled m",
+			headers: []string{"NAME", "ROLE"},
+			rows:    [][]string{{"\u24c2\ufe0f", "owner"}, {"\u24c2", "owner"}, {"ab", "owner"}},
+			want:    "NAME  ROLE\n\u24c2\ufe0f    owner\n\u24c2     owner\nab    owner\n",
+		},
+		{
 			name:    "keycaps",
 			headers: []string{"NAME", "ROLE"},
 			rows:    [][]string{{"1\ufe0f\u20e3", "owner"}, {"ab", "owner"}, {"#\ufe0f\u20e3", "owner"}, {"1", "owner"}},
@@ -677,6 +693,9 @@ func TestDisplayWidth(t *testing.T) {
 		{"qualified copyright sign", "\u00a9\ufe0f", 2},
 		{"qualified registered sign", "\u00ae\ufe0f", 2},
 		{"qualified trade mark sign then text", "\u2122\ufe0fab", 4},
+		{"qualified circled m", "\u24c2\ufe0f", 2},
+		{"plain circled m", "\u24c2", 1},
+		{"qualified circled m then text", "\u24c2\ufe0fab", 4},
 		{"plain digit", "1", 1},
 		{"plain digits", "123", 3},
 		{"unqualified keycap", "1\u20e3", 1},
@@ -1007,19 +1026,31 @@ func assertNoControlBytes(t *testing.T, s string) {
 func TestTextOutputEscapesServerStrings(t *testing.T) {
 	r := newRunner(t)
 	r.f.labels = hostileLabels
-	for _, args := range [][]string{{"sandbox", "get", r.f.sb}, {"sandbox", "list"}} {
-		res := r.run(append(args, "--no-color")...)
-		if res.code != ExitOK {
-			t.Fatalf("%v: %+v", args, res)
-		}
-		if args[1] == "get" {
-			assertNoControlBytes(t, res.stdout)
-			if !strings.Contains(res.stdout, `labels.evil\x1b[2Jkey: v\x07al\rue\nforged: line\tx`) {
-				t.Fatalf("stdout %q", res.stdout)
-			}
-		}
+	res := r.run("sandbox", "get", r.f.sb, "--no-color")
+	if res.code != ExitOK {
+		t.Fatalf("%+v", res)
 	}
-	res := r.run("sandbox", "get", r.f.sb, "--format", "json")
+	assertNoControlBytes(t, res.stdout)
+	if !strings.Contains(res.stdout, `labels.evil\x1b[2Jkey: v\x07al\rue\nforged: line\tx`) {
+		t.Fatalf("stdout %q", res.stdout)
+	}
+
+	// The list table does not render labels, so the hostile string goes in
+	// the DEVICE column.
+	r.f.listDeviceID = "dev\x1b[2J\x07\rice\nforged\trow"
+	res = r.run("sandbox", "list", "--no-color")
+	if res.code != ExitOK {
+		t.Fatalf("%+v", res)
+	}
+	assertNoControlBytes(t, res.stdout)
+	lines := strings.Split(strings.TrimSuffix(res.stdout, "\n"), "\n")
+	if len(lines) != 2 || !strings.HasPrefix(lines[0], "ID") || !strings.Contains(lines[0], "DEVICE") {
+		t.Fatalf("want header and one data row, got %q", res.stdout)
+	}
+	if !strings.Contains(lines[1], `dev\x1b[2J\x07\rice\nforged\trow`) {
+		t.Fatalf("escaped device cell missing in %q", lines[1])
+	}
+	res = r.run("sandbox", "get", r.f.sb, "--format", "json")
 	if res.code != ExitOK {
 		t.Fatalf("%+v", res)
 	}
@@ -1050,17 +1081,28 @@ func TestTextOutputEscapesServerStrings(t *testing.T) {
 
 // TestLogHandlerEscapesRecordText checks that a --verbose record keeps one
 // line and prints no control byte from its message, keys or values, and that
-// the color codes surround only the level.
+// the color codes surround only the level. Each field has its own hostile
+// text, so a missing field or moved color code fails the exact line match.
 func TestLogHandlerEscapesRecordText(t *testing.T) {
-	const hostile = "a\x1b]0;PWNED\x07\x1b[2K\rforged\nerror: fake"
+	const (
+		message  = "msg\x1b]0;PWNED-MSG\x07\x1b[2K\rforged\nerror: fake"
+		boundKey = "bkey\x1b[31mBOUNDKEY\r\x07"
+		boundVal = "bval\x1b]0;BOUNDVAL\x07\nlevel=FAKE"
+		recKey   = "rkey\x1b[2JRECKEY\x07\r"
+		recVal   = "rval\x1b]0;RECVAL\x07\n\x1b[0m"
+		id       = "0190a2f4-1111-7222-8333-944455556666"
+	)
+	timePrefix := regexp.MustCompile(`^\d{2}:\d{2}:\d{2}\.\d{3} `)
 	for _, color := range []bool{false, true} {
 		var buf bytes.Buffer
-		l := slog.New(newLogHandler(&buf, color).WithAttrs([]slog.Attr{slog.String("pre"+hostile, hostile)}))
-		l.Error(hostile, hostile+"key", hostile, "id", "0190a2f4-1111-7222-8333-944455556666", "n", 3)
+		l := slog.New(newLogHandler(&buf, color).WithAttrs([]slog.Attr{slog.String(boundKey, boundVal)}))
+		l.Error(message, recKey, recVal, "id", id, "n", 3)
 		out := buf.String()
 		want := 0
+		level := "ERROR"
 		if color {
 			want = 2 // one color sequence and one reset around the level
+			level = ansiRed + level + ansiReset
 		}
 		if got := strings.Count(out, "\x1b"); got != want {
 			t.Errorf("color=%t: %d ESC bytes in %q, want %d", color, got, out, want)
@@ -1068,10 +1110,17 @@ func TestLogHandlerEscapesRecordText(t *testing.T) {
 		if strings.Count(out, "\n") != 1 || !strings.HasSuffix(out, "\n") || strings.ContainsAny(out, "\r\x07") {
 			t.Errorf("color=%t: record is not one clean line: %q", color, out)
 		}
-		for _, w := range []string{`\x1b]0;PWNED\x07\x1b[2K\rforged\nerror: fake`, "id=0190a2f4-1111-7222-8333-944455556666", " n=3"} {
-			if !strings.Contains(out, w) {
-				t.Errorf("color=%t: %q misses %q", color, out, w)
-			}
+		loc := timePrefix.FindStringIndex(out)
+		if loc == nil {
+			t.Errorf("color=%t: %q has no time prefix", color, out)
+			continue
+		}
+		wantRest := level + " " + safeText(message) +
+			" " + safeText(boundKey) + "=" + safeText(boundVal) +
+			" " + safeText(recKey) + "=" + safeText(recVal) +
+			" id=" + id + " n=3\n"
+		if rest := out[loc[1]:]; rest != wantRest {
+			t.Errorf("color=%t: after the time prefix got %q, want %q", color, rest, wantRest)
 		}
 	}
 }
