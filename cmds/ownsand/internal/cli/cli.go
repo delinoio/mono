@@ -776,6 +776,12 @@ func (a *app) sdk() (*ownsand.Client, error) {
 	}
 	c, err := ownsand.New(opts)
 	if err != nil {
+		// An API origin that the user supplied with --api-url or
+		// OWNSAND_API_URL and that the SDK rejects is a usage error. Other
+		// construction errors keep the operational exit status.
+		if errors.Is(err, ownsand.ErrInvalidBaseURL) {
+			return nil, usageErr("%v", err)
+		}
 		return nil, err
 	}
 	a.client = c
