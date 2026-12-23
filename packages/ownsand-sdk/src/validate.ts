@@ -4,8 +4,16 @@ import type { SandboxSourceInput } from "./client.ts";
 import { OwnSandValidationError } from "./errors.ts";
 import { isUuidV7 } from "./uuidv7.ts";
 import { ExecRequestSchema } from "@delino/ownsand-protos/v1/data_frame_pb";
-import { BaseImage } from "@delino/ownsand-protos/v1/common_pb";
-import type { SandboxSource } from "@delino/ownsand-protos/v1/sandbox_pb";
+import {
+  Arch,
+  BaseImage,
+  HostOs,
+  NetworkMode,
+} from "@delino/ownsand-protos/v1/common_pb";
+import type {
+  Placement,
+  SandboxSource,
+} from "@delino/ownsand-protos/v1/sandbox_pb";
 
 /**
  * Request rules that the SDK checks before it sends a request. They equal
@@ -29,8 +37,8 @@ function validateUtf8(field: string, value: string): void {
   }
 }
 
-/** Checks that a source ID is a canonical UUID v7, as the Go `validate` rule does. */
-function validateSourceId(field: string, value: string): void {
+/** Checks that a resource ID is a canonical UUID v7, as the Go `validate` rule does. */
+function validateUuidV7(field: string, value: string): void {
   if (typeof value !== "string" || value === "") {
     throw new OwnSandValidationError(field, "is required");
   }
@@ -90,13 +98,58 @@ export function validateSandboxSource(
       }
       break;
     case "snapshotId":
-      validateSourceId("source.snapshot_id", selected.value);
+      validateUuidV7("source.snapshot_id", selected.value);
       break;
     case "templateId":
-      validateSourceId("source.template_id", selected.value);
+      validateUuidV7("source.template_id", selected.value);
       break;
   }
   return selected;
+}
+
+/**
+ * Checks an explicit network mode of a create request. An omitted mode stays
+ * omitted, which the control plane reads as `OUTBOUND`. Mirrors the Go
+ * `validate.NetworkMode`.
+ */
+export function validateNetworkMode(mode: NetworkMode | undefined): void {
+  if (
+    mode !== undefined &&
+    mode !== NetworkMode.OUTBOUND &&
+    mode !== NetworkMode.NONE
+  ) {
+    throw new OwnSandValidationError(
+      "network.mode",
+      "must be OUTBOUND or NONE",
+    );
+  }
+}
+
+/**
+ * Checks the placement filters that are present. The control plane decides
+ * whether the device exists and is eligible. Mirrors the placement rules of
+ * the Go `validate.CreateSandboxRequest`.
+ */
+export function validatePlacement(placement: Placement | undefined): void {
+  if (placement === undefined) {
+    return;
+  }
+  const { deviceId, hostOs, arch } = placement;
+  if (deviceId !== undefined) {
+    validateUuidV7("placement.device_id", deviceId);
+  }
+  if (hostOs === HostOs.UNSPECIFIED) {
+    throw new OwnSandValidationError(
+      "placement.host_os",
+      "must not be unspecified when present",
+    );
+  }
+  if (arch === Arch.UNSPECIFIED) {
+    throw new OwnSandValidationError(
+      "placement.arch",
+      "must not be unspecified when present",
+    );
+  }
 }
 
 /** Checks the interval between two `GetSandbox` polls in milliseconds. */
