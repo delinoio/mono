@@ -70,17 +70,19 @@ func (r *serveRecord) verify() error {
 // must outlive the server, because cleanups run in last-in-first-out order.
 func startServer(t *testing.T, handler http.Handler) net.Listener {
 	t.Helper()
-	listener, _ := startRecordedServer(t, handler, true)
+	listener := listenLoopback(t) // Registers the fallback close first, so it runs last.
+	startRecordedServer(t, listener, handler, true)
 	return listener
 }
 
-// startRecordedServer is startServer plus a record of the graceful cleanup.
-// With graceful false it skips the cancel-and-wait cleanup and only cancels
-// the context after the fallback listener close, to model a fixture that lost
-// the graceful path without leaking the Serve goroutine.
-func startRecordedServer(t *testing.T, handler http.Handler, graceful bool) (net.Listener, *serveRecord) {
+// startRecordedServer serves handler on listener and returns a record of the
+// graceful cleanup, which it registers on t. The caller owns listener, so its
+// fallback close runs when the test that passed to listenLoopback ends, which
+// can be a parent of t. With graceful false it skips the cancel-and-wait
+// cleanup and only cancels the context, to model a fixture that lost the
+// graceful path without leaking the Serve goroutine.
+func startRecordedServer(t *testing.T, listener net.Listener, handler http.Handler, graceful bool) *serveRecord {
 	t.Helper()
-	listener := listenLoopback(t) // Registers the fallback close first, so it runs last.
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	record := &serveRecord{}
@@ -89,7 +91,7 @@ func startRecordedServer(t *testing.T, handler http.Handler, graceful bool) (net
 	}()
 	if !graceful {
 		t.Cleanup(cancel)
-		return listener, record
+		return record
 	}
 	t.Cleanup(func() {
 		cancel()
@@ -103,7 +105,7 @@ func startRecordedServer(t *testing.T, handler http.Handler, graceful bool) (net
 			t.Errorf("Serve did not return within %v after cancel", serveStopTimeout)
 		}
 	})
-	return listener, record
+	return record
 }
 
 func listenLoopback(t *testing.T) net.Listener {
@@ -514,12 +516,14 @@ func (f failingTransport) RoundTrip(*http.Request) (*http.Response, error) { ret
 // the test early, as t.Fatal does, still shuts the metrics server down.
 func TestServerStopsAfterFailedRequest(t *testing.T) {
 	errInjected := errors.New("injected transport failure")
-	var listener net.Listener
+	// The parent test owns the listener, so its fallback close cannot run
+	// before the closure check below.
+	listener := listenLoopback(t)
 	var record *serveRecord
 	// The subtest leaves through the same runtime.Goexit path as t.Fatal, but
 	// t.Skip keeps the exit expected so this test can inspect the cleanup result.
 	t.Run("early exit", func(t *testing.T) {
-		listener, record = startRecordedServer(t, http.NotFoundHandler(), true)
+		record = startRecordedServer(t, listener, http.NotFoundHandler(), true)
 		client := &http.Client{Timeout: requestTimeout, Transport: failingTransport{err: errInjected}}
 		resp, err := client.Get("http://" + listener.Addr().String() + "/metrics")
 		if err == nil {
@@ -530,7 +534,7 @@ func TestServerStopsAfterFailedRequest(t *testing.T) {
 		}
 		t.Skip("simulated early exit after a failed request")
 	})
-	if listener == nil {
+	if record == nil {
 		t.Fatal("subtest did not start the server")
 	}
 	// The graceful cleanup must have seen Serve return before the fallback
@@ -538,8 +542,9 @@ func TestServerStopsAfterFailedRequest(t *testing.T) {
 	if err := record.verify(); err != nil {
 		t.Fatalf("graceful cleanup did not run: %v", err)
 	}
-	// Serve closes the listener once it has shut down. The deadline turns a
-	// server that is still running into a failure instead of a hang.
+	// Serve closes the listener once it has shut down, and nothing else has
+	// closed it yet. The deadline turns a listener that Serve left open into a
+	// failure instead of a hang.
 	if tcp, ok := listener.(*net.TCPListener); ok {
 		_ = tcp.SetDeadline(time.Now().Add(serveStopTimeout))
 	}
@@ -559,7 +564,7 @@ func TestServerStopsAfterFailedRequest(t *testing.T) {
 func TestServerCleanupCheckDetectsMissingGracefulPath(t *testing.T) {
 	var record *serveRecord
 	t.Run("early exit", func(t *testing.T) {
-		_, record = startRecordedServer(t, http.NotFoundHandler(), false)
+		record = startRecordedServer(t, listenLoopback(t), http.NotFoundHandler(), false)
 		t.Skip("simulated early exit without the graceful cleanup")
 	})
 	if record == nil {

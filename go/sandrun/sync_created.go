@@ -182,8 +182,11 @@ func (c *Client) writeCreatedRecord(ctx context.Context, s *sandrunv1.DevSession
 	if record.size() > limit {
 		return localError(connect.CodeFailedPrecondition, fmt.Errorf("sync created-file record exceeds the size limit of %d bytes", limit))
 	}
-	if _, err := c.writeGuestFile(ctx, s, guestSibling(s, createdFilesSuffix), 0o644, bytes.NewReader(record.encode()), nil); err != nil {
-		return fmt.Errorf("write sync created-file record: %w", markUnconfirmedWrite(ctx, err))
+	if finalSent, err := c.writeGuestRecord(ctx, s, guestSibling(s, createdFilesSuffix), record.encode()); err != nil {
+		if finalSent {
+			err = markUnconfirmedWrite(ctx, err)
+		}
+		return fmt.Errorf("write sync created-file record: %w", err)
 	}
 	return nil
 }

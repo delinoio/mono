@@ -527,8 +527,8 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 			return nil, err
 		}
 	}
-	if _, err := c.writeGuestFile(ctx, s, guestSibling(s, manifestSuffix), 0o644, bytes.NewReader(body), nil); err != nil {
-		if finalWriteOutcomeUnknown(ctx, err) {
+	if finalSent, err := c.writeGuestRecord(ctx, s, guestSibling(s, manifestSuffix), body); err != nil {
+		if finalSent && finalWriteOutcomeUnknown(ctx, err) {
 			// The guest may still apply the admitted write after this sync
 			// returns. Releasing the lock would let a later sync publish its
 			// manifest first and the late write replace it, so keep the lock
@@ -695,8 +695,9 @@ func distinctPaths(paths []string, key func(string) string) int {
 // workspace. When the guest may still publish the failed write, releasing the
 // lock would let a later sync save its own journal first and the late write
 // replace it, so the sync keeps the lock and the records until the caller
-// forces a new sync. A local rejection, such as a size limit, and a definitive
-// server rejection before admission leave the journal as it was.
+// forces a new sync. A local rejection, such as a size limit, a failure before
+// the SDK sends the final chunk and a definitive server rejection before
+// admission leave the journal as it was.
 func (c *Client) cleanupAfterJournalWriteFailure(ctx context.Context, s *sandrunv1.DevSession, err error, journal string) bool {
 	var unconfirmed *unconfirmedWriteError
 	if !errors.As(err, &unconfirmed) {
@@ -708,7 +709,8 @@ func (c *Client) cleanupAfterJournalWriteFailure(ctx context.Context, s *sandrun
 }
 
 // finalWriteOutcomeUnknown reports whether the guest may still publish the
-// final chunk of a write after writeGuestFile returned err. A definitive
+// final chunk of a write that the SDK sent and that failed with err. It does
+// not apply to a write whose final chunk the SDK never sent. A definitive
 // rejection by the server (a wire error that the server returns before it
 // admits the write) leaves the destination as it was, unless an earlier
 // attempt of the same chunk may have been admitted: writeGuestChunk marks
@@ -814,8 +816,11 @@ func (c *Client) writePendingUpdates(ctx context.Context, s *sandrunv1.DevSessio
 		return localError(connect.CodeFailedPrecondition, fmt.Errorf("sync pending updates exceed the size limit of %d bytes", limit))
 	}
 	body := pathList(slices.Sorted(maps.Keys(pending)), false)
-	if _, err := c.writeGuestFile(ctx, s, guestSibling(s, pendingUpdatesSuffix), 0o644, bytes.NewReader(body), nil); err != nil {
-		return fmt.Errorf("write sync pending updates: %w", markUnconfirmedWrite(ctx, err))
+	if finalSent, err := c.writeGuestRecord(ctx, s, guestSibling(s, pendingUpdatesSuffix), body); err != nil {
+		if finalSent {
+			err = markUnconfirmedWrite(ctx, err)
+		}
+		return fmt.Errorf("write sync pending updates: %w", err)
 	}
 	return nil
 }

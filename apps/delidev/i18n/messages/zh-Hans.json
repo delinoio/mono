@@ -10,6 +10,6 @@
   "appInfo.platformValue": "{platform} ({os})",
   "platform.desktop": "桌面",
   "platform.mobile": "移动",
-  "runtime.cef": "Chromium 嵌入式框架",
+  "runtime.cef": "Chromium Embedded Framework",
   "runtime.wry": "系统 WebView"
 }

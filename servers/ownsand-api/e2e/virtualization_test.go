@@ -3,12 +3,15 @@
 package e2e
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sync"
 	"testing"
+	"time"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
@@ -24,10 +27,36 @@ const (
 // agentSigner signs the agent binary at a path with the entitlements file.
 type agentSigner func(binary, entitlements string) ([]byte, error)
 
+// codesignBudget bounds the signing of the shared built agent. The signing
+// runs inside the shared signOnce, so a stalled codesign would otherwise block
+// every test that needs the agent until the package deadline. An ad hoc
+// signature takes seconds, so the limit only has to end a stalled command.
+var codesignBudget = buildBudget{timeout: 2 * time.Minute, waitDelay: 10 * time.Second}
+
 // codesignAgent signs the agent ad hoc with the virtualization entitlement,
 // which needs no developer identity. --force replaces any earlier signature.
 func codesignAgent(binary, entitlements string) ([]byte, error) {
-	return exec.Command("codesign", "--sign", "-", "--force", "--entitlements", entitlements, binary).CombinedOutput()
+	ctx, cancel := context.WithTimeout(context.Background(), codesignBudget.timeout)
+	defer cancel()
+	return runSignerContext(ctx, codesignBudget, nil, "codesign", "--sign", "-", "--force", "--entitlements", entitlements, binary)
+}
+
+// runSignerContext runs the signing command and returns its combined output,
+// also when it fails. The command is killed when ctx ends, and the error then
+// reports budget.timeout. A descendant that keeps the output pipe open is
+// waited for at most budget.waitDelay, which is a failure also when the command
+// itself succeeded. A nil env inherits the environment of the test binary.
+// Tests pass another command, and a context that they end themselves, to check
+// the failure handling without codesign.
+func runSignerContext(ctx context.Context, budget buildBudget, env []string, name string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.Env = env
+	cmd.WaitDelay = budget.waitDelay
+	out, err := cmd.CombinedOutput()
+	if err != nil && ctx.Err() != nil {
+		err = fmt.Errorf("timed out after %s (%w): %w", budget.timeout, ctx.Err(), err)
+	}
+	return out, err
 }
 
 // signOnce signs one binary once per process and gives every caller the same

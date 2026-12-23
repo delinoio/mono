@@ -135,11 +135,16 @@ jobs:
           AGENT_TESTS: ${{ steps.run.outputs.agent }}
           COMPARISON_BASE: ${{ inputs.base }}
           COMPARISON_HEAD: ${{ inputs.head }}
+          # The outcome of the OIDC exchange step: success, failure or
+          # skipped (fork pull request, no TURBO_TEAM variable or a failed
+          # earlier step).
+          REMOTE_CACHE: ${{ steps.turbo-remote-cache.outcome }}
         run: |
           {
             echo "Comparison: $COMPARISON_BASE..$COMPARISON_HEAD"
             echo 'Commands: pnpm install --frozen-lockfile --ignore-scripts; e2e-web install chromium --with-deps'
             echo "Agent-tagged tests: ${AGENT_TESTS:-not run}"
+            echo "Turbo remote cache: ${REMOTE_CACHE}"
             echo "Result: $RESULT"
             echo 'Scope: development servers in headless Chromium. Production build, Cloudflare Pages, account and release acceptance: not performed.'
           } >> "$GITHUB_STEP_SUMMARY"

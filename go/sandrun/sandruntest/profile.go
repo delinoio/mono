@@ -79,6 +79,9 @@ func (p *profileService) ListRunnerProfiles(_ context.Context, req *connect.Requ
 func (p *profileService) GetRunnerProfile(_ context.Context, req *connect.Request[sandrunv1.GetRunnerProfileRequest]) (*connect.Response[sandrunv1.GetRunnerProfileResponse], error) {
 	p.s.mu.Lock()
 	defer p.s.mu.Unlock()
+	if _, err := p.s.requireOrg(req.Msg.GetOrganizationId()); err != nil {
+		return nil, err
+	}
 	for _, it := range p.s.profiles {
 		if it.GetOrganizationId() == req.Msg.GetOrganizationId() && it.GetRunnerProfileId() == req.Msg.GetRunnerProfileId() {
 			return connect.NewResponse(&sandrunv1.GetRunnerProfileResponse{Profile: proto.CloneOf(it)}), nil
@@ -126,6 +129,9 @@ func defaultProfilePriority(kind sandrunv1.WorkloadKind) sandrunv1.Priority {
 func (p *profileService) DeleteRunnerProfile(_ context.Context, req *connect.Request[sandrunv1.DeleteRunnerProfileRequest]) (*connect.Response[sandrunv1.DeleteRunnerProfileResponse], error) {
 	p.s.mu.Lock()
 	defer p.s.mu.Unlock()
+	if _, err := p.s.requireOrg(req.Msg.GetOrganizationId()); err != nil {
+		return nil, err
+	}
 	n := len(p.s.profiles)
 	p.s.profiles = slices.DeleteFunc(p.s.profiles, func(x *sandrunv1.RunnerProfile) bool {
 		return x.GetOrganizationId() == req.Msg.GetOrganizationId() && x.GetRunnerProfileId() == req.Msg.GetRunnerProfileId()
