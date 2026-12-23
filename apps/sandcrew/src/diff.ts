@@ -55,7 +55,9 @@ function lineEndingChanged(a: TextLine, b: TextLine): boolean {
  * common prefix and suffix, then lines whose text occurs exactly once on each
  * side of the remaining lines, then (for sides with the same line count)
  * lines at the same position with equal text, then the lines whose text occurs
- * on the other side, paired by their common prefix and suffix.
+ * on the other side, paired by their common prefix and suffix, then (for
+ * filtered sides of equal length) the pairs of an alignment that skips one line
+ * on each side.
  */
 function overCapLineEndingsChanged(a: TextLine[], b: TextLine[]): boolean {
   const limit = Math.min(a.length, b.length);
@@ -146,7 +148,55 @@ function overCapLineEndingsChanged(a: TextLine[], b: TextLine[]): boolean {
     oldSharedEnd--;
     newSharedEnd--;
   }
-  return false;
+  return shiftedAlignmentsChangeEnding(
+    oldShared,
+    sharedStart,
+    oldSharedEnd,
+    newShared,
+    sharedStart,
+    newSharedEnd,
+  );
+}
+
+/**
+ * Filtered sides of equal length with a mismatch at both ends can only share
+ * all but one line when old[i + 1] pairs with new[i] (the old side skips its
+ * first line and the new side its last) or old[i] pairs with new[i + 1] (the
+ * reverse). Each alignment is checked with one linear scan, so no comparison
+ * matrix is allocated. Report a change only when every valid alignment has an
+ * LF/CRLF change, because the matches of the exact diff can follow any of them.
+ */
+function shiftedAlignmentsChangeEnding(
+  oldLines: TextLine[],
+  oldStart: number,
+  oldEnd: number,
+  newLines: TextLine[],
+  newStart: number,
+  newEnd: number,
+): boolean {
+  const length = oldEnd - oldStart;
+  if (length < 2 || length !== newEnd - newStart) return false;
+  let validAlignments = 0;
+  for (const shift of [1, -1]) {
+    // shift 1: old[i + 1] pairs with new[i]; shift -1: old[i] with new[i + 1].
+    const oldOffset = oldStart + (shift === 1 ? 1 : 0);
+    const newOffset = newStart + (shift === 1 ? 0 : 1);
+    let valid = true;
+    let changed = false;
+    for (let k = 0; k < length - 1; k++) {
+      const oldLine = oldLines[oldOffset + k]!;
+      const newLine = newLines[newOffset + k]!;
+      if (oldLine.text !== newLine.text) {
+        valid = false;
+        break;
+      }
+      changed ||= lineEndingChanged(oldLine, newLine);
+    }
+    if (!valid) continue;
+    if (!changed) return false;
+    validAlignments++;
+  }
+  return validAlignments > 0;
 }
 
 /**
