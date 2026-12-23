@@ -219,9 +219,11 @@ func TestFileWriteConfirmation(t *testing.T) {
 		name       string
 		format     string
 		failStderr bool
+		shortWrite bool
 		wantCode   int
 	}{
 		{name: "failed text confirmation", format: "text", failStderr: true, wantCode: ExitError},
+		{name: "short text confirmation", format: "text", shortWrite: true, wantCode: ExitError},
 		{name: "text confirmation", format: "text", wantCode: ExitOK},
 		{name: "JSON result", format: "json", failStderr: true, wantCode: ExitOK},
 	} {
@@ -232,6 +234,10 @@ func TestFileWriteConfirmation(t *testing.T) {
 			var errWriter io.Writer = &stderr
 			if tc.failStderr {
 				errWriter = &failingWriter{err: errDiskFull}
+			}
+			if tc.shortWrite {
+				// A writer that breaks the io.Writer contract: fewer bytes, nil error.
+				errWriter = outputWriterFunc(func(p []byte) (int, error) { return len(p) - 1, nil })
 			}
 
 			code := r.runWriters(&stdout, errWriter, "file", "write", r.f.sb, path, "--format", tc.format)

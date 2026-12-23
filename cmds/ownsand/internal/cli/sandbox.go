@@ -1025,7 +1025,13 @@ func (a *app) fileWrite(ctx context.Context, name string, args []string) error {
 	if a.fmt == FormatJSON {
 		return writeJSON(a.env.Stdout, map[string]any{"sandbox_id": s.ID(), "size_bytes": n})
 	}
-	_, err = fmt.Fprintf(a.env.Stderr, "Wrote %d bytes.\n", n)
+	line := fmt.Sprintf("Wrote %d bytes.\n", n)
+	written, err := io.WriteString(a.env.Stderr, line)
+	if err == nil && written < len(line) {
+		// A writer that accepts fewer bytes without an error still lost the
+		// confirmation; the upload stays committed.
+		err = io.ErrShortWrite
+	}
 	return err
 }
 
