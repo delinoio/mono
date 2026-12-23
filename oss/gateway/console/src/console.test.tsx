@@ -15,6 +15,7 @@ import {
   restoreSession,
   type Values,
 } from "./operations";
+import { ResultContent } from "./result";
 
 const originalClipboard = Object.getOwnPropertyDescriptor(
   navigator,
@@ -837,3 +838,33 @@ test("a new alias stores only the entered fields", async () => {
     Routes: [{ Provider: "local", Model: "small", Context: 8192 }],
   });
 });
+
+test.each([403, 429, 500])(
+  "playground marks only the alias that failed with status %i",
+  (status) => {
+    render(
+      <ResultContent
+        method="playground"
+        oneTime={false}
+        data={[
+          {
+            Alias: "ok",
+            Model: "m1",
+            Provider: "p1",
+            Status: 200,
+            Text: "answer",
+            DurationMS: 90,
+          },
+          { Alias: "bad", Status: status, Code: "permission", Text: "" },
+        ]}
+      />,
+    );
+    const card = (name: string) =>
+      within(screen.getByRole("heading", { name }).closest("article")!);
+    expect(
+      card("bad").getByText(`Failed · ${status} · permission`),
+    ).toBeTruthy();
+    expect(card("m1").queryByText(/^Failed/)).toBeNull();
+    expect(card("m1").getByText("answer")).toBeTruthy();
+  },
+);
