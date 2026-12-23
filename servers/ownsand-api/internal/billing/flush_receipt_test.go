@@ -573,7 +573,9 @@ func TestFlushLostCommitResponseCountsOnce(t *testing.T) {
 // TestFlushRolledBackBatchAppliesOnce: the first attempt fails in the counter
 // statement, so nothing and no receipt stays; the retry applies the whole
 // batch once, together with the counts of the meantime. The failing statement
-// never writes its rows: TestFlushCommitFailureRollsBackBatchAppliesOnce
+// never writes its rows, and the error must report that the receipt was
+// already written: an earlier failure does not satisfy the fixture.
+// TestFlushCommitFailureRollsBackBatchAppliesOnce
 // covers the failure after both writes succeeded.
 func TestFlushRolledBackBatchAppliesOnce(t *testing.T) {
 	t.Parallel()
@@ -581,9 +583,15 @@ func TestFlushRolledBackBatchAppliesOnce(t *testing.T) {
 	m := f.metering(nil)
 	ctx := context.Background()
 	// A row trigger fails the counter statement, so the transaction rolls
-	// back, receipt included.
+	// back, receipt included. It reports the receipts that this transaction
+	// sees, which shows that the receipt write ran before the counter write.
 	for _, stmt := range []string{
-		`CREATE FUNCTION fail_usage_write() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected failure'; END $$`,
+		`CREATE FUNCTION fail_usage_write() RETURNS trigger LANGUAGE plpgsql AS $$
+		DECLARE receipts bigint;
+		BEGIN
+			SELECT count(*) INTO receipts FROM usage_flush_receipts;
+			RAISE EXCEPTION 'injected statement failure: receipts=%', receipts;
+		END $$`,
 		`CREATE TRIGGER fail_usage_write BEFORE INSERT OR UPDATE ON usage_counters FOR EACH ROW EXECUTE FUNCTION fail_usage_write()`,
 	} {
 		if _, err := f.db.Pool.Exec(ctx, stmt); err != nil {
@@ -592,8 +600,12 @@ func TestFlushRolledBackBatchAppliesOnce(t *testing.T) {
 	}
 	m.Add(org1, classA, t0.Add(time.Minute), 3)
 	m.Add(org1, classB, t0.Add(time.Minute), 5)
-	if err := m.Flush(ctx); err == nil {
+	err := m.Flush(ctx)
+	if err == nil {
 		t.Fatal("flush with a failing write succeeded")
+	}
+	if !strings.Contains(err.Error(), "injected statement failure: receipts=1") {
+		t.Fatalf("flush error = %v, want the injected counter statement failure after the receipt was written", err)
 	}
 	if got := f.counter(t, org1, classA, t0); got != 0 {
 		t.Fatalf("counter after the rollback = %d", got)
