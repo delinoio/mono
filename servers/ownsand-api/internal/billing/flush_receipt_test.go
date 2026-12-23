@@ -730,12 +730,21 @@ func TestFlushLostCommitThenSealAddsNothingToTheOpenWindow(t *testing.T) {
 	if err := m.Flush(ctx); err == nil {
 		t.Fatal("flush succeeded although its commit response was lost")
 	}
+	if m.Pending() != 1 {
+		t.Fatalf("pending after the lost response = %d, want the 1 counter of the unacknowledged batch", m.Pending())
+	}
 	f.clock.Set(t0.Add(6 * time.Minute))
 	if n, err := f.metering(nil).Seal(ctx); err != nil || n != 1 {
 		t.Fatalf("seal: %d %v", n, err)
 	}
 	if err := m.Flush(ctx); err != nil {
 		t.Fatal(err)
+	}
+	if m.Pending() != 0 {
+		t.Fatalf("pending after the retry = %d", m.Pending())
+	}
+	if !strings.Contains(f.logText(), "billing_usage_flush_batch_already_applied") {
+		t.Fatal("the retry of the committed batch was not logged")
 	}
 	s, ok := f.outbox(t, org1, classA, t0)
 	if !ok || s.quantity != 3 {
@@ -800,6 +809,9 @@ func TestFlushFinalRetriesTheLostBatchOnce(t *testing.T) {
 	if err := m.FlushFinal(ctx); err == nil {
 		t.Fatal("final flush succeeded although its commit response was lost")
 	}
+	if m.Pending() != 1 {
+		t.Fatalf("pending after the lost response = %d, want the 1 counter of the unacknowledged batch", m.Pending())
+	}
 	m.Add(org1, classA, t0.Add(time.Minute), 9) // the recorder is closed
 	if err := m.FlushFinal(ctx); err != nil {
 		t.Fatal(err)
@@ -809,6 +821,9 @@ func TestFlushFinalRetriesTheLostBatchOnce(t *testing.T) {
 	}
 	if m.Pending() != 0 {
 		t.Fatalf("pending = %d", m.Pending())
+	}
+	if !strings.Contains(f.logText(), "billing_usage_flush_batch_already_applied") {
+		t.Fatal("the retry of the committed batch was not logged")
 	}
 }
 
