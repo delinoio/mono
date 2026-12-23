@@ -2542,6 +2542,39 @@ test("route identity reads Markdown escapes, character references and percent es
   );
 });
 
+test("a double-quoted YAML link is classified by its decoded value", () => {
+  const front = (link) =>
+    `---\nhero:\n  actions:\n    - { link: ${link} }\n---\n`;
+  for (const slash of ["/", "\\/", "\\x2f", "\\u002f", "\\U0000002f"]) {
+    const source = front(`"${slash}guide?q=1#part"`);
+    assert.equal(
+      localizeLinks(source, "ko", "en"),
+      front(`"/ko${slash}guide?q=1#part"`),
+      slash,
+    );
+    // The preserved route is compared in decoded form.
+    assert.equal(
+      localizeLinks(source, "ko", "en", new Set(["/guide"])),
+      source,
+      slash,
+    );
+  }
+  // An escaped quote does not end the scalar, so the route is still found.
+  assert.equal(
+    localizeLinks(front('"\\/a\\"b"'), "ko", "en"),
+    front('"/ko\\/a\\"b"'),
+  );
+  // A protocol-relative value, escaped or not, and an invalid escape are not
+  // document routes.
+  for (const link of ['"//host/a"', '"\\/\\/host/a"', '"\\x2f\\x2fhost"']) {
+    assert.equal(localizeLinks(front(link), "ko", "en"), front(link), link);
+  }
+  assert.equal(
+    localizeLinks(front('"\\/a\\q"'), "ko", "en"),
+    front('"\\/a\\q"'),
+  );
+});
+
 test("literal backticks in link destinations stay in the localized destination", () => {
   for (const [source, localized] of [
     ["[A](/`a`)", "[A](/ko/`a`)"],

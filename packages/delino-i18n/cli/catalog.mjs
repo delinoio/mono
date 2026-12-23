@@ -334,12 +334,14 @@ function markdownLinkRanges(text, scan) {
 
 // How a route candidate is written, which decides how its route identity is
 // read: a Markdown destination has backslash escapes and character
-// references, a single-quoted YAML scalar escapes its quote by doubling it,
-// and every other YAML spelling is taken as written (other YAML escape forms
-// are not decoded).
+// references, a single-quoted YAML scalar escapes its quote by doubling it, a
+// double-quoted YAML scalar carries YAML escapes (`\/`, `\x2f`, `\u002f`) that
+// the scanner decodes with the YAML parser, and every other YAML spelling is
+// taken as written.
 const DestinationSyntax = Object.freeze({
   Markdown: "markdown",
   YamlSingleQuoted: "yaml-single-quoted",
+  YamlDoubleQuoted: "yaml-double-quoted",
   YamlLiteral: "yaml-literal",
 });
 
@@ -461,6 +463,18 @@ function continuedLinkValueStart(yamlText, keyIndex, cursor, inFlow) {
   return -1;
 }
 
+// The string that a double-quoted YAML scalar with this written text stands
+// for, or null when the text is not a valid scalar (a stray quote or an
+// unknown escape), which makes the value no route.
+function decodeYamlDoubleQuoted(written) {
+  try {
+    const value = yaml.load(`"${written}"`);
+    return typeof value === "string" ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 // Finds absolute `link` values in the YAML frontmatter slice. It reads block
 // and flow mappings, quoted keys and quoted values, and skips quoted strings,
 // comments and block scalar bodies so that prose containing `link:` is not a
@@ -512,6 +526,16 @@ function* frontmatterLinkValues(yamlText) {
         start++;
         end = start;
         while (end < yamlText.length && !/[\r\n]/u.test(yamlText[end])) {
+          // A backslash escapes the next character of a double-quoted scalar,
+          // so `\"` does not end it.
+          if (
+            quote === '"' &&
+            yamlText[end] === "\\" &&
+            !/[\r\n]/u.test(yamlText[end + 1] ?? "")
+          ) {
+            end += 2;
+            continue;
+          }
           if (yamlText[end] === quote) {
             // A doubled quote is the escaped quote of a single-quoted scalar.
             if (quote === "'" && yamlText[end + 1] === "'") {
@@ -522,7 +546,7 @@ function* frontmatterLinkValues(yamlText) {
           }
           end++;
         }
-        if (yamlText[end] !== quote) end = start;
+        if (end > yamlText.length || yamlText[end] !== quote) end = start;
       } else {
         const stop = flowDepth > 0 ? /[\s,\]}]/u : /\s/u;
         while (end < yamlText.length && !stop.test(yamlText[end])) end++;
@@ -539,15 +563,22 @@ function* frontmatterLinkValues(yamlText) {
         index = Math.max(valueCursor, index + key[0].length);
         continue;
       }
-      if (/^\/(?!\/)/u.test(destination))
+      // A double-quoted scalar is classified by the value that its YAML
+      // escapes decode to, so `"\/guide"` and `"/guide"` are the same route.
+      const value =
+        quote === '"' ? decodeYamlDoubleQuoted(destination) : destination;
+      if (value !== null && /^\/(?!\/)/u.test(value))
         yield {
           start,
           end,
           destination,
+          value,
           syntax:
             quote === "'"
               ? DestinationSyntax.YamlSingleQuoted
-              : DestinationSyntax.YamlLiteral,
+              : quote === '"'
+                ? DestinationSyntax.YamlDoubleQuoted
+                : DestinationSyntax.YamlLiteral,
         };
       index = Math.max(end, index + key[0].length);
       continue;
@@ -1113,12 +1144,13 @@ function decodePercentEscapes(value) {
 // The route that a written destination names. The identity comes from the
 // value that the destination stands for, while the output keeps the written
 // spelling.
-function routeFromDestination({ destination, syntax }) {
+function routeFromDestination({ destination, syntax, value: decoded }) {
   let value = destination;
   if (syntax === DestinationSyntax.Markdown)
     value = markdownDestinationText(value);
   else if (syntax === DestinationSyntax.YamlSingleQuoted)
     value = value.replaceAll("''", "'");
+  else if (syntax === DestinationSyntax.YamlDoubleQuoted) value = decoded;
   return documentRoute(decodePercentEscapes(value.split(/[?#]/u)[0]).slice(1));
 }
 
