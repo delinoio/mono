@@ -24,7 +24,10 @@ import {
 import { CredentialService } from "@delino/sandcrew-protos/v1/credential_pb";
 import { NotificationService } from "@delino/sandcrew-protos/v1/notification_pb";
 import { OrganizationService } from "@delino/sandcrew-protos/v1/organization_pb";
-import { SessionService } from "@delino/sandcrew-protos/v1/session_pb";
+import {
+  type Session,
+  SessionService,
+} from "@delino/sandcrew-protos/v1/session_pb";
 import { expect, rs, test } from "@rstest/core";
 import { createMockTransport, MOCK_IDS, MOCK_USER } from "./mock-api.ts";
 
@@ -426,7 +429,8 @@ test("lists mock sessions newest first across continuation pages", async () => {
       sessionIds.push(session.sessionId);
     }
     const [older, newer, tied, nextSecond] = sessionIds;
-    const expected = [nextSecond, newer, tied, older];
+    // The seeded queued session is the oldest of the matching rows.
+    const expected = [nextSecond, newer, tied, older, MOCK_IDS.queuedSession];
 
     const list = await client.listSessions(filters);
     expect(list.sessions.map((session) => session.sessionId)).toEqual(expected);
@@ -525,10 +529,12 @@ test("keeps session list continuations stable when sessions are deleted", async 
       sessionId: newest,
     });
     // The token's own row is gone; no remaining row may be skipped.
+    // The seeded queued session is the oldest of the matching rows.
     expect(await drain(first.nextPageToken)).toEqual([
       tiedFirst,
       tiedSecond,
       oldest,
+      MOCK_IDS.queuedSession,
     ]);
 
     // Deleting an earlier row after the token was captured keeps the rest.
@@ -542,8 +548,16 @@ test("keeps session list continuations stable when sessions are deleted", async 
       organizationId: filters.organizationId,
       sessionId: tiedFirst,
     });
-    expect(await drain(second.nextPageToken)).toEqual([tiedSecond, oldest]);
-    expect(await drain("")).toEqual([tiedSecond, oldest]);
+    expect(await drain(second.nextPageToken)).toEqual([
+      tiedSecond,
+      oldest,
+      MOCK_IDS.queuedSession,
+    ]);
+    expect(await drain("")).toEqual([
+      tiedSecond,
+      oldest,
+      MOCK_IDS.queuedSession,
+    ]);
   } finally {
     rs.useRealTimers();
   }
@@ -2222,6 +2236,98 @@ test("seeded transcripts report the session guest OS in hello", async () => {
   }
   expect(withHello).toEqual(expect.arrayContaining(expectedHello));
   expect(reported).toEqual(new Set([GuestOs.LINUX, GuestOs.MACOS]));
+});
+
+/** Reads every page of the sessions of the mock user in the owner organization. */
+async function listAllOwnerSessions() {
+  const client = createClient(SessionService, createMockTransport());
+  const all: Session[] = [];
+  let pageToken = "";
+  do {
+    const page = await client.listSessions({
+      organizationId: MOCK_IDS.acme,
+      pageSize: 2,
+      pageToken,
+    });
+    all.push(...page.sessions);
+    pageToken = page.nextPageToken;
+  } while (pageToken !== "");
+  return all;
+}
+
+test("the owner organization seeds a session in every supported state", async () => {
+  const all = await listAllOwnerSessions();
+  const supported = Object.values(SessionState).filter(
+    (value): value is SessionState =>
+      typeof value === "number" && value !== SessionState.UNSPECIFIED,
+  );
+  expect(supported).toHaveLength(10);
+  expect(new Set(all.map((session) => session.state))).toEqual(
+    new Set(supported),
+  );
+  // No row appears twice across the pages.
+  expect(new Set(all.map((s) => s.sessionId)).size).toBe(all.length);
+});
+
+test("the earlier seeded sessions keep their states", async () => {
+  const all = await listAllOwnerSessions();
+  const stateOf = (sessionId: string) =>
+    all.find((session) => session.sessionId === sessionId)?.state;
+  expect(stateOf(MOCK_IDS.activeSession)).toBe(SessionState.WAITING_FOR_INPUT);
+  expect(stateOf(MOCK_IDS.pausedSession)).toBe(SessionState.PAUSED);
+  expect(stateOf(MOCK_IDS.endedSession)).toBe(SessionState.ENDED);
+  expect(stateOf(MOCK_IDS.installFailedSession)).toBe(SessionState.ENDED);
+  expect(stateOf(MOCK_IDS.otherSession)).toBe(SessionState.RUNNING);
+  expect(stateOf(MOCK_IDS.otherLongLabelSession)).toBe(SessionState.RUNNING);
+  expect(stateOf(MOCK_IDS.disconnectedSession)).toBe(SessionState.DISCONNECTED);
+});
+
+test("the seeds of the transient states are consistent with their state", async () => {
+  const all = await listAllOwnerSessions();
+  const client = createClient(SessionService, createMockTransport());
+  const seeds = [
+    [MOCK_IDS.queuedSession, SessionState.QUEUED],
+    [MOCK_IDS.startingSession, SessionState.STARTING],
+    [MOCK_IDS.pausingSession, SessionState.PAUSING],
+    [MOCK_IDS.resumeQueuedSession, SessionState.RESUME_QUEUED],
+    [MOCK_IDS.resumingSession, SessionState.RESUMING],
+  ] as const;
+  for (const [sessionId, state] of seeds) {
+    const session = all.find((row) => row.sessionId === sessionId);
+    if (!session?.createdAt) throw new Error(`Expected ${sessionId} to exist`);
+    expect(session.state).toBe(state);
+    expect(session.ownerUserId).toBe(MOCK_USER);
+    expect(session.label).not.toBe("");
+    // A queued session has not started; every later state has.
+    if (state === SessionState.QUEUED) {
+      expect(session.startedAt).toBeUndefined();
+    } else {
+      if (!session.startedAt)
+        throw new Error(`Expected ${sessionId} startedAt`);
+      expect(timestampMs(session.createdAt)).toBeLessThan(
+        timestampMs(session.startedAt),
+      );
+      expect(timestampMs(session.startedAt)).toBeLessThan(Date.now());
+    }
+    // `pausedAt` is set from the end of the pause until the agent is ready.
+    expect(session.pausedAt !== undefined).toBe(
+      state === SessionState.RESUME_QUEUED || state === SessionState.RESUMING,
+    );
+    expect(session.scheduledDeletionTime).toBeUndefined();
+    expect(session.endedAt).toBeUndefined();
+    // The guest sends hello after it starts, so a queued session has none.
+    const { events } = await client.listSessionEvents({
+      organizationId: MOCK_IDS.acme,
+      sessionId,
+    });
+    const hellos = events.filter(({ event }) => event.case === "hello");
+    expect(hellos).toHaveLength(state === SessionState.QUEUED ? 0 : 1);
+    for (const { event } of hellos) {
+      if (event.case === "hello") {
+        expect(event.value.guestOs).toBe(session.guestOs);
+      }
+    }
+  }
 });
 
 test("seeded ended sessions were created and started before they ended", async () => {
