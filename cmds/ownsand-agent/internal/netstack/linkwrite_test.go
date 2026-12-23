@@ -30,7 +30,11 @@ type inertLink struct {
 	// that fail with ENOBUFS first, and a negative value means every write.
 	stall   atomic.Bool
 	enobufs atomic.Int64
-	// partial is the byte count that a timed-out write reports.
+	// full replaces syscall.ENOBUFS in those failed writes, for the error
+	// that another system or connection reports.
+	full error
+	// partial is the byte count that a timed-out or full-buffer write
+	// reports.
 	partial int
 
 	sent     atomic.Int64
@@ -58,7 +62,10 @@ func (c *inertLink) Write(p []byte) (int, error) {
 		if !deadline.IsZero() && !time.Now().Before(deadline) {
 			return 0, os.ErrDeadlineExceeded
 		}
-		return 0, syscall.ENOBUFS
+		if c.full != nil {
+			return c.partial, c.full
+		}
+		return c.partial, syscall.ENOBUFS
 	}
 	if c.stall.Load() {
 		var expired <-chan time.Time
