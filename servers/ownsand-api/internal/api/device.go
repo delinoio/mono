@@ -521,6 +521,11 @@ func (h DeviceHandler) RemoveDevice(ctx context.Context, req *connect.Request[ow
 			}
 			exportFailures = failures
 			removed = true
+			// The stamp is the last write of the transaction: see
+			// stampTombstonesTx.
+			if err := h.stampTombstonesTx(ctx, tx, orgID, []string{deviceID}); err != nil {
+				return err
+			}
 		}
 		device, err = h.loadDevice(ctx, tx, orgID, deviceID)
 		return err
@@ -555,9 +560,10 @@ func (s *Service) removeDeviceTx(ctx context.Context, tx pgx.Tx, orgID, deviceID
 	// The state guard makes a repeated removal write nothing: callers lock
 	// the device row first, so this is defensive. The statement writes only
 	// the state. remove_time and tombstone_expire_time are written by the
-	// last statement of the function (stampTombstoneTx), after every
-	// statement that can wait for a row lock, so that a lock wait does not
-	// shorten the tombstone's lifetime after the removal commits.
+	// caller (stampTombstonesTx) as the last statement of its transaction,
+	// after every statement that can wait for a row lock or for the event
+	// delivery lock, so that a lock wait does not shorten the tombstone's
+	// lifetime after the removal commits.
 	tag, err := tx.Exec(ctx, `UPDATE devices SET state = $3
 		WHERE organization_id = $1 AND device_id = $2 AND state <> $3`,
 		orgID, deviceID, int16(ownsandv1.DeviceState_DEVICE_STATE_REMOVED))
@@ -696,23 +702,35 @@ func (s *Service) removeDeviceTx(ctx context.Context, tx pgx.Tx, orgID, deviceID
 			return nil, err
 		}
 	}
-	// Keep this statement last: it reads the clock after the last statement
-	// that can wait for a lock.
-	if err := s.stampTombstoneTx(ctx, tx, orgID, deviceID); err != nil {
-		return nil, err
-	}
 	return failures, nil
 }
 
-// stampTombstoneTx writes remove_time and the tombstone expiry
-// (tombstoneLifetime after remove_time) of a device that removeDeviceTx
+// stampTombstonesTx writes remove_time and the tombstone expiry
+// (tombstoneLifetime after remove_time) of devices that removeDeviceTx
 // marked REMOVED in the same transaction. The remove_time IS NULL guard
 // keeps timestamps that an earlier removal committed.
-func (s *Service) stampTombstoneTx(ctx context.Context, tx pgx.Tx, orgID, deviceID string) error {
+//
+// The caller calls it as the last statement of the transaction that removes
+// the devices, after its last event write and its last statement that can
+// wait for a row lock. The control event trigger is deferred to COMMIT and
+// takes the event delivery advisory lock there, so a wait for that lock
+// would run after a stamp that was written earlier. The function therefore
+// fires the deferred trigger first (events.DeliveryFlush), which waits for
+// the delivery lock now, and reads the clock after that wait. The lock order
+// does not change: row locks first, the delivery lock last. An event that is
+// written after this call takes the delivery lock at its insert, and a wait
+// there would again follow the stamp: keep this call last.
+func (s *Service) stampTombstonesTx(ctx context.Context, tx pgx.Tx, orgID string, deviceIDs []string) error {
+	if len(deviceIDs) == 0 {
+		return nil
+	}
+	if err := events.DeliveryFlush(ctx, tx); err != nil {
+		return err
+	}
 	now := s.now()
 	_, err := tx.Exec(ctx, `UPDATE devices SET remove_time = $4, tombstone_expire_time = $5
-		WHERE organization_id = $1 AND device_id = $2 AND state = $3 AND remove_time IS NULL`,
-		orgID, deviceID, int16(ownsandv1.DeviceState_DEVICE_STATE_REMOVED), now, now.Add(tombstoneLifetime))
+		WHERE organization_id = $1 AND device_id = ANY($2::uuid[]) AND state = $3 AND remove_time IS NULL`,
+		orgID, deviceIDs, int16(ownsandv1.DeviceState_DEVICE_STATE_REMOVED), now, now.Add(tombstoneLifetime))
 	return err
 }
 

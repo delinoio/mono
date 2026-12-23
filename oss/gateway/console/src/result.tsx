@@ -110,6 +110,8 @@ function CompareCards({ method, items }: { method: string; items: Values[] }) {
               : typeof item.Response === "string"
                 ? item.Response
                 : null;
+        // A failed Playground alias is a normal row with a non-200 Status.
+        const failed = typeof item.Status === "number" && item.Status !== 200;
         return (
           <article className="compare-card" key={index}>
             <div className="compare-card-head">
@@ -172,6 +174,13 @@ function CompareCards({ method, items }: { method: string; items: Values[] }) {
             ) : (
               <>
                 <div className="row">
+                  {failed && (
+                    <Badge tone={BadgeTone.Danger}>
+                      {["Failed", item.Status, item.Code]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </Badge>
+                  )}
                   {typeof item.DurationMS === "number" && (
                     <Badge mono>{formatDuration(item.DurationMS)}</Badge>
                   )}
@@ -182,9 +191,6 @@ function CompareCards({ method, items }: { method: string; items: Values[] }) {
                     <Badge tone={BadgeTone.Accent} mono>
                       {formatMicroUSD(item.MicroUSD)}
                     </Badge>
-                  )}
-                  {item.Error != null && (
-                    <Badge tone={BadgeTone.Danger}>Error</Badge>
                   )}
                 </div>
                 {text && <p className="compare-output">{text}</p>}
