@@ -87,18 +87,24 @@ Run these checks in the repository root of the current checkout (`git rev-parse 
        });
        process.stdin.on("end", () => {
          const project = JSON.parse(process.env.PROJECT_JSON);
-         const row = input
-           .split("\n")
-           .map((line) => line.split("\t"))
-           .find((columns) => columns[3] === project.orgId);
+         // The table is padded with spaces to columns of code points.
+         const [header, ...rows] = input.split("\n");
+         const row = rows.find((line) => line.trim().split(/\s+/).pop() === project.orgId);
+         const name =
+           row &&
+           Array.from(row)
+             .slice(header.indexOf("NAME"), header.indexOf("SLUG"))
+             .join("")
+             .replace(/^ {2}\u2514\u2500 /, "")
+             .trim();
          console.log("project: " + project.name);
-         console.log("organization: " + (row ? row[1].trim() : "unknown"));
+         console.log("organization: " + (row ? name : "unknown"));
          console.log("environment: dev");
        });
      '
    ```
 
-   The first column of the `org list` table marks the organization that the profile uses; the command prints the organization ID in its last column, which the block matches and never prints. Confirm the output and the flags in the `--help` output of both commands (`infisical secrets-manager projects get --help`, `infisical org list --help`). If a command fails, report its error and stop. If the organization is `unknown`, ask the user to check which organization the profile uses (`infisical org list`, `infisical profile set-org`).
+   `org list` prints a table whose columns are padded with spaces: `CURRENT` (which marks the organization that the profile uses), `NAME`, `SLUG` and `ID`. The block finds the row by the organization ID in the last column, which it never prints, reads the name between the `NAME` and `SLUG` headings, and removes the `└─` prefix of a sub-organization. Confirm the output and the flags in the `--help` output of both commands (`infisical secrets-manager projects get --help`, `infisical org list --help`). If a command fails, report its error and stop. If the organization is `unknown`, ask the user to check which organization the profile uses (`infisical org list`, `infisical profile set-org`).
    - With a legacy CLI (step 4), `projects get` and `org list` do not exist. Tell the user that the CLI cannot show the display names, name the host, and ask the user to confirm in the Infisical dashboard that the project of this checkout is the development project and to give you its project and organization display names. Use those answers in the plan.
    - Keep the project ID in memory only, so that [step 5](#5-confirm-and-write) can compare it. Do not write it to a file, a command line that you show, or the report.
 
