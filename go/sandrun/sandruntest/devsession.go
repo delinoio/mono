@@ -518,7 +518,7 @@ func (d *devSessionService) AttachDevSessionExec(ctx context.Context, req *conne
 		return connect.NewError(connect.CodeInvalidArgument, errors.New("invalid offsets: must not be negative"))
 	}
 	d.s.guest.mu.Lock()
-	p := d.s.guest.execs[execID]
+	p, _ := d.s.guest.lookupExecLocked(execID)
 	d.s.guest.mu.Unlock()
 	if p == nil || p.session != ds.GetDevSessionId() {
 		return notFound("exec")
@@ -875,7 +875,7 @@ type guest struct {
 	cancel           context.CancelFunc
 	mu               sync.Mutex
 	closed           bool
-	execs            map[string]*proc
+	execs            map[string]*proc // nil after expiry; see lookupExecLocked
 	activeExecGroups map[*execGroup]struct{}
 	writes           map[writeKey]*pendingWrite
 	requests         []*sandrunv1.ExecDevSessionRequest
@@ -916,6 +916,10 @@ type guest struct {
 // after its direct process exits, even if a descendant keeps a pipe open.
 const execOutputDrainDelay = time.Second
 
+// execRetention is how long the output and the result of an exec stay after
+// the command ends, like execlog.Retention of the OwnSand agent.
+const execRetention = 10 * time.Minute
+
 func newGuest(s *Server) *guest {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &guest{
@@ -947,6 +951,7 @@ type proc struct {
 	start   time.Time
 	out     [2]outBuf // stdout, stderr
 	final   *sandrunv1.DevSessionExecEvent
+	end     time.Time // when final was set
 	keep    int
 }
 
@@ -977,7 +982,28 @@ func (p *proc) finish(ev *sandrunv1.DevSessionExecEvent) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.final = ev
+	p.end = time.Now()
 	p.notifyLocked()
+}
+
+// expired reports whether the result of an ended exec is past execRetention.
+func (p *proc) expired() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.final != nil && time.Since(p.end) >= execRetention
+}
+
+// lookupExecLocked returns the exec of id. used reports whether id was admitted
+// before. An expired exec loses its output and its result, and p is then nil,
+// but its id stays used so that the command cannot run again. Streams that
+// already serve the exec keep it and finish. Call it with g.mu held.
+func (g *guest) lookupExecLocked(id string) (p *proc, used bool) {
+	p, used = g.execs[id]
+	if p != nil && p.expired() {
+		g.execs[id] = nil
+		p = nil
+	}
+	return p, used
 }
 
 // admitExec registers the command before either deletion or Close can wait.
@@ -995,8 +1021,11 @@ func (g *guest) admitExec(ds *sandrunv1.DevSession, req *sandrunv1.ExecDevSessio
 	if _, err := s.runningSessionLocked(ds.GetOrganizationId(), id); err != nil {
 		return nil, nil, err
 	}
-	if g.execs[execID] != nil {
+	if p, used := g.lookupExecLocked(execID); p != nil {
 		return nil, nil, connect.NewError(connect.CodeAlreadyExists, errors.New("the exec_id is in use"))
+	} else if used {
+		// Like the OwnSand agent for a retry after it dropped the result.
+		return nil, nil, connect.NewError(connect.CodeNotFound, errors.New("the exec result is no longer kept; its outcome is unknown"))
 	}
 	execs := s.sessionExecs[id]
 	if execs == nil {
