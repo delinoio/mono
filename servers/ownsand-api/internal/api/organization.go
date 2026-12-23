@@ -46,7 +46,7 @@ func (h OrganizationHandler) CreateOrganization(ctx context.Context, req *connec
 	// microseconds, so it can differ from now by under one microsecond;
 	// returning it keeps this response equal to Get and ListOrganizations.
 	var created time.Time
-	var inserted bool
+	var prepared bool
 	err = h.DB.InTx(ctx, func(tx pgx.Tx) error {
 		// The lock is held until COMMIT or ROLLBACK finishes on the server,
 		// so commit recovery can wait for a COMMIT that is still settling.
@@ -56,7 +56,6 @@ func (h OrganizationHandler) CreateOrganization(ctx context.Context, req *connec
 		if err := tx.QueryRow(ctx, "INSERT INTO organizations (organization_id, name, create_time) VALUES ($1, $2, $3) RETURNING create_time", orgID, name, now).Scan(&created); err != nil {
 			return err
 		}
-		inserted = true
 		if _, err := tx.Exec(ctx, "INSERT INTO memberships (membership_id, organization_id, user_id, role, join_time) VALUES ($1, $2, $3, $4, $5)",
 			newID(), orgID, p.ID, int16(ownsandv1.Role_ROLE_OWNER), now); err != nil {
 			return err
@@ -66,20 +65,24 @@ func (h OrganizationHandler) CreateOrganization(ctx context.Context, req *connec
 		if err := billing.InsertStatus(ctx, tx, orgID, now); err != nil {
 			return err
 		}
-		return h.writeAudit(ctx, tx, auditEvent{
+		if err := h.writeAudit(ctx, tx, auditEvent{
 			OrganizationID: orgID, Action: ownsandv1.AuditAction_AUDIT_ACTION_ORGANIZATION_CREATED, Actor: p,
 			TargetKind: ownsandv1.AuditTargetKind_AUDIT_TARGET_KIND_ORGANIZATION, TargetID: orgID,
-		})
+		}); err != nil {
+			return err
+		}
+		prepared = true
+		return nil
 	})
 	if err != nil {
 		// COMMIT can fail after PostgreSQL committed, for example when the
 		// connection drops before the reply. The generated organization ID
 		// identifies this request's row, so a retry from the client would
 		// create a duplicate organization. Resolve the outcome by that ID.
-		// The callback only succeeds in the last statement before COMMIT, so
-		// a failure of an earlier statement is a definite rollback.
+		// The callback succeeds only after its last statement, so a failure of
+		// any statement is a definite rollback: pgx sent no COMMIT.
 		committed, ok := false, false
-		if inserted && db.IsCommitOutcomeUnknown(err) {
+		if prepared && db.IsCommitOutcomeUnknown(err) {
 			created, committed, ok = h.resolveOrganizationCreateCommit(ctx, orgID, err)
 		}
 		if !ok || !committed {
