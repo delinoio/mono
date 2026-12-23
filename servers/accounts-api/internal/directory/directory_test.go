@@ -647,6 +647,71 @@ func TestLogtoCanceledWaiterDoesNotAffectSharedFailure(t *testing.T) {
 	}
 }
 
+// canceledWaiterKey marks the context of the caller that cancels itself in
+// TestLogtoCanceledWaiterGetsItsContextErrorWhenFailedRefreshIsReady.
+type canceledWaiterKey struct{}
+
+func TestLogtoCanceledWaiterGetsItsContextErrorWhenFailedRefreshIsReady(t *testing.T) {
+	var tokens atomic.Int32
+	started := make(chan struct{}, 8)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tokens.Add(1)
+		started <- struct{}{}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+			return
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	defer unblock()
+	l := directory.NewLogto(directory.LogtoConfig{
+		Endpoint: srv.URL, ClientID: "m2m", ClientSecret: "s3cret",
+		Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+	})
+	waiterCtx, cancelWaiter := context.WithCancel(context.WithValue(context.Background(), canceledWaiterKey{}, true))
+	defer cancelWaiter()
+	// The marked caller ends its own context, lets the refresh fail and waits
+	// until the failure is published. Both channels of its select are then
+	// ready, so the result does not depend on the choice of select.
+	l.SetBeforeRefreshWait(func(ctx context.Context, done <-chan struct{}) {
+		if ctx.Value(canceledWaiterKey{}) == nil {
+			return
+		}
+		cancelWaiter()
+		unblock()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+		}
+	})
+
+	leader := startUser(context.Background(), l)
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("token request did not start")
+	}
+	other := startUser(context.Background(), l)
+	waitWaiters(t, l, 2)
+	waiter := startUser(waiterCtx, l)
+	if r := receive(t, waiter, "canceled waiter"); !errors.Is(r.err, context.Canceled) {
+		t.Fatalf("canceled waiter error = %v, want context.Canceled", r.err)
+	}
+	for name, ch := range map[string]<-chan userResult{"leader": leader, "other": other} {
+		if r := receive(t, ch, name); r.err == nil || !strings.Contains(r.err.Error(), "503") {
+			t.Fatalf("%s error = %v, want the shared 503 token error", name, r.err)
+		}
+	}
+	if got := tokens.Load(); got != 1 {
+		t.Fatalf("token requests = %d, want 1", got)
+	}
+}
+
 func TestLogtoRejectsInvalidTokenLifetime(t *testing.T) {
 	maxLifetime := int64(math.MaxInt64 / int64(time.Second))
 	cases := []struct {
