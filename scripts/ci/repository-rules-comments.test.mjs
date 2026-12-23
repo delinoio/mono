@@ -119,6 +119,23 @@ test("literals may be localized, with comment markers inside them", () => {
   );
 });
 
+test("a regular expression can follow the head of a statement", () => {
+  assert.deepEqual(
+    reported(
+      "a.ts",
+      'if (ready) /[//설명]/.test("x");',
+      "while (next(a)) /[//설명]/.test(b);",
+      "for (const a of b) /[//설명]/.test(a);",
+      "for await (const a of b) /[//설명]/.test(a);",
+      "if (a) b(); else /[//설명]/.test(c);",
+      "const half = total(a) / 2; // 설명",
+      "const rate = api.if(a) / 2; // 설명",
+      "if ((a) / 2 > (b)) c = (d) / 2; // 설명",
+    ),
+    [6, 7, 8],
+  );
+});
+
 test("shell quotes, expansions and here-documents are not comments", () => {
   assert.deepEqual(
     reported(

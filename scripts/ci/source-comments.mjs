@@ -256,6 +256,10 @@ const ExpressionKeywords = new Set([
   "yield",
 ]);
 
+// Keywords whose parenthesized head is followed by a statement, so an
+// expression can start after its `)`.
+const StatementHeadKeywords = new Set(["for", "if", "while", "with"]);
+
 // The position after the regular expression that opens at `start`, or null
 // when the line does not close it, so the `/` is a division.
 function regExpEnd(text, start) {
@@ -388,6 +392,9 @@ function scanScript(state, start, { inBraces = false } = {}) {
   let expression = true;
   // Whether the next word is a property name, which is never a keyword.
   let member = false;
+  // For each open `(`, whether it follows a keyword of `StatementHeadKeywords`.
+  const parentheses = [];
+  let statementHead = false;
   let index = start;
   while (index < text.length) {
     const char = text[index];
@@ -405,8 +412,13 @@ function scanScript(state, start, { inBraces = false } = {}) {
     }
     const property = member;
     member = false;
+    const head = statementHead;
+    statementHead = false;
     const word = matchAt(ScriptWordPattern, text, index)?.[0];
     if (word) {
+      statementHead =
+        !property &&
+        (StatementHeadKeywords.has(word) || (head && word === "await"));
       expression = !property && ExpressionKeywords.has(word);
       index += word.length;
     } else if (matchAt(ScriptNumberPattern, text, index)) {
@@ -443,6 +455,8 @@ function scanScript(state, start, { inBraces = false } = {}) {
       }
       member = char === ".";
       expression = char !== ")" && char !== "]";
+      if (char === "(") parentheses.push(head);
+      else if (char === ")") expression = parentheses.pop() ?? false;
       index += 1;
     }
   }
