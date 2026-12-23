@@ -100,6 +100,8 @@ func TestUsageErrors(t *testing.T) {
 		{"member", "accept", "osi_secret_as_argument"},
 		{"device", "set-limits", r.f.dev, "--vcpu", "1"},
 		{"--format", "yaml", "org", "list"},
+		{"--format=", "org", "list"},
+		{"org", "list", "--format", ""},
 		{"file", "write", r.f.sb, "/tmp/x", "--mode", "0"},
 		{"file", "write", r.f.sb, "/tmp/x", "--mode", "0000"},
 		{"file", "write", r.f.sb, "/tmp/x", "--mode", "00"},
@@ -307,6 +309,10 @@ func TestHelpRejectsInvalidFlags(t *testing.T) {
 		{[]string{"help", "--format=yaml", "-h"}, `unknown format "yaml"`},
 		{[]string{"--format=yaml", "--format=text", "help"}, `unknown format "yaml"`},
 		{[]string{"help", "--format=yaml", "--format=text"}, `unknown format "yaml"`},
+		// An explicitly empty format is unsupported, not the text default.
+		{[]string{"help", "--format="}, `unknown format ""`},
+		{[]string{"help", "--format", ""}, `unknown format ""`},
+		{[]string{"--format=", "help"}, `unknown format ""`},
 	} {
 		res := r.run(tc.args...)
 		if res.code != ExitUsage || res.stdout != "" || !strings.Contains(res.stderr, tc.want) {
@@ -330,6 +336,18 @@ func TestImplicitHelpValidatesLaterArguments(t *testing.T) {
 		{[]string{"org", "list", "-h", "--bogus"}, "flag provided but not defined: -bogus"},
 		{[]string{"--help", "--format", "yaml"}, `unknown format "yaml"`},
 		{[]string{"org", "list", "--help", "--format=yaml"}, `unknown format "yaml"`},
+		// An explicitly empty format is unsupported, also at the help
+		// boundary, and a later valid value does not hide it.
+		{[]string{"--help", "--format="}, `unknown format ""`},
+		{[]string{"--format=", "--help"}, `unknown format ""`},
+		{[]string{"--help", "--format", ""}, `unknown format ""`},
+		{[]string{"-h", "--format="}, `unknown format ""`},
+		{[]string{"--help", "--format=", "--format=json"}, `unknown format ""`},
+		{[]string{"org", "list", "--help", "--format="}, `unknown format ""`},
+		{[]string{"org", "list", "--format=", "-h"}, `unknown format ""`},
+		{[]string{"--help", "org", "list", "--format="}, `unknown format ""`},
+		{[]string{"--help", "org", "list", "--format=json", "--format="}, `unknown format ""`},
+		{[]string{"--help", "org", "--format", ""}, `unknown format ""`},
 		// A later valid value does not hide an earlier unsupported one, and
 		// the first unsupported value is the one reported.
 		{[]string{"--help", "--format=yaml", "--format=text"}, `unknown format "yaml"`},
@@ -386,9 +404,10 @@ func TestImplicitHelpControls(t *testing.T) {
 		{"--org", "example", "-h", "--format=json"},
 		{"org", "list", "--help", "--format", "json"},
 		{"--format=json", "--help"},
+		{"--format=text", "--help"},
+		{"org", "list", "--help", "--format=text"},
 		{"--help", "--format=json", "--format=text"},
 		{"org", "list", "--help", "--format=text", "--format=json"},
-		{"--help", "org", "list", "--format=json", "--format="},
 		// A subcommand flag value that looks like a format flag is not one.
 		{"--help", "org", "create", "--name", "--format=yaml"},
 		{"--help", "org", "create", "--name", "--format=yaml", "--format=text"},
