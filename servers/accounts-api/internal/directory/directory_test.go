@@ -513,6 +513,74 @@ func TestLogtoCachedTokenIsReusedUntilExpiry(t *testing.T) {
 	}
 }
 
+// TestLogtoTokenDeadlineStartsAtTheRequest checks that a delayed token
+// response does not extend the reuse cutoff: Logto measures expires_in from
+// the time it generates the response, so the cache must count from before the
+// request started.
+func TestLogtoTokenDeadlineStartsAtTheRequest(t *testing.T) {
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	var mu sync.Mutex
+	now := start
+	advance := func(d time.Duration) {
+		mu.Lock()
+		defer mu.Unlock()
+		now = now.Add(d)
+	}
+	var tokens atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/oidc/token":
+			tokens.Add(1)
+			// The response needs 5 s to arrive. Logto generated it at the
+			// start of the delay.
+			advance(5 * time.Second)
+			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "tok", "expires_in": 3600})
+		case "/api/users/u1":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "u1", "primaryEmail": "a@example.com", "name": "Ann"})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	l := directory.NewLogto(directory.LogtoConfig{
+		Endpoint: srv.URL, ClientID: "m2m", ClientSecret: "s3cret",
+		Now: func() time.Time {
+			mu.Lock()
+			defer mu.Unlock()
+			return now
+		},
+		Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+	})
+	if _, err := l.User(context.Background(), "u1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := tokens.Load(); got != 1 {
+		t.Fatalf("token requests = %d, want 1", got)
+	}
+	// The server-relative cutoff is start + 1 h - 1 min. Just before it the
+	// token is still reused.
+	mu.Lock()
+	now = start.Add(time.Hour - time.Minute - time.Second)
+	mu.Unlock()
+	if _, err := l.User(context.Background(), "u1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := tokens.Load(); got != 1 {
+		t.Fatalf("token requests = %d, want 1 before the cutoff", got)
+	}
+	// 59 min 2 s after the request started is inside the margin, although it
+	// is before the cutoff that counts from the arrival of the response.
+	mu.Lock()
+	now = start.Add(59*time.Minute + 2*time.Second)
+	mu.Unlock()
+	if _, err := l.User(context.Background(), "u1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := tokens.Load(); got != 2 {
+		t.Fatalf("token requests = %d, want 2 after the server-relative cutoff", got)
+	}
+}
+
 // waitWaiters waits until n callers have started or joined the running token
 // refresh.
 func waitWaiters(t *testing.T, l *directory.Logto, n int) {
