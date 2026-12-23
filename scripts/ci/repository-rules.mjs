@@ -326,6 +326,90 @@ export function checkTrackedDist(repo) {
     );
 }
 
+// One character of a `.gitattributes` pattern. Git LFS writes a space as
+// `[[:space:]]` and escapes glob characters and `\` with a backslash.
+const AttributePatternToken = /(\[\[:space:\]\])|\\([\s\S])|([*?[])|([\s\S])/gu;
+
+// Single-character escapes of a C-style quoted `.gitattributes` pattern.
+const CEscapes = Object.freeze({
+  a: "\x07",
+  b: "\b",
+  f: "\f",
+  n: "\n",
+  r: "\r",
+  t: "\t",
+  v: "\v",
+  '"': '"',
+  "\\": "\\",
+});
+
+// The text of a quoted pattern. Git writes other bytes as octal escapes of
+// their UTF-8 encoding.
+function unquotePattern(text) {
+  return text.replace(/((?:\\[0-7]{3})+)|\\(.)/g, (match, octal, escaped) =>
+    octal
+      ? Buffer.from(
+          octal
+            .split("\\")
+            .slice(1)
+            .map((byte) => Number.parseInt(byte, 8)),
+        ).toString("utf8")
+      : (CEscapes[escaped] ?? match),
+  );
+}
+
+// Whether the pattern names the path `relative` without a wildcard. A leading
+// `/` only anchors the pattern to the directory of its file.
+function namesPath(pattern, relative) {
+  const tokens = [
+    ...pattern.replace(/^\//, "").matchAll(AttributePatternToken),
+  ];
+  const characters = [...relative];
+  return (
+    tokens.length === characters.length &&
+    tokens.every(([, space, escaped, wildcard, literal], index) =>
+      space
+        ? /[ \t\n\v\f\r]/.test(characters[index])
+        : !wildcard && (escaped ?? literal) === characters[index],
+    )
+  );
+}
+
+// Whether a `.gitattributes` line of the repository names `path` itself and
+// sets `filter=lfs`. `git check-attr` does not say which pattern matched, so a
+// wildcard line and an exact-path line give it the same result.
+function hasExactLfsEntry(repo, path) {
+  const segments = path.split("/");
+  return segments.some((_, depth) => {
+    const directory = segments
+      .slice(0, depth)
+      .map((segment) => `${segment}/`)
+      .join("");
+    const file = `${directory}.gitattributes`;
+    // Git does not follow a `.gitattributes` symbolic link.
+    if (!repo.tracked.has(file)) return false;
+    if (!lstatSync(join(repo.root, file)).isFile()) return false;
+    return repo
+      .read(file)
+      .replace(/^\uFEFF/, "")
+      .split("\n")
+      .some((line) => {
+        const text = line.replace(/^[ \t\r]+/, "");
+        if (text.startsWith("#")) return false;
+        const quoted = /^"((?:\\.|[^"\\])*)"(.*)/s.exec(text);
+        const [, pattern, attributes] =
+          quoted ?? /^([^ \t\r]*)(.*)/s.exec(text);
+        return (
+          attributes.split(/[ \t\r]+/).includes("filter=lfs") &&
+          namesPath(
+            quoted ? unquotePattern(pattern) : pattern,
+            path.slice(directory.length),
+          )
+        );
+      });
+  });
+}
+
 export function checkLargeFiles(repo) {
   const large = repo.files.filter((path) => {
     try {
@@ -337,7 +421,7 @@ export function checkLargeFiles(repo) {
   });
   const lfs = repo.lfsFiles(large);
   return large
-    .filter((path) => !lfs.has(path))
+    .filter((path) => !lfs.has(path) || !hasExactLfsEntry(repo, path))
     .map((path) =>
       problem(
         RuleKind.LargeFileWithoutLfs,

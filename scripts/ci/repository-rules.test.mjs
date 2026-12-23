@@ -177,6 +177,96 @@ test("large files need a Git LFS attribute", (t) => {
   );
 });
 
+test("large files need an exact-path Git LFS attribute", (t) => {
+  const big = "x".repeat(LfsThresholdBytes);
+  const lfs = "filter=lfs diff=lfs merge=lfs -text";
+  const reported = (files) =>
+    rulesOf(fixture(t, files))
+      .filter((rule) => rule.startsWith(RuleKind.LargeFileWithoutLfs))
+      .map((rule) => rule.slice(rule.indexOf(" ") + 1))
+      .sort();
+
+  const assets = { "apps/demo/a.dat": big, "apps/demo/b.dat": big };
+  assert.deepEqual(
+    reported({ ...assets, ".gitattributes": `*.dat ${lfs}\n` }),
+    ["apps/demo/a.dat", "apps/demo/b.dat"],
+  );
+  assert.deepEqual(
+    reported({
+      ...assets,
+      ".gitattributes": `*.dat ${lfs}\napps/demo/a.dat ${lfs}\n`,
+    }),
+    ["apps/demo/b.dat"],
+  );
+  // A comment, a line without the filter and a pattern that names another
+  // directory are no exact-path entry.
+  assert.deepEqual(
+    reported({
+      "apps/demo/#a.dat": big,
+      "apps/demo/b.dat": big,
+      "apps/demo/sub/c.dat": big,
+      ".gitattributes": `*.dat ${lfs}\n#a.dat ${lfs}\napps/demo/b.dat -text\n`,
+      "apps/.gitattributes": `c.dat ${lfs}\n`,
+      "apps/demo/.gitattributes": `#a.dat ${lfs}\n`,
+    }),
+    ["apps/demo/#a.dat", "apps/demo/b.dat", "apps/demo/sub/c.dat"],
+  );
+  // The exact-path entry must also be the effective attribute.
+  assert.deepEqual(
+    reported({
+      "apps/demo/a.dat": big,
+      ".gitattributes": `apps/demo/a.dat ${lfs}\n*.dat -filter\n`,
+    }),
+    ["apps/demo/a.dat"],
+  );
+  // The forms that `git lfs track --filename` writes, a quoted pattern, a
+  // nested file and CRLF line endings are exact-path entries.
+  assert.deepEqual(
+    reported({
+      "root.dat": big,
+      "apps/demo/a b[1].dat": big,
+      "apps/demo/#h.dat": big,
+      "apps/demo/c d.dat": big,
+      "apps/demo/é.dat": big,
+      "apps/demo/nested.dat": big,
+      ".gitattributes": [
+        `root.dat ${lfs}`,
+        `apps/demo/a[[:space:]]b\\[1\\].dat ${lfs}`,
+        `"apps/demo/c d.dat" ${lfs}`,
+        `"apps/demo/\\303\\251.dat" ${lfs}`,
+        "",
+      ].join("\r\n"),
+      "apps/demo/.gitattributes": `  \\#h.dat ${lfs}\n/nested.dat ${lfs}\n`,
+    }),
+    [],
+  );
+});
+
+test("files below the Git LFS threshold need no attribute", (t) => {
+  const root = fixture(t, {
+    "apps/demo/small.dat": "x".repeat(LfsThresholdBytes - 1),
+  });
+  assert.deepEqual(rulesOf(root), []);
+});
+
+test("an exact-path Git LFS entry follows the tracked and untracked modes", (t) => {
+  const root = fixture(t, {
+    ".gitattributes": "*.dat filter=lfs diff=lfs merge=lfs -text\n",
+  });
+  writeFileSync(join(root, "apps/demo/a.dat"), "x".repeat(LfsThresholdBytes));
+  execFileSync("git", ["add", "-A"], { cwd: root, env: gitEnv });
+  writeFileSync(
+    join(root, "apps/demo/.gitattributes"),
+    "a.dat filter=lfs diff=lfs merge=lfs -text\n",
+  );
+  const largeFiles = (options) =>
+    verifyRepositoryRules(root, options)
+      .filter((problem) => problem.rule === RuleKind.LargeFileWithoutLfs)
+      .map((problem) => problem.path);
+  assert.deepEqual(largeFiles(), ["apps/demo/a.dat"]);
+  assert.deepEqual(largeFiles({ untracked: true }), []);
+});
+
 test("Cargo crates must be explicit root workspace members", (t) => {
   assert.deepEqual(
     cargoWorkspaceMembers(
