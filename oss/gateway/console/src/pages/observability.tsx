@@ -1734,12 +1734,17 @@ export function HealthPage({
   const degradedServices = services.filter(
     (s) => String(s.Health ?? "").toLowerCase() === "degraded",
   );
-  const activeIncidents = services.reduce((acc, s) => {
-    const inc = asArray<Values>(s.Incidents).filter((i) =>
-      isZeroTime(i.Recovered),
-    );
-    return acc + inc.length;
-  }, 0);
+  const openIncidents = (s: Values) =>
+    asArray<Values>(s.Incidents).filter((i) => isZeroTime(i.Recovered));
+  const activeIncidents = services.reduce(
+    (acc, s) => acc + openIncidents(s).length,
+    0,
+  );
+  // A stale service keeps its open incident, so the caption cannot come from
+  // the degraded services alone.
+  const incidentService =
+    degradedServices.find((s) => openIncidents(s).length > 0) ??
+    services.find((s) => openIncidents(s).length > 0);
 
   // Build 14-day UTC date labels
   const last14Days = Array.from({ length: 14 }, (_, idx) => {
@@ -1809,8 +1814,8 @@ export function HealthPage({
               label="Active incidents"
               value={formatNumber(activeIncidents)}
               caption={
-                degradedServices[0]
-                  ? `${String(degradedServices[0].Provider)} / ${String(degradedServices[0].Model)}`
+                incidentService
+                  ? `${String(incidentService.Provider)} / ${String(incidentService.Model)}`
                   : "All clear"
               }
             />
