@@ -329,6 +329,10 @@ func TestRunDrainsSyncBeforeReturning(t *testing.T) {
 // directory whose name has glob syntax: the fixture lists literal directories,
 // so the entries are still found.
 func TestRunDrainsDownloadStagingCleanup(t *testing.T) {
+	// A directory name with glob characters is not valid on Windows, so skip
+	// before the parent directories are created (newShutdownFixture skips too
+	// late for them).
+	needPOSIX(t)
 	// The local staging directory and the guest archive (a sibling of the
 	// workspace) share this marker.
 	const marker = ".sandrun-download-"
