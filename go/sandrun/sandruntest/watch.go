@@ -66,24 +66,49 @@ func (s *Server) watchQueueLocked(orgID string) *watchQueue {
 	return queue
 }
 
-func (s *Server) watchQueuesReady(orgID string) (scoped, unscoped <-chan struct{}) {
+// deleteWatchQueueLocked discards the queued events of a deleted organization
+// and wakes its waiting watches. The caller holds s.mu.
+func (s *Server) deleteWatchQueueLocked(orgID string) {
+	queue := s.queueByOrg[orgID]
+	if queue == nil {
+		return
+	}
+	// The ready channel of a queue with events is already closed.
+	if len(queue.events) == 0 {
+		close(queue.ready)
+	}
+	delete(s.queueByOrg, orgID)
+}
+
+// watchQueuesReady returns nil channels after the server shut down, and
+// not_found after the deletion of the watched organization.
+func (s *Server) watchQueuesReady(orgID string) (scoped, unscoped <-chan struct{}, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.queueByOrg == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
-	return s.watchQueueLocked(orgID).ready, s.unscopedQueue.ready
+	if _, err := s.requireOrg(orgID); err != nil {
+		return nil, nil, err
+	}
+	return s.watchQueueLocked(orgID).ready, s.unscopedQueue.ready, nil
 }
 
-func (s *Server) dequeueWatchEvent(ctx context.Context, orgID string) (*sandrunv1.WatchQueueResponse, bool) {
+// dequeueWatchEvent takes the next event of the queue queueOrgID for a watch
+// of orgID. The organization check and the removal share one lock, so a watch
+// of a deleted organization takes no event, also not a shared one.
+func (s *Server) dequeueWatchEvent(ctx context.Context, orgID, queueOrgID string) (*sandrunv1.WatchQueueResponse, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if ctx.Err() != nil || s.queueByOrg == nil {
-		return nil, false
+		return nil, false, nil
 	}
-	queue := s.watchQueueLocked(orgID)
+	if _, err := s.requireOrg(orgID); err != nil {
+		return nil, false, err
+	}
+	queue := s.watchQueueLocked(queueOrgID)
 	if len(queue.events) == 0 {
-		return nil, false
+		return nil, false, nil
 	}
 	event := queue.events[0]
 	queue.events[0] = nil
@@ -92,7 +117,7 @@ func (s *Server) dequeueWatchEvent(ctx context.Context, orgID string) (*sandrunv
 		queue.events = nil
 		queue.ready = make(chan struct{})
 	}
-	return event, true
+	return event, true, nil
 }
 
 func (w *workService) WatchQueue(ctx context.Context, req *connect.Request[sandrunv1.WatchQueueRequest], stream *connect.ServerStream[sandrunv1.WatchQueueResponse]) error {
@@ -130,7 +155,10 @@ func (w *workService) WatchQueue(ctx context.Context, req *connect.Request[sandr
 		}
 	}
 	for {
-		scopedReady, unscopedReady := w.s.watchQueuesReady(orgID)
+		scopedReady, unscopedReady, err := w.s.watchQueuesReady(orgID)
+		if err != nil {
+			return err
+		}
 		if scopedReady == nil {
 			return nil
 		}
@@ -144,7 +172,10 @@ func (w *workService) WatchQueue(ctx context.Context, req *connect.Request[sandr
 			queueOrgID = orgID
 		case <-unscopedReady:
 		}
-		m, ok := w.s.dequeueWatchEvent(ctx, queueOrgID)
+		m, ok, err := w.s.dequeueWatchEvent(ctx, orgID, queueOrgID)
+		if err != nil {
+			return err
+		}
 		if !ok {
 			continue
 		}

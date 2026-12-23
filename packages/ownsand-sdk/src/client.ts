@@ -126,10 +126,14 @@ export interface CreateSandboxInput {
    * Receives the `CreateSandboxRequest` once, after validation and before
    * the first call, with the organization and the idempotency key that every
    * retry reuses. A caller that loses the response keeps it for
-   * `GetSandboxByCreateRequest`. Treat it as read-only. If the callback
-   * throws, the create fails before any request.
+   * `GetSandboxByCreateRequest`. Treat it as read-only. The callback may
+   * return a promise: `createSandbox` waits for it to settle before it sends
+   * the first request, and the callback runs at most once, also across
+   * retries. If the callback throws or its promise rejects, the create fails
+   * with that error before any request. If `signal` aborts while the promise
+   * is pending, the create fails with the abort reason before any request.
    */
-  onCreateRequest?: (request: CreateSandboxRequest) => void;
+  onCreateRequest?: (request: CreateSandboxRequest) => void | PromiseLike<void>;
 }
 
 /**
@@ -270,6 +274,10 @@ export class OwnSandClient {
    * before any request, because the handle could not be built after it.
    */
   async createSandbox(input: CreateSandboxInput): Promise<Sandbox> {
+    // Read the caller's signal once. The caller owns `input` and can reuse it
+    // for another create, so reading `input.signal` again after an await
+    // could apply a later call's signal to this create.
+    const callerSignal = input.signal;
     assertTransportAvailable(this.#forced, this.#Peer);
     validateTtl(input.idleTtl, input.maxTtl);
     validateResources(input.resources);
@@ -301,7 +309,13 @@ export class OwnSandClient {
         input.network === undefined ? undefined : { mode: input.network },
       labels: { ...input.labels },
     });
-    input.onCreateRequest?.(request);
+    const hookResult = input.onCreateRequest?.(request);
+    if (hookResult !== undefined) {
+      // A hook that returns a promise (or another thenable) finishes before
+      // the first request. `abortable` also consumes a later rejection, so it
+      // is never unhandled, and ends the wait if the caller aborts.
+      await abortable(Promise.resolve(hookResult), input.signal);
+    }
     // The retry window of the contract: it starts with the first retried
     // failure, lasts 60 seconds (`FixedBudget`) and also bounds each retry in
     // flight. `lastFailure` is what the create returns when the
@@ -310,7 +324,7 @@ export class OwnSandClient {
     let lastFailure: unknown;
     for (let attempt = 0; ; attempt++) {
       // A caller abort stays terminal and sends no further call.
-      input.signal?.throwIfAborted();
+      callerSignal?.throwIfAborted();
       // The back-off can wake later than planned (a suspended process or a
       // starved event loop), after the window ended. The window then allows
       // no further call: the create returns the last failure.
@@ -319,7 +333,7 @@ export class OwnSandClient {
       }
       const bound = new AbortController();
       const stopBound = new AbortController();
-      let signal = input.signal;
+      let signal = callerSignal;
       if (budget !== undefined) {
         // Cancel the retry with a timer, not with a Connect request timeout.
         this.#clock
@@ -329,9 +343,9 @@ export class OwnSandClient {
             () => {},
           );
         signal =
-          input.signal === undefined
+          callerSignal === undefined
             ? bound.signal
-            : AbortSignal.any([input.signal, bound.signal]);
+            : AbortSignal.any([callerSignal, bound.signal]);
       }
       let result: { response: CreateSandboxResponse } | { error: unknown };
       try {
@@ -347,7 +361,7 @@ export class OwnSandClient {
       } finally {
         stopBound.abort();
       }
-      input.signal?.throwIfAborted();
+      callerSignal?.throwIfAborted();
       // Check the clock in case the retry timer callback has not run.
       if (
         bound.signal.aborted ||
@@ -384,7 +398,7 @@ export class OwnSandClient {
         throw error;
       }
       lastFailure = error;
-      await this.#clock.sleep(delay, input.signal);
+      await this.#clock.sleep(delay, callerSignal);
     }
   }
 

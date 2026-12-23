@@ -93,17 +93,53 @@ describe("fake owner protection", () => {
     ).toEqual([{ userId: OWNER, role: BillingAccountRole.OWNER }]);
   });
 
-  test("checks ownership before checking the transfer target", async () => {
-    const { client, listMemberRoles } = setup(ADMIN);
-    const before = await listMemberRoles();
+  test.each([
+    { name: "admin", caller: ADMIN },
+    { name: "viewer", caller: VIEWER },
+  ])(
+    "validates a self-target before the owner role for a $name",
+    async ({ caller }) => {
+      const { client, listMemberRoles } = setup(caller);
+      const before = await listMemberRoles();
 
-    const error = await rejection(
-      client.transferOwnership({ billingAccountId: ACCOUNT_ID, userId: ADMIN }),
-    );
+      const error = await rejection(
+        client.transferOwnership({
+          billingAccountId: ACCOUNT_ID,
+          userId: caller,
+        }),
+      );
 
-    expect(error.code).toBe(Code.PermissionDenied);
-    expect(await listMemberRoles()).toEqual(before);
-  });
+      expect(error.code).toBe(Code.InvalidArgument);
+      expect(error.rawMessage).toBe("user_id must name another member");
+      expect(await listMemberRoles()).toEqual(before);
+    },
+  );
+
+  test.each([
+    { name: "admin", caller: ADMIN, target: OWNER },
+    { name: "viewer", caller: VIEWER, target: ADMIN },
+    {
+      name: "admin naming an unknown member",
+      caller: ADMIN,
+      target: "user-missing",
+    },
+  ])(
+    "denies a nonowner transfer to another member for a $name",
+    async ({ caller, target }) => {
+      const { client, listMemberRoles } = setup(caller);
+      const before = await listMemberRoles();
+
+      const error = await rejection(
+        client.transferOwnership({
+          billingAccountId: ACCOUNT_ID,
+          userId: target,
+        }),
+      );
+
+      expect(error.code).toBe(Code.PermissionDenied);
+      expect(await listMemberRoles()).toEqual(before);
+    },
+  );
 
   test("rejects a transfer to an unknown member and preserves membership", async () => {
     const { client, listMemberRoles } = setup(OWNER);

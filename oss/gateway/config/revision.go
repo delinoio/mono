@@ -100,11 +100,11 @@ func (s *State) Execute(workspace, action string, input json.RawMessage, now tim
 		current = json.RawMessage("{}")
 	}
 	before, err := object(current)
-	if err != nil || !safeDocument(before) {
+	if err != nil || !safeConfig(before) {
 		return nil, nil, ErrInvalid
 	}
 	after, err := object(next)
-	if err != nil || !safeDocument(after) {
+	if err != nil || !safeConfig(after) {
 		return nil, nil, ErrInvalid
 	}
 	version := uint64(len(s.Revisions) + 1)
@@ -189,7 +189,7 @@ func diff(changes *[]Change, path string, before, after map[string]any) {
 // custom tags and ambiguous field names before any schema-specific decoding.
 func Parse(source string) (json.RawMessage, error) {
 	m, err := yamlObject(source)
-	if err != nil || !safeDocument(m) {
+	if err != nil || !safeConfig(m) {
 		return nil, ErrInvalid
 	}
 	b, err := json.Marshal(m)
@@ -264,22 +264,99 @@ func secretField(name string) bool {
 	return false
 }
 
-func safeDocument(value any) bool {
+// safeConfig looks for inline credentials in a workspace configuration. The
+// settings actions accept any name, guard pattern and text, such as an alias
+// named "token" or the pattern `https?://\S+`, so names that key a collection
+// are not field names and only a provider BaseURL is read as a URL. Unknown
+// top-level fields get both checks. The caller's validator must reject unknown
+// fields inside the known sections.
+func safeConfig(doc map[string]any) bool {
+	return safeFields(doc, func(field string, value any) bool {
+		switch {
+		case isField(field, "Providers"):
+			return safeEntries(value, safeProvider)
+		case isField(field, "Aliases", "Keys", "Customers"):
+			return safeEntries(value, safeText)
+		case isField(field, "Queue"):
+			return safeFields(value, func(field string, value any) bool {
+				if isField(field, "Priorities") {
+					return safeEntries(value, safeText)
+				}
+				return safeText(value)
+			})
+		case isField(field, "Policy", "Health", "DefaultAlias", "ShadowAlias"):
+			return safeText(value)
+		}
+		return safeDocument(value)
+	})
+}
+
+func safeProvider(value any) bool {
+	return safeFields(value, func(field string, value any) bool {
+		if isField(field, "BaseURL") {
+			return safeDocument(value)
+		}
+		return safeText(value)
+	})
+}
+
+// isField matches field names as encoding/json does, without regard to case.
+func isField(field string, names ...string) bool {
+	return slices.ContainsFunc(names, func(name string) bool { return strings.EqualFold(field, name) })
+}
+
+// safeFields checks each field name of an object and then its value. It checks
+// a value of any other shape strictly.
+func safeFields(value any, check func(field string, value any) bool) bool {
+	fields, ok := value.(map[string]any)
+	if !ok {
+		return safeDocument(value)
+	}
+	for field, child := range fields {
+		if secretField(field) || !check(field, child) {
+			return false
+		}
+	}
+	return true
+}
+
+// safeEntries checks a collection that operator-chosen names key. It checks a
+// value of any other shape strictly.
+func safeEntries(value any, check func(any) bool) bool {
+	entries, ok := value.(map[string]any)
+	if !ok {
+		return safeDocument(value)
+	}
+	for _, entry := range entries {
+		if !check(entry) {
+			return false
+		}
+	}
+	return true
+}
+
+// safeDocument rejects secret field names and URLs that can carry a credential.
+func safeDocument(value any) bool { return safeValue(value, true) }
+
+// safeText rejects secret field names, and does not read strings as URLs.
+func safeText(value any) bool { return safeValue(value, false) }
+
+func safeValue(value any, urls bool) bool {
 	switch v := value.(type) {
 	case map[string]any:
 		for k, child := range v {
-			if secretField(k) || !safeDocument(child) {
+			if secretField(k) || !safeValue(child, urls) {
 				return false
 			}
 		}
 	case []any:
 		for _, child := range v {
-			if !safeDocument(child) {
+			if !safeValue(child, urls) {
 				return false
 			}
 		}
 	case string:
-		if strings.Contains(v, "://") {
+		if urls && strings.Contains(v, "://") {
 			u, err := url.Parse(v)
 			if err != nil || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 				return false

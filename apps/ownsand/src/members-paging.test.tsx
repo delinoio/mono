@@ -431,13 +431,17 @@ describe("ownership transfer picker", () => {
       await act(async () => {
         fireEvent.click(screen.getByRole("button", { name: "Transfer" }));
       });
-      const dialog = await screen.findByRole("alertdialog", {}, WAIT);
+      await screen.findByRole("alertdialog", {}, WAIT);
 
       await refetch(Code.Unavailable);
       expect(failedTokens).toEqual(["", "", ""]);
-      expect(dialog.textContent).toContain("Make Jun Park the owner?");
+      // Wait for the transient failure notice, then query the live dialog so a
+      // confirmation that closed on the refresh cannot pass on a stale node.
+      await screen.findByText(/The last refresh failed/, {}, WAIT);
+      const liveDialog = screen.getByRole("alertdialog");
+      expect(liveDialog.textContent).toContain("Make Jun Park the owner?");
       expect(
-        within(dialog)
+        within(liveDialog)
           .getByRole("button", { name: "Transfer ownership" })
           .hasAttribute("disabled"),
       ).toBe(false);
