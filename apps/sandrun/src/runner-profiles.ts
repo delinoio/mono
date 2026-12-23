@@ -8,7 +8,7 @@ import {
 import { RunnerProfileService } from "@delino/sandrun-protos/v1/runner_profile_pb";
 import { type QueryClient, useQuery } from "@tanstack/react-query";
 import { collect, paginate } from "sandrun-sdk";
-import { invalidateServices, MAX_PAGE_SIZE } from "./api.ts";
+import { MAX_PAGE_SIZE } from "./api.ts";
 
 const listRunnerProfiles = RunnerProfileService.method.listRunnerProfiles;
 
@@ -46,13 +46,25 @@ export function useRunnerProfiles(organizationId: string) {
   });
 }
 
-/** Restarts lists that may have started before a profile mutation completed. */
-export async function refreshRunnerProfiles(queryClient: QueryClient) {
-  await queryClient.cancelQueries({
-    queryKey: createConnectQueryKey({
-      schema: listRunnerProfiles,
-      cardinality: undefined,
-    }),
+/**
+ * Restarts the runner profile lists of one organization and transport that may
+ * have started before a profile mutation completed. Lists of other
+ * organizations and transports keep their cache and their in-flight reads.
+ */
+export async function refreshRunnerProfiles(
+  queryClient: QueryClient,
+  transport: Transport,
+  organizationId: string,
+) {
+  // The key prefix also matches the all-pages list of `useRunnerProfiles`.
+  const queryKey = createConnectQueryKey({
+    schema: listRunnerProfiles,
+    input: { organizationId },
+    cardinality: "finite",
+    transport,
   });
-  await invalidateServices(queryClient, RunnerProfileService);
+  // Invalidation reuses an in-flight fetch, which may return the list from
+  // before the write. Cancel that fetch first so the refetch starts afterward.
+  await queryClient.cancelQueries({ queryKey });
+  await queryClient.invalidateQueries({ queryKey });
 }

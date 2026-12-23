@@ -5,6 +5,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -293,4 +294,37 @@ func TestOrgSettingsGetOmittedFields(t *testing.T) {
 			}
 		})
 	}
+}
+
+// An explicitly empty --org is a usage error, even when SANDRUN_ORG and a
+// saved organization exist, and it sends no request. An omitted --org still
+// uses the environment, and a nonempty --org wins over it.
+func TestEmptyOrgOverrideIsUsageError(t *testing.T) {
+	f := newFixture(t)
+	if err := os.WriteFile(filepath.Join(f.cfg, configFile), []byte("{\"organization_id\":\"saved-org\"}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.env[EnvOrganization] = "env-org"
+	tr := &countingTransport{}
+	f.httpClient = &http.Client{Transport: tr}
+	for _, args := range [][]string{
+		{"session", "list", "--org="},
+		{"--org=", "session", "list"},
+		{"--org", "", "session", "list"},
+		{"profile", "list", "--org="},
+		{"mcp", "--org="},
+	} {
+		r := f.run("", args...)
+		if r.code != ExitUsage || r.stdout != "" || !strings.Contains(r.stderr, "--org requires a nonempty organization ID") {
+			t.Errorf("sandrun %v = %d, stdout %q, stderr %q; want usage error", args, r.code, r.stdout, r.stderr)
+		}
+	}
+	tr.assertNoRequests(t)
+
+	// Control: omitted and nonempty overrides still reach the API.
+	f.httpClient = nil
+	f.env[EnvOrganization] = f.org
+	f.ok("", "session", "list")
+	f.env[EnvOrganization] = "env-org"
+	f.ok("", "session", "list", "--org", f.org)
 }

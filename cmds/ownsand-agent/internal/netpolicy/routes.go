@@ -62,8 +62,10 @@ const mainRouteTable = "main"
 // rule selects, so that a prefix that the host reaches only through a policy
 // routing table is part of the block set. Route.Table names the table
 // (`main` when the line has no `table` field); Route.Interface is the first
-// `dev` of the line, also for a multipath route. An unparsable prefix is an
-// error, because a silently skipped route would leave its prefix open.
+// `dev` of the line, also for a multipath route, and empty when the line
+// names no `dev` (for example a route that refers to a nexthop object only
+// by `nhid`). An unparsable prefix is an error, because a silently skipped
+// route would leave its prefix open.
 func ParseIPRouteShow(r io.Reader) ([]Route, error) {
 	var out []Route
 	sc := bufio.NewScanner(r)

@@ -161,7 +161,14 @@ export default defineConfig({
     };
   },
   title: "Delino Docs",
-  description: source.description,
+  // No top-level `description`: the Rspress layout resolves the HTML and Open
+  // Graph description of a page as `page.description || site.description ||
+  // <locale description>`, so a top-level text (the English source text)
+  // would win over the per-language `description` of `locales` for every page
+  // without its own description, such as the translated homes and 404 pages.
+  // Each language therefore gets its description from `locales` above, which
+  // takes its catalog text, or the English source text while the catalog does
+  // not exist yet. Pages that have their own description keep it.
   llms: { llmsTxt: renderLlmsTxt },
   icon: "/icon.svg",
   logo: "/icon.svg",
