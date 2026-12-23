@@ -163,9 +163,36 @@ describe("sandboxes page when a Show more request fails", () => {
       });
       await waitFor(() => expect(state.tokens).toHaveLength(3), WAIT);
       await waitFor(() => expect(notices()).toHaveLength(1), WAIT);
+      const failedToken = state.tokens[1];
+      expect(failedToken).toBeTruthy();
+      expect(state.tokens[2]).toBe(failedToken);
+      // The notice of the first failure also matches; wait until the retry
+      // has settled and its button can be used again.
+      await waitFor(
+        () =>
+          expect(
+            (
+              screen.getByRole("button", {
+                name: "Try again",
+              }) as HTMLButtonElement
+            ).disabled,
+          ).toBe(false),
+        WAIT,
+      );
+      expect(notices()).toHaveLength(1);
       expect(notices()[0]?.textContent).toContain(FAILED_TEXT);
+      // A full-list refresh failure would also contain the failure text.
+      expect(notices()[0]?.textContent).not.toContain("refresh");
       expect(rows()).toHaveLength(50);
-      expect(state.tokens[2]).toBe(state.tokens[1]);
+
+      // The visible retry still targets the failed continuation token.
+      state.failLater = false;
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+      });
+      await waitFor(() => expect(rows()).toHaveLength(51), WAIT);
+      expect(notices()).toHaveLength(0);
+      expect(state.tokens).toEqual(["", failedToken, failedToken, failedToken]);
     },
     4 * WAIT.timeout + TEST_SETUP_MS,
   );
