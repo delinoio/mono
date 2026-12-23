@@ -73,6 +73,10 @@ var macOSProvisionCommands = [][]string{
 	{"/bin/sync"},
 }
 
+// guestOwnerUID and guestOwnerGID own the files and directories that the
+// install creates on the guest volume. Tests replace them to run without root.
+var guestOwnerUID, guestOwnerGID = 0, 0
+
 // runTool runs a host tool and returns its standard output.
 var runTool hostRunner = runHostTool
 
@@ -167,7 +171,16 @@ func installGuestHelper(ctx context.Context, mnt, data, guestBinary string, logg
 	if _, err := runTool(ctx, diskutilPath, "enableOwnership", data); err != nil {
 		return fmt.Errorf("imagebuild: enable ownership on the guest Data volume: %w", err)
 	}
-	if err := writeGuestFile(mnt, "/private/var/db/.AppleSetupDone", nil, 0o644); err != nil {
+	// The install runs as root and does not trust the paths on the volume, so
+	// every access goes through this root. It rejects a symbolic link that
+	// leads outside the volume, and every absolute one.
+	volume, err := os.OpenRoot(mnt)
+	if err != nil {
+		return fmt.Errorf("imagebuild: open the guest Data volume: %w", err)
+	}
+	// The open root keeps the volume busy, so close it before the unmount.
+	defer volume.Close()
+	if err := writeGuestFile(volume, "/private/var/db/.AppleSetupDone", nil, 0o644); err != nil {
 		return err
 	}
 	bin, err := os.Open(guestBinary)
@@ -179,46 +192,54 @@ func installGuestHelper(ctx context.Context, mnt, data, guestBinary string, logg
 	if err != nil {
 		return err
 	}
-	if err := writeGuestFile(mnt, macOSGuestBinary, content, 0o755); err != nil {
+	if err := writeGuestFile(volume, macOSGuestBinary, content, 0o755); err != nil {
 		return err
 	}
 	// The image contains the guest helper, so it carries the helper license.
-	if err := writeGuestFile(mnt, macOSGuestLicense, guestLicense, 0o644); err != nil {
+	if err := writeGuestFile(volume, macOSGuestLicense, guestLicense, 0o644); err != nil {
 		return err
 	}
-	if err := writeGuestFile(mnt, macOSGuestPlist, []byte(macOSGuestDaemon), 0o644); err != nil {
+	if err := writeGuestFile(volume, macOSGuestPlist, []byte(macOSGuestDaemon), 0o644); err != nil {
 		return err
 	}
 	logger.Info("guest helper and guest helper license installed on the macOS guest disk")
 	return nil
 }
 
-// writeGuestFile writes a root-owned file at the guest path below the
-// mounted Data volume, creating missing directories owned by root.
-func writeGuestFile(mnt, guestPath string, content []byte, mode os.FileMode) error {
-	p := filepath.Join(mnt, filepath.FromSlash(guestPath))
+// writeGuestFile writes a root-owned file at the guest path on the mounted
+// Data volume, creating missing directories owned by root.
+func writeGuestFile(volume *os.Root, guestPath string, content []byte, mode os.FileMode) (err error) {
+	defer func() {
+		if err != nil {
+			err = fmt.Errorf("imagebuild: write %s on the guest disk: %w", guestPath, err)
+		}
+	}()
+	name := strings.TrimPrefix(guestPath, "/")
 	// Create the parent directories one by one so that each new one is
 	// owned by root with mode 0755.
-	rel, err := filepath.Rel(mnt, filepath.Dir(p))
-	if err != nil {
-		return err
-	}
-	cur := mnt
-	for _, part := range strings.Split(rel, string(filepath.Separator)) {
-		cur = filepath.Join(cur, part)
-		if err := os.Mkdir(cur, 0o755); err == nil {
-			if err := os.Lchown(cur, 0, 0); err != nil {
+	parts := strings.Split(name, "/")
+	for i := 1; i < len(parts); i++ {
+		dir := strings.Join(parts[:i], "/")
+		if err := volume.Mkdir(dir, 0o755); err == nil {
+			if err := volume.Lchown(dir, guestOwnerUID, guestOwnerGID); err != nil {
 				return err
 			}
 		} else if !errors.Is(err, os.ErrExist) {
 			return err
 		}
 	}
-	if err := os.WriteFile(p, content, mode); err != nil {
-		return fmt.Errorf("imagebuild: write %s on the guest disk: %w", guestPath, err)
-	}
-	if err := os.Chmod(p, mode); err != nil {
+	f, err := volume.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
+	if err != nil {
 		return err
 	}
-	return os.Lchown(p, 0, 0)
+	defer func() { err = errors.Join(err, f.Close()) }()
+	if _, err := f.Write(content); err != nil {
+		return err
+	}
+	// Change the open file, so that the mode and owner apply to the file
+	// that received the content.
+	if err := f.Chmod(mode); err != nil {
+		return err
+	}
+	return f.Chown(guestOwnerUID, guestOwnerGID)
 }
