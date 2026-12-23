@@ -1876,6 +1876,18 @@ func TestLeaseShutdownKeepsSuccessorRowAfterLoss(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	a := &Lease{DB: database, InstanceID: "a", Logger: logger, OnLose: cleanup.onLose,
 		renewEvery: 20 * time.Millisecond, poll: time.Hour, componentDrainTimeout: 100 * time.Millisecond}
+	// The renewals of a take and renew the row, whatever its expiry, while a
+	// is still its holder. A renewal between the expiry of the row and the
+	// takeover of the successor, or one that runs while the UPDATE commits,
+	// extends the row again, and the successor then finds a live row. The
+	// takeover below therefore runs with the renewals paused. A renewal that
+	// is already in flight finishes first, because the lock waits for it.
+	var renewing sync.Mutex
+	a.renew = func(ctx context.Context) (bool, error) {
+		renewing.Lock()
+		defer renewing.Unlock()
+		return a.TryAcquire(ctx)
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() { defer close(done); a.Run(ctx) }()
@@ -1890,13 +1902,20 @@ func TestLeaseShutdownKeepsSuccessorRowAfterLoss(t *testing.T) {
 	})
 	eventually(t, "initial acquisition", a.Held)
 	// Expire the row so that the successor can take it, as in the drain test.
-	if _, err := database.Pool.Exec(t.Context(), "UPDATE instance_leases SET expire_time = '-infinity' WHERE lease_name = $1", Name); err != nil {
-		t.Fatal(err)
-	}
-	b := &Lease{DB: database, InstanceID: "successor", Logger: logger}
-	if held, err := b.TryAcquire(t.Context()); err != nil || !held {
-		t.Fatalf("the successor could not take the expired row: held=%v err=%v", held, err)
-	}
+	// The row expires at -infinity for the reason given in
+	// TestLeaseRunDrainDoesNotReacquireAfterLoss. Renewals resume afterwards,
+	// and the first one finds the successor as the holder: the refusal.
+	func() {
+		renewing.Lock()
+		defer renewing.Unlock()
+		if _, err := database.Pool.Exec(t.Context(), "UPDATE instance_leases SET expire_time = '-infinity' WHERE lease_name = $1", Name); err != nil {
+			t.Fatal(err)
+		}
+		b := &Lease{DB: database, InstanceID: "successor", Logger: logger}
+		if held, err := b.TryAcquire(t.Context()); err != nil || !held {
+			t.Fatalf("the successor could not take the expired row: held=%v err=%v", held, err)
+		}
+	}()
 	awaitLeaseEvent(t, cleanup.started, "the loss cleanup after the refusal")
 	cancel()
 	awaitLeaseEvent(t, done, "bounded shutdown")
