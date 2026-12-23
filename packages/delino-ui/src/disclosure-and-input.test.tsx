@@ -2402,6 +2402,25 @@ describe("NumberInput", () => {
     expect(values).toEqual([9007199254740992]);
   });
 
+  test("does not step backward past the safe-integer limit without a maximum", async () => {
+    const values: (number | null)[] = [];
+    render(
+      <NumberInput
+        label="Tickets"
+        defaultValue={9007199254740981}
+        min={Number.MIN_SAFE_INTEGER}
+        step={13}
+        onValueChange={(value) => values.push(value)}
+      />,
+    );
+
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "Increase" })),
+    );
+    expect(values.length).toBe(1);
+    expect(values[0]).toBeGreaterThanOrEqual(9007199254740981);
+  });
+
   test("keeps Increase available at zero when the maximum is one", async () => {
     const values: (number | null)[] = [];
     render(
