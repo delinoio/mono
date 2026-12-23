@@ -3,6 +3,7 @@
 package bridge
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -120,4 +121,49 @@ func TestUnboundableEventBecomesAProtocolError(t *testing.T) {
 		t.Fatalf("exit code %d", code)
 	}
 	h.checkLineLimit()
+}
+
+// In ASK mode, a permission request whose event cannot fit the line limit even
+// when bounded is never published, so nobody can answer it. The bridge must
+// settle it as cancelled, without a waiting state, a pending request or a
+// permission_response, and the turn ends without a cancel_turn input. The same
+// holds in AUTO_APPROVE, which still allows the request but records no
+// response for an unpublished request.
+func TestUnpublishablePermissionRequestDoesNotWaitForAnAnswer(t *testing.T) {
+	for name, mode := range map[string]harnessOption{"ask": askMode, "auto-approve": nil} {
+		t.Run(name, func(t *testing.T) {
+			var options []harnessOption
+			if mode != nil {
+				options = append(options, mode)
+			}
+			h := newHarness(t, options...)
+			h.run()
+			idle := h.waitIdle()
+			h.write(prompt("oversize permission"))
+			h.waitTurnEnded()
+			events := h.events()[idle+1:]
+			want := []string{
+				"input_accepted", "user_message_chunk", "session_state",
+				"bridge_error", "turn_ended", "session_state",
+			}
+			if got := kinds(events); !slices.Equal(got, want) {
+				t.Fatalf("events %v, want %v", got, want)
+			}
+			if events[3].GetBridgeError().GetMessage() != "agent event exceeded the event line limit" {
+				t.Fatalf("bridge error %v", events[3])
+			}
+			wantOutcome := "[map[outcome:map[outcome:cancelled]]]"
+			if mode == nil {
+				wantOutcome = "[map[outcome:map[optionId:once outcome:selected]]]"
+			}
+			_, _, _, _, permissions := h.agent.snapshot()
+			if got := fmt.Sprint(permissions); got != wantOutcome {
+				t.Fatalf("agent received %s, want %s", got, wantOutcome)
+			}
+			if code := h.stop(); code == ExitEventLogFailed {
+				t.Fatalf("exit code %d", code)
+			}
+			h.checkLineLimit()
+		})
+	}
 }

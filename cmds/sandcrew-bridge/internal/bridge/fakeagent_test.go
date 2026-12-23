@@ -642,6 +642,28 @@ func (f *fakeAgent) prompt(id json.RawMessage, text string, cancelled <-chan str
 			reason = "cancelled"
 		}
 		f.reply(id, map[string]any{"stopReason": reason})
+	case "oversize permission":
+		// A permission request whose tool call has so many small content
+		// blocks that no string cap makes its event line fit.
+		blocks := make([]map[string]any, 200_000)
+		for i := range blocks {
+			blocks[i] = map[string]any{"type": "content", "content": map[string]any{"type": "text", "text": "x"}}
+		}
+		result := f.request("session/request_permission", map[string]any{
+			"sessionId": "fake-session",
+			"toolCall":  map[string]any{"toolCallId": "call-big", "title": "Run ls", "kind": "execute", "content": blocks},
+			"options":   []map[string]any{{"optionId": "once", "name": "Once", "kind": "allow_once"}},
+		})
+		var answer map[string]any
+		_ = json.Unmarshal(result, &answer)
+		f.mu.Lock()
+		f.permissions = append(f.permissions, answer)
+		f.mu.Unlock()
+		reason := "end_turn"
+		if outcome, _ := answer["outcome"].(map[string]any); outcome["outcome"] == "cancelled" {
+			reason = "cancelled"
+		}
+		f.reply(id, map[string]any{"stopReason": reason})
 	case "block", blockUntilTwoCancelsPrompt:
 		select {
 		case <-cancelled:

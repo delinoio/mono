@@ -15,8 +15,19 @@ import (
 )
 
 // emit appends event to the log and stdout. It returns false and stops the
-// bridge when the log failed.
+// bridge when the log failed. It returns true when the event was dropped and
+// replaced by a protocol error; use publish to tell the two cases apart.
 func (b *Bridge) emit(event *sandcrewv1.BridgeEvent) bool {
+	_, ok := b.publish(event)
+	return ok
+}
+
+// publish appends event like emit. published reports that the log and stdout
+// hold the event itself (possibly in its bounded form). It is false when the
+// event was dropped: a consumer never sees the event, so the caller must not
+// wait for a reaction to it, such as the answer to a permission request. ok
+// is false when the log failed and the bridge stops.
+func (b *Bridge) publish(event *sandcrewv1.BridgeEvent) (published, ok bool) {
 	err := b.appendBounded(event)
 	if errors.Is(err, eventlog.ErrEncode) {
 		// Only this event is lost; the log is intact. Record one protocol
@@ -28,7 +39,7 @@ func (b *Bridge) emit(event *sandcrewv1.BridgeEvent) bool {
 			Message: "agent event could not be encoded",
 		}}})
 		if err == nil {
-			return true
+			return false, true
 		}
 	}
 	if errors.Is(err, eventlog.ErrLineTooLong) {
@@ -44,7 +55,7 @@ func (b *Bridge) emit(event *sandcrewv1.BridgeEvent) bool {
 			Message: "agent event exceeded the event line limit",
 		}}})
 		if err == nil {
-			return true
+			return false, true
 		}
 	}
 	if err != nil {
@@ -61,10 +72,10 @@ func (b *Bridge) emit(event *sandcrewv1.BridgeEvent) bool {
 				b.stopAdapter(a)
 			}
 		})
-		return false
+		return false, false
 	}
 	b.logger.Debug("event", "event_kind", eventKind(event), "sequence", event.GetSequence())
-	return true
+	return true, true
 }
 
 // appendBounded appends event. When its encoded line is longer than
