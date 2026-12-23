@@ -1555,6 +1555,39 @@ export function AgentRunsPage({
   );
 }
 
+function BudgetAlertRow({ alert }: { alert: Values }) {
+  const kind = String(alert.Kind ?? "");
+  const scope = String(alert.ScopeID ?? "");
+  const period = String(alert.Period ?? "");
+  // Unpriced and unverified alerts carry no scope or budget, and only
+  // threshold alerts carry a crossed percentage.
+  const details = [
+    ...(kind === "threshold" ? [`Threshold ${String(alert.Percent)}%`] : []),
+    ...(period
+      ? [
+          `${period} budget`,
+          `used ${formatMicroUSD(alert.Used)} of ${formatMicroUSD(alert.Amount)}`,
+        ]
+      : []),
+  ].join(" · ");
+  return (
+    <div className="inset-row">
+      <div className="cell-stack">
+        <span className="cell-strong">
+          <Badge
+            tone={kind === "overage" ? BadgeTone.Danger : BadgeTone.Warning}
+          >
+            {kind}
+          </Badge>
+          {scope && ` ${scope}`}
+        </span>
+        {details && <span className="caption tabular">{details}</span>}
+      </div>
+      <span className="caption tabular">{formatDateTime(alert.At)}</span>
+    </div>
+  );
+}
+
 /* ==========================================================================
    Health Page (Completely Redesigned — fixes broken "0/1/2" cards!)
    ========================================================================== */
@@ -1990,20 +2023,7 @@ export function HealthPage({
           ) : budgetAlerts && budgetAlerts.length > 0 ? (
             <div className="inset-list mt-md">
               {budgetAlerts.map((alert, idx) => (
-                <div className="inset-row" key={idx}>
-                  <div className="cell-stack">
-                    <span className="cell-strong">
-                      {String(alert.Scope ?? alert.Key ?? "Workspace")}
-                    </span>
-                    <span className="caption">
-                      Threshold {String(alert.Threshold ?? "—")}% · Observed{" "}
-                      {String(alert.Observed ?? alert.Percent ?? "—")}%
-                    </span>
-                  </div>
-                  <span className="caption tabular">
-                    {formatDateTime(alert.At)}
-                  </span>
-                </div>
+                <BudgetAlertRow alert={alert} key={idx} />
               ))}
             </div>
           ) : (
