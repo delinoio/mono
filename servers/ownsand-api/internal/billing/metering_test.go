@@ -269,11 +269,21 @@ func (f *fixture) metering(client accountsv1connect.UsageServiceClient, opts ...
 
 func (f *fixture) counter(t *testing.T, org string, meter ownsandv1.BillingMeter, window time.Time) int64 {
 	t.Helper()
+	return f.counterContext(context.Background(), t, org, meter, window)
+}
+
+// counterContext is counter with a caller-supplied context and testing.TB. A
+// stalled or canceled read fails the test with a message that names the
+// organization, meter and window of the query. The proxied fixture passes its
+// deadline context here, so a stalled read cannot outlive the fixture budget.
+func (f *fixture) counterContext(ctx context.Context, t testing.TB, org string, meter ownsandv1.BillingMeter, window time.Time) int64 {
+	t.Helper()
 	var q int64
-	err := f.db.Pool.QueryRow(context.Background(), "SELECT COALESCE(sum(quantity), 0) FROM usage_counters WHERE organization_id = $1 AND meter = $2 AND window_start = $3",
+	err := f.db.Pool.QueryRow(ctx, "SELECT COALESCE(sum(quantity), 0) FROM usage_counters WHERE organization_id = $1 AND meter = $2 AND window_start = $3",
 		org, int16(meter), window).Scan(&q)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("read usage_counters sum for organization %s, meter %v, window %s failed: %v", org, meter, window.Format(time.RFC3339), err)
+		return 0
 	}
 	return q
 }

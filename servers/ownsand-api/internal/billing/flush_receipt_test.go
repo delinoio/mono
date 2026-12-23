@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"path/filepath"
 	"strconv"
@@ -21,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5/pgproto3"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/billing"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db/dbtest"
@@ -57,7 +59,10 @@ type commitHold struct {
 // and before the commit arrives.
 func (h *commitHold) releaseCommit() { h.once.Do(func() { close(h.release) }) }
 
-func newCommitProxy(t *testing.T, ctx context.Context, network, address string) *commitProxy {
+// newCommitProxy starts a proxy to the PostgreSQL endpoint of upstream. The
+// client side of the proxy is always plaintext on loopback. The upstream side
+// follows the resolved TLS settings of upstream, see dialCommitProxyUpstream.
+func newCommitProxy(t *testing.T, ctx context.Context, upstream *pgconn.Config) *commitProxy {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -76,7 +81,7 @@ func newCommitProxy(t *testing.T, ctx context.Context, network, address string) 
 			p.wg.Add(1)
 			go func() {
 				defer p.wg.Done()
-				p.serve(ctx, c, network, address)
+				p.serve(ctx, c, upstream)
 			}()
 		}
 	}()
@@ -125,10 +130,14 @@ func (p *commitProxy) claim() bool {
 	}
 }
 
-func (p *commitProxy) serve(ctx context.Context, client net.Conn, network, address string) {
-	var dialer net.Dialer
-	server, err := dialer.DialContext(ctx, network, address)
+func (p *commitProxy) serve(ctx context.Context, client net.Conn, upstream *pgconn.Config) {
+	// A failed connection or TLS negotiation closes the client before the
+	// proxy forwards the startup message.
+	server, err := dialCommitProxyUpstream(ctx, upstream)
 	if err != nil {
+		if ctx.Err() == nil {
+			slog.Warn("commit proxy upstream failed", "error", err)
+		}
 		_ = client.Close()
 		return
 	}
@@ -274,8 +283,7 @@ func newProxiedFixture(t *testing.T, start time.Time) *proxiedFixture {
 	t.Cleanup(reader.Close)
 
 	directConfig := reader.Pool.Config()
-	network, address := pgconn.NetworkAddress(directConfig.ConnConfig.Host, directConfig.ConnConfig.Port)
-	proxy := newCommitProxy(t, ctx, network, address)
+	proxy := newCommitProxy(t, ctx, directConfig.ConnConfig.Config.Copy())
 	pool, err := pgxpool.NewWithConfig(ctx, commitProxyWriterConfig(t, directConfig, proxy.addr))
 	if err != nil {
 		t.Fatal(err)
@@ -489,7 +497,7 @@ func TestCommitProxyClosesStalledCommit(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
-	proxy := newCommitProxy(t, ctx, "tcp", upstream.Addr().String())
+	proxy := newCommitProxy(t, ctx, &pgconn.Config{Host: "127.0.0.1", Port: uint16(upstream.Addr().(*net.TCPAddr).Port)})
 	client, err := net.DialTimeout("tcp", proxy.addr, guard)
 	if err != nil {
 		t.Fatal(err)
@@ -548,6 +556,20 @@ func TestCommitProxyClosesStalledCommit(t *testing.T) {
 
 func (f *proxiedFixture) meteringViaProxy() *billing.Metering {
 	return f.metering(nil, func(o *billing.Options) { o.DB = f.writer })
+}
+
+// counter shadows the embedded fixture helper, so every counter assertion in a
+// proxied case observes the fixture deadline and a stalled read fails the test
+// instead of blocking it until the package timeout.
+func (f *proxiedFixture) counter(t *testing.T, org string, meter ownsandv1.BillingMeter, window time.Time) int64 {
+	t.Helper()
+	return f.counterContext(f.ctx, t, org, meter, window)
+}
+
+// outbox shadows the embedded fixture helper for the same reason as counter.
+func (f *proxiedFixture) outbox(t *testing.T, org string, meter ownsandv1.BillingMeter, window time.Time) (outboxState, bool) {
+	t.Helper()
+	return f.outboxContext(f.ctx, t, org, meter, window)
 }
 
 func (f *proxiedFixture) receipts(t *testing.T) int {
@@ -615,7 +637,9 @@ func TestFlushLostCommitResponseCountsOnce(t *testing.T) {
 // TestFlushRolledBackBatchAppliesOnce: the first attempt fails in the counter
 // statement, so nothing and no receipt stays; the retry applies the whole
 // batch once, together with the counts of the meantime. The failing statement
-// never writes its rows: TestFlushCommitFailureRollsBackBatchAppliesOnce
+// never writes its rows, and the error must report that the receipt was
+// already written: an earlier failure does not satisfy the fixture.
+// TestFlushCommitFailureRollsBackBatchAppliesOnce
 // covers the failure after both writes succeeded.
 func TestFlushRolledBackBatchAppliesOnce(t *testing.T) {
 	t.Parallel()
@@ -623,9 +647,15 @@ func TestFlushRolledBackBatchAppliesOnce(t *testing.T) {
 	m := f.metering(nil)
 	ctx := context.Background()
 	// A row trigger fails the counter statement, so the transaction rolls
-	// back, receipt included.
+	// back, receipt included. It reports the receipts that this transaction
+	// sees, which shows that the receipt write ran before the counter write.
 	for _, stmt := range []string{
-		`CREATE FUNCTION fail_usage_write() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected failure'; END $$`,
+		`CREATE FUNCTION fail_usage_write() RETURNS trigger LANGUAGE plpgsql AS $$
+		DECLARE receipts bigint;
+		BEGIN
+			SELECT count(*) INTO receipts FROM usage_flush_receipts;
+			RAISE EXCEPTION 'injected statement failure: receipts=%', receipts;
+		END $$`,
 		`CREATE TRIGGER fail_usage_write BEFORE INSERT OR UPDATE ON usage_counters FOR EACH ROW EXECUTE FUNCTION fail_usage_write()`,
 	} {
 		if _, err := f.db.Pool.Exec(ctx, stmt); err != nil {
@@ -634,8 +664,12 @@ func TestFlushRolledBackBatchAppliesOnce(t *testing.T) {
 	}
 	m.Add(org1, classA, t0.Add(time.Minute), 3)
 	m.Add(org1, classB, t0.Add(time.Minute), 5)
-	if err := m.Flush(ctx); err == nil {
+	err := m.Flush(ctx)
+	if err == nil {
 		t.Fatal("flush with a failing write succeeded")
+	}
+	if !strings.Contains(err.Error(), "injected statement failure: receipts=1") {
+		t.Fatalf("flush error = %v, want the injected counter statement failure after the receipt was written", err)
 	}
 	if got := f.counter(t, org1, classA, t0); got != 0 {
 		t.Fatalf("counter after the rollback = %d", got)
@@ -738,12 +772,21 @@ func TestFlushLostCommitThenSealAddsNothingToTheOpenWindow(t *testing.T) {
 	if err := m.Flush(ctx); err == nil {
 		t.Fatal("flush succeeded although its commit response was lost")
 	}
+	if m.Pending() != 1 {
+		t.Fatalf("pending after the lost response = %d, want the 1 counter of the unacknowledged batch", m.Pending())
+	}
 	f.clock.Set(t0.Add(6 * time.Minute))
 	if n, err := f.metering(nil).Seal(ctx); err != nil || n != 1 {
 		t.Fatalf("seal: %d %v", n, err)
 	}
 	if err := m.Flush(ctx); err != nil {
 		t.Fatal(err)
+	}
+	if m.Pending() != 0 {
+		t.Fatalf("pending after the retry = %d", m.Pending())
+	}
+	if !strings.Contains(f.logText(), "billing_usage_flush_batch_already_applied") {
+		t.Fatal("the retry of the committed batch was not logged")
 	}
 	s, ok := f.outbox(t, org1, classA, t0)
 	if !ok || s.quantity != 3 {
@@ -808,6 +851,9 @@ func TestFlushFinalRetriesTheLostBatchOnce(t *testing.T) {
 	if err := m.FlushFinal(ctx); err == nil {
 		t.Fatal("final flush succeeded although its commit response was lost")
 	}
+	if m.Pending() != 1 {
+		t.Fatalf("pending after the lost response = %d, want the 1 counter of the unacknowledged batch", m.Pending())
+	}
 	m.Add(org1, classA, t0.Add(time.Minute), 9) // the recorder is closed
 	if err := m.FlushFinal(ctx); err != nil {
 		t.Fatal(err)
@@ -817,6 +863,9 @@ func TestFlushFinalRetriesTheLostBatchOnce(t *testing.T) {
 	}
 	if m.Pending() != 0 {
 		t.Fatalf("pending = %d", m.Pending())
+	}
+	if !strings.Contains(f.logText(), "billing_usage_flush_batch_already_applied") {
+		t.Fatal("the retry of the committed batch was not logged")
 	}
 }
 
