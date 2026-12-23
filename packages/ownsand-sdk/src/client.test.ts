@@ -1576,7 +1576,9 @@ describe("createSandbox", () => {
     await h.clock.run(
       h.client.createSandbox({
         ...validCreate,
-        onCreateRequest: (request) => seen.push(request),
+        onCreateRequest: (request) => {
+          seen.push(request);
+        },
       }),
     );
     const sent = h.api.callsOf("CreateSandbox").map((c) => c.request as any);
@@ -1711,11 +1713,104 @@ describe("createSandbox", () => {
         ...validCreate,
         idleTtl: 1.5,
         maxTtl: 1.4,
-        onCreateRequest: (request) => seen.push(request),
+        onCreateRequest: (request) => {
+          seen.push(request);
+        },
       })
       .catch(() => {});
     expect(seen).toHaveLength(0);
     expect(h.api.calls).toHaveLength(0);
+  });
+
+  describe("an asynchronous onCreateRequest", () => {
+    const answer = () => ({
+      sandbox: { sandboxId: SANDBOX, state: SandboxState.CREATING },
+    });
+
+    // Runs the body with an unhandledRejection listener. Node reports an
+    // unhandled rejection after a macrotask turn, so wait for one before the
+    // listener is removed.
+    async function withoutUnhandled(body: () => Promise<void>) {
+      const unhandled: unknown[] = [];
+      const onUnhandled = (e: unknown) => unhandled.push(e);
+      process.on("unhandledRejection", onUnhandled);
+      try {
+        await body();
+        await nextMacrotask();
+        await nextMacrotask();
+      } finally {
+        process.off("unhandledRejection", onUnhandled);
+      }
+      expect(unhandled).toEqual([]);
+    }
+
+    test("sends no request until the hook settles", async () => {
+      const h = setup();
+      h.api.unary(SandboxService, "CreateSandbox", answer);
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      const seen: unknown[] = [];
+      const created = h.client.createSandbox({
+        ...validCreate,
+        onCreateRequest: async (request) => {
+          seen.push(request);
+          await held;
+        },
+      });
+      await h.clock.settle();
+      expect(seen).toHaveLength(1);
+      expect(h.api.callsOf("CreateSandbox")).toHaveLength(0);
+      release();
+      await h.clock.run(created);
+      const sent = h.api.callsOf("CreateSandbox").map((c) => c.request as any);
+      expect(sent).toHaveLength(1);
+      expect(sent[0].idempotencyKey).toBe((seen[0] as any).idempotencyKey);
+      expect(seen).toHaveLength(1);
+    });
+
+    test("fails the create with the rejection and sends no request", async () => {
+      await withoutUnhandled(async () => {
+        const h = setup();
+        h.api.unary(SandboxService, "CreateSandbox", answer);
+        const failure = new Error("persist failed");
+        await expect(
+          h.clock.run(
+            h.client.createSandbox({
+              ...validCreate,
+              onCreateRequest: async () => {
+                throw failure;
+              },
+            }),
+          ),
+        ).rejects.toBe(failure);
+        expect(h.api.calls).toHaveLength(0);
+      });
+    });
+
+    test("fails the create with the abort reason while the hook is pending", async () => {
+      await withoutUnhandled(async () => {
+        const h = setup();
+        h.api.unary(SandboxService, "CreateSandbox", answer);
+        let rejectHook!: (error: Error) => void;
+        const abort = new AbortController();
+        const outcome = h.client
+          .createSandbox({
+            ...validCreate,
+            signal: abort.signal,
+            onCreateRequest: () =>
+              new Promise<void>((_, reject) => (rejectHook = reject)),
+          })
+          .catch((e) => e);
+        await h.clock.settle();
+        const reason = new Error("caller gave up");
+        abort.abort(reason);
+        expect(await outcome).toBe(reason);
+        // A rejection after the abort is consumed, not unhandled.
+        rejectHook(new Error("persist failed late"));
+        await h.clock.settle();
+        expect(h.api.calls).toHaveLength(0);
+      });
+    });
   });
 
   describe("a forced PEER_TO_PEER transport without WebRTC", () => {
@@ -1955,6 +2050,37 @@ describe("createSandbox", () => {
       await h.clock.advance(120_000);
       expect(await outcome).toBe(reason);
       expect(times).toEqual([0, 500]);
+    });
+
+    test("keeps the signal of each create when the caller reuses and changes one input", async () => {
+      const h = setup();
+      const times = recorded(h, () => {
+        throw new ConnectError("down", Code.Unavailable);
+      });
+      const first = new AbortController();
+      const second = new AbortController();
+      const reason = new Error("first gave up");
+      const input: CreateSandboxInput = {
+        ...validCreate,
+        signal: first.signal,
+      };
+      const firstOutcome = h.client.createSandbox(input).catch((e) => e);
+      // The second create changes the shared input while the first is still
+      // in its first attempt, before the first reaches its back-off.
+      input.signal = second.signal;
+      const secondOutcome = h.client.createSandbox(input).catch((e) => e);
+      await h.clock.advance(100);
+      first.abort(reason);
+      await h.clock.settle();
+      expect(await firstOutcome).toBe(reason);
+      const callsAfterAbort = times.length;
+      // Only the second create keeps retrying.
+      await h.clock.advance(3_000);
+      expect(times.length).toBeGreaterThan(callsAfterAbort);
+      const secondReason = new Error("second gave up");
+      second.abort(secondReason);
+      await h.clock.settle();
+      expect(await secondOutcome).toBe(secondReason);
     });
 
     test("leaves no listener on the caller's signal and no timer after the create", async () => {

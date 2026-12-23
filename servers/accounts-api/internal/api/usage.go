@@ -386,7 +386,7 @@ func (h *UsageHandler) link(ctx context.Context, tx pgx.Tx, audit *auditLog, ser
 		}
 		return false, time.Time{}, h.recordAudit(ctx, tx, audit, now, auditEvent{
 			BillingAccountID: accountID, Kind: AuditOrganizationLinkRenamed, ActorUserID: userID,
-			Details: map[string]string{"service": service, "organization_id": orgID, "old_name": oldName, "new_name": name},
+			Details: map[string]string{"service": service, "organization_id": orgID, "old_name": auditName(oldName), "new_name": auditName(name)},
 		})
 	case !errors.Is(err, pgx.ErrNoRows):
 		return false, time.Time{}, err
@@ -423,7 +423,7 @@ func (h *UsageHandler) link(ctx context.Context, tx pgx.Tx, audit *auditLog, ser
 	}
 	return true, now, h.recordAudit(ctx, tx, audit, now, auditEvent{
 		BillingAccountID: accountID, Kind: AuditOrganizationLinked, ActorUserID: userID,
-		Details: map[string]string{"service": service, "organization_id": orgID, "organization_name": name},
+		Details: map[string]string{"service": service, "organization_id": orgID, "organization_name": auditName(name)},
 	})
 }
 

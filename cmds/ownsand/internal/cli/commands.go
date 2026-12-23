@@ -40,6 +40,15 @@ func (a *app) positional(fs *flag.FlagSet, args []string, names ...string) ([]st
 	return rest, nil
 }
 
+// noOperands parses fs for a command that takes no operands. Unlike
+// positional, it also rejects an operand that accompanies the implicit help
+// alias, so the help never hides an invalid invocation.
+func (a *app) noOperands(fs *flag.FlagSet, args []string) error {
+	a.helpOperandsInvalid = true
+	_, err := a.positional(fs, args)
+	return err
+}
+
 // idArg checks a positional UUID v7 argument.
 func idArg(field, v string) error {
 	if err := validate.UUIDv7(field, v); err != nil {
@@ -344,8 +353,17 @@ func (a *app) printDone(res proto.Message, text string) error {
 	if a.fmt == FormatJSON {
 		return a.printMessage(res)
 	}
-	_, err := fmt.Fprintln(a.env.Stderr, safeText(text))
-	return err
+	line := safeText(text) + "\n"
+	n, err := io.WriteString(a.env.Stderr, line)
+	if err != nil {
+		return err
+	}
+	// A writer that accepts only a prefix with a nil error leaves a partial
+	// confirmation, so report it instead of exiting successfully.
+	if n < len(line) {
+		return io.ErrShortWrite
+	}
+	return nil
 }
 
 // ---- member ----
@@ -441,6 +459,19 @@ func (a *app) memberAccept(ctx context.Context, name string, args []string) erro
 	secretFile := fs.String("secret-file", "", "file that holds the invitation secret (default: standard input)")
 	if _, err := a.positional(fs, args); err != nil {
 		return err
+	}
+	// The empty default cannot tell an omitted flag from an explicit empty
+	// path, and an empty path would silently read standard input, where a
+	// wrapper that meant to pass a file can block. Reject it before any input
+	// handling.
+	secretFileSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "secret-file" {
+			secretFileSet = true
+		}
+	})
+	if secretFileSet && *secretFile == "" {
+		return usageErr("--secret-file: path must not be empty")
 	}
 	// Standard input can block without data, for example on a terminal, and a
 	// blocked read cannot observe ctx: read it through a reader that returns

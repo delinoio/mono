@@ -74,7 +74,8 @@ func requirements(q native.Request) []string {
 // Rules inspect submitted content. An alias name, field name or tool schema
 // should not activate a keyword merely because it appears in the wire format.
 // A native Gemini batchEmbedContents body carries its content in "requests"
-// items; only their content fields are read, not their model or task selectors.
+// items and a wrapped countTokens body in "generateContentRequest"; only their
+// content fields are read, not their model or task selectors.
 func selectionText(body []byte) string {
 	var root any
 	if json.Unmarshal(body, &root) != nil {
@@ -92,7 +93,7 @@ func selectionText(body []byte) string {
 				walk(item)
 			}
 		case map[string]any:
-			for _, name := range []string{"messages", "content", "text", "input", "prompt", "contents", "parts", "query", "documents", "requests"} {
+			for _, name := range []string{"messages", "content", "text", "input", "prompt", "contents", "parts", "query", "documents", "requests", "generateContentRequest"} {
 				if child, ok := v[name]; ok {
 					walk(child)
 				}
@@ -222,6 +223,12 @@ func routeCandidate(s *state, ws string, sp *space, r route, op string, now time
 	return c, price, ""
 }
 
+// A call that omits its model on a path that takes the default alias is an
+// invalid request when the workspace has no default alias.
+func missingDefaultAlias(cfg settings, q native.Request) bool {
+	return q.NeedsDefaultAlias() && cfg.DefaultAlias == ""
+}
+
 type routeIndex struct{ provider, key, model, version string }
 
 func indexOfRoute(c routing.Candidate) routeIndex {
@@ -236,6 +243,9 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 		return d, errDenied
 	}
 	cfg := sp.Config
+	if missingDefaultAlias(cfg, q) {
+		return d, errInvalid
+	}
 	name := cmp.Or(q.Model, cfg.DefaultAlias)
 	a, ok := cfg.Aliases[name]
 	if !ok || name == "" {

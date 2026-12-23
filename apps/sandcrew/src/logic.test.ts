@@ -65,6 +65,7 @@ import {
 import {
   base64UrlToBytes,
   browserLabel,
+  browserPushEnvironment,
   bytesToBase64Url,
   type PushEnvironment,
   PushOptInError,
@@ -72,6 +73,7 @@ import {
   PushSupport,
   pushSupport,
   subscribeToPush,
+  subscribeToPushSupport,
 } from "./web-push.ts";
 import { Role } from "@delino/sandcrew-protos/v1/common_pb";
 
@@ -990,6 +992,120 @@ describe("diff", () => {
     );
   });
 
+  test("reports a changed ending on a repeated block that shifts by one row", () => {
+    // Old: header, entries, two separators, footer. New: header, separator,
+    // entries, separator, footer. The entries pair in order, and the shift
+    // leaves no common prefix or suffix of the shared lines.
+    const make = (
+      entries: number,
+      options: {
+        oldEntryEnding?: string;
+        newEntryEnding?: string;
+        newSeparatorEnding?: string;
+      },
+    ) => {
+      const entry = (ending: string, i: number, last: number) =>
+        `entry${i === last ? ending : "\n"}`;
+      const oldEnding = options.oldEntryEnding ?? "\n";
+      const newEnding = options.newEntryEnding ?? "\n";
+      const oldLines = [
+        "old header\n",
+        ...Array.from({ length: entries }, (_, i) =>
+          entry(oldEnding, i, entries - 1),
+        ),
+        "separator\n",
+        "separator\n",
+        "old footer\n",
+      ];
+      const newLines = [
+        "new header\n",
+        `separator${options.newSeparatorEnding ?? "\n"}`,
+        ...Array.from({ length: entries }, (_, i) =>
+          entry(newEnding, i, entries - 1),
+        ),
+        "separator\n",
+        "new footer\n",
+      ];
+      return { oldLines, newLines };
+    };
+    const run = (...args: Parameters<typeof make>) => {
+      const { oldLines, newLines } = make(...args);
+      return {
+        oldLines,
+        newLines,
+        diff: diffLines(oldLines.join(""), newLines.join("")),
+      };
+    };
+    const text = (line: string) => line.replace(/\r?\n$/, "");
+    const aboveCap = run(501, { newEntryEnding: "\r\n" });
+    expect(aboveCap.oldLines).toHaveLength(505);
+    expect(aboveCap.newLines).toHaveLength(505);
+    expect(aboveCap.oldLines.length * aboveCap.newLines.length).toBeGreaterThan(
+      MAX_DIFF_CELLS,
+    );
+    expect(aboveCap.diff.lineEndingsChanged).toBe(true);
+    // The fallback rows keep their shape: every old row, then every new row.
+    expect(aboveCap.diff.lines).toEqual([
+      ...aboveCap.oldLines.map((line) => ({
+        kind: DiffLineKind.Removed,
+        text: text(line),
+      })),
+      ...aboveCap.newLines.map((line) => ({
+        kind: DiffLineKind.Added,
+        text: text(line),
+      })),
+    ]);
+    // The reverse conversion on the paired entry.
+    expect(run(501, { oldEntryEnding: "\r\n" }).diff.lineEndingsChanged).toBe(
+      true,
+    );
+    // All LF is the control.
+    expect(run(501, {}).diff.lineEndingsChanged).toBe(false);
+    // CRLF only on the inserted separator is not a conversion of a match.
+    expect(
+      run(501, { newSeparatorEnding: "\r\n" }).diff.lineEndingsChanged,
+    ).toBe(false);
+    // The same comparison below the cell limit runs the exact diff.
+    const exact = run(496, { newEntryEnding: "\r\n" });
+    expect(exact.oldLines.length * exact.newLines.length).toBeLessThanOrEqual(
+      MAX_DIFF_CELLS,
+    );
+    expect(exact.diff.lineEndingsChanged).toBe(true);
+    expect(run(496, {}).diff.lineEndingsChanged).toBe(false);
+  });
+
+  test("reports a changed ending when the old side shifts the other way", () => {
+    // Old: header, separator, entries, separator, footer. New: header, entries,
+    // two separators, footer. The converted first entry sits at a different
+    // position on each side, so the same-position check cannot pair it.
+    const make = (entryEnding: string, separatorEnding: string) => {
+      const entries = (ending: string) =>
+        Array.from(
+          { length: 501 },
+          (_, i) => `entry${i === 0 ? ending : "\n"}`,
+        );
+      const oldLines = [
+        "old header\n",
+        `separator${separatorEnding}`,
+        ...entries("\n"),
+        "separator\n",
+        "old footer\n",
+      ];
+      const newLines = [
+        "new header\n",
+        ...entries(entryEnding),
+        "separator\n",
+        "separator\n",
+        "new footer\n",
+      ];
+      return diffLines(oldLines.join(""), newLines.join(""));
+    };
+    expect(make("\r\n", "\n").lineEndingsChanged).toBe(true);
+    expect(make("\n", "\n").lineEndingsChanged).toBe(false);
+    // CRLF only on the skipped old separator is not a conversion of a match.
+    expect(make("\n", "\r\n").lineEndingsChanged).toBe(false);
+  });
+
   test("keeps the line ending comparison at the cell limit boundary", () => {
     const count = Math.floor(Math.sqrt(MAX_DIFF_CELLS));
     const make = (edge: string, middleEnding: string) =>
@@ -1294,6 +1410,43 @@ describe("web push", () => {
     expect(pushSupport(fakeEnvironment("default", "granted").env)).toBe(
       PushSupport.Available,
     );
+  });
+
+  test("watches the permission through focus and visibility events", () => {
+    let changes = 0;
+    const stop = browserPushEnvironment().watchPermission!(() => changes++);
+    window.dispatchEvent(new Event("focus"));
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(changes).toBe(2);
+    stop();
+    window.dispatchEvent(new Event("focus"));
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(changes).toBe(2);
+  });
+
+  test("subscribes to support changes only in a supporting browser", () => {
+    let watched = 0;
+    let stopped = 0;
+    const watchPermission = () => {
+      watched++;
+      return () => stopped++;
+    };
+    const { env } = fakeEnvironment("default", "granted");
+    subscribeToPushSupport({ ...env, watchPermission }, () => {})();
+    expect(watched).toBe(1);
+    expect(stopped).toBe(1);
+    subscribeToPushSupport(
+      {
+        hasPushManager: false,
+        notification: undefined,
+        serviceWorker: undefined,
+        watchPermission,
+      },
+      () => {},
+    )();
+    expect(watched).toBe(1);
+    // A fake without a change source never reports a change.
+    expect(() => subscribeToPushSupport(env, () => {})()).not.toThrow();
   });
 
   test("asks for permission, registers the service worker and subscribes", async () => {

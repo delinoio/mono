@@ -49,9 +49,10 @@ func TestResolvesToDirectory(t *testing.T) {
 		}
 		links[fmt.Sprintf("c%d", i)] = target
 	}
+	requireSymlinks(t)
 	for name, target := range links {
 		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
-			t.Skipf("the destination does not support symbolic links: %v", err)
+			t.Fatal(err)
 		}
 	}
 
@@ -146,9 +147,10 @@ func TestDirectoryLinkRepairOrder(t *testing.T) {
 		}
 		links[fmt.Sprintf("h%d", i)] = target
 	}
+	requireSymlinks(t)
 	for name, target := range links {
 		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
-			t.Skipf("the destination does not support symbolic links: %v", err)
+			t.Fatal(err)
 		}
 	}
 

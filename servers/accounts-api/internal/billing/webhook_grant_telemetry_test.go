@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
@@ -30,6 +31,21 @@ type grantLog struct {
 	Balance          int64      `json:"balance_after_usd_micros"`
 }
 
+// webhookFailureLog is the part of a billing_paddle_webhook_failed record
+// that wantWebhookFailure checks.
+type webhookFailureLog struct {
+	Message string `json:"msg"`
+	EventID string `json:"paddle_event_id"`
+	Error   string `json:"error"`
+}
+
+// failureReporter is the part of testing.TB that wantWebhookFailure uses, so a
+// test can pass a recording double and check that the helper rejects a log.
+type failureReporter interface {
+	Helper()
+	Fatalf(format string, args ...any)
+}
+
 type billingTelemetryCapture struct {
 	logs   bytes.Buffer
 	reader *sdkmetric.ManualReader
@@ -47,6 +63,31 @@ func (f *fixture) captureBillingTelemetry() *billingTelemetryCapture {
 	f.s.logger = slog.New(slog.NewJSONHandler(&capture.logs, nil))
 	f.s.metrics = m
 	return capture
+}
+
+// wantWebhookFailure requires exactly one billing_paddle_webhook_failed log
+// record for the event and requires its error to contain wantError. An HTTP
+// 500 alone cannot tell an injected failure from an earlier error, so a
+// fixture that injects a failure uses this to show that the failure fired.
+func (c *billingTelemetryCapture) wantWebhookFailure(t failureReporter, eventID, wantError string) {
+	t.Helper()
+	var failures []webhookFailureLog
+	dec := json.NewDecoder(bytes.NewReader(c.logs.Bytes()))
+	for dec.More() {
+		var log webhookFailureLog
+		if err := dec.Decode(&log); err != nil {
+			t.Fatalf("decode billing log: %v", err)
+		}
+		if log.Message == "billing_paddle_webhook_failed" && log.EventID == eventID {
+			failures = append(failures, log)
+		}
+	}
+	if len(failures) != 1 {
+		t.Fatalf("webhook failure logs for event %s = %+v, want exactly one", eventID, failures)
+	}
+	if !strings.Contains(failures[0].Error, wantError) {
+		t.Fatalf("webhook failure for event %s has error %q, want it to contain %q", eventID, failures[0].Error, wantError)
+	}
 }
 
 func (c *billingTelemetryCapture) wantGrants(t *testing.T, entries ...LedgerEntry) {

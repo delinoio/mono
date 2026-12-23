@@ -159,7 +159,7 @@ func toolEnvelope(parent map[string]any, key string) bool {
 		return parent["type"] != "tool_result" && parent["role"] != "tool"
 	case "tools", "messages", "message", "choices", "delta", "response", "item",
 		"content_block", "candidates", "contents", "parts", "system", "instructions",
-		"session", "conversation", "tool_choice", "allowed_tools":
+		"session", "conversation", "tool_choice", "allowed_tools", "generateContentRequest":
 		return true
 	}
 	return false

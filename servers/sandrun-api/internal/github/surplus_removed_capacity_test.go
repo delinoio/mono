@@ -4,6 +4,7 @@ package github_test
 
 import (
 	"context"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -136,5 +137,104 @@ func TestSurplusRetryIgnoresDeregisteredRunner(t *testing.T) {
 	var claim *string
 	if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT claimed_runner_id::text FROM github_surplus_checks WHERE organization_id = $1", w.org.ID).Scan(&claim); err == nil && claim != nil {
 		t.Fatalf("the claim of %s stayed after the failed capacity recheck", *claim)
+	}
+}
+
+// startFailureGate pauses the runner driver at its "runner_start_failed"
+// record, after the adapter returned and before the driver publishes FAILED.
+type startFailureGate struct {
+	slog.Handler
+	gate *surplusPoolGate
+}
+
+func (h startFailureGate) Handle(ctx context.Context, r slog.Record) error {
+	if r.Message == "runner_start_failed" && h.gate.armed.CompareAndSwap(true, false) {
+		close(h.gate.entered)
+		select {
+		case <-h.gate.release:
+		case <-ctx.Done():
+		}
+	}
+	return h.Handler.Handle(ctx, r)
+}
+
+func (h startFailureGate) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return startFailureGate{Handler: h.Handler.WithAttrs(attrs), gate: h.gate}
+}
+
+func (h startFailureGate) WithGroup(name string) slog.Handler {
+	return startFailureGate{Handler: h.Handler.WithGroup(name), gate: h.gate}
+}
+
+// TestSurplusClaimIgnoresRunnerRemovedWithoutID: the first JIT attempt of the
+// older runner fails to store the runner ID and GitHub confirms the removal, so
+// the removal marker commits without an ID while the runner stays PREPARING.
+// The newer runner is the only usable capacity for the one queued job, and the
+// claim must not remove it. It is ordinary surplus once no job is queued.
+func TestSurplusClaimIgnoresRunnerRemovedWithoutID(t *testing.T) {
+	t.Parallel()
+	gate := &surplusPoolGate{entered: make(chan struct{}), release: make(chan struct{})}
+	w := newGHWorld(t, worldOpts{manualDispatch: true}, func(o *app.Options) {
+		o.Logger = slog.New(startFailureGate{Handler: o.Logger.Handler(), gate: gate})
+	})
+	w.link(t, 501, "acme")
+	w.createProfile(t, ghProfile("linux", 0))
+	runSurplusTestDrivers(t, w)
+	// Release the driver before the cleanup that waits for it.
+	t.Cleanup(func() { close(gate.release) })
+	if _, err := w.env.DB.Pool.Exec(t.Context(), `
+		CREATE FUNCTION fail_registration() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			RAISE EXCEPTION 'injected runner registration write failure';
+		END;
+		$$;
+		CREATE TRIGGER fail_registration BEFORE UPDATE OF github_runner_id ON github_runners
+			FOR EACH ROW WHEN (NEW.github_runner_id IS NOT NULL) EXECUTE FUNCTION fail_registration()`); err != nil {
+		t.Fatal(err)
+	}
+
+	gate.armed.Store(true)
+	w.send(t, "workflow_job", job("queued", 501, 1, sandRunLinux, ""))
+	w.l.Engine.Pass(t.Context(), w.org.ID)
+	awaitUnlinkStep(t, "failed runner start", gate.entered)
+	preparing := w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_PREPARING)
+	if len(preparing) != 1 {
+		t.Fatalf("preparing runners = %v, want the failing one", preparing)
+	}
+	removed := preparing[0].GetRunnerId()
+	var marked bool
+	var storedID *int64
+	if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT registration_removed, github_runner_id FROM github_runners WHERE runner_id = $1", removed).
+		Scan(&marked, &storedID); err != nil || !marked || storedID != nil {
+		t.Fatalf("registration: removed %t, ID %v, error %v; want a removal marker without an ID", marked, storedID, err)
+	}
+	if _, err := w.env.DB.Pool.Exec(t.Context(), "DROP TRIGGER fail_registration ON github_runners"); err != nil {
+		t.Fatal(err)
+	}
+
+	w.env.Clock.Advance(time.Second)
+	w.send(t, "workflow_job", job("queued", 501, 2, sandRunLinux, ""))
+	w.l.Engine.Pass(t.Context(), w.org.ID)
+	waiting := sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
+	eventually(t, "a registered waiting runner", func() bool { return len(w.runnersIn(t, waiting)) == 1 })
+	usable := w.runnersIn(t, waiting)[0].GetRunnerId()
+	// Job 1 completes, so one request stays queued for the two idle runners.
+	w.send(t, "workflow_job", job("completed", 501, 1, sandRunLinux, ""))
+	deletes := w.gh.Calls("delete_runner")
+
+	w.l.GitHub.CheckSurplusOnce(t.Context())
+
+	if _, ok := w.gh.RunnerByName("sandrun-" + usable); !ok || w.gh.Calls("delete_runner") != deletes {
+		t.Fatal("the surplus check removed the only usable registration")
+	}
+	if r := w.runner(t, usable); r.GetState() != waiting {
+		t.Fatalf("usable runner = %v, want it retained", r)
+	}
+
+	// Without queued demand the usable runner is surplus.
+	w.send(t, "workflow_job", job("completed", 501, 2, sandRunLinux, ""))
+	w.l.GitHub.CheckSurplusOnce(t.Context())
+	if _, ok := w.gh.RunnerByName("sandrun-" + usable); ok || w.gh.Calls("delete_runner") != deletes+1 {
+		t.Fatal("the surplus check kept a usable runner that no job needs")
 	}
 }

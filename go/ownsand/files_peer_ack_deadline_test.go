@@ -113,6 +113,10 @@ func TestWriteFilePeerLateAckAtAttemptDeadline(t *testing.T) {
 func TestWriteFilePeerExpiredAckRetriesIdenticalRequest(t *testing.T) {
 	t.Parallel()
 	cp, s, _ := peerAckFixture(t)
+	// Only the first attempt, which the agent answers late, runs against the
+	// short real deadline. The retry gets a generous one, so a slow runner
+	// cannot classify its correct reply as late and add a third write.
+	(&attemptDeadlineSchedule{first: peerAckDeadline, rest: agentGateTimeout}).install(s.c, withAttemptCancelOnly)
 	op := &writeOp{s: s, id: mustID(t)}
 	req := peerAckRequest(t, s)
 	// The write runs on its own goroutine so that this goroutine can fail the

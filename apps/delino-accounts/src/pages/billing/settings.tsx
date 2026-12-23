@@ -147,9 +147,13 @@ function NameSettings() {
   if (savedName !== undefined && !awaitingRead) {
     setSavedName(undefined);
   }
-  const value = draft?.value ?? (awaitingRead ? savedName.value : name);
+  const savedValue = awaitingRead ? savedName.value : name;
+  // A caller who lost the editor role sees the saved name, not the unsaved
+  // draft. The draft stays in state, so an editor who regains the role finds
+  // the unsaved input again.
+  const value = editable ? (draft?.value ?? savedValue) : savedValue;
   const validation =
-    invalidSubmission === undefined
+    !editable || invalidSubmission === undefined
       ? undefined
       : checkAccountName(invalidSubmission, i18n);
   return (
@@ -333,7 +337,10 @@ function AutoTopUpForm({
     });
     if (!confirmsSave) setInvalidSubmission(undefined);
   }
-  const { draft } = form;
+  // A caller who lost the editor role sees the saved settings, not the unsaved
+  // draft. The draft stays in state, so an editor who regains the role finds
+  // the unsaved input again.
+  const draft = editable ? form.draft : autoTopUpDraft(settings);
   const editDraft = (edit: Partial<AutoTopUpInput>) => {
     setForm((current) => ({
       ...current,
@@ -343,7 +350,7 @@ function AutoTopUpForm({
   };
 
   const validation =
-    invalidSubmission === undefined
+    !editable || invalidSubmission === undefined
       ? undefined
       : checkAutoTopUp(invalidSubmission, i18n);
   const errors = validation?.ok === false ? validation.errors : {};
@@ -553,11 +560,15 @@ function AlertForm({
   if (savedThreshold !== undefined && !awaitingRead) {
     setSavedThreshold(undefined);
   }
-  const threshold =
-    draft?.value ??
-    toAmountInput(awaitingRead ? savedThreshold.value : fetchedThreshold);
+  const savedText = toAmountInput(
+    awaitingRead ? savedThreshold.value : fetchedThreshold,
+  );
+  // A caller who lost the editor role sees the saved threshold, not the
+  // unsaved draft. The draft stays in state, so an editor who regains the role
+  // finds the unsaved input again.
+  const threshold = editable ? (draft?.value ?? savedText) : savedText;
   const validation =
-    invalidSubmission === undefined
+    !editable || invalidSubmission === undefined
       ? undefined
       : checkAlertThreshold(invalidSubmission, i18n);
   return (
