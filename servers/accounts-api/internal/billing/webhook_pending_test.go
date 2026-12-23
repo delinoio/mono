@@ -272,6 +272,7 @@ func TestPendingAdjustmentFailureRollsBackTheGrant(t *testing.T) {
 			f.balance(acct), f.pendingCount(), f.refundCount(), f.eventCount(), events)
 	}
 	telemetry.wantGrants(t)
+	telemetry.wantWebhookFailure(t, "evt_pay", "injected refund failure")
 
 	if _, err := f.db.Pool.Exec(ctx(), `DROP TRIGGER fail_refund ON credit_refunds`); err != nil {
 		t.Fatal(err)
@@ -299,4 +300,90 @@ func TestPendingAdjustmentFailureRollsBackTheGrant(t *testing.T) {
 		t.Fatalf("balance after the replay = %d, want %d", got, 6*usd)
 	}
 	telemetry.wantGrants(t, grant)
+}
+
+// failureOf runs check with a recording double and returns the Fatalf message,
+// or an empty string when check did not fail.
+func failureOf(t *testing.T, check func(failureReporter)) string {
+	t.Helper()
+	recorder := &fatalRecorder{}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		check(recorder)
+	}()
+	select {
+	case <-done:
+	case <-time.After(workerJoinTimeout):
+		t.Fatal("the check did not return")
+	}
+	message, _ := recorder.message.Load().(string)
+	return message
+}
+
+// TestWebhookFailureLogCheckRejectsEarlierError checks that wantWebhookFailure
+// fails when the first delivery did not fail with the injected error, so the
+// rollback fixture cannot pass on an error before the refund write.
+func TestWebhookFailureLogCheckRejectsEarlierError(t *testing.T) {
+	t.Parallel()
+	const record = `{"msg":"billing_paddle_webhook_failed","paddle_event_id":"evt_pay","error":%q}` + "\n"
+	otherEvent := `{"msg":"billing_paddle_webhook_failed","paddle_event_id":"evt_other","error":"injected refund failure"}` + "\n"
+	for _, tc := range []struct {
+		name string
+		logs string
+		pass bool
+	}{
+		{"matching error", fmt.Sprintf(record, "ERROR: injected refund failure (SQLSTATE P0001)"), true},
+		{"earlier error", fmt.Sprintf(record, "ERROR: injected grant failure (SQLSTATE P0001)"), false},
+		{"no failure record", `{"msg":"billing_paddle_webhook","paddle_event_id":"evt_pay"}` + "\n", false},
+		{"other event only", otherEvent, false},
+		{"duplicate failure", fmt.Sprintf(record, "injected refund failure") + fmt.Sprintf(record, "injected refund failure"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			capture := &billingTelemetryCapture{}
+			capture.logs.WriteString(tc.logs)
+			message := failureOf(t, func(r failureReporter) {
+				capture.wantWebhookFailure(r, "evt_pay", "injected refund failure")
+			})
+			if tc.pass && message != "" {
+				t.Fatalf("matching log rejected: %s", message)
+			}
+			if !tc.pass && message == "" {
+				t.Fatal("wantWebhookFailure accepted a log without the injected failure")
+			}
+		})
+	}
+}
+
+// TestPendingAdjustmentFixtureRejectsEarlierFailure delivers the rollback
+// fixture's payment with a failure on the grant insert, which runs before the
+// refund insert, and checks that the HTTP 500 and the empty state it leaves
+// do not satisfy the refund failure check.
+func TestPendingAdjustmentFixtureRejectsEarlierFailure(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	telemetry := f.captureBillingTelemetry()
+	acct := f.account()
+	f.webhook(paddle.EventAdjustmentCreated, paddletest.Adjustment("adj_1", "refund", "approved", "txn_buy", 400))
+	if _, err := f.db.Pool.Exec(ctx(), `CREATE FUNCTION fail_grant() RETURNS trigger LANGUAGE plpgsql
+		AS $$ BEGIN RAISE EXCEPTION 'injected grant failure'; END $$;
+		CREATE TRIGGER fail_grant BEFORE INSERT ON credit_grants
+		FOR EACH ROW EXECUTE FUNCTION fail_grant()`); err != nil {
+		t.Fatal(err)
+	}
+	body := paddletest.Event("evt_pay", paddle.EventTransactionCompleted, f.clock.Now(),
+		purchase("txn_buy", acct, LedgerSubscriptionCredit, 1000))
+	sig := paddle.SignatureHeaderValue(whSecret, f.clock.Now(), body)
+	if code := f.deliver(body, sig); code != http.StatusInternalServerError {
+		t.Fatalf("status %d, want 500", code)
+	}
+	telemetry.wantWebhookFailure(t, "evt_pay", "injected grant failure")
+
+	message := failureOf(t, func(r failureReporter) {
+		telemetry.wantWebhookFailure(r, "evt_pay", "injected refund failure")
+	})
+	if message == "" {
+		t.Fatal("the refund failure check accepted an earlier grant failure")
+	}
 }
