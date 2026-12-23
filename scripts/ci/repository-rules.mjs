@@ -49,6 +49,7 @@ export const RuleKind = Object.freeze({
   NonEnglishComment: "non-english-comment",
   MoneyField: "money-field",
   AgentInstructionBudget: "agent-instruction-budget",
+  GooseDownSection: "goose-down-section",
 });
 
 export const GoModulePath = "github.com/delinoio/mono";
@@ -86,6 +87,18 @@ export const SpdxLicense = Object.freeze({
 export const StandardLibraryOnlyPackages = Object.freeze([
   "cmds/ownsand-agent/release-manifest",
   "cmds/ownsand-agent/internal/releasekeys",
+]);
+
+// SQL migrations that a server embeds for goose.
+const ServerMigrationPattern =
+  /^servers\/[^/]+\/internal\/db\/migrations\/[^/]+\.sql$/;
+
+// Migrations that reached `main` with a down section. A migration on `main` is
+// never edited, so these files keep it. Do not add a file to this list.
+export const LegacyGooseDownMigrations = Object.freeze([
+  "servers/sandrun-api/internal/db/migrations/00026_github_runner_registration_group.sql",
+  "servers/sandrun-api/internal/db/migrations/00027_github_runner_label_stale.sql",
+  "servers/sandrun-api/internal/db/migrations/00029_dev_session_profile_snapshot.sql",
 ]);
 
 // Source files that carry an SPDX header, by extension.
@@ -1330,6 +1343,44 @@ export function checkAgentInstructionBudget(repo) {
   return problems;
 }
 
+// Whether goose reads the line as a down annotation. goose takes a line that
+// starts with `--` and holds `+goose`, drops every `--` and that `+goose`, and
+// compares the rest without case.
+function isGooseDownAnnotation(line) {
+  return (
+    line.trimStart().startsWith("--") &&
+    line.includes("+goose") &&
+    line.replaceAll("--", "").replace("+goose", "").trim().toLowerCase() ===
+      "down"
+  );
+}
+
+export function checkGooseDownSections(repo) {
+  const problems = [];
+  for (const path of repo.files) {
+    if (
+      !ServerMigrationPattern.test(path) ||
+      LegacyGooseDownMigrations.includes(path)
+    )
+      continue;
+    repo
+      .read(path)
+      .split("\n")
+      .forEach((line, index) => {
+        if (isGooseDownAnnotation(line)) {
+          problems.push(
+            problem(
+              RuleKind.GooseDownSection,
+              `${path}:${index + 1}`,
+              "migrations are forward-only; remove the down section and make a later change in a new migration",
+            ),
+          );
+        }
+      });
+  }
+  return problems;
+}
+
 export const Rules = Object.freeze([
   checkClaudeInstructionFiles,
   checkClaudeSkillsLink,
@@ -1352,6 +1403,7 @@ export const Rules = Object.freeze([
   checkNonEnglishComments,
   checkMoneyFields,
   checkAgentInstructionBudget,
+  checkGooseDownSections,
 ]);
 
 export function verifyRepositoryRules(root, options = {}) {

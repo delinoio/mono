@@ -18,6 +18,7 @@ import {
   checkCargoWorkspace,
   checkNonEnglishComments,
   goImports,
+  LegacyGooseDownMigrations,
   LfsThresholdBytes,
   main,
   markdownAnchors,
@@ -816,6 +817,31 @@ test("SQL money columns with a string type are reported", (t) => {
     `${RuleKind.MoneyField} servers/api/schema.sql:4`,
     `${RuleKind.MoneyField} servers/api/schema.sql:5`,
     `${RuleKind.MoneyField} servers/api/schema.sql:6`,
+  ]);
+});
+
+test("only the legacy server migrations may have a goose down section", (t) => {
+  const migrations = "servers/sandrun-api/internal/db/migrations";
+  const withDown = "-- +goose Up\nSELECT 1;\n\n-- +goose Down\nSELECT 2;\n";
+  const root = fixture(t, {
+    "docs/project-demo.md":
+      "# Demo\n\nOwns `apps/demo/`, `internal/util/` and `servers/sandrun-api/`.\n",
+    ...Object.fromEntries(
+      LegacyGooseDownMigrations.map((path) => [path, withDown]),
+    ),
+    // Only a whole annotation line starts a down section.
+    [`${migrations}/00090_up_only.sql`]:
+      "-- +goose Up\n-- This file has no +goose Down section.\nSELECT 1;\n",
+    [`${migrations}/00091_down.sql`]: withDown,
+    // goose also reads these spellings as a down annotation.
+    [`${migrations}/00092_spelling.sql`]:
+      "--+goose Up\r\nSELECT 1;\r\n--+goose  down \r\nSELECT 2;\r\n",
+    // Outside a migrations directory goose does not read the file.
+    "servers/sandrun-api/internal/db/query.sql": withDown,
+  });
+  assert.deepEqual(rulesOf(root), [
+    `${RuleKind.GooseDownSection} ${migrations}/00091_down.sql:4`,
+    `${RuleKind.GooseDownSection} ${migrations}/00092_spelling.sql:3`,
   ]);
 });
 

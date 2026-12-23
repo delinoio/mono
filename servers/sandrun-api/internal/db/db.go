@@ -13,6 +13,12 @@
 // `goose_db_version`. Migrations are forward-only and never edited after
 // they reach `main`; a later change adds a new file.
 //
+// Migrations 00026, 00027 and 00029 are legacy exceptions: they reached
+// `main` with a `-- +goose Down` section and stay unchanged. This package only
+// applies migrations upward, so that section never runs. The
+// goose-down-section rule of scripts/ci/repository-rules.mjs rejects a down
+// section in any other migration.
+//
 // Numbering: 00001 creates the core tables (organizations, memberships,
 // invitations, personal API keys, audit events and the lease). Each later
 // layer (OwnSand links, GitHub installations, agent integrations, runner
