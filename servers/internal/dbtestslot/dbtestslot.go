@@ -40,9 +40,10 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// coordinationDatabase is common to all fixture admin URLs on a server.
-// Postgres advisory locks are scoped to the database of the session.
-const coordinationDatabase = "postgres"
+// CoordinationDatabase is common to all fixture admin URLs on a server.
+// Postgres advisory locks are scoped to the database of the session, so a lock
+// that all test processes of a server share is taken there.
+const CoordinationDatabase = "postgres"
 
 // lockNamespace is the first key of the slot advisory locks. It keeps the
 // slot locks apart from other advisory locks on the coordination database.
@@ -387,11 +388,11 @@ func (s *server) reconcileAllLocked() {
 
 func (s *server) connect(ctx context.Context) error {
 	config := s.config.Copy()
-	config.Database = coordinationDatabase
+	config.Database = CoordinationDatabase
 	conn, err := pgx.ConnectConfig(ctx, config)
 	if err != nil {
 		// A pgx connect error can contain the host, the user or the URL.
-		return errors.New("connect to the fixture slot database " + coordinationDatabase + " failed: check server access and CONNECT permission")
+		return errors.New("connect to the fixture slot database " + CoordinationDatabase + " failed: check server access and CONNECT permission")
 	}
 	var maxConnections int
 	if err := conn.QueryRow(ctx, "SELECT current_setting('max_connections')::int").Scan(&maxConnections); err != nil {

@@ -99,6 +99,8 @@ const SpdxExtensions = new Set([
   ".sh",
   ".proto",
   ".css",
+  ".h",
+  ".m",
 ]);
 
 // Generated files that carry no header of their own.
@@ -120,8 +122,14 @@ const CommentExtensions = new Set([
   ".sh",
   ".proto",
   ".css",
+  ".h",
+  ".m",
 ]);
 const CommentLinePattern = /^\s*(\/\/|\/\*|\*|#(?!!))/;
+// In C headers and Objective-C, `#` starts a preprocessor directive and not a
+// comment, so a `#define` can hold a localized string.
+const CPreprocessorExtensions = new Set([".h", ".m"]);
+const CCommentLinePattern = /^\s*(\/\/|\/\*|\*)/;
 const NonEnglishScriptPattern =
   /[\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u;
 
@@ -905,11 +913,14 @@ export function checkNonEnglishComments(repo) {
       GeneratedSourcePattern.test(path)
     )
       continue;
+    const commentLine = CPreprocessorExtensions.has(extensionOf(path))
+      ? CCommentLinePattern
+      : CommentLinePattern;
     repo
       .read(path)
       .split("\n")
       .forEach((line, index) => {
-        if (!CommentLinePattern.test(line)) return;
+        if (!commentLine.test(line)) return;
         if (NonEnglishScriptPattern.test(line.replace(/`[^`]*`/g, ""))) {
           problems.push(
             problem(

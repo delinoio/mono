@@ -465,13 +465,40 @@ func TestLogtoUserSelfHostedResource(t *testing.T) {
 }
 
 func TestLogtoTokenFailure(t *testing.T) {
+	// The token route rejects the request; a profile request would succeed, so
+	// an unexpected profile lookup is visible in the counters and in the result.
+	var tokens, profiles, unexpected atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusUnauthorized)
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/oidc/token":
+			tokens.Add(1)
+			w.WriteHeader(http.StatusUnauthorized)
+		case strings.HasPrefix(r.URL.Path, "/api/users/"):
+			profiles.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"u1"}`))
+		default:
+			unexpected.Add(1)
+			w.WriteHeader(http.StatusNotFound)
+		}
 	}))
 	defer srv.Close()
-	l := directory.NewLogto(directory.LogtoConfig{Endpoint: srv.URL, ClientID: "m2m", ClientSecret: "wrong"})
-	if _, err := l.User(context.Background(), "u1"); err == nil || errors.Is(err, directory.ErrUserNotFound) {
-		t.Fatalf("User() error = %v, want a token error", err)
+	l := directory.NewLogto(directory.LogtoConfig{
+		Endpoint: srv.URL, ClientID: "m2m", ClientSecret: "wrong",
+		Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+	})
+	_, err := l.User(context.Background(), "u1")
+	if err == nil || errors.Is(err, directory.ErrUserNotFound) || err.Error() != "logto token status 401" {
+		t.Fatalf("User() error = %v, want the token-stage error %q", err, "logto token status 401")
+	}
+	if got := tokens.Load(); got != 1 {
+		t.Fatalf("token requests = %d, want 1", got)
+	}
+	if got := profiles.Load(); got != 0 {
+		t.Fatalf("profile requests = %d, want 0", got)
+	}
+	if got := unexpected.Load(); got != 0 {
+		t.Fatalf("unexpected requests = %d, want 0", got)
 	}
 }
 
@@ -846,6 +873,71 @@ func TestLogtoCanceledWaiterDoesNotAffectSharedFailure(t *testing.T) {
 		t.Fatalf("canceled waiter error = %v, want context.Canceled", r.err)
 	}
 	unblock()
+	for name, ch := range map[string]<-chan userResult{"leader": leader, "other": other} {
+		if r := receive(t, ch, name); r.err == nil || !strings.Contains(r.err.Error(), "503") {
+			t.Fatalf("%s error = %v, want the shared 503 token error", name, r.err)
+		}
+	}
+	if got := tokens.Load(); got != 1 {
+		t.Fatalf("token requests = %d, want 1", got)
+	}
+}
+
+// canceledWaiterKey marks the context of the caller that cancels itself in
+// TestLogtoCanceledWaiterGetsItsContextErrorWhenFailedRefreshIsReady.
+type canceledWaiterKey struct{}
+
+func TestLogtoCanceledWaiterGetsItsContextErrorWhenFailedRefreshIsReady(t *testing.T) {
+	var tokens atomic.Int32
+	started := make(chan struct{}, 8)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tokens.Add(1)
+		started <- struct{}{}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+			return
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	defer unblock()
+	l := directory.NewLogto(directory.LogtoConfig{
+		Endpoint: srv.URL, ClientID: "m2m", ClientSecret: "s3cret",
+		Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+	})
+	waiterCtx, cancelWaiter := context.WithCancel(context.WithValue(context.Background(), canceledWaiterKey{}, true))
+	defer cancelWaiter()
+	// The marked caller ends its own context, lets the refresh fail and waits
+	// until the failure is published. Both channels of its select are then
+	// ready, so the result does not depend on the choice of select.
+	l.SetBeforeRefreshWait(func(ctx context.Context, done <-chan struct{}) {
+		if ctx.Value(canceledWaiterKey{}) == nil {
+			return
+		}
+		cancelWaiter()
+		unblock()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+		}
+	})
+
+	leader := startUser(context.Background(), l)
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("token request did not start")
+	}
+	other := startUser(context.Background(), l)
+	waitWaiters(t, l, 2)
+	waiter := startUser(waiterCtx, l)
+	if r := receive(t, waiter, "canceled waiter"); !errors.Is(r.err, context.Canceled) {
+		t.Fatalf("canceled waiter error = %v, want context.Canceled", r.err)
+	}
 	for name, ch := range map[string]<-chan userResult{"leader": leader, "other": other} {
 		if r := receive(t, ch, name); r.err == nil || !strings.Contains(r.err.Error(), "503") {
 			t.Fatalf("%s error = %v, want the shared 503 token error", name, r.err)

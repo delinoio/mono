@@ -82,6 +82,12 @@ type Env struct {
 	Stdin  io.Reader
 	Stdout io.Writer
 	Stderr io.Writer
+	// StdinCloser is optional. An embedder sets it when closing it releases
+	// a blocked read of Stdin that is not an *os.File. sandrun mcp closes it
+	// when the server stops, possibly more than once, so Close must be safe
+	// to repeat. A nil value means the CLI never closes Stdin: its owner
+	// does. An *os.File Stdin is always closed by sandrun mcp, as before.
+	StdinCloser io.Closer
 	// LookupEnv reads environment variables; nil means os.LookupEnv.
 	LookupEnv func(string) (string, bool)
 	// HTTPClient overrides the HTTP client of the SDK and of Logto (tests).
@@ -138,6 +144,14 @@ type app struct {
 	// invocation context here to keep the first credential read cancelable.
 	// It is nil until run sets it; invocationContext handles that case.
 	ctx context.Context
+	// onRotationWait is a test checkpoint. The Logto token source calls it
+	// after an invalid_grant refresh rejection and an unchanged credential
+	// reload, immediately before it waits for another process to publish the
+	// rotated refresh token. It is nil in production. Tests use it, instead
+	// of matching diagnostic log text, to act or measure from the start of
+	// that wait.
+	onRotationWait func()
+
 	// publications tracks the refresh results that the MCP server has yet to
 	// store. It is nil outside sandrun mcp, where the process waits for each
 	// refresh itself.
@@ -735,7 +749,8 @@ func (a *app) removeSelection(org string) error {
 // the operation, so a failing exit status would make scripts repeat it.
 func (a *app) forgetOrganization(org string) {
 	if err := a.clearSavedOrganization(org); err != nil {
-		a.warnf("could not clear the saved organization %s: %v", org, err)
+		// The warning must not change the exit status, so a failed write of it is ignored.
+		_ = a.warnf("could not clear the saved organization %s: %v", org, err)
 	}
 }
 

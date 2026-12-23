@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createHash, randomUUID } from "node:crypto";
 import {
+  lstat,
   mkdir,
   open,
   readFile,
@@ -11,7 +12,7 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import yaml from "js-yaml";
 import {
@@ -93,6 +94,10 @@ export async function writeJson(path, data) {
 
 export async function files(directory) {
   try {
+    // readdir follows a link at the directory itself, so check the requested
+    // directory too. Its descendants are checked as entries below.
+    if ((await lstat(directory)).isSymbolicLink())
+      throw new Error("Translation inputs must not be symbolic links.");
     const entries = await readdir(directory, { withFileTypes: true });
     const nested = await Promise.all(
       entries.map(async (entry) => {
@@ -335,12 +340,14 @@ function markdownLinkRanges(text, scan) {
 
 // How a route candidate is written, which decides how its route identity is
 // read: a Markdown destination has backslash escapes and character
-// references, a single-quoted YAML scalar escapes its quote by doubling it,
-// and every other YAML spelling is taken as written (other YAML escape forms
-// are not decoded).
+// references, a single-quoted YAML scalar escapes its quote by doubling it, a
+// double-quoted YAML scalar carries YAML escapes (`\/`, `\x2f`, `\u002f`) that
+// the scanner decodes with the YAML parser, and every other YAML spelling is
+// taken as written.
 const DestinationSyntax = Object.freeze({
   Markdown: "markdown",
   YamlSingleQuoted: "yaml-single-quoted",
+  YamlDoubleQuoted: "yaml-double-quoted",
   YamlLiteral: "yaml-literal",
 });
 
@@ -462,6 +469,18 @@ function continuedLinkValueStart(yamlText, keyIndex, cursor, inFlow) {
   return -1;
 }
 
+// The string that a double-quoted YAML scalar with this written text stands
+// for, or null when the text is not a valid scalar (a stray quote or an
+// unknown escape), which makes the value no route.
+function decodeYamlDoubleQuoted(written) {
+  try {
+    const value = yaml.load(`"${written}"`);
+    return typeof value === "string" ? value : null;
+  } catch {
+    return null;
+  }
+}
+
 // Finds absolute `link` values in the YAML frontmatter slice. It reads block
 // and flow mappings, quoted keys and quoted values, and skips quoted strings,
 // comments and block scalar bodies so that prose containing `link:` is not a
@@ -513,6 +532,16 @@ function* frontmatterLinkValues(yamlText) {
         start++;
         end = start;
         while (end < yamlText.length && !/[\r\n]/u.test(yamlText[end])) {
+          // A backslash escapes the next character of a double-quoted scalar,
+          // so `\"` does not end it.
+          if (
+            quote === '"' &&
+            yamlText[end] === "\\" &&
+            !/[\r\n]/u.test(yamlText[end + 1] ?? "")
+          ) {
+            end += 2;
+            continue;
+          }
           if (yamlText[end] === quote) {
             // A doubled quote is the escaped quote of a single-quoted scalar.
             if (quote === "'" && yamlText[end + 1] === "'") {
@@ -523,7 +552,7 @@ function* frontmatterLinkValues(yamlText) {
           }
           end++;
         }
-        if (yamlText[end] !== quote) end = start;
+        if (end > yamlText.length || yamlText[end] !== quote) end = start;
       } else {
         const stop = flowDepth > 0 ? /[\s,\]}]/u : /\s/u;
         while (end < yamlText.length && !stop.test(yamlText[end])) end++;
@@ -540,15 +569,22 @@ function* frontmatterLinkValues(yamlText) {
         index = Math.max(valueCursor, index + key[0].length);
         continue;
       }
-      if (/^\/(?!\/)/u.test(destination))
+      // A double-quoted scalar is classified by the value that its YAML
+      // escapes decode to, so `"\/guide"` and `"/guide"` are the same route.
+      const value =
+        quote === '"' ? decodeYamlDoubleQuoted(destination) : destination;
+      if (value !== null && /^\/(?!\/)/u.test(value))
         yield {
           start,
           end,
           destination,
+          value,
           syntax:
             quote === "'"
               ? DestinationSyntax.YamlSingleQuoted
-              : DestinationSyntax.YamlLiteral,
+              : quote === '"'
+                ? DestinationSyntax.YamlDoubleQuoted
+                : DestinationSyntax.YamlLiteral,
         };
       index = Math.max(end, index + key[0].length);
       continue;
@@ -1114,12 +1150,13 @@ function decodePercentEscapes(value) {
 // The route that a written destination names. The identity comes from the
 // value that the destination stands for, while the output keeps the written
 // spelling.
-function routeFromDestination({ destination, syntax }) {
+function routeFromDestination({ destination, syntax, value: decoded }) {
   let value = destination;
   if (syntax === DestinationSyntax.Markdown)
     value = markdownDestinationText(value);
   else if (syntax === DestinationSyntax.YamlSingleQuoted)
     value = value.replaceAll("''", "'");
+  else if (syntax === DestinationSyntax.YamlDoubleQuoted) value = decoded;
   return documentRoute(decodePercentEscapes(value.split(/[?#]/u)[0]).slice(1));
 }
 
@@ -1451,6 +1488,27 @@ export function parseConcurrency(text) {
   return value;
 }
 
+// A link above the locale directories, such as a linked `docs/`, passes the
+// input checks. Resolve the nearest existing part of a generated page path, so
+// that nothing is created or replaced outside the app.
+async function assertInsideApp(appRoot, path) {
+  let existing = path;
+  let resolved;
+  while (resolved === undefined) {
+    try {
+      resolved = await realpath(existing);
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      existing = dirname(existing);
+    }
+  }
+  const inside = relative(appRoot, resolved);
+  if (inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside))
+    throw new Error(
+      `Generated page ${path} resolves outside the app, to ${resolved}. Replace the symbolic link in that path with a regular directory.`,
+    );
+}
+
 export async function generate(
   project,
   translate,
@@ -1494,6 +1552,15 @@ async function generateProject(project, translate, lang, concurrency) {
     throw new Error("Unknown target language.");
   const { obsolete, pending } = await inspect(project, lang);
   if (obsolete.length) throw new Error(obsolete.join("\n"));
+  // Check every pending page before the first request and the first write.
+  const appRoot = await realpath(project.root);
+  for (const { locale, unit } of pending) {
+    if (unit.markdown)
+      await assertInsideApp(
+        appRoot,
+        join(project.root, "docs", locale.lang, unit.path),
+      );
+  }
   let count = 0;
   for (const locale of project.locales.filter(
     (locale) =>

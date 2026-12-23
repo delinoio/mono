@@ -131,11 +131,22 @@ func (r *Record) ttlReason(now time.Time) ownsandv1.SandboxEndReason {
 // caller delete before a deadline if the retained VM has signaled its exit.
 func (r *Record) endReasonAt(now time.Time) ownsandv1.SandboxEndReason {
 	reason := r.ttlReason(now)
-	if reason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED &&
-		r.State == ownsandv1.SandboxState_SANDBOX_STATE_DELETING &&
-		r.EndReason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED &&
+	if reason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED {
+		if kept := r.keptEndReason(); kept != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED {
+			return kept
+		}
+	}
+	return reason
+}
+
+// keptEndReason returns the reason that a failed end attempt recorded in
+// DELETING and that a later attempt keeps, or UNSPECIFIED when the record
+// holds none. LOST_ON_DEVICE is not kept: a later attempt can still record a
+// TTL end reason instead, as endReasonAt describes.
+func (r *Record) keptEndReason() ownsandv1.SandboxEndReason {
+	if r.State == ownsandv1.SandboxState_SANDBOX_STATE_DELETING &&
 		r.EndReason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE {
 		return r.EndReason
 	}
-	return reason
+	return ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED
 }

@@ -426,6 +426,7 @@ func TestReadMarkerPublicationFailureKeepsAnExistingMarker(t *testing.T) {
 	m := newPreparationTestReadManager(t, time.Now)
 	errInjected := errors.New("injected marker failure")
 	m.chtimesMarker = func(string, time.Time, time.Time) error { return errInjected }
+	m.removeMarker = func(path string) error { return errInjected }
 	path := m.readIDMarker("predates")
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -435,5 +436,9 @@ func TestReadMarkerPublicationFailureKeepsAnExistingMarker(t *testing.T) {
 	}
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("pre-existing marker after the failed call: %v", err)
+	}
+	// The marker is not the call's to remove, so no rollback is pending.
+	if got := pendingMarkerCount(m); got != 0 {
+		t.Fatalf("pending markers after the failed call: %d, want 0", got)
 	}
 }

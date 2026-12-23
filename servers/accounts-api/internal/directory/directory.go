@@ -2,9 +2,10 @@
 
 // Package directory reads Logto user profiles through the Logto Management
 // API with the machine-to-machine credential of accounts-api. It is used only
-// for the primary email of the caller of AcceptInvitation and the display
-// names of ListMembers (docs/servers-accounts-api-foundation.md,
-// Authentication).
+// for the primary email of the caller of AcceptInvitation, the display names
+// of ListMembers and the primary email of each billing notification recipient
+// (docs/servers-accounts-api-foundation.md, Authentication and the Delivery
+// bullet of the billing notification contract).
 package directory
 
 import (
@@ -104,6 +105,13 @@ type Logto struct {
 	// result, also when it fails, so that a burst of lookups sends one token
 	// request and not one request per caller.
 	inflight *tokenRefresh
+
+	// beforeRefreshWait is a test seam. When it is not nil, token calls it
+	// after a caller joined a refresh and released mu, and before the caller
+	// waits for the result. It is set before the first call and never
+	// changed afterwards, so it needs no lock. Only tests set it, through
+	// export_test.go. Production code leaves it nil.
+	beforeRefreshWait func(ctx context.Context, done <-chan struct{})
 }
 
 // tokenRefresh is one token request that every caller of a burst shares.
@@ -232,8 +240,9 @@ type tokenResponse struct {
 // token returns a cached Management API access token or fetches a new one.
 // Concurrent callers share one refresh and its result, the error of a failed
 // refresh included. A caller whose context ends while it waits for the
-// refresh returns the context error; the refresh itself keeps running for the
-// other callers. A caller that needs a token after a failed refresh has ended
+// refresh returns the context error, also when the refresh finishes at the
+// same time; the refresh itself keeps running for the other callers. A caller
+// that needs a token after a failed refresh has ended
 // starts a new one.
 func (l *Logto) token(ctx context.Context) (string, error) {
 	l.mu.Lock()
@@ -255,8 +264,17 @@ func (l *Logto) token(ctx context.Context) (string, error) {
 	refresh.waiters++
 	l.mu.Unlock()
 
+	if l.beforeRefreshWait != nil {
+		l.beforeRefreshWait(ctx, refresh.done)
+	}
 	select {
 	case <-refresh.done:
+		// When both channels are ready, select picks one at random. A caller
+		// whose context has ended must still see its own context error and
+		// not the result that the other callers share.
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 		return refresh.token, refresh.err
 	case <-ctx.Done():
 		return "", ctx.Err()

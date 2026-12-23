@@ -100,6 +100,8 @@ func TestUsageErrors(t *testing.T) {
 		{"member", "accept", "osi_secret_as_argument"},
 		{"device", "set-limits", r.f.dev, "--vcpu", "1"},
 		{"--format", "yaml", "org", "list"},
+		{"--format=", "org", "list"},
+		{"org", "list", "--format", ""},
 		{"file", "write", r.f.sb, "/tmp/x", "--mode", "0"},
 		{"file", "write", r.f.sb, "/tmp/x", "--mode", "0000"},
 		{"file", "write", r.f.sb, "/tmp/x", "--mode", "00"},
@@ -219,9 +221,11 @@ func TestFileWriteConfirmation(t *testing.T) {
 		name       string
 		format     string
 		failStderr bool
+		shortWrite bool
 		wantCode   int
 	}{
 		{name: "failed text confirmation", format: "text", failStderr: true, wantCode: ExitError},
+		{name: "short text confirmation", format: "text", shortWrite: true, wantCode: ExitError},
 		{name: "text confirmation", format: "text", wantCode: ExitOK},
 		{name: "JSON result", format: "json", failStderr: true, wantCode: ExitOK},
 	} {
@@ -232,6 +236,10 @@ func TestFileWriteConfirmation(t *testing.T) {
 			var errWriter io.Writer = &stderr
 			if tc.failStderr {
 				errWriter = &failingWriter{err: errDiskFull}
+			}
+			if tc.shortWrite {
+				// A writer that breaks the io.Writer contract: fewer bytes, nil error.
+				errWriter = outputWriterFunc(func(p []byte) (int, error) { return len(p) - 1, nil })
 			}
 
 			code := r.runWriters(&stdout, errWriter, "file", "write", r.f.sb, path, "--format", tc.format)
@@ -307,6 +315,10 @@ func TestHelpRejectsInvalidFlags(t *testing.T) {
 		{[]string{"help", "--format=yaml", "-h"}, `unknown format "yaml"`},
 		{[]string{"--format=yaml", "--format=text", "help"}, `unknown format "yaml"`},
 		{[]string{"help", "--format=yaml", "--format=text"}, `unknown format "yaml"`},
+		// An explicitly empty format is unsupported, not the text default.
+		{[]string{"help", "--format="}, `unknown format ""`},
+		{[]string{"help", "--format", ""}, `unknown format ""`},
+		{[]string{"--format=", "help"}, `unknown format ""`},
 	} {
 		res := r.run(tc.args...)
 		if res.code != ExitUsage || res.stdout != "" || !strings.Contains(res.stderr, tc.want) {
@@ -330,6 +342,18 @@ func TestImplicitHelpValidatesLaterArguments(t *testing.T) {
 		{[]string{"org", "list", "-h", "--bogus"}, "flag provided but not defined: -bogus"},
 		{[]string{"--help", "--format", "yaml"}, `unknown format "yaml"`},
 		{[]string{"org", "list", "--help", "--format=yaml"}, `unknown format "yaml"`},
+		// An explicitly empty format is unsupported, also at the help
+		// boundary, and a later valid value does not hide it.
+		{[]string{"--help", "--format="}, `unknown format ""`},
+		{[]string{"--format=", "--help"}, `unknown format ""`},
+		{[]string{"--help", "--format", ""}, `unknown format ""`},
+		{[]string{"-h", "--format="}, `unknown format ""`},
+		{[]string{"--help", "--format=", "--format=json"}, `unknown format ""`},
+		{[]string{"org", "list", "--help", "--format="}, `unknown format ""`},
+		{[]string{"org", "list", "--format=", "-h"}, `unknown format ""`},
+		{[]string{"--help", "org", "list", "--format="}, `unknown format ""`},
+		{[]string{"--help", "org", "list", "--format=json", "--format="}, `unknown format ""`},
+		{[]string{"--help", "org", "--format", ""}, `unknown format ""`},
 		// A later valid value does not hide an earlier unsupported one, and
 		// the first unsupported value is the one reported.
 		{[]string{"--help", "--format=yaml", "--format=text"}, `unknown format "yaml"`},
@@ -386,9 +410,10 @@ func TestImplicitHelpControls(t *testing.T) {
 		{"--org", "example", "-h", "--format=json"},
 		{"org", "list", "--help", "--format", "json"},
 		{"--format=json", "--help"},
+		{"--format=text", "--help"},
+		{"org", "list", "--help", "--format=text"},
 		{"--help", "--format=json", "--format=text"},
 		{"org", "list", "--help", "--format=text", "--format=json"},
-		{"--help", "org", "list", "--format=json", "--format="},
 		// A subcommand flag value that looks like a format flag is not one.
 		{"--help", "org", "create", "--name", "--format=yaml"},
 		{"--help", "org", "create", "--name", "--format=yaml", "--format=text"},
@@ -1007,6 +1032,13 @@ func TestLoginAndLogoutRejectOperands(t *testing.T) {
 		{"--", "logout", "--format", "json"},
 		{"--", "login", "--help"},
 		{"--", "logout", "--"},
+		// The help alias must not hide an operand.
+		{"login", "--help", "--", "extra"},
+		{"login", "--help", "extra"},
+		{"login", "extra", "--help"},
+		{"logout", "--help", "--", "extra"},
+		{"logout", "--help", "extra"},
+		{"logout", "-h", "--", "extra"},
 	} {
 		res := r.run(args...)
 		cmd := args[0]
@@ -1218,6 +1250,50 @@ func TestMemberAcceptMissingSecretFile(t *testing.T) {
 	}
 	if calls := r.f.callNames(); len(calls) != 0 {
 		t.Errorf("API received calls for a missing secret file: %v", calls)
+	}
+}
+
+// countingReader counts the Read calls that reach standard input.
+type countingReader struct {
+	reads int
+}
+
+func (c *countingReader) Read([]byte) (int, error) {
+	c.reads++
+	return 0, io.EOF
+}
+
+func TestMemberAcceptRejectsEmptySecretFile(t *testing.T) {
+	for _, args := range [][]string{
+		{"--no-color", "member", "accept", "--secret-file="},
+		{"--no-color", "member", "accept", "--secret-file", ""},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			r := newRunner(t)
+			stdin := &countingReader{}
+			var out, errb bytes.Buffer
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			code := Run(ctx, Env{
+				Args:   args,
+				Stdin:  stdin,
+				Stdout: &out,
+				Stderr: &errb,
+				LookupEnv: func(k string) (string, bool) {
+					v, ok := r.env[k]
+					return v, ok
+				},
+			})
+			if code != ExitUsage || out.Len() != 0 || !strings.Contains(errb.String(), "--secret-file") {
+				t.Errorf("want a usage error naming --secret-file, got code %d stdout %q stderr %q", code, out.String(), errb.String())
+			}
+			if stdin.reads != 0 {
+				t.Errorf("want zero standard input reads, got %d", stdin.reads)
+			}
+			if calls := r.f.callNames(); len(calls) != 0 {
+				t.Errorf("API received calls for an empty secret file path: %v", calls)
+			}
+		})
 	}
 }
 

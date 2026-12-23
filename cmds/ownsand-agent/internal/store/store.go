@@ -441,15 +441,30 @@ func (s *Store) LoadSandboxes(decode func(data []byte) error) error {
 }
 
 // SaveSandboxCleanup records a failed create before its sandbox record can
-// become terminal and be acknowledged.
-func (s *Store) SaveSandboxCleanup(id string) error {
+// become terminal and be acknowledged. v is the content of the marker, which
+// outlives the record.
+func (s *Store) SaveSandboxCleanup(id string, v any) error {
 	if err := validID(id); err != nil {
 		return err
 	}
-	if err := WriteFileAtomic(s.Path(SandboxesDir, id+sandboxCleanupSuffix), nil, 0o600); err != nil {
+	if err := s.writeJSON(s.Path(SandboxesDir, id+sandboxCleanupSuffix), v); err != nil {
 		return err
 	}
 	return s.syncSandboxCleanupDirectory()
+}
+
+// LoadSandboxCleanup reads the content of a cleanup marker into v. An empty
+// marker leaves v unchanged: earlier agents wrote markers without content.
+func (s *Store) LoadSandboxCleanup(id string, v any) error {
+	if err := validID(id); err != nil {
+		return err
+	}
+	path := s.Path(SandboxesDir, id+sandboxCleanupSuffix)
+	data, err := os.ReadFile(path)
+	if err == nil && len(data) == 0 {
+		return nil
+	}
+	return decodeJSON(path, data, err, v)
 }
 
 // DeleteSandboxCleanup removes the marker after runtime Delete succeeds.

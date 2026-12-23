@@ -544,6 +544,9 @@ function Composer({
   const unconfirmed = useRef<{ text: string; clientMessageId: string }>(
     undefined,
   );
+  // Counts the user's edits of the field. A send that succeeds compares it to
+  // the count at submission, because a new draft can repeat the sent text.
+  const draftRevision = useRef(0);
   const send = useMutation(SessionService.method.sendMessage);
   const cancel = useMutation(SessionService.method.cancelTurn);
   // A turn that waits for a permission answer is still running: the
@@ -567,6 +570,7 @@ function Composer({
         ? unconfirmed.current.clientMessageId
         : uuidV7();
     unconfirmed.current = { text: message, clientMessageId };
+    const submittedRevision = draftRevision.current;
     try {
       await runSessionAction(() =>
         send.mutateAsync({
@@ -577,9 +581,9 @@ function Composer({
         }),
       );
       unconfirmed.current = undefined;
-      // The textarea stays editable while the message sends; keep a newer
-      // draft and clear only the text that was sent.
-      setText((current) => (current === text ? "" : current));
+      // The textarea stays editable while the message sends; clear only the
+      // submitted draft, and keep one the user entered after submitting it.
+      if (draftRevision.current === submittedRevision) setText("");
     } catch {
       // The composer shows the mutation error and keeps the text.
     }
@@ -602,6 +606,7 @@ function Composer({
         description={t("chat.composer.help")}
         value={text}
         onValueChange={(v: string) => {
+          draftRevision.current += 1;
           setText(v);
           setError(undefined);
         }}
