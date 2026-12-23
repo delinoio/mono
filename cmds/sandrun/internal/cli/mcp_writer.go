@@ -31,9 +31,11 @@ const (
 // its in-flight requests finish. The end of the context that Run received (the
 // interrupt) therefore releases the caller of the blocked Write, as does
 // Close, with io.ErrClosedPipe; the goroutine stays blocked in the kernel
-// until the process exits, which follows Run returning. Frames keep their
-// order because the SDK serializes calls to Write, and a failed write is
-// reported to the caller of that Write, as with a direct write.
+// until the process exits, which follows Run returning. If the pipe drains
+// before that, the blocked write completes and the goroutine starts no further
+// chunk of the abandoned frame. Frames keep their order because the SDK
+// serializes calls to Write, and a failed write is reported to the caller of
+// that Write, as with a direct write.
 //
 // The end of the MCP input (InputEnded) does not release a write by itself,
 // because the SDK finishes in-flight replies after input EOF and a one-shot
@@ -88,13 +90,32 @@ func (a *abandonableWriter) InputEnded() {
 
 func (a *abandonableWriter) markProgress() { a.progress.Store(time.Now().UnixNano()) }
 
+// abandoned reports whether Close or the end of the context abandoned the
+// writer. Both are permanent.
+func (a *abandonableWriter) abandoned() bool {
+	select {
+	case <-a.closed:
+		return true
+	case <-a.ctx.Done():
+		return true
+	default:
+		return false
+	}
+}
+
 // writeChunks writes data in bounded chunks and records progress after each.
+// It starts no chunk after the writer is abandoned: the caller of Write has
+// been released by then, and only a chunk that is already being written can
+// still reach the client.
 func (a *abandonableWriter) writeChunks(data []byte) (int, error) {
 	if len(data) == 0 {
 		return a.w.Write(data)
 	}
 	written := 0
 	for written < len(data) {
+		if a.abandoned() {
+			return written, io.ErrClosedPipe
+		}
 		chunk := data[written:min(written+writeChunkSize, len(data))]
 		n, err := a.w.Write(chunk)
 		written += n
@@ -125,12 +146,8 @@ func (a *abandonableWriter) loop() {
 
 // Write returns after the frame is written or the writer is closed.
 func (a *abandonableWriter) Write(p []byte) (int, error) {
-	select {
-	case <-a.closed:
+	if a.abandoned() {
 		return 0, io.ErrClosedPipe
-	case <-a.ctx.Done():
-		return 0, io.ErrClosedPipe
-	default:
 	}
 	a.startOnce.Do(func() { go a.loop() })
 	// The goroutine owns its copy: it can outlive an abandoned Write.
