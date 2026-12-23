@@ -22,6 +22,8 @@ Use hashbang routes for console pages and tabs, such as `#!/provider-keys` and `
 
 Keep Access available without a workspace. Use the signed-in account and current organization and team grants from `identity.list` for personal and scope actions.
 
+On Policies, the guardrail card shows the guard settings of each `Inherited` entry and of `Direct` in the `policy.get` response. Show each layer separately, because allowlists of different layers intersect. Show each content rule's ID and action and every tool list entry. Show an empty allowlist as a denial of all tool calls. Show the empty state only when no layer sets a rule or restricts tools. Never render guard rule patterns on this page, including its raw JSON view, because a pattern can contain the text that it matches.
+
 On Providers, **Use preset** opens an editable draft with the canonical ID as its name, the API base URL, the provider key requirement and allowed API paths from `catalog.search`. For manual entries, prefill only the name. Leave self-hosted status to the operator and register credentials separately. Selecting an entry must never save it.
 
 On Configuration, **Declarative workspace YAML** shows every key that `config.get` returns, because `config.preview` and `config.apply` treat the submitted YAML as the complete next configuration. Copy YAML and Preview changes use exactly the shown text, so previewing it without edits reports no changes. Quote every string that YAML could read as another value. Mask only string values under secret-like keys, so that alias, provider and priority names survive.
