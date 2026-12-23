@@ -70,7 +70,7 @@ The control plane serves every public service at `https://sandcrew.api.delino.io
 ### Organization settings messages
 
 - `OrganizationSettings`: `organization_id`, `allowed_runner_profile_ids` (SandRun `DEV_SESSION` runner profile IDs), `pause_delay` (`Duration`), `paused_session_retention` (a `oneof` of `duration` and `unlimited`), `update_time`.
-- `UpdateOrganizationSettings` takes the settings and a field mask with the paths `allowed_runner_profile_ids`, `pause_delay` and `paused_session_retention`. A masked path without a value restores the default. The [control plane contract](servers-sandcrew-api-foundation.md#organization-settings) owns the ranges.
+- `UpdateOrganizationSettings` takes the settings and a field mask with the paths `allowed_runner_profile_ids`, `pause_delay` and `paused_session_retention`. A masked path without a value restores the default. The [control plane contract](servers-sandcrew-api-foundation.md#organization-settings) owns the ranges and the rule that a full-list `allowed_runner_profile_ids` update can keep an ID that SandRun no longer returns.
 - `RunnerProfile` (in `ListRunnerProfilesResponse`): `runner_profile_id`, `name`, `guest_os` (SandRun guest OS as the SandCrew enum `GuestOs`), `vcpu_count`, `memory_mib`, `disk_gib`, `allowed`, `selectable` and `ineligibility` (repeated `ProfileIneligibility`).
 - `Organization` (in `ListOrganizationsResponse`): `organization_id`, `name`, `caller_role` (`Role`).
 - `PausedSessionRetention` is the message of `paused_session_retention`: a `oneof retention` of `duration` (`Duration`) and `unlimited` (`bool`), so that the field mask path `paused_session_retention` replaces the whole value.
