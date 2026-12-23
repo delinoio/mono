@@ -138,6 +138,13 @@ type app struct {
 	// invocation context here to keep the first credential read cancelable.
 	// It is nil until run sets it; invocationContext handles that case.
 	ctx context.Context
+	// onRotationWait is a test checkpoint. The Logto token source calls it
+	// after an invalid_grant refresh rejection and an unchanged credential
+	// reload, immediately before it waits for another process to publish the
+	// rotated refresh token. It is nil in production. Tests use it, instead
+	// of matching diagnostic log text, to act or measure from the start of
+	// that wait.
+	onRotationWait func()
 }
 
 // invocationContext returns the context of the running invocation, or the

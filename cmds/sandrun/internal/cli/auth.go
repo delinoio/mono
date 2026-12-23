@@ -233,6 +233,9 @@ func (a *app) logtoTokenSource(st credstore.Store, creds *credstore.Credentials)
 						// The issuer may reject the spent token before the
 						// other process has published its replacement.
 						a.logger.Debug("SandRun waits for another process to publish the rotated Logto refresh token")
+						if a.onRotationWait != nil {
+							a.onRotationWait()
+						}
 						rotated, adoptErr = awaitRefreshRotation(ctx, st.LoadContext, adopt)
 						if adoptErr != nil {
 							return "", adoptErr
