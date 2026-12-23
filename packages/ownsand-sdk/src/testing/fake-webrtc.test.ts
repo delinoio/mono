@@ -244,3 +244,42 @@ describe("fakeWebRtc send accounting", () => {
     expect(delivered).toBe(1);
   });
 });
+
+describe("fakeWebRtc failWithError", () => {
+  async function openChannel() {
+    const { clock, rtc, connection, channel } = connect({ openDelayMs: 50 });
+    await connection.setRemoteDescription({ type: "answer" });
+    await clock.advance(50);
+    expect(channel.readyState).toBe("open");
+    return { clock, rtc, channel };
+  }
+
+  test("emits error then close for passive listeners", async () => {
+    const { clock, rtc, channel } = await openChannel();
+    const events: string[] = [];
+    channel.addEventListener("error", () => events.push("error"));
+    channel.addEventListener("close", () => events.push("close"));
+
+    rtc.peers[0]!.failWithError();
+    await clock.settle();
+
+    expect(events).toEqual(["error", "close"]);
+    expect(channel.readyState).toBe("closed");
+  });
+
+  test("emits one close when an error listener closes the channel", async () => {
+    const { clock, rtc, channel } = await openChannel();
+    const events: string[] = [];
+    channel.addEventListener("error", () => {
+      events.push("error");
+      channel.close();
+    });
+    channel.addEventListener("close", () => events.push("close"));
+
+    rtc.peers[0]!.failWithError();
+    await clock.settle();
+
+    expect(events).toEqual(["error", "close"]);
+    expect(channel.readyState).toBe("closed");
+  });
+});
