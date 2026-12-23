@@ -860,8 +860,8 @@ func TestStartSubscriptionReplacesCanceledCheckoutAfterDeleteRollback(t *testing
 	f := newFixture(t, env)
 	owner := env.Credit(f.Owner.ID)
 	admin := env.Credit(f.Admin.ID)
-	start := func(client accountsv1connect.CreditServiceClient) (string, error) {
-		resp, err := client.StartSubscription(ctx(), connect.NewRequest(&accountsv1.StartSubscriptionRequest{BillingAccountId: f.AccountID}))
+	start := func(ctx context.Context, client accountsv1connect.CreditServiceClient) (string, error) {
+		resp, err := client.StartSubscription(ctx, connect.NewRequest(&accountsv1.StartSubscriptionRequest{BillingAccountId: f.AccountID}))
 		if err != nil {
 			return "", err
 		}
@@ -870,7 +870,7 @@ func TestStartSubscriptionReplacesCanceledCheckoutAfterDeleteRollback(t *testing
 		}
 		return resp.Msg.GetPaddleTransactionId(), nil
 	}
-	original, err := start(owner)
+	original, err := start(ctx(), owner)
 	if err != nil || original == "" {
 		t.Fatalf("first start = %q, %v", original, err)
 	}
@@ -882,17 +882,35 @@ func TestStartSubscriptionReplacesCanceledCheckoutAfterDeleteRollback(t *testing
 			id  string
 			err error
 		}
-		results := make(chan result, 2)
-		for _, client := range []accountsv1connect.CreditServiceClient{owner, admin} {
-			go func() {
-				id, err := start(client)
-				results <- result{id, err}
-			}()
+		clients := []accountsv1connect.CreditServiceClient{owner, admin}
+		ids := make([]string, len(clients))
+		dones := make([]<-chan error, len(clients))
+		for i, client := range clients {
+			// Each call runs under a fixture-owned context. The deferred stop
+			// cancels it and joins the call, also when waitRowLockWaiters
+			// fails the test. The holder is released by its own cleanup.
+			done, stop := startFixtureRPC(t, lockRPCTimeout, func(ctx context.Context) error {
+				id, err := start(ctx, client)
+				ids[i] = id
+				return err
+			})
+			defer stop()
+			dones[i] = done
 		}
 		waitRowLockWaiters(t, env, 2)
 		release()
 
-		first, second := <-results, <-results
+		var results []result
+		timeout := time.After(lockRPCTimeout)
+		for i, done := range dones {
+			select {
+			case err := <-done:
+				results = append(results, result{ids[i], err})
+			case <-timeout:
+				t.Fatalf("concurrent start %d did not finish within %s after the lock holder committed", i, lockRPCTimeout)
+			}
+		}
+		first, second := results[0], results[1]
 		if first.err != nil || second.err != nil || first.id == "" || first.id != second.id {
 			t.Fatalf("concurrent starts = %+v, %+v, want the same pending checkout", first, second)
 		}
@@ -936,7 +954,7 @@ func TestStartSubscriptionReplacesCanceledCheckoutAfterDeleteRollback(t *testing
 		WHERE billing_account_id = $1 AND paddle_transaction_id IN ($2, $3)`, f.AccountID, original, replacement).Scan(&mappings); err != nil || mappings != 2 {
 		t.Fatalf("checkout mappings = %d, %v, want both original and replacement", mappings, err)
 	}
-	if id, err := start(owner); err != nil || id != replacement {
+	if id, err := start(ctx(), owner); err != nil || id != replacement {
 		t.Fatalf("repeat start = %q, %v, want %q", id, err, replacement)
 	}
 	var creates int
