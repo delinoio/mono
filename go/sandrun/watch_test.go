@@ -96,6 +96,58 @@ func TestWatchQueueContextAtDispatch(t *testing.T) {
 	}
 }
 
+// TestWatchQueueHandlerErrorCancelsStream checks that a handler error ends the
+// stream context by itself. The parent context stays active, so only the
+// cancellation of the child context of the stream can end the request context.
+func TestWatchQueueHandlerErrorCancelsStream(t *testing.T) {
+	message := &sandrunv1.WatchQueueResponse{
+		Event: &sandrunv1.WatchQueueResponse_Request{Request: &sandrunv1.Request{RequestId: "request-1"}},
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	body := newConnectTestBody(t, nil, message)
+	var streamCtx context.Context
+	client, err := New(Options{
+		BaseURL: "http://127.0.0.1:18400",
+		APIKey:  "test-token",
+		HTTPClient: &http.Client{Transport: connectTestTransport(func(req *http.Request) (*http.Response, error) {
+			_ = req.Body.Close()
+			streamCtx = req.Context()
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     http.Header{"Content-Type": {"application/connect+proto"}},
+				Body:       body,
+			}, nil
+		})},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	handlerErr := errors.New("stop after request")
+	events := 0
+	err = client.WatchQueue(ctx, "test-org", func(QueueEvent) error {
+		events++
+		return handlerErr
+	})
+	if err != handlerErr || events != 1 {
+		t.Errorf("WatchQueue returned %v with %d events, want the original handler error and one event", err, events)
+	}
+	if !body.closed {
+		t.Error("response body was not closed")
+	}
+	if streamCtx == nil {
+		t.Fatal("transport did not receive a request")
+	}
+	if got := streamCtx.Err(); got != context.Canceled {
+		t.Errorf("stream context error = %v, want %v", got, context.Canceled)
+	}
+	if got := ctx.Err(); got != nil {
+		t.Errorf("parent context error = %v, want nil", got)
+	}
+}
+
 // TestWatchQueueEndedContext checks that a context that ended before the call
 // neither calls the token source, sends a request nor dispatches an event.
 func TestWatchQueueEndedContext(t *testing.T) {
