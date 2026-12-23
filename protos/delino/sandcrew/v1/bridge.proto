@@ -265,6 +265,9 @@ message ResourceLink {
   string title = 3;
   string description = 4;
   string mime_type = 5;
+  // Size of the linked resource in bytes (ACP `size`). Unset when the agent
+  // sends no size, which is not a size of 0. As a mirrored ACP field, it has
+  // no unit suffix.
   optional int64 size = 6;
 }
 
