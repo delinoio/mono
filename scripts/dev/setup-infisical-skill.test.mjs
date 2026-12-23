@@ -28,6 +28,7 @@ const LinkedProjectId = "11111111-1111-4111-8111-111111111111";
 const LinkedOrganizationId = "22222222-2222-4222-8222-222222222222";
 const ForeignProjectId = "99999999-9999-4999-8999-999999999999";
 const ForeignToken = "foreign-token-do-not-use";
+const OrgListDiagnostic = "error: organization lookup failed";
 const SelectorNames = [
   "INFISICAL_TOKEN",
   "INFISICAL_UNIVERSAL_AUTH_ACCESS_TOKEN",
@@ -99,7 +100,18 @@ case "$1 $2 $3" in
     echo '{"id":"'"$4"'","name":"Dev Project","slug":"dev-project","type":"secret-manager","orgId":"${LinkedOrganizationId}"}'
     ;;
   "org list "*)
-    printf '*\tDev Org\tdev-org\t${LinkedOrganizationId}\n \tOther Org\tother-org\t${ForeignProjectId}\n'
+    case "\${ORG_LIST_ROWS-all}" in
+      all)
+        printf '*\tDev Org\tdev-org\t${LinkedOrganizationId}\n \tOther Org\tother-org\t${ForeignProjectId}\n'
+        ;;
+      unmatched)
+        printf '*\tOther Org\tother-org\t${ForeignProjectId}\n'
+        ;;
+    esac
+    if [ -n "$ORG_LIST_STATUS" ]; then
+      echo "${OrgListDiagnostic}" >&2
+      exit "$ORG_LIST_STATUS"
+    fi
     ;;
   *)
     echo '[{"key":"B_NAME","value":"${SecretValue}"},{"key":"A_NAME","value":"${SecretValue}"}]'
@@ -220,6 +232,47 @@ test(
       assert.ok(
         recorded[0].includes(`projects get ${LinkedProjectId}`),
         recorded[0],
+      );
+    });
+  },
+);
+
+for (const [name, rows] of [
+  ["no rows", "none"],
+  ["a matching row", "all"],
+]) {
+  test(
+    `target block fails without a target when org list fails after ${name}`,
+    posixOnly,
+    () => {
+      withCheckout(({ dir, env }) => {
+        const result = spawnSync("sh", ["-c", targetCommand()], {
+          encoding: "utf8",
+          cwd: dir,
+          env: { ...env, ORG_LIST_ROWS: rows, ORG_LIST_STATUS: "7" },
+        });
+        assert.notEqual(result.status, 0, result.stdout);
+        assert.equal(result.stdout, "");
+        assert.ok(result.stderr.includes(OrgListDiagnostic), result.stderr);
+      });
+    },
+  );
+}
+
+test(
+  "target block reports an unknown organization when no row matches",
+  posixOnly,
+  () => {
+    withCheckout(({ dir, env }) => {
+      const result = spawnSync("sh", ["-c", targetCommand()], {
+        encoding: "utf8",
+        cwd: dir,
+        env: { ...env, ORG_LIST_ROWS: "unmatched" },
+      });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(
+        result.stdout,
+        "project: Dev Project\norganization: unknown\nenvironment: dev\n",
       );
     });
   },
