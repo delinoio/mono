@@ -818,7 +818,10 @@ func (op *writeOp) send(ctx context.Context, req *ownsandv1.WriteFileRequest) (*
 			return nil, cerr
 		}
 		if rec.expired() {
-			return nil, op.dpErr(rec.err())
+			// The back-off woke after the window ended. The raw last failure
+			// can wrap context.DeadlineExceeded, which dpErr would take for
+			// a cancellation by the caller.
+			return nil, op.dpErr(rec.deadlineErr())
 		}
 	}
 }
