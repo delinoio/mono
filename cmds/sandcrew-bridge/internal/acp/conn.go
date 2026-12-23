@@ -424,11 +424,15 @@ func (c *Conn) dispatch(line []byte, sequence Sequence) {
 		c.handler.HandleMalformed(errors.New("acp: message without jsonrpc 2.0"))
 		return
 	}
+	// A method message with an ID member is a request, also when the ID is
+	// null; only a message without the member is a notification. hasID is
+	// narrower: a null ID never names a call of this connection.
+	isRequest := m.Method != "" && len(m.ID) > 0
 	hasID := len(m.ID) > 0 && string(m.ID) != "null"
-	if m.Method != "" && hasID && !validRequestID(m.ID) {
-		// JSON-RPC allows only string and number IDs. Reject the message
-		// without running a handler so the reply cannot echo an object,
-		// array or boolean ID.
+	if isRequest && !validRequestID(m.ID) {
+		// JSON-RPC allows only string, number and null IDs. Reject the
+		// message without running a handler so the reply cannot echo an
+		// object, array or boolean ID.
 		c.handler.HandleMalformed(fmt.Errorf("acp: request id has invalid type %s", jsonTypeName(m.ID)))
 		return
 	}
@@ -446,7 +450,7 @@ func (c *Conn) dispatch(line []byte, sequence Sequence) {
 		return
 	}
 	switch {
-	case m.Method != "" && hasID:
+	case isRequest:
 		ctx := c.ctx
 		if admitter, ok := c.handler.(RequestAdmitter); ok {
 			ctx = admitter.AdmitRequest(ctx, m.Method)
@@ -461,9 +465,12 @@ func (c *Conn) dispatch(line []byte, sequence Sequence) {
 	}
 }
 
-// validRequestID reports whether a present, non-null raw ID is a JSON string or
-// number.
+// validRequestID reports whether a present raw ID is a JSON string, number or
+// null.
 func validRequestID(id json.RawMessage) bool {
+	if string(id) == "null" {
+		return true
+	}
 	switch first := bytes.TrimSpace(id)[0]; {
 	case first == '"', first == '-', first >= '0' && first <= '9':
 		return true
