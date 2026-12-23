@@ -226,9 +226,6 @@ func (s *Service) claimExportVerifyJobs(ctx context.Context, period *lease.Perio
 		chunk, due, err := s.claimExportVerifyChunk(ctx, period, now, limit)
 		jobs = append(jobs, chunk...)
 		if err != nil {
-			if errors.Is(err, errExportVerifyLeaseEnded) {
-				return nil, err
-			}
 			return jobs, err
 		}
 		claimed += due
