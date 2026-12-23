@@ -154,7 +154,42 @@ func postCheckoutWebhook(t *testing.T, env *testenv.Env, body []byte) {
 	}
 }
 
+// overlapSlack is extra time on top of the phase budgets of an overlap
+// fixture. It covers work that no phase budget names: the request setup, the
+// holder commit round trip and the scheduling of the delivery goroutines.
+const overlapSlack = 5 * time.Second
+
+// overlapBudgets are the time limits of one overlap fixture run.
+type overlapBudgets struct {
+	// observation bounds each of the two lock observations.
+	observation time.Duration
+	// completion bounds the wait for each delivery after the gate release.
+	completion time.Duration
+}
+
+// defaultOverlapBudgets are the limits of the checkout webhook tests.
+var defaultOverlapBudgets = overlapBudgets{observation: lockObservationTimeout, completion: lockObservationTimeout}
+
+// deliveryTimeout is the HTTP timeout of the first delivery. That delivery
+// starts before both lock observations and returns only after the gate
+// release, so its budget covers both observations and the completion window.
+// A shorter budget lets the delivery expire while the fixture still waits for
+// it, which is a fixture failure and not a product failure. The budget stays
+// bounded, so a stalled delivery still fails.
+func (b overlapBudgets) deliveryTimeout() time.Duration {
+	return 2*b.observation + b.completion + overlapSlack
+}
+
 func overlapCheckoutWebhooks(t *testing.T, env *testenv.Env, first, second []byte) {
+	t.Helper()
+	overlapCheckoutWebhooksWithin(t, env, first, second, defaultOverlapBudgets, nil)
+}
+
+// overlapCheckoutWebhooksWithin is overlapCheckoutWebhooks with explicit
+// budgets. beforeRelease, when it is not nil, runs after both lock
+// observations and before the gate release, so that a test can make the
+// phases use their budgets.
+func overlapCheckoutWebhooksWithin(t *testing.T, env *testenv.Env, first, second []byte, budgets overlapBudgets, beforeRelease func()) {
 	t.Helper()
 	// Hold the first delivery after its status work but before commit. The
 	// second delivery must wait before looking up subscription ownership.
@@ -174,7 +209,7 @@ func overlapCheckoutWebhooks(t *testing.T, env *testenv.Env, first, second []byt
 		go func() {
 			// Report through the channel: FailNow is not allowed off the test goroutine.
 			sig := paddle.SignatureHeaderValue(testenv.PaddleWebhookSecret, env.Clock.Now(), body)
-			code, err := env.PostWebhookStatus(body, sig)
+			code, err := env.PostWebhookStatusWithin(body, sig, budgets.deliveryTimeout())
 			done <- webhookResult{code: code, err: err}
 		}()
 		return done
@@ -184,7 +219,7 @@ func overlapCheckoutWebhooks(t *testing.T, env *testenv.Env, first, second []byt
 	waitForWaiters := func(lockName, query string, deliveries ...<-chan webhookResult) {
 		t.Helper()
 		observation := fmt.Sprintf("observe %s waiters (expected 1)", lockName)
-		err := observeLockWaiters(env.DB.Pool, lockObservationTimeout, observation, query, func(waiting int) (bool, error) {
+		err := observeLockWaiters(env.DB.Pool, budgets.observation, observation, query, func(waiting int) (bool, error) {
 			for _, done := range deliveries {
 				select {
 				case res := <-done:
@@ -207,6 +242,9 @@ func overlapCheckoutWebhooks(t *testing.T, env *testenv.Env, first, second []byt
 	waitForWaiters("webhook commit gate", waitingAt+`'UPDATE paddle_events%'`, firstDone)
 	secondDone := deliver(second)
 	waitForWaiters("Paddle subscription lock", waitingAt+`'%paddle_subscription:%'`, firstDone, secondDone)
+	if beforeRelease != nil {
+		beforeRelease()
+	}
 	if err := holder.Commit(ctx()); err != nil {
 		t.Fatal(err)
 	}
@@ -219,9 +257,75 @@ func overlapCheckoutWebhooks(t *testing.T, env *testenv.Env, first, second []byt
 			if res.code != http.StatusOK {
 				t.Fatalf("overlapping webhook status = %d; want 200", res.code)
 			}
-		case <-time.After(lockObservationTimeout):
+		case <-time.After(budgets.completion):
 			t.Fatal("overlapping webhook did not complete after releasing the commit gate")
 		}
+	}
+}
+
+func TestOverlapBudgetsCoverEveryFixturePhase(t *testing.T) {
+	t.Parallel()
+	b := defaultOverlapBudgets
+	// The first delivery starts before both observations and ends after the
+	// release, so its timeout must outlast every wait of the fixture.
+	if got, min := b.deliveryTimeout(), 2*b.observation+b.completion; got <= min {
+		t.Fatalf("delivery timeout = %v; want more than the two observations and the completion window (%v)", got, min)
+	}
+	if got := b.deliveryTimeout(); got > 5*time.Minute {
+		t.Fatalf("delivery timeout = %v; want a bounded budget", got)
+	}
+}
+
+// TestOverlapCheckoutWebhooksOutlastSlowObservations proves that the first
+// delivery stays alive for the whole fixture. Short budgets keep the test
+// fast, and the pause before the release stands for observations that used
+// most of their budgets: the first delivery then runs longer than one
+// observation plus the completion window, which a delivery timeout of the
+// observation budget alone could not cover.
+func TestOverlapCheckoutWebhooksOutlastSlowObservations(t *testing.T) {
+	t.Parallel()
+	budgets := overlapBudgets{observation: 2 * time.Second, completion: 2 * time.Second}
+	for _, cancellationFirst := range []bool{false, true} {
+		name := "binding-first"
+		if cancellationFirst {
+			name = "cancellation-first"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			env := testenv.New(t, testenv.WithMinPoolConns(stagedRequestConns))
+			owner := newPerson(env, "owner")
+			accountID := createAccount(t, owner, "Checkout").GetBillingAccountId()
+			org := newOrg(t)
+			link(t, env, accountID, org, owner.ID, "Checkout organization")
+			resp, err := env.Credit(owner.ID).StartSubscription(ctx(), connect.NewRequest(&accountsv1.StartSubscriptionRequest{
+				BillingAccountId: accountID,
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			transactionID := resp.Msg.GetPaddleTransactionId()
+			subscriptionID := env.Paddle.NewID("sub")
+			createdAt := env.Clock.Now().Truncate(time.Millisecond)
+			cancellation := paddletest.Event("evt_slow_cancel", "subscription.canceled", createdAt.Add(time.Minute), map[string]any{
+				"id": subscriptionID, "status": paddle.SubscriptionStatusCanceled,
+			})
+			creation := paddletest.Event("evt_slow_create", "subscription.created", createdAt, map[string]any{
+				"id": subscriptionID, "status": paddle.SubscriptionStatusActive,
+				"transaction_id": transactionID, "updated_at": createdAt,
+			})
+			first, second := creation, cancellation
+			if cancellationFirst {
+				first, second = cancellation, creation
+			}
+			started := time.Now()
+			overlapCheckoutWebhooksWithin(t, env, first, second, budgets, func() {
+				time.Sleep(budgets.observation + budgets.completion/2)
+			})
+			// The delivery ran longer than a timeout of one observation budget.
+			if elapsed := time.Since(started); elapsed <= budgets.observation {
+				t.Fatalf("fixture took %v; want it to outlast one observation budget (%v)", elapsed, budgets.observation)
+			}
+		})
 	}
 }
 
