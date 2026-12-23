@@ -8,7 +8,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"net"
-	"strings"
 	"sync"
 	"sync/atomic"
 
@@ -42,8 +41,9 @@ const (
 	// running the COMMIT, so a COMMIT that waits (for example in a deferred
 	// trigger that waits for a lock) stays in progress after the client has
 	// failed, and the transaction commits when the wait ends. The fault also
-	// discards the cancel request that pgx sends when it closes a failed
-	// connection, as a client whose network failed could not deliver it.
+	// discards the cancel request that pgx sends when it closes the dropped
+	// connection, as a client whose network failed could not deliver it. The
+	// cancel requests of other connections reach PostgreSQL.
 	CommitFaultDropAfterSend
 )
 
@@ -56,9 +56,9 @@ type CommitFault struct {
 	marker []byte
 	mode   atomic.Int32
 	fired  atomic.Int32
-	// swallowCancel makes connections discard cancel requests; see
-	// CommitFaultDropAfterSend.
-	swallowCancel atomic.Bool
+	// discarded holds, as string keys, the CancelRequest messages of the
+	// connections that CommitFaultDropAfterSend dropped; see unixCancelConn.
+	discarded sync.Map
 }
 
 // NewCommitFault returns a disarmed fault for transactions whose server
@@ -92,6 +92,19 @@ func (f *CommitFault) Install(cfg *pgxpool.Config) {
 		return &faultConn{Conn: conn, f: f}, nil
 	}
 
+	// A CancelRequest message names a backend by its PID and secret key, which
+	// pgx learns during the startup, so read them after it.
+	prevConnected := cfg.ConnConfig.AfterConnect
+	cfg.ConnConfig.AfterConnect = func(ctx context.Context, pc *pgconn.PgConn) error {
+		if c, ok := pc.Conn().(*faultConn); ok {
+			c.identify(pc.PID(), pc.SecretKey())
+		}
+		if prevConnected != nil {
+			return prevConnected(ctx, pc)
+		}
+		return nil
+	}
+
 	// pgx opens the connection of a cancel request with DialFunc and never calls
 	// AfterNetConnect for it, so DialFunc is the place to discard cancel
 	// requests; see CommitFaultDropAfterSend.
@@ -101,11 +114,8 @@ func (f *CommitFault) Install(cfg *pgxpool.Config) {
 		dial = dialer.DialContext
 	}
 	cfg.ConnConfig.DialFunc = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		if real, ok := strings.CutPrefix(network, cancelNetworkPrefix); ok {
-			if f.swallowCancel.Load() {
-				return nil, errCancelDiscarded
-			}
-			network = real
+		if network == discardedCancelNetwork {
+			return nil, errCancelDiscarded
 		}
 		c, err := dial(ctx, network, addr)
 		if err != nil {
@@ -126,33 +136,39 @@ func (f *CommitFault) Install(cfg *pgxpool.Config) {
 // connection.
 var errCancelDiscarded = errors.New("dbtest: cancel request discarded by the commit fault")
 
-// cancelNetworkPrefix marks the network of a cancel request dial. pgx dials a
-// cancel request to the network and address that RemoteAddr of the failed
-// connection returns. TLS hides the cancel request message from the connection
-// that DialFunc returns, so faultConn.RemoteAddr adds this prefix to the
-// network (except for Unix sockets), and the DialFunc of Install removes it.
-const cancelNetworkPrefix = "commit-fault-cancel:"
+// discardedCancelNetwork is the network of a cancel request that the fault
+// discards. pgx dials a cancel request to the network and address that
+// RemoteAddr of the failed connection returns. TLS hides the cancel request
+// message from the connection that DialFunc returns, so faultConn.RemoteAddr
+// of a dropped connection returns this network (except for Unix sockets), and
+// the DialFunc of Install refuses it.
+const discardedCancelNetwork = "commit-fault-discarded-cancel"
 
-// cancelAddr is the remote address of a faultConn. It marks dials that pgx
-// makes for a cancel request.
-type cancelAddr struct{ net.Addr }
+// discardedCancelAddr is the remote address of a dropped faultConn.
+type discardedCancelAddr struct{ net.Addr }
 
-func (a cancelAddr) Network() string { return cancelNetworkPrefix + a.Addr.Network() }
+func (discardedCancelAddr) Network() string { return discardedCancelNetwork }
 
-// cancelRequestPrefix starts the 16-byte CancelRequest message: its length and
-// the request code 80877102.
-var cancelRequestPrefix = []byte{0, 0, 0, 16, 0x04, 0xd2, 0x16, 0x2e}
+// cancelRequest returns the CancelRequest message that pgx sends for the
+// backend with pid and secretKey: the message length, the request code
+// 80877102, the PID and the key, whose length depends on the protocol version.
+func cancelRequest(pid uint32, secretKey []byte) []byte {
+	msg := binary.BigEndian.AppendUint32(nil, uint32(12+len(secretKey)))
+	msg = binary.BigEndian.AppendUint32(msg, 80877102)
+	msg = binary.BigEndian.AppendUint32(msg, pid)
+	return append(msg, secretKey...)
+}
 
-// unixCancelConn discards a cancel request that arrives on a Unix socket, where
-// the message is plaintext and pgx dials with the same network as for the main
-// connection.
+// unixCancelConn discards the cancel request of a dropped connection that
+// arrives on a Unix socket, where the message is plaintext and pgx dials with
+// the same network as for the main connection.
 type unixCancelConn struct {
 	net.Conn
 	f *CommitFault
 }
 
 func (c *unixCancelConn) Write(p []byte) (int, error) {
-	if c.f.swallowCancel.Load() && bytes.HasPrefix(p, cancelRequestPrefix) {
+	if _, ok := c.f.discarded.Load(string(p)); ok {
 		// A cancel request arrives on its own connection; pretend that it was sent.
 		_ = c.Conn.Close()
 		return len(p), nil
@@ -239,6 +255,10 @@ type faultConn struct {
 	net.Conn
 	f *CommitFault
 
+	// cancelDiscarded is set when CommitFaultDropAfterSend drops the
+	// connection; RemoteAddr reads it from the goroutine that cancels.
+	cancelDiscarded atomic.Bool
+
 	mu sync.Mutex
 	// The fields below are guarded by mu. The states of a connection are:
 	//
@@ -266,16 +286,34 @@ type faultConn struct {
 	draining *commitReply
 	released []byte // reply bytes that Read returns to the client before it reads more
 	dropped  bool
+
+	cancelRequest []byte // the CancelRequest message of this connection
 }
 
-// RemoteAddr marks the address so that the DialFunc of Install recognizes the
-// dial of a cancel request; see cancelNetworkPrefix.
+// identify records the cancel request that pgx sends for this connection.
+func (c *faultConn) identify(pid uint32, secretKey []byte) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.cancelRequest = cancelRequest(pid, secretKey)
+}
+
+// discardCancel makes the fault discard the cancel request of this connection.
+// The caller holds mu.
+func (c *faultConn) discardCancel() {
+	c.cancelDiscarded.Store(true)
+	if len(c.cancelRequest) > 0 {
+		c.f.discarded.Store(string(c.cancelRequest), struct{}{})
+	}
+}
+
+// RemoteAddr marks the address of a connection whose cancel request the fault
+// discards; see discardedCancelNetwork.
 func (c *faultConn) RemoteAddr() net.Addr {
 	addr := c.Conn.RemoteAddr()
-	if addr == nil || addr.Network() == "unix" {
+	if addr == nil || addr.Network() == "unix" || !c.cancelDiscarded.Load() {
 		return addr
 	}
-	return cancelAddr{addr}
+	return discardedCancelAddr{addr}
 }
 
 func (c *faultConn) Write(p []byte) (int, error) {
@@ -293,7 +331,9 @@ func (c *faultConn) Write(p []byte) (int, error) {
 				switch mode {
 				case CommitFaultDropAfterSend:
 					c.f.fired.Add(1)
-					c.f.swallowCancel.Store(true)
+					// Before the close: pgx sends its cancel request as soon
+					// as it sees the failure.
+					c.discardCancel()
 					c.dropped = true
 					c.mu.Unlock()
 					n, err := c.Conn.Write(p)
