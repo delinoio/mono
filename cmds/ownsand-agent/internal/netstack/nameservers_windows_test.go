@@ -115,3 +115,40 @@ func TestAdapterNameserversSkipsUnusableAdapters(t *testing.T) {
 		t.Errorf("servers = %q, want none", got)
 	}
 }
+
+// No server of the deprecated site-local range fec0::/10 is used, and the
+// servers around it keep their endpoints and order.
+func TestAdapterNameserversSiteLocal(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name    string
+		servers []dnsAddress
+		want    []string
+	}{
+		{name: "start of the range", servers: []dnsAddress{{ip: "fec0::"}, {ip: "fec0::1"}}},
+		{
+			name: "Windows default anycast",
+			servers: []dnsAddress{
+				{ip: "fec0:0:0:ffff::1"}, {ip: "fec0:0:0:ffff::2"}, {ip: "fec0:0:0:ffff::3"},
+			},
+		},
+		{name: "outside fec0::/16", servers: []dnsAddress{{ip: "fec1::1"}, {ip: "fed0::1"}, {ip: "feff::1"}}},
+		{name: "end of the range", servers: []dnsAddress{{ip: "feff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"}}},
+		{
+			name: "mixed list",
+			servers: []dnsAddress{
+				{ip: "fed0::1"}, {ip: "192.0.2.1"}, {ip: "fe80::1", scope: 7}, {ip: "feff::1"},
+				{ip: "febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff", scope: 7}, {ip: "2001:db8::1"}, {ip: "fd00::1"},
+			},
+			want: []string{
+				"192.0.2.1:53", "[fe80::1%7]:53", "[febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff%7]:53",
+				"[2001:db8::1]:53", "[fd00::1]:53",
+			},
+		},
+	} {
+		got := adapterNameservers(testAdapter(9, c.servers...))
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: servers = %q, want %q", c.name, got, c.want)
+		}
+	}
+}

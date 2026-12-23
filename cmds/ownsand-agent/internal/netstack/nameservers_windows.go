@@ -20,7 +20,8 @@ var hostNameservers = windowsNameservers
 // selects the servers by the rules of the Go resolver on Windows, so that the
 // typed lookups and the forwarded record types use the same servers, and it
 // returns nothing when the adapter table cannot be read. Unlike the Go
-// resolver, it keeps the interface of an IPv6 link-local server.
+// resolver, it keeps the interface of an IPv6 link-local server and excludes
+// all of fec0::/10, of which the Go resolver excludes fec0::/16 only.
 func windowsNameservers() []string {
 	var buf []byte
 	size := uint32(15000) // the recommended initial size
@@ -52,9 +53,10 @@ func adapterNameservers(first *windows.IpAdapterAddresses) []string {
 			if ip == nil {
 				continue
 			}
-			if ip.To4() == nil && ip[0] == 0xfe && ip[1] == 0xc0 {
-				// fec0::/10 are the deprecated site-local anycast addresses
-				// that Windows sets when no IPv6 DNS server is configured.
+			if ip.To4() == nil && ip[0] == 0xfe && ip[1]&0xc0 == 0xc0 {
+				// fec0::/10 is the deprecated site-local range (RFC 3879).
+				// Windows sets anycast addresses of it as the DNS servers
+				// when no IPv6 DNS server is configured.
 				continue
 			}
 			server := net.JoinHostPort(nameserverHost(ip, &dns.Address, aa.Ipv6IfIndex), "53")
