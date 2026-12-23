@@ -345,13 +345,28 @@ export function checkGoModules(repo) {
     );
 }
 
+// A TOML string (multi-line forms first) or a comment. Matching both in one
+// pass keeps a `#` inside a string from starting a comment, and a quote or
+// bracket inside a comment from being read as TOML.
+const TomlStringOrComment =
+  /("""(?:\\[\s\S]|[^\\])*?"""(?!")|'''[\s\S]*?'''(?!')|"(?:\\.|[^"\\\n])*"|'[^'\n]*')|#.*/g;
+
+// The manifest without its TOML comments, so that the Cargo checks below read
+// only active TOML.
+function stripTomlComments(text) {
+  return text.replace(TomlStringOrComment, (_, string) => string ?? "");
+}
+
 // Reads the `members` array of the `[workspace]` table of a Cargo manifest.
-export function cargoWorkspaceMembers(text) {
+export function cargoWorkspaceMembers(manifest) {
+  const text = stripTomlComments(manifest);
   const table = /^\[workspace\]\s*$([\s\S]*?)(?=^\[|(?![\s\S]))/m.exec(text);
   if (!table) return null;
   const members = /^members\s*=\s*\[([\s\S]*?)\]/m.exec(table[1]);
   if (!members) return [];
-  return [...members[1].matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+  return [...members[1].matchAll(/"([^"]+)"|'([^']+)'/g)].map(
+    (match) => match[1] ?? match[2],
+  );
 }
 
 export function checkCargoWorkspace(repo) {
@@ -360,7 +375,7 @@ export function checkCargoWorkspace(repo) {
   const problems = [];
   for (const path of repo.files) {
     if (!path.endsWith("/Cargo.toml")) continue;
-    const text = repo.read(path);
+    const text = stripTomlComments(repo.read(path));
     const directory = posix.dirname(path);
     if (/^\[workspace\]\s*$/m.test(text)) {
       problems.push(
