@@ -23,7 +23,7 @@ import {
 } from "@delino/sandrun-protos/v1/work_pb";
 import { useMemo, useState } from "react";
 import {
-  invalidateOrganizationAudit,
+  refreshAuditEventsAfterWrite,
   invalidateServices,
   PAGE_SIZE,
 } from "../api.ts";
@@ -142,7 +142,7 @@ export function RunnersPage() {
       );
       await Promise.all([
         invalidateServices(queryClient, WorkService, DevSessionService),
-        invalidateOrganizationAudit(queryClient, organizationId, transport),
+        refreshAuditEventsAfterWrite(queryClient, transport, organizationId),
       ]);
     },
   });
