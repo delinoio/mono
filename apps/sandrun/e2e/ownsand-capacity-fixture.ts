@@ -58,7 +58,7 @@ export function ownSandCapacityFixture(base: Transport) {
   let holdReads = false;
   // Models OwnSand rejecting the stored API key: the next Acme capacity read
   // fails with `failed_precondition` and, as the service does, marks the link
-  // invalid from then on.
+  // invalid until the key is replaced.
   let rejectKey = false;
   let linkInvalid = false;
   const capacityReads = { replacement: 0, acme: 0 };
@@ -95,6 +95,13 @@ export function ownSandCapacityFixture(base: Transport) {
           ownsandLinkId = uuidV7();
         }
         ownsandOrganizationId = request.ownsandOrganizationId;
+        // Replacing the key of an invalid link makes it active again. A
+        // rejection that no capacity read has met yet stays armed, because the
+        // rejected-key scenario replaces the key before that read.
+        if (linkInvalid) {
+          linkInvalid = false;
+          rejectKey = false;
+        }
         return {};
       },
       removeOwnSandLink() {
