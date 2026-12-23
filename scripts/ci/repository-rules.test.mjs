@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { isolateGitEnvironment } from "./git-fixture-env.mjs";
 import {
   cargoWorkspaceMembers,
+  checkCargoWorkspace,
   checkNonEnglishComments,
   goImports,
   LfsThresholdBytes,
@@ -197,6 +198,93 @@ test("Cargo crates must be explicit root workspace members", (t) => {
   ]);
 });
 
+// TOML comments and literal strings in the Cargo workspace check.
+
+// The paths that the Cargo check reports for a repository of these manifests.
+function reported(manifests) {
+  const files = Object.keys(manifests);
+  return checkCargoWorkspace({
+    files,
+    tracked: new Set(files),
+    read: (path) => manifests[path],
+  }).map(({ path }) => path);
+}
+
+const crate = '[package]\nname = "a"\n';
+
+test("comments in the members array are not TOML", () => {
+  for (const [members, expected] of [
+    ['"a",\n  # "b",', ["a"]],
+    ['"a", # a ]\n  "b",', ["a", "b"]],
+    ['"a", # "legacy"\n  "b",', ["a", "b"]],
+    ['"a", # it\'s \'c\'\n  "b",', ["a", "b"]],
+  ]) {
+    assert.deepEqual(
+      cargoWorkspaceMembers(`[workspace]\nmembers = [\n  ${members}\n]\n`),
+      expected,
+      members,
+    );
+  }
+});
+
+test("a commented member entry does not make its crate a member", () => {
+  assert.deepEqual(
+    reported({
+      "Cargo.toml":
+        '[workspace]\nmembers = [\n  "a",\n  # "b",\n  # "ghost",\n]\n',
+      "a/Cargo.toml": crate,
+      "b/Cargo.toml": crate,
+    }),
+    ["b/Cargo.toml"],
+  );
+});
+
+test("a commented header and literal strings keep explicit membership", () => {
+  assert.deepEqual(
+    reported({
+      "Cargo.toml": "[workspace] # root\nmembers = ['a', \"b\"] # all\n",
+      "a/Cargo.toml": crate,
+      "b/Cargo.toml": crate,
+    }),
+    [],
+  );
+});
+
+test("a commented header in a crate manifest is still a header", () => {
+  assert.deepEqual(
+    reported({
+      "Cargo.toml": '[workspace]\nmembers = ["a"]\n',
+      "a/Cargo.toml": `${crate}\n[workspace] # nested\n`,
+      "b/Cargo.toml": "[package] # unlisted\n",
+    }),
+    ["a/Cargo.toml", "b/Cargo.toml"],
+  );
+});
+
+test("a # inside a string does not start a comment", () => {
+  for (const value of [
+    '"C#"',
+    "'C#'",
+    '"a \\" # b"',
+    '"""\n# """ ',
+    "'''\n# ''' ",
+    '"""a """"',
+    "'''a ''''",
+  ]) {
+    assert.deepEqual(
+      cargoWorkspaceMembers(
+        `[workspace]\nx = [${value}, """y""", '''z''']\nmembers = ["a"]\n`,
+      ),
+      ["a"],
+      value,
+    );
+  }
+  assert.deepEqual(
+    cargoWorkspaceMembers("[workspace]\nmembers = [\"a#b\", 'c#d']\n"),
+    ["a#b", "c#d"],
+  );
+});
+
 test("docs must be catalogued, well named and register every component", (t) => {
   const root = fixture(t, {
     "docs/notes.md": "# Notes\n",
@@ -268,6 +356,66 @@ test("Markdown links must resolve to a file and heading", (t) => {
     `${RuleKind.MarkdownLink} AGENTS.md`,
     `${RuleKind.MarkdownLink} AGENTS.md`,
   ]);
+});
+
+test("headings inside backtick and tilde code fences are not anchors", () => {
+  for (const [markdown, expected] of [
+    ["~~~md\n## In\n~~~\n## Out\n", ["out"]],
+    ["```md\n## In\n```\n## Out\n", ["out"]],
+    ["~~~~\n~~~\n## In\n~~~~~\n## Out\n", ["out"]],
+    ["````\n```\n## In\n````\n## Out\n", ["out"]],
+    ["~~~\n```\n~~~ x\n## In\n~~~\n## Out\n", ["out"]],
+    ["~~~ `a`\n## In\n~~~\n## Out\n", ["out"]],
+    ["  ~~~\n## In\n   ~~~  \n## Out\n", ["out"]],
+    ["~~~\n## In\n", []],
+    ["~~~\r\n## In\r\n~~~\r\n## Out\r\n", ["out"]],
+    ["```a``` b\n## Out\n", ["out"]],
+    ["- ~~~\n  x\n  ~~~\n## Out\n", ["out"]],
+    ['1. a\n\n    ~~~\n    <a name="in"></a>\n    ~~~\n## Out\n', ["out"]],
+    ["    ```\n## Out\n", ["out"]],
+    ['> ~~~\n> <a name="in"></a>\n> ~~~\n## Out\n', ["out"]],
+    ["> ~~~\n## Out\n", ["out"]],
+    ['~~~\n> ~~~\n<a name="in"></a>\n~~~\n## Out\n', ["out"]],
+    // An unclosed fence ends with its list item.
+    ["- ```\n  example\n\n## Out\n", ["out"]],
+    ["10. ~~~\n    x\n## Out\n", ["out"]],
+    ["- item\n\n  ```\n  code\n## Out\n", ["out"]],
+    ['- ~~~\n\n  <a name="in"></a>\n## Out\n', ["out"]],
+    ["- item\nlazy\n  ~~~\n## Out\n", ["out"]],
+    ["- - -\n  ~~~\n## In\n", []],
+    // An item without content ends at a blank line.
+    ["- \n\n  ~~~\n## In\n", []],
+    // A setext underline ends the paragraph before indented code.
+    ['Title\n-\n    <a name="in"></a>\n## Out\n', ["out"]],
+    // List items and blockquotes nest in either order.
+    ['- > ```html\n  > <a name="in"></a>\n  > ```\n## Out\n', ["out"]],
+    ['> - > ~~~\n>   > <a name="in"></a>\n## Out\n', ["out"]],
+    ['- a\n\n      <a name="in"></a>\n## Out\n', ["out"]],
+    // A fence-like line in raw HTML opens nothing.
+    ["<pre>\n~~~\n</pre>\n\n## Out\n", ["out"]],
+    ["<!--\n```\n## In\n```\n-->\n## Out\n", ["out"]],
+    ["- <!--\n  ~~~\n## Out\n", ["out"]],
+    ["<!-- a -->\n~~~\n## In\n~~~\n## Out\n", ["out"]],
+    ['<div>\n~~~\n<a name="kept"></a>\n\n## Out\n', ["out", "kept"]],
+    ["<x-y>\n~~~\n\n## Out\n", ["out"]],
+    ["text\n<x-y>\n~~~\n## In\n", []],
+  ]) {
+    assert.deepEqual([...markdownAnchors(markdown)], expected, markdown);
+  }
+});
+
+test("a heading link needs a heading outside tilde code fences", (t) => {
+  for (const [body, expected] of [
+    ["~~~md\n## Missing\n~~~\n", [`${RuleKind.MarkdownLink} AGENTS.md`]],
+    ["```md\n## Missing\n```\n", [`${RuleKind.MarkdownLink} AGENTS.md`]],
+    ["~~~md\n## Example\n~~~\n\n## Missing\n", []],
+  ]) {
+    const root = fixture(t, {
+      "AGENTS.md": "# Root\n\n[x](docs/README.md#missing)\n",
+      "docs/README.md": `${baseFiles["docs/README.md"]}\n${body}`,
+    });
+    assert.deepEqual(rulesOf(root), expected, body);
+  }
 });
 
 test("root-relative Markdown links resolve from the repository root", (t) => {
