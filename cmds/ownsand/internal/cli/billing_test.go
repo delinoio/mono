@@ -353,6 +353,27 @@ func TestBillingStatus(t *testing.T) {
 			if err := json.Unmarshal([]byte(res.stdout), &out); err != nil {
 				t.Fatalf("%v: %q", err, res.stdout)
 			}
+			// Decode the status again as raw fields to tell an absent
+			// billing_account_id key from an empty value. Only the linked
+			// organization owner receives it.
+			var statusFields struct {
+				Status map[string]json.RawMessage `json:"status"`
+			}
+			if err := json.Unmarshal([]byte(res.stdout), &statusFields); err != nil {
+				t.Fatalf("%v: %q", err, res.stdout)
+			}
+			rawID, hasID := statusFields.Status["billing_account_id"]
+			if role == "owner" {
+				var gotID string
+				if !hasID {
+					t.Fatalf("owner status misses billing_account_id: %s", res.stdout)
+				}
+				if err := json.Unmarshal(rawID, &gotID); err != nil || gotID != billingAcctID {
+					t.Fatalf("owner status billing_account_id = %s (%v), want %q", rawID, err, billingAcctID)
+				}
+			} else if hasID {
+				t.Fatalf("%s status must not carry billing_account_id, got %s", role, rawID)
+			}
 			if out.Status.Billing.Phase != "BILLING_PHASE_ALLOWED" || !out.Status.Billing.Linked {
 				t.Fatalf("status %+v", out.Status)
 			}
