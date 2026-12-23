@@ -22,13 +22,21 @@
 // one slot on each server, and releases each slot after the last database of
 // that server is dropped. A test never waits for a second slot on a server
 // where it already holds one, so the slots of one server cannot deadlock.
+//
+// Tests that hold a slot on one server while they wait for a slot on another
+// can block each other in a cycle, for example when two tests take two full
+// servers in opposite orders. Such a wait therefore has a time limit, after
+// which the waiting test fails and its cleanups free its slots. A wait of a
+// test that holds no slot on another server has no time limit of its own.
 package dbtestslot
 
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -63,6 +71,14 @@ const reservedConnections = 20
 // pollInterval is the mean wait before a test tries the slots again.
 const pollInterval = 25 * time.Millisecond
 
+// crossServerWaitLimit bounds the wait for a slot while the same top-level
+// test holds a slot on another server. It is far above an ordinary wait for a
+// busy server and below the default `go test` timeout of 10 minutes.
+const crossServerWaitLimit = 2 * time.Minute
+
+// errCrossServerWait reports that such a wait reached its limit.
+var errCrossServerWait = errors.New("cross-server slot wait limit reached")
+
 // Slots returns the number of slots for a server that accepts maxConnections
 // connections. It is always at least 1.
 func Slots(maxConnections int) int {
@@ -84,6 +100,13 @@ type hold struct {
 	ready   chan struct{}
 	err     error
 	release func()
+	// held reports that the lock of the hold succeeded.
+	held bool
+	// cancel ends the lock of the hold. It is nil after the lock returned.
+	cancel context.CancelCauseFunc
+	// limit cancels the lock while the top-level test holds a slot on another
+	// server. It is nil while the wait has no time limit.
+	limit *time.Timer
 }
 
 // Limiter shares one slot between all callers of one top-level test on one
@@ -91,6 +114,8 @@ type hold struct {
 type Limiter struct {
 	mu    sync.Mutex
 	holds map[holdKey]*hold
+	// waitLimit replaces crossServerWaitLimit when it is not zero.
+	waitLimit time.Duration
 }
 
 var (
@@ -104,8 +129,10 @@ var (
 // URL, and frees it in a cleanup of t when no other database of that
 // top-level test on that server still uses it. A test that uses two servers
 // holds one slot on each. Call it before the test creates a database, so that
-// the cleanup frees the slot after the database is dropped. The wait for a
-// free slot has no time limit of its own; the `go test` timeout ends it.
+// the cleanup frees the slot after the database is dropped. While the
+// top-level test holds a slot on another server, the wait for a free slot
+// fails the test after 2 minutes. Otherwise the wait has no time limit of its
+// own; the `go test` timeout ends it.
 func Acquire(t testing.TB, admin string) {
 	t.Helper()
 	srv, err := serverFor(admin)
@@ -117,7 +144,9 @@ func Acquire(t testing.TB, admin string) {
 
 // Acquire is the Acquire function of the package with an explicit locker. The
 // server names the server that the locker takes its slot on; callers of one
-// top-level test share a slot only when they name the same server.
+// top-level test share a slot only when they name the same server. The locker
+// must return when its context ends, which also applies the time limit of a
+// wait across servers.
 func (l *Limiter) Acquire(t testing.TB, server string, lock Locker) {
 	t.Helper()
 	root, _, _ := strings.Cut(t.Name(), "/")
@@ -134,11 +163,26 @@ func (l *Limiter) acquireAs(t testing.TB, root, server string, lock Locker) {
 	}
 	h := l.holds[key]
 	if h == nil {
-		h = &hold{ready: make(chan struct{})}
+		ctx, cancel := context.WithCancelCause(t.Context())
+		defer cancel(nil)
+		h = &hold{ready: make(chan struct{}), cancel: cancel}
 		l.holds[key] = h
 		h.refs++
+		l.limitWaitsLocked(root)
 		l.mu.Unlock()
-		h.release, h.err = lock(t.Context())
+		release, err := lock(ctx)
+		if cause := context.Cause(ctx); err != nil && errors.Is(cause, errCrossServerWait) {
+			err = cause
+		}
+		l.mu.Lock()
+		if h.limit != nil {
+			h.limit.Stop()
+		}
+		h.cancel, h.limit = nil, nil
+		h.release, h.err, h.held = release, err, err == nil
+		// The new slot bounds the other waits of this top-level test.
+		l.limitWaitsLocked(root)
+		l.mu.Unlock()
 		close(h.ready)
 	} else {
 		h.refs++
@@ -157,10 +201,46 @@ func (l *Limiter) unref(key holdKey, h *hold) {
 	last := h.refs == 0
 	if last {
 		delete(l.holds, key)
+		l.limitWaitsLocked(key.root)
 	}
 	l.mu.Unlock()
 	if last && h.release != nil {
 		h.release()
+	}
+}
+
+// limitWaitsLocked starts the time limit of each pending slot wait of the
+// top-level test named root while that test holds a slot, which is then on
+// another server, and stops the limit while it holds none. Without a held
+// slot the test cannot be part of a cycle of waits. The caller holds l.mu.
+func (l *Limiter) limitWaitsLocked(root string) {
+	var held []string
+	for key, h := range l.holds {
+		if key.root == root && h.held {
+			held = append(held, key.server)
+		}
+	}
+	slices.Sort(held)
+	for key, h := range l.holds {
+		if key.root != root || h.cancel == nil {
+			continue
+		}
+		switch {
+		case len(held) == 0:
+			if h.limit != nil {
+				h.limit.Stop()
+				h.limit = nil
+			}
+		case h.limit == nil:
+			limit := l.waitLimit
+			if limit == 0 {
+				limit = crossServerWaitLimit
+			}
+			cancel := h.cancel
+			cause := fmt.Errorf("%w: no free slot on %s after %s while this test holds a slot on %s; tests that use several servers can block each other unless all take them in the same order",
+				errCrossServerWait, key.server, limit, strings.Join(held, ", "))
+			h.limit = time.AfterFunc(limit, func() { cancel(cause) })
+		}
 	}
 }
 
@@ -294,6 +374,10 @@ func (s *server) tryLock(ctx context.Context) (slot int32, generation int, ok bo
 // probeLocked tries every free slot once. ended reports that a failed probe
 // closed the connection because it no longer answered. The caller holds s.mu.
 func (s *server) probeLocked(ctx context.Context) (slot int32, generation int, ok, ended bool, err error) {
+	// pgx closes a connection whose statement context ends, which frees the
+	// slots of the other tests. A probe never waits, so ctx only ends the
+	// wait between two probes.
+	probeCtx := context.WithoutCancel(ctx)
 	first := rand.IntN(s.slots)
 	for i := range s.slots {
 		slot := int32((first + i) % s.slots)
@@ -301,7 +385,7 @@ func (s *server) probeLocked(ctx context.Context) (slot int32, generation int, o
 			continue
 		}
 		var locked bool
-		if err := s.conn.QueryRow(ctx, "SELECT pg_try_advisory_lock($1, $2)", s.namespace, slot).Scan(&locked); err != nil {
+		if err := s.conn.QueryRow(probeCtx, "SELECT pg_try_advisory_lock($1, $2)", s.namespace, slot).Scan(&locked); err != nil {
 			// The probe may or may not have taken the lock. A usable
 			// connection keeps the locks of other tests; the slot of the
 			// probe stays unavailable until the session is verified.
