@@ -393,6 +393,115 @@ func TestWindowsGuestApplyKeepsRelativeLinkTargets(t *testing.T) {
 	}
 }
 
+// TestWindowsGuestApplyTypesLinkChains lists every link before the link that
+// it names, so each head of a chain to a directory is created while its target
+// does not exist yet. The SDK sorts the list by path, which gives this order.
+func TestWindowsGuestApplyTypesLinkChains(t *testing.T) {
+	requireWindowsSymlinks(t, false, true)
+	ws := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(ws, "dir", "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeWindowsFixtureFile(t, filepath.Join(ws, "dir", "data"))
+	writeWindowsFixtureFile(t, filepath.Join(ws, "dir", "sub", "data"))
+	writeWindowsFixtureFile(t, filepath.Join(ws, "file.txt"))
+	cases := []struct {
+		link, target string
+		isDir        bool
+		// read is a path below the link that must be readable.
+		read string
+	}{
+		{"a", "b", true, "data"},
+		{"b", "y", true, "data"},
+		{"c", "z/sub", true, "data"},
+		{"direct-dir", "dir", true, "data"},
+		{"direct-file", "file.txt", false, ""},
+		{"file-chain", "y-file", false, ""},
+		{"nested/a", "../z", true, "data"},
+		{"y", "z", true, "data"},
+		{"y-file", "file.txt", false, ""},
+		{"z", "dir", true, "data"},
+	}
+	links := []localFile{localSymlink("dangling", "missing"), localSymlink("loop-a", "loop-b"), localSymlink("loop-b", "loop-a")}
+	for _, tc := range cases {
+		links = append(links, localSymlink(tc.link, tc.target))
+	}
+	slices.SortFunc(links, func(a, b localFile) int { return strings.Compare(a.rel, b.rel) })
+	out := applyWindowsSyncLists(t, ws, map[string][]byte{guestEnvLinks: windowsLinkList(links)})
+	if bytes.Contains(out, []byte(linkFailedPrefix)) {
+		t.Fatalf("apply reported a link failure: %s", out)
+	}
+	for _, l := range links {
+		if got, err := os.Readlink(filepath.Join(ws, filepath.FromSlash(l.rel))); err != nil || got != filepath.FromSlash(l.target) {
+			t.Errorf("link %q target = %q, %v, want %q", l.rel, got, err, filepath.FromSlash(l.target))
+		}
+	}
+	for _, tc := range cases {
+		path := filepath.Join(ws, filepath.FromSlash(tc.link))
+		if got := windowsDirectoryEntry(t, path); got != tc.isDir {
+			t.Errorf("link %q has the directory type = %t, want %t", tc.link, got, tc.isDir)
+		}
+		content := filepath.Join(path, tc.read)
+		if got, err := os.ReadFile(content); err != nil || string(got) != "fixture" {
+			t.Errorf("read through link %q = %q, %v", tc.link, got, err)
+		}
+		// A file link to a directory can still open a path below it, but
+		// Windows cannot list it.
+		if tc.isDir {
+			if _, err := os.ReadDir(path); err != nil {
+				t.Errorf("list the directory through link %q: %v", tc.link, err)
+			}
+		}
+	}
+	if windowsDirectoryEntry(t, filepath.Join(ws, "dangling")) {
+		t.Error("the dangling link should stay a file link")
+	}
+}
+
+// TestWindowsGuestApplyReportsLinksToFailedLinks makes one link of a chain
+// fail with a regular file in place of its parent directory. Apply cannot tell
+// the type of the links that name it, so it removes and reports them for the
+// next sync. A dangling link that does not name a failed link stays.
+func TestWindowsGuestApplyReportsLinksToFailedLinks(t *testing.T) {
+	requireWindowsSymlinks(t, false, true)
+	ws := t.TempDir()
+	writeWindowsFixtureFile(t, filepath.Join(ws, "blocked"))
+	out := applyWindowsSyncLists(t, ws, map[string][]byte{guestEnvLinks: windowsLinkList([]localFile{
+		localSymlink("a", "b"),
+		localSymlink("b", "blocked/z"),
+		localSymlink("below", "blocked/z/sub"),
+		localSymlink("blocked/z", "../dir"),
+		localSymlink("dangling", "blocked/zz"),
+	})})
+	var scan linkFailureScan
+	scan.write(out)
+	scan.end()
+	slices.Sort(scan.paths)
+	want := []string{"a", "b", "below", `blocked\z`}
+	if !slices.Equal(scan.paths, want) {
+		t.Fatalf("reported links = %q, want %q: %s", scan.paths, want, out)
+	}
+	for _, name := range []string{"a", "b", "below"} {
+		if _, err := os.Lstat(filepath.Join(ws, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("reported link %q should be removed, lstat returned %v", name, err)
+		}
+	}
+	if got, err := os.Readlink(filepath.Join(ws, "dangling")); err != nil || got != `blocked\zz` {
+		t.Errorf("dangling link = %q, %v", got, err)
+	}
+}
+
+// windowsDirectoryEntry reports whether the entry at path itself, without
+// following it, has the directory attribute.
+func windowsDirectoryEntry(t *testing.T, path string) bool {
+	t.Helper()
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return isDirectorySymlink(info)
+}
+
 // TestWindowsGuestApplyReportsNonASCIILinkFailure checks that the failure
 // record carries the path as UTF-8 bytes without a BOM, whatever code page the
 // console uses. A file in place of the parent directory makes the link fail
