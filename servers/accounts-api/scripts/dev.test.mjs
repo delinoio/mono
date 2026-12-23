@@ -1112,67 +1112,46 @@ test(
   },
 );
 
-// A fake `go` whose build leaves a background `sleep` in the build's process
-// group, like the signal fixtures do, but never cleans it up itself: only the
-// test teardown can end it. It publishes "<shell pid> <sleep pid>" in a file of
-// a test-owned directory (written to a temporary name first and renamed, so a
-// reader never sees a partial line). The sleep inherits the launcher's output
-// pipes, so the launcher's `close` event cannot settle while it runs; its length
-// is far above every test timeout, so a teardown that misses it fails the test
-// instead of waiting it out. With `ignoreTerm` the shell and the sleep ignore
-// SIGTERM (an ignored disposition survives exec), so the supervisor's SIGTERM
-// after the launcher died does not end them and only a group SIGKILL does.
+// A fake `go` whose build leaves a background descendant in the build's process
+// group, like the signal fixtures do, but never cleans it up itself. The
+// descendant is a shell loop around `sleep`, and it publishes "<shell pid>
+// <loop pid>" in the fixture's pids file (written to a temporary name first and
+// renamed, so a reader never sees a partial line). It inherits the launcher's
+// output pipes, so the launcher's `close` event cannot settle while it runs. Its
+// self-exit deadline is far above every test timeout, so a cleanup that misses
+// it fails the test instead of waiting it out. With `ignoreTerm` the shell and
+// the loop ignore SIGTERM (an ignored disposition survives fork and exec), so
+// the supervisor's SIGTERM after the launcher died does not end them and only a
+// group SIGKILL does.
+//
+// The fixture teardown is independent of the launcher cleanup under test. As in
+// `createDescendantFixture`, it asks processes that are still recorded to leave
+// through the stop marker and never signals a PID read from a file.
+const BackgroundDescendantSelfExitSeconds = 300;
 function backgroundDescendantFixture(t, { ignoreTerm = false } = {}) {
-  const markerDir = mkdtempSync(join(tmpdir(), "accounts-api-marker-"));
-  const pidsFile = join(markerDir, "pids");
+  const fixture = descendantPidsFile(t);
   const script = [
     ...(ignoreTerm ? ["trap '' TERM"] : []),
-    "sleep 300 &",
+    `(${descendantLoopFor(BackgroundDescendantSelfExitSeconds)}) &`,
     'echo "$$ $!" > "$PIDS_FILE.tmp" && mv "$PIDS_FILE.tmp" "$PIDS_FILE"',
     "wait",
+    // Reached only after the stop request or the self-exit deadline: fail the
+    // build so the launcher does not start a server that was never built.
+    "exit 1",
   ].join("\n");
-  const fixture = {
-    pids: [],
-    env: { PIDS_FILE: pidsFile },
+  return Object.assign(fixture, {
+    env: { PIDS_FILE: fixture.pidsFile },
     pathPrefix: fakeGo(t, script),
-    // Resolves once the fake build has published its pids and records them.
+    // Resolves once the fake build has published its pids and returns them.
     async waitForPids(run) {
-      await waitFor(run, () => existsSync(pidsFile), "the build descendant");
-      fixture.pids = readFileSync(pidsFile, "utf8")
-        .trim()
-        .split(" ")
-        .map(Number);
-      return fixture.pids;
+      await waitFor(
+        run,
+        () => recordedPids(fixture.pidsFile).length === 2,
+        "the build descendant",
+      );
+      return recordedPids(fixture.pidsFile);
     },
-  };
-  // Independent of the launcher cleanup under test: a failed assertion must not
-  // leak the sleep, so this ends the recorded processes and the build's group
-  // on its own. Its own failure to find them (already gone) is not an error.
-  t.after(() => {
-    const groups = fixture.pids.map((pid) => {
-      try {
-        return Number(
-          execFileSync("ps", ["-o", "pgid=", "-p", String(pid)], {
-            encoding: "utf8",
-          }).trim(),
-        );
-      } catch {
-        return 0;
-      }
-    });
-    for (const target of [
-      ...groups.filter(Boolean).map((g) => -g),
-      ...fixture.pids,
-    ]) {
-      try {
-        process.kill(target, "SIGKILL");
-      } catch {
-        // Already gone.
-      }
-    }
-    rmSync(markerDir, { recursive: true, force: true });
   });
-  return fixture;
 }
 
 // Resolves once the launcher's `close` event fired, which needs every output
@@ -1199,6 +1178,8 @@ test(
 
     await waitClosed(run);
     await waitGone(run, pids, "the build and its descendant to be killed");
+    // They stopped, so the fixture teardown has nothing left to stop.
+    fixture.confirmStopped();
     assert.equal(existsSync(run.tmp), false, "the test TMPDIR was not removed");
   },
 );
@@ -1229,9 +1210,41 @@ test(
 
     await waitClosed(run);
     await waitGone(run, pids, "the build and its descendant to be killed");
+    // They stopped, so the fixture teardown has nothing left to stop.
+    fixture.confirmStopped();
     assert.equal(existsSync(run.tmp), false, "the test TMPDIR was not removed");
   },
 );
+
+for (const ignoreTerm of [false, true]) {
+  const variant = ignoreTerm ? "a build that ignores SIGTERM" : "a build";
+  test(
+    `the background descendant teardown stops ${variant} without signalling it`,
+    { skip, timeout: Timeout },
+    async (t) => {
+      const kill = t.mock.method(process, "kill", () => {
+        throw new Error("teardown must not signal a recorded PID");
+      });
+      const fixture = backgroundDescendantFixture(t, { ignoreTerm });
+      // The fake build runs without a launcher, so only the fixture teardown
+      // can end it, as after a test that failed while it was still running.
+      const build = spawn(join(fixture.pathPrefix, "go"), [], {
+        env: { ...process.env, ...fixture.env },
+        stdio: "ignore",
+      });
+      const exited = new Promise((resolve) =>
+        build.once("exit", (code, signal) => resolve([code, signal])),
+      );
+      const pids = await fixture.waitForPids({ stdout: "", stderr: "" });
+      assert.ok(pids.every(isRunning), "the fake build did not start");
+
+      assert.deepEqual(await fixture.teardown(), []);
+
+      assert.deepEqual(await exited, [1, null]);
+      assert.equal(kill.mock.callCount(), 0);
+    },
+  );
+}
 
 // The launcher installs its signal handlers before calling mkdtemp. Hold that
 // call until the test observes the signal acknowledgement so a delay in the
@@ -1318,7 +1331,9 @@ test(
 // recorded process may have exited and its number may belong to an unrelated
 // process by now.
 const DescendantSelfExitSeconds = 60;
-const descendantLoop = `n=0; while [ ! -e "$PIDS_FILE.stop" ] && [ "$n" -lt ${DescendantSelfExitSeconds} ]; do sleep 1; n=$((n+1)); done`;
+const descendantLoopFor = (seconds) =>
+  `n=0; while [ ! -e "$PIDS_FILE.stop" ] && [ "$n" -lt ${seconds} ]; do sleep 1; n=$((n+1)); done`;
+const descendantLoop = descendantLoopFor(DescendantSelfExitSeconds);
 const lingeringDescendant = [
   `(${descendantLoop}) >/dev/null 2>&1 </dev/null &`,
   'echo "$!" > "$PIDS_FILE"',
