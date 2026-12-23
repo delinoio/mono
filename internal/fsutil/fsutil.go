@@ -418,7 +418,8 @@ func CopyContext(ctx context.Context, dst io.Writer, src io.Reader) (int64, erro
 // importer refuses: a target that is absolute, has a volume name or leaves
 // dir, and a link that the file system resolves outside dir or cannot finish
 // to resolve (for example through another link, or a link to itself). A link
-// that resolves to nothing stays allowed.
+// that resolves to nothing stays allowed, and so does a link whose resolution
+// the permissions of the source deny.
 func WriteTar(w io.Writer, dir string) error {
 	return WriteTarContext(context.Background(), w, dir)
 }
@@ -475,7 +476,15 @@ func WriteTarContext(ctx context.Context, w io.Writer, dir string) error {
 					return err
 				}
 			}
-			if _, err := resolveTarLink(root, rel); err != nil {
+			// ReadTar resolves links while it holds owner access on every
+			// directory, so a permission error here does not predict an
+			// import error. A directory that the walk can list but not
+			// search is empty, or the walk fails on its entries, so the
+			// import finds at most the directory itself where the lookup
+			// was denied. ".." needs no search permission: os.Root drops it
+			// from the path, so an escape through such a directory still
+			// fails here.
+			if _, err := resolveTarLink(root, rel); err != nil && !errors.Is(err, fs.ErrPermission) {
 				return err
 			}
 		} else if !info.Mode().IsRegular() && !info.IsDir() {
