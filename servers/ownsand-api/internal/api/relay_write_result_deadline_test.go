@@ -62,10 +62,12 @@ func startWriteResultCall(t *testing.T, deadline time.Duration) *writeResultCall
 
 func startWriteCall(t *testing.T, deadline time.Duration, initialCredit int64, opts ...testenv.Option) *writeResultCall {
 	t.Helper()
-	opts = append(opts, func(o *app.Options) {
+	// The relay timing comes first, so that an option of the caller can
+	// adjust it.
+	opts = append([]testenv.Option{func(o *app.Options) {
 		o.RelayTiming = &api.RelayTiming{Rotation: 3 * time.Second, Keepalive: 200 * time.Millisecond, Acceptance: time.Second,
 			RequestDeadline: deadline, GrantAck: time.Second, Signaling: 2 * time.Second}
-	})
+	}}, opts...)
 	env := testenv.New(t, opts...)
 	org, agent, sandboxID := runningSandbox(t, env)
 	writeID, _ := uuidv7.NewString()
