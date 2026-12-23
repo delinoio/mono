@@ -96,16 +96,16 @@ const IDENTIFIER_CHARACTER = /[\w\-\\\u0080-\uFFFF]/;
 // as a literal comment that no requested selector matches.
 function resolveSelectorComments(text: string): string {
   return mapUnquoted(text, (part) =>
+    // Only the markers are replaced. A match must not consume the characters
+    // around them, because one of them can also be next to the following
+    // comment.
     part.replace(
-      new RegExp(`(.?)${COMMENT_MARKER}+(.?)`, "gs"),
-      (_match, before: string, after: string) =>
-        before !== "" &&
-        after !== "" &&
-        before !== COMMENT_MARKER &&
-        IDENTIFIER_CHARACTER.test(before) &&
-        IDENTIFIER_CHARACTER.test(after)
-          ? `${before}/**/${after}`
-          : `${before}${after}`,
+      new RegExp(`${COMMENT_MARKER}+`, "g"),
+      (markers: string, offset: number) =>
+        IDENTIFIER_CHARACTER.test(part.charAt(offset - 1)) &&
+        IDENTIFIER_CHARACTER.test(part.charAt(offset + markers.length))
+          ? "/**/"
+          : "",
     ),
   );
 }

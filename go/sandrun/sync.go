@@ -4,6 +4,7 @@ package sandrun
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -388,6 +389,9 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 	}
 	strictDeletes, replacedFiles, aliasReplacements := splitSyncDeletions(removals, changed, osys)
 	prunes, aliasPrunes := pruneDirs(removals, changed, osys)
+	strictDeletes, abandoned, abandonedDirs := splitAbandonedReplacements(strictDeletes, plan.stale, osys)
+	replacedFiles = append(replacedFiles, abandoned...)
+	prunes = deepestFirst(append(prunes, abandonedDirs...))
 	for _, list := range []struct {
 		suffix string
 		env    string
@@ -495,7 +499,7 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 				// keeps this diagnostic, because the guest cannot confirm
 				// that the prune passed.
 				return nil, localError(connect.CodeFailedPrecondition, fmt.Errorf(
-					"sandrun: the sync cannot restore a file that an earlier failed sync replaced with a directory, because the guest may hold data that the sync did not create under the directories (%s); remove that data in the guest or keep the directory locally: %w",
+					"sandrun: the sync cannot restore or delete a file that an earlier failed sync replaced with a directory, because the guest may hold data that the sync did not create under the directories (%s); remove that data in the guest or keep the directory locally: %w",
 					strings.Join(pruneTargets(prunes, aliasPrunes), ", "), ar.failure(opApply)))
 			}
 			return nil, ar.failure(opApply)
@@ -1251,18 +1255,7 @@ func pruneDirs(deleted []string, changed []localFile, osys sandrunv1.GuestOs) (e
 			}
 		}
 	}
-	out := make([]string, 0, len(dirs))
-	for d := range dirs {
-		out = append(out, d)
-	}
-	sort.Slice(out, func(i, j int) bool {
-		di, dj := strings.Count(out[i], "/"), strings.Count(out[j], "/")
-		if di != dj {
-			return di > dj
-		}
-		return out[i] < out[j]
-	})
-	for _, d := range out {
+	for _, d := range deepestFirst(slices.Collect(maps.Keys(dirs))) {
 		if names := dirs[d]; names.old != "" {
 			aliases = append(aliases, names.old, names.incoming, d)
 		} else {
@@ -1270,6 +1263,66 @@ func pruneDirs(deleted []string, changed []localFile, osys sandrunv1.GuestOs) (e
 		}
 	}
 	return exact, aliases
+}
+
+// splitAbandonedReplacements separates the strict removals at which an earlier
+// failed sync may have left a directory that no incoming file needs: paths with
+// stale pending paths below them, for example a manifest file that became a
+// directory and was then removed locally. rm -f cannot remove a directory, so
+// replaced holds these paths, which the guest removes only when they are not
+// directories. replaced also holds the removals below them, each after its
+// parent: when the failed sync stopped before apply, the parent is still a
+// file, and rm -f of a path below a file fails on macOS. dirs holds the
+// directories to prune after the removals. They use the spelling of the stale
+// paths, which resolves in the guest that created them.
+func splitAbandonedReplacements(strict, stale []string, osys sandrunv1.GuestOs) (kept, replaced, dirs []string) {
+	if len(strict) == 0 || len(stale) == 0 {
+		return strict, nil, nil
+	}
+	key := syncPathKey(osys)
+	removed := make(map[string]bool, len(strict))
+	for _, rel := range strict {
+		removed[key(rel)] = true
+	}
+	abandoned := map[string]bool{}
+	for _, rel := range stale {
+		var chain []string
+		for dir := path.Dir(rel); dir != "."; dir = path.Dir(dir) {
+			chain = append(chain, dir)
+			if k := key(dir); removed[k] {
+				abandoned[k] = true
+				dirs = append(dirs, chain...)
+			}
+		}
+	}
+	for _, rel := range strict {
+		below := false
+		for dir := path.Dir(rel); dir != "." && !below; dir = path.Dir(dir) {
+			below = abandoned[key(dir)]
+		}
+		if below || abandoned[key(rel)] {
+			replaced = append(replaced, rel)
+		} else {
+			kept = append(kept, rel)
+		}
+	}
+	slices.SortStableFunc(replaced, func(a, b string) int {
+		return cmp.Compare(strings.Count(a, "/"), strings.Count(b, "/"))
+	})
+	return kept, replaced, dirs
+}
+
+// deepestFirst sorts directories in the order in which the guest can remove
+// them, deeper directories first, and drops repeated entries.
+func deepestFirst(dirs []string) []string {
+	sort.Slice(dirs, func(i, j int) bool {
+		di, dj := strings.Count(dirs[i], "/"), strings.Count(dirs[j], "/")
+		if di != dj {
+			return di > dj
+		}
+		return dirs[i] < dirs[j]
+	})
+	return slices.Compact(dirs)
 }
 
 // largest returns the n largest regular files of files.

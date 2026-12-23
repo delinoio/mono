@@ -24,6 +24,10 @@ import (
 // marks the second transaction, after it holds the organization and
 // installation locks and before it locks the pool.
 type reclaimClaimGate struct {
+	// claimBackend is the PostgreSQL backend that read a surplus claim last.
+	// During the provider call this is the second reclaim transaction.
+	claimBackend atomic.Uint32
+
 	calls   atomic.Int32
 	armed   atomic.Bool
 	entered chan struct{}
@@ -32,8 +36,12 @@ type reclaimClaimGate struct {
 
 const surplusClaimStatement = "SELECT EXISTS (SELECT FROM github_surplus_checks WHERE claimed_runner_id = $1)"
 
-func (g *reclaimClaimGate) TraceQueryStart(ctx context.Context, _ *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
-	if q.SQL == surplusClaimStatement && g.armed.Load() && g.calls.Add(1) == 2 {
+func (g *reclaimClaimGate) TraceQueryStart(ctx context.Context, conn *pgx.Conn, q pgx.TraceQueryStartData) context.Context {
+	if q.SQL != surplusClaimStatement {
+		return ctx
+	}
+	g.claimBackend.Store(conn.PgConn().PID())
+	if g.armed.Load() && g.calls.Add(1) == 2 {
 		close(g.entered)
 		select {
 		case <-g.release:
@@ -144,10 +152,15 @@ func (f *warmReclaimFixture) sendQueuedInBackground(t *testing.T, jobID int64, l
 	return done
 }
 
-func (f *warmReclaimFixture) advisoryWaiters(t *testing.T) int {
+// poolLockWaiters counts the backends of this test's database that wait in the
+// surplus pool lock statement for the holder backend. pg_stat_activity lists
+// the whole server, which the parallel tests share.
+func (f *warmReclaimFixture) poolLockWaiters(t *testing.T, holder uint32) int {
 	t.Helper()
 	var n int
-	if err := f.w.env.DB.Pool.QueryRow(t.Context(), "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND wait_event = 'advisory'").Scan(&n); err != nil {
+	if err := f.w.env.DB.Pool.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity
+		WHERE datname = current_database() AND wait_event_type = 'Lock' AND wait_event = 'advisory'
+			AND query LIKE '%sandrun.github-surplus-pool:%' AND $1 = ANY(pg_blocking_pids(pid))`, holder).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n
@@ -202,9 +215,10 @@ func TestWarmReclaimHoldsPoolLockThroughProviderCall(t *testing.T) {
 	defer releaseProvider()
 	passDone := f.pass(t)
 	awaitUnlinkStep(t, "the provider call", entered)
+	reclaim := f.gate.claimBackend.Load()
 
 	sameDone := f.sendQueuedInBackground(t, 2, sandRunLinux)
-	eventually(t, "the same-pool delivery waits for the pool lock", func() bool { return f.advisoryWaiters(t) > 0 })
+	eventually(t, "the same-pool delivery waits for the pool lock", func() bool { return f.poolLockWaiters(t, reclaim) > 0 })
 	select {
 	case <-sameDone:
 		t.Fatal("the same-pool delivery committed during the provider call")

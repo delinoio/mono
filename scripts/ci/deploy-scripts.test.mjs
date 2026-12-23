@@ -10430,8 +10430,10 @@ fi
     id: "exit 0",
     getent:
       'printf "deploy:x:1:1::%s/home:/bin/bash\\n" "$PROVISION_FIXTURE_ROOT"',
+    // Apply the requested mode as `install -d -m` does, but skip the owner and
+    // group, so the fixture does not need root.
     install:
-      'if [[ "$*" == "-m 0755 -d ./apt/keyrings" ]]; then mkdir -p ./apt/keyrings; else mkdir -p "${@:8}"; fi',
+      'if [[ "$*" == "-m 0755 -d ./apt/keyrings" ]]; then mkdir -p ./apt/keyrings; else mkdir -p "${@:8}" && chmod "$3" "${@:8}"; fi',
     // Fail only the staged Caddyfile; the SSH key files must still succeed.
     chown:
       'if [[ "$PROVISION_CHOWN_FAILS" == true && "$*" == *Caddyfile* ]]; then exit 1; fi',
@@ -10592,6 +10594,20 @@ test(
     assert.equal(result.status, 0, result.stderr);
     assert.equal(readFileSync(authorizedKeys, "utf8"), `restrict ${key}`);
     assert.equal(statSync(authorizedKeys).mode & 0o777, 0o600);
+  },
+);
+
+test(
+  "provision creates the env snapshot directory with mode 0700 and keeps it on a rerun",
+  { skip: skipProvision },
+  (t) => {
+    const fixture = provisionFixture(t);
+    const envDir = join(fixture.dir, "env");
+    for (const attempt of ["first run", "rerun"]) {
+      const result = fixture.run();
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(statSync(envDir).mode & 0o777, 0o700, attempt);
+    }
   },
 );
 
