@@ -5,6 +5,7 @@ package api
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -54,6 +55,54 @@ func TestStatusRecorderErrorCode(t *testing.T) {
 			header:       http.Header{"Content-Type": {"application/json"}},
 			body:         `{"code":"resource_exhausted","message":"too large"}`,
 			wantCode:     "resource_exhausted",
+			wantLoggable: true,
+		},
+		{
+			name:         "truncated message after a complete code",
+			status:       http.StatusBadRequest,
+			header:       http.Header{"Content-Type": {"application/json"}},
+			body:         `{"code":"invalid_argument","message":"` + strings.Repeat("x", 4096),
+			wantCode:     "invalid_argument",
+			wantLoggable: true,
+		},
+		{
+			name:         "truncated code falls back to the http status",
+			status:       http.StatusBadRequest,
+			header:       http.Header{"Content-Type": {"application/json"}},
+			body:         `{"code":"invalid_arg`,
+			wantCode:     "internal",
+			wantLoggable: true,
+		},
+		{
+			name:         "non string code falls back to the http status",
+			status:       http.StatusBadRequest,
+			header:       http.Header{"Content-Type": {"application/json"}},
+			body:         `{"code":3,"message":"x"}`,
+			wantCode:     "internal",
+			wantLoggable: true,
+		},
+		{
+			name:         "unknown code falls back to the http status",
+			status:       http.StatusBadRequest,
+			header:       http.Header{"Content-Type": {"application/json"}},
+			body:         `{"code":"bogus","message":"x"}`,
+			wantCode:     "internal",
+			wantLoggable: true,
+		},
+		{
+			name:         "nested code before the top-level code",
+			status:       http.StatusBadRequest,
+			header:       http.Header{"Content-Type": {"application/json"}},
+			body:         `{"details":[{"code":"not_found"}],"code":"invalid_argument","message":"x"}`,
+			wantCode:     "invalid_argument",
+			wantLoggable: true,
+		},
+		{
+			name:         "only a nested code falls back to the http status",
+			status:       http.StatusBadRequest,
+			header:       http.Header{"Content-Type": {"application/json"}},
+			body:         `{"details":{"code":"not_found"}}`,
+			wantCode:     "internal",
 			wantLoggable: true,
 		},
 		{
