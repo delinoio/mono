@@ -3,9 +3,10 @@
 package billing
 
 import (
+	"context"
 	"fmt"
 	"net/http"
-	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -171,6 +172,40 @@ func TestPendingAdjustmentWithoutGrantHasNoEffect(t *testing.T) {
 	}
 }
 
+// overlapDeliveryBudget covers the observation of the staged purchase lock
+// (overlapTimeout) and the deliveries after its release (overlapTimeout).
+const overlapDeliveryBudget = 2 * overlapTimeout
+
+// signedDelivery is a webhook request that is ready to send. The caller builds
+// it before it starts the workers, because the helpers that build it call
+// testing.T methods that only the test goroutine may call.
+type signedDelivery struct {
+	body      []byte
+	signature string
+}
+
+// signDelivery builds the signed request that webhook sends for an event with
+// a new event ID.
+func (f *fixture) signDelivery(eventType string, data any) signedDelivery {
+	f.t.Helper()
+	body := paddletest.Event(fmt.Sprintf("evt_%d", txnSeq.Add(1)), eventType, f.clock.Now(), data)
+	return signedDelivery{body: body, signature: paddle.SignatureHeaderValue(whSecret, f.clock.Now(), body)}
+}
+
+// startDeliveryWorkers starts one worker for each delivery. The workers share
+// one context with the deadline budget, which reaches the request of every
+// delivery and so the pool admission, the transaction control and the SQL of
+// the handler. The result of a worker is the HTTP status of its delivery. See
+// startWorkerGroup for the cleanup.
+func (f *fixture) startDeliveryWorkers(t groupT, deliveries []signedDelivery, budget time.Duration, unblock func()) *workerGroup[int] {
+	t.Helper()
+	var next atomic.Int32
+	return startWorkerGroup(t, f.t.Context(), len(deliveries), budget, unblock, func(workerCtx context.Context) int {
+		d := deliveries[next.Add(1)-1]
+		return f.deliverContext(workerCtx, d.body, d.signature)
+	})
+}
+
 // TestOverlappingAdjustmentAndPurchaseApplyOnce delivers the purchase and its
 // adjustment at the same time. Whatever the interleaving, the purchase has
 // one grant, the adjustment removes credit once and no pending row is left.
@@ -192,26 +227,20 @@ func TestOverlappingAdjustmentAndPurchaseApplyOnce(t *testing.T) {
 		// release then lets them run against each other.
 		release := f.holdLockOnDedicatedConn(
 			`SELECT pg_advisory_xact_lock(hashtextextended('paddle_credit_txn:' || $1::text, 0))`, txn)
-		var wg sync.WaitGroup
-		codes := make(chan int, deliveries)
 		// Two notifications of the adjustment and two of the payment.
-		for _, send := range []func(){
-			func() { codes <- f.webhook(paddle.EventAdjustmentCreated, refund) },
-			func() { codes <- f.webhook(paddle.EventAdjustmentUpdated, refund) },
-			func() { codes <- f.webhook(paddle.EventTransactionCompleted, pay) },
-			func() { codes <- f.webhook(paddle.EventTransactionCompleted, pay) },
-		} {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				send()
-			}()
-		}
+		workers := f.startDeliveryWorkers(t, []signedDelivery{
+			f.signDelivery(paddle.EventAdjustmentCreated, refund),
+			f.signDelivery(paddle.EventAdjustmentUpdated, refund),
+			f.signDelivery(paddle.EventTransactionCompleted, pay),
+			f.signDelivery(paddle.EventTransactionCompleted, pay),
+		}, overlapDeliveryBudget, release)
 		f.waitForLockWaiters(deliveries)
 		release()
-		wg.Wait()
-		close(codes)
-		for code := range codes {
+		codes := workers.wait(t, "overlapping deliveries after releasing the purchase lock")
+		if len(codes) != deliveries {
+			t.Fatalf("round %d: got %d delivery results, want %d", i, len(codes), deliveries)
+		}
+		for _, code := range codes {
 			if code != http.StatusOK {
 				t.Fatalf("round %d: status %d", i, code)
 			}
