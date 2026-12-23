@@ -314,6 +314,7 @@ func (m *Manager) finishCleanupLocked(id string) error {
 		}
 	}
 	delete(m.cleanupPending, id)
+	delete(m.retained, id)
 	if sb := m.sandboxes[id]; sb != nil && sb.rec.Terminal() {
 		sb.stopped = true
 	}

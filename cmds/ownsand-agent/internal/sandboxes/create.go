@@ -37,16 +37,13 @@ func (m *Manager) checkLimitsLocked(cmd *ownsandv1.CreateSandboxCommand) error {
 	remainingMemory := uint64(max(0, min(commandLimits.GetMemoryMib(), currentLimits.GetMemoryMib())))
 	var vcpu, disk int64
 	macos := 0
-	for _, sb := range m.sandboxes {
-		if !sb.rec.Live() {
-			continue
-		}
-		vcpu += int64(sb.rec.VCPUCount)
+	for _, a := range m.allocationsLocked() {
+		vcpu += int64(a.VCPUCount)
 		// Clamp the remaining budget to zero. Any positive request will
 		// fail the memory check once the existing VMs use the full budget.
-		remainingMemory -= min(remainingMemory, vmruntime.EffectiveMemoryMiB(kind, sb.rec.MemoryMiB))
-		disk += sb.rec.DiskGiB
-		if sb.rec.GuestOS == ownsandv1.GuestOs_GUEST_OS_MACOS {
+		remainingMemory -= min(remainingMemory, vmruntime.EffectiveMemoryMiB(kind, a.MemoryMiB))
+		disk += a.DiskGiB
+		if a.GuestOS == ownsandv1.GuestOs_GUEST_OS_MACOS {
 			macos++
 		}
 	}
@@ -312,6 +309,7 @@ func (m *Manager) create(ctx context.Context, cmd *ownsandv1.CreateSandboxComman
 		// stop failed keeps the VM handle and files. Tick retries the stop
 		// until the runtime Delete succeeds.
 		m.cleanupPending[id] = cleanupFromFailedCreate
+		m.retained[id] = allocationOf(&sb.rec)
 		sb.createCleanupTracked = true
 		entry, saveErr := m.commitCreateFailureLocked(sb)
 		outbox := m.outbox
@@ -410,7 +408,7 @@ func (m *Manager) restorePublishedCreatingLocked(sb *sandbox, publishedRevision 
 // m.mu and checks that the failed create still owns the sandbox.
 func (m *Manager) commitCreateFailureLocked(sb *sandbox) (*ownsandv1.SandboxStateEntry, error) {
 	rec := sb.rec
-	if err := m.st.SaveSandboxCleanup(rec.SandboxID); err != nil {
+	if err := m.st.SaveSandboxCleanup(rec.SandboxID, allocationOf(&rec)); err != nil {
 		return nil, fmt.Errorf("save sandbox cleanup marker: %w", err)
 	}
 	if err := m.commitLocked(&rec, func(r *Record) {

@@ -266,7 +266,7 @@ func TestFailedCreateCleanupResyncsAfterMarkerRemoval(t *testing.T) {
 		}
 		return syncErr
 	})
-	if err := st.SaveSandboxCleanup(id); err != nil {
+	if err := st.SaveSandboxCleanup(id, struct{}{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(marker); err != nil {
