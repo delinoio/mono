@@ -414,7 +414,9 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 	v := &vm{id: spec.SandboxID, dir: spec.Dir, network: spec.NetworkMode, guestOS: spec.GuestOS,
 		vcpu: spec.Resources.GetVcpuCount(), memMiB: spec.Resources.GetMemoryMib()}
 	// cleanup releases everything of a failed create: the sandbox manager
-	// records the sandbox as FAILED and never calls Delete for it.
+	// records the sandbox as FAILED and calls Delete again from its tick only
+	// while a failed-create cleanup marker is pending; discard leaves nothing
+	// for such a retry to release.
 	cleanup := func() { r.discard(v) }
 	console, err := vmruntime.OpenCappedLog(filepath.Join(spec.Dir, consoleFile), vmruntime.ConsoleLogLimit,
 		r.logger, spec.SandboxID, vmruntime.ConsoleLogKindConsole)

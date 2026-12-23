@@ -881,7 +881,8 @@ func newFDs(before, after map[string]string) []string {
 }
 
 // A create whose boot fails releases the VM registration and the directory
-// handle: the sandbox manager never calls Delete for a FAILED sandbox.
+// handle: the sandbox manager calls Delete for a FAILED sandbox only to retry a
+// pending failed-create cleanup, so a successful cleanup must not need it.
 func TestCreateFailureReleasesVM(t *testing.T) {
 	// Keep the process alive until startProcess records its identity. Write
 	// the marker beside the VM directory so it survives cleanup.
