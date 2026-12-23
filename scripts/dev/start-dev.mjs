@@ -31,12 +31,9 @@ async function ensureInfisicalLogin(signal) {
   const cwd = resolve(import.meta.dirname, "../..");
   if (!projectConfigFile(cwd)) return 0;
 
-  // Match the user session that the package tasks see under Turbo strict mode.
-  // A shell token or profile could otherwise mask a missing login.
+  // Match the user session that the package tasks' exports use. A shell token
+  // or profile could otherwise mask a missing login.
   const env = exportEnvironment(process.env);
-  for (const name of Object.keys(env)) {
-    if (/^(INFISICAL_|TOKEN$)/i.test(name)) delete env[name];
-  }
 
   const run = (args, stdio) =>
     runCommand("infisical", args, { cwd, env, stdio }, signal);

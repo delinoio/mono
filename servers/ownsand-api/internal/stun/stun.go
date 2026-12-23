@@ -49,6 +49,8 @@ type Server struct {
 	statsJoinTimeout time.Duration
 	// sendFailQueueSize overrides sendFailQueueSize when positive (tests).
 	sendFailQueueSize int
+	// enablePktinfo overrides enablePktinfo when set (tests).
+	enablePktinfo pktinfoEnabler
 }
 
 // New returns a server whose responses to one source address stay within
@@ -173,9 +175,9 @@ func unknownRequired(req *pionstun.Message) pionstun.UnknownAttributes {
 }
 
 // statsJoinTimeout bounds how long Serve waits for its logging helpers (the
-// stats logger and the send-failure logger) to exit after it cancels them.
-// They call Server.Logger synchronously, so a stalled log sink would otherwise
-// keep Serve from returning its result.
+// stats logger, the send-failure logger and the packet-information warning)
+// to exit after it cancels them. They call Server.Logger synchronously, so a
+// stalled log sink would otherwise keep Serve from returning its result.
 const statsJoinTimeout = 2 * time.Second
 
 // sendFailQueueSize is the capacity of the queue that carries send-failure
@@ -187,12 +189,14 @@ const sendFailQueueSize = 16
 // Serve answers binding requests on pc until ctx ends. It always closes pc
 // and joins the connection closer before it returns, also when a read fails
 // while ctx is still active, so a failed STUN worker does not keep the UDP
-// socket bound. The receive loop never calls Server.Logger: the stats logger
-// and the send-failure logger do, so a stalled log sink cannot stop the loop
-// from answering requests. Serve waits for both loggers for at most
-// statsJoinTimeout in total: a logger stuck in a blocked log sink is
-// abandoned, exits on its own once the sink resumes (it checks the cancelled
-// context before it logs again) and must not delay the result. A read error with an active ctx is returned; a
+// socket bound. Neither the receive loop nor the steps before it call
+// Server.Logger: the stats logger, the send-failure logger and a goroutine for
+// the packet-information warning do, so a stalled log sink cannot stop the loop
+// from answering requests. Serve waits for these helpers for at most
+// statsJoinTimeout in total: a helper stuck in a blocked log sink is
+// abandoned, exits on its own once the sink resumes (the loggers check the
+// cancelled context before they log again, and the warning is one record) and
+// must not delay the result. A read error with an active ctx is returned; a
 // read error after ctx ended returns nil.
 func (s *Server) Serve(ctx context.Context, pc net.PacketConn) error {
 	// The helpers run on a context that Serve owns and cancels on every
@@ -201,6 +205,7 @@ func (s *Server) Serve(ctx context.Context, pc net.PacketConn) error {
 	var closer sync.WaitGroup
 	statsDone := make(chan struct{})
 	sendFailDone := make(chan struct{})
+	warnDone := make(chan struct{})
 	// sendFailures carries the error text of failed writes to the
 	// send-failure logger. The receive loop only does a non-blocking send.
 	queueSize := s.sendFailQueueSize
@@ -217,8 +222,8 @@ func (s *Server) Serve(ctx context.Context, pc net.PacketConn) error {
 		}
 		timer := time.NewTimer(timeout)
 		defer timer.Stop()
-		// One timer bounds the wait for both loggers.
-		for _, done := range []chan struct{}{statsDone, sendFailDone} {
+		// One timer bounds the wait for all logging helpers.
+		for _, done := range []chan struct{}{statsDone, sendFailDone, warnDone} {
 			select {
 			case <-done:
 			case <-timer.C:
@@ -247,7 +252,19 @@ func (s *Server) Serve(ctx context.Context, pc net.PacketConn) error {
 	// A wildcard UDP listener replies from the address that the request was
 	// sent to (RFC 8489 section 6.3.1.2); every other listener replies as
 	// the operating system chooses.
-	conn := newPacketIO(pc, s.Logger)
+	enable := s.enablePktinfo
+	if enable == nil {
+		enable = enablePktinfo
+	}
+	conn, pktinfoUnavailable := newPacketIO(pc, enable)
+	// The warning does not check runCtx: it is one record about this start, and
+	// a canceled Serve still reports it when the sink works.
+	go func() {
+		defer close(warnDone)
+		if pktinfoUnavailable {
+			s.Logger.Warn("stun_pktinfo_unavailable", slog.String("addr", pc.LocalAddr().String()))
+		}
+	}()
 	for {
 		n, addr, path, err := conn.read(buf)
 		if err != nil {
