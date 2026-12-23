@@ -401,15 +401,33 @@ func TestSessionExecAndAttachOutputWriteFailure(t *testing.T) {
 	}
 }
 
+// interruptDelay is how long interruptExecOutput waits, after the write that
+// completes the output, before it cancels the context.
+//
+// The CLI runs each output write in its own goroutine and gives up on the
+// write when the context ends (cancelableWriter). A cancellation from inside
+// Write races with the write result: the CLI can abandon a write that has
+// already reached the buffer, and then its offset stays at the last
+// acknowledged byte. The test then saw "--stderr-offset 0" instead of
+// "--stderr-offset 2" in the attach hint. Canceling after the write returned,
+// and after the CLI acknowledged the event, tests the offsets of an
+// acknowledged event. The delay is far above the time that the CLI needs to
+// acknowledge an event, and the test context allows ten seconds.
+const interruptDelay = 250 * time.Millisecond
+
 type interruptExecOutput struct {
 	bytes.Buffer
-	cancel context.CancelFunc
+	cancel   context.CancelFunc
+	canceled bool
 }
 
 func (w *interruptExecOutput) Write(p []byte) (int, error) {
 	n, err := w.Buffer.Write(p)
-	if bytes.Contains(w.Bytes(), []byte(`"event":"stdout"`)) && bytes.Contains(w.Bytes(), []byte(`"event":"stderr"`)) {
-		w.cancel()
+	// Writes run one after the other: the CLI waits for each one before it
+	// handles the next event, so no lock is needed.
+	if !w.canceled && bytes.Contains(w.Bytes(), []byte(`"event":"stdout"`)) && bytes.Contains(w.Bytes(), []byte(`"event":"stderr"`)) {
+		w.canceled = true
+		time.AfterFunc(interruptDelay, w.cancel)
 	}
 	return n, err
 }
