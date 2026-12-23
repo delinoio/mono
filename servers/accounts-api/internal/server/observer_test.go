@@ -1408,7 +1408,7 @@ func TestLeadingCRLFDuringTheHandlerKeepsTheRejectionStart(t *testing.T) {
 		{"skipped bytes after the handler", 200 * time.Millisecond, 200 * time.Millisecond},
 		{"no skipped bytes", -1, 500 * time.Millisecond},
 	} {
-		// run feeds the POST at origin, finishes its handler at origin+10ms, and
+		// run feeds the POST and starts its handler at origin, finishes the handler at origin+10ms, and
 		// sends the later bytes at origin+500ms, then claims with claim.
 		run := func(t *testing.T, claim func(o *connObserver, clock *time.Time) (time.Time, bool), later string) {
 			clock := origin
@@ -1416,13 +1416,15 @@ func TestLeadingCRLFDuringTheHandlerKeepsTheRejectionStart(t *testing.T) {
 			o.now = func() time.Time { return clock }
 			o.acceptedAt = origin.Add(-time.Hour)
 			o.feed([]byte(post))
+			// The handler starts before any skipped byte arrives, so the bytes
+			// that arrive before 10ms are fed while the handler is active.
+			o.handlerStarted()
 			skipped := tc.skippedAt >= 0
 			if skipped && tc.skippedAt < 10*time.Millisecond {
 				clock = origin.Add(tc.skippedAt)
 				o.feed([]byte("\r\n"))
 			}
 			clock = origin.Add(10 * time.Millisecond)
-			o.handlerStarted()
 			o.handlerFinished()
 			o.responseFinished()
 			if skipped && tc.skippedAt >= 10*time.Millisecond {
