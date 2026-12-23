@@ -181,6 +181,13 @@ func (op *readOp) run(ctx context.Context) (int64, error) {
 		if errors.As(err, &cb) {
 			return op.next, cb.err
 		}
+		if err == errHandleClosed {
+			// The handle closed while the attempt waited for the agent. Return
+			// at once: callerDeadlineEnded below would wait out a near caller
+			// deadline and report it instead. A context that ended keeps
+			// priority.
+			return op.next, closedHandleError(ctx)
+		}
 		if isLocalCredentialError(err) {
 			if cerr := ctx.Err(); cerr != nil {
 				return op.next, cerr
@@ -776,6 +783,12 @@ func (op *writeOp) send(ctx context.Context, req *ownsandv1.WriteFileRequest) (*
 				return nil, op.dpErr(connect.NewError(connect.CodeInternal, errors.New("ownsand: write result ID does not match the request write ID")))
 			}
 			return res, nil
+		}
+		if err == errHandleClosed {
+			// As in readOp.run: callerDeadlineEnded below would replace the
+			// error with a near caller deadline. A context that ended keeps
+			// priority.
+			return nil, closedHandleError(ctx)
 		}
 		if sess != nil && s.dp.handleSessionError(sess, err) {
 			if cerr := ctx.Err(); cerr != nil {
