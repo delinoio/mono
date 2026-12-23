@@ -450,7 +450,15 @@ test("policies mask secrets and virtual key issuance exposes one-time copy contr
     "policy.get": {
       Secret: "top-secret",
       Limits: { Budget: 1000000, RPM: 60 },
-      Direct: { Guard: { RedactSecrets: true } },
+      Direct: {
+        Guard: {
+          Rules: null,
+          AllowNames: null,
+          DenyNames: null,
+          AllowTypes: null,
+          DenyTypes: null,
+        },
+      },
       Effective: { Models: ["coding-primary"], Providers: ["openai"] },
       Rules: [{ Name: "default", Secret: "nested-secret", Enabled: true }],
     },

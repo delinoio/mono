@@ -397,6 +397,43 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
    Policies Page (Completely Redesigned)
    ========================================================================== */
 
+const guardToolLists = [
+  { field: "AllowNames", label: "Allowed tool names", allowlist: true },
+  { field: "DenyNames", label: "Denied tool names", allowlist: false },
+  { field: "AllowTypes", label: "Allowed tool types", allowlist: true },
+  { field: "DenyTypes", label: "Denied tool types", allowlist: false },
+];
+
+// A guard pattern can contain the text that it matches, such as a leaked token,
+// so this page never renders patterns, not even in the raw JSON.
+function maskGuardPatterns(policy: Values): Values {
+  return JSON.parse(
+    JSON.stringify(policy, (key, item) =>
+      key === "Pattern" ? "••••••" : item,
+    ),
+  ) as Values;
+}
+
+function guardSettings(policy: Values) {
+  const guard = asRecord(policy.Guard);
+  const settings: { label: string; entries: string[] }[] = [];
+  const rules = asArray<Values>(guard.Rules);
+  if (rules.length > 0) {
+    settings.push({
+      label: "Content rules",
+      entries: rules.map((rule) => `${rule.ID} · ${rule.Action}`),
+    });
+  }
+  for (const { field, label, allowlist } of guardToolLists) {
+    const list = guard[field];
+    // An empty allowlist denies all tools. An empty denylist has no effect.
+    if (Array.isArray(list) && (allowlist || list.length > 0)) {
+      settings.push({ label, entries: list as string[] });
+    }
+  }
+  return settings;
+}
+
 export function PoliciesPage({
   session,
   permissions,
@@ -443,8 +480,8 @@ export function PoliciesPage({
     }
   }
 
-  const activePolicy = redactValue(
-    scopeMode === "key" && keyPolicy ? keyPolicy : asRecord(data),
+  const activePolicy = maskGuardPatterns(
+    redactValue(scopeMode === "key" && keyPolicy ? keyPolicy : asRecord(data)),
   );
   const direct = asRecord(activePolicy.Direct);
   const effective = asRecord(activePolicy.Effective);
@@ -475,14 +512,22 @@ export function PoliciesPage({
     }
   }
 
-  const guard = asRecord(
-    direct.Guard ?? inherited[0]?.Guard ?? activePolicy.Guard,
-  );
+  // The Gateway enforces each layer's guard, so show them apart: allowlists of
+  // different layers intersect and cannot be merged into one list.
+  const guardLayers = [
+    ...inherited.map((policy, index) => ({
+      label:
+        index === 0
+          ? "Workspace policy"
+          : policy.Key
+            ? `Parent key policy: ${String(policy.Key)}`
+            : "Parent key policy",
+      settings: guardSettings(policy),
+    })),
+    { label: "Virtual key policy", settings: guardSettings(direct) },
+  ].filter((layer) => layer.settings.length > 0);
   const allowedModels = asArray<string>(effective.Models);
   const allowedProviders = asArray<string>(effective.Providers);
-  const blockedTools = asArray<string>(
-    guard.BlockedTools ?? guard.DenyTools ?? guard.Tools,
-  );
   const priorities = Object.keys(asRecord(queue.Priorities));
 
   const budgetDisplay =
@@ -503,11 +548,6 @@ export function PoliciesPage({
       : typeof mergedLimits.Requests === "number" && mergedLimits.Requests > 0
         ? `${formatNumber(mergedLimits.Requests)} req`
         : "Unlimited";
-
-  const guardEntries = Object.entries(guard).filter(
-    ([, v]) =>
-      v !== null && v !== undefined && v !== false && v !== "" && v !== 0,
-  );
 
   return (
     <>
@@ -683,68 +723,37 @@ export function PoliciesPage({
 
         <article className="surface-card">
           <h2>Content &amp; tool guardrails</h2>
-          {guardEntries.length === 0 ? (
+          {guardLayers.length === 0 ? (
             <p className="caption mt-sm">
               No custom content or tool guard rules are configured for this
               scope.
             </p>
           ) : (
-            <dl className="kv-compact">
-              {guard.RedactSecrets !== undefined && (
-                <div className="kv-row">
-                  <dt>Secret redaction</dt>
-                  <dd>
-                    <Badge
-                      tone={
-                        guard.RedactSecrets
-                          ? BadgeTone.Success
-                          : BadgeTone.Neutral
-                      }
-                      dot
-                    >
-                      {guard.RedactSecrets ? "Enabled" : "Disabled"}
-                    </Badge>
-                  </dd>
-                </div>
-              )}
-              {blockedTools.length > 0 && (
-                <div className="kv-row">
-                  <dt>Blocked tool calls</dt>
-                  <dd className="pill-list">
-                    {blockedTools.map((t) => (
-                      <Badge key={t} mono>
-                        {t}
-                      </Badge>
-                    ))}
-                  </dd>
-                </div>
-              )}
-              {guardEntries
-                .filter(
-                  ([k]) =>
-                    ![
-                      "RedactSecrets",
-                      "BlockedTools",
-                      "DenyTools",
-                      "Tools",
-                    ].includes(k),
-                )
-                .slice(0, 4)
-                .map(([k, v]) => (
-                  <div className="kv-row" key={k}>
-                    <dt>{k}</dt>
-                    <dd className="tabular">
-                      {typeof v === "boolean"
-                        ? v
-                          ? "Enabled"
-                          : "Disabled"
-                        : typeof v === "object"
-                          ? `${Object.keys(asRecord(v)).length} rules`
-                          : String(v)}
-                    </dd>
-                  </div>
-                ))}
-            </dl>
+            guardLayers.map((layer, layerIndex) => (
+              <section className="mt-md" key={layerIndex}>
+                <h3>{layer.label}</h3>
+                <dl className="kv-compact">
+                  {layer.settings.map((setting) => (
+                    <div className="kv-row" key={setting.label}>
+                      <dt>{setting.label}</dt>
+                      <dd className="pill-list">
+                        {setting.entries.length === 0 ? (
+                          <Badge tone={BadgeTone.Warning}>
+                            None: all tool calls are denied
+                          </Badge>
+                        ) : (
+                          setting.entries.map((entry, entryIndex) => (
+                            <Badge key={entryIndex} mono>
+                              {entry}
+                            </Badge>
+                          ))
+                        )}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </section>
+            ))
           )}
         </article>
 
