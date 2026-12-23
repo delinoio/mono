@@ -71,8 +71,8 @@ unsafe='["\[:cntrl:][:space:]]'
 if [[ ! "$secret_path" =~ ^(/[a-z0-9][a-z0-9._-]*)+$ ]]; then
   fail "the Infisical secret path ${secret_path@Q} is not an absolute folder path."
 fi
-if [[ ! "$api_url" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$ ]]; then
-  fail "INFISICAL_API_URL is not an HTTPS URL."
+if [[ ! "$api_url" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?$ ]]; then
+  fail "INFISICAL_API_URL is not an HTTPS URL of an origin without a path."
 fi
 if [[ ! "$identity_id" =~ ^[A-Za-z0-9-]+$ ]]; then
   fail "INFISICAL_IDENTITY_ID is not set or is not an identity ID."

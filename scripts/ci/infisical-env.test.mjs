@@ -312,6 +312,27 @@ test(
 );
 
 test(
+  "sends requests to the root paths with and without a final slash",
+  { skip },
+  (t) => {
+    for (const origin of [
+      "https://infisical.example",
+      "https://infisical.example:8443",
+    ]) {
+      for (const apiUrl of [origin, `${origin}/`]) {
+        const result = run(t, { env: { INFISICAL_API_URL: apiUrl } });
+        assert.equal(result.status, 0, `${apiUrl}: ${result.stderr}`);
+        const [, login, secrets] = result.requests.map(
+          (request) => request.config.match(/^url = "(.*)"$/m)[1],
+        );
+        assert.equal(login, `${origin}/api/v1/auth/oidc-auth/login`, apiUrl);
+        assert.ok(secrets.startsWith(`${origin}/api/v4/secrets?`), apiUrl);
+      }
+    }
+  },
+);
+
+test(
   "reads another environment when INFISICAL_ENVIRONMENT is set",
   { skip },
   (t) => {
@@ -669,6 +690,24 @@ test("checks its configuration before the first request", { skip }, (t) => {
       { INFISICAL_API_URL: "http://infisical.example" },
       undefined,
       /INFISICAL_API_URL is not an HTTPS URL/,
+    ],
+    [
+      "URL with a path",
+      { INFISICAL_API_URL: "https://infisical.example/prefix" },
+      undefined,
+      /INFISICAL_API_URL is not an HTTPS URL of an origin without a path/,
+    ],
+    [
+      "URL with a port, a path and a final slash",
+      { INFISICAL_API_URL: "https://infisical.example:8443/api/" },
+      undefined,
+      /INFISICAL_API_URL is not an HTTPS URL of an origin without a path/,
+    ],
+    [
+      "URL with two final slashes",
+      { INFISICAL_API_URL: "https://infisical.example//" },
+      undefined,
+      /INFISICAL_API_URL is not an HTTPS URL of an origin without a path/,
     ],
     [
       "no identity",
