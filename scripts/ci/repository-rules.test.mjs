@@ -269,6 +269,43 @@ test("Markdown links must resolve to a file and heading", (t) => {
   ]);
 });
 
+test("malformed percent escapes in Markdown links are reported", (t) => {
+  const root = fixture(t, {
+    "CLAUDE.md": "x\n",
+    "AGENTS.md": [
+      "[file](bad%ZZ.md)",
+      "[heading](docs/README.md#%E0%A4%A)",
+      "[self](#%)",
+      "[missing](missing.md)",
+      "[encoded](docs/project%2Ddemo.md#caf%C3%A9)",
+      "",
+    ].join("\n"),
+    "docs/project-demo.md":
+      "# Demo\n\n## Caf\u00e9\n\nOwns `apps/demo/` and `internal/util/`.\n",
+  });
+  let err = "";
+  const code = main(["--root", root], {
+    stdout: { write: () => {} },
+    stderr: { write: (s) => (err += s) },
+  });
+  const link = (target, reason) =>
+    `repository_rules_problem rule=markdown-link path=AGENTS.md link target ${target} ${reason}`;
+  const malformed = "has a malformed percent escape; write a literal % as %25";
+  const lines = err.trimEnd().split("\n");
+  assert.equal(code, 1);
+  assert.match(
+    lines[0],
+    /^repository_rules_problem rule=claude-instruction-file path=CLAUDE\.md /,
+  );
+  assert.deepEqual(lines.slice(1), [
+    link("bad%ZZ.md", malformed),
+    link("docs/README.md#%E0%A4%A", malformed),
+    link("#%", malformed),
+    link("missing.md", "does not exist"),
+    "repository_rules_failed problems=5",
+  ]);
+});
+
 test("issue and pull request references are rejected in owned agent text only", (t) => {
   const root = fixture(t, {
     "docs/project-demo.md":

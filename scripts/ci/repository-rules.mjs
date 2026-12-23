@@ -485,14 +485,26 @@ export function checkMarkdownLinks(repo) {
     for (const target of markdownLinks(repo.read(path))) {
       const hash = target.indexOf("#");
       const file = hash === -1 ? target : target.slice(0, hash);
-      const anchor =
-        hash === -1 ? "" : decodeURIComponent(target.slice(hash + 1));
+      let decodedFile;
+      let anchor;
+      try {
+        decodedFile = decodeURIComponent(file);
+        anchor = hash === -1 ? "" : decodeURIComponent(target.slice(hash + 1));
+      } catch (error) {
+        if (!(error instanceof URIError)) throw error;
+        problems.push(
+          problem(
+            RuleKind.MarkdownLink,
+            path,
+            `link target ${target} has a malformed percent escape; write a literal % as %25`,
+          ),
+        );
+        continue;
+      }
       const resolved =
         file === ""
           ? path
-          : posix.normalize(
-              posix.join(posix.dirname(path), decodeURIComponent(file)),
-            );
+          : posix.normalize(posix.join(posix.dirname(path), decodedFile));
       const exists =
         repo.tracked.has(resolved) ||
         repo.files.some((candidate) =>
