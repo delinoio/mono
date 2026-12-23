@@ -219,31 +219,12 @@ export function invalidateServices(
 }
 
 /**
- * Marks the cached Audit pages of one organization as stale after a write
- * that the control plane records as an audit event. Audit pages of other
- * organizations keep their cache.
- */
-export function invalidateAuditEvents(
-  queryClient: QueryClient,
-  transport: Transport,
-  organizationId: string,
-): Promise<void> {
-  return queryClient.invalidateQueries({
-    queryKey: createConnectQueryKey({
-      schema: AuditService.method.listAuditEvents,
-      input: { organizationId },
-      transport,
-      cardinality: "infinite",
-    }),
-  });
-}
-
-/**
- * Refreshes the Audit pages of one organization after an audited write. Unlike
- * `invalidateAuditEvents`, it first cancels a first Audit read that is still
- * pending with no cached data: invalidation reuses that fetch, which may return
- * the events from before the write and cache them as current. Audit pages of
- * other organizations and transports keep their cache and their fetches.
+ * Refreshes the Audit pages of one organization after a write that the control
+ * plane records as an audit event. It first cancels a first Audit read that is
+ * still pending with no cached data: invalidation reuses that fetch, which may
+ * return the events from before the write and cache them as current. Audit
+ * pages of other organizations and transports keep their cache and their
+ * fetches.
  */
 export async function refreshAuditEventsAfterWrite(
   queryClient: QueryClient,
@@ -359,28 +340,6 @@ export async function invalidateOrganizationDevSessions(
     predicate: (query) => query.state.data === undefined,
   });
   await queryClient.invalidateQueries({ queryKey });
-}
-
-/**
- * Marks the cached Audit pages of an organization stale after a successful
- * write that records an audit event. Only the issuing organization and
- * transport are affected, so other organizations and transports keep their
- * cache and the Audit page shows the new event when the user returns within
- * the stale time.
- */
-export function invalidateOrganizationAudit(
-  queryClient: QueryClient,
-  organizationId: string,
-  transport: Transport,
-): Promise<void> {
-  return queryClient.invalidateQueries({
-    queryKey: createConnectQueryKey({
-      schema: AuditService.method.listAuditEvents,
-      input: { organizationId },
-      transport,
-      cardinality: "infinite",
-    }),
-  });
 }
 
 /** Clears every filter and loaded page of an organization's work lists. */
