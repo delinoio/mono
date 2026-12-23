@@ -82,7 +82,9 @@ export function DialogTrigger({
   );
 }
 
-export type DialogContentProps = React.ComponentProps<typeof DialogContentPart>;
+export type DialogContentProps<Payload = unknown> = React.ComponentProps<
+  typeof DialogContentPart<Payload>
+>;
 
 /**
  * Record the element that has focus before the content below it mounts. It
@@ -165,13 +167,13 @@ function DialogAutoFocusScope({
 }
 
 /** The dialog panel, centered over a dimmed page. */
-export function DialogContent({
+export function DialogContent<Payload = unknown>({
   className,
   initialFocus = "auto",
   ref,
   render,
   ...props
-}: DialogContentProps) {
+}: DialogContentProps<Payload>) {
   const contentRef = React.useRef<HTMLDivElement>(null);
   // The native `autoFocus` control that React focused when the dialog opened.
   const nativeTargetRef = React.useRef<HTMLElement | null>(null);
@@ -181,7 +183,7 @@ export function DialogContent({
         className="dui-dialog-backdrop"
         render={backdropIn(props.container)}
       />
-      <DialogContentPart
+      <DialogContentPart<Payload>
         className={mergeClassName("dui-dialog-content", className)}
         {...props}
         ref={mergeProps({ ref }, { ref: contentRef }).ref}

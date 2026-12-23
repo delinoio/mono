@@ -469,6 +469,8 @@ func (h *Handler) CreateRunnerProfile(ctx context.Context, req *connect.Request[
 	if err := ps.prepareGitHubLabelClaim(ctx, p, claim); err != nil {
 		return nil, s.Internal(ctx, "prepare GitHub label claim", err)
 	}
+	// The insert reads create_time and update_time back, so the response
+	// reports the stored values at the microsecond precision of the column.
 	now := s.NowUTC()
 	p.CreateTime, p.UpdateTime = now, now
 	err = s.DB.InTx(ctx, func(tx pgx.Tx) error {
@@ -508,13 +510,18 @@ func nullable[T comparable](v T) any {
 	return v
 }
 
+// insert stores the profile with its create and update time, and sets both
+// times of p to the stored values. PostgreSQL stores timestamptz at
+// microsecond precision, so the stored values can differ from the times that
+// the caller set.
 func insert(ctx context.Context, tx pgx.Tx, p *Profile) error {
-	_, err := tx.Exec(ctx, `INSERT INTO runner_profiles (runner_profile_id, organization_id, name, workload_kind, agent_integration_id, workspace_path, guest_os,
+	err := tx.QueryRow(ctx, `INSERT INTO runner_profiles (runner_profile_id, organization_id, name, workload_kind, agent_integration_id, workspace_path, guest_os,
 		base_image, ownsand_template_id, vcpu_count, memory_mib, disk_gib, network_mode, idle_ttl_ms, max_ttl_ms, priority, max_queue_wait_ms, warm_count, create_time, update_time)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)`,
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+		RETURNING create_time, update_time`,
 		p.ID, p.OrganizationID, p.Name, int16(p.Kind), nullable(p.AgentIntegrationID), p.WorkspacePath, int16(p.GuestOS),
 		nullable(int16(p.BaseImage)), nullable(p.TemplateID), p.Resources.VCPUCount, p.Resources.MemoryMiB, p.Resources.DiskGiB, int16(p.NetworkMode),
-		p.IdleTTL.Milliseconds(), p.MaxTTL.Milliseconds(), int16(p.Priority), p.MaxQueueWait.Milliseconds(), p.WarmCount, p.CreateTime, p.UpdateTime)
+		p.IdleTTL.Milliseconds(), p.MaxTTL.Milliseconds(), int16(p.Priority), p.MaxQueueWait.Milliseconds(), p.WarmCount, p.CreateTime, p.UpdateTime).Scan(&p.CreateTime, &p.UpdateTime)
 	if db.IsUniqueViolation(err) {
 		return api.ErrAlreadyExists("a runner profile with this name exists")
 	}
@@ -695,6 +702,8 @@ func (ps *Profiles) applyUpdate(ctx context.Context, c api.Caller, id string, in
 	if err := ps.prepareGitHubLabelClaim(ctx, p, claim); err != nil {
 		return nil, err
 	}
+	// The update reads update_time back, so the response reports the stored
+	// value at the microsecond precision of the column.
 	p.UpdateTime = s.NowUTC()
 	err = s.DB.InTx(ctx, func(tx pgx.Tx) error {
 		if err := api.LockOrganizationShare(ctx, tx, c.OrganizationID); err != nil {
@@ -717,14 +726,15 @@ func (ps *Profiles) applyUpdate(ctx context.Context, c api.Caller, id string, in
 		if !sameRow(current, &snapshot) {
 			return errProfileChanged
 		}
-		_, err = tx.Exec(ctx, `UPDATE runner_profiles SET name = $3, workspace_path = $4, guest_os = $5, base_image = $6, ownsand_template_id = $7,
+		err = tx.QueryRow(ctx, `UPDATE runner_profiles SET name = $3, workspace_path = $4, guest_os = $5, base_image = $6, ownsand_template_id = $7,
 			vcpu_count = $8, memory_mib = $9, disk_gib = $10, network_mode = $11, idle_ttl_ms = $12, max_ttl_ms = $13, priority = $14,
 			max_queue_wait_ms = $15, warm_count = $16, update_time = $17, warm_revision = gen_random_uuid(),
 			warm_retry_link_revision = NULL, warm_failures = 0, warm_create_rejections = 0, warm_retry_after = NULL
-			WHERE organization_id = $1 AND runner_profile_id = $2`,
+			WHERE organization_id = $1 AND runner_profile_id = $2
+			RETURNING update_time`,
 			c.OrganizationID, id, p.Name, p.WorkspacePath, int16(p.GuestOS), nullable(int16(p.BaseImage)), nullable(p.TemplateID),
 			p.Resources.VCPUCount, p.Resources.MemoryMiB, p.Resources.DiskGiB, int16(p.NetworkMode), p.IdleTTL.Milliseconds(), p.MaxTTL.Milliseconds(),
-			int16(p.Priority), p.MaxQueueWait.Milliseconds(), p.WarmCount, p.UpdateTime)
+			int16(p.Priority), p.MaxQueueWait.Milliseconds(), p.WarmCount, p.UpdateTime).Scan(&p.UpdateTime)
 		if db.IsUniqueViolation(err) {
 			return api.ErrAlreadyExists("a runner profile with this name exists")
 		}

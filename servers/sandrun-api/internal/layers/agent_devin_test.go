@@ -1660,6 +1660,18 @@ func readDevinPendingMarker(t *testing.T, w *devinWorld, sid string) devinPendin
 	return got[0]
 }
 
+// countDevinPendingMarkersWithoutSession counts the pending_agent_claims rows of
+// the world's organization that have an empty vendor request ID, that is, the
+// markers of a listed entry without a session ID.
+func countDevinPendingMarkersWithoutSession(t *testing.T, w *devinWorld) int {
+	t.Helper()
+	var n int
+	if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT count(*) FROM pending_agent_claims WHERE organization_id = $1 AND vendor_request_id = ''", w.org.ID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
 // countDevinRequests counts the persisted requests of one vendor session.
 func countDevinRequests(t *testing.T, w *devinWorld, sid string) int {
 	t.Helper()
@@ -2676,6 +2688,11 @@ func TestDevinWatchSkipsListEntriesWithoutSessionID(t *testing.T) {
 	w.requestBySource(t, "ses-1")
 	w.requestBySource(t, "ses-2")
 
+	// Observe the pre-call marker now: a later recovery pass could delete a
+	// marker that a regression reserved for an entry without a session ID.
+	if markers := countDevinPendingMarkersWithoutSession(t, w); markers != 0 {
+		t.Fatalf("%d pending markers without a vendor request ID, want none", markers)
+	}
 	if got := fake.ClaimAttempts(); !slices.Equal(got, []string{"ses-1", "ses-2"}) {
 		t.Fatalf("claim attempts = %q, want only the valid sessions", got)
 	}
@@ -2690,5 +2707,34 @@ func TestDevinWatchSkipsListEntriesWithoutSessionID(t *testing.T) {
 	}
 	if got := strings.Count(w.env.Logs.String(), `"msg":"vendor_list_record_invalid"`); got != 2 {
 		t.Errorf("vendor_list_record_invalid logs = %d, want 2", got)
+	}
+}
+
+// TestCountDevinPendingMarkersWithoutSessionDetectsMarker is the fixture-only
+// negative control of TestDevinWatchSkipsListEntriesWithoutSessionID: it shows
+// that the marker helper reports a marker with an empty vendor request ID and
+// ignores a marker of a real session.
+func TestCountDevinPendingMarkersWithoutSessionDetectsMarker(t *testing.T) {
+	t.Parallel()
+	fake := devinfake.New(t, devinAPIToken, "sandrun-outpost")
+	w := createDevinWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX, fake)
+	if markers := countDevinPendingMarkersWithoutSession(t, w); markers != 0 {
+		t.Fatalf("markers before the insertion = %d, want none", markers)
+	}
+	insert := func(vendorRequestID string) {
+		t.Helper()
+		if _, err := w.env.DB.Pool.Exec(t.Context(), `INSERT INTO pending_agent_claims (request_id, organization_id, agent_integration_id, vendor, vendor_request_id)
+			SELECT gen_random_uuid(), organization_id, agent_integration_id, vendor, $2
+			FROM agent_integrations WHERE organization_id = $1 LIMIT 1`, w.org.ID, vendorRequestID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert("ses-control")
+	if markers := countDevinPendingMarkersWithoutSession(t, w); markers != 0 {
+		t.Fatalf("markers after a marker of a real session = %d, want none", markers)
+	}
+	insert("")
+	if markers := countDevinPendingMarkersWithoutSession(t, w); markers != 1 {
+		t.Fatalf("markers after a marker without a session = %d, want 1", markers)
 	}
 }

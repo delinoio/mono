@@ -924,7 +924,8 @@ func candidateManifest(local *localList, kept map[string]manifestEntry, keptAmbi
 
 // planSync selects new, changed and pending files for upload, applies the
 // changed-file limits and derives deletions from the guest manifest. osys
-// selects how stale pending paths are matched against tracked paths.
+// selects how manifest and pending paths are matched against tracked and
+// skipped paths.
 func planSync(local *localList, old manifest, pending map[string]struct{}, osys sandrunv1.GuestOs) (*syncPlan, error) {
 	plan := &syncPlan{res: &SyncResult{Submodules: local.skipped, Skipped: len(local.skipped)}}
 	current := map[string]bool{}
@@ -942,14 +943,15 @@ func planSync(local *localList, old manifest, pending map[string]struct{}, osys 
 			plan.changedTotal += f.entry.Size
 		}
 	}
+	isSkipped := skippedMatcher(local.skipped, syncPathKey(osys))
 	for rel, entry := range old.Files {
 		if current[rel] {
 			continue
 		}
 		// Sync does not manage a skipped directory or anything below it, so
 		// the guest keeps these files and the new manifest carries them over.
-		// atOrUnderSkipped checks the path boundary: "sub-other" is not below "sub".
-		if atOrUnderSkipped(local.skipped, rel) {
+		// isSkipped checks the path boundary: "sub-other" is not below "sub".
+		if isSkipped(rel) {
 			if plan.kept == nil {
 				plan.kept = map[string]manifestEntry{}
 			}
@@ -1029,12 +1031,21 @@ func stalePending(local *localList, old manifest, pending map[string]struct{}, o
 	return stale
 }
 
-// atOrUnderSkipped reports whether rel is a skipped root or lies below one.
-// Sync manages neither, so the ordinary planner and the created-file
-// reconciliation both leave such a path on the guest. The comparison checks the
-// path boundary: "sub-other" is not at or below "sub".
-func atOrUnderSkipped(skipped []string, rel string) bool {
-	return slices.Contains(skipped, rel) || underSkipped(skipped, rel)
+// skippedMatcher returns a function that reports whether a path is a skipped
+// root or lies below one. Sync manages neither, so the ordinary planner and the
+// created-file reconciliation both leave such a path on the guest. Paths
+// compare by the guest path key, because a case-insensitive guest (macOS,
+// Windows) resolves a differently spelled path into the same skipped tree. The
+// comparison checks the path boundary: "sub-other" is not at or below "sub".
+func skippedMatcher(skipped []string, key func(string) string) func(rel string) bool {
+	roots := make([]string, len(skipped))
+	for i, d := range skipped {
+		roots[i] = key(d)
+	}
+	return func(rel string) bool {
+		k := key(rel)
+		return slices.Contains(roots, k) || underSkipped(roots, k)
+	}
 }
 
 func underSkipped(skipped []string, rel string) bool {

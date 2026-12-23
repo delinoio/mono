@@ -21,9 +21,13 @@ type failedInsertTx struct {
 	err error
 }
 
-func (tx failedInsertTx) Exec(context.Context, string, ...any) (pgconn.CommandTag, error) {
-	return pgconn.CommandTag{}, tx.err
+func (tx failedInsertTx) QueryRow(context.Context, string, ...any) pgx.Row {
+	return failedRow{err: tx.err}
 }
+
+type failedRow struct{ err error }
+
+func (r failedRow) Scan(...any) error { return r.err }
 
 func TestInsertPreservesOtherErrors(t *testing.T) {
 	svc := &api.Service{Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}

@@ -332,3 +332,14 @@ func TestCommandResultTimesOutWithoutResult(t *testing.T) {
 		}
 	})
 }
+
+func TestConsumedEnrollDeviceID(t *testing.T) {
+	s := &Server{}
+	if got := s.ConsumedEnrollDeviceID(); got != "" {
+		t.Fatalf("ConsumedEnrollDeviceID before enrollment = %q, want empty", got)
+	}
+	s.consumedDev = "dev-1"
+	if got := s.ConsumedEnrollDeviceID(); got != "dev-1" {
+		t.Fatalf("ConsumedEnrollDeviceID = %q, want dev-1", got)
+	}
+}

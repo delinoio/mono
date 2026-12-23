@@ -8,6 +8,7 @@ import {
 } from "@ui-sdk/react/progress";
 import * as React from "react";
 import { mergeClassName } from "./class-name.ts";
+import { keepRenderName } from "./render-accessible-name.ts";
 
 export type ProgressProps = Omit<
   React.ComponentProps<typeof ProgressRoot>,
@@ -29,6 +30,7 @@ export function Progress({
   className,
   "aria-label": ariaLabel,
   "aria-labelledby": ariaLabelledBy,
+  render,
   ...props
 }: ProgressProps) {
   // The UI SDK registers the Progress label after mount. Supply its ID on the
@@ -37,11 +39,13 @@ export function Progress({
   // overrides when the SDK names the bar correctly in both cases.
   const labelId = React.useId();
   const callerLabelledBy = ariaLabelledBy?.trim() ? ariaLabelledBy : undefined;
+  const usesVisibleLabel = !callerLabelledBy && !ariaLabel?.trim();
   return (
     <ProgressRoot
       className={mergeClassName("dui-progress", className)}
       aria-label={ariaLabel}
       aria-labelledby={callerLabelledBy ?? (ariaLabel?.trim() ? "" : labelId)}
+      render={usesVisibleLabel ? keepRenderName(render, labelId) : render}
       {...props}
     >
       <div className="dui-progress-header">

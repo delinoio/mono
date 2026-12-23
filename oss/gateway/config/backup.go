@@ -42,14 +42,18 @@ func validSnapshot(s Snapshot) bool {
 	if s.Workspace == "" || err != nil || !safeDocument(doc) {
 		return false
 	}
-	for _, part := range []json.RawMessage{s.Grants, s.Usage} {
-		if len(part) == 0 {
-			continue
-		}
+	if len(s.Grants) > 0 {
 		var value any
-		if json.Unmarshal(part, &value) != nil || !safeDocument(value) {
+		if json.Unmarshal(s.Grants, &value) != nil || !safeDocument(value) {
 			return false
 		}
+	}
+	// Usage records are not configuration. Their tags, customer and run values
+	// are caller labels that inference accepts as sent, such as a page URL with
+	// a query or a tag named "token". The inline secret detector would make the
+	// whole workspace impossible to archive for them.
+	if len(s.Usage) > 0 && !json.Valid(s.Usage) {
+		return false
 	}
 	for id, sealed := range s.ProviderKeys {
 		if id == "" || len(sealed) == 0 {
