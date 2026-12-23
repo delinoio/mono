@@ -14,6 +14,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/delinoio/mono/servers/internal/dbtestslot"
 )
 
 // templateReadyComment marks a template database whose migrations finished.
@@ -50,8 +52,9 @@ func (f Fixture) useTemplate(maxVersion int64, migrate func(context.Context, str
 
 // ensureTemplate makes sure that the template database of the fixture
 // exists on the server of admin and carries every migration. The first call of
-// a test process checks the server under an advisory lock, so concurrent test
-// processes build the template once, and later calls return at once.
+// a test process checks the server under an advisory lock in the coordination
+// database, so concurrent test processes build the template once even when
+// their admin URLs name different databases, and later calls return at once.
 func (f Fixture) ensureTemplate(t testing.TB, cfg *pgxpool.Config, admin string) error {
 	t.Helper()
 	name := f.templateName()
@@ -63,7 +66,9 @@ func (f Fixture) ensureTemplate(t testing.TB, cfg *pgxpool.Config, admin string)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), setupTimeout)
 	defer cancel()
-	conn, err := pgx.ConnectConfig(ctx, cfg.ConnConfig.Copy())
+	lockConfig := cfg.ConnConfig.Copy()
+	lockConfig.Database = dbtestslot.CoordinationDatabase
+	conn, err := pgx.ConnectConfig(ctx, lockConfig)
 	if err != nil {
 		return fmt.Errorf("connect to build the template database: %s", redact(err, cfg.ConnConfig.Password, admin))
 	}
