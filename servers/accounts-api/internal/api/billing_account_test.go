@@ -1804,8 +1804,54 @@ func TestAuthentication(t *testing.T) {
 	if !strings.Contains(logs, `"api_resource":"`+authtest.Audience+`"`) {
 		t.Error("auth_rejected records miss the API resource")
 	}
-	if !strings.Contains(logs, `"msg":"rpc","procedure":"/delino.accounts.v1.BillingAccountService/ListBillingAccounts","code":"ok","user_id":"user-1"`) {
+	if !rpcLogRecordMatches(logs, "/delino.accounts.v1.BillingAccountService/ListBillingAccounts", "ok", "user-1") {
 		t.Errorf("no rpc record for the successful call:\n%s", logs)
+	}
+}
+
+// rpcLogRecordMatches reports whether logs hold an rpc record with the given
+// procedure, code and user_id. It matches the decoded attributes, so the
+// result does not depend on the order of the JSON fields or on extra fields.
+// Lines that are not JSON objects are skipped.
+func rpcLogRecordMatches(logs, procedure, code, userID string) bool {
+	for line := range strings.SplitSeq(logs, "\n") {
+		var record map[string]any
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			continue
+		}
+		if record["msg"] == "rpc" && record["procedure"] == procedure &&
+			record["code"] == code && record["user_id"] == userID {
+			return true
+		}
+	}
+	return false
+}
+
+func TestRPCLogRecordMatches(t *testing.T) {
+	t.Parallel()
+	const procedure = "/delino.accounts.v1.BillingAccountService/ListBillingAccounts"
+	tests := []struct {
+		name string
+		logs string
+		want bool
+	}{
+		{"fixed order", `{"msg":"rpc","procedure":"` + procedure + `","code":"ok","user_id":"user-1"}`, true},
+		{"reordered keys", `{"user_id":"user-1","code":"ok","procedure":"` + procedure + `","msg":"rpc"}`, true},
+		{"extra field", `{"time":"t","level":"INFO","msg":"rpc","procedure":"` + procedure + `","code":"ok","user_id":"user-1","duration_ms":3,"extra":"x"}`, true},
+		{"among other lines", "not json\n{\"msg\":\"other\"}\n" + `{"msg":"rpc","procedure":"` + procedure + `","code":"ok","user_id":"user-1"}` + "\n", true},
+		{"missing record", "", false},
+		{"unrelated procedure", `{"msg":"rpc","procedure":"/delino.accounts.v1.BillingAccountService/GetBillingAccount","code":"ok","user_id":"user-1"}`, false},
+		{"wrong code", `{"msg":"rpc","procedure":"` + procedure + `","code":"unauthenticated","user_id":"user-1"}`, false},
+		{"wrong user", `{"msg":"rpc","procedure":"` + procedure + `","code":"ok","user_id":"user-2"}`, false},
+		{"wrong message", `{"msg":"auth_rejected","procedure":"` + procedure + `","code":"ok","user_id":"user-1"}`, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := rpcLogRecordMatches(tt.logs, procedure, "ok", "user-1"); got != tt.want {
+				t.Fatalf("rpcLogRecordMatches = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
 
