@@ -223,6 +223,12 @@ func routeCandidate(s *state, ws string, sp *space, r route, op string, now time
 	return c, price, ""
 }
 
+// A call that omits its model on a path that takes the default alias is an
+// invalid request when the workspace has no default alias.
+func missingDefaultAlias(cfg settings, q native.Request) bool {
+	return q.NeedsDefaultAlias() && cfg.DefaultAlias == ""
+}
+
 type routeIndex struct{ provider, key, model, version string }
 
 func indexOfRoute(c routing.Candidate) routeIndex {
@@ -237,6 +243,9 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 		return d, errDenied
 	}
 	cfg := sp.Config
+	if missingDefaultAlias(cfg, q) {
+		return d, errInvalid
+	}
 	name := cmp.Or(q.Model, cfg.DefaultAlias)
 	a, ok := cfg.Aliases[name]
 	if !ok || name == "" {
