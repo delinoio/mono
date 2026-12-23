@@ -46,21 +46,28 @@ function blockKind(prelude: string): BlockKind {
 }
 
 /**
+ * A comment, a quoted string (a raw newline ends an unterminated one) and an
+ * escape are each one token, so a brace or a semicolon inside them does not
+ * open or close anything. Every other character is a token by itself.
+ */
+const cssToken =
+  /\/\*[\s\S]*?(?:\*\/|$)|"(?:\\[\s\S]|[^"\\\n])*"?|'(?:\\[\s\S]|[^'\\\n])*'?|\\[\s\S]|[\s\S]/g;
+
+/**
  * The normalized selector list of every unlayered rule that targets the `a`
  * element, at the top level or inside conditional group rules such as `@media`
  * (nested to any depth). A small scanner replaces a line-anchored regular
- * expression so that indentation, an opening brace on its own line, comments
- * and nested rules are handled the same way as the standard formatting. Rules
+ * expression so that indentation, an opening brace on its own line, comments,
+ * quoted strings and nested rules are handled the same way as the standard formatting. Rules
  * under `@layer`, `@keyframes`, `@font-face` and other non-style groups, and
  * rules nested in another style rule, are not reported.
  */
 function anchorSelectors(source: string): string[] {
-  const text = source.replace(/\/\*[\s\S]*?\*\//g, "");
   const selectors: string[] = [];
   const stack: BlockKind[] = [];
   let prelude = "";
-  for (const char of text) {
-    if (char === "{") {
+  for (const [token] of source.matchAll(cssToken)) {
+    if (token === "{") {
       const normalized = prelude.replace(/\s+/g, " ").trim();
       if (normalized.startsWith("@")) {
         stack.push(blockKind(normalized));
@@ -74,13 +81,13 @@ function anchorSelectors(source: string): string[] {
         stack.push(BlockKind.Excluded);
       }
       prelude = "";
-    } else if (char === "}") {
+    } else if (token === "}") {
       stack.pop();
       prelude = "";
-    } else if (char === ";") {
+    } else if (token === ";") {
       prelude = "";
-    } else {
-      prelude += char;
+    } else if (!token.startsWith("/*")) {
+      prelude += token;
     }
   }
   return selectors;
@@ -208,6 +215,37 @@ describe("global anchor rules", () => {
       "@media print { @keyframes a { a { color: red; } } }",
       ".card { a { color: red; } }",
     ].join("\n");
+    expect(anchorSelectors(source)).toEqual([]);
+  });
+
+  test("report a rule after a quoted brace or comment marker", () => {
+    const declarations = [
+      "content: '{';",
+      'content: "{";',
+      "content: '\\'{';",
+      "content: '/*';",
+    ];
+    for (const declaration of declarations) {
+      const rules = `.x::before { ${declaration} } a:hover { color: red; } /* */`;
+      expect(anchorSelectors(`${css}\n${rules}\n`)).toEqual([
+        ...anchorSelectors(css),
+        "a:hover",
+      ]);
+    }
+  });
+
+  test("keep braces in escapes and attribute strings out of the nesting", () => {
+    const source = [
+      ".x\\' { color: red; }",
+      ".x\\{ { color: red; }",
+      'a[title="{;"] { color: red; }',
+      "a:active { color: red; }",
+    ].join("\n");
+    expect(anchorSelectors(source)).toEqual(['a[title="{;"]', "a:active"]);
+  });
+
+  test("ignore a nested rule after a quoted closing brace", () => {
+    const source = ".card { content: '}'; a { color: red; } }";
     expect(anchorSelectors(source)).toEqual([]);
   });
 });
