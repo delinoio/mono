@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -28,6 +29,13 @@ import (
 // A call whose handler does not return, because it panicked, still writes its
 // record while the stack unwinds, with the fixed unwoundCode. The interceptor
 // never recovers the panic.
+//
+// connect-go serializes the response of a unary call after the interceptors
+// return, so a response that cannot be serialized reaches the client as
+// `internal` although the handler returned no error. When the request goes
+// through WrapMount, the interceptor therefore hands the record of a call that
+// returned no error to WrapMount, which writes it after the response is
+// complete, with the code that the client received.
 //
 // connect-go runs interceptors only after it has read and decoded the request
 // message, so a request that fails earlier (an undecodable body or a message
@@ -120,6 +128,16 @@ func (l *LogInterceptor) WrapUnary(next connect.UnaryFunc) connect.UnaryFunc {
 		}()
 		resp, err := next(context.WithValue(ctx, callerSlotKey{}, slot), req)
 		returned = true
+		// An error is the final answer. A success is not final until connect-go
+		// has serialized the response, so WrapMount writes that record.
+		if err == nil && deferRecord(ctx, pendingRecord{
+			procedure: req.Spec().Procedure,
+			code:      codeString(err),
+			userID:    slot.userID,
+			start:     start,
+		}) {
+			return resp, err
+		}
 		l.log(ctx, req.Spec().Procedure, codeString(err), slot.userID, start)
 		return resp, err
 	}
@@ -153,9 +171,49 @@ type requestState struct {
 	// intercepted is set when the request reached the interceptor, which then
 	// writes the `rpc` record itself.
 	intercepted atomic.Bool
+	// deferred is set when the unary interceptor handed its record to WrapMount.
+	deferred atomic.Bool
+
+	mu      sync.Mutex
+	pending *pendingRecord
+}
+
+// pendingRecord is the `rpc` record of a unary call that returned no error. The
+// interceptor holds it back until WrapMount knows the response that the client
+// got.
+type pendingRecord struct {
+	procedure string
+	code      string
+	userID    string
+	start     time.Time
 }
 
 type requestStateKey struct{}
+
+// deferRecord hands the record to WrapMount and reports whether it did. It
+// reports false when the request did not pass WrapMount, so the interceptor
+// writes the record itself.
+func deferRecord(ctx context.Context, rec pendingRecord) bool {
+	st, ok := ctx.Value(requestStateKey{}).(*requestState)
+	if !ok {
+		return false
+	}
+	st.mu.Lock()
+	st.pending = &rec
+	st.mu.Unlock()
+	st.deferred.Store(true)
+	return true
+}
+
+// takePending returns the record that the interceptor handed over, if any, and
+// clears it so that it is written once.
+func (s *requestState) takePending() *pendingRecord {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec := s.pending
+	s.pending = nil
+	return rec
+}
 
 // markIntercepted tells WrapMount that the interceptor logs this request.
 func markIntercepted(ctx context.Context) {
@@ -178,6 +236,11 @@ const maxCapturedErrorBytes = 4 << 10
 // keeps only the error code of the response, never its message. A request that
 // unwinds through WrapMount before it reaches the interceptor writes the record
 // with unwoundCode, without recovering the panic.
+//
+// A unary call whose handler returned no error is logged here too, after
+// connect-go wrote the response, because the serialization of the response can
+// still fail. The record keeps the procedure, the caller and the start time of
+// the interceptor, and its code is `ok` unless the response is an error.
 func (l *LogInterceptor) WrapMount(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
@@ -185,12 +248,23 @@ func (l *LogInterceptor) WrapMount(next http.Handler) http.Handler {
 		rw := &statusRecorder{ResponseWriter: w, state: st}
 		returned := false
 		defer func() {
-			if !returned && !st.intercepted.Load() {
+			if returned {
+				return
+			}
+			// A panic while connect-go serializes or writes the response, after the
+			// interceptor returned, still writes the one record of the call.
+			if rec := st.takePending(); rec != nil {
+				l.log(r.Context(), rec.procedure, unwoundCode.String(), rec.userID, rec.start)
+			} else if !st.intercepted.Load() {
 				l.log(r.Context(), r.URL.Path, unwoundCode.String(), "", start)
 			}
 		}()
 		next.ServeHTTP(rw, r.WithContext(context.WithValue(r.Context(), requestStateKey{}, st)))
 		returned = true
+		if rec := st.takePending(); rec != nil {
+			l.log(r.Context(), rec.procedure, rw.finalCode(rec.code), rec.userID, rec.start)
+			return
+		}
 		if st.intercepted.Load() {
 			return
 		}
@@ -227,8 +301,10 @@ func (r *statusRecorder) Write(p []byte) (int, error) {
 		r.WriteHeader(http.StatusOK)
 	}
 	// The interceptor runs before the response is written, so a handler that
-	// reached it is already marked and its body is not captured.
-	if !r.state.intercepted.Load() && len(r.body) < maxCapturedErrorBytes {
+	// reached it is already marked. Its body is captured only when the
+	// interceptor handed its record to WrapMount, which reads the code of a
+	// response that failed to serialize.
+	if (!r.state.intercepted.Load() || r.state.deferred.Load()) && len(r.body) < maxCapturedErrorBytes {
 		room := maxCapturedErrorBytes - len(r.body)
 		r.body = append(r.body, p[:min(len(p), room)]...)
 	}
@@ -282,6 +358,40 @@ func (r *statusRecorder) errorCode() (string, bool) {
 		return "", false
 	}
 	return httpStatusCode(status).String(), true
+}
+
+// finalCode returns the code of a unary call that returned no error, as the
+// client received it: success is the fallback, and an error that connect-go
+// wrote while it serialized the response replaces it. It reads only error
+// signals. A Connect success body is never parsed, because a message can hold a
+// field named `code`.
+func (r *statusRecorder) finalCode(fallback string) string {
+	if code, ok := parseCode(r.Header().Get("Grpc-Status")); ok {
+		return code
+	}
+	if code, ok := parseCode(r.trailerGRPCStatus()); ok {
+		return code
+	}
+	if r.status >= http.StatusMultipleChoices {
+		// A Connect unary error has a non-2xx HTTP status.
+		if code, ok := r.errorCode(); ok {
+			return code
+		}
+		return fallback
+	}
+	// A gRPC-Web response is 200 for an error too. Its body starts with the
+	// trailers frame (flag bit 0x80) only when no message frame was written,
+	// which is the case of an error. A message frame is never searched, because
+	// message bytes can contain text that looks like a status.
+	if strings.HasPrefix(strings.ToLower(r.Header().Get("Content-Type")), "application/grpc-web") &&
+		len(r.body) > 0 && r.body[0]&0x80 != 0 {
+		if m := grpcWebStatus.FindSubmatch(r.body); m != nil {
+			if code, ok := parseCode(string(m[1])); ok {
+				return code
+			}
+		}
+	}
+	return fallback
 }
 
 // trailerGRPCStatus returns the native gRPC status that the handler stored
