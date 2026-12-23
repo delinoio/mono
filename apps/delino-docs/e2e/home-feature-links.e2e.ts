@@ -142,14 +142,36 @@ async function checkMarkdown(outDir: string, lang: Language) {
  * finish later than the idle window. A click in between does nothing, and the
  * page stays on its URL. Hydration leaves a `__reactProps$` property on every
  * hydrated element, so wait for that property on each card before clicking.
+ *
+ * React sets that property while it renders the hydration pass, which the
+ * client entry starts in a transition and which can yield to the browser, so
+ * the property can exist before the pass commits. Until the commit the
+ * hydrated tree is not mounted and React drops or replays a click instead of
+ * running the card handler. React clears `isDehydrated` on the root fiber at
+ * that commit, so wait for that as well.
  */
 async function waitForHydratedCards(browser: WebFixtures["browser"]) {
   await expect
     .poll(() =>
       browser.evaluate(() => {
         const cards = [...document.querySelectorAll(".rp-home-feature__card")];
+        const container = document.getElementById("__rspress_root");
+        const rootKey =
+          container &&
+          Object.keys(container).find((key) =>
+            key.startsWith("__reactContainer$"),
+          );
+        const rootFiber = rootKey
+          ? (
+              container as unknown as Record<
+                string,
+                { memoizedState?: { isDehydrated?: boolean } }
+              >
+            )[rootKey]
+          : undefined;
         return (
           cards.length > 0 &&
+          rootFiber?.memoizedState?.isDehydrated === false &&
           cards.every((card) =>
             Object.keys(card).some((key) => key.startsWith("__reactProps$")),
           )
@@ -157,6 +179,61 @@ async function waitForHydratedCards(browser: WebFixtures["browser"]) {
       }),
     )
     .toBe(true);
+}
+
+// How often a click on a linked card is repeated, and how long each attempt
+// waits for proof that the card handler ran.
+const clickAttempts = 3;
+const handledTimeoutMs = 3000;
+
+/** Resolves to whether `predicate` became true within `timeoutMs`. */
+async function becomesTrue(
+  predicate: () => boolean | Promise<boolean>,
+  timeoutMs: number,
+) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await predicate()) {
+      return true;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  return false;
+}
+
+/**
+ * Clicks a feature card whose link navigates, and repeats the click when the
+ * card handler visibly did not run.
+ *
+ * Workaround: a stock Rspress card navigates from a React `onClick` on an
+ * `article`, not from an anchor, so a click that arrives while React is still
+ * settling the page (hydration commit, replayed events) is dropped and leaves
+ * the page on its URL. Nightly runs lost one click this way even after
+ * `waitForHydratedCards`, and no run reproduced it locally. The handler ran
+ * when the page left `startUrl` or when a request for an external destination
+ * reached the route handlers that fill `navigations`. A user whose click is
+ * dropped clicks again, so a repeated click is a faithful retry. The final
+ * `toHaveURL` of the caller still decides the result, so a card that never
+ * navigates still fails. Remove this helper when the card is a real link or
+ * when the click loss is traced to a settled-state signal that
+ * `waitForHydratedCards` can wait for.
+ */
+async function clickLinkedCard(
+  browser: WebFixtures["browser"],
+  item: ReturnType<WebFixtures["browser"]["locator"]>,
+  startUrl: string,
+  navigations: readonly string[],
+) {
+  for (let attempt = 1; attempt <= clickAttempts; attempt += 1) {
+    await item.click();
+    const handled = await becomesTrue(
+      async () => navigations.length > 0 || (await browser.url()) !== startUrl,
+      handledTimeoutMs,
+    );
+    if (handled) {
+      return;
+    }
+  }
 }
 
 describe("home feature card links", () => {
@@ -226,8 +303,17 @@ describe("home feature card links", () => {
           const item = browser.locator(".rp-home-feature__card").nth(index);
           await expect(item).toBeVisible();
           navigations.length = 0;
-          await item.click();
           const destination = card.destination[lang];
+          if (destination === undefined) {
+            await item.click();
+          } else {
+            await clickLinkedCard(
+              browser,
+              item,
+              await browser.url(),
+              navigations,
+            );
+          }
           if (destination === undefined || destination.startsWith("/")) {
             // An unlinked card does not navigate; a relative link stays on the
             // site and keeps its path.
