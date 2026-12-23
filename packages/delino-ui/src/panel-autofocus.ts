@@ -47,7 +47,7 @@ export function useFieldAutoFocus(
  * follow each `contentDocument`. The browser does not expose the document of a
  * cross-origin iframe, so the iframe element is the result there.
  */
-function getFocusedElement(): Element | null {
+export function getFocusedElement(): Element | null {
   let focused = document.activeElement;
   while (focused) {
     const view = focused.ownerDocument.defaultView;
@@ -68,7 +68,7 @@ function getFocusedElement(): Element | null {
  * HTML element other than the body of its document. The element can belong to
  * an iframe document, so check it with the constructors of its own view.
  */
-function isFocusHolder(element: Element | null): element is HTMLElement {
+export function isFocusHolder(element: Element | null): element is HTMLElement {
   const view = element?.ownerDocument.defaultView;
   return (
     !!view &&

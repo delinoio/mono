@@ -56,6 +56,32 @@ function killForeignDescendants() {
   }
 }
 
+// Whether the group of a lost owner still has a running member. A zombie holds
+// no fixture resources, and the owner itself can still be exiting.
+function hasLiveGroupMember(ownerPid) {
+  let table;
+  try {
+    table = execFileSync("ps", ["-A", "-o", "pid=,pgid=,stat="], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 2_000,
+    });
+  } catch {
+    // Without a process table the group cannot be told apart from an empty
+    // one whose ID is free for reuse, so leave it alone.
+    return false;
+  }
+
+  return table.split("\n").some((line) => {
+    const [pid, pgid, state] = line.trim().split(/\s+/);
+    return (
+      Number(pgid) === ownerPid &&
+      Number(pid) !== ownerPid &&
+      !state.startsWith("Z")
+    );
+  });
+}
+
 function ownProcessGroup() {
   let command;
   const report = (message) => {
@@ -208,17 +234,19 @@ export function startProcessGroup(command, args, { cwd, env } = {}) {
   }
 
   // When the owner dies on its own (for example SIGKILL or a crash), its
-  // teardown handlers never run and the command would keep running in the
-  // owner's group. Kill that group once, with no wait, so cleanup is bounded.
-  // A process group ID cannot be reused while any member of the group is
-  // alive, so signal it only while the command has not reported an exit. Once
-  // the command has exited, the group may be empty and its ID may belong to an
-  // unrelated group. Never signal from repeated reap() calls.
-  let ownerGroupKilled = false;
+  // teardown handlers never run and the command or its descendants would keep
+  // running in the owner's group. Kill that group once, with no wait, so
+  // cleanup is bounded. A process group ID cannot be reused while any member of
+  // the group is alive. The command is such a member until it reports an exit.
+  // After that the group may be empty and its ID may belong to an unrelated
+  // group, so signal it only if the process table still lists a live member.
+  // Decide once: never signal from a later event or repeated reap() calls.
+  let ownerGroupChecked = false;
   function killOrphanedGroup() {
-    if (ownerGroupKilled || commandExited || child.pid === undefined) return;
+    if (ownerGroupChecked || child.pid === undefined) return;
     if (!Number.isInteger(owner.pid) || owner.pid <= 1) return;
-    ownerGroupKilled = true;
+    ownerGroupChecked = true;
+    if (commandExited && !hasLiveGroupMember(owner.pid)) return;
     try {
       // The owner is detached, so its process group ID equals its PID.
       process.kill(-owner.pid, "SIGKILL");

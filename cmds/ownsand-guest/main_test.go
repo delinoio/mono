@@ -314,6 +314,13 @@ func awaitServing(sock string, code <-chan int, diagnostic func() string, timeou
 //   - The pause after a failed probe never runs past the deadline.
 //   - Each probe also has its own probeTimeout cap.
 func awaitProbe(probe func(ctx context.Context) error, code <-chan int, diagnostic func() string, timeout time.Duration) error {
+	return awaitProbeEvery(probe, code, diagnostic, timeout, retryInterval)
+}
+
+// awaitProbeEvery is awaitProbe with an explicit retry interval. A test can
+// give an interval that is far longer than any scheduling delay, so that it
+// checks the budget cap without a tight wall-clock bound.
+func awaitProbeEvery(probe func(ctx context.Context) error, code <-chan int, diagnostic func() string, timeout, interval time.Duration) error {
 	deadline := time.Now().Add(timeout)
 	overall, cancelOverall := context.WithDeadline(context.Background(), deadline)
 	defer cancelOverall()
@@ -346,7 +353,7 @@ func awaitProbe(probe func(ctx context.Context) error, code <-chan int, diagnost
 			err = context.DeadlineExceeded
 		}
 		lastErr = err
-		wait := min(retryInterval, time.Until(deadline))
+		wait := min(interval, time.Until(deadline))
 		if wait <= 0 {
 			break
 		}
@@ -613,18 +620,20 @@ func TestAwaitProbeEnforcesTheOverallDeadline(t *testing.T) {
 // TestAwaitProbeCapsTheRetryPauseByTheRemainingBudget checks that a failed
 // probe near the deadline does not leave the wait pausing past it.
 func TestAwaitProbeCapsTheRetryPauseByTheRemainingBudget(t *testing.T) {
-	// The budget is shorter than the retry interval, so a fixed pause would
-	// overrun it by at least retryInterval-budget.
+	// The budget is far shorter than the retry interval, so a fixed pause
+	// would overrun it by about the whole interval. The wide gap keeps the
+	// check independent of runner scheduling delays.
 	const budget = 5 * time.Millisecond
+	const interval = 10 * time.Second
 	probe := func(context.Context) error { return errors.New("not ready") }
 	start := time.Now()
-	err := awaitProbe(probe, make(chan int), nil, budget)
+	err := awaitProbeEvery(probe, make(chan int), nil, budget, interval)
 	elapsed := time.Since(start)
 	if err == nil || !strings.Contains(err.Error(), "did not start serving") || !strings.Contains(err.Error(), "not ready") {
 		t.Fatalf("error %v, want the start timeout with the last probe error", err)
 	}
-	if elapsed >= retryInterval {
-		t.Fatalf("the wait took %v, want less than the %v retry interval", elapsed, retryInterval)
+	if elapsed >= interval/2 {
+		t.Fatalf("the wait took %v, want less than half of the %v retry interval", elapsed, interval)
 	}
 }
 

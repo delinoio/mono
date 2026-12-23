@@ -804,17 +804,17 @@ export function PoliciesPage({
             <div className="kv-row">
               <dt>Max queue depth</dt>
               <dd className="tabular">
-                {typeof queue.MaxDepth === "number" && queue.MaxDepth > 0
-                  ? `${formatNumber(queue.MaxDepth)} requests`
+                {typeof queue.Depth === "number" && queue.Depth > 0
+                  ? `${formatNumber(queue.Depth)} requests`
                   : "Default"}
               </dd>
             </div>
             <div className="kv-row">
               <dt>Queue deadline</dt>
               <dd className="tabular">
-                {typeof queue.DeadlineSeconds === "number" &&
-                queue.DeadlineSeconds > 0
-                  ? `${queue.DeadlineSeconds} s`
+                {typeof queue.MaxWaitSeconds === "number" &&
+                queue.MaxWaitSeconds > 0
+                  ? `${queue.MaxWaitSeconds} s`
                   : "Default"}
               </dd>
             </div>

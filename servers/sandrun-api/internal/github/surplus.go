@@ -327,11 +327,12 @@ var surplusIdleStates = []int16{
 }
 
 // surplusCapacity locks the eligible idle runners in ID order and measures
-// capacity against all queued demand. A runner whose registration GitHub
-// already removed (a committed removal marker with a recorded GitHub runner ID)
-// cannot take a job, so it is not spare capacity, exactly as the dispatcher
-// counts it. Without that exclusion, unlink can commit the marker after the
-// rename scan and before this claim, and the claim would remove the only
+// capacity against all queued demand. A runner with a committed removal marker
+// cannot take a job, so it is not spare capacity, with or without a recorded
+// GitHub runner ID: a first JIT attempt whose ID write failed commits the
+// marker without one, and the runner stays idle until the start failure is
+// recorded. Unlink can also commit a marker after the rename scan and before
+// this claim. Counting such a runner would let the claim remove the only
 // runner that can still take a job. A runner that GitHub refused to remove
 // during this pass took a job, so it is not spare capacity either: leave it locked
 // but out of the count so it cannot justify removing another runner. The
@@ -346,7 +347,7 @@ func surplusCapacity(ctx context.Context, tx pgx.Tx, inst *Installation, p *prof
 		  AND (g.runner_id IS NULL OR g.registered_runner_group_id IN (0, $8))
 		  AND NOT EXISTS (SELECT FROM github_surplus_checks WHERE claimed_runner_id = r.runner_id)
 		  AND NOT EXISTS (SELECT FROM github_runners d
-			WHERE d.runner_id = r.runner_id AND d.registration_removed AND d.github_runner_id IS NOT NULL)
+			WHERE d.runner_id = r.runner_id AND d.registration_removed)
 		ORDER BY r.runner_id FOR UPDATE OF r
 	)
 	SELECT COALESCE((SELECT runner_id::text FROM idle WHERE runner_id::text <> ALL($6)

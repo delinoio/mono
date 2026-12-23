@@ -87,6 +87,19 @@ function useSelectedDetail<T>(
    Usage Page (Completely Redesigned)
    ========================================================================== */
 
+// Group by choices and the usage record field that each one groups on.
+const usageDimensions = {
+  model: "Model",
+  provider: "Provider",
+  alias: "Alias",
+  key: "Key",
+  account: "Account",
+  customer: "Customer",
+  run: "Run",
+} as const;
+
+type UsageDimension = keyof typeof usageDimensions;
+
 export function UsagePage({
   requestedTab,
   setTab,
@@ -98,7 +111,7 @@ export function UsagePage({
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [provider, setProvider] = useState("");
-  const [groupBy, setGroupBy] = useState("model");
+  const [groupBy, setGroupBy] = useState<UsageDimension>("model");
   const [report, setReport] = useState<Values | null>(null);
   const [records, setRecords] = useState<Values[]>(() => asArray<Values>(data));
   const [busy, setBusy] = useState(false);
@@ -158,27 +171,18 @@ export function UsagePage({
   let unsettledCount = 0;
   for (const r of records) {
     const cost = typeof r.MicroUSD === "number" ? r.MicroUSD : 0;
+    // A record nests its counts under Usage. Input and Output already include
+    // the Cached and Reasoning subsets, so their sum matches usage.get.
+    const usage = asRecord(r.Usage);
     const tok =
-      typeof r.Tokens === "number"
-        ? r.Tokens
-        : (typeof r.InputTokens === "number" ? r.InputTokens : 0) +
-          (typeof r.OutputTokens === "number" ? r.OutputTokens : 0);
+      (typeof usage.Input === "number" ? usage.Input : 0) +
+      (typeof usage.Output === "number" ? usage.Output : 0);
     totalMicroUsd += cost;
     totalTokens += tok;
     if (r.Unsettled || String(r.Basis ?? "").toLowerCase() === "estimated") {
       unsettledCount++;
     }
-    const dimKey = String(
-      groupBy === "provider"
-        ? r.Provider || "unknown"
-        : groupBy === "alias"
-          ? r.Alias || "unknown"
-          : groupBy === "key"
-            ? r.Key || "unknown"
-            : groupBy === "account"
-              ? r.Account || "unknown"
-              : r.Model || "unknown",
-    );
+    const dimKey = String(r[usageDimensions[groupBy]] || "unknown");
     const cur = localGroups.get(dimKey) ?? {
       key: dimKey,
       requests: 0,
@@ -307,7 +311,7 @@ export function UsagePage({
               <span>Group by</span>
               <select
                 value={groupBy}
-                onChange={(e) => setGroupBy(e.target.value)}
+                onChange={(e) => setGroupBy(e.target.value as UsageDimension)}
               >
                 <option value="model">Model</option>
                 <option value="provider">Provider</option>
