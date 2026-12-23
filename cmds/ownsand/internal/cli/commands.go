@@ -40,6 +40,15 @@ func (a *app) positional(fs *flag.FlagSet, args []string, names ...string) ([]st
 	return rest, nil
 }
 
+// noOperands parses fs for a command that takes no operands. Unlike
+// positional, it also rejects an operand that accompanies the implicit help
+// alias, so the help never hides an invalid invocation.
+func (a *app) noOperands(fs *flag.FlagSet, args []string) error {
+	a.helpOperandsInvalid = true
+	_, err := a.positional(fs, args)
+	return err
+}
+
 // idArg checks a positional UUID v7 argument.
 func idArg(field, v string) error {
 	if err := validate.UUIDv7(field, v); err != nil {

@@ -1007,6 +1007,13 @@ func TestLoginAndLogoutRejectOperands(t *testing.T) {
 		{"--", "logout", "--format", "json"},
 		{"--", "login", "--help"},
 		{"--", "logout", "--"},
+		// The help alias must not hide an operand.
+		{"login", "--help", "--", "extra"},
+		{"login", "--help", "extra"},
+		{"login", "extra", "--help"},
+		{"logout", "--help", "--", "extra"},
+		{"logout", "--help", "extra"},
+		{"logout", "-h", "--", "extra"},
 	} {
 		res := r.run(args...)
 		cmd := args[0]
