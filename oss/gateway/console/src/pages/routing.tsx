@@ -1388,23 +1388,9 @@ export function AliasesPage({
   }
 
   function openEditAlias(row: Values) {
-    const routes = asArray<Values>(row.Routes);
-    const primary = routes[0] ?? {};
-    const fallbacks = routes.slice(1);
     open({
       action: "alias.set",
-      initial: {
-        Name: String(row.Name ?? ""),
-        Provider: String(primary.Provider ?? ""),
-        "Key?": String(primary.Key ?? ""),
-        Model: String(primary.Model ?? ""),
-        Context: primary.Context != null ? String(primary.Context) : "8192",
-        "Features?": asArray<string>(primary.Features).join(", "),
-        "InputUSD?": String(primary.InputUSD ?? ""),
-        "OutputUSD?": String(primary.OutputUSD ?? ""),
-        "Free?": primary.Free ? "on" : "",
-        "Fallbacks?": fallbacks.length ? JSON.stringify(fallbacks) : "",
-      },
+      initial: { Name: String(row.Name ?? ""), Alias: JSON.stringify(row) },
     });
   }
 

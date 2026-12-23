@@ -19,6 +19,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"path"
 	"slices"
 	"sort"
 	"sync"
@@ -127,9 +128,12 @@ type Server struct {
 	failures    map[string]error
 	// replyFailures fail a call after it took effect: a lost response.
 	replyFailures map[string]error
-	gates         map[string]*Gate
-	linkReplyGate *Gate
-	calls         map[string]int
+	// gatewayRefusals holds the methods that a gateway in front of the API
+	// refuses before the handler runs.
+	gatewayRefusals map[string]bool
+	gates           map[string]*Gate
+	linkReplyGate   *Gate
+	calls           map[string]int
 	// pageTokens holds the page token of the last ListManageableBillingAccounts
 	// call as the fake received it.
 	pageTokens map[string]string
@@ -182,11 +186,11 @@ func New(t testing.TB, now func() time.Time) *Server {
 	}
 	f := &Server{now: now, accounts: map[string]*account{}, links: map[string]*link{}, usage: map[usageKey][2]int64{},
 		linkHistory: map[string][]*link{},
-		reported:    map[usageReportKey]usageAttribution{}, failures: map[string]error{}, replyFailures: map[string]error{}, gates: map[string]*Gate{}, calls: map[string]int{}, pageTokens: map[string]string{}}
+		reported:    map[usageReportKey]usageAttribution{}, failures: map[string]error{}, replyFailures: map[string]error{}, gatewayRefusals: map[string]bool{}, gates: map[string]*Gate{}, calls: map[string]int{}, pageTokens: map[string]string{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /oidc/token", f.token)
-	path, h := accountsv1connect.NewUsageServiceHandler(handler{f}, connect.WithInterceptors(authCheck{}))
-	mux.Handle(path, h)
+	prefix, h := accountsv1connect.NewUsageServiceHandler(handler{f}, connect.WithInterceptors(authCheck{}))
+	mux.Handle(prefix, f.gateway(h))
 	f.srv = httptest.NewServer(mux)
 	t.Cleanup(f.srv.Close)
 	f.URL = f.srv.URL
@@ -346,6 +350,35 @@ func (f *Server) FailReply(method string, err error) {
 		return
 	}
 	f.replyFailures[method] = err
+}
+
+// RefuseAtGateway makes every later call of method fail like a call that an
+// HTTP gateway in front of the API refuses: a bare HTTP 403 response before
+// the handler runs, with no RPC status in the headers or the body. The call
+// has no effect and Calls does not count it. refuse false clears it.
+func (f *Server) RefuseAtGateway(method string, refuse bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !refuse {
+		delete(f.gatewayRefusals, method)
+		return
+	}
+	f.gatewayRefusals[method] = true
+}
+
+// gateway answers the calls that RefuseAtGateway selected and passes every
+// other request to next.
+func (f *Server) gateway(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		refused := f.gatewayRefusals[path.Base(r.URL.Path)]
+		f.mu.Unlock()
+		if refused {
+			http.Error(w, "forbidden by the gateway", http.StatusForbidden)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // Hold makes every later call of method wait before it takes effect until

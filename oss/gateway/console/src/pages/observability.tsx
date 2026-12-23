@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useState, type SubmitEvent } from "react";
+import { useEffect, useRef, useState, type SubmitEvent } from "react";
 import {
   asArray,
   asRecord,
@@ -32,6 +32,56 @@ import {
   SubTabs,
 } from "../ui";
 import type { PageContext } from "./types";
+
+// Ties one detail panel to the latest selection: only the newest fetch may
+// change its detail, busy or error state. A page refresh replaces `data` and
+// fetches the selected item again, keeping the shown detail until the reply.
+function useSelectedDetail<T>(
+  data: unknown,
+  initialId: string,
+  fetchItem: (id: string) => Promise<T>,
+) {
+  const [selectedId, setSelectedId] = useState(initialId);
+  const [detail, setDetail] = useState<T | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const requestedId = useRef("");
+  const sequence = useRef(0);
+  const shownData = useRef(data);
+
+  async function fetchDetail(id: string) {
+    const current = ++sequence.current;
+    try {
+      const next = await fetchItem(id);
+      if (current !== sequence.current) return;
+      setDetail(next);
+      setError("");
+    } catch (err) {
+      if (current !== sequence.current) return;
+      setDetail(null);
+      setError(friendly(err));
+    }
+    setBusy(false);
+  }
+
+  function load(id: string) {
+    setSelectedId(id);
+    requestedId.current = id;
+    setDetail(null);
+    setError("");
+    setBusy(Boolean(id));
+    if (id) void fetchDetail(id);
+    else sequence.current++;
+  }
+
+  useEffect(() => {
+    if (shownData.current === data) return;
+    shownData.current = data;
+    if (requestedId.current) void fetchDetail(requestedId.current);
+  }, [data]);
+
+  return { selectedId, setSelectedId, detail, busy, error, load };
+}
 
 /* ==========================================================================
    Usage Page (Completely Redesigned)
@@ -629,10 +679,19 @@ export function RequestsPage({
   const [statusFilter, setStatusFilter] = useState<
     "all" | "failed" | "unsettled" | "cached"
   >("all");
-  const [selectedId, setSelectedId] = useState(initialOptions?.requestId ?? "");
-  const [trace, setTrace] = useState<Values | null>(null);
-  const [traceBusy, setTraceBusy] = useState(false);
-  const [traceError, setTraceError] = useState("");
+  const {
+    selectedId,
+    setSelectedId,
+    detail: trace,
+    busy: traceBusy,
+    error: traceError,
+    load: loadTrace,
+  } = useSelectedDetail<Values>(
+    data,
+    initialOptions?.requestId ?? "",
+    async (id) =>
+      asRecord((await execute(session, "request.get", { ID: id })).data),
+  );
 
   // Playground state
   const [pgToken, setPgToken] = useState("");
@@ -656,25 +715,6 @@ export function RequestsPage({
   const rows = asArray<Values>(data);
   const canUse = canOperate("playground", permissions);
 
-  async function loadTrace(id: string) {
-    setSelectedId(id);
-    if (!id) {
-      setTrace(null);
-      return;
-    }
-    setTraceBusy(true);
-    setTraceError("");
-    try {
-      const res = await execute(session, "request.get", { ID: id });
-      setTrace(asRecord(res.data));
-    } catch (err) {
-      setTraceError(friendly(err));
-      setTrace(null);
-    } finally {
-      setTraceBusy(false);
-    }
-  }
-
   const { tabs, active: tab } = pageTabs(requestedTab, [
     { id: "log", label: "Request log" },
     ...(canUse ? [{ id: "playground" as const, label: "Playground" }] : []),
@@ -683,7 +723,7 @@ export function RequestsPage({
 
   useEffect(() => {
     if (initialOptions?.requestId) {
-      void loadTrace(initialOptions.requestId);
+      loadTrace(initialOptions.requestId);
     } else if (!selectedId && rows.length > 0 && tab === "log") {
       const firstId = String(rows[0].ID ?? "");
       if (firstId) setSelectedId(firstId);
@@ -859,7 +899,7 @@ export function RequestsPage({
                               ? "row-clickable row-selected"
                               : "row-clickable"
                           }
-                          onClick={() => void loadTrace(id)}
+                          onClick={() => loadTrace(id)}
                         >
                           <td className="cell-mono">
                             <button
@@ -868,7 +908,7 @@ export function RequestsPage({
                               aria-label={`Inspect ${id}`}
                               onClick={(e) => {
                                 e.stopPropagation();
-                                void loadTrace(id);
+                                loadTrace(id);
                               }}
                             >
                               {id}
@@ -1209,10 +1249,18 @@ export function AgentRunsPage({
   const [statusFilter, setStatusFilter] = useState<
     "all" | "running" | "blocked" | "confirmed"
   >("all");
-  const [selectedId, setSelectedId] = useState("");
-  const [trace, setTrace] = useState<RunTrace | null>(null);
-  const [traceBusy, setTraceBusy] = useState(false);
-  const [traceError, setTraceError] = useState("");
+  const {
+    selectedId,
+    detail: trace,
+    busy: traceBusy,
+    error: traceError,
+    load: loadRun,
+  } = useSelectedDetail<RunTrace>(
+    data,
+    "",
+    async (id) =>
+      (await execute<RunTrace>(session, "run.get", { RunID: id })).data,
+  );
 
   const rows = asArray<RunRecord & Values>(data);
   const runningCount = rows.filter(
@@ -1223,28 +1271,9 @@ export function AgentRunsPage({
   ).length;
   const confirmedCount = rows.filter((r) => !isZeroTime(r.ConfirmedAt)).length;
 
-  async function loadRun(id: string) {
-    setSelectedId(id);
-    if (!id) {
-      setTrace(null);
-      return;
-    }
-    setTraceBusy(true);
-    setTraceError("");
-    try {
-      const res = await execute<RunTrace>(session, "run.get", { RunID: id });
-      setTrace(res.data);
-    } catch (err) {
-      setTraceError(friendly(err));
-      setTrace(null);
-    } finally {
-      setTraceBusy(false);
-    }
-  }
-
   useEffect(() => {
     if (!selectedId && rows.length > 0) {
-      void loadRun(rows[0].ID);
+      loadRun(rows[0].ID);
     }
   }, [rows.length]);
 
@@ -1369,7 +1398,7 @@ export function AgentRunsPage({
                             ? "row-clickable row-selected"
                             : "row-clickable"
                         }
-                        onClick={() => void loadRun(row.ID)}
+                        onClick={() => loadRun(row.ID)}
                       >
                         <td className="cell-mono">
                           <button
@@ -1378,7 +1407,7 @@ export function AgentRunsPage({
                             aria-label={`Inspect ${row.ID}`}
                             onClick={(e) => {
                               e.stopPropagation();
-                              void loadRun(row.ID);
+                              loadRun(row.ID);
                             }}
                           >
                             {row.ID}
@@ -1479,68 +1508,103 @@ export function AgentRunsPage({
                       <h3>Timeline</h3>
                       {trace.Timeline && trace.Timeline.length > 0 ? (
                         <div className="timeline-list">
-                          {trace.Timeline.map((item, idx) => {
-                            const blocked =
-                              String(item.Outcome ?? "").toLowerCase() ===
-                              "blocked";
-                            return (
-                              <div
-                                key={idx}
-                                className={
-                                  blocked
-                                    ? "timeline-item timeline-item-danger"
-                                    : "timeline-item"
-                                }
-                              >
-                                <div className="timeline-head">
-                                  <div className="row">
-                                    <span className="cell-strong">
-                                      {item.Name
-                                        ? `${item.Kind} · ${item.Name}`
-                                        : item.Kind}
-                                    </span>
-                                    {item.Outcome && (
-                                      <Badge tone={statusTone(item.Outcome)}>
-                                        {item.Outcome}
-                                      </Badge>
-                                    )}
-                                    {item.Rule && (
-                                      <Badge tone={BadgeTone.Danger} mono>
-                                        rule: {item.Rule}
-                                      </Badge>
-                                    )}
-                                    <Badge mono>
-                                      {formatDuration(item.DurationMS)}
-                                    </Badge>
-                                  </div>
-                                  <span className="caption tabular">
-                                    {formatDateTime(item.At)}
+                          {trace.Timeline.map((item, idx) => (
+                            <div key={idx} className="timeline-item">
+                              <div className="timeline-head">
+                                <div className="row">
+                                  <span className="cell-strong">
+                                    {item.Kind}
                                   </span>
+                                  <Badge mono>
+                                    {formatDuration(item.DurationMS)}
+                                  </Badge>
                                 </div>
-                                {item.RequestID && (
-                                  <div>
-                                    <button
-                                      type="button"
-                                      className="text-link mono"
-                                      onClick={() =>
-                                        navigate("Requests", {
-                                          tab: "log",
-                                          requestId: item.RequestID,
-                                        })
-                                      }
-                                    >
-                                      {item.RequestID} →
-                                    </button>
-                                  </div>
-                                )}
+                                <span className="caption tabular">
+                                  {formatDateTime(item.At)}
+                                </span>
                               </div>
-                            );
-                          })}
+                              {item.RequestID && (
+                                <div>
+                                  <button
+                                    type="button"
+                                    className="text-link mono"
+                                    onClick={() =>
+                                      navigate("Requests", {
+                                        tab: "log",
+                                        requestId: item.RequestID,
+                                      })
+                                    }
+                                  >
+                                    {item.RequestID} →
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          ))}
                         </div>
                       ) : (
                         <p className="caption">No timeline events recorded.</p>
                       )}
                     </div>
+                    {trace.Tools && trace.Tools.length > 0 && (
+                      <section
+                        className="section-stack"
+                        aria-labelledby="run-tool-calls"
+                      >
+                        <h3 id="run-tool-calls">Tool calls</h3>
+                        <div className="timeline-list">
+                          {trace.Tools.map((tool) => (
+                            <div
+                              key={`${tool.RunID}/${tool.RequestID}/${tool.CallID}`}
+                              className={
+                                tool.Outcome === "blocked"
+                                  ? "timeline-item timeline-item-danger"
+                                  : "timeline-item"
+                              }
+                            >
+                              <div className="timeline-head">
+                                <div className="row">
+                                  <span className="cell-strong">
+                                    {tool.Name}
+                                  </span>
+                                  <Badge tone={statusTone(tool.Outcome)}>
+                                    {tool.Outcome}
+                                  </Badge>
+                                  {tool.Rule && (
+                                    <Badge tone={BadgeTone.Danger} mono>
+                                      rule: {tool.Rule}
+                                    </Badge>
+                                  )}
+                                  <Badge mono>
+                                    {formatDuration(tool.DurationMS)}
+                                  </Badge>
+                                </div>
+                                <span className="caption tabular">
+                                  {formatDateTime(tool.At)}
+                                </span>
+                              </div>
+                              <span className="caption mono">
+                                Run {tool.RunID}
+                              </span>
+                              <div>
+                                <button
+                                  type="button"
+                                  className="text-link mono"
+                                  onClick={() =>
+                                    navigate("Requests", {
+                                      tab: "log",
+                                      requestId: tool.RequestID,
+                                    })
+                                  }
+                                >
+                                  {tool.RequestID} →
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </section>
+                    )}
                     <RawJsonDetails value={trace} />
                   </>
                 ) : null}
@@ -1552,6 +1616,39 @@ export function AgentRunsPage({
         </div>
       )}
     </>
+  );
+}
+
+function BudgetAlertRow({ alert }: { alert: Values }) {
+  const kind = String(alert.Kind ?? "");
+  const scope = String(alert.ScopeID ?? "");
+  const period = String(alert.Period ?? "");
+  // Unpriced and unverified alerts carry no scope or budget, and only
+  // threshold alerts carry a crossed percentage.
+  const details = [
+    ...(kind === "threshold" ? [`Threshold ${String(alert.Percent)}%`] : []),
+    ...(period
+      ? [
+          `${period} budget`,
+          `used ${formatMicroUSD(alert.Used)} of ${formatMicroUSD(alert.Amount)}`,
+        ]
+      : []),
+  ].join(" · ");
+  return (
+    <div className="inset-row">
+      <div className="cell-stack">
+        <span className="cell-strong">
+          <Badge
+            tone={kind === "overage" ? BadgeTone.Danger : BadgeTone.Warning}
+          >
+            {kind}
+          </Badge>
+          {scope && ` ${scope}`}
+        </span>
+        {details && <span className="caption tabular">{details}</span>}
+      </div>
+      <span className="caption tabular">{formatDateTime(alert.At)}</span>
+    </div>
   );
 }
 
@@ -1990,20 +2087,7 @@ export function HealthPage({
           ) : budgetAlerts && budgetAlerts.length > 0 ? (
             <div className="inset-list mt-md">
               {budgetAlerts.map((alert, idx) => (
-                <div className="inset-row" key={idx}>
-                  <div className="cell-stack">
-                    <span className="cell-strong">
-                      {String(alert.Scope ?? alert.Key ?? "Workspace")}
-                    </span>
-                    <span className="caption">
-                      Threshold {String(alert.Threshold ?? "—")}% · Observed{" "}
-                      {String(alert.Observed ?? alert.Percent ?? "—")}%
-                    </span>
-                  </div>
-                  <span className="caption tabular">
-                    {formatDateTime(alert.At)}
-                  </span>
-                </div>
+                <BudgetAlertRow alert={alert} key={idx} />
               ))}
             </div>
           ) : (

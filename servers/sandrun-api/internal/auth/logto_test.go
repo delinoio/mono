@@ -142,13 +142,16 @@ func TestLogtoValidatorJWKSFile(t *testing.T) {
 }
 
 // delayedJWKS serves the key set after release closes and reports each
-// request on arrived.
-func delayedJWKS(t *testing.T, f tokenFactory) (url string, arrived <-chan struct{}, release func()) {
+// request on arrived. The requests counter holds every request that reached
+// the server, including the ones that are still held at the gate.
+func delayedJWKS(t *testing.T, f tokenFactory) (url string, arrived <-chan struct{}, release func(), requests *atomic.Int32) {
 	t.Helper()
 	gate := make(chan struct{})
 	seen := make(chan struct{}, 16)
+	requests = new(atomic.Int32)
 	var once sync.Once
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
 		seen <- struct{}{}
 		select {
 		case <-gate:
@@ -159,7 +162,7 @@ func delayedJWKS(t *testing.T, f tokenFactory) (url string, arrived <-chan struc
 	}))
 	rel := func() { once.Do(func() { close(gate) }) }
 	t.Cleanup(func() { rel(); srv.Close() })
-	return srv.URL, seen, rel
+	return srv.URL, seen, rel, requests
 }
 
 // keyLookupTimeout bounds every wait on a test signal so a regression fails the
@@ -226,6 +229,20 @@ func (c *expiringContext) Err() error {
 
 func (c *expiringContext) expire() { close(c.done) }
 
+// awaitRegistration waits until a caller waits on the shared key fetch. A
+// result that arrives first means the caller returned without joining the
+// fetch, so the failure names that caller.
+func awaitRegistration(t *testing.T, waiting <-chan struct{}, result <-chan error, caller string) {
+	t.Helper()
+	select {
+	case <-waiting:
+	case err := <-result:
+		t.Fatalf("%s caller returned before it waited on the key fetch: %v", caller, err)
+	case <-time.After(keyLookupTimeout):
+		t.Fatalf("timed out waiting for the %s caller to wait for the key fetch", caller)
+	}
+}
+
 func TestLogtoValidatorCallerContextEndsDuringKeyLookup(t *testing.T) {
 	t.Parallel()
 	key, _ := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
@@ -235,7 +252,7 @@ func TestLogtoValidatorCallerContextEndsDuringKeyLookup(t *testing.T) {
 		"iss": f.issuer, "aud": "https://sandrun.api.delino.io", "sub": "user-1", "client_id": "app-1",
 		"exp": now.Add(time.Hour).Unix(), "iat": now.Unix(), "scope": "openid " + RequiredScope,
 	})
-	url, arrived, release := delayedJWKS(t, f)
+	url, arrived, release, requests := delayedJWKS(t, f)
 	v := NewLogtoValidator(LogtoConfig{Issuer: f.issuer, Audience: "https://sandrun.api.delino.io", JWKSURL: url, Now: func() time.Time { return now }})
 
 	cancelCtx, cancel := context.WithCancel(context.Background())
@@ -263,8 +280,8 @@ func TestLogtoValidatorCallerContextEndsDuringKeyLookup(t *testing.T) {
 	expiredResult := make(chan error, 1)
 	go func() { _, err := v.Validate(expired, token); expiredResult <- err }()
 	// End each caller context only after its caller waits on the shared fetch.
-	receive(t, canceled.waiting, "the canceled caller to wait for the key fetch")
-	receive(t, expired.waiting, "the expiring caller to wait for the key fetch")
+	awaitRegistration(t, canceled.waiting, canceledResult, "canceled")
+	awaitRegistration(t, expired.waiting, expiredResult, "expiring")
 	cancel()
 	if err := receive(t, canceledResult, "the canceled caller"); !errors.Is(err, context.Canceled) || errors.Is(err, ErrInvalidToken) {
 		t.Fatalf("canceled caller: error = %v, want context.Canceled", err)
@@ -273,9 +290,15 @@ func TestLogtoValidatorCallerContextEndsDuringKeyLookup(t *testing.T) {
 	if err := receive(t, expiredResult, "the expiring caller"); !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrInvalidToken) {
 		t.Fatalf("expired caller: error = %v, want context.DeadlineExceeded", err)
 	}
-	// A caller that is already canceled never starts a fetch of its own.
-	if _, err := v.Validate(cancelCtx, token); !errors.Is(err, context.Canceled) {
-		t.Fatalf("already canceled caller: error = %v", err)
+	// A caller that is already canceled never starts a fetch of its own. A
+	// cold validator proves it, because no earlier fetch can explain a request.
+	coldURL, _, _, coldRequests := delayedJWKS(t, f)
+	cold := NewLogtoValidator(LogtoConfig{Issuer: f.issuer, Audience: "https://sandrun.api.delino.io", JWKSURL: coldURL, Now: func() time.Time { return now }})
+	if _, err := cold.Validate(cancelCtx, token); !errors.Is(err, context.Canceled) || errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("already canceled caller on a cold validator: error = %v, want context.Canceled", err)
+	}
+	if got := coldRequests.Load(); got != 0 {
+		t.Fatalf("already canceled caller on a cold validator sent %d key requests, want 0", got)
 	}
 	// The live waiter is still waiting for the shared fetch.
 	select {
@@ -287,6 +310,10 @@ func TestLogtoValidatorCallerContextEndsDuringKeyLookup(t *testing.T) {
 	release()
 	if err := receive(t, live, "the live waiter"); err != nil {
 		t.Fatalf("live waiter: %v", err)
+	}
+	// The live caller and both ending callers shared one key request.
+	if got := requests.Load(); got != 1 {
+		t.Fatalf("key requests = %d, want 1", got)
 	}
 }
 

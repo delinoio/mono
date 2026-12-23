@@ -3018,6 +3018,174 @@ describe("NumberInput", () => {
     expect(root?.hasAttribute("aria-describedby")).toBe(false);
   });
 
+  describe("form association", () => {
+    // The visible control enforces `required`, so it must have the form owner
+    // too. The hidden input of the SDK serializes the value under `name`.
+    const submitted = (form: HTMLFormElement) => {
+      const submits: string[] = [];
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        submits.push(String(new FormData(form).get("amount")));
+      });
+      return submits;
+    };
+
+    test.each([
+      ["empty", null, false],
+      ["filled", 5, true],
+    ])(
+      "validates a required field with an external form: %s",
+      async (_name, defaultValue, valid) => {
+        const { container } = render(
+          <>
+            <form id="external-form" />
+            <NumberInput
+              label="Amount"
+              name="amount"
+              form="external-form"
+              required
+              defaultValue={defaultValue}
+            />
+          </>,
+        );
+        await act(async () => {});
+
+        const form = container.querySelector("form") as HTMLFormElement;
+        const input = screen.getByRole("textbox", {
+          name: "Amount",
+        }) as HTMLInputElement;
+        expect(input.form).toBe(form);
+        expect(input.getAttribute("form")).toBe("external-form");
+        expect(input.hasAttribute("name")).toBe(false);
+        expect(form.checkValidity()).toBe(valid);
+
+        const submits = submitted(form);
+        form.requestSubmit();
+        expect(submits).toEqual(valid ? ["5"] : []);
+
+        // The hidden input keeps the association and is the only entry.
+        const hidden = container.querySelector(
+          "input[type=hidden]",
+        ) as HTMLInputElement;
+        expect(hidden.form).toBe(form);
+        expect(Array.from(new FormData(form).keys())).toEqual(["amount"]);
+      },
+    );
+
+    test.each([
+      ["empty", null, false],
+      ["filled", 5, true],
+    ])(
+      "validates a required field inside its form: %s",
+      async (_name, defaultValue, valid) => {
+        const { container } = render(
+          <form>
+            <NumberInput
+              label="Amount"
+              name="amount"
+              required
+              defaultValue={defaultValue}
+            />
+          </form>,
+        );
+        await act(async () => {});
+
+        const form = container.querySelector("form") as HTMLFormElement;
+        const input = screen.getByRole("textbox", { name: "Amount" });
+        expect(input.hasAttribute("form")).toBe(false);
+        expect(form.checkValidity()).toBe(valid);
+
+        const submits = submitted(form);
+        form.requestSubmit();
+        expect(submits).toEqual(valid ? ["5"] : []);
+      },
+    );
+
+    test("renders the form attribute on the control in server markup", () => {
+      const html = renderToString(
+        <NumberInput label="Amount" name="amount" form="external-form" />,
+      );
+      const document = new DOMParser().parseFromString(html, "text/html");
+      expect(
+        document.querySelector("input[type=text]")?.getAttribute("form"),
+      ).toBe("external-form");
+      expect(
+        document.querySelector("input[type=hidden]")?.getAttribute("form"),
+      ).toBe("external-form");
+    });
+  });
+
+  describe("inputMode", () => {
+    const parse = (html: string) =>
+      new DOMParser().parseFromString(html, "text/html");
+
+    test("puts a caller inputMode on the input, not the root, in server markup", () => {
+      const document = parse(
+        renderToString(<NumberInput label="Amount" inputMode="text" />),
+      );
+      expect(
+        document.querySelector("input[type=text]")?.getAttribute("inputmode"),
+      ).toBe("text");
+      expect(
+        document
+          .querySelector("[data-slot=number-input]")
+          ?.hasAttribute("inputmode"),
+      ).toBe(false);
+    });
+
+    test("puts a caller inputMode on the input, not the root, after mount", async () => {
+      const { container } = render(
+        <NumberInput label="Amount" inputMode="text" min={0} />,
+      );
+      await act(async () => {});
+
+      expect(container.querySelector("input")?.getAttribute("inputmode")).toBe(
+        "text",
+      );
+      expect(
+        container
+          .querySelector("[data-slot=number-input]")
+          ?.hasAttribute("inputmode"),
+      ).toBe(false);
+    });
+
+    test("keeps the generated inputmode without a caller inputMode", async () => {
+      const server = parse(renderToString(<NumberInput label="Amount" />));
+      expect(
+        server.querySelector("input[type=text]")?.getAttribute("inputmode"),
+      ).toBe("numeric");
+
+      const { container } = render(<NumberInput label="Amount" />);
+      await act(async () => {});
+      expect(container.querySelector("input")?.getAttribute("inputmode")).toBe(
+        "numeric",
+      );
+    });
+
+    test("keeps draft validation with a caller inputMode", async () => {
+      const draftRef = createRef<NumberInputDraft>();
+      render(
+        <NumberInput
+          label="Amount"
+          inputMode="text"
+          min={1}
+          validateDraftBounds
+          draftRef={draftRef}
+        />,
+      );
+      await act(async () => {});
+
+      const input = screen.getByRole("textbox", {
+        name: "Amount",
+      }) as HTMLInputElement;
+      expect(input.getAttribute("inputmode")).toBe("text");
+      await act(async () => {
+        fireEvent.input(input, { target: { value: "-1" } });
+      });
+      expect(draftRef.current?.isInvalid()).toBe(true);
+    });
+  });
+
   test.each(EMPTY_DESCRIPTIONS)(
     "renders a hidden empty description element for %s",
     async (_name, description) => {

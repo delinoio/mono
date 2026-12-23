@@ -91,3 +91,41 @@ func TestRestoreNeverReactivatesCredentials(t *testing.T) {
 		t.Fatal("accepted inline secret in grants")
 	}
 }
+
+func TestSecretDetectorIgnoresUsageLabels(t *testing.T) {
+	key := make([]byte, 32)
+	rand.Read(key)
+	validate := func(Snapshot) error { return nil }
+	const labels = `{"r":{"Customer":"https://c.example.com/?id=1","Tags":{"token":"x","page":"https://u:p@example.com/?a=1#b"}}}`
+	snapshot := Snapshot{Workspace: "team", Config: json.RawMessage(`{}`), Usage: json.RawMessage(labels)}
+	archive, err := Backup(key, snapshot)
+	if err != nil {
+		t.Fatal("rejected usage labels", err)
+	}
+	// Both the archived records and the records merged with live usage must pass.
+	current := Snapshot{Workspace: "team", Config: json.RawMessage(`{}`), Usage: json.RawMessage(`{"live":{"Tags":{"password":"x"}}}`)}
+	preview, _, err := Restore(key, archive, "team", current, "", validate)
+	if err != nil {
+		t.Fatal("preview", err)
+	}
+	if _, result, err := Restore(key, archive, "team", current, preview.Confirmation, validate); err != nil || result == nil {
+		t.Fatal("restore", err)
+	}
+	// Configuration and grants still reject inline secrets.
+	for _, secret := range []string{`{"token":"x"}`, `{"url":"https://example.com/?key=x"}`} {
+		rejected := snapshot
+		rejected.Config = json.RawMessage(secret)
+		if _, err := Backup(key, rejected); err != ErrBackup {
+			t.Fatal("accepted inline secret in configuration", secret)
+		}
+		rejected = snapshot
+		rejected.Grants = json.RawMessage(secret)
+		if _, err := Backup(key, rejected); err != ErrBackup {
+			t.Fatal("accepted inline secret in grants", secret)
+		}
+	}
+	snapshot.Usage = json.RawMessage(`{`)
+	if _, err := Backup(key, snapshot); err != ErrBackup {
+		t.Fatal("accepted malformed usage")
+	}
+}
