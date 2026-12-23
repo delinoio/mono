@@ -108,7 +108,7 @@
       "matchFileNames": ["servers/sandrun-api/internal/agent/codex/install.go"],
       "allowedVersions": "<25",
       "prBodyNotes": [
-        "Copy the sha256 values of the four `.tar.gz` archives (linux-x64, linux-arm64, darwin-x64, darwin-arm64) from the release's `SHASUMS256.txt` into `nodeSHA256` and set `nodeChecksumsVersion` in `servers/sandrun-api/internal/agent/codex/install.go`; `TestNodeChecksums` fails until then."
+        "Copy the sha256 values of the four `.tar.gz` archives (linux-x64, linux-arm64, darwin-x64, darwin-arm64) from the release's `SHASUMS256.txt` into `nodeSHA256` and set `nodeChecksumsVersion` in `servers/sandrun-api/internal/agent/codex/install.go`. `TestNodeChecksums` checks only that `nodeChecksumsVersion` equals `NodeVersion`, that `NodeVersion` starts with `24.` and that each of the four digests has 64 characters; it does not compare the digest values with `SHASUMS256.txt`."
       ]
     }
   ]
