@@ -80,14 +80,21 @@ func (s *Store) LockImageBuild(ctx context.Context) (unlock func(), err error) {
 }
 
 func acquireEnrollmentLock(ctx context.Context, dir string, mode enrollmentLockAccess) (unlock func(), err error) {
+	return acquireEnrollmentLockWith(ctx, dir, mode, openEnrollmentLock, tryLockFile)
+}
+
+// acquireEnrollmentLockWith takes the lock through the given open and try-lock
+// operations. Tests pass fakes to end the context while an operation runs;
+// production code passes the platform operations.
+func acquireEnrollmentLockWith(ctx context.Context, dir string, mode enrollmentLockAccess, open func(string) (*os.File, error), tryLock func(*os.File, enrollmentLockAccess) (bool, error)) (unlock func(), err error) {
 	if err := enrollmentWaitError(ctx); err != nil {
 		return nil, err
 	}
-	f, err := openEnrollmentLock(dir)
+	f, err := open(dir)
 	if err != nil {
-		return nil, fmt.Errorf("store: open enrollment lock: %w", err)
+		return nil, enrollmentLockError(ctx, "store: open enrollment lock", err)
 	}
-	if err := waitEnrollmentLock(ctx, f, mode, tryLockFile); err != nil {
+	if err := waitEnrollmentLock(ctx, f, mode, tryLock); err != nil {
 		_ = f.Close()
 		return nil, err
 	}
@@ -110,7 +117,7 @@ func waitEnrollmentLock(ctx context.Context, f *os.File, mode enrollmentLockAcce
 		}
 		ok, err := tryLock(f, mode)
 		if err != nil {
-			return fmt.Errorf("store: lock enrollment: %w", err)
+			return enrollmentLockError(ctx, "store: lock enrollment", err)
 		}
 		if ok {
 			if err := enrollmentWaitError(ctx); err != nil {
@@ -144,4 +151,17 @@ func enrollmentWaitError(ctx context.Context) error {
 		return fmt.Errorf("%w: %w", ErrEnrollmentBusy, context.DeadlineExceeded)
 	}
 	return nil
+}
+
+// enrollmentLockError wraps a filesystem error of an open or lock attempt. When
+// ctx ended while the operation ran, the error also matches ErrEnrollmentBusy
+// and the context error, as the other ended-context results of LockEnrollment
+// do, and keeps the filesystem error in its chain. While ctx is active, the
+// error only wraps the filesystem error, so a real failure stays distinct from
+// a busy lock.
+func enrollmentLockError(ctx context.Context, op string, err error) error {
+	if waitErr := enrollmentWaitError(ctx); waitErr != nil {
+		return fmt.Errorf("%w (%s: %w)", waitErr, op, err)
+	}
+	return fmt.Errorf("%s: %w", op, err)
 }

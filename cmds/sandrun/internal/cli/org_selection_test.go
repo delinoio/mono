@@ -321,6 +321,65 @@ func TestOrgDeleteCleanupFailureWarns(t *testing.T) {
 	}
 }
 
+// The cleanup warning uses the standard warning format: one escaped line whose
+// prefix follows the color mode, even when the settings path holds control
+// characters.
+func TestOrgDeleteCleanupWarningIsEscapedLine(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the credential load takes the store lock on Windows")
+	}
+	for _, color := range []bool{false, true} {
+		name := "no color"
+		if color {
+			name = "color"
+		}
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.ok("", "org", "use", f.org)
+			// A directory name with a line feed and an escape sequence is valid on Linux.
+			cfg := filepath.Join(t.TempDir(), "a\nb\x1b[31mc")
+			if err := os.Rename(f.cfg, cfg); err != nil {
+				t.Fatal(err)
+			}
+			f.cfg = cfg
+			f.env[EnvConfigDir] = cfg
+			if color {
+				delete(f.env, EnvNoColor)
+			}
+			lock := filepath.Join(cfg, credstore.LockFileName)
+			if err := os.Remove(lock); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(lock, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			r := f.run("", "org", "delete", f.org)
+			if r.code != 0 {
+				t.Fatalf("org delete = %d, want 0: %s", r.code, r.stderr)
+			}
+			var warnings []string
+			for _, line := range strings.Split(strings.TrimSuffix(r.stderr, "\n"), "\n") {
+				if strings.Contains(line, "could not clear the saved organization") {
+					warnings = append(warnings, line)
+				}
+			}
+			if len(warnings) != 1 {
+				t.Fatalf("got %d warning lines in %q, want 1", len(warnings), r.stderr)
+			}
+			w := warnings[0]
+			if !strings.Contains(w, `a\nb\x1b[31mc`) {
+				t.Fatalf("warning %q does not hold the escaped path", w)
+			}
+			if got := strings.Count(r.stderr, "\x1b"); got != map[bool]int{false: 0, true: 2}[color] {
+				t.Fatalf("stderr %q holds %d raw ESC bytes", r.stderr, got)
+			}
+			if color != strings.HasPrefix(w, "\x1b[33mwarning:\x1b[0m ") {
+				t.Fatalf("warning %q does not follow color mode %v", w, color)
+			}
+		})
+	}
+}
+
 // A cleanup that cannot read or parse the settings file warns, succeeds and
 // leaves the file as it is, because the file can still hold the removed ID. A
 // later 'org use' replaces a malformed file.

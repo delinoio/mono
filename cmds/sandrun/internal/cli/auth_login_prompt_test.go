@@ -208,6 +208,9 @@ func TestLoginPromptWrite(t *testing.T) {
 	}
 }
 
+// loginPromptDeviceCode is a synthetic device code that must never be printed.
+const loginPromptDeviceCode = "secret-device-code"
+
 func TestLoginPromptEscapesProviderFields(t *testing.T) {
 	for _, tt := range []struct {
 		name     string
@@ -236,7 +239,7 @@ func TestLoginPromptEscapesProviderFields(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				if r.URL.Path == "/oidc/device/auth" {
-					io.WriteString(w, `{"device_code":"secret-device-code","user_code":"AB\u0007CD","verification_uri":"https://login.example/ver\u000bify","verification_uri_complete":`+tt.complete+`,"expires_in":60}`)
+					io.WriteString(w, `{"device_code":"`+loginPromptDeviceCode+`","user_code":"AB\u0007CD","verification_uri":"https://login.example/ver\u000bify","verification_uri_complete":`+tt.complete+`,"expires_in":60}`)
 					return
 				}
 				http.Error(w, `{"error":"access_denied"}`, http.StatusBadRequest)
@@ -257,12 +260,48 @@ func TestLoginPromptEscapesProviderFields(t *testing.T) {
 				},
 				HTTPClient: server.Client(), LoginPollInterval: time.Millisecond,
 			})
-			prompt, _, _ := strings.Cut(stderr.String(), "\n")
-			if got := prompt + "\n"; got != tt.want {
-				t.Errorf("sign-in prompt = %q, want %q", got, tt.want)
+			wantStderr := tt.want + "error: logto: the sign-in was denied\n"
+			if tt.color {
+				wantStderr = tt.want + "\x1b[31merror:\x1b[0m logto: the sign-in was denied\n"
 			}
-			if strings.Contains(stderr.String(), "secret-device-code") {
-				t.Error("login printed the device code")
+			if err := checkLoginPromptOutput(stdout.String(), stderr.String(), wantStderr); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
+
+// checkLoginPromptOutput verifies the complete login output: stdout stays
+// empty, stderr equals the escaped prompt plus the final diagnostic, and the
+// device code appears in neither stream.
+func checkLoginPromptOutput(stdout, stderr, wantStderr string) error {
+	if strings.Contains(stdout, loginPromptDeviceCode) || strings.Contains(stderr, loginPromptDeviceCode) {
+		return fmt.Errorf("login printed the device code: stdout %q, stderr %q", stdout, stderr)
+	}
+	if stdout != "" {
+		return fmt.Errorf("login stdout = %q, want empty output", stdout)
+	}
+	if stderr != wantStderr {
+		return fmt.Errorf("login stderr = %q, want %q", stderr, wantStderr)
+	}
+	return nil
+}
+
+func TestCheckLoginPromptOutputRejectsUnexpectedOutput(t *testing.T) {
+	const want = "prompt\nerror: denied\n"
+	if err := checkLoginPromptOutput("", want, want); err != nil {
+		t.Fatalf("control output rejected: %v", err)
+	}
+	for _, tt := range []struct{ name, stdout, stderr string }{
+		{"device code on stdout", loginPromptDeviceCode + "\n", want},
+		{"device code on stderr", "", want + loginPromptDeviceCode + "\n"},
+		{"extra stdout text", "provider text\n", want},
+		{"extra stderr text", "", want + "provider text\n"},
+		{"extra text before the prompt", "", "provider text\n" + want},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := checkLoginPromptOutput(tt.stdout, tt.stderr, want); err == nil {
+				t.Error("output check accepted unexpected output")
 			}
 		})
 	}

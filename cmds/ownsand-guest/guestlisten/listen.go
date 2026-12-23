@@ -165,15 +165,51 @@ func Listen(spec string) (net.Listener, error) {
 		if err := prepareUnixAddress(s.Address); err != nil {
 			return nil, err
 		}
-		l, err := net.Listen("unix", s.Address)
+		bound, err := net.Listen("unix", s.Address)
 		if err != nil {
 			return nil, bindError(err)
 		}
-		return unlinkingListener(l, s.Address, runtime.GOOS), nil
+		l := unlinkingListener(bound, s.Address, runtime.GOOS)
+		if err := allowOwnerConnect(s.Address); err != nil {
+			// Close removes the socket file that this call bound.
+			_ = l.Close()
+			return nil, pathFreeError(ErrBindFailed, err)
+		}
+		return l, nil
 	case SchemeTCP:
 		return net.Listen("tcp", s.Address)
 	}
 	return nil, fmt.Errorf("guestlisten: unknown scheme %q", s.Scheme)
+}
+
+// isAbstractUnixAddress reports whether address names an abstract unix socket,
+// which has no filesystem entry. Linux and Windows read a leading "@" that way;
+// on macOS such a name is a literal path.
+func isAbstractUnixAddress(address string) bool {
+	return (runtime.GOOS == "linux" || runtime.GOOS == "windows") && strings.HasPrefix(address, "@")
+}
+
+// allowOwnerConnect adds the owner read and write bits to the socket file that
+// a bind just created, when the process umask removed them. A connection needs
+// write access to the socket file, so under a umask such as 0277 not even the
+// owner could reach the listener. It changes no group or other bit; the
+// directory of the socket decides who else can reach it. An abstract address
+// has no file, and the mode bits do not apply on Windows. The caller holds the
+// path lock (lockUnixAddress).
+func allowOwnerConnect(address string) error {
+	if runtime.GOOS == "windows" || isAbstractUnixAddress(address) {
+		return nil
+	}
+	info, err := os.Lstat(address)
+	if err != nil {
+		return err
+	}
+	// Never follow an entry that replaced the bound socket: Chmod would
+	// change the target of a symlink.
+	if info.Mode().Type() != os.ModeSocket || info.Mode().Perm()&0o600 == 0o600 {
+		return nil
+	}
+	return os.Chmod(address, info.Mode().Perm()|0o600)
 }
 
 // unlinkingListener returns the listener that Listen hands out for a bound
@@ -255,7 +291,7 @@ func (l *literalAtListener) Close() error {
 // (lockUnixAddress). The returned errors never contain the path, because the
 // caller logs them.
 func prepareUnixAddress(address string) error {
-	if (runtime.GOOS == "linux" || runtime.GOOS == "windows") && strings.HasPrefix(address, "@") {
+	if isAbstractUnixAddress(address) {
 		return nil
 	}
 	info, err := os.Lstat(address)

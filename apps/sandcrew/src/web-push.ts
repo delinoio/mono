@@ -23,6 +23,53 @@ export interface PushEnvironment {
       }
     | undefined;
   hasPushManager: boolean;
+  /**
+   * Calls `onChange` after the browser permission for notifications can have
+   * changed, for example when the user allows them in the site settings. It
+   * returns a function that stops the watch. It never asks for the permission
+   * or registers anything. A fake without it never reports a change.
+   */
+  watchPermission?(onChange: () => void): () => void;
+}
+
+/**
+ * Watches for a change of the browser notification permission.
+ *
+ * Workaround: Safari and some other browsers do not fire the `change` event
+ * of the notification permission status, so the watch also reports when the
+ * window gets focus or the tab becomes visible again, which is when the user
+ * returns from the browser settings. Scope: only this watch. Remove the
+ * focus and visibility fallback when every supported browser fires the
+ * permission status `change` event.
+ */
+function watchBrowserPermission(onChange: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  let stopped = false;
+  let status: PermissionStatus | undefined;
+  window.addEventListener("focus", onChange);
+  document.addEventListener("visibilitychange", onChange);
+  if (typeof navigator !== "undefined" && navigator.permissions) {
+    navigator.permissions
+      .query({ name: "notifications" })
+      .then((result) => {
+        if (stopped) return;
+        status = result;
+        status.addEventListener("change", onChange);
+        // The permission can change between the first read and the query.
+        onChange();
+      })
+      .catch((error: unknown) => {
+        // Some browsers reject the "notifications" name. The focus and
+        // visibility events still cover them.
+        console.warn("push_permission_query_failed", { error });
+      });
+  }
+  return () => {
+    stopped = true;
+    window.removeEventListener("focus", onChange);
+    document.removeEventListener("visibilitychange", onChange);
+    status?.removeEventListener("change", onChange);
+  };
 }
 
 export function browserPushEnvironment(): PushEnvironment {
@@ -35,6 +82,7 @@ export function browserPushEnvironment(): PushEnvironment {
     notification:
       typeof Notification === "undefined" ? undefined : Notification,
     hasPushManager: typeof PushManager !== "undefined",
+    watchPermission: watchBrowserPermission,
   };
 }
 
@@ -49,6 +97,19 @@ export function pushSupport(env: PushEnvironment): PushSupport {
   return env.notification.permission === "denied"
     ? PushSupport.Denied
     : PushSupport.Available;
+}
+
+/**
+ * Subscribes to changes of the push support state, for
+ * `useSyncExternalStore`. A browser without push support never changes it,
+ * so nothing is watched there.
+ */
+export function subscribeToPushSupport(
+  env: PushEnvironment,
+  onChange: () => void,
+): () => void {
+  if (pushSupport(env) === PushSupport.Unsupported) return () => {};
+  return env.watchPermission?.(onChange) ?? (() => {});
 }
 
 /** Why turning on notifications did not complete. */

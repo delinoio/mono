@@ -1254,11 +1254,13 @@ describe("billing", () => {
     return true;
   }
 
-  async function openBillingLinkDialog(screen: Screen) {
+  async function openBillingLinkDialog(screen: Screen, browser: Browser) {
     await screen.getByRole("button", "Unlink billing account").tap();
     const confirm = screen.getByRole("alertdialog");
     await confirm.getByRole("button", "Unlink billing account").tap();
     await expect(confirm).toBeHidden();
+    // The closing unlink modal's backdrop swallows the next tap until its exit ends.
+    await waitForDialogExit(browser);
     await screen.getByRole("button", "Link a billing account").tap();
     return screen.getByRole("dialog", "Link a billing account");
   }
@@ -1381,7 +1383,7 @@ describe("billing", () => {
       return null;
     });
     await app.open(`/orgs/${ACME}/settings?tab=billing`);
-    const dialog = await openBillingLinkDialog(screen);
+    const dialog = await openBillingLinkDialog(screen, browser);
     await expect(dialog.getByRole("radio").first()).toBeVisible();
     await app.screenshot("linkable-billing-accounts-first-page");
 
@@ -1458,7 +1460,7 @@ describe("billing", () => {
       await app.open("/");
       await screen.getByRole("button", "Sign in with Delino").tap();
       await app.open(`/orgs/${ACME}/settings?tab=billing`);
-      const dialog = await openBillingLinkDialog(screen);
+      const dialog = await openBillingLinkDialog(screen, browser);
       const link = dialog.getByRole("button", "Link");
       const acme = dialog.getByRole("radio", "Acme Robotics billing · Owner");
       const lab = dialog.getByRole("radio", "Research lab credits · Admin");
@@ -1528,7 +1530,7 @@ describe("billing", () => {
     await app.open("/");
     await screen.getByRole("button", "Sign in with Delino").tap();
     await app.open(`/orgs/${ACME}/settings?tab=billing`);
-    const dialog = await openBillingLinkDialog(screen);
+    const dialog = await openBillingLinkDialog(screen, browser);
     const acme = dialog.getByRole("radio", "Acme Robotics billing · Owner");
     await acme.tap();
 

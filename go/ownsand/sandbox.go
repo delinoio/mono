@@ -339,6 +339,14 @@ func (s *Sandbox) Snapshot(ctx context.Context) (*ownsandv1.Snapshot, error) {
 		s.c.logger.Error("ownsand snapshot response missing resource", "rpc", "CreateSnapshot", "sandbox_id", s.id)
 		return nil, errMissingResource("CreateSnapshot", "snapshot")
 	}
+	if snap.GetSnapshotId() == "" {
+		// A snapshot without an identifier cannot be looked up with
+		// SnapshotService.Get. Treat it as the same terminal protocol
+		// violation as a missing snapshot, and do not log the snapshot
+		// contents.
+		s.c.logger.Error("ownsand snapshot response missing snapshot_id", "rpc", "CreateSnapshot", "sandbox_id", s.id)
+		return nil, errMissingResource("CreateSnapshot", "snapshot_id")
+	}
 	return snap, nil
 }
 
