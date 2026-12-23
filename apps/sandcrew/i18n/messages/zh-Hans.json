@@ -63,7 +63,6 @@
   "enum.bridgeError.optionRejected": "智能体拒绝了一个选项",
   "enum.bridgeError.eventLogWriteFailed": "无法写入事件日志",
   "enum.bridgeError.credentialWatchFailed": "无法监控凭据变更",
-  "enum.inputRejection.unspecified": "原因未知",
   "enum.inputRejection.malformed": "格式错误",
   "enum.inputRejection.unknownPermissionRequest": "未知的权限请求",
   "enum.inputRejection.unknownOption": "未知选项",

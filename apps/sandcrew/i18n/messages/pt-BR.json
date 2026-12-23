@@ -63,7 +63,6 @@
   "enum.bridgeError.optionRejected": "O agente rejeitou uma opção",
   "enum.bridgeError.eventLogWriteFailed": "Não foi possível gravar o registro de eventos",
   "enum.bridgeError.credentialWatchFailed": "Não foi possível monitorar alterações nas credenciais",
-  "enum.inputRejection.unspecified": "motivo desconhecido",
   "enum.inputRejection.malformed": "formato inválido",
   "enum.inputRejection.unknownPermissionRequest": "solicitação de permissão desconhecida",
   "enum.inputRejection.unknownOption": "opção desconhecida",

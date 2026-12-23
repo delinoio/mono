@@ -9,6 +9,7 @@ import type { MessageShape } from "@bufbuild/protobuf";
 import { type Transport } from "@connectrpc/connect";
 import { QueryClient } from "@tanstack/react-query";
 import {
+  InputRejectionReason,
   PermissionOptionKind,
   PermissionOutcome,
   StopReason,
@@ -29,8 +30,14 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import german from "../i18n/messages/de.json";
 import english from "../i18n/messages/en.json";
+import spanish from "../i18n/messages/es.json";
+import french from "../i18n/messages/fr.json";
+import japanese from "../i18n/messages/ja.json";
 import korean from "../i18n/messages/ko.json";
+import portuguese from "../i18n/messages/pt-BR.json";
+import chinese from "../i18n/messages/zh-Hans.json";
 import { Console } from "./App.tsx";
 import { type Auth, AuthContextProvider } from "./auth.tsx";
 import { AuthMode } from "./config.ts";
@@ -392,3 +399,68 @@ describe.each(LANGUAGES)(
     });
   },
 );
+
+describe.each([
+  { lang: "en", messages: english },
+  { lang: "ko", messages: korean },
+  { lang: "ja", messages: japanese },
+  { lang: "zh-Hans", messages: chinese },
+  { lang: "es", messages: spanish },
+  { lang: "fr", messages: french },
+  { lang: "de", messages: german },
+  { lang: "pt-BR", messages: portuguese },
+])("input rejection reasons in $lang", ({ lang, messages }) => {
+  test("shows the unknown label for an unrecognized or unspecified reason and keeps known ones", async () => {
+    const cases = [
+      [UNDECLARED, messages["enum.unknown"]],
+      [InputRejectionReason.UNSPECIFIED, messages["enum.unknown"]],
+      [
+        InputRejectionReason.MALFORMED,
+        messages["enum.inputRejection.malformed"],
+      ],
+      [
+        InputRejectionReason.UNKNOWN_PERMISSION_REQUEST,
+        messages["enum.inputRejection.unknownPermissionRequest"],
+      ],
+      [
+        InputRejectionReason.UNKNOWN_OPTION,
+        messages["enum.inputRejection.unknownOption"],
+      ],
+      [
+        InputRejectionReason.NO_ACTIVE_TURN,
+        messages["enum.inputRejection.noActiveTurn"],
+      ],
+      [
+        InputRejectionReason.UNSUPPORTED,
+        messages["enum.inputRejection.unsupported"],
+      ],
+    ] as const;
+    const events = cases.map(([reason], index) =>
+      wire(TranscriptEventSchema, {
+        sequence: BigInt(index + 1),
+        event: {
+          case: "inputRejected",
+          value: { inputId: `input-${index}`, reason },
+        },
+      }),
+    );
+    const initial = await loadInitialLanguage([lang]);
+    render(
+      <I18nProvider initial={initial}>
+        <TranscriptView
+          transcript={buildTranscript(events)}
+          loaded
+          loadError={undefined}
+          onRetry={() => {}}
+        />
+      </I18nProvider>,
+    );
+    const dividers = screen.getAllByRole("note");
+    expect(dividers.map((divider) => divider.textContent)).toEqual(
+      cases.map(([, label]) =>
+        messages["chat.inputRejected"].replace("{reason}", label),
+      ),
+    );
+    expect(missingTranslations()).toEqual([]);
+  });
+});
