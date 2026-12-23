@@ -434,12 +434,23 @@ func (a *app) sandboxExec(ctx context.Context, name string, args []string) error
 			if jsonMode {
 				// Write the held-back bytes of an incomplete character as
 				// replacement text, as at the end of any other output, so that
-				// an interrupt does not drop output already received.
-				// A write abandoned at the interrupt is not a write failure:
-				// the interrupt status below applies.
+				// an interrupt or an expired deadline does not drop output
+				// already received. A write abandoned at the end of the
+				// context is not a write failure: the status below applies.
 				if werr := jw.flushAll(); werr != nil && !errors.Is(werr, errOutputAbandoned) {
 					return werr
 				}
+			}
+			if ctx.Err() != context.Canceled {
+				// The deadline of the caller's context expired. It is not an
+				// interrupt: keep the ordinary error status and report the
+				// deadline. A write that the end of the context abandoned
+				// reports the deadline too, not the abandoned write.
+				a.logger.Debug("ownsand exec ended by the context deadline", "started", started.Load())
+				if errors.Is(err, errOutputAbandoned) {
+					return ctx.Err()
+				}
+				return err
 			}
 			if !started.Load() {
 				return &exitError{code: ExitInterrupted, msg: "interrupted; the command start is unconfirmed: it may or may not be running in the sandbox"}
@@ -1014,7 +1025,10 @@ func (a *app) fileWrite(ctx context.Context, name string, args []string) error {
 		if validate.IsValidationError(err) {
 			return usageErr("%v", err)
 		}
-		if ctx.Err() != nil {
+		// Only a cancellation is an interrupt. An expired deadline of the
+		// caller's context keeps the ordinary error status and its own
+		// diagnostic, returned below.
+		if ctx.Err() == context.Canceled {
 			if eof.sawEOF() {
 				return &exitError{code: ExitInterrupted, msg: "interrupted; the write may have been completed in the sandbox: check the file before retrying"}
 			}
