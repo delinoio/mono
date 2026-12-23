@@ -93,7 +93,8 @@ type toolOutcome[Out any] struct {
 // for every ordering of the handler's completion and the end of ctx, so the
 // select order never changes it:
 //   - A handler that handed off the deadline returns its own outcome, even
-//     after the deadline.
+//     after the deadline. It applies the earlier caller deadline to that
+//     outcome itself where the deadline must win (see runWithWait).
 //   - A completed result is returned, including one that completed at the
 //     tool deadline, unless the caller's own context ended first. Then the
 //     caller's error wins.
@@ -179,6 +180,17 @@ func toolDeadlineExpired(ctx context.Context) bool {
 	return ctx.Err() != nil && errors.Is(context.Cause(ctx), errToolDeadline)
 }
 
+// callerCutoff returns the caller's deadline and reports whether it ends a
+// call of withToolDeadline before the tool deadline does.
+func callerCutoff(ctx context.Context) (time.Time, bool) {
+	tool, ok := ctx.Value(toolDeadlineKey{}).(time.Time)
+	if !ok {
+		return time.Time{}, false
+	}
+	effective, ok := ctx.Deadline()
+	return effective, ok && effective.Before(tool)
+}
+
 // peerDeadlineSlack bounds how early the peer can end a stream with
 // deadline_exceeded before the tool deadline. Connect sends the remaining
 // time as whole milliseconds, rounded down, and the peer starts counting
@@ -201,7 +213,7 @@ func toolDeadlineReached(ctx context.Context) bool {
 	}
 	// The peer uses the effective deadline. An earlier caller deadline can
 	// fall within the same rounding window as the tool deadline.
-	if effective, ok := ctx.Deadline(); ok && effective.Before(deadline) {
+	if _, earlier := callerCutoff(ctx); earlier {
 		return false
 	}
 	return time.Until(deadline) <= peerDeadlineSlack
