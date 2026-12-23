@@ -65,6 +65,47 @@ function targetCommand() {
   return block;
 }
 
+// The table that `infisical org list` prints. The CLI writes it through Go's
+// text/tabwriter with a padding of 2 spaces, so it holds no TAB characters and
+// every column except the last is as wide as its longest cell in code points,
+// plus 2.
+function orgTable(...organizations) {
+  const rows = [["CURRENT", "NAME", "SLUG", "ID"], ...organizations];
+  const length = (cell) => Array.from(cell).length;
+  const widths = [0, 1, 2].map(
+    (column) => Math.max(...rows.map((row) => length(row[column]))) + 2,
+  );
+  return rows
+    .map((row) => {
+      const cells = widths.map(
+        (width, column) =>
+          row[column] + " ".repeat(width - length(row[column])),
+      );
+      return `${cells.join("")}${row[3]}\n`;
+    })
+    .join("");
+}
+
+const OtherOrganization = ["", "Other Org", "other-org", ForeignProjectId];
+
+// The organization lists that the fake CLI can print, by ORG_LIST_ROWS value.
+const OrgLists = {
+  all: orgTable(
+    ["*", "Dev Org", "dev-org", LinkedOrganizationId],
+    OtherOrganization,
+  ),
+  // The CLI lists a sub-organization under its parent with a name prefix. The
+  // emoji make the code point length of the name differ from its UTF-16 length.
+  "sub-organization": orgTable(OtherOrganization, [
+    "*",
+    "  └─ 🚀🚀🚀 Dev Org",
+    "dev-org",
+    LinkedOrganizationId,
+  ]),
+  unmatched: orgTable(["*", "Other Org", "other-org", ForeignProjectId]),
+  none: "",
+};
+
 // A fake CLI that follows the real CLI's logging: it reads LOG_LEVEL and
 // LOG_DESTINATION from the environment and, unless a flag overrides them,
 // prints debug lines to stdout before the JSON. It also follows the real CLI's
@@ -100,14 +141,7 @@ case "$1 $2 $3" in
     echo '{"id":"'"$4"'","name":"Dev Project","slug":"dev-project","type":"secret-manager","orgId":"${LinkedOrganizationId}"}'
     ;;
   "org list "*)
-    case "\${ORG_LIST_ROWS-all}" in
-      all)
-        printf '*\tDev Org\tdev-org\t${LinkedOrganizationId}\n \tOther Org\tother-org\t${ForeignProjectId}\n'
-        ;;
-      unmatched)
-        printf '*\tOther Org\tother-org\t${ForeignProjectId}\n'
-        ;;
-    esac
+    cat "org-list-\${ORG_LIST_ROWS-all}.txt"
     if [ -n "$ORG_LIST_STATUS" ]; then
       echo "${OrgListDiagnostic}" >&2
       exit "$ORG_LIST_STATUS"
@@ -128,6 +162,9 @@ function withCheckout(run) {
   const dir = mkdtempSync(join(tmpdir(), "skill-infisical-"));
   try {
     writeFakeCli(dir);
+    for (const [rows, table] of Object.entries(OrgLists)) {
+      writeFileSync(join(dir, `org-list-${rows}.txt`), table);
+    }
     writeFileSync(
       join(dir, ".infisical.yaml"),
       `version: 1\nsecrets-management:\n  project-id: ${LinkedProjectId}\n`,
@@ -258,6 +295,25 @@ for (const [name, rows] of [
     },
   );
 }
+
+test(
+  "target block prints the own name of a linked sub-organization",
+  posixOnly,
+  () => {
+    withCheckout(({ dir, env }) => {
+      const result = spawnSync("sh", ["-c", targetCommand()], {
+        encoding: "utf8",
+        cwd: dir,
+        env: { ...env, ORG_LIST_ROWS: "sub-organization" },
+      });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(
+        result.stdout,
+        "project: Dev Project\norganization: 🚀🚀🚀 Dev Org\nenvironment: dev\n",
+      );
+    });
+  },
+);
 
 test(
   "target block reports an unknown organization when no row matches",
