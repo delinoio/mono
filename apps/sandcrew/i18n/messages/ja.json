@@ -63,7 +63,6 @@
   "enum.bridgeError.optionRejected": "エージェントがオプションを拒否しました",
   "enum.bridgeError.eventLogWriteFailed": "イベントログを書き込めませんでした",
   "enum.bridgeError.credentialWatchFailed": "認証情報の変更を監視できませんでした",
-  "enum.inputRejection.unspecified": "理由不明",
   "enum.inputRejection.malformed": "形式が不正",
   "enum.inputRejection.unknownPermissionRequest": "不明な権限リクエスト",
   "enum.inputRejection.unknownOption": "不明なオプション",

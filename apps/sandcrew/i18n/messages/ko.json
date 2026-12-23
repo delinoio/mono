@@ -63,7 +63,6 @@
   "enum.bridgeError.optionRejected": "에이전트가 옵션을 거부했습니다",
   "enum.bridgeError.eventLogWriteFailed": "이벤트 로그를 기록할 수 없습니다",
   "enum.bridgeError.credentialWatchFailed": "인증 정보 변경을 감지할 수 없습니다",
-  "enum.inputRejection.unspecified": "알 수 없는 이유",
   "enum.inputRejection.malformed": "잘못된 형식",
   "enum.inputRejection.unknownPermissionRequest": "알 수 없는 권한 요청",
   "enum.inputRejection.unknownOption": "알 수 없는 옵션",

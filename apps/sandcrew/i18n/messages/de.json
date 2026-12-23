@@ -63,7 +63,6 @@
   "enum.bridgeError.optionRejected": "Der Agent hat eine Option abgelehnt",
   "enum.bridgeError.eventLogWriteFailed": "Das Ereignisprotokoll konnte nicht geschrieben werden",
   "enum.bridgeError.credentialWatchFailed": "Änderungen an den Zugangsdaten konnten nicht überwacht werden",
-  "enum.inputRejection.unspecified": "unbekannter Grund",
   "enum.inputRejection.malformed": "falsch formatiert",
   "enum.inputRejection.unknownPermissionRequest": "unbekannte Berechtigungsanfrage",
   "enum.inputRejection.unknownOption": "unbekannte Option",

@@ -441,10 +441,7 @@ export function ChatItemView({
       return (
         <p className="chat-divider" role="note">
           {t("chat.inputRejected", {
-            reason: t(
-              labels.inputRejection[item.reason] ??
-                "enum.inputRejection.unspecified",
-            ),
+            reason: t(labels.inputRejection[item.reason] ?? "enum.unknown"),
           })}
         </p>
       );
