@@ -565,7 +565,10 @@ func (a *Agent) dispatch(chanCtx, agentCtx context.Context, c *conn, env *ownsan
 	switch m := env.GetMessage().(type) {
 	case *ownsandv1.AgentEnvelope_HeartbeatAck:
 		c.mu.Lock()
-		if m.HeartbeatAck.GetSequence() <= c.sentHB && m.HeartbeatAck.GetSequence() > 0 {
+		// An acknowledgement that the agent processes at or after the
+		// deadline does not move it, so that the watchdog still closes the
+		// channel when the acknowledgement runs before the watchdog reads.
+		if m.HeartbeatAck.GetSequence() <= c.sentHB && m.HeartbeatAck.GetSequence() > 0 && time.Since(c.acked) < a.opts.AckTimeout {
 			c.acked = time.Now()
 		}
 		c.mu.Unlock()
