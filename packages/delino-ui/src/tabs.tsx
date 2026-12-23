@@ -18,12 +18,17 @@ export type TabsProps<
   Controller = unknown,
 > = React.ComponentProps<typeof TabsRoot<Value, Controller>>;
 
-/** The tab panels that a `Tabs` element tree declares. */
-type DeclaredPanels = {
+/** What `Tabs` reads from its children, and the children to render. */
+type ScannedChildren = {
   /** The `value` of every panel in the tree. */
   declaredPanels: string[];
   /** The `value` of every panel that stays in the page while unselected. */
   keptPanels: string[];
+  /**
+   * The children to render. Iterables are arrays, so that the scan and the
+   * render read the same items.
+   */
+  children: React.ReactNode;
 };
 
 /**
@@ -31,31 +36,37 @@ type DeclaredPanels = {
  * the server markup. A tab renders before its panels, so the UI SDK cannot
  * know them yet; it names a panel in the browser once the panel mounts.
  *
- * Workaround: the walk only finds panels that appear as elements in the tree.
- * A panel that a component or a function child renders is not found, and its tab gets its
- * reference after hydration, as before. A nested `Tabs` owns its own panels
- * and a panel owns its content, so the walk enters neither. Remove this
- * walk and the private `declaredPanels` and `keptPanels` options of the UI SDK
- * patch when UI SDK `Tabs` lets a tab know its panel at render.
+ * Workaround: the scan only enters host elements and fragments. A component
+ * can render its children, drop them or give them another context, so a panel
+ * behind a component (including a nested `Tabs`) or inside a panel is not
+ * found, and its tab gets its reference after hydration, as before. A
+ * one-shot iterable (an iterator, such as a generator object) yields its items
+ * once, so the scan turns each iterable it enters into an array and returns
+ * the result for rendering. Remove this scan and the private `declaredPanels`
+ * and `keptPanels` options of the UI SDK patch when UI SDK `Tabs` lets a tab
+ * know its panel at render.
  */
-function declarePanels(
+function scanChildren(
   children: React.ReactNode | ((...args: never[]) => unknown),
   hiddenUntilFound: boolean,
-): DeclaredPanels {
+): ScannedChildren {
   const declaredPanels = new Set<string>();
   const keptPanels = new Set<string>();
-  const walk = (nodes: React.ReactNode) => {
-    React.Children.forEach(nodes, (node) => {
-      if (
-        !React.isValidElement<TabsPanelProps & { children?: React.ReactNode }>(
-          node,
-        )
-      ) {
-        return;
-      }
-      if (node.type === Tabs || node.type === TabsRoot) {
-        return;
-      }
+  const scan = (node: React.ReactNode): React.ReactNode => {
+    if (Array.isArray(node)) {
+      let changed = false;
+      const items = node.map((child) => {
+        const next = scan(child);
+        changed ||= next !== child;
+        return next;
+      });
+      return changed ? items : node;
+    }
+    if (
+      React.isValidElement<TabsPanelProps & { children?: React.ReactNode }>(
+        node,
+      )
+    ) {
       if (node.type === TabsPanel || node.type === TabsPanelPart) {
         const {
           value,
@@ -68,36 +79,52 @@ function declarePanels(
             keptPanels.add(value);
           }
         }
-        return;
+        return node;
       }
-      walk(node.props.children);
-    });
+      if (typeof node.type !== "string" && node.type !== React.Fragment) {
+        return node;
+      }
+      const next = scan(node.props.children);
+      return next === node.props.children
+        ? node
+        : React.cloneElement(node, { children: next });
+    }
+    if (
+      typeof node === "object" &&
+      node !== null &&
+      typeof (node as Iterable<React.ReactNode>)[Symbol.iterator] === "function"
+    ) {
+      return scan(Array.from(node as Iterable<React.ReactNode>));
+    }
+    return node;
   };
   // Children that are a function of the state have no elements to read.
-  if (typeof children !== "function") {
-    walk(children);
-  }
-  return { declaredPanels: [...declaredPanels], keptPanels: [...keptPanels] };
+  const scanned = typeof children === "function" ? children : scan(children);
+  return {
+    declaredPanels: [...declaredPanels],
+    keptPanels: [...keptPanels],
+    children: scanned as React.ReactNode,
+  };
 }
 
 /**
  * Sections of content with one shown at a time, built from UI SDK `Tabs`.
  * Give each `TabsTab` and its `TabsPanel` the same `value`. In the server
  * markup, a tab has `aria-controls` for each panel that is in the page and
- * that this element tree declares directly.
+ * that this element tree declares directly, in host elements and fragments.
  */
 export function Tabs<Value extends string = string, Controller = unknown>({
   className,
   ...props
 }: TabsProps<Value, Controller>) {
   // The options are private to the Delino UI patch of UI SDK, so the types of
-  // UI SDK do not list them.
-  const panels = declarePanels(props.children, props.hiddenUntilFound === true);
+  // UI SDK do not list them. The scan also returns the children to render.
+  const scanned = scanChildren(props.children, props.hiddenUntilFound === true);
   return (
     <TabsRoot<Value, Controller>
       className={mergeClassName("dui-tabs", className)}
       {...props}
-      {...(panels as object)}
+      {...(scanned as object)}
     />
   );
 }

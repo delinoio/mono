@@ -208,6 +208,81 @@ describe("Tabs server markup without a visible panel declaration", () => {
     expect(links["Inner B"]?.controls).toBeTruthy();
   });
 
+  test("does not declare a panel that a component decides not to render", async () => {
+    function Conditional({
+      visible,
+      children,
+    }: {
+      visible: boolean;
+      children: React.ReactNode;
+    }) {
+      return visible ? children : null;
+    }
+    const tree = (
+      <Tabs defaultValue="a">
+        <TabsList aria-label="Fixture">
+          <TabsTab value="a">A</TabsTab>
+          <TabsTab value="b">B</TabsTab>
+        </TabsList>
+        <Conditional visible={false}>
+          <TabsPanel value="a">A details</TabsPanel>
+        </Conditional>
+        <TabsPanel value="b">B details</TabsPanel>
+      </Tabs>
+    );
+    const container = serverRender(tree);
+    const links = readLinks(container);
+    expect(links.A?.panelId).toBeNull();
+    expect(links.A?.controls).toBeNull();
+    const hydrated = await hydrate(container, tree);
+    try {
+      expect(hydrated.reported).toEqual([]);
+      expect(readLinks(container).A?.controls).toBeNull();
+    } finally {
+      await hydrated.unmount();
+    }
+  });
+
+  test("renders and declares panels from a one-shot iterable of children", async () => {
+    function* panels() {
+      yield (
+        <TabsPanel key="a" value="a">
+          A details
+        </TabsPanel>
+      );
+      yield (
+        <TabsPanel key="b" value="b" keepMounted>
+          B details
+        </TabsPanel>
+      );
+    }
+    const tree = () => (
+      <Tabs defaultValue="a">
+        <TabsList aria-label="Fixture">
+          <TabsTab value="a">A</TabsTab>
+          <TabsTab value="b">B</TabsTab>
+        </TabsList>
+        <div>{panels() as unknown as React.ReactNode}</div>
+      </Tabs>
+    );
+    const container = serverRender(tree());
+    const links = readLinks(container);
+    expect(links.A?.panelId).toBeTruthy();
+    expect(links.A?.controls).toBe(links.A?.panelId);
+    expect(links.B?.panelId).toBeTruthy();
+    expect(links.B?.controls).toBe(links.B?.panelId);
+    const direct = serverRender(
+      <Tabs defaultValue="a">
+        <TabsList aria-label="Direct">
+          <TabsTab value="a">A</TabsTab>
+        </TabsList>
+        {panels() as unknown as React.ReactNode}
+      </Tabs>,
+    );
+    expect(readLinks(direct).A?.panelId).toBeTruthy();
+    expect(readLinks(direct).A?.controls).toBe(readLinks(direct).A?.panelId);
+  });
+
   test("adds the reference after hydration for a panel that a component renders", async () => {
     // The server cannot see inside a component, so the reference of a panel
     // that a component renders appears once the panel mounts in the browser.
