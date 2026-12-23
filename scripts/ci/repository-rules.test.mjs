@@ -574,6 +574,56 @@ test("untracked files are checked only with --untracked", (t) => {
   );
 });
 
+test("a file deleted from the working tree counts as removed", (t) => {
+  const root = fixture(t);
+  rmSync(join(root, "docs/project-demo.md"));
+  const expected = [
+    `${RuleKind.UnregisteredComponent} apps/demo`,
+    `${RuleKind.UnregisteredComponent} internal/util`,
+    `${RuleKind.MarkdownLink} docs/README.md`,
+  ];
+  const assertRemoved = () => {
+    for (const untracked of [false, true]) {
+      assert.deepEqual(
+        verifyRepositoryRules(root, { untracked }).map(
+          (problem) => `${problem.rule} ${problem.path}`,
+        ),
+        expected,
+        `untracked: ${untracked}`,
+      );
+    }
+  };
+  assertRemoved();
+  // A directory in place of the file removes the file too.
+  mkdirSync(join(root, "docs/project-demo.md"));
+  assertRemoved();
+  execFileSync("git", ["add", "-A"], { cwd: root, env: gitEnv });
+  assertRemoved();
+});
+
+test("a symbolic link with a missing target is checked by its path only", (t) => {
+  const root = fixture(t, { "docs/target.md": "# Target\n" });
+  symlinkSync("target.ts", join(root, "apps/demo/alias.ts"));
+  symlinkSync("missing", join(root, ".env.local"));
+  symlinkSync("target.md", join(root, "docs/project-alias.md"));
+  execFileSync("git", ["add", "-A"], { cwd: root, env: gitEnv });
+  rmSync(join(root, "docs/target.md"));
+  // Editors such as Emacs create untracked lock files of this kind.
+  symlinkSync("user@host.1", join(root, "apps/demo/.#main.ts"));
+  for (const untracked of [false, true]) {
+    assert.deepEqual(
+      verifyRepositoryRules(root, { untracked }).map(
+        (problem) => `${problem.rule} ${problem.path}`,
+      ),
+      [
+        `${RuleKind.SecretConfigFile} .env.local`,
+        `${RuleKind.DocsCatalog} docs/project-alias.md`,
+      ],
+      `untracked: ${untracked}`,
+    );
+  }
+});
+
 test("the command reports problems and exits with 1", (t) => {
   const root = fixture(t, { "CLAUDE.md": "x\n" });
   let out = "";
