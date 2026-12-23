@@ -1957,6 +1957,37 @@ describe("createSandbox", () => {
       expect(times).toEqual([0, 500]);
     });
 
+    test("keeps the signal of each create when the caller reuses and changes one input", async () => {
+      const h = setup();
+      const times = recorded(h, () => {
+        throw new ConnectError("down", Code.Unavailable);
+      });
+      const first = new AbortController();
+      const second = new AbortController();
+      const reason = new Error("first gave up");
+      const input: CreateSandboxInput = {
+        ...validCreate,
+        signal: first.signal,
+      };
+      const firstOutcome = h.client.createSandbox(input).catch((e) => e);
+      // The second create changes the shared input while the first is still
+      // in its first attempt, before the first reaches its back-off.
+      input.signal = second.signal;
+      const secondOutcome = h.client.createSandbox(input).catch((e) => e);
+      await h.clock.advance(100);
+      first.abort(reason);
+      await h.clock.settle();
+      expect(await firstOutcome).toBe(reason);
+      const callsAfterAbort = times.length;
+      // Only the second create keeps retrying.
+      await h.clock.advance(3_000);
+      expect(times.length).toBeGreaterThan(callsAfterAbort);
+      const secondReason = new Error("second gave up");
+      second.abort(secondReason);
+      await h.clock.settle();
+      expect(await secondOutcome).toBe(secondReason);
+    });
+
     test("leaves no listener on the caller's signal and no timer after the create", async () => {
       const h = setup();
       // The retry-window timer only aborts a private controller, so advancing
