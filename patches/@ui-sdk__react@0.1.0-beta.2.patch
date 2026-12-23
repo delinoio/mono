@@ -1,0 +1,92 @@
+diff --git a/dist/menu.js b/dist/menu.js
+index 22d55454041a9f237977e4b704d92ef10142ad65..70b59921892251d52d4068d3e0fa2ac66c46a8fb 100644
+--- a/dist/menu.js
++++ b/dist/menu.js
+@@ -48,11 +48,61 @@ function useMenu() {
+ function useRadioGroup() {
+   return useAround(menuPrimitive, "radio-group")?.name;
+ }
++// Workaround: the core names a menu by its trigger and a group by its label
++// only once those bind in the browser. These read them from the element tree, so
++// the server markup names both too (see `contentLabelledBy` in the core
++// `menu-parts.js`). The search enters host elements, fragments and arrays only:
++// a component can drop its children, so a trigger or label inside one is named
++// after hydration, as before, unless the component is marked as one. Scope:
++// `Menu` triggers and `MenuGroup` labels. Remove it, and the markers, when UI SDK
++// names these in server markup itself.
++var menuTriggerMarker = /* @__PURE__ */ Symbol.for("ui-sdk.menu-trigger");
++var menuGroupLabelMarker = /* @__PURE__ */ Symbol.for("ui-sdk.menu-group-label");
++function declaredElement(node, matches) {
++  if (Array.isArray(node)) {
++    for (const child of node) {
++      const found = declaredElement(child, matches);
++      if (found) {
++        return found;
++      }
++    }
++    return;
++  }
++  if (!React.isValidElement(node)) {
++    return;
++  }
++  if (matches(node)) {
++    return node;
++  }
++  if (typeof node.type === "string" || node.type === React.Fragment) {
++    return declaredElement(node.props.children, matches);
++  }
++}
++// The id of a declared element that the caller gave, or `true` for a made one.
++function declaredIdOf(element) {
++  if (!element) {
++    return false;
++  }
++  const { render, id } = element.props;
++  const own = (React.isValidElement(render) ? render.props.id : void 0) ?? id;
++  return typeof own === "string" && own ? own : true;
++}
++// Whether the caller names the element with `aria-label`, which wins over `aria-labelledby`.
++function callerLabelled(props, render) {
++  const label = (React.isValidElement(render) ? render.props["aria-label"] : void 0) ?? props["aria-label"];
++  return typeof label === "string" && label.trim() !== "";
++}
+ function Menu({ children, items, container, ...options }) {
+   const menubar = React.useContext(MenubarContext);
++  const declaredTrigger = declaredIdOf(declaredElement(
++    children,
++    // A trigger with the controller of another menu belongs to that menu.
++    (element) => (element.type === MenuTrigger || !!element.type[menuTriggerMarker]) && (element.props.controller === void 0 || element.props.controller === options.controller)
++  ));
+   const menu = usePrimitive(menuPrimitive, {
+     items,
+     ...options,
++    declaredTrigger,
+     menubar: menubar ? reading(menubar, () => menubar.api) : void 0
+   });
+   useControllerEntry(options.controller, menu);
+@@ -156,7 +206,8 @@ function MenuContent({
+     arrowPadding,
+     anchor,
+     finalFocus,
+-    keepMounted
++    keepMounted,
++    callerLabelled: callerLabelled(props, render)
+   };
+   const nested = menu.api.root() !== menu.api;
+   const partProps = {
+@@ -302,7 +353,14 @@ function MenuItemIcon({
+ }
+ function MenuGroup(props) {
+   const id = React.useId();
+-  return /* @__PURE__ */ jsx(GroupContext.Provider, { value: id, children: usePart(useMenu(), "group", { id }, props) });
++  // Inside a radio group, a label names that group and not this one.
++  const radioGroup = useRadioGroup();
++  const declaredLabel = radioGroup ? false : declaredIdOf(declaredElement(
++    props.children,
++    (element) => element.type === MenuGroupLabel || !!element.type[menuGroupLabelMarker]
++  ));
++  const part = { id, declaredLabel, callerLabelled: callerLabelled(props, props.render) };
++  return /* @__PURE__ */ jsx(GroupContext.Provider, { value: id, children: usePart(useMenu(), "group", part, props) });
+ }
+ function MenuGroupLabel({ render, ...props }) {
+   const menu = useMenu();

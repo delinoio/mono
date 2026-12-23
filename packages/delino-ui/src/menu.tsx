@@ -51,6 +51,13 @@ export function MenuTrigger({
   );
 }
 
+// Workaround: the server markup names a menu by its trigger and a group by its
+// label only for elements that the UI SDK patch recognizes in the element tree.
+// These markers make it recognize the wrappers as the parts they render. Scope:
+// `MenuTrigger` and `MenuGroupLabel`. Remove them with that patch, once UI SDK
+// names menus and groups in server markup itself.
+Object.assign(MenuTrigger, { [Symbol.for("ui-sdk.menu-trigger")]: true });
+
 export type MenuContentProps<Payload = unknown> = React.ComponentProps<
   typeof MenuContentPart<Payload>
 >;
@@ -110,6 +117,10 @@ export function MenuGroupLabel({ className, ...props }: MenuGroupLabelProps) {
     />
   );
 }
+
+Object.assign(MenuGroupLabel, {
+  [Symbol.for("ui-sdk.menu-group-label")]: true,
+});
 
 export type MenuSeparatorProps = React.ComponentProps<typeof MenuSeparatorPart>;
 
