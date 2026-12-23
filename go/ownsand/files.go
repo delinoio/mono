@@ -176,10 +176,29 @@ func (op *readOp) run(ctx context.Context) (int64, error) {
 		if op.next > before {
 			sessionErrors = 0
 		}
+		if at.served {
+			// The agent served this peer attempt (it sent the accepted frame
+			// or a file read event), so the pre-service retry window that an
+			// earlier failure started, for example a capacity rejection,
+			// ended with it. Without this, the time that a quiet but healthy
+			// peer attempt stays open would consume that window, and a later
+			// channel failure would reach the relay with an expired window and
+			// the stale failure instead of starting a fresh recovery. A failure
+			// of this attempt starts a new window below. Repeated rejections
+			// without service never set served and keep the original bound.
+			op.rec.reset()
+		}
 		err = at.err
 		var cb *callbackError
 		if errors.As(err, &cb) {
 			return op.next, cb.err
+		}
+		if err == errHandleClosed {
+			// The handle closed while the attempt waited for the agent. Return
+			// at once: callerDeadlineEnded below would wait out a near caller
+			// deadline and report it instead. A context that ended keeps
+			// priority.
+			return op.next, closedHandleError(ctx)
 		}
 		if isLocalCredentialError(err) {
 			if cerr := ctx.Err(); cerr != nil {
@@ -766,16 +785,24 @@ func (op *writeOp) send(ctx context.Context, req *ownsandv1.WriteFileRequest) (*
 		if err == nil {
 			// The caller's context stays authoritative: an acknowledgement that
 			// arrives after the caller canceled or timed out is not accepted,
-			// so no progress or offset advances for it. The guest may already
-			// have applied the chunk; a later call with the same write ID
-			// replays it, which keeps the remote effect idempotent.
-			if cerr := ctx.Err(); cerr != nil {
+			// so no progress or offset advances for it. contextEnded also
+			// rejects a reply handled at or after the caller's deadline while
+			// the timer has yet to publish the context error. The guest may
+			// already have applied the chunk; a later call with the same write
+			// ID replays it, which keeps the remote effect idempotent.
+			if cerr := contextEnded(ctx); cerr != nil {
 				return nil, cerr
 			}
 			if res.GetWriteId() != req.GetWriteId() {
 				return nil, op.dpErr(connect.NewError(connect.CodeInternal, errors.New("ownsand: write result ID does not match the request write ID")))
 			}
 			return res, nil
+		}
+		if err == errHandleClosed {
+			// As in readOp.run: callerDeadlineEnded below would replace the
+			// error with a near caller deadline. A context that ended keeps
+			// priority.
+			return nil, closedHandleError(ctx)
 		}
 		if sess != nil && s.dp.handleSessionError(sess, err) {
 			if cerr := ctx.Err(); cerr != nil {
@@ -818,7 +845,10 @@ func (op *writeOp) send(ctx context.Context, req *ownsandv1.WriteFileRequest) (*
 			return nil, cerr
 		}
 		if rec.expired() {
-			return nil, op.dpErr(rec.err())
+			// The back-off woke after the window ended. The raw last failure
+			// can wrap context.DeadlineExceeded, which dpErr would take for
+			// a cancellation by the caller.
+			return nil, op.dpErr(rec.deadlineErr())
 		}
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/getsentry/sentry-go"
@@ -52,6 +53,9 @@ type errorReporter struct {
 	endDelivery context.CancelCauseFunc
 	closeOnce   sync.Once
 	closed      chan struct{}
+	// sent records that a shutdown call flushed the queued reports. The client
+	// cannot flush after it closed, so a later or overlapping call relies on it.
+	sent atomic.Bool
 }
 
 // newErrorReporter creates the Sentry SDK client that sends error reports to
@@ -92,6 +96,9 @@ func (r *errorReporter) capture(event *sentry.Event) {
 // flushes the queue again and waits for the scheduler, each for up to five
 // seconds (sentry-go v0.50.0). It therefore runs once, in a goroutine that
 // keeps going after ctx is done, for at most the SDK's own bound.
+//
+// A call after an earlier or overlapping one that sent the reports returns nil,
+// unless its own ctx is done or the delivery was aborted.
 func (r *errorReporter) shutdown(ctx context.Context) error {
 	r.mu.Lock()
 	r.stopped = true
@@ -104,6 +111,11 @@ func (r *errorReporter) shutdown(ctx context.Context) error {
 	if !flushed && ctx.Err() != nil {
 		r.endDelivery(errDeliveryAborted)
 	}
+	// Record the success before Close starts, so that a call whose flush fails
+	// because of Close sees it.
+	if flushed {
+		r.sent.Store(true)
+	}
 	r.closeOnce.Do(func() {
 		go func() {
 			defer close(r.closed)
@@ -113,7 +125,7 @@ func (r *errorReporter) shutdown(ctx context.Context) error {
 	aborted := func() bool { return errors.Is(context.Cause(r.delivery), errDeliveryAborted) }
 	select {
 	case <-r.closed:
-		if flushed && !aborted() {
+		if (flushed || r.sent.Load() && ctx.Err() == nil) && !aborted() {
 			return nil
 		}
 	case <-ctx.Done():

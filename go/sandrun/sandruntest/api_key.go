@@ -12,6 +12,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/delinoio/mono/go/uuidv7"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 )
@@ -90,8 +91,14 @@ func (a *apiKeyService) RevokeApiKey(_ context.Context, req *connect.Request[san
 	if _, err := a.s.requireOrg(req.Msg.GetOrganizationId()); err != nil {
 		return nil, err
 	}
+	// sandrun-api checks the key ID after the organization and matches its
+	// canonical form, so any letter case names the same key.
+	keyID, err := normalizeAPIKeyID(req.Msg.GetApiKeyId())
+	if err != nil {
+		return nil, err
+	}
 	for _, k := range a.s.apiKeys {
-		if k.GetOrganizationId() == req.Msg.GetOrganizationId() && k.GetApiKeyId() == req.Msg.GetApiKeyId() {
+		if k.GetOrganizationId() == req.Msg.GetOrganizationId() && k.GetApiKeyId() == keyID {
 			if k.GetState() != sandrunv1.ApiKeyState_API_KEY_STATE_REVOKED {
 				k.State = sandrunv1.ApiKeyState_API_KEY_STATE_REVOKED
 				k.RevokedAt = timestamppb.Now()
@@ -100,4 +107,17 @@ func (a *apiKeyService) RevokeApiKey(_ context.Context, req *connect.Request[san
 		}
 	}
 	return nil, notFound("api key")
+}
+
+// normalizeAPIKeyID validates a client-supplied api_key_id and returns its
+// canonical lowercase form, as sandrun-api does.
+func normalizeAPIKeyID(value string) (string, error) {
+	if value == "" {
+		return "", connect.NewError(connect.CodeInvalidArgument, errors.New("invalid api_key_id: is required"))
+	}
+	id, err := uuidv7.Parse(value)
+	if err != nil {
+		return "", connect.NewError(connect.CodeInvalidArgument, errors.New("invalid api_key_id: must be a UUID v7"))
+	}
+	return id.String(), nil
 }

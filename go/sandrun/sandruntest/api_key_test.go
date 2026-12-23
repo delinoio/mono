@@ -244,7 +244,7 @@ func TestListApiKeysExpiryBoundary(t *testing.T) {
 
 func TestRevokeApiKeyPreservesTimestamp(t *testing.T) {
 	const revoked = sandrunv1.ApiKeyState_API_KEY_STATE_REVOKED
-	req := connect.NewRequest(&sandrunv1.RevokeApiKeyRequest{OrganizationId: "org-1", ApiKeyId: "key-1"})
+	req := connect.NewRequest(&sandrunv1.RevokeApiKeyRequest{OrganizationId: "org-1", ApiKeyId: "018f0000-0000-7000-8000-0000000000a1"})
 	t.Run("first revoke", func(t *testing.T) {
 		key := &sandrunv1.ApiKey{
 			OrganizationId: req.Msg.GetOrganizationId(), ApiKeyId: req.Msg.GetApiKeyId(),
@@ -288,7 +288,7 @@ func TestRevokeApiKeyPreservesTimestamp(t *testing.T) {
 		}
 
 		for _, missing := range []*sandrunv1.RevokeApiKeyRequest{
-			{OrganizationId: req.Msg.GetOrganizationId(), ApiKeyId: "unknown"},
+			{OrganizationId: req.Msg.GetOrganizationId(), ApiKeyId: "018f0000-0000-7000-8000-0000000000a2"},
 			{OrganizationId: "org-2", ApiKeyId: req.Msg.GetApiKeyId()},
 		} {
 			_, err := service.RevokeApiKey(t.Context(), connect.NewRequest(missing))

@@ -569,6 +569,52 @@ test("colliding Markdown headings keep unique anchors", (t) => {
   }
 });
 
+test("Markdown headings with links are slugged from their text", () => {
+  for (const [heading, expected] of [
+    ["[Foo](x.md)", "foo"],
+    ["[Foo Bar](docs/a.md#baz)", "foo-bar"],
+    ['See [the `b` guide](<my file.md> "Title") now', "see-the-b-guide-now"],
+    ["[A](a.md) and [B](https://example.com/B_(c))", "a-and-b"],
+    ["[a [b] c](x.md)", "a-b-c"],
+    ["[[a](b)](c)", "ac"],
+    ["Title ![logo](logo.png)", "title-"],
+    ["[![Build](badge.svg)](ci.md) Tool", "-tool"],
+    // Link syntax in code spans and behind escapes is text.
+    ["Use `[a](b)` here", "use-ab-here"],
+    ["``[a](`b)``", "ab"],
+    ["\\[a](b)", "ab"],
+    ["[a] (b)", "a-b"],
+  ]) {
+    assert.deepEqual(
+      [...markdownAnchors(`## ${heading}\n`)],
+      [expected],
+      heading,
+    );
+  }
+});
+
+test("a link to a heading with a link uses the link text", (t) => {
+  for (const [heading, fragment, expected] of [
+    ["[Foo](x.md)", "foo", []],
+    ["[Foo](x.md)", "fooxmd", ["link target b.md#fooxmd has no such heading"]],
+    ["Foo", "foo", []],
+  ]) {
+    const root = fixture(t, {
+      "docs/README.md": `${baseFiles["docs/README.md"]}\n[a](repository-a.md) [b](b.md) [x](x.md)\n`,
+      "docs/repository-a.md": `[x](b.md#${fragment})\n`,
+      "docs/b.md": `## ${heading}\n`,
+      "docs/x.md": "# X\n",
+    });
+    assert.deepEqual(
+      verifyRepositoryRules(root)
+        .filter((problem) => problem.rule === RuleKind.MarkdownLink)
+        .map((problem) => problem.message),
+      expected,
+      `${heading} #${fragment}`,
+    );
+  }
+});
+
 test("malformed percent escapes in Markdown links are reported", (t) => {
   const root = fixture(t, {
     "CLAUDE.md": "x\n",
