@@ -398,6 +398,86 @@ describe("billing accounts", () => {
     expect(nameField().disabled).toBe(true);
   });
 
+  test("a caller who becomes a viewer sees the saved name, and a returning editor gets the draft back", async () => {
+    const { api } = await renderAccount(ADMIN);
+    await openTab("Settings");
+    await type(nameField(), "Unsaved draft");
+
+    await changeRoleAndRefetch(api, ADMIN, BillingAccountRole.VIEWER);
+
+    expect(screen.getByText("Your role: Viewer")).toBeTruthy();
+    expect(nameField().disabled).toBe(true);
+    expect(nameField().value).toBe("Acme Robotics");
+    expect(
+      within(nameField().closest("form")!).queryByRole("button", {
+        name: "Save",
+      }),
+    ).toBeNull();
+
+    // The read-only field still follows the saved name.
+    renameElsewhere(api, "Beta");
+    await refocus();
+    expect(nameField().value).toBe("Beta");
+
+    // The unsaved draft is kept, not discarded, while the role is missing.
+    await changeRoleAndRefetch(api, ADMIN, BillingAccountRole.ADMIN);
+    expect(nameField().disabled).toBe(false);
+    expect(nameField().value).toBe("Unsaved draft");
+    expect(calls(api, "UpdateBillingAccount")).toEqual([]);
+  });
+
+  test("a caller who becomes a viewer sees the saved alert threshold and automatic top-up", async () => {
+    const { api } = await renderAccount(ADMIN);
+    await openTab("Settings");
+    const alert = await screen.findByRole("textbox", {
+      name: "Alert threshold (USD)",
+    });
+    await type(alert, "42");
+    const topUp = screen.getByRole("switch", { name: "Automatic top-up" });
+    await click(topUp);
+    await type(screen.getByRole("textbox", { name: "Threshold (USD)" }), "20");
+    await type(
+      screen.getByRole("textbox", { name: "Top-up amount (USD)" }),
+      "50",
+    );
+    await type(
+      screen.getByRole("textbox", { name: "Monthly cap (USD)" }),
+      "500",
+    );
+
+    await changeRoleAndRefetch(api, ADMIN, BillingAccountRole.VIEWER);
+
+    const field = (name: string) =>
+      screen.getByRole("textbox", { name }) as HTMLInputElement;
+    expect(screen.getByText("Your role: Viewer")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(field("Alert threshold (USD)").disabled).toBe(true);
+    expect(field("Alert threshold (USD)").value).toBe("10.00");
+    expect(field("Threshold (USD)").disabled).toBe(true);
+    expect(field("Threshold (USD)").value).toBe("");
+    expect(field("Top-up amount (USD)").value).toBe("");
+    expect(field("Monthly cap (USD)").value).toBe("");
+    const readOnlySwitch = screen.getByRole("switch", {
+      name: "Automatic top-up",
+    });
+    expect(readOnlySwitch.getAttribute("aria-checked")).toBe("false");
+    expect((readOnlySwitch as HTMLButtonElement).disabled).toBe(true);
+
+    // The drafts come back when the editor role returns.
+    await changeRoleAndRefetch(api, ADMIN, BillingAccountRole.ADMIN);
+    expect(field("Alert threshold (USD)").value).toBe("42");
+    expect(field("Threshold (USD)").value).toBe("20");
+    expect(field("Top-up amount (USD)").value).toBe("50");
+    expect(field("Monthly cap (USD)").value).toBe("500");
+    expect(
+      screen
+        .getByRole("switch", { name: "Automatic top-up" })
+        .getAttribute("aria-checked"),
+    ).toBe("true");
+    expect(calls(api, "UpdateAlertSettings")).toEqual([]);
+    expect(calls(api, "UpdateAutoTopUpSettings")).toEqual([]);
+  });
+
   test("a refetch keeps an unsaved name edit and a later save sends it", async () => {
     const { api } = await renderAccount(ADMIN);
     await openTab("Settings");

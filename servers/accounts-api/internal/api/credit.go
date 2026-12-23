@@ -82,6 +82,23 @@ func (h *CreditHandler) change(ctx context.Context, op, rawID string, fn func(tx
 	return nil
 }
 
+// settingsChangeTime returns the one time that a settings mutation writes to
+// the settings row and to its audit event: now, raised to the row's
+// update_time and to the newest settings audit time of the account. A clock
+// that moved backward between two changes then cannot order the later one
+// before the earlier one. The audit time counts too, because other writers of
+// the row store their own clock reading and can move update_time back. The
+// caller holds the billing account lock.
+func settingsChangeTime(ctx context.Context, tx pgx.Tx, accountID string, now time.Time) (time.Time, error) {
+	var at time.Time
+	err := tx.QueryRow(ctx, `SELECT GREATEST($2::timestamptz,
+			(SELECT update_time FROM credit_settings WHERE billing_account_id = $1),
+			(SELECT MAX(create_time) FROM billing_audit_events
+				WHERE billing_account_id = $1 AND kind = ANY($3::text[])))`,
+		accountID, now, []string{string(AuditAutoTopUpSettingsUpdated), string(AuditAlertSettingsUpdated)}).Scan(&at)
+	return at.UTC(), err
+}
+
 // GetBalance reads the balance and the usable grants. Every member may call
 // it. The membership and deletion check, the balance and the grants come from
 // one read-only Repeatable Read snapshot: DeleteBillingAccount forfeits the
@@ -327,7 +344,11 @@ func (h *CreditHandler) UpdateAutoTopUpSettings(ctx context.Context, req *connec
 	var settings *accountsv1.AutoTopUpSettings
 	err := h.change(ctx, "update_auto_top_up_settings", req.Msg.GetBillingAccountId(), func(tx pgx.Tx, _ *billing.TxObservations, audit *auditLog, id, userID string, now time.Time) error {
 		in := req.Msg.GetSettings()
-		st, err := billing.UpdateAutoTopUp(ctx, tx, id, in, now)
+		at, err := settingsChangeTime(ctx, tx, id, now)
+		if err != nil {
+			return err
+		}
+		st, err := billing.UpdateAutoTopUp(ctx, tx, id, in, at)
 		if err != nil {
 			return err
 		}
@@ -337,7 +358,7 @@ func (h *CreditHandler) UpdateAutoTopUpSettings(ctx context.Context, req *connec
 			return err
 		}
 		settings = st.AutoTopUpProto(mtd)
-		return h.recordAudit(ctx, tx, audit, now, auditEvent{
+		return h.recordAudit(ctx, tx, audit, at, auditEvent{
 			BillingAccountID: id, Kind: AuditAutoTopUpSettingsUpdated, ActorUserID: userID,
 			Details: map[string]string{
 				"enabled":                strconv.FormatBool(in.GetEnabled()),
@@ -382,11 +403,14 @@ func (h *CreditHandler) UpdateAlertSettings(ctx context.Context, req *connect.Re
 	}
 	var st billing.Settings
 	err := h.change(ctx, "update_alert_settings", req.Msg.GetBillingAccountId(), func(tx pgx.Tx, _ *billing.TxObservations, audit *auditLog, accountID, userID string, now time.Time) error {
-		var err error
-		if st, err = billing.UpdateAlert(ctx, tx, accountID, in, now); err != nil {
+		at, err := settingsChangeTime(ctx, tx, accountID, now)
+		if err != nil {
 			return err
 		}
-		return h.recordAudit(ctx, tx, audit, now, auditEvent{
+		if st, err = billing.UpdateAlert(ctx, tx, accountID, in, at); err != nil {
+			return err
+		}
+		return h.recordAudit(ctx, tx, audit, at, auditEvent{
 			BillingAccountID: accountID, Kind: AuditAlertSettingsUpdated, ActorUserID: userID,
 			Details: map[string]string{"low_balance_threshold_usd_micros": strconv.FormatInt(in.GetLowBalanceThresholdUsdMicros(), 10)},
 		})
