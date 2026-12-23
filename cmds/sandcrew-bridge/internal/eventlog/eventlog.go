@@ -64,8 +64,9 @@ type Options struct {
 	// ends: a blocked stdout then holds the writer, as backpressure.
 	Context context.Context
 	// StdoutGrace is the time that a stdout write may take after Context
-	// ended (or after Close) before it is abandoned. Defaults to
-	// DefaultStdoutGrace.
+	// ended (or after Close) before it is abandoned. The diagnostic of a
+	// failed append gets this time from its start, also while Context is
+	// live. Defaults to DefaultStdoutGrace.
 	StdoutGrace time.Duration
 	Logger      *slog.Logger
 	// Now returns the event time. Defaults to time.Now.
@@ -77,9 +78,24 @@ type Options struct {
 	RetryDelay time.Duration
 }
 
+// stdoutWait selects how long writeStdout waits for a stdout write.
+type stdoutWait int
+
+const (
+	// stdoutWaitUntilShutdown applies backpressure: the write may take as long
+	// as the reader needs until the bridge shuts down (Options.Context ends)
+	// or the log closes. The wait is then bounded by Options.StdoutGrace.
+	stdoutWaitUntilShutdown stdoutWait = iota
+	// stdoutWaitBounded applies Options.StdoutGrace from the start of the
+	// write. It is used after the log failed: the bridge must not wait for a
+	// stdout reader to start the shutdown that the failure requires.
+	stdoutWaitBounded
+)
+
 // stdoutLine is one line for stdout, prepared while mu was held.
 type stdoutLine struct {
 	data []byte
+	wait stdoutWait
 	// logEndOffset is the log end offset at the time of the line, for logs.
 	logEndOffset uint64
 }
@@ -248,9 +264,10 @@ func (l *Log) LastSequence() uint64 {
 // Append sets the sequence, the log end offset and the time of event,
 // appends it to the log and writes it to stdout. A turn_ended event is
 // synced to disk. After a failed append and its retries, Append writes a
-// bridge_error EVENT_LOG_WRITE_FAILED to stdout and returns ErrWriteFailed.
-// An event that cannot be encoded returns ErrEncode and changes no state of
-// the log.
+// bridge_error EVENT_LOG_WRITE_FAILED to stdout, waits for it at most
+// Options.StdoutGrace, also while Options.Context is live, and returns
+// ErrWriteFailed. An event that cannot be encoded returns ErrEncode and
+// changes no state of the log.
 // After agent_exited or Close, Append discards later events.
 func (l *Log) Append(event *sandcrewv1.BridgeEvent) error {
 	l.outMu.Lock()
@@ -298,7 +315,7 @@ func (l *Log) appendToFile(event *sandcrewv1.BridgeEvent) (stdoutLine, error) {
 	if err := l.writeWithRetries(line); err != nil {
 		l.failed = true
 		l.opts.Logger.Error("event log write failed", "sequence", event.Sequence, "error", err)
-		return stdoutLine{data: l.failureEvent(), logEndOffset: l.offset}, ErrWriteFailed
+		return stdoutLine{data: l.failureEvent(), wait: stdoutWaitBounded, logEndOffset: l.offset}, ErrWriteFailed
 	}
 	l.sequence = event.Sequence
 	l.offset = event.LogEndOffset
@@ -316,7 +333,9 @@ func (l *Log) appendToFile(event *sandcrewv1.BridgeEvent) (stdoutLine, error) {
 // WriteStdoutOnly writes event to stdout only, with the sequence and the
 // log end offset of the last logged event. It is used for
 // credential_update, which never enters the log. After agent_exited or
-// Close, it discards later events.
+// Close, it discards later events. After a failed append, the write waits at
+// most Options.StdoutGrace, so it cannot delay the shutdown that the failure
+// starts.
 func (l *Log) WriteStdoutOnly(event *sandcrewv1.BridgeEvent) error {
 	l.outMu.Lock()
 	defer l.outMu.Unlock()
@@ -341,7 +360,11 @@ func (l *Log) prepareStdoutOnly(event *sandcrewv1.BridgeEvent) (stdoutLine, erro
 	if err != nil {
 		return stdoutLine{}, fmt.Errorf("%w: %w", ErrEncode, err)
 	}
-	return stdoutLine{data: line, logEndOffset: l.offset}, nil
+	out := stdoutLine{data: line, logEndOffset: l.offset}
+	if l.failed {
+		out.wait = stdoutWaitBounded
+	}
+	return out, nil
 }
 
 // Sync flushes the log file to disk when lines were written since the last
@@ -437,11 +460,13 @@ func (l *Log) failureEvent() []byte {
 	return line
 }
 
-// writeStdout writes out to stdout and waits for the write. It waits without
-// a limit while the bridge runs (backpressure); after the shutdown
-// (Options.Context) or Close it waits at most Options.StdoutGrace, then
-// abandons the blocked write and every later stdout line. The caller holds
-// outMu, so lines keep their order, and not mu.
+// writeStdout writes out to stdout and waits for the write. It waits
+// according to out.wait. With stdoutWaitUntilShutdown it waits without a
+// limit while the bridge runs (backpressure); after the shutdown
+// (Options.Context) or Close it waits at most Options.StdoutGrace. With
+// stdoutWaitBounded it waits at most Options.StdoutGrace from the start. A
+// write that is not done by then is abandoned together with every later
+// stdout line. The caller holds outMu, so lines keep their order, and not mu.
 func (l *Log) writeStdout(out stdoutLine) {
 	if len(out.data) == 0 || l.stdoutAbandoned {
 		return
@@ -454,12 +479,14 @@ func (l *Log) writeStdout(out stdoutLine) {
 	// The writer is idle here: an earlier line is either done or abandoned,
 	// and an abandoned writer ends this method above.
 	l.stdoutLines <- out.data
-	select {
-	case err := <-l.stdoutDone:
-		l.logStdoutError(err)
-		return
-	case <-l.opts.Context.Done():
-	case <-l.stdoutQuit:
+	if out.wait == stdoutWaitUntilShutdown {
+		select {
+		case err := <-l.stdoutDone:
+			l.logStdoutError(err)
+			return
+		case <-l.opts.Context.Done():
+		case <-l.stdoutQuit:
+		}
 	}
 	timer := time.NewTimer(l.opts.StdoutGrace)
 	defer timer.Stop()
@@ -468,8 +495,9 @@ func (l *Log) writeStdout(out stdoutLine) {
 		l.logStdoutError(err)
 	case <-timer.C:
 		l.stdoutAbandoned = true
-		l.opts.Logger.Warn("stdout write is blocked at shutdown; abandoning stdout",
-			"grace", l.opts.StdoutGrace.String(), "log_end_offset", out.logEndOffset)
+		l.opts.Logger.Warn("stdout write is blocked; abandoning stdout",
+			"grace", l.opts.StdoutGrace.String(), "log_end_offset", out.logEndOffset,
+			"bounded_from_start", out.wait == stdoutWaitBounded)
 	}
 }
 

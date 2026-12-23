@@ -854,3 +854,85 @@ func TestCloseDoesNotWaitForBlockedStdout(t *testing.T) {
 		t.Fatalf("closed %v, synced %d of %d, problems %v", file.closed, file.synced, file.written, file.errs)
 	}
 }
+
+// TestFailureDiagnosticIsBoundedWhileTheContextIsLive covers a failed append
+// with a stdout that nobody reads and a context that does not end.
+func TestFailureDiagnosticIsBoundedWhileTheContextIsLive(t *testing.T) {
+	t.Parallel()
+	file := newGuardedFile()
+	stdout := newBlockingWriter()
+	defer close(stdout.release)
+	log := openGuarded(t, file, Options{Stdout: stdout, StdoutGrace: 50 * time.Millisecond, RetryDelay: time.Millisecond})
+	defer log.Close()
+	file.mu.Lock()
+	file.failing = true
+	file.mu.Unlock()
+	failed := make(chan error, 1)
+	go func() { failed <- log.Append(accepted("lost")) }()
+	select {
+	case err := <-failed:
+		if !errors.Is(err, ErrWriteFailed) {
+			t.Fatalf("error %v, want ErrWriteFailed", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the failure diagnostic held Append on a blocked stdout")
+	}
+	// A later stdout-only event neither waits for the reader nor writes.
+	later := make(chan error, 1)
+	go func() {
+		later <- log.WriteStdoutOnly(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_CredentialUpdate{CredentialUpdate: &sandcrewv1.CredentialUpdate{Revision: 1}}})
+	}()
+	select {
+	case err := <-later:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a stdout-only event waited for a blocked stdout after the log failed")
+	}
+	if err := log.Append(accepted("again")); !errors.Is(err, ErrWriteFailed) {
+		t.Fatalf("error %v, want ErrWriteFailed", err)
+	}
+	<-stdout.started // the one diagnostic
+	select {
+	case <-stdout.started:
+		t.Fatal("stdout received a second write")
+	default:
+	}
+}
+
+func TestFailureDiagnosticReachesAWritableStdoutOnce(t *testing.T) {
+	t.Parallel()
+	file := newGuardedFile()
+	var stdout bytes.Buffer
+	log := openGuarded(t, file, Options{Stdout: &stdout, RetryDelay: time.Millisecond})
+	defer log.Close()
+	if err := log.Append(accepted("kept")); err != nil {
+		t.Fatal(err)
+	}
+	offset := log.offset
+	file.mu.Lock()
+	file.failing = true
+	file.mu.Unlock()
+	if err := log.Append(accepted("lost")); !errors.Is(err, ErrWriteFailed) {
+		t.Fatalf("error %v, want ErrWriteFailed", err)
+	}
+	if err := log.Append(accepted("again")); !errors.Is(err, ErrWriteFailed) {
+		t.Fatalf("error %v, want ErrWriteFailed", err)
+	}
+	if err := log.Close(); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(stdout.String(), "\n"), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("stdout lines %q, want the event and one diagnostic", lines)
+	}
+	diagnostic, err := Decode([]byte(lines[1]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if diagnostic.GetBridgeError().GetKind() != sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_EVENT_LOG_WRITE_FAILED ||
+		diagnostic.GetSequence() != 1 || diagnostic.GetLogEndOffset() != offset {
+		t.Fatalf("diagnostic %v, want sequence 1 and offset %d", diagnostic, offset)
+	}
+}
