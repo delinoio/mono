@@ -37,7 +37,12 @@ info)
 	fi ;;
 detach)
 	if [ -n "$FAKE_DETACH_FAIL_ALWAYS" ]; then
-		echo "hdiutil: device still busy" >&2
+		# Each attempt prints its own diagnostic so a test can tell them apart.
+		if [ "$2" = "-force" ]; then
+			echo "hdiutil: device still busy (forced detach)" >&2
+		else
+			echo "hdiutil: device still busy (normal detach)" >&2
+		fi
 		exit 1
 	fi
 	if [ -n "$FAKE_DETACH_FAIL_ONCE" ] && [ "$2" != "-force" ] && [ ! -e "$FAKE_LOG.failed" ]; then
@@ -279,7 +284,7 @@ esac
 				}
 				return
 			}
-			if !errors.Is(err, errDiskDetachUnconfirmed) || !strings.Contains(err.Error(), "hdiutil: device still busy") || !strings.Contains(err.Error(), build) {
+			if !errors.Is(err, errDiskDetachUnconfirmed) || !strings.Contains(err.Error(), "hdiutil: device still busy (normal detach)") || !strings.Contains(err.Error(), "hdiutil: device still busy (forced detach)") || !strings.Contains(err.Error(), build) {
 				t.Fatalf("build error = %v, want the staging path and failed detach", err)
 			}
 			for path, want := range map[string]string{disk: "staged disk sentinel", filepath.Join(mnt, "sentinel"): "guest sentinel"} {
