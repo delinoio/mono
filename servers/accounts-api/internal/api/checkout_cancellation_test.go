@@ -101,6 +101,12 @@ func TestCheckoutCancellationConverges(t *testing.T) {
 					}
 					postCheckoutWebhook(t, env, second)
 				}
+				// The selected binder and the cancellation alone must resolve the
+				// checkout. The complementary binding event below can also consume
+				// the pending row, so this check runs before it is delivered.
+				if !checkCancellationResolved(t, env, accountID, subscriptionID, canceledAt) {
+					t.FailNow()
+				}
 				// Both delivery paths also receive the other binding event late.
 				for _, body := range [][]byte{creation, payment, cancellation, creation, payment} {
 					postCheckoutWebhook(t, env, body)
@@ -115,11 +121,6 @@ func TestCheckoutCancellationConverges(t *testing.T) {
 					resp.Msg.GetSubscription().GetCurrentPeriodEnd() != nil || resp.Msg.GetSubscription().GetCancelAtPeriodEnd() {
 					t.Fatalf("GetSubscription = %v, %v; want CANCELED with no billing period or scheduled change", resp, err)
 				}
-				stored, err := billing.LoadSubscription(ctx(), env.DB.Pool, accountID, false)
-				if err != nil || stored.PaddleSubscriptionID != subscriptionID || stored.PaddleUpdateTime == nil ||
-					!stored.PaddleUpdateTime.Equal(canceledAt) {
-					t.Fatalf("stored cancellation = %+v, %v; want %q updated at %v", stored, err, subscriptionID, canceledAt)
-				}
 				balance := balanceOf(t, env, owner.ID, accountID)
 				if balance.GetBalanceUsdMicros() != 10*usd || len(balance.GetCreditGrants()) != 1 {
 					t.Fatalf("balance = %v; want one $10 grant", balance)
@@ -132,11 +133,8 @@ func TestCheckoutCancellationConverges(t *testing.T) {
 				if order.cancellationFirst && statuses[0].GetLastAllowedSequence() != 0 {
 					t.Fatalf("billing standing briefly became ALLOWED: %v", statuses[0])
 				}
-				var pending int
-				err = env.DB.Pool.QueryRow(ctx(), `SELECT count(*) FROM pending_subscription_cancellations
-					WHERE paddle_subscription_id = $1`, subscriptionID).Scan(&pending)
-				if err != nil || pending != 0 {
-					t.Fatalf("pending cancellations after checkout = %d, %v", pending, err)
+				if !checkCancellationResolved(t, env, accountID, subscriptionID, canceledAt) {
+					t.FailNow()
 				}
 				if replacement := start(); replacement == "" || replacement == transactionID {
 					t.Fatalf("replacement checkout = %q; prior checkout = %q", replacement, transactionID)
@@ -144,6 +142,89 @@ func TestCheckoutCancellationConverges(t *testing.T) {
 				t.Log("CANCELED, BLOCKED with positive credit, one grant after replays, replacement checkout created")
 			})
 		}
+	}
+}
+
+// checkCancellationResolved reports whether the checkout of accountID is
+// canceled for subscriptionID at canceledAt and whether no pending
+// cancellation row remains for subscriptionID. It reports each difference
+// through report and returns false when there is any. The caller decides how
+// to stop, so a test double can observe the failure.
+func checkCancellationResolved(t *testing.T, env *testenv.Env, accountID, subscriptionID string, canceledAt time.Time) bool {
+	t.Helper()
+	return reportCancellationResolved(t, t, env, accountID, subscriptionID, canceledAt)
+}
+
+// reportCancellationResolved is checkCancellationResolved with a separate
+// reporter, so that TestCancellationResolvedCheck can record the failure
+// instead of failing its own test.
+func reportCancellationResolved(t *testing.T, report fixtureReporter, env *testenv.Env, accountID, subscriptionID string, canceledAt time.Time) bool {
+	t.Helper()
+	report.Helper()
+	resolved := true
+	stored, err := billing.LoadSubscription(ctx(), env.DB.Pool, accountID, false)
+	switch {
+	case err != nil:
+		report.Errorf("load stored cancellation: %v", err)
+		resolved = false
+	case stored.Status != billing.SubscriptionCanceled || stored.PaddleSubscriptionID != subscriptionID ||
+		stored.PaddleUpdateTime == nil || !stored.PaddleUpdateTime.Equal(canceledAt):
+		report.Errorf("stored cancellation = %+v; want %s for %q updated at %v", stored, billing.SubscriptionCanceled, subscriptionID, canceledAt)
+		resolved = false
+	}
+	var pending int
+	if err := env.DB.Pool.QueryRow(ctx(), `SELECT count(*) FROM pending_subscription_cancellations
+		WHERE paddle_subscription_id = $1`, subscriptionID).Scan(&pending); err != nil {
+		report.Errorf("count pending cancellations: %v", err)
+		resolved = false
+	} else if pending != 0 {
+		report.Errorf("pending cancellations for %q = %d; want the checkout to consume them", subscriptionID, pending)
+		resolved = false
+	}
+	return resolved
+}
+
+// TestCancellationResolvedCheck proves that the check in
+// TestCheckoutCancellationConverges fails when the selected binding event
+// does nothing: only the cancellation arrives, so the checkout stays pending
+// with its cancellation queued. It then delivers the binding event and
+// expects the same check to pass.
+func TestCancellationResolvedCheck(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	owner := newPerson(env, "owner")
+	accountID := createAccount(t, owner, "Checkout").GetBillingAccountId()
+	resp, err := env.Credit(owner.ID).StartSubscription(ctx(), connect.NewRequest(&accountsv1.StartSubscriptionRequest{
+		BillingAccountId: accountID,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	transactionID := resp.Msg.GetPaddleTransactionId()
+	subscriptionID := env.Paddle.NewID("sub")
+	createdAt := env.Clock.Now().Truncate(time.Millisecond)
+	canceledAt := createdAt.Add(time.Minute)
+	postCheckoutWebhook(t, env, paddletest.Event("evt_control_cancel", "subscription.canceled", canceledAt, map[string]any{
+		"id": subscriptionID, "status": paddle.SubscriptionStatusCanceled,
+	}))
+
+	// The binder is ignored: the check must fail on the stored subscription
+	// and on the pending row.
+	report := &recordingReporter{}
+	if reportCancellationResolved(t, report, env, accountID, subscriptionID, canceledAt) {
+		t.Fatal("check passed although no binding event resolved the cancellation")
+	}
+	if failures := report.recorded(); len(failures) != 2 {
+		t.Fatalf("check failures = %q; want one for the stored subscription and one for the pending row", failures)
+	}
+
+	postCheckoutWebhook(t, env, paddletest.Event("evt_control_create", "subscription.created", createdAt, map[string]any{
+		"id": subscriptionID, "status": paddle.SubscriptionStatusActive,
+		"transaction_id": transactionID, "updated_at": createdAt,
+	}))
+	report = &recordingReporter{}
+	if !reportCancellationResolved(t, report, env, accountID, subscriptionID, canceledAt) {
+		t.Fatalf("check failed after the binding event: %q", report.recorded())
 	}
 }
 
