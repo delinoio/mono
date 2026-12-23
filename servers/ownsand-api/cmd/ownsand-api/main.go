@@ -80,7 +80,7 @@ type usageFinisher interface {
 // It returns errUsageDrainIncomplete when the drain ended before those
 // producers finished: their usage may be lost and a count that arrives after
 // the flush is logged by the recorder. It also returns the final flush error
-// if the write fails.
+// if the write fails or does not return in time.
 func finishUsage(a usageFinisher, logger *slog.Logger, flushTimeout, drainTimeout time.Duration) error {
 	flushCtx, cancel := context.WithTimeout(context.Background(), flushTimeout)
 	defer cancel()
@@ -91,7 +91,7 @@ func finishUsage(a usageFinisher, logger *slog.Logger, flushTimeout, drainTimeou
 		incomplete = fmt.Errorf("%w: %w", errUsageDrainIncomplete, derr)
 	}
 	cancelDrain()
-	if ferr := a.FlushUsageFinal(flushCtx); ferr != nil {
+	if ferr := flushUsageFinal(flushCtx, a); ferr != nil {
 		logger.Error("usage_final_flush_failed", slog.Any("error", ferr))
 		return errors.Join(incomplete, ferr)
 	}
@@ -110,7 +110,7 @@ func run() (runErr error) {
 	var shutdownTelemetry func(context.Context) error
 	// Log the final result after application cleanup, while OTLP can still
 	// accept the record and flush it during shutdown.
-	defer func() { finalizeRun(logger, runErr, shutdownTelemetry) }()
+	defer func() { finalizeRun(boundedRecordLogger(logger, shutdownRecordWait), runErr, shutdownTelemetry) }()
 
 	cfg, err := config.Load(os.LookupEnv)
 	if err != nil {
@@ -135,7 +135,9 @@ func run() (runErr error) {
 	if err != nil {
 		return err
 	}
-	defer database.Close()
+	defer func() {
+		closeDatabase(boundedRecordLogger(logger, shutdownRecordWait), database.Close, runErr)
+	}()
 	if cfg.RunMigrations {
 		if err := database.Migrate(ctx, logger); err != nil {
 			return err
@@ -250,6 +252,9 @@ func withStartupSockets(ctx context.Context, cfg config.Config,
 func serveBoundSockets(ctx context.Context, stop func(), cfg config.Config, tel *telemetry.Telemetry, a *app.App,
 	listener net.Listener, udp net.PacketConn, metricsListener net.Listener, stopBillingUnlinks context.CancelFunc) error {
 	logger := tel.Logger
+	// The records of the server lifecycle must not hold shutdown when the log
+	// output stalls; the workers and request handlers keep the plain logger.
+	lifecycle := boundedRecordLogger(logger, shutdownRecordWait)
 	stunServer := stun.New(logger, cfg.STUNRateBytesPerSecond, cfg.STUNRateBurstBytes)
 	srv := newServer(a.Handler(), logger)
 
@@ -267,12 +272,10 @@ func serveBoundSockets(ctx context.Context, stop func(), cfg config.Config, tel 
 		}
 	}()
 	// stopAndWait releases the lease (which closes the agent channels) and
-	// stops the workers; it runs before the HTTP drain and again on return.
-	stopAndWait := func() {
-		stopWorkers()
-		workers.Wait()
-	}
-	defer stopAndWait()
+	// stops the workers within workerStopTimeout; it runs before the HTTP
+	// drain and again on return.
+	stopping := newWorkerStop(lifecycle, stopWorkers, &workers, workerStopTimeout)
+	defer stopping.stopAndWait()
 
 	var metricsSrv *http.Server
 	metricsAddr := ""
@@ -281,10 +284,11 @@ func serveBoundSockets(ctx context.Context, stop func(), cfg config.Config, tel 
 		metricsAddr = metricsListener.Addr().String()
 	}
 
-	logger.Info("server_started", slog.String("addr", listener.Addr().String()), slog.String("stun_addr", udp.LocalAddr().String()), slog.String("relay_origin", cfg.RelayOrigin), slog.String("log_level", string(cfg.LogLevel)),
+	lifecycle.Info("server_started", slog.String("addr", listener.Addr().String()), slog.String("stun_addr", udp.LocalAddr().String()), slog.String("relay_origin", cfg.RelayOrigin), slog.String("log_level", string(cfg.LogLevel)),
 		slog.String("client_address_mode", string(cfg.ClientAddressMode)), slog.String("metrics_addr", metricsAddr), slog.Bool("usage_reporting", cfg.Accounts.Enabled),
 		slog.Bool("otlp_metrics_export", tel.MetricsExport), slog.Bool("otlp_logs_export", tel.LogsExport), slog.Bool("error_reports", tel.ErrorReports), slog.Bool("continuous_profiling", tel.Profiling))
-	return runServers(ctx, stop, srv, listener, logger, shutdownTimeout, stopAndWait, stopBillingUnlinks, a, metricsSrv, metricsListener)
+	err := runServers(ctx, stop, srv, listener, lifecycle, shutdownTimeout, stopping.stopAndWait, stopBillingUnlinks, a, metricsSrv, metricsListener)
+	return joinDistinct(err, stopping.err())
 }
 
 func finalizeRun(logger *slog.Logger, runErr error, shutdownTelemetry func(context.Context) error) {
