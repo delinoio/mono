@@ -269,6 +269,8 @@ func (c probeConn) Exec(context.Context, string, ...any) (pgconn.CommandTag, err
 	return pgconn.CommandTag{}, nil
 }
 
+func (c probeConn) Close(context.Context) error { return nil }
+
 type lockedRow struct{ err error }
 
 func (r lockedRow) Scan(dest ...any) error {
