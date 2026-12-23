@@ -234,6 +234,9 @@ func ToolCall(raw json.RawMessage) (*sandcrewv1.ToolCall, error) {
 		return nil, fmt.Errorf("normalize: tool call kind: %w", err)
 	} else if present(call.Kind) {
 		out.Kind = toolKind(kind)
+	} else {
+		// ACP: a tool call without kind is other.
+		out.Kind = sandcrewv1.ToolKind_TOOL_KIND_OTHER
 	}
 	if status, err := optionalString(call.Status); err != nil {
 		return nil, fmt.Errorf("normalize: tool call status: %w", err)
