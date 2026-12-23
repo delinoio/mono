@@ -68,15 +68,36 @@ var billingReasons = []ownsandv1.BillingReason{
 	ownsandv1.BillingReason_BILLING_REASON_SUSPENDED,
 }
 
-const billingMessage = "the organization is blocked for billing; manage billing at https://accounts.delino.io"
+const billingAccountsURL = "https://accounts.delino.io"
+
+// genericBillingMessage is a reason-independent message for fixtures that do
+// not exercise reason-specific text.
+const genericBillingMessage = "the organization is blocked for billing; manage billing at " + billingAccountsURL
+
+// billingMessageFor returns the message that billing enforcement of the
+// control plane sends for the reason. The literals copy
+// servers/ownsand-api/internal/api/billing.go because that package is
+// internal and cannot be imported. Each reason has distinct text, so a
+// dropped or rewritten message fails checkBillingErr.
+func billingMessageFor(reason ownsandv1.BillingReason) string {
+	switch reason {
+	case ownsandv1.BillingReason_BILLING_REASON_ACCOUNT_REQUIRED:
+		return "billing account required: the organization has no linked billing account; the organization owner links one in the organization settings, and billing is managed at " + billingAccountsURL
+	case ownsandv1.BillingReason_BILLING_REASON_BLOCKED:
+		return "billing blocked: the linked billing account has no active subscription or a balance of 0 or less; manage billing at " + billingAccountsURL
+	case ownsandv1.BillingReason_BILLING_REASON_SUSPENDED:
+		return "billing suspended: non-payment continued for 3 days, so running sandboxes are paused and the data path is blocked; manage billing at " + billingAccountsURL
+	}
+	return "billing restriction; manage billing at " + billingAccountsURL
+}
 
 // billingErr returns a billing error as billing enforcement of the control
 // plane sends it: resource_exhausted with an ErrorDetail that carries the
 // reason and no retry_after.
 func billingErr(reason ownsandv1.BillingReason) error {
-	return detailErr(connect.CodeResourceExhausted, billingMessage, &ownsandv1.ErrorDetail{
+	return detailErr(connect.CodeResourceExhausted, billingMessageFor(reason), &ownsandv1.ErrorDetail{
 		Code:          ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED,
-		Message:       billingMessage,
+		Message:       billingMessageFor(reason),
 		BillingReason: reason,
 	})
 }
@@ -93,12 +114,50 @@ func checkBillingErr(t *testing.T, err error, reason ownsandv1.BillingReason, wa
 		t.Fatalf("IsBillingError(%v) = false", err)
 	}
 	var ce *connect.Error
-	if !errors.As(err, &ce) || !strings.Contains(ce.Message(), "https://accounts.delino.io") {
-		t.Fatalf("the server message with the billing link must reach the caller, got %v", err)
+	if !errors.As(err, &ce) {
+		t.Fatalf("want a connect error in the chain, got %v", err)
+	}
+	want := billingMessageFor(reason)
+	if ce.Message() != want {
+		t.Fatalf("the full server message must reach the caller: got %q, want %q", ce.Message(), want)
+	}
+	var detail *ownsandv1.ErrorDetail
+	for _, d := range ce.Details() {
+		msg, verr := d.Value()
+		if verr != nil {
+			t.Fatalf("decode error detail: %v", verr)
+		}
+		if ed, ok := msg.(*ownsandv1.ErrorDetail); ok {
+			detail = ed
+			break
+		}
+	}
+	if detail == nil {
+		t.Fatalf("the typed ErrorDetail must be preserved, got %v", err)
+	}
+	if detail.GetBillingReason() != reason || detail.GetMessage() != want {
+		t.Fatalf("ErrorDetail reason %v message %q, want %v %q", detail.GetBillingReason(), detail.GetMessage(), reason, want)
 	}
 	var dp *DataPathError
 	if wantDataPath != errors.As(err, &dp) {
 		t.Fatalf("DataPathError = %v, want %v (err %v)", errors.As(err, &dp), wantDataPath, err)
+	}
+}
+
+// TestBillingReasonsHaveDistinctMessages keeps the fixture able to detect a
+// URL-only replacement or the message of another reason.
+func TestBillingReasonsHaveDistinctMessages(t *testing.T) {
+	t.Parallel()
+	seen := map[string]ownsandv1.BillingReason{}
+	for _, reason := range billingReasons {
+		msg := billingMessageFor(reason)
+		if msg == billingAccountsURL || !strings.HasSuffix(msg, billingAccountsURL) {
+			t.Fatalf("%v message %q must end with the accounts URL and carry reason text", reason, msg)
+		}
+		if other, dup := seen[msg]; dup {
+			t.Fatalf("%v and %v share a message", reason, other)
+		}
+		seen[msg] = reason
 	}
 }
 
@@ -136,7 +195,7 @@ func TestBillingReasonOf(t *testing.T) {
 // order.
 func detailsErr(t *testing.T, code connect.Code, reasons ...ownsandv1.BillingReason) error {
 	t.Helper()
-	err := connect.NewError(code, errors.New(billingMessage))
+	err := connect.NewError(code, errors.New(genericBillingMessage))
 	for _, reason := range reasons {
 		d, derr := connect.NewErrorDetail(&ownsandv1.ErrorDetail{BillingReason: reason})
 		if derr != nil {
