@@ -319,6 +319,16 @@ func (h *Handler) CreateDevSession(ctx context.Context, req *connect.Request[san
 		if err := api.LockOrganizationShare(ctx, tx, c.OrganizationID); err != nil {
 			return err
 		}
+		// Lock the membership before the profile. Runner profile updates and
+		// deletions lock the caller's membership first too, so the reverse
+		// order can deadlock with the caller's own profile write.
+		var locked int
+		if err := tx.QueryRow(ctx, "SELECT 1 FROM memberships WHERE organization_id = $1 AND user_id = $2 FOR UPDATE", c.OrganizationID, c.UserID).Scan(&locked); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return api.ErrNotFound("organization")
+			}
+			return err
+		}
 		if err := profile.LockShare(ctx, tx, c.OrganizationID, profileID); err != nil {
 			return err
 		}
@@ -330,13 +340,6 @@ func (h *Handler) CreateDevSession(ctx context.Context, req *connect.Request[san
 			return api.ErrInvalidf("invalid runner_profile_id: the profile is not a DEV_SESSION profile")
 		}
 		if err := h.e.Profiles().IneligibleError(p); err != nil {
-			return err
-		}
-		var locked int
-		if err := tx.QueryRow(ctx, "SELECT 1 FROM memberships WHERE organization_id = $1 AND user_id = $2 FOR UPDATE", c.OrganizationID, c.UserID).Scan(&locked); err != nil {
-			if errors.Is(err, pgx.ErrNoRows) {
-				return api.ErrNotFound("organization")
-			}
 			return err
 		}
 		authorized = c
