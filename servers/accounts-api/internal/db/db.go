@@ -32,8 +32,6 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 	"github.com/pressly/goose/v3/lock"
-
-	"github.com/delinoio/mono/servers/internal/migratelock"
 )
 
 //go:embed migrations/*.sql
@@ -342,7 +340,8 @@ func Migrations() fs.FS {
 // Migrate applies every embedded migration that the database has not applied
 // yet. A Postgres session advisory lock lets only one instance migrate at a
 // time; the others wait and then find nothing to apply. The migrations use
-// the direct URL of OpenWithDirect when it is set.
+// the direct URL of OpenWithDirect when it is set, and their transactions run
+// at Repeatable Read (see repeatableReadLocker).
 func (d *DB) Migrate(ctx context.Context, logger *slog.Logger) error {
 	return d.MigrateTo(ctx, logger, 0)
 }
@@ -355,8 +354,7 @@ func (d *DB) MigrateTo(ctx context.Context, logger *slog.Logger, version int64) 
 	if err != nil {
 		return fmt.Errorf("migration lock: %w", err)
 	}
-	// Bound the unlock so a stalled connection cannot block startup shutdown.
-	locker = migratelock.Wrap(locker)
+	locker = newMigrationLocker(locker)
 	var sqlDB *sql.DB
 	if d.direct != nil {
 		sqlDB = stdlib.OpenDB(*d.direct.Copy())
