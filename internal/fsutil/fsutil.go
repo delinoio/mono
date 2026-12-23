@@ -413,9 +413,12 @@ func CopyContext(ctx context.Context, dst io.Writer, src io.Reader) (int64, erro
 
 // WriteTar writes the tree under dir to w as a tar stream with relative
 // names. The source must be a directory. The archive keeps regular files,
-// directories and symbolic links within it. A symbolic link whose target
-// ReadTar would reject (absolute, with a volume name or leaving dir) fails
-// the pack, so a stream that the importer cannot extract is never written.
+// directories and symbolic links within it. A symbolic link that ReadTar
+// would reject fails the pack, so a pack that succeeds has no link that the
+// importer refuses: a target that is absolute, has a volume name or leaves
+// dir, and a link that the file system resolves outside dir or cannot finish
+// to resolve (for example through another link, or a link to itself). A link
+// that resolves to nothing stays allowed.
 func WriteTar(w io.Writer, dir string) error {
 	return WriteTarContext(context.Background(), w, dir)
 }
@@ -427,6 +430,14 @@ func WriteTar(w io.Writer, dir string) error {
 // wrote before the stop is incomplete and must be discarded.
 func WriteTarContext(ctx context.Context, w io.Writer, dir string) error {
 	tw := tar.NewWriter(ctxWriter{ctx: ctx, w: w})
+	// root resolves the links of dir. It opens at the first link, so that a
+	// source that is not a directory keeps the error of the walk.
+	var root *os.Root
+	defer func() {
+		if root != nil {
+			root.Close()
+		}
+	}()
 	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -458,6 +469,14 @@ func WriteTarContext(ctx context.Context, w io.Writer, dir string) error {
 			// names the entry only: the target may be a host path or secret.
 			if !confinedLinkTarget(rel, link) {
 				return fmt.Errorf("fsutil: tar symbolic link %q leaves the target directory", filepath.ToSlash(rel))
+			}
+			if root == nil {
+				if root, err = os.OpenRoot(dir); err != nil {
+					return err
+				}
+			}
+			if _, err := resolveTarLink(root, rel); err != nil {
+				return err
 			}
 		} else if !info.Mode().IsRegular() && !info.IsDir() {
 			return nil
@@ -809,40 +828,52 @@ func setTarDirectoryMode(root *os.Root, name string, mode fs.FileMode) error {
 	return f.Chmod(mode)
 }
 
-// finishTarLinks resolves each symbolic link through root and fails when
-// the resolution leaves root or does not finish.
-//
-// confinedLinkTarget cleans ".." elements lexically, as if every component
-// of the target were a real directory. A component can be a link that the
-// same archive created, and the file system then resolves ".." from the
-// link's destination, so a target such as "a/.." with "a" -> "." names the
-// parent of root. os.Root refuses to resolve a path through such a link
-// ("path escapes from parent"), and it reports ELOOP for a chain that is too
-// deep. A link that resolves to nothing, or through a file that is not a
-// directory, is dangling and stays allowed.
+// finishTarLinks resolves each symbolic link through root with resolveTarLink
+// and repairs the type of each link to a directory.
 func finishTarLinks(ctx context.Context, root *os.Root, links []string) error {
 	for _, name := range links {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		info, err := recoverStat(func() (fs.FileInfo, error) { return root.Stat(name) })
-		if err == nil {
-			if info.IsDir() {
-				if err := repairTarDirectoryLink(root, name); err != nil {
-					return err
-				}
+		info, err := resolveTarLink(root, name)
+		if err != nil {
+			return err
+		}
+		if info != nil && info.IsDir() {
+			if err := repairTarDirectoryLink(root, name); err != nil {
+				return err
 			}
-			continue
 		}
-		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
-			continue
-		}
-		if errors.Is(err, errRootStatPanic) {
-			return fmt.Errorf("fsutil: tar symbolic link %q cannot be confirmed inside the target directory: %w", name, err)
-		}
-		return fmt.Errorf("fsutil: tar symbolic link %q resolves outside the target directory: %w", name, err)
 	}
 	return nil
+}
+
+// resolveTarLink resolves the symbolic link name through root and fails when
+// the resolution leaves root or does not finish. It returns a nil FileInfo
+// and a nil error for a link that resolves to nothing. WriteTar and ReadTar
+// both use it, so that a pack rejects the links that an import rejects. The
+// error names the link and not its target.
+//
+// confinedLinkTarget cleans ".." elements lexically, as if every component
+// of the target were a real directory. A component can be another link of
+// the same tree, and the file system then resolves ".." from the
+// link's destination, so a target such as "a/.." with "a" -> "." names the
+// parent of root. os.Root refuses to resolve a path through such a link
+// ("path escapes from parent"), and it reports ELOOP for a chain that is too
+// deep. A link that resolves to nothing, or through a file that is not a
+// directory, is dangling and stays allowed.
+func resolveTarLink(root *os.Root, name string) (fs.FileInfo, error) {
+	info, err := recoverStat(func() (fs.FileInfo, error) { return root.Stat(name) })
+	switch {
+	case err == nil:
+		return info, nil
+	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
+		return nil, nil
+	case errors.Is(err, errRootStatPanic):
+		return nil, fmt.Errorf("fsutil: tar symbolic link %q cannot be confirmed inside the target directory: %w", name, err)
+	default:
+		return nil, fmt.Errorf("fsutil: tar symbolic link %q resolves outside the target directory: %w", name, err)
+	}
 }
 
 // errRootStatPanic marks a panic of os.Root.Stat that recoverStat turned
@@ -858,8 +889,8 @@ var errRootStatPanic = errors.New("os.Root.Stat panicked")
 // opened up to the link, such as "d/x" -> "up/.." or "d/self" -> ".", the new
 // path has no more elements than the walk index, and doInRoot (os/root_openat.go)
 // panics with "index out of range" instead of returning an error. ReadTar
-// must not crash on archive content, so the panic becomes an error, and
-// finishTarLinks then fails the archive: it fails closed, which also
+// and WriteTar must not crash on link content, so the panic becomes an error,
+// and resolveTarLink then fails the link: it fails closed, which also
 // rejects such a link that stays inside the root. The panic happens only on
 // Windows; on other systems recoverStat returns the result of stat
 // unchanged. Remove recoverStat when go.mod requires a Go version in which
