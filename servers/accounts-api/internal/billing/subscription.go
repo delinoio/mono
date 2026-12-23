@@ -774,6 +774,18 @@ func (s *Service) cancelSubscriptionNow(ctx context.Context, tx pgx.Tx, observat
 			slog.String("paddle_subscription_id", sub.PaddleSubscriptionID))
 		return nil
 	default:
+		// A 2xx answer without a usable subscription (null or absent data, an
+		// empty or undecodable body) is an unconfirmed cancellation, as is a
+		// decoded answer that does not confirm it. Paddle may have applied the
+		// request, so the deletion fails with unavailable before any local
+		// write. The log carries neither the error text nor the answer body.
+		if outcome == paddle.OutcomeUnknown && errors.Is(err, paddle.ErrInvalidResponse) {
+			s.logger.WarnContext(ctx, "billing_paddle_cancel_unconfirmed",
+				slog.String("operation", "cancel_subscription_immediately"),
+				slog.String("billing_account_id", acct.ID),
+				slog.String("paddle_subscription_id", sub.PaddleSubscriptionID))
+			return unavailable("the payment provider is unavailable; try again later")
+		}
 		if outcome == paddle.OutcomeRejected {
 			current, getErr := s.paddle.GetSubscription(ctx, sub.PaddleSubscriptionID)
 			if getErr != nil {

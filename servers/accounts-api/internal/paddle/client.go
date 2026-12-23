@@ -164,6 +164,24 @@ func Classify(err error) Outcome {
 	return OutcomeUnknown
 }
 
+// ErrInvalidResponse matches (with errors.Is) the error of a successful (2xx)
+// answer that cannot provide the requested entity: an oversized body, an
+// empty or undecodable body, or a null, absent or undecodable data member.
+// Paddle may have applied the request, so Classify reports OutcomeUnknown, but
+// a caller can tell this case from a transport failure or a 5xx answer.
+var ErrInvalidResponse = errors.New("paddle response is invalid")
+
+// invalidResponseError reports a 2xx answer without a usable entity. Its text
+// never includes the answer body.
+type invalidResponseError struct{ msg string }
+
+func (e *invalidResponseError) Error() string { return e.msg }
+
+// Is makes the error match ErrInvalidResponse.
+func (e *invalidResponseError) Is(target error) bool { return target == ErrInvalidResponse }
+
+func invalidResponse(msg string) error { return &invalidResponseError{msg: msg} }
+
 // ErrorCode returns the Paddle error code of err, or "".
 func ErrorCode(err error) string {
 	var apiErr *APIError
@@ -295,7 +313,7 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 	// A successful response that exceeds the cap is rejected even when its
 	// prefix decodes: the decoded entity may not be the whole answer.
 	if len(raw) > maxResponseBytes {
-		return errors.New("paddle response too large")
+		return invalidResponse("paddle response too large")
 	}
 	if out == nil {
 		return nil
@@ -306,10 +324,10 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 	// A JSON null entity is as absent as a missing data member: decoding it
 	// into out is a no-op that would return a zero entity as a success.
 	if err := json.Unmarshal(raw, &env); err != nil || len(env.Data) == 0 || bytes.Equal(bytes.TrimSpace(env.Data), []byte("null")) {
-		return errors.New("paddle response is not valid")
+		return invalidResponse("paddle response is not valid")
 	}
 	if err := json.Unmarshal(env.Data, out); err != nil {
-		return errors.New("paddle response data is not valid")
+		return invalidResponse("paddle response data is not valid")
 	}
 	return nil
 }

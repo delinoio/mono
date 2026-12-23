@@ -576,6 +576,9 @@ func TestClientResponseSizeCap(t *testing.T) {
 				if err == nil || err.Error() != tc.wantText || errors.As(err, &apiErr) {
 					t.Fatalf("error = %v, want %q", err, tc.wantText)
 				}
+				if !errors.Is(err, paddle.ErrInvalidResponse) || paddle.Classify(err) != paddle.OutcomeUnknown {
+					t.Fatalf("error = %v, want ErrInvalidResponse with the unknown outcome", err)
+				}
 			default:
 				if !errors.As(err, &apiErr) || apiErr.Status != tc.status || apiErr.Code != tc.wantAPI {
 					t.Fatalf("error = %v, want APIError status %d code %q", err, tc.status, tc.wantAPI)
@@ -589,4 +592,53 @@ func TestClientResponseSizeCap(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A 2xx answer without a usable entity matches ErrInvalidResponse without
+// carrying the answer body, while the unknown outcome stays. Transport
+// failures and error statuses do not match it.
+func TestClientInvalidSuccessResponseMatchesSentinel(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		status      int
+		body        string
+		wantInvalid bool
+	}{
+		{name: "null data", status: 200, body: `{"data":null}`, wantInvalid: true},
+		{name: "missing data", status: 200, body: `{}`, wantInvalid: true},
+		{name: "not JSON", status: 200, body: `secret-body`, wantInvalid: true},
+		{name: "data of the wrong type", status: 200, body: `{"data":"secret-body"}`, wantInvalid: true},
+		{name: "204 without a body", status: 204, wantInvalid: true},
+		{name: "500 answer", status: 500, body: `{"data":null}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := paddle.New(paddle.Config{BaseURL: "http://paddle.example.test", APIKey: "k", Client: &http.Client{
+				Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+					return &http.Response{StatusCode: tc.status, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(tc.body)), Request: r}, nil
+				}),
+			}})
+			_, err := client.CancelSubscription(context.Background(), "sub_1", paddle.EffectiveImmediately)
+			if err == nil {
+				t.Fatal("error = nil")
+			}
+			if got := errors.Is(err, paddle.ErrInvalidResponse); got != tc.wantInvalid {
+				t.Fatalf("errors.Is(ErrInvalidResponse) = %v, want %v (%v)", got, tc.wantInvalid, err)
+			}
+			if paddle.Classify(err) != paddle.OutcomeUnknown {
+				t.Fatalf("outcome = %v, want unknown", paddle.Classify(err))
+			}
+			if strings.Contains(err.Error(), "secret-body") {
+				t.Fatalf("error text carries the body: %v", err)
+			}
+		})
+	}
+	t.Run("transport failure", func(t *testing.T) {
+		client := paddle.New(paddle.Config{BaseURL: "http://paddle.example.test", APIKey: "k", Client: &http.Client{
+			Transport: roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, errors.New("connection reset") }),
+		}})
+		_, err := client.CancelSubscription(context.Background(), "sub_1", paddle.EffectiveImmediately)
+		if err == nil || errors.Is(err, paddle.ErrInvalidResponse) {
+			t.Fatalf("error = %v, want a transport failure that does not match ErrInvalidResponse", err)
+		}
+	})
 }
