@@ -1,6 +1,6 @@
 # Delino Gateway command reference · v1
 
-Run `delino-gateway help` for the command list and `delino-gateway version` for the installed version. The CLI writes results to standard output and diagnostics to standard error. A failed command exits with status 1.
+Run `delino-gateway help` for the command list and `delino-gateway version` for the installed version. If you add `-h`, `--help` or `--version` after a command, the CLI prints the help or the version and does not run the command. The CLI writes results to standard output and diagnostics to standard error. A failed command exits with status 1.
 
 ## Start an installation
 

@@ -57,6 +57,7 @@ type options struct {
 
 func parse(args []string) (options, error) {
 	var o options
+	var info string
 	for len(args) > 0 {
 		arg := args[0]
 		args = args[1:]
@@ -77,13 +78,23 @@ func parse(args []string) (options, error) {
 			}
 			args = args[1:]
 		case "-h", "--help", "--version":
-			o.args = append(o.args, strings.TrimLeft(arg, "-"))
+			name := strings.TrimLeft(arg, "-")
+			if len(o.args) == 0 {
+				o.args = append(o.args, name)
+			} else if info == "" {
+				info = name
+			}
 		default:
 			if strings.HasPrefix(arg, "-") {
 				return o, errors.New("unknown option. Run delino-gateway help")
 			}
 			o.args = append(o.args, arg)
 		}
+	}
+	// A help or version flag after a command asks only for information. It
+	// replaces the command so that no operand or option reaches it.
+	if info != "" {
+		o.args, o.input = []string{info}, ""
 	}
 	if len(o.args) > 0 && o.args[0] == "cloud" {
 		if o.url == "" {
