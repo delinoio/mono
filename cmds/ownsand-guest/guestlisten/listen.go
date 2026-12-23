@@ -21,6 +21,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
@@ -281,6 +282,14 @@ func (l *literalAtListener) Close() error {
 	return l.UnixListener.Close()
 }
 
+// errRemoveStaleSocket reports a stale socket file that the listener could not
+// remove. The message omits the path.
+var errRemoveStaleSocket = errors.New("guestlisten: remove stale unix socket failed")
+
+// errInspectSocketPath reports a unix socket path that the listener could not
+// inspect. The message omits the path.
+var errInspectSocketPath = errors.New("guestlisten: inspect unix socket path failed")
+
 // prepareUnixAddress clears the filesystem path of a unix listener. It
 // removes only a stale socket file of an earlier run: a socket file that a
 // live listener serves is never removed, because a new bind would take the
@@ -299,7 +308,7 @@ func prepareUnixAddress(address string) error {
 		return nil
 	}
 	if err != nil {
-		return errors.New("guestlisten: inspect unix socket path failed")
+		return errInspectSocketPath
 	}
 	if info.Mode().Type() != os.ModeSocket {
 		return ErrAddressOccupied
@@ -323,18 +332,75 @@ func prepareUnixAddress(address string) error {
 		return nil
 	}
 	if err != nil {
-		return errors.New("guestlisten: inspect unix socket path failed")
+		return errInspectSocketPath
 	}
-	if !os.SameFile(info, current) {
+	if !sameSocket(info, current) {
 		return ErrAddressInUse
 	}
 	if beforeUnixRemove != nil {
 		beforeUnixRemove()
 	}
-	if err := os.Remove(address); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return errors.New("guestlisten: remove stale unix socket failed")
+	return removeStaleSocket(address, info)
+}
+
+// sameSocket reports whether current describes the socket file that probed
+// describes. The modification time also tells a new socket from the removed
+// one when the file system gives it the same inode number.
+func sameSocket(probed, current os.FileInfo) bool {
+	return current.Mode().Type() == os.ModeSocket && os.SameFile(probed, current) &&
+		probed.ModTime().Equal(current.ModTime())
+}
+
+// removeStaleSocket removes the stale socket file probed at address. A check
+// of the path followed by os.Remove would delete whatever entry holds the path
+// by then, and the sidecar lock does not stop processes that do not take it.
+// So it first moves the entry, in one rename, into a new private directory
+// beside the path, and removes it there only when it is the probed socket. It
+// moves any other entry back without overwriting anything.
+func removeStaleSocket(address string, probed os.FileInfo) error {
+	// Not filepath.Dir: it would resolve ".." textually, which can name
+	// another directory than the one that holds the entry.
+	parent, _ := filepath.Split(address)
+	if parent == "" {
+		parent = "."
 	}
-	return nil
+	dir, err := os.MkdirTemp(parent, ".guestlisten-stale-*")
+	if err != nil {
+		return errRemoveStaleSocket
+	}
+	// The directory goes away only when it is empty, so a moved entry that
+	// could not go back stays in it.
+	defer func() { _ = os.Remove(dir) }()
+	// The umask of the process can remove owner access from a new directory.
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return errRemoveStaleSocket
+	}
+	moved := dir + string(os.PathSeparator) + "entry"
+	if err := os.Rename(address, moved); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return errRemoveStaleSocket
+	}
+	current, statErr := os.Lstat(moved)
+	verified := statErr == nil && sameSocket(probed, current)
+	if verified && os.Remove(moved) == nil {
+		return nil
+	}
+	restoreErr := renameNoReplace(moved, address)
+	var result error
+	switch {
+	case verified:
+		result = errRemoveStaleSocket
+	case statErr != nil:
+		result = errInspectSocketPath
+	default:
+		result = ErrAddressInUse
+	}
+	if restoreErr != nil {
+		return fmt.Errorf("%w: the entry of the path stays in a .guestlisten-stale directory beside it", result)
+	}
+	return result
 }
 
 // windowsConnRefused is WSAECONNREFUSED. The syscall package of Windows
