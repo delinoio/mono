@@ -1032,6 +1032,164 @@ describe("Slider", () => {
     expect(values).toEqual([2000000000000010, 2000000000000018]);
   });
 
+  describe("on a wide safe-integer range with a step above one", () => {
+    // The last grid point at or below MAX_SAFE_INTEGER for step 13 that starts
+    // at MIN_SAFE_INTEGER. The next grid point, 9007199254740994, is outside
+    // the safe-integer range.
+    const lastPoint = 9007199254740981;
+
+    function wide(
+      onValueChange: (value: number | number[]) => void,
+      props: Partial<React.ComponentProps<typeof Slider>> = {},
+    ) {
+      return (
+        <Slider
+          label="Volume"
+          min={Number.MIN_SAFE_INTEGER}
+          max={Number.MAX_SAFE_INTEGER}
+          step={13}
+          defaultValue={Number.MIN_SAFE_INTEGER}
+          onValueChange={onValueChange}
+          {...props}
+        />
+      );
+    }
+
+    test("keeps the last grid point when ArrowRight follows End", async () => {
+      const values: (number | number[])[] = [];
+      render(wide((value) => values.push(value)));
+
+      const thumb = screen.getByRole("slider", { name: "Volume" });
+      await act(async () => {
+        fireEvent.keyDown(thumb, { key: "End" });
+      });
+      await act(async () => {
+        fireEvent.keyDown(thumb, { key: "ArrowRight" });
+      });
+      expect(values).toEqual([lastPoint]);
+      expect((thumb as HTMLInputElement).value).toBe(String(lastPoint));
+    });
+
+    test("steps one grid tick at the end and in the interior", async () => {
+      const values: (number | number[])[] = [];
+      render(wide((value) => values.push(value)));
+
+      const thumb = screen.getByRole("slider", { name: "Volume" });
+      await act(async () => {
+        fireEvent.keyDown(thumb, { key: "ArrowRight" });
+      });
+      await act(async () => {
+        fireEvent.keyDown(thumb, { key: "End" });
+      });
+      await act(async () => {
+        fireEvent.keyDown(thumb, { key: "ArrowLeft" });
+      });
+      expect(values).toEqual([
+        Number.MIN_SAFE_INTEGER + 13,
+        lastPoint,
+        lastPoint - 13,
+      ]);
+    });
+
+    test("selects the last grid point for a press at the right edge", async () => {
+      const values: (number | number[])[] = [];
+      const { container } = render(wide((value) => values.push(value)));
+
+      const track = container.querySelector<HTMLElement>(
+        '[data-slot="slider-track"]',
+      );
+      expect(track).not.toBeNull();
+      track!.getBoundingClientRect = () => new DOMRect(0, 0, 200, 8);
+      await act(async () => {
+        fireEvent.pointerDown(track!, {
+          button: 0,
+          clientX: 200,
+          clientY: 4,
+          pointerId: 1,
+          pointerType: "mouse",
+        });
+        fireEvent.pointerUp(track!, { pointerId: 1, pointerType: "mouse" });
+      });
+      expect(values).toEqual([lastPoint]);
+    });
+
+    test("selects the first grid point for a press at the left edge", async () => {
+      const values: (number | number[])[] = [];
+      const { container } = render(
+        wide((value) => values.push(value), { defaultValue: lastPoint }),
+      );
+
+      const track = container.querySelector<HTMLElement>(
+        '[data-slot="slider-track"]',
+      );
+      expect(track).not.toBeNull();
+      track!.getBoundingClientRect = () => new DOMRect(0, 0, 200, 8);
+      await act(async () => {
+        fireEvent.pointerDown(track!, {
+          button: 0,
+          clientX: 0,
+          clientY: 4,
+          pointerId: 1,
+          pointerType: "mouse",
+        });
+        fireEvent.pointerUp(track!, { pointerId: 1, pointerType: "mouse" });
+      });
+      expect(values).toEqual([Number.MIN_SAFE_INTEGER]);
+    });
+  });
+
+  test("steps a small range and a fractional step as before", async () => {
+    const small: (number | number[])[] = [];
+    const { unmount } = render(
+      <Slider
+        label="Small"
+        min={0}
+        max={100}
+        step={7}
+        defaultValue={0}
+        onValueChange={(value) => small.push(value)}
+      />,
+    );
+    const smallThumb = screen.getByRole("slider", { name: "Small" });
+    await act(async () => {
+      fireEvent.keyDown(smallThumb, { key: "ArrowRight" });
+    });
+    await act(async () => {
+      fireEvent.keyDown(smallThumb, { key: "End" });
+    });
+    await act(async () => {
+      fireEvent.keyDown(smallThumb, { key: "ArrowRight" });
+    });
+    expect(small).toEqual([7, 98]);
+    unmount();
+
+    const fractional: (number | number[])[] = [];
+    render(
+      <Slider
+        label="Fractional"
+        min={0}
+        max={1}
+        step={0.1}
+        defaultValue={0}
+        onValueChange={(value) => fractional.push(value)}
+      />,
+    );
+    const fractionalThumb = screen.getByRole("slider", { name: "Fractional" });
+    await act(async () => {
+      fireEvent.keyDown(fractionalThumb, { key: "ArrowRight" });
+    });
+    await act(async () => {
+      fireEvent.keyDown(fractionalThumb, { key: "ArrowRight" });
+    });
+    await act(async () => {
+      fireEvent.keyDown(fractionalThumb, { key: "End" });
+    });
+    await act(async () => {
+      fireEvent.keyDown(fractionalThumb, { key: "ArrowRight" });
+    });
+    expect(fractional).toEqual([0.1, 0.2, 1]);
+  });
+
   test("names a one-value array thumb with the label, not thumbLabels", () => {
     const { rerender } = render(
       <Slider label="Price" defaultValue={[20]} thumbLabels={["Min"]} />,
