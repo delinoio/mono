@@ -80,6 +80,11 @@ func (a *app) mcp(ctx context.Context, name string, args []string) error {
 	// output does not apply. Keep the shared flag for its text spellings and
 	// say so in the help instead of offering json.
 	fs.Lookup("output").Usage = "output format: text (json is not supported because standard output carries MCP messages)"
+	// The shared flag records the root --output value as its default, so help
+	// would print (default "json") after a root --output json. Report the text
+	// default instead. This changes the help only: the effective format is
+	// validated below.
+	fs.Lookup("output").DefValue = "text"
 	var passEnv multiFlag
 	fs.Var(&passEnv, "pass-env", "name of a local environment variable that every exec receives (repeatable)")
 	if _, err := a.positional(fs, args); err != nil {

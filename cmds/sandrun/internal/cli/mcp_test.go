@@ -283,6 +283,26 @@ func TestMCPOutputFlag(t *testing.T) {
 		})
 	}
 
+	// An inherited root json must not show up as the default of the flag.
+	for _, args := range [][]string{
+		{"--output", "json", "mcp", "--help"},
+		{"--output=json", "mcp", "-h"},
+		{"mcp", "--help"},
+	} {
+		t.Run("help default "+strings.Join(args, " "), func(t *testing.T) {
+			r := f.run("", args...)
+			if r.code != ExitOK || r.stderr != "" {
+				t.Fatalf("exit = %d, stderr = %q, want exit %d and empty stderr", r.code, r.stderr, ExitOK)
+			}
+			if strings.Contains(r.stdout, `(default "json")`) {
+				t.Errorf("mcp help shows json as the default: %q", r.stdout)
+			}
+			if !strings.Contains(r.stdout, `(default "text")`) {
+				t.Errorf("mcp help does not show the text default: %q", r.stdout)
+			}
+		})
+	}
+
 	const jsonError = "error: sandrun mcp does not support --output json: standard output carries only MCP messages\nRun 'sandrun help' for usage.\n"
 	for _, tc := range []struct {
 		name string
