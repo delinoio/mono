@@ -244,6 +244,9 @@ type Manager struct {
 	// source determines whether cleanup must also clear a durable marker.
 	cleanupPending  map[string]cleanupSource
 	cleanupInFlight map[string]*cleanupAttempt
+	// retained holds the allocations of pending failed creates, whose VMs
+	// may still run. finishCleanupLocked releases them.
+	retained map[string]allocation
 	// recordRemovals holds acknowledged terminal IDs whose record files
 	// could not be removed. A successful save for the ID cancels the retry.
 	recordRemovals map[string]struct{}
@@ -319,7 +322,7 @@ func New(ctx context.Context, opts Options) (*Manager, error) {
 	m := &Manager{
 		st: opts.Store, rt: opts.Runtime, logger: opts.Logger, now: opts.Now, freeDisk: opts.FreeDisk,
 		runningAttempts: DefaultRunningAttempts, runningBackoff: DefaultRunningBackoff,
-		sandboxes: map[string]*sandbox{}, snapshots: map[string]*snapshot{}, pending: map[string]*pendingSnapshot{}, cleanupPending: map[string]cleanupSource{}, cleanupInFlight: map[string]*cleanupAttempt{}, importLocks: map[string]*importLock{}, reports: map[uint64]map[string]uint64{},
+		sandboxes: map[string]*sandbox{}, snapshots: map[string]*snapshot{}, pending: map[string]*pendingSnapshot{}, cleanupPending: map[string]cleanupSource{}, cleanupInFlight: map[string]*cleanupAttempt{}, retained: map[string]allocation{}, importLocks: map[string]*importLock{}, reports: map[uint64]map[string]uint64{},
 		recordRemovals: make(map[string]struct{}),
 		removalStarted: make(chan struct{}),
 	}
@@ -357,6 +360,9 @@ func New(ctx context.Context, opts Options) (*Manager, error) {
 	}
 	for _, id := range cleanups {
 		m.cleanupPending[id] = cleanupFromFailedCreate
+		if err := m.restoreAllocation(id); err != nil {
+			return nil, fmt.Errorf("sandboxes: load pending cleanup %s: %w", id, err)
+		}
 		if sb := m.sandboxes[id]; sb != nil && sb.rec.State == ownsandv1.SandboxState_SANDBOX_STATE_CREATING {
 			sb.createCleanupTracked = true
 		}

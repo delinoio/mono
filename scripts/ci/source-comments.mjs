@@ -9,6 +9,8 @@
 const Language = Object.freeze({
   Script: Symbol("script"),
   ScriptWithJsx: Symbol("script-with-jsx"),
+  // C headers and Objective-C, where `#` starts a preprocessor directive.
+  C: Symbol("c"),
   Go: Symbol("go"),
   Rust: Symbol("rust"),
   Proto: Symbol("proto"),
@@ -24,6 +26,8 @@ const LanguageByExtension = new Map([
   [".cjs", Language.Script],
   [".tsx", Language.ScriptWithJsx],
   [".js", Language.ScriptWithJsx],
+  [".h", Language.C],
+  [".m", Language.C],
   [".go", Language.Go],
   [".rs", Language.Rust],
   [".proto", Language.Proto],
@@ -85,7 +89,7 @@ function skipBlockComment(text, start, ranges, { nested = false } = {}) {
   return index;
 }
 
-// Go, Rust, Protocol Buffers and CSS.
+// C, Objective-C, Go, Rust, Protocol Buffers and CSS.
 
 const RustWordPattern = /[\p{ID_Start}_][\p{ID_Continue}]*/uy;
 const RustRawStringPattern = /[bc]?r(#*)"/y;

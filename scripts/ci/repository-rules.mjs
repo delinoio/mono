@@ -100,6 +100,8 @@ const SpdxExtensions = new Set([
   ".sh",
   ".proto",
   ".css",
+  ".h",
+  ".m",
 ]);
 
 // Generated files that carry no header of their own.
@@ -121,6 +123,8 @@ const CommentExtensions = new Set([
   ".sh",
   ".proto",
   ".css",
+  ".h",
+  ".m",
 ]);
 const NonEnglishScriptPattern =
   /[\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u;

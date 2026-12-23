@@ -600,23 +600,7 @@ func TestSignalWhenServingSignalsOnlyAfterHealthz(t *testing.T) {
 	_ = closed.Close()
 
 	// stalled accepts connections and never answers.
-	stalled := newTestListener(t)
-	var held sync.Map
-	go func() {
-		for {
-			conn, err := stalled.Accept()
-			if err != nil {
-				return
-			}
-			held.Store(conn, struct{}{})
-		}
-	}()
-	t.Cleanup(func() {
-		held.Range(func(conn, _ any) bool {
-			_ = conn.(net.Conn).Close()
-			return true
-		})
-	})
+	stalled := newStalledListener(t)
 
 	unavailable := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusServiceUnavailable)

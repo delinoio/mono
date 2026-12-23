@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { Code, ConnectError, createClient } from "@connectrpc/connect";
+import { createClient } from "@connectrpc/connect";
 import { useQuery, useTransport } from "@connectrpc/connect-query";
 import { BadgeVariant } from "delino-ui/badge";
 import { StatCard, StatGrid } from "delino-ui/stat-card";
@@ -14,10 +14,8 @@ import {
   type DeviceCapacity,
   WorkService,
 } from "@delino/sandrun-protos/v1/work_pb";
-import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useReducer, useState } from "react";
 import { watchQueue } from "sandrun-sdk";
-import { invalidateServices } from "../api.ts";
 import { SetupGuide } from "../components/setup.tsx";
 import {
   RunnerProfileNotice,
@@ -46,6 +44,7 @@ import {
 } from "../queue.ts";
 import { Link, orgPath, RouteId, useRouter } from "../router.tsx";
 import { useQueueWaitClock } from "../use-queue-wait-clock.ts";
+import { useRefreshRejectedLink } from "../use-refresh-rejected-link.ts";
 
 const RUNNER_ORDER = [
   RunnerState.CREATING,
@@ -374,19 +373,10 @@ function DeviceCapacityTable({
 }) {
   const { t } = useI18n();
   const capacity = useQuery(WorkService.method.getCapacity, { organizationId });
-  const queryClient = useQueryClient();
-  const rejected =
-    capacity.error instanceof ConnectError &&
-    capacity.error.code === Code.FailedPrecondition;
-  // `GetCapacity` fails with `failed_precondition` when OwnSand rejects the
-  // API key, and the service then persists the link as invalid. Re-read the
-  // link so the Overview swaps this table for the key replacement guidance
-  // instead of offering a retry that cannot succeed. Other failures leave the
-  // link untouched, so they keep their retry.
-  useEffect(() => {
-    if (!rejected) return;
-    void invalidateServices(queryClient, OwnSandLinkService);
-  }, [rejected, capacity.errorUpdatedAt, queryClient]);
+  // After a rejected key, the Overview swaps this table for the key replacement
+  // guidance instead of offering a retry that cannot succeed. Other failures
+  // keep their retry.
+  useRefreshRejectedLink(organizationId, capacity);
   return (
     <QueryBoundary query={capacity} loading={t("overview.devices.loading")}>
       {(data) =>

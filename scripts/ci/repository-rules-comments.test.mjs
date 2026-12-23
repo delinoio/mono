@@ -33,6 +33,8 @@ test("a comment after code is reported like a comment on its own line", () => {
     ["a.proto", "int32 value = 1; // 설명"],
     ["a.css", "a { color: red; } /* 설명 */"],
     ["a.sh", "echo ok # 설명"],
+    ["a.h", "#define SIZE 1 // 설명"],
+    ["a.m", 'NSString *value = @"ok"; // 설명'],
     ["a.tsx", "const view = <p>text</p>; // 설명"],
   ]) {
     assert.deepEqual(reported(path, line), [1], path);
@@ -99,6 +101,15 @@ test("literals may be localized, with comment markers inside them", () => {
       "#한국어 { color: red; }",
       'a::after { content: "/* 설명 */"; }',
       "b { background: url(https://예시); }",
+    ),
+    [],
+  );
+  assert.deepEqual(
+    reported(
+      "a.m",
+      '#define GREETING "// 설명"',
+      "#pragma mark 설명",
+      'NSString *url = @"https://예시"; char quote = \'"\';',
     ),
     [],
   );
