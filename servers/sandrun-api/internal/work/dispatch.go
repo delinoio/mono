@@ -64,8 +64,8 @@ func (e *Engine) RunDispatcher(ctx context.Context) error {
 }
 
 // maxExpiryOrganizations bounds the organizations whose queue expiry runs at
-// once. An organization that finds no free slot waits for the next round, which
-// still sees its overdue requests.
+// once. An organization that finds no free slot waits in line for one (see
+// admitExpiry).
 const maxExpiryOrganizations = 8
 
 // runExpiry ends the QUEUED requests past their maximum queue wait at least
@@ -99,7 +99,7 @@ func (e *Engine) expireAll(ctx context.Context) {
 // startExpiry starts the expiry of every organization with an overdue QUEUED
 // request in its own goroutine, tracked by wg. A failure in one organization
 // does not stop the others. An organization whose earlier round still runs, or
-// that exceeds maxExpiryOrganizations, waits for the next round.
+// that admitExpiry finds no free slot for, waits for a later round.
 func (e *Engine) startExpiry(ctx context.Context, wg *sync.WaitGroup) {
 	rows, err := e.queryWorkIDs(ctx, "SELECT DISTINCT organization_id::text FROM requests WHERE state = $1 AND queue_deadline <= $2",
 		int16(reqQueued), e.svc.NowUTC())
@@ -113,13 +113,10 @@ func (e *Engine) startExpiry(ctx context.Context, wg *sync.WaitGroup) {
 		}
 		return
 	}
-	for _, org := range orgs {
-		if ctx.Err() != nil {
-			return
-		}
-		if !e.beginExpiry(org) {
-			continue
-		}
+	if ctx.Err() != nil {
+		return
+	}
+	for _, org := range e.admitExpiry(orgs) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -131,19 +128,48 @@ func (e *Engine) startExpiry(ctx context.Context, wg *sync.WaitGroup) {
 	}
 }
 
-// beginExpiry reserves an expiry slot for the organization. It reports false
-// when the organization already has a round or all slots are taken.
-func (e *Engine) beginExpiry(orgID string) bool {
+// admitExpiry reserves the free expiry slots for organizations of one scan and
+// returns those whose round the caller must start. eligible lists, without
+// duplicates, every organization that has an overdue QUEUED request.
+//
+// Free slots go by the line of eligible organizations, not by the order of a
+// scan, so that order cannot keep one of them out: an admitted organization
+// moves to the end of the line, and one that becomes eligible joins at the end.
+// An organization that is no longer eligible leaves the line, which bounds it.
+func (e *Engine) admitExpiry(eligible []string) []string {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if _, running := e.expiring[orgID]; running || len(e.expiring) >= maxExpiryOrganizations {
-		return false
+	joining := make(map[string]bool, len(eligible))
+	for _, org := range eligible {
+		joining[org] = true
+	}
+	line := make([]string, 0, len(eligible))
+	for _, org := range e.expiryLine {
+		if joining[org] {
+			line = append(line, org)
+			delete(joining, org)
+		}
+	}
+	for _, org := range eligible {
+		if joining[org] {
+			line = append(line, org)
+		}
 	}
 	if e.expiring == nil {
 		e.expiring = map[string]struct{}{}
 	}
-	e.expiring[orgID] = struct{}{}
-	return true
+	var admitted []string
+	waiting := line[:0]
+	for _, org := range line {
+		if _, running := e.expiring[org]; running || len(e.expiring) >= maxExpiryOrganizations {
+			waiting = append(waiting, org)
+			continue
+		}
+		e.expiring[org] = struct{}{}
+		admitted = append(admitted, org)
+	}
+	e.expiryLine = append(waiting, admitted...)
+	return admitted
 }
 
 func (e *Engine) endExpiry(orgID string) {
