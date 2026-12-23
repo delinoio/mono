@@ -78,7 +78,7 @@ The control plane serves every public service at `https://sandcrew.api.delino.io
 ### Credential messages
 
 - `SetVendorCredentialRequest`: `organization_id`, `scope` (`CredentialScope`), `vendor` (`AgentVendor`), `kind` (`VendorCredentialKind`) and the `value` (bytes; for `CODEX_AUTH_JSON` the complete file content). The pair of scope and vendor holds at most one credential: a new value replaces the old one and its kind.
-- `VendorCredential`: `vendor_credential_id`, `scope`, `vendor`, `kind`, `owner_user_id` (for `USER`), `created_at`, `value_set_at`, `updated_by` (`CREDENTIAL_UPDATE_SOURCE_USER` or `CREDENTIAL_UPDATE_SOURCE_AGENT_REFRESH` as `CredentialUpdateSource`).
+- `VendorCredential`: `vendor_credential_id`, `scope`, `vendor`, `kind`, `owner_user_id` (for `USER`), `created_at`, `value_set_at`, `updated_by` (the update source, `CREDENTIAL_UPDATE_SOURCE_USER` or `CREDENTIAL_UPDATE_SOURCE_AGENT_REFRESH` as `CredentialUpdateSource`; the API does not expose the stored human updater reference `updated_by_user_id`).
 - `SetSessionSecretRequest`: `organization_id`, `name` and `value`. `SessionSecret`: `session_secret_id`, `name`, `created_at` and `value_set_at`.
 
 ### Session messages
