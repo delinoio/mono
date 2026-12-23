@@ -162,7 +162,7 @@ class FakeChannel
     this.label = label;
   }
 
-  send(data: Uint8Array): void {
+  send(data: Uint8Array<ArrayBuffer>): void {
     if (this.readyState !== "open") throw new Error("channel not open");
     this.sendAttempts++;
     if (this.sendError !== undefined) throw this.sendError;

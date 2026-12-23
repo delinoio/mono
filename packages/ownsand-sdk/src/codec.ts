@@ -138,7 +138,7 @@ export function validateFrame(
 }
 
 /** Encodes a frame with its varint length prefix. */
-export function encodeFrame(frame: DataFrame): Uint8Array {
+export function encodeFrame(frame: DataFrame): Uint8Array<ArrayBuffer> {
   const body = toBinary(DataFrameSchema, frame);
   if (body.length > MAX_FRAME_SIZE) {
     throw new FrameCodecError(
@@ -149,9 +149,9 @@ export function encodeFrame(frame: DataFrame): Uint8Array {
 }
 
 /** Encodes a frame and splits it into data channel messages. */
-export function encodeMessages(frame: DataFrame): Uint8Array[] {
+export function encodeMessages(frame: DataFrame): Uint8Array<ArrayBuffer>[] {
   const stream = encodeFrame(frame);
-  const messages: Uint8Array[] = [];
+  const messages: Uint8Array<ArrayBuffer>[] = [];
   for (let i = 0; i < stream.length; i += MAX_DATA_CHANNEL_MESSAGE_SIZE) {
     messages.push(stream.subarray(i, i + MAX_DATA_CHANNEL_MESSAGE_SIZE));
   }

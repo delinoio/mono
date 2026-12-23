@@ -501,7 +501,7 @@ export class PeerSession {
   }
 
   async #writeMessages(
-    messages: Uint8Array[],
+    messages: Uint8Array<ArrayBuffer>[],
     signal: AbortSignal | undefined,
   ): Promise<void> {
     let deadline: number | undefined;
