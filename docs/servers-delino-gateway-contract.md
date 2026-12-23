@@ -52,6 +52,8 @@ Workspace archives contain the ledger accounts for that workspace. Reject inline
 
 Both `bootstrap` and `serve` require `DATABASE_URL` and `MASTER_KEY`. Use the [installation settings](../oss/gateway/OPERATIONS.md#installation-and-environment) without a project prefix. Bind locally by default, terminate TLS before accepting remote clients and use a separate management identity. Resolve provider secrets locally. Deny unverified grants, missing capabilities and unpriced work by default. Mock routes stay isolated and free.
 
+Preview, apply, rollback and workspace archives reject inline credentials: fields named like secrets and a provider `BaseURL` with userinfo, a query or a fragment. Operator-chosen names that key a collection are not field names. Read names, guard patterns and other text as data, so every value that a settings action accepts stays usable in the configuration and grants that these actions check.
+
 The embedded console can request a local login cookie on a same-origin request. Scope each host-only cookie to the management procedure and the personal session's expiry. Set HttpOnly, SameSite Strict and Secure, with a Secure exception for loopback HTTP. Require same-origin fetch metadata and the matching session ID on each cookie-authenticated request. Recheck the account, expiry and grants. Reject mixed bearer and console credentials. Clear the cookie when the user revokes the current session.
 
 The uncached Gateway tasks `dev` and `dev:gateway` receive `STORE_*` for local store credentials referenced by name. Keep these variables out of other workspace tasks and global environment settings.
