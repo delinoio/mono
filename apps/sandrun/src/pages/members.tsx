@@ -24,7 +24,7 @@ import { OrganizationService } from "@delino/sandrun-protos/v1/organization_pb";
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { collect, paginate } from "sandrun-sdk";
 import {
-  invalidateAuditEvents,
+  refreshAuditEventsAfterWrite,
   invalidateServices,
   MAX_PAGE_SIZE,
   resetWorkLists,
@@ -119,7 +119,7 @@ export function MembersPage() {
         }),
       }),
       invalidateServices(queryClient, OrganizationService),
-      invalidateAuditEvents(queryClient, transport, organizationId),
+      refreshAuditEventsAfterWrite(queryClient, transport, organizationId),
     ]);
   };
   const roster = useMembers(organizationId);
@@ -384,7 +384,11 @@ function Invitations({
   const refresh = async () => {
     // A write can finish while the first load is still paging.
     await queryClient.cancelQueries({ queryKey: query.queryKey, exact: true });
-    await invalidateServices(queryClient, MemberService);
+    // Invitation creation and revocation also add audit events.
+    await Promise.all([
+      invalidateServices(queryClient, MemberService),
+      refreshAuditEventsAfterWrite(queryClient, transport, organizationId),
+    ]);
   };
   const revoke = useMutation(MemberService.method.revokeInvitation, {
     onSuccess: refresh,

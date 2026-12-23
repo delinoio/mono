@@ -1,0 +1,596 @@
+// SPDX-License-Identifier: Apache-2.0
+//
+// Finds the comments of a source file, so that the repository rules can check
+// their language without reading string literals as comments. The
+// `repository-rules` CI job installs no packages, so no language parser is
+// available. This is not a parser: it recognizes only what decides whether
+// `//`, `/*` or `#` starts a comment.
+
+const Language = Object.freeze({
+  Script: Symbol("script"),
+  ScriptWithJsx: Symbol("script-with-jsx"),
+  // C headers and Objective-C, where `#` starts a preprocessor directive.
+  C: Symbol("c"),
+  Go: Symbol("go"),
+  Rust: Symbol("rust"),
+  Proto: Symbol("proto"),
+  Css: Symbol("css"),
+  Shell: Symbol("shell"),
+});
+
+const LanguageByExtension = new Map([
+  [".ts", Language.Script],
+  [".mts", Language.Script],
+  [".cts", Language.Script],
+  [".mjs", Language.Script],
+  [".cjs", Language.Script],
+  [".tsx", Language.ScriptWithJsx],
+  [".js", Language.ScriptWithJsx],
+  [".h", Language.C],
+  [".m", Language.C],
+  [".go", Language.Go],
+  [".rs", Language.Rust],
+  [".proto", Language.Proto],
+  [".css", Language.Css],
+  [".sh", Language.Shell],
+]);
+
+// The position after the line that `start` is on, without the line break.
+function lineEnd(text, start) {
+  const end = text.indexOf("\n", start);
+  return end === -1 ? text.length : end;
+}
+
+// The position after the next `closer`, or the end of the text.
+function after(text, closer, start) {
+  const found = text.indexOf(closer, start);
+  return found === -1 ? text.length : found + closer.length;
+}
+
+function matchAt(pattern, text, start) {
+  pattern.lastIndex = start;
+  return pattern.exec(text);
+}
+
+// Skips the quoted literal that opens at `start`. A literal that may not span
+// lines ends at the line break, which limits the effect of a stray quote.
+function skipQuoted(text, start, { multiline = false } = {}) {
+  const quote = text[start];
+  for (let index = start + 1; index < text.length; index += 1) {
+    if (text[index] === "\\") index += 1;
+    else if (text[index] === quote) return index + 1;
+    else if (text[index] === "\n" && !multiline) return index;
+  }
+  return text.length;
+}
+
+function skipLineComment(text, start, ranges) {
+  const end = lineEnd(text, start);
+  ranges.push([start, end]);
+  return end;
+}
+
+// Rust block comments nest; the other languages end at the first `*/`.
+function skipBlockComment(text, start, ranges, { nested = false } = {}) {
+  let depth = 1;
+  let index = start + 2;
+  while (index < text.length && depth > 0) {
+    if (text.startsWith("*/", index)) {
+      depth -= 1;
+      index += 2;
+    } else if (nested && text.startsWith("/*", index)) {
+      depth += 1;
+      index += 2;
+    } else {
+      index += 1;
+    }
+  }
+  ranges.push([start, index]);
+  return index;
+}
+
+// C, Objective-C, Go, Rust, Protocol Buffers and CSS.
+
+const RustWordPattern = /[\p{ID_Start}_][\p{ID_Continue}]*/uy;
+const RustRawStringPattern = /[bc]?r(#*)"/y;
+
+// A `'` in Rust opens a character literal or names a lifetime.
+function skipRustQuote(text, start) {
+  if (text[start + 1] === "\\") return after(text, "'", start + 3);
+  const width = text.codePointAt(start + 1) > 0xffff ? 2 : 1;
+  return text[start + 1 + width] === "'" ? start + 2 + width : start + 1;
+}
+
+function scanPlain(text, language, ranges) {
+  const rust = language === Language.Rust;
+  let index = 0;
+  while (index < text.length) {
+    const char = text[index];
+    const word = rust ? matchAt(RustWordPattern, text, index)?.[0] : undefined;
+    if (text.startsWith("//", index) && language !== Language.Css) {
+      index = skipLineComment(text, index, ranges);
+    } else if (text.startsWith("/*", index)) {
+      index = skipBlockComment(text, index, ranges, { nested: rust });
+    } else if (char === "`" && language === Language.Go) {
+      index = after(text, "`", index + 1);
+    } else if (char === '"') {
+      index = skipQuoted(text, index, { multiline: rust });
+    } else if (char === "'") {
+      index = rust ? skipRustQuote(text, index) : skipQuoted(text, index);
+    } else if (word) {
+      const raw = matchAt(RustRawStringPattern, text, index);
+      index = raw
+        ? after(text, `"${raw[1]}`, index + raw[0].length)
+        : index + word.length;
+    } else {
+      index += 1;
+    }
+  }
+}
+
+// Shell.
+
+// `<<`, the optional `-` and the blanks before the delimiter word.
+const HeredocPattern = /<<(-?)[ \t]*/y;
+// One part of a delimiter word: quoted, escaped or plain characters. The word
+// ends at a blank or an operator.
+const DelimiterPartPattern =
+  /'([^'\n]*)'|"((?:\\.|[^"\\\n])*)"|\\(.)|([^\s;&|()<>'"\\]+)/y;
+const ShellWordBreakPattern = /[\s;&|()<>`]/;
+// `${` opens a parameter expansion. Before a blank or `|`, it opens a function
+// substitution instead, which holds code.
+const ShellParameterPattern = /\$\{(?![\s|])/y;
+// An expansion with a pattern, where `'` quotes also inside double quotes.
+const ShellPatternExpansionPattern =
+  /\$\{!?(?:[A-Za-z_]\w*|\d+|[@*#?$!-])(?:\[[^\]\n]*\])?[#%/^,]/y;
+
+// Reads the here-document opener at `start`. The terminator line is the whole
+// delimiter word without its quotes and escapes.
+function readHeredoc(text, start) {
+  const opener = matchAt(HeredocPattern, text, start);
+  const wordStart = start + opener[0].length;
+  // A digit or `=` there is the operand of a shift, as in `values[1<<2]`.
+  if (/[\d=]/.test(text[wordStart] ?? "")) return null;
+  let delimiter = null;
+  let end = wordStart;
+  let part;
+  while ((part = matchAt(DelimiterPartPattern, text, end))) {
+    const [matched, single, double, escaped, plain] = part;
+    delimiter =
+      (delimiter ?? "") +
+      (single ?? double?.replace(/\\([$`"\\])/g, "$1") ?? escaped ?? plain);
+    end += matched.length;
+  }
+  if (delimiter === null) return null;
+  return { stripTabs: opener[1] === "-", delimiter, end };
+}
+
+function skipHeredoc(text, start, { stripTabs, delimiter }) {
+  let index = start;
+  while (index < text.length) {
+    const end = lineEnd(text, index);
+    let line = text.slice(index, end);
+    if (stripTabs) line = line.replace(/^\t+/, "");
+    index = end + 1;
+    if (line === delimiter) break;
+  }
+  return index;
+}
+
+// Skips `((...))`, where `<<` is a shift and not a here-document.
+function skipArithmetic(text, start) {
+  let depth = 0;
+  for (let index = start; index < text.length; index += 1) {
+    if (text[index] === "(") depth += 1;
+    else if (text[index] === ")" && (depth -= 1) === 0) return index + 1;
+  }
+  return text.length;
+}
+
+// Skips the parameter expansion that opens at `start`. A `#` there is a part of
+// its words, so only a substitution in it holds comments.
+function skipShellParameter(text, start, ranges, { quoted }) {
+  const singleQuotes =
+    !quoted || matchAt(ShellPatternExpansionPattern, text, start) !== null;
+  let index = start + 2;
+  while (index < text.length) {
+    const char = text[index];
+    if (char === "}") return index + 1;
+    if (char === "\\") index += 2;
+    else if (char === '"')
+      index = scanShellDoubleQuoted(text, index + 1, ranges);
+    else if (singleQuotes && char === "'") index = after(text, "'", index + 1);
+    else if (singleQuotes && text.startsWith("$'", index))
+      index = skipQuoted(text, index + 1, { multiline: true });
+    else if (
+      !quoted &&
+      (char === "<" || char === ">") &&
+      text[index + 1] === "("
+    )
+      index = scanShell(text, index + 2, ranges, ")");
+    else
+      index =
+        skipShellSubstitution(text, index, ranges, { quoted }) ?? index + 1;
+  }
+  return text.length;
+}
+
+// Skips the `$` expansion or backquoted substitution at `start`, or returns
+// null when there is none.
+function skipShellSubstitution(text, start, ranges, { quoted }) {
+  // `$$` is a parameter, so its second `$` opens nothing.
+  if (text.startsWith("$$", start)) return start + 2;
+  if (matchAt(ShellParameterPattern, text, start))
+    return skipShellParameter(text, start, ranges, { quoted });
+  if (text.startsWith("$((", start)) return skipArithmetic(text, start + 1);
+  if (text.startsWith("$(", start))
+    return scanShell(text, start + 2, ranges, ")");
+  if (text[start] === "`") return scanShell(text, start + 1, ranges, "`");
+  return null;
+}
+
+function scanShellDoubleQuoted(text, start, ranges) {
+  let index = start;
+  while (index < text.length) {
+    if (text[index] === "\\") index += 2;
+    else if (text[index] === '"') return index + 1;
+    else
+      index =
+        skipShellSubstitution(text, index, ranges, { quoted: true }) ??
+        index + 1;
+  }
+  return text.length;
+}
+
+// Scans shell code. With `closer`, it returns after the end of a command
+// substitution.
+function scanShell(text, start, ranges, closer = null) {
+  // For each open `(`, whether it opens a substitution, which is a part of
+  // the word around it.
+  const parentheses = [];
+  let heredocs = [];
+  let index = start;
+  // A position where the word goes on, although the character before it
+  // separates words elsewhere: after an escape or a substitution.
+  let continued = -1;
+  while (index < text.length) {
+    const char = text[index];
+    const startsWord =
+      index === 0 ||
+      (index !== continued && ShellWordBreakPattern.test(text[index - 1]));
+    if (char === "\\") {
+      // A line continuation joins the lines, so it keeps what preceded it.
+      if (text[index + 1] !== "\n" || !startsWord) continued = index + 2;
+      index += 2;
+    } else if (char === "\n") {
+      index += 1;
+      for (const heredoc of heredocs) index = skipHeredoc(text, index, heredoc);
+      heredocs = [];
+    } else if (char === "#" && startsWord) {
+      // The interpreter line is not a comment.
+      if (index === 0 && text[1] === "!") index = lineEnd(text, index);
+      else index = skipLineComment(text, index, ranges);
+    } else if (char === "'") {
+      index = after(text, "'", index + 1);
+    } else if (text.startsWith("$$", index)) {
+      index += 2;
+    } else if (matchAt(ShellParameterPattern, text, index)) {
+      index = skipShellParameter(text, index, ranges, { quoted: false });
+    } else if (text.startsWith("$'", index)) {
+      index = skipQuoted(text, index + 1, { multiline: true });
+    } else if (char === '"') {
+      index = scanShellDoubleQuoted(text, index + 1, ranges);
+    } else if (char === "`") {
+      if (closer === "`") return index + 1;
+      index = scanShell(text, index + 1, ranges, "`");
+      continued = index;
+    } else if (text.startsWith("$((", index)) {
+      index = skipArithmetic(text, index + 1);
+      continued = index;
+    } else if (startsWord && text.startsWith("((", index)) {
+      index = skipArithmetic(text, index);
+    } else if (text.startsWith("<<<", index)) {
+      index += 3;
+    } else if (text.startsWith("<<", index)) {
+      const heredoc = readHeredoc(text, index);
+      if (heredoc) heredocs.push(heredoc);
+      index = heredoc?.end ?? index + 2;
+    } else {
+      if (char === "(") {
+        parentheses.push(index > 0 && "$<>".includes(text[index - 1]));
+      } else if (char === ")") {
+        if (parentheses.length === 0 && closer === ")") return index + 1;
+        if (parentheses.pop()) continued = index + 1;
+      }
+      index += 1;
+    }
+  }
+  return text.length;
+}
+
+// JavaScript and TypeScript.
+
+const ScriptWordPattern = /[\p{ID_Start}$_#][\p{ID_Continue}$\u200c\u200d]*/uy;
+const ScriptNumberPattern = /\d[\w.]*/y;
+const RegExpFlagsPattern = /[a-z]*/y;
+const JsxNamePattern = /[\p{ID_Start}$_][\p{ID_Continue}$.:-]*/uy;
+const WhitespacePattern = /\s*/y;
+
+// Keywords after which `/` opens a regular expression and `<` opens an element.
+const ExpressionKeywords = new Set([
+  "await",
+  "case",
+  "default",
+  "delete",
+  "do",
+  "else",
+  "extends",
+  "in",
+  "instanceof",
+  "new",
+  "of",
+  "return",
+  "throw",
+  "typeof",
+  "void",
+  "yield",
+]);
+
+// Keywords whose parenthesized head is followed by a statement, so an
+// expression can start after its `)`.
+const StatementHeadKeywords = new Set(["for", "if", "while", "with"]);
+
+// The position after the regular expression that opens at `start`, or null
+// when the line does not close it, so the `/` is a division.
+function regExpEnd(text, start) {
+  let inClass = false;
+  for (let index = start + 1; index < text.length; index += 1) {
+    const char = text[index];
+    if (char === "\n") return null;
+    if (char === "\\") index += 1;
+    else if (char === "[") inClass = true;
+    else if (char === "]") inClass = false;
+    else if (char === "/" && !inClass) {
+      matchAt(RegExpFlagsPattern, text, index + 1);
+      return RegExpFlagsPattern.lastIndex;
+    }
+  }
+  return null;
+}
+
+// Skips whitespace and comments inside a JSX tag.
+function skipTrivia(state, start) {
+  const { text, ranges } = state;
+  let index = start;
+  for (;;) {
+    matchAt(WhitespacePattern, text, index);
+    index = WhitespacePattern.lastIndex;
+    if (text.startsWith("//", index))
+      index = skipLineComment(text, index, ranges);
+    else if (text.startsWith("/*", index))
+      index = skipBlockComment(text, index, ranges);
+    else return index;
+  }
+}
+
+// The position after the JSX element or fragment that opens at `start`, or
+// null when the `<` there does not open one. A TypeScript generic such as
+// `<T>(value: T) => value` also reaches this function.
+function jsxElementEnd(state, start) {
+  if (state.notElements.has(start)) return null;
+  const mark = state.ranges.length;
+  const end = parseJsxElement(state, start);
+  if (end === null) {
+    state.ranges.length = mark;
+    state.notElements.add(start);
+  }
+  return end;
+}
+
+function parseJsxElement(state, start) {
+  const { text } = state;
+  let index = start + 1;
+  const name = matchAt(JsxNamePattern, text, index)?.[0] ?? "";
+  index += name.length;
+  if (name === "" && text[index] !== ">") return null;
+  // Type arguments of a generic component, which may hold comments and
+  // literals.
+  if (text[index] === "<") {
+    let depth = 0;
+    do {
+      index = skipTrivia(state, index);
+      const char = text[index];
+      if (char === '"' || char === "'") {
+        index = skipQuoted(text, index);
+      } else if (char === "`") {
+        index = skipTemplate(state, index);
+      } else {
+        if (char === "<") depth += 1;
+        else if (char === ">" && text[index - 1] !== "=") depth -= 1;
+        index += 1;
+      }
+    } while (depth > 0 && index < text.length);
+  }
+
+  // Attributes.
+  for (;;) {
+    index = skipTrivia(state, index);
+    if (text[index] === ">") break;
+    if (text.startsWith("/>", index)) return index + 2;
+    if (text[index] === "{") {
+      index = scanScript(state, index + 1, { inBraces: true });
+      continue;
+    }
+    const attribute = matchAt(JsxNamePattern, text, index);
+    if (!attribute) return null;
+    index = skipTrivia(state, index + attribute[0].length);
+    if (text[index] !== "=") continue;
+    index = skipTrivia(state, index + 1);
+    const value = text[index];
+    if (value === '"' || value === "'") index = after(text, value, index + 1);
+    else if (value === "{")
+      index = scanScript(state, index + 1, { inBraces: true });
+    else if (value === "<") index = jsxElementEnd(state, index);
+    else return null;
+    if (index === null) return null;
+  }
+
+  // Children. The text between them is not code, so `//` and quotes there
+  // mean nothing. JSX text cannot hold a bare `>` or `}`.
+  index += 1;
+  while (index < text.length) {
+    const char = text[index];
+    if (char === "{") {
+      index = scanScript(state, index + 1, { inBraces: true });
+    } else if (text.startsWith("</", index)) {
+      index = skipTrivia(state, index + 2);
+      const closing = matchAt(JsxNamePattern, text, index)?.[0] ?? "";
+      index = skipTrivia(state, index + closing.length);
+      return closing === name && text[index] === ">" ? index + 1 : null;
+    } else if (char === "<") {
+      index = jsxElementEnd(state, index);
+      if (index === null) return null;
+    } else if (char === ">" || char === "}") {
+      return null;
+    } else {
+      index += 1;
+    }
+  }
+  return null;
+}
+
+function skipTemplate(state, start) {
+  const { text } = state;
+  let index = start + 1;
+  while (index < text.length) {
+    if (text[index] === "\\") index += 2;
+    else if (text[index] === "`") return index + 1;
+    else if (text.startsWith("${", index))
+      index = scanScript(state, index + 2, { inBraces: true });
+    else index += 1;
+  }
+  return text.length;
+}
+
+// Scans script code. With `inBraces`, it returns after the unmatched `}`.
+function scanScript(state, start, { inBraces = false } = {}) {
+  const { text, ranges, jsx } = state;
+  let depth = 0;
+  // Whether an expression can start here. It decides whether `/` opens a
+  // regular expression and whether `<` opens an element.
+  let expression = true;
+  // Whether the next word is a property name, which is never a keyword.
+  let member = false;
+  // For each open `(`, whether it follows a keyword of `StatementHeadKeywords`.
+  const parentheses = [];
+  let statementHead = false;
+  let index = start;
+  while (index < text.length) {
+    const char = text[index];
+    if (/\s/.test(char)) {
+      index += 1;
+      continue;
+    }
+    if (text.startsWith("//", index)) {
+      index = skipLineComment(text, index, ranges);
+      continue;
+    }
+    if (text.startsWith("/*", index)) {
+      index = skipBlockComment(text, index, ranges);
+      continue;
+    }
+    const property = member;
+    member = false;
+    const head = statementHead;
+    statementHead = false;
+    const word = matchAt(ScriptWordPattern, text, index)?.[0];
+    if (word) {
+      statementHead =
+        !property &&
+        (StatementHeadKeywords.has(word) || (head && word === "await"));
+      expression = !property && ExpressionKeywords.has(word);
+      index += word.length;
+    } else if (matchAt(ScriptNumberPattern, text, index)) {
+      expression = false;
+      index = ScriptNumberPattern.lastIndex;
+    } else if (char === '"' || char === "'") {
+      expression = false;
+      index = skipQuoted(text, index);
+    } else if (char === "`") {
+      expression = false;
+      index = skipTemplate(state, index);
+    } else if (char === "/") {
+      const end = expression ? regExpEnd(text, index) : null;
+      expression = end === null;
+      index = end ?? index + 1;
+    } else if (char === "<" && jsx && expression) {
+      const end = jsxElementEnd(state, index);
+      expression = end === null;
+      index = end ?? index + 1;
+    } else if (text.startsWith("...", index)) {
+      expression = true;
+      index += 3;
+    } else if (text.startsWith("++", index) || text.startsWith("--", index)) {
+      index += 2;
+    } else if (char === "!" && !expression && text[index + 1] !== "=") {
+      // A TypeScript non-null assertion keeps the operand before it.
+      index += 1;
+    } else {
+      if (char === "{") {
+        depth += 1;
+      } else if (char === "}") {
+        if (depth === 0 && inBraces) return index + 1;
+        depth -= 1;
+      }
+      member = char === ".";
+      expression = char !== ")" && char !== "]";
+      if (char === "(") parentheses.push(head);
+      else if (char === ")") expression = parentheses.pop() ?? false;
+      index += 1;
+    }
+  }
+  return text.length;
+}
+
+// The comment text of each line that has a comment, by 1-based line number.
+// The extension selects the language; an unknown extension has no comments.
+export function commentLines(text, extension) {
+  const language = LanguageByExtension.get(extension);
+  const ranges = [];
+  if (language === Language.Shell) {
+    scanShell(text, 0, ranges);
+  } else if (
+    language === Language.Script ||
+    language === Language.ScriptWithJsx
+  ) {
+    const state = {
+      text,
+      ranges,
+      jsx: language === Language.ScriptWithJsx,
+      notElements: new Set(),
+    };
+    scanScript(state, text.startsWith("#!") ? lineEnd(text, 0) : 0);
+  } else if (language !== undefined) {
+    scanPlain(text, language, ranges);
+  }
+
+  const lines = new Map();
+  let line = 1;
+  let counted = 0;
+  for (const [start, end] of ranges) {
+    for (; counted < start; counted += 1) {
+      if (text[counted] === "\n") line += 1;
+    }
+    text
+      .slice(start, end)
+      .split("\n")
+      .forEach((part, offset) => {
+        const previous = lines.get(line + offset);
+        lines.set(
+          line + offset,
+          previous === undefined ? part : `${previous} ${part}`,
+        );
+      });
+  }
+  return lines;
+}

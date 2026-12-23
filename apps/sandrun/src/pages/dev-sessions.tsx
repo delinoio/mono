@@ -20,7 +20,7 @@ import {
 import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
 import { useMemo, useState } from "react";
 import {
-  invalidateOrganizationAudit,
+  refreshAuditEventsAfterWrite,
   invalidateServices,
   PAGE_SIZE,
 } from "../api.ts";
@@ -111,7 +111,7 @@ export function DevSessionsPage() {
       );
       await Promise.all([
         invalidateServices(queryClient, DevSessionService, WorkService),
-        invalidateOrganizationAudit(queryClient, organizationId, transport),
+        refreshAuditEventsAfterWrite(queryClient, transport, organizationId),
       ]);
     },
   });
