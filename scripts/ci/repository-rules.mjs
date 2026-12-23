@@ -718,6 +718,34 @@ function stripLiteralBlocks(text) {
   return kept.join("\n");
 }
 
+// A backslash escape, a code span or a backtick run that opens none. Their
+// content is never link syntax.
+const headingLiteral = /\\[!-/:-@[-`{-~]|(`+)(?:.*?[^`]\1(?!`))?/g;
+// An inline destination with an optional title, in its parentheses. A
+// destination holds balanced parentheses or stands in angle brackets.
+const linkDestination = String.raw`\(\s*(?:<[^<>]*>|(?:[^\s()]|\((?:[^\s()])*\))*)(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)`;
+const headingImage = new RegExp(
+  String.raw`!\[(?:[^\[\]]|\[[^\[\]]*\])*\]${linkDestination}`,
+  "g",
+);
+// Links do not nest: in `[[a](b)](c)` only the inner one is a link.
+const headingLink = new RegExp(
+  String.raw`\[((?:[^\[\]]|\[[^\[\]]*\](?!\())*)\]${linkDestination}`,
+  "g",
+);
+
+// The source of a heading with every inline link reduced to its link text and
+// every image removed, as GitHub builds the anchor from the rendered text,
+// which holds no alternative text of images.
+function withoutLinkSyntax(heading) {
+  const literals = [];
+  return heading
+    .replace(headingLiteral, (literal) => `\0${literals.push(literal) - 1}\0`)
+    .replace(headingImage, "")
+    .replace(headingLink, "$1")
+    .replace(/\0(\d+)\0/g, (_, index) => literals[index]);
+}
+
 // GitHub heading anchors plus explicit HTML anchors of a document.
 export function markdownAnchors(text) {
   const anchors = new Set();
@@ -725,8 +753,7 @@ export function markdownAnchors(text) {
   const counts = new Map();
   const body = stripLiteralBlocks(text);
   for (const match of body.matchAll(/^#{1,6}\s+(.*?)\s*#*\s*$/gm)) {
-    const slug = match[1]
-      .trim()
+    const slug = withoutLinkSyntax(match[1].trim())
       .toLowerCase()
       .replace(/<[^>]+>/g, "")
       .replace(/[^\p{L}\p{N}\s_-]/gu, "")
