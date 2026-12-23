@@ -99,6 +99,8 @@ const SpdxExtensions = new Set([
   ".sh",
   ".proto",
   ".css",
+  ".h",
+  ".m",
 ]);
 
 // Generated files that carry no header of their own.

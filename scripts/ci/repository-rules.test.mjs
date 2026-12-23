@@ -352,6 +352,36 @@ test("SPDX headers match the license zone", (t) => {
   ]);
 });
 
+test("Objective-C and C header files carry the license zone header", (t) => {
+  const directory = "cmds/ownsand-agent/internal/imagebuild";
+  const project =
+    "# Demo\n\n`apps/demo/`, `internal/util/`, `cmds/ownsand-agent/`.\n";
+  const apache = "// SPDX-License-Identifier: Apache-2.0\n";
+  const wrong = fixture(t, {
+    [`${directory}/missing.m`]: "#import <Foundation/Foundation.h>\n",
+    [`${directory}/wrong.h`]: `${apache}#pragma once\n`,
+    "docs/project-demo.md": project,
+  });
+  assert.deepEqual(
+    verifyRepositoryRules(wrong).map(
+      ({ rule, path, message }) =>
+        `${rule} ${path} ${message.includes("FSL-1.1-ALv2")}`,
+    ),
+    [
+      `${RuleKind.SpdxHeader} ${directory}/missing.m true`,
+      `${RuleKind.SpdxHeader} ${directory}/wrong.h true`,
+    ],
+  );
+
+  const fsl = "// SPDX-License-Identifier: FSL-1.1-ALv2\n";
+  const correct = fixture(t, {
+    [`${directory}/install.m`]: `${fsl}#import "install.h"\n`,
+    [`${directory}/install.h`]: `${fsl}#pragma once\n`,
+    "docs/project-demo.md": project,
+  });
+  assert.deepEqual(rulesOf(correct), []);
+});
+
 test("FSL license copies equal servers/LICENSE", (t) => {
   const root = fixture(t, {
     "servers/LICENSE": "FSL text\n",
