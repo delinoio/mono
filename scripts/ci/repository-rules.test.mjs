@@ -710,6 +710,25 @@ test("money fields are int64 micro-USD", (t) => {
   ]);
 });
 
+test("SQL money columns with a string type are reported", (t) => {
+  const root = fixture(t, {
+    "servers/api/schema.sql":
+      "CREATE TABLE t (\n  a_usd_micros TEXT,\n  b_usd_micros varchar(20),\n  c_usd_micros character varying,\n  d_usd_micros CHAR(8),\n  e_usd_micros /* micro-USD */ text,\n  note TEXT, f_usd_micros BIGINT,\n  currency text DEFAULT 'usd'\n);\n",
+    "servers/api/queries.sql":
+      "-- total_usd text is prose, not a column.\n/* total_usd text\n   total_usd numeric */\nSELECT sum(amount_usd_micros)::text, CAST(fee_usd_micros AS text) FROM t;\nSELECT '--', g_usd_micros text;\n",
+    "docs/project-demo.md":
+      "# Demo\n\n`apps/demo/`, `internal/util/`, `servers/api/`.\n",
+  });
+  assert.deepEqual(rulesOf(root).sort(), [
+    `${RuleKind.MoneyField} servers/api/queries.sql:5`,
+    `${RuleKind.MoneyField} servers/api/schema.sql:2`,
+    `${RuleKind.MoneyField} servers/api/schema.sql:3`,
+    `${RuleKind.MoneyField} servers/api/schema.sql:4`,
+    `${RuleKind.MoneyField} servers/api/schema.sql:5`,
+    `${RuleKind.MoneyField} servers/api/schema.sql:6`,
+  ]);
+});
+
 test("OSS projects carry Apache terms, notices and release instructions", (t) => {
   const root = fixture(t, {
     "docs/project-demo.md":

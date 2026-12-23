@@ -1146,16 +1146,30 @@ export function checkNonEnglishComments(repo) {
   return problems;
 }
 
+// A quoted literal or identifier, or a comment. Matching both in one pass keeps
+// a `--` inside quotes from starting a comment.
+const SqlQuotedOrCommentPattern =
+  /('[^']*'|"[^"]*")|--[^\n]*|\/\*[\s\S]*?\*\//g;
+
+// The SQL text with its comments blanked. Line numbers stay the same.
+function withoutSqlComments(text) {
+  return text.replace(
+    SqlQuotedOrCommentPattern,
+    (match, quoted) => quoted ?? match.replace(/[^\n]/g, " "),
+  );
+}
+
 // Money is integer micro-USD: protobuf fields and SQL columns whose name
 // contains `usd` must be 64-bit integers named `<name>_usd_micros`.
 export function checkMoneyFields(repo) {
   const problems = [];
   for (const path of repo.files) {
-    const lines =
-      path.endsWith(".proto") || path.endsWith(".sql")
-        ? repo.read(path).split("\n")
-        : null;
-    if (!lines) continue;
+    if (!path.endsWith(".proto") && !path.endsWith(".sql")) continue;
+    const text = repo.read(path);
+    // A SQL comment declares no column, but its prose can look like one.
+    const lines = (
+      path.endsWith(".sql") ? withoutSqlComments(text) : text
+    ).split("\n");
     lines.forEach((line, index) => {
       let name = null;
       let valid = false;
@@ -1180,7 +1194,7 @@ export function checkMoneyFields(repo) {
         }
       } else {
         const column =
-          /\b(\w*usd\w*)\s+(bigint|int8|integer|int4|int|smallint|numeric|decimal|real|double precision|float\d*|money)\b/i.exec(
+          /\b(\w*usd\w*)\s+(bigint|int8|integer|int4|int|smallint|numeric|decimal|real|double precision|float\d*|money|text|varchar|character|char)\b/i.exec(
             line,
           );
         if (column) {
