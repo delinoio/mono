@@ -202,11 +202,17 @@ func TestCreateSandboxBillingErrorIsNotRetried(t *testing.T) {
 
 func TestCreateSandboxRateLimitIsStillRetried(t *testing.T) {
 	t.Parallel()
+	// The hint is larger than the test base backoff (testTiming.backoffMin), so
+	// an SDK that ignores the hint would retry sooner and fail the spacing check.
+	const retryAfter = 50 * time.Millisecond
 	cp := newFakeCP(t)
 	cp.mu.Lock()
+	// createErr runs while cp.mu is held, so stamps needs no extra lock.
+	var stamps []time.Time
 	cp.createErr = func(n int) error {
+		stamps = append(stamps, time.Now())
 		if n == 1 {
-			return detailErr(connect.CodeResourceExhausted, "rate limited", &ownsandv1.ErrorDetail{Code: ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, RetryAfter: durationpb.New(50 * time.Millisecond)})
+			return detailErr(connect.CodeResourceExhausted, "rate limited", &ownsandv1.ErrorDetail{Code: ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, RetryAfter: durationpb.New(retryAfter)})
 		}
 		return nil
 	}
@@ -217,9 +223,14 @@ func TestCreateSandboxRateLimitIsStillRetried(t *testing.T) {
 	}
 	cp.mu.Lock()
 	calls := cp.createCalls
+	got := append([]time.Time(nil), stamps...)
 	cp.mu.Unlock()
-	if calls != 2 {
-		t.Fatalf("%d CreateSandbox attempts, want 2", calls)
+	if calls != 2 || len(got) != 2 {
+		t.Fatalf("%d CreateSandbox attempts (%d stamped), want 2", calls, len(got))
+	}
+	// Lower bound only: a slow runner can lengthen the gap but never shorten it.
+	if gap := got[1].Sub(got[0]); gap < retryAfter {
+		t.Fatalf("second CreateSandbox attempt started %v after the first, want at least the server hint %v", gap, retryAfter)
 	}
 }
 
