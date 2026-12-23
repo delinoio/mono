@@ -447,13 +447,28 @@ func TestBillingStatusSuspended(t *testing.T) {
 	if res.code != ExitOK {
 		t.Fatalf("%+v", res)
 	}
-	for _, want := range []string{"status: suspended", "reason: suspended", "suspended since: 2026-11-05T03:04:05Z", "running sandboxes are paused", "https://accounts.delino.io"} {
+	for _, want := range []string{"status: suspended", "reason: suspended", "suspended since: 2026-11-05T03:04:05Z", "pauses its running sandboxes automatically, which can still be pending", "exec and file operations are rejected", "https://accounts.delino.io"} {
 		if !strings.Contains(res.stdout, want) {
 			t.Fatalf("stdout misses %q:\n%s", want, res.stdout)
 		}
 	}
 	// The balance is a whole line, so extra digits fail.
 	assertLine(t, res.stdout, "balance: -$1.23")
+
+	// JSON mode keeps stdout machine-readable and carries the note on stderr.
+	r.f.billing.Linked = true
+	jsonRes := r.run("billing", "status", "--no-color", "--format", "json")
+	if jsonRes.code != ExitOK {
+		t.Fatalf("%+v", jsonRes)
+	}
+	for _, want := range []string{"which can still be pending", "exec and file operations are rejected", "https://accounts.delino.io"} {
+		if !strings.Contains(jsonRes.stderr, want) {
+			t.Fatalf("the JSON mode note on standard error misses %q: %+v", want, jsonRes)
+		}
+	}
+	if strings.Contains(jsonRes.stderr, "are paused") {
+		t.Fatalf("the note must not claim completed pauses: %q", jsonRes.stderr)
+	}
 }
 
 func TestBillingStatusRelink(t *testing.T) {

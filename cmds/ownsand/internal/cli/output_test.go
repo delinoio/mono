@@ -371,7 +371,7 @@ func TestBillingStatusUsageTextWriteErrors(t *testing.T) {
 	}{
 		{name: "usage table", marker: "relay egress", preceding: "month start:"},
 		{name: "freshness note", marker: freshness, preceding: "Class B RPCs"},
-		{name: "suspension note", marker: "running sandboxes are paused", preceding: freshness, suspended: true},
+		{name: "suspension note", marker: "which can still be pending", preceding: freshness, suspended: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var control bytes.Buffer
