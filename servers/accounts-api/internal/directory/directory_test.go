@@ -336,13 +336,40 @@ func TestLogtoUserSelfHostedResource(t *testing.T) {
 }
 
 func TestLogtoTokenFailure(t *testing.T) {
+	// The token route rejects the request; a profile request would succeed, so
+	// an unexpected profile lookup is visible in the counters and in the result.
+	var tokens, profiles, unexpected atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusUnauthorized)
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/oidc/token":
+			tokens.Add(1)
+			w.WriteHeader(http.StatusUnauthorized)
+		case strings.HasPrefix(r.URL.Path, "/api/users/"):
+			profiles.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"u1"}`))
+		default:
+			unexpected.Add(1)
+			w.WriteHeader(http.StatusNotFound)
+		}
 	}))
 	defer srv.Close()
-	l := directory.NewLogto(directory.LogtoConfig{Endpoint: srv.URL, ClientID: "m2m", ClientSecret: "wrong"})
-	if _, err := l.User(context.Background(), "u1"); err == nil || errors.Is(err, directory.ErrUserNotFound) {
-		t.Fatalf("User() error = %v, want a token error", err)
+	l := directory.NewLogto(directory.LogtoConfig{
+		Endpoint: srv.URL, ClientID: "m2m", ClientSecret: "wrong",
+		Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+	})
+	_, err := l.User(context.Background(), "u1")
+	if err == nil || errors.Is(err, directory.ErrUserNotFound) || err.Error() != "logto token status 401" {
+		t.Fatalf("User() error = %v, want the token-stage error %q", err, "logto token status 401")
+	}
+	if got := tokens.Load(); got != 1 {
+		t.Fatalf("token requests = %d, want 1", got)
+	}
+	if got := profiles.Load(); got != 0 {
+		t.Fatalf("profile requests = %d, want 0", got)
+	}
+	if got := unexpected.Load(); got != 0 {
+		t.Fatalf("unexpected requests = %d, want 0", got)
 	}
 }
 
