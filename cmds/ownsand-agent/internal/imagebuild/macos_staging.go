@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/images"
@@ -159,7 +160,11 @@ func checkMacOSBuildMount(ctx context.Context, mount string, buildInfo os.FileIn
 		if err != nil {
 			return fmt.Errorf("verify host mount point %q: %w", mount, err)
 		}
-		if macOSMountWithinStaging(resolvedMount, stagingPaths) {
+		within, err := macOSResolvedMountWithinStaging(resolvedMount, buildInfo, stagingPaths)
+		if err != nil {
+			return fmt.Errorf("verify host mount point %q: %w", mount, err)
+		}
+		if within {
 			return fmt.Errorf("host mount %q is still active; unmount it before retrying", mount)
 		}
 		return nil
@@ -181,6 +186,30 @@ func checkMacOSBuildMount(ctx context.Context, mount string, buildInfo os.FileIn
 	return nil
 }
 
+// macOSResolvedMountWithinStaging reports whether staging is path or one of
+// its parents. path must be free of symbolic links and readable, so file
+// identity decides: on a case-sensitive volume, a directory whose name differs
+// from staging only in letter case is a separate directory.
+func macOSResolvedMountWithinStaging(path string, buildInfo os.FileInfo, stagingPaths []string) (bool, error) {
+	for dir := path; ; dir = filepath.Dir(dir) {
+		if slices.Contains(stagingPaths, dir) {
+			return true, nil
+		}
+		info, err := os.Stat(dir)
+		if err != nil {
+			return false, err
+		}
+		if os.SameFile(info, buildInfo) {
+			return true, nil
+		}
+		if filepath.Dir(dir) == dir {
+			return false, nil
+		}
+	}
+}
+
+// macOSMountWithinStaging compares paths without regard to letter case. Use it
+// only for a path whose file identity is unknown.
 func macOSMountWithinStaging(path string, stagingPaths []string) bool {
 	for dir := path; ; dir = filepath.Dir(dir) {
 		for _, staging := range stagingPaths {

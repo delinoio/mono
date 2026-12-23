@@ -49,6 +49,12 @@ describe("sandrun-sdk lint module specifiers", () => {
     "void import('node:fs');",
     "void import(`node:fs`);",
     'void import("node:fs", { with: { type: "json" } });',
+    'require("node:fs");',
+    'const fs = require("node:fs");',
+    "require(`node:fs`);",
+    'require?.("node:fs");',
+    '(require as NodeRequire)("node:fs");',
+    'const read = require("node:fs").readFileSync;',
   ])("rejects runtime Node.js dependencies in %s", (statement) => {
     expect(lint(header + statement)).toEqual({
       status: 1,
@@ -69,6 +75,11 @@ describe("sandrun-sdk lint module specifiers", () => {
     'void import("../../../servers/fake");',
     "void import(`../../../servers/fake`);",
     'void import("../../../servers/fake", { with: { type: "json" } });',
+    'require("../../../servers/fake");',
+    'const fake = require("../../../servers/fake");',
+    "require(`../../../servers/fake`);",
+    'require?.("../../../servers/fake");',
+    '(require)("../../../servers/fake");',
   ])("rejects server dependencies in %s", (statement) => {
     expect(lint(header + statement)).toEqual({
       status: 1,
@@ -109,6 +120,12 @@ describe("sandrun-sdk lint module specifiers", () => {
       expect(lint(header + 'import fs = require("node:fs");', name)).toEqual(
         success,
       );
+      expect(lint(header + 'require("node:fs");', name)).toEqual(success);
+      expect(lint(header + `require("${specifier}");`, name)).toEqual({
+        status: 1,
+        stdout: "",
+        stderr: `${name}: ${serverDiagnostic}\n`,
+      });
       expect(
         lint(header + `import fake = require("${specifier}");`, name),
       ).toEqual({
@@ -164,6 +181,13 @@ describe("sandrun-sdk lint module specifiers", () => {
       "namespace Alias { export const value = 1; }",
       "import alias = Alias;",
       'void import("./local");',
+      'require("./local");',
+      'loader.require("node:fs");',
+      'require.resolve("node:fs");',
+      "require(moduleName);",
+      "require(`${moduleName}`);",
+      "require();",
+      `const call = 'require("node:fs")';`,
       'type Client = import("./index").SandRunClientOptions;',
       "// import { readFile } from 'node:fs';",
       "const example = 'import \"../../../servers/fake\";';",

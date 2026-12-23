@@ -4461,6 +4461,17 @@ describe("ToastRegion", () => {
       ).toContain("margin-inline-end: calc(-1 * var(--dui-toast-bleed))");
     });
 
+    test("lets pointer hits pass through an expanded region with an empty list", () => {
+      const empty = block(
+        '.dui-toast-region[data-expanded]:not(:has([data-slot="toast-list"] > *))',
+      );
+      expect(empty).toContain("pointer-events: none");
+      // The expanded rule itself keeps pointer events for a populated stack.
+      expect(block(".dui-toast-region[data-expanded]")).not.toContain(
+        "pointer-events",
+      );
+    });
+
     // The UI SDK sets inline `touch-action: none` on a dismissible toast, which
     // blocks the native pan that scrolls a toast taller than the bound. The
     // stylesheet beats it with `!important` only for an overflowing toast that

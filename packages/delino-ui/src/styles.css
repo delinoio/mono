@@ -971,6 +971,15 @@
     margin-inline-end: calc(-1 * var(--dui-toast-bleed));
   }
 
+  /* With no toast in the list, the expanded region has nothing to show, but
+     its fixed layer and 32px padding would still catch pointer hits meant for
+     page controls under it. Let those hits pass through. The rule stops
+     matching as soon as the list holds a toast, including a toast that is
+     leaving, so a populated stack keeps its pointer and scroll behavior. */
+  .dui-toast-region[data-expanded]:not(:has([data-slot="toast-list"] > *)) {
+    pointer-events: none;
+  }
+
   .dui-toast-region [data-slot="toast-list"] {
     position: relative;
     height: 100%;
