@@ -1373,8 +1373,10 @@ func TestRejectionStartOfAnAlreadyBufferedPartialRequest(t *testing.T) {
 				clock = clock.Add(time.Millisecond)
 				o.handlerStarted()
 				o.handlerFinished()
+				// net/http reaches StateIdle after every response, also when
+				// the next request is already buffered.
+				o.responseFinished()
 			}
-			o.responseFinished()
 			clock = origin.Add(9 * time.Second)
 			o.feed([]byte(tc.more))
 			o.setReadDeadline(clock.Add(time.Second))
