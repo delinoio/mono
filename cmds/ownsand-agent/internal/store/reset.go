@@ -109,6 +109,16 @@ func (s *Store) FinishConfirmedRemovalLocked() (bool, error) {
 	return true, nil
 }
 
+// RestoreLayoutLocked creates the state directory and its inventory
+// subdirectories again with the owner-only layout, for a caller that holds the
+// enrollment lock. A finished confirmed removal deletes the subdirectories, and
+// enrollment calls this before it writes the new identity, so that status can
+// report empty inventories before the agent service starts. Existing
+// directories and their contents stay.
+func (s *Store) RestoreLayoutLocked() error {
+	return prepareStateLayout(s.dir)
+}
+
 // ResetDir deletes the state directory contents, including the identity,
 // while holding the enrollment lock. The directory and lock file stay.
 // ResetDir needs no Store and works when the runtime layout is damaged.

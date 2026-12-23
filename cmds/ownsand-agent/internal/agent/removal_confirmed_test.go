@@ -7,6 +7,7 @@ package agent
 import (
 	"context"
 	"errors"
+	"os"
 	"testing"
 	"time"
 
@@ -111,6 +112,16 @@ func TestEnrollFinishesConfirmedRemovalBeforeWritingIdentity(t *testing.T) {
 	state, err := st.LoadAgent()
 	if err != nil || state.Removal != (store.RemovalRecord{}) {
 		t.Fatalf("removal record after enrollment: %+v, %v", state, err)
+	}
+	// Enrollment restores the state layout that the finished removal deleted.
+	for _, sub := range []string{store.SandboxesDir, store.SnapshotsDir, store.VMsDir, store.ImagesDir, store.UpdateDir} {
+		info, err := os.Stat(st.Path(sub))
+		if err != nil || !info.IsDir() {
+			t.Fatalf("%s after enrollment: %v, %v", sub, info, err)
+		}
+		if mode := info.Mode().Perm(); mode != 0o700 {
+			t.Errorf("%s mode = %o, want 700", sub, mode)
+		}
 	}
 	// A later start finds no confirmed removal and keeps the new identity.
 	if finished, err := st.FinishConfirmedRemoval(context.Background()); err != nil || finished {

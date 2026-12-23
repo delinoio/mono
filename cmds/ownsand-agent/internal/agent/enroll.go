@@ -72,6 +72,13 @@ func Enroll(ctx context.Context, st *store.Store, cp *cpclient.Client, token, na
 		return nil, fmt.Errorf("agent: enroll: a confirmed device removal is not finished: %w", err)
 	} else if finished {
 		logger.Info("finished a confirmed device removal before enrollment")
+		// The finished removal deleted the state layout. Restore it before the
+		// new identity is written, as for a first enrollment, so that status
+		// reports empty inventories before the service starts.
+		if err := st.RestoreLayoutLocked(); err != nil {
+			logger.Error("restore the state layout after a confirmed device removal failed", "error", err)
+			return nil, fmt.Errorf("agent: enroll: restore the state layout: %w", err)
+		}
 	}
 
 	// The completion write at the end of enrollment reads agent.json. An

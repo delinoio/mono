@@ -199,6 +199,47 @@ func TestCLIEnrollStatusReset(t *testing.T) {
 	}
 }
 
+// Enrollment after a confirmed device removal that was not finished restores
+// the state layout, so status reports the new identity with empty inventories
+// before the agent service starts.
+func TestCLIEnrollAfterConfirmedRemovalRestoresInventories(t *testing.T) {
+	// enroll opens the state store, which on Windows rejects a state directory
+	// that a standard user owns; skip before the fixture runs it.
+	requireTrustedStatusFixture(t)
+	clearAgentEnv(t)
+	cp := testcp.New(t)
+	dir := t.TempDir()
+	t.Setenv("OWNSAND_AGENT_STATE_DIR", dir)
+	t.Setenv("OWNSAND_AGENT_RUNTIME", "process")
+	t.Setenv("NO_COLOR", "1")
+	var out, errb bytes.Buffer
+	if code := run([]string{"enroll", "--api-url", cp.URL}, strings.NewReader(testcp.Token+"\n"), &out, &errb); code != exitOK {
+		t.Fatalf("first enroll: %d %s", code, errb.String())
+	}
+	st, err := store.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.UpdateAgent(func(a *store.AgentState) error {
+		a.Removal = store.RemovalRecord{NoticeReceived: true, CleanupDone: true, Confirmed: true}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errb.Reset()
+	if code := run([]string{"enroll", "--api-url", cp.URL}, strings.NewReader(testcp.Token+"\n"), &out, &errb); code != exitOK {
+		t.Fatalf("enroll after the confirmed removal: %d %s", code, errb.String())
+	}
+	out.Reset()
+	errb.Reset()
+	code := run([]string{"status", "--no-color"}, nil, &out, &errb)
+	if code != exitOK || !strings.Contains(out.String(), "Enrollment: enrolled") ||
+		!strings.Contains(out.String(), "Sandboxes: 0 records\n") || !strings.Contains(out.String(), "Snapshots: 0\n") || errb.Len() != 0 {
+		t.Fatalf("status after re-enrollment: %d %q / %q", code, out.String(), errb.String())
+	}
+}
+
 func TestCLIEnrollRejectsMissingDeviceIDAndRetries(t *testing.T) {
 	// enroll opens the state store, which on Windows rejects a state directory
 	// that a standard user owns; skip before the fixture runs it.
