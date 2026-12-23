@@ -123,11 +123,7 @@ func TestLateJITRegistrationCleanup(t *testing.T) {
 
 			readCleanup := func() (githubID int64, pending, removed bool) {
 				t.Helper()
-				if err := w.env.DB.Pool.QueryRow(t.Context(), `SELECT COALESCE(g.github_runner_id, 0), r.sandbox_cleanup, g.registration_removed
-					FROM runners r JOIN github_runners g USING (runner_id) WHERE r.runner_id = $1`, id).Scan(&githubID, &pending, &removed); err != nil {
-					t.Fatalf("read cleanup: %v", err)
-				}
-				return githubID, pending, removed
+				return lateRegistrationCleanupState(t, w.env.DB.Pool, id)
 			}
 			eventually(t, "late GitHub runner ID committed", func() bool {
 				githubID, _, _ := readCleanup()

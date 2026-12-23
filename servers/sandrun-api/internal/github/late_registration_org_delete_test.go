@@ -95,12 +95,8 @@ func TestOrganizationDeletionKeepsLateRegistrationCleanup(t *testing.T) {
 	deleted := make(chan error, 1)
 	go func() { deleted <- deleteOrg() }()
 	observer := newGitHubLockObserver(t, ctx, w)
-	// Match the statement of the final transaction that locks open requests.
 	eventually(t, "final deletion transaction waiting for the request lock", func() bool {
-		var waiting int
-		err := observer.QueryRow(ctx, `SELECT count(*) FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))
-			AND query LIKE '%FROM requests WHERE organization_id%ORDER BY request_id FOR UPDATE%'`, barrierPID).Scan(&waiting)
-		return err == nil && waiting > 0
+		return finalDeletionWaitsForRequestLock(t, observer, barrierPID)
 	})
 
 	// Now the admitted JIT result commits a registration whose removal fails.
@@ -109,14 +105,9 @@ func TestOrganizationDeletionKeepsLateRegistrationCleanup(t *testing.T) {
 		w.gh.FailDelete = http.StatusServiceUnavailable
 	})
 	releaseJIT()
-	readCleanup := func() (githubID int64, pending, removed bool, err error) {
-		err = pool.QueryRow(ctx, `SELECT COALESCE(g.github_runner_id, 0), r.sandbox_cleanup, g.registration_removed
-			FROM runners r JOIN github_runners g USING (runner_id) WHERE r.runner_id = $1`, id).Scan(&githubID, &pending, &removed)
-		return githubID, pending, removed, err
-	}
 	eventually(t, "late registration and cleanup mark committed", func() bool {
-		githubID, pending, _, err := readCleanup()
-		return err == nil && githubID != 0 && pending
+		githubID, pending, _ := lateRegistrationCleanupState(t, pool, id)
+		return githubID != 0 && pending
 	})
 	if err := barrier.Rollback(ctx); err != nil {
 		t.Fatal(err)
@@ -130,9 +121,9 @@ func TestOrganizationDeletionKeepsLateRegistrationCleanup(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("timed out waiting for the organization deletion")
 	}
-	githubID, pending, removed, err := readCleanup()
-	if err != nil || githubID == 0 || !pending || removed {
-		t.Fatalf("cleanup records after the failed deletion: id=%d pending=%t removed=%t err=%v", githubID, pending, removed, err)
+	githubID, pending, removed := lateRegistrationCleanupState(t, pool, id)
+	if githubID == 0 || !pending || removed {
+		t.Fatalf("cleanup records after the failed deletion: id=%d pending=%t removed=%t", githubID, pending, removed)
 	}
 	var orgExists bool
 	if err := pool.QueryRow(ctx, "SELECT EXISTS (SELECT FROM organizations WHERE organization_id = $1)", w.org.ID).Scan(&orgExists); err != nil || !orgExists {
