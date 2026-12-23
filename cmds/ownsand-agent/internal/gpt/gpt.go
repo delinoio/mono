@@ -88,7 +88,8 @@ func guidString(b []byte) string {
 }
 
 // parseHeader decodes and checks the GPT header in the sector buf: the
-// signature, the header size and the header checksum.
+// signature, the header size, the header checksum and the reserved field, which
+// the format requires to be zero.
 func parseHeader(buf []byte) (header, error) {
 	var h header
 	if err := binary.Read(bytes.NewReader(buf[:headerSize]), binary.LittleEndian, &h); err != nil {
@@ -101,6 +102,9 @@ func parseHeader(buf []byte) (header, error) {
 	binary.LittleEndian.PutUint32(check[16:20], 0)
 	if crc32.ChecksumIEEE(check) != h.HeaderCRC {
 		return header{}, errors.New("gpt: the header checksum does not match")
+	}
+	if h.Reserved != 0 {
+		return header{}, fmt.Errorf("gpt: the reserved field of the header is %#x, not zero", h.Reserved)
 	}
 	return h, nil
 }
