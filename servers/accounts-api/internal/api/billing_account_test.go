@@ -1757,6 +1757,10 @@ func TestAuditEvents(t *testing.T) {
 		}
 		got = append(got, kind+":"+actor+":"+target)
 	}
+	// Next returns false for both exhaustion and failure; Err tells them apart.
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	want := []string{
 		string(api.AuditBillingAccountCreated) + ":" + f.Owner.ID + ":",
 		string(api.AuditInvitationCreated) + ":" + f.Owner.ID + ":",
