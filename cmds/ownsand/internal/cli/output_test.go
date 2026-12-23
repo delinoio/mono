@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -369,29 +370,40 @@ func TestBillingStatusUsageTextWriteErrors(t *testing.T) {
 		name, marker, preceding string
 		suspended               bool
 	}{
+		{name: "text field", marker: "billing account:", preceding: "status:"},
 		{name: "usage table", marker: "relay egress", preceding: "month start:"},
 		{name: "freshness note", marker: freshness, preceding: "Class B RPCs"},
 		{name: "suspension note", marker: "running sandboxes are paused", preceding: freshness, suspended: true},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var control bytes.Buffer
-			if code, stderr := runOwnerBillingStatus(t, &control, tc.suspended, "text"); code != ExitOK || stderr != "" {
-				t.Fatalf("control exit = %d, stderr = %q", code, stderr)
+		// A short write with a nil error is a failed write too: the command
+		// reports io.ErrShortWrite and writes nothing after it.
+		for _, short := range []bool{false, true} {
+			wantErr := errDiskFull
+			name := tc.name
+			if short {
+				wantErr = io.ErrShortWrite
+				name += " short write"
 			}
-			stdout := &billingWriteFailure{marker: tc.marker}
-			code, stderr := runOwnerBillingStatus(t, stdout, tc.suspended, "text")
-			// Each run gets a new organization ID. Compare the rest of the output.
-			_, controlBody, _ := strings.Cut(control.String(), "\n")
-			_, acceptedBody, _ := strings.Cut(stdout.accepted.String(), "\n")
-			if !strings.Contains(acceptedBody, tc.preceding) || !strings.Contains(stdout.rejected, tc.marker) ||
-				!strings.HasPrefix(controlBody, acceptedBody+stdout.rejected) {
-				t.Fatalf("want accepted %q before rejected %q, matching the control\naccepted: %q\nrejected: %q\ncontrol: %q",
-					tc.preceding, tc.marker, stdout.accepted.String(), stdout.rejected, control.String())
-			}
-			if code != ExitError || !strings.Contains(stderr, errDiskFull.Error()) {
-				t.Fatalf("exit = %d, want %d with %q on stderr; got %q", code, ExitError, errDiskFull, stderr)
-			}
-		})
+			t.Run(name, func(t *testing.T) {
+				var control bytes.Buffer
+				if code, stderr := runOwnerBillingStatus(t, &control, tc.suspended, "text"); code != ExitOK || stderr != "" {
+					t.Fatalf("control exit = %d, stderr = %q", code, stderr)
+				}
+				stdout := &billingWriteFailure{marker: tc.marker, short: short}
+				code, stderr := runOwnerBillingStatus(t, stdout, tc.suspended, "text")
+				// Each run gets a new organization ID. Compare the rest of the output.
+				_, controlBody, _ := strings.Cut(control.String(), "\n")
+				_, acceptedBody, _ := strings.Cut(stdout.accepted.String(), "\n")
+				if !strings.Contains(acceptedBody, tc.preceding) || !strings.Contains(stdout.rejected, tc.marker) ||
+					!strings.HasPrefix(controlBody, acceptedBody+stdout.rejected) {
+					t.Fatalf("want accepted %q before rejected %q, matching the control\naccepted: %q\nrejected: %q\ncontrol: %q",
+						tc.preceding, tc.marker, stdout.accepted.String(), stdout.rejected, control.String())
+				}
+				if code != ExitError || !strings.Contains(stderr, wantErr.Error()) {
+					t.Fatalf("exit = %d, want %d with %q on stderr; got %q", code, ExitError, wantErr, stderr)
+				}
+			})
+		}
 	}
 }
 
@@ -424,13 +436,19 @@ func TestBillingStatusUsageJSONWriteError(t *testing.T) {
 	if err := protojson.Unmarshal(out.Usage, &usage); err != nil || !proto.Equal(&usage, billingUsage()) {
 		t.Fatalf("want the fixture usage and its meters, got %s (decode error: %v)", out.Usage, err)
 	}
-	stdout := &billingWriteFailure{marker: `"meter_usages"`}
-	code, stderr := runOwnerBillingStatus(t, stdout, false, "json")
-	if stdout.accepted.Len() != 0 || stdout.rejected != control.String() {
-		t.Fatalf("want the first write of the usage-bearing JSON rejected, got accepted %q, rejected %q", stdout.accepted.String(), stdout.rejected)
-	}
-	if code != ExitError || !strings.Contains(stderr, errDiskFull.Error()) {
-		t.Fatalf("exit = %d, want %d with %q on stderr; got %q", code, ExitError, errDiskFull, stderr)
+	for _, short := range []bool{false, true} {
+		wantErr := errDiskFull
+		if short {
+			wantErr = io.ErrShortWrite
+		}
+		stdout := &billingWriteFailure{marker: `"meter_usages"`, short: short}
+		code, stderr := runOwnerBillingStatus(t, stdout, false, "json")
+		if stdout.accepted.Len() != 0 || stdout.rejected != control.String() {
+			t.Fatalf("short %v: want the first write of the usage-bearing JSON rejected, got accepted %q, rejected %q", short, stdout.accepted.String(), stdout.rejected)
+		}
+		if code != ExitError || !strings.Contains(stderr, wantErr.Error()) {
+			t.Fatalf("short %v: exit = %d, want %d with %q on stderr; got %q", short, code, ExitError, wantErr, stderr)
+		}
 	}
 }
 
@@ -699,6 +717,67 @@ func TestPrintFieldsReturnsWriteError(t *testing.T) {
 	}
 }
 
+// TestPrintFieldsShortWrite checks that a record write that a writer cuts
+// short without an error fails with io.ErrShortWrite and that no later field
+// is written.
+func TestPrintFieldsShortWrite(t *testing.T) {
+	a := &app{}
+	writes := 0
+	w := outputWriterFunc(func(p []byte) (int, error) {
+		writes++
+		if writes == 1 {
+			return len(p) - 1, nil
+		}
+		return 0, errors.New("unexpected later write")
+	})
+	if err := a.printFields(w, &ownsandv1.Resources{VcpuCount: 1, MemoryMib: 2, DiskGib: 3}); !errors.Is(err, io.ErrShortWrite) {
+		t.Fatalf("err %v, want %v", err, io.ErrShortWrite)
+	}
+	if writes != 1 {
+		t.Fatalf("%d writes, want 1", writes)
+	}
+}
+
+// TestPrintMessageJSONShortWrite checks the same for the JSON record.
+func TestPrintMessageJSONShortWrite(t *testing.T) {
+	a := &app{fmt: FormatJSON, env: Env{Stdout: outputWriterFunc(func(p []byte) (int, error) { return len(p) - 1, nil })}}
+	if err := a.printMessage(&ownsandv1.Resources{VcpuCount: 1}); !errors.Is(err, io.ErrShortWrite) {
+		t.Fatalf("err %v, want %v", err, io.ErrShortWrite)
+	}
+}
+
+// TestRecordShortWriteFailsCommand checks that a command that prints one
+// record exits with status 1 and reports a short write in both formats, and
+// that an explicit write error stays visible.
+func TestRecordShortWriteFailsCommand(t *testing.T) {
+	for _, format := range []string{"text", "json"} {
+		for _, short := range []bool{true, false} {
+			wantErr := errDiskFull
+			if short {
+				wantErr = io.ErrShortWrite
+			}
+			t.Run(format+fmt.Sprintf(" short %v", short), func(t *testing.T) {
+				r := newRunner(t)
+				writes := 0
+				stdout := outputWriterFunc(func(p []byte) (int, error) {
+					writes++
+					if writes > 1 {
+						return 0, errors.New("unexpected later write")
+					}
+					if short {
+						return len(p) - 1, nil
+					}
+					return 0, errDiskFull
+				})
+				var stderr bytes.Buffer
+				if code := r.runWriters(stdout, &stderr, "org", "get", "--no-color", "--format", format); code != ExitError || !strings.Contains(stderr.String(), wantErr.Error()) {
+					t.Fatalf("exit %d, stderr %q, want %d with %q", code, stderr.String(), ExitError, wantErr)
+				}
+			})
+		}
+	}
+}
+
 // TestPrintSecretWritesSecretWhenStderrFails checks that the one-time secret
 // still reaches standard output when the fields on standard error fail, and
 // that the failure is still reported.
@@ -784,6 +863,42 @@ func TestStickyWriterKeepsFirstError(t *testing.T) {
 	}
 	if got := out.String(); got != "a" {
 		t.Errorf("wrapped writer output = %q, want %q", got, "a")
+	}
+}
+
+// TestStickyWriterTreatsShortWriteAsError checks that a short count with a nil
+// error becomes io.ErrShortWrite and that the writer drops every later write.
+func TestStickyWriterTreatsShortWriteAsError(t *testing.T) {
+	calls := 0
+	w := &stickyWriter{w: outputWriterFunc(func(p []byte) (int, error) {
+		calls++
+		return len(p) - 1, nil
+	})}
+	if n, err := w.Write([]byte("abc")); n != 2 || !errors.Is(err, io.ErrShortWrite) {
+		t.Errorf("Write(abc) = (%d, %v), want (2, %v)", n, err, io.ErrShortWrite)
+	}
+	if n, err := w.Write([]byte("d")); n != 0 || !errors.Is(err, io.ErrShortWrite) {
+		t.Errorf("Write(d) = (%d, %v), want (0, %v)", n, err, io.ErrShortWrite)
+	}
+	if calls != 1 || !errors.Is(w.err, io.ErrShortWrite) {
+		t.Errorf("wrapped writer called %d times, stored error %v; want 1 call and %v", calls, w.err, io.ErrShortWrite)
+	}
+}
+
+// TestWriteJSONShortWrite checks that writeJSON reports a short write and
+// writes the value and its newline in one call.
+func TestWriteJSONShortWrite(t *testing.T) {
+	calls := 0
+	err := writeJSON(outputWriterFunc(func(p []byte) (int, error) {
+		calls++
+		return len(p) - 1, nil
+	}), map[string]int{"a": 1})
+	if !errors.Is(err, io.ErrShortWrite) || calls != 1 {
+		t.Fatalf("err %v after %d writes, want %v after 1", err, calls, io.ErrShortWrite)
+	}
+	var out bytes.Buffer
+	if err := writeJSON(&out, map[string]int{"a": 1}); err != nil || out.String() != "{\"a\":1}\n" {
+		t.Fatalf("output %q, err %v", out.String(), err)
 	}
 }
 

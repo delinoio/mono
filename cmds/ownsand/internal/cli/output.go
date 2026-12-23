@@ -99,14 +99,25 @@ func plainRune(r rune) bool {
 
 var jsonOpts = protojson.MarshalOptions{UseProtoNames: true}
 
+// writeAll writes b to w in one call and returns the write error. A writer
+// that takes fewer bytes than given without an error did not write the result,
+// so writeAll reports io.ErrShortWrite for it, as io.Writer requires of a
+// writer and as io.Copy does.
+func writeAll(w io.Writer, b []byte) error {
+	n, err := w.Write(b)
+	if err == nil && n < len(b) {
+		return io.ErrShortWrite
+	}
+	return err
+}
+
 // writeJSON writes one JSON value and a newline.
 func writeJSON(w io.Writer, v any) error {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(w, "%s\n", b)
-	return err
+	return writeAll(w, append(b, '\n'))
 }
 
 // protoValue returns m as a generic JSON value. Numbers stay json.Number so
@@ -133,8 +144,7 @@ func (a *app) printMessage(m proto.Message) error {
 		if err != nil {
 			return err
 		}
-		_, err = fmt.Fprintf(a.env.Stdout, "%s\n", b)
-		return err
+		return writeAll(a.env.Stdout, append(b, '\n'))
 	}
 	return a.printFields(a.env.Stdout, m)
 }
@@ -149,7 +159,8 @@ func (a *app) printFields(w io.Writer, m proto.Message) error {
 	flatten("", v, &lines)
 	sort.SliceStable(lines, func(i, j int) bool { return lines[i][0] < lines[j][0] })
 	for _, l := range lines {
-		if _, err := fmt.Fprintf(w, "%s: %s\n", a.paint(ansiCyan, safeText(l[0])), safeText(l[1])); err != nil {
+		line := fmt.Sprintf("%s: %s\n", a.paint(ansiCyan, safeText(l[0])), safeText(l[1]))
+		if err := writeAll(w, []byte(line)); err != nil {
 			return err
 		}
 	}
@@ -158,6 +169,7 @@ func (a *app) printFields(w io.Writer, m proto.Message) error {
 
 // stickyWriter wraps a writer for a sequence of writes whose error is checked
 // once at the end: it remembers the first error and drops every later write.
+// A short write without an error counts as a failed write (io.ErrShortWrite).
 type stickyWriter struct {
 	w   io.Writer
 	err error
@@ -168,15 +180,11 @@ func (s *stickyWriter) Write(p []byte) (int, error) {
 		return 0, s.err
 	}
 	n, err := s.w.Write(p)
+	if err == nil && n < len(p) {
+		err = io.ErrShortWrite
+	}
 	s.err = err
 	return n, err
-}
-
-// fail records err as the first error unless one is already held.
-func (s *stickyWriter) fail(err error) {
-	if s.err == nil {
-		s.err = err
-	}
 }
 
 func flatten(prefix string, v any, out *[][2]string) {
