@@ -24,7 +24,10 @@ import {
 import { CredentialService } from "@delino/sandcrew-protos/v1/credential_pb";
 import { NotificationService } from "@delino/sandcrew-protos/v1/notification_pb";
 import { OrganizationService } from "@delino/sandcrew-protos/v1/organization_pb";
-import { SessionService } from "@delino/sandcrew-protos/v1/session_pb";
+import {
+  SessionService,
+  TranscriptEventSchema,
+} from "@delino/sandcrew-protos/v1/session_pb";
 import { expect, rs, test } from "@rstest/core";
 import { createMockTransport, MOCK_IDS, MOCK_USER } from "./mock-api.ts";
 
@@ -287,6 +290,33 @@ test("rejects negative page sizes in shared lists and the transcript pager", asy
   const tail = await sessions.listSessionEvents({ ...target, afterSequence });
   expect(tail.events).toHaveLength(1);
   expect(tail.nextSequence).toBe(0n);
+});
+
+test("seeds every transcript event kind in the designated active session", async () => {
+  const client = createClient(SessionService, createMockTransport());
+  const target = {
+    organizationId: MOCK_IDS.acme,
+    sessionId: MOCK_IDS.activeSession,
+  };
+  // Read every page: a small page size proves the fixture does not rely on
+  // the first page alone.
+  const seeded: string[] = [];
+  let afterSequence = 0n;
+  for (;;) {
+    const page = await client.listSessionEvents({
+      ...target,
+      afterSequence,
+      pageSize: 10,
+    });
+    for (const { event } of page.events) seeded.push(event.case ?? "");
+    if (page.nextSequence === 0n) break;
+    afterSequence = page.nextSequence;
+  }
+  const supported = TranscriptEventSchema.oneofs
+    .find((oneof) => oneof.name === "event")!
+    .fields.map((field) => field.localName);
+  expect(supported.length).toBeGreaterThan(0);
+  expect([...new Set(seeded)].sort()).toEqual([...supported].sort());
 });
 
 test("resolves mock startup options before the first turn", async () => {

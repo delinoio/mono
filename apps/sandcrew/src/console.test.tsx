@@ -3032,6 +3032,16 @@ describe("chat view", () => {
       }),
     ).toBeTruthy();
     expect(within(transcript).getByText("Turn ended")).toBeTruthy();
+    // The seeded input rejection and agent exit render as notices, and the
+    // chat stays live with its pending permission.
+    expect(
+      within(transcript).getByText(
+        "The agent did not accept an input: no active turn",
+      ),
+    ).toBeTruthy();
+    expect(
+      within(transcript).getByText("The agent exited with the code 0."),
+    ).toBeTruthy();
     expect(within(transcript).getByText(/Ask before tools run/)).toBeTruthy();
     const tool = within(transcript).getByRole("article", {
       name: "Tool call: go test ./...",

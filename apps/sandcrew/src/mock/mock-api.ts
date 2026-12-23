@@ -861,6 +861,15 @@ export function createMockTransport(
     },
   });
 
+  const agentReady = (agentSessionId: string): EventInit => ({
+    case: "agentReady",
+    value: {
+      agentSessionId,
+      agentName: "claude-code",
+      agentReportedVersion: "2.1.0",
+    },
+  });
+
   const seededPermission = create(PermissionRequestSchema, {
     permissionRequestId: "perm-2",
     toolCallId: "tool-3",
@@ -903,6 +912,7 @@ export function createMockTransport(
     },
     [
       hello(AgentVendor.CLAUDE_CODE, GuestOs.LINUX),
+      agentReady("claude-session-1"),
       {
         case: "modeChanged",
         value: {
@@ -1155,6 +1165,26 @@ export function createMockTransport(
       },
       { case: "turnEnded", value: { stopReason: StopReason.END_TURN } },
       { case: "sessionState", value: { state: AgentActivity.IDLE } },
+      // The designated complete transcript covers every event kind of the
+      // transcript oneof, so the three kinds that the other seeds and the
+      // mock flows produce only elsewhere appear here too. A cancel with no
+      // active turn is rejected, the first bridge process then exits (as it
+      // does for a pause) and a second one starts and reaches the ready
+      // state. None of these events changes the derived state: the activity,
+      // the pending permission and the composer follow the later events.
+      {
+        case: "inputRejected",
+        value: {
+          inputId: "input-2",
+          reason: InputRejectionReason.NO_ACTIVE_TURN,
+        },
+      },
+      {
+        case: "agentExited",
+        value: { result: { case: "exitCode", value: 0 }, exitCodeUnsigned: 0 },
+      },
+      hello(AgentVendor.CLAUDE_CODE, GuestOs.LINUX),
+      agentReady("claude-session-2"),
       {
         case: "modeChanged",
         value: {
