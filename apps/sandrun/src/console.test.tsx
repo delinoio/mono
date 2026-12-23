@@ -7088,7 +7088,7 @@ describe("runner profiles", () => {
       expect(state.profileTokens).toEqual(["", MOCK_IDS.linuxProfile]),
     );
 
-    await act(() => refreshRunnerProfiles(client));
+    await act(() => refreshRunnerProfiles(client, transport, MOCK_IDS.acme));
 
     expect(state.profileContinuationAborted).toBe(true);
     const list = await screen.findByRole("list", { name: "Runner profiles" });

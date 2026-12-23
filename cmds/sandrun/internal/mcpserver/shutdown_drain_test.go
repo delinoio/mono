@@ -5,6 +5,9 @@ package mcpserver
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -21,6 +24,16 @@ import (
 	"github.com/delinoio/mono/go/sandrun/sandruntest"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
+)
+
+// shutdownMode is the way a test ends the MCP connection.
+type shutdownMode string
+
+const (
+	// shutdownStdinEOF closes the client, as the end of standard input does.
+	shutdownStdinEOF shutdownMode = "stdin EOF"
+	// shutdownInterrupt cancels the Run context, as the first interrupt does.
+	shutdownInterrupt shutdownMode = "interrupt"
 )
 
 // syncLockSuffix is the guest sync lock directory next to the workspace path.
@@ -154,24 +167,62 @@ func (f *shutdownFixture) session() string {
 
 // shutdown ends the MCP connection the way the process does: stdin EOF (the
 // client closes) or the first interrupt (the Run context ends).
-func (f *shutdownFixture) shutdown(mode string) {
+func (f *shutdownFixture) shutdown(mode shutdownMode) {
 	f.t.Helper()
 	switch mode {
-	case "stdin EOF":
+	case shutdownStdinEOF:
 		f.client.Close()
-	case "interrupt":
+	case shutdownInterrupt:
 		f.cancelRun()
 	default:
 		f.t.Fatalf("unknown shutdown mode %q", mode)
 	}
 }
 
-func (f *shutdownFixture) waitRun(limit time.Duration) {
+// waitRun waits for Run to return and checks its result against the permitted
+// results of the shutdown mode.
+func (f *shutdownFixture) waitRun(mode shutdownMode, limit time.Duration) {
 	f.t.Helper()
 	select {
-	case <-f.runDone:
+	case err := <-f.runDone:
+		if !runResultAllowed(mode, err) {
+			f.t.Errorf("Run after %s = %v, want %s", mode, err, mode.allowedRunResult())
+		}
 	case <-time.After(limit):
 		f.t.Fatalf("Run did not return within %v", limit)
+	}
+}
+
+// allowedRunResult describes the Run results that mode permits.
+func (m shutdownMode) allowedRunResult() string {
+	switch m {
+	case shutdownStdinEOF:
+		return "nil or io.EOF"
+	case shutdownInterrupt:
+		return "nil or a context cancellation error"
+	default:
+		return "no result for an unknown shutdown mode"
+	}
+}
+
+// runResultAllowed reports whether err is a result that Run may return after
+// the shutdown of the given mode. It mirrors the result handling of the sandrun
+// mcp command in cmds/sandrun/internal/cli/mcp.go, which treats nil and io.EOF
+// as a normal end and returns every other error while the caller context is
+// live: an end of standard input must therefore return nil or io.EOF only.
+func runResultAllowed(mode shutdownMode, err error) bool {
+	if err == nil {
+		return true
+	}
+	switch mode {
+	case shutdownStdinEOF:
+		return errors.Is(err, io.EOF)
+	case shutdownInterrupt:
+		// The SDK reports the canceled Run context as a new error value whose
+		// text is the context error, so errors.Is does not match it.
+		return errors.Is(err, context.Canceled) || err.Error() == context.Canceled.Error()
+	default:
+		return false
 	}
 }
 
@@ -179,8 +230,8 @@ func (f *shutdownFixture) waitRun(limit time.Duration) {
 // canceled sync released its guest lock, so a later unforced sync of the same
 // session succeeds instead of failing with ErrSyncLocked.
 func TestRunDrainsSyncBeforeReturning(t *testing.T) {
-	for _, mode := range []string{"stdin EOF", "interrupt"} {
-		t.Run(mode, func(t *testing.T) {
+	for _, mode := range []shutdownMode{shutdownStdinEOF, shutdownInterrupt} {
+		t.Run(string(mode), func(t *testing.T) {
 			repo := newTransferRepo(t)
 			if err := os.WriteFile(filepath.Join(repo, "main.c"), []byte("int main(){}"), 0o644); err != nil {
 				t.Fatal(err)
@@ -193,7 +244,7 @@ func TestRunDrainsSyncBeforeReturning(t *testing.T) {
 			}
 
 			f.shutdown(mode)
-			f.waitRun(10 * time.Second)
+			f.waitRun(mode, 10*time.Second)
 
 			if _, err := os.Stat(f.ws + syncLockSuffix); !os.IsNotExist(err) {
 				t.Fatalf("Run returned with the guest sync lock still held: %v", err)
@@ -209,8 +260,8 @@ func TestRunDrainsSyncBeforeReturning(t *testing.T) {
 // TestRunDrainsDownloadStagingCleanup checks that Run returns only after a
 // canceled download removed its local staging directory and its guest archive.
 func TestRunDrainsDownloadStagingCleanup(t *testing.T) {
-	for _, mode := range []string{"stdin EOF", "interrupt"} {
-		t.Run(mode, func(t *testing.T) {
+	for _, mode := range []shutdownMode{shutdownStdinEOF, shutdownInterrupt} {
+		t.Run(string(mode), func(t *testing.T) {
 			dest := t.TempDir()
 			f := newShutdownFixture(t, Config{WorkDir: dest}, sandrunv1connect.DevSessionServiceReadDevSessionFileProcedure)
 			id := f.session()
@@ -227,7 +278,7 @@ func TestRunDrainsDownloadStagingCleanup(t *testing.T) {
 			}
 
 			f.shutdown(mode)
-			f.waitRun(10 * time.Second)
+			f.waitRun(mode, 10*time.Second)
 
 			if left, _ := filepath.Glob(filepath.Join(dest, ".sandrun-download-*")); len(left) != 0 {
 				t.Errorf("Run returned with local staging left: %v", left)
@@ -266,11 +317,19 @@ func TestRunDrainDeadlineBoundsShutdown(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	<-started
+	// Admission can succeed without dispatching the worker; fail at this
+	// checkpoint instead of hanging before the shutdown timing starts.
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("transfer worker did not start before shutdown")
+	case <-t.Context().Done():
+		t.Fatal("test ended before the transfer worker started")
+	}
 
 	begin := time.Now()
-	f.shutdown("stdin EOF")
-	f.waitRun(10 * time.Second)
+	f.shutdown(shutdownStdinEOF)
+	f.waitRun(shutdownStdinEOF, 10*time.Second)
 	elapsed := time.Since(begin)
 	if elapsed < drainTimeout {
 		t.Errorf("Run returned after %v, before the drain timeout %v, with a worker still running", elapsed, drainTimeout)
@@ -301,22 +360,34 @@ func TestRunDrainDeadlineBoundsShutdown(t *testing.T) {
 func TestRunDoesNotWaitWithoutTransfers(t *testing.T) {
 	f := newShutdownFixture(t, Config{drainTimeout: time.Minute}, sandrunv1connect.DevSessionServiceGetDevSessionProcedure)
 	begin := time.Now()
-	f.shutdown("stdin EOF")
-	f.waitRun(10 * time.Second)
+	f.shutdown(shutdownStdinEOF)
+	f.waitRun(shutdownStdinEOF, 10*time.Second)
 	if elapsed := time.Since(begin); elapsed > 5*time.Second {
 		t.Errorf("Run took %v without active transfers", elapsed)
 	}
 }
 
 // TestCanceledToolWaitKeepsTransferRunning checks that the cancellation of one
-// tool call ends its wait only: the sync keeps running, stays queryable by ID
-// and completes.
+// tool call ends its wait only: the original server wait ends while the sync
+// stays gated, then the sync keeps running, stays queryable by ID and
+// completes.
 func TestCanceledToolWaitKeepsTransferRunning(t *testing.T) {
 	repo := newTransferRepo(t)
 	if err := os.WriteFile(filepath.Join(repo, "main.c"), []byte("int main(){}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	f := newShutdownFixture(t, Config{WorkDir: repo}, sandrunv1connect.DevSessionServiceWriteDevSessionFileProcedure)
+	// The SDK client returns its own context error without waiting for the
+	// server handler, so the client result alone does not prove that the
+	// original server wait ended. The hook reports each wait end. The
+	// channel holds one signal, and the first one belongs to the sync call:
+	// the transfer_status polls start after the test has read it.
+	waitEnded := make(chan struct{}, 1)
+	f := newShutdownFixture(t, Config{WorkDir: repo, afterTransferWait: func() {
+		select {
+		case waitEnded <- struct{}{}:
+		default:
+		}
+	}}, sandrunv1connect.DevSessionServiceWriteDevSessionFileProcedure)
 	id := f.session()
 
 	// The call waits for the end of the sync, then the client cancels it.
@@ -340,6 +411,13 @@ func TestCanceledToolWaitKeepsTransferRunning(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the canceled sync call did not return")
+	}
+	// The gate is still closed, so only the cancellation can end the wait of
+	// the original handler. A handler that waits for the worker fails here.
+	select {
+	case <-waitEnded:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the server wait of the canceled sync call did not end while the transfer was gated")
 	}
 
 	f.server.mu.Lock()
@@ -386,4 +464,35 @@ func (b *syncBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
+}
+
+// TestRunResultAllowed checks the classification that waitRun applies, so that
+// an unexpected Run error is rejected even when the cleanup assertions pass.
+func TestRunResultAllowed(t *testing.T) {
+	unexpected := errors.New("transport broke")
+	for _, tc := range []struct {
+		name string
+		mode shutdownMode
+		err  error
+		want bool
+	}{
+		{"EOF with no error", shutdownStdinEOF, nil, true},
+		{"EOF with io.EOF", shutdownStdinEOF, io.EOF, true},
+		{"EOF with wrapped io.EOF", shutdownStdinEOF, fmt.Errorf("read: %w", io.EOF), true},
+		{"EOF with an unexpected error", shutdownStdinEOF, unexpected, false},
+		{"EOF with a context cancellation", shutdownStdinEOF, context.Canceled, false},
+		{"interrupt with no error", shutdownInterrupt, nil, true},
+		{"interrupt with context.Canceled", shutdownInterrupt, context.Canceled, true},
+		{"interrupt with the SDK cancellation error", shutdownInterrupt, errors.New("context canceled"), true},
+		{"interrupt with an unexpected error", shutdownInterrupt, unexpected, false},
+		{"interrupt with io.EOF", shutdownInterrupt, io.EOF, false},
+		{"unknown mode with no error", shutdownMode("other"), nil, true},
+		{"unknown mode with an error", shutdownMode("other"), unexpected, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := runResultAllowed(tc.mode, tc.err); got != tc.want {
+				t.Errorf("runResultAllowed(%q, %v) = %v, want %v", tc.mode, tc.err, got, tc.want)
+			}
+		})
+	}
 }

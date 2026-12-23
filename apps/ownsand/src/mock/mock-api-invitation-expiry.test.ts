@@ -1,15 +1,68 @@
 // SPDX-License-Identifier: Apache-2.0
-import { Code, ConnectError, createClient } from "@connectrpc/connect";
+import {
+  Code,
+  ConnectError,
+  createClient,
+  type Interceptor,
+} from "@connectrpc/connect";
 import { afterEach, describe, expect, rs, test } from "@rstest/core";
 import { InvitationState, Role } from "@delino/ownsand-protos/v1/common_pb";
-import { MemberService } from "@delino/ownsand-protos/v1/member_pb";
+import {
+  type CreateInvitationResponse,
+  type Invitation,
+  MemberService,
+} from "@delino/ownsand-protos/v1/member_pb";
 import { OrganizationService } from "@delino/ownsand-protos/v1/organization_pb";
+import * as connectActual from "@connectrpc/connect" with {
+  rstest: "importActual",
+};
 import {
   createMockTransport,
   createMockTransportFactory,
   MOCK_IDS,
   MOCK_INVITATION_SECRET,
 } from "./mock-api.ts";
+
+// The mock keeps every invitation it creates as one object in its store and
+// returns that same object from CreateInvitation. A client receives only a
+// decoded copy, so the public API cannot show a stored state that no list or
+// accept call reveals. This partial mock of the Connect module wraps
+// createRouterTransport with a read-only server interceptor that remembers the
+// stored object of each CreateInvitation response. A test reads its `state` to
+// check what the mock stored, for example that cleanup keeps ACCEPTED.
+// Scope: this file only (Rstest mocks are per test file). Remove it when the
+// mock exposes its stored invitations to tests directly.
+const storedInvitations = rs.hoisted(() => new Map<string, Invitation>());
+
+rs.mock("@connectrpc/connect", () => {
+  const actual = connectActual;
+  const observeCreatedInvitations: Interceptor = (next) => async (req) => {
+    const res = await next(req);
+    if (req.method.name === "CreateInvitation" && !res.stream) {
+      const { invitation } = res.message as CreateInvitationResponse;
+      if (invitation !== undefined) {
+        storedInvitations.set(invitation.invitationId, invitation);
+      }
+    }
+    return res;
+  };
+  return {
+    ...actual,
+    createRouterTransport: (
+      ...[routes, options]: Parameters<typeof actual.createRouterTransport>
+    ) =>
+      actual.createRouterTransport(routes, {
+        ...options,
+        router: {
+          ...options?.router,
+          interceptors: [
+            ...(options?.router?.interceptors ?? []),
+            observeCreatedInvitations,
+          ],
+        },
+      }),
+  };
+});
 
 const T0 = Date.UTC(2026, 0, 1, 12, 0, 0);
 /** The seeded Contoso invitation expires 24 hours after the transport starts. */
@@ -34,6 +87,7 @@ describe("mock invitation expiry", () => {
   const start = () => {
     rs.useFakeTimers({ toFake: ["Date"] });
     rs.setSystemTime(T0);
+    storedInvitations.clear();
     const transportFor = createMockTransportFactory();
     const transport = transportFor();
     return {
@@ -263,9 +317,14 @@ describe("mock invitation expiry", () => {
       const used = await creator.createInvitation(invitationRequest);
       const revoked = await creator.createInvitation(invitationRequest);
       const control = await owner.createInvitation(invitationRequest);
+      // The stored object of the `used` invitation, as the mock keeps it.
+      const stored = storedInvitations.get(used.invitation!.invitationId);
+      expect(stored).toBeDefined();
+      expect(stored!.state).toBe(InvitationState.PENDING);
       await invitee.acceptInvitation({
         invitationSecret: used.invitationSecret,
       });
+      expect(stored!.state).toBe(InvitationState.ACCEPTED);
       await owner.revokeInvitation({
         organizationId,
         invitationId: revoked.invitation!.invitationId,
@@ -289,6 +348,9 @@ describe("mock invitation expiry", () => {
         await creator.removeMember(memberRequest);
       }
       expect(await list()).toEqual([control.invitation?.invitationId]);
+      // Cleanup keeps an accepted invitation accepted, even when the creator
+      // leaves before its expiry.
+      expect(stored!.state).toBe(InvitationState.ACCEPTED);
 
       rs.setSystemTime(T0 + CREATED_TTL_MS - 1);
       expect(await list()).toEqual([

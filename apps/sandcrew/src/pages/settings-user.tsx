@@ -22,7 +22,7 @@ import {
 } from "delino-ui/segmented-control";
 import { TextField } from "delino-ui/text-field";
 import { toast } from "delino-ui/toast";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { invalidateServices } from "../api.ts";
 import { VendorCredentialSection } from "../components/credentials.tsx";
 import { useOrg } from "../components/shell.tsx";
@@ -48,6 +48,7 @@ import {
   browserPushEnvironment,
   pushSupport,
   subscribeToPush,
+  subscribeToPushSupport,
 } from "../web-push.ts";
 
 /** The largest session secret value, in bytes. */
@@ -341,7 +342,12 @@ function NotificationsSection({
   const latestT = useLatestTranslate();
   const queryClient = useQueryClient();
   const [env] = useState(() => pushEnvironment ?? browserPushEnvironment());
-  const support = pushSupport(env);
+  // Re-read the permission when the user changes it in the browser settings
+  // while this page is open.
+  const support = useSyncExternalStore(
+    (onChange) => subscribeToPushSupport(env, onChange),
+    () => pushSupport(env),
+  );
   const subscriptions = usePushSubscriptions();
   const refresh = () => invalidateServices(queryClient, NotificationService);
   const register = useMutation(

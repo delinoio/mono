@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -347,17 +348,25 @@ func TestAwaitRefreshRotationStopsAfterPollOnCancel(t *testing.T) {
 			err     error
 		}
 		done := make(chan rotationResult, 1)
-		polls := 0
+		// canceled is set before cancel() so that a load after cancellation is
+		// reported and ends the waiter instead of leaving a runnable goroutine
+		// that keeps the synctest bubble from becoming idle.
+		var canceled atomic.Bool
+		var polls atomic.Int32
+		errUnexpectedLoad := errors.New("unexpected load after cancellation")
 		go func() {
 			defer close(done)
 			rotated, err := awaitRefreshRotation(ctx, func(context.Context, time.Time) (*credstore.Credentials, error) {
-				polls++
-				if polls == 1 {
+				if canceled.Load() {
+					t.Errorf("waiter loaded credentials after cancellation (poll %d)", polls.Add(1))
+					return nil, errUnexpectedLoad
+				}
+				if polls.Add(1) == 1 {
 					close(firstPoll)
 				}
 				return nil, nil
-			}, func(*credstore.Credentials, error) (bool, error) {
-				return false, nil
+			}, func(_ *credstore.Credentials, err error) (bool, error) {
+				return false, err
 			})
 			done <- rotationResult{rotated: rotated, err: err}
 		}()
@@ -387,6 +396,7 @@ func TestAwaitRefreshRotationStopsAfterPollOnCancel(t *testing.T) {
 			t.Fatalf("context ended before cancellation: %v", err)
 		}
 
+		canceled.Store(true)
 		cancel()
 		synctest.Wait()
 		select {
@@ -397,8 +407,8 @@ func TestAwaitRefreshRotationStopsAfterPollOnCancel(t *testing.T) {
 		default:
 			t.Fatal("waiter did not return after cancellation before the next poll")
 		}
-		if polls != 1 {
-			t.Fatalf("waiter polled %d times, want 1", polls)
+		if got := polls.Load(); got != 1 {
+			t.Fatalf("waiter polled %d times, want 1", got)
 		}
 	})
 }
@@ -505,6 +515,48 @@ func TestAwaitRefreshRotationDropsLatePollResult(t *testing.T) {
 				if rotated != wantRotated || !errors.Is(err, tc.wantErr) || reads != wantReads {
 					t.Fatalf("rotation = %v, error = %v, reads = %d; want %v, %v, %d",
 						rotated, err, reads, wantRotated, tc.wantErr, wantReads)
+				}
+			})
+		})
+	}
+}
+
+// unpublishedDeadlineContext reports an elapsed absolute deadline while Err is
+// still nil and Done never closes, like a context whose timer has not run yet.
+type unpublishedDeadlineContext struct {
+	context.Context
+	deadline time.Time
+}
+
+func (c unpublishedDeadlineContext) Deadline() (time.Time, bool) { return c.deadline, true }
+func (c unpublishedDeadlineContext) Err() error                  { return nil }
+func (c unpublishedDeadlineContext) Done() <-chan struct{}       { return nil }
+
+func TestAwaitRefreshRotationDiscardsReadAfterUnpublishedCallerDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		stored  *credstore.Credentials
+		readErr error
+	}{
+		{"newer rotation", &credstore.Credentials{RefreshToken: "new"}, nil},
+		{"read error", nil, errors.New("credential file sharing violation")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				callerDeadline := time.Now().Add(refreshAdoptPoll + refreshAdoptPoll/2)
+				ctx := unpublishedDeadlineContext{Context: t.Context(), deadline: callerDeadline}
+				rotated, err := awaitRefreshRotation(ctx,
+					func(context.Context, time.Time) (*credstore.Credentials, error) {
+						time.Sleep(time.Until(callerDeadline) + time.Millisecond)
+						return tc.stored, tc.readErr
+					},
+					func(*credstore.Credentials, error) (bool, error) {
+						t.Fatal("adopted a read that returned after the caller deadline")
+						return false, nil
+					},
+				)
+				if rotated || !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("rotation = %v, error = %v, want false and context.DeadlineExceeded", rotated, err)
 				}
 			})
 		})

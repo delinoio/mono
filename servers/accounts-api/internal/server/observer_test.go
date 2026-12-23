@@ -1786,6 +1786,13 @@ func (c *closeCheckpoint) wait(t *testing.T) {
 // serveObservedClosing is serveObservedOn that also returns a checkpoint for the
 // completed close hook. A non-nil holdClose delays the real hook of a closing
 // connection until it is closed, to prove that an assertion waits for the hook.
+//
+// The cleanup of the fixture closes the server, waits for the listener loop and
+// then joins every handler call. http.Server.Close closes the connections but
+// does not wait for the handlers, and a handler reports a failure through
+// t.Errorf, which panics once the test has completed. t.Cleanup functions run
+// last in, first out, so a release that a test registers after it called this
+// function runs before the join and can still unblock a handler.
 func serveObservedClosing(t *testing.T, handler http.HandlerFunc, configure func(*http.Server), wrap func(net.Listener) net.Listener, holdClose <-chan struct{}) (string, *lockedBuffer, *closeCheckpoint) {
 	t.Helper()
 	logs := &lockedBuffer{}
@@ -1795,8 +1802,14 @@ func serveObservedClosing(t *testing.T, handler http.HandlerFunc, configure func
 		t.Fatalf("listen: %v", err)
 	}
 	checkpoint := &closeCheckpoint{closed: make(chan net.Conn, 16)}
+	var handlers sync.WaitGroup
+	logged := logRequests(logger, handler)
 	srv := &http.Server{
-		Handler:     logRequests(logger, handler),
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			handlers.Add(1)
+			defer handlers.Done()
+			logged.ServeHTTP(w, r)
+		}),
 		ConnContext: ConnContext,
 		ConnState: func(c net.Conn, state http.ConnState) {
 			if state == http.StateClosed && holdClose != nil {
@@ -1827,8 +1840,71 @@ func serveObservedClosing(t *testing.T, handler http.HandlerFunc, configure func
 	t.Cleanup(func() {
 		_ = srv.Close()
 		<-done
+		joinFixtureHandlers(t, &handlers)
 	})
 	return listener.Addr().String(), logs, checkpoint
+}
+
+// fixtureHandlerJoinTimeout bounds how long the cleanup of a fixture server
+// waits for its handlers, so that a handler that never returns fails the test
+// with a diagnostic instead of hanging it.
+const fixtureHandlerJoinTimeout = 5 * time.Second
+
+// joinFixtureHandlers blocks until every handler call that handlers counts has
+// returned, so that none of them can report through t after its test ended.
+func joinFixtureHandlers(t *testing.T, handlers *sync.WaitGroup) {
+	t.Helper()
+	joined := make(chan struct{})
+	go func() {
+		defer close(joined)
+		handlers.Wait()
+	}()
+	timer := time.NewTimer(fixtureHandlerJoinTimeout)
+	defer timer.Stop()
+	select {
+	case <-joined:
+	case <-timer.C:
+		// A handler that never returns is a fixture defect. The goroutine
+		// above ends when that handler returns.
+		t.Errorf("a fixture handler did not return within %v after the server closed", fixtureHandlerJoinTimeout)
+	}
+}
+
+// TestFixtureTeardownJoinsHandlersThatOutliveTheConnection proves that the
+// cleanup of serveObservedClosing waits for a handler that is still completing
+// a write after the server closed its connection.
+func TestFixtureTeardownJoinsHandlersThatOutliveTheConnection(t *testing.T) {
+	t.Parallel()
+	const finishDelay = 100 * time.Millisecond
+	var finished atomic.Bool
+	t.Run("handler outlives the close", func(t *testing.T) {
+		started := make(chan struct{})
+		addr, _, _ := serveObservedClosing(t, func(w http.ResponseWriter, r *http.Request) {
+			close(started)
+			// The server closing the connection cancels the request
+			// context. The handler then keeps running, as one that is
+			// completing a write does, and reports its end late.
+			<-r.Context().Done()
+			time.Sleep(finishDelay)
+			finished.Store(true)
+		}, nil, nil, nil)
+		conn, err := net.Dial("tcp", addr)
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		defer conn.Close()
+		if _, err := io.WriteString(conn, "GET / HTTP/1.1\r\nHost: x\r\n\r\n"); err != nil {
+			t.Fatalf("write request: %v", err)
+		}
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the handler did not start")
+		}
+	})
+	if !finished.Load() {
+		t.Fatal("t.Run returned while the handler was still running")
+	}
 }
 
 // readBoundary selects how the next keep-alive read of a connection is cut.

@@ -253,7 +253,7 @@ func (a *app) logtoTokenSource(st credstore.Store, creds *credstore.Credentials)
 			if tok.RefreshToken != "" {
 				next.RefreshToken = tok.RefreshToken
 			}
-			switch err := st.SaveIfCurrent(creds.SessionID, sent, &next); {
+			switch err := a.publish(st, creds.SessionID, sent, &next); {
 			case err == nil:
 				creds = &next
 				a.logger.Debug("SandRun refreshed the Logto access token")
@@ -276,6 +276,16 @@ func (a *app) logtoTokenSource(st credstore.Store, creds *credstore.Credentials)
 	}, nil
 }
 
+// publish stores a refresh result when the store still holds the generation
+// that the refresh used. A refresh that the MCP server has abandoned keeps its
+// result here, so the server counts the call as a publication that its
+// shutdown waits for. The Logto server has already rotated the refresh token,
+// and this result can be the only copy of the new one.
+func (a *app) publish(st credstore.Store, sessionID, sent string, next *credstore.Credentials) error {
+	defer a.publications.begin()()
+	return st.SaveIfCurrent(sessionID, sent, next)
+}
+
 // loadForRequest reloads the stored credentials for a request in flight. The
 // wait for the store lock and the retries of a sharing violation end at the
 // caller's deadline or the store wait limit, whichever comes first, and a
@@ -290,6 +300,19 @@ func requestLoadDeadline(ctx context.Context, now time.Time) time.Time {
 		deadline = d
 	}
 	return deadline
+}
+
+// callerEnded returns the context error of a caller that has ended. It also
+// treats an elapsed absolute deadline as ended while ctx.Err is still nil,
+// because the context timer publishes the error some time after the deadline.
+func callerEnded(ctx context.Context, now time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if d, ok := ctx.Deadline(); ok && !now.Before(d) {
+		return context.DeadlineExceeded
+	}
+	return nil
 }
 
 func awaitRefreshRotation(
@@ -308,7 +331,7 @@ func awaitRefreshRotation(
 		case <-expiry.C:
 		case <-tick.C:
 		}
-		if err := ctx.Err(); err != nil {
+		if err := callerEnded(ctx, time.Now()); err != nil {
 			return false, fmt.Errorf("wait for the rotated Logto refresh token: %w", err)
 		}
 		retryDeadline := deadline
@@ -317,7 +340,9 @@ func awaitRefreshRotation(
 			retryDeadline = time.Time{}
 		}
 		stored, err := load(ctx, retryDeadline)
-		if ctxErr := ctx.Err(); ctxErr != nil {
+		// A read that returns after the caller deadline is discarded, even
+		// when its read error or the context timer has not published yet.
+		if ctxErr := callerEnded(ctx, time.Now()); ctxErr != nil {
 			return false, fmt.Errorf("wait for the rotated Logto refresh token: %w", ctxErr)
 		}
 		// Discard a successful late poll and let the expiry path read the

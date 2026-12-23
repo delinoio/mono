@@ -4,6 +4,7 @@ package gateway
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
@@ -111,7 +112,8 @@ func launchShadow(r *http.Request, q native.Request, a keys.Access, cfg settings
 		r.Context().Err() != nil || q.Path != chatEndpoint || q.Method != http.MethodPost || q.Tools || q.Images {
 		return
 	}
-	src := cfg.Aliases[q.Model]
+	source := cmp.Or(q.Model, cfg.DefaultAlias)
+	src := cfg.Aliases[source]
 	if len(src.Routes) == 0 {
 		return
 	}
@@ -119,7 +121,7 @@ func launchShadow(r *http.Request, q native.Request, a keys.Access, cfg settings
 	if err != nil {
 		return
 	}
-	sample := shadowSample{workspace: a.Workspace, key: a.KeyID, child: a.EphemeralID, source: q.Model, target: cfg.ShadowAlias, bucket: int(draw.Int64()),
+	sample := shadowSample{workspace: a.Workspace, key: a.KeyID, child: a.EphemeralID, source: source, target: cfg.ShadowAlias, bucket: int(draw.Int64()),
 		mock: cfg.Providers[src.Routes[0].Provider].Mock, localOnly: src.LocalOnly}
 	ctx := context.WithValue(context.Background(), shadowKey{}, sample)
 	if !shadowAllowed(ctx, cfg, a, cfg.ShadowAlias) {
