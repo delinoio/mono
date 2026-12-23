@@ -52,7 +52,7 @@ export interface FakeAgentPeer {
   endSession(reason: number): void;
   /** Closes the channel without a session-end frame. */
   fail(): void;
-  /** Emits a data channel error before the close event. */
+  /** Emits a data channel error, then closes the channel (once). */
   failWithError(): void;
 }
 
@@ -162,7 +162,7 @@ class FakeChannel
     this.label = label;
   }
 
-  send(data: Uint8Array): void {
+  send(data: Uint8Array<ArrayBuffer>): void {
     if (this.readyState !== "open") throw new Error("channel not open");
     this.sendAttempts++;
     if (this.sendError !== undefined) throw this.sendError;
@@ -287,7 +287,12 @@ export function fakeWebRtc(
           queueMicrotask(() => queueMicrotask(() => channel.close()));
         },
         fail: () => channel.close(),
-        failWithError: () => channel.emit("error"),
+        failWithError: () => {
+          channel.emit("error");
+          // close() is idempotent, so an error listener that already closed the
+          // channel does not produce a second close event.
+          channel.close();
+        },
       };
       record.peers.push(peer);
       channel.onSend = (bytes) => {

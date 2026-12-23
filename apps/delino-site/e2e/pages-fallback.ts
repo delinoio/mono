@@ -70,7 +70,10 @@ export async function resolvePagesRequest(
       return answer(200, candidate);
     }
   }
-  for (let depth = segments.length - 1; depth >= 0; depth -= 1) {
+  // The directory of a directory URL is the requested directory itself, and
+  // the directory of a file URL is its parent.
+  const deepest = trailingSlash ? segments.length : segments.length - 1;
+  for (let depth = deepest; depth >= 0; depth -= 1) {
     const notFound = join(root, ...segments.slice(0, depth), "404.html");
     if (await isFile(notFound)) {
       return answer(404, notFound);

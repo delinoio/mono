@@ -51,6 +51,9 @@ type fakeServer struct {
 	// labels are the labels of the sandbox that GetSandbox and ListSandboxes
 	// return; a test sets them before it runs a command.
 	labels map[string]string
+	// listDeviceID is the device ID that ListSandboxes returns for its
+	// sandbox; a test sets it to put a value in a rendered list column.
+	listDeviceID string
 	// nextPageToken overrides the default list token when set before a command.
 	nextPageToken string
 	mu            sync.Mutex
@@ -83,6 +86,9 @@ type fakeServer struct {
 	// listOrgPageSizes are the page sizes of the ListOrganizations requests,
 	// in order.
 	listOrgPageSizes []int32
+	// createOrgNames are the names of the CreateOrganization requests, in
+	// order.
+	createOrgNames []string
 	// writeModes are the modes of the relay WriteFile finish requests, in
 	// order; writes counts every relay WriteFile request.
 	writeModes []uint32
@@ -198,6 +204,12 @@ func (f *fakeServer) callNames() []string {
 	return append([]string(nil), f.calls...)
 }
 
+func (f *fakeServer) createOrgNameList() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.createOrgNames...)
+}
+
 func (f *fakeServer) lastAuth() string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -217,6 +229,13 @@ func (h *fakeOrg) ListOrganizations(_ context.Context, r *connect.Request[ownsan
 	h.f.listOrgPageSizes = append(h.f.listOrgPageSizes, r.Msg.GetPageSize())
 	h.f.mu.Unlock()
 	return connect.NewResponse(&ownsandv1.ListOrganizationsResponse{Organizations: []*ownsandv1.Organization{{OrganizationId: h.f.org, Name: "acme", CallerRole: ownsandv1.Role_ROLE_OWNER}}}), nil
+}
+
+func (h *fakeOrg) CreateOrganization(_ context.Context, r *connect.Request[ownsandv1.CreateOrganizationRequest]) (*connect.Response[ownsandv1.CreateOrganizationResponse], error) {
+	h.f.mu.Lock()
+	h.f.createOrgNames = append(h.f.createOrgNames, r.Msg.GetName())
+	h.f.mu.Unlock()
+	return connect.NewResponse(&ownsandv1.CreateOrganizationResponse{Organization: &ownsandv1.Organization{OrganizationId: h.f.org, Name: r.Msg.GetName(), CallerRole: ownsandv1.Role_ROLE_OWNER}}), nil
 }
 
 func (h *fakeOrg) GetOrganization(_ context.Context, r *connect.Request[ownsandv1.GetOrganizationRequest]) (*connect.Response[ownsandv1.GetOrganizationResponse], error) {
@@ -342,7 +361,7 @@ func (h *fakeSandbox) ListSandboxes(_ context.Context, r *connect.Request[ownsan
 	h.f.listSandboxRequests = append(h.f.listSandboxRequests, proto.Clone(r.Msg).(*ownsandv1.ListSandboxesRequest))
 	h.f.mu.Unlock()
 	return connect.NewResponse(&ownsandv1.ListSandboxesResponse{
-		Sandboxes:     []*ownsandv1.Sandbox{{SandboxId: h.f.sb, OrganizationId: r.Msg.GetOrganizationId(), State: ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, CreateTime: timestamppb.Now(), Labels: h.f.labels}},
+		Sandboxes:     []*ownsandv1.Sandbox{{SandboxId: h.f.sb, OrganizationId: r.Msg.GetOrganizationId(), State: ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, DeviceId: h.f.listDeviceID, CreateTime: timestamppb.Now(), Labels: h.f.labels}},
 		NextPageToken: cmp.Or(h.f.nextPageToken, "next"),
 	}), nil
 }

@@ -122,7 +122,10 @@ func Estimate(body []byte, maxOutput int64, p Price) Quote {
 			}
 		}
 	}
-	for k, v := range request {
+	// A native Gemini countTokens request can wrap its input in
+	// generateContentRequest. Count those fields like top-level ones.
+	nested, _ := request["generateContentRequest"].(map[string]any)
+	count := func(k string, v any) {
 		switch k {
 		case "input", "prompt", "messages", "contents", "system", "systemInstruction", "system_instruction", "instructions", "query", "documents", "text", "instances", "Text":
 			scan(v, 0)
@@ -133,7 +136,7 @@ func Estimate(body []byte, maxOutput int64, p Price) Quote {
 			list, ok := v.([]any)
 			if !ok {
 				complete = false
-				continue
+				return
 			}
 			for _, entry := range list {
 				item, ok := entry.(map[string]any)
@@ -157,7 +160,7 @@ func Estimate(body []byte, maxOutput int64, p Price) Quote {
 			raw, err := json.Marshal(v)
 			if err != nil {
 				complete = false
-				continue
+				return
 			}
 			tools += int64(len(raw))
 		case "image", "images":
@@ -168,6 +171,11 @@ func Estimate(body []byte, maxOutput int64, p Price) Quote {
 			}
 		case "file", "audio", "video", "previous_response_id", "document", "cachedContent", "cached_content":
 			complete = false
+		}
+	}
+	for _, fields := range []map[string]any{request, nested} {
+		for k, v := range fields {
+			count(k, v)
 		}
 	}
 	for _, item := range []struct {

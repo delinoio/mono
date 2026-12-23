@@ -20,8 +20,8 @@ type activeImportKey struct {
 	commandID  string
 }
 
-// activeImports tracks the snapshot imports that importThenCreate has
-// assigned and still waits for. It is in memory only: an import never
+// activeImports tracks the snapshot imports that startSnapshotImport has
+// assigned and finishSnapshotImport still waits for. It is in memory only: an import never
 // outlives the channel it runs on, because the wait ends with the channel.
 // Each assignment is bound to the context that bounds the import wait, so an
 // assignment whose wait expired authorizes nothing even while the compensation

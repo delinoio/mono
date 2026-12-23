@@ -12,12 +12,13 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// isolatePGServiceEnv hides the ambient PostgreSQL service profile and TLS
-// root certificate from pgx. pgx reads PGSERVICE, PGSERVICEFILE and
-// PGSSLROOTCERT while it parses any URL, so a profile or a certificate path
-// that is missing or broken in the caller's environment would fail these
-// synthetic fixtures. pgx ignores an empty value. t.Setenv restores all three
-// variables when the test ends.
+// isolatePGServiceEnv hides the ambient PostgreSQL service profile, TLS root
+// certificate and port from pgx. pgx reads PGSERVICE, PGSERVICEFILE,
+// PGSSLROOTCERT and PGPORT while it parses any URL, so a profile, a
+// certificate path or a port list (for example PGPORT=5440,5441) in the
+// caller's environment would fail these synthetic single-host fixtures that
+// have no explicit port. pgx ignores an empty value. t.Setenv restores all
+// four variables when the test ends.
 // Not parallel: t.Setenv forbids t.Parallel, and this package is outside the
 // paralleltest list in .golangci.yml.
 func isolatePGServiceEnv(t *testing.T) {
@@ -25,6 +26,7 @@ func isolatePGServiceEnv(t *testing.T) {
 	t.Setenv("PGSERVICE", "")
 	t.Setenv("PGSERVICEFILE", "")
 	t.Setenv("PGSSLROOTCERT", "")
+	t.Setenv("PGPORT", "")
 }
 
 func TestChild(t *testing.T) {

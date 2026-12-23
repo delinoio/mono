@@ -3,9 +3,10 @@
 package billing
 
 import (
+	"context"
 	"fmt"
 	"net/http"
-	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -93,7 +94,16 @@ func TestAdjustmentBeforePurchaseMatchesGrantFirst(t *testing.T) {
 			}
 
 			data := purchase("txn_late", late, tc.kind, tc.cents)
-			for range 3 {
+			// The first payment creates the grant and must apply the queued refund
+			// in the same transaction. Check right after it: a later repeat
+			// delivery goes through the existing-grant path and could otherwise
+			// hide a skipped drain on the new-grant path.
+			deliverOK(paddle.EventTransactionCompleted, data)
+			f.wantLedger(late, tc.want...)
+			if f.pendingCount() != 0 || f.refundCount() != 2 {
+				t.Fatalf("after the first payment: pending %d, refunds %d, want 0 and 2", f.pendingCount(), f.refundCount())
+			}
+			for range 2 {
 				deliverOK(paddle.EventTransactionCompleted, data)
 			}
 			// Adjustments that follow the grant are no-ops.
@@ -171,6 +181,40 @@ func TestPendingAdjustmentWithoutGrantHasNoEffect(t *testing.T) {
 	}
 }
 
+// overlapDeliveryBudget covers the observation of the staged purchase lock
+// (overlapTimeout) and the deliveries after its release (overlapTimeout).
+const overlapDeliveryBudget = 2 * overlapTimeout
+
+// signedDelivery is a webhook request that is ready to send. The caller builds
+// it before it starts the workers, because the helpers that build it call
+// testing.T methods that only the test goroutine may call.
+type signedDelivery struct {
+	body      []byte
+	signature string
+}
+
+// signDelivery builds the signed request that webhook sends for an event with
+// a new event ID.
+func (f *fixture) signDelivery(eventType string, data any) signedDelivery {
+	f.t.Helper()
+	body := paddletest.Event(fmt.Sprintf("evt_%d", txnSeq.Add(1)), eventType, f.clock.Now(), data)
+	return signedDelivery{body: body, signature: paddle.SignatureHeaderValue(whSecret, f.clock.Now(), body)}
+}
+
+// startDeliveryWorkers starts one worker for each delivery. The workers share
+// one context with the deadline budget, which reaches the request of every
+// delivery and so the pool admission, the transaction control and the SQL of
+// the handler. The result of a worker is the HTTP status of its delivery. See
+// startWorkerGroup for the cleanup.
+func (f *fixture) startDeliveryWorkers(t groupT, deliveries []signedDelivery, budget time.Duration, unblock func()) *workerGroup[int] {
+	t.Helper()
+	var next atomic.Int32
+	return startWorkerGroup(t, f.t.Context(), len(deliveries), budget, unblock, func(workerCtx context.Context) int {
+		d := deliveries[next.Add(1)-1]
+		return f.deliverContext(workerCtx, d.body, d.signature)
+	})
+}
+
 // TestOverlappingAdjustmentAndPurchaseApplyOnce delivers the purchase and its
 // adjustment at the same time. Whatever the interleaving, the purchase has
 // one grant, the adjustment removes credit once and no pending row is left.
@@ -192,26 +236,20 @@ func TestOverlappingAdjustmentAndPurchaseApplyOnce(t *testing.T) {
 		// release then lets them run against each other.
 		release := f.holdLockOnDedicatedConn(
 			`SELECT pg_advisory_xact_lock(hashtextextended('paddle_credit_txn:' || $1::text, 0))`, txn)
-		var wg sync.WaitGroup
-		codes := make(chan int, deliveries)
 		// Two notifications of the adjustment and two of the payment.
-		for _, send := range []func(){
-			func() { codes <- f.webhook(paddle.EventAdjustmentCreated, refund) },
-			func() { codes <- f.webhook(paddle.EventAdjustmentUpdated, refund) },
-			func() { codes <- f.webhook(paddle.EventTransactionCompleted, pay) },
-			func() { codes <- f.webhook(paddle.EventTransactionCompleted, pay) },
-		} {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				send()
-			}()
-		}
+		workers := f.startDeliveryWorkers(t, []signedDelivery{
+			f.signDelivery(paddle.EventAdjustmentCreated, refund),
+			f.signDelivery(paddle.EventAdjustmentUpdated, refund),
+			f.signDelivery(paddle.EventTransactionCompleted, pay),
+			f.signDelivery(paddle.EventTransactionCompleted, pay),
+		}, overlapDeliveryBudget, release)
 		f.waitForLockWaiters(deliveries)
 		release()
-		wg.Wait()
-		close(codes)
-		for code := range codes {
+		codes := workers.wait(t, "overlapping deliveries after releasing the purchase lock")
+		if len(codes) != deliveries {
+			t.Fatalf("round %d: got %d delivery results, want %d", i, len(codes), deliveries)
+		}
+		for _, code := range codes {
 			if code != http.StatusOK {
 				t.Fatalf("round %d: status %d", i, code)
 			}
@@ -263,6 +301,7 @@ func TestPendingAdjustmentFailureRollsBackTheGrant(t *testing.T) {
 			f.balance(acct), f.pendingCount(), f.refundCount(), f.eventCount(), events)
 	}
 	telemetry.wantGrants(t)
+	telemetry.wantWebhookFailure(t, "evt_pay", "injected refund failure")
 
 	if _, err := f.db.Pool.Exec(ctx(), `DROP TRIGGER fail_refund ON credit_refunds`); err != nil {
 		t.Fatal(err)
@@ -290,4 +329,90 @@ func TestPendingAdjustmentFailureRollsBackTheGrant(t *testing.T) {
 		t.Fatalf("balance after the replay = %d, want %d", got, 6*usd)
 	}
 	telemetry.wantGrants(t, grant)
+}
+
+// failureOf runs check with a recording double and returns the Fatalf message,
+// or an empty string when check did not fail.
+func failureOf(t *testing.T, check func(failureReporter)) string {
+	t.Helper()
+	recorder := &fatalRecorder{}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		check(recorder)
+	}()
+	select {
+	case <-done:
+	case <-time.After(workerJoinTimeout):
+		t.Fatal("the check did not return")
+	}
+	message, _ := recorder.message.Load().(string)
+	return message
+}
+
+// TestWebhookFailureLogCheckRejectsEarlierError checks that wantWebhookFailure
+// fails when the first delivery did not fail with the injected error, so the
+// rollback fixture cannot pass on an error before the refund write.
+func TestWebhookFailureLogCheckRejectsEarlierError(t *testing.T) {
+	t.Parallel()
+	const record = `{"msg":"billing_paddle_webhook_failed","paddle_event_id":"evt_pay","error":%q}` + "\n"
+	otherEvent := `{"msg":"billing_paddle_webhook_failed","paddle_event_id":"evt_other","error":"injected refund failure"}` + "\n"
+	for _, tc := range []struct {
+		name string
+		logs string
+		pass bool
+	}{
+		{"matching error", fmt.Sprintf(record, "ERROR: injected refund failure (SQLSTATE P0001)"), true},
+		{"earlier error", fmt.Sprintf(record, "ERROR: injected grant failure (SQLSTATE P0001)"), false},
+		{"no failure record", `{"msg":"billing_paddle_webhook","paddle_event_id":"evt_pay"}` + "\n", false},
+		{"other event only", otherEvent, false},
+		{"duplicate failure", fmt.Sprintf(record, "injected refund failure") + fmt.Sprintf(record, "injected refund failure"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			capture := &billingTelemetryCapture{}
+			capture.logs.WriteString(tc.logs)
+			message := failureOf(t, func(r failureReporter) {
+				capture.wantWebhookFailure(r, "evt_pay", "injected refund failure")
+			})
+			if tc.pass && message != "" {
+				t.Fatalf("matching log rejected: %s", message)
+			}
+			if !tc.pass && message == "" {
+				t.Fatal("wantWebhookFailure accepted a log without the injected failure")
+			}
+		})
+	}
+}
+
+// TestPendingAdjustmentFixtureRejectsEarlierFailure delivers the rollback
+// fixture's payment with a failure on the grant insert, which runs before the
+// refund insert, and checks that the HTTP 500 and the empty state it leaves
+// do not satisfy the refund failure check.
+func TestPendingAdjustmentFixtureRejectsEarlierFailure(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	telemetry := f.captureBillingTelemetry()
+	acct := f.account()
+	f.webhook(paddle.EventAdjustmentCreated, paddletest.Adjustment("adj_1", "refund", "approved", "txn_buy", 400))
+	if _, err := f.db.Pool.Exec(ctx(), `CREATE FUNCTION fail_grant() RETURNS trigger LANGUAGE plpgsql
+		AS $$ BEGIN RAISE EXCEPTION 'injected grant failure'; END $$;
+		CREATE TRIGGER fail_grant BEFORE INSERT ON credit_grants
+		FOR EACH ROW EXECUTE FUNCTION fail_grant()`); err != nil {
+		t.Fatal(err)
+	}
+	body := paddletest.Event("evt_pay", paddle.EventTransactionCompleted, f.clock.Now(),
+		purchase("txn_buy", acct, LedgerSubscriptionCredit, 1000))
+	sig := paddle.SignatureHeaderValue(whSecret, f.clock.Now(), body)
+	if code := f.deliver(body, sig); code != http.StatusInternalServerError {
+		t.Fatalf("status %d, want 500", code)
+	}
+	telemetry.wantWebhookFailure(t, "evt_pay", "injected grant failure")
+
+	message := failureOf(t, func(r failureReporter) {
+		telemetry.wantWebhookFailure(r, "evt_pay", "injected refund failure")
+	})
+	if message == "" {
+		t.Fatal("the refund failure check accepted an earlier grant failure")
+	}
 }

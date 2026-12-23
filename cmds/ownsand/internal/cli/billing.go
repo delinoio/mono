@@ -174,9 +174,7 @@ func (a *app) printBillingText(w *stickyWriter, org string, billing *ownsandv1.O
 		rows = append(rows, []string{meterLabel(m.GetMeter()), meterQuantity(m.GetMeter(), m.GetQuantity()), formatUsageCost(m.GetAmountUsdMicros())})
 	}
 	if err := a.printTable(w, headers, rows); err != nil {
-		// A short write with a nil error never reaches w, so record it here
-		// and skip the notes that follow the table.
-		w.fail(err)
+		// w holds the error and drops the notes that follow the table.
 		return
 	}
 	fmt.Fprintln(w, "Usage of the last 5 to 10 minutes may not be included yet.")
@@ -193,7 +191,7 @@ func (a *app) billingNotes(w io.Writer, org string, billing *ownsandv1.Organizat
 	case ownsandv1.BillingPhase_BILLING_PHASE_BLOCKED:
 		fmt.Fprintf(w, "The organization is blocked: the control plane rejects new sandboxes, resumes, snapshots, templates and device enrollment. It becomes suspended at the suspension time unless billing recovers. Manage billing at %s\n", BillingURL)
 	case ownsandv1.BillingPhase_BILLING_PHASE_SUSPENDED:
-		fmt.Fprintf(w, "The organization is suspended: running sandboxes are paused, and exec and file operations are rejected too. Manage billing at %s\n", BillingURL)
+		fmt.Fprintf(w, "The organization is suspended: OwnSand pauses its running sandboxes automatically, which can still be pending (for example on an offline device), and exec and file operations are rejected. Manage billing at %s\n", BillingURL)
 	}
 	if billing.GetLinked() && usageDenied {
 		fmt.Fprintln(w, "Only an organization owner or admin signed in as a user can see the balance and the usage.")
