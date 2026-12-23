@@ -74,6 +74,13 @@ export function PopoverTrigger({
   );
 }
 
+// Workaround: the server markup names and describes a popover only for elements
+// that the UI SDK patch recognizes in the element tree. These markers make it
+// recognize the wrappers as the parts they render. Scope: `PopoverTrigger`,
+// `PopoverContent`, `PopoverTitle` and `PopoverDescription`. Remove them with
+// that patch, once UI SDK binds these parts in server markup itself.
+Object.assign(PopoverTrigger, { [Symbol.for("ui-sdk.popover-trigger")]: true });
+
 export type PopoverContentProps = React.ComponentProps<
   typeof PopoverContentPart
 >;
@@ -162,6 +169,8 @@ export function PopoverContent({
   );
 }
 
+Object.assign(PopoverContent, { [Symbol.for("ui-sdk.popover-content")]: true });
+
 export type PopoverTitleProps = React.ComponentProps<typeof PopoverTitlePart>;
 
 /** The title that names the popover. A level 2 heading. */
@@ -173,6 +182,8 @@ export function PopoverTitle({ className, ...props }: PopoverTitleProps) {
     />
   );
 }
+
+Object.assign(PopoverTitle, { [Symbol.for("ui-sdk.popover-title")]: true });
 
 export type PopoverDescriptionProps = React.ComponentProps<
   typeof PopoverDescriptionPart
@@ -190,6 +201,10 @@ export function PopoverDescription({
     />
   );
 }
+
+Object.assign(PopoverDescription, {
+  [Symbol.for("ui-sdk.popover-description")]: true,
+});
 
 export type PopoverCloseProps = React.ComponentProps<typeof PopoverClosePart> &
   ButtonStyleProps;
