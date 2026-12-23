@@ -3,6 +3,7 @@
 package directory_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -120,30 +122,115 @@ func TestLogtoUser(t *testing.T) {
 	}
 }
 
-func TestLogtoUserRetryDoesNotJoinCompletedRefresh(t *testing.T) {
-	logStarted := make(chan struct{})
-	releaseLog := make(chan struct{})
-	t.Cleanup(func() { close(releaseLog) })
-	logger := slog.New(&pausedTokenLoadedHandler{
-		Handler: slog.NewJSONHandler(io.Discard, nil),
-		started: logStarted,
-		release: releaseLog,
-	})
+// retryWaitTimeout bounds how long the paused-log tests wait for the profile
+// retry. The correct implementation completes the retry within milliseconds;
+// the bound only decides how fast a regression is reported.
+const retryWaitTimeout = 2 * time.Second
 
-	trace := &logtoRequestTrace{}
+func TestLogtoUserRetryDoesNotJoinCompletedRefresh(t *testing.T) {
+	f := newPausedLogFixture(t, false)
+	f.startLeader(t)
+
+	result, ok := f.retryWhileLogPaused(retryWaitTimeout)
+	if !ok {
+		t.Fatalf("User(rejected) did not return within %v while the first log call is paused; "+
+			"the token log may run while the cache mutex is held", retryWaitTimeout)
+	}
+	if result.err != nil || result.user.Name != "Ann" {
+		t.Fatalf("User(rejected) = %+v, %v, want the profile while the first log call is paused", result.user, result.err)
+	}
+	f.trace.check(t, 2, "Bearer tok1", "Bearer tok2")
+	if result := receive(t, f.leader, "leader lookup"); result.err != nil || result.user.Name != "Ann" {
+		t.Fatalf("leader lookup = %+v, %v, want the profile", result.user, result.err)
+	}
+}
+
+// TestLogtoUserRetryMutexHeldDuringLog is the negative control of
+// TestLogtoUserRetryDoesNotJoinCompletedRefresh. The log handler takes the
+// cache mutex while it is paused, which is what a token log under the mutex
+// would do. The bounded wait must then report the blocked retry instead of
+// hanging, the gate must be released, and the retry must finish afterwards.
+func TestLogtoUserRetryMutexHeldDuringLog(t *testing.T) {
+	f := newPausedLogFixture(t, true)
+	f.startLeader(t)
+
+	if result, ok := f.retryWhileLogPaused(100 * time.Millisecond); ok {
+		t.Fatalf("User(rejected) = %+v, %v, want it blocked while the cache mutex is held", result.user, result.err)
+	}
+	select {
+	case <-f.release:
+	default:
+		t.Fatal("the bounded wait did not release the log gate after the timeout")
+	}
+	// With the gate released the handler unlocks the mutex, so both calls finish.
+	if result := receive(t, f.retry, "blocked retry"); result.err != nil || result.user.Name != "Ann" {
+		t.Fatalf("blocked retry = %+v, %v, want the profile after the gate is released", result.user, result.err)
+	}
+	if result := receive(t, f.leader, "leader lookup"); result.err != nil || result.user.Name != "Ann" {
+		t.Fatalf("leader lookup = %+v, %v, want the profile", result.user, result.err)
+	}
+}
+
+// pausedLogFixture runs a Logto client whose first token-success log call is
+// paused on a gate. Cleanup releases the gate before it waits for the lookups,
+// so a failing test cannot hang on a call that waits for the gate.
+type pausedLogFixture struct {
+	l       *directory.Logto
+	trace   *logtoRequestTrace
+	ctx     context.Context
+	started chan struct{}
+	release chan struct{}
+	once    sync.Once
+	leader  <-chan userResult
+	retry   <-chan userResult
+	// lookups counts the lookup goroutines that cleanup waits for.
+	lookups sync.WaitGroup
+}
+
+// startLookup runs one lookup that cleanup joins, also when the test already
+// received its result or failed before it did.
+func (f *pausedLogFixture) startLookup(userID string) <-chan userResult {
+	ch := make(chan userResult, 1)
+	f.lookups.Add(1)
+	go func() {
+		defer f.lookups.Done()
+		user, err := f.l.User(f.ctx, userID)
+		ch <- userResult{user: user, err: err}
+	}()
+	return ch
+}
+
+// releaseLog opens the gate. It is safe to call more than once.
+func (f *pausedLogFixture) releaseLog() { f.once.Do(func() { close(f.release) }) }
+
+// newPausedLogFixture starts the Logto client against a fake server. When
+// holdMutex is true the paused log call also holds the cache mutex of the
+// client, as a regression that logs under the mutex would.
+func newPausedLogFixture(t *testing.T, holdMutex bool) *pausedLogFixture {
+	t.Helper()
+	f := &pausedLogFixture{
+		trace:   &logtoRequestTrace{},
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	handler := &pausedTokenLoadedHandler{
+		Handler: slog.NewJSONHandler(io.Discard, nil),
+		started: f.started,
+		release: f.release,
+	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/oidc/token":
-			trace.mu.Lock()
-			trace.tokens++
-			n := trace.tokens
-			trace.mu.Unlock()
+			f.trace.mu.Lock()
+			f.trace.tokens++
+			n := f.trace.tokens
+			f.trace.mu.Unlock()
 			_ = json.NewEncoder(w).Encode(tokenFixture(n))
 		case "/api/users/rejected":
 			auth := r.Header.Get("Authorization")
-			trace.mu.Lock()
-			trace.profiles = append(trace.profiles, auth)
-			trace.mu.Unlock()
+			f.trace.mu.Lock()
+			f.trace.profiles = append(f.trace.profiles, auth)
+			f.trace.mu.Unlock()
 			if auth != "Bearer tok2" {
 				w.WriteHeader(http.StatusUnauthorized)
 				return
@@ -155,24 +242,60 @@ func TestLogtoUserRetryDoesNotJoinCompletedRefresh(t *testing.T) {
 			w.WriteHeader(http.StatusNotFound)
 		}
 	}))
-	t.Cleanup(srv.Close)
-	l := directory.NewLogto(directory.LogtoConfig{Endpoint: srv.URL, Logger: logger})
+	f.l = directory.NewLogto(directory.LogtoConfig{Endpoint: srv.URL, Logger: slog.New(handler)})
+	if holdMutex {
+		// Set before any lookup starts, so the handler reads it without a race.
+		handler.hold = f.l.LockCache
+	}
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	leader := startUser(ctx, l)
+	f.ctx = ctx
+	// Cleanups run last in, first out: open the gate, cancel the lookups, wait
+	// for them, and only then close the server.
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() {
+		f.releaseLog()
+		cancel()
+		joined := make(chan struct{})
+		go func() {
+			f.lookups.Wait()
+			close(joined)
+		}()
+		select {
+		case <-joined:
+		case <-time.After(5 * time.Second):
+			t.Error("a lookup did not return after the log gate was released")
+		}
+	})
+	return f
+}
+
+// startLeader starts the lookup whose token refresh reaches the paused log
+// call and waits until the call is paused.
+func (f *pausedLogFixture) startLeader(t *testing.T) {
+	t.Helper()
+	f.leader = f.startLookup("u1")
 	select {
-	case <-logStarted:
-	case <-ctx.Done():
+	case <-f.started:
+	case <-f.ctx.Done():
 		t.Fatal("first token refresh did not reach the success log")
 	}
+}
 
-	if user, err := l.User(ctx, "rejected"); err != nil || user.Name != "Ann" {
-		t.Fatalf("User(rejected) = %+v, %v, want the profile while the first log call is paused", user, err)
-	}
-	trace.check(t, 2, "Bearer tok1", "Bearer tok2")
-	if result := receive(t, leader, "leader lookup"); result.err != nil || result.user.Name != "Ann" {
-		t.Fatalf("leader lookup = %+v, %v, want the profile", result.user, result.err)
+// retryWhileLogPaused starts the lookup whose profile request is rejected and
+// retried, and waits at most timeout for it. When the wait expires it releases
+// the log gate and reports false; the lookup is then still running and its
+// result stays readable on f.retry.
+func (f *pausedLogFixture) retryWhileLogPaused(timeout time.Duration) (userResult, bool) {
+	f.retry = f.startLookup("rejected")
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case result := <-f.retry:
+		return result, true
+	case <-timer.C:
+		f.releaseLog()
+		return userResult{}, false
 	}
 }
 
@@ -181,10 +304,16 @@ type pausedTokenLoadedHandler struct {
 	paused  atomic.Bool
 	started chan<- struct{}
 	release <-chan struct{}
+	// hold, when set, is called before the pause and returns the function that
+	// undoes it. It lets a test keep a lock while the log call is paused.
+	hold func() func()
 }
 
 func (h *pausedTokenLoadedHandler) Handle(ctx context.Context, record slog.Record) error {
 	if record.Message == "logto_management_token_loaded" && h.paused.CompareAndSwap(false, true) {
+		if h.hold != nil {
+			defer h.hold()()
+		}
 		close(h.started)
 		<-h.release
 	}
@@ -501,15 +630,95 @@ func TestLogtoCachedTokenIsReusedUntilExpiry(t *testing.T) {
 	if got := s.tokens.Load(); got != 1 {
 		t.Fatalf("token requests = %d, want 1 while the token is valid", got)
 	}
-	// 3600 s lifetime minus the one-minute refresh margin.
-	mu.Lock()
-	now = now.Add(time.Hour - 30*time.Second)
-	mu.Unlock()
+	// The fake token lives 3600 s and the client refreshes one minute early, so
+	// the cutoff is issuance + 59 minutes. Pin both sides of it.
+	setNow := func(d time.Duration) {
+		mu.Lock()
+		defer mu.Unlock()
+		now = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Add(d)
+	}
+	cutoff := time.Hour - time.Minute
+	setNow(cutoff - time.Nanosecond)
+	if _, err := l.User(context.Background(), "u1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.tokens.Load(); got != 1 {
+		t.Fatalf("token requests = %d, want 1 just before the refresh cutoff", got)
+	}
+	setNow(cutoff)
 	if _, err := l.User(context.Background(), "u1"); err != nil {
 		t.Fatal(err)
 	}
 	if got := s.tokens.Load(); got != 2 {
-		t.Fatalf("token requests = %d, want 2 after the token entered the refresh margin", got)
+		t.Fatalf("token requests = %d, want 2 exactly at the refresh cutoff", got)
+	}
+}
+
+// TestLogtoTokenDeadlineStartsAtTheRequest checks that a delayed token
+// response does not extend the reuse cutoff: Logto measures expires_in from
+// the time it generates the response, so the cache must count from before the
+// request started.
+func TestLogtoTokenDeadlineStartsAtTheRequest(t *testing.T) {
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	var mu sync.Mutex
+	now := start
+	advance := func(d time.Duration) {
+		mu.Lock()
+		defer mu.Unlock()
+		now = now.Add(d)
+	}
+	var tokens atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/oidc/token":
+			tokens.Add(1)
+			// The response needs 5 s to arrive. Logto generated it at the
+			// start of the delay.
+			advance(5 * time.Second)
+			_ = json.NewEncoder(w).Encode(map[string]any{"access_token": "tok", "expires_in": 3600})
+		case "/api/users/u1":
+			_ = json.NewEncoder(w).Encode(map[string]any{"id": "u1", "primaryEmail": "a@example.com", "name": "Ann"})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	l := directory.NewLogto(directory.LogtoConfig{
+		Endpoint: srv.URL, ClientID: "m2m", ClientSecret: "s3cret",
+		Now: func() time.Time {
+			mu.Lock()
+			defer mu.Unlock()
+			return now
+		},
+		Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+	})
+	if _, err := l.User(context.Background(), "u1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := tokens.Load(); got != 1 {
+		t.Fatalf("token requests = %d, want 1", got)
+	}
+	// The server-relative cutoff is start + 1 h - 1 min. Just before it the
+	// token is still reused.
+	mu.Lock()
+	now = start.Add(time.Hour - time.Minute - time.Second)
+	mu.Unlock()
+	if _, err := l.User(context.Background(), "u1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := tokens.Load(); got != 1 {
+		t.Fatalf("token requests = %d, want 1 before the cutoff", got)
+	}
+	// 59 min 2 s after the request started is inside the margin, although it
+	// is before the cutoff that counts from the arrival of the response.
+	mu.Lock()
+	now = start.Add(59*time.Minute + 2*time.Second)
+	mu.Unlock()
+	if _, err := l.User(context.Background(), "u1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := tokens.Load(); got != 2 {
+		t.Fatalf("token requests = %d, want 2 after the server-relative cutoff", got)
 	}
 }
 
@@ -789,5 +998,205 @@ func TestLogtoRejectsIncompleteJSONBodies(t *testing.T) {
 				t.Fatalf("PrimaryEmail = %q, want %q", user.PrimaryEmail, tc.wantEmail)
 			}
 		})
+	}
+}
+
+func TestSameOrigin(t *testing.T) {
+	cases := []struct {
+		a, b string
+		want bool
+	}{
+		{"https://auth.example", "https://auth.example/api/users/u1", true},
+		{"https://auth.example", "https://AUTH.example:443/x", true},
+		{"http://auth.example", "http://auth.example:80/x", true},
+		{"https://auth.example:8443", "https://auth.example:8443/x", true},
+		{"https://auth.example", "http://auth.example", false},
+		{"https://auth.example", "https://sub.auth.example", false},
+		{"https://sub.auth.example", "https://auth.example", false},
+		{"https://auth.example", "https://auth.example:8443", false},
+		{"https://auth.example", "https://other.example", false},
+	}
+	for _, tc := range cases {
+		a, err := url.Parse(tc.a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := url.Parse(tc.b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := directory.SameOrigin(a, b); got != tc.want {
+			t.Errorf("SameOrigin(%q, %q) = %v, want %v", tc.a, tc.b, got, tc.want)
+		}
+	}
+}
+
+// syncBuffer is a bytes.Buffer that log handlers can write from several
+// goroutines.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// TestLogtoRedirectPolicy checks that the default client follows a redirect
+// within the configured origin and refuses a redirect that changes the scheme,
+// host name or port, so that a foreign origin never receives a request, and
+// that the error and the log record hold no credential or redirect target.
+func TestLogtoRedirectPolicy(t *testing.T) {
+	const secret = "s3cret-redirect-probe"
+	const tokenValue = "tok-redirect-probe"
+
+	type target struct {
+		name string
+		// location builds the redirect target from the URL of the configured
+		// server and the URL of the foreign server.
+		location func(home, foreign *url.URL) string
+		// follow is true when the redirect stays on the configured origin.
+		follow bool
+	}
+	targets := []target{
+		{name: "same origin path", follow: true, location: func(home, _ *url.URL) string { return home.String() + "/moved" }},
+		{name: "same origin relative path", follow: true, location: func(_, _ *url.URL) string { return "/moved" }},
+		{name: "other port", location: func(_, foreign *url.URL) string { return foreign.String() + "/moved" }},
+		{name: "other host name", location: func(home, _ *url.URL) string { return "http://localhost:" + home.Port() + "/moved" }},
+		{name: "other scheme", location: func(home, _ *url.URL) string { return "https://" + home.Host + "/moved" }},
+	}
+	type request struct {
+		name string
+		// path is the path on the configured server that redirects.
+		path string
+		// wantErr is the error when the redirect is refused.
+		wantErr string
+	}
+	requests := []request{
+		{name: "token", path: "/oidc/token", wantErr: "logto token status 307"},
+		{name: "profile", path: "/api/users/u1", wantErr: "logto user status 307"},
+	}
+	for _, tg := range targets {
+		for _, rq := range requests {
+			t.Run(tg.name+"/"+rq.name, func(t *testing.T) {
+				t.Parallel()
+				var foreignRequests atomic.Int32
+				foreign := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					foreignRequests.Add(1)
+					w.WriteHeader(http.StatusOK)
+				}))
+				defer foreign.Close()
+				foreignURL, err := url.Parse(foreign.URL)
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				var home *url.URL
+				var movedRequests atomic.Int32
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					switch {
+					case r.URL.Path == "/moved" && r.Method == http.MethodPost:
+						// The 307 redirect repeats the token request with its
+						// credentials.
+						movedRequests.Add(1)
+						if id, pw, ok := r.BasicAuth(); !ok || id != "m2m" || pw != secret {
+							w.WriteHeader(http.StatusUnauthorized)
+							return
+						}
+						_ = json.NewEncoder(w).Encode(map[string]any{"access_token": tokenValue, "expires_in": 3600})
+					case r.URL.Path == "/moved":
+						movedRequests.Add(1)
+						if r.Header.Get("Authorization") != "Bearer "+tokenValue {
+							w.WriteHeader(http.StatusUnauthorized)
+							return
+						}
+						_ = json.NewEncoder(w).Encode(map[string]any{"name": "Ann"})
+					case r.URL.Path == "/oidc/token" && rq.path == "/oidc/token":
+						w.Header().Set("Location", tg.location(home, foreignURL))
+						w.WriteHeader(http.StatusTemporaryRedirect)
+					case r.URL.Path == "/oidc/token":
+						_ = json.NewEncoder(w).Encode(map[string]any{"access_token": tokenValue, "expires_in": 3600})
+					case r.URL.Path == rq.path:
+						w.Header().Set("Location", tg.location(home, foreignURL))
+						w.WriteHeader(http.StatusTemporaryRedirect)
+					case r.URL.Path == "/api/users/u1":
+						_ = json.NewEncoder(w).Encode(map[string]any{"name": "Ann"})
+					default:
+						w.WriteHeader(http.StatusNotFound)
+					}
+				}))
+				defer srv.Close()
+				home, err = url.Parse(srv.URL)
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				logs := &syncBuffer{}
+				l := directory.NewLogto(directory.LogtoConfig{
+					Endpoint: srv.URL, ClientID: "m2m", ClientSecret: secret,
+					Logger: slog.New(slog.NewJSONHandler(logs, nil)),
+				})
+				user, err := l.User(context.Background(), "u1")
+
+				if foreignRequests.Load() != 0 {
+					t.Fatalf("foreign origin received %d requests, want 0", foreignRequests.Load())
+				}
+				if tg.follow {
+					if err != nil || user.Name != "Ann" || movedRequests.Load() == 0 {
+						t.Fatalf("User() = %+v, %v after %d moved requests, want a followed redirect", user, err, movedRequests.Load())
+					}
+					if strings.Contains(logs.String(), "logto_management_redirect_refused") {
+						t.Fatalf("log = %s, want no refused redirect", logs.String())
+					}
+					return
+				}
+				if err == nil || err.Error() != rq.wantErr {
+					t.Fatalf("User() error = %v, want %q", err, rq.wantErr)
+				}
+				if !strings.Contains(logs.String(), `"msg":"logto_management_redirect_refused"`) || !strings.Contains(logs.String(), `"status":307`) {
+					t.Fatalf("log = %s, want logto_management_redirect_refused with status 307", logs.String())
+				}
+				location := tg.location(home, foreignURL)
+				for _, text := range []string{err.Error(), logs.String()} {
+					for _, forbidden := range []string{secret, tokenValue, "Bearer", "Authorization", location, foreignURL.Host, "localhost", "/moved"} {
+						if strings.Contains(text, forbidden) {
+							t.Fatalf("%q contains %q, want no credential or redirect target", text, forbidden)
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
+// TestLogtoRedirectLimit checks that the default client keeps the limit of 10
+// redirects within the configured origin.
+func TestLogtoRedirectLimit(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		http.Redirect(w, r, "/oidc/token", http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+	l := directory.NewLogto(directory.LogtoConfig{
+		Endpoint: srv.URL, ClientID: "m2m", ClientSecret: "s3cret",
+		Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+	})
+	_, err := l.User(context.Background(), "u1")
+	if err == nil || !strings.Contains(err.Error(), "stopped after 10 redirects") {
+		t.Fatalf("User() error = %v, want the redirect limit", err)
+	}
+	// The policy of net/http stops before the 11th request, as the default
+	// policy does.
+	if got := requests.Load(); got != 10 {
+		t.Fatalf("server received %d requests, want 10", got)
 	}
 }

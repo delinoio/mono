@@ -4594,6 +4594,57 @@ test("a reference-like line that continues a paragraph is prose, not a definitio
     assert.equal(localizeLinks(prose, "ko", "en"), prose, prose);
 });
 
+// A regular expression that backtracks cannot be interrupted by a test timeout,
+// so each case scans in a child process that is killed when it does not finish.
+const timedScan = `
+import { readFileSync } from "node:fs";
+const { localizeLinks, validateTranslation } = await import(process.argv[1]);
+const text = readFileSync(0, "utf8");
+let started = performance.now();
+const localized = localizeLinks(text, "ko", "en");
+const localizeMs = performance.now() - started;
+started = performance.now();
+validateTranslation(text, text, true);
+const validateMs = performance.now() - started;
+process.stdout.write(JSON.stringify({ localized, localizeMs, validateMs }));
+`;
+
+for (const [name, source, expected = source] of [
+  ["an open label in a list item", `- [a\n${"  word\n".repeat(40)}\nend\n`],
+  ["an open label in a block quote", `> [a\n${"> word\n".repeat(40)}\nend\n`],
+  ["an open label with tab indents", `- [a\n${"\tword\n".repeat(40)}\nend\n`],
+  ["an open label with deep indents", `[a\n${"    word\n".repeat(40)}\nend\n`],
+  ["an open label over many plain lines", `[a\n${"word\n".repeat(5000)}`],
+  [
+    "a wrapped inline link",
+    `- [${Array.from({ length: 40 }, (_, i) => `word${i}`).join("\n  ")}](/guide)\n`,
+    `- [${Array.from({ length: 40 }, (_, i) => `word${i}`).join("\n  ")}](/ko/guide)\n`,
+  ],
+  [
+    "a reference definition in a block quote",
+    `> [a\n${">   word\n".repeat(40)}> ]: /guide\n`,
+    `> [a\n${">   word\n".repeat(40)}> ]: /ko/guide\n`,
+  ],
+])
+  test(`scanning ${name} finishes in bounded time`, () => {
+    const child = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "--eval",
+        timedScan,
+        new URL("./catalog.mjs", import.meta.url).href,
+      ],
+      { encoding: "utf8", input: source, timeout: 10_000 },
+    );
+    assert.equal(child.signal, null, "the scan did not finish");
+    assert.equal(child.status, 0, child.stderr);
+    const { localized, localizeMs, validateMs } = JSON.parse(child.stdout);
+    assert.equal(localized, expected);
+    assert.ok(localizeMs < 1_000, `localizeLinks took ${localizeMs} ms`);
+    assert.ok(validateMs < 1_000, `validateTranslation took ${validateMs} ms`);
+  });
+
 test("a reference-like line with trailing prose is prose, not a definition", () => {
   // CommonMark: only horizontal whitespace may follow the destination or the
   // title, so these lines are paragraphs. Nothing is localized or protected.

@@ -16,21 +16,29 @@ Workspace operators using keyboard, screen reader, desktop or mobile.
 
 ## Interfaces and Contracts
 
-Use same-origin Connect requests. Show effective grants, decisions, usage and permitted next actions. Preserve request IDs on failures. Distinguish empty, loading, stale, denied and failed states. Apply Toss guidance and WCAG 2.2 AA. Match the unified Delino Suite visual shell (sticky top bar with `Delino / Gateway` and `Self-hosted` lockup, centered 2-column canvas with a 240 px floating grouped sidebar on desktop and horizontal pill strip on compact viewports, and centered sign-in card) using static self-hosted CSS compatible with `style-src 'self'` and without hosted `AppSwitcher` links.
+Use same-origin Connect requests. Show effective grants, decisions, usage and permitted next actions. Show a virtual key with an explicit empty model or provider list as granting nothing, distinct from a key that omits its lists and inherits the enclosing scope. Preserve request IDs on failures. Distinguish empty, loading, stale, denied and failed states. On Requests and Agent runs, the detail panel shows only the latest selection: ignore a reply for an earlier selection, and fetch the selected record again when the page data refreshes, keeping the shown detail until the reply arrives. Apply Toss guidance and WCAG 2.2 AA. Match the unified Delino Suite visual shell (sticky top bar with `Delino / Gateway` and `Self-hosted` lockup, centered 2-column canvas with a 240 px floating grouped sidebar on desktop and horizontal pill strip on compact viewports, and centered sign-in card) using static self-hosted CSS compatible with `style-src 'self'` and without hosted `AppSwitcher` links. On Health, each Budget alerts row shows the alert kind and time. A row names the recorded `ScopeID` when the alert carries one, and shows the budget period with the used and budget amounts when the alert carries a period. Only `threshold` alerts show a threshold percentage. Never attribute an alert to a scope that it does not carry.
 
 Use hashbang routes for console pages and tabs, such as `#!/provider-keys` and `#!/requests/playground`. Restore the view after sign-in, reload, and browser Back or Forward navigation. An empty or unknown page opens Overview. An unknown or unavailable tab opens the first visible tab. Keep form input, record identifiers and credentials out of routes.
 
 Keep Access available without a workspace. Use the signed-in account and current organization and team grants from `identity.list` for personal and scope actions.
 
+On Policies, the guardrail card shows the guard settings of each `Inherited` entry and of `Direct` in the `policy.get` response. Show each layer separately, because allowlists of different layers intersect. Show each content rule's ID and action and every tool list entry. Show an empty allowlist as a denial of all tool calls. Show the empty state only when no layer sets a rule or restricts tools. Never render guard rule patterns on this page, including its raw JSON view, because a pattern can contain the text that it matches.
+
 On Providers, **Use preset** opens an editable draft with the canonical ID as its name, the API base URL, the provider key requirement and allowed API paths from `catalog.search`. For manual entries, prefill only the name. Leave self-hosted status to the operator and register credentials separately. Selecting an entry must never save it.
+
+On Configuration, **Declarative workspace YAML** shows every key that `config.get` returns, because `config.preview` and `config.apply` treat the submitted YAML as the complete next configuration. Copy YAML and Preview changes use exactly the shown text, so previewing it without edits reports no changes. Quote every string that YAML could read as another value. Mask only string values under secret-like keys, so that alias, provider and priority names survive.
 
 `alias.set` replaces the whole alias. When the operator edits an alias, send its stored settings that the form does not show, including `LocalOnly`, `Strategy`, `Rules` and the other route fields. Route settings move with their route. Turning on the free flag removes the hidden nonzero price overrides of that route. Do not submit an edit that leaves a routing rule without a route for its model.
 
 On Policies, the **Queue & priority** card shows the queue depth (`Queue.Depth`) and the maximum wait (`Queue.MaxWaitSeconds`) that `policy.get` returns, in both the workspace and the virtual key scope. A zero or missing value shows `Default`.
 
+On Virtual keys, a `key.list` rotation with the status `scheduled` or `unconfirmed` is pending. Count it in **Scheduled rotations**, use its time for **Next:** and show `Scheduled · <time>` in its row unless the key is revoked.
+
 Send `CreateOnly: true` on both provider creation forms. The gateway checks the name in the configuration transaction so a partial form cannot replace an existing provider.
 
-Keep the navigation and forms in sync with every v1 management action. Offer Hybrid controls to the installation owner on Access. Require both workspace management and credential management for restore and rollback. Keep confirmations bound to the exact preview input. Show model comparisons and Playground results side by side.
+On Agent runs, the trace of the selected run lists every tool call that `run.get` returns in `Tools`. Show the tool name, outcome, duration, time, request link and the run that reported the call. Show the rule of a call that has one and use the danger style for a blocked call. Never show tool arguments or results. A trace without tool calls has no tool section.
+
+Keep the navigation and forms in sync with every v1 management action. Offer Hybrid controls to the installation owner on Access. Require both workspace management and credential management for restore and rollback. Keep confirmations bound to the exact preview input. Show model comparisons and Playground results side by side. When a Playground result has a status other than 200, mark its card as failed and show the status and code.
 
 ## Storage
 

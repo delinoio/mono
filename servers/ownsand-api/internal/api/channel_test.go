@@ -156,7 +156,10 @@ func TestSandboxLifecycleOverTheAgentChannel(t *testing.T) {
 		t.Fatalf("resume: %v %v", resumed, err)
 	}
 	// Device allocation counts the running sandbox.
-	d, _ := org.OwnerClient.Device.GetDevice(ctx, connect.NewRequest(&ownsandv1.GetDeviceRequest{OrganizationId: org.ID, DeviceId: dev.ID}))
+	d, err := org.OwnerClient.Device.GetDevice(ctx, connect.NewRequest(&ownsandv1.GetDeviceRequest{OrganizationId: org.ID, DeviceId: dev.ID}))
+	if err != nil {
+		t.Fatalf("get device: %v", err)
+	}
 	if d.Msg.GetDevice().GetAllocation().GetVcpuCount() != 2 || d.Msg.GetDevice().GetState() != ownsandv1.DeviceState_DEVICE_STATE_ONLINE {
 		t.Fatalf("device = %v", d.Msg.GetDevice())
 	}
@@ -568,7 +571,10 @@ func TestCreateRejectedByAgent(t *testing.T) {
 	if sb.GetEndReason() != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED {
 		t.Fatalf("end reason = %v", sb.GetEndReason())
 	}
-	d, _ := c.Device.GetDevice(ctx, connect.NewRequest(&ownsandv1.GetDeviceRequest{OrganizationId: org.ID, DeviceId: agent.Device.ID}))
+	d, err := c.Device.GetDevice(ctx, connect.NewRequest(&ownsandv1.GetDeviceRequest{OrganizationId: org.ID, DeviceId: agent.Device.ID}))
+	if err != nil {
+		t.Fatalf("get device: %v", err)
+	}
 	if d.Msg.GetDevice().GetAllocation().GetVcpuCount() != 0 {
 		t.Fatalf("reservation not released: %v", d.Msg.GetDevice().GetAllocation())
 	}
@@ -2028,10 +2034,12 @@ func TestChannelNeedsLease(t *testing.T) {
 
 	// The API key of the device's own organization is rejected on the
 	// channel of the lease holder.
-	keyStream := env.Clients(org.APIKey).Agent.Channel(context.Background())
+	keyCtx, keyCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer keyCancel()
+	keyStream := env.Clients(org.APIKey).Agent.Channel(keyCtx)
 	_ = keyStream.Send(&ownsandv1.ChannelRequest{Envelope: &ownsandv1.AgentEnvelope{}})
-	if _, err := keyStream.Receive(); testenv.Code(err) != connect.CodePermissionDenied {
-		t.Fatalf("api key on the channel: %v", err)
+	if r := awaitReceive(t, "the API key rejection", receive(keyStream)); testenv.Code(r.err) != connect.CodePermissionDenied {
+		t.Fatalf("api key on the channel: %v", r.err)
 	}
 }
 
@@ -2424,10 +2432,12 @@ func TestChannelRegisteredBeforeLeaseLossCloses(t *testing.T) {
 		t.Fatal("the agent did not see the channel close")
 	}
 	// A new admission to the former holder is refused.
-	late := env.Clients(env.SessionCredential(dev)).Agent.Channel(context.Background())
+	lateCtx, lateCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer lateCancel()
+	late := env.Clients(env.SessionCredential(dev)).Agent.Channel(lateCtx)
 	_ = late.Send(&ownsandv1.ChannelRequest{Envelope: &ownsandv1.AgentEnvelope{}})
-	if _, err := late.Receive(); testenv.Code(err) != connect.CodeUnavailable {
-		t.Fatalf("admission to the former holder: %v", err)
+	if r := awaitReceive(t, "the refusal by the former holder", receive(late)); testenv.Code(r.err) != connect.CodeUnavailable {
+		t.Fatalf("admission to the former holder: %v", r.err)
 	}
 
 	// The successor holds the lease: the device reconnects there.
@@ -2731,10 +2741,12 @@ func TestChannelClosesAtLeaseExpiry(t *testing.T) {
 		t.Fatal("the agent did not see the channel close")
 	}
 	attemptRenewal(t)
-	late := env.Clients(env.SessionCredential(dev)).Agent.Channel(context.Background())
+	lateCtx, lateCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer lateCancel()
+	late := env.Clients(env.SessionCredential(dev)).Agent.Channel(lateCtx)
 	_ = late.Send(&ownsandv1.ChannelRequest{Envelope: &ownsandv1.AgentEnvelope{}})
-	if _, err := late.Receive(); testenv.Code(err) != connect.CodeUnavailable {
-		t.Fatalf("admission after the lease expired: %v", err)
+	if r := awaitReceive(t, "the refusal after the lease expired", receive(late)); testenv.Code(r.err) != connect.CodeUnavailable {
+		t.Fatalf("admission after the lease expired: %v", r.err)
 	}
 }
 

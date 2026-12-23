@@ -5,6 +5,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -139,4 +140,90 @@ func TestExecWriteErrorBeforeConcurrentCancelExitsWithError(t *testing.T) {
 			t.Fatalf("exit %d, stderr %q; want exit %d, stderr %q", res.code, res.stderr, ExitInterrupted, execInterruptDiagnostic)
 		}
 	})
+}
+
+// shortCountWriter accepts all but the last byte of every write and reports
+// no error, which io.Writer forbids. It records what it accepted.
+type shortCountWriter struct {
+	buf bytes.Buffer
+}
+
+func (w *shortCountWriter) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	n := len(p) - 1
+	w.buf.Write(p[:n])
+	return n, nil
+}
+
+// TestExecShortWriteExitsWithLocalError checks that a writer that takes fewer
+// bytes than given without an error fails the exec with exit 1 and
+// io.ErrShortWrite, as a local write error: no data path failure (255) and no
+// data_path_error event. It covers the raw text stdout and stderr writes and
+// the JSON event lines.
+func TestExecShortWriteExitsWithLocalError(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		args     []string
+		shortOut bool
+	}{
+		{name: "text stdout", shortOut: true},
+		{name: "text stderr"},
+		{name: "json events", args: []string{"--format", "json"}, shortOut: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := newRunner(t)
+			args := append([]string{"--no-color"}, tc.args...)
+			args = append(args, "sandbox", "exec", r.f.sb, "--", "echo", "hello")
+			var good bytes.Buffer
+			short := &shortCountWriter{}
+			var stdout, stderr io.Writer = &good, short
+			if tc.shortOut {
+				stdout, stderr = short, &good
+			}
+			code := r.runWriters(stdout, stderr, args...)
+			if code != ExitError {
+				t.Fatalf("exit %d, want %d", code, ExitError)
+			}
+			// Whichever stream is short, the diagnostic is written to standard
+			// error: complete when standard error is the good writer, and cut
+			// by one byte when it is the short writer.
+			gotStdout, gotStderr := good.String(), short.buf.String()
+			diagnostic := "error: " + io.ErrShortWrite.Error() + "\n"
+			if tc.shortOut {
+				gotStdout, gotStderr = short.buf.String(), good.String()
+				if gotStderr != diagnostic {
+					t.Fatalf("stderr %q, want %q", gotStderr, diagnostic)
+				}
+			} else {
+				if gotStdout != "hello\n" {
+					t.Fatalf("stdout %q, want the complete guest output", gotStdout)
+				}
+				if !strings.Contains(gotStderr, "error: short writ") {
+					t.Fatalf("stderr %q does not report the short write", gotStderr)
+				}
+			}
+			for _, out := range []string{gotStdout, gotStderr} {
+				if strings.Contains(out, "data_path_error") || strings.Contains(out, "data path") {
+					t.Fatalf("output %q reports a data path failure", out)
+				}
+			}
+		})
+	}
+}
+
+// TestFileWriteJSONShortWriteExitsWithError checks that the shared JSON writer
+// fails the upload acknowledgement of file write when the writer takes fewer
+// bytes than given without an error.
+func TestFileWriteJSONShortWriteExitsWithError(t *testing.T) {
+	r := newRunner(t)
+	r.stdin = "uploaded bytes"
+	short := &shortCountWriter{}
+	var stderr bytes.Buffer
+	code := r.runWriters(short, &stderr, "--no-color", "file", "write", r.f.sb, "/tmp/upload", "--format", "json")
+	if code != ExitError || !strings.Contains(stderr.String(), io.ErrShortWrite.Error()) {
+		t.Fatalf("exit %d, stderr %q; want exit %d with %q", code, stderr.String(), ExitError, io.ErrShortWrite)
+	}
 }

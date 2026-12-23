@@ -373,6 +373,12 @@ func (s *Service) deleteOrganizationTx(ctx context.Context, tx pgx.Tx, orgID str
 	if err := s.startCleanupJobTx(ctx, tx, orgID, organizationKeyPrefix+orgID+"/"); err != nil {
 		return nil, nil, err
 	}
+	// Keep the stamp last: it waits for the event delivery lock and reads
+	// the clock after that wait, after every statement above that can wait
+	// for a row lock (see stampTombstonesTx).
+	if err := s.stampTombstonesTx(ctx, tx, orgID, devices); err != nil {
+		return nil, nil, err
+	}
 	return devices, failures, nil
 }
 

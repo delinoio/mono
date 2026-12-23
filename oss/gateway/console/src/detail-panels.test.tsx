@@ -1,0 +1,329 @@
+// SPDX-License-Identifier: Apache-2.0
+import { afterEach, expect, rs, test } from "@rstest/core";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { Console } from "./console";
+import { rememberSession, type Values } from "./operations";
+
+afterEach(() => {
+  cleanup();
+  window.history.replaceState(null, "", window.location.href.split("#")[0]);
+  window.sessionStorage.clear();
+  rs.restoreAllMocks();
+});
+
+const directory = {
+  Actor: "owner",
+  InstallationOwner: true,
+  Users: [{ ID: "owner", Email: "owner@example.org" }],
+  Organizations: [],
+  Teams: [],
+  Workspaces: [{ ID: "w", Name: "Workspace one" }],
+  Services: [],
+  Bindings: [],
+  Permissions: { w: ["manage_keys", "manage", "view", "use"] },
+};
+
+const zero = "0001-01-01T00:00:00Z";
+const now = "2026-12-01T00:00:00Z";
+
+type Reply = (input: Values) => unknown;
+
+/** Answers management actions from `replies`; a promise holds the reply. */
+function mockGateway(replies: Record<string, Reply>) {
+  const calls: { action: string; input: Values }[] = [];
+  rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
+    const { action, inputJson } = JSON.parse(String(options?.body));
+    const input = JSON.parse(inputJson);
+    calls.push({ action, input });
+    const reply =
+      action === "identity.list"
+        ? directory
+        : action === "usage.get"
+          ? {}
+          : await replies[action]?.(input);
+    if (reply instanceof Error) {
+      return Response.json({ code: "internal" }, { status: 500 });
+    }
+    return Response.json({ resultJson: JSON.stringify(reply ?? null) });
+  });
+  return calls;
+}
+
+/** Holds each reply until the test settles it, one entry per record ID. */
+function held(key: "ID" | "RunID") {
+  const waiting = new Map<string, (value: unknown) => void>();
+  return {
+    reply: (input: Values) =>
+      new Promise((resolve) => waiting.set(String(input[key]), resolve)),
+    async settle(id: string, value: unknown) {
+      await waitFor(() => expect(waiting.has(id)).toBe(true));
+      waiting.get(id)!(value);
+      waiting.delete(id);
+      // Let the console consume the reply before the next assertion.
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    },
+  };
+}
+
+async function open(page: "requests" | "agent-runs") {
+  rememberSession(window, { ID: "local" });
+  window.history.replaceState(null, "", "#!/" + page);
+  render(<Console />);
+  await screen.findByRole("table");
+}
+
+function panel() {
+  return document.querySelector<HTMLElement>(".inspector-panel")!;
+}
+
+function select(id: string) {
+  fireEvent.click(screen.getByRole("button", { name: "Inspect " + id }));
+}
+
+function selectedRow() {
+  return document.querySelector(".row-selected")?.textContent ?? "";
+}
+
+function dialog() {
+  return within(screen.getByRole("dialog"));
+}
+
+async function refresh(calls: { action: string }[], action: string) {
+  const fetched = () => calls.filter((c) => c.action === action).length;
+  const before = fetched();
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(fetched()).toBe(before + 1));
+  await screen.findByText(/^Updated /);
+}
+
+function request(id: string, patch: Values = {}) {
+  return {
+    ID: id,
+    Status: "200",
+    Alias: "alias-" + id,
+    Key: "key-" + id,
+    MicroUSD: 0,
+    Unsettled: true,
+    DurationMS: 5,
+    Attempts: [{ Provider: "provider-" + id, Model: "m", Status: 200 }],
+    ...patch,
+  };
+}
+
+function run(id: string, patch: Values = {}) {
+  return {
+    ID: id,
+    ParentID: "",
+    KeyID: "key",
+    StartedAt: now,
+    StoppedAt: zero,
+    ConfirmedAt: zero,
+    ...patch,
+  };
+}
+
+function trace(item: Values, patch: Values = {}) {
+  return {
+    Runs: [item],
+    Timeline: [],
+    Tools: [
+      {
+        RunID: item.ID,
+        RequestID: "req-" + item.ID,
+        CallID: "call",
+        Name: "call-" + item.ID,
+        Rule: "",
+        Outcome: "success",
+        DurationMS: 5,
+        At: now,
+      },
+    ],
+    Usage: {},
+    ...patch,
+  };
+}
+
+test("a late request reply cannot replace the last selected request", async () => {
+  const detail = held("ID");
+  const rows = [request("req-x"), request("req-a"), request("req-b")];
+  mockGateway({ "request.list": () => rows, "request.get": detail.reply });
+  await open("requests");
+
+  select("req-a");
+  select("req-b");
+  expect(selectedRow()).toContain("req-b");
+
+  // The superseded reply leaves the newer request loading.
+  await detail.settle("req-a", request("req-a"));
+  expect(panel().textContent).toContain("Loading request trace…");
+
+  select("req-a");
+  select("req-b");
+  await detail.settle("req-b", request("req-b"));
+  await detail.settle("req-a", request("req-a"));
+  expect(panel().textContent).toContain("Request trace · req-b");
+  expect(panel().textContent).toContain("provider-req-b");
+  expect(panel().textContent).not.toContain("req-a");
+  expect(selectedRow()).toContain("req-b");
+  fireEvent.click(screen.getByRole("button", { name: "Settle charge" }));
+  expect(dialog().getByLabelText<HTMLInputElement>("Request ID").value).toBe(
+    "req-b",
+  );
+});
+
+test("a late successful request reply keeps the newer request error", async () => {
+  const detail = held("ID");
+  const rows = [request("req-a"), request("req-b")];
+  mockGateway({ "request.list": () => rows, "request.get": detail.reply });
+  await open("requests");
+
+  select("req-a");
+  select("req-b");
+  await detail.settle("req-b", new Error("failed"));
+  await detail.settle("req-a", request("req-a"));
+  expect(within(panel()).getByRole("alert").textContent).toContain(
+    "Request failed.",
+  );
+  expect(panel().textContent).not.toContain("req-a");
+});
+
+test("late run replies cannot put another run's trace under the actions", async () => {
+  const detail = held("RunID");
+  const rows = [run("run-x"), run("run-a"), run("run-b", { StoppedAt: now })];
+  mockGateway({ "run.list": () => rows, "run.get": detail.reply });
+  await open("agent-runs");
+
+  select("run-a");
+  select("run-b");
+  await detail.settle("run-a", trace(rows[1]));
+  expect(panel().textContent).toContain("Loading run trace…");
+
+  select("run-a");
+  select("run-b");
+  await detail.settle("run-b", trace(rows[2]));
+  await detail.settle("run-a", trace(rows[1]));
+  expect(panel().textContent).toContain("Run trace · run-b");
+  expect(panel().textContent).toContain("call-run-b");
+  expect(panel().textContent).not.toContain("run-a");
+  expect(selectedRow()).toContain("run-b");
+  expect(screen.queryByRole("button", { name: "Stop run" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Confirm termination" }));
+  expect(dialog().getByLabelText<HTMLInputElement>("Run ID").value).toBe(
+    "run-b",
+  );
+});
+
+test("Stop run refreshes the selected run tree", async () => {
+  let stoppedAt = zero;
+  const current = () => run("run-1", { StoppedAt: stoppedAt });
+  const calls = mockGateway({
+    "run.list": () => [current()],
+    "run.get": () => trace(current()),
+    "run.stop": () => {
+      stoppedAt = now;
+      return { RunIDs: ["run-1"], Runtimes: [] };
+    },
+  });
+  await open("agent-runs");
+  await screen.findByText("Run tree");
+  expect(panel().textContent).toContain("Running");
+
+  fireEvent.click(screen.getByRole("button", { name: "Stop run" }));
+  fireEvent.click(dialog().getByRole("button", { name: "Stop run" }));
+
+  await waitFor(() => expect(panel().textContent).not.toContain("Running"));
+  // Both the header badge and the run tree entry describe the stopped run.
+  expect(within(panel()).getAllByText("Gateway blocked")).toHaveLength(2);
+  expect(calls.filter((call) => call.action === "run.get")).toHaveLength(2);
+});
+
+test("Settle charge refreshes the selected request", async () => {
+  let settled: Values = {};
+  const current = () => request("req-1", settled);
+  mockGateway({
+    "request.list": () => [current()],
+    "request.get": current,
+    "usage.reconcile": () => {
+      settled = { MicroUSD: 1200, Unsettled: false, Status: "settled" };
+      return {};
+    },
+  });
+  await open("requests");
+  select("req-1");
+  await screen.findByText("Request trace · req-1");
+
+  fireEvent.click(screen.getByRole("button", { name: "Settle charge" }));
+  fireEvent.change(dialog().getByLabelText("Verified charge in USD"), {
+    target: { value: "0.0012" },
+  });
+  fireEvent.click(
+    dialog().getByLabelText("I verified the final charge with the provider"),
+  );
+  fireEvent.click(dialog().getByRole("button", { name: "Settle a request" }));
+
+  await waitFor(() => expect(panel().textContent).toContain("$0.0012"));
+  expect(within(panel()).getByText("settled")).toBeTruthy();
+  expect(selectedRow()).toContain("$0.0012");
+  expect(selectedRow()).toContain("req-1");
+});
+
+test("an unchanged refresh keeps the selected request panel", async () => {
+  const rows = [request("req-a"), request("req-b")];
+  const calls = mockGateway({
+    "request.list": () => rows,
+    "request.get": (input) => request(String(input.ID)),
+  });
+  await open("requests");
+  select("req-b");
+  await screen.findByText("Request trace · req-b");
+  const shown = panel().innerHTML;
+
+  await refresh(calls, "request.get");
+  expect(panel().innerHTML).toBe(shown);
+  expect(selectedRow()).toContain("req-b");
+});
+
+test("an unchanged refresh keeps the selected run panel", async () => {
+  const rows = [run("run-a"), run("run-b")];
+  const calls = mockGateway({
+    "run.list": () => rows,
+    "run.get": (input) => trace(rows.find((item) => item.ID === input.RunID)!),
+  });
+  await open("agent-runs");
+  await screen.findByText("Run tree");
+  select("run-b");
+  await screen.findByText("call-run-b");
+  const shown = panel().innerHTML;
+
+  await refresh(calls, "run.get");
+  expect(panel().innerHTML).toBe(shown);
+  expect(selectedRow()).toContain("run-b");
+});
+
+test("a failed run detail stays readable and recovers on refresh", async () => {
+  let fail = true;
+  const item = run("run-a");
+  const calls = mockGateway({
+    "run.list": () => [item],
+    "run.get": () => (fail ? new Error("failed") : trace(item)),
+  });
+  await open("agent-runs");
+  expect((await within(panel()).findByRole("alert")).textContent).toContain(
+    "Request failed.",
+  );
+
+  await refresh(calls, "run.get");
+  expect(within(panel()).getByRole("alert")).toBeTruthy();
+
+  fail = false;
+  await refresh(calls, "run.get");
+  await screen.findByText("call-run-a");
+  expect(within(panel()).queryByRole("alert")).toBeNull();
+});

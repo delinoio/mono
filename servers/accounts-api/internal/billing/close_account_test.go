@@ -463,6 +463,7 @@ func TestCloseAccountRequiresConfirmedCancellation(t *testing.T) {
 		"missing status":          {http.StatusOK, `{"data":{"id":"%ID%"}}`, connect.CodeUnavailable},
 		"unknown status":          {http.StatusOK, `{"data":{"id":"%ID%","status":"archived"}}`, connect.CodeUnavailable},
 		"accepted without entity": {http.StatusAccepted, `{"data":{}}`, connect.CodeUnavailable},
+		"no content":              {http.StatusNoContent, ``, connect.CodeUnavailable},
 		"confirmed":               {http.StatusOK, canceled, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -471,9 +472,23 @@ func TestCloseAccountRequiresConfirmedCancellation(t *testing.T) {
 			subID := f.activate(acct)
 			f.grant(acct, LedgerManualTopUp, 25*usd)
 			f.paddle.Respond("POST /subscriptions/", tc.status, strings.ReplaceAll(tc.body, "%ID%", subID))
+			logs := f.captureLogs()
 
 			err := f.closeAccount(acct)
 			stored, _ := LoadSubscription(ctx(), f.db.Pool, acct, false)
+			if tc.want != 0 {
+				// Every unconfirmed answer, decoded or not, logs the same
+				// warning and never the call-failure event or the body.
+				if got := strings.Count(logs.String(), `"msg":"billing_paddle_cancel_unconfirmed"`); got != 1 {
+					t.Fatalf("billing_paddle_cancel_unconfirmed logged %d times, want 1: %s", got, logs)
+				}
+				if strings.Contains(logs.String(), "billing_paddle_call_failed") || strings.Contains(logs.String(), `"error"`) {
+					t.Fatalf("log carries a call failure or error text: %s", logs)
+				}
+				if !strings.Contains(logs.String(), `"operation":"cancel_subscription_immediately"`) {
+					t.Fatalf("log lacks the operation: %s", logs)
+				}
+			}
 			if tc.want == 0 {
 				if err != nil || stored.Status != SubscriptionCanceled {
 					t.Fatalf("closeAccount = %v, stored status %s; want a completed deletion", err, stored.Status)
@@ -498,6 +513,27 @@ func TestCloseAccountRequiresConfirmedCancellation(t *testing.T) {
 				t.Fatalf("retry = %v", err)
 			}
 		})
+	}
+}
+
+// A 5xx answer is an ordinary call failure: it logs billing_paddle_call_failed,
+// not the unconfirmed-cancellation warning, and changes nothing.
+func TestCloseAccountServerErrorLogsCallFailedNotUnconfirmed(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	acct := f.account()
+	subID := f.activate(acct)
+	f.grant(acct, LedgerManualTopUp, 25*usd)
+	f.paddle.Fail("POST /subscriptions/", &paddletest.Failure{Status: http.StatusServiceUnavailable, Code: "unavailable"})
+	logs := f.captureLogs()
+
+	wantConnectCode(t, "close account", f.closeAccount(acct), connect.CodeUnavailable)
+	if !strings.Contains(logs.String(), `"msg":"billing_paddle_call_failed"`) || strings.Contains(logs.String(), "billing_paddle_cancel_unconfirmed") {
+		t.Fatalf("unexpected log events: %s", logs)
+	}
+	stored, _ := LoadSubscription(ctx(), f.db.Pool, acct, false)
+	if stored.Status != SubscriptionActive || stored.PaddleSubscriptionID != subID || f.balance(acct) != 25*usd {
+		t.Fatalf("stored subscription = %s %q, balance %d, want them unchanged", stored.Status, stored.PaddleSubscriptionID, f.balance(acct))
 	}
 }
 

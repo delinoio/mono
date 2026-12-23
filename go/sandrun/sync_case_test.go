@@ -137,7 +137,7 @@ func testSyncDirectoryAliasReplacement(t *testing.T, osys sandrunv1.GuestOs, old
 				checkPendingUpdates(t, ws)
 			}
 			if len(matches) != 0 {
-				t.Fatalf("temporary files after sync: %v, glob error: %v", matches, err)
+				t.Fatalf("temporary files after sync: %v", matches)
 			}
 		})
 	}

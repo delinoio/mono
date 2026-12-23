@@ -433,7 +433,13 @@ func (h BillingHandler) LinkBillingAccount(ctx context.Context, req *connect.Req
 		if cur.Linked() {
 			resp, err := client.LinkOrganization(ctx, connect.NewRequest(call))
 			if err != nil {
-				return h.accountsError(ctx, "LinkOrganization", err, connect.CodePermissionDenied, connect.CodeNotFound, connect.CodeAlreadyExists, connect.CodeInvalidArgument)
+				// Only an explicit Accounts rejection reaches the caller. A
+				// code that Connect infers from an HTTP error, such as a bare
+				// gateway 403, is a failed call: unavailable and logged.
+				if definitiveLinkFailure(err) {
+					return h.accountsError(ctx, "LinkOrganization", err, connect.CodePermissionDenied, connect.CodeNotFound, connect.CodeAlreadyExists, connect.CodeInvalidArgument)
+				}
+				return h.accountsError(ctx, "LinkOrganization", err)
 			}
 			accountName = resp.Msg.GetBillingAccountName()
 			st, change, err = billing.LinkTx(ctx, tx, orgID, accountID, resp.Msg.GetStatus(), h.now())
