@@ -4460,6 +4460,17 @@ describe("ToastRegion", () => {
         block('.dui-toast-region[data-expanded][data-align="end"]'),
       ).toContain("margin-inline-end: calc(-1 * var(--dui-toast-bleed))");
     });
+
+    test("lets pointer hits pass through an expanded region with an empty list", () => {
+      const empty = block(
+        '.dui-toast-region[data-expanded]:not(:has([data-slot="toast-list"] > *))',
+      );
+      expect(empty).toContain("pointer-events: none");
+      // The expanded rule itself keeps pointer events for a populated stack.
+      expect(block(".dui-toast-region[data-expanded]")).not.toContain(
+        "pointer-events",
+      );
+    });
   });
 
   // happy-dom computes no layout, so this checks the stylesheet source: the
