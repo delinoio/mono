@@ -90,7 +90,8 @@ func TestWildcardIPv4ReplyUsesRequestDestination(t *testing.T) {
 func TestWildcardDualStackReplyUsesRequestDestination(t *testing.T) {
 	requireLinuxLoopbackRange(t)
 	pc := startWildcard(t, "udp", "[::]:0")
-	if _, ok := newPacketIO(pc, slog.New(slog.NewJSONHandler(io.Discard, nil))).(*pktinfoIO); !ok {
+	pio, _ := newPacketIO(pc, enablePktinfo)
+	if _, ok := pio.(*pktinfoIO); !ok {
 		t.Fatal("a wildcard UDP socket did not get packet information")
 	}
 	port := pc.LocalAddr().(*net.UDPAddr).Port
@@ -134,7 +135,8 @@ func TestSpecificBindUsesPlainIO(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pc.Close()
-	if _, ok := newPacketIO(pc, slog.New(slog.NewJSONHandler(io.Discard, nil))).(plainIO); !ok {
+	pio, unavailable := newPacketIO(pc, enablePktinfo)
+	if _, ok := pio.(plainIO); !ok || unavailable {
 		t.Error("a specifically bound listener must not use packet information")
 	}
 }
@@ -142,7 +144,8 @@ func TestSpecificBindUsesPlainIO(t *testing.T) {
 // Anything that is not a *net.UDPConn keeps the plain path.
 func TestNonUDPConnUsesPlainIO(t *testing.T) {
 	pc := newCleanupPacketConn(nil)
-	if _, ok := newPacketIO(pc, slog.New(slog.NewJSONHandler(io.Discard, nil))).(plainIO); !ok {
+	pio, unavailable := newPacketIO(pc, enablePktinfo)
+	if _, ok := pio.(plainIO); !ok || unavailable {
 		t.Error("a PacketConn that is not a UDP socket must not use packet information")
 	}
 }
