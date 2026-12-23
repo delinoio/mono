@@ -67,6 +67,10 @@ function startConsole(
   }>,
   signedIn = true,
   transport = createMockTransport(),
+  loadMock = async () => ({
+    transport,
+    queryClient: createMockQueryClient(),
+  }),
 ) {
   window.history.replaceState(null, "", url);
   if (signedIn) window.sessionStorage.setItem(SESSION_KEY, "signed-in");
@@ -76,10 +80,7 @@ function startConsole(
   const started = bootstrap({
     root,
     config,
-    loadMock: async () => ({
-      transport,
-      queryClient: createMockQueryClient(),
-    }),
+    loadMock,
     loadInitialLanguage,
   }).then((reactRoot) => {
     roots.push(reactRoot);
@@ -205,6 +206,52 @@ describe("bootstrap entry address", () => {
           : source["invitation.title"],
       );
       expect(root.childElementCount).toBeGreaterThan(0);
+      expect(address()).toBe(clean);
+    },
+  );
+
+  test.each([
+    {
+      name: "invitation fragment",
+      url: `${invitationPath}#secret=${MOCK_INVITATION_SECRET}`,
+      clean: invitationPath,
+    },
+    { name: "GitHub setup query", url: setupUrl, clean: setupPath },
+  ])(
+    "cleans the $name before the mock API chunk loads",
+    async ({ url, clean }) => {
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const { root, started } = startConsole(
+        url,
+        () => loadSourceLanguage(["en-US"]),
+        true,
+        createMockTransport(),
+        async () => {
+          await gate;
+          return {
+            transport: createMockTransport(),
+            queryClient: createMockQueryClient(),
+          };
+        },
+      );
+      // Lets the bootstrap reach the held mock loader.
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      // The mock loader is still pending: nothing is rendered, the address is
+      // already clean.
+      expect(root.childElementCount).toBe(0);
+      expect(address()).toBe(clean);
+
+      await act(async () => {
+        release();
+        await started;
+      });
+      await waitFor(() => expect(root.childElementCount).toBeGreaterThan(0));
       expect(address()).toBe(clean);
     },
   );
