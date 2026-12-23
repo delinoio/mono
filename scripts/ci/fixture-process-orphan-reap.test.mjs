@@ -78,7 +78,13 @@ for (const [name, descendantStdio] of [
       assert.ok(ownerPid > 1);
       assert.ok(descendantPid > 1);
       t.after(() => {
-        if (alive(descendantPid)) process.kill(descendantPid, "SIGKILL");
+        // The descendant can exit between the liveness check and the signal,
+        // because the owner teardown that this test provokes stops it.
+        try {
+          if (alive(descendantPid)) process.kill(descendantPid, "SIGKILL");
+        } catch (error) {
+          if (error?.code !== "ESRCH") throw error;
+        }
       });
       // Without an inherited pipe the command result is complete here.
       if (descendantStdio === "ignore") assert.equal((await done).status, 0);
