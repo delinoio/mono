@@ -319,13 +319,25 @@ func (r *relay) finishStream(st *rstream, out *ops.Outcome, terminal proto.Messa
 		}
 		return
 	}
+	fallback := r.endStreamLocked(st, out, terminal)
+	r.mu.Unlock()
+	if fallback != nil {
+		r.logTerminalFallback(st.conn, fallback, g.id)
+	}
+	r.poke()
+}
+
+// endStreamLocked ends a stream that has not ended yet, like finishStream. It
+// returns the terminal frame that the connection could not take, which the
+// caller logs after it released relay.mu. The caller holds relay.mu.
+func (r *relay) endStreamLocked(st *rstream, out *ops.Outcome, terminal proto.Message) (fallback *ownsandv1.DataFrame) {
+	g := st.g
 	st.ended = true
-	var fallback *ownsandv1.DataFrame
 	if terminal != nil {
 		if st.terminalQueued {
 			out = nil // The dispatcher already sent a final response.
 		} else {
-			f := datapath.MustNewFrame(st.id, st.g.sandboxID, terminal)
+			f := datapath.MustNewFrame(st.id, g.sandboxID, terminal)
 			if st.conn.offerTerminal(f) {
 				fallback = f
 			}
@@ -341,29 +353,43 @@ func (r *relay) finishStream(st *rstream, out *ops.Outcome, terminal proto.Messa
 	if out != nil && (out.Finished || out.Terminal) && r.grants[g.id] == g {
 		g.done = true
 	}
-	r.mu.Unlock()
-	if fallback != nil {
-		r.logTerminalFallback(st.conn, fallback, g.id)
-	}
-	r.poke()
+	return fallback
 }
 
-// endGrantStreams ends every open stream of a grant with a session-end
-// frame. It never waits on the outbound queue: revoke and the grant
-// replacement run on the agent channel receive loop, and the deadline sweep
-// runs on the housekeeping goroutine, so a wait on a stalled writer would
-// block the agent channel or every grant sweep. A connection that cannot
-// take the terminal frame is closed instead, and the reconnect rules of the
-// relay loop apply.
-func (r *relay) endGrantStreams(g *grant, reason ownsandv1.SessionEndReason) {
-	r.mu.Lock()
-	streams := make([]*rstream, 0, len(g.streams))
+// endGrantLocked removes g from r.grants and ends every open stream of it with
+// a session-end frame in the same critical section. A stream of a removed grant
+// therefore never admits another operation frame, and no other ending (for
+// example of the dispatcher that saw a refused send) can replace the session
+// end. It never waits on the outbound queue: revoke and the grant replacement
+// run on the agent channel receive loop, and the deadline sweep runs on the
+// housekeeping goroutine, so a wait on a stalled writer would block the agent
+// channel or every grant sweep. A connection that cannot take the terminal
+// frame is closed instead, and the reconnect rules of the relay loop apply.
+//
+// The caller holds relay.mu and must call the returned function after it
+// released the lock.
+func (r *relay) endGrantLocked(g *grant, reason ownsandv1.SessionEndReason) (unlocked func()) {
+	r.dropGrantLocked(g)
+	ended := len(g.streams) > 0
+	var fallbacks []func()
+	// endStreamLocked deletes the stream from g.streams, which Go permits
+	// during the iteration.
 	for st := range g.streams {
-		streams = append(streams, st)
+		if f := r.endStreamLocked(st, nil, &ownsandv1.SessionEnd{Reason: reason}); f != nil {
+			conn := st.conn
+			fallbacks = append(fallbacks, func() { r.logTerminalFallback(conn, f, g.id) })
+		}
 	}
-	r.mu.Unlock()
-	for _, st := range streams {
-		r.finishStream(st, nil, &ownsandv1.SessionEnd{Reason: reason})
+	return func() {
+		if r.grantRemoved != nil {
+			r.grantRemoved()
+		}
+		for _, log := range fallbacks {
+			log()
+		}
+		if ended {
+			r.poke()
+		}
 	}
 }
 
@@ -404,8 +430,9 @@ func (r *relay) logTerminalFallback(c *rconn, f *ownsandv1.DataFrame, grantID st
 func (r *relay) revoke(grantID string) {
 	r.mu.Lock()
 	g := r.grants[grantID]
+	var ended func()
 	if g != nil {
-		r.dropGrantLocked(g)
+		ended = r.endGrantLocked(g, ownsandv1.SessionEndReason_SESSION_END_REASON_REVOKED)
 	}
 	if grantID != "" {
 		// Remember the revocation also when the grant is installed: a
@@ -414,7 +441,7 @@ func (r *relay) revoke(grantID string) {
 	}
 	r.mu.Unlock()
 	if g != nil {
-		r.endGrantStreams(g, ownsandv1.SessionEndReason_SESSION_END_REASON_REVOKED)
+		ended()
 		r.d.logger.Info("relay grant revoked", "grant_id", grantID)
 	} else if grantID != "" {
 		r.d.logger.Info("revocation of a relay grant that is not installed; remembered until its grant message or expiry", "grant_id", grantID)
@@ -462,16 +489,15 @@ func (r *relay) channelLost(ch interface{ Generation() uint64 }, lostAt time.Tim
 	} else {
 		c = nil
 	}
-	var lost []*grant
+	var lost []func()
 	for _, g := range r.grants {
 		if g.ch.Generation() == gen {
-			lost = append(lost, g)
-			r.dropGrantLocked(g)
+			lost = append(lost, r.endGrantLocked(g, ownsandv1.SessionEndReason_SESSION_END_REASON_AGENT_CHANNEL_LOST))
 		}
 	}
 	r.mu.Unlock()
-	for _, g := range lost {
-		r.endGrantStreams(g, ownsandv1.SessionEndReason_SESSION_END_REASON_AGENT_CHANNEL_LOST)
+	for _, ended := range lost {
+		ended()
 	}
 	if c != nil {
 		// The session-end frames leave before the connection closes.
@@ -533,12 +559,13 @@ func (r *relay) sweep(now time.Time) {
 	}
 
 	var expired, released []*grant
+	var ended []func()
 	r.mu.Lock()
 	for _, g := range r.grants {
 		switch {
 		case !now.Before(g.received.Add(g.deadlineIn)):
 			// The stream deadline ends the open streams without tolerance.
-			r.dropGrantLocked(g)
+			ended = append(ended, r.endGrantLocked(g, ownsandv1.SessionEndReason_SESSION_END_REASON_EXPIRED))
 			expired = append(expired, g)
 		case len(g.streams) == 0 && (g.done || (g.opened && g.execGrant() && endedExecs[g.opID]) ||
 			now.Sub(g.idleSince) >= r.d.timing.GrantIdle ||
@@ -548,8 +575,8 @@ func (r *relay) sweep(now time.Time) {
 		}
 	}
 	r.mu.Unlock()
-	for _, g := range expired {
-		r.endGrantStreams(g, ownsandv1.SessionEndReason_SESSION_END_REASON_EXPIRED)
+	for i, g := range expired {
+		ended[i]()
 		r.d.logger.Info("relay grant reached its stream deadline", "grant_id", g.id)
 	}
 	for _, g := range released {
