@@ -374,7 +374,7 @@ func TestBillingStatusUsageTextWriteErrors(t *testing.T) {
 		{name: "text field", marker: "billing account:", preceding: "status:"},
 		{name: "usage table", marker: "relay egress", preceding: "month start:"},
 		{name: "freshness note", marker: freshness, preceding: "Class B RPCs"},
-		{name: "suspension note", marker: "running sandboxes are paused", preceding: freshness, suspended: true},
+		{name: "suspension note", marker: "which can still be pending", preceding: freshness, suspended: true},
 	} {
 		// A short write with a nil error is a failed write too: the command
 		// reports io.ErrShortWrite and writes nothing after it.
