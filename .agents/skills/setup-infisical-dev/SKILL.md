@@ -76,10 +76,10 @@ Run these checks in the repository root of the current checkout (`git rev-parse 
      -u LOG_LEVEL -u LOG_DESTINATION -u LOG_FORMAT \
      infisical secrets-manager projects get "$project_id" -o json --silent \
      --log-level=warn --log-destination=stderr) || exit 1
-   env -u INFISICAL_TOKEN -u INFISICAL_UNIVERSAL_AUTH_ACCESS_TOKEN -u TOKEN -u INFISICAL_PROJECT_ID \
+   org_list=$(env -u INFISICAL_TOKEN -u INFISICAL_UNIVERSAL_AUTH_ACCESS_TOKEN -u TOKEN -u INFISICAL_PROJECT_ID \
      -u LOG_LEVEL -u LOG_DESTINATION -u LOG_FORMAT \
-     infisical org list --log-level=warn --log-destination=stderr \
-     | PROJECT_JSON="$project_json" node -e '
+     infisical org list --log-level=warn --log-destination=stderr) || exit 1
+   printf '%s\n' "$org_list" | PROJECT_JSON="$project_json" node -e '
        let input = "";
        process.stdin.setEncoding("utf8");
        process.stdin.on("data", (chunk) => {
