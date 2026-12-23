@@ -33,7 +33,14 @@ interface Confirmation {
 export type DialogView =
   | { row: Values; page: Page }
   | { action: Action; initial?: Record<string, string> }
-  | { method: Method; result: Result; confirmation?: Confirmation };
+  | {
+      method: Method;
+      result: Result;
+      confirmation?: Confirmation;
+      // The result of a confirmed request. Restore and rollback reuse their
+      // preview method, so the method alone cannot tell the phases apart.
+      applied?: boolean;
+    };
 
 const keyActions: Action[] = [
   "policy.get",
@@ -1055,7 +1062,7 @@ function title(view: DialogView) {
   if ("row" in view) return String(view.row.Name || view.row.ID || view.page);
   if ("action" in view) return operations[view.action].title;
   if (oneTime(view.method)) return "Copy your token now";
-  return view.method === "config.apply"
+  return view.method === "config.apply" || view.applied
     ? "Result"
     : operations[view.method].title;
 }
@@ -1122,7 +1129,8 @@ export function OperationDialog({
         typeof token === "string"
           ? { method: apply, params: { ...params, Confirmation: token } }
           : undefined;
-      onOpen({ method, result, confirmation: next });
+      const applied = Boolean(params.Confirmation);
+      onOpen({ method, result, confirmation: next, applied });
       if (!next && needsRefresh(method)) onRefresh();
     } catch (error) {
       if (controller.signal.aborted) return;

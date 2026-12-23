@@ -23,37 +23,17 @@ func publishWriteFile(e *writeEntry, identity fileIdentity) error {
 
 	dir, target := splitTarget(e.target)
 	_, staging := splitTarget(e.tmp)
-	_, reservation := splitTarget(e.reservation.Dir)
 	parent, err := unix.Open(dir, writeParentAccess|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if err != nil {
 		return stagingLookupError(err)
 	}
 	defer unix.Close(parent)
 
-	// The parent can be writable by other users. Pin the private reservation
-	// and verify it before using a name inside it as the source of the rename.
-	const access = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
-	var private int
-	if e.reservation.Workspace != nil {
-		private, err = unix.Open(e.reservation.Dir, access, 0)
-	} else {
-		private, err = unix.Openat(parent, reservation, access, 0)
-	}
+	private, err := e.openPrivateReservation(parent)
 	if err != nil {
-		return stagingLookupError(err)
+		return err
 	}
 	defer unix.Close(private)
-	var info unix.Stat_t
-	if err := unix.Fstat(private, &info); err != nil {
-		return err
-	}
-	if !matchesWriteIdentity(&info, e.reservation.Identity) ||
-		info.Uid != uint32(os.Geteuid()) || info.Mode&0o077 != 0 {
-		return errUnverifiedStaging
-	}
-	if err := verifyWriteReservationACL(private); err != nil {
-		return err
-	}
 
 	if err := verifyWriteLink(private, writeSeedName, identity); err != nil {
 		return err
@@ -78,6 +58,38 @@ func publishWriteFile(e *writeEntry, identity fileIdentity) error {
 	// the cleanup record and decide at the next cleanup attempt.
 	e.settlePublishName()
 	return nil
+}
+
+// openPrivateReservation opens the reservation of e and verifies that only the
+// helper's account can use it. parent is the open destination directory, which
+// can be writable by other users.
+func (e *writeEntry) openPrivateReservation(parent int) (int, error) {
+	const access = unix.O_RDONLY | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
+	var private int
+	var err error
+	if e.reservation.Workspace != nil {
+		private, err = unix.Open(e.reservation.Dir, access, 0)
+	} else {
+		_, reservation := splitTarget(e.reservation.Dir)
+		private, err = unix.Openat(parent, reservation, access, 0)
+	}
+	if err != nil {
+		return -1, stagingLookupError(err)
+	}
+	var info unix.Stat_t
+	err = unix.Fstat(private, &info)
+	if err == nil && (!matchesWriteIdentity(&info, e.reservation.Identity) ||
+		info.Uid != uint32(os.Geteuid()) || info.Mode&0o077 != 0) {
+		err = errUnverifiedStaging
+	}
+	if err == nil {
+		err = verifyWriteReservationACL(private)
+	}
+	if err != nil {
+		unix.Close(private)
+		return -1, err
+	}
+	return private, nil
 }
 
 // classifyRenameError keeps a failed rename retryable only when it did not

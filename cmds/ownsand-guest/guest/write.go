@@ -88,7 +88,7 @@ type writeEntry struct {
 	// It is nil for recovered writes and on other platforms. Cleanup removes
 	// the staging name through it, so a renamed destination directory does
 	// not leave the link behind. See pinStagingDir.
-	stageDir *os.Root
+	stageDir *os.File
 	// modeFile keeps the original Unix object accessible after a failed
 	// finish, even if its mode denies read and write access.
 	modeFile   *os.File
