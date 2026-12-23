@@ -103,6 +103,7 @@ func references(id string) map[string]string {
 }
 
 // Search matches all original names and provider identifiers, including aliases.
+// A query equal to an alias name also returns its canonical preset.
 func Search(query string) []Preset {
 	query = strings.ToLower(strings.TrimSpace(query))
 	rows, err := csv.NewReader(strings.NewReader(snapshot)).ReadAll()
@@ -125,9 +126,12 @@ func Search(query string) []Preset {
 		p := presets[id]
 		p.Listings = append(p.Listings, entry)
 	}
+	// An alias name can differ from every raw listing ID, such as together-ai for
+	// together_ai, so it is not necessarily part of the text matched below.
+	aliased := aliases[query]
 	found := []Preset{}
 	for _, p := range presets {
-		if !slices.ContainsFunc(p.Listings, func(l Listing) bool {
+		if p.ID != aliased && !slices.ContainsFunc(p.Listings, func(l Listing) bool {
 			return strings.Contains(strings.ToLower(p.ID+" "+l.Name+" "+l.ID), query)
 		}) {
 			continue
