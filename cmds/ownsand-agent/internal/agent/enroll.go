@@ -39,7 +39,10 @@ const enrollLockWait = 45 * time.Second
 // with the same token until the token expires. The token is never written
 // or logged. On Linux the key and its directory entries are flushed to
 // stable storage before the call. A retry flushes the directory entries
-// again, and a flush failure ends enrollment before the call. The Enroll call
+// again, and a flush failure ends enrollment before the call. After the call,
+// the saved origin and then the completed identity are each flushed to stable
+// storage before success is reported, and a flush failure is returned as an
+// enrollment error. The Enroll call
 // has the deadline cp.EnrollTimeout (30 seconds by default): a control plane
 // that accepts the call and never answers ends it with ErrEnrollTimeout, and
 // the pending key stays for a retry. An earlier deadline or cancellation of
@@ -172,7 +175,12 @@ func Enroll(ctx context.Context, st *store.Store, cp *cpclient.Client, token, na
 	}
 	// The identity with a device ID is the "enrolled" marker, so persist the
 	// origin that run needs first. A failure at either write leaves the
-	// pending-key identity, and a retry enrolls again with the same key.
+	// pending-key identity, and a retry enrolls again with the same key. On
+	// Linux each rename is flushed to its directory before the next step, so
+	// the origin is durable before the marker and the marker is durable
+	// before this function reports success. A failed flush is an enrollment
+	// error. After a failed second flush the completed identity file is
+	// already in place, so a retry reports ErrAlreadyEnrolled.
 	if _, err := st.UpdateAgent(func(a *store.AgentState) error {
 		a.APIURL = cp.APIURL
 		a.Removal = store.RemovalRecord{}
@@ -180,10 +188,18 @@ func Enroll(ctx context.Context, st *store.Store, cp *cpclient.Client, token, na
 	}); err != nil {
 		return nil, err
 	}
+	if err := st.SyncStateDirectory(); err != nil {
+		logger.Error("enrollment origin is not durable", "file", store.AgentFile, "error", err)
+		return nil, fmt.Errorf("agent: enroll: flush %s: %w", store.AgentFile, err)
+	}
 	id.DeviceID = deviceID
 	id.OrganizationID = organizationID
 	if err := st.SaveIdentity(id); err != nil {
 		return nil, err
+	}
+	if err := st.SyncStateDirectory(); err != nil {
+		logger.Error("enrollment identity is not durable", "file", store.IdentityFile, "error", err)
+		return nil, fmt.Errorf("agent: enroll: flush %s: %w", store.IdentityFile, err)
 	}
 	logger.Info("enrolled", "device_id", id.DeviceID, "organization_id", id.OrganizationID)
 	return id, nil
