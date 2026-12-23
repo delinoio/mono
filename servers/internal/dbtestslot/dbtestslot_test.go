@@ -918,3 +918,54 @@ func TestIdleSessionTimeoutEndsTheCachedSession(t *testing.T) {
 	}
 	release()
 }
+
+// stalledConn is a slot connection that gets no answer to a probe, like one to
+// a server that stopped responding. As with pgx, the end of the statement
+// context ends the statement and closes the connection.
+type stalledConn struct {
+	slotConn
+	// cancelWaiter runs when the probe starts.
+	cancelWaiter context.CancelFunc
+	probeErr     error
+	closed       bool
+}
+
+func (c *stalledConn) QueryRow(ctx context.Context, _ string, _ ...any) pgx.Row {
+	c.cancelWaiter()
+	<-ctx.Done()
+	c.probeErr, c.closed = ctx.Err(), true
+	return errRow{c.probeErr}
+}
+
+func (c *stalledConn) IsClosed() bool { return c.closed }
+
+func (c *stalledConn) Close(context.Context) error { return nil }
+
+func TestStalledProbeEndsAtItsOwnTimeLimit(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	conn := &stalledConn{cancelWaiter: cancel}
+	// The held slot of another test keeps the lock from connecting again.
+	s := &server{conn: conn, slots: 2, probeLimit: 50 * time.Millisecond, held: map[int32]bool{0: true}, suspect: map[int32]bool{}}
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.lock(ctx)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("lock = %v, want the canceled error", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the stalled probe did not end")
+	}
+	// The canceled waiter must not end the probe, only its time limit.
+	if !errors.Is(conn.probeErr, context.DeadlineExceeded) {
+		t.Fatalf("probe ended with %v, want its time limit", conn.probeErr)
+	}
+	if s.conn != nil {
+		t.Fatal("the connection without an answer stayed open")
+	}
+}

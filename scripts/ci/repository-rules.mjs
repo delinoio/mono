@@ -1126,12 +1126,19 @@ export function checkFslLicenseCopies(repo) {
   return problems;
 }
 
+// A Go string literal (interpreted or raw) or a comment. Matching them in one
+// pass keeps a `/*` inside a line comment from opening a block comment that
+// hides the imports up to a later `*/`.
+const GoStringOrComment =
+  /("(?:\\.|[^"\\\n])*"|`[^`]*`)|\/\/[^\n]*|\/\*[\s\S]*?\*\//g;
+
 // Import paths of a Go source file. Reads only the import declarations before
 // the first top-level declaration.
 export function goImports(text) {
-  const withoutComments = text
-    .replace(/\/\*[\s\S]*?\*\//g, "")
-    .replace(/\/\/[^\n]*/g, "");
+  const withoutComments = text.replace(
+    GoStringOrComment,
+    (_, string) => string ?? "",
+  );
   const header = withoutComments.split(/^(?:func|type|var|const)\b/m)[0];
   const imports = [];
   for (const block of header.matchAll(/^import\s*\(([\s\S]*?)\)/gm)) {
