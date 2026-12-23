@@ -3,6 +3,7 @@ import type { DescService } from "@bufbuild/protobuf";
 import {
   Code,
   ConnectError,
+  createContextKey,
   type Interceptor,
   type Transport,
 } from "@connectrpc/connect";
@@ -21,6 +22,20 @@ import { TokenRefreshError } from "./auth.tsx";
  * lowers larger values to 200.
  */
 export const LIST_PAGE_SIZE = 200;
+
+/**
+ * A call's last check before it leaves the browser. The transport reads it
+ * after it has the access token, because a token refresh can take longer than
+ * the time in which the request is still safe to send. A call for which it
+ * returns false is not sent and fails as `Code.Canceled` with a
+ * `SendNotAllowedError` cause.
+ */
+export const sendAllowedKey = createContextKey<() => boolean>(() => true, {
+  description: "send allowed",
+});
+
+/** The cause of a call that `sendAllowedKey` stopped. */
+export class SendNotAllowedError extends Error {}
 
 /**
  * The Connect transport of the web app: binary Connect protocol to the
@@ -60,6 +75,16 @@ export function createApiTransport(
       throw new ConnectError("not signed in", Code.Unauthenticated);
     }
     req.header.set("Authorization", `Bearer ${token}`);
+    // Keep this check next to `next`, with no await in between.
+    if (!req.contextValues.get(sendAllowedKey)()) {
+      throw new ConnectError(
+        "the request was not sent",
+        Code.Canceled,
+        undefined,
+        undefined,
+        new SendNotAllowedError(),
+      );
+    }
     return next(req);
   };
   return createConnectTransport({
