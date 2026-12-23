@@ -529,6 +529,8 @@ func TestListPrefixRejectsMalformedValuesAndTrailingContent(t *testing.T) {
 		{"leading text", firstPage(`garbage` + valid), []string{""}, "objectstore: unexpected content before the list response"},
 		{"leading text after declaration", firstPage(`<?xml version="1.0" encoding="UTF-8"?>garbage` + valid), []string{""}, "objectstore: unexpected content before the list response"},
 		{"leading text after comment", firstPage(`<!-- c -->garbage` + valid), []string{""}, "objectstore: unexpected content before the list response"},
+		{"leading processing instruction", firstPage(`<?foo bar?>` + valid), []string{""}, "objectstore: unexpected content before the list response"},
+		{"processing instruction after declaration", firstPage(`<?xml version="1.0" encoding="UTF-8"?><?foo bar?>` + valid), []string{""}, "objectstore: unexpected content before the list response"},
 		{"leading text on later page", laterPage(`garbage` + valid), []string{"", "next"}, "objectstore: unexpected content before the list response"},
 		{"second root", firstPage(valid + valid), []string{""}, "objectstore: unexpected content after the list response"},
 		{"trailing malformed element", firstPage(valid + `<broken`), []string{""}, "XML syntax error on line 1: unexpected EOF"},
@@ -565,6 +567,7 @@ func TestListPrefixAcceptsValidDocumentsAtTheEdges(t *testing.T) {
 		"leading whitespace":       " \n\t\r\n" + valid,
 		"leading declaration":      `<?xml version="1.0" encoding="UTF-8"?>` + "\n" + valid,
 		"leading comment":          "<!-- start -->\n" + valid,
+		"declaration then comment": `<?xml version="1.0" encoding="UTF-8"?>` + "\n<!-- start -->\n" + valid,
 		"body exactly at limit":    valid + strings.Repeat(" ", maxListBodyBytes-len(valid)),
 		"whitespace around values": `<ListBucketResult><Contents><Key>p/1</Key><Size> 0 </Size></Contents><IsTruncated> false </IsTruncated></ListBucketResult>`,
 	} {
