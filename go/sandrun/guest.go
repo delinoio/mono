@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -92,6 +93,40 @@ const linkFailedPrefix = "SANDRUN-LINK-FAILED "
 // creation) failed, and the SDK assumes the prune did.
 const pruneDoneLine = "SANDRUN-PRUNE-DONE"
 
+// deleteSkippedPrefix starts each stdout line of the POSIX apply command for
+// a path that it did not remove because a parent of the path is a symbolic
+// link. The line holds the path in hexadecimal, because a guest path can hold
+// a line break.
+const deleteSkippedPrefix = "SANDRUN-DELETE-SKIPPED "
+
+// posixLinked is the sh function linked of the POSIX scripts. It succeeds when
+// a parent of a workspace-relative path is a symbolic link, so that the path
+// can name an entry outside the workspace. Its variable must not be a name
+// that a caller uses, because sh functions have no local variables.
+const posixLinked = `
+  linked() {
+    ancestor=$1
+    while :; do
+      case $ancestor in
+        */*) ancestor=${ancestor%/*}; if [ -L "$ancestor" ]; then return 0; fi ;;
+        *) return 1 ;;
+      esac
+    done
+  }`
+
+// posixSkip is the sh function skip of the apply command. It reports a path
+// that stays in the guest with a deleteSkippedPrefix line. A path that does
+// not exist needs no report.
+const posixSkip = `
+  skip() {
+    if [ -e "$1" ] || [ -L "$1" ]; then
+      hex=$(printf %s "$1" | od -A n -v -t x1) || return 1
+      printf "` + deleteSkippedPrefix + `"
+      printf %s $hex
+      printf "\n"
+    fi
+  }`
+
 // posixScripts are the sh scripts of Linux and macOS guests.
 var posixScripts = map[guestOp]string{
 	opLock: `if [ "$SANDRUN_SYNC_FORCE" = 1 ]; then rm -rf "$SANDRUN_SYNC_LOCK" || exit 1; fi
@@ -105,31 +140,52 @@ exit 1`,
 if [ -n "$SANDRUN_SYNC_STALE_MANIFEST" ]; then rm -f "$SANDRUN_SYNC_STALE_MANIFEST"; fi
 mkdir -p "$SANDRUN_SYNC_WORKSPACE"
 cd "$SANDRUN_SYNC_WORKSPACE"
-if [ -n "$SANDRUN_SYNC_DELETE_LIST" ]; then xargs -0 rm -f -- < "$SANDRUN_SYNC_DELETE_LIST"; fi
+# No step below removes a path that has a symbolic link among its parents.
+if [ -n "$SANDRUN_SYNC_DELETE_LIST" ]; then
+  xargs -0 sh -c '` + posixLinked + posixSkip + `
+    for p do
+      if linked "$p"; then
+        status=0
+        for q do
+          if linked "$q"; then skip "$q" || status=1; else rm -f -- "$q" || status=1; fi
+        done
+        exit "$status"
+      fi
+    done
+    exec rm -f -- "$@"' sandrun < "$SANDRUN_SYNC_DELETE_LIST"
+fi
 if [ -n "$SANDRUN_SYNC_REPLACE_ALIAS_LIST" ]; then
   # Apple xargs with -0 and -x splits records even with -n 2.
-  xargs -0 -n 2 sh -c '
+  xargs -0 -n 2 sh -c '` + posixLinked + posixSkip + `
     [ "$#" -eq 2 ] || exit 255
     old=$1 incoming=$2
     if [ ! -L "$old" ] && [ ! -L "$incoming" ] && [ -d "$old" ] && [ "$old" -ef "$incoming" ]; then
       exit 0
     fi
+    if linked "$old"; then skip "$old"; exit; fi
     rm -f -- "$old"' sandrun < "$SANDRUN_SYNC_REPLACE_ALIAS_LIST"
 fi
 if [ -n "$SANDRUN_SYNC_REPLACE_FILE_LIST" ]; then
-  xargs -0 sh -c 'for p do
+  xargs -0 sh -c '` + posixLinked + posixSkip + `
+  for p do
     if [ ! -L "$p" ] && [ -d "$p" ]; then continue; fi
+    if linked "$p"; then skip "$p" || exit 1; continue; fi
     rm -f -- "$p" || exit 1
   done' sandrun < "$SANDRUN_SYNC_REPLACE_FILE_LIST"
 fi
-if [ -n "$SANDRUN_SYNC_PRUNE_LIST" ]; then xargs -0 sh -c 'for d do if [ -d "$d" ] && [ ! -L "$d" ]; then rmdir -- "$d" || exit 1; fi; done' sandrun < "$SANDRUN_SYNC_PRUNE_LIST"; fi
+if [ -n "$SANDRUN_SYNC_PRUNE_LIST" ]; then
+  xargs -0 sh -c '` + posixLinked + `
+  for d do
+    if [ -d "$d" ] && [ ! -L "$d" ] && ! linked "$d"; then rmdir -- "$d" || exit 1; fi
+  done' sandrun < "$SANDRUN_SYNC_PRUNE_LIST"
+fi
 if [ -n "$SANDRUN_SYNC_PRUNE_ALIAS_LIST" ]; then
   # With -0 and -x, Apple xargs passes one path per invocation even with -n 3.
-  xargs -0 -n 3 sh -c '
+  xargs -0 -n 3 sh -c '` + posixLinked + `
     [ "$#" -eq 3 ] || exit 255
     old=$1 incoming=$2 d=$3
     if [ ! -L "$old" ] && [ ! -L "$incoming" ] && [ -d "$old" ] && [ "$old" -ef "$incoming" ]; then
-      if [ -d "$d" ] && [ ! -L "$d" ]; then rmdir -- "$d" || exit 255; fi
+      if [ -d "$d" ] && [ ! -L "$d" ] && ! linked "$d"; then rmdir -- "$d" || exit 255; fi
     fi' sandrun < "$SANDRUN_SYNC_PRUNE_ALIAS_LIST"
 fi
 # Tell the host that the prune steps passed, so that a later failure is not
@@ -153,7 +209,7 @@ fi`,
 	opInspect: `set -e
 cd "$SANDRUN_SYNC_INSPECT_WORKSPACE"
 : > "$SANDRUN_SYNC_INSPECT_RESULT"
-xargs -0 sh -c '
+xargs -0 sh -c '` + posixLinked + `
   sha() {
     if command -v sha256sum >/dev/null 2>&1; then h=$(sha256sum < "$1") || return 1
     elif command -v shasum >/dev/null 2>&1; then h=$(shasum -a 256 < "$1") || return 1
@@ -165,13 +221,7 @@ xargs -0 sh -c '
     mode=${t%"${t#?}"}
     p=${t#?}
     state=
-    d=$p
-    while :; do
-      case $d in
-        */*) d=${d%/*}; if [ -L "$d" ]; then state=other; break; fi ;;
-        *) break ;;
-      esac
-    done
+    if linked "$p"; then state=other; fi
     if [ -z "$state" ]; then
       if [ -L "$p" ]; then state=other
       elif [ ! -e "$p" ]; then state=absent
@@ -687,8 +737,12 @@ type guestResult struct {
 	// linkFailures lists the paths of all linkFailedPrefix lines of
 	// stdout, also those after the captured start of stdout.
 	linkFailures []string
-	// outputLost is true when linkFailures can be incomplete: the exec
-	// lost output, or a stdout line was longer than guestOutputLimit.
+	// skippedPaths lists the paths of all deleteSkippedPrefix lines of
+	// stdout: the removals that a POSIX apply command did not run.
+	skippedPaths []string
+	// outputLost is true when linkFailures and skippedPaths can be
+	// incomplete: the exec lost output, or a stdout line was longer than
+	// guestOutputLimit.
 	outputLost bool
 	// pruneDone is true when stdout holds pruneDoneLine: the apply command
 	// finished its prune steps. It is false when the command failed before
@@ -758,13 +812,15 @@ func (c *guestStderrCapture) noteDiscard(dropped []byte) {
 	}
 }
 
-// linkFailureScan finds the linkFailedPrefix and pruneDoneLine lines in a
-// stdout stream that arrives in chunks.
+// linkFailureScan finds the linkFailedPrefix, deleteSkippedPrefix and
+// pruneDoneLine lines in a stdout stream that arrives in chunks.
 type linkFailureScan struct {
 	line  []byte
 	long  bool // the current line is longer than guestOutputLimit
 	lost  bool
 	paths []string
+	// skipped holds the decoded paths of the deleteSkippedPrefix lines.
+	skipped []string
 	// pruneDone is true after a pruneDoneLine line.
 	pruneDone bool
 }
@@ -797,6 +853,12 @@ func (s *linkFailureScan) end() {
 		line := strings.TrimRight(string(s.line), "\r")
 		if rel, ok := strings.CutPrefix(line, linkFailedPrefix); ok {
 			s.paths = append(s.paths, rel)
+		} else if encoded, ok := strings.CutPrefix(line, deleteSkippedPrefix); ok {
+			if rel, err := hex.DecodeString(encoded); err == nil {
+				s.skipped = append(s.skipped, string(rel))
+			} else {
+				s.lost = true
+			}
 		} else if line == pruneDoneLine {
 			s.pruneDone = true
 		}
@@ -875,6 +937,7 @@ func (c *Client) runGuest(ctx context.Context, s *sandrunv1.DevSession, op guest
 		stderrDropped: stderr.discardedText,
 		stderrCarry:   stderr.carry,
 		linkFailures:  scan.paths,
+		skippedPaths:  scan.skipped,
 		outputLost:    scan.lost || res.Incomplete,
 		pruneDone:     scan.pruneDone,
 	}, nil

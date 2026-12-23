@@ -39,17 +39,20 @@ func caseInsensitiveGuest(t *testing.T) {
 `, 1))
 
 	const (
-		deleteLine    = `if [ -n "$SANDRUN_SYNC_DELETE_LIST" ]; then xargs -0 rm -f -- < "$SANDRUN_SYNC_DELETE_LIST"; fi`
+		deleteStart = `if [ -n "$SANDRUN_SYNC_DELETE_LIST" ]; then`
+		deleteEnd   = `sandrun < "$SANDRUN_SYNC_DELETE_LIST"
+fi`
 		archiveAnchor = `if [ -n "$SANDRUN_SYNC_ARCHIVE" ]; then
   # GNU tar otherwise`
 	)
 	script = posixScripts[opApply]
-	if strings.Count(script, deleteLine) != 1 || strings.Count(script, archiveAnchor) != 1 {
+	start, end := strings.Index(script, deleteStart), strings.Index(script, deleteEnd)
+	if strings.Count(script, deleteStart) != 1 || end < start || strings.Count(script, archiveAnchor) != 1 {
 		t.Fatal("the apply script changed; update the case-insensitive stand-in")
 	}
-	script = strings.Replace(script, deleteLine, `if [ -n "$SANDRUN_SYNC_DELETE_LIST" ]; then
+	script = script[:start] + `if [ -n "$SANDRUN_SYNC_DELETE_LIST" ]; then
   xargs -0 sh -c 'for p do find . -ipath "./$p" \( -type f -o -type l \) -exec rm -f -- {} +; done' sandrun < "$SANDRUN_SYNC_DELETE_LIST"
-fi`, 1)
+fi` + script[end+len(deleteEnd):]
 	script = strings.Replace(script, archiveAnchor, `if [ -n "$SANDRUN_SYNC_ARCHIVE" ]; then
   tar -t -f "$SANDRUN_SYNC_ARCHIVE" | while IFS= read -r m; do
     m=${m#./}
