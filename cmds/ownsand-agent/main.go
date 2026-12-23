@@ -648,6 +648,15 @@ func reset(cfg config.Config, yes bool, stdout, stderr io.Writer) int {
 	// ResetDir, not store.Open: reset must work on a damaged state directory
 	// (for example a regular file where a runtime subdirectory belongs), and
 	// Open would fail on it before it deleted anything.
+	// Resolve the root before the reset, as the reset does, so that the
+	// confirmation names the physical directory that was locked and wiped. A
+	// lexical clean can name another directory when a symlinked parent is
+	// followed by "..". An absent or unresolvable root falls back to the
+	// cleaned configured path.
+	reportedDir := filepath.Clean(cfg.StateDir)
+	if resolved, err := store.ResolveStateDir(cfg.StateDir); err == nil {
+		reportedDir = resolved
+	}
 	stateErr := resetState(cfg)
 	// The host clean-up runs after the local reset, and not when the reset
 	// kept the local data because a Firecracker stop was not confirmed or
@@ -681,7 +690,7 @@ func reset(cfg config.Config, yes bool, stdout, stderr io.Writer) int {
 		}
 		return exitError
 	}
-	fmt.Fprintln(stdout, "Local agent data deleted from", filepath.Clean(cfg.StateDir))
+	fmt.Fprintln(stdout, "Local agent data deleted from", reportedDir)
 	return code
 }
 
