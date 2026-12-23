@@ -837,3 +837,76 @@ test("a new alias stores only the entered fields", async () => {
     Routes: [{ Provider: "local", Model: "small", Context: 8192 }],
   });
 });
+
+test("the Usage breakdown groups loaded records by the selected dimension", async () => {
+  const record = (
+    Model: string,
+    Customer: string,
+    Run: string,
+    tokens: number,
+    MicroUSD: number,
+  ) => ({
+    Model,
+    Provider: "local",
+    Account: "main",
+    Customer,
+    Run,
+    Tokens: tokens,
+    Usage: { Input: tokens, Output: 0 },
+    MicroUSD,
+  });
+  mockGateway({
+    "usage.list": [
+      record("m1", "acme", "run-1", 10, 1000),
+      record("m1", "globex", "run-2", 20, 2000),
+      record("m2", "acme", "run-3", 30, 3000),
+      record("m2", "", "", 5, 500),
+    ],
+  });
+  rememberSession(window, { ID: "local" });
+  window.location.hash = "#!/usage";
+  render(<Console />);
+  const groupBy = await screen.findByLabelText("Group by");
+
+  // Each row as [key, requests, tokens, cost]; the share column is omitted.
+  const rows = () =>
+    within(screen.getByRole("region", { name: "Usage breakdown table" }))
+      .getAllByRole("row")
+      .slice(1)
+      .map((row) => {
+        const [key, requests, tokens, , cost] = within(row)
+          .getAllByRole("cell")
+          .map((cell) => cell.textContent);
+        return [key, requests, tokens, cost];
+      });
+  const expectGroups = (dimension: string, expected: string[][]) => {
+    fireEvent.change(groupBy, { target: { value: dimension } });
+    expect(rows()).toEqual(expected);
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toBe(
+      `Spend by ${dimension}`,
+    );
+    expect(screen.getAllByRole("columnheader")[0].textContent).toBe(dimension);
+    expect(screen.getByText(`${expected.length} groups`)).toBeTruthy();
+  };
+
+  await screen.findByRole("region", { name: "Usage breakdown table" });
+  expectGroups("customer", [
+    ["acme", "2", "40", "$0.004"],
+    ["globex", "1", "20", "$0.002"],
+    ["unknown", "1", "5", "$0.0005"],
+  ]);
+  expect(screen.getByText("Across 3 customers")).toBeTruthy();
+  expectGroups("run", [
+    ["run-3", "1", "30", "$0.003"],
+    ["run-2", "1", "20", "$0.002"],
+    ["run-1", "1", "10", "$0.001"],
+    ["unknown", "1", "5", "$0.0005"],
+  ]);
+  expect(screen.getByText("Across 4 runs")).toBeTruthy();
+  expectGroups("model", [
+    ["m2", "2", "35", "$0.0035"],
+    ["m1", "2", "30", "$0.003"],
+  ]);
+  expectGroups("provider", [["local", "4", "65", "$0.0065"]]);
+  expectGroups("account", [["main", "4", "65", "$0.0065"]]);
+});

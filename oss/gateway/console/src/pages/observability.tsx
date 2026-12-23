@@ -37,6 +37,19 @@ import type { PageContext } from "./types";
    Usage Page (Completely Redesigned)
    ========================================================================== */
 
+// Group by choices and the usage record field that each one groups on.
+const usageDimensions = {
+  model: "Model",
+  provider: "Provider",
+  alias: "Alias",
+  key: "Key",
+  account: "Account",
+  customer: "Customer",
+  run: "Run",
+} as const;
+
+type UsageDimension = keyof typeof usageDimensions;
+
 export function UsagePage({
   requestedTab,
   setTab,
@@ -48,7 +61,7 @@ export function UsagePage({
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [provider, setProvider] = useState("");
-  const [groupBy, setGroupBy] = useState("model");
+  const [groupBy, setGroupBy] = useState<UsageDimension>("model");
   const [report, setReport] = useState<Values | null>(null);
   const [records, setRecords] = useState<Values[]>(() => asArray<Values>(data));
   const [busy, setBusy] = useState(false);
@@ -118,17 +131,7 @@ export function UsagePage({
     if (r.Unsettled || String(r.Basis ?? "").toLowerCase() === "estimated") {
       unsettledCount++;
     }
-    const dimKey = String(
-      groupBy === "provider"
-        ? r.Provider || "unknown"
-        : groupBy === "alias"
-          ? r.Alias || "unknown"
-          : groupBy === "key"
-            ? r.Key || "unknown"
-            : groupBy === "account"
-              ? r.Account || "unknown"
-              : r.Model || "unknown",
-    );
+    const dimKey = String(r[usageDimensions[groupBy]] || "unknown");
     const cur = localGroups.get(dimKey) ?? {
       key: dimKey,
       requests: 0,
@@ -257,7 +260,7 @@ export function UsagePage({
               <span>Group by</span>
               <select
                 value={groupBy}
-                onChange={(e) => setGroupBy(e.target.value)}
+                onChange={(e) => setGroupBy(e.target.value as UsageDimension)}
               >
                 <option value="model">Model</option>
                 <option value="provider">Provider</option>

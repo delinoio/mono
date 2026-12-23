@@ -26,6 +26,8 @@ On Providers, **Use preset** opens an editable draft with the canonical ID as it
 
 `alias.set` replaces the whole alias. When the operator edits an alias, send its stored settings that the form does not show, including `LocalOnly`, `Strategy`, `Rules` and the other route fields. Route settings move with their route. Turning on the free flag removes the hidden nonzero price overrides of that route. Do not submit an edit that leaves a routing rule without a route for its model.
 
+On Usage, group the breakdown by the selected **Group by** dimension. Before **Apply**, group the loaded records by their value for that dimension and put records without a value under `unknown`. The table title, key column and counts name the same dimension.
+
 Send `CreateOnly: true` on both provider creation forms. The gateway checks the name in the configuration transaction so a partial form cannot replace an existing provider.
 
 Keep the navigation and forms in sync with every v1 management action. Offer Hybrid controls to the installation owner on Access. Require both workspace management and credential management for restore and rollback. Keep confirmations bound to the exact preview input. Show model comparisons and Playground results side by side.
