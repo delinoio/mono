@@ -251,10 +251,18 @@ func TestFailedCreateCleanupResyncsAfterMarkerRemoval(t *testing.T) {
 	}
 	cause := errors.New("injected directory sync failure")
 	var deleting bool
+	var saveSyncs int
 	var syncErr error
 	calls := recordSyncDir(t, func(string) error {
 		if deleting {
 			assertMarkerAbsent("at delete-time directory sync")
+		} else {
+			// The save-side sync must run after the marker is published,
+			// otherwise it would not make the marker durable.
+			saveSyncs++
+			if info, err := os.Lstat(marker); err != nil || !info.Mode().IsRegular() {
+				t.Errorf("cleanup marker at save-time directory sync: info=%v err=%v, want a published regular file", info, err)
+			}
 		}
 		return syncErr
 	})
@@ -263,6 +271,9 @@ func TestFailedCreateCleanupResyncsAfterMarkerRemoval(t *testing.T) {
 	}
 	if _, err := os.Lstat(marker); err != nil {
 		t.Fatalf("stat saved cleanup marker: %v", err)
+	}
+	if saveSyncs != 1 {
+		t.Fatalf("save-time directory syncs = %d, want 1", saveSyncs)
 	}
 	deleting = true
 	syncErr = cause
