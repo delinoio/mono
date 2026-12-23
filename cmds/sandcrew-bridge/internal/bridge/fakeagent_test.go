@@ -567,6 +567,29 @@ func (f *fakeAgent) prompt(id json.RawMessage, text string, cancelled <-chan str
 		}
 		f.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "after"}})
 		f.reply(id, map[string]any{"stopReason": "end_turn"})
+	case "oversize output":
+		// An ACP message below the 64 MiB ACP limit whose encoded event line
+		// is above the 4 MiB event line limit: a tool output, an agent
+		// message of multibyte text, and a raw JSON text that holds a control
+		// character per byte (JSON escapes it to six bytes).
+		f.update(map[string]any{"sessionUpdate": "tool_call", "toolCallId": "big-1", "title": "Run", "rawInput": map[string]any{"cmd": "cat big"}})
+		f.update(map[string]any{"sessionUpdate": "tool_call_update", "toolCallId": "big-1", "status": "completed",
+			"rawOutput": map[string]any{"out": strings.Repeat("a", 3<<20)},
+			"content":   []map[string]any{{"type": "content", "content": map[string]any{"type": "text", "text": strings.Repeat("b", 2<<20)}}},
+		})
+		f.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": strings.Repeat("\u00e9", 2<<20+100_000)}})
+		f.update(map[string]any{"sessionUpdate": "agent_thought_chunk", "content": map[string]any{"type": "text", "text": strings.Repeat("\x01", 800_000)}})
+		f.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "after"}})
+		f.reply(id, map[string]any{"stopReason": "end_turn"})
+	case "oversize unboundable event":
+		// Many small entries: no string is large, so no size cap helps.
+		entries := make([]map[string]any, 50_000)
+		for i := range entries {
+			entries[i] = map[string]any{"content": "x", "priority": "high", "status": "pending"}
+		}
+		f.update(map[string]any{"sessionUpdate": "plan", "entries": entries})
+		f.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "after"}})
+		f.reply(id, map[string]any{"stopReason": "end_turn"})
 	case "malformed permission requests":
 		validToolCall := map[string]any{"toolCallId": "call-3", "title": "Run ls", "kind": "execute"}
 		validOptions := []map[string]any{{"optionId": "once", "name": "Once", "kind": "allow_once"}}

@@ -33,6 +33,32 @@ var ErrWriteFailed = errors.New("eventlog: event log write failed")
 // a string field holds invalid UTF-8. The log is unchanged and stays usable.
 var ErrEncode = errors.New("eventlog: event could not be encoded")
 
+// MaxLineBytes is the largest encoded event line, including its newline. It
+// is the line limit of the collector in servers/sandcrew-api, so every line
+// that the log holds is also a line that the collector reads on stdout and
+// on replay. A line of exactly MaxLineBytes is valid.
+const MaxLineBytes = 4 << 20
+
+// ErrLineTooLong is returned when the encoded line of an event is longer than
+// MaxLineBytes. The log is unchanged and stays usable: the event received no
+// durable sequence, so the caller can bound the event (see BoundedClone) and
+// append it again. Use errors.As with *LineTooLongError for the size.
+var ErrLineTooLong = errors.New("eventlog: event line is longer than the line limit")
+
+// LineTooLongError reports the size of an oversize line. It matches
+// ErrLineTooLong and carries no event content.
+type LineTooLongError struct {
+	// Bytes is the length of the encoded line, including its newline.
+	Bytes int
+}
+
+func (e *LineTooLongError) Error() string {
+	return fmt.Sprintf("%v: %d bytes, limit %d bytes", ErrLineTooLong, e.Bytes, MaxLineBytes)
+}
+
+// Is makes errors.Is(err, ErrLineTooLong) true.
+func (e *LineTooLongError) Is(target error) bool { return target == ErrLineTooLong }
+
 // appendRetries is the number of retries of a failed append.
 const appendRetries = 3
 
@@ -223,8 +249,10 @@ func (l *Log) LastSequence() uint64 {
 // appends it to the log and writes it to stdout. A turn_ended event is
 // synced to disk. After a failed append and its retries, Append writes a
 // bridge_error EVENT_LOG_WRITE_FAILED to stdout and returns ErrWriteFailed.
-// An event that cannot be encoded returns ErrEncode and changes no state of
-// the log.
+// An event that cannot be encoded returns ErrEncode, and an event whose
+// encoded line is longer than MaxLineBytes returns ErrLineTooLong (a
+// *LineTooLongError). Both change no state of the log: the event gets no
+// durable sequence and writes nothing.
 // After agent_exited or Close, Append discards later events.
 func (l *Log) Append(event *sandcrewv1.BridgeEvent) error {
 	l.mu.Lock()
@@ -256,6 +284,9 @@ func (l *Log) Append(event *sandcrewv1.BridgeEvent) error {
 	}
 	if event.LogEndOffset != l.offset+uint64(len(line)) {
 		return errors.New("eventlog: log end offset does not converge")
+	}
+	if len(line) > MaxLineBytes {
+		return &LineTooLongError{Bytes: len(line)}
 	}
 	if err := l.writeWithRetries(line); err != nil {
 		l.failed = true

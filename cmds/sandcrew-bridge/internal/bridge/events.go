@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/acp"
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/eventlog"
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/normalize"
@@ -15,7 +17,7 @@ import (
 // emit appends event to the log and stdout. It returns false and stops the
 // bridge when the log failed.
 func (b *Bridge) emit(event *sandcrewv1.BridgeEvent) bool {
-	err := b.log.Append(event)
+	err := b.appendBounded(event)
 	if errors.Is(err, eventlog.ErrEncode) {
 		// Only this event is lost; the log is intact. Record one protocol
 		// error with a fixed message (the event content is agent data and is
@@ -24,6 +26,22 @@ func (b *Bridge) emit(event *sandcrewv1.BridgeEvent) bool {
 		err = b.log.Append(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_BridgeError{BridgeError: &sandcrewv1.BridgeError{
 			Kind:    sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR,
 			Message: "agent event could not be encoded",
+		}}})
+		if err == nil {
+			return true
+		}
+	}
+	if errors.Is(err, eventlog.ErrLineTooLong) {
+		// Not even the smallest cap made the event fit, for example an
+		// event with a huge number of small fields. Only this event is
+		// lost; the log is intact. Record one protocol error with a fixed
+		// message and keep the session alive.
+		b.logger.Warn("event line is over the line limit and cannot be bounded; dropping it",
+			"error_kind", "EVENT_LINE_TOO_LONG", "event_kind", eventKind(event),
+			"line_limit_bytes", eventlog.MaxLineBytes)
+		err = b.log.Append(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_BridgeError{BridgeError: &sandcrewv1.BridgeError{
+			Kind:    sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_ACP_PROTOCOL_ERROR,
+			Message: "agent event exceeded the event line limit",
 		}}})
 		if err == nil {
 			return true
@@ -47,6 +65,52 @@ func (b *Bridge) emit(event *sandcrewv1.BridgeEvent) bool {
 	}
 	b.logger.Debug("event", "event_kind", eventKind(event), "sequence", event.GetSequence())
 	return true
+}
+
+// appendBounded appends event. When its encoded line is longer than
+// eventlog.MaxLineBytes, it appends a bounded copy of the event instead, so
+// the line limit of the collector holds for the log and for stdout: the
+// event has no durable sequence before the bounded copy is appended, and the
+// sequence stays contiguous. It tries each size cap of eventlog.BoundCaps,
+// from the largest to the smallest. When no cap is enough, it returns
+// eventlog.ErrLineTooLong and the caller records a fixed protocol error.
+// The log holds only the bounded copy: the omitted content is dropped, and
+// never written to the log, to stdout or to bridge.log.
+func (b *Bridge) appendBounded(event *sandcrewv1.BridgeEvent) error {
+	err := b.log.Append(event)
+	if !errors.Is(err, eventlog.ErrLineTooLong) {
+		return err
+	}
+	var tooLong *eventlog.LineTooLongError
+	lineBytes := 0
+	if errors.As(err, &tooLong) {
+		lineBytes = tooLong.Bytes
+	}
+	for _, maxBytes := range eventlog.BoundCaps {
+		bounded, changed := eventlog.BoundedClone(event, maxBytes)
+		if !changed {
+			// No string is over this cap; a smaller cap can still change one.
+			continue
+		}
+		boundedEvent := bounded.(*sandcrewv1.BridgeEvent)
+		err = b.log.Append(boundedEvent)
+		if errors.Is(err, eventlog.ErrLineTooLong) {
+			continue
+		}
+		if err == nil {
+			b.logger.Warn("event line is over the line limit; appended a bounded event",
+				"error_kind", "EVENT_LINE_BOUNDED",
+				"event_kind", eventKind(event),
+				"sequence", boundedEvent.GetSequence(),
+				"original_line_bytes", lineBytes,
+				"max_string_bytes", maxBytes,
+				"line_limit_bytes", eventlog.MaxLineBytes)
+			proto.Reset(event)
+			proto.Merge(event, boundedEvent)
+		}
+		return err
+	}
+	return err
 }
 
 func (b *Bridge) failed() bool {
