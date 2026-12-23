@@ -1695,6 +1695,54 @@ func TestFileGuestPathValidatedBeforeCredentials(t *testing.T) {
 	}
 }
 
+// TestFileEmptyTransferPathIsUsageError checks that an explicitly empty --to or
+// --from is a usage error before any credential load, API call or stream I/O,
+// and that omitting the flag still selects the standard stream.
+func TestFileEmptyTransferPathIsUsageError(t *testing.T) {
+	for _, withCredentials := range []bool{true, false} {
+		for _, tc := range []struct {
+			cmd, flag string
+			args      func(sb, flagArg string) []string
+		}{
+			{"read", "--to", func(sb, a string) []string { return []string{"file", "read", sb, "/tmp/x", a} }},
+			{"write", "--from", func(sb, a string) []string { return []string{"file", "write", sb, "/tmp/x", a} }},
+		} {
+			for _, split := range []bool{false, true} {
+				r := newRunner(t)
+				if !withCredentials {
+					delete(r.env, ownsand.EnvAPIKey)
+					delete(r.env, ownsand.EnvOrganization)
+				}
+				r.f.files["/tmp/x"] = []byte("secret contents")
+				r.stdin = "data"
+				args := tc.args(r.f.sb, tc.flag+"=")
+				if split {
+					args = append(tc.args(r.f.sb, tc.flag), "")
+				}
+				res := r.run(append([]string{"--no-color"}, args...)...)
+				if res.code != ExitUsage || res.stdout != "" || !strings.Contains(res.stderr, tc.flag+" must not be empty") {
+					t.Errorf("%s %v credentials=%v: got %+v", tc.cmd, args, withCredentials, res)
+				}
+				if calls := r.f.callNames(); len(calls) != 0 {
+					t.Errorf("%s %v: API received calls: %v", tc.cmd, args, calls)
+				}
+			}
+		}
+	}
+	r := newRunner(t)
+	r.f.files["/tmp/x"] = []byte("from omitted")
+	if res := r.run("file", "read", r.f.sb, "/tmp/x"); res.code != ExitOK || res.stdout != "from omitted" {
+		t.Errorf("omitted --to must write to stdout: %+v", res)
+	}
+	r.stdin = "from stdin"
+	if res := r.run("file", "write", r.f.sb, "/tmp/y"); res.code != ExitOK {
+		t.Errorf("omitted --from must read stdin: %+v", res)
+	}
+	if got := string(r.f.files["/tmp/y"]); got != "from stdin" {
+		t.Errorf("uploaded %q, want stdin contents", got)
+	}
+}
+
 func TestFileReadDotDotAfterMissingDirectory(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows can normalize user-typed paths before lookup")
