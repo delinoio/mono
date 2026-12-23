@@ -5,7 +5,6 @@ package layers_test
 import (
 	"context"
 	"errors"
-	"fmt"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -48,8 +47,15 @@ func (c hookedStatusClient) GetSandbox(ctx context.Context, id string) (*ownsand
 }
 
 // TestStartFailureWriteRejectedPacing rejects the write that records a
-// startup failure and checks that the driver waits one poll interval before
-// the step repeats, then that the runner progresses once writes work again.
+// startup failure and checks that the driver waits one full poll interval
+// between automatic attempts, then that the runner progresses once writes work
+// again.
+//
+// The fault stays in place until the database has seen a second automatic
+// attempt. The cadence is measured inside the database, from the end of one
+// rejected attempt to the start of the next (see startFailureProbe), so an early
+// retry cannot hide behind the explicit driver kick that completes the
+// transition afterwards.
 func TestStartFailureWriteRejectedPacing(t *testing.T) {
 	t.Parallel()
 	const poll = 2 * time.Second
@@ -59,9 +65,18 @@ func TestStartFailureWriteRejectedPacing(t *testing.T) {
 		// terminal makes OwnSand report an ended sandbox; otherwise the
 		// workspace preparation exits with an error.
 		terminal bool
+		// driverPoll is the interval that the driver waits between attempts.
+		driverPoll time.Duration
+		// wantShort marks a mutation check: the driver waits less than poll,
+		// so the measurement must report a violation.
+		wantShort bool
 	}{
-		{name: "terminal sandbox", from: sandrunv1.RunnerState_RUNNER_STATE_CREATING, terminal: true},
-		{name: "preparation failure", from: sandrunv1.RunnerState_RUNNER_STATE_PREPARING},
+		{name: "terminal sandbox", from: sandrunv1.RunnerState_RUNNER_STATE_CREATING, terminal: true, driverPoll: poll},
+		{name: "preparation failure", from: sandrunv1.RunnerState_RUNNER_STATE_PREPARING, driverPoll: poll},
+		// A retry after half of the interval still passes a check that waits only
+		// that long before it releases the fault.
+		{name: "terminal sandbox with a shortened interval", from: sandrunv1.RunnerState_RUNNER_STATE_CREATING, terminal: true, driverPoll: poll / 2, wantShort: true},
+		{name: "preparation failure with a shortened interval", from: sandrunv1.RunnerState_RUNNER_STATE_PREPARING, driverPoll: poll / 2, wantShort: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -76,7 +91,7 @@ func TestStartFailureWriteRejectedPacing(t *testing.T) {
 				return sb, nil
 			}}
 			timing := testenv.FastWorkTiming()
-			timing.SandboxPoll = poll
+			timing.SandboxPoll = tc.driverPoll
 			w := newWorkWorldWithOptions(t, fake, layers.Options{OwnSand: provider, WorkTiming: &timing})
 			var creates, prepares atomic.Int32
 			fake.SetCreateHook(func(context.Context) error {
@@ -96,17 +111,7 @@ func TestStartFailureWriteRejectedPacing(t *testing.T) {
 			ctx := t.Context()
 			pool := w.env.DB.Pool
 			const failure = "injected start failure write rejection"
-			if _, err := pool.Exec(ctx, fmt.Sprintf(`
-				CREATE FUNCTION reject_start_failure() RETURNS trigger LANGUAGE plpgsql AS $$
-				BEGIN
-					RAISE EXCEPTION '%s';
-				END;
-				$$;
-				CREATE TRIGGER reject_start_failure BEFORE UPDATE OF state ON runners
-				FOR EACH ROW WHEN (OLD.state = %d AND NEW.state = %d)
-				EXECUTE FUNCTION reject_start_failure();`, failure, tc.from, sandrunv1.RunnerState_RUNNER_STATE_FAILED)); err != nil {
-				t.Fatal(err)
-			}
+			probe := installStartFailureProbe(t, pool, failure, 0, tc.from)
 
 			profileID := w.createProfile(t, devProfileProto("linux-dev", 0, 0))
 			session := w.createSession(t, w.env.User(w.org.Member), profileID)
@@ -114,20 +119,36 @@ func TestStartFailureWriteRejectedPacing(t *testing.T) {
 			eventually(t, "the first rejected failure write", func() bool {
 				return strings.Contains(w.env.Logs.String(), failure)
 			})
-			// A driver that repeated the step at once would log many rejections.
-			time.Sleep(poll / 2)
-			if got := strings.Count(w.env.Logs.String(), "runner_start_failure_update_failed"); got != 1 {
-				t.Fatalf("rejected failure writes within %v = %d, want 1 before the poll interval elapses", poll/2, got)
-			}
-			if got := prepares.Load(); !tc.terminal && got != 1 {
-				t.Fatalf("workspace preparations within %v = %d, want 1", poll/2, got)
-			}
 			var runnerID string
 			if err := pool.QueryRow(ctx, "SELECT runner_id FROM runners WHERE organization_id = $1", w.org.ID).Scan(&runnerID); err != nil {
 				t.Fatal(err)
 			}
 			if got := w.runner(t, runnerID).GetState(); got != tc.from {
 				t.Fatalf("state after the rejected failure write = %s, want %s", got, tc.from)
+			}
+			// Hold the fault through a second automatic attempt: only then does the
+			// measurement cover a retry that the driver paced itself.
+			eventually(t, "the automatic retry of the rejected failure write", func() bool {
+				attempts, _, _ := probe.read(t)
+				return attempts >= 2
+			})
+			// Read the preparations before the attempts: a preparation precedes
+			// its attempt, so a driver that repeated the step without waiting
+			// would run ahead of the attempts that the database counted.
+			preparations := prepares.Load()
+			attempts, shortest, ok := probe.read(t)
+			if !ok {
+				t.Fatal("the probe recorded a retry without a gap")
+			}
+			err := checkRetryWait(shortest, poll)
+			if tc.wantShort && err == nil {
+				t.Fatalf("a driver that waits %v between attempts passed the %v cadence check (shortest gap %v)", tc.driverPoll, poll, shortest)
+			}
+			if !tc.wantShort && err != nil {
+				t.Fatal(err)
+			}
+			if !tc.terminal && (preparations < 1 || int64(preparations) > attempts+1) {
+				t.Fatalf("workspace preparations = %d for %d automatic attempts, want one per attempt", preparations, attempts)
 			}
 
 			if _, err := pool.Exec(ctx, "DROP TRIGGER reject_start_failure ON runners"); err != nil {

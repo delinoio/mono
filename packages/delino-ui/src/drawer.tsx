@@ -82,7 +82,9 @@ export function DrawerTrigger({
   );
 }
 
-export type DrawerContentProps = React.ComponentProps<typeof DrawerContentPart>;
+export type DrawerContentProps<Payload = unknown> = React.ComponentProps<
+  typeof DrawerContentPart<Payload>
+>;
 
 /**
  * The sheet. It also renders the backdrop, but only for a modal drawer
@@ -91,12 +93,12 @@ export type DrawerContentProps = React.ComponentProps<typeof DrawerContentPart>;
  * fades the backdrop itself, so do not style their `translate` or
  * `opacity`.
  */
-export function DrawerContent({
+export function DrawerContent<Payload = unknown>({
   className,
   initialFocus,
   ref,
   ...props
-}: DrawerContentProps) {
+}: DrawerContentProps<Payload>) {
   const modal = React.useContext(DrawerModalContext);
   const focus = usePanelInitialFocus(initialFocus, ref);
   return (
@@ -108,7 +110,7 @@ export function DrawerContent({
         />
       ) : null}
       <PanelAutoFocusContext value={PanelAutoFocus.Deferred}>
-        <DrawerContentPart
+        <DrawerContentPart<Payload>
           className={mergeClassName("dui-drawer-content", className)}
           {...props}
           ref={focus.ref}
