@@ -12,10 +12,19 @@
 // the shared `postgres` database, so all test processes on the server use
 // the same limit even when their fixtures use different admin databases.
 //
-// Each test process opens one slot connection per configured admin URL. The
+// A test process uses one slot connection per configured admin URL. The
 // connection holds the slot locks of the tests that use that URL, so tests
 // that hold a slot or wait for one share the connection. When the process
 // ends, Postgres frees its slot locks.
+//
+// A process keeps that connection only while one of its tests holds a slot. It
+// closes the connection after the last release and after each probe round that
+// takes no slot, so that waiting and idle processes do not use up the
+// connections of the server. Each of their rounds opens a new connection, so
+// the waits between those rounds grow. A connection that the server rejects
+// with "too many connections" is tried again, like a taken slot. A connection
+// that ends without an answer of the server, as a burst of connections can
+// cause, is tried again a limited number of times.
 //
 // All databases of one top-level test on one server, including those of its
 // subtests, share one slot. A test that uses databases on two servers holds
@@ -34,6 +43,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/rand/v2"
 	"net"
 	"slices"
@@ -58,18 +68,46 @@ const CoordinationDatabase = "postgres"
 const lockNamespace int32 = 0x64627473 // "dbts"
 
 // connectionsPerSlot is the connection budget of one running test: the admin
-// connections that create and drop its databases and the pooled connections
-// of the test. Most tests use 7 or fewer at a time; a test can open more for
-// a short time, and the budget holds for the average of the running tests.
+// connections that create and drop its databases, the pooled connections of
+// the test and the slot connection of its process. A process keeps a slot
+// connection only while it holds a slot, so there is at most one such
+// connection for each held slot. Most tests use 7 or fewer admin and pooled
+// connections at a time; a test can open more for a short time, and the budget
+// holds for the average of the running tests.
 const connectionsPerSlot = 8
 
-// reservedConnections stays free for the slot connections of the test
-// processes, the superuser reserve of Postgres and clients that take no slot,
-// such as a developer's psql session.
+// reservedConnections stays free for the superuser reserve of Postgres,
+// clients that take no slot, such as a developer's psql session, and the
+// short-lived slot connections of the processes that wait for a slot.
 const reservedConnections = 20
 
-// pollInterval is the mean wait before a test tries the slots again.
+// pollInterval is the mean wait before a test tries the slots again on the
+// slot connection that its process keeps.
 const pollInterval = 25 * time.Millisecond
+
+// maxPollInterval bounds the mean wait of a process that holds no slot. Each
+// of its probe rounds opens a connection, so its waits double from
+// pollInterval up to this value.
+const maxPollInterval = 500 * time.Millisecond
+
+// tooManyConnections is the SQLSTATE of a connection that Postgres rejects
+// because the server, the database or the role has no free connection.
+const tooManyConnections = "53300"
+
+// maxUnansweredConnects is the number of slot connections in a row that can
+// end without an answer of the server before the wait for a slot fails.
+const maxUnansweredConnects = 8
+
+var (
+	// errServerFull reports a slot connection that the server rejected with
+	// tooManyConnections.
+	errServerFull = errors.New("the fixture slot database has too many connections")
+	// errSlotConnect is the diagnostic of a failed slot connection.
+	errSlotConnect = errors.New("connect to the fixture slot database " + CoordinationDatabase + " failed: check server access and CONNECT permission")
+	// errNoServerAnswer is errSlotConnect for a connection without an answer
+	// of the server.
+	errNoServerAnswer = fmt.Errorf("%w", errSlotConnect)
+)
 
 // crossServerWaitLimit bounds the wait for a slot while the same top-level
 // test holds a slot on another server. It is far above an ordinary wait for a
@@ -270,6 +308,8 @@ type server struct {
 	// namespace is the first key of the slot advisory locks.
 	namespace int32
 
+	// slotCount replaces Slots(max_connections) when it is not zero.
+	slotCount int
 	// probeLimit replaces probeTimeout when it is not zero.
 	probeLimit time.Duration
 
@@ -288,8 +328,8 @@ type server struct {
 	// probe or unlock on a connection that is still usable. The session can
 	// still hold such a slot, so the process neither takes it for a test nor
 	// counts it as free until reconcileLocked verifies that the session does
-	// not hold it. A session with no held slot does not keep suspect slots:
-	// closeIdleSuspectLocked closes it.
+	// not hold it. A session with no held slot is closed with its suspect
+	// slots: see closeIdleLocked.
 	suspect map[int32]bool
 }
 
@@ -319,32 +359,59 @@ func (s *server) identity() string {
 }
 
 // lock waits until this process holds a free slot and returns the function
-// that frees it.
+// that frees it. A server without a free connection for the slot connection is
+// tried again, like a server without a free slot. A connection without an
+// answer is tried again up to maxUnansweredConnects times in a row: a process
+// that waits without a connection opens many of them.
 func (s *server) lock(ctx context.Context) (func(), error) {
+	interval := pollInterval
+	reportedFull := false
+	unanswered := 0
 	for {
 		slot, generation, ok, err := s.tryLock(ctx)
-		if err != nil {
-			return nil, err
+		if errors.Is(err, errNoServerAnswer) {
+			unanswered++
+		} else {
+			unanswered = 0
 		}
-		if ok {
+		switch {
+		case errors.Is(err, errServerFull):
+			// Report it once: the wait has no time limit of its own.
+			if !reportedFull {
+				reportedFull = true
+				slog.WarnContext(ctx, "fixture_slot_connection_rejected", "reason", "too_many_connections")
+			}
+		case unanswered > 0 && unanswered < maxUnansweredConnects:
+		case err != nil:
+			return nil, err
+		case ok:
 			return func() { s.unlock(slot, generation) }, nil
 		}
-		wait := pollInterval/2 + rand.N(pollInterval)
+		wait := interval/2 + rand.N(interval)
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		case <-time.After(wait):
 		}
+		if s.connected() {
+			interval = pollInterval
+		} else {
+			interval = min(2*interval, maxPollInterval)
+		}
 	}
+}
+
+// connected reports whether this process keeps a slot connection.
+func (s *server) connected() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.conn != nil
 }
 
 // tryLock tries every slot that this process does not hold, starting at a
 // random slot so that waiting processes do not all compete for the same one.
-//
-// A connection that no process test uses can end while it is cached, for
-// example through `idle_session_timeout` or a restart of the server. Its end
-// loses no slot, so when the first probe on such a connection finds it dead,
-// tryLock connects again once and probes again instead of failing the test.
+// It connects first when the process holds no slot, and closes that connection
+// again when it takes none.
 func (s *server) tryLock(ctx context.Context) (slot int32, generation int, ok bool, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -354,34 +421,22 @@ func (s *server) tryLock(ctx context.Context) (slot int32, generation int, ok bo
 	if err := ctx.Err(); err != nil {
 		return 0, 0, false, err
 	}
-	// Only a connection from an earlier call can have ended while idle. A
-	// connection that this call opens is not retried.
-	reconnect := s.conn != nil
-	for {
-		if s.conn == nil {
-			if err := s.connect(ctx); err != nil {
-				return 0, 0, false, err
-			}
+	if s.conn == nil {
+		if err := s.connect(ctx); err != nil {
+			return 0, 0, false, err
 		}
-		s.reconcileAllLocked()
-		if s.conn == nil {
-			return 0, 0, false, errors.New("the fixture slot connection ended")
-		}
-		// The session holds no slot and no slot is unverified, so ending it
-		// loses nothing.
-		idle := len(s.held) == 0 && len(s.suspect) == 0
-		slot, generation, ok, ended, err := s.probeLocked(ctx)
-		if ended && idle && reconnect && ctx.Err() == nil {
-			reconnect = false
-			continue
-		}
-		return slot, generation, ok, err
 	}
+	s.reconcileAllLocked()
+	if s.conn == nil {
+		return 0, 0, false, errors.New("the fixture slot connection ended")
+	}
+	slot, generation, ok, err = s.probeLocked(ctx)
+	s.closeIdleLocked()
+	return slot, generation, ok, err
 }
 
-// probeLocked tries every free slot once. ended reports that a failed probe
-// closed the connection because it no longer answered. The caller holds s.mu.
-func (s *server) probeLocked(ctx context.Context) (slot int32, generation int, ok, ended bool, err error) {
+// probeLocked tries every free slot once. The caller holds s.mu.
+func (s *server) probeLocked(ctx context.Context) (slot int32, generation int, ok bool, err error) {
 	first := rand.IntN(s.slots)
 	for i := range s.slots {
 		slot := int32((first + i) % s.slots)
@@ -393,18 +448,18 @@ func (s *server) probeLocked(ctx context.Context) (slot int32, generation int, o
 			// The probe may or may not have taken the lock. A usable
 			// connection keeps the locks of other tests; the slot of the
 			// probe stays unavailable until the session is verified.
-			ended := s.failedLocked(slot)
+			s.failedLocked(slot)
 			if ctx.Err() != nil {
-				return 0, 0, false, false, ctx.Err()
+				return 0, 0, false, ctx.Err()
 			}
-			return 0, 0, false, ended, errors.New("take a slot advisory lock failed")
+			return 0, 0, false, errors.New("take a slot advisory lock failed")
 		}
 		if locked {
 			s.held[slot] = true
-			return slot, s.generation, true, false, nil
+			return slot, s.generation, true, nil
 		}
 	}
-	return 0, 0, false, false, nil
+	return 0, 0, false, nil
 }
 
 // probeSlotLocked tries to take slot once. The caller holds s.mu.
@@ -428,28 +483,24 @@ func (s *server) probeSlotLocked(ctx context.Context, slot int32) (locked bool, 
 // failedLocked handles a failed statement for slot. A dead connection is
 // closed, which frees every lock of its session. On a connection that still
 // answers, only slot becomes suspect, and the session reconciles it at once.
-// ended reports that the connection was closed because it no longer answered.
 // The caller holds s.mu.
-func (s *server) failedLocked(slot int32) (ended bool) {
+func (s *server) failedLocked(slot int32) {
 	if !s.usableLocked() {
 		s.closeLocked()
-		return true
+		return
 	}
 	delete(s.held, slot)
 	s.suspect[slot] = true
 	s.reconcileLocked(slot)
-	ended = s.conn == nil
-	s.closeIdleSuspectLocked()
-	return ended
 }
 
-// closeIdleSuspectLocked closes a connection that holds no slot for a test
-// but still has a suspect slot, which frees every lock of its session. No
-// later call of this process is certain to reconcile that slot, and other test
-// processes cannot, so an open session could keep it until this process ends.
-// While a test holds a slot, the connection stays open. The caller holds s.mu.
-func (s *server) closeIdleSuspectLocked() {
-	if s.conn != nil && len(s.held) == 0 && len(s.suspect) > 0 {
+// closeIdleLocked closes a connection that holds no slot for a test, so that a
+// waiting or idle process uses no connection of the server. It also frees every
+// lock of a suspect slot, which no later call of this process is certain to
+// reconcile and other test processes cannot. While a test holds a slot, the
+// connection stays open. The caller holds s.mu.
+func (s *server) closeIdleLocked() {
+	if s.conn != nil && len(s.held) == 0 {
 		s.closeLocked()
 	}
 }
@@ -497,20 +548,42 @@ func (s *server) connect(ctx context.Context) error {
 	config.Database = CoordinationDatabase
 	conn, err := pgx.ConnectConfig(ctx, config)
 	if err != nil {
-		// A pgx connect error can contain the host, the user or the URL.
-		return errors.New("connect to the fixture slot database " + CoordinationDatabase + " failed: check server access and CONNECT permission")
+		return connectError(ctx, err)
 	}
 	var maxConnections int
 	if err := conn.QueryRow(ctx, "SELECT current_setting('max_connections')::int").Scan(&maxConnections); err != nil {
 		closeConn(conn)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return ctxErr
+		}
 		return errors.New("read max_connections failed")
 	}
 	s.conn = conn
 	s.slots = Slots(maxConnections)
+	if s.slotCount != 0 {
+		s.slots = s.slotCount
+	}
 	s.generation++
 	s.held = map[int32]bool{}
 	s.suspect = map[int32]bool{}
 	return nil
+}
+
+// connectError replaces an error of the slot connection. A pgx connect error
+// can contain the host, the user or the URL, so only its kind is kept: a
+// rejection of the server or a connection without its answer.
+func connectError(ctx context.Context, err error) error {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return ctxErr
+	}
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) {
+		return errNoServerAnswer
+	}
+	if pgErr.Code == tooManyConnections {
+		return errServerFull
+	}
+	return errSlotConnect
 }
 
 func (s *server) unlock(slot int32, generation int) {
@@ -535,9 +608,7 @@ func (s *server) unlock(slot int32, generation int) {
 		s.suspect[slot] = true
 		s.reconcileLocked(slot)
 	}
-	// This release can be the last one while this slot or an earlier one is
-	// still suspect.
-	s.closeIdleSuspectLocked()
+	s.closeIdleLocked()
 }
 
 // closeLocked closes the slot connection. The caller holds s.mu.
