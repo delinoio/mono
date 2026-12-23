@@ -123,6 +123,53 @@ index 184d3fe81e8a77c619b476d6cdb43ec4c85a0571..1fe4aeeda9068cf639b8e1ec555a3a8b
      const next = sorted.reduce(
        (result, item, index) => moveThumb(result, index, item, range()),
        sorted
+diff --git a/dist/components/tabs/tabs.js b/dist/components/tabs/tabs.js
+index 739f19f0160fe21bb4312d472f1f612e8a752dad..c76dd0f5453d51443248cebb13e4ccc75862a97c 100644
+--- a/dist/components/tabs/tabs.js
++++ b/dist/components/tabs/tabs.js
+@@ -265,6 +265,11 @@ var tabsPrimitive = /* @__PURE__ */ definePrimitive({
+     activation: "string",
+     loop: "boolean",
+     hiddenUntilFound: "boolean",
++    // Private to Delino UI: the panels its `Tabs` finds in the element tree
++    // (`declaredPanels`) and those that stay in the page unselected
++    // (`keptPanels`), so a tab can name its panel in the server markup.
++    declaredPanels: "value",
++    keptPanels: "value",
+     controller: "value"
+   },
+   state: (options) => ({
+@@ -275,12 +280,16 @@ var tabsPrimitive = /* @__PURE__ */ definePrimitive({
+     exiting: [],
+     stop: null,
+     panels: [],
+-    elements: {}
++    elements: {},
++    declaredPanels: options.declaredPanels ?? [],
++    keptPanels: options.keptPanels ?? []
+   }),
+   live: ["panels"],
+   sync: (options) => ({
+     orientation: orientationOf(options.orientation, "horizontal"),
+     hiddenUntilFound: options.hiddenUntilFound ?? false,
++    declaredPanels: options.declaredPanels ?? [],
++    keptPanels: options.keptPanels ?? [],
+     ...options.value === void 0 ? {} : { value: options.value }
+   }),
+   api: tabsApi,
+@@ -346,7 +355,11 @@ var tabsPrimitive = /* @__PURE__ */ definePrimitive({
+           "data-selected": selected ? "" : void 0,
+           "data-disabled": props.disabled ? "" : void 0,
+           "data-orientation": api.internal.orientation(),
+-          "data-activation-direction": state.direction
++          "data-activation-direction": state.direction,
++          // Server render: name the panel that is in the page now, as the
++          // panel decides. Only a panel that the page declared is known before
++          // it mounts. `live` below keeps it in line after mount.
++          "aria-controls": state.declaredPanels.includes(key) && (selected || state.keptPanels.includes(key)) ? `${id}-panel-${idPart(key)}` : void 0
+         };
+       },
+       // Only panels in the page can be pointed at.
 diff --git a/dist/components/toggle/toggle-group.js b/dist/components/toggle/toggle-group.js
 index 379161e396f7123de30bda997f0da3a3fa3524dc..00671035530b25591bcf0fc06cedff2dc6d70205 100644
 --- a/dist/components/toggle/toggle-group.js

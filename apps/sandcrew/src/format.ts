@@ -137,7 +137,7 @@ export const labels = {
       "enum.bridgeError.credentialWatchFailed",
   },
   inputRejection: {
-    [InputRejectionReason.UNSPECIFIED]: "enum.inputRejection.unspecified",
+    [InputRejectionReason.UNSPECIFIED]: UNKNOWN,
     [InputRejectionReason.MALFORMED]: "enum.inputRejection.malformed",
     [InputRejectionReason.UNKNOWN_PERMISSION_REQUEST]:
       "enum.inputRejection.unknownPermissionRequest",

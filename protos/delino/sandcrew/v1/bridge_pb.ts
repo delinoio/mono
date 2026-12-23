@@ -456,6 +456,10 @@ export type ResourceLink = Message<"delino.sandcrew.v1.ResourceLink"> & {
   mimeType: string;
 
   /**
+   * Size of the linked resource in bytes (ACP `size`). Unset when the agent
+   * sends no size, which is not a size of 0. As a mirrored ACP field, it has
+   * no unit suffix.
+   *
    * @generated from field: optional int64 size = 6;
    */
   size?: bigint | undefined;

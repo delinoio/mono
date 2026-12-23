@@ -698,8 +698,9 @@ type createResult int
 
 const (
 	createOK createResult = iota
-	// OwnSand returned a sandbox, but its ID could not be stored. The
-	// reservation remains and its driver retries on the normal poll.
+	// OwnSand answered with a success, but no sandbox ID was stored: the reply
+	// had none or the write failed. The reservation remains and its driver
+	// retries on the normal poll.
 	createStoreFailed
 	createUnavailable
 	createFailed
@@ -973,6 +974,17 @@ var (
 // stored the runner: no earlier call exists for the key.
 func (e *Engine) applyCreate(ctx context.Context, client ownsandclient.Client, r *Runner, sb *ownsandv1.Sandbox, err error, firstCall bool) createResult {
 	switch {
+	case err == nil && sb.GetSandboxId() == "":
+		// A success without a sandbox ID proves nothing about the creation:
+		// the sandbox may exist under an ID that this reply lost. There is no
+		// ID to store, so the runner stays CREATING and its driver replays the
+		// stored request. The reservation counts toward the warm total, as one
+		// whose ID write failed does.
+		e.svc.Logger.WarnContext(ctx, "runner_create_response_without_sandbox_id", slog.String("runner_id", r.ID),
+			slog.String("organization_id", r.OrganizationID), slog.Bool("sandbox_omitted", sb == nil))
+		e.markCreateUncertain(ctx, r)
+		e.ensureDriver(r.ID)
+		return createStoreFailed
 	case err == nil:
 		uerr := e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
 			tag, err := tx.Exec(ctx, "UPDATE runners SET ownsand_sandbox_id = $2, ownsand_device_id = $3, update_time = $4 WHERE runner_id = $1 AND ownsand_sandbox_id IS NULL",

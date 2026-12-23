@@ -454,26 +454,44 @@ test("exportArguments pins the dev environment, the folder and logging", () => {
   ]);
 });
 
-test("exportEnvironment removes only the CLI logging variables", () => {
+test("exportEnvironment removes the CLI logging and selector variables", () => {
   assert.deepEqual(
     exportEnvironment({
       LOG_LEVEL: "debug",
       LOG_DESTINATION: "stdout",
       LOG_FORMAT: "json",
+      INFISICAL_PROJECT_ID: "other-project",
+      INFISICAL_TOKEN: "other-token",
+      INFISICAL_UNIVERSAL_AUTH_ACCESS_TOKEN: "other-access-token",
+      INFISICAL_API_URL: "https://other.example",
+      TOKEN: "legacy-token",
       HOME: "/home/user",
       DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/bus",
+      // Only the prefix and the exact legacy name are selectors.
+      PUBLIC_INFISICAL_NOTE: "kept",
+      TOKEN_URL: "kept",
+      GITHUB_TOKEN: "kept",
     }),
-    { HOME: "/home/user", DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/bus" },
+    {
+      HOME: "/home/user",
+      DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/bus",
+      PUBLIC_INFISICAL_NOTE: "kept",
+      TOKEN_URL: "kept",
+      GITHUB_TOKEN: "kept",
+    },
   );
 });
 
-test("exportEnvironment on win32 removes the CLI logging variables in any case", () => {
+test("exportEnvironment on win32 removes the CLI variables in any case", () => {
   assert.deepEqual(
     exportEnvironment(
       {
         Log_Level: "debug",
         log_destination: "stdout",
         LOG_FORMAT: "json",
+        Infisical_Project_Id: "other-project",
+        infisical_token: "other-token",
+        Token: "legacy-token",
         Log_Level_Extra: "kept",
         APP_SETTING: "kept",
         Path: "C:\\Windows",
@@ -484,7 +502,7 @@ test("exportEnvironment on win32 removes the CLI logging variables in any case",
   );
 });
 
-test("exportEnvironment removes only uppercase logging variables elsewhere", () => {
+test("exportEnvironment removes only uppercase CLI variables elsewhere", () => {
   for (const platform of ["linux", "darwin"]) {
     assert.deepEqual(
       exportEnvironment(
@@ -494,11 +512,21 @@ test("exportEnvironment removes only uppercase logging variables elsewhere", () 
           LOG_LEVEL: "debug",
           LOG_DESTINATION: "stdout",
           LOG_FORMAT: "json",
+          infisical_token: "kept",
+          Token: "kept",
+          INFISICAL_TOKEN: "other-token",
+          TOKEN: "legacy-token",
           APP_SETTING: "kept",
         },
         platform,
       ),
-      { Log_Level: "kept", log_destination: "kept", APP_SETTING: "kept" },
+      {
+        Log_Level: "kept",
+        log_destination: "kept",
+        infisical_token: "kept",
+        Token: "kept",
+        APP_SETTING: "kept",
+      },
       platform,
     );
   }

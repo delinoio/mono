@@ -78,7 +78,7 @@ func (b *Bridge) startAgent(ctx context.Context, startErr error) (ExitCode, bool
 		Stderr:       b.cfg.AgentStderr,
 	})
 	if err != nil {
-		if stopErr := ctx.Err(); stopErr != nil && errors.Is(err, stopErr) {
+		if stopCaused(ctx, err) {
 			return b.stopAndReportExit(), false
 		}
 		return fail(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_START_FAILED, fmt.Sprintf("the agent process did not start: %v", err))
@@ -99,7 +99,7 @@ func (b *Bridge) startAgent(ctx context.Context, startErr error) (ExitCode, bool
 	info, err := a.Start(startCtx, b.cfg.Workspace)
 	cancel()
 	if err != nil {
-		if errors.Is(err, context.Canceled) && ctx.Err() == context.Canceled {
+		if stopCaused(ctx, err) {
 			return b.stopAndReportExit(), false
 		}
 		return fail(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_START_FAILED, startErrorMessage(err))
@@ -181,6 +181,18 @@ func (b *Bridge) startAgent(ctx context.Context, startErr error) (ExitCode, bool
 	}
 	if b.failed() {
 		return ExitEventLogFailed, false
+	}
+	// The adapter can end after its session/new reply when no later ACP call
+	// of the start reports it. Check it last, before the first IDLE: an
+	// adapter that has ended can run no session, so this is a start failure
+	// and not an agent exit after readiness.
+	if a.InputClosed() {
+		if ctx.Err() != nil {
+			return b.stopAndReportExit(), false
+		}
+		// The ended agent can have refreshed its credential file.
+		b.flushCredential()
+		return fail(sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_AGENT_START_FAILED, "the agent process ended before the session was ready")
 	}
 	return 0, true
 }

@@ -372,10 +372,13 @@ func (m *Manager) deleteVM(ctx context.Context, id string, cleanupTracked bool) 
 // idleReportableLocked reports whether sb is still the live, registered
 // sandbox that can publish an idle-deadline report. A sandbox that an
 // acknowledgement dropped, or that is ending or terminal, must not commit a
-// new revision: that would recreate its deleted record file. The caller holds
+// new revision: that would recreate its deleted record file. A sandbox whose
+// saved pause or resume record is withheld must not either: a new revision
+// would supersede the withheld one and publish that record. The caller holds
 // m.mu.
 func (m *Manager) idleReportableLocked(sb *sandbox) bool {
-	return m.sandboxes[sb.rec.SandboxID] == sb && !sb.ending && sb.snapshotPausedVM == nil && sb.rec.Live()
+	return m.sandboxes[sb.rec.SandboxID] == sb && !sb.ending && sb.snapshotPausedVM == nil && sb.rec.Live() &&
+		sb.reportedRecordLocked() == &sb.rec
 }
 
 // reportIdle publishes the moved idle deadline of sb with a new revision. Tick
@@ -392,7 +395,7 @@ func (m *Manager) reportIdle(sb *sandbox, previous time.Time) {
 		return
 	}
 	if errors.Is(err, errSandboxGone) {
-		m.logger.Debug("skipped idle deadline report of a sandbox that is no longer live", "sandbox_id", id)
+		m.logger.Debug("skipped idle deadline report of a sandbox that can no longer publish it", "sandbox_id", id)
 		return
 	}
 	m.mu.Lock()

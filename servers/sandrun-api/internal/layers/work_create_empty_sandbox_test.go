@@ -5,14 +5,19 @@ package layers_test
 import (
 	"context"
 	"errors"
+	"strconv"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/devsession"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
 )
 
@@ -160,5 +165,94 @@ func TestCleanUpAfterEmptyCreateSuccess(t *testing.T) {
 				t.Fatalf("original sandbox %s was not deleted", original.GetSandboxId())
 			}
 		})
+	}
+}
+
+// TestEmptyCreateSuccessWhileCreating logs the missing ID when the create
+// replies of a CREATING runner carry none, keeps the runner pending while it
+// replays the saved request, and binds the original sandbox after a valid
+// reply.
+func TestEmptyCreateSuccessWhileCreating(t *testing.T) {
+	t.Parallel()
+	for _, tc := range emptyCreateSuccesses {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorkWorld(t, devsession.Timing{})
+			var mu sync.Mutex
+			var sent []*ownsandv1.CreateSandboxRequest
+			w.fake.SetCreateRequestHook(func(_ context.Context, req *ownsandv1.CreateSandboxRequest) error {
+				mu.Lock()
+				defer mu.Unlock()
+				sent = append(sent, proto.CloneOf(req))
+				return nil
+			})
+			// The rewrite is in place before the profile exists, so it covers
+			// the dispatcher's first call too.
+			w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.CreateResponseRewrite = tc.rewrite })
+			profileID := w.createProfile(t, devProfileProto("linux-dev", 0, 0))
+			sessionID := w.createSession(t, w.env.User(w.org.Member), profileID).GetDevSessionId()
+			// The first reply goes to the dispatcher, the later ones to the
+			// runner's driver.
+			eventually(t, "missing ID diagnostics of replayed creates", func() bool {
+				return strings.Count(w.env.Logs.String(), `"msg":"runner_create_response_without_sandbox_id"`) >= 3
+			})
+			mu.Lock()
+			first := sent[0]
+			for _, req := range sent[1:] {
+				if !proto.Equal(req, first) {
+					t.Errorf("replayed create request %v, want the saved request %v", req, first)
+				}
+			}
+			mu.Unlock()
+			runnerID := first.GetLabels()[ownsandclient.LabelRunnerID]
+			if r := w.runner(t, runnerID); r.GetState() != sandrunv1.RunnerState_RUNNER_STATE_CREATING || r.GetOwnsandSandboxId() != "" {
+				t.Fatalf("runner after empty create successes = %v, want CREATING with no sandbox ID", r)
+			}
+			if r := workRequest(t, w, sessionID); r.GetState() != sandrunv1.RequestState_REQUEST_STATE_QUEUED || r.GetStartAttempts() != 0 {
+				t.Fatalf("request after empty create successes = %v, want QUEUED with no start attempts", r)
+			}
+			logs := w.env.Logs.String()
+			if !strings.Contains(logs, `"sandbox_omitted":`+strconv.FormatBool(tc.rewrite(&ownsandv1.Sandbox{}) == nil)) {
+				t.Fatalf("the diagnostic does not say what the reply omitted: %s", logs)
+			}
+			if strings.Contains(logs, "runner_sandbox_store_failed") {
+				t.Fatal("an empty create success was logged as a storage failure")
+			}
+			sandboxes := w.fake.Sandboxes(w.osOrg)
+			if len(sandboxes) != 1 {
+				t.Fatalf("OwnSand created %d sandboxes, want 1", len(sandboxes))
+			}
+			w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.CreateResponseRewrite = nil })
+			s := w.waitState(t, sessionID, sandrunv1.RequestState_REQUEST_STATE_RUNNING)
+			if r := w.runner(t, s.GetRunnerId()); r.GetRunnerId() != runnerID || r.GetOwnsandSandboxId() != sandboxes[0].GetSandboxId() {
+				t.Fatalf("request recovered a different runner or sandbox: %v", r)
+			}
+		})
+	}
+}
+
+// TestStoreFailureIsNotAnEmptyCreateSuccess keeps the storage diagnostic for a
+// reply whose sandbox ID cannot be stored.
+func TestStoreFailureIsNotAnEmptyCreateSuccess(t *testing.T) {
+	t.Parallel()
+	w := newWorkWorld(t, devsession.Timing{})
+	if _, err := w.env.DB.Pool.Exec(t.Context(), `
+		CREATE FUNCTION reject_sandbox_id() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			RAISE EXCEPTION 'injected sandbox ID write failure';
+		END;
+		$$;
+		CREATE TRIGGER reject_sandbox_id BEFORE UPDATE OF ownsand_sandbox_id ON runners
+		FOR EACH ROW WHEN (OLD.ownsand_sandbox_id IS NULL AND NEW.ownsand_sandbox_id IS NOT NULL)
+		EXECUTE FUNCTION reject_sandbox_id();`); err != nil {
+		t.Fatal(err)
+	}
+	profileID := w.createProfile(t, devProfileProto("linux-dev", 0, 0))
+	w.createSession(t, w.env.User(w.org.Member), profileID)
+	eventually(t, "a storage failure diagnostic", func() bool {
+		return strings.Contains(w.env.Logs.String(), `"msg":"runner_sandbox_store_failed"`)
+	})
+	if logs := w.env.Logs.String(); strings.Contains(logs, "runner_create_response_without_sandbox_id") {
+		t.Fatalf("a failed ID write was logged as a missing ID: %s", logs)
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/delinoio/mono/go/ownsand/datapath"
 	"github.com/delinoio/mono/go/ownsand/validate"
@@ -574,6 +575,20 @@ func (p *DataPlane) logCall(ctx context.Context, c *relayCall, err error) {
 		slog.Int64("duration_ms", time.Since(c.start).Milliseconds()))
 }
 
+// fileRequestFrame builds the request frame of a ReadFile or WriteFile call as
+// the stream forwards it and rejects one above datapath.MaxFrameSize. The path
+// has no length limit of its own, and an agent only has to grant a window of
+// one maximum frame, so a larger frame would wait for credit until the request
+// deadline.
+func (c *relayCall) fileRequestFrame(m proto.Message) (*ownsandv1.DataFrame, error) {
+	// The size includes the stream_id and sandbox_id of the stream.
+	f := datapath.MustNewFrame(c.stream.ID, c.stream.SandboxID, m)
+	if datapath.CheckFrameSize(f) != nil {
+		return nil, errInvalidf("the request does not fit in one relay frame of at most %d bytes; use a shorter path", datapath.MaxFrameSize)
+	}
+	return f, nil
+}
+
 // streamEvents is how a server-streaming relay RPC turns frames into
 // responses.
 type streamEvents struct {
@@ -942,9 +957,15 @@ func (h RelayHandler) ReadFile(ctx context.Context, req *connect.Request[ownsand
 	if err != nil {
 		return err
 	}
+	frame, err := c.fileRequestFrame(m)
+	if err != nil {
+		c.stream.Close(true)
+		h.logCall(ctx, c, err)
+		return err
+	}
 	startRelayEgress(ctx, c.grant.OrgID)
 	send := func(e *ownsandv1.FileReadEvent) error { return stream.Send(&ownsandv1.ReadFileResponse{Event: e}) }
-	return h.serveStream(ctx, c, deadline, datapath.MustNewFrame(0, "", m), streamEvents{
+	return h.serveStream(ctx, c, deadline, frame, streamEvents{
 		payload: func(f *ownsandv1.DataFrame) (any, bool, bool) {
 			e := f.GetFileReadEvent()
 			if e == nil {
@@ -988,6 +1009,10 @@ func (h RelayHandler) WriteFile(ctx context.Context, req *connect.Request[ownsan
 		}
 		h.logCall(ctx, c, err)
 	}()
+	frame, err := c.fileRequestFrame(m)
+	if err != nil {
+		return nil, err
+	}
 	// Relay egress toward the agent: the WriteFile request frame leaves the
 	// VPS on the agent's relay connection.
 	orgID := c.grant.OrgID
@@ -1003,7 +1028,7 @@ func (h RelayHandler) WriteFile(ctx context.Context, req *connect.Request[ownsan
 			}
 		}
 	}
-	if err := h.sendRequest(cctx, c, datapath.MustNewFrame(0, "", m), deadline, egress, 0); err != nil {
+	if err := h.sendRequest(cctx, c, frame, deadline, egress, 0); err != nil {
 		return nil, err
 	}
 	for {

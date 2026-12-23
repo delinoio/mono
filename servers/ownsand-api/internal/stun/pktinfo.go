@@ -3,7 +3,6 @@
 package stun
 
 import (
-	"log/slog"
 	"net"
 
 	"golang.org/x/net/ipv4"
@@ -63,33 +62,44 @@ type pktinfoIO struct {
 }
 
 // newPacketIO returns the packet I/O for pc. It returns pktinfoIO when pc is
-// a UDP socket bound to a wildcard address and the platform delivers packet
-// information for it, and plainIO otherwise. A wildcard socket without
-// packet information keeps the reply source that the operating system picks;
-// the server logs that once.
-func newPacketIO(pc net.PacketConn, logger *slog.Logger) packetIO {
+// a UDP socket bound to a wildcard address and enable gets packet information
+// for it, and plainIO otherwise. A wildcard socket without packet information
+// keeps the reply source that the operating system picks, and unavailable
+// reports it so that the caller can log it. newPacketIO does not log: a
+// stalled log sink would keep the caller from serving.
+func newPacketIO(pc net.PacketConn, enable pktinfoEnabler) (pio packetIO, unavailable bool) {
 	conn, ok := pc.(*net.UDPConn)
 	if !ok {
-		return plainIO{pc: pc}
+		return plainIO{pc: pc}, false
 	}
 	local, ok := conn.LocalAddr().(*net.UDPAddr)
 	if !ok || !local.IP.IsUnspecified() {
-		return plainIO{pc: pc}
+		return plainIO{pc: pc}, false
 	}
 	pi := &pktinfoIO{conn: conn}
+	pi.v4, pi.v6 = enable(conn, local.IP)
+	if !pi.v4 && !pi.v6 {
+		return plainIO{pc: pc}, true
+	}
+	pi.oob = make([]byte, len(ipv4.NewControlMessage(ipv4.FlagDst))+len(ipv6.NewControlMessage(ipv6.FlagDst|ipv6.FlagInterface))+64)
+	return pi, false
+}
+
+// pktinfoEnabler asks the kernel to deliver packet information for conn, which
+// is bound to the wildcard address local, and reports the control message
+// families that it accepted.
+type pktinfoEnabler func(conn *net.UDPConn, local net.IP) (v4, v6 bool)
+
+// enablePktinfo is the pktinfoEnabler of the server.
+func enablePktinfo(conn *net.UDPConn, local net.IP) (v4, v6 bool) {
 	// An IPv4 socket (0.0.0.0) delivers only IP_PKTINFO. An IPv6 socket ([::])
 	// may also receive IPv4 datagrams as IPv4-mapped traffic, which Linux
 	// reports as IP_PKTINFO, so enable both families and keep what works.
-	if local.IP.To4() == nil {
-		pi.v6 = ipv6.NewPacketConn(conn).SetControlMessage(ipv6.FlagDst|ipv6.FlagInterface, true) == nil
+	if local.To4() == nil {
+		v6 = ipv6.NewPacketConn(conn).SetControlMessage(ipv6.FlagDst|ipv6.FlagInterface, true) == nil
 	}
-	pi.v4 = ipv4.NewPacketConn(conn).SetControlMessage(ipv4.FlagDst, true) == nil
-	if !pi.v4 && !pi.v6 {
-		logger.Warn("stun_pktinfo_unavailable", slog.String("addr", local.String()))
-		return plainIO{pc: pc}
-	}
-	pi.oob = make([]byte, len(ipv4.NewControlMessage(ipv4.FlagDst))+len(ipv6.NewControlMessage(ipv6.FlagDst|ipv6.FlagInterface))+64)
-	return pi
+	v4 = ipv4.NewPacketConn(conn).SetControlMessage(ipv4.FlagDst, true) == nil
+	return v4, v6
 }
 
 func (p *pktinfoIO) read(buf []byte) (int, net.Addr, replyPath, error) {
