@@ -695,3 +695,145 @@ test("unified suite shell renders top bar brand, actor chip, sign-in highlights,
   expect(within(topbar).getByLabelText("Workspace")).toBeTruthy();
   await screen.findByText("5 / 6 ready");
 });
+
+const storedAlias = {
+  Name: "chat",
+  LocalOnly: true,
+  Strategy: "cost",
+  Rules: [
+    {
+      Name: "code",
+      Task: "code",
+      Model: "small",
+      Keywords: null,
+      MinComplexity: 0,
+    },
+  ],
+  Routes: ["large", "small"].map((Model, index) => ({
+    Provider: "local",
+    Key: "",
+    Model,
+    Version: `v${index}`,
+    Region: "kr",
+    Features: ["tools"],
+    Context: 8192,
+    Priority: index,
+    KeyPriority: index + 1,
+    Weight: index + 2,
+    TimeoutSeconds: 30,
+    RetentionDays: index,
+    Free: false,
+    InputUSD: "0.1",
+    OutputUSD: "0.2",
+    CachedUSD: "0.01",
+    ReasoningUSD: "0.02",
+    ImageUSD: "0.03",
+    AudioSecondUSD: "0.04",
+    VideoSecondUSD: "0.05",
+    ExpectedOutput: 100,
+    BytesPerToken: 4,
+  })),
+};
+
+async function openAliasDialog(action: string) {
+  const calls = mockGateway({
+    "alias.list": [storedAlias],
+    "alias.set": {},
+  });
+  rememberSession(window, { ID: "local" });
+  render(<Console />);
+  await screen.findByText("$0.8125");
+  fireEvent.click(within(screen.getByRole("navigation")).getByText("Aliases"));
+  await screen.findByRole("list", { name: "Routes for chat" });
+  fireEvent.click(button(action));
+  const dialog = within(screen.getByRole("dialog"));
+  return {
+    dialog,
+    async submit() {
+      fireEvent.click(dialog.getByRole("button", { name: "Bind alias" }));
+      await waitFor(() =>
+        expect(calls.some((call) => call.action === "alias.set")).toBe(true),
+      );
+      return calls.find((call) => call.action === "alias.set")?.input;
+    },
+    calls,
+  };
+}
+
+test("editing an alias keeps the settings that the form does not show", async () => {
+  const { dialog, submit } = await openAliasDialog("Edit");
+  const [primary] = dialog.getAllByLabelText("Upstream model");
+  fireEvent.change(primary, { target: { value: "larger" } });
+  const [first, second] = storedAlias.Routes;
+  const { Key: _firstKey, ...expectedFirst } = first;
+  const { Key: _secondKey, ...expectedSecond } = second;
+  expect(await submit()).toEqual({
+    ...storedAlias,
+    Routes: [{ ...expectedFirst, Model: "larger" }, expectedSecond].map(
+      ({ Free: _free, ...route }) => route,
+    ),
+  });
+});
+
+test("hidden route settings move with their route and a free route drops hidden rates", async () => {
+  const { dialog, submit } = await openAliasDialog("Edit");
+  fireEvent.click(dialog.getByRole("button", { name: "Move down" }));
+  const [fallbackFree] = dialog
+    .getAllByRole("checkbox", { name: /This model is free/ })
+    .slice(1);
+  fireEvent.click(fallbackFree);
+  for (const label of [
+    "Input USD per token (optional)",
+    "Output USD per token (optional)",
+  ]) {
+    fireEvent.change(dialog.getAllByLabelText(label)[1], {
+      target: { value: "" },
+    });
+  }
+  const routes = (await submit())?.Routes as Values[];
+  expect(routes[0]).toMatchObject({
+    Model: "small",
+    Weight: 3,
+    CachedUSD: "0.01",
+  });
+  expect(routes[1]).toMatchObject({ Model: "large", Weight: 2, Free: true });
+  for (const rate of [
+    "InputUSD",
+    "OutputUSD",
+    "CachedUSD",
+    "ReasoningUSD",
+    "ImageUSD",
+    "AudioSecondUSD",
+    "VideoSecondUSD",
+  ]) {
+    expect(routes[1]).not.toHaveProperty(rate);
+  }
+});
+
+test("an edit that leaves a routing rule without its model is not submitted", async () => {
+  const { dialog, calls } = await openAliasDialog("Edit");
+  const fallback = dialog.getAllByLabelText("Upstream model")[1];
+  fireEvent.change(fallback, { target: { value: "other" } });
+  fireEvent.click(dialog.getByRole("button", { name: "Bind alias" }));
+  expect(dialog.getByRole("alert").textContent).toBe(
+    "Routing rule code prefers model small. Keep a route with that model.",
+  );
+  expect(calls.some((call) => call.action === "alias.set")).toBe(false);
+});
+
+test("a new alias stores only the entered fields", async () => {
+  const { dialog, submit } = await openAliasDialog("Bind alias");
+  fireEvent.change(dialog.getByLabelText("Alias name"), {
+    target: { value: "fresh" },
+  });
+  fireEvent.change(dialog.getByLabelText("Provider name"), {
+    target: { value: "local" },
+  });
+  fireEvent.change(dialog.getByLabelText("Upstream model"), {
+    target: { value: "small" },
+  });
+  expect(await submit()).toEqual({
+    Name: "fresh",
+    Routes: [{ Provider: "local", Model: "small", Context: 8192 }],
+  });
+});
