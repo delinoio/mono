@@ -11,6 +11,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -432,23 +433,24 @@ type Org struct {
 }
 
 // FixtureRPCTimeout bounds each organization fixture helper (NewOrg,
-// NewUnlinkedOrg, Join and AllowBilling) as a whole. The Env clients have no
-// HTTP timeout and the billing update has no statement timeout, so without
-// the bound a stalled control plane or a held row lock would block the test
-// until the package test deadline and skip its deferred cleanup. A stalled
-// stage ends the helper with a failure that names the stage, which lets the
-// test cleanup run.
+// NewUnlinkedOrg, Join and AllowBilling) and each device fixture helper
+// (EnrollDevice, EnrollDeviceT, SessionCredential and SessionCredentialT) as a
+// whole. The Env clients have no HTTP timeout and the billing update has no
+// statement timeout, so without the bound a stalled control plane or a held
+// row lock would block the test until the package test deadline and skip its
+// deferred cleanup. A stalled stage ends the helper with a failure that names
+// the stage, which lets the test cleanup run.
 const FixtureRPCTimeout = 30 * time.Second
 
-// fixtureContext derives the context of one fixture helper from the test
-// context and applies the fixture bound. A shorter deadline on the test
-// context stays effective.
-func (e *Env) fixtureContext() (context.Context, context.CancelFunc) {
+// fixtureContext derives the context of one fixture helper from the context of
+// t, the handle that reports the failure of the helper, and applies the
+// fixture bound. A shorter deadline on that context stays effective.
+func (e *Env) fixtureContext(t testing.TB) (context.Context, context.CancelFunc) {
 	timeout := FixtureRPCTimeout
 	if e.fixtureTimeout > 0 {
 		timeout = e.fixtureTimeout
 	}
-	return context.WithTimeout(e.T.Context(), timeout)
+	return context.WithTimeout(t.Context(), timeout)
 }
 
 // NewOrg creates an organization owned by owner in good billing standing
@@ -456,7 +458,7 @@ func (e *Env) fixtureContext() (context.Context, context.CancelFunc) {
 // The whole setup is bounded by FixtureRPCTimeout.
 func (e *Env) NewOrg(owner string) *Org {
 	e.T.Helper()
-	ctx, cancel := e.fixtureContext()
+	ctx, cancel := e.fixtureContext(e.T)
 	defer cancel()
 	org := e.newUnlinkedOrg(ctx, owner)
 	e.allowBilling(ctx, org.ID)
@@ -480,7 +482,7 @@ const TestBillingAccountID = "01900000-0000-7000-8000-00000000b111"
 // test instead of blocking it.
 func (e *Env) AllowBilling(orgID string) {
 	e.T.Helper()
-	ctx, cancel := e.fixtureContext()
+	ctx, cancel := e.fixtureContext(e.T)
 	defer cancel()
 	e.allowBilling(ctx, orgID)
 }
@@ -500,7 +502,7 @@ func (e *Env) allowBilling(ctx context.Context, orgID string) {
 // is. The whole setup is bounded by FixtureRPCTimeout.
 func (e *Env) NewUnlinkedOrg(owner string) *Org {
 	e.T.Helper()
-	ctx, cancel := e.fixtureContext()
+	ctx, cancel := e.fixtureContext(e.T)
 	defer cancel()
 	return e.newUnlinkedOrg(ctx, owner)
 }
@@ -528,7 +530,7 @@ func (e *Env) newUnlinkedOrg(ctx context.Context, owner string) *Org {
 // Both calls are bounded together by FixtureRPCTimeout.
 func (e *Env) Join(orgID string, inviter *Clients, userID string, role ownsandv1.Role) {
 	e.T.Helper()
-	ctx, cancel := e.fixtureContext()
+	ctx, cancel := e.fixtureContext(e.T)
 	defer cancel()
 	e.join(ctx, orgID, inviter, userID, role)
 }
@@ -560,10 +562,13 @@ func (e *Env) EnrollDevice(orgID string, admin *Clients, hostOS ownsandv1.HostOs
 }
 
 // EnrollDeviceT is EnrollDevice that reports a failure on t, which a subtest
-// passes as its own handle so that the failure does not abort the parent.
+// passes as its own handle so that the failure does not abort the parent. Both
+// calls are bounded together by FixtureRPCTimeout and end with the context of
+// t.
 func (e *Env) EnrollDeviceT(t testing.TB, orgID string, admin *Clients, hostOS ownsandv1.HostOs, arch ownsandv1.Arch) *Device {
 	t.Helper()
-	ctx := context.Background()
+	ctx, cancel := e.fixtureContext(t)
+	defer cancel()
 	tok, err := admin.Device.CreateEnrollmentToken(ctx, connect.NewRequest(&ownsandv1.CreateEnrollmentTokenRequest{OrganizationId: orgID, Ttl: durationpb.New(time.Hour)}))
 	if err != nil {
 		t.Fatalf("create enrollment token: %v", err)
@@ -587,20 +592,27 @@ func (d *Device) Sign(purpose string, nonce []byte) []byte {
 	return ed25519.Sign(d.PrivateKey, append([]byte(purpose), nonce...))
 }
 
-// Authenticate runs CreateChallenge and Authenticate for the device.
+// Authenticate runs CreateChallenge and Authenticate for the device. It sets
+// no deadline: a test that asserts on the result owns that. Fixture setup uses
+// SessionCredentialT, which is bounded.
 func (e *Env) Authenticate(d *Device) (*ownsandv1.AuthenticateResponse, error) {
-	ctx := context.Background()
+	return e.authenticate(context.Background(), d)
+}
+
+// authenticate is Authenticate under ctx. An error names the stage that failed
+// and wraps the Connect error, so Code still reads it.
+func (e *Env) authenticate(ctx context.Context, d *Device) (*ownsandv1.AuthenticateResponse, error) {
 	c := e.Clients("")
 	ch, err := c.Agent.CreateChallenge(ctx, connect.NewRequest(&ownsandv1.CreateChallengeRequest{DeviceId: d.ID}))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("create challenge: %w", err)
 	}
 	nonce := ch.Msg.GetNonce()
 	resp, err := c.Agent.Authenticate(ctx, connect.NewRequest(&ownsandv1.AuthenticateRequest{
 		DeviceId: d.ID, Nonce: nonce, Signature: d.Sign(auth.PurposeAuthenticate, nonce), StateEpoch: d.Epoch,
 	}))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("authenticate: %w", err)
 	}
 	return resp.Msg, nil
 }
@@ -615,10 +627,13 @@ func (e *Env) SessionCredential(d *Device) string {
 // SessionCredentialT is SessionCredential that reports a failure on t. A
 // fake agent that connects on its own goroutine passes its own handle, so
 // the failure ends that goroutine through the handle and is not raised on the
-// test handle away from the test goroutine.
+// test handle away from the test goroutine. CreateChallenge and Authenticate
+// are bounded together by FixtureRPCTimeout and end with the context of t.
 func (e *Env) SessionCredentialT(t testing.TB, d *Device) string {
 	t.Helper()
-	resp, err := e.Authenticate(d)
+	ctx, cancel := e.fixtureContext(t)
+	defer cancel()
+	resp, err := e.authenticate(ctx, d)
 	if err != nil {
 		t.Fatalf("authenticate device: %v", err)
 	}

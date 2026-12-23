@@ -103,6 +103,10 @@ type recordingTB struct {
 
 func (b *recordingTB) Helper() {}
 
+// Context serves the fixture helpers that derive their context from the handle
+// that reports their failure; the embedded testing.TB is nil.
+func (b *recordingTB) Context() context.Context { return context.Background() }
+
 func (b *recordingTB) Fatal(args ...any) {
 	b.mu.Lock()
 	b.messages = append(b.messages, fmt.Sprint(args...))
