@@ -32,6 +32,8 @@ On Configuration, **Declarative workspace YAML** shows every key that `config.ge
 
 On Virtual keys, a `key.list` rotation with the status `scheduled` or `unconfirmed` is pending. Count it in **Scheduled rotations**, use its time for **Next:** and show `Scheduled · <time>` in its row unless the key is revoked.
 
+On Usage, group the breakdown by the selected **Group by** dimension. Before **Apply**, group the loaded records by their value for that dimension and put records without a value under `unknown`. The table title, key column and counts name the same dimension.
+
 Send `CreateOnly: true` on both provider creation forms. The gateway checks the name in the configuration transaction so a partial form cannot replace an existing provider.
 
 On Agent runs, the trace of the selected run lists every tool call that `run.get` returns in `Tools`. Show the tool name, outcome, duration, time, request link and the run that reported the call. Show the rule of a call that has one and use the danger style for a blocked call. Never show tool arguments or results. A trace without tool calls has no tool section.
