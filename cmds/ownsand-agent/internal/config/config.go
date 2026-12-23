@@ -275,7 +275,8 @@ func FromEnv(lookup Lookup) (Config, error) {
 }
 
 // ParsePublicKeys parses a comma-separated list of base64 (standard or URL
-// alphabet, padded or not) Ed25519 public keys.
+// alphabet, padded or not) Ed25519 public keys. A blank value yields no keys; a
+// nonblank value that holds no key (for example only separators) is an error.
 func ParsePublicKeys(s string) ([]ed25519.PublicKey, error) {
 	var keys []ed25519.PublicKey
 	for _, part := range strings.Split(s, ",") {
@@ -294,6 +295,9 @@ func ParsePublicKeys(s string) ([]ed25519.PublicKey, error) {
 			return nil, fmt.Errorf("config: %s holds a value that is not a base64 Ed25519 public key", EnvReleasePublicKeys)
 		}
 		keys = append(keys, ed25519.PublicKey(raw))
+	}
+	if len(keys) == 0 && strings.TrimSpace(s) != "" {
+		return nil, fmt.Errorf("config: %s holds separators but no base64 Ed25519 public key", EnvReleasePublicKeys)
 	}
 	return keys, nil
 }
