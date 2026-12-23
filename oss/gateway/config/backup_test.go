@@ -81,6 +81,15 @@ func TestRestoreNeverReactivatesCredentials(t *testing.T) {
 	if _, err = Backup(key, snapshot); err != ErrBackup {
 		t.Fatal("accepted inline secret")
 	}
+	snapshot.Config = json.RawMessage(`{"Aliases":{"token":{"Name":"token"}},"Policy":{"Guard":{"Rules":[{"ID":"r","Pattern":"https?://\\S+"}]}}}`)
+	snapshot.Grants = json.RawMessage(`{"Workspace":{"Name":"https://example.com/?team=a"},"Versions":{"token":"v","api-key":"w"},"Accounts":{"token":{}}}`)
+	if _, err = Backup(key, snapshot); err != nil {
+		t.Fatal("rejected names and patterns", err)
+	}
+	snapshot.Grants = json.RawMessage(`{"Versions":{"token":{"password":"secret"}}}`)
+	if _, err = Backup(key, snapshot); err != ErrBackup {
+		t.Fatal("accepted inline secret in grants")
+	}
 }
 
 func TestSecretDetectorIgnoresUsageLabels(t *testing.T) {
