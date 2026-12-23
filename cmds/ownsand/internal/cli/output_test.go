@@ -12,6 +12,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -1060,17 +1061,28 @@ func TestTextOutputEscapesServerStrings(t *testing.T) {
 
 // TestLogHandlerEscapesRecordText checks that a --verbose record keeps one
 // line and prints no control byte from its message, keys or values, and that
-// the color codes surround only the level.
+// the color codes surround only the level. Each field has its own hostile
+// text, so a missing field or moved color code fails the exact line match.
 func TestLogHandlerEscapesRecordText(t *testing.T) {
-	const hostile = "a\x1b]0;PWNED\x07\x1b[2K\rforged\nerror: fake"
+	const (
+		message  = "msg\x1b]0;PWNED-MSG\x07\x1b[2K\rforged\nerror: fake"
+		boundKey = "bkey\x1b[31mBOUNDKEY\r\x07"
+		boundVal = "bval\x1b]0;BOUNDVAL\x07\nlevel=FAKE"
+		recKey   = "rkey\x1b[2JRECKEY\x07\r"
+		recVal   = "rval\x1b]0;RECVAL\x07\n\x1b[0m"
+		id       = "0190a2f4-1111-7222-8333-944455556666"
+	)
+	timePrefix := regexp.MustCompile(`^\d{2}:\d{2}:\d{2}\.\d{3} `)
 	for _, color := range []bool{false, true} {
 		var buf bytes.Buffer
-		l := slog.New(newLogHandler(&buf, color).WithAttrs([]slog.Attr{slog.String("pre"+hostile, hostile)}))
-		l.Error(hostile, hostile+"key", hostile, "id", "0190a2f4-1111-7222-8333-944455556666", "n", 3)
+		l := slog.New(newLogHandler(&buf, color).WithAttrs([]slog.Attr{slog.String(boundKey, boundVal)}))
+		l.Error(message, recKey, recVal, "id", id, "n", 3)
 		out := buf.String()
 		want := 0
+		level := "ERROR"
 		if color {
 			want = 2 // one color sequence and one reset around the level
+			level = ansiRed + level + ansiReset
 		}
 		if got := strings.Count(out, "\x1b"); got != want {
 			t.Errorf("color=%t: %d ESC bytes in %q, want %d", color, got, out, want)
@@ -1078,10 +1090,17 @@ func TestLogHandlerEscapesRecordText(t *testing.T) {
 		if strings.Count(out, "\n") != 1 || !strings.HasSuffix(out, "\n") || strings.ContainsAny(out, "\r\x07") {
 			t.Errorf("color=%t: record is not one clean line: %q", color, out)
 		}
-		for _, w := range []string{`\x1b]0;PWNED\x07\x1b[2K\rforged\nerror: fake`, "id=0190a2f4-1111-7222-8333-944455556666", " n=3"} {
-			if !strings.Contains(out, w) {
-				t.Errorf("color=%t: %q misses %q", color, out, w)
-			}
+		loc := timePrefix.FindStringIndex(out)
+		if loc == nil {
+			t.Errorf("color=%t: %q has no time prefix", color, out)
+			continue
+		}
+		wantRest := level + " " + safeText(message) +
+			" " + safeText(boundKey) + "=" + safeText(boundVal) +
+			" " + safeText(recKey) + "=" + safeText(recVal) +
+			" id=" + id + " n=3\n"
+		if rest := out[loc[1]:]; rest != wantRest {
+			t.Errorf("color=%t: after the time prefix got %q, want %q", color, rest, wantRest)
 		}
 	}
 }
