@@ -13,6 +13,7 @@ import (
 
 	"github.com/delinoio/mono/go/ownsand/datapath"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
 
@@ -45,6 +46,59 @@ func (c *writeResultCall) requireNoResultCreditReturn(t *testing.T, waiting <-ch
 	}
 }
 
+type writeContexts struct {
+	caller, call context.Context
+}
+
+// holdExpiredWriteResult starts a WriteFile call, pauses the handler after it
+// dequeued the write result, fills the outbound queue of the agent connection
+// and waits for the call deadline. The handler stays paused until resume
+// runs, and waiting signals a credit return that waits for the full queue.
+//
+// The queue is filled only after the dequeue: the call deadline runs from the
+// stream allocation, so a slow queue setup before the dequeue would let the
+// handler end without ever taking the result.
+func holdExpiredWriteResult(t *testing.T) (c *writeResultCall, ctxs writeContexts, waiting <-chan struct{}, resume func()) {
+	t.Helper()
+	// The response write deadline also runs from the stream allocation. A
+	// large allowance keeps a slow queue setup from resetting the stream
+	// before the call can report its status.
+	c = startWriteCall(t, 4*time.Second, 8<<20, func(o *app.Options) {
+		o.RelayTiming.UnaryResponseWriteAllowance = 5 * time.Minute
+	})
+	c.relay.WaitFrame("write chunk", func(f *ownsandv1.DataFrame) bool { return f.GetStreamId() == c.stream && f.GetFileWriteChunk() != nil })
+
+	dequeued := make(chan writeContexts, 1)
+	resumeHandler := make(chan struct{})
+	resume = sync.OnceFunc(func() { close(resumeHandler) })
+	plane := c.env.App.Plane
+	plane.SetAfterWriteResponseDequeuedForTest(func(caller, call context.Context) {
+		dequeued <- writeContexts{caller: caller, call: call}
+		<-resumeHandler
+	})
+	t.Cleanup(func() {
+		resume()
+		plane.SetAfterWriteResponseDequeuedForTest(nil)
+	})
+
+	c.releaseWriteResult()
+	select {
+	case ctxs = <-dequeued:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the handler never took the write result off the queue")
+	}
+	waiting = fillOutboundQueue(t, c).WatchWindowUpdateWaitForTest(c.stream)
+	select {
+	case <-ctxs.call.Done():
+	case <-time.After(10 * time.Second):
+		t.Fatal("the server call context did not expire")
+	}
+	if err := ctxs.call.Err(); err != context.DeadlineExceeded {
+		t.Fatalf("server call context error = %v, want deadline exceeded", err)
+	}
+	return c, ctxs, waiting, resume
+}
+
 // TestRelayWriteFileLateResultIsRejected checks that a write result that is
 // already queued when the call budget expires does not end the call with
 // success: the call fails with deadline_exceeded, the stream close frame
@@ -52,15 +106,8 @@ func (c *writeResultCall) requireNoResultCreditReturn(t *testing.T, waiting <-ch
 // record nor consumed (no window update returns its credit).
 func TestRelayWriteFileLateResultIsRejected(t *testing.T) {
 	t.Parallel()
-	c := startWriteResultCall(t, 4*time.Second)
-	waiting := fillOutboundQueue(t, c).WatchWindowUpdateWaitForTest(c.stream)
-	reached := holdWriteResponse(t, c)
-	c.releaseWriteResult()
-	select {
-	case <-reached:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the handler never took the write result off the queue")
-	}
+	c, _, waiting, resume := holdExpiredWriteResult(t)
+	resume()
 	err := c.waitDone(t, 10*time.Second)
 	if testenv.Code(err) != connect.CodeDeadlineExceeded {
 		t.Fatalf("WriteFile = %v, want deadline_exceeded", err)
@@ -76,40 +123,7 @@ func TestRelayWriteFileLateResultIsRejected(t *testing.T) {
 // expired call deadline.
 func TestRelayWriteFileLateResultCallerCancelWins(t *testing.T) {
 	t.Parallel()
-	c := startWriteResultCall(t, 4*time.Second)
-	waiting := fillOutboundQueue(t, c).WatchWindowUpdateWaitForTest(c.stream)
-
-	type serverContexts struct {
-		caller, call context.Context
-	}
-	dequeued := make(chan serverContexts, 1)
-	resumeHandler := make(chan struct{})
-	resume := sync.OnceFunc(func() { close(resumeHandler) })
-	plane := c.env.App.Plane
-	plane.SetAfterWriteResponseDequeuedForTest(func(caller, call context.Context) {
-		dequeued <- serverContexts{caller: caller, call: call}
-		<-resumeHandler
-	})
-	t.Cleanup(func() {
-		resume()
-		plane.SetAfterWriteResponseDequeuedForTest(nil)
-	})
-
-	c.releaseWriteResult()
-	var ctxs serverContexts
-	select {
-	case ctxs = <-dequeued:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the handler never took the write result off the queue")
-	}
-	select {
-	case <-ctxs.call.Done():
-	case <-time.After(10 * time.Second):
-		t.Fatal("the server call context did not expire")
-	}
-	if err := ctxs.call.Err(); err != context.DeadlineExceeded {
-		t.Fatalf("server call context error = %v, want deadline exceeded", err)
-	}
+	c, ctxs, waiting, resume := holdExpiredWriteResult(t)
 	if err := ctxs.caller.Err(); err != nil {
 		t.Fatalf("server caller context error at the call deadline = %v, want nil", err)
 	}

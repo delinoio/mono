@@ -30,6 +30,11 @@ func observationQueries() []observationQuery {
 		{"recording and removal of the late GitHub registration", func(t pollT, q rowQuerier) bool { return lateRegistrationRemoved(t, q, runnerID) }},
 		{"initial cleanup checks acknowledged", func(t pollT, q rowQuerier) bool { return !surplusChecksPending(t, q, organizationID) }},
 		{"surplus generation acknowledged", func(t pollT, q rowQuerier) bool { return pendingSurplusGenerationOf(t, q, organizationID) == "" }},
+		{"late registration and cleanup mark committed", func(t pollT, q rowQuerier) bool {
+			githubID, pending, _ := lateRegistrationCleanupState(t, q, runnerID)
+			return githubID != 0 && pending
+		}},
+		{"final deletion transaction waiting for the request lock", func(t pollT, q rowQuerier) bool { return finalDeletionWaitsForRequestLock(t, q, 1) }},
 		{"same surplus check due for retry", func(t pollT, q rowQuerier) bool { return surplusCheckDue(t, q, generation) }},
 	}
 }

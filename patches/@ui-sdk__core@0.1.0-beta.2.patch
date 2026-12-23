@@ -123,6 +123,43 @@ index 184d3fe81e8a77c619b476d6cdb43ec4c85a0571..1fe4aeeda9068cf639b8e1ec555a3a8b
      const next = sorted.reduce(
        (result, item, index) => moveThumb(result, index, item, range()),
        sorted
+diff --git a/dist/components/toggle/toggle-group.js b/dist/components/toggle/toggle-group.js
+index 379161e396f7123de30bda997f0da3a3fa3524dc..00671035530b25591bcf0fc06cedff2dc6d70205 100644
+--- a/dist/components/toggle/toggle-group.js
++++ b/dist/components/toggle/toggle-group.js
+@@ -15,6 +15,14 @@ import { createChange } from "../../foundation/kernel/input-source.js";
+ function createToggleGroupController() {
+   return createController();
+ }
++// A single-mode group keeps only the first supplied value, as setValue does.
++// The initial state and every controlled value skipped that rule, so two
++// supplied values pressed two buttons. This helper returns the same array when
++// nothing changes and never calls change(), so no callback fires. Remove it
++// when the SDK shapes the initial and controlled values of a single-mode group.
++function shapeValue(value, multiple) {
++  return multiple || value.length < 2 ? value : value.slice(0, 1);
++}
+ var isGroupDisabled = (state) => state.disabled || state.formDisabled || state.scopeDisabled;
+ function nextValue(value, key, pressed, { multiple, order }) {
+   if (!multiple) {
+@@ -158,7 +166,7 @@ var toggleGroupPrimitive = /* @__PURE__ */ definePrimitive({
+     toolbar: "value"
+   },
+   state: (options) => ({
+-    value: options.value ?? options.defaultValue ?? [],
++    value: shapeValue(options.value ?? options.defaultValue ?? [], !!options.multiple),
+     multiple: !!options.multiple,
+     deselectable: options.deselectable ?? true,
+     disabled: !!options.disabled,
+@@ -173,7 +181,7 @@ var toggleGroupPrimitive = /* @__PURE__ */ definePrimitive({
+     disabled: !!options.disabled,
+     orientation: orientationOf(options.orientation, "horizontal"),
+     scopeDisabled: !!options.toolbar?.()?.disabled(),
+-    ...options.value === void 0 ? {} : { value: options.value }
++    ...options.value === void 0 ? {} : { value: shapeValue(options.value, !!options.multiple) }
+   }),
+   api: toggleGroupApi,
+   slots: (slot) => ({
 diff --git a/dist/foundation/number/steps.js b/dist/foundation/number/steps.js
 index 418cafe84ee281a7c530c771b14dbf85c5533882..352f3c0fc0ad6fdb8124d0b26a3dc2481db519d7 100644
 --- a/dist/foundation/number/steps.js

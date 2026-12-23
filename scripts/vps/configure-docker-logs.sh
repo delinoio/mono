@@ -35,7 +35,10 @@
 # After a successful write, restart Docker and verify its active log driver.
 # For an unchanged file, check the active driver first. Restart if the check
 # fails, times out or reports another driver, for example after an interrupted
-# run.
+# run. That restart applies the retained `log-opts`, so they get the same
+# checks first. A failed check exits before the restart. The script does not
+# rewrite this file, so it also rejects `max-file` 1 without `compress`. A
+# daemon that reports `local` returns without these checks.
 # Every query of the active driver stops after 25 seconds (GNU `timeout` with
 # SIGKILL), so a daemon that accepts the connection but never answers cannot
 # block provisioning while it holds the proxy lock. A timeout of the first
@@ -70,11 +73,17 @@ if (( $# == 2 )); then
   restart_guard=("$(dirname "${BASH_SOURCE[0]}")/start-caddy.sh" --check-routes-before-restart "$2")
 fi
 
-# Exit codes of the Python step: 0 = file already correct (nothing written),
-# 10 = file written, anything else = failure with a diagnostic on standard
-# error and the original file intact.
-status=0
-python3 - "$config" "${restart_guard[@]}" << 'PY' || status=$?
+# Takes a mode, the configuration path and the optional route guard command.
+#
+# `apply` sets the local log driver. Exit codes: 0 = file already sets it
+# (nothing checked or written), 10 = file written, anything else = failure with
+# a diagnostic on standard error and the original file intact.
+#
+# `recovery` checks a file that already sets the driver before a restart applies
+# it, and never writes. Exit codes: 0 = the restart may proceed, anything else
+# = rejected with a diagnostic on standard error.
+config_step() {
+  python3 - "$@" << 'PY'
 import json
 import os
 import re
@@ -83,8 +92,9 @@ import subprocess
 import sys
 import tempfile
 
-path = sys.argv[1]
-restart_guard = sys.argv[2:]
+mode = sys.argv[1]
+path = sys.argv[2]
+restart_guard = sys.argv[3:]
 # Write next to the real file when the configuration is a symbolic link, so
 # the rename replaces the file and keeps the link.
 path = os.path.realpath(path)
@@ -141,11 +151,14 @@ else:
     if not isinstance(config, dict):
         fail(f"{path} must hold a JSON object, not {type(config).__name__}")
 
-if config.get("log-driver") == "local":
-    sys.exit(0)
 
-options = config.get("log-opts")
-if options is not None:
+def check_log_options(options):
+    """Reject log-opts that the local log driver cannot use.
+
+    Return True when the file must also set `compress` to false.
+    """
+    if options is None:
+        return False
     if not isinstance(options, dict):
         fail(f"{path} must hold a JSON object or null for log-opts")
     # Match Moby's local.LogOptKeys and the built-in keys that
@@ -191,30 +204,49 @@ if options is not None:
     # driver accepts `max-file` 1 without `compress`, so a migrated
     # configuration must turn compression off explicitly.
     max_file = options.get("max-file")
-    if max_file is not None and not isinstance(max_file, bool):
-        try:
-            single_file = int(str(max_file).strip()) == 1
-        except ValueError:
-            single_file = False
-        if single_file:
-            compress = options.get("compress")
-            if compress is None:
-                options["compress"] = "false"
-            else:
-                # Docker parses the value with Go's strconv.ParseBool.
-                if isinstance(compress, bool):
-                    enabled = compress
-                else:
-                    enabled = str(compress).strip() in {
-                        "1", "t", "T", "TRUE", "true", "True",
-                    }
-                if enabled:
-                    fail(
-                        f"{path} sets log-opts 'max-file' to 1 and 'compress' "
-                        "to a true value, which the local log driver rejects. "
-                        "Set 'compress' to \"false\" or raise 'max-file', "
-                        "then run again."
-                    )
+    if max_file is None or isinstance(max_file, bool):
+        return False
+    try:
+        single_file = int(str(max_file).strip()) == 1
+    except ValueError:
+        return False
+    if not single_file:
+        return False
+    compress = options.get("compress")
+    if compress is None:
+        return True
+    # Docker parses the value with Go's strconv.ParseBool.
+    if isinstance(compress, bool):
+        enabled = compress
+    else:
+        enabled = str(compress).strip() in {
+            "1", "t", "T", "TRUE", "true", "True",
+        }
+    if enabled:
+        fail(
+            f"{path} sets log-opts 'max-file' to 1 and 'compress' "
+            "to a true value, which the local log driver rejects. "
+            "Set 'compress' to \"false\" or raise 'max-file', "
+            "then run again."
+        )
+    return False
+
+
+if mode == "apply" and config.get("log-driver") == "local":
+    sys.exit(0)
+
+options = config.get("log-opts")
+needs_compress_off = check_log_options(options)
+if mode == "recovery":
+    if needs_compress_off:
+        fail(
+            f"{path} sets log-opts 'max-file' to 1 without 'compress', which "
+            "the local log driver rejects. Set 'compress' to \"false\" or "
+            "raise 'max-file', then run again."
+        )
+    sys.exit(0)
+if needs_compress_off:
+    options["compress"] = "false"
 
 # Guard before publishing the change so a later daemon start cannot pick up
 # a configuration written by a provisioning run that rejected the routes.
@@ -268,6 +300,10 @@ except OSError:
     pass
 sys.exit(10)
 PY
+}
+
+status=0
+config_step apply "$config" "${restart_guard[@]}" || status=$?
 
 # Exit status of GNU timeout when it had to send SIGKILL (128 + 9).
 readonly log_query_killed_status=137
@@ -290,7 +326,13 @@ case "$status" in
       exit 0
     fi
     if (( query_status == log_query_killed_status )); then
-      echo "warning: Docker did not report its active log driver within 25 seconds; restarting it to apply the local log driver." >&2
+      echo "warning: Docker did not report its active log driver within 25 seconds; it needs a restart to apply the local log driver." >&2
+    fi
+    # The restart applies the whole file, so check its retained log options
+    # as a switch to the local driver does.
+    if ! config_step recovery "$config"; then
+      echo "error: $config was not changed and Docker was not restarted." >&2
+      exit 1
     fi
     if (( ${#restart_guard[@]} )); then
       "${restart_guard[@]}"
