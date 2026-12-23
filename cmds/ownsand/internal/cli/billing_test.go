@@ -31,26 +31,38 @@ type fakeBilling struct {
 	f *fakeServer
 }
 
-func callerRole(h interface{ Get(string) string }) string {
+// fixtureAPIKey is the synthetic API key that newRunner configures.
+const fixtureAPIKey = "osk_testkey"
+
+// callerRole maps a recognized fixture credential to its role. ok is false
+// for a missing or unknown Authorization value, which the control plane
+// rejects before it reads any state.
+func callerRole(h interface{ Get(string) string }) (role string, ok bool) {
 	switch h.Get("Authorization") {
 	case "Bearer owner-token":
-		return "owner"
+		return "owner", true
 	case "Bearer admin-token":
-		return "admin"
+		return "admin", true
 	case "Bearer member-token":
-		return "member"
+		return "member", true
+	case "Bearer " + fixtureAPIKey:
+		return "api-key", true
 	}
-	return "api-key"
+	return "", false
 }
 
 func (h *fakeBilling) GetBillingStatus(_ context.Context, r *connect.Request[ownsandv1.GetBillingStatusRequest]) (*connect.Response[ownsandv1.GetBillingStatusResponse], error) {
+	role, ok := callerRole(r.Header())
+	if !ok {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("missing or unrecognized credentials"))
+	}
 	if r.Msg.GetOrganizationId() != h.f.org {
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("organization not found"))
 	}
 	h.f.mu.Lock()
 	defer h.f.mu.Unlock()
 	status := &ownsandv1.GetBillingStatusResponse{Billing: h.f.billing}
-	if callerRole(r.Header()) == "owner" && h.f.billing.GetLinked() && h.f.billingAccountID != "" {
+	if role == "owner" && h.f.billing.GetLinked() && h.f.billingAccountID != "" {
 		status.BillingAccountId = &h.f.billingAccountID
 	}
 	return connect.NewResponse(status), nil
@@ -60,7 +72,11 @@ func (h *fakeBilling) GetBillingUsage(_ context.Context, r *connect.Request[owns
 	if r.Msg.GetOrganizationId() != h.f.org {
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("organization not found"))
 	}
-	if role := callerRole(r.Header()); role != "owner" && role != "admin" {
+	role, ok := callerRole(r.Header())
+	if !ok {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("missing or unrecognized credentials"))
+	}
+	if role != "owner" && role != "admin" {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("owner or admin only"))
 	}
 	h.f.mu.Lock()
@@ -616,5 +632,35 @@ func TestBillingAmountFormat(t *testing.T) {
 	}
 	if got := formatDecimal(big.NewRat(1, 1<<40), true); got != "0.00" {
 		t.Errorf("a tiny quantity = %q", got)
+	}
+}
+
+// TestBillingFixtureRejectsUnrecognizedCredentials proves that the fake
+// accepts only recognized credentials, so an API-key case cannot pass when
+// the CLI omits the Authorization header.
+func TestBillingFixtureRejectsUnrecognizedCredentials(t *testing.T) {
+	r := newRunner(t)
+	r.f.billing, r.f.usage = linkedAllowed(), billingUsage()
+	client := ownsandv1connect.NewBillingServiceClient(r.f.srv.Client(), r.f.srv.URL)
+	for _, auth := range []string{"", "Bearer unknown-token", fixtureAPIKey /* no Bearer scheme */} {
+		name := auth
+		if name == "" {
+			name = "missing header"
+		}
+		t.Run(name, func(t *testing.T) {
+			statusReq := connect.NewRequest(&ownsandv1.GetBillingStatusRequest{OrganizationId: r.f.org})
+			usageReq := connect.NewRequest(&ownsandv1.GetBillingUsageRequest{OrganizationId: r.f.org})
+			if auth != "" {
+				statusReq.Header().Set("Authorization", auth)
+				usageReq.Header().Set("Authorization", auth)
+			}
+			_, statusErr := client.GetBillingStatus(context.Background(), statusReq)
+			_, usageErr := client.GetBillingUsage(context.Background(), usageReq)
+			for rpc, err := range map[string]error{"status": statusErr, "usage": usageErr} {
+				if got := connect.CodeOf(err); got != connect.CodeUnauthenticated {
+					t.Fatalf("%s code = %v (%v), want unauthenticated", rpc, got, err)
+				}
+			}
+		})
 	}
 }
