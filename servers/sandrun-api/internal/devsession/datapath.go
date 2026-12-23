@@ -263,14 +263,12 @@ func (h *Handler) relayExec(ctx context.Context, sess *session, execID string, o
 	if res.Kind == ownsand.ExecResultFailed {
 		attrs = append(attrs, slog.String("failure_reason", res.FailureReason.String()))
 	}
+	// Send before logging. The log write is synchronous and can stall until
+	// OwnSand no longer retains the result, so a client that has to attach
+	// again could not get it.
+	finalErr := sender.Send(final)
 	log.InfoContext(ctx, "dev_session_exec_ended", attrs...)
-	// The logging above is synchronous. Check again before the terminal event;
-	// the completion claim stays, so a resumed attach reports the result
-	// without counting it twice.
-	if rotationDue(ctx, streamCtx) {
-		return nil
-	}
-	return sender.Send(final)
+	return finalErr
 }
 
 // ExecDevSession runs one command in a running dev session. The command,
@@ -420,15 +418,13 @@ func (h *Handler) ReadDevSessionFile(ctx context.Context, req *connect.Request[s
 		log.InfoContext(ctx, "dev_session_read_stream_rotated", slog.Int64("bytes", w.bytes), slog.Int64("duration_ms", time.Since(start).Milliseconds()))
 		return nil
 	}
-	log.InfoContext(ctx, "dev_session_file_read", slog.Int64("bytes", w.bytes), slog.Int64("size_bytes", size), slog.Int64("duration_ms", time.Since(start).Milliseconds()))
-	// The log call is synchronous and can return after the relay cutoff.
-	// Recheck so the end message is not sent past the cutoff; the client
-	// resumes with the same read_id from its next offset instead.
-	if rotationDue(ctx, streamCtx) {
-		log.InfoContext(ctx, "dev_session_read_stream_rotated", slog.Int64("bytes", w.bytes), slog.Int64("duration_ms", time.Since(start).Milliseconds()))
-		return nil
-	}
-	return stream.Send(&sandrunv1.ReadDevSessionFileResponse{Event: &sandrunv1.ReadDevSessionFileResponse_End{End: &sandrunv1.DevSessionFileEnd{SizeBytes: size}}})
+	// Send before logging. The log write is synchronous and can stall until
+	// OwnSand no longer retains the read snapshot, so a client that has to
+	// continue the read could not complete it.
+	duration := time.Since(start)
+	endErr := stream.Send(&sandrunv1.ReadDevSessionFileResponse{Event: &sandrunv1.ReadDevSessionFileResponse_End{End: &sandrunv1.DevSessionFileEnd{SizeBytes: size}}})
+	log.InfoContext(ctx, "dev_session_file_read", slog.Int64("bytes", w.bytes), slog.Int64("size_bytes", size), slog.Int64("duration_ms", duration.Milliseconds()))
+	return endErr
 }
 
 func fileTransferError(err error) error {
