@@ -5,9 +5,9 @@
 // loopback, link-local, multicast and reserved ranges with their
 // IPv4-mapped and NAT64 forms, and every on-link or non-default-route
 // prefix of the host routing table, where a complementary /1 pair through
-// one interface of one routing table counts as a default route), the per-sandbox addresses, and
-// the nftables ruleset that enforces it on Linux. The rule generation is
-// pure Go so that it is tested on every host.
+// one known interface of one routing table counts as a default route), the
+// per-sandbox addresses, and the nftables ruleset that enforces it on Linux.
+// The rule generation is pure Go so that it is tested on every host.
 package netpolicy
 
 import (
@@ -68,11 +68,13 @@ func isDefault(r Route) bool { return r.Prefix.Bits() == 0 }
 // through the same interface of the same routing table (for example a
 // full-tunnel VPN); they count as a default route. A half whose
 // complement lives in another table stays an ordinary route: a packet
-// that policy routing sends to one table never uses the other half.
+// that policy routing sends to one table never uses the other half. A
+// half with an empty Interface (the inventory did not name it) stays an
+// ordinary route too: two unknown interfaces are not the same interface.
 func halfDefaults(routes []Route) map[Route]bool {
 	out := map[Route]bool{}
 	for _, a := range routes {
-		if a.Prefix.Bits() != 1 {
+		if a.Prefix.Bits() != 1 || a.Interface == "" {
 			continue
 		}
 		for _, b := range routes {
