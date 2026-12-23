@@ -5515,6 +5515,104 @@ test("inline links inside one block still localize and stay protected", () => {
   );
 });
 
+// Each row is a link that CommonMark (micromark 4.0.3) renders as one link to
+// `/guide` although its resource continues on a later line behind the markers
+// of a block container. The markers belong to the block structure, not to the
+// destination, the title or the closing parenthesis.
+const CONTAINER_RESOURCES = [
+  ["destination on the next quoted line", "> [Guide](\n> /guide)\n"],
+  ["quote marker without a following space", "> [Guide](\n>/guide)\n"],
+  ["quote marker followed by a tab", ">\t[Guide](\n>\t/guide)\n"],
+  ["nested quotes", "> > [Guide](\n> > /guide)\n"],
+  ["nested quote with one marker", "> > [Guide](\n> /guide)\n"],
+  ["lazy continuation line", "> [Guide](\n/guide)\n"],
+  ["CRLF", "> [Guide](\r\n> /guide)\r\n"],
+  ["title on the next quoted line", '> [Guide](/guide\n> "t")\n'],
+  ["closing parenthesis on the next quoted line", "> [Guide](/guide\n> )\n"],
+  ["closing parenthesis without a space", '> [Guide](/guide "t"\n>)\n'],
+  [
+    "title and closing parenthesis on later lines",
+    "> [Guide](\n> /guide\n> 't'\n> )\n",
+  ],
+  ["angle destination and title", "> [Guide](\n> </guide?a=1#b> 'T'\n> )\n"],
+  ["list item indentation", "- [Guide](\n  /guide)\n"],
+  ["quote in a list item", "- > [Guide](\n  > /guide)\n"],
+  ["list item in a quote", "> - [Guide](\n>   /guide)\n"],
+  ["Setext heading in a quote", "> [Guide](\n> /guide)\n> ===\n"],
+];
+
+test("inline link resources that continue behind block container markers localize and stay protected", () => {
+  for (const [name, text] of CONTAINER_RESOURCES) {
+    // The localized text keeps every other byte, including the markers, the
+    // title spelling, the angle delimiters, the query and the fragment.
+    const localized = text.replace("/guide", "/ko/guide");
+    assert.notEqual(localized, text, name);
+    assert.equal(localizeLinks(text, "ko", "en"), localized, name);
+    validateTranslation(text, text, true);
+    for (const changed of [
+      localized,
+      text.replace("/guide", "/other"),
+      text.replace("/guide", ""),
+      text.replace("[Guide](", "[Guide] ("),
+    ])
+      if (changed !== text)
+        assert.throws(
+          () => validateTranslation(text, changed, true),
+          /Translation changed protected links/u,
+          name,
+        );
+  }
+  // The same-line control and a link in a plain paragraph behave alike.
+  for (const text of ["> [Guide](/guide)\n", "[Guide](\n/guide)\n"]) {
+    assert.equal(
+      localizeLinks(text, "ko", "en"),
+      text.replace("/guide", "/ko/guide"),
+    );
+  }
+});
+
+test("a quote marker that no block consumed is not skipped inside a link resource", () => {
+  // The renderer reads no link in these inputs: the second line opens a block
+  // quote (or a nested one) and interrupts the paragraph, so its `>` is a
+  // marker of that quote, not part of a destination.
+  for (const text of ["[Guide](\n> /guide)\n", "> [Guide](\n> > /guide)\n"]) {
+    assert.equal(localizeLinks(text, "ko", "en"), text, text);
+    validateTranslation(text, text.replace("/guide", "/other"), true);
+  }
+  // A `>` after a consumed marker stays part of the destination.
+  const literal = "> [Guide](\n> />guide)\n";
+  assert.equal(
+    localizeLinks(literal, "ko", "en"),
+    literal.replace("/>guide", "/ko/>guide"),
+  );
+});
+
+test("code spans and heading IDs treat a link that continues behind container markers as the renderer does", () => {
+  // A backtick in the title of a quoted multiline link opens no code span, as
+  // in the unquoted control, and the later span stays one span.
+  for (const text of [
+    '> [a](/x\n> "`") and `code`\n',
+    '[a](/x\n"`") and `code`\n',
+  ]) {
+    const { code } = scanMarkdown(text);
+    assert.deepEqual(
+      code.map(({ start, end }) => text.slice(start, end)),
+      ["`code`"],
+      text,
+    );
+  }
+  // An explicit ID marker inside a link label belongs to the generated anchor.
+  for (const text of ["> [a {#id}](\n> /x)\n> ===\n", "[a {#id}](\n/x)\n===\n"])
+    assert.deepEqual(
+      scanMarkdown(text).headings,
+      [{ level: 1, ids: [] }],
+      text,
+    );
+  assert.deepEqual(scanMarkdown("> # [a {#id}](\n> /x)\n").headings, [
+    { level: 1, ids: ["{#id}"] },
+  ]);
+});
+
 async function lockProject(t) {
   const root = await temporary(t);
   await writeJson(join(root, "i18n/locales.json"), {

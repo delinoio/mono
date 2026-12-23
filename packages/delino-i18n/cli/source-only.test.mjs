@@ -1074,6 +1074,45 @@ test("quoted, listed and multi-line definitions are checked as document routes",
   }
 });
 
+test("inline links that continue behind quote markers are checked as document routes", async (t) => {
+  const { root } = await fixture(t);
+  await writeFile(join(root, "docs/en/guide.md"), "# Guide\n");
+  const sourcePath = join(root, "docs/en/examples.md");
+  const forms = [
+    "> [Guide](\n> /guide)\n",
+    "> [Guide](\n>/guide)\n",
+    "> > [Guide](\n> > /guide)\n",
+    "> [Guide](\r\n> /guide)\r\n",
+    '> [Guide](/guide\n> "t")\n',
+    "> [Guide](/guide\n> )\n",
+  ];
+  for (const form of forms) {
+    await writeFile(sourcePath, `# Examples\n\n${form}`);
+    await generate(await loadProject(root), async (_locale, input) => input);
+    assert.equal(
+      await readFile(join(root, "docs/ko/examples.md"), "utf8"),
+      `# Examples\n\n${form.replace("/guide", "/ko/guide")}`,
+      form,
+    );
+    assert.deepEqual((await inspect(await loadProject(root))).issues, []);
+    // The same form with an unknown route fails like the same-line control.
+    await writeFile(
+      sourcePath,
+      `# Examples\n\n${form.replace("/guide", "/missing")}`,
+    );
+    await assert.rejects(
+      loadProject(root),
+      /Unknown document route in examples\.md: \/missing/u,
+      form,
+    );
+  }
+  await writeFile(sourcePath, "# Examples\n\n> [Missing](/missing)\n");
+  await assert.rejects(
+    loadProject(root),
+    /Unknown document route in examples\.md: \/missing/u,
+  );
+});
+
 // A line-based classifier for the block kinds that a removed source-only
 // section can change: paragraph, setext heading, ATX heading, thematic break
 // and HTML comment. It is a CommonMark subset that is enough for the
