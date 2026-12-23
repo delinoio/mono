@@ -103,7 +103,7 @@ describe("mock billing account link UUID case variants", () => {
     }
   });
 
-  test("an account the caller only views stays not found in either case", async () => {
+  test("an account the caller only views is denied in either case", async () => {
     const viewerAccount: MockBillingAccount = {
       billingAccountId: "0193a000-0000-7000-8000-0000000000ab",
       name: "Viewer-only billing",
@@ -121,8 +121,37 @@ describe("mock billing account link UUID case variants", () => {
         await codeOf(
           client.linkBillingAccount({ organizationId, billingAccountId }),
         ),
-      ).toBe(Code.NotFound);
+      ).toBe(Code.PermissionDenied);
+      const status = await client.getBillingStatus({ organizationId });
+      expect(status.billingAccountId).toBeUndefined();
     }
+    const listed = await client.listLinkableBillingAccounts({ organizationId });
+    expect(listed.billingAccounts).toEqual([]);
+  });
+
+  test.each(["", "not-a-uuid", "0193a000-0000-4000-8000-0000000000e1"])(
+    "rejects the billing account ID %j and leaves the link unchanged",
+    async (billingAccountId) => {
+      const client = unlinkedClient();
+      expect(
+        await codeOf(
+          client.linkBillingAccount({ organizationId, billingAccountId }),
+        ),
+      ).toBe(Code.InvalidArgument);
+      const status = await client.getBillingStatus({ organizationId });
+      expect(status.billingAccountId).toBeUndefined();
+    },
+  );
+
+  test("a non-owner is denied before the ID is validated", async () => {
+    expect(
+      await codeOf(
+        unlinkedClient({ userId: ADMIN }).linkBillingAccount({
+          organizationId,
+          billingAccountId: "not-a-uuid",
+        }),
+      ),
+    ).toBe(Code.PermissionDenied);
   });
 
   test("a non-owner is still denied with an upper-case ID", async () => {
