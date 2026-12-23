@@ -57,6 +57,9 @@ type FakeRelay struct {
 	receiveErr error
 	streams    map[uint64]*RelayStream
 	received   map[uint64]bool
+	// highestStreamID is the highest stream ID that an open frame used on this
+	// connection. It outlives the streams, so a retired ID stays retired.
+	highestStreamID uint64
 }
 
 // ConnectRelay opens the relay connection with a fresh device session
@@ -200,6 +203,10 @@ func (r *FakeRelay) observe(f *ownsandv1.DataFrame) (s *RelayStream, opened, fir
 // which removes a stream when it finishes it. The fake then drops the stream
 // and its first-request bookkeeping, so a request frame that arrives later
 // does not reach OnRequest. The frame itself stays in the history.
+//
+// An open frame whose ID is not above highestStreamID also only stays in the
+// history: the control plane never reuses a stream ID on a connection, and the
+// real agent drops such a frame.
 func (r *FakeRelay) observeLocked(f *ownsandv1.DataFrame) (s *RelayStream, opened, first bool, ch chan struct{}) {
 	r.frames = append(r.frames, f)
 	ch = r.changed
@@ -208,6 +215,10 @@ func (r *FakeRelay) observeLocked(f *ownsandv1.DataFrame) (s *RelayStream, opene
 	s = r.streams[id]
 	switch {
 	case f.GetRelayStreamOpen() != nil:
+		if id <= r.highestStreamID {
+			break
+		}
+		r.highestStreamID = id
 		s = &RelayStream{ID: id, GrantID: f.GetRelayStreamOpen().GetGrantId(), SandboxID: f.GetSandboxId(), relay: r}
 		r.streams[id] = s
 		opened = true
