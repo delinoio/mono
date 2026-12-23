@@ -116,6 +116,22 @@ function definitionPatternsFor(depth) {
   return patterns;
 }
 
+// Whether the unescaped parentheses of a bare destination balance.
+function hasBalancedParentheses(destination) {
+  let depth = 0;
+  for (let i = 0; i < destination.length; i++) {
+    const char = destination[i];
+    if (char === "\\" && /[()\\]/u.test(destination[i + 1] ?? "")) {
+      i++;
+    } else if (char === "(") {
+      depth++;
+    } else if (char === ")" && --depth < 0) {
+      return false;
+    }
+  }
+  return depth === 0;
+}
+
 // A GFM footnote label: `^` followed by text without whitespace.
 const footnoteLabel = /^\^\S+$/u;
 
@@ -141,6 +157,9 @@ export function readReferenceDefinition(text, prefix) {
   const enclosed = rest.match(ANGLE_DESTINATION);
   const bare = enclosed ?? rest.match(/^\S+/u);
   if (!bare) return;
+  // CommonMark: unescaped parentheses in a bare destination must balance, or
+  // the line is paragraph prose and no definition.
+  if (!enclosed && !hasBalancedParentheses(bare[0])) return;
   const destinationStart = bodyStart + (enclosed ? 1 : 0);
   const destinationEnd = bodyStart + bare[0].length - (enclosed ? 1 : 0);
   let end = destinationEnd + (enclosed ? 1 : 0);

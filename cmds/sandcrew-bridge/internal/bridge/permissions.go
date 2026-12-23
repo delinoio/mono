@@ -4,6 +4,7 @@ package bridge
 
 import (
 	"context"
+	"errors"
 	"slices"
 
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/acp"
@@ -114,7 +115,9 @@ func (b *Bridge) AdmitPermissionRequest(ctx context.Context) context.Context {
 // the request at once and records both events. Otherwise it waits for a
 // permission_answer, a cancel or a switch to AUTO_APPROVE. A request whose
 // turn already ended or was canceled by cancel_turn is answered cancelled
-// without any event, because the events of that turn are complete.
+// without any event, because the events of that turn are complete. A request
+// that would wait but offers no option with an ID fails with invalid params,
+// because no permission_answer could name one of its options.
 func (b *Bridge) RequestPermission(ctx context.Context, request acp.RequestPermissionRequest) (acp.PermissionOutcome, error) {
 	requestID := b.cfg.NewID()
 	toolCall, err := normalize.ToolCallUpdate(request.ToolCall)
@@ -152,6 +155,12 @@ func (b *Bridge) RequestPermission(ctx context.Context, request acp.RequestPermi
 			b.logger.Info("permission auto-approved", "permission_request_id", requestID)
 			return outcome, nil
 		}
+	}
+	if !slices.ContainsFunc(request.Options, func(o acp.PermissionOption) bool { return o.OptionID != "" }) {
+		b.mu.Unlock()
+		// ProtocolError takes inputMu, which is never taken under mu.
+		b.ProtocolError(errors.New("agent: session/request_permission without an answerable option"))
+		return acp.PermissionOutcome{}, &acp.RPCError{Code: acp.CodeInvalidParams, Message: "invalid params"}
 	}
 	pending := &pendingPermission{options: request.Options, answer: make(chan acp.PermissionOutcome, 1)}
 	b.pending[requestID] = pending

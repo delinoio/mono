@@ -45,6 +45,29 @@ type consoleDrain struct {
 	abandoned atomic.Bool
 }
 
+// discardWhilePending is the log of a drain that started while the log write
+// of an earlier, abandoned drain was still pending. A capped log orders its
+// writers, so a write behind the pending one would block and the new attempt
+// would stop draining its pipe. Until the earlier drain ends, it consumes and
+// discards every write; after that, it forwards to the log. It discards rather
+// than buffers, so a log that never returns costs no memory.
+type discardWhilePending struct {
+	log io.Writer
+	// pending is closed when the abandoned drain ended. It must not be nil.
+	pending <-chan struct{}
+}
+
+// Write forwards p to the log after pending is closed. Before that, it reports
+// len(p) consumed bytes and writes nothing.
+func (w *discardWhilePending) Write(p []byte) (int, error) {
+	select {
+	case <-w.pending:
+		return w.log.Write(p)
+	default:
+		return len(p), nil
+	}
+}
+
 // startConsoleDrain copies guest output to the capped log. The log consumes
 // bytes above the cap so the guest can continue writing to the pipe.
 func startConsoleDrain(reader *os.File, log io.Writer) *consoleDrain {
