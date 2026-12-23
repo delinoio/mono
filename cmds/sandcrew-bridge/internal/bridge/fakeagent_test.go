@@ -122,6 +122,8 @@ type fakeAgent struct {
 	sessionNewError     string
 	fallbackModes       map[string]string
 	configReply         func(id json.RawMessage, params map[string]any)
+	// sessionModes replaces the modes of the session/new answer when set.
+	sessionModes any
 	// sessionConfigOptions replaces the options of the session/new answer
 	// when set.
 	sessionConfigOptions []map[string]any
@@ -407,6 +409,9 @@ func (f *fakeAgent) handle(m rpc, promptCancel chan struct{}) {
 		}
 		if !f.withoutModes {
 			result["modes"] = f.modeState()
+		}
+		if f.sessionModes != nil {
+			result["modes"] = f.sessionModes
 		}
 		f.reply(m.ID, result)
 		if f.afterSessionNew != nil {
