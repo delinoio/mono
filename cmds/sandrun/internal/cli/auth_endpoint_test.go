@@ -18,13 +18,45 @@ type loginEndpointTransport struct {
 }
 
 func (tr *loginEndpointTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	req.Body.Close()
+	// Record the request shape first so a mismatch is reported by the test
+	// assertions, and close the body only when the request has one.
 	tr.port = req.URL.Port()
 	tr.requests = append(tr.requests, req.Method+" "+req.URL.EscapedPath())
+	if req.Body != nil {
+		req.Body.Close()
+	}
 	return &http.Response{
 		StatusCode: http.StatusBadRequest,
 		Body:       io.NopCloser(strings.NewReader(`{"error":"stop_after_device_request","error_description":"synthetic-description-marker"}`)),
 	}, nil
+}
+
+func TestLoginEndpointTransportHandlesBodylessRequest(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		method string
+		body   io.Reader
+		want   string
+	}{
+		{name: "bodyless GET", method: http.MethodGet, want: "GET /oidc/device/auth"},
+		{name: "form POST", method: http.MethodPost, body: strings.NewReader("client_id=app"), want: "POST /oidc/device/auth"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req, err := http.NewRequest(tc.method, "https://auth.example:8443/oidc/device/auth", tc.body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tr := &loginEndpointTransport{}
+			resp, err := tr.RoundTrip(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if !slices.Equal(tr.requests, []string{tc.want}) || tr.port != "8443" {
+				t.Errorf("requests = %v, port = %q, want [%s] and 8443", tr.requests, tr.port, tc.want)
+			}
+		})
+	}
 }
 
 func TestLoginValidatesLogtoEndpoint(t *testing.T) {

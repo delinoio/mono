@@ -457,7 +457,7 @@ func TestCleanupWithoutMatchingSelectionDoesNotWarn(t *testing.T) {
 				seedSavedOrganization(t, f, saved)
 			}
 			r := f.ok("", "org", "delete", f.org)
-			if strings.Contains(r.stderr, "Warning") {
+			if strings.Contains(r.stderr, "warning:") {
 				t.Fatalf("stderr = %q, want no warning", r.stderr)
 			}
 			if got := savedOrganization(t, f); got != saved {

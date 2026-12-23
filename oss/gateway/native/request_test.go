@@ -65,13 +65,38 @@ func TestSelectors(t *testing.T) {
 }
 
 func TestInvalidRequests(t *testing.T) {
-	for _, body := range []string{`{"model":"alias","model":"different"}`, `{"model":"alias","tools":[{"name":"a","name":"b"}]}`, `{"model":"code","unsupported":true}`, `{"model":"code","stream_options":{}}`, `{"model":"code","max_tokens":1,"max_completion_tokens":2}`, `{"model":"code","api_key":"other"}`, `{"model":"code","provider":"other"}`, `{"model":"code","max_tokens":0}`, `null`, `{}`} {
+	for _, body := range []string{`{"model":"alias","model":"different"}`, `{"model":"alias","tools":[{"name":"a","name":"b"}]}`, `{"model":"code","unsupported":true}`, `{"model":"code","stream_options":{}}`, `{"model":"code","max_tokens":1,"max_completion_tokens":2}`, `{"model":"code","api_key":"other"}`, `{"model":"code","provider":"other"}`, `{"model":"code","max_tokens":0}`, `null`, `{"model":""}`, `{"model":null}`} {
 		if _, err := Parse(httptest.NewRequest("POST", "/v1/chat/completions", nil), []byte(body)); err == nil {
 			t.Error(body)
 		}
 	}
 	for _, path := range []string{"/v1/files/../secret", "/v1/models?api_key=client", "/v1/files/id/cancel", "/v1/batches/id/content", "/v1/files/id?model=evil", "/v1/realtime?model=code"} {
 		if _, err := Parse(httptest.NewRequest("GET", path, nil), nil); err == nil {
+			t.Error(path)
+		}
+	}
+}
+
+// Calls on these paths can omit the model. The gateway routes them through the
+// workspace default alias, and Resolve adds the routed model to the body.
+func TestModellessRequests(t *testing.T) {
+	for _, path := range []string{"/v1/chat/completions", "/v1/responses", "/v1/embeddings", "/v1/messages", "/v1/audio/speech"} {
+		_, q := parsed(t, path, `{}`)
+		if q.Model != "" || !q.NeedsDefaultAlias() {
+			t.Fatal(path, q)
+		}
+		actual, err := q.Resolve("model-b")
+		if err != nil || actual.Model != "model-b" || string(actual.Body) != `{"model":"model-b"}` {
+			t.Fatal(path, err, string(actual.Body))
+		}
+	}
+	for _, path := range []string{"/v1/responses/input_tokens", "/v1/messages/count_tokens", "/v1/rerank", "/v1/ocr", "/api/v1/videos"} {
+		if _, err := Parse(httptest.NewRequest("POST", path, nil), []byte(`{}`)); err == nil {
+			t.Error(path)
+		}
+	}
+	for _, path := range []string{"/v1/moderations", "/v1/search", "/v1/images/generations"} {
+		if _, q := parsed(t, path, `{}`); q.NeedsDefaultAlias() {
 			t.Error(path)
 		}
 	}

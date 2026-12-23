@@ -70,6 +70,48 @@ func TestIsolatedShadow(t *testing.T) {
 	}
 }
 
+// A model-less call mirrors from the default alias that routed it.
+func TestShadowOfDefaultAlias(t *testing.T) {
+	req := httptest.NewRequest("POST", chatEndpoint, nil)
+	req.Header.Set("Authorization", "Bearer local")
+	q, err := native.Parse(req, []byte(`{"messages":[{"role":"user","content":"hello"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := keys.Access{Workspace: "space", KeyID: "k"}
+	cfg := settings{
+		DefaultAlias: "primary", ShadowAlias: "candidate", ShadowPercent: 100,
+		Providers: map[string]provider{"p": {Mock: true}},
+		Aliases:   map[string]alias{"primary": {Routes: []route{{Provider: "p"}}}, "candidate": {Routes: []route{{Provider: "p"}}}},
+	}
+	done := make(chan string, 1)
+	mirror := func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		copy, err := native.Parse(r, data)
+		if err != nil || !shadowAllowed(r.Context(), cfg, a, copy.Model) {
+			t.Error("shadow request refused", err)
+		}
+		done <- copy.Model
+	}
+	launchShadow(req, q, a, cfg, mirror)
+	select {
+	case model := <-done:
+		if model != "candidate" {
+			t.Fatal(model)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("no shadow request")
+	}
+	// The default alias cannot mirror to itself.
+	cfg.ShadowAlias = "primary"
+	launchShadow(req, q, a, cfg, mirror)
+	select {
+	case model := <-done:
+		t.Fatal("mirrored to its source", model)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
 func TestCompareShadow(t *testing.T) {
 	s := state{Requests: map[string]*trace{}}
 	for _, id := range []string{"primary", "shadow", "foreign", "mock", "running"} {
