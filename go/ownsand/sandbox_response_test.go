@@ -192,9 +192,12 @@ func TestMissingResourceResponses(t *testing.T) {
 			// record is nil, so only a retained record passes the check below.
 			seeded := seedRecord(t, s)
 			cp.empty.Store(true)
-			_, err := call(t, c, s)
+			hasResource, err := call(t, c, s)
 			if err == nil {
 				t.Fatalf("%s accepted a response without its resource", name)
+			}
+			if hasResource {
+				t.Fatalf("%s returned a resource with the error", name)
 			}
 			if !strings.Contains(err.Error(), "response carried no") {
 				t.Fatalf("%s error does not name the missing resource: %v", name, err)
