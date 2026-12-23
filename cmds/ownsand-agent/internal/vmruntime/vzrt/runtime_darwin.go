@@ -174,17 +174,20 @@ func (r *Runtime) Capabilities(ctx context.Context) vmruntime.Capabilities {
 		if macOSGuestsSupported {
 			caps.MacOSGuestsSupported = true
 			caps.GuestOSes = append(caps.GuestOSes, ownsandv1.GuestOs_GUEST_OS_MACOS)
-			switch mac.state {
-			case images.ProbePresent:
+			if mac.state == images.ProbePresent {
 				caps.BaseImages = append(caps.BaseImages, ownsandv1.BaseImage_BASE_IMAGE_MACOS)
 				caps.MacOSHardwareModels = [][]byte{mac.model}
-			case images.ProbeDeferred:
-				// Not a missing image: the caller keeps its last sample.
-				caps.Deferred = append(caps.Deferred, vmruntime.DeferredBaseImage{
-					BaseImage: ownsandv1.BaseImage_BASE_IMAGE_MACOS, CheckID: checkMacOSImage, Cause: mac.cause,
-				})
 			}
 		}
+	}
+	if mac.state == images.ProbeDeferred {
+		// Not a missing image: the caller keeps its last sample. This does not
+		// depend on the framework or entitlement check: without the marker, a
+		// failed check would turn the unsampled image into a missing one. Only
+		// a host that runs macOS guests defers (see macOSImage).
+		caps.Deferred = append(caps.Deferred, vmruntime.DeferredBaseImage{
+			BaseImage: ownsandv1.BaseImage_BASE_IMAGE_MACOS, CheckID: checkMacOSImage, Cause: mac.cause,
+		})
 	}
 	return caps
 }
