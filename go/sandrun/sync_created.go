@@ -314,12 +314,13 @@ func (c *Client) reconcileCreated(ctx context.Context, s *sandrunv1.DevSession, 
 	if workspaceMissing {
 		retained = createdRecord{}
 	}
+	isSkipped := skippedMatcher(local.skipped, key)
 	for rel := range retained {
 		// Compare by the guest path key: on a case-insensitive guest volume a
 		// differently spelled record names the tracked file itself, and the
 		// manifest already owns it. Sync does not manage a skipped root or a path
 		// below it, so a record there is not recovered either.
-		if trackedKeys[key(rel)] || atOrUnderSkipped(local.skipped, rel) {
+		if trackedKeys[key(rel)] || isSkipped(rel) {
 			delete(retained, rel)
 		}
 	}
