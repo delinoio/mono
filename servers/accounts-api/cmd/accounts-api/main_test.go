@@ -1444,6 +1444,7 @@ func TestNewServerLogsEveryRequestShape(t *testing.T) {
 		wantBody    string
 	}{
 		{"OPTIONS *", "OPTIONS * HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n", http.StatusOK, "OPTIONS", "*", 0, ""},
+		{"OPTIONS * with Origin", "OPTIONS * HTTP/1.1\r\nHost: test\r\nOrigin: https://example.test\r\nConnection: close\r\n\r\n", http.StatusOK, "OPTIONS", "*", 0, ""},
 		{"OPTIONS * with small body", "OPTIONS * HTTP/1.1\r\nHost: test\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbody", http.StatusOK, "OPTIONS", "*", 0, ""},
 		{"GET /healthz", "GET /healthz HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n", http.StatusOK, "GET", "/healthz", len(`{"status":"ok"}` + "\n"), `{"status":"ok"}` + "\n"},
 		{"GET /missing", "GET /missing HTTP/1.1\r\nHost: test\r\nConnection: close\r\n\r\n", http.StatusNotFound, "GET", "/missing", len("404 page not found\n"), "404 page not found\n"},
@@ -1484,6 +1485,9 @@ func TestNewServerLogsEveryRequestShape(t *testing.T) {
 				// Only the empty OPTIONS * responses declare a zero length.
 				if got := resp.Header.Get("Content-Length"); got != "0" {
 					t.Errorf("Content-Length = %q, want 0", got)
+				}
+				if got := resp.Header.Values("Vary"); !slices.Contains(got, "Origin") {
+					t.Errorf("Vary = %q, want an Origin token", got)
 				}
 			}
 

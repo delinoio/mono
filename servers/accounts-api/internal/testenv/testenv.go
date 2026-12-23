@@ -355,6 +355,19 @@ func (e *Env) PostWebhookStatus(body []byte, signature string) (int, error) {
 	if timeout <= 0 {
 		timeout = defaultWebhookTimeout
 	}
+	return e.PostWebhookStatusWithin(body, signature, timeout)
+}
+
+// PostWebhookStatusWithin is PostWebhookStatus with an explicit delivery
+// timeout. A fixture that holds a delivery on purpose (for example at a
+// database lock) and needs more time than the default passes a budget that
+// covers every wait of that fixture. The delivery still ends when the test
+// context ends, and a timeout that is not positive returns an error without
+// a request.
+func (e *Env) PostWebhookStatusWithin(body []byte, signature string, timeout time.Duration) (int, error) {
+	if timeout <= 0 {
+		return 0, fmt.Errorf("webhook delivery timeout = %v; want a positive duration", timeout)
+	}
 	ctx, cancel := context.WithTimeout(e.t.Context(), timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.URL+"/webhooks/paddle", bytes.NewReader(body))

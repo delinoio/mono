@@ -81,9 +81,13 @@ describe("member roster token cycles", () => {
         });
         await expect(picker).toHaveText("First member (first)");
         await picker.tap();
-        await expect(
-          screen.getByRole("option", "Final member (final)", { exact: true }),
-        ).toBeVisible();
+        // The list form also checks the number and server order of the options.
+        await expect(screen.getByRole("option")).toHaveText([
+          "First member (first)",
+          "Second member (second)",
+          "Recovered member (repaired)",
+          "Final member (final)",
+        ]);
       } else {
         await expect(member("First member")).toBeVisible();
         await expect(member("Recovered member")).toBeVisible();

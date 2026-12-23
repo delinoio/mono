@@ -175,6 +175,7 @@ func TestCreateSandboxRetryWindowEndsWithCallerCancellation(t *testing.T) {
 						},
 					}
 					c.sandboxes = rpc
+					start := time.Now()
 					sb, err := c.CreateSandbox(ctx, validParams())
 					if sb != nil {
 						t.Fatalf("CreateSandbox returned a sandbox: %v", sb)
@@ -187,6 +188,11 @@ func TestCreateSandboxRetryWindowEndsWithCallerCancellation(t *testing.T) {
 					}
 					if connect.CodeOf(err) != connect.CodeUnavailable || errors.Is(err, context.Canceled) {
 						t.Fatalf("CreateSandbox returned %v, want the last failure (unavailable)", err)
+					}
+					// An early return with the first failure has the same
+					// code, so check that the loop waited out the window.
+					if got := time.Since(start); got != c.timing.createRetryWindow {
+						t.Fatalf("CreateSandbox returned after %v, want the whole retry window %v", got, c.timing.createRetryWindow)
 					}
 				})
 			}

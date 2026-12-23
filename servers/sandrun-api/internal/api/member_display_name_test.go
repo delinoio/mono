@@ -7,6 +7,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,27 +17,41 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 )
 
-// fakeDisplayNames is a DisplayNameSource that returns a fixed result.
+// fakeDisplayNames is a DisplayNameSource that returns a fixed result and
+// records the user IDs of every lookup, so a test can verify the arguments.
 type fakeDisplayNames struct {
 	names map[string]string
 	err   error
+
+	mu    sync.Mutex
+	calls [][]string
 }
 
-func (f fakeDisplayNames) DisplayNames(context.Context, []string) (map[string]string, error) {
+func (f *fakeDisplayNames) DisplayNames(_ context.Context, userIDs []string) (map[string]string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, slices.Clone(userIDs))
 	return f.names, f.err
+}
+
+// recordedCalls returns a copy of the user ID lists of all lookups so far.
+func (f *fakeDisplayNames) recordedCalls() [][]string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.calls)
 }
 
 func TestListMembersDisplayNames(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
 		name        string
-		source      fakeDisplayNames
+		source      *fakeDisplayNames
 		wantNames   map[string]string
 		wantWarning bool
 	}{
 		{
 			name: "partial map with an error applies no name",
-			source: fakeDisplayNames{
+			source: &fakeDisplayNames{
 				names: map[string]string{"alice": "Alice A."},
 				err:   errors.New("accounts unavailable"),
 			},
@@ -44,7 +59,7 @@ func TestListMembersDisplayNames(t *testing.T) {
 		},
 		{
 			name: "partial map without an error fills the known names",
-			source: fakeDisplayNames{
+			source: &fakeDisplayNames{
 				names: map[string]string{"alice": "Alice A."},
 			},
 			wantNames: map[string]string{"alice": "Alice A."},
@@ -96,6 +111,14 @@ func TestListMembersDisplayNames(t *testing.T) {
 			}
 			if !slices.Equal(ids, wantIDs) {
 				t.Errorf("member order = %v, want %v", ids, wantIDs)
+			}
+			// The lookup must request names for exactly the members of this page.
+			calls := tc.source.recordedCalls()
+			if len(calls) != 1 {
+				t.Fatalf("display name lookups = %d, want 1", len(calls))
+			}
+			if !slices.Equal(calls[0], ids) {
+				t.Errorf("display name lookup IDs = %v, want the page members %v", calls[0], ids)
 			}
 			warned := strings.Contains(env.Logs.String(), `"msg":"display_names_unavailable"`)
 			if warned != tc.wantWarning {
