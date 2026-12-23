@@ -699,27 +699,34 @@ function blockLines(text, start, end) {
   );
 }
 
-// The first table in `lines`: the indexes of its header row and of the line
-// that ends it (`lines.length` when its rows run to the last line). `block`
-// holds the offsets of the lazy and indented lines.
-function findTable(text, lines, block) {
-  const lazy = (line) => block.lazyLines?.has(line.start);
-  const indented = (line) => block.indentedLines?.has(line.start);
-  for (let index = 0; index + 1 < lines.length; index++) {
-    if (
-      indented(lines[index]) ||
-      lazy(lines[index + 1]) ||
-      indented(lines[index + 1]) ||
-      !isDelimiterRow(
-        text,
-        lines[index + 1],
-        tableCells(text, lines[index].start, lines[index].end).length,
-      )
+// Whether two consecutive lines are the header and delimiter rows of a table.
+// `block` holds the offsets of the lazy and indented lines.
+function startsTable(text, header, delimiter, block) {
+  return (
+    !block.indentedLines?.has(header.start) &&
+    !endsTable(delimiter, block) &&
+    isDelimiterRow(
+      text,
+      delimiter,
+      tableCells(text, header.start, header.end).length,
     )
-      continue;
+  );
+}
+
+// Whether the line is lazy or indented, so it is no row of the table above it.
+function endsTable(line, block) {
+  return (
+    block.lazyLines?.has(line.start) || block.indentedLines?.has(line.start)
+  );
+}
+
+// The first table in `lines`: the indexes of its header row and of the line
+// that ends it (`lines.length` when its rows run to the last line).
+function findTable(text, lines, block) {
+  for (let index = 0; index + 1 < lines.length; index++) {
+    if (!startsTable(text, lines[index], lines[index + 1], block)) continue;
     let end = index + 2;
-    while (end < lines.length && !lazy(lines[end]) && !indented(lines[end]))
-      end++;
+    while (end < lines.length && !endsTable(lines[end], block)) end++;
     return { header: index, end };
   }
 }
@@ -751,40 +758,65 @@ function scanBlockCode(text, start, end, ranges, block) {
 // reference definitions, or table rows, which `table` reports. After a table,
 // an indented line is code and a line that left a block quote is outside the
 // underline's container, so neither is heading text.
+// Every underline-shaped table row asks again, so `block.setext` keeps what was
+// already read and a call reads only the lines added since the last one.
 function setextText(text, block) {
+  const state = (block.setext ??= { candidate: {} });
   const start = skipReferenceDefinitions(
     text,
     block.start,
     block.end,
     block.definitions,
+    state.candidate,
   );
   if (start >= block.end) return {};
-  let lines = blockLines(text, start, block.end);
-  let table = findTable(text, lines, block);
-  if (!table) return { textStart: start };
-  do {
-    lines = lines.slice(table.end);
-    table = findTable(text, lines, block);
-  } while (table);
-  const first = lines.find(
-    (line) =>
+  // A definition that the block now holds in full moves the start of the text,
+  // so the lines are read again from there.
+  if (state.start !== start) {
+    state.start = state.readTo = start;
+    state.previous = state.textStart = undefined;
+    state.inTable = state.table = false;
+  }
+  for (const line of blockLines(text, state.readTo, block.end)) {
+    if (state.inTable) {
+      if (!endsTable(line, block)) continue;
+      state.inTable = false;
+    }
+    if (state.previous && startsTable(text, state.previous, line, block)) {
+      state.inTable = state.table = true;
+      state.previous = state.textStart = undefined;
+      continue;
+    }
+    if (
       !block.indentedLines.has(line.start) &&
-      !block.quoteLazyLines.has(line.start),
-  );
-  return { textStart: first?.start, table: true };
+      !block.quoteLazyLines.has(line.start)
+    )
+      state.textStart ??= line.start;
+    state.previous = line;
+  }
+  state.readTo = block.end;
+  return state.table
+    ? { textStart: state.textStart, table: true }
+    : { textStart: start };
 }
 
 // A paragraph starts with zero or more reference definitions, each on its own
 // lines. `starts` holds the offsets of the paragraph lines that can begin a
 // definition. Returns the offset of the first line after the definitions, which
-// is `end` when the whole block consists of definitions.
-function skipReferenceDefinitions(text, start, end, starts) {
-  let position = start;
+// is `end` when the whole block consists of definitions. `last` keeps the last
+// candidate that was read: a later call for a longer block resumes there
+// without reading a definition a second time.
+function skipReferenceDefinitions(text, start, end, starts, last = {}) {
+  let position = last.position ?? start;
   while (position < end) {
-    const prefix = starts.includes(position)
-      ? definitionPrefixAt(text, position)
-      : null;
-    const definition = prefix && readReferenceDefinition(text, prefix);
+    if (last.position !== position) {
+      const prefix = starts.includes(position)
+        ? definitionPrefixAt(text, position)
+        : null;
+      last.position = position;
+      last.definition = prefix && readReferenceDefinition(text, prefix);
+    }
+    const { definition } = last;
     if (!definition || definition.end > end) break;
     position = definition.end;
     // The next definition starts on the line after this one.
