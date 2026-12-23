@@ -62,7 +62,9 @@ type SyncResult struct {
 	// the tracked paths that are missing locally and the files that a recovery
 	// removes. It includes a path that is already absent from the guest, for
 	// example on a retry after an earlier attempt removed it but failed to
-	// publish the manifest.
+	// publish the manifest. It does not include a path that a Linux or macOS
+	// guest kept because a parent of the path is a symbolic link; Warnings
+	// names each such path.
 	Uploaded int `json:"uploaded"`
 	Deleted  int `json:"deleted"`
 	Skipped  int `json:"skipped"`
@@ -71,7 +73,8 @@ type SyncResult struct {
 	// BytesSent counts the bytes of the uploaded archive and temporary lists.
 	BytesSent int64 `json:"bytes_sent"`
 	// Warnings reports incomplete apply or cleanup, for example symbolic
-	// links that a Windows guest could not create.
+	// links that a Windows guest could not create or deletions that a POSIX
+	// guest skipped.
 	Warnings []string `json:"warnings,omitempty"`
 }
 
@@ -459,7 +462,7 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 	}
 
 	report(TransferProgress{Phase: TransferApplying, BytesDone: res.BytesSent, BytesTotal: res.BytesSent})
-	var failedLinks map[string]bool
+	var failedLinks, skipped map[string]bool
 	if workspaceMissing || plan.hasFileChanges() {
 		// The progress callback can cancel the caller's context. Stop before
 		// the apply exec is dispatched: a canceled exec call would otherwise
@@ -500,6 +503,11 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 		var warnings []string
 		failedLinks, warnings = linkOutcome(links, ar)
 		res.Warnings = append(res.Warnings, warnings...)
+		skipped, warnings = skippedRemovals(removals, ar, windows)
+		res.Warnings = append(res.Warnings, warnings...)
+		if len(skipped) > 0 {
+			c.logger.DebugContext(ctx, "sandrun sync skipped deletions below symbolic links", "dev_session_id", s.GetDevSessionId(), "paths", len(skipped))
+		}
 		if ar.outputLost && len(links) > 0 {
 			c.logger.WarnContext(ctx, "sandrun sync apply output incomplete; links left out of the manifest", "dev_session_id", s.GetDevSessionId(), "links", len(links))
 		}
@@ -528,7 +536,9 @@ func (c *Client) sync(ctx context.Context, p SyncParams, metadataLimit int64) (*
 		return nil, err
 	}
 	res.Uploaded = len(changed) - len(failedLinks)
-	res.Deleted = len(deleted) + distinctPaths(plan.recovered, syncPathKey(s.GetGuestOs()))
+	isSkipped := func(rel string) bool { return skipped[rel] }
+	res.Deleted = len(slices.DeleteFunc(slices.Clone(deleted), isSkipped)) +
+		distinctPaths(slices.DeleteFunc(slices.Clone(plan.recovered), isSkipped), syncPathKey(s.GetGuestOs()))
 	for _, rel := range plan.ambiguousDeletes {
 		res.Warnings = append(res.Warnings, fmt.Sprintf("%q: skipped deletion because an older SDK may have replaced invalid UTF-8 bytes when it recorded this path", rel))
 	}
@@ -834,6 +844,34 @@ func linkOutcome(links []localFile, r *guestResult) (map[string]bool, []string) 
 		}
 	}
 	return failed, warnings
+}
+
+// skippedRemovals returns the removals that the guest reported with
+// deleteSkippedPrefix lines, and their warnings. The new manifest does not
+// list these paths, so a later sync does not try to remove them again. Only
+// the POSIX apply command skips removals.
+func skippedRemovals(removals []string, r *guestResult, windows bool) (map[string]bool, []string) {
+	if windows || len(removals) == 0 {
+		return nil, nil
+	}
+	sent := make(map[string]bool, len(removals))
+	for _, rel := range removals {
+		sent[rel] = true
+	}
+	skipped := map[string]bool{}
+	for _, rel := range r.skippedPaths {
+		if sent[rel] {
+			skipped[rel] = true
+		}
+	}
+	var warnings []string
+	for _, rel := range slices.Sorted(maps.Keys(skipped)) {
+		warnings = append(warnings, fmt.Sprintf("%q: skipped deletion because a parent of this path is a symbolic link in the guest; the guest keeps the entry and sync no longer tracks it", rel))
+	}
+	if r.outputLost {
+		warnings = append(warnings, "the guest output was incomplete, so sync cannot confirm that it did not skip a deletion below a symbolic link")
+	}
+	return skipped, warnings
 }
 
 // syncPlan is what a sync changes in the guest for one manifest.
