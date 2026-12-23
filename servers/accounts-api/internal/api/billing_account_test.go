@@ -732,28 +732,47 @@ func TestInvitationRules(t *testing.T) {
 }
 
 // auditRecordCount counts the billing_audit_event log records of kind in logs.
+// It matches the decoded msg and kind attributes, so the count does not depend
+// on the order of the JSON fields. Lines that are not JSON objects are not
+// audit records and are skipped.
 func auditRecordCount(logs string, kind api.AuditKind) int {
-	return strings.Count(logs, `"msg":"billing_audit_event","kind":"`+string(kind)+`"`)
+	records, _ := decodeAuditLogRecords(logs, kind)
+	return len(records)
 }
 
 // auditLogRecords returns the billing_audit_event log records of kind in logs,
 // decoded to their attributes, in log order.
 func auditLogRecords(t *testing.T, logs string, kind api.AuditKind) []map[string]any {
 	t.Helper()
+	records, err := decodeAuditLogRecords(logs, kind)
+	if err != nil {
+		t.Fatalf("decode log record: %v", err)
+	}
+	return records
+}
+
+// decodeAuditLogRecords decodes every JSON line of logs and returns the
+// billing_audit_event records of kind. It returns the first decode error
+// together with the records found on the lines that decoded.
+func decodeAuditLogRecords(logs string, kind api.AuditKind) ([]map[string]any, error) {
 	var records []map[string]any
+	var firstErr error
 	for line := range strings.SplitSeq(logs, "\n") {
 		if line == "" {
 			continue
 		}
 		var record map[string]any
 		if err := json.Unmarshal([]byte(line), &record); err != nil {
-			t.Fatalf("decode log record: %v", err)
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
 		}
 		if record["msg"] == "billing_audit_event" && record["kind"] == string(kind) {
 			records = append(records, record)
 		}
 	}
-	return records
+	return records, firstErr
 }
 
 // auditRowCount counts the stored audit events of kind for the billing

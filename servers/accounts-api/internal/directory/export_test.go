@@ -16,3 +16,11 @@ func (l *Logto) RefreshWaiters() int {
 
 // SameOrigin exposes the origin comparison of the default redirect policy.
 var SameOrigin = sameOrigin
+
+// LockCache takes the mutex that guards the token cache and returns the
+// function that releases it. Tests use it to simulate code that runs while the
+// mutex is held.
+func (l *Logto) LockCache() func() {
+	l.mu.Lock()
+	return l.mu.Unlock
+}
