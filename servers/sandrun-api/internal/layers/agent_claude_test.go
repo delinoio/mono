@@ -36,6 +36,7 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/claude/claudefake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/layers"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
@@ -984,6 +985,33 @@ while :; do sleep 0.02; done
 	t.Log("after process release both owner RPCs succeeded, their hook sockets were closed, and their organization and credential rows were gone")
 }
 
+// realProcessBuildTimeout bounds the go build of the sandrun-api binary. It is
+// generous enough for a cold build cache.
+const realProcessBuildTimeout = 3 * time.Minute
+
+// buildSandrunAPI builds the sandrun-api binary into bin with the given go
+// executable. The build stops when the test ends or after timeout, and a
+// failure names the build and keeps its combined output.
+func buildSandrunAPI(t *testing.T, goBin, bin string, timeout time.Duration) {
+	t.Helper()
+	if err := runSandrunAPIBuild(t.Context(), goBin, bin, timeout); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// runSandrunAPIBuild is buildSandrunAPI without the testing dependency.
+func runSandrunAPIBuild(parent context.Context, goBin, bin string, timeout time.Duration) error {
+	ctx, cancel := context.WithTimeout(parent, timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, goBin, "build", "-o", bin, "github.com/delinoio/mono/servers/sandrun-api/cmd/sandrun-api")
+	cmd.WaitDelay = 5 * time.Second
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("build sandrun-api binary (timeout %v, context error %v): %w\n%s", timeout, ctx.Err(), err, out)
+	}
+	return nil
+}
+
 // TestClaudeRealProcesses runs the production path with real processes: a
 // shell script in place of claude starts the sandrun-api binary through the
 // spawn-runner link in its hooks directory with only the documented hook
@@ -998,10 +1026,15 @@ func TestClaudeRealProcesses(t *testing.T) {
 	if testing.Short() {
 		t.Skip("builds the sandrun-api binary")
 	}
+	// Skip before the build when the fixture database is not configured. The
+	// subtests reach the same preflight through newAgentWorld only after the
+	// build, so an unset URL would otherwise pay for (and could fail on) a
+	// build that cannot be used. SANDRUN_TEST_PREPARED_DATABASE_URL is only
+	// set in a supervised child that never runs this test, so URL is the
+	// right check.
+	dbtest.URL(t)
 	bin := filepath.Join(t.TempDir(), "sandrun-api")
-	if out, err := exec.Command("go", "build", "-o", bin, "github.com/delinoio/mono/servers/sandrun-api/cmd/sandrun-api").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, out)
-	}
+	buildSandrunAPI(t, "go", bin, realProcessBuildTimeout)
 	for _, name := range []string{"ordinary", "with'apostrophe"} {
 		t.Run(name, func(t *testing.T) {
 			scratch := filepath.Join(t.TempDir(), name)
@@ -1411,5 +1444,31 @@ exit 17
 				return strings.Contains(w.env.Logs.String(), stallMarker)
 			})
 		})
+	}
+}
+
+// TestBuildSandrunAPIBounded checks that a stalled go build stops at the
+// build deadline and that the failure names the build and keeps its output.
+func TestBuildSandrunAPIBounded(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("requires a shell script as the go executable")
+	}
+	stub := filepath.Join(t.TempDir(), "go")
+	if err := os.WriteFile(stub, []byte("#!/bin/sh\necho stub-build-output\nexec sleep 30\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	err := runSandrunAPIBuild(t.Context(), stub, filepath.Join(t.TempDir(), "bin"), 200*time.Millisecond)
+	if elapsed := time.Since(start); elapsed > 10*time.Second {
+		t.Fatalf("stalled build took %v, want it bounded by the deadline", elapsed)
+	}
+	if err == nil {
+		t.Fatal("stalled build succeeded")
+	}
+	for _, want := range []string{"build sandrun-api binary", "deadline exceeded", "stub-build-output"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q lacks %q", err, want)
+		}
 	}
 }
