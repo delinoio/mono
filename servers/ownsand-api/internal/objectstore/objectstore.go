@@ -246,7 +246,8 @@ func decodeListResult(body []byte) (listResult, error) {
 	var list listResult
 	dec := xml.NewDecoder(bytes.NewReader(body))
 	// xml.Decoder.Decode skips every token before the first start element,
-	// including non-whitespace character data. Walk the prologue explicitly
+	// including non-whitespace character data and ordinary processing
+	// instructions. Walk the prologue explicitly
 	// so that such content fails the listing.
 	for {
 		tok, err := dec.Token()
@@ -259,8 +260,18 @@ func decodeListResult(body []byte) (listResult, error) {
 			}
 			break
 		}
-		if chars, ok := tok.(xml.CharData); ok && len(bytes.TrimSpace(chars)) != 0 {
-			return listResult{}, errors.New("objectstore: unexpected content before the list response")
+		switch t := tok.(type) {
+		case xml.CharData:
+			if len(bytes.TrimSpace(t)) != 0 {
+				return listResult{}, errors.New("objectstore: unexpected content before the list response")
+			}
+		case xml.ProcInst:
+			// encoding/xml reports the XML declaration as a ProcInst with
+			// the target "xml"; any other processing instruction is not
+			// allowed before the root element.
+			if t.Target != "xml" {
+				return listResult{}, errors.New("objectstore: unexpected content before the list response")
+			}
 		}
 	}
 	for {
