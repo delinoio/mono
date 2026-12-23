@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/url"
 	"strings"
+	"sync"
 
 	"github.com/grafana/pyroscope-go"
 )
@@ -113,25 +114,54 @@ func startProfiler(cfg profilingConfig, applicationName string, failureLogger *s
 	return profiler, nil
 }
 
-// stopProfiler uploads the profiles of the current period and stops the
-// profiler. It returns when ctx is done at the latest. The SDK has no
-// context for these calls, so they continue in the background after ctx is
-// done.
-func stopProfiler(ctx context.Context, profiler *pyroscope.Profiler) error {
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		// Stop does not upload the profiles of the current period. Flush
-		// first, and wait for the uploads.
-		profiler.Flush(true)
-		_ = profiler.Stop()
-	}()
+// profilerStopper stops one profiler. All calls of stop share one shutdown of
+// the profiler.
+//
+// Workaround for the Pyroscope SDK (github.com/grafana/pyroscope-go v1.5.0):
+// Flush blocks forever on a stopped profiler, and two Stop calls that overlap
+// close the same channel twice, which panics. Flush and Stop therefore run at
+// most once for each profiler, however often and from however many goroutines
+// stop is called. Remove the guard when the SDK allows repeated and concurrent
+// calls of Flush and Stop.
+type profilerStopper struct {
+	profiler *pyroscope.Profiler
+	once     sync.Once
+	// done is closed when the profiler has stopped.
+	done chan struct{}
+}
+
+func newProfilerStopper(profiler *pyroscope.Profiler) *profilerStopper {
+	return &profilerStopper{profiler: profiler, done: make(chan struct{})}
+}
+
+// stop uploads the profiles of the current period and stops the profiler. The
+// first call starts this work, and a later call only waits for it, so that a
+// call on a stopped profiler returns nil at once. It returns when ctx is done
+// at the latest. The SDK has no context for these calls, so they continue in
+// the background after ctx is done.
+func (s *profilerStopper) stop(ctx context.Context) error {
+	s.once.Do(func() { go s.run() })
 	select {
-	case <-done:
+	case <-s.done:
 		return nil
 	case <-ctx.Done():
-		return ctx.Err()
+		// A stopped profiler leaves nothing to wait for, so a done ctx is not
+		// a failure then.
+		select {
+		case <-s.done:
+			return nil
+		default:
+			return ctx.Err()
+		}
 	}
+}
+
+func (s *profilerStopper) run() {
+	defer close(s.done)
+	// Stop does not upload the profiles of the current period. Flush first,
+	// and wait for the uploads.
+	s.profiler.Flush(true)
+	_ = s.profiler.Stop()
 }
 
 // profilerLogger receives the messages of the Pyroscope SDK. It writes each
