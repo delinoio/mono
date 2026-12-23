@@ -175,6 +175,28 @@ test("a shell hash inside a word is not a comment", () => {
   );
 });
 
+test("a shell hash inside a parameter expansion is not a comment", () => {
+  assert.deepEqual(
+    reported(
+      "a.sh",
+      "echo ${foo:- #설명}",
+      'echo "${foo:-" #설명"}" ${#list[@]} ${path##*/} $${',
+      "echo ${foo:-",
+      "#설명}",
+      'echo "${value#\'}\'}" "${value//\'"\'/ #설명}" "${foo:-\'}"',
+      "echo ${foo:-$(true # 설명",
+      ")}",
+      'echo "${foo:-`true # 설명`}"',
+      "echo ${foo:-<(true # 설명",
+      ")}",
+      "echo ${ true; # 설명",
+      "}",
+      "echo ${foo} # 설명",
+    ),
+    [6, 8, 9, 11, 13],
+  );
+});
+
 test("a here-document ends at its whole delimiter word", () => {
   for (const [opener, terminator] of [
     ["EOF.json", "EOF.json"],

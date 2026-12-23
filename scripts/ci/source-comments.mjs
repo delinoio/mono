@@ -137,6 +137,12 @@ const HeredocPattern = /<<(-?)[ \t]*/y;
 const DelimiterPartPattern =
   /'([^'\n]*)'|"((?:\\.|[^"\\\n])*)"|\\(.)|([^\s;&|()<>'"\\]+)/y;
 const ShellWordBreakPattern = /[\s;&|()<>`]/;
+// `${` opens a parameter expansion. Before a blank or `|`, it opens a function
+// substitution instead, which holds code.
+const ShellParameterPattern = /\$\{(?![\s|])/y;
+// An expansion with a pattern, where `'` quotes also inside double quotes.
+const ShellPatternExpansionPattern =
+  /\$\{!?(?:[A-Za-z_]\w*|\d+|[@*#?$!-])(?:\[[^\]\n]*\])?[#%/^,]/y;
 
 // Reads the here-document opener at `start`. The terminator line is the whole
 // delimiter word without its quotes and escapes.
@@ -181,18 +187,57 @@ function skipArithmetic(text, start) {
   return text.length;
 }
 
+// Skips the parameter expansion that opens at `start`. A `#` there is a part of
+// its words, so only a substitution in it holds comments.
+function skipShellParameter(text, start, ranges, { quoted }) {
+  const singleQuotes =
+    !quoted || matchAt(ShellPatternExpansionPattern, text, start) !== null;
+  let index = start + 2;
+  while (index < text.length) {
+    const char = text[index];
+    if (char === "}") return index + 1;
+    if (char === "\\") index += 2;
+    else if (char === '"')
+      index = scanShellDoubleQuoted(text, index + 1, ranges);
+    else if (singleQuotes && char === "'") index = after(text, "'", index + 1);
+    else if (singleQuotes && text.startsWith("$'", index))
+      index = skipQuoted(text, index + 1, { multiline: true });
+    else if (
+      !quoted &&
+      (char === "<" || char === ">") &&
+      text[index + 1] === "("
+    )
+      index = scanShell(text, index + 2, ranges, ")");
+    else
+      index =
+        skipShellSubstitution(text, index, ranges, { quoted }) ?? index + 1;
+  }
+  return text.length;
+}
+
+// Skips the `$` expansion or backquoted substitution at `start`, or returns
+// null when there is none.
+function skipShellSubstitution(text, start, ranges, { quoted }) {
+  // `$$` is a parameter, so its second `$` opens nothing.
+  if (text.startsWith("$$", start)) return start + 2;
+  if (matchAt(ShellParameterPattern, text, start))
+    return skipShellParameter(text, start, ranges, { quoted });
+  if (text.startsWith("$((", start)) return skipArithmetic(text, start + 1);
+  if (text.startsWith("$(", start))
+    return scanShell(text, start + 2, ranges, ")");
+  if (text[start] === "`") return scanShell(text, start + 1, ranges, "`");
+  return null;
+}
+
 function scanShellDoubleQuoted(text, start, ranges) {
   let index = start;
   while (index < text.length) {
     if (text[index] === "\\") index += 2;
     else if (text[index] === '"') return index + 1;
-    else if (text.startsWith("$((", index))
-      index = skipArithmetic(text, index + 1);
-    else if (text.startsWith("$(", index))
-      index = scanShell(text, index + 2, ranges, ")");
-    else if (text[index] === "`")
-      index = scanShell(text, index + 1, ranges, "`");
-    else index += 1;
+    else
+      index =
+        skipShellSubstitution(text, index, ranges, { quoted: true }) ??
+        index + 1;
   }
   return text.length;
 }
@@ -227,6 +272,10 @@ function scanShell(text, start, ranges, closer = null) {
       else index = skipLineComment(text, index, ranges);
     } else if (char === "'") {
       index = after(text, "'", index + 1);
+    } else if (text.startsWith("$$", index)) {
+      index += 2;
+    } else if (matchAt(ShellParameterPattern, text, index)) {
+      index = skipShellParameter(text, index, ranges, { quoted: false });
     } else if (text.startsWith("$'", index)) {
       index = skipQuoted(text, index + 1, { multiline: true });
     } else if (char === '"') {
