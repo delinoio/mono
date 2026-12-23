@@ -1265,10 +1265,15 @@ func TestNoteReadTimeout(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			o, _ := newTestObserver()
-			o.now = func() time.Time { return now }
+			clock := now
+			o.now = func() time.Time { return clock }
 			tc.setup(o)
 			if tc.deadline != 0 {
 				o.setReadDeadline(now.Add(tc.deadline))
+				// A timer fires only after its deadline, so the read timeout is
+				// reported once the clock passed the deadline. deadlineSetAt keeps
+				// the time of the setReadDeadline call.
+				clock = now.Add(max(tc.deadline, 0) + time.Second)
 			}
 			o.noteReadTimeout()
 			if o.timeoutPending != tc.wantPending {
@@ -1297,9 +1302,12 @@ func TestNoteReadTimeoutFourByteRule(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			o, _ := newTestObserver()
-			o.now = func() time.Time { return now }
+			clock := now
+			o.now = func() time.Time { return clock }
 			o.feed([]byte(tc.feed))
 			o.setReadDeadline(now.Add(time.Second))
+			// The timer fires after its deadline: advance the clock past it.
+			clock = now.Add(2 * time.Second)
 			o.noteReadTimeout()
 			if o.timeoutPending != tc.wantPending {
 				t.Errorf("timeoutPending = %v, want %v", o.timeoutPending, tc.wantPending)
@@ -1373,8 +1381,10 @@ func TestRejectionStartOfAnAlreadyBufferedPartialRequest(t *testing.T) {
 				clock = clock.Add(time.Millisecond)
 				o.handlerStarted()
 				o.handlerFinished()
+				// net/http reaches StateIdle after every response, also when
+				// the next request is already buffered.
+				o.responseFinished()
 			}
-			o.responseFinished()
 			clock = origin.Add(9 * time.Second)
 			o.feed([]byte(tc.more))
 			o.setReadDeadline(clock.Add(time.Second))
@@ -1408,7 +1418,7 @@ func TestLeadingCRLFDuringTheHandlerKeepsTheRejectionStart(t *testing.T) {
 		{"skipped bytes after the handler", 200 * time.Millisecond, 200 * time.Millisecond},
 		{"no skipped bytes", -1, 500 * time.Millisecond},
 	} {
-		// run feeds the POST at origin, finishes its handler at origin+10ms, and
+		// run feeds the POST and starts its handler at origin, finishes the handler at origin+10ms, and
 		// sends the later bytes at origin+500ms, then claims with claim.
 		run := func(t *testing.T, claim func(o *connObserver, clock *time.Time) (time.Time, bool), later string) {
 			clock := origin
@@ -1416,13 +1426,15 @@ func TestLeadingCRLFDuringTheHandlerKeepsTheRejectionStart(t *testing.T) {
 			o.now = func() time.Time { return clock }
 			o.acceptedAt = origin.Add(-time.Hour)
 			o.feed([]byte(post))
+			// The handler starts before any skipped byte arrives, so the bytes
+			// that arrive before 10ms are fed while the handler is active.
+			o.handlerStarted()
 			skipped := tc.skippedAt >= 0
 			if skipped && tc.skippedAt < 10*time.Millisecond {
 				clock = origin.Add(tc.skippedAt)
 				o.feed([]byte("\r\n"))
 			}
 			clock = origin.Add(10 * time.Millisecond)
-			o.handlerStarted()
 			o.handlerFinished()
 			o.responseFinished()
 			if skipped && tc.skippedAt >= 10*time.Millisecond {
@@ -1606,9 +1618,10 @@ func TestRejectionStartIgnoresDrainedBodyBytes(t *testing.T) {
 			clock = origin.Add(10 * time.Millisecond)
 			o.handlerStarted()
 			o.handlerFinished()
-			o.responseFinished()
 			clock = origin.Add(100 * time.Millisecond)
+			// net/http drains the body while the response is still active.
 			o.feed([]byte(tc.body))
+			o.responseFinished()
 			clock = origin.Add(500 * time.Millisecond)
 			o.feed([]byte("GARBAGE\r\n\r\n"))
 			clock = origin.Add(501 * time.Millisecond)
@@ -1633,9 +1646,10 @@ func TestRejectionStartIgnoresDrainedBodyBytes(t *testing.T) {
 		clock = origin.Add(10 * time.Millisecond)
 		o.handlerStarted()
 		o.handlerFinished()
-		o.responseFinished()
 		clock = origin.Add(100 * time.Millisecond)
+		// net/http drains the body while the response is still active.
 		o.feed([]byte("hello"))
+		o.responseFinished()
 		clock = origin.Add(500 * time.Millisecond)
 		o.feed([]byte("GET /next HTTP/1.1\r\nHost: t\r\n"))
 		o.setReadDeadline(origin.Add(time.Second))
@@ -1658,9 +1672,10 @@ func TestRejectionStartIgnoresDrainedBodyBytes(t *testing.T) {
 		clock = origin.Add(10 * time.Millisecond)
 		o.handlerStarted()
 		o.handlerFinished()
-		o.responseFinished()
 		clock = origin.Add(100 * time.Millisecond)
+		// net/http drains the body while the response is still active.
 		o.feed([]byte("hello"))
+		o.responseFinished()
 		_, _, start, ok := o.claimDirectRejection([]byte(directBadRequest))
 		if want := origin.Add(10 * time.Millisecond); !ok || !start.Equal(want) {
 			t.Errorf("start = %v, %v; want the end of the handler at %v", start.Sub(origin), ok, want.Sub(origin))

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useState, type SubmitEvent } from "react";
+import { useEffect, useRef, useState, type SubmitEvent } from "react";
 import {
   asArray,
   asRecord,
@@ -32,6 +32,56 @@ import {
   SubTabs,
 } from "../ui";
 import type { PageContext } from "./types";
+
+// Ties one detail panel to the latest selection: only the newest fetch may
+// change its detail, busy or error state. A page refresh replaces `data` and
+// fetches the selected item again, keeping the shown detail until the reply.
+function useSelectedDetail<T>(
+  data: unknown,
+  initialId: string,
+  fetchItem: (id: string) => Promise<T>,
+) {
+  const [selectedId, setSelectedId] = useState(initialId);
+  const [detail, setDetail] = useState<T | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const requestedId = useRef("");
+  const sequence = useRef(0);
+  const shownData = useRef(data);
+
+  async function fetchDetail(id: string) {
+    const current = ++sequence.current;
+    try {
+      const next = await fetchItem(id);
+      if (current !== sequence.current) return;
+      setDetail(next);
+      setError("");
+    } catch (err) {
+      if (current !== sequence.current) return;
+      setDetail(null);
+      setError(friendly(err));
+    }
+    setBusy(false);
+  }
+
+  function load(id: string) {
+    setSelectedId(id);
+    requestedId.current = id;
+    setDetail(null);
+    setError("");
+    setBusy(Boolean(id));
+    if (id) void fetchDetail(id);
+    else sequence.current++;
+  }
+
+  useEffect(() => {
+    if (shownData.current === data) return;
+    shownData.current = data;
+    if (requestedId.current) void fetchDetail(requestedId.current);
+  }, [data]);
+
+  return { selectedId, setSelectedId, detail, busy, error, load };
+}
 
 /* ==========================================================================
    Usage Page (Completely Redesigned)
@@ -108,11 +158,12 @@ export function UsagePage({
   let unsettledCount = 0;
   for (const r of records) {
     const cost = typeof r.MicroUSD === "number" ? r.MicroUSD : 0;
+    // A record nests its counts under Usage. Input and Output already include
+    // the Cached and Reasoning subsets, so their sum matches usage.get.
+    const usage = asRecord(r.Usage);
     const tok =
-      typeof r.Tokens === "number"
-        ? r.Tokens
-        : (typeof r.InputTokens === "number" ? r.InputTokens : 0) +
-          (typeof r.OutputTokens === "number" ? r.OutputTokens : 0);
+      (typeof usage.Input === "number" ? usage.Input : 0) +
+      (typeof usage.Output === "number" ? usage.Output : 0);
     totalMicroUsd += cost;
     totalTokens += tok;
     if (r.Unsettled || String(r.Basis ?? "").toLowerCase() === "estimated") {
@@ -629,10 +680,19 @@ export function RequestsPage({
   const [statusFilter, setStatusFilter] = useState<
     "all" | "failed" | "unsettled" | "cached"
   >("all");
-  const [selectedId, setSelectedId] = useState(initialOptions?.requestId ?? "");
-  const [trace, setTrace] = useState<Values | null>(null);
-  const [traceBusy, setTraceBusy] = useState(false);
-  const [traceError, setTraceError] = useState("");
+  const {
+    selectedId,
+    setSelectedId,
+    detail: trace,
+    busy: traceBusy,
+    error: traceError,
+    load: loadTrace,
+  } = useSelectedDetail<Values>(
+    data,
+    initialOptions?.requestId ?? "",
+    async (id) =>
+      asRecord((await execute(session, "request.get", { ID: id })).data),
+  );
 
   // Playground state
   const [pgToken, setPgToken] = useState("");
@@ -656,25 +716,6 @@ export function RequestsPage({
   const rows = asArray<Values>(data);
   const canUse = canOperate("playground", permissions);
 
-  async function loadTrace(id: string) {
-    setSelectedId(id);
-    if (!id) {
-      setTrace(null);
-      return;
-    }
-    setTraceBusy(true);
-    setTraceError("");
-    try {
-      const res = await execute(session, "request.get", { ID: id });
-      setTrace(asRecord(res.data));
-    } catch (err) {
-      setTraceError(friendly(err));
-      setTrace(null);
-    } finally {
-      setTraceBusy(false);
-    }
-  }
-
   const { tabs, active: tab } = pageTabs(requestedTab, [
     { id: "log", label: "Request log" },
     ...(canUse ? [{ id: "playground" as const, label: "Playground" }] : []),
@@ -683,7 +724,7 @@ export function RequestsPage({
 
   useEffect(() => {
     if (initialOptions?.requestId) {
-      void loadTrace(initialOptions.requestId);
+      loadTrace(initialOptions.requestId);
     } else if (!selectedId && rows.length > 0 && tab === "log") {
       const firstId = String(rows[0].ID ?? "");
       if (firstId) setSelectedId(firstId);
@@ -859,7 +900,7 @@ export function RequestsPage({
                               ? "row-clickable row-selected"
                               : "row-clickable"
                           }
-                          onClick={() => void loadTrace(id)}
+                          onClick={() => loadTrace(id)}
                         >
                           <td className="cell-mono">
                             <button
@@ -868,7 +909,7 @@ export function RequestsPage({
                               aria-label={`Inspect ${id}`}
                               onClick={(e) => {
                                 e.stopPropagation();
-                                void loadTrace(id);
+                                loadTrace(id);
                               }}
                             >
                               {id}
@@ -1209,10 +1250,18 @@ export function AgentRunsPage({
   const [statusFilter, setStatusFilter] = useState<
     "all" | "running" | "blocked" | "confirmed"
   >("all");
-  const [selectedId, setSelectedId] = useState("");
-  const [trace, setTrace] = useState<RunTrace | null>(null);
-  const [traceBusy, setTraceBusy] = useState(false);
-  const [traceError, setTraceError] = useState("");
+  const {
+    selectedId,
+    detail: trace,
+    busy: traceBusy,
+    error: traceError,
+    load: loadRun,
+  } = useSelectedDetail<RunTrace>(
+    data,
+    "",
+    async (id) =>
+      (await execute<RunTrace>(session, "run.get", { RunID: id })).data,
+  );
 
   const rows = asArray<RunRecord & Values>(data);
   const runningCount = rows.filter(
@@ -1223,28 +1272,9 @@ export function AgentRunsPage({
   ).length;
   const confirmedCount = rows.filter((r) => !isZeroTime(r.ConfirmedAt)).length;
 
-  async function loadRun(id: string) {
-    setSelectedId(id);
-    if (!id) {
-      setTrace(null);
-      return;
-    }
-    setTraceBusy(true);
-    setTraceError("");
-    try {
-      const res = await execute<RunTrace>(session, "run.get", { RunID: id });
-      setTrace(res.data);
-    } catch (err) {
-      setTraceError(friendly(err));
-      setTrace(null);
-    } finally {
-      setTraceBusy(false);
-    }
-  }
-
   useEffect(() => {
     if (!selectedId && rows.length > 0) {
-      void loadRun(rows[0].ID);
+      loadRun(rows[0].ID);
     }
   }, [rows.length]);
 
@@ -1369,7 +1399,7 @@ export function AgentRunsPage({
                             ? "row-clickable row-selected"
                             : "row-clickable"
                         }
-                        onClick={() => void loadRun(row.ID)}
+                        onClick={() => loadRun(row.ID)}
                       >
                         <td className="cell-mono">
                           <button
@@ -1378,7 +1408,7 @@ export function AgentRunsPage({
                             aria-label={`Inspect ${row.ID}`}
                             onClick={(e) => {
                               e.stopPropagation();
-                              void loadRun(row.ID);
+                              loadRun(row.ID);
                             }}
                           >
                             {row.ID}

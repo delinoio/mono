@@ -1026,10 +1026,16 @@ func TestInvitationCommitFailureSendsNoEmail(t *testing.T) {
 			t.Fatalf("install the failing trigger: %v", err)
 		}
 	}
+	offset := len(env.Logs.String())
 	_, err := owner.Client.CreateInvitation(ctx(), connect.NewRequest(&accountsv1.CreateInvitationRequest{
 		BillingAccountId: accountID, Email: "rolledback@example.com", Role: roleViewer,
 	}))
 	wantCode(t, err, connect.CodeInternal)
+	// Internal also results from an earlier failing statement, so require the
+	// logged cause to be the trigger that only fires at commit.
+	if logs := env.Logs.String()[offset:]; !internalFailureLogged(logs, "create_invitation", "forced commit failure") {
+		t.Fatalf("the call did not fail on the forced commit failure: %s", logs)
+	}
 	if n := len(env.Email.Messages()); n != 0 {
 		t.Errorf("%d emails after a failed commit, want 0", n)
 	}
@@ -1042,6 +1048,47 @@ func TestInvitationCommitFailureSendsNoEmail(t *testing.T) {
 	// The handler logs the audit event only after the commit succeeds.
 	if n := auditRecordCount(env.Logs.String(), api.AuditInvitationCreated); n != 0 {
 		t.Errorf("%d invitation_created audit log records after a failed commit, want 0", n)
+	}
+}
+
+// internalFailureLogged reports whether logs hold an rpc_internal_error record
+// of operation whose error text contains marker.
+func internalFailureLogged(logs, operation, marker string) bool {
+	for line := range strings.SplitSeq(logs, "\n") {
+		var record map[string]any
+		if json.Unmarshal([]byte(line), &record) != nil {
+			continue
+		}
+		errText, _ := record["error"].(string)
+		if record["msg"] == "rpc_internal_error" && record["operation"] == operation && strings.Contains(errText, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// A failure before the commit must not satisfy the commit-phase assertion.
+func TestInternalFailureLogged(t *testing.T) {
+	t.Parallel()
+	record := func(msg, op, errText string) string {
+		b, _ := json.Marshal(map[string]any{"msg": msg, "operation": op, "error": errText})
+		return string(b) + "\n"
+	}
+	const marker = "forced commit failure"
+	for _, tc := range []struct {
+		name string
+		logs string
+		want bool
+	}{
+		{"matching record", "not json\n" + record("rpc_internal_error", "create_invitation", "ERROR: "+marker), true},
+		{"earlier statement failure", record("rpc_internal_error", "create_invitation", "insert invitation: connection reset"), false},
+		{"other operation", record("rpc_internal_error", "revoke_invitation", marker), false},
+		{"other message", record("billing_audit_event", "create_invitation", marker), false},
+		{"no record", "", false},
+	} {
+		if got := internalFailureLogged(tc.logs, "create_invitation", marker); got != tc.want {
+			t.Errorf("%s: internalFailureLogged = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
 
@@ -1219,8 +1266,18 @@ func TestMembers(t *testing.T) {
 	// Display names are empty while Logto is unavailable.
 	env.Directory.SetErr(errors.New("logto down"))
 	resp, err = f.Owner.Client.ListMembers(ctx(), connect.NewRequest(&accountsv1.ListMembersRequest{BillingAccountId: f.AccountID}))
-	if err != nil || resp.Msg.GetMembers()[0].GetDisplayName() != "" {
-		t.Fatalf("ListMembers without Logto = %v, %v", resp, err)
+	if err != nil {
+		t.Fatalf("ListMembers without Logto: %v", err)
+	}
+	var outage []string
+	for _, m := range resp.Msg.GetMembers() {
+		outage = append(outage, m.GetUserId()+"="+m.GetRole().String())
+		if m.GetDisplayName() != "" {
+			t.Fatalf("display_name of %s = %q without Logto, want empty", m.GetUserId(), m.GetDisplayName())
+		}
+	}
+	if !slices.Equal(outage, want) {
+		t.Fatalf("members without Logto = %v, want %v (join order)", outage, want)
 	}
 	env.Directory.SetErr(nil)
 
@@ -1757,6 +1814,10 @@ func TestAuditEvents(t *testing.T) {
 		}
 		got = append(got, kind+":"+actor+":"+target)
 	}
+	// Next returns false for both exhaustion and failure; Err tells them apart.
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	want := []string{
 		string(api.AuditBillingAccountCreated) + ":" + f.Owner.ID + ":",
 		string(api.AuditInvitationCreated) + ":" + f.Owner.ID + ":",
@@ -1804,8 +1865,54 @@ func TestAuthentication(t *testing.T) {
 	if !strings.Contains(logs, `"api_resource":"`+authtest.Audience+`"`) {
 		t.Error("auth_rejected records miss the API resource")
 	}
-	if !strings.Contains(logs, `"msg":"rpc","procedure":"/delino.accounts.v1.BillingAccountService/ListBillingAccounts","code":"ok","user_id":"user-1"`) {
+	if !rpcLogRecordMatches(logs, "/delino.accounts.v1.BillingAccountService/ListBillingAccounts", "ok", "user-1") {
 		t.Errorf("no rpc record for the successful call:\n%s", logs)
+	}
+}
+
+// rpcLogRecordMatches reports whether logs hold an rpc record with the given
+// procedure, code and user_id. It matches the decoded attributes, so the
+// result does not depend on the order of the JSON fields or on extra fields.
+// Lines that are not JSON objects are skipped.
+func rpcLogRecordMatches(logs, procedure, code, userID string) bool {
+	for line := range strings.SplitSeq(logs, "\n") {
+		var record map[string]any
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			continue
+		}
+		if record["msg"] == "rpc" && record["procedure"] == procedure &&
+			record["code"] == code && record["user_id"] == userID {
+			return true
+		}
+	}
+	return false
+}
+
+func TestRPCLogRecordMatches(t *testing.T) {
+	t.Parallel()
+	const procedure = "/delino.accounts.v1.BillingAccountService/ListBillingAccounts"
+	tests := []struct {
+		name string
+		logs string
+		want bool
+	}{
+		{"fixed order", `{"msg":"rpc","procedure":"` + procedure + `","code":"ok","user_id":"user-1"}`, true},
+		{"reordered keys", `{"user_id":"user-1","code":"ok","procedure":"` + procedure + `","msg":"rpc"}`, true},
+		{"extra field", `{"time":"t","level":"INFO","msg":"rpc","procedure":"` + procedure + `","code":"ok","user_id":"user-1","duration_ms":3,"extra":"x"}`, true},
+		{"among other lines", "not json\n{\"msg\":\"other\"}\n" + `{"msg":"rpc","procedure":"` + procedure + `","code":"ok","user_id":"user-1"}` + "\n", true},
+		{"missing record", "", false},
+		{"unrelated procedure", `{"msg":"rpc","procedure":"/delino.accounts.v1.BillingAccountService/GetBillingAccount","code":"ok","user_id":"user-1"}`, false},
+		{"wrong code", `{"msg":"rpc","procedure":"` + procedure + `","code":"unauthenticated","user_id":"user-1"}`, false},
+		{"wrong user", `{"msg":"rpc","procedure":"` + procedure + `","code":"ok","user_id":"user-2"}`, false},
+		{"wrong message", `{"msg":"auth_rejected","procedure":"` + procedure + `","code":"ok","user_id":"user-1"}`, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			if got := rpcLogRecordMatches(tt.logs, procedure, "ok", "user-1"); got != tt.want {
+				t.Fatalf("rpcLogRecordMatches = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -1886,9 +1993,22 @@ func TestAcceptInvitationExpiresDuringDirectoryLookup(t *testing.T) {
 
 	// The invitation is still pending at the early check. The clock then
 	// passes the expiry during the lookup.
-	env.Directory.SetOnUser(func() { env.Clock.Advance(api.InvitationLifetime + time.Second) })
+	// The hook count proves the rejection came after the lookup: the early
+	// pending check rejects with the same status without calling the hook.
+	expiry := env.Clock.Now().Add(api.InvitationLifetime)
+	var lookups atomic.Int32
+	env.Directory.SetOnUser(func() {
+		lookups.Add(1)
+		env.Clock.Advance(api.InvitationLifetime + time.Second)
+	})
 	_, err := accept(invitee, token)
 	env.Directory.SetOnUser(nil)
+	if got := lookups.Load(); got != 1 {
+		t.Fatalf("directory lookups = %d, want 1: the accept was rejected before the lookup or looked up more than once", got)
+	}
+	if !env.Clock.Now().After(expiry) {
+		t.Fatalf("clock %v did not pass the invitation expiry %v", env.Clock.Now(), expiry)
+	}
 	wantCode(t, err, connect.CodeFailedPrecondition)
 
 	gotMembers, gotAccepted, gotAudits := acceptanceRows(t, env, accountID)
