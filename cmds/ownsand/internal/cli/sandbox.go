@@ -398,11 +398,11 @@ func (a *app) sandboxExec(ctx context.Context, name string, args []string) error
 		}
 		switch ev.Kind {
 		case ownsand.ExecEventStdout:
-			if _, err := stdout.Write(ev.Data); err != nil {
+			if err := writeAll(stdout, ev.Data); err != nil {
 				return execWriteError(err)
 			}
 		case ownsand.ExecEventStderr:
-			if _, err := stderr.Write(ev.Data); err != nil {
+			if err := writeAll(stderr, ev.Data); err != nil {
 				return execWriteError(err)
 			}
 		case ownsand.ExecEventOutputTruncated:
