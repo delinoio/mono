@@ -109,6 +109,96 @@ index 6c9c73d297e6d05eec2532e44c33d8d6fb4abbab..0c62fd152c36cf06cd042be4cef5c88e
      // Only the browser's own validation says a value is valid.
      valid: state.external === void 0 && show && !bad
    };
+diff --git a/dist/components/menu/menu-parts.js b/dist/components/menu/menu-parts.js
+index edc284fe4e9ee36eb9fbde543526e63a6a3b5d0e..cd21452bbae9b0cb3550e9d6e8a9389469dd748f 100644
+--- a/dist/components/menu/menu-parts.js
++++ b/dist/components/menu/menu-parts.js
+@@ -32,6 +32,16 @@ import {
+ } from "./menu-api.js";
+ var menuGroupLabelledBy = (state, id, group) => state.groupLabels.includes(group) ? `${id}-label-${idPart(group)}` : void 0;
+ var namedByTrigger = (state, nested) => nested || (state.trigger === null ? state.triggers.length > 0 : state.triggers.includes(state.trigger));
++// Workaround: triggers and group labels register from their DOM bindings, which
++// never run during server rendering, so the server markup had unnamed menus and
++// groups. The React adapter reads them from the element tree and passes what it
++// found (`declaredTrigger`, `declaredLabel`: `true`, or the caller id of that
++// element), and `callerLabelled` when the caller gives `aria-label`, which a
++// generated `aria-labelledby` would override. Scope: menu content and plain
++// groups. Remove it when UI SDK names these in server markup itself.
++var declaredId = (declared, made) => typeof declared === "string" ? declared : declared ? made : void 0;
++var contentLabelledBy = (state, id, nested, callerLabelled) => callerLabelled ? void 0 : namedByTrigger(state, nested) ? `${id}-trigger` : state.triggers.length === 0 ? declaredId(state.declaredTrigger, `${id}-trigger`) : void 0;
++var groupAttrsLabelledBy = (state, id, group, props) => props.callerLabelled ? void 0 : declaredId(props.declaredLabel, `${id}-label-${idPart(group)}`) ?? menuGroupLabelledBy(state, id, group);
+ var menuSlots = (slot) => ({
+   trigger: slot({
+     props: {
+@@ -272,7 +282,9 @@ var menuSlots = (slot) => ({
+       container: "value",
+       anchor: "string",
+       finalFocus: "string",
+-      keepMounted: "boolean"
++      keepMounted: "boolean",
++      // Private: set by the React adapter, see `contentLabelledBy`.
++      callerLabelled: "boolean"
+     },
+     selects: selects({ values: [] }),
+     connect: registerPopupElement,
+@@ -300,9 +312,9 @@ var menuSlots = (slot) => ({
+       payload: api.root() === api ? state.payload : api.root().getPayload()
+     }),
+     present: (state, { props }) => state.mounted || !!props.keepMounted,
+-    attrs: (state, { id, api }) => ({
++    attrs: (state, { id, api, props }) => ({
+       ...popupContentAttrs(state, id),
+-      "aria-labelledby": namedByTrigger(state, api.root() !== api) ? `${id}-trigger` : void 0,
++      "aria-labelledby": contentLabelledBy(state, id, api.root() !== api, props.callerLabelled),
+       "data-presentation": state.presentation,
+       "data-nested": api.root() === api ? void 0 : ""
+     }),
+@@ -428,11 +440,12 @@ var menuSlots = (slot) => ({
+     }
+   }),
+   group: slot({
+-    props: { id: "id" },
++    // `declaredLabel` and `callerLabelled` are private: set by the React adapter.
++    props: { id: "id", declaredLabel: "value", callerLabelled: "boolean" },
+     selects: selects({ values: [] }),
+     role: "group",
+-    attrs: (state, { id, key }) => ({
+-      "aria-labelledby": menuGroupLabelledBy(state, id, key)
++    attrs: (state, { id, key, props }) => ({
++      "aria-labelledby": groupAttrsLabelledBy(state, id, key, props)
+     })
+   }),
+   // `group` is the id of the group or the name of the radio group it labels.
+diff --git a/dist/components/menu/menu.js b/dist/components/menu/menu.js
+index c56b3e6ecc52a7078c4708b6256398ff0c0a2e77..75cded7d790caf12bd1b841310cac3dafa69658c 100644
+--- a/dist/components/menu/menu.js
++++ b/dist/components/menu/menu.js
+@@ -42,6 +42,9 @@ var menuPrimitive = /* @__PURE__ */ definePrimitive({
+     dismissible: "boolean",
+     onDismissAttempt: "callback",
+     // Internal: passed by renderers.
++    // Whether the element tree holds a trigger of this menu: `true`, or the
++    // trigger's caller id. See `contentLabelledBy` in `menu-parts.js`.
++    declaredTrigger: "value",
+     parent: "value",
+     menubar: "value"
+   },
+@@ -59,6 +62,7 @@ var menuPrimitive = /* @__PURE__ */ definePrimitive({
+     barDisabled: !options.parent && !!options.menubar?.()?.internal.disabled(),
+     groupLabels: [],
+     triggers: [],
++    declaredTrigger: options.declaredTrigger ?? false,
+     shortcutItems: void 0,
+     pending: [],
+     error: null
+@@ -66,6 +70,7 @@ var menuPrimitive = /* @__PURE__ */ definePrimitive({
+   live: ["highlighted", "shortcutItems"],
+   sync: (options) => ({
+     shortcutItems: options.itemShortcuts === false ? void 0 : options.items,
++    declaredTrigger: options.declaredTrigger ?? false,
+     ...options.open === void 0 ? {} : { open: options.open }
+   }),
+   api: (context) => {
 diff --git a/dist/components/radio/radio-api.js b/dist/components/radio/radio-api.js
 index 953cda6467abdfbd54fb958309570509db1440be..eead262a4a41609b22edde0d7d89fcf9c8d2995d 100644
 --- a/dist/components/radio/radio-api.js
