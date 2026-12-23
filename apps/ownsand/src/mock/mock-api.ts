@@ -2,6 +2,8 @@
 import {
   clone,
   create,
+  type DescMethod,
+  type DescService,
   type MessageInitShape,
   toBinary,
 } from "@bufbuild/protobuf";
@@ -119,14 +121,15 @@ import { uuidV7 } from "../uuid.ts";
 
 /**
  * Validates a display name as the control plane does: the name as sent is
- * stored and returned unchanged. Only the blank check ignores surrounding
- * whitespace (Go `strings.TrimSpace`); the byte limit and the control
+ * stored and returned unchanged. A blank name has only Unicode White_Space
+ * characters, the set that Go `strings.TrimSpace` removes: U+0085 is in it and
+ * U+FEFF is not, unlike JavaScript `trim()`. The byte limit and the control
  * character scan apply to the raw value, so a padded name that exceeds 100
  * bytes or carries an edge tab or newline is rejected even though trimming
  * would make it valid. The console forms trim before they send.
  */
 function requireDisplayName(value: string): string {
-  if (value.trim() === "")
+  if (/^\p{White_Space}*$/u.test(value))
     throw new ConnectError("name is required", Code.InvalidArgument);
   if (isDisplayNameTooLong(value)) {
     throw new ConnectError(
@@ -143,6 +146,39 @@ function requireDisplayName(value: string): string {
     );
   }
   return value;
+}
+
+// The services whose messages carry display names.
+const DISPLAY_NAME_SERVICES: ReadonlySet<DescService> = new Set([
+  ApiKeyService,
+  OrganizationService,
+  SnapshotService,
+]);
+
+/**
+ * A router transport that keeps a leading U+FEFF in display names.
+ *
+ * Workaround: the binary format of Protobuf-ES decodes each string with a
+ * `TextDecoder` that drops a leading U+FEFF, which the control plane keeps.
+ * The services that carry display names therefore use the JSON format. The
+ * other services stay binary, like the console, because JSON cannot encode
+ * some invalid values (for example an out-of-range duration) that the mock
+ * must reject as the control plane does. Remove this when Protobuf-ES keeps a
+ * leading U+FEFF.
+ */
+function createNamePreservingTransport(
+  routes: Parameters<typeof createRouterTransport>[0],
+): Transport {
+  const binary = createRouterTransport(routes);
+  const json = createRouterTransport(routes, {
+    transport: { useBinaryFormat: false },
+  });
+  const select = (method: DescMethod) =>
+    DISPLAY_NAME_SERVICES.has(method.parent) ? json : binary;
+  return {
+    unary: (method, ...rest) => select(method).unary(method, ...rest),
+    stream: (method, ...rest) => select(method).stream(method, ...rest),
+  };
 }
 
 /**
@@ -1762,7 +1798,7 @@ function createMockTransportFor(
       b.toString(16).padStart(2, "0"),
     ).join("")}`;
 
-  return createRouterTransport((router) => {
+  return createNamePreservingTransport((router) => {
     router.service(OrganizationService, {
       createOrganization(req) {
         const name = requireDisplayName(req.name);
