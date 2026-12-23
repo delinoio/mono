@@ -181,11 +181,12 @@ describe("bootstrap entry address", () => {
       name: "invitation",
       url: `${invitationPath}#secret=${MOCK_INVITATION_SECRET}`,
       clean: invitationPath,
+      secret: MOCK_INVITATION_SECRET,
     },
-    { name: "GitHub setup", url: setupUrl, clean: setupPath },
+    { name: "GitHub setup", url: setupUrl, clean: setupPath, secret: null },
   ])(
     "starts the $name route in the source language after the catalog request fails",
-    async ({ url, clean }) => {
+    async ({ url, clean, secret }) => {
       window.localStorage.setItem(STORAGE_KEY, "ko");
       const catalog = heldCatalog();
       rstest.spyOn(console, "error").mockImplementation(() => {});
@@ -206,6 +207,14 @@ describe("bootstrap entry address", () => {
       );
       expect(root.childElementCount).toBeGreaterThan(0);
       expect(address()).toBe(clean);
+      // The fallback keeps the captured entry value in the invitation field.
+      if (secret !== null) {
+        expect(
+          screen.getByLabelText<HTMLInputElement>(
+            source["invitation.inputLabel"],
+          ).value,
+        ).toBe(secret);
+      }
     },
   );
 
