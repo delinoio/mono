@@ -221,8 +221,12 @@ type vm struct {
 	// never reads an EOF from its console; stopVM closes it.
 	consoleIn  *os.File
 	consoleOut *consoleDrain
+	// consoleStalled is the last drain that was abandoned in a log write, or
+	// nil. Its done channel stays open while that write is pending.
+	consoleStalled *consoleDrain
 	// stopMu serializes cleanup with installation of the machine, its watcher,
-	// and the console pipes. It also protects consoleIn and consoleOut.
+	// and the console pipes. It also protects consoleIn, consoleOut and
+	// consoleStalled.
 	stopMu sync.Mutex
 	// ops replaces the Virtualization.framework pause, resume and state calls
 	// in tests, so they need no native VM. It is nil in production.
@@ -589,8 +593,9 @@ func (r *Runtime) configure(v *vm, spec vmruntime.Spec, machineID []byte) (*vz.V
 // its copies of the guest-side ends right after the attachment exists. The
 // output pipe then reports EOF when the framework releases its copy. A
 // goroutine drains the output pipe into v.console, which discards everything
-// past the cap. The write end of the input pipe stays open on v: nothing is
-// sent to the guest, and a closed input would read as EOF there.
+// past the cap (see startConsole for a stalled earlier write). The write end
+// of the input pipe stays open on v: nothing is sent to the guest, and a closed
+// input would read as EOF there.
 //
 // The returned abort releases the pipes when the caller does not use the
 // returned port after all; it must not be called otherwise.
@@ -629,7 +634,7 @@ func (r *Runtime) attachConsole(v *vm) (*vz.VirtioConsoleDeviceSerialPortConfigu
 		inWrite.Close()
 		return nil, nil, err
 	}
-	drain := startConsoleDrain(outRead, v.console)
+	drain := r.startConsole(v, outRead)
 	v.consoleIn, v.consoleOut = inWrite, drain
 	abort := func() {
 		v.stopMu.Lock()
@@ -639,9 +644,36 @@ func (r *Runtime) attachConsole(v *vm) (*vz.VirtioConsoleDeviceSerialPortConfigu
 		}
 		inWrite.Close()
 		drain.abort()
+		v.keepStalledConsole(drain)
 		v.consoleIn, v.consoleOut = nil, nil
 	}
 	return serial, abort, nil
+}
+
+// startConsole drains the console output pipe of the next VM attempt of v into
+// v.console. While the log write of an abandoned drain is pending, the new drain
+// discards its output instead of waiting behind that write, so the guest of
+// this attempt can continue to write. The caller holds v.stopMu.
+func (r *Runtime) startConsole(v *vm, reader *os.File) *consoleDrain {
+	var log io.Writer = v.console
+	if stalled := v.consoleStalled; stalled != nil {
+		select {
+		case <-stalled.done:
+			v.consoleStalled = nil
+		default:
+			r.logger.Warn("an earlier console log write is pending; discarding console output until it returns", "sandbox_id", v.id)
+			log = &discardWhilePending{log: log, pending: stalled.done}
+		}
+	}
+	return startConsoleDrain(reader, log)
+}
+
+// keepStalledConsole remembers a released drain that is still blocked in its
+// log write, for startConsole. The caller holds v.stopMu.
+func (v *vm) keepStalledConsole(drain *consoleDrain) {
+	if drain.wasAbandoned() {
+		v.consoleStalled = drain
+	}
 }
 
 // closeConsole closes the bounded console log of v after its VM stopped. It
@@ -1224,6 +1256,7 @@ func (r *Runtime) stopVM(v *vm) error {
 	}
 	if v.consoleOut != nil && v.consoleOut.finish(consoleDrainTimeout) {
 		r.logger.Warn("console drain timed out", "sandbox_id", v.id, "timeout", consoleDrainTimeout, "abandoned", v.consoleOut.wasAbandoned())
+		v.keepStalledConsole(v.consoleOut)
 	}
 	v.consoleIn, v.consoleOut = nil, nil
 	return nil

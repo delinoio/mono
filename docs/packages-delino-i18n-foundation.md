@@ -58,7 +58,7 @@ The package installs the `delino-i18n` bin. Apps call it from package scripts; a
 
 #### Output
 
-Each command writes only the output below on success. A JSON event is one line of JSON with an `event` field.
+Each command writes only the output below on success. A JSON event is one line of JSON with an `event` field. A command ends only after it writes its output, also when standard output is a slow pipe.
 
 | Command     | Standard output                                                                                                                                                                                                                                                                                                                                                                      | Standard error                                                                                                                                         |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
