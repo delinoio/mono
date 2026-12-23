@@ -86,7 +86,9 @@ func (r Request) sameOperation(g *Grant) bool {
 // sameRequest reports whether r repeats the request that created g: the same
 // operation, the same device and the same requested predecessor. Reserve
 // checks this while it knows the authorization ID. The predecessor check uses
-// sameOperation, because the predecessor's own ReplacesID differs.
+// sameOperation, because the predecessor's own ReplacesID differs. The
+// channel generation is not part of the request: Reserve compares it
+// separately.
 func (r Request) sameRequest(g *Grant) bool {
 	return r.sameOperation(g) && g.DeviceID == r.DeviceID && g.Request.ReplacesID == r.ReplacesID
 }
@@ -242,7 +244,9 @@ func (r *Registry) countsLocked(deviceID string, p auth.Principal) (int, int) {
 }
 
 // Reserve creates a pending grant for req, or returns the existing grant of
-// a known authorization ID (existing is true). newID creates grant IDs.
+// a known authorization ID (existing is true). A grant that was sent on an
+// older channel generation than req.ChannelGen is removed and replaced with a
+// new pending grant. newID creates grant IDs.
 func (r *Registry) Reserve(req Request, newID func() string) (g *Grant, existing bool, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -252,7 +256,13 @@ func (r *Registry) Reserve(req Request, newID func() string) (g *Grant, existing
 		if !req.sameRequest(old) {
 			return nil, false, ErrReuse
 		}
-		if old.State != Installed || admittable(old, now) {
+		switch {
+		case old.ChannelGen < req.ChannelGen:
+			// Only the agent of the replaced channel got this grant, and relay
+			// admission rejects it. The replaced channel removes its grants
+			// only when it unregisters, so remove it here and send a new one.
+			r.removeLocked(old.ID, OutcomeRemoved)
+		case old.State != Installed || admittable(old, now):
 			return old, true, nil
 		}
 		// Keep the binding until the matching retry reserves a new grant.
