@@ -1517,6 +1517,16 @@ export function createMockTransport(): Transport {
           // The session ended before the replay.
           throw new ConnectError("Session expired", Code.Unauthenticated);
         }
+        if (createResponse === "held-lost" && creates.length === 1) {
+          await new Promise<void>((resolve) => {
+            window.addEventListener(
+              "ownsand-e2e-release-create",
+              () => resolve(),
+              { once: true },
+            );
+          });
+          throw new ConnectError("Response lost", Code.Unavailable);
+        }
         if (creates.length > 1 || createResponse === "valid") return response;
         if (createResponse === "held" || createResponse === "held-valid") {
           await new Promise<void>((resolve) => {

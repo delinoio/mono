@@ -1,0 +1,374 @@
+// SPDX-License-Identifier: Apache-2.0
+// Recovery of a create request whose dialog was dismissed before its outcome.
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  rs,
+  test,
+} from "@rstest/core";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  screen,
+  within,
+} from "@testing-library/react";
+import { Code, ConnectError, createClient } from "@connectrpc/connect";
+import type { Transport } from "@connectrpc/connect";
+import {
+  type CreateSandboxRequest,
+  type CreateSandboxResponse,
+  SandboxService,
+} from "@delino/ownsand-protos/v1/sandbox_pb";
+import { MOCK_IDS } from "./mock/mock-api.ts";
+import {
+  holdingTransport,
+  onFixtureTeardown,
+  renderConsole,
+  settle,
+} from "./test-support.tsx";
+
+beforeEach(() => {
+  window.sessionStorage.clear();
+  window.localStorage.clear();
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+const SANDBOXES = `/orgs/${MOCK_IDS.acme}/sandboxes`;
+const RESERVATION_MS = 24 * 60 * 60 * 1000;
+
+/** How the reply of one CreateSandbox call ends after the mock handled it. */
+type Reply = (error?: Error) => void;
+
+/**
+ * Lets the mock handle every CreateSandbox call, so a reservation is made,
+ * and holds each reply until the test ends it with `replies[n]`. Passing an
+ * error loses the reply.
+ */
+function holdCreateReplies() {
+  const { transport: base } = holdingTransport([]);
+  const requests: CreateSandboxRequest[] = [];
+  const sandboxIds: string[] = [];
+  const replies: Reply[] = [];
+  const transport: Transport = {
+    ...base,
+    async unary(method, ...args) {
+      if (method.name !== "CreateSandbox") return base.unary(method, ...args);
+      requests.push(args[3] as CreateSandboxRequest);
+      const handled = base.unary(method, ...args);
+      await handled.then(
+        ({ message }) => {
+          const { sandbox } = message as unknown as CreateSandboxResponse;
+          sandboxIds.push(sandbox!.sandboxId);
+        },
+        // The held reply reports the rejection below.
+        () => {},
+      );
+      const error = await new Promise<Error | undefined>((resolve) => {
+        replies.push(resolve);
+      });
+      if (error !== undefined) throw error;
+      return handled;
+    },
+  };
+  onFixtureTeardown(() => {
+    for (const reply of replies)
+      reply(new ConnectError("ended", Code.Canceled));
+  });
+  const reserved = async (label: string) => {
+    const list = await createClient(SandboxService, base).listSandboxes({
+      organizationId: MOCK_IDS.acme,
+    });
+    return list.sandboxes.filter((sandbox) => sandbox.labels.team === label);
+  };
+  return { transport, requests, sandboxIds, replies, reserved };
+}
+
+const lost = () => new ConnectError("Response lost", Code.Unavailable);
+
+function createDialog() {
+  return screen.queryByRole("dialog", { name: "Create a sandbox" });
+}
+
+async function openForm() {
+  await act(async () => {
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Create sandbox" }),
+    );
+  });
+  return within(
+    await screen.findByRole("dialog", { name: "Create a sandbox" }),
+  );
+}
+
+async function click(dialog: ReturnType<typeof within>, name: string) {
+  await act(async () => {
+    fireEvent.click(dialog.getByRole("button", { name }));
+  });
+}
+
+async function cancel(dialog: ReturnType<typeof within>) {
+  await click(dialog, "Cancel");
+  await settle();
+  expect(createDialog()).toBeNull();
+}
+
+function typeLabels(dialog: ReturnType<typeof within>, value: string) {
+  return act(async () => {
+    fireEvent.input(dialog.getByLabelText("Labels"), { target: { value } });
+  });
+}
+
+/** Submits a create for `team` and dismisses the dialog while it is pending. */
+async function submitAndDismiss(team: string) {
+  const dialog = await openForm();
+  await typeLabels(dialog, `team=${team}`);
+  await click(dialog, "Create");
+  await settle();
+  await cancel(dialog);
+}
+
+async function end(reply: Reply | undefined, error?: Error) {
+  await act(async () => reply!(error));
+  await settle();
+}
+
+const EARLIER = /An earlier request .* has no confirmed result/;
+const EARLIER_EXPIRED = /An earlier request .* its retry window has ended/;
+
+describe("create sandbox recovery after dismissal", () => {
+  test("replays the original request and key after the reply was lost", async () => {
+    const api = holdCreateReplies();
+    renderConsole(SANDBOXES, { transport: api.transport });
+    await submitAndDismiss("recover");
+    await end(api.replies[0], lost());
+
+    const dialog = await openForm();
+    // The new draft stays untouched until the user asks for the request.
+    expect(dialog.getByText(EARLIER)).toBeTruthy();
+    expect(dialog.queryByRole("alert")).toBeNull();
+    const labels = dialog.getByLabelText<HTMLTextAreaElement>("Labels");
+    expect(labels.value).toBe("");
+    expect(labels.disabled).toBe(false);
+
+    await click(dialog, "Review earlier request");
+    expect(document.activeElement?.textContent).toContain(
+      "The sandbox may have been created.",
+    );
+    expect(labels.value).toBe("team=recover");
+    expect(labels.disabled).toBe(true);
+    expect(dialog.queryByText(EARLIER)).toBeNull();
+    await click(dialog, "Retry original request");
+    await settle();
+    await end(api.replies[1]);
+
+    expect(api.requests).toEqual([api.requests[0], api.requests[0]]);
+    expect(api.sandboxIds).toEqual([api.sandboxIds[0], api.sandboxIds[0]]);
+    expect(await api.reserved("recover")).toHaveLength(1);
+    expect(window.location.pathname).toBe(`${SANDBOXES}/${api.sandboxIds[0]}`);
+  });
+
+  test("keeps the request across pages, only for its organization", async () => {
+    const api = holdCreateReplies();
+    renderConsole(SANDBOXES, { transport: api.transport });
+    await submitAndDismiss("elsewhere");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("link", { name: "Devices" }));
+    });
+    await settle();
+    await end(api.replies[0], lost());
+
+    const otherOrganization = `/orgs/${MOCK_IDS.northwind}/sandboxes`;
+    await act(async () => {
+      window.history.pushState(null, "", otherOrganization);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await settle();
+    const other = await openForm();
+    expect(other.queryByText(EARLIER)).toBeNull();
+    await cancel(other);
+
+    await act(async () => {
+      window.history.pushState(null, "", SANDBOXES);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await settle();
+    const dialog = await openForm();
+    await click(dialog, "Review earlier request");
+    await click(dialog, "Retry original request");
+    await settle();
+    await end(api.replies[1]);
+    expect(api.requests).toEqual([api.requests[0], api.requests[0]]);
+    expect(await api.reserved("elsewhere")).toHaveLength(1);
+  });
+
+  test("keeps a newer draft when the late outcome is uncertain", async () => {
+    const api = holdCreateReplies();
+    renderConsole(SANDBOXES, { transport: api.transport });
+    await submitAndDismiss("older");
+    const dialog = await openForm();
+    await typeLabels(dialog, "team=newer");
+    expect(dialog.queryByText(EARLIER)).toBeNull();
+
+    await end(api.replies[0], lost());
+    expect(dialog.getByText(EARLIER)).toBeTruthy();
+    expect(dialog.queryByRole("alert")).toBeNull();
+    expect(dialog.getByLabelText<HTMLTextAreaElement>("Labels").value).toBe(
+      "team=newer",
+    );
+
+    // The newer draft is its own request with its own key.
+    await click(dialog, "Create");
+    await settle();
+    await end(api.replies[1]);
+    expect(api.requests[1]?.idempotencyKey).not.toBe(
+      api.requests[0]?.idempotencyKey,
+    );
+    expect(api.requests[1]?.labels).toEqual({ team: "newer" });
+    // The newer success does not forget the earlier request.
+    await act(async () => {
+      fireEvent.click(screen.getByRole("link", { name: "Sandboxes" }));
+    });
+    await settle();
+    expect((await openForm()).getByText(EARLIER)).toBeTruthy();
+  });
+
+  test("leaves the draft and the route alone after a late success", async () => {
+    const api = holdCreateReplies();
+    renderConsole(SANDBOXES, { transport: api.transport });
+    await submitAndDismiss("late-success");
+    const dialog = await openForm();
+    await typeLabels(dialog, "team=newer");
+
+    await end(api.replies[0]);
+    expect(window.location.pathname).toBe(SANDBOXES);
+    expect(createDialog()).not.toBeNull();
+    expect(dialog.getByLabelText<HTMLTextAreaElement>("Labels").value).toBe(
+      "team=newer",
+    );
+    expect(dialog.queryByText(EARLIER)).toBeNull();
+    expect(screen.getByText("team=late-success")).toBeTruthy();
+  });
+
+  test("forgets a request that the service rejected after dismissal", async () => {
+    const api = holdCreateReplies();
+    renderConsole(SANDBOXES, { transport: api.transport });
+    await submitAndDismiss("rejected");
+    await end(
+      api.replies[0],
+      new ConnectError("Change the team label.", Code.InvalidArgument),
+    );
+
+    const dialog = await openForm();
+    expect(dialog.queryByText(EARLIER)).toBeNull();
+    expect(dialog.queryByText("Change the team label.")).toBeNull();
+    await typeLabels(dialog, "team=corrected");
+    await click(dialog, "Create");
+    await settle();
+    expect(api.requests[1]?.idempotencyKey).not.toBe(
+      api.requests[0]?.idempotencyKey,
+    );
+  });
+
+  test("keeps a replay that fails after another dismissal", async () => {
+    const api = holdCreateReplies();
+    renderConsole(SANDBOXES, { transport: api.transport });
+    await submitAndDismiss("twice");
+    await end(api.replies[0], lost());
+
+    const first = await openForm();
+    await click(first, "Review earlier request");
+    await click(first, "Retry original request");
+    await settle();
+    await cancel(first);
+    // The replay in flight is not offered again until it settles.
+    const during = await openForm();
+    expect(during.queryByText(EARLIER)).toBeNull();
+    await cancel(during);
+    // A rejected replay cannot rule out the first reservation.
+    await end(
+      api.replies[1],
+      new ConnectError("Rejected", Code.InvalidArgument),
+    );
+
+    const second = await openForm();
+    await click(second, "Review earlier request");
+    await click(second, "Retry original request");
+    await settle();
+    await end(api.replies[2]);
+    expect(api.requests).toEqual([
+      api.requests[0],
+      api.requests[0],
+      api.requests[0],
+    ]);
+    expect(await api.reserved("twice")).toHaveLength(1);
+  });
+
+  for (const clock of ["wall", "monotonic"] as const) {
+    test(`sends no replay once the ${clock} deadline passed`, async () => {
+      const api = holdCreateReplies();
+      const wallStart = Date.now();
+      const wall = rs.spyOn(Date, "now").mockReturnValue(wallStart);
+      const monotonic = rs.spyOn(performance, "now").mockReturnValue(0);
+      try {
+        renderConsole(SANDBOXES, { transport: api.transport });
+        await submitAndDismiss("expired");
+        await end(api.replies[0], lost());
+
+        if (clock === "wall") {
+          wall.mockReturnValue(wallStart + RESERVATION_MS);
+        } else {
+          monotonic.mockReturnValue(RESERVATION_MS);
+        }
+        const dialog = await openForm();
+        expect(dialog.getByText(EARLIER_EXPIRED)).toBeTruthy();
+        expect(
+          dialog.queryByRole("button", { name: "Review earlier request" }),
+        ).toBeNull();
+        expect(
+          dialog.queryByRole("button", { name: "Retry original request" }),
+        ).toBeNull();
+        expect(api.requests).toHaveLength(1);
+
+        // The user was told once; the next opening is a plain new form.
+        await cancel(dialog);
+        const next = await openForm();
+        expect(next.queryByText(EARLIER_EXPIRED)).toBeNull();
+      } finally {
+        wall.mockRestore();
+        monotonic.mockRestore();
+      }
+    });
+  }
+
+  test("ends the retry when the deadline passes in the reviewed request", async () => {
+    const api = holdCreateReplies();
+    const start = Date.now();
+    const now = rs.spyOn(Date, "now").mockReturnValue(start);
+    try {
+      renderConsole(SANDBOXES, { transport: api.transport });
+      await submitAndDismiss("cutoff");
+      await end(api.replies[0], lost());
+      const dialog = await openForm();
+      await click(dialog, "Review earlier request");
+
+      // The UI timer has not run. The submit handler must enforce expiry.
+      now.mockReturnValue(start + RESERVATION_MS);
+      await click(dialog, "Retry original request");
+      expect(api.requests).toHaveLength(1);
+      expect(dialog.getByText(/The retry window has ended/)).toBeTruthy();
+      expect(
+        dialog.getByRole<HTMLButtonElement>("button", {
+          name: "Retry original request",
+        }).disabled,
+      ).toBe(true);
+    } finally {
+      now.mockRestore();
+    }
+  });
+});
