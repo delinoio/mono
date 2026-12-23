@@ -153,6 +153,107 @@ func TestRemoveDeviceTombstoneStartsAfterCleanupLockWait(t *testing.T) {
 	}
 }
 
+// eventDeliveryLockID is the advisory lock key that the deferred
+// control_events_assign_delivery_id trigger takes (migration
+// 0006_control_events_delivery_id.sql).
+const eventDeliveryLockID int64 = 0x6f776e5f6374
+
+// deliveryFlushQuery is the statement that fires the deferred event delivery
+// trigger of a removal transaction before it stamps the tombstone. A held
+// delivery lock stops the transaction in this statement.
+const deliveryFlushQuery = "SET CONSTRAINTS control_events_assign_delivery_id IMMEDIATE"
+
+// TestRemovalTombstoneStartsAfterEventDeliveryLockWait holds the event
+// delivery advisory lock, starts a device removal or an organization
+// deletion that removes two devices, and advances the clock while the
+// transaction waits for the lock that the deferred delivery trigger takes.
+// The tombstone's remove_time must be the clock after the wait and its
+// expiry one tombstone lifetime later, so that the wait does not shorten the
+// tombstone's life after the commit. The removal and its events stay
+// atomic: one audit event and one control event for each device. A repeated
+// removal keeps the committed timestamps.
+func TestRemovalTombstoneStartsAfterEventDeliveryLockWait(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		remove func(ctx context.Context, org *testenv.Org, deviceID string) error
+		// audits is the number of device removal audit events for each
+		// device: an organization deletion writes its own audit event only.
+		audits int
+	}{
+		{"RemoveDevice", func(ctx context.Context, org *testenv.Org, deviceID string) error {
+			return removeDeviceWithContext(ctx, org, deviceID)
+		}, 1},
+		{"DeleteOrganization", func(ctx context.Context, org *testenv.Org, _ string) error {
+			return deleteOrganizationWithContext(ctx, org)
+		}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			env := testenv.New(t)
+			org := env.NewOrg("alice")
+			first := env.EnrollDevice(org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_LINUX, ownsandv1.Arch_ARCH_AMD64)
+			second := env.EnrollDevice(org.ID, org.OwnerClient, ownsandv1.HostOs_HOST_OS_LINUX, ownsandv1.Arch_ARCH_AMD64)
+
+			holder := holdFixtureLock(t, env.DB.Pool, "SELECT pg_advisory_xact_lock($1)", eventDeliveryLockID)
+			done := startFixtureLockWorker(t, tc.name, func(ctx context.Context) error {
+				return tc.remove(ctx, org, first.ID)
+			})
+			waitForBlockedFixtureQuery(t, env, deliveryFlushQuery, holder.Conn().PgConn().PID())
+			// The transaction holds every row lock of the removal and
+			// waits for the event delivery lock. The clock moves while it
+			// waits.
+			env.Clock.Advance(2 * time.Minute)
+			afterWait := env.Clock.Now()
+			finishFixtureLock(t, "roll back", holder.Rollback)
+			if err := <-done; err != nil {
+				requireNoDeadlock(t, tc.name, err)
+				t.Fatalf("%s failed: %v", tc.name, err)
+			}
+
+			removed := []string{first.ID}
+			if tc.name == "DeleteOrganization" {
+				removed = append(removed, second.ID)
+			}
+			var committed []removalRecords
+			for _, deviceID := range removed {
+				r := readRemovalRecords(t, env, org.ID, deviceID)
+				if !r.removeTime.Equal(afterWait) {
+					t.Fatalf("device %s remove_time = %v, want the clock after the event delivery lock wait %v", deviceID, r.removeTime, afterWait)
+				}
+				// tombstoneLifetime is unexported in package api, so the
+				// test repeats its 365-day value.
+				if want := afterWait.Add(365 * 24 * time.Hour); !r.tombstoneExpireTime.Equal(want) {
+					t.Fatalf("device %s tombstone_expire_time = %v, want %v (365 days after the wait)", deviceID, r.tombstoneExpireTime, want)
+				}
+				if r.removeAudits != tc.audits || r.removeEvents != 1 {
+					t.Fatalf("device %s removal records = %+v, want %d audit event and one control event", deviceID, r, tc.audits)
+				}
+				committed = append(committed, r)
+			}
+
+			if tc.name == "RemoveDevice" {
+				// The second device stays active and unstamped.
+				var state int16
+				var removeTime *time.Time
+				if err := env.DB.Pool.QueryRow(context.Background(), "SELECT state, remove_time FROM devices WHERE device_id = $1", second.ID).Scan(&state, &removeTime); err != nil {
+					t.Fatal(err)
+				}
+				if ownsandv1.DeviceState(state) == ownsandv1.DeviceState_DEVICE_STATE_REMOVED || removeTime != nil {
+					t.Fatalf("untouched device state = %v, remove_time = %v", ownsandv1.DeviceState(state), removeTime)
+				}
+				env.Clock.Advance(time.Hour)
+				if err := removeDevice(org, first.ID); err != nil {
+					t.Fatalf("repeated RemoveDevice: %v", err)
+				}
+				if again := readRemovalRecords(t, env, org.ID, first.ID); again != committed[0] {
+					t.Fatalf("records after the repeat = %+v, want the committed %+v", again, committed[0])
+				}
+			}
+		})
+	}
+}
+
 // TestRemoveDeviceAfterOrganizationDeletion holds the device row lock so
 // that DeleteOrganization stops after it took the organization lock, starts
 // RemoveDevice for the same device, and lets the deletion commit. RemoveDevice

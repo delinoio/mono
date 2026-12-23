@@ -45,12 +45,14 @@ func TestOptionTerminatorAroundCommandGroup(t *testing.T) {
 		t.Parallel()
 
 		// "--" after --name is the organization name, not a terminator, so
-		// the create handler runs and calls the RPC.
+		// the create handler runs and sends exactly two hyphens as the name.
 		r := newRunner(t)
 		res := r.run("org", "create", "--name", "--")
-		if strings.Contains(res.stderr, "--name is required") || strings.Contains(res.stderr, "unknown command") ||
-			!strings.Contains(res.stderr, "CreateOrganization") {
-			t.Fatalf("got %+v, want the create handler to reach CreateOrganization", res)
+		if res.code != ExitOK {
+			t.Fatalf("got %+v, want exit %d", res, ExitOK)
+		}
+		if got := r.f.createOrgNameList(); len(got) != 1 || got[0] != "--" {
+			t.Fatalf("CreateOrganization names = %q, want exactly [\"--\"]", got)
 		}
 	})
 }

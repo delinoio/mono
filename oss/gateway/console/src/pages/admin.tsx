@@ -7,6 +7,7 @@ import {
   BadgeTone,
   formatDateTime,
   formatNumber,
+  redactSecretStrings,
   redactValue,
   toYamlPreview,
 } from "../format";
@@ -825,16 +826,9 @@ export function ConfigurationPage({
   const keyPoliciesCount = Object.keys(asRecord(cfg.Keys)).length;
   const customerPoliciesCount = Object.keys(asRecord(cfg.Customers)).length;
 
-  const yamlPreview = toYamlPreview({
-    DefaultAlias: cfg.DefaultAlias || "",
-    TimeoutSeconds: cfg.TimeoutSeconds ?? 0,
-    FirstSeconds: cfg.FirstSeconds ?? 0,
-    IdleSeconds: cfg.IdleSeconds ?? 0,
-    CacheSeconds: cfg.CacheSeconds ?? 0,
-    StoreResults: Boolean(cfg.StoreResults),
-    ShadowAlias: cfg.ShadowAlias || "",
-    ShadowPercent: cfg.ShadowPercent ?? 0,
-  });
+  // The Gateway treats submitted YAML as the whole configuration, so render
+  // every key that config.get returned.
+  const yamlPreview = toYamlPreview(redactSecretStrings(asRecord(data)));
 
   const { tabs, active: tab } = pageTabs(requestedTab, [
     { id: "runtime", label: "Runtime & YAML" },

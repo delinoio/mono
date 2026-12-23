@@ -124,16 +124,100 @@ func NewLogto(cfg LogtoConfig) *Logto {
 	if cfg.Resource == "" {
 		cfg.Resource = cfg.Endpoint + "/api"
 	}
-	if cfg.Client == nil {
-		cfg.Client = &http.Client{Timeout: 10 * time.Second}
-	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
+	if cfg.Client == nil {
+		cfg.Client = newDefaultHTTPClient(cfg.Endpoint, cfg.Logger)
+	}
 	return &Logto{cfg: cfg}
+}
+
+// defaultRequestTimeout is the timeout of the HTTP client that NewLogto
+// creates when the caller supplies none.
+const defaultRequestTimeout = 10 * time.Second
+
+// maxRedirects is the redirect limit of the default policy of net/http.
+const maxRedirects = 10
+
+// newDefaultHTTPClient returns the client that NewLogto uses when the caller
+// supplies none. The token and profile requests send the client secret and
+// the access token to the configured Management endpoint only, so the client
+// refuses a redirect to another origin (scheme, host name or effective port)
+// instead of forwarding the request. The default redirect policy of net/http
+// drops the Authorization header on a redirect to another host or port, but
+// it keeps the header on a redirect to a subdomain of the host and repeats
+// the request body of a 307 or 308 redirect.
+//
+// A caller that supplies its own Client in LogtoConfig keeps that client and
+// its redirect policy unchanged; production supplies none.
+//
+// The client has its own transport, a clone of http.DefaultTransport, so its
+// connection pool is not shared with other code in the process. The shared
+// pool is closed by any caller of http.DefaultTransport.CloseIdleConnections,
+// which httptest.Server.Close also calls; that call breaks a request that is
+// in the middle of a redirect chain with "CloseIdleConnections called".
+func newDefaultHTTPClient(endpoint string, logger *slog.Logger) *http.Client {
+	client := &http.Client{Timeout: defaultRequestTimeout, CheckRedirect: sameOriginRedirect(endpoint, logger)}
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		client.Transport = base.Clone()
+	}
+	return client
+}
+
+// sameOriginRedirect returns a redirect policy that allows a redirect only
+// when its URL has the scheme, host name and effective port of the configured
+// endpoint, and keeps the limit of 10 redirects of the default policy. It
+// compares every hop with the endpoint, not only with the previous hop. A
+// refused redirect returns http.ErrUseLastResponse, so the caller receives
+// the 3xx response and reports its fixed status error, and neither the error
+// nor the log record names the redirect target. An endpoint that does not
+// parse refuses every redirect.
+func sameOriginRedirect(endpoint string, logger *slog.Logger) func(*http.Request, []*http.Request) error {
+	origin, err := url.Parse(endpoint)
+	if err != nil || origin.Hostname() == "" {
+		origin = nil
+	}
+	return func(req *http.Request, via []*http.Request) error {
+		if len(via) >= maxRedirects {
+			return fmt.Errorf("stopped after %d redirects", maxRedirects)
+		}
+		if origin == nil || !sameOrigin(origin, req.URL) {
+			status := 0
+			if req.Response != nil {
+				status = req.Response.StatusCode
+			}
+			logger.Warn("logto_management_redirect_refused", slog.Int("status", status))
+			return http.ErrUseLastResponse
+		}
+		return nil
+	}
+}
+
+// sameOrigin reports whether a and b have the same scheme, host name and
+// effective port.
+func sameOrigin(a, b *url.URL) bool {
+	return strings.EqualFold(a.Scheme, b.Scheme) &&
+		strings.EqualFold(a.Hostname(), b.Hostname()) &&
+		effectivePort(a) == effectivePort(b)
+}
+
+// effectivePort returns the explicit port of u, or the default port of its
+// scheme.
+func effectivePort(u *url.URL) string {
+	if port := u.Port(); port != "" {
+		return port
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		return "443"
+	case "http":
+		return "80"
+	}
+	return ""
 }
 
 // maxTokenLifetimeSeconds is the largest expires_in value whose conversion to
@@ -187,11 +271,17 @@ func (l *Logto) token(ctx context.Context) (string, error) {
 func (l *Logto) runRefresh(ctx context.Context, refresh *tokenRefresh) {
 	ctx, cancel := context.WithTimeout(ctx, tokenFetchTimeout)
 	defer cancel()
+	// RFC 6749 section 5.1 measures expires_in from the time that Logto
+	// generates the response, which is after this reading and before the
+	// response arrives. Counting from this reading keeps the deadline
+	// conservative: the delay of the response and of its decoding cannot
+	// extend the reuse of the token beyond the refresh margin.
+	issuedAt := l.cfg.Now()
 	body, err := l.fetchToken(ctx)
 	l.mu.Lock()
 	if err == nil {
 		l.accessToken = body.AccessToken
-		l.expiresAt = l.cfg.Now().Add(time.Duration(body.ExpiresIn) * time.Second)
+		l.expiresAt = issuedAt.Add(time.Duration(body.ExpiresIn) * time.Second)
 	}
 	refresh.token, refresh.err = body.AccessToken, err
 	// Retire the refresh before any lookup can see the new cache entry.

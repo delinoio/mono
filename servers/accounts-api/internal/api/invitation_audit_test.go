@@ -38,7 +38,7 @@ func installFailingCreationAudit(t *testing.T, env *testenv.Env) {
 	for _, stmt := range []string{
 		`CREATE FUNCTION fail_invitation_created_audit() RETURNS trigger LANGUAGE plpgsql AS $$
 			BEGIN
-				IF NEW.kind = 'invitation_created' THEN RAISE EXCEPTION 'forced audit failure'; END IF;
+				IF NEW.kind = 'invitation_created' THEN RAISE EXCEPTION '` + forcedCreationAuditFailure + `'; END IF;
 				RETURN NEW;
 			END $$`,
 		`CREATE TRIGGER fail_invitation_created_audit BEFORE INSERT ON billing_audit_events
@@ -61,6 +61,105 @@ func tokenOf(msg email.Message) (string, error) {
 	return "", errors.New("no acceptance link with a token in the invitation email")
 }
 
+// forcedCreationAuditFailure is the text that the failing audit trigger of
+// installFailingCreationAudit raises.
+const forcedCreationAuditFailure = "forced audit failure"
+
+// creationAuditFailureLogged checks that the logs hold exactly one
+// rpc_internal_error record of the create_invitation operation, and that its
+// error is the synthetic failure of the invitation_created audit insert. The
+// client sees the same generic internal error for every failure of the
+// transaction, so only this record shows which statement failed.
+func creationAuditFailureLogged(logs string) error {
+	var matched int
+	var others []string
+	for line := range strings.SplitSeq(logs, "\n") {
+		if line == "" {
+			continue
+		}
+		var record struct {
+			Message   string `json:"msg"`
+			Operation string `json:"operation"`
+			Error     string `json:"error"`
+		}
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
+			return fmt.Errorf("decode log record %q: %w", line, err)
+		}
+		if record.Message != "rpc_internal_error" || record.Operation != "create_invitation" {
+			continue
+		}
+		if strings.Contains(record.Error, forcedCreationAuditFailure) {
+			matched++
+		} else {
+			others = append(others, record.Error)
+		}
+	}
+	if matched != 1 || len(others) != 0 {
+		return fmt.Errorf("create_invitation logged %d rpc_internal_error records with %q and %d with another error %q, want exactly one with the forced audit failure",
+			matched, forcedCreationAuditFailure, len(others), others)
+	}
+	return nil
+}
+
+func TestCreationAuditFailureLoggedRequiresTheForcedAuditFailure(t *testing.T) {
+	t.Parallel()
+	record := func(operation, errText string) string {
+		line, err := json.Marshal(map[string]string{"msg": "rpc_internal_error", "operation": operation, "error": errText})
+		if err != nil {
+			t.Fatalf("encode log record: %v", err)
+		}
+		return string(line) + "\n"
+	}
+	unrelated := `{"msg":"billing_audit_event","kind":"billing_account_created"}` + "\n"
+	for _, tc := range []struct {
+		name    string
+		logs    string
+		wantErr bool
+	}{
+		{"audit failure", unrelated + record("create_invitation", "ERROR: forced audit failure (SQLSTATE P0001)"), false},
+		{"no internal error", unrelated, true},
+		{"another cause", record("create_invitation", "ERROR: forced invitation insert failure (SQLSTATE P0001)"), true},
+		{"another operation", record("revoke_invitation", "ERROR: forced audit failure (SQLSTATE P0001)"), true},
+		{"audit failure after another cause", record("create_invitation", "context canceled") + record("create_invitation", "forced audit failure"), true},
+		{"audit failure twice", record("create_invitation", "forced audit failure") + record("create_invitation", "forced audit failure"), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if err := creationAuditFailureLogged(tc.logs); (err != nil) != tc.wantErr {
+				t.Errorf("creationAuditFailureLogged error = %v, want error: %t", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+// A failure of the invitation insert, which comes before the audit insert,
+// returns the same generic internal error and rolls back the same way, so the
+// rollback test must reject it: it did not reach the audit insert.
+func TestInvitationInsertFailureIsNotTheCreationAuditFailure(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	owner := newPerson(env, "owner")
+	accountID := createAccount(t, owner, "Team").GetBillingAccountId()
+	for _, stmt := range []string{
+		`CREATE FUNCTION fail_invitation_insert() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN RAISE EXCEPTION 'forced invitation insert failure'; END $$`,
+		`CREATE TRIGGER fail_invitation_insert BEFORE INSERT ON billing_account_invitations
+			FOR EACH ROW EXECUTE FUNCTION fail_invitation_insert()`,
+	} {
+		if _, err := env.DB.Pool.Exec(ctx(), stmt); err != nil {
+			t.Fatalf("install the failing invitation insert trigger: %v", err)
+		}
+	}
+
+	_, err := owner.Client.CreateInvitation(ctx(), connect.NewRequest(&accountsv1.CreateInvitationRequest{
+		BillingAccountId: accountID, Email: "guest@example.com", Role: roleViewer,
+	}))
+	wantCode(t, err, connect.CodeInternal)
+	if err := creationAuditFailureLogged(env.Logs.String()); err == nil {
+		t.Error("an invitation insert failure passed as the creation audit failure")
+	}
+}
+
 // The invitation_created audit event is stored in the transaction that inserts
 // the invitation, so a failing audit write fails the RPC before any email is
 // sent. Nobody can accept an invitation that was never committed, so there is
@@ -77,6 +176,9 @@ func TestInvitationCreationAuditFailureRollsBackInvitation(t *testing.T) {
 		BillingAccountId: accountID, Email: "guest@example.com", Role: roleViewer,
 	}))
 	wantCode(t, err, connect.CodeInternal)
+	if err := creationAuditFailureLogged(env.Logs.String()); err != nil {
+		t.Fatalf("the first request did not fail at the creation audit insert: %v", err)
+	}
 	if n := len(env.Email.Messages()); n != 0 {
 		t.Errorf("%d emails after a failed creation audit, want 0", n)
 	}

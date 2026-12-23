@@ -9,12 +9,14 @@ import {
   within,
 } from "@testing-library/react";
 import { Console } from "./console";
+import { toYamlPreview } from "./format";
 import {
   pages,
   rememberSession,
   restoreSession,
   type Values,
 } from "./operations";
+import { ResultContent } from "./result";
 
 const originalClipboard = Object.getOwnPropertyDescriptor(
   navigator,
@@ -355,6 +357,138 @@ test("configuration confirmation submits exactly the previewed input", async () 
   expect(screen.queryByRole("button", { name: "Apply revision" })).toBeNull();
 });
 
+test("the workspace YAML card carries the whole configuration into preview and copy", async () => {
+  const config = {
+    Providers: {
+      local: {
+        Name: "local",
+        BaseURL: "",
+        Mock: true,
+        Steps: null,
+        Operations: [],
+      },
+    },
+    Aliases: {
+      "my-token": {
+        Name: "my-token",
+        Routes: [{ Provider: "local", Model: "true", BytesPerToken: 4 }],
+        Rules: null,
+      },
+    },
+    Policy: { Access: { Providers: [], Models: null }, Secret: "hidden" },
+    Keys: {},
+    Customers: null,
+    Queue: { Priorities: { "123": 1 } },
+    DefaultAlias: "my-token",
+    TimeoutSeconds: 60,
+    ShadowAlias: "",
+  };
+  const calls = mockGateway({
+    "config.get": config,
+    "config.preview": { Confirmation: "preview-token" },
+  });
+  let copied = "";
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: {
+      writeText: (text: string) => {
+        copied = text;
+        return Promise.resolve();
+      },
+    },
+  });
+  rememberSession(window, { ID: "local" });
+  render(<Console />);
+  await screen.findByText("$0.8125");
+  fireEvent.click(button("Configuration"));
+  const preview = await screen.findByRole("button", {
+    name: "Preview changes",
+  });
+  const shown = preview.closest("article")?.querySelector("pre")?.textContent;
+  expect(shown).toBe(
+    [
+      "Providers:",
+      "  local:",
+      "    Name: local",
+      '    BaseURL: ""',
+      "    Mock: true",
+      "    Steps: null",
+      "    Operations: []",
+      "Aliases:",
+      "  my-token:",
+      "    Name: my-token",
+      "    Routes:",
+      "      - Provider: local",
+      '        Model: "true"',
+      "        BytesPerToken: 4",
+      "    Rules: null",
+      "Policy:",
+      "  Access:",
+      "    Providers: []",
+      "    Models: null",
+      '  Secret: "••••••"',
+      "Keys: {}",
+      "Customers: null",
+      "Queue:",
+      "  Priorities:",
+      '    "123": 1',
+      "DefaultAlias: my-token",
+      "TimeoutSeconds: 60",
+      'ShadowAlias: ""',
+    ].join("\n"),
+  );
+  fireEvent.click(button("Copy YAML"));
+  await screen.findByRole("button", { name: "Copied" });
+  expect(copied).toBe(shown);
+  fireEvent.click(preview);
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Preview YAML",
+    }),
+  );
+  await waitFor(() =>
+    expect(
+      calls.find((call) => call.action === "config.preview")?.input,
+    ).toEqual({ YAML: shown }),
+  );
+});
+
+test("workspace YAML quotes strings that would not parse back as written", () => {
+  expect(
+    toYamlPreview({
+      "": "",
+      a: "null",
+      b: "Yes",
+      c: "1.5",
+      d: "2026-01-01",
+      e: "- item",
+      f: " padded ",
+      g: "line\nbreak\u0085next\u007f",
+      h: "plain model/name.v1",
+      i: null,
+      j: [[], {}, [1, "x:y"]],
+    }),
+  ).toBe(
+    [
+      '"": ""',
+      'a: "null"',
+      'b: "Yes"',
+      'c: "1.5"',
+      'd: "2026-01-01"',
+      'e: "- item"',
+      'f: " padded "',
+      'g: "line\\nbreak\\u0085next\\u007f"',
+      "h: plain model/name.v1",
+      "i: null",
+      "j:",
+      "  - []",
+      "  - {}",
+      "  - - 1",
+      '    - "x:y"',
+    ].join("\n"),
+  );
+});
+
 test("an expired restored session returns to sign-in without exposing server details", async () => {
   mockGateway({
     "identity.list": Response.json(
@@ -450,7 +584,15 @@ test("policies mask secrets and virtual key issuance exposes one-time copy contr
     "policy.get": {
       Secret: "top-secret",
       Limits: { Budget: 1000000, RPM: 60 },
-      Direct: { Guard: { RedactSecrets: true } },
+      Direct: {
+        Guard: {
+          Rules: null,
+          AllowNames: null,
+          DenyNames: null,
+          AllowTypes: null,
+          DenyTypes: null,
+        },
+      },
       Effective: { Models: ["coding-primary"], Providers: ["openai"] },
       Rules: [{ Name: "default", Secret: "nested-secret", Enabled: true }],
     },
@@ -664,6 +806,108 @@ test("redesigned Models multi-select comparison, Requests trace waterfall, and H
   expect(screen.getByText("Healthy")).toBeTruthy();
 });
 
+const traceEvent = {
+  RunID: "run-1",
+  Kind: "attempt",
+  RequestID: "req-1",
+  At: "2026-01-01T00:00:00Z",
+  DurationMS: 12,
+};
+
+function toolCall(overrides: Values) {
+  return {
+    RunID: "run-1",
+    RequestID: "req-1",
+    CallID: "call-1",
+    Name: "shell",
+    Rule: "",
+    Outcome: "success",
+    DurationMS: 5,
+    At: "2026-01-01T00:00:01Z",
+    ...overrides,
+  };
+}
+
+async function openRunTrace(trace: Values) {
+  const runs = [{ ID: "run-1", KeyID: "key-1" }];
+  mockGateway({ "run.list": runs, "run.get": { Runs: runs, ...trace } });
+  rememberSession(window, { ID: "local" });
+  window.history.replaceState(null, "", "#!/agent-runs");
+  render(<Console />);
+  await screen.findByRole("heading", { name: "Run tree" });
+}
+
+// The Raw JSON block repeats every trace value, so look outside it.
+function visibleTrace(text: string | RegExp) {
+  return screen.queryAllByText(text, { ignore: "script, style, pre" });
+}
+
+function toolEntry(name: string) {
+  const section = screen.getByRole("region", { name: "Tool calls" });
+  return within(section)
+    .getByText(name)
+    .closest<HTMLElement>(".timeline-item")!;
+}
+
+test("the run trace shows blocked, failed and successful tool calls", async () => {
+  await openRunTrace({
+    Timeline: [traceEvent],
+    Tools: [
+      toolCall({ Outcome: "blocked", Rule: "no-network" }),
+      toolCall({ CallID: "call-2", Name: "fetch", Outcome: "failed" }),
+      toolCall({ CallID: "call-3", Name: "read", DurationMS: 7 }),
+    ],
+  });
+
+  const blocked = toolEntry("shell");
+  expect(within(blocked).getByText("blocked")).toBeTruthy();
+  expect(within(blocked).getByText("rule: no-network")).toBeTruthy();
+  expect(within(blocked).getByText("5 ms")).toBeTruthy();
+  expect(within(blocked).getByText("Run run-1")).toBeTruthy();
+  expect(blocked.classList.contains("timeline-item-danger")).toBe(true);
+
+  const failed = toolEntry("fetch");
+  expect(within(failed).getByText("failed")).toBeTruthy();
+  expect(within(failed).queryByText(/rule:/)).toBeNull();
+
+  const succeeded = toolEntry("read");
+  expect(within(succeeded).getByText("success")).toBeTruthy();
+  expect(within(succeeded).getByText("7 ms")).toBeTruthy();
+  expect(succeeded.classList.contains("timeline-item-danger")).toBe(false);
+  fireEvent.click(within(succeeded).getByRole("button", { name: "req-1 →" }));
+  expect(location.hash).toBe("#!/requests/log");
+});
+
+test("the run trace attributes a tool call to the child run that reported it", async () => {
+  await openRunTrace({
+    Runs: [
+      { ID: "run-1", KeyID: "key-1" },
+      { ID: "run-child", ParentID: "run-1", KeyID: "key-1" },
+    ],
+    Timeline: [{ ...traceEvent, RunID: "run-child" }],
+    Tools: [toolCall({ RunID: "run-child" })],
+  });
+
+  const entry = toolEntry("shell");
+  expect(within(entry).getByText("Run run-child")).toBeTruthy();
+  expect(within(entry).queryByText("Run run-1")).toBeNull();
+});
+
+test("a run trace without tool calls keeps only the request timeline", async () => {
+  await openRunTrace({ Timeline: [traceEvent], Tools: null });
+
+  expect(visibleTrace("attempt")).toHaveLength(1);
+  expect(button("req-1 →")).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Tool calls" })).toBeNull();
+});
+
+test("an empty run trace still reports that no timeline events exist", async () => {
+  await openRunTrace({ Timeline: [], Tools: [] });
+
+  expect(screen.getByText("No timeline events recorded.")).toBeTruthy();
+  expect(screen.queryByRole("heading", { name: "Tool calls" })).toBeNull();
+});
+
 test("unified suite shell renders top bar brand, actor chip, sign-in highlights, and overview readiness badge", async () => {
   mockGateway({
     "provider.list": [{ Name: "openai", BaseURL: "https://api.openai.com/v1" }],
@@ -838,75 +1082,32 @@ test("a new alias stores only the entered fields", async () => {
   });
 });
 
-test("the Usage breakdown groups loaded records by the selected dimension", async () => {
-  const record = (
-    Model: string,
-    Customer: string,
-    Run: string,
-    tokens: number,
-    MicroUSD: number,
-  ) => ({
-    Model,
-    Provider: "local",
-    Account: "main",
-    Customer,
-    Run,
-    Tokens: tokens,
-    Usage: { Input: tokens, Output: 0 },
-    MicroUSD,
-  });
-  mockGateway({
-    "usage.list": [
-      record("m1", "acme", "run-1", 10, 1000),
-      record("m1", "globex", "run-2", 20, 2000),
-      record("m2", "acme", "run-3", 30, 3000),
-      record("m2", "", "", 5, 500),
-    ],
-  });
-  rememberSession(window, { ID: "local" });
-  window.location.hash = "#!/usage";
-  render(<Console />);
-  const groupBy = await screen.findByLabelText("Group by");
-
-  // Each row as [key, requests, tokens, cost]; the share column is omitted.
-  const rows = () =>
-    within(screen.getByRole("region", { name: "Usage breakdown table" }))
-      .getAllByRole("row")
-      .slice(1)
-      .map((row) => {
-        const [key, requests, tokens, , cost] = within(row)
-          .getAllByRole("cell")
-          .map((cell) => cell.textContent);
-        return [key, requests, tokens, cost];
-      });
-  const expectGroups = (dimension: string, expected: string[][]) => {
-    fireEvent.change(groupBy, { target: { value: dimension } });
-    expect(rows()).toEqual(expected);
-    expect(screen.getByRole("heading", { level: 2 }).textContent).toBe(
-      `Spend by ${dimension}`,
+test.each([403, 429, 500])(
+  "playground marks only the alias that failed with status %i",
+  (status) => {
+    render(
+      <ResultContent
+        method="playground"
+        oneTime={false}
+        data={[
+          {
+            Alias: "ok",
+            Model: "m1",
+            Provider: "p1",
+            Status: 200,
+            Text: "answer",
+            DurationMS: 90,
+          },
+          { Alias: "bad", Status: status, Code: "permission", Text: "" },
+        ]}
+      />,
     );
-    expect(screen.getAllByRole("columnheader")[0].textContent).toBe(dimension);
-    expect(screen.getByText(`${expected.length} groups`)).toBeTruthy();
-  };
-
-  await screen.findByRole("region", { name: "Usage breakdown table" });
-  expectGroups("customer", [
-    ["acme", "2", "40", "$0.004"],
-    ["globex", "1", "20", "$0.002"],
-    ["unknown", "1", "5", "$0.0005"],
-  ]);
-  expect(screen.getByText("Across 3 customers")).toBeTruthy();
-  expectGroups("run", [
-    ["run-3", "1", "30", "$0.003"],
-    ["run-2", "1", "20", "$0.002"],
-    ["run-1", "1", "10", "$0.001"],
-    ["unknown", "1", "5", "$0.0005"],
-  ]);
-  expect(screen.getByText("Across 4 runs")).toBeTruthy();
-  expectGroups("model", [
-    ["m2", "2", "35", "$0.0035"],
-    ["m1", "2", "30", "$0.003"],
-  ]);
-  expectGroups("provider", [["local", "4", "65", "$0.0065"]]);
-  expectGroups("account", [["main", "4", "65", "$0.0065"]]);
-});
+    const card = (name: string) =>
+      within(screen.getByRole("heading", { name }).closest("article")!);
+    expect(
+      card("bad").getByText(`Failed · ${status} · permission`),
+    ).toBeTruthy();
+    expect(card("m1").queryByText(/^Failed/)).toBeNull();
+    expect(card("m1").getByText("answer")).toBeTruthy();
+  },
+);

@@ -81,9 +81,12 @@ function definitionPatternsFor(depth) {
     // The prefix of a continuation line after its line break.
     const lineStart = `[ \\t]*(?:>[ \\t]*){0,${depth}}`;
     patterns = {
-      // A label spans lines but never a blank line.
+      // A label spans lines but never a blank line. The line break branch must
+      // not consume the next line's prefix: the character class already takes
+      // spaces, tabs and `>`, and a second way to take them makes a failed
+      // match try every split, which is exponential in the number of lines.
       label: new RegExp(
-        `\\[((?:\\\\[\\s\\S]|[^\\[\\]\\\\\\r\\n]|\\r?\\n(?![ \\t]*(?:>[ \\t]*)*(?:[\\r\\n]|$))${lineStart})+)\\]:[ \\t]*(?:\\r?\\n${lineStart})?`,
+        `\\[((?:\\\\[\\s\\S]|[^\\[\\]\\\\\\r\\n]|\\r?\\n(?![ \\t]*(?:>[ \\t]*)*(?:[\\r\\n]|$)))+)\\]:[ \\t]*(?:\\r?\\n${lineStart})?`,
         "uy",
       ),
       lineBreak: new RegExp(`\\r?\\n${lineStart}`, "gu"),
