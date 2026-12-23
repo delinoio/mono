@@ -455,6 +455,28 @@ const thematicBreak = /^ {0,3}([-*_])(?: *\1){2,} *$/;
 const fenceOpener = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/;
 const atxHeading = /^ {0,3}#{1,6}(?: |$)/;
 const setextUnderline = /^ {0,3}(?:-+|=+) *$/;
+// The raw HTML blocks of CommonMark with the line that ends each. Without an
+// end pattern a blank line ends the block.
+const htmlBlocks = [
+  {
+    start: /^ {0,3}<(?:pre|script|style|textarea)(?:[ >]|$)/i,
+    end: /<\/(?:pre|script|style|textarea)>/i,
+  },
+  { start: /^ {0,3}<!--/, end: /-->/ },
+  { start: /^ {0,3}<\?/, end: /\?>/ },
+  { start: /^ {0,3}<![a-z]/i, end: />/ },
+  { start: /^ {0,3}<!\[CDATA\[/, end: /\]\]>/ },
+  {
+    start:
+      /^ {0,3}<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?: |\/?>|$)/i,
+  },
+];
+// A line with one other complete tag also starts a block, but it cannot
+// interrupt a paragraph.
+const htmlTagLine = {
+  start:
+    /^ {0,3}(?:<(?!(?:pre|script|style|textarea)[ />])[a-z][a-z0-9-]*(?: +[a-z_:][\w.:-]*(?: *= *(?:[^ "'=<>`]+|'[^']*'|"[^"]*"))?)* *\/?>|<\/[a-z][a-z0-9-]* *>) *$/i,
+};
 // The lines that end a paragraph instead of continuing it.
 const blockStarts = [
   blockquoteMarker,
@@ -462,18 +484,22 @@ const blockStarts = [
   thematicBreak,
   fenceOpener,
   atxHeading,
+  ...htmlBlocks.map((block) => block.start),
 ];
 
-// Removes fenced and indented code blocks. A closing fence repeats the opening
-// character at least as often. A fenced block without one runs to the end of
-// its list item or blockquote, and otherwise of the document. Only as much of
-// the CommonMark block structure is tracked as decides those boundaries.
-function stripCodeBlocks(text) {
+// Removes fenced and indented code blocks, and indents raw HTML lines so that
+// they keep their anchors but define no heading. A closing fence repeats the
+// opening character at least as often. A fenced block without one runs to the
+// end of its list item or blockquote, and otherwise of the document. Only as
+// much of the CommonMark block structure is tracked as decides those
+// boundaries.
+function stripLiteralBlocks(text) {
   const kept = [];
   // The open containers, outermost first: 0 for a blockquote, otherwise the
   // content column of a list item.
   const containers = [];
   let fence = null;
+  let html = null;
   let paragraph = false;
   // Whether the innermost list item has no content yet.
   let emptyItem = false;
@@ -510,11 +536,18 @@ function stripCodeBlocks(text) {
       }
       containers.length = matched;
       fence = null;
+      html = null;
       paragraph = false;
     }
     if (fence) {
       const close = /^ {0,3}(`{3,}|~{3,}) *$/.exec(rest)?.[1];
       if (close?.startsWith(fence)) fence = null;
+      continue;
+    }
+    if (html) {
+      // A fence-like line in raw HTML opens nothing.
+      if (html.end ? html.end.test(rest) : rest.trim() === "") html = null;
+      kept.push(` ${line}`);
       continue;
     }
     // Containers that start on this line, in any order of nesting.
@@ -551,6 +584,15 @@ function stripCodeBlocks(text) {
       continue;
     }
     if (!paragraph && /^ {4}/.test(rest) && rest.trim() !== "") continue;
+    const block =
+      htmlBlocks.find(({ start }) => start.test(rest)) ??
+      (!paragraph && htmlTagLine.start.test(rest) ? htmlTagLine : null);
+    if (block) {
+      html = block.end?.test(rest) ? null : block;
+      paragraph = false;
+      kept.push(line);
+      continue;
+    }
     paragraph =
       rest.trim() !== "" &&
       !(paragraph && setextUnderline.test(rest)) &&
@@ -565,7 +607,7 @@ function stripCodeBlocks(text) {
 export function markdownAnchors(text) {
   const anchors = new Set();
   const counts = new Map();
-  const body = stripCodeBlocks(text);
+  const body = stripLiteralBlocks(text);
   for (const match of body.matchAll(/^#{1,6}\s+(.*?)\s*#*\s*$/gm)) {
     const slug = match[1]
       .trim()

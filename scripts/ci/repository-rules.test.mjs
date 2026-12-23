@@ -390,6 +390,14 @@ test("headings inside backtick and tilde code fences are not anchors", () => {
     ['- > ```html\n  > <a name="in"></a>\n  > ```\n## Out\n', ["out"]],
     ['> - > ~~~\n>   > <a name="in"></a>\n## Out\n', ["out"]],
     ['- a\n\n      <a name="in"></a>\n## Out\n', ["out"]],
+    // A fence-like line in raw HTML opens nothing.
+    ["<pre>\n~~~\n</pre>\n\n## Out\n", ["out"]],
+    ["<!--\n```\n## In\n```\n-->\n## Out\n", ["out"]],
+    ["- <!--\n  ~~~\n## Out\n", ["out"]],
+    ["<!-- a -->\n~~~\n## In\n~~~\n## Out\n", ["out"]],
+    ['<div>\n~~~\n<a name="kept"></a>\n\n## Out\n', ["out", "kept"]],
+    ["<x-y>\n~~~\n\n## Out\n", ["out"]],
+    ["text\n<x-y>\n~~~\n## In\n", []],
   ]) {
     assert.deepEqual([...markdownAnchors(markdown)], expected, markdown);
   }
