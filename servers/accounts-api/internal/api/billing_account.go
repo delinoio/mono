@@ -143,7 +143,7 @@ func (h *BillingAccountHandler) CreateBillingAccount(ctx context.Context, req *c
 		}
 		if err := h.recordAudit(ctx, tx, audit, now, auditEvent{
 			BillingAccountID: id, Kind: AuditBillingAccountCreated, ActorUserID: userID,
-			Details: map[string]string{"name": name},
+			Details: map[string]string{"name": auditName(name)},
 		}); err != nil {
 			return err
 		}
@@ -355,7 +355,7 @@ func (h *BillingAccountHandler) UpdateBillingAccount(ctx context.Context, req *c
 		account.Name = name
 		return h.recordAudit(ctx, tx, audit, now, auditEvent{
 			BillingAccountID: accountID, Kind: AuditBillingAccountRenamed, ActorUserID: userID,
-			Details: map[string]string{"old_name": oldName, "new_name": name},
+			Details: map[string]string{"old_name": auditName(oldName), "new_name": auditName(name)},
 		})
 	})
 	if err != nil {
