@@ -1007,6 +1007,13 @@ func TestLoginAndLogoutRejectOperands(t *testing.T) {
 		{"--", "logout", "--format", "json"},
 		{"--", "login", "--help"},
 		{"--", "logout", "--"},
+		// The help alias must not hide an operand.
+		{"login", "--help", "--", "extra"},
+		{"login", "--help", "extra"},
+		{"login", "extra", "--help"},
+		{"logout", "--help", "--", "extra"},
+		{"logout", "--help", "extra"},
+		{"logout", "-h", "--", "extra"},
 	} {
 		res := r.run(args...)
 		cmd := args[0]
@@ -1218,6 +1225,50 @@ func TestMemberAcceptMissingSecretFile(t *testing.T) {
 	}
 	if calls := r.f.callNames(); len(calls) != 0 {
 		t.Errorf("API received calls for a missing secret file: %v", calls)
+	}
+}
+
+// countingReader counts the Read calls that reach standard input.
+type countingReader struct {
+	reads int
+}
+
+func (c *countingReader) Read([]byte) (int, error) {
+	c.reads++
+	return 0, io.EOF
+}
+
+func TestMemberAcceptRejectsEmptySecretFile(t *testing.T) {
+	for _, args := range [][]string{
+		{"--no-color", "member", "accept", "--secret-file="},
+		{"--no-color", "member", "accept", "--secret-file", ""},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			r := newRunner(t)
+			stdin := &countingReader{}
+			var out, errb bytes.Buffer
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			code := Run(ctx, Env{
+				Args:   args,
+				Stdin:  stdin,
+				Stdout: &out,
+				Stderr: &errb,
+				LookupEnv: func(k string) (string, bool) {
+					v, ok := r.env[k]
+					return v, ok
+				},
+			})
+			if code != ExitUsage || out.Len() != 0 || !strings.Contains(errb.String(), "--secret-file") {
+				t.Errorf("want a usage error naming --secret-file, got code %d stdout %q stderr %q", code, out.String(), errb.String())
+			}
+			if stdin.reads != 0 {
+				t.Errorf("want zero standard input reads, got %d", stdin.reads)
+			}
+			if calls := r.f.callNames(); len(calls) != 0 {
+				t.Errorf("API received calls for an empty secret file path: %v", calls)
+			}
+		})
 	}
 }
 
