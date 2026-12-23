@@ -19,6 +19,10 @@ import (
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 )
 
+// initialSettingsRevision is the settings_revision of a new organization, as in
+// sandrun-api. Zero is reserved for a control plane that reports no revision.
+const initialSettingsRevision int64 = 1
+
 // AddOrganization adds an organization whose owner is the server's user and
 // returns a copy of it. Changing the copy does not change the server's state.
 func (s *Server) AddOrganization(name string) *sandrunv1.Organization {
@@ -29,11 +33,12 @@ func (s *Server) AddOrganization(name string) *sandrunv1.Organization {
 
 func (s *Server) addOrgLocked(name string) *sandrunv1.Organization {
 	o := &sandrunv1.Organization{
-		OrganizationId: s.newID(),
-		Name:           name,
-		CreateTime:     timestamppb.Now(),
-		CallerRole:     sandrunv1.Role_ROLE_OWNER,
-		Settings:       &sandrunv1.OrganizationSettings{},
+		OrganizationId:   s.newID(),
+		Name:             name,
+		CreateTime:       timestamppb.Now(),
+		CallerRole:       sandrunv1.Role_ROLE_OWNER,
+		Settings:         &sandrunv1.OrganizationSettings{},
+		SettingsRevision: initialSettingsRevision,
 	}
 	s.orgs = append(s.orgs, o)
 	s.members[o.GetOrganizationId()] = []*sandrunv1.Member{{
@@ -199,14 +204,21 @@ func (o *orgService) UpdateOrganizationSettings(_ context.Context, req *connect.
 	}) {
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("update_mask must name max_dev_sessions_per_user"))
 	}
+	// An omitted settings message has no value for the masked path, so it
+	// clears the limit like an empty message does.
+	var newMax *int32
 	if settings := req.Msg.GetSettings(); settings != nil && settings.MaxDevSessionsPerUser != nil {
 		v := settings.GetMaxDevSessionsPerUser()
 		if v <= 0 {
 			return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("max_dev_sessions_per_user must be positive"))
 		}
-		org.Settings = &sandrunv1.OrganizationSettings{MaxDevSessionsPerUser: &v}
-	} else {
-		org.Settings = &sandrunv1.OrganizationSettings{}
+		newMax = &v
+	}
+	// The revision orders the settings, so a save that changes no value keeps it.
+	next := &sandrunv1.OrganizationSettings{MaxDevSessionsPerUser: newMax}
+	if !proto.Equal(org.GetSettings(), next) {
+		org.Settings = next
+		org.SettingsRevision++
 	}
 	return connect.NewResponse(&sandrunv1.UpdateOrganizationSettingsResponse{Organization: proto.CloneOf(org)}), nil
 }
