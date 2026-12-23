@@ -309,14 +309,26 @@ func TestRunDoesNotWaitWithoutTransfers(t *testing.T) {
 }
 
 // TestCanceledToolWaitKeepsTransferRunning checks that the cancellation of one
-// tool call ends its wait only: the sync keeps running, stays queryable by ID
-// and completes.
+// tool call ends its wait only: the original server wait ends while the sync
+// stays gated, then the sync keeps running, stays queryable by ID and
+// completes.
 func TestCanceledToolWaitKeepsTransferRunning(t *testing.T) {
 	repo := newTransferRepo(t)
 	if err := os.WriteFile(filepath.Join(repo, "main.c"), []byte("int main(){}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	f := newShutdownFixture(t, Config{WorkDir: repo}, sandrunv1connect.DevSessionServiceWriteDevSessionFileProcedure)
+	// The SDK client returns its own context error without waiting for the
+	// server handler, so the client result alone does not prove that the
+	// original server wait ended. The hook reports each wait end. The
+	// channel holds one signal, and the first one belongs to the sync call:
+	// the transfer_status polls start after the test has read it.
+	waitEnded := make(chan struct{}, 1)
+	f := newShutdownFixture(t, Config{WorkDir: repo, afterTransferWait: func() {
+		select {
+		case waitEnded <- struct{}{}:
+		default:
+		}
+	}}, sandrunv1connect.DevSessionServiceWriteDevSessionFileProcedure)
 	id := f.session()
 
 	// The call waits for the end of the sync, then the client cancels it.
@@ -340,6 +352,13 @@ func TestCanceledToolWaitKeepsTransferRunning(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the canceled sync call did not return")
+	}
+	// The gate is still closed, so only the cancellation can end the wait of
+	// the original handler. A handler that waits for the worker fails here.
+	select {
+	case <-waitEnded:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the server wait of the canceled sync call did not end while the transfer was gated")
 	}
 
 	f.server.mu.Lock()
