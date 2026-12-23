@@ -72,13 +72,28 @@ func (h *fakeBilling) GetBillingUsage(_ context.Context, r *connect.Request[owns
 }
 
 const (
-	billingMsg = "the organization is suspended because of non-payment; manage billing at https://accounts.delino.io"
 	relinkNote = "The billing account changed during the read. Rerun this command to refresh the result."
 )
 
+// billingMsgFor returns a synthetic server message for a billing reason. The
+// three messages differ, so a CLI that replaces the server message with a
+// shared text fails the tests that compare against this one.
+func billingMsgFor(reason ownsandv1.BillingReason) string {
+	switch reason {
+	case ownsandv1.BillingReason_BILLING_REASON_ACCOUNT_REQUIRED:
+		return "billing account required: the organization owner links one in the organization settings; manage billing at https://accounts.delino.io"
+	case ownsandv1.BillingReason_BILLING_REASON_BLOCKED:
+		return "billing blocked: the linked billing account has no active subscription; manage billing at https://accounts.delino.io"
+	case ownsandv1.BillingReason_BILLING_REASON_SUSPENDED:
+		return "billing suspended: non-payment continued, so the data path is blocked; manage billing at https://accounts.delino.io"
+	}
+	panic("billingMsgFor: unexpected billing reason " + reason.String())
+}
+
 func cliBillingErr(reason ownsandv1.BillingReason) error {
-	err := connect.NewError(connect.CodeResourceExhausted, errors.New(billingMsg))
-	d, derr := connect.NewErrorDetail(&ownsandv1.ErrorDetail{Code: ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, Message: billingMsg, BillingReason: reason})
+	msg := billingMsgFor(reason)
+	err := connect.NewError(connect.CodeResourceExhausted, errors.New(msg))
+	d, derr := connect.NewErrorDetail(&ownsandv1.ErrorDetail{Code: ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, Message: msg, BillingReason: reason})
 	if derr != nil {
 		panic(derr)
 	}
@@ -538,6 +553,7 @@ func TestBillingRejectedCommands(t *testing.T) {
 		t.Run(reason.String(), func(t *testing.T) {
 			r := newRunner(t)
 			r.f.reject = cliBillingErr(reason)
+			billingMsg := billingMsgFor(reason)
 
 			res := r.run("sandbox", "create", "--image", "linux", "--idle-ttl", "10m", "--max-ttl", "1h", "--vcpu", "1", "--memory", "512", "--disk", "5")
 			if res.code != ExitError || !strings.Contains(res.stderr, "billing: "+billingMsg) || res.stdout != "" {
