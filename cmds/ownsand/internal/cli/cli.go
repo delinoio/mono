@@ -61,9 +61,12 @@ const (
 	FormatJSON
 )
 
+// parseFormat accepts only "text" and "json". An explicitly empty value is
+// unsupported: an omitted --format keeps the "text" default that newApp sets
+// before parsing, so "" can only come from a supplied empty value.
 func parseFormat(s string) (Format, error) {
 	switch s {
-	case "text", "":
+	case "text":
 		return FormatText, nil
 	case "json":
 		return FormatJSON, nil
