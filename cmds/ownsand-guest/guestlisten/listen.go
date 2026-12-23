@@ -241,15 +241,22 @@ func allowOwnerConnect(address string) error {
 // with a hard link, which never replaces an existing entry. The caller holds
 // the path lock (lockUnixAddress).
 //
-// When the staging path does not fit in a unix socket address, the listener
-// binds address directly. It then cannot prove ownership, so Close leaves the
-// socket file, and the next start removes it as stale.
+// An address that does not fit in a unix socket address fails as its bind
+// would. A hard link accepts such a name, but no client could connect to it.
+//
+// When only the staging path does not fit, the listener binds address
+// directly. It then cannot prove ownership, so Close leaves the socket file,
+// and the next start removes it as stale.
 func listenLiteralAt(address string) (net.Listener, error) {
+	maxAddressLen := len(syscall.RawSockaddrUnix{}.Path)
+	if len(address) >= maxAddressLen {
+		return nil, pathFreeError(ErrBindFailed, syscall.EINVAL)
+	}
 	// Keep the directory part byte for byte. filepath.Dir would clean it, and
 	// a cleaned ".." can name another directory behind a symlink.
 	dir := address[:strings.LastIndexByte(address, '/')+1] + stagingDirPrefix + rand.Text()[:stagingDirRandomLen]
 	staged := dir + "/" + stagedSocketName
-	if len(staged) >= len(syscall.RawSockaddrUnix{}.Path) {
+	if len(staged) >= maxAddressLen {
 		l, err := bindUnix(address)
 		if err != nil {
 			return nil, err

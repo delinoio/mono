@@ -163,6 +163,55 @@ func TestListenLiteralAtNeverReplacesAnEntry(t *testing.T) {
 	}
 }
 
+// TestListenLiteralAtRejectsTooLongAddress uses an address that does not fit
+// in a unix socket address while its staging path does, so only the address
+// itself can fail the start.
+func TestListenLiteralAtRejectsTooLongAddress(t *testing.T) {
+	t.Chdir(t.TempDir())
+	maxAddressLen := len(syscall.RawSockaddrUnix{}.Path)
+	// Listen takes the literal path only on macOS.
+	listen := listenLiteralAt
+	if runtime.GOOS == "darwin" {
+		listen = func(address string) (net.Listener, error) { return Listen("unix://" + address) }
+	}
+	// The shortest rejected length and a longer one.
+	for _, length := range []int{maxAddressLen, maxAddressLen + 20} {
+		address := "@" + strings.Repeat("a", length-1)
+		l, err := listen(address)
+		if err == nil {
+			_ = l.Close()
+			t.Fatalf("listen on a %d byte address succeeded", length)
+		}
+		if !errors.Is(err, ErrBindFailed) || !errors.Is(err, syscall.EINVAL) || strings.Contains(err.Error(), address) {
+			t.Fatalf("err = %v, want a path-free ErrBindFailed with EINVAL", err)
+		}
+		if _, err := os.Lstat(address); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("Lstat of the %d byte address = %v, want not exist", length, err)
+		}
+	}
+	// No socket or staging directory remains. Listen keeps the lock files.
+	for _, name := range entryNames(t, ".") {
+		if !strings.HasSuffix(name, unixLockSuffix) {
+			t.Errorf("unexpected entry %q", name)
+		}
+	}
+
+	// The longest address that fits still works.
+	address := "@" + strings.Repeat("b", maxAddressLen-2)
+	l, err := listen(address)
+	if err != nil {
+		t.Fatalf("listen on a %d byte address: %v", len(address), err)
+	}
+	defer func() { _ = l.Close() }()
+	if runtime.GOOS == "darwin" {
+		conn, err := net.DialTimeout("unix", address, unixProbeTimeout)
+		if err != nil {
+			t.Fatalf("connect to a %d byte address: %v", len(address), err)
+		}
+		_ = conn.Close()
+	}
+}
+
 // TestListenLiteralAtLongPathLeavesSocket uses an address that fits in a unix
 // socket address while its staging path does not.
 func TestListenLiteralAtLongPathLeavesSocket(t *testing.T) {
