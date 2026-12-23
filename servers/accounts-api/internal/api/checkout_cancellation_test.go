@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -498,6 +499,82 @@ func TestNonActiveSubscriptionLeavesCheckoutPending(t *testing.T) {
 	}
 }
 
+// workerPassBudget bounds one worker pass of a fixture. Each pass gets its own
+// budget, so a slow earlier step cannot leave a later pass with an ended
+// context.
+const workerPassBudget = 10 * time.Second
+
+// workerFailureRecord is the log message of a background task that failed.
+const workerFailureRecord = "billing_worker_task_failed"
+
+// runWorkerPass runs one worker pass under its own context and reports a
+// failure unless the pass ran to completion. RunOnce returns nothing and
+// returns at once when its context has ended, so an ended context after the
+// call means that the pass can have skipped its tasks. A task that fails is
+// only logged, so a failure record that the pass added also fails the
+// fixture. It reports through t and returns whether the pass completed.
+func runWorkerPass(t fixtureReporter, name string, runOnce func(context.Context), logs *testenv.SafeBuffer, budget time.Duration) bool {
+	t.Helper()
+	seen := len(logs.String())
+	passCtx, cancel := context.WithTimeout(context.Background(), budget)
+	defer cancel()
+	runOnce(passCtx)
+	completed := true
+	if err := passCtx.Err(); err != nil {
+		t.Errorf("worker pass %q did not run to completion within %s: %v", name, budget, err)
+		completed = false
+	}
+	if added := logs.String()[seen:]; strings.Contains(added, workerFailureRecord) {
+		t.Errorf("worker pass %q logged %s: %s", name, workerFailureRecord, added)
+		completed = false
+	}
+	return completed
+}
+
+// TestRunWorkerPass is the negative control of runWorkerPass: the fixture
+// guard must fail for a pass that cannot run, so that the fixture cannot pass
+// without a reconciliation.
+func TestRunWorkerPass(t *testing.T) {
+	t.Parallel()
+	// runOnce mirrors RunOnce: it runs its task only while the context is live.
+	var logs testenv.SafeBuffer
+	ran := 0
+	runOnce := func(ctx context.Context) {
+		if ctx.Err() != nil {
+			return
+		}
+		ran++
+	}
+	t.Run("completed pass", func(t *testing.T) {
+		report := &recordingReporter{}
+		before := ran
+		if !runWorkerPass(report, "live", runOnce, &logs, time.Minute) || ran != before+1 || len(report.recorded()) != 0 {
+			t.Fatalf("completed = false or ran = %d, reported %q", ran-before, report.recorded())
+		}
+	})
+	t.Run("spent budget", func(t *testing.T) {
+		report := &recordingReporter{}
+		before := ran
+		// A negative budget is the budget that an earlier step already spent.
+		if runWorkerPass(report, "late", runOnce, &logs, -time.Second) || ran != before {
+			t.Fatalf("a pass with a spent budget ran %d times or was accepted", ran-before)
+		}
+		if failures := report.recorded(); len(failures) != 1 || !strings.Contains(failures[0], `"late"`) {
+			t.Fatalf("reported %q, want one failure that names the pass", failures)
+		}
+	})
+	t.Run("failed task", func(t *testing.T) {
+		report := &recordingReporter{}
+		failing := func(context.Context) { fmt.Fprintf(&logs, `{"msg":%q}`+"\n", workerFailureRecord) }
+		if runWorkerPass(report, "broken", failing, &logs, time.Minute) {
+			t.Fatal("a pass with a failed task was accepted")
+		}
+		if failures := report.recorded(); len(failures) != 1 || !strings.Contains(failures[0], `"broken"`) {
+			t.Fatalf("reported %q, want one failure that names the pass", failures)
+		}
+	})
+}
+
 func TestWorkerReconcilesCheckoutCancellationAfterRollback(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -568,11 +645,13 @@ func TestWorkerReconcilesCheckoutCancellationAfterRollback(t *testing.T) {
 				t.Fatalf("standing before the worker = %v; want ALLOWED", before)
 			}
 
-			workerCtx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-			defer cancel()
-			env.Billing.RunOnce(workerCtx)
+			if !runWorkerPass(t, "first", env.Billing.RunOnce, env.Logs, workerPassBudget) {
+				t.FailNow()
+			}
 			postCheckoutWebhook(t, env, cancellation)
-			env.Billing.RunOnce(workerCtx)
+			if !runWorkerPass(t, "second, after the duplicate cancellation", env.Billing.RunOnce, env.Logs, workerPassBudget) {
+				t.FailNow()
+			}
 
 			wantTime := now
 			wantStanding := billing.StatusAllowed
