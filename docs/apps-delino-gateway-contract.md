@@ -30,6 +30,8 @@ On Configuration, **Declarative workspace YAML** shows every key that `config.ge
 
 `alias.set` replaces the whole alias. When the operator edits an alias, send its stored settings that the form does not show, including `LocalOnly`, `Strategy`, `Rules` and the other route fields. Route settings move with their route. Turning on the free flag removes the hidden nonzero price overrides of that route. Do not submit an edit that leaves a routing rule without a route for its model.
 
+On Virtual keys, a `key.list` rotation with the status `scheduled` or `unconfirmed` is pending. Count it in **Scheduled rotations**, use its time for **Next:** and show `Scheduled · <time>` in its row unless the key is revoked.
+
 Send `CreateOnly: true` on both provider creation forms. The gateway checks the name in the configuration transaction so a partial form cannot replace an existing provider.
 
 Keep the navigation and forms in sync with every v1 management action. Offer Hybrid controls to the installation owner on Access. Require both workspace management and credential management for restore and rollback. Keep confirmations bound to the exact preview input. Show model comparisons and Playground results side by side. When a Playground result has a status other than 200, mark its card as failed and show the status and code.

@@ -34,6 +34,20 @@ import type { PageContext } from "./types";
    Virtual Keys Page (Redesigned)
    ========================================================================== */
 
+// `Rotation.Status` values of a rotation that is not finished. They mirror
+// `Scheduled` and `Delivering` in oss/gateway/keys/rotation.go, which the server
+// treats as the one active plan of a key.
+enum PendingRotationStatus {
+  Scheduled = "scheduled",
+  Delivering = "unconfirmed",
+}
+
+function isRotationPending(rotation: Values): boolean {
+  return Object.values<unknown>(PendingRotationStatus).includes(
+    rotation.Status,
+  );
+}
+
 export function VirtualKeysPage({ permissions, data, open }: PageContext) {
   const [filter, setFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState<
@@ -57,10 +71,9 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
   const primaryActive = activeRows.filter((r) => !r.ParentID).length;
   const ephemeralActive = activeRows.filter((r) => Boolean(r.ParentID)).length;
   const revokedCount = rows.filter((r) => classify(r).revoked).length;
-  const scheduledRotations = rows.filter((r) => {
-    const rot = asRecord(r.Rotation);
-    return rot.Status === "scheduled" || rot.Status === "delivering";
-  });
+  const scheduledRotations = rows.filter((r) =>
+    isRotationPending(asRecord(r.Rotation)),
+  );
   const nextRotation = scheduledRotations
     .map((r) => asRecord(r.Rotation).At)
     .filter((v) => !isZeroTime(v))
@@ -211,9 +224,7 @@ export function VirtualKeysPage({ permissions, data, open }: PageContext) {
                   const providers = asArray<string>(row.Providers);
                   const grants = [...models, ...providers];
                   const rotation = asRecord(row.Rotation);
-                  const hasScheduledRotation =
-                    rotation.Status === "scheduled" ||
-                    rotation.Status === "delivering";
+                  const hasScheduledRotation = isRotationPending(rotation);
                   const parentRow = row.ParentID
                     ? byId.get(String(row.ParentID))
                     : undefined;
