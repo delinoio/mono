@@ -17,6 +17,7 @@
 //   - POST /v0/private-workers/claim {id, workerId}
 //   - POST /v0/private-workers/claims/{id}/release
 //   - POST /v0/private-workers/claims/{id}/fail {message}
+//   - POST /v0/private-workers/tokens {id, workerId}
 //   - GET  /v0/private-workers?workerIds=
 package cursor
 
@@ -320,11 +321,15 @@ func (v *Vendor) ObserveAdmission(ctx context.Context, in integration.Integratio
 	if err != nil {
 		return agent.AdmissionUnknown, err
 	}
+	return observeBinding(ctx, c, cl)
+}
+
+func observeBinding(ctx context.Context, c *vendorhttp.Client, cl *agent.Claim) (agent.AdmissionOwner, error) {
 	var binding struct {
 		ID       string `json:"id"`
 		WorkerID string `json:"workerId"`
 	}
-	err = c.Do(ctx, "observe_claim", http.MethodPost, "/v0/private-workers/tokens", nil,
+	err := c.Do(ctx, "observe_claim", http.MethodPost, "/v0/private-workers/tokens", nil,
 		map[string]string{"id": cl.VendorRequestID, "workerId": cl.WorkerID}, &binding)
 	if vendorhttp.Status(err) == http.StatusNotFound {
 		return agent.AdmissionNotOurs, nil
@@ -413,12 +418,28 @@ func failMessage(req *work.Request) string {
 //
 // `404` means that no live claim exists (released, expired or adopted) and
 // counts as done; `400 Worker in use` and `5xx` keep the claim for a retry.
+//
+// `fail` and `release` name only the request ID, and SandRun can retry a
+// release whose outcome it did not record, after Cursor gave the request to
+// another worker. Release therefore checks the exact request and worker binding
+// first (see ObserveAdmission). Without that binding the claim counts as done
+// and Release sends neither call; a failed check keeps the claim for a retry.
+// Cursor documents no conditional release, so a binding that changes between
+// the check and the call is not detected.
 func (v *Vendor) Release(ctx context.Context, in integration.Integration, cl *agent.Claim, req *work.Request) (bool, error) {
 	c, err := v.api(ctx, in)
 	if err != nil {
 		return false, err
 	}
 	c.CallTimeout = vendorhttp.DefaultCallTimeout
+	switch owner, err := observeBinding(ctx, c, cl); {
+	case err != nil:
+		return false, err
+	case owner == agent.AdmissionNotOurs:
+		v.log.InfoContext(ctx, "agent_claim_binding_absent", slog.String("organization_id", cl.OrganizationID),
+			slog.String("request_id", cl.RequestID), slog.String("vendor_request_id", cl.VendorRequestID))
+		return true, nil
+	}
 	path := "/v0/private-workers/claims/" + url.PathEscape(cl.VendorRequestID)
 	// A request that ended COMPLETED ran its worker to a zero exit, even when
 	// SandRun never recorded RUNNING (start_time stays empty then), so it counts

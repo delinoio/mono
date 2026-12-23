@@ -180,25 +180,10 @@ func Serve(ctx context.Context, console http.Handler) error {
 	if err != nil {
 		return err
 	}
-	srv := http.Server{Handler: g.handler(console), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 90 * time.Second, ReadTimeout: 2 * time.Minute, BaseContext: func(net.Listener) context.Context { return ctx }}
 	workerCtx, cancel := context.WithCancel(ctx)
 	stopped := make(chan struct{})
 	go func() { defer close(stopped); g.workers(workerCtx) }()
 	defer func() { cancel(); <-stopped }()
-	done := make(chan error, 1)
-	go func() { done <- srv.Serve(listener) }()
 	slog.Info("gateway started", "address", listener.Addr().String(), "hybrid", g.cloud != nil)
-	select {
-	case err := <-done:
-		return err
-	case <-ctx.Done():
-		timeout, stop := context.WithTimeout(context.Background(), 15*time.Second)
-		defer stop()
-		if err := srv.Shutdown(timeout); err != nil {
-			_ = srv.Close()
-			return err
-		}
-		<-done
-		return nil
-	}
+	return g.serve(ctx, listener, g.handler(console), shutdownWindow)
 }

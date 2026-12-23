@@ -279,12 +279,20 @@ func (g *gateway) infer(w http.ResponseWriter, r *http.Request) {
 	var last dispatch
 	var result native.Result
 	attempts := 0
+	admission, release := g.admissionContext(ctx)
+	defer release()
 	for {
-		d, err := g.admit(ctx, r, op)
+		// A fallback belongs to a request that already reached a provider, so
+		// only the first admission ends when the server drains.
+		phase := admission
+		if attempts > 0 {
+			phase = ctx
+		}
+		d, err := g.admit(phase, r, op)
 		if err == nil && d.queued {
 			select {
-			case <-ctx.Done():
-				err = ctx.Err()
+			case <-phase.Done():
+				err = phase.Err()
 			case <-time.After(50 * time.Millisecond):
 				continue
 			}

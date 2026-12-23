@@ -47,6 +47,16 @@ test("reports each UI SDK stylesheet import with its package-relative path", () 
 @import "@ui-sdk/core/web.css";`,
     "src/simple-escaped-url-before-import.css": String.raw`@import \u\R\l(./theme]1.css);
 @import "@ui-sdk/core/web.css";`,
+    "src/cdo-before-import.css": '<!-- @import "@ui-sdk/core/web.css";',
+    "src/cdc-before-import.css": '--> @import "@ui-sdk/core/web.css";',
+    "src/markers-around-import.css": '<!-- @import "@ui-sdk/core/web.css"; -->',
+    "src/markers-adjacent-import.css": '<!--@import "@ui-sdk/core/web.css";-->',
+    "src/markers-after-statement.css":
+      '@layer ui-sdk;\n<!-- --> @import "@ui-sdk/core/web.css";',
+    "src/marker-after-block.css":
+      '.a { color: red; }\n--> @import "@ui-sdk/core/web.css";',
+    "src/marker-after-comment.css":
+      '/* theme */ <!-- /* more */ @import "@ui-sdk/core/web.css";',
   };
   const allowed = {
     "src/components.tsx": [
@@ -74,6 +84,14 @@ test("reports each UI SDK stylesheet import with its package-relative path", () 
       String.raw`@import url(\40 other-sdk/core/web\2e css);`,
       String.raw`@import "@ui-sdk/core/web\2ecss";`,
       String.raw`@import url(@ui-sdk/core/web\2e  css);`,
+    ].join("\n"),
+    "src/marker-controls.css": [
+      '.a <!-- @import "@ui-sdk/core/web.css"; { color: red; }',
+      '.b { --> @import "@ui-sdk/core/web.css"; }',
+      '@media screen { <!-- @import "@ui-sdk/core/web.css"; }',
+      '/* <!-- @import "@ui-sdk/core/web.css"; --> */',
+      ".c::before { content: '<!-- @import \"@ui-sdk/core/web.css\"; -->'; }",
+      '<!-- @import "./other.css"; -->',
     ].join("\n"),
     "src/bracketed-url-without-ui-sdk-import.css":
       '@import url(./theme[1.css);\n@import "./other.css";',

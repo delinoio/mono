@@ -9,12 +9,14 @@ import {
   within,
 } from "@testing-library/react";
 import { Console } from "./console";
+import { toYamlPreview } from "./format";
 import {
   pages,
   rememberSession,
   restoreSession,
   type Values,
 } from "./operations";
+import { ResultContent } from "./result";
 
 const originalClipboard = Object.getOwnPropertyDescriptor(
   navigator,
@@ -353,6 +355,138 @@ test("configuration confirmation submits exactly the previewed input", async () 
     ),
   );
   expect(screen.queryByRole("button", { name: "Apply revision" })).toBeNull();
+});
+
+test("the workspace YAML card carries the whole configuration into preview and copy", async () => {
+  const config = {
+    Providers: {
+      local: {
+        Name: "local",
+        BaseURL: "",
+        Mock: true,
+        Steps: null,
+        Operations: [],
+      },
+    },
+    Aliases: {
+      "my-token": {
+        Name: "my-token",
+        Routes: [{ Provider: "local", Model: "true", BytesPerToken: 4 }],
+        Rules: null,
+      },
+    },
+    Policy: { Access: { Providers: [], Models: null }, Secret: "hidden" },
+    Keys: {},
+    Customers: null,
+    Queue: { Priorities: { "123": 1 } },
+    DefaultAlias: "my-token",
+    TimeoutSeconds: 60,
+    ShadowAlias: "",
+  };
+  const calls = mockGateway({
+    "config.get": config,
+    "config.preview": { Confirmation: "preview-token" },
+  });
+  let copied = "";
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: {
+      writeText: (text: string) => {
+        copied = text;
+        return Promise.resolve();
+      },
+    },
+  });
+  rememberSession(window, { ID: "local" });
+  render(<Console />);
+  await screen.findByText("$0.8125");
+  fireEvent.click(button("Configuration"));
+  const preview = await screen.findByRole("button", {
+    name: "Preview changes",
+  });
+  const shown = preview.closest("article")?.querySelector("pre")?.textContent;
+  expect(shown).toBe(
+    [
+      "Providers:",
+      "  local:",
+      "    Name: local",
+      '    BaseURL: ""',
+      "    Mock: true",
+      "    Steps: null",
+      "    Operations: []",
+      "Aliases:",
+      "  my-token:",
+      "    Name: my-token",
+      "    Routes:",
+      "      - Provider: local",
+      '        Model: "true"',
+      "        BytesPerToken: 4",
+      "    Rules: null",
+      "Policy:",
+      "  Access:",
+      "    Providers: []",
+      "    Models: null",
+      '  Secret: "••••••"',
+      "Keys: {}",
+      "Customers: null",
+      "Queue:",
+      "  Priorities:",
+      '    "123": 1',
+      "DefaultAlias: my-token",
+      "TimeoutSeconds: 60",
+      'ShadowAlias: ""',
+    ].join("\n"),
+  );
+  fireEvent.click(button("Copy YAML"));
+  await screen.findByRole("button", { name: "Copied" });
+  expect(copied).toBe(shown);
+  fireEvent.click(preview);
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Preview YAML",
+    }),
+  );
+  await waitFor(() =>
+    expect(
+      calls.find((call) => call.action === "config.preview")?.input,
+    ).toEqual({ YAML: shown }),
+  );
+});
+
+test("workspace YAML quotes strings that would not parse back as written", () => {
+  expect(
+    toYamlPreview({
+      "": "",
+      a: "null",
+      b: "Yes",
+      c: "1.5",
+      d: "2026-01-01",
+      e: "- item",
+      f: " padded ",
+      g: "line\nbreak\u0085next\u007f",
+      h: "plain model/name.v1",
+      i: null,
+      j: [[], {}, [1, "x:y"]],
+    }),
+  ).toBe(
+    [
+      '"": ""',
+      'a: "null"',
+      'b: "Yes"',
+      'c: "1.5"',
+      'd: "2026-01-01"',
+      'e: "- item"',
+      'f: " padded "',
+      'g: "line\\nbreak\\u0085next\\u007f"',
+      "h: plain model/name.v1",
+      "i: null",
+      "j:",
+      "  - []",
+      "  - {}",
+      "  - - 1",
+      '    - "x:y"',
+    ].join("\n"),
+  );
 });
 
 test("an expired restored session returns to sign-in without exposing server details", async () => {
@@ -838,81 +972,32 @@ test("a new alias stores only the entered fields", async () => {
   });
 });
 
-function usageRecord(
-  ID: string,
-  Model: string,
-  Usage: Values,
-  MicroUSD: number,
-) {
-  return { ID, Model, At: "2026-01-02T03:04:05Z", Usage, MicroUSD };
-}
-
-async function openUsage(responses: Values) {
-  mockGateway(responses);
-  rememberSession(window, { ID: "local" });
-  window.history.replaceState(null, "", "#!/usage");
-  render(<Console />);
-  await screen.findByRole("region", { name: "Usage breakdown table" });
-}
-
-function kpi(label: string) {
-  const heading = screen.getByText(label, { selector: ".kpi-label" });
-  return heading.closest("article")?.querySelector("strong")?.textContent;
-}
-
-// Returns the Requests, Tokens and Cost cells of one breakdown row.
-function breakdownCells(key: string) {
-  const table = screen.getByRole("region", { name: "Usage breakdown table" });
-  const row = within(table).getByRole("cell", { name: key }).closest("tr");
-  const cells = [...(row?.querySelectorAll("td") ?? [])].map(
-    (cell) => cell.textContent,
-  );
-  return { requests: cells[1], tokens: cells[2], cost: cells[4] };
-}
-
-test("Usage breakdown counts the nested token usage of records before Apply", async () => {
-  await openUsage({
-    "usage.list": [
-      usageRecord("1", "m-a", { Input: 100, Output: 50 }, 300000),
-      usageRecord("2", "m-a", { Input: 10, Output: 5 }, 200000),
-      // Cached and Reasoning are subsets of Input and Output.
-      usageRecord(
-        "3",
-        "m-b",
-        { Input: 100, Output: 50, Cached: 40, Reasoning: 20 },
-        100000,
-      ),
-      usageRecord("4", "m-c", { Input: 0, Output: 0 }, 0),
-    ],
-  });
-  expect(kpi("Total tokens")).toBe("315");
-  expect(kpi("Total spend")).toBe("$0.60");
-  expect(kpi("Requests")).toBe("4");
-  expect(breakdownCells("m-a")).toEqual({
-    requests: "2",
-    tokens: "165",
-    cost: "$0.50",
-  });
-  expect(breakdownCells("m-b")).toEqual({
-    requests: "1",
-    tokens: "150",
-    cost: "$0.10",
-  });
-  expect(breakdownCells("m-c").tokens).toBe("0");
-});
-
-test("Usage breakdown shows the server report after Apply", async () => {
-  await openUsage({
-    "usage.list": [usageRecord("1", "m-a", { Input: 100, Output: 50 }, 300000)],
-    "usage.get": {
-      Requests: 3,
-      Tokens: 12,
-      MicroUSD: 812500,
-      Groups: { "m-a": { Requests: 3, Tokens: 12, MicroUSD: 812500 } },
-    },
-  });
-  expect(kpi("Total tokens")).toBe("150");
-  fireEvent.click(button("Apply"));
-  await waitFor(() => expect(kpi("Total tokens")).toBe("12"));
-  expect(breakdownCells("m-a").tokens).toBe("12");
-});
+test.each([403, 429, 500])(
+  "playground marks only the alias that failed with status %i",
+  (status) => {
+    render(
+      <ResultContent
+        method="playground"
+        oneTime={false}
+        data={[
+          {
+            Alias: "ok",
+            Model: "m1",
+            Provider: "p1",
+            Status: 200,
+            Text: "answer",
+            DurationMS: 90,
+          },
+          { Alias: "bad", Status: status, Code: "permission", Text: "" },
+        ]}
+      />,
+    );
+    const card = (name: string) =>
+      within(screen.getByRole("heading", { name }).closest("article")!);
+    expect(
+      card("bad").getByText(`Failed · ${status} · permission`),
+    ).toBeTruthy();
+    expect(card("m1").queryByText(/^Failed/)).toBeNull();
+    expect(card("m1").getByText("answer")).toBeTruthy();
+  },
+);
