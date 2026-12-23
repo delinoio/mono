@@ -78,7 +78,7 @@ The control plane serves every public service at `https://sandcrew.api.delino.io
 ### Credential messages
 
 - `SetVendorCredentialRequest`: `organization_id`, `scope` (`CredentialScope`), `vendor` (`AgentVendor`), `kind` (`VendorCredentialKind`) and the `value` (bytes; for `CODEX_AUTH_JSON` the complete file content). The pair of scope and vendor holds at most one credential: a new value replaces the old one and its kind.
-- `VendorCredential`: `vendor_credential_id`, `scope`, `vendor`, `kind`, `owner_user_id` (for `USER`), `created_at`, `value_set_at`, `updated_by` (`CREDENTIAL_UPDATE_SOURCE_USER` or `CREDENTIAL_UPDATE_SOURCE_AGENT_REFRESH` as `CredentialUpdateSource`).
+- `VendorCredential`: `vendor_credential_id`, `scope`, `vendor`, `kind`, `owner_user_id` (for `USER`), `created_at`, `value_set_at`, `updated_by` (`CREDENTIAL_UPDATE_SOURCE_USER` or `CREDENTIAL_UPDATE_SOURCE_AGENT_REFRESH` as `CredentialUpdateSource`). `value_set_at` is the time of the last value write, by a user or by an agent refresh. The server's guard against refreshes of older sessions uses an internal user-set generation that no message carries ([control plane contract](servers-sandcrew-api-foundation.md#credentials-and-secrets)).
 - `SetSessionSecretRequest`: `organization_id`, `name` and `value`. `SessionSecret`: `session_secret_id`, `name`, `created_at` and `value_set_at`.
 
 ### Session messages
