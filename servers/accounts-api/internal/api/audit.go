@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"regexp"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -47,6 +48,28 @@ type auditEvent struct {
 	TargetUserID     string
 	InvitationID     string
 	Details          map[string]string
+}
+
+// auditEmailPlaceholder replaces each email-shaped token of a name in the
+// details of an audit event.
+const auditEmailPlaceholder = "[redacted-email]"
+
+// auditEmailToken matches a run of non-space characters that has at least one
+// character before and after an `@`. It is wider than the invitation email
+// rule on purpose: the retained audit record must not hold an address, so
+// text around the address in the same token (for example a trailing comma or
+// a bracket) goes with it, and so does an address whose domain has no dot.
+var auditEmailToken = regexp.MustCompile(`\S+@\S+`)
+
+// auditName returns name as the audit details of an event keep it: every
+// email-shaped token is replaced with auditEmailPlaceholder, and the rest of
+// the name is unchanged. A display name may hold an email address, but the
+// retained audit details never do. The policy applies only to the audit
+// details: the stored display name, the validation and the operational log
+// records stay as they are. Rows that earlier releases stored are not
+// rewritten.
+func auditName(name string) string {
+	return auditEmailToken.ReplaceAllString(name, auditEmailPlaceholder)
 }
 
 // auditLog collects the billing audit events that a handler inserted in a
