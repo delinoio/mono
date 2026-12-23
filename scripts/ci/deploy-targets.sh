@@ -9,6 +9,10 @@
 # Usage:
 #   deploy-targets.sh servers        # SERVERS: plan servers JSON
 #   deploy-targets.sh build-static-sites  # SITES; run without deploy secrets
+#   deploy-targets.sh pack-static-sites   # SITES; packs the site outputs into
+#                                         # $RUNNER_TEMP/static-sites.tar.gz
+#   deploy-targets.sh unpack-static-sites # SITES; unpacks the planned outputs
+#                                         # of that artifact into SITES_ROOT
 #   deploy-targets.sh static-sites   # SITES: plan static sites JSON
 #
 # Environment:
@@ -39,6 +43,8 @@
 #                        `static-sites` (default: the working directory). The
 #                        workflow unpacks the build artifact outside the
 #                        checkout and points this at it.
+#                        `unpack-static-sites` requires it and unpacks
+#                        `$RUNNER_TEMP/static-sites/static-sites.tar.gz` into it.
 #   Plus the environment of the stale-plan check and the provider helper.
 set -euo pipefail
 
@@ -78,7 +84,7 @@ plan_rows() {
     return 1
   fi
   if ! rows="$(jq -r "$program" <<< "$json")"; then
-    echo "::error::jq failed to list the deployables of $label; nothing was built or deployed." >&2
+    echo "::error::jq failed to list the deployables of $label; stopping before any of them is used." >&2
     return 1
   fi
   count=0
@@ -87,7 +93,7 @@ plan_rows() {
     count="${count//[[:space:]]/}"
   fi
   if (( count != expected )); then
-    echo "::error::jq listed $count of $expected deployables of $label; nothing was built or deployed." >&2
+    echo "::error::jq listed $count of $expected deployables of $label; stopping before any of them is used." >&2
     return 1
   fi
   printf '%s\n' "$rows"
@@ -237,6 +243,45 @@ build_static_sites() {
   done 3<<< "$rows"
 }
 
+# Prints the planned output directory of every site, one per line. The list
+# is complete or the function fails, so an archive never omits a planned site.
+static_site_outputs() {
+  require_targets SITES "${SITES:-}" name version project output
+  plan_rows SITES "$SITES" '.[] | [.output] | @tsv'
+}
+
+# Packs the built outputs into the artifact of the build job. The list is read
+# completely before `tar` starts, so a failed listing writes no archive.
+pack_static_sites() {
+  local rows
+  local -a outputs
+  rows="$(static_site_outputs)" || exit 1
+  mapfile -t outputs <<< "$rows"
+  tar -czf "$RUNNER_TEMP/static-sites.tar.gz" -- "${outputs[@]}"
+}
+
+# Unpacks only the planned output directories of the build artifact, outside
+# the checkout, so that the artifact cannot replace a script that the deploy
+# step runs with the deploy secrets.
+unpack_static_sites() {
+  local rows unexpected
+  local sites_root="${SITES_ROOT:?SITES_ROOT is not set}"
+  local -a outputs
+  rows="$(static_site_outputs)" || exit 1
+  mapfile -t outputs <<< "$rows"
+  mkdir -p "$sites_root"
+  tar -xzf "$RUNNER_TEMP/static-sites/static-sites.tar.gz" \
+    -C "$sites_root" --no-same-owner --no-same-permissions -- "${outputs[@]}"
+  # Accept only regular files and directories: Wrangler follows symlinks, so a
+  # link could publish files from outside the build output, and special files
+  # have no place in a site.
+  unexpected="$(find "$sites_root" ! -type f ! -type d -print)"
+  if [[ -n "$unexpected" ]]; then
+    echo "::error::The build output contains entries that are not regular files or directories: ${unexpected//$'\n'/, }"
+    exit 1
+  fi
+}
+
 deploy_static_sites() {
   require_targets SITES "${SITES:-}" name version project output
   echo "## Static sites" >> "$summary"
@@ -267,9 +312,11 @@ deploy_static_sites() {
 case "${1:-}" in
   servers) deploy_servers ;;
   build-static-sites) build_static_sites ;;
+  pack-static-sites) pack_static_sites ;;
+  unpack-static-sites) unpack_static_sites ;;
   static-sites) deploy_static_sites ;;
   *)
-    echo "usage: $0 servers | build-static-sites | static-sites" >&2
+    echo "usage: $0 servers | build-static-sites | pack-static-sites | unpack-static-sites | static-sites" >&2
     exit 2
     ;;
 esac

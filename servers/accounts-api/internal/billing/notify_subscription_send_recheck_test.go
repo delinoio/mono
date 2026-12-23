@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/delinoio/mono/servers/accounts-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/accounts-api/internal/directory"
 )
 
@@ -64,7 +65,10 @@ func TestSubscriptionFailureNoticeRechecksDuringEligibilityRead(t *testing.T) {
 	t.Parallel()
 	for _, change := range []string{"payment completed", "subscription replaced", "unresolved"} {
 		t.Run(change, func(t *testing.T) {
-			f := newFixture(t)
+			// The lock holder and the blocked eligibility read each occupy a
+			// pooled connection while the test reads state and applies the
+			// change on a third.
+			f := newFixtureOn(t, dbtest.NewWithMinPoolConns(t, 3))
 			accountID := f.account()
 			oldSub := f.activate(accountID)
 			const txnID = "txn_recovers_during_eligibility"
@@ -82,7 +86,12 @@ func TestSubscriptionFailureNoticeRechecksDuringEligibilityRead(t *testing.T) {
 				if lookups == 2 {
 					tx, err := f.db.Pool.Begin(waitCtx)
 					if err == nil {
-						_, err = tx.Exec(waitCtx, `LOCK TABLE billing_account_members IN ACCESS EXCLUSIVE MODE`)
+						if _, err = tx.Exec(waitCtx, `LOCK TABLE billing_account_members IN ACCESS EXCLUSIVE MODE`); err != nil {
+							// The parent gets no transaction to roll back,
+							// and the pool close in cleanup waits for every
+							// acquired connection.
+							_ = tx.Rollback(context.Background())
+						}
 					}
 					if err != nil {
 						t.Errorf("hold the members lock: %v", err)
