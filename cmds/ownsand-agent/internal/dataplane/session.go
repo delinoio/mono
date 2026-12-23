@@ -410,7 +410,7 @@ func (s *session) onDataChannel(dc *webrtc.DataChannel) {
 	dc.OnOpen(func() {
 		s.d.logger.Info("data channel open", "session_id", s.id)
 	})
-	dc.OnMessage(func(msg webrtc.DataChannelMessage) { s.onMessage(msg.Data) })
+	dc.OnMessage(s.onMessage)
 	dc.OnClose(func() { s.end(ownsandv1.SessionEndReason_SESSION_END_REASON_UNSPECIFIED) })
 }
 
@@ -433,10 +433,17 @@ func (s *session) touchAfterSend() {
 }
 
 // onMessage reassembles frames; OnMessage callbacks of one channel run in
-// order.
-func (s *session) onMessage(data []byte) {
+// order. The data channel carries binary messages only, so a text message,
+// empty or not, ends the session as a peer failure before it refreshes the
+// activity timestamp or reaches the decoder.
+func (s *session) onMessage(msg webrtc.DataChannelMessage) {
+	if msg.IsString {
+		s.d.logger.Warn("text message on the data channel; closing the session", "session_id", s.id)
+		s.end(ownsandv1.SessionEndReason_SESSION_END_REASON_UNSPECIFIED)
+		return
+	}
 	s.touch()
-	frames, err := s.decoder.Push(data)
+	frames, err := s.decoder.Push(msg.Data)
 	for _, f := range frames {
 		s.onFrame(f)
 	}
