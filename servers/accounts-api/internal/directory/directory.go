@@ -187,11 +187,17 @@ func (l *Logto) token(ctx context.Context) (string, error) {
 func (l *Logto) runRefresh(ctx context.Context, refresh *tokenRefresh) {
 	ctx, cancel := context.WithTimeout(ctx, tokenFetchTimeout)
 	defer cancel()
+	// RFC 6749 section 5.1 measures expires_in from the time that Logto
+	// generates the response, which is after this reading and before the
+	// response arrives. Counting from this reading keeps the deadline
+	// conservative: the delay of the response and of its decoding cannot
+	// extend the reuse of the token beyond the refresh margin.
+	issuedAt := l.cfg.Now()
 	body, err := l.fetchToken(ctx)
 	l.mu.Lock()
 	if err == nil {
 		l.accessToken = body.AccessToken
-		l.expiresAt = l.cfg.Now().Add(time.Duration(body.ExpiresIn) * time.Second)
+		l.expiresAt = issuedAt.Add(time.Duration(body.ExpiresIn) * time.Second)
 	}
 	refresh.token, refresh.err = body.AccessToken, err
 	// Retire the refresh before any lookup can see the new cache entry.

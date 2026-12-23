@@ -4,6 +4,7 @@ package api_test
 
 import (
 	"context"
+	"net/http"
 	"testing"
 	"time"
 
@@ -12,6 +13,8 @@ import (
 
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/servers/accounts-api/internal/api"
+	"github.com/delinoio/mono/servers/accounts-api/internal/paddle"
+	"github.com/delinoio/mono/servers/accounts-api/internal/paddle/paddletest"
 	"github.com/delinoio/mono/servers/accounts-api/internal/testenv"
 )
 
@@ -126,5 +129,79 @@ func TestSubscriptionAuditOrderAfterLockWait(t *testing.T) {
 	}
 	if resumeTime.Before(cancelTime) {
 		t.Fatalf("resume audit time %s is before the cancel audit time %s", resumeTime.UTC(), cancelTime.UTC())
+	}
+}
+
+// TestSubscriptionMutationsShareAuditClockSample checks that the local rows
+// of a new checkout and of a confirmed cancel or resume carry the one clock
+// sample that the audit event carries. The test clock advances on every read,
+// so a second sample inside the billing service would differ.
+func TestSubscriptionMutationsShareAuditClockSample(t *testing.T) {
+	t.Parallel()
+
+	env := testenv.New(t)
+	f := newFixture(t, env)
+	credit := env.Credit(f.Owner.ID)
+
+	auditTime := func(kind api.AuditKind) time.Time {
+		t.Helper()
+		var at time.Time
+		if err := env.DB.Pool.QueryRow(ctx(), `SELECT create_time FROM billing_audit_events
+			WHERE billing_account_id = $1 AND kind = $2`, f.AccountID, kind).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	subscriptionUpdateTime := func() time.Time {
+		t.Helper()
+		var at time.Time
+		if err := env.DB.Pool.QueryRow(ctx(), `SELECT update_time FROM subscriptions
+			WHERE billing_account_id = $1`, f.AccountID).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+
+	started, err := credit.StartSubscription(ctx(), connect.NewRequest(&accountsv1.StartSubscriptionRequest{BillingAccountId: f.AccountID}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	startAudit := auditTime(api.AuditSubscriptionStarted)
+	var checkoutTime time.Time
+	if err := env.DB.Pool.QueryRow(ctx(), `SELECT create_time FROM paddle_checkouts
+		WHERE paddle_transaction_id = $1`, started.Msg.GetPaddleTransactionId()).Scan(&checkoutTime); err != nil {
+		t.Fatal(err)
+	}
+	if !checkoutTime.Equal(startAudit) {
+		t.Fatalf("checkout create_time = %s, audit create_time = %s, want one clock sample", checkoutTime.UTC(), startAudit.UTC())
+	}
+	if got := subscriptionUpdateTime(); !got.Equal(startAudit) {
+		t.Fatalf("subscription update_time after start = %s, audit create_time = %s, want one clock sample", got.UTC(), startAudit.UTC())
+	}
+
+	// Activate the subscription through the payment webhook, as subscribe does.
+	subID := env.Paddle.NewID("sub")
+	end := time.Now().UTC().AddDate(0, 1, 0).Truncate(time.Second)
+	env.Paddle.SetSubscription(paddle.Subscription{ID: subID, Status: paddle.SubscriptionStatusActive,
+		CurrentBillingPeriod: &paddle.Period{StartsAt: end.AddDate(0, -1, 0), EndsAt: end}})
+	if code := env.Webhook(paddle.EventTransactionCompleted, paddletest.Transaction(paddletest.TransactionData{
+		ID: started.Msg.GetPaddleTransactionId(), SubscriptionID: subID, Origin: paddle.OriginWeb,
+		PriceID: testenv.PaddlePriceID, SubtotalCents: 1000, TaxCents: 100, PeriodEnd: end,
+	})); code != http.StatusOK {
+		t.Fatalf("payment webhook status %d", code)
+	}
+
+	if _, err := credit.CancelSubscription(ctx(), connect.NewRequest(&accountsv1.CancelSubscriptionRequest{BillingAccountId: f.AccountID})); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := subscriptionUpdateTime(), auditTime(api.AuditSubscriptionCanceled); !got.Equal(want) {
+		t.Fatalf("subscription update_time after cancel = %s, audit create_time = %s, want one clock sample", got.UTC(), want.UTC())
+	}
+
+	if _, err := credit.ResumeSubscription(ctx(), connect.NewRequest(&accountsv1.ResumeSubscriptionRequest{BillingAccountId: f.AccountID})); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := subscriptionUpdateTime(), auditTime(api.AuditSubscriptionResumed); !got.Equal(want) {
+		t.Fatalf("subscription update_time after resume = %s, audit create_time = %s, want one clock sample", got.UTC(), want.UTC())
 	}
 }

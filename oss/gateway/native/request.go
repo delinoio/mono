@@ -289,7 +289,13 @@ func (q *Request) inspect() error {
 		return ErrInvalid
 	}
 	if raw, ok := fields["model"]; ok {
-		if q.Model != "" || json.Unmarshal(raw, &q.Model) != nil || q.Model == "" {
+		// Gemini routes take the model from the path, and a native
+		// embedContent envelope repeats it.
+		if q.geminiEmbedContent() {
+			if !q.namesPathModel(raw) {
+				return ErrInvalid
+			}
+		} else if q.Model != "" || json.Unmarshal(raw, &q.Model) != nil || q.Model == "" {
 			return ErrInvalid
 		}
 	}
@@ -306,16 +312,24 @@ func (q *Request) inspect() error {
 	if q.validateFields(fields) != nil || uniqueFields(q.Body) != nil {
 		return ErrInvalid
 	}
-	for _, name := range []string{"generationConfig", "generation_config"} {
-		if raw, ok := fields[name]; ok {
-			var conf map[string]json.RawMessage
-			if json.Unmarshal(raw, &conf) != nil {
-				return ErrInvalid
-			}
-			for _, capName := range []string{"maxOutputTokens", "max_output_tokens"} {
-				if cap, ok := conf[capName]; ok {
-					if q.MaxTokens != 0 || json.Unmarshal(cap, &q.MaxTokens) != nil || q.MaxTokens <= 0 {
-						return ErrInvalid
+	// A wrapped countTokens request carries the same settings and tools in
+	// generateContentRequest, which validateFields has already checked.
+	var nested map[string]json.RawMessage
+	if raw, ok := fields["generateContentRequest"]; ok && json.Unmarshal(raw, &nested) != nil {
+		return ErrInvalid
+	}
+	for _, settings := range []map[string]json.RawMessage{fields, nested} {
+		for _, name := range []string{"generationConfig", "generation_config"} {
+			if raw, ok := settings[name]; ok {
+				var conf map[string]json.RawMessage
+				if json.Unmarshal(raw, &conf) != nil {
+					return ErrInvalid
+				}
+				for _, capName := range []string{"maxOutputTokens", "max_output_tokens"} {
+					if cap, ok := conf[capName]; ok {
+						if q.MaxTokens != 0 || json.Unmarshal(cap, &q.MaxTokens) != nil || q.MaxTokens <= 0 {
+							return ErrInvalid
+						}
 					}
 				}
 			}
@@ -327,7 +341,7 @@ func (q *Request) inspect() error {
 	if fields["tools"] != nil && fields["functions"] != nil {
 		return ErrInvalid
 	}
-	q.Tools = fields["tools"] != nil || fields["functions"] != nil || fields["tool_choice"] != nil
+	q.Tools = fields["tools"] != nil || fields["functions"] != nil || fields["tool_choice"] != nil || nested["tools"] != nil
 	q.Structured = fields["response_format"] != nil && !strings.HasPrefix(q.Path, "/v1/audio/") && !strings.HasPrefix(q.Path, "/v1/images/")
 	q.Reasoning = fields["reasoning"] != nil || fields["reasoning_effort"] != nil || fields["thinking"] != nil
 	q.Images = strings.HasPrefix(q.Path, "/v1/images/")
@@ -407,13 +421,11 @@ func (q Request) Resolve(model string) (Request, error) {
 		if !gemini.MatchString(q.Path) {
 			return q, ErrInvalid
 		}
-		if q.geminiBatchEmbed() {
-			body, err := resolveBatchEmbed(q.Body, model)
-			if err != nil {
-				return q, ErrInvalid
-			}
-			q.Body = body
+		body, err := q.resolveGeminiModel(model)
+		if err != nil {
+			return q, ErrInvalid
 		}
+		q.Body = body
 	case q.Method != "POST" || q.ResourceID != "" || q.Path == "/v1/files" || q.Path == "/v1/batches":
 		return q, nil
 	case strings.HasPrefix(strings.ToLower(q.ContentType), "multipart/"):

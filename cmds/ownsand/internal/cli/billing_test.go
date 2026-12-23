@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math/big"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -31,26 +32,38 @@ type fakeBilling struct {
 	f *fakeServer
 }
 
-func callerRole(h interface{ Get(string) string }) string {
+// fixtureAPIKey is the synthetic API key that newRunner configures.
+const fixtureAPIKey = "osk_testkey"
+
+// callerRole maps a recognized fixture credential to its role. ok is false
+// for a missing or unknown Authorization value, which the control plane
+// rejects before it reads any state.
+func callerRole(h interface{ Get(string) string }) (role string, ok bool) {
 	switch h.Get("Authorization") {
 	case "Bearer owner-token":
-		return "owner"
+		return "owner", true
 	case "Bearer admin-token":
-		return "admin"
+		return "admin", true
 	case "Bearer member-token":
-		return "member"
+		return "member", true
+	case "Bearer " + fixtureAPIKey:
+		return "api-key", true
 	}
-	return "api-key"
+	return "", false
 }
 
 func (h *fakeBilling) GetBillingStatus(_ context.Context, r *connect.Request[ownsandv1.GetBillingStatusRequest]) (*connect.Response[ownsandv1.GetBillingStatusResponse], error) {
+	role, ok := callerRole(r.Header())
+	if !ok {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("missing or unrecognized credentials"))
+	}
 	if r.Msg.GetOrganizationId() != h.f.org {
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("organization not found"))
 	}
 	h.f.mu.Lock()
 	defer h.f.mu.Unlock()
 	status := &ownsandv1.GetBillingStatusResponse{Billing: h.f.billing}
-	if callerRole(r.Header()) == "owner" && h.f.billing.GetLinked() && h.f.billingAccountID != "" {
+	if role == "owner" && h.f.billing.GetLinked() && h.f.billingAccountID != "" {
 		status.BillingAccountId = &h.f.billingAccountID
 	}
 	return connect.NewResponse(status), nil
@@ -60,7 +73,11 @@ func (h *fakeBilling) GetBillingUsage(_ context.Context, r *connect.Request[owns
 	if r.Msg.GetOrganizationId() != h.f.org {
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("organization not found"))
 	}
-	if role := callerRole(r.Header()); role != "owner" && role != "admin" {
+	role, ok := callerRole(r.Header())
+	if !ok {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("missing or unrecognized credentials"))
+	}
+	if role != "owner" && role != "admin" {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("owner or admin only"))
 	}
 	h.f.mu.Lock()
@@ -133,19 +150,24 @@ func (r *runner) signInAs(role string) {
 	}
 }
 
+// meterCellGap splits a usage table line into cells. The table pads cells with
+// a gap of at least two spaces, and a cell holds single spaces only.
+var meterCellGap = regexp.MustCompile(`\s{2,}`)
+
 // meterRowMismatch returns why no single stdout line holds the meter label,
-// its quantity and its cost together, or "" when one does. The usage table
-// starts every row with its meter label, so the line that starts with the
-// label is the whole row.
+// its quantity and its cost as complete cells, or "" when one does. The usage
+// table starts every row with its meter label, so the line whose first cell
+// equals the label is the whole row, and its cells must equal the expected
+// values exactly.
 func meterRowMismatch(stdout, label, quantity, cost string) string {
+	want := []string{label, quantity, cost}
 	for _, line := range strings.Split(stdout, "\n") {
-		if !strings.HasPrefix(strings.TrimSpace(line), label) {
+		cells := meterCellGap.Split(strings.TrimSpace(line), -1)
+		if cells[0] != label {
 			continue
 		}
-		for _, want := range []string{quantity, cost} {
-			if !strings.Contains(line, want) {
-				return "row for meter " + label + " misses " + want + ": " + line
-			}
+		if !slices.Equal(cells, want) {
+			return "row for meter " + label + " has cells " + strings.Join(cells, " | ") + ", want " + strings.Join(want, " | ") + ": " + line
 		}
 		return ""
 	}
@@ -183,6 +205,18 @@ func TestMeterRowMismatchRejectsSwappedCosts(t *testing.T) {
 	}
 	if meterRowMismatch(swapped, "R2 storage", "0.25 GiB-months", "$0.0075") == "" {
 		t.Fatal("swapped costs passed the R2 storage row check")
+	}
+	for _, row := range []struct{ name, line string }{
+		{"a longer quantity", "relay egress  11.50 GiB        $0.14"},
+		{"a longer unit", "relay egress  1.50 GiB-months  $0.14"},
+		{"a different number", "relay egress  1.51 GiB        $0.14"},
+		{"a longer cost", "relay egress  1.50 GiB        $0.145"},
+		{"an extra cell", "relay egress  1.50 GiB        $0.14  extra"},
+		{"a longer label", "relay egress total  1.50 GiB  $0.14"},
+	} {
+		if meterRowMismatch(row.line+"\n", "relay egress", "1.50 GiB", "$0.14") == "" {
+			t.Fatalf("%s passed the relay egress row check", row.name)
+		}
 	}
 	if meterRowMismatch("meter  usage  cost\n", "relay egress", "1.50 GiB", "$0.14") == "" {
 		t.Fatal("a missing row passed the row check")
@@ -335,6 +369,27 @@ func TestBillingStatus(t *testing.T) {
 			if err := json.Unmarshal([]byte(res.stdout), &out); err != nil {
 				t.Fatalf("%v: %q", err, res.stdout)
 			}
+			// Decode the status again as raw fields to tell an absent
+			// billing_account_id key from an empty value. Only the linked
+			// organization owner receives it.
+			var statusFields struct {
+				Status map[string]json.RawMessage `json:"status"`
+			}
+			if err := json.Unmarshal([]byte(res.stdout), &statusFields); err != nil {
+				t.Fatalf("%v: %q", err, res.stdout)
+			}
+			rawID, hasID := statusFields.Status["billing_account_id"]
+			if role == "owner" {
+				var gotID string
+				if !hasID {
+					t.Fatalf("owner status misses billing_account_id: %s", res.stdout)
+				}
+				if err := json.Unmarshal(rawID, &gotID); err != nil || gotID != billingAcctID {
+					t.Fatalf("owner status billing_account_id = %s (%v), want %q", rawID, err, billingAcctID)
+				}
+			} else if hasID {
+				t.Fatalf("%s status must not carry billing_account_id, got %s", role, rawID)
+			}
 			if out.Status.Billing.Phase != "BILLING_PHASE_ALLOWED" || !out.Status.Billing.Linked {
 				t.Fatalf("status %+v", out.Status)
 			}
@@ -447,13 +502,28 @@ func TestBillingStatusSuspended(t *testing.T) {
 	if res.code != ExitOK {
 		t.Fatalf("%+v", res)
 	}
-	for _, want := range []string{"status: suspended", "reason: suspended", "suspended since: 2026-11-05T03:04:05Z", "running sandboxes are paused", "https://accounts.delino.io"} {
+	for _, want := range []string{"status: suspended", "reason: suspended", "suspended since: 2026-11-05T03:04:05Z", "pauses its running sandboxes automatically, which can still be pending", "exec and file operations are rejected", "https://accounts.delino.io"} {
 		if !strings.Contains(res.stdout, want) {
 			t.Fatalf("stdout misses %q:\n%s", want, res.stdout)
 		}
 	}
 	// The balance is a whole line, so extra digits fail.
 	assertLine(t, res.stdout, "balance: -$1.23")
+
+	// JSON mode keeps stdout machine-readable and carries the note on stderr.
+	r.f.billing.Linked = true
+	jsonRes := r.run("billing", "status", "--no-color", "--format", "json")
+	if jsonRes.code != ExitOK {
+		t.Fatalf("%+v", jsonRes)
+	}
+	for _, want := range []string{"which can still be pending", "exec and file operations are rejected", "https://accounts.delino.io"} {
+		if !strings.Contains(jsonRes.stderr, want) {
+			t.Fatalf("the JSON mode note on standard error misses %q: %+v", want, jsonRes)
+		}
+	}
+	if strings.Contains(jsonRes.stderr, "are paused") {
+		t.Fatalf("the note must not claim completed pauses: %q", jsonRes.stderr)
+	}
 }
 
 func TestBillingStatusRelink(t *testing.T) {
@@ -616,5 +686,35 @@ func TestBillingAmountFormat(t *testing.T) {
 	}
 	if got := formatDecimal(big.NewRat(1, 1<<40), true); got != "0.00" {
 		t.Errorf("a tiny quantity = %q", got)
+	}
+}
+
+// TestBillingFixtureRejectsUnrecognizedCredentials proves that the fake
+// accepts only recognized credentials, so an API-key case cannot pass when
+// the CLI omits the Authorization header.
+func TestBillingFixtureRejectsUnrecognizedCredentials(t *testing.T) {
+	r := newRunner(t)
+	r.f.billing, r.f.usage = linkedAllowed(), billingUsage()
+	client := ownsandv1connect.NewBillingServiceClient(r.f.srv.Client(), r.f.srv.URL)
+	for _, auth := range []string{"", "Bearer unknown-token", fixtureAPIKey /* no Bearer scheme */} {
+		name := auth
+		if name == "" {
+			name = "missing header"
+		}
+		t.Run(name, func(t *testing.T) {
+			statusReq := connect.NewRequest(&ownsandv1.GetBillingStatusRequest{OrganizationId: r.f.org})
+			usageReq := connect.NewRequest(&ownsandv1.GetBillingUsageRequest{OrganizationId: r.f.org})
+			if auth != "" {
+				statusReq.Header().Set("Authorization", auth)
+				usageReq.Header().Set("Authorization", auth)
+			}
+			_, statusErr := client.GetBillingStatus(context.Background(), statusReq)
+			_, usageErr := client.GetBillingUsage(context.Background(), usageReq)
+			for rpc, err := range map[string]error{"status": statusErr, "usage": usageErr} {
+				if got := connect.CodeOf(err); got != connect.CodeUnauthenticated {
+					t.Fatalf("%s code = %v (%v), want unauthenticated", rpc, got, err)
+				}
+			}
+		})
 	}
 }
