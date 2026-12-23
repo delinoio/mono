@@ -13,7 +13,9 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -723,6 +725,154 @@ func TestPrintSecretWritesSecretWhenStderrFails(t *testing.T) {
 	}
 	if !strings.Contains(errb.String(), "name: ci") || strings.Contains(errb.String(), "osk_secret") {
 		t.Errorf("stderr %q", errb.String())
+	}
+}
+
+// gatedStderr is a standard error writer that blocks every write until the
+// test releases the gate, like a pipe whose reader has stopped reading.
+type gatedStderr struct {
+	gate    chan struct{}
+	entered chan struct{} // closed when the first write starts
+	once    sync.Once
+	mu      sync.Mutex
+	buf     bytes.Buffer
+}
+
+func newGatedStderr() *gatedStderr {
+	return &gatedStderr{gate: make(chan struct{}), entered: make(chan struct{})}
+}
+
+func (g *gatedStderr) Write(p []byte) (int, error) {
+	g.once.Do(func() { close(g.entered) })
+	<-g.gate
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.buf.Write(p)
+}
+
+func (g *gatedStderr) String() string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.buf.String()
+}
+
+// lineSignalWriter records standard output and signals once a complete line
+// has arrived.
+type lineSignalWriter struct {
+	mu   sync.Mutex
+	buf  bytes.Buffer
+	line chan struct{}
+	once sync.Once
+}
+
+func newLineSignalWriter() *lineSignalWriter {
+	return &lineSignalWriter{line: make(chan struct{})}
+}
+
+func (w *lineSignalWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	n, err := w.buf.Write(p)
+	if bytes.HasSuffix(w.buf.Bytes(), []byte("\n")) {
+		w.once.Do(func() { close(w.line) })
+	}
+	return n, err
+}
+
+func (w *lineSignalWriter) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.String()
+}
+
+// TestPrintSecretWritesStdoutBeforeBlockedStderr checks that the one-time
+// secret reaches standard output while the writer of standard error is still
+// blocked, and that standard error then receives only the fields and the
+// warning.
+func TestPrintSecretWritesStdoutBeforeBlockedStderr(t *testing.T) {
+	meta := &ownsandv1.ApiKey{ApiKeyId: "id", Name: "ci"}
+	stdout := newLineSignalWriter()
+	stderr := newGatedStderr()
+	// The cleanup releases the gate if the test fails early, so the goroutine
+	// never stays blocked.
+	var release sync.Once
+	releaseGate := func() { release.Do(func() { close(stderr.gate) }) }
+	t.Cleanup(releaseGate)
+
+	a := &app{env: Env{Stdout: stdout, Stderr: stderr}}
+	done := make(chan error, 1)
+	go func() { done <- a.printSecret(meta, "api_key_secret", "osk_secret") }()
+
+	select {
+	case <-stdout.line:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the secret did not reach standard output while standard error was blocked")
+	}
+	if got := stdout.String(); got != "osk_secret\n" {
+		t.Fatalf("stdout %q", got)
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("printSecret returned %v before the standard error gate was released", err)
+	case <-stderr.entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("printSecret did not start writing to standard error")
+	}
+	if got := stderr.String(); got != "" {
+		t.Fatalf("stderr %q before the gate was released", got)
+	}
+
+	releaseGate()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("err %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("printSecret did not return after the gate was released")
+	}
+	if got := stdout.String(); got != "osk_secret\n" {
+		t.Errorf("stdout after release %q", got)
+	}
+	got := stderr.String()
+	if !strings.Contains(got, "name: ci") || !strings.Contains(got, "The secret is shown once; store it now.") || strings.Contains(got, "osk_secret") {
+		t.Errorf("stderr %q", got)
+	}
+}
+
+// TestSecretCommandWritesStdoutBeforeBlockedStderr runs a secret command with
+// a blocked standard error and checks the exit status after the release.
+func TestSecretCommandWritesStdoutBeforeBlockedStderr(t *testing.T) {
+	r := newRunner(t)
+	stdout := newLineSignalWriter()
+	stderr := newGatedStderr()
+	var release sync.Once
+	releaseGate := func() { release.Do(func() { close(stderr.gate) }) }
+	t.Cleanup(releaseGate)
+
+	done := make(chan int, 1)
+	go func() { done <- r.runWriters(stdout, stderr, "--no-color", "api-key", "create", "--name", "ci") }()
+
+	select {
+	case <-stdout.line:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the secret did not reach standard output while standard error was blocked")
+	}
+	if got := stdout.String(); got != "osk_newsecretvalue\n" {
+		t.Fatalf("stdout %q", got)
+	}
+	releaseGate()
+	select {
+	case code := <-done:
+		if code != ExitOK {
+			t.Fatalf("exit %d, stderr %q", code, stderr.String())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the command did not finish after the gate was released")
+	}
+	got := stderr.String()
+	if !strings.Contains(got, "name: ci") || !strings.Contains(got, "The secret is shown once; store it now.") || strings.Contains(got, "osk_newsecretvalue") {
+		t.Errorf("stderr %q", got)
 	}
 }
 
