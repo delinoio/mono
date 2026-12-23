@@ -23,20 +23,22 @@ import (
 // resourceControlPlane answers every sandbox and snapshot RPC with a
 // successful response. It carries the resource only when empty is false, so a
 // test can compare a response that lacks the resource with one that has it.
+// The response flags are atomic because the handler goroutines of the HTTP
+// server read them while the test goroutine switches the response shape.
 type resourceControlPlane struct {
 	ownsandv1connect.UnimplementedSandboxServiceHandler
 	ownsandv1connect.UnimplementedSnapshotServiceHandler
 	sandboxID   string
 	orgID       string
 	snapshotID  string
-	empty       bool
-	emptyID     bool // CreateSandbox returns a sandbox whose sandbox_id is empty
+	empty       atomic.Bool
+	emptyID     atomic.Bool // CreateSandbox returns a sandbox whose sandbox_id is empty
 	createCalls atomic.Int32
 	getCalls    atomic.Int32
 }
 
 func (f *resourceControlPlane) sandbox(state ownsandv1.SandboxState) *ownsandv1.Sandbox {
-	if f.empty {
+	if f.empty.Load() {
 		return nil
 	}
 	return &ownsandv1.Sandbox{SandboxId: f.sandboxID, OrganizationId: f.orgID, State: state, Labels: map[string]string{"k": "v"}}
@@ -45,7 +47,7 @@ func (f *resourceControlPlane) sandbox(state ownsandv1.SandboxState) *ownsandv1.
 func (f *resourceControlPlane) CreateSandbox(context.Context, *connect.Request[ownsandv1.CreateSandboxRequest]) (*connect.Response[ownsandv1.CreateSandboxResponse], error) {
 	f.createCalls.Add(1)
 	sb := f.sandbox(ownsandv1.SandboxState_SANDBOX_STATE_CREATING)
-	if f.emptyID && sb != nil {
+	if f.emptyID.Load() && sb != nil {
 		sb.SandboxId = ""
 	}
 	return connect.NewResponse(&ownsandv1.CreateSandboxResponse{Sandbox: sb}), nil
@@ -69,7 +71,7 @@ func (f *resourceControlPlane) DeleteSandbox(context.Context, *connect.Request[o
 }
 
 func (f *resourceControlPlane) CreateSnapshot(context.Context, *connect.Request[ownsandv1.CreateSnapshotRequest]) (*connect.Response[ownsandv1.CreateSnapshotResponse], error) {
-	if f.empty {
+	if f.empty.Load() {
 		return connect.NewResponse(&ownsandv1.CreateSnapshotResponse{}), nil
 	}
 	return connect.NewResponse(&ownsandv1.CreateSnapshotResponse{Snapshot: &ownsandv1.Snapshot{SnapshotId: f.snapshotID}}), nil
@@ -79,7 +81,8 @@ func (f *resourceControlPlane) CreateSnapshot(context.Context, *connect.Request[
 // it and the sandbox handle.
 func startResourceControlPlane(t *testing.T, empty bool) (*resourceControlPlane, *Client, *Sandbox) {
 	t.Helper()
-	cp := &resourceControlPlane{sandboxID: mustID(t), orgID: mustID(t), snapshotID: mustID(t), empty: empty}
+	cp := &resourceControlPlane{sandboxID: mustID(t), orgID: mustID(t), snapshotID: mustID(t)}
+	cp.empty.Store(empty)
 	mux := http.NewServeMux()
 	mux.Handle(ownsandv1connect.NewSandboxServiceHandler(cp))
 	mux.Handle(ownsandv1connect.NewSnapshotServiceHandler(cp))
@@ -112,7 +115,7 @@ func TestCreateSandboxEmptySandboxID(t *testing.T) {
 	t.Parallel()
 	t.Run("empty id", func(t *testing.T) {
 		cp, c, _ := startResourceControlPlane(t, false)
-		cp.emptyID = true
+		cp.emptyID.Store(true)
 		sb, err := c.CreateSandbox(context.Background(), validParams())
 		if err == nil {
 			t.Fatal("CreateSandbox accepted a sandbox without a sandbox_id")
@@ -188,7 +191,7 @@ func TestMissingResourceResponses(t *testing.T) {
 			// replies without the resource. Info of a handle that never held a
 			// record is nil, so only a retained record passes the check below.
 			seeded := seedRecord(t, s)
-			cp.empty = true
+			cp.empty.Store(true)
 			_, err := call(t, c, s)
 			if err == nil {
 				t.Fatalf("%s accepted a response without its resource", name)
