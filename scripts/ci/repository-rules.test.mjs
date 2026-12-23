@@ -270,6 +270,33 @@ test("Markdown links must resolve to a file and heading", (t) => {
   ]);
 });
 
+test("colliding Markdown headings keep unique anchors", (t) => {
+  const orders = [
+    [
+      ["Name", "Name", "Name-1"],
+      ["name", "name-1", "name-1-1"],
+    ],
+    [
+      ["Name", "Name-1", "Name"],
+      ["name", "name-1", "name-2"],
+    ],
+  ];
+  for (const [headings, expected] of orders) {
+    const document = headings.map((heading) => `## ${heading}\n`).join("");
+    assert.deepEqual([...markdownAnchors(document)], expected);
+    const links = [...expected, "missing"]
+      .map((anchor) => `[${anchor}](#${anchor})`)
+      .join(" ");
+    const root = fixture(t, { "AGENTS.md": `${document}\n${links}\n` });
+    assert.deepEqual(
+      verifyRepositoryRules(root).map(
+        (problem) => `${problem.rule} ${problem.message}`,
+      ),
+      [`${RuleKind.MarkdownLink} link target #missing has no such heading`],
+    );
+  }
+});
+
 test("malformed percent escapes in Markdown links are reported", (t) => {
   const root = fixture(t, {
     "CLAUDE.md": "x\n",

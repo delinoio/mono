@@ -468,6 +468,7 @@ export function markdownLinks(text) {
 // GitHub heading anchors plus explicit HTML anchors of a document.
 export function markdownAnchors(text) {
   const anchors = new Set();
+  // Every taken heading anchor, with the last number tried for it as a base.
   const counts = new Map();
   const body = text.replace(/```[\s\S]*?```/g, "");
   for (const match of body.matchAll(/^#{1,6}\s+(.*?)\s*#*\s*$/gm)) {
@@ -477,9 +478,16 @@ export function markdownAnchors(text) {
       .replace(/<[^>]+>/g, "")
       .replace(/[^\p{L}\p{N}\s_-]/gu, "")
       .replace(/\s/g, "-");
-    const count = counts.get(slug) ?? 0;
-    counts.set(slug, count + 1);
-    anchors.add(count === 0 ? slug : `${slug}-${count}`);
+    // Number the heading until the anchor is free, as GitHub does: an earlier
+    // heading can already own the slug or one of its numbered variants.
+    let anchor = slug;
+    while (counts.has(anchor)) {
+      const count = counts.get(slug) + 1;
+      counts.set(slug, count);
+      anchor = `${slug}-${count}`;
+    }
+    counts.set(anchor, 0);
+    anchors.add(anchor);
   }
   for (const match of body.matchAll(/<a\s+(?:name|id)="([^"]+)"/g)) {
     anchors.add(match[1]);
