@@ -220,6 +220,100 @@ func TestServicePayloadFixture(t *testing.T) {
 	<-lifetime.C
 }
 
+// TestLauncherReportsPayloadExitedBeforeStopSignal checks that a payload that
+// exited before the console interrupt keeps its own exit code, both while the
+// waiter has not yet returned and after it has returned.
+func TestLauncherReportsPayloadExitedBeforeStopSignal(t *testing.T) {
+	const launcherRole = "ownsand-test-exited-launcher"
+	const payloadRole = "ownsand-test-exited-payload"
+	const payloadCode = 7
+
+	args := flag.Args()
+	if len(args) == 1 && args[0] == payloadRole {
+		os.Exit(payloadCode)
+	}
+	if len(args) != 1 || args[0] != launcherRole {
+		// The launcher frees its console before it attaches to the payload's.
+		// Keep the parent test process attached to its own console.
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		defer cancel()
+		child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestLauncherReportsPayloadExitedBeforeStopSignal$", "--", launcherRole)
+		child.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.DETACHED_PROCESS}
+		if output, err := child.CombinedOutput(); err != nil {
+			t.Fatalf("stop after the payload exited: %v\n%s", err, output)
+		}
+		return
+	}
+
+	for _, tc := range []struct {
+		name string
+		// waiterReturnsFirst orders the waiter's return before the signal
+		// failure. Otherwise the waiter returns only after the launcher handled
+		// the failure. The waiter never returns before the signal call, so the
+		// launcher always takes the stop path.
+		waiterReturnsFirst bool
+	}{
+		{"waiter pending", false},
+		{"waiter returned", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			ops := windowsPayloadProcessOps()
+			ops.start = func(c context.Context, job windows.Handle, exe string, args []string, stderr *os.File) (windows.ProcessInformation, error) {
+				child, err := startPayloadProcess(c, job, exe, args, stderr)
+				if err != nil {
+					return child, err
+				}
+				// Request the stop only after the payload exited.
+				if state, err := windows.WaitForSingleObject(child.Process, 10_000); err != nil || state != windows.WAIT_OBJECT_0 {
+					t.Errorf("wait for the payload fixture: state %#x, error %v", state, err)
+				}
+				cancel()
+				return child, nil
+			}
+			release := make(chan struct{})
+			returned := make(chan struct{})
+			ops.wait = func(process windows.Handle, cancel <-chan struct{}) (uint32, error) {
+				defer close(returned)
+				code, err := waitPayloadProcess(process, cancel)
+				<-release
+				return code, err
+			}
+			signals := 0
+			ops.signal = func(pid uint32) error {
+				if tc.waiterReturnsFirst {
+					close(release)
+					<-returned
+				} else {
+					time.AfterFunc(500*time.Millisecond, func() { close(release) })
+				}
+				signals++
+				if err := stopPayloadConsole(pid); err != nil {
+					return err
+				}
+				// Windows can accept the interrupt for a short time after the
+				// exit. Fail it here so that each run takes the failure branch.
+				return windows.ERROR_ACCESS_DENIED
+			}
+			terminations := 0
+			ops.terminate = func(job windows.Handle, code uint32) error {
+				terminations++
+				return windows.TerminateJobObject(job, code)
+			}
+
+			code, err := runPayloadProcessWith(ctx, os.Args[0],
+				[]string{"-test.run=^TestLauncherReportsPayloadExitedBeforeStopSignal$", "--", payloadRole}, os.Stderr, ops)
+			if signals != 1 {
+				t.Errorf("signal calls = %d, want one", signals)
+			}
+			if code != payloadCode || err != nil || terminations != 0 {
+				t.Fatalf("stop after the payload exited: code %d, error %v, termination calls %d", code, err, terminations)
+			}
+		})
+	}
+}
+
 func waitForPayloadFixture(ctx context.Context, ready string) error {
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()

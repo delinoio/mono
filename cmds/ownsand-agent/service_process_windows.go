@@ -43,9 +43,11 @@ var (
 )
 
 type payloadProcessOps struct {
-	start       func(context.Context, windows.Handle, string, []string, *os.File) (windows.ProcessInformation, error)
-	wait        func(windows.Handle, <-chan struct{}) (uint32, error)
-	signal      func(uint32) error
+	start  func(context.Context, windows.Handle, string, []string, *os.File) (windows.ProcessInformation, error)
+	wait   func(windows.Handle, <-chan struct{}) (uint32, error)
+	signal func(uint32) error
+	// exited reports, without waiting, whether the process already exited.
+	exited      func(windows.Handle) (bool, error)
 	freeConsole func()
 	terminate   func(windows.Handle, uint32) error
 	closeHandle func(windows.Handle) error
@@ -60,6 +62,7 @@ func windowsPayloadProcessOps() payloadProcessOps {
 		start:       startPayloadProcess,
 		wait:        waitPayloadProcess,
 		signal:      stopPayloadConsole,
+		exited:      payloadProcessExited,
 		freeConsole: func() { freePayloadConsole.Call() },
 		terminate:   windows.TerminateJobObject,
 		closeHandle: windows.CloseHandle,
@@ -159,14 +162,23 @@ func runPayloadProcessWith(ctx context.Context, exe string, args []string, stder
 	// Keep the console handler registered while stopping the payload.
 	defer ops.freeConsole()
 	if err := ops.signal(child.ProcessId); err != nil {
-		// The process can exit before AttachConsole. Terminate the job if
-		// the payload has already lost its console and is still running.
-		select {
-		case <-done:
-			return int(code), waitErr
-		default:
-			return forceStop(fmt.Errorf("signal the service payload to stop: %w", err))
+		// The process can exit before AttachConsole. The waiter closes done
+		// only after it observed the exit, so ask the process handle itself.
+		// Terminate the job if the payload is still running.
+		exited, exitedErr := ops.exited(child.Process)
+		if !exited {
+			select {
+			case <-done:
+			default:
+				stopErr := fmt.Errorf("signal the service payload to stop: %w", err)
+				if exitedErr != nil {
+					stopErr = fmt.Errorf("%w: check the service payload exit: %w", stopErr, exitedErr)
+				}
+				return forceStop(stopErr)
+			}
 		}
+		<-done
+		return int(code), waitErr
 	}
 	timer := time.NewTimer(ops.stopTimeout)
 	defer timer.Stop()
@@ -176,6 +188,14 @@ func runPayloadProcessWith(ctx context.Context, exe string, args []string, stder
 	case <-timer.C:
 		return forceStop(fmt.Errorf("the service payload did not stop within %s", ops.stopTimeout))
 	}
+}
+
+func payloadProcessExited(process windows.Handle) (bool, error) {
+	state, err := windows.WaitForSingleObject(process, 0)
+	if err != nil {
+		return false, err
+	}
+	return state == windows.WAIT_OBJECT_0, nil
 }
 
 // payloadExitCodeError reports that the payload exited but its exit code could
