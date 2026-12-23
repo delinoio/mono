@@ -1026,10 +1026,16 @@ func TestInvitationCommitFailureSendsNoEmail(t *testing.T) {
 			t.Fatalf("install the failing trigger: %v", err)
 		}
 	}
+	offset := len(env.Logs.String())
 	_, err := owner.Client.CreateInvitation(ctx(), connect.NewRequest(&accountsv1.CreateInvitationRequest{
 		BillingAccountId: accountID, Email: "rolledback@example.com", Role: roleViewer,
 	}))
 	wantCode(t, err, connect.CodeInternal)
+	// Internal also results from an earlier failing statement, so require the
+	// logged cause to be the trigger that only fires at commit.
+	if logs := env.Logs.String()[offset:]; !internalFailureLogged(logs, "create_invitation", "forced commit failure") {
+		t.Fatalf("the call did not fail on the forced commit failure: %s", logs)
+	}
 	if n := len(env.Email.Messages()); n != 0 {
 		t.Errorf("%d emails after a failed commit, want 0", n)
 	}
@@ -1042,6 +1048,47 @@ func TestInvitationCommitFailureSendsNoEmail(t *testing.T) {
 	// The handler logs the audit event only after the commit succeeds.
 	if n := auditRecordCount(env.Logs.String(), api.AuditInvitationCreated); n != 0 {
 		t.Errorf("%d invitation_created audit log records after a failed commit, want 0", n)
+	}
+}
+
+// internalFailureLogged reports whether logs hold an rpc_internal_error record
+// of operation whose error text contains marker.
+func internalFailureLogged(logs, operation, marker string) bool {
+	for line := range strings.SplitSeq(logs, "\n") {
+		var record map[string]any
+		if json.Unmarshal([]byte(line), &record) != nil {
+			continue
+		}
+		errText, _ := record["error"].(string)
+		if record["msg"] == "rpc_internal_error" && record["operation"] == operation && strings.Contains(errText, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// A failure before the commit must not satisfy the commit-phase assertion.
+func TestInternalFailureLogged(t *testing.T) {
+	t.Parallel()
+	record := func(msg, op, errText string) string {
+		b, _ := json.Marshal(map[string]any{"msg": msg, "operation": op, "error": errText})
+		return string(b) + "\n"
+	}
+	const marker = "forced commit failure"
+	for _, tc := range []struct {
+		name string
+		logs string
+		want bool
+	}{
+		{"matching record", "not json\n" + record("rpc_internal_error", "create_invitation", "ERROR: "+marker), true},
+		{"earlier statement failure", record("rpc_internal_error", "create_invitation", "insert invitation: connection reset"), false},
+		{"other operation", record("rpc_internal_error", "revoke_invitation", marker), false},
+		{"other message", record("billing_audit_event", "create_invitation", marker), false},
+		{"no record", "", false},
+	} {
+		if got := internalFailureLogged(tc.logs, "create_invitation", marker); got != tc.want {
+			t.Errorf("%s: internalFailureLogged = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
 
