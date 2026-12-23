@@ -28,8 +28,9 @@
 # bounded to 25 seconds). The replacement `caddy adapt` check uses the same
 # limit. Each temporary check container has a unique name; the script force-
 # removes that name (never the proxy) after a failed or timed-out check and on
-# exit, because killing the Docker client does not stop the container. Keep any existing container if its settings cannot
-# be read or the pull fails.
+# exit, because killing the Docker client does not stop the container. The exit
+# cleanup tries the same name again when a removal fails. Keep any existing
+# container if its settings cannot be read or the pull fails.
 # When both settings match, start a stopped container or reload a running
 # one. A container reads the current Caddyfile when it starts.
 # Before completing a create or start, or reloading a running container,
@@ -305,15 +306,17 @@ check_container=""
 # to the daemon, so an adapter or validator that outlives the deadline would
 # keep running (and, without a name, could not be found again). Remove the
 # named container after any failed or timed-out check, and on exit. A
-# container that `--rm` already removed is not an error.
+# container that `--rm` already removed is not an error. A failed removal keeps
+# the name, so that the exit cleanup tries the same container once more.
 remove_check_container() {
   local name="$check_container" diagnostic
   [[ -n "$name" ]] || return 0
-  check_container=""
   if ! diagnostic="$(timeout --signal=KILL 25s "${docker_command[@]}" rm --force "$name" 2>&1 > /dev/null)" &&
     [[ "$diagnostic" != *"No such container"* ]]; then
     echo "warning: could not remove the temporary Caddy check container $name: ${diagnostic:-timed out}" >&2
+    return 0
   fi
+  check_container=""
 }
 
 # run_check_container <suffix> <docker run arguments...>
@@ -325,8 +328,9 @@ run_check_container() {
   shift
   check_container="$name"
   timeout --signal=KILL 25s "${docker_command[@]}" run --rm --name "$name" "$@" || status=$?
-  if (( status != 0 )); then remove_check_container; fi
-  check_container=""
+  # A successful run leaves nothing behind (--rm). After a failed one, only the
+  # removal can clear the name.
+  if (( status != 0 )); then remove_check_container; else check_container=""; fi
   return "$status"
 }
 

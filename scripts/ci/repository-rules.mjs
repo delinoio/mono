@@ -19,6 +19,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, readlinkSync } from "node:fs";
 import { join, normalize, posix, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
+import { commentLines } from "./source-comments.mjs";
 import { isWorkspaceCli } from "./workspace-node.mjs";
 
 // Stable identifiers of the rules. A problem names its rule with one of them.
@@ -106,7 +107,7 @@ const SpdxExtensions = new Set([
 // Generated files that carry no header of their own.
 const GeneratedSourcePattern = /(\.pb\.go|\.connect\.go|_pb\.ts)$/;
 
-// Line comments in source code (`//`, `/*`, `*`, `#`) are checked for
+// Comments in source code, on their own line or after code, are checked for
 // Hangul, kana and Han characters. String literals are not checked, because
 // localization fixtures need non-English text.
 const CommentExtensions = new Set([
@@ -125,11 +126,6 @@ const CommentExtensions = new Set([
   ".h",
   ".m",
 ]);
-const CommentLinePattern = /^\s*(\/\/|\/\*|\*|#(?!!))/;
-// In C headers and Objective-C, `#` starts a preprocessor directive and not a
-// comment, so a `#define` can hold a localized string.
-const CPreprocessorExtensions = new Set([".h", ".m"]);
-const CCommentLinePattern = /^\s*(\/\/|\/\*|\*)/;
 const NonEnglishScriptPattern =
   /[\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u;
 
@@ -485,14 +481,26 @@ export function checkMarkdownLinks(repo) {
     for (const target of markdownLinks(repo.read(path))) {
       const hash = target.indexOf("#");
       const file = hash === -1 ? target : target.slice(0, hash);
-      const anchor =
-        hash === -1 ? "" : decodeURIComponent(target.slice(hash + 1));
+      let decodedFile;
+      let anchor;
+      try {
+        decodedFile = decodeURIComponent(file);
+        anchor = hash === -1 ? "" : decodeURIComponent(target.slice(hash + 1));
+      } catch (error) {
+        if (!(error instanceof URIError)) throw error;
+        problems.push(
+          problem(
+            RuleKind.MarkdownLink,
+            path,
+            `link target ${target} has a malformed percent escape; write a literal % as %25`,
+          ),
+        );
+        continue;
+      }
       const resolved =
         file === ""
           ? path
-          : posix.normalize(
-              posix.join(posix.dirname(path), decodeURIComponent(file)),
-            );
+          : posix.normalize(posix.join(posix.dirname(path), decodedFile));
       const exists =
         repo.tracked.has(resolved) ||
         repo.files.some((candidate) =>
@@ -928,24 +936,20 @@ export function checkNonEnglishComments(repo) {
       GeneratedSourcePattern.test(path)
     )
       continue;
-    const commentLine = CPreprocessorExtensions.has(extensionOf(path))
-      ? CCommentLinePattern
-      : CommentLinePattern;
-    repo
-      .read(path)
-      .split("\n")
-      .forEach((line, index) => {
-        if (!commentLine.test(line)) return;
-        if (NonEnglishScriptPattern.test(line.replace(/`[^`]*`/g, ""))) {
-          problems.push(
-            problem(
-              RuleKind.NonEnglishComment,
-              `${path}:${index + 1}`,
-              "write comments in English",
-            ),
-          );
-        }
-      });
+    const text = repo.read(path);
+    // Most files have no such character, so they need no comment scan.
+    if (!NonEnglishScriptPattern.test(text)) continue;
+    for (const [line, comment] of commentLines(text, extensionOf(path))) {
+      if (NonEnglishScriptPattern.test(comment.replace(/`[^`]*`/g, ""))) {
+        problems.push(
+          problem(
+            RuleKind.NonEnglishComment,
+            `${path}:${line}`,
+            "write comments in English",
+          ),
+        );
+      }
+    }
   }
   return problems;
 }
