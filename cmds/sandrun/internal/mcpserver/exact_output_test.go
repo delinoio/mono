@@ -6,12 +6,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
@@ -125,6 +128,54 @@ func TestExactTokenRequiresUnquotedNumber(t *testing.T) {
 	}
 }
 
+// attachWait bounds how long a subtest waits for the synthetic upstream to
+// record an attach request after a successful tool result.
+const attachWait = 5 * time.Second
+
+// attachRequest holds the stdout and stderr offsets of one attach request.
+type attachRequest struct{ stdout, stderr int64 }
+
+// nextAttach returns the next attach request that the synthetic upstream
+// recorded. Its error names the tool call when no request arrives within wait
+// or ctx ends first.
+func nextAttach(ctx context.Context, attached <-chan attachRequest, wait time.Duration, label string) (attachRequest, error) {
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case got := <-attached:
+		return got, nil
+	case <-timer.C:
+		return attachRequest{}, fmt.Errorf("%s did not attach upstream within %s", label, wait)
+	case <-ctx.Done():
+		return attachRequest{}, fmt.Errorf("%s did not attach upstream before the test ended", label)
+	}
+}
+
+// awaitAttach is nextAttach that fails the test on error.
+func awaitAttach(t *testing.T, attached <-chan attachRequest, wait time.Duration, label string) attachRequest {
+	t.Helper()
+	got, err := nextAttach(t.Context(), attached, wait, label)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// TestNextAttachFailsFastWithoutObservation is the control of the bounded
+// wait: a successful tool result without an attach request must fail quickly
+// and name the tool call.
+func TestNextAttachFailsFastWithoutObservation(t *testing.T) {
+	t.Parallel()
+	start := time.Now()
+	_, err := nextAttach(t.Context(), make(chan attachRequest), 10*time.Millisecond, "control exec_output")
+	if err == nil || !strings.Contains(err.Error(), "control exec_output") {
+		t.Fatalf("nextAttach error = %v, want one that names the tool call", err)
+	}
+	if elapsed := time.Since(start); elapsed > attachWait {
+		t.Fatalf("nextAttach took %s, want under %s", elapsed, attachWait)
+	}
+}
+
 // TestExecOutputKeepsExactIntegers checks that the structured content and the
 // text fallback of exec_output keep every byte offset and range exactly,
 // including values above 2^53, as an unquoted JSON number, and that a returned
@@ -137,14 +188,22 @@ func TestExecOutputKeepsExactIntegers(t *testing.T) {
 		headLen  = 2 // Bytes lost before the first kept chunk.
 		chunkLen = 40000
 	)
-	type request struct{ stdout, stderr int64 }
-	attached := make(chan request, 16)
+	attached := make(chan attachRequest, 16)
+	type request = attachRequest
 	_, handler := sandrunv1connect.NewDevSessionServiceHandler(execStreamFixture{
 		attach: func(_ context.Context, req *sandrunv1.AttachDevSessionExecRequest, stream *connect.ServerStream[sandrunv1.AttachDevSessionExecResponse]) error {
 			so, se := req.GetStdoutOffset(), req.GetStderrOffset()
 			attached <- request{so, se}
 			send := func(ev *sandrunv1.DevSessionExecEvent) error {
 				return stream.Send(&sandrunv1.AttachDevSessionExecResponse{Event: ev})
+			}
+			exited := &sandrunv1.DevSessionExecEvent{Event: &sandrunv1.DevSessionExecEvent_Exited{
+				Exited: &sandrunv1.DevSessionExecExited{Status: &sandrunv1.DevSessionExecExited_ExitCode{}},
+			}}
+			// A request at the end of the synthetic output gets no more bytes:
+			// adding the fixed lengths would wrap the int64 offsets of the reply.
+			if so > math.MaxInt64-headLen-chunkLen || se > math.MaxInt64-6 {
+				return send(exited)
 			}
 			// Skip headLen stdout bytes and 3 stderr bytes, then send a chunk
 			// that is longer than the preview, so the result has an omitted range.
@@ -163,9 +222,7 @@ func TestExecOutputKeepsExactIntegers(t *testing.T) {
 			}}); err != nil {
 				return err
 			}
-			return send(&sandrunv1.DevSessionExecEvent{Event: &sandrunv1.DevSessionExecEvent_Exited{
-				Exited: &sandrunv1.DevSessionExecExited{Status: &sandrunv1.DevSessionExecExited_ExitCode{}},
-			}})
+			return send(exited)
 		},
 	})
 	upstream := httptest.NewUnstartedServer(handler)
@@ -224,7 +281,7 @@ func TestExecOutputKeepsExactIntegers(t *testing.T) {
 			if res.IsError {
 				t.Fatalf("exec_output error: %+v", res.Content)
 			}
-			if got := <-attached; got != (request{tc.stdout, tc.stderr}) {
+			if got := awaitAttach(t, attached, attachWait, "first exec_output"); got != (request{tc.stdout, tc.stderr}) {
 				t.Fatalf("Attach offsets = %+v, want %d and %d", got, tc.stdout, tc.stderr)
 			}
 
@@ -277,7 +334,7 @@ func TestExecOutputKeepsExactIntegers(t *testing.T) {
 			if res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "exec_output", Arguments: back}); err != nil || res.IsError {
 				t.Fatalf("exec_output with the returned offsets = %+v, %v", res, err)
 			}
-			if got := <-attached; got != (request{want["next_stdout_offset"], want["next_stderr_offset"]}) {
+			if got := awaitAttach(t, attached, attachWait, "round-trip exec_output"); got != (request{want["next_stdout_offset"], want["next_stderr_offset"]}) {
 				t.Errorf("Attach offsets after the round trip = %+v, want %d and %d", got, want["next_stdout_offset"], want["next_stderr_offset"])
 			}
 		})
