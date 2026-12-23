@@ -1013,6 +1013,13 @@ func TestLoginAndLogoutRejectOperands(t *testing.T) {
 		{"--", "logout", "--format", "json"},
 		{"--", "login", "--help"},
 		{"--", "logout", "--"},
+		// The help alias must not hide an operand.
+		{"login", "--help", "--", "extra"},
+		{"login", "--help", "extra"},
+		{"login", "extra", "--help"},
+		{"logout", "--help", "--", "extra"},
+		{"logout", "--help", "extra"},
+		{"logout", "-h", "--", "extra"},
 	} {
 		res := r.run(args...)
 		cmd := args[0]
@@ -1224,6 +1231,50 @@ func TestMemberAcceptMissingSecretFile(t *testing.T) {
 	}
 	if calls := r.f.callNames(); len(calls) != 0 {
 		t.Errorf("API received calls for a missing secret file: %v", calls)
+	}
+}
+
+// countingReader counts the Read calls that reach standard input.
+type countingReader struct {
+	reads int
+}
+
+func (c *countingReader) Read([]byte) (int, error) {
+	c.reads++
+	return 0, io.EOF
+}
+
+func TestMemberAcceptRejectsEmptySecretFile(t *testing.T) {
+	for _, args := range [][]string{
+		{"--no-color", "member", "accept", "--secret-file="},
+		{"--no-color", "member", "accept", "--secret-file", ""},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			r := newRunner(t)
+			stdin := &countingReader{}
+			var out, errb bytes.Buffer
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			code := Run(ctx, Env{
+				Args:   args,
+				Stdin:  stdin,
+				Stdout: &out,
+				Stderr: &errb,
+				LookupEnv: func(k string) (string, bool) {
+					v, ok := r.env[k]
+					return v, ok
+				},
+			})
+			if code != ExitUsage || out.Len() != 0 || !strings.Contains(errb.String(), "--secret-file") {
+				t.Errorf("want a usage error naming --secret-file, got code %d stdout %q stderr %q", code, out.String(), errb.String())
+			}
+			if stdin.reads != 0 {
+				t.Errorf("want zero standard input reads, got %d", stdin.reads)
+			}
+			if calls := r.f.callNames(); len(calls) != 0 {
+				t.Errorf("API received calls for an empty secret file path: %v", calls)
+			}
+		})
 	}
 }
 
@@ -1665,6 +1716,21 @@ func TestFileReadInvalidGuestPathBeforeSettingUpDestination(t *testing.T) {
 	}
 }
 
+// TestFileReadShortStdoutWriteExitsWithError checks that a stdout that
+// accepts fewer bytes than offered, without an error, fails the raw output.
+func TestFileReadShortStdoutWriteExitsWithError(t *testing.T) {
+	r := newRunner(t)
+	r.f.files["/tmp/x"] = []byte("file contents")
+	stdout := outputWriterFunc(func(p []byte) (int, error) { return len(p) - 1, nil })
+	var stderr bytes.Buffer
+	if code := r.runWriters(stdout, &stderr, "file", "read", r.f.sb, "/tmp/x"); code != ExitError {
+		t.Errorf("exit %d, want %d", code, ExitError)
+	}
+	if got := stderr.String(); !strings.Contains(got, io.ErrShortWrite.Error()) {
+		t.Errorf("stderr %q, want the short write error", got)
+	}
+}
+
 // TestFileGuestPathValidatedBeforeCredentials checks that file read and file
 // write reject a relative guest path with the same usage error whether or not
 // credentials exist, and before any API call or local file access.
@@ -1698,6 +1764,54 @@ func TestFileGuestPathValidatedBeforeCredentials(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// TestFileEmptyTransferPathIsUsageError checks that an explicitly empty --to or
+// --from is a usage error before any credential load, API call or stream I/O,
+// and that omitting the flag still selects the standard stream.
+func TestFileEmptyTransferPathIsUsageError(t *testing.T) {
+	for _, withCredentials := range []bool{true, false} {
+		for _, tc := range []struct {
+			cmd, flag string
+			args      func(sb, flagArg string) []string
+		}{
+			{"read", "--to", func(sb, a string) []string { return []string{"file", "read", sb, "/tmp/x", a} }},
+			{"write", "--from", func(sb, a string) []string { return []string{"file", "write", sb, "/tmp/x", a} }},
+		} {
+			for _, split := range []bool{false, true} {
+				r := newRunner(t)
+				if !withCredentials {
+					delete(r.env, ownsand.EnvAPIKey)
+					delete(r.env, ownsand.EnvOrganization)
+				}
+				r.f.files["/tmp/x"] = []byte("secret contents")
+				r.stdin = "data"
+				args := tc.args(r.f.sb, tc.flag+"=")
+				if split {
+					args = append(tc.args(r.f.sb, tc.flag), "")
+				}
+				res := r.run(append([]string{"--no-color"}, args...)...)
+				if res.code != ExitUsage || res.stdout != "" || !strings.Contains(res.stderr, tc.flag+" must not be empty") {
+					t.Errorf("%s %v credentials=%v: got %+v", tc.cmd, args, withCredentials, res)
+				}
+				if calls := r.f.callNames(); len(calls) != 0 {
+					t.Errorf("%s %v: API received calls: %v", tc.cmd, args, calls)
+				}
+			}
+		}
+	}
+	r := newRunner(t)
+	r.f.files["/tmp/x"] = []byte("from omitted")
+	if res := r.run("file", "read", r.f.sb, "/tmp/x"); res.code != ExitOK || res.stdout != "from omitted" {
+		t.Errorf("omitted --to must write to stdout: %+v", res)
+	}
+	r.stdin = "from stdin"
+	if res := r.run("file", "write", r.f.sb, "/tmp/y"); res.code != ExitOK {
+		t.Errorf("omitted --from must read stdin: %+v", res)
+	}
+	if got := string(r.f.files["/tmp/y"]); got != "from stdin" {
+		t.Errorf("uploaded %q, want stdin contents", got)
 	}
 }
 

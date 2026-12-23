@@ -13,14 +13,17 @@ export interface DataChannelLike {
   binaryType: string;
   readonly bufferedAmount: number;
   bufferedAmountLowThreshold: number;
-  send(data: Uint8Array): void;
+  send(data: Uint8Array<ArrayBuffer>): void;
   close(): void;
   addEventListener(type: string, listener: (event: unknown) => void): void;
   removeEventListener(type: string, listener: (event: unknown) => void): void;
 }
 
+/** The W3C `RTCSdpType` values. */
+export type SdpTypeLike = "answer" | "offer" | "pranswer" | "rollback";
+
 export interface SessionDescriptionLike {
-  type: string;
+  type: SdpTypeLike;
   sdp?: string;
 }
 

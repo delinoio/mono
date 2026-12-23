@@ -51,6 +51,9 @@ type fakeServer struct {
 	// labels are the labels of the sandbox that GetSandbox and ListSandboxes
 	// return; a test sets them before it runs a command.
 	labels map[string]string
+	// listDeviceID is the device ID that ListSandboxes returns for its
+	// sandbox; a test sets it to put a value in a rendered list column.
+	listDeviceID string
 	// nextPageToken overrides the default list token when set before a command.
 	nextPageToken string
 	mu            sync.Mutex
@@ -358,7 +361,7 @@ func (h *fakeSandbox) ListSandboxes(_ context.Context, r *connect.Request[ownsan
 	h.f.listSandboxRequests = append(h.f.listSandboxRequests, proto.Clone(r.Msg).(*ownsandv1.ListSandboxesRequest))
 	h.f.mu.Unlock()
 	return connect.NewResponse(&ownsandv1.ListSandboxesResponse{
-		Sandboxes:     []*ownsandv1.Sandbox{{SandboxId: h.f.sb, OrganizationId: r.Msg.GetOrganizationId(), State: ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, CreateTime: timestamppb.Now(), Labels: h.f.labels}},
+		Sandboxes:     []*ownsandv1.Sandbox{{SandboxId: h.f.sb, OrganizationId: r.Msg.GetOrganizationId(), State: ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, DeviceId: h.f.listDeviceID, CreateTime: timestamppb.Now(), Labels: h.f.labels}},
 		NextPageToken: cmp.Or(h.f.nextPageToken, "next"),
 	}), nil
 }

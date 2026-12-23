@@ -32,26 +32,38 @@ type fakeBilling struct {
 	f *fakeServer
 }
 
-func callerRole(h interface{ Get(string) string }) string {
+// fixtureAPIKey is the synthetic API key that newRunner configures.
+const fixtureAPIKey = "osk_testkey"
+
+// callerRole maps a recognized fixture credential to its role. ok is false
+// for a missing or unknown Authorization value, which the control plane
+// rejects before it reads any state.
+func callerRole(h interface{ Get(string) string }) (role string, ok bool) {
 	switch h.Get("Authorization") {
 	case "Bearer owner-token":
-		return "owner"
+		return "owner", true
 	case "Bearer admin-token":
-		return "admin"
+		return "admin", true
 	case "Bearer member-token":
-		return "member"
+		return "member", true
+	case "Bearer " + fixtureAPIKey:
+		return "api-key", true
 	}
-	return "api-key"
+	return "", false
 }
 
 func (h *fakeBilling) GetBillingStatus(_ context.Context, r *connect.Request[ownsandv1.GetBillingStatusRequest]) (*connect.Response[ownsandv1.GetBillingStatusResponse], error) {
+	role, ok := callerRole(r.Header())
+	if !ok {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("missing or unrecognized credentials"))
+	}
 	if r.Msg.GetOrganizationId() != h.f.org {
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("organization not found"))
 	}
 	h.f.mu.Lock()
 	defer h.f.mu.Unlock()
 	status := &ownsandv1.GetBillingStatusResponse{Billing: h.f.billing}
-	if callerRole(r.Header()) == "owner" && h.f.billing.GetLinked() && h.f.billingAccountID != "" {
+	if role == "owner" && h.f.billing.GetLinked() && h.f.billingAccountID != "" {
 		status.BillingAccountId = &h.f.billingAccountID
 	}
 	return connect.NewResponse(status), nil
@@ -61,7 +73,11 @@ func (h *fakeBilling) GetBillingUsage(_ context.Context, r *connect.Request[owns
 	if r.Msg.GetOrganizationId() != h.f.org {
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("organization not found"))
 	}
-	if role := callerRole(r.Header()); role != "owner" && role != "admin" {
+	role, ok := callerRole(r.Header())
+	if !ok {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("missing or unrecognized credentials"))
+	}
+	if role != "owner" && role != "admin" {
 		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("owner or admin only"))
 	}
 	h.f.mu.Lock()
@@ -73,13 +89,28 @@ func (h *fakeBilling) GetBillingUsage(_ context.Context, r *connect.Request[owns
 }
 
 const (
-	billingMsg = "the organization is suspended because of non-payment; manage billing at https://accounts.delino.io"
 	relinkNote = "The billing account changed during the read. Rerun this command to refresh the result."
 )
 
+// billingMsgFor returns a synthetic server message for a billing reason. The
+// three messages differ, so a CLI that replaces the server message with a
+// shared text fails the tests that compare against this one.
+func billingMsgFor(reason ownsandv1.BillingReason) string {
+	switch reason {
+	case ownsandv1.BillingReason_BILLING_REASON_ACCOUNT_REQUIRED:
+		return "billing account required: the organization owner links one in the organization settings; manage billing at https://accounts.delino.io"
+	case ownsandv1.BillingReason_BILLING_REASON_BLOCKED:
+		return "billing blocked: the linked billing account has no active subscription; manage billing at https://accounts.delino.io"
+	case ownsandv1.BillingReason_BILLING_REASON_SUSPENDED:
+		return "billing suspended: non-payment continued, so the data path is blocked; manage billing at https://accounts.delino.io"
+	}
+	panic("billingMsgFor: unexpected billing reason " + reason.String())
+}
+
 func cliBillingErr(reason ownsandv1.BillingReason) error {
-	err := connect.NewError(connect.CodeResourceExhausted, errors.New(billingMsg))
-	d, derr := connect.NewErrorDetail(&ownsandv1.ErrorDetail{Code: ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, Message: billingMsg, BillingReason: reason})
+	msg := billingMsgFor(reason)
+	err := connect.NewError(connect.CodeResourceExhausted, errors.New(msg))
+	d, derr := connect.NewErrorDetail(&ownsandv1.ErrorDetail{Code: ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, Message: msg, BillingReason: reason})
 	if derr != nil {
 		panic(derr)
 	}
@@ -486,13 +517,28 @@ func TestBillingStatusSuspended(t *testing.T) {
 	if res.code != ExitOK {
 		t.Fatalf("%+v", res)
 	}
-	for _, want := range []string{"status: suspended", "reason: suspended", "suspended since: 2026-11-05T03:04:05Z", "running sandboxes are paused", "https://accounts.delino.io"} {
+	for _, want := range []string{"status: suspended", "reason: suspended", "suspended since: 2026-11-05T03:04:05Z", "pauses its running sandboxes automatically, which can still be pending", "exec and file operations are rejected", "https://accounts.delino.io"} {
 		if !strings.Contains(res.stdout, want) {
 			t.Fatalf("stdout misses %q:\n%s", want, res.stdout)
 		}
 	}
 	// The balance is a whole line, so extra digits fail.
 	assertLine(t, res.stdout, "balance: -$1.23")
+
+	// JSON mode keeps stdout machine-readable and carries the note on stderr.
+	r.f.billing.Linked = true
+	jsonRes := r.run("billing", "status", "--no-color", "--format", "json")
+	if jsonRes.code != ExitOK {
+		t.Fatalf("%+v", jsonRes)
+	}
+	for _, want := range []string{"which can still be pending", "exec and file operations are rejected", "https://accounts.delino.io"} {
+		if !strings.Contains(jsonRes.stderr, want) {
+			t.Fatalf("the JSON mode note on standard error misses %q: %+v", want, jsonRes)
+		}
+	}
+	if strings.Contains(jsonRes.stderr, "are paused") {
+		t.Fatalf("the note must not claim completed pauses: %q", jsonRes.stderr)
+	}
 }
 
 func TestBillingStatusRelink(t *testing.T) {
@@ -577,6 +623,7 @@ func TestBillingRejectedCommands(t *testing.T) {
 		t.Run(reason.String(), func(t *testing.T) {
 			r := newRunner(t)
 			r.f.reject = cliBillingErr(reason)
+			billingMsg := billingMsgFor(reason)
 
 			res := r.run("sandbox", "create", "--image", "linux", "--idle-ttl", "10m", "--max-ttl", "1h", "--vcpu", "1", "--memory", "512", "--disk", "5")
 			if res.code != ExitError || !strings.Contains(res.stderr, "billing: "+billingMsg) || res.stdout != "" {
@@ -655,5 +702,35 @@ func TestBillingAmountFormat(t *testing.T) {
 	}
 	if got := formatDecimal(big.NewRat(1, 1<<40), true); got != "0.00" {
 		t.Errorf("a tiny quantity = %q", got)
+	}
+}
+
+// TestBillingFixtureRejectsUnrecognizedCredentials proves that the fake
+// accepts only recognized credentials, so an API-key case cannot pass when
+// the CLI omits the Authorization header.
+func TestBillingFixtureRejectsUnrecognizedCredentials(t *testing.T) {
+	r := newRunner(t)
+	r.f.billing, r.f.usage = linkedAllowed(), billingUsage()
+	client := ownsandv1connect.NewBillingServiceClient(r.f.srv.Client(), r.f.srv.URL)
+	for _, auth := range []string{"", "Bearer unknown-token", fixtureAPIKey /* no Bearer scheme */} {
+		name := auth
+		if name == "" {
+			name = "missing header"
+		}
+		t.Run(name, func(t *testing.T) {
+			statusReq := connect.NewRequest(&ownsandv1.GetBillingStatusRequest{OrganizationId: r.f.org})
+			usageReq := connect.NewRequest(&ownsandv1.GetBillingUsageRequest{OrganizationId: r.f.org})
+			if auth != "" {
+				statusReq.Header().Set("Authorization", auth)
+				usageReq.Header().Set("Authorization", auth)
+			}
+			_, statusErr := client.GetBillingStatus(context.Background(), statusReq)
+			_, usageErr := client.GetBillingUsage(context.Background(), usageReq)
+			for rpc, err := range map[string]error{"status": statusErr, "usage": usageErr} {
+				if got := connect.CodeOf(err); got != connect.CodeUnauthenticated {
+					t.Fatalf("%s code = %v (%v), want unauthenticated", rpc, got, err)
+				}
+			}
+		})
 	}
 }

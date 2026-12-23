@@ -129,12 +129,12 @@ func TestCreateRunnerProfileDefaultPriority(t *testing.T) {
 		priority sandrunv1.Priority
 		want     sandrunv1.Priority
 	}{
-		{"github job default", job, unset, high},
-		{"dev session default", dev, unset, normal},
-		{"agent session default", agent, unset, normal},
-		{"explicit low github job", job, low, low},
-		{"explicit high dev session", dev, high, high},
-		{"explicit normal github job", job, normal, normal},
+		{"github-job-default", job, unset, high},
+		{"dev-session-default", dev, unset, normal},
+		{"agent-session-default", agent, unset, normal},
+		{"explicit-low-github-job", job, low, low},
+		{"explicit-high-dev-session", dev, high, high},
+		{"explicit-normal-github-job", job, normal, normal},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			created := create(t, tc.name, tc.kind, tc.priority)
@@ -160,7 +160,7 @@ func TestCreateRunnerProfileDefaultPriority(t *testing.T) {
 		for _, p := range []struct {
 			name     string
 			priority sandrunv1.Priority
-		}{{"projected default", unset}, {"projected high", high}} {
+		}{{"projected-default", unset}, {"projected-high", high}} {
 			profile := create(t, p.name, devKind, p.priority)
 			res, err := devClient.CreateDevSession(t.Context(), listTestRequest(&sandrunv1.CreateDevSessionRequest{
 				OrganizationId: org, RunnerProfileId: profile.GetRunnerProfileId(),

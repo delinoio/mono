@@ -172,6 +172,13 @@ type app struct {
 	// " <device-id>". The command sets it before it parses its flags, so the
 	// implicit help of the flag set can show it after "[flags]".
 	operands string
+	// helpOperandsInvalid makes the implicit help of the running command a
+	// usage error when an operand accompanies the help alias. Only commands
+	// that take no operands set it (login and logout), through
+	// noOperands; the help of every other command ignores the operands it
+	// does not parse, as before. Removal condition: none; it is part of the
+	// operand contract of those commands.
+	helpOperandsInvalid bool
 	// ctx is the context of the invocation that a.run received. Client
 	// setup is synchronous and has no context parameter, so it reads the
 	// invocation context here to keep the first credential read cancelable.
@@ -222,14 +229,57 @@ func Run(ctx context.Context, env Env) int {
 		}
 		return ee.code
 	}
-	var ce *connect.Error
-	if ctx.Err() == context.Canceled && errors.As(err, &ce) &&
-		ce.Code() == connect.CodeCanceled && !connect.IsWireError(ce) && errors.Is(ce, context.Canceled) {
+	if isLocalInterrupt(ctx, err) {
 		a.errorf("interrupted")
 		return ExitInterrupted
 	}
 	a.errorf("%s", describeError(err))
 	return ExitError
+}
+
+// isLocalInterrupt reports whether err ends the invocation because the caller
+// canceled ctx. It accepts the cancellation of an API request (a connect.Error
+// of the client) and the cancellation that the Logto token source returns
+// before any request starts (errTokenSourceCanceled). It rejects a
+// cancellation that the server reports (a wire error) and any error while ctx
+// is not canceled, so a server cancellation, an expired deadline and a
+// credential failure keep their diagnostics.
+func isLocalInterrupt(ctx context.Context, err error) bool {
+	if ctx.Err() != context.Canceled {
+		return false
+	}
+	var tc *errTokenSourceCanceled
+	if errors.As(err, &tc) && errors.Is(tc, context.Canceled) {
+		return true
+	}
+	var ce *connect.Error
+	return errors.As(err, &ce) && ce.Code() == connect.CodeCanceled && !connect.IsWireError(ce) && errors.Is(ce, context.Canceled)
+}
+
+// errTokenSourceCanceled marks a cancellation that the Logto token source
+// returned while it refreshed the access token for an API request. The SDK
+// wraps the source error in a plain error and returns it before it sends the
+// request, so the error is not a connect.Error. The marker lets Run report
+// the caller's interrupt with the interrupt status. It does not mark the
+// cancellation of the first credential read in sdk, which keeps its status.
+type errTokenSourceCanceled struct {
+	cause error
+}
+
+func (e *errTokenSourceCanceled) Error() string { return e.cause.Error() }
+
+func (e *errTokenSourceCanceled) Unwrap() error { return e.cause }
+
+// markTokenSourceCancellation wraps src so that a cancellation it returns
+// carries errTokenSourceCanceled.
+func markTokenSourceCancellation(src ownsand.TokenSource) ownsand.TokenSource {
+	return func(ctx context.Context) (string, error) {
+		tok, err := src(ctx)
+		if err != nil && errors.Is(err, context.Canceled) {
+			return "", &errTokenSourceCanceled{cause: err}
+		}
+		return tok, err
+	}
 }
 
 // describeError formats an error for standard error.
@@ -360,6 +410,12 @@ func (a *app) parseUntil(fs *flag.FlagSet, args []string, stopAfter int) ([]stri
 		return nil, false, errFlagsValidated
 	}
 	if helpRequested {
+		// A command without operands validates them before it prints the
+		// help, so `login --help -- extra` is a usage error, as `login extra`
+		// is, and not a successful help.
+		if a.helpOperandsInvalid && len(positional) > 0 {
+			return nil, false, usageErr("usage: ownsand %s [flags]%s", fs.Name(), a.operands)
+		}
 		// A failed write of the help (a full disk or a closed pipe) exits
 		// with 1 and the write error, as a failed result does.
 		if werr := a.printFlags(fs); werr != nil {
@@ -771,11 +827,17 @@ func (a *app) sdk() (*ownsand.Client, error) {
 		if err != nil {
 			return nil, err
 		}
-		opts.TokenSource = src
+		opts.TokenSource = markTokenSourceCancellation(src)
 		a.logger.Debug("ownsand credential selected", "kind", "logto")
 	}
 	c, err := ownsand.New(opts)
 	if err != nil {
+		// An API origin that the user supplied with --api-url or
+		// OWNSAND_API_URL and that the SDK rejects is a usage error. Other
+		// construction errors keep the operational exit status.
+		if errors.Is(err, ownsand.ErrInvalidBaseURL) {
+			return nil, usageErr("%v", err)
+		}
 		return nil, err
 	}
 	a.client = c

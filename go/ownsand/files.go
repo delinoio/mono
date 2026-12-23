@@ -272,6 +272,11 @@ func (op *readOp) handleEvent(ev *ownsandv1.FileReadEvent, at *readAttempt) bool
 		}
 		chunk := data[op.next-off:]
 		n, err := op.w.Write(chunk)
+		if err == nil && n < len(chunk) {
+			// An io.Writer must return an error for a short write. Report
+			// io.ErrShortWrite so dropped bytes cannot pass the size check.
+			err = io.ErrShortWrite
+		}
 		if err != nil {
 			// The writer accepted n bytes before it failed: count them, so
 			// the returned size matches the bytes that the caller holds.

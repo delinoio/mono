@@ -398,11 +398,11 @@ func (a *app) sandboxExec(ctx context.Context, name string, args []string) error
 		}
 		switch ev.Kind {
 		case ownsand.ExecEventStdout:
-			if _, err := stdout.Write(ev.Data); err != nil {
+			if err := writeAll(stdout, ev.Data); err != nil {
 				return execWriteError(err)
 			}
 		case ownsand.ExecEventStderr:
-			if _, err := stderr.Write(ev.Data); err != nil {
+			if err := writeAll(stderr, ev.Data); err != nil {
 				return execWriteError(err)
 			}
 		case ownsand.ExecEventOutputTruncated:
@@ -671,6 +671,25 @@ func (a *app) jsonResult(res *ownsand.ExecResult) execJSONEvent {
 
 // ---- file ----
 
+// rejectEmptyFlag returns a usage error when the flag was set explicitly with
+// an empty value. The flag's default is also "", so only presence tells an
+// explicit empty value from an omitted flag.
+func rejectEmptyFlag(fs *flag.FlagSet, name, value string) error {
+	if value != "" {
+		return nil
+	}
+	set := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == name {
+			set = true
+		}
+	})
+	if set {
+		return usageErr("--%s must not be empty", name)
+	}
+	return nil
+}
+
 func (a *app) fileRead(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
 	to := fs.String("to", "", "write the contents to this local path (default: standard output)")
@@ -684,6 +703,11 @@ func (a *app) fileRead(ctx context.Context, name string, args []string) error {
 	// Validate the guest path before loading credentials or touching local files.
 	if err := validate.GuestPath(rest[1]); err != nil {
 		return usageErr("%v", err)
+	}
+	// An explicitly empty --to must not fall back to the standard stream
+	// that an omitted flag selects, so check presence, not only the value.
+	if err := rejectEmptyFlag(fs, "to", *to); err != nil {
+		return err
 	}
 	org, err := a.orgSetup()
 	if err != nil {
@@ -974,6 +998,11 @@ func (a *app) fileWrite(ctx context.Context, name string, args []string) error {
 	// Validate the guest path before loading credentials or touching local files.
 	if err := validate.GuestPath(rest[1]); err != nil {
 		return usageErr("%v", err)
+	}
+	// An explicitly empty --from must not fall back to the standard stream
+	// that an omitted flag selects, so check presence, not only the value.
+	if err := rejectEmptyFlag(fs, "from", *from); err != nil {
+		return err
 	}
 	m, err := strconv.ParseUint(*mode, 8, 32)
 	// The SDK treats a zero mode as "use 0644", so --mode 0 would silently

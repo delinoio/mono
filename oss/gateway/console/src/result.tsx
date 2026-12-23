@@ -29,15 +29,23 @@ export interface RunTimelineItem {
   At: string;
   DurationMS: number;
   RequestID?: string;
-  Name?: string;
-  Outcome?: string;
+}
+
+export interface RunToolCall {
+  RunID: string;
+  RequestID: string;
+  CallID: string;
+  Name: string;
   Rule?: string;
+  Outcome: "success" | "failed" | "blocked";
+  DurationMS: number;
+  At: string;
 }
 
 export interface RunTrace {
   Runs: RunRecord[];
   Timeline?: RunTimelineItem[];
-  Tools?: unknown;
+  Tools?: RunToolCall[] | null;
   Usage?: unknown;
 }
 

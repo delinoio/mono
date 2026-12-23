@@ -65,8 +65,11 @@ type QueueEvent struct {
 // WatchQueue streams the request and runner changes of an organization to
 // handle until ctx ends, handle returns an error, or the watch gets a
 // terminal error such as a [CredentialError] or permission_denied. If ctx has
-// ended before a stream opens, it returns ctx.Err() without calling the token
-// source, sending a request or invoking handle. It reconnects after transient errors and normal stream ends. It reports a
+// ended, or its absolute deadline has passed before the context reports it,
+// before a stream opens (the first one or a reconnect), it returns ctx.Err() or
+// [context.DeadlineExceeded] without calling the token source, sending a
+// request or invoking handle. It reconnects after transient errors and normal
+// stream ends. It reports a
 // QueueEventGap before each reconnect and uses exponential backoff from
 // 1 second to 30 seconds. The backoff resets after a stream delivers its
 // snapshot. After each successful receive, WatchQueue checks ctx before
@@ -129,9 +132,9 @@ func (e *handlerError) Unwrap() error { return e.err }
 // watchOnce runs one WatchQueue stream. healthy reports that the stream
 // delivered its snapshot.
 func (c *Client) watchOnce(ctx context.Context, organizationID string, handle func(QueueEvent) error) (healthy bool, _ error) {
-	// Check before opening the stream so an already-ended context neither calls
-	// the token source nor sends a request.
-	if err := ctx.Err(); err != nil {
+	// Check before opening the stream so an already-ended context or an elapsed
+	// deadline neither calls the token source nor sends a request.
+	if err := contextEnded(ctx); err != nil {
 		return false, err
 	}
 	streamCtx, cancel := context.WithCancel(ctx)
