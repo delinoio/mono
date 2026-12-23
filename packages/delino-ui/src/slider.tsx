@@ -10,6 +10,7 @@ import {
 } from "@ui-sdk/react/slider";
 import * as React from "react";
 import { mergeClassName } from "./class-name.ts";
+import { keepRenderName } from "./render-accessible-name.ts";
 
 export type SliderProps = Omit<
   React.ComponentProps<typeof SliderRoot>,
@@ -82,6 +83,7 @@ export function Slider({
   onValueChange,
   "aria-label": ariaLabel,
   "aria-labelledby": ariaLabelledBy,
+  render,
   ...props
 }: SliderProps) {
   const valueIsEmpty = thumbCount(valueProp) === 0;
@@ -173,6 +175,8 @@ export function Slider({
     const thumbLabel = thumbLabels?.[index];
     return typeof thumbLabel === "string" && thumbLabel.trim() !== "";
   };
+  const usesVisibleLabel =
+    isRange && !ariaLabelledBy?.trim() && !ariaLabel?.trim();
   const hasDescription =
     description !== undefined &&
     description !== null &&
@@ -217,6 +221,7 @@ export function Slider({
                 : labelId
             : ariaLabelledBy
         }
+        render={usesVisibleLabel ? keepRenderName(render, labelId) : render}
         {...props}
       >
         {(state) => {

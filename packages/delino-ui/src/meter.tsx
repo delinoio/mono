@@ -8,6 +8,7 @@ import {
 } from "@ui-sdk/react/meter";
 import * as React from "react";
 import { mergeClassName } from "./class-name.ts";
+import { keepRenderName } from "./render-accessible-name.ts";
 
 export type MeterProps = Omit<
   React.ComponentProps<typeof MeterRoot>,
@@ -30,6 +31,7 @@ export function Meter({
   className,
   "aria-label": ariaLabel,
   "aria-labelledby": ariaLabelledBy,
+  render,
   ...props
 }: MeterProps) {
   // The UI SDK registers the Meter label after mount. Supply its ID on the
@@ -38,11 +40,13 @@ export function Meter({
   // overrides when the SDK names the bar correctly in both cases.
   const labelId = React.useId();
   const callerLabelledBy = ariaLabelledBy?.trim() ? ariaLabelledBy : undefined;
+  const usesVisibleLabel = !callerLabelledBy && !ariaLabel?.trim();
   return (
     <MeterRoot
       className={mergeClassName("dui-progress", className)}
       aria-label={ariaLabel}
       aria-labelledby={callerLabelledBy ?? (ariaLabel?.trim() ? "" : labelId)}
+      render={usesVisibleLabel ? keepRenderName(render, labelId) : render}
       {...props}
     >
       <div className="dui-progress-header">
