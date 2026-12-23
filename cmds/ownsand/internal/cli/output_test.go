@@ -23,6 +23,26 @@ import (
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 )
 
+// hasRecordLine reports whether out holds want as one complete line, so a
+// line with an extra prefix or suffix does not match.
+func hasRecordLine(out, want string) bool {
+	return slices.Contains(strings.Split(out, "\n"), want)
+}
+
+// TestHasRecordLineRejectsPartialLines checks that the line helper anchors
+// both ends of a record line.
+func TestHasRecordLineRejectsPartialLines(t *testing.T) {
+	const out = "xvcpu_count: 3\nmemory_mib: 40\n"
+	for _, want := range []string{"vcpu_count: 3", "memory_mib: 4"} {
+		if hasRecordLine(out, want) {
+			t.Errorf("hasRecordLine accepted the partial line %q", want)
+		}
+	}
+	if !hasRecordLine(out, "memory_mib: 40") {
+		t.Error("hasRecordLine rejected a complete line")
+	}
+}
+
 // TestPrintFieldsIntegersUseDecimalForm checks that text mode prints every
 // integer in full decimal form. A float64 would print 1e+06 from one million
 // upward.
@@ -58,7 +78,7 @@ func TestPrintFieldsIntegersUseDecimalForm(t *testing.T) {
 				t.Fatalf("exponent form in:\n%s", out.String())
 			}
 			for _, want := range tc.want {
-				if !strings.Contains(out.String(), want+"\n") {
+				if !hasRecordLine(out.String(), want) {
 					t.Errorf("output misses the line %q:\n%s", want, out.String())
 				}
 			}
