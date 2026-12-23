@@ -247,6 +247,11 @@ type relay struct {
 	// delivers the request frame and joins the worker through it; the field
 	// never changes afterwards. nil, the production value, calls nothing.
 	requestDone func()
+	// grantRemoved is a test hook that runs right after the critical section
+	// that removed a grant and ended its streams released relay.mu. A test
+	// sets it before it removes a grant; the field never changes afterwards.
+	// nil, the production value, calls nothing.
+	grantRemoved func()
 }
 
 // outboundDequeued wakes stream senders to recheck admission and capacity.
@@ -396,10 +401,11 @@ func (r *relay) grant(ch agent.Channel, pg *ownsandv1.RelayGrant) *ownsandv1.Rel
 		return ack
 	}
 	var replaced *grant
+	var replacedEnded func()
 	if old := pg.GetReplacesGrantId(); old != "" {
 		if og, ok := r.grants[old]; ok && og.ch.Generation() == ch.Generation() && now.Before(og.received.Add(og.deadlineIn)) {
 			replaced = og
-			r.dropGrantLocked(og)
+			replacedEnded = r.endGrantLocked(og, ownsandv1.SessionEndReason_SESSION_END_REASON_GRANT_REPLACED)
 			ack.ReplacedGrantId = old
 		}
 	}
@@ -416,7 +422,7 @@ func (r *relay) grant(ch agent.Channel, pg *ownsandv1.RelayGrant) *ownsandv1.Rel
 	r.running = true
 	r.mu.Unlock()
 	if replaced != nil {
-		r.endGrantStreams(replaced, ownsandv1.SessionEndReason_SESSION_END_REASON_GRANT_REPLACED)
+		replacedEnded()
 		logger.Info("relay grant replaced its predecessor", "replaced_grant_id", replaced.id)
 	}
 	logger.Info("relay grant installed", "operation_kind", g.kind.String(), "expires_in_s", int64(expiresIn.Seconds()))

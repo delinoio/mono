@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, describe, expect, rstest, test } from "@rstest/core";
+import { getEventListeners } from "node:events";
 import { MAX_TIMER_DELAY_MS, systemClock } from "./clock.ts";
 
 afterEach(() => {
@@ -130,6 +131,30 @@ describe("systemClock.sleep", () => {
     expect(state.outcome).toBe(Outcome.Rejected);
     expect(state.error).toBe(reason);
     expect(rstest.getTimerCount()).toBe(0);
+  });
+
+  test("rejects at once when an earlier listener stops abort propagation", async () => {
+    rstest.useFakeTimers();
+    const abort = new AbortController();
+    abort.signal.addEventListener("abort", (event) =>
+      event.stopImmediatePropagation(),
+    );
+    const state = track(systemClock.sleep(2000, abort.signal));
+    const reason = new Error("stop");
+    abort.abort(reason);
+    await rstest.advanceTimersByTimeAsync(0);
+    expect(state.outcome).toBe(Outcome.Rejected);
+    expect(state.error).toBe(reason);
+    expect(rstest.getTimerCount()).toBe(0);
+  });
+
+  test("leaves no abort listener on the caller's signal once settled", async () => {
+    rstest.useFakeTimers();
+    const abort = new AbortController();
+    const state = track(systemClock.sleep(5, abort.signal));
+    await rstest.advanceTimersByTimeAsync(5);
+    expect(state.outcome).toBe(Outcome.Fulfilled);
+    expect(getEventListeners(abort.signal, "abort")).toHaveLength(0);
   });
 
   test("rejects at once when the signal is already aborted", async () => {

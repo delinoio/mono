@@ -301,6 +301,21 @@ func (l *Links) forget(orgID string) {
 	l.mu.Unlock()
 }
 
+// forgetAfterKeyWrite evicts the client of the previous key once tx, which
+// writes a new key, has committed, including a commit that PostgreSQL confirms
+// after its reply was lost. It also evicts when that outcome stays unknown,
+// because the new key can still be durable. A rollback or a rejected commit
+// keeps the client.
+func (l *Links) forgetAfterKeyWrite(tx pgx.Tx, orgID string) {
+	db.AfterCommit(tx, func() { l.forget(orgID) })
+	db.OnCommitSettled(tx, func(outcome db.CommitOutcome) {
+		if outcome == db.CommitOutcomeUnknown {
+			l.forget(orgID)
+			l.svc.Logger.Warn("ownsand_link_set_commit_outcome_unknown", slog.String("organization_id", orgID))
+		}
+	})
+}
+
 func (l *Links) cachedEntry(orgID string) (cachedClient, bool) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -501,6 +516,7 @@ func (h *Handler) SetOwnSandLink(ctx context.Context, req *connect.Request[sandr
 	revision := api.NewID()
 	var out Link
 	err = s.DB.InTx(ctx, func(tx pgx.Tx) error {
+		l.forgetAfterKeyWrite(tx, c.OrganizationID)
 		// Lock the organization before sampling time, including when no link row exists.
 		if err := api.LockOrganization(ctx, tx, c.OrganizationID); err != nil {
 			return err
@@ -580,7 +596,6 @@ func (h *Handler) SetOwnSandLink(ctx context.Context, req *connect.Request[sandr
 	if err != nil {
 		return nil, s.Internal(ctx, "set ownsand link", err)
 	}
-	l.forget(c.OrganizationID)
 	s.Logger.InfoContext(ctx, "ownsand_link_set", slog.String("organization_id", c.OrganizationID), slog.String("ownsand_organization_id", ownsandOrg))
 	s.WorkChanged(c.OrganizationID)
 	return connect.NewResponse(&sandrunv1.SetOwnSandLinkResponse{Link: out.proto()}), nil

@@ -33,14 +33,31 @@ import (
 // Postgres to answer (so the commit has run), drops that answer and closes
 // the client connection. The client then sees a broken connection after it
 // sent the commit, which is the outcome that Metering.Flush cannot classify.
+//
+// The proxy can also hold the next commit before it forwards it (see
+// holdNextCommit), so that a test can run other work while a transaction is
+// open but not yet committed.
 type commitProxy struct {
 	addr   string
 	armed  atomic.Int32
 	lost   atomic.Int32
+	hold   atomic.Pointer[commitHold]
 	wg     sync.WaitGroup
 	ln     net.Listener
+	ctx    context.Context
 	cancel context.CancelFunc
 }
+
+// commitHold stops one commit before the proxy forwards it to Postgres.
+type commitHold struct {
+	entered chan struct{} // closed when the commit arrives and is held
+	release chan struct{} // closed by the test to forward the commit
+	once    sync.Once
+}
+
+// releaseCommit forwards the held commit. It is safe to call more than once,
+// and before the commit arrives.
+func (h *commitHold) releaseCommit() { h.once.Do(func() { close(h.release) }) }
 
 // newCommitProxy starts a proxy to the PostgreSQL endpoint of upstream. The
 // client side of the proxy is always plaintext on loopback. The upstream side
@@ -52,7 +69,7 @@ func newCommitProxy(t *testing.T, ctx context.Context, upstream *pgconn.Config) 
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	p := &commitProxy{addr: ln.Addr().String(), ln: ln, cancel: cancel}
+	p := &commitProxy{addr: ln.Addr().String(), ln: ln, ctx: ctx, cancel: cancel}
 	p.wg.Add(1)
 	go func() {
 		defer p.wg.Done()
@@ -80,6 +97,25 @@ func (p *commitProxy) close() {
 
 // loseNext arms the proxy to lose the response of the next n commits.
 func (p *commitProxy) loseNext(n int32) { p.armed.Store(n) }
+
+// holdNextCommit makes the proxy stop the next COMMIT query of any
+// connection before it forwards it. The returned hold reports the arrival in
+// entered; the commit is forwarded after releaseCommit. Closing the proxy
+// also ends the hold, so a stalled test never leaves the commit blocked.
+func (p *commitProxy) holdNextCommit() *commitHold {
+	h := &commitHold{entered: make(chan struct{}), release: make(chan struct{})}
+	p.hold.Store(h)
+	return h
+}
+
+// waitHold stops a commit that was armed with holdNextCommit.
+func (p *commitProxy) waitHold(h *commitHold) {
+	close(h.entered)
+	select {
+	case <-h.release:
+	case <-p.ctx.Done():
+	}
+}
 
 // claim reports whether this commit is one of the armed ones.
 func (p *commitProxy) claim() bool {
@@ -175,7 +211,13 @@ func (p *commitProxy) forwardRequests(client, server net.Conn, dropping *atomic.
 		if err != nil {
 			return
 		}
-		if typ == 'Q' && strings.EqualFold(string(bytes.TrimRight(body, "\x00")), "commit") && p.claim() {
+		isCommit := typ == 'Q' && strings.EqualFold(string(bytes.TrimRight(body, "\x00")), "commit")
+		if isCommit {
+			if h := p.hold.Swap(nil); h != nil {
+				p.waitHold(h)
+			}
+		}
+		if isCommit && p.claim() {
 			dropping.Store(true)
 			p.lost.Add(1)
 			if err := writeTyped(server, typ, body); err != nil {
@@ -830,17 +872,25 @@ func TestFlushFinalRetriesTheLostBatchOnce(t *testing.T) {
 // TestFlushLostCommitsWithConcurrentAdds: usage that writers record while a
 // commit response is lost reaches the counter exactly once. The schedule is
 // gated by channels, so exactly one response is lost while the writers still
-// have adds pending, and the retry is not armed:
+// have adds pending, and the retry is not armed. The proxy holds the commit
+// of the retry, so the writers add usage while the retry is in progress:
 //
 //  1. The writers add the first part and wait at a checkpoint.
 //  2. One flush loses its commit response: it fails, the batch stays pending
 //     although the database holds it, and lost == 1.
-//  3. The writers add the second part, while flushes that lose nothing run
-//     at the same time. The first of them retries the lost batch, finds its
-//     receipt and acknowledges it without counting it again.
-//  4. At the next checkpoint a flush persists the second part, so the counter
+//  3. The writers add the first half of the second part. The next flush
+//     retries the lost batch; the proxy holds its commit, so the retry is open
+//     and the batch is still pending.
+//  4. While the retry is held, the writers add the second half of the second
+//     part. The test releases the retry only after it saw such an add. The
+//     retry finds its receipt and acknowledges the batch without counting it
+//     again, and flushes that lose nothing continue while the writers add.
+//  5. At the next checkpoint a flush persists the second part, so the counter
 //     shows both parts, and lost is still 1.
-//  5. The writers add the rest and a last flush writes the exact total.
+//  6. The writers add the rest and a last flush writes the exact total.
+//
+// Every wait of the test has a timeout, and the cleanup releases the held
+// commit and joins the flusher and the writers after a failure.
 func TestFlushLostCommitsWithConcurrentAdds(t *testing.T) {
 	t.Parallel()
 	f := newProxiedFixture(t, t0.Add(time.Minute))
@@ -848,22 +898,35 @@ func TestFlushLostCommitsWithConcurrentAdds(t *testing.T) {
 	ctx := f.ctx
 	const writers, adds = 8, 200
 	const first, second = 50, 100 // the rest of the adds is the third part
-	var phase1, phase2, phase3 sync.WaitGroup
-	gate2, gate3 := make(chan struct{}), make(chan struct{})
+	const secondHead = second / 2 // added before the retry commit is held
+	// added counts the adds that the writers recorded.
+	var added atomic.Int64
+	gate2, gate2Tail, gate3 := make(chan struct{}), make(chan struct{}), make(chan struct{})
 	// teardown stops and joins the writers when the test ends before a gate
 	// opens (a failed assertion between the phases): they select on the gates
 	// and on teardown, so none stays blocked on a gate that never opens. It
 	// runs before the fixture cleanup that was registered earlier.
 	teardown := make(chan struct{})
 	var started sync.WaitGroup
+	stop, flushed := make(chan struct{}), make(chan struct{})
+	var flusherStarted bool
+	var stopOnce sync.Once
+	var hold *commitHold
 	t.Cleanup(func() {
+		// Release the held retry commit and end the flusher first: the flusher
+		// can wait for that commit, and the fixture cleanup closes the proxy
+		// only after this function returned.
+		if hold != nil {
+			hold.releaseCommit()
+		}
+		stopOnce.Do(func() { close(stop) })
+		if flusherStarted {
+			<-flushed
+		}
 		close(teardown)
 		started.Wait()
 	})
 	for range writers {
-		phase1.Add(1)
-		phase2.Add(1)
-		phase3.Add(1)
 		started.Add(1)
 		go func() {
 			defer started.Done()
@@ -875,6 +938,7 @@ func TestFlushLostCommitsWithConcurrentAdds(t *testing.T) {
 					default:
 					}
 					m.Add(org1, classA, t0.Add(time.Minute), 1)
+					added.Add(1)
 					time.Sleep(50 * time.Microsecond)
 				}
 				return true
@@ -887,22 +951,39 @@ func TestFlushLostCommitsWithConcurrentAdds(t *testing.T) {
 					return false
 				}
 			}
-			if !add(first) {
-				return
-			}
-			phase1.Done()
-			if !wait(gate2) || !add(second) {
-				return
-			}
-			phase2.Done()
-			if !wait(gate3) || !add(adds-first-second) {
-				return
-			}
-			phase3.Done()
+			_ = add(first) && wait(gate2) && add(secondHead) && wait(gate2Tail) &&
+				add(second-secondHead) && wait(gate3) && add(adds-first-second)
 		}()
 	}
+	// await waits for a channel with a timeout, also when the fixture ends.
+	await := func(ch <-chan struct{}, what string) {
+		t.Helper()
+		select {
+		case <-ch:
+		case <-time.After(10 * time.Second):
+			t.Fatalf("timed out waiting for %s", what)
+		case <-ctx.Done():
+			t.Fatalf("fixture ended while waiting for %s: %v", what, ctx.Err())
+		}
+	}
+	// awaitAdds waits until the writers recorded at least want adds.
+	awaitAdds := func(want int64, what string) {
+		t.Helper()
+		deadline := time.After(10 * time.Second)
+		tick := time.NewTicker(time.Millisecond)
+		defer tick.Stop()
+		for added.Load() < want {
+			select {
+			case <-tick.C:
+			case <-deadline:
+				t.Fatalf("timed out waiting for %s: %d of %d adds", what, added.Load(), want)
+			case <-ctx.Done():
+				t.Fatalf("fixture ended while waiting for %s: %v", what, ctx.Err())
+			}
+		}
+	}
 
-	phase1.Wait()
+	awaitAdds(writers*first, "the writers to add the first part")
 	f.proxy.loseNext(1)
 	if err := m.Flush(ctx); err == nil {
 		t.Fatal("flush succeeded although its commit response was lost")
@@ -918,9 +999,11 @@ func TestFlushLostCommitsWithConcurrentAdds(t *testing.T) {
 		t.Fatalf("counter after the lost response = %d, want %d (the commit succeeded)", got, writers*first)
 	}
 
+	// The flusher below is the only flush from here on, and its first flush
+	// retries the lost batch. Hold the commit of that retry.
+	hold = f.proxy.holdNextCommit()
 	close(gate2)
-	flushed := make(chan struct{})
-	stop := make(chan struct{})
+	flusherStarted = true
 	var flushErr error
 	go func() {
 		defer close(flushed)
@@ -938,9 +1021,26 @@ func TestFlushLostCommitsWithConcurrentAdds(t *testing.T) {
 			time.Sleep(time.Millisecond)
 		}
 	}()
-	phase2.Wait()
-	close(stop)
-	<-flushed
+	awaitAdds(writers*(first+secondHead), "the writers to add the head of the second part")
+	await(hold.entered, "the commit of the retry")
+	// The retry is open and its batch is not acknowledged. The writers still
+	// hold their tail of the second part, so any add from here on happens
+	// while the retry is in progress.
+	if m.Pending() == 0 {
+		t.Fatal("the retry commit arrived but no batch is pending")
+	}
+	if got := f.proxy.lost.Load(); got != 1 {
+		t.Fatalf("lost commits = %d, want 1 while the retry is held", got)
+	}
+	addedAtRetry := added.Load()
+	close(gate2Tail)
+	// The proof of the overlap: an add reached the recorder while the retry
+	// was in progress, before the retry commit was forwarded.
+	awaitAdds(addedAtRetry+1, "an add that reached the recorder while the retry was held")
+	hold.releaseCommit()
+	awaitAdds(writers*(first+second), "the writers to add the second part")
+	stopOnce.Do(func() { close(stop) })
+	await(flushed, "the flusher to stop")
 	if flushErr != nil {
 		t.Fatalf("retry of the lost batch failed: %v", flushErr)
 	}
@@ -960,7 +1060,7 @@ func TestFlushLostCommitsWithConcurrentAdds(t *testing.T) {
 	}
 
 	close(gate3)
-	phase3.Wait()
+	awaitAdds(writers*adds, "the writers to add the third part")
 	if err := m.Flush(ctx); err != nil {
 		t.Fatal(err)
 	}

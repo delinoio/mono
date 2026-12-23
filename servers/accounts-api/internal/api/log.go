@@ -74,7 +74,9 @@ func (CallerObserver) WrapStreamingHandler(next connect.StreamingHandlerFunc) co
 
 func observeCaller(ctx context.Context) {
 	slot, _ := ctx.Value(callerSlotKey{}).(*callerSlot)
-	if caller, ok := auth.CallerFrom(ctx); ok && slot != nil {
+	// Only a user caller has a Logto user ID. The subject of a machine-to-machine
+	// token is its application ID, which the `user_id` field must not hold.
+	if caller, ok := auth.CallerFrom(ctx); ok && slot != nil && caller.Kind == auth.TokenKindUser {
 		slot.userID = caller.UserID()
 	}
 }

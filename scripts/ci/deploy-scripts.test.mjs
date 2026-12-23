@@ -3233,9 +3233,19 @@ test("deploy.yml passes the immutable artifact ID to every plan consumer", () =>
     /CHANGESET_BLOBS|outputs\.(?:changesets|consumed_changesets|changeset_blobs|consumed_changeset_blobs)\b/,
   );
   for (const [name, scripts] of Object.entries({
-    "deploy-servers": ["check-pending-changesets", "deploy-targets"],
-    "deploy-static-sites": ["check-pending-changesets", "deploy-targets"],
-    release: ["check-pending-changesets", "release-recovery", "deploy-release"],
+    "deploy-servers": [
+      "check-pending-changesets.sh",
+      "deploy-targets.sh servers",
+    ],
+    "deploy-static-sites": [
+      "check-pending-changesets.sh",
+      "deploy-targets.sh static-sites",
+    ],
+    release: [
+      "check-pending-changesets.sh",
+      "release-recovery.sh",
+      "deploy-release.sh",
+    ],
   })) {
     const steps = deployJob(workflow, name)
       .split(/^ {6}- /m)
@@ -3257,7 +3267,7 @@ test("deploy.yml passes the immutable artifact ID to every plan consumer", () =>
     for (const script of scripts) {
       const index = steps.findIndex(
         (step) =>
-          step.includes(`scripts/ci/${script}.sh`) && step.includes("run:"),
+          step.includes(`scripts/ci/${script}`) && step.includes("run:"),
       );
       assert.ok(index > download, `${name}: ${script}`);
       assert.ok(

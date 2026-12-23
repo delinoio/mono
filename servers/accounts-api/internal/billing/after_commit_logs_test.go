@@ -74,7 +74,7 @@ func TestStartSubscriptionLogsCheckoutAfterCommit(t *testing.T) {
 	logs := f.captureLogs()
 
 	err := f.s.InObservedTx(ctx(), func(tx pgx.Tx, observations *TxObservations) error {
-		if _, _, _, err := f.s.StartSubscription(ctx(), tx, observations, acct); err != nil {
+		if _, _, _, err := f.s.StartSubscription(ctx(), tx, observations, acct, f.s.timestamp()); err != nil {
 			return err
 		}
 		return errLaterWrite
@@ -92,7 +92,7 @@ func TestStartSubscriptionLogsCheckoutAfterCommit(t *testing.T) {
 	var txnID string
 	err = f.s.InObservedTx(ctx(), func(tx pgx.Tx, observations *TxObservations) error {
 		var err error
-		txnID, _, _, err = f.s.StartSubscription(ctx(), tx, observations, acct)
+		txnID, _, _, err = f.s.StartSubscription(ctx(), tx, observations, acct, f.s.timestamp())
 		return err
 	})
 	if err != nil {

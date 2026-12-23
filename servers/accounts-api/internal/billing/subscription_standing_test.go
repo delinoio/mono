@@ -23,7 +23,7 @@ func TestSubscriptionChangeUsesStandingAtConfirmation(t *testing.T) {
 		method     string
 		pathSuffix string
 		wantCancel bool
-		change     func(*Service, context.Context, pgx.Tx, *TxObservations, string) (Subscription, bool, error)
+		change     func(*Service, context.Context, pgx.Tx, *TxObservations, string, time.Time) (Subscription, bool, error)
 	}{
 		{"cancel", http.MethodPost, "/cancel", true, (*Service).CancelSubscription},
 		{"resume", http.MethodPatch, "", false, (*Service).ResumeSubscription},
@@ -95,7 +95,7 @@ func TestSubscriptionChangeUsesStandingAtConfirmation(t *testing.T) {
 						return err
 					}
 					var err error
-					sub, changed, err = operation.change(f.s, t.Context(), tx, observations, acct)
+					sub, changed, err = operation.change(f.s, t.Context(), tx, observations, acct, f.s.timestamp())
 					return err
 				})
 				if !changed || sub.Status != SubscriptionActive || sub.CancelAtPeriodEnd != operation.wantCancel ||

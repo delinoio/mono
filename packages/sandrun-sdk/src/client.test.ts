@@ -7,6 +7,7 @@ import { Role } from "@delino/sandrun-protos/v1/common_pb";
 import { DevSessionService } from "@delino/sandrun-protos/v1/dev_session_pb";
 import { OrganizationService } from "@delino/sandrun-protos/v1/organization_pb";
 import { RunnerProfileService } from "@delino/sandrun-protos/v1/runner_profile_pb";
+import { WorkService } from "@delino/sandrun-protos/v1/work_pb";
 import { SandRunClient } from "./client.ts";
 import {
   DEFAULT_API_ORIGIN,
@@ -1208,11 +1209,10 @@ describe("error mapping", () => {
 });
 
 describe("raw stream opening failure", () => {
-  // A raw server stream starts when the call is made, but Connect first awaits
-  // the opening when the caller reads. A failure before the first read must not
-  // raise a process-level unhandled rejection, and the later read must still
-  // reject with the original error. Node reports an unhandled rejection after a
-  // macrotask turn, so wait for two before the listener is removed.
+  // A raw server stream opens at its first read. A failure to open must reach
+  // that read with the original error, and creating the stream must raise no
+  // process-level unhandled rejection. Node reports an unhandled rejection
+  // after a macrotask turn, so wait for two before the listener is removed.
   async function withUnhandledListener(body: () => Promise<void>) {
     const unhandled: unknown[] = [];
     const onUnhandled = (e: unknown) => unhandled.push(e);
@@ -1272,5 +1272,91 @@ describe("raw stream opening failure", () => {
       .catch((e: unknown) => e);
     expect(error).toBeInstanceOf(ConnectError);
     expect(ConnectError.from(error).rawMessage).toContain("network down");
+  });
+});
+
+describe("raw stream release", () => {
+  // A raw server stream is the async generator of the Connect promise client.
+  // A generator that the caller returns before its first read never runs its
+  // body, so the SDK must not have opened the call yet, or nothing releases it.
+  function watchHarness() {
+    const state = { requests: 0, signals: [] as AbortSignal[], serverStops: 0 };
+    const server = fakeServer((router) => {
+      router.service(WorkService, {
+        async *watchQueue(_req, ctx) {
+          yield { event: { case: "keepalive", value: {} } };
+          await new Promise<void>((resolve) => {
+            if (ctx.signal.aborted) {
+              resolve();
+              return;
+            }
+            ctx.signal.addEventListener("abort", () => resolve(), {
+              once: true,
+            });
+          });
+          state.serverStops++;
+        },
+      });
+    });
+    const fetch: typeof globalThis.fetch = (input, init) => {
+      state.requests++;
+      const request = new Request(input, init);
+      state.signals.push(request.signal);
+      return server.fetch(input, init);
+    };
+    const client = new SandRunClient({
+      origin: FAKE_ORIGIN,
+      token: "test-token",
+      fetch,
+    });
+    return { client, state };
+  }
+
+  const request = { organizationId: ORG };
+
+  test("returning before the first read sends no request", async () => {
+    const { client, state } = watchHarness();
+    const stream = client.work.watchQueue(request)[Symbol.asyncIterator]();
+    expect(await stream.return?.()).toEqual({ done: true, value: undefined });
+    await nextMacrotask();
+    expect(state.requests).toBe(0);
+  });
+
+  test("returning after one read releases the call", async () => {
+    const { client, state } = watchHarness();
+    const stream = client.work.watchQueue(request)[Symbol.asyncIterator]();
+    const first = await stream.next();
+    expect(first.done).toBe(false);
+    expect(state.requests).toBe(1);
+    expect(state.signals[0]?.aborted).toBe(false);
+    await stream.return?.();
+    await nextMacrotask();
+    expect(state.signals[0]?.aborted).toBe(true);
+    expect(state.serverStops).toBe(1);
+  });
+
+  test("aborting the caller signal releases the call", async () => {
+    const { client, state } = watchHarness();
+    const controller = new AbortController();
+    const stream = client.work
+      .watchQueue(request, { signal: controller.signal })
+      [Symbol.asyncIterator]();
+    await stream.next();
+    controller.abort();
+    const error = await stream.next().catch((e: unknown) => e);
+    expect(ConnectError.from(error).code).toBe(Code.Canceled);
+    expect(state.signals[0]?.aborted).toBe(true);
+  });
+
+  test("an already aborted caller signal rejects the first read", async () => {
+    const { client, state } = watchHarness();
+    const controller = new AbortController();
+    controller.abort();
+    const stream = client.work
+      .watchQueue(request, { signal: controller.signal })
+      [Symbol.asyncIterator]();
+    const error = await stream.next().catch((e: unknown) => e);
+    expect(ConnectError.from(error).code).toBe(Code.Canceled);
+    expect(state.serverStops).toBe(0);
   });
 });

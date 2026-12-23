@@ -177,6 +177,11 @@ declare global {
   }
 }
 
+// The opaque continuation token that the first installation page issues. The
+// fixture accepts only this exact value, like a server that rejects tokens it
+// did not issue.
+export const GITHUB_INSTALLATIONS_CONTINUATION_TOKEN = "next";
+
 export function setupWithGitHubInstallations(
   mock: Transport,
   {
@@ -200,6 +205,9 @@ export function setupWithGitHubInstallations(
     OwnSandLinkState.ACTIVE,
     ({ organizationId, pageToken }) => {
       const firstPage = pageToken === "";
+      if (!firstPage && pageToken !== GITHUB_INSTALLATIONS_CONTINUATION_TOKEN) {
+        throw new ConnectError("Invalid page token", Code.InvalidArgument);
+      }
       const state = firstPage ? firstState : continuation;
       if (state === "fail") {
         throw new ConnectError("GitHub continuation failed", Code.Internal);
@@ -215,7 +223,10 @@ export function setupWithGitHubInstallations(
             state,
           },
         ],
-        nextPageToken: firstPage && continuation !== undefined ? "next" : "",
+        nextPageToken:
+          firstPage && continuation !== undefined
+            ? GITHUB_INSTALLATIONS_CONTINUATION_TOKEN
+            : "",
       };
     },
   );
