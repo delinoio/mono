@@ -11,7 +11,7 @@ delino-gateway bootstrap owner@example.org
 delino-gateway serve
 ```
 
-The first command creates the owner and prints the session. Protect this output as a credential. If an owner already exists, sign in instead. The second command starts the gateway. Release binaries include the web console. For a source build, follow the [installation instructions](../../README.md#start-a-local-installation) to include it. Send SIGTERM or press Ctrl+C to stop it.
+The first command creates the owner and prints the session. Protect this output as a credential. If an owner already exists, sign in instead. The second command starts the gateway. Release binaries include the web console. For a source build, follow the [installation instructions](../../README.md#start-a-local-installation) to include it. Send SIGTERM or press Ctrl+C to stop it. The gateway stops accepting connections and waits up to 15 seconds for requests in progress. Queued requests and requests that have not passed admission answer 503 without contacting a provider. If requests or Realtime sessions remain after 15 seconds, the gateway cancels them and exits with status 1. Their outcomes stay uncertain until you [reconcile them](../../OPERATIONS.md#incident-response). Allow at least 35 seconds before your process manager forces the process to stop.
 
 ## Sign in
 

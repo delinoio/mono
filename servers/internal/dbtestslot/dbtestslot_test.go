@@ -469,7 +469,7 @@ func newFaultServer(t *testing.T) (*server, *faultConn, *pgx.Conn, int32) {
 		t.Fatal("invalid admin database URL")
 	}
 	cc := config.ConnConfig.Copy()
-	cc.Database = coordinationDatabase
+	cc.Database = CoordinationDatabase
 	probe, err := pgx.ConnectConfig(t.Context(), cc)
 	if err != nil {
 		t.Fatal("connect the probe session failed")
@@ -881,7 +881,7 @@ func TestIdleSessionTimeoutEndsTheCachedSession(t *testing.T) {
 		}
 	})
 	probeConfig := config.ConnConfig.Copy()
-	probeConfig.Database = coordinationDatabase
+	probeConfig.Database = CoordinationDatabase
 	probe, err := pgx.ConnectConfig(t.Context(), probeConfig)
 	if err != nil {
 		t.Fatal("connect the probe session failed")

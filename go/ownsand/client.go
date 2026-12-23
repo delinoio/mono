@@ -163,7 +163,11 @@ var ErrNoCredential = errors.New("ownsand: no credential: set Options.APIKey, Op
 // before it sends the request.
 var ErrNoOrganization = errors.New("ownsand: no organization: set the organization ID, Options.OrganizationID or OWNSAND_ORG")
 
-var errInvalidBaseURL = errors.New("ownsand: invalid base URL: want an http or https origin")
+// ErrInvalidBaseURL reports a BaseURL that is not an http or https origin.
+// New returns it, wrapped with the detail of the failed rule, before it builds
+// any client, so a caller can tell an invalid origin from the other New errors
+// with errors.Is. The message does not echo the supplied value.
+var ErrInvalidBaseURL = errors.New("ownsand: invalid base URL")
 
 // New returns a client.
 func New(opts Options) (*Client, error) {
@@ -179,18 +183,18 @@ func New(opts Options) (*Client, error) {
 	// Hostname drops the port, so "http://:18300" has a nonempty Host but no
 	// hostname.
 	if err != nil || origin.Hostname() == "" || (origin.Scheme != "https" && origin.Scheme != "http") {
-		return nil, errInvalidBaseURL
+		return nil, fmt.Errorf("%w: want an http or https origin", ErrInvalidBaseURL)
 	}
 	// url.Parse drops an empty fragment and records a bare "?" only as
 	// ForceQuery, so check the raw string. The Connect clients append the RPC
 	// path to it, which a query marker or fragment would swallow.
 	path := origin.EscapedPath()
 	if strings.ContainsAny(base, "?#") || (path != "" && path != "/") || origin.RawQuery != "" || origin.User != nil || origin.Opaque != "" {
-		return nil, fmt.Errorf("ownsand: invalid base URL: want an origin without path, query, fragment or user info")
+		return nil, fmt.Errorf("%w: want an origin without path, query, fragment or user info", ErrInvalidBaseURL)
 	}
 	if port := origin.Port(); port != "" {
 		if _, err := strconv.ParseUint(port, 10, 16); err != nil {
-			return nil, errInvalidBaseURL
+			return nil, fmt.Errorf("%w: want an http or https origin", ErrInvalidBaseURL)
 		}
 	}
 	base = strings.TrimSuffix(base, "/")

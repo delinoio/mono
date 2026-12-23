@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -29,6 +30,9 @@ type rotationFixture struct {
 	url   string
 	mu    sync.Mutex
 	calls []string
+	// onRotationWait becomes the app's adoption-wait checkpoint. Set it
+	// before it creates a source.
+	onRotationWait func()
 }
 
 const rejectedRefresh = `{"error":"invalid_grant"}`
@@ -78,7 +82,8 @@ func (f *rotationFixture) app(logs io.Writer) *app {
 			}
 			return "", false
 		}},
-		logger: slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		logger:         slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+		onRotationWait: f.onRotationWait,
 	}
 }
 
@@ -230,52 +235,104 @@ func TestTokenSourceRetriesInvalidGrant(t *testing.T) {
 				}
 				return rejectedRefresh
 			})
-			logs := rotationWaitWriter(func() {
+			f.onRotationWait = func() {
 				if timing == "after rejection" {
 					publish(f)
 				}
-			})
-			assertAccessToken(t, f.source(logs), "jwt-newer")
+			}
+			assertAccessToken(t, f.source(io.Discard), "jwt-newer")
 			f.assertCalls("rt-0", "rt-other")
 			f.assertStored("rt-newer", "jwt-newer")
 		})
 	}
 }
 
-// rotationWaitWriter acts when the source starts waiting after the first
-// reload still found the rejected token.
-type rotationWaitWriter func()
+func TestTokenSourceInvalidGrantWithUnchangedStore(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		rejectAfter time.Duration
+	}{
+		{"immediate rejection", 0},
+		// A slow issuer response must not count towards the adoption wait.
+		{"delayed rejection", 750 * time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newRotationFixture(t, func(*rotationFixture, string, int) string {
+				time.Sleep(tc.rejectAfter)
+				return rejectedRefresh
+			})
+			var waits int
+			var waitStart time.Time
+			f.onRotationWait = func() {
+				waits++
+				waitStart = time.Now()
+			}
+			source := f.source(io.Discard)
+			ctx, cancel := context.WithTimeout(t.Context(), tc.rejectAfter+refreshAdoptWait+2*time.Second)
+			defer cancel()
 
-func (w rotationWaitWriter) Write(p []byte) (int, error) {
-	if strings.Contains(string(p), "waits for another process to publish the rotated Logto refresh token") {
-		w()
+			start := time.Now()
+			_, err := source(ctx)
+			end := time.Now()
+			if err == nil || !strings.Contains(err.Error(), "invalid_grant") || !strings.Contains(err.Error(), "sandrun login") {
+				t.Fatalf("got %v, want invalid_grant with sandrun login guidance", err)
+			}
+			if waits != 1 {
+				t.Fatalf("adoption wait checkpoint reached %d times, want 1", waits)
+			}
+			// The interval starts after the rejection, so the issuer delay
+			// before the checkpoint must not satisfy the lower bound.
+			if before := waitStart.Sub(start); before < tc.rejectAfter {
+				t.Fatalf("adoption wait started %v after the call, before the %v issuer delay", before, tc.rejectAfter)
+			}
+			if waited := end.Sub(waitStart); waited < refreshAdoptWait {
+				t.Fatalf("returned %v after the adoption wait started, before waiting %v", waited, refreshAdoptWait)
+			}
+			f.assertCalls("rt-0")
+		})
 	}
-	return len(p), nil
 }
 
-func TestTokenSourceInvalidGrantWithUnchangedStore(t *testing.T) {
-	f := newRotationFixture(t, func(*rotationFixture, string, int) string { return rejectedRefresh })
-	source := f.source(io.Discard)
-	ctx, cancel := context.WithTimeout(t.Context(), refreshAdoptWait+2*time.Second)
-	defer cancel()
-
-	start := time.Now()
-	_, err := source(ctx)
-	if err == nil || !strings.Contains(err.Error(), "invalid_grant") || !strings.Contains(err.Error(), "sandrun login") {
-		t.Fatalf("got %v, want invalid_grant with sandrun login guidance", err)
+// The checkpoint, not the diagnostic text, drives the fixtures: with the
+// wait message suppressed, the source still reaches the checkpoint after the
+// rejection and adopts the rotation that the checkpoint publishes.
+func TestTokenSourceCheckpointIgnoresDiagnosticText(t *testing.T) {
+	f := newRotationFixture(t, func(_ *rotationFixture, refresh string, attempt int) string {
+		if refresh == "rt-other" && attempt == 2 {
+			return tokenResponse("jwt-newer", "rt-newer", 3600)
+		}
+		return rejectedRefresh
+	})
+	var logs bytes.Buffer
+	var waits int
+	f.onRotationWait = func() {
+		waits++
+		if err := f.save("session", "rt-other", "expired", -time.Hour); err != nil {
+			t.Error(err)
+		}
 	}
-	if elapsed := time.Since(start); elapsed < refreshAdoptWait {
-		t.Fatalf("returned after %v, before waiting %v", elapsed, refreshAdoptWait)
+	a := f.app(&logs)
+	a.logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelError}))
+	source, err := a.tokenSource()
+	if err != nil {
+		t.Fatal(err)
 	}
-	f.assertCalls("rt-0")
+	assertAccessToken(t, source, "jwt-newer")
+	if waits != 1 || logs.Len() != 0 {
+		t.Fatalf("checkpoint reached %d times with log output %q, want 1 and none", waits, logs.String())
+	}
+	f.assertCalls("rt-0", "rt-other")
+	f.assertStored("rt-newer", "jwt-newer")
 }
 
 func TestTokenSourceStopsWaitingOnCancel(t *testing.T) {
 	f := newRotationFixture(t, func(*rotationFixture, string, int) string { return rejectedRefresh })
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+	f.onRotationWait = cancel
 
-	_, err := f.source(rotationWaitWriter(cancel))(ctx)
+	_, err := f.source(io.Discard)(ctx)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("got %v, want context cancellation", err)
 	}
@@ -291,17 +348,25 @@ func TestAwaitRefreshRotationStopsAfterPollOnCancel(t *testing.T) {
 			err     error
 		}
 		done := make(chan rotationResult, 1)
-		polls := 0
+		// canceled is set before cancel() so that a load after cancellation is
+		// reported and ends the waiter instead of leaving a runnable goroutine
+		// that keeps the synctest bubble from becoming idle.
+		var canceled atomic.Bool
+		var polls atomic.Int32
+		errUnexpectedLoad := errors.New("unexpected load after cancellation")
 		go func() {
 			defer close(done)
 			rotated, err := awaitRefreshRotation(ctx, func(context.Context, time.Time) (*credstore.Credentials, error) {
-				polls++
-				if polls == 1 {
+				if canceled.Load() {
+					t.Errorf("waiter loaded credentials after cancellation (poll %d)", polls.Add(1))
+					return nil, errUnexpectedLoad
+				}
+				if polls.Add(1) == 1 {
 					close(firstPoll)
 				}
 				return nil, nil
-			}, func(*credstore.Credentials, error) (bool, error) {
-				return false, nil
+			}, func(_ *credstore.Credentials, err error) (bool, error) {
+				return false, err
 			})
 			done <- rotationResult{rotated: rotated, err: err}
 		}()
@@ -331,6 +396,7 @@ func TestAwaitRefreshRotationStopsAfterPollOnCancel(t *testing.T) {
 			t.Fatalf("context ended before cancellation: %v", err)
 		}
 
+		canceled.Store(true)
 		cancel()
 		synctest.Wait()
 		select {
@@ -341,8 +407,8 @@ func TestAwaitRefreshRotationStopsAfterPollOnCancel(t *testing.T) {
 		default:
 			t.Fatal("waiter did not return after cancellation before the next poll")
 		}
-		if polls != 1 {
-			t.Fatalf("waiter polled %d times, want 1", polls)
+		if got := polls.Load(); got != 1 {
+			t.Fatalf("waiter polled %d times, want 1", got)
 		}
 	})
 }
@@ -449,6 +515,48 @@ func TestAwaitRefreshRotationDropsLatePollResult(t *testing.T) {
 				if rotated != wantRotated || !errors.Is(err, tc.wantErr) || reads != wantReads {
 					t.Fatalf("rotation = %v, error = %v, reads = %d; want %v, %v, %d",
 						rotated, err, reads, wantRotated, tc.wantErr, wantReads)
+				}
+			})
+		})
+	}
+}
+
+// unpublishedDeadlineContext reports an elapsed absolute deadline while Err is
+// still nil and Done never closes, like a context whose timer has not run yet.
+type unpublishedDeadlineContext struct {
+	context.Context
+	deadline time.Time
+}
+
+func (c unpublishedDeadlineContext) Deadline() (time.Time, bool) { return c.deadline, true }
+func (c unpublishedDeadlineContext) Err() error                  { return nil }
+func (c unpublishedDeadlineContext) Done() <-chan struct{}       { return nil }
+
+func TestAwaitRefreshRotationDiscardsReadAfterUnpublishedCallerDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		stored  *credstore.Credentials
+		readErr error
+	}{
+		{"newer rotation", &credstore.Credentials{RefreshToken: "new"}, nil},
+		{"read error", nil, errors.New("credential file sharing violation")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				callerDeadline := time.Now().Add(refreshAdoptPoll + refreshAdoptPoll/2)
+				ctx := unpublishedDeadlineContext{Context: t.Context(), deadline: callerDeadline}
+				rotated, err := awaitRefreshRotation(ctx,
+					func(context.Context, time.Time) (*credstore.Credentials, error) {
+						time.Sleep(time.Until(callerDeadline) + time.Millisecond)
+						return tc.stored, tc.readErr
+					},
+					func(*credstore.Credentials, error) (bool, error) {
+						t.Fatal("adopted a read that returned after the caller deadline")
+						return false, nil
+					},
+				)
+				if rotated || !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("rotation = %v, error = %v, want false and context.DeadlineExceeded", rotated, err)
 				}
 			})
 		})

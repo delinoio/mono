@@ -82,6 +82,12 @@ type Env struct {
 	Stdin  io.Reader
 	Stdout io.Writer
 	Stderr io.Writer
+	// StdinCloser is optional. An embedder sets it when closing it releases
+	// a blocked read of Stdin that is not an *os.File. sandrun mcp closes it
+	// when the server stops, possibly more than once, so Close must be safe
+	// to repeat. A nil value means the CLI never closes Stdin: its owner
+	// does. An *os.File Stdin is always closed by sandrun mcp, as before.
+	StdinCloser io.Closer
 	// LookupEnv reads environment variables; nil means os.LookupEnv.
 	LookupEnv func(string) (string, bool)
 	// HTTPClient overrides the HTTP client of the SDK and of Logto (tests).
@@ -138,6 +144,18 @@ type app struct {
 	// invocation context here to keep the first credential read cancelable.
 	// It is nil until run sets it; invocationContext handles that case.
 	ctx context.Context
+	// onRotationWait is a test checkpoint. The Logto token source calls it
+	// after an invalid_grant refresh rejection and an unchanged credential
+	// reload, immediately before it waits for another process to publish the
+	// rotated refresh token. It is nil in production. Tests use it, instead
+	// of matching diagnostic log text, to act or measure from the start of
+	// that wait.
+	onRotationWait func()
+
+	// publications tracks the refresh results that the MCP server has yet to
+	// store. It is nil outside sandrun mcp, where the process waits for each
+	// refresh itself.
+	publications *publicationGroup
 }
 
 // invocationContext returns the context of the running invocation, or the
@@ -217,9 +235,16 @@ func (a *app) errorf(format string, args ...any) {
 }
 
 func (a *app) warnf(format string, args ...any) error {
-	msg := safeText(fmt.Sprintf(format, args...))
-	_, err := fmt.Fprintf(a.env.Stderr, "%s %s\n", a.paint(ansiYellow, "warning:"), msg)
+	_, err := a.env.Stderr.Write(a.warningLine(format, args...))
 	return err
+}
+
+// warningLine formats one escaped and colored warning line. The returned
+// slice is owned by the caller, so a writer that outlives the call, such as an
+// abandoned cancelableWriter write, never shares it with later output.
+func (a *app) warningLine(format string, args ...any) []byte {
+	msg := safeText(fmt.Sprintf(format, args...))
+	return fmt.Appendf(nil, "%s %s\n", a.paint(ansiYellow, "warning:"), msg)
 }
 
 func (a *app) registerGlobals(fs *flag.FlagSet) {
@@ -295,6 +320,17 @@ func (a *app) parseUntil(fs *flag.FlagSet, args []string, stopAfter int) ([]stri
 		if err != nil {
 			if errors.Is(err, flag.ErrHelp) {
 				if strictHelp {
+					// The flag package treats the unregistered help flag as
+					// a valueless trigger and drops an attached value such as
+					// "--help=bogus". The help flag takes no value, so reject
+					// any attached value, also a valid boolean, before it
+					// can request help.
+					if consumed := args[:len(args)-len(rest)]; len(consumed) > 0 {
+						token := consumed[len(consumed)-1]
+						if _, value, hasValue := strings.Cut(token, "="); hasValue {
+							return nil, false, usageErr("%s: help flag takes no value, got %q", fs.Name(), value)
+						}
+					}
 					// The flag package stops at the help flag and leaves
 					// the tokens after it in fs.Args(). Keep parsing them
 					// and print the usage after all of them are validated.
@@ -713,7 +749,8 @@ func (a *app) removeSelection(org string) error {
 // the operation, so a failing exit status would make scripts repeat it.
 func (a *app) forgetOrganization(org string) {
 	if err := a.clearSavedOrganization(org); err != nil {
-		fmt.Fprintf(a.env.Stderr, "Warning: could not clear the saved organization %s: %v\n", org, err)
+		// The warning must not change the exit status, so a failed write of it is ignored.
+		_ = a.warnf("could not clear the saved organization %s: %v", org, err)
 	}
 }
 
@@ -734,6 +771,12 @@ func (a *app) orgID() (string, error) {
 
 // requireOrg fails before any request when no organization is selected.
 func (a *app) requireOrg() (string, error) {
+	// An explicitly empty --org must not fall back to SANDRUN_ORG or the saved
+	// organization: a script that expands an unset variable into the flag
+	// would otherwise act on an organization it did not choose.
+	if a.g.orgSet && a.g.org == "" {
+		return "", usageErr("--org requires a nonempty organization ID")
+	}
 	org, err := a.orgID()
 	if err != nil {
 		return "", err

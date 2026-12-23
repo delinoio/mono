@@ -5,6 +5,9 @@ package mcpserver
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -23,6 +26,16 @@ import (
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 )
 
+// shutdownMode is the way a test ends the MCP connection.
+type shutdownMode string
+
+const (
+	// shutdownStdinEOF closes the client, as the end of standard input does.
+	shutdownStdinEOF shutdownMode = "stdin EOF"
+	// shutdownInterrupt cancels the Run context, as the first interrupt does.
+	shutdownInterrupt shutdownMode = "interrupt"
+)
+
 // syncLockSuffix is the guest sync lock directory next to the workspace path.
 const syncLockSuffix = ".sandrun-sync.lock"
 
@@ -31,6 +44,11 @@ const syncLockSuffix = ".sandrun-sync.lock"
 // fake of the SandRun service. The SDK request to gateProcedure blocks until
 // the request context ends or release is called, so a transfer stays active
 // at a known point.
+//
+// holdCleanup adds a second checkpoint: after the gated request ended because
+// its context was canceled, the next guest exec (the cleanup of the canceled
+// transfer) blocks until releaseCleanup is called, so that a test can observe
+// that Run still waits for the cleanup.
 type shutdownFixture struct {
 	t         *testing.T
 	srv       *sandruntest.Server
@@ -43,15 +61,46 @@ type shutdownFixture struct {
 	arrived   chan struct{}
 	release   func()
 	newClient func() *sandrun.Client
+
+	// holdingCleanup turns the cleanup checkpoint on.
+	holdingCleanup *atomic.Bool
+	// cleanupArrived receives once when a cleanup exec waits at the checkpoint.
+	cleanupArrived chan struct{}
+	// releaseCleanup opens the checkpoint. It is idempotent and the fixture
+	// also calls it at teardown, so no worker stays blocked after a fatal
+	// assertion.
+	releaseCleanup func()
 }
 
-func newShutdownFixture(t *testing.T, cfg Config, gateProcedure string) *shutdownFixture {
+// shutdownOptions are the optional settings of newShutdownFixture.
+type shutdownOptions struct {
+	// workspaceParent is the directory that holds the guest workspace and its
+	// guest siblings (sync lock, download archive). Empty means a new
+	// temporary directory.
+	workspaceParent string
+}
+
+type shutdownOption func(*shutdownOptions)
+
+// withWorkspaceParent places the guest workspace in dir.
+func withWorkspaceParent(dir string) shutdownOption {
+	return func(o *shutdownOptions) { o.workspaceParent = dir }
+}
+
+func newShutdownFixture(t *testing.T, cfg Config, gateProcedure string, opts ...shutdownOption) *shutdownFixture {
 	t.Helper()
 	needPOSIX(t)
+	var options shutdownOptions
+	for _, opt := range opts {
+		opt(&options)
+	}
 	srv := sandruntest.New()
 	t.Cleanup(srv.Close)
 	org := srv.AddOrganization("test").GetOrganizationId()
-	ws := filepath.Join(t.TempDir(), "work")
+	if options.workspaceParent == "" {
+		options.workspaceParent = t.TempDir()
+	}
+	ws := filepath.Join(options.workspaceParent, "work")
 	if err := os.MkdirAll(ws, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -61,6 +110,10 @@ func newShutdownFixture(t *testing.T, cfg Config, gateProcedure string) *shutdow
 	arrived := make(chan struct{}, 1)
 	var gating atomic.Bool
 	gating.Store(true)
+	var holdingCleanup, gateCanceled atomic.Bool
+	cleanupArrived := make(chan struct{}, 1)
+	cleanupHeld, releaseCleanupHeld := context.WithCancel(t.Context())
+	releaseCleanup := sync.OnceFunc(releaseCleanupHeld)
 	gated := toolDeadlineTransport(func(req *http.Request) (*http.Response, error) {
 		if gating.Load() && req.URL.Path == gateProcedure {
 			select {
@@ -69,6 +122,21 @@ func newShutdownFixture(t *testing.T, cfg Config, gateProcedure string) *shutdow
 			}
 			select {
 			case <-paused.Done():
+			case <-req.Context().Done():
+				gateCanceled.Store(true)
+				return nil, req.Context().Err()
+			}
+		}
+		// The cleanup of a canceled transfer runs guest commands on a context
+		// that outlives the cancellation (cleanupTimeout), so a held exec ends
+		// only at releaseCleanup or at that deadline.
+		if holdingCleanup.Load() && gateCanceled.Load() && req.URL.Path == sandrunv1connect.DevSessionServiceExecDevSessionProcedure {
+			select {
+			case cleanupArrived <- struct{}{}:
+			default:
+			}
+			select {
+			case <-cleanupHeld.Done():
 			case <-req.Context().Done():
 				return nil, req.Context().Err()
 			}
@@ -95,6 +163,9 @@ func newShutdownFixture(t *testing.T, cfg Config, gateProcedure string) *shutdow
 	}
 	s := New(cfg)
 	t.Cleanup(s.Close)
+	// Registered after Server.Close so that it runs before it: a held cleanup
+	// would otherwise block the close after an early fatal assertion.
+	t.Cleanup(releaseCleanup)
 
 	runCtx, cancelRun := context.WithCancel(t.Context())
 	t.Cleanup(cancelRun)
@@ -111,7 +182,10 @@ func newShutdownFixture(t *testing.T, cfg Config, gateProcedure string) *shutdow
 		t: t, srv: srv, org: org, ws: ws, server: s, client: cs, cancelRun: cancelRun, runDone: runDone, arrived: arrived,
 		release: func() { gating.Store(false); release() },
 		// An SDK client that is not gated: the later session of the same user.
-		newClient: newSDK(http.DefaultTransport),
+		newClient:      newSDK(http.DefaultTransport),
+		holdingCleanup: &holdingCleanup,
+		cleanupArrived: cleanupArrived,
+		releaseCleanup: releaseCleanup,
 	}
 }
 
@@ -154,38 +228,126 @@ func (f *shutdownFixture) session() string {
 
 // shutdown ends the MCP connection the way the process does: stdin EOF (the
 // client closes) or the first interrupt (the Run context ends).
-func (f *shutdownFixture) shutdown(mode string) {
+func (f *shutdownFixture) shutdown(mode shutdownMode) {
 	f.t.Helper()
 	switch mode {
-	case "stdin EOF":
+	case shutdownStdinEOF:
 		f.client.Close()
-	case "interrupt":
+	case shutdownInterrupt:
 		f.cancelRun()
 	default:
 		f.t.Fatalf("unknown shutdown mode %q", mode)
 	}
 }
 
-func (f *shutdownFixture) waitRun(limit time.Duration) {
+// holdCleanup makes the cleanup of the canceled transfer wait at the cleanup
+// checkpoint until releaseCleanup is called.
+func (f *shutdownFixture) holdCleanup() {
+	f.t.Helper()
+	f.holdingCleanup.Store(true)
+}
+
+// assertDrainHeld checks that the cleanup of the canceled transfer reached the
+// checkpoint and that Run does not return while the checkpoint holds it.
+func (f *shutdownFixture) assertDrainHeld() {
 	f.t.Helper()
 	select {
+	case <-f.cleanupArrived:
 	case <-f.runDone:
+		f.t.Fatal("Run returned before the transfer cleanup started")
+	case <-time.After(5 * time.Second):
+		f.t.Fatal("the transfer cleanup did not reach the cleanup checkpoint")
+	}
+	select {
+	case <-f.runDone:
+		f.t.Fatal("Run returned while the transfer cleanup was still held")
+	case <-time.After(pendingRunWindow):
+	}
+}
+
+// pendingRunWindow is how long assertDrainHeld watches Run for an early return.
+// A Run that does not wait for the cleanup returns within milliseconds.
+const pendingRunWindow = 200 * time.Millisecond
+
+// listPrefixed returns the names of the entries of dir that start with prefix.
+// It lists the literal directory, so glob syntax in dir (for example brackets
+// in a temporary directory name) does not change which entries match, and it
+// fails the test on a lookup error instead of reporting an empty result.
+func listPrefixed(t *testing.T, dir, prefix string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("list %s: %v", dir, err)
+	}
+	var names []string
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), prefix) {
+			names = append(names, e.Name())
+		}
+	}
+	return names
+}
+
+// waitRun waits for Run to return and checks its result against the permitted
+// results of the shutdown mode.
+func (f *shutdownFixture) waitRun(mode shutdownMode, limit time.Duration) {
+	f.t.Helper()
+	select {
+	case err := <-f.runDone:
+		if !runResultAllowed(mode, err) {
+			f.t.Errorf("Run after %s = %v, want %s", mode, err, mode.allowedRunResult())
+		}
 	case <-time.After(limit):
 		f.t.Fatalf("Run did not return within %v", limit)
 	}
 }
 
+// allowedRunResult describes the Run results that mode permits.
+func (m shutdownMode) allowedRunResult() string {
+	switch m {
+	case shutdownStdinEOF:
+		return "nil or io.EOF"
+	case shutdownInterrupt:
+		return "nil or a context cancellation error"
+	default:
+		return "no result for an unknown shutdown mode"
+	}
+}
+
+// runResultAllowed reports whether err is a result that Run may return after
+// the shutdown of the given mode. It mirrors the result handling of the sandrun
+// mcp command in cmds/sandrun/internal/cli/mcp.go, which treats nil and io.EOF
+// as a normal end and returns every other error while the caller context is
+// live: an end of standard input must therefore return nil or io.EOF only.
+func runResultAllowed(mode shutdownMode, err error) bool {
+	if err == nil {
+		return true
+	}
+	switch mode {
+	case shutdownStdinEOF:
+		return errors.Is(err, io.EOF)
+	case shutdownInterrupt:
+		// The SDK reports the canceled Run context as a new error value whose
+		// text is the context error, so errors.Is does not match it.
+		return errors.Is(err, context.Canceled) || err.Error() == context.Canceled.Error()
+	default:
+		return false
+	}
+}
+
 // TestRunDrainsSyncBeforeReturning checks that Run returns only after a
 // canceled sync released its guest lock, so a later unforced sync of the same
-// session succeeds instead of failing with ErrSyncLocked.
+// session succeeds instead of failing with ErrSyncLocked. The lock release is
+// held at the cleanup checkpoint to show that Run waits for it.
 func TestRunDrainsSyncBeforeReturning(t *testing.T) {
-	for _, mode := range []string{"stdin EOF", "interrupt"} {
-		t.Run(mode, func(t *testing.T) {
+	for _, mode := range []shutdownMode{shutdownStdinEOF, shutdownInterrupt} {
+		t.Run(string(mode), func(t *testing.T) {
 			repo := newTransferRepo(t)
 			if err := os.WriteFile(filepath.Join(repo, "main.c"), []byte("int main(){}"), 0o644); err != nil {
 				t.Fatal(err)
 			}
 			f := newShutdownFixture(t, Config{WorkDir: repo}, sandrunv1connect.DevSessionServiceWriteDevSessionFileProcedure)
+			f.holdCleanup()
 			id := f.session()
 			f.startTransfer("sync", map[string]any{"session_id": id})
 			if _, err := os.Stat(f.ws + syncLockSuffix); err != nil {
@@ -193,7 +355,12 @@ func TestRunDrainsSyncBeforeReturning(t *testing.T) {
 			}
 
 			f.shutdown(mode)
-			f.waitRun(10 * time.Second)
+			f.assertDrainHeld()
+			if _, err := os.Stat(f.ws + syncLockSuffix); err != nil {
+				t.Fatalf("the guest sync lock is gone while its release is held: %v", err)
+			}
+			f.releaseCleanup()
+			f.waitRun(mode, 10*time.Second)
 
 			if _, err := os.Stat(f.ws + syncLockSuffix); !os.IsNotExist(err) {
 				t.Fatalf("Run returned with the guest sync lock still held: %v", err)
@@ -208,37 +375,78 @@ func TestRunDrainsSyncBeforeReturning(t *testing.T) {
 
 // TestRunDrainsDownloadStagingCleanup checks that Run returns only after a
 // canceled download removed its local staging directory and its guest archive.
+// The archive removal is held at the cleanup checkpoint to show that Run waits
+// for it. The second case puts the destination and the workspace under a
+// directory whose name has glob syntax: the fixture lists literal directories,
+// so the entries are still found.
 func TestRunDrainsDownloadStagingCleanup(t *testing.T) {
-	for _, mode := range []string{"stdin EOF", "interrupt"} {
-		t.Run(mode, func(t *testing.T) {
-			dest := t.TempDir()
-			f := newShutdownFixture(t, Config{WorkDir: dest}, sandrunv1connect.DevSessionServiceReadDevSessionFileProcedure)
-			id := f.session()
-			if err := os.MkdirAll(filepath.Join(f.ws, "out"), 0o755); err != nil {
+	// A directory name with glob characters is not valid on Windows, so skip
+	// before the parent directories are created (newShutdownFixture skips too
+	// late for them).
+	needPOSIX(t)
+	// The local staging directory and the guest archive (a sibling of the
+	// workspace) share this marker.
+	const marker = ".sandrun-download-"
+	for _, parent := range []struct {
+		name string
+		dir  func(t *testing.T) string
+	}{
+		{"plain parent", func(t *testing.T) string { return t.TempDir() }},
+		{"glob syntax parent", func(t *testing.T) string {
+			dir := filepath.Join(t.TempDir(), "parent[1]*?")
+			if err := os.MkdirAll(dir, 0o755); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(f.ws, "out", "a.txt"), []byte("built"), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			f.startTransfer("download", map[string]any{"session_id": id, "guest_path": "out", "local_path": "result"})
-			stages, _ := filepath.Glob(filepath.Join(dest, ".sandrun-download-*"))
-			if len(stages) != 1 {
-				t.Fatalf("the active download left staging directories %v, want one", stages)
-			}
+			return dir
+		}},
+	} {
+		for _, mode := range []shutdownMode{shutdownStdinEOF, shutdownInterrupt} {
+			t.Run(parent.name+"/"+string(mode), func(t *testing.T) {
+				base := parent.dir(t)
+				dest := filepath.Join(base, "dest")
+				wsParent := filepath.Join(base, "guest")
+				for _, dir := range []string{dest, wsParent} {
+					if err := os.MkdirAll(dir, 0o755); err != nil {
+						t.Fatal(err)
+					}
+				}
+				f := newShutdownFixture(t, Config{WorkDir: dest}, sandrunv1connect.DevSessionServiceReadDevSessionFileProcedure, withWorkspaceParent(wsParent))
+				f.holdCleanup()
+				id := f.session()
+				if err := os.MkdirAll(filepath.Join(f.ws, "out"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(f.ws, "out", "a.txt"), []byte("built"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				f.startTransfer("download", map[string]any{"session_id": id, "guest_path": "out", "local_path": "result"})
+				if stages := listPrefixed(t, dest, marker); len(stages) != 1 {
+					t.Fatalf("the active download left staging directories %v, want one", stages)
+				}
+				archivePrefix := filepath.Base(f.ws) + marker
+				if archives := listPrefixed(t, wsParent, archivePrefix); len(archives) != 1 {
+					t.Fatalf("the active download left guest archives %v, want one", archives)
+				}
 
-			f.shutdown(mode)
-			f.waitRun(10 * time.Second)
+				f.shutdown(mode)
+				f.assertDrainHeld()
+				if archives := listPrefixed(t, wsParent, archivePrefix); len(archives) != 1 {
+					t.Fatalf("the guest archives %v changed while their removal is held, want one", archives)
+				}
+				f.releaseCleanup()
+				f.waitRun(mode, 10*time.Second)
 
-			if left, _ := filepath.Glob(filepath.Join(dest, ".sandrun-download-*")); len(left) != 0 {
-				t.Errorf("Run returned with local staging left: %v", left)
-			}
-			if left, _ := filepath.Glob(f.ws + ".sandrun-download-*"); len(left) != 0 {
-				t.Errorf("Run returned with the guest archive left: %v", left)
-			}
-			if _, err := os.Stat(filepath.Join(dest, "result")); !os.IsNotExist(err) {
-				t.Errorf("the canceled download published its destination: %v", err)
-			}
-		})
+				if left := listPrefixed(t, dest, marker); len(left) != 0 {
+					t.Errorf("Run returned with local staging left: %v", left)
+				}
+				if left := listPrefixed(t, wsParent, archivePrefix); len(left) != 0 {
+					t.Errorf("Run returned with the guest archive left: %v", left)
+				}
+				if _, err := os.Stat(filepath.Join(dest, "result")); !os.IsNotExist(err) {
+					t.Errorf("the canceled download published its destination: %v", err)
+				}
+			})
+		}
 	}
 }
 
@@ -266,11 +474,19 @@ func TestRunDrainDeadlineBoundsShutdown(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	<-started
+	// Admission can succeed without dispatching the worker; fail at this
+	// checkpoint instead of hanging before the shutdown timing starts.
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("transfer worker did not start before shutdown")
+	case <-t.Context().Done():
+		t.Fatal("test ended before the transfer worker started")
+	}
 
 	begin := time.Now()
-	f.shutdown("stdin EOF")
-	f.waitRun(10 * time.Second)
+	f.shutdown(shutdownStdinEOF)
+	f.waitRun(shutdownStdinEOF, 10*time.Second)
 	elapsed := time.Since(begin)
 	if elapsed < drainTimeout {
 		t.Errorf("Run returned after %v, before the drain timeout %v, with a worker still running", elapsed, drainTimeout)
@@ -301,22 +517,34 @@ func TestRunDrainDeadlineBoundsShutdown(t *testing.T) {
 func TestRunDoesNotWaitWithoutTransfers(t *testing.T) {
 	f := newShutdownFixture(t, Config{drainTimeout: time.Minute}, sandrunv1connect.DevSessionServiceGetDevSessionProcedure)
 	begin := time.Now()
-	f.shutdown("stdin EOF")
-	f.waitRun(10 * time.Second)
+	f.shutdown(shutdownStdinEOF)
+	f.waitRun(shutdownStdinEOF, 10*time.Second)
 	if elapsed := time.Since(begin); elapsed > 5*time.Second {
 		t.Errorf("Run took %v without active transfers", elapsed)
 	}
 }
 
 // TestCanceledToolWaitKeepsTransferRunning checks that the cancellation of one
-// tool call ends its wait only: the sync keeps running, stays queryable by ID
-// and completes.
+// tool call ends its wait only: the original server wait ends while the sync
+// stays gated, then the sync keeps running, stays queryable by ID and
+// completes.
 func TestCanceledToolWaitKeepsTransferRunning(t *testing.T) {
 	repo := newTransferRepo(t)
 	if err := os.WriteFile(filepath.Join(repo, "main.c"), []byte("int main(){}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	f := newShutdownFixture(t, Config{WorkDir: repo}, sandrunv1connect.DevSessionServiceWriteDevSessionFileProcedure)
+	// The SDK client returns its own context error without waiting for the
+	// server handler, so the client result alone does not prove that the
+	// original server wait ended. The hook reports each wait end. The
+	// channel holds one signal, and the first one belongs to the sync call:
+	// the transfer_status polls start after the test has read it.
+	waitEnded := make(chan struct{}, 1)
+	f := newShutdownFixture(t, Config{WorkDir: repo, afterTransferWait: func() {
+		select {
+		case waitEnded <- struct{}{}:
+		default:
+		}
+	}}, sandrunv1connect.DevSessionServiceWriteDevSessionFileProcedure)
 	id := f.session()
 
 	// The call waits for the end of the sync, then the client cancels it.
@@ -340,6 +568,13 @@ func TestCanceledToolWaitKeepsTransferRunning(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the canceled sync call did not return")
+	}
+	// The gate is still closed, so only the cancellation can end the wait of
+	// the original handler. A handler that waits for the worker fails here.
+	select {
+	case <-waitEnded:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the server wait of the canceled sync call did not end while the transfer was gated")
 	}
 
 	f.server.mu.Lock()
@@ -386,4 +621,35 @@ func (b *syncBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
+}
+
+// TestRunResultAllowed checks the classification that waitRun applies, so that
+// an unexpected Run error is rejected even when the cleanup assertions pass.
+func TestRunResultAllowed(t *testing.T) {
+	unexpected := errors.New("transport broke")
+	for _, tc := range []struct {
+		name string
+		mode shutdownMode
+		err  error
+		want bool
+	}{
+		{"EOF with no error", shutdownStdinEOF, nil, true},
+		{"EOF with io.EOF", shutdownStdinEOF, io.EOF, true},
+		{"EOF with wrapped io.EOF", shutdownStdinEOF, fmt.Errorf("read: %w", io.EOF), true},
+		{"EOF with an unexpected error", shutdownStdinEOF, unexpected, false},
+		{"EOF with a context cancellation", shutdownStdinEOF, context.Canceled, false},
+		{"interrupt with no error", shutdownInterrupt, nil, true},
+		{"interrupt with context.Canceled", shutdownInterrupt, context.Canceled, true},
+		{"interrupt with the SDK cancellation error", shutdownInterrupt, errors.New("context canceled"), true},
+		{"interrupt with an unexpected error", shutdownInterrupt, unexpected, false},
+		{"interrupt with io.EOF", shutdownInterrupt, io.EOF, false},
+		{"unknown mode with no error", shutdownMode("other"), nil, true},
+		{"unknown mode with an error", shutdownMode("other"), unexpected, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := runResultAllowed(tc.mode, tc.err); got != tc.want {
+				t.Errorf("runResultAllowed(%q, %v) = %v, want %v", tc.mode, tc.err, got, tc.want)
+			}
+		})
+	}
 }

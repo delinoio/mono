@@ -321,3 +321,11 @@ func TestPlanGeminiBatchEmbedContextPerItem(t *testing.T) {
 		t.Fatal("oversized batch item", err)
 	}
 }
+
+func TestSelectionTextGeminiCountTokens(t *testing.T) {
+	flat := `{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}`
+	wrapped := `{"generateContentRequest":{"model":"models/code","contents":[{"role":"user","parts":[{"text":"hello"}]}]}}`
+	if got := selectionText([]byte(wrapped)); got != "hello" || got != selectionText([]byte(flat)) {
+		t.Fatal(got)
+	}
+}

@@ -137,10 +137,27 @@ var osFixtureEnv = fixtureEnv{
 	sleep:  time.Sleep,
 }
 
+// fixtureProbeWaitDelay bounds how long a probe waits for the output pipes
+// after ps exits or ctx ends. Without it, a descendant of ps that still holds a
+// pipe delays the probe past its deadline.
+const fixtureProbeWaitDelay = 500 * time.Millisecond
+
 // psProbe runs ps for one field of one process. It kills ps when ctx ends.
 func psProbe(ctx context.Context, pid int, field string) (string, error) {
-	out, err := exec.CommandContext(ctx, "ps", "-ww", "-o", field+"=", "-p", strconv.Itoa(pid)).Output()
-	return strings.TrimSpace(string(out)), err
+	return commandProbe(ctx, "ps", "-ww", "-o", field+"=", "-p", strconv.Itoa(pid))
+}
+
+// commandProbe runs one probe command and returns its trimmed output. An
+// incomplete observation, including exec.ErrWaitDelay for a pipe that stayed
+// open, returns the error without the partial output.
+func commandProbe(ctx context.Context, name string, args ...string) (string, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	cmd.WaitDelay = fixtureProbeWaitDelay
+	out, err := cmd.Output()
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
 }
 
 // processField returns one ps field of a process, or "" when the process is

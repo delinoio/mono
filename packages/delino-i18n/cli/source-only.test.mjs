@@ -646,6 +646,93 @@ test("a doubled quote in a single-quoted YAML link is part of the validated rout
   );
 });
 
+test("a YAML escape in a double-quoted link is read like its literal spelling", async (t) => {
+  const { root } = await fixture(t);
+  const frontmatter = (link) =>
+    [
+      "---",
+      "pageType: home",
+      "hero:",
+      "  actions:",
+      `    - { text: Start, link: ${link} }`,
+      "---",
+      "# Home",
+      "",
+    ].join("\n");
+  const sourcePath = join(root, "docs/en/home.md");
+  await writeFile(join(root, "docs/en/guide.md"), "# Guide\n");
+  await writeFile(join(root, "docs/en/guide's.md"), "# Guide\n");
+  const linkOf = async () => {
+    const [, front] = (await readFile(join(root, "docs/ko/home.md"), "utf8"))
+      .replace(/\r/gu, "")
+      .split("---\n");
+    return yaml.load(front).hero.actions[0].link;
+  };
+
+  // Every spelling of the leading slash localizes and validates like the
+  // literal control, and the query string and the fragment stay intact.
+  for (const slash of [
+    "/",
+    "\\/",
+    "\\x2f",
+    "\\x2F",
+    "\\u002f",
+    "\\U0000002f",
+  ]) {
+    const written = `"${slash}guide?q=1#part"`;
+    await writeFile(sourcePath, frontmatter(written));
+    await loadProject(root);
+    await generate(await loadProject(root), async (_locale, input) => input);
+    assert.equal(
+      await readFile(join(root, "docs/ko/home.md"), "utf8"),
+      frontmatter(`"/ko${slash}guide?q=1#part"`),
+      slash,
+    );
+    assert.equal(await linkOf(), "/ko/guide?q=1#part", slash);
+    assert.deepEqual(
+      (await inspect(await loadProject(root))).issues,
+      [],
+      slash,
+    );
+  }
+
+  // An escape in the middle of the route and an escaped quote decode too.
+  await writeFile(sourcePath, frontmatter('"/guide\\x27s"'));
+  await loadProject(root);
+  await writeFile(sourcePath, frontmatter('"\\/guide\\u0027s"'));
+  await loadProject(root);
+  await generate(await loadProject(root), async (_locale, input) => input);
+  assert.equal(await linkOf(), "/ko/guide's");
+
+  // An unknown route is rejected the same way in every spelling.
+  for (const slash of ["/", "\\/", "\\x2f", "\\u002f"]) {
+    await writeFile(sourcePath, frontmatter(`"${slash}missing"`));
+    await assert.rejects(
+      loadProject(root),
+      new RegExp(
+        `Unknown document route in home\\.md: ${slash.replace(/\\/gu, "\\\\")}missing`,
+        "u",
+      ),
+      slash,
+    );
+  }
+});
+
+test("an escaped protocol-relative YAML link is not a document route", async (t) => {
+  const { root } = await fixture(t);
+  const sourcePath = join(root, "docs/en/home.md");
+  for (const link of [
+    '"//example.test/a"',
+    '"\\/\\/example.test/a"',
+    '"\\x2f\\x2fexample.test/a"',
+  ]) {
+    const source = `---\nhero:\n  actions:\n    - { link: ${link} }\n---\n# Home\n`;
+    await writeFile(sourcePath, source);
+    await loadProject(root);
+    assert.equal(localizeLinks(source, "ko", "en"), source, link);
+  }
+});
+
 test("source-only validation reads Markdown escapes, character references and percent escapes", async (t) => {
   const { root, registry } = await fixture(t);
   registry.sourceOnly.pages.push("a(b)c.md", "a&b.md", "pricing/100%.md");
@@ -1072,6 +1159,45 @@ test("quoted, listed and multi-line definitions are checked as document routes",
       definition,
     );
   }
+});
+
+test("inline links that continue behind quote markers are checked as document routes", async (t) => {
+  const { root } = await fixture(t);
+  await writeFile(join(root, "docs/en/guide.md"), "# Guide\n");
+  const sourcePath = join(root, "docs/en/examples.md");
+  const forms = [
+    "> [Guide](\n> /guide)\n",
+    "> [Guide](\n>/guide)\n",
+    "> > [Guide](\n> > /guide)\n",
+    "> [Guide](\r\n> /guide)\r\n",
+    '> [Guide](/guide\n> "t")\n',
+    "> [Guide](/guide\n> )\n",
+  ];
+  for (const form of forms) {
+    await writeFile(sourcePath, `# Examples\n\n${form}`);
+    await generate(await loadProject(root), async (_locale, input) => input);
+    assert.equal(
+      await readFile(join(root, "docs/ko/examples.md"), "utf8"),
+      `# Examples\n\n${form.replace("/guide", "/ko/guide")}`,
+      form,
+    );
+    assert.deepEqual((await inspect(await loadProject(root))).issues, []);
+    // The same form with an unknown route fails like the same-line control.
+    await writeFile(
+      sourcePath,
+      `# Examples\n\n${form.replace("/guide", "/missing")}`,
+    );
+    await assert.rejects(
+      loadProject(root),
+      /Unknown document route in examples\.md: \/missing/u,
+      form,
+    );
+  }
+  await writeFile(sourcePath, "# Examples\n\n> [Missing](/missing)\n");
+  await assert.rejects(
+    loadProject(root),
+    /Unknown document route in examples\.md: \/missing/u,
+  );
 });
 
 // A line-based classifier for the block kinds that a removed source-only

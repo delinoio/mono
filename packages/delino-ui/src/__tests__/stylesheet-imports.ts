@@ -62,7 +62,7 @@ const cssUrlName = [
 // continue an identifier, so `foo-url(...)` is not matched.
 const cssUnquotedUrlToken = String.raw`(?<![-\w\u0080-\uFFFF\\])${cssUrlName}\(\s*${cssUnquotedUrl}\s*\)`;
 const cssToken = new RegExp(
-  String.raw`${cssComment}|${cssString}|${cssUnquotedUrlToken}|@${cssIdentifier}|\\[\s\S]|\s+|.`,
+  String.raw`${cssComment}|${cssString}|${cssUnquotedUrlToken}|@${cssIdentifier}|<!--|-->|\\[\s\S]|\s+|.`,
   "gs",
 );
 // The import target is either a string or a function; the function name may
@@ -130,6 +130,12 @@ function cssImportsUiSdkStylesheet(source: string): boolean {
   for (const match of source.matchAll(cssToken)) {
     const token = match[0];
     if (token.startsWith("/*") || /^\s/.test(token)) {
+      continue;
+    }
+    // CSS Syntax discards CDO and CDC while it looks for the next top-level
+    // rule, so they leave the rule-start state unchanged there. Anywhere else
+    // they are ordinary tokens.
+    if (atRuleStart && depth === 0 && (token === "<!--" || token === "-->")) {
       continue;
     }
     if (

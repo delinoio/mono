@@ -21,7 +21,8 @@ func Fetch(ctx context.Context, client *http.Client, baseURL, key string) ([]Upd
 	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.RawPath != "" {
 		return nil, ErrInvalid
 	}
-	if u.Scheme != "https" && !(u.Scheme == "http" && net.ParseIP(u.Hostname()).IsLoopback()) {
+	// Accept the same plain HTTP hosts as provider registration.
+	if u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "localhost" || net.ParseIP(u.Hostname()).IsLoopback())) {
 		return nil, ErrInvalid
 	}
 	u.Path = strings.TrimRight(u.Path, "/")

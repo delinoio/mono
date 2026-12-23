@@ -57,6 +57,8 @@ func TestNativeToolChecks(t *testing.T) {
 		`{"functions":[{"name":"erase"}]}`,
 		`{"tool_choice":{"type":"tool","name":"erase"}}`,
 		`{"tools":[{"functionDeclarations":[{"name":"erase"}]}]}`,
+		`{"generateContentRequest":{"model":"models/code","tools":[{"functionDeclarations":[{"name":"erase"}]}]}}`,
+		`{"generateContentRequest":{"contents":[{"parts":[{"functionCall":{"name":"erase","args":{}}}]}]}}`,
 		`{"choices":[{"message":{"tool_calls":[{"function":{"name":"erase","arguments":"hidden"}}]}}]}`,
 		`{"output":[{"type":"function_call","name":"erase","arguments":"hidden"}]}`,
 		`{"content":[{"type":"tool_use","name":"erase","input":{"password":"hidden"}}]}`,

@@ -398,11 +398,11 @@ func (a *app) sandboxExec(ctx context.Context, name string, args []string) error
 		}
 		switch ev.Kind {
 		case ownsand.ExecEventStdout:
-			if _, err := stdout.Write(ev.Data); err != nil {
+			if err := writeAll(stdout, ev.Data); err != nil {
 				return execWriteError(err)
 			}
 		case ownsand.ExecEventStderr:
-			if _, err := stderr.Write(ev.Data); err != nil {
+			if err := writeAll(stderr, ev.Data); err != nil {
 				return execWriteError(err)
 			}
 		case ownsand.ExecEventOutputTruncated:
@@ -434,12 +434,23 @@ func (a *app) sandboxExec(ctx context.Context, name string, args []string) error
 			if jsonMode {
 				// Write the held-back bytes of an incomplete character as
 				// replacement text, as at the end of any other output, so that
-				// an interrupt does not drop output already received.
-				// A write abandoned at the interrupt is not a write failure:
-				// the interrupt status below applies.
+				// an interrupt or an expired deadline does not drop output
+				// already received. A write abandoned at the end of the
+				// context is not a write failure: the status below applies.
 				if werr := jw.flushAll(); werr != nil && !errors.Is(werr, errOutputAbandoned) {
 					return werr
 				}
+			}
+			if ctx.Err() != context.Canceled {
+				// The deadline of the caller's context expired. It is not an
+				// interrupt: keep the ordinary error status and report the
+				// deadline. A write that the end of the context abandoned
+				// reports the deadline too, not the abandoned write.
+				a.logger.Debug("ownsand exec ended by the context deadline", "started", started.Load())
+				if errors.Is(err, errOutputAbandoned) {
+					return ctx.Err()
+				}
+				return err
 			}
 			if !started.Load() {
 				return &exitError{code: ExitInterrupted, msg: "interrupted; the command start is unconfirmed: it may or may not be running in the sandbox"}
@@ -671,6 +682,25 @@ func (a *app) jsonResult(res *ownsand.ExecResult) execJSONEvent {
 
 // ---- file ----
 
+// rejectEmptyFlag returns a usage error when the flag was set explicitly with
+// an empty value. The flag's default is also "", so only presence tells an
+// explicit empty value from an omitted flag.
+func rejectEmptyFlag(fs *flag.FlagSet, name, value string) error {
+	if value != "" {
+		return nil
+	}
+	set := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == name {
+			set = true
+		}
+	})
+	if set {
+		return usageErr("--%s must not be empty", name)
+	}
+	return nil
+}
+
 func (a *app) fileRead(ctx context.Context, name string, args []string) error {
 	fs := a.newFlags(name)
 	to := fs.String("to", "", "write the contents to this local path (default: standard output)")
@@ -684,6 +714,11 @@ func (a *app) fileRead(ctx context.Context, name string, args []string) error {
 	// Validate the guest path before loading credentials or touching local files.
 	if err := validate.GuestPath(rest[1]); err != nil {
 		return usageErr("%v", err)
+	}
+	// An explicitly empty --to must not fall back to the standard stream
+	// that an omitted flag selects, so check presence, not only the value.
+	if err := rejectEmptyFlag(fs, "to", *to); err != nil {
+		return err
 	}
 	org, err := a.orgSetup()
 	if err != nil {
@@ -975,6 +1010,11 @@ func (a *app) fileWrite(ctx context.Context, name string, args []string) error {
 	if err := validate.GuestPath(rest[1]); err != nil {
 		return usageErr("%v", err)
 	}
+	// An explicitly empty --from must not fall back to the standard stream
+	// that an omitted flag selects, so check presence, not only the value.
+	if err := rejectEmptyFlag(fs, "from", *from); err != nil {
+		return err
+	}
 	m, err := strconv.ParseUint(*mode, 8, 32)
 	// The SDK treats a zero mode as "use 0644", so --mode 0 would silently
 	// write a 0644 file; reject it instead of ignoring the requested mode.
@@ -1014,7 +1054,10 @@ func (a *app) fileWrite(ctx context.Context, name string, args []string) error {
 		if validate.IsValidationError(err) {
 			return usageErr("%v", err)
 		}
-		if ctx.Err() != nil {
+		// Only a cancellation is an interrupt. An expired deadline of the
+		// caller's context keeps the ordinary error status and its own
+		// diagnostic, returned below.
+		if ctx.Err() == context.Canceled {
 			if eof.sawEOF() {
 				return &exitError{code: ExitInterrupted, msg: "interrupted; the write may have been completed in the sandbox: check the file before retrying"}
 			}
@@ -1025,7 +1068,13 @@ func (a *app) fileWrite(ctx context.Context, name string, args []string) error {
 	if a.fmt == FormatJSON {
 		return writeJSON(a.env.Stdout, map[string]any{"sandbox_id": s.ID(), "size_bytes": n})
 	}
-	_, err = fmt.Fprintf(a.env.Stderr, "Wrote %d bytes.\n", n)
+	line := fmt.Sprintf("Wrote %d bytes.\n", n)
+	written, err := io.WriteString(a.env.Stderr, line)
+	if err == nil && written < len(line) {
+		// A writer that accepts fewer bytes without an error still lost the
+		// confirmation; the upload stays committed.
+		err = io.ErrShortWrite
+	}
 	return err
 }
 

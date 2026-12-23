@@ -23,20 +23,24 @@ import (
 // resourceControlPlane answers every sandbox and snapshot RPC with a
 // successful response. It carries the resource only when empty is false, so a
 // test can compare a response that lacks the resource with one that has it.
+// The response flags are atomic because the handler goroutines of the HTTP
+// server read them while the test goroutine switches the response shape.
 type resourceControlPlane struct {
 	ownsandv1connect.UnimplementedSandboxServiceHandler
 	ownsandv1connect.UnimplementedSnapshotServiceHandler
 	sandboxID   string
 	orgID       string
 	snapshotID  string
-	empty       bool
-	emptyID     bool // CreateSandbox returns a sandbox whose sandbox_id is empty
+	empty       atomic.Bool
+	emptyID     atomic.Bool // CreateSandbox returns a sandbox whose sandbox_id is empty
+	emptySnapID atomic.Bool // CreateSnapshot returns a snapshot whose snapshot_id is empty
 	createCalls atomic.Int32
 	getCalls    atomic.Int32
+	snapCalls   atomic.Int32
 }
 
 func (f *resourceControlPlane) sandbox(state ownsandv1.SandboxState) *ownsandv1.Sandbox {
-	if f.empty {
+	if f.empty.Load() {
 		return nil
 	}
 	return &ownsandv1.Sandbox{SandboxId: f.sandboxID, OrganizationId: f.orgID, State: state, Labels: map[string]string{"k": "v"}}
@@ -45,7 +49,7 @@ func (f *resourceControlPlane) sandbox(state ownsandv1.SandboxState) *ownsandv1.
 func (f *resourceControlPlane) CreateSandbox(context.Context, *connect.Request[ownsandv1.CreateSandboxRequest]) (*connect.Response[ownsandv1.CreateSandboxResponse], error) {
 	f.createCalls.Add(1)
 	sb := f.sandbox(ownsandv1.SandboxState_SANDBOX_STATE_CREATING)
-	if f.emptyID && sb != nil {
+	if f.emptyID.Load() && sb != nil {
 		sb.SandboxId = ""
 	}
 	return connect.NewResponse(&ownsandv1.CreateSandboxResponse{Sandbox: sb}), nil
@@ -69,17 +73,23 @@ func (f *resourceControlPlane) DeleteSandbox(context.Context, *connect.Request[o
 }
 
 func (f *resourceControlPlane) CreateSnapshot(context.Context, *connect.Request[ownsandv1.CreateSnapshotRequest]) (*connect.Response[ownsandv1.CreateSnapshotResponse], error) {
-	if f.empty {
+	f.snapCalls.Add(1)
+	if f.empty.Load() {
 		return connect.NewResponse(&ownsandv1.CreateSnapshotResponse{}), nil
 	}
-	return connect.NewResponse(&ownsandv1.CreateSnapshotResponse{Snapshot: &ownsandv1.Snapshot{SnapshotId: f.snapshotID}}), nil
+	snap := &ownsandv1.Snapshot{SnapshotId: f.snapshotID}
+	if f.emptySnapID.Load() {
+		snap = &ownsandv1.Snapshot{State: ownsandv1.SnapshotState_SNAPSHOT_STATE_CREATING}
+	}
+	return connect.NewResponse(&ownsandv1.CreateSnapshotResponse{Snapshot: snap}), nil
 }
 
 // startResourceControlPlane serves the fake over h2c and returns a client for
 // it and the sandbox handle.
 func startResourceControlPlane(t *testing.T, empty bool) (*resourceControlPlane, *Client, *Sandbox) {
 	t.Helper()
-	cp := &resourceControlPlane{sandboxID: mustID(t), orgID: mustID(t), snapshotID: mustID(t), empty: empty}
+	cp := &resourceControlPlane{sandboxID: mustID(t), orgID: mustID(t), snapshotID: mustID(t)}
+	cp.empty.Store(empty)
 	mux := http.NewServeMux()
 	mux.Handle(ownsandv1connect.NewSandboxServiceHandler(cp))
 	mux.Handle(ownsandv1connect.NewSnapshotServiceHandler(cp))
@@ -112,7 +122,7 @@ func TestCreateSandboxEmptySandboxID(t *testing.T) {
 	t.Parallel()
 	t.Run("empty id", func(t *testing.T) {
 		cp, c, _ := startResourceControlPlane(t, false)
-		cp.emptyID = true
+		cp.emptyID.Store(true)
 		sb, err := c.CreateSandbox(context.Background(), validParams())
 		if err == nil {
 			t.Fatal("CreateSandbox accepted a sandbox without a sandbox_id")
@@ -143,6 +153,51 @@ func TestCreateSandboxEmptySandboxID(t *testing.T) {
 		}
 		if n := cp.createCalls.Load(); n != 1 {
 			t.Fatalf("CreateSandbox sent %d create RPCs, want 1", n)
+		}
+	})
+}
+
+// TestSnapshotEmptySnapshotID checks that a successful reply whose snapshot
+// has no snapshot_id is a terminal error with no snapshot and one RPC, while a
+// reply with an identifier returns the snapshot unchanged and an absent
+// snapshot keeps its own error.
+func TestSnapshotEmptySnapshotID(t *testing.T) {
+	t.Parallel()
+	t.Run("empty id", func(t *testing.T) {
+		cp, _, s := startResourceControlPlane(t, false)
+		cp.emptySnapID.Store(true)
+		snap, err := s.Snapshot(context.Background())
+		if err == nil {
+			t.Fatal("Snapshot accepted a snapshot without a snapshot_id")
+		}
+		if snap != nil {
+			t.Fatalf("Snapshot returned a record with an error: %+v", snap)
+		}
+		if !strings.Contains(err.Error(), "snapshot_id") {
+			t.Fatalf("error does not name the missing snapshot_id: %v", err)
+		}
+		if kind, _ := classify(context.Background(), err); kind != failTerminal {
+			t.Fatalf("error is not terminal: %v", err)
+		}
+		if n := cp.snapCalls.Load(); n != 1 {
+			t.Fatalf("Snapshot sent %d CreateSnapshot RPCs, want exactly 1", n)
+		}
+	})
+	t.Run("valid id", func(t *testing.T) {
+		cp, _, s := startResourceControlPlane(t, false)
+		snap, err := s.Snapshot(context.Background())
+		if err != nil || snap == nil || snap.GetSnapshotId() != cp.snapshotID {
+			t.Fatalf("Snapshot = %+v, %v; want a snapshot with ID %q", snap, err, cp.snapshotID)
+		}
+	})
+	t.Run("absent snapshot", func(t *testing.T) {
+		cp, _, s := startResourceControlPlane(t, true)
+		snap, err := s.Snapshot(context.Background())
+		if err == nil || snap != nil || !strings.Contains(err.Error(), "no snapshot") || strings.Contains(err.Error(), "snapshot_id") {
+			t.Fatalf("Snapshot = %+v, %v; want the absent-snapshot error", snap, err)
+		}
+		if n := cp.snapCalls.Load(); n != 1 {
+			t.Fatalf("Snapshot sent %d CreateSnapshot RPCs, want 1", n)
 		}
 	})
 }
@@ -188,10 +243,13 @@ func TestMissingResourceResponses(t *testing.T) {
 			// replies without the resource. Info of a handle that never held a
 			// record is nil, so only a retained record passes the check below.
 			seeded := seedRecord(t, s)
-			cp.empty = true
-			_, err := call(t, c, s)
+			cp.empty.Store(true)
+			hasResource, err := call(t, c, s)
 			if err == nil {
 				t.Fatalf("%s accepted a response without its resource", name)
+			}
+			if hasResource {
+				t.Fatalf("%s returned a resource with the error", name)
 			}
 			if !strings.Contains(err.Error(), "response carried no") {
 				t.Fatalf("%s error does not name the missing resource: %v", name, err)

@@ -39,17 +39,21 @@ func backupCipher(key []byte) (cipher.AEAD, error) {
 
 func validSnapshot(s Snapshot) bool {
 	doc, err := object(s.Config)
-	if s.Workspace == "" || err != nil || !safeDocument(doc) {
+	if s.Workspace == "" || err != nil || !safeConfig(doc) {
 		return false
 	}
-	for _, part := range []json.RawMessage{s.Grants, s.Usage} {
-		if len(part) == 0 {
-			continue
-		}
+	if len(s.Grants) > 0 {
 		var value any
-		if json.Unmarshal(part, &value) != nil || !safeDocument(value) {
+		if json.Unmarshal(s.Grants, &value) != nil || !safeGrants(value) {
 			return false
 		}
+	}
+	// Usage records are not configuration. Their tags, customer and run values
+	// are caller labels that inference accepts as sent, such as a page URL with
+	// a query or a tag named "token". The inline secret detector would make the
+	// whole workspace impossible to archive for them.
+	if len(s.Usage) > 0 && !json.Valid(s.Usage) {
+		return false
 	}
 	for id, sealed := range s.ProviderKeys {
 		if id == "" || len(sealed) == 0 {
@@ -57,6 +61,21 @@ func validSnapshot(s Snapshot) bool {
 		}
 	}
 	return true
+}
+
+// safeGrants looks for inline credentials in archived grants. Credential names
+// key Versions and account scopes key Accounts, and neither is a field name.
+// Grants hold no URL, so workspace names and identity IDs are only text.
+func safeGrants(value any) bool {
+	return safeFields(value, func(field string, value any) bool {
+		switch {
+		case isField(field, "Versions", "Accounts"):
+			return safeEntries(value, safeText)
+		case isField(field, "Workspace", "Bindings"):
+			return safeText(value)
+		}
+		return safeDocument(value)
+	})
 }
 
 // Backup requires an independently managed 256-bit backup key. The format

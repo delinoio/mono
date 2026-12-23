@@ -4,6 +4,7 @@ package bridge
 
 import (
 	"context"
+	"errors"
 	"slices"
 
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/acp"
@@ -114,7 +115,11 @@ func (b *Bridge) AdmitPermissionRequest(ctx context.Context) context.Context {
 // the request at once and records both events. Otherwise it waits for a
 // permission_answer, a cancel or a switch to AUTO_APPROVE. A request whose
 // turn already ended or was canceled by cancel_turn is answered cancelled
-// without any event, because the events of that turn are complete.
+// without any event, because the events of that turn are complete. A request
+// that would wait but offers no option with an ID fails with invalid params,
+// because no permission_answer could name one of its options. A request whose
+// event the bridge cannot publish (for example because its line is over the
+// event line limit even when bounded) is answered cancelled at once.
 func (b *Bridge) RequestPermission(ctx context.Context, request acp.RequestPermissionRequest) (acp.PermissionOutcome, error) {
 	requestID := b.cfg.NewID()
 	toolCall, err := normalize.ToolCallUpdate(request.ToolCall)
@@ -146,16 +151,34 @@ func (b *Bridge) RequestPermission(ctx context.Context, request acp.RequestPermi
 	if b.permissionMode == sandcrewv1.PermissionMode_PERMISSION_MODE_AUTO_APPROVE {
 		if optionID, ok := allowOption(request.Options); ok {
 			outcome := acp.PermissionOutcome{Outcome: acp.OutcomeSelected, OptionID: optionID}
-			b.emit(event)
-			b.emit(permissionResponse(requestID, outcome, true))
+			// A request that the bridge dropped (see publish) never reached
+			// the consumer, so a response for its ID would have no request.
+			if published, _ := b.publish(event); published {
+				b.emit(permissionResponse(requestID, outcome, true))
+			}
 			b.mu.Unlock()
 			b.logger.Info("permission auto-approved", "permission_request_id", requestID)
 			return outcome, nil
 		}
 	}
+	if !slices.ContainsFunc(request.Options, func(o acp.PermissionOption) bool { return o.OptionID != "" }) {
+		b.mu.Unlock()
+		// ProtocolError takes inputMu, which is never taken under mu.
+		b.ProtocolError(errors.New("agent: session/request_permission without an answerable option"))
+		return acp.PermissionOutcome{}, &acp.RPCError{Code: acp.CodeInvalidParams, Message: "invalid params"}
+	}
 	pending := &pendingPermission{options: request.Options, answer: make(chan acp.PermissionOutcome, 1)}
 	b.pending[requestID] = pending
-	b.emit(event)
+	if published, _ := b.publish(event); !published {
+		// The consumer never received the permission_request (the bridge
+		// dropped it, or the log failed and the bridge stops), so nobody can
+		// answer it. Waiting would block the turn until a cancel. Settle the
+		// ACP request as cancelled without a waiting state or a response.
+		delete(b.pending, requestID)
+		b.mu.Unlock()
+		b.logger.Warn("permission request was not published; settling it as cancelled", "permission_request_id", requestID)
+		return acp.PermissionOutcome{Outcome: acp.OutcomeCancelled}, nil
+	}
 	b.setActivityLocked(sandcrewv1.AgentActivity_AGENT_ACTIVITY_WAITING_FOR_PERMISSION)
 	b.mu.Unlock()
 	b.logger.Info("permission request waits for an answer", "permission_request_id", requestID)

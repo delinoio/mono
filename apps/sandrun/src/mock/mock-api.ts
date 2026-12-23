@@ -1075,13 +1075,10 @@ function activeRunnerPage(items: Runner[], req: PageRequest) {
   const size = listPageSize(req.pageSize);
   const prefix = "r1:";
   if (req.pageToken !== "") {
-    if (
-      !req.pageToken.startsWith(prefix) ||
-      req.pageToken.length === prefix.length
-    ) {
+    const boundary = req.pageToken.slice(prefix.length);
+    if (!req.pageToken.startsWith(prefix) || !isUuidV7(boundary)) {
       throw invalidPageToken();
     }
-    const boundary = req.pageToken.slice(prefix.length);
     items = items.filter((item) => item.runnerId > boundary);
   }
   items.sort((a, b) =>
@@ -1500,24 +1497,31 @@ export function createMockTransport(
         Code.InvalidArgument,
       );
     }
-    return supplied.map(([credential, value]) => {
-      const old = previous?.find((p) => p.credential === credential);
-      if (value !== "") {
-        return {
-          $typeName: "delino.sandrun.v1.AgentCredentialState",
-          credential,
-          credentialSet: true,
-          credentialSetAt: ts(),
-        };
-      }
-      if (old === undefined || !old.credentialSet) {
-        throw new ConnectError(
-          "every credential of the vendor is required",
-          Code.InvalidArgument,
-        );
-      }
-      return old;
-    });
+    const states: AgentIntegration["credentials"] = supplied.map(
+      ([credential, value]) => {
+        const old = previous?.find((p) => p.credential === credential);
+        if (value !== "") {
+          return {
+            $typeName: "delino.sandrun.v1.AgentCredentialState",
+            credential,
+            credentialSet: true,
+            credentialSetAt: ts(),
+          };
+        }
+        if (old === undefined || !old.credentialSet) {
+          throw new ConnectError(
+            "every credential of the vendor is required",
+            Code.InvalidArgument,
+          );
+        }
+        return old;
+      },
+    );
+    // Like the control plane, check the value after the required credentials.
+    if (c.case === "openaiCodexCredentials") {
+      requireValidWebhookSecret(c.value.webhookSecret);
+    }
+    return states;
   };
 
   return createRouterTransport((router) => {
@@ -3241,6 +3245,23 @@ function requireValidDevinOutpostName(settings: {
   if (/[\u0000-\u001f\u007f-\u009f]/.test(outpostName))
     throw new ConnectError(
       "invalid settings.devin.outpost_name: must not contain control characters",
+      Code.InvalidArgument,
+    );
+}
+
+// Standard base64 with padding and zero trailing bits, and at least one byte.
+const STRICT_BASE64 =
+  /^(?=.)(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?$/;
+
+// Mirrors `webhook.StandardWebhookKey` of the control plane: the value after
+// `whsec_` must be standard base64. A secret without the prefix is used as its
+// bytes, and an omitted (empty) secret keeps the stored credential.
+function requireValidWebhookSecret(secret: string): void {
+  const prefix = "whsec_";
+  if (!secret.startsWith(prefix)) return;
+  if (!STRICT_BASE64.test(secret.slice(prefix.length)))
+    throw new ConnectError(
+      "invalid openai_codex_credentials.webhook_secret: whsec_ must be followed by a non-empty standard base64 value",
       Code.InvalidArgument,
     );
 }

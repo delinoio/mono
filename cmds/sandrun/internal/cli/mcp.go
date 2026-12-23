@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"os"
 	"regexp"
+	"sync"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -20,6 +22,63 @@ import (
 // envName is the form of a --pass-env name.
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
+// mcpPublicationDrainTimeout bounds the wait of sandrun mcp at shutdown for a
+// refresh result that is still being stored. It equals the drain bound of the
+// transfer workers, so the two waits together keep the exit bounded. Tests
+// replace it.
+var mcpPublicationDrainTimeout = 10 * time.Second
+
+// publicationGroup counts the refresh results that wait to be stored. Its
+// methods accept a nil group, which tracks nothing.
+type publicationGroup struct {
+	mu sync.Mutex
+	n  int
+	// idle is closed when n returns to zero; it exists while n is positive.
+	idle chan struct{}
+}
+
+// begin records one publication and returns the function that ends it.
+func (g *publicationGroup) begin() func() {
+	if g == nil {
+		return func() {}
+	}
+	g.mu.Lock()
+	if g.n == 0 {
+		g.idle = make(chan struct{})
+	}
+	g.n++
+	g.mu.Unlock()
+	return func() {
+		g.mu.Lock()
+		defer g.mu.Unlock()
+		if g.n--; g.n == 0 {
+			close(g.idle)
+		}
+	}
+}
+
+// wait returns true when no publication is pending, waiting up to timeout.
+func (g *publicationGroup) wait(timeout time.Duration) bool {
+	if g == nil {
+		return true
+	}
+	g.mu.Lock()
+	idle := g.idle
+	pending := g.n > 0
+	g.mu.Unlock()
+	if !pending {
+		return true
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-idle:
+		return true
+	case <-timer.C:
+		return false
+	}
+}
+
 // mcpTransport returns the transport of sandrun mcp; tests replace it.
 //
 // It speaks over env.Stdin and env.Stdout instead of mcp.StdioTransport,
@@ -30,14 +89,27 @@ var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // error that ends the server normally.
 var mcpTransport = func(env Env) mcp.Transport {
 	var reader io.ReadCloser
-	if f, ok := env.Stdin.(*os.File); ok {
+	switch f, isFile := env.Stdin.(*os.File); {
+	case isFile:
 		// Closing the file unblocks the read loop at shutdown, like the SDK's
 		// stdio transport does.
 		reader = f
-	} else {
+	case env.StdinCloser != nil:
+		// The embedder declared that closing releases a blocked read.
+		reader = readCloser{Reader: env.Stdin, Closer: env.StdinCloser}
+	default:
+		// An ordinary caller-managed stream stays open: the CLI never closes
+		// a reader that the embedder did not offer for closing.
 		reader = io.NopCloser(env.Stdin)
 	}
 	return &stdioTransport{reader: reader, stdout: env.Stdout}
+}
+
+// readCloser pairs an injected input with the closer that the embedder
+// offered for it in Env.StdinCloser.
+type readCloser struct {
+	io.Reader
+	io.Closer
 }
 
 // stdioTransport is an mcp.IOTransport whose writer the context of Connect,
@@ -80,6 +152,11 @@ func (a *app) mcp(ctx context.Context, name string, args []string) error {
 	// output does not apply. Keep the shared flag for its text spellings and
 	// say so in the help instead of offering json.
 	fs.Lookup("output").Usage = "output format: text (json is not supported because standard output carries MCP messages)"
+	// The shared flag records the root --output value as its default, so help
+	// would print (default "json") after a root --output json. Report the text
+	// default instead. This changes the help only: the effective format is
+	// validated below.
+	fs.Lookup("output").DefValue = "text"
 	var passEnv multiFlag
 	fs.Var(&passEnv, "pass-env", "name of a local environment variable that every exec receives (repeatable)")
 	if _, err := a.positional(fs, args); err != nil {
@@ -108,6 +185,7 @@ func (a *app) mcp(ctx context.Context, name string, args []string) error {
 	logger := slog.New(newLogHandler(a.env.Stderr, a.color, level))
 	// The SDK client logs through the same handler.
 	a.logger = logger
+	a.publications = &publicationGroup{}
 	srv := mcpserver.New(mcpserver.Config{
 		Client:         a.mcpClientFactory(),
 		OrganizationID: org,
@@ -119,6 +197,14 @@ func (a *app) mcp(ctx context.Context, name string, args []string) error {
 	})
 	logger.Info("sandrun mcp serves on standard input and output", "organization_id", org, "pass_env_count", len(passEnv))
 	err = srv.Run(ctx, mcpTransport(a.env))
+	// A tool call that left during a refresh does not stop the refresh. Give a
+	// result that Logto already returned the chance to reach the store before
+	// the process exits, because it holds the only copy of the rotated
+	// refresh token. The wait does not delay a tool call, ends at the drain
+	// timeout, and a second interrupt still ends the process at once.
+	if !a.publications.wait(mcpPublicationDrainTimeout) {
+		logger.Warn("sandrun mcp left a refreshed Logto credential unsaved because the credential store stayed locked", "drain_timeout", mcpPublicationDrainTimeout.String())
+	}
 	if ctx.Err() != nil || err == nil || err == io.EOF {
 		return nil
 	}

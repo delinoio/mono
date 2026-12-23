@@ -177,6 +177,12 @@ func TestPlacementRefreshReadsOneCommittedSourceAfterDeviceLock(t *testing.T) {
 				requirePlacementImport(t, agent, manifest)
 				return
 			}
+			// The create command is the last placement step, so wait for it
+			// before the command list is read: an import that follows a
+			// create the test has not observed yet would otherwise be missed.
+			if tc.wantCode == 0 {
+				agent.WaitForT(t, "create command", func(e *ownsandv1.AgentEnvelope) bool { return e.GetCommand().GetCreateSandbox() != nil })
+			}
 			if hasImportCommand(agent, f.snapID) {
 				t.Fatal("placement queued an import from a manifest that is no longer committed")
 			}
@@ -190,9 +196,6 @@ func TestPlacementRefreshReadsOneCommittedSourceAfterDeviceLock(t *testing.T) {
 			}
 			if reservations != wantReservations {
 				t.Fatalf("target has %d reservations, want %d", reservations, wantReservations)
-			}
-			if tc.wantCode == 0 {
-				agent.WaitFor("create command", func(e *ownsandv1.AgentEnvelope) bool { return e.GetCommand().GetCreateSandbox() != nil })
 			}
 		})
 	}

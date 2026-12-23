@@ -3,6 +3,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -74,7 +75,9 @@ func (CallerObserver) WrapStreamingHandler(next connect.StreamingHandlerFunc) co
 
 func observeCaller(ctx context.Context) {
 	slot, _ := ctx.Value(callerSlotKey{}).(*callerSlot)
-	if caller, ok := auth.CallerFrom(ctx); ok && slot != nil {
+	// Only a user caller has a Logto user ID. The subject of a machine-to-machine
+	// token is its application ID, which the `user_id` field must not hold.
+	if caller, ok := auth.CallerFrom(ctx); ok && slot != nil && caller.Kind == auth.TokenKindUser {
 		slot.userID = caller.UserID()
 	}
 }
@@ -264,11 +267,8 @@ func (r *statusRecorder) errorCode() (string, bool) {
 	contentType := strings.ToLower(r.Header().Get("Content-Type"))
 	switch {
 	case strings.HasPrefix(contentType, "application/json"):
-		var body struct {
-			Code string `json:"code"`
-		}
-		if json.Unmarshal(r.body, &body) == nil && isConnectCode(body.Code) {
-			return body.Code, true
+		if code := jsonErrorCode(r.body); isConnectCode(code) {
+			return code, true
 		}
 	case strings.HasPrefix(contentType, "application/grpc-web"):
 		// A grpc-web error is a trailers frame in the body.
@@ -282,6 +282,40 @@ func (r *statusRecorder) errorCode() (string, bool) {
 		return "", false
 	}
 	return httpStatusCode(status).String(), true
+}
+
+// jsonErrorCode returns the top-level string "code" member of a captured JSON
+// error body. The capture is bounded, so the body can end inside a later
+// member such as a long message. The walk returns the code as soon as its
+// value is complete and ignores everything after it. It returns an empty
+// string when the code is missing, is not a string, or is itself truncated.
+func jsonErrorCode(body []byte) string {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
+		return ""
+	}
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return ""
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return ""
+		}
+		if key == "code" {
+			var code string
+			if err := dec.Decode(&code); err != nil {
+				return ""
+			}
+			return code
+		}
+		var skipped json.RawMessage
+		if err := dec.Decode(&skipped); err != nil {
+			return ""
+		}
+	}
+	return ""
 }
 
 // trailerGRPCStatus returns the native gRPC status that the handler stored

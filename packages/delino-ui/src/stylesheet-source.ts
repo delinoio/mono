@@ -122,7 +122,10 @@ function resolveBodyComments(text: string): string {
   let segmentStart = 0;
   for (let index = 0; index < text.length; index += 1) {
     const char = text[index];
-    if (char === '"' || char === "'") {
+    if (char === "\\") {
+      // An escaped character is part of an identifier, not a delimiter.
+      index += 1;
+    } else if (char === '"' || char === "'") {
       index += (splitStrings(text.slice(index))[0]?.text.length ?? 1) - 1;
     } else if (char === "{") {
       result += resolveSelectorComments(text.slice(segmentStart, index)) + char;
@@ -169,7 +172,10 @@ function findBlock(
   let preludeStart = 0;
   for (let index = 0; index < text.length; index += 1) {
     const char = text[index];
-    if (char === '"' || char === "'") {
+    if (char === "\\") {
+      // An escaped character is part of an identifier, not a delimiter.
+      index += 1;
+    } else if (char === '"' || char === "'") {
       index += (splitStrings(text.slice(index))[0]?.text.length ?? 1) - 1;
     } else if (char === "{") {
       const parent = open[open.length - 1];

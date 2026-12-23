@@ -671,7 +671,7 @@ func partKey(prefix string, part int32) string {
 // or an import (DOWNLOAD, the channel to which the server assigned the
 // import command of the snapshot, on a device of the organization with the
 // same OS and architecture while the snapshot is EXPORTED, for as long as
-// importThenCreate waits for the import). URLs expire after 15 minutes and
+// finishSnapshotImport waits for the import). URLs expire after 15 minutes and
 // are never logged; every denied request, before or inside the transaction, is
 // logged once as signed_url_denied.
 //

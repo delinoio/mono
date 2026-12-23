@@ -94,9 +94,14 @@ export type RadioGroupItemProps = Omit<
 function activateCustomRadio(event: React.MouseEvent<HTMLLabelElement>) {
   const label = event.currentTarget;
   const target = event.target;
+  // The label can render into a same-origin iframe, whose elements are
+  // instances of that window's `Element`, not the global one. Check the target
+  // against the constructor of its own document.
+  const view = (target as Node).ownerDocument?.defaultView;
   if (
     event.defaultPrevented ||
-    !(target instanceof Element) ||
+    !view ||
+    !(target instanceof view.Element) ||
     !label.control?.matches('[data-slot="radio-input"]')
   ) {
     return;

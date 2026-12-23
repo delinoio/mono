@@ -1265,10 +1265,15 @@ func TestNoteReadTimeout(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			o, _ := newTestObserver()
-			o.now = func() time.Time { return now }
+			clock := now
+			o.now = func() time.Time { return clock }
 			tc.setup(o)
 			if tc.deadline != 0 {
 				o.setReadDeadline(now.Add(tc.deadline))
+				// A timer fires only after its deadline, so the read timeout is
+				// reported once the clock passed the deadline. deadlineSetAt keeps
+				// the time of the setReadDeadline call.
+				clock = now.Add(max(tc.deadline, 0) + time.Second)
 			}
 			o.noteReadTimeout()
 			if o.timeoutPending != tc.wantPending {
@@ -1297,9 +1302,12 @@ func TestNoteReadTimeoutFourByteRule(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			o, _ := newTestObserver()
-			o.now = func() time.Time { return now }
+			clock := now
+			o.now = func() time.Time { return clock }
 			o.feed([]byte(tc.feed))
 			o.setReadDeadline(now.Add(time.Second))
+			// The timer fires after its deadline: advance the clock past it.
+			clock = now.Add(2 * time.Second)
 			o.noteReadTimeout()
 			if o.timeoutPending != tc.wantPending {
 				t.Errorf("timeoutPending = %v, want %v", o.timeoutPending, tc.wantPending)
@@ -1373,8 +1381,10 @@ func TestRejectionStartOfAnAlreadyBufferedPartialRequest(t *testing.T) {
 				clock = clock.Add(time.Millisecond)
 				o.handlerStarted()
 				o.handlerFinished()
+				// net/http reaches StateIdle after every response, also when
+				// the next request is already buffered.
+				o.responseFinished()
 			}
-			o.responseFinished()
 			clock = origin.Add(9 * time.Second)
 			o.feed([]byte(tc.more))
 			o.setReadDeadline(clock.Add(time.Second))
@@ -1408,7 +1418,7 @@ func TestLeadingCRLFDuringTheHandlerKeepsTheRejectionStart(t *testing.T) {
 		{"skipped bytes after the handler", 200 * time.Millisecond, 200 * time.Millisecond},
 		{"no skipped bytes", -1, 500 * time.Millisecond},
 	} {
-		// run feeds the POST at origin, finishes its handler at origin+10ms, and
+		// run feeds the POST and starts its handler at origin, finishes the handler at origin+10ms, and
 		// sends the later bytes at origin+500ms, then claims with claim.
 		run := func(t *testing.T, claim func(o *connObserver, clock *time.Time) (time.Time, bool), later string) {
 			clock := origin
@@ -1416,13 +1426,15 @@ func TestLeadingCRLFDuringTheHandlerKeepsTheRejectionStart(t *testing.T) {
 			o.now = func() time.Time { return clock }
 			o.acceptedAt = origin.Add(-time.Hour)
 			o.feed([]byte(post))
+			// The handler starts before any skipped byte arrives, so the bytes
+			// that arrive before 10ms are fed while the handler is active.
+			o.handlerStarted()
 			skipped := tc.skippedAt >= 0
 			if skipped && tc.skippedAt < 10*time.Millisecond {
 				clock = origin.Add(tc.skippedAt)
 				o.feed([]byte("\r\n"))
 			}
 			clock = origin.Add(10 * time.Millisecond)
-			o.handlerStarted()
 			o.handlerFinished()
 			o.responseFinished()
 			if skipped && tc.skippedAt >= 10*time.Millisecond {
@@ -1606,9 +1618,10 @@ func TestRejectionStartIgnoresDrainedBodyBytes(t *testing.T) {
 			clock = origin.Add(10 * time.Millisecond)
 			o.handlerStarted()
 			o.handlerFinished()
-			o.responseFinished()
 			clock = origin.Add(100 * time.Millisecond)
+			// net/http drains the body while the response is still active.
 			o.feed([]byte(tc.body))
+			o.responseFinished()
 			clock = origin.Add(500 * time.Millisecond)
 			o.feed([]byte("GARBAGE\r\n\r\n"))
 			clock = origin.Add(501 * time.Millisecond)
@@ -1633,9 +1646,10 @@ func TestRejectionStartIgnoresDrainedBodyBytes(t *testing.T) {
 		clock = origin.Add(10 * time.Millisecond)
 		o.handlerStarted()
 		o.handlerFinished()
-		o.responseFinished()
 		clock = origin.Add(100 * time.Millisecond)
+		// net/http drains the body while the response is still active.
 		o.feed([]byte("hello"))
+		o.responseFinished()
 		clock = origin.Add(500 * time.Millisecond)
 		o.feed([]byte("GET /next HTTP/1.1\r\nHost: t\r\n"))
 		o.setReadDeadline(origin.Add(time.Second))
@@ -1658,9 +1672,10 @@ func TestRejectionStartIgnoresDrainedBodyBytes(t *testing.T) {
 		clock = origin.Add(10 * time.Millisecond)
 		o.handlerStarted()
 		o.handlerFinished()
-		o.responseFinished()
 		clock = origin.Add(100 * time.Millisecond)
+		// net/http drains the body while the response is still active.
 		o.feed([]byte("hello"))
+		o.responseFinished()
 		_, _, start, ok := o.claimDirectRejection([]byte(directBadRequest))
 		if want := origin.Add(10 * time.Millisecond); !ok || !start.Equal(want) {
 			t.Errorf("start = %v, %v; want the end of the handler at %v", start.Sub(origin), ok, want.Sub(origin))
@@ -1771,6 +1786,13 @@ func (c *closeCheckpoint) wait(t *testing.T) {
 // serveObservedClosing is serveObservedOn that also returns a checkpoint for the
 // completed close hook. A non-nil holdClose delays the real hook of a closing
 // connection until it is closed, to prove that an assertion waits for the hook.
+//
+// The cleanup of the fixture closes the server, waits for the listener loop and
+// then joins every handler call. http.Server.Close closes the connections but
+// does not wait for the handlers, and a handler reports a failure through
+// t.Errorf, which panics once the test has completed. t.Cleanup functions run
+// last in, first out, so a release that a test registers after it called this
+// function runs before the join and can still unblock a handler.
 func serveObservedClosing(t *testing.T, handler http.HandlerFunc, configure func(*http.Server), wrap func(net.Listener) net.Listener, holdClose <-chan struct{}) (string, *lockedBuffer, *closeCheckpoint) {
 	t.Helper()
 	logs := &lockedBuffer{}
@@ -1780,8 +1802,14 @@ func serveObservedClosing(t *testing.T, handler http.HandlerFunc, configure func
 		t.Fatalf("listen: %v", err)
 	}
 	checkpoint := &closeCheckpoint{closed: make(chan net.Conn, 16)}
+	var handlers sync.WaitGroup
+	logged := logRequests(logger, handler)
 	srv := &http.Server{
-		Handler:     logRequests(logger, handler),
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			handlers.Add(1)
+			defer handlers.Done()
+			logged.ServeHTTP(w, r)
+		}),
 		ConnContext: ConnContext,
 		ConnState: func(c net.Conn, state http.ConnState) {
 			if state == http.StateClosed && holdClose != nil {
@@ -1812,8 +1840,71 @@ func serveObservedClosing(t *testing.T, handler http.HandlerFunc, configure func
 	t.Cleanup(func() {
 		_ = srv.Close()
 		<-done
+		joinFixtureHandlers(t, &handlers)
 	})
 	return listener.Addr().String(), logs, checkpoint
+}
+
+// fixtureHandlerJoinTimeout bounds how long the cleanup of a fixture server
+// waits for its handlers, so that a handler that never returns fails the test
+// with a diagnostic instead of hanging it.
+const fixtureHandlerJoinTimeout = 5 * time.Second
+
+// joinFixtureHandlers blocks until every handler call that handlers counts has
+// returned, so that none of them can report through t after its test ended.
+func joinFixtureHandlers(t *testing.T, handlers *sync.WaitGroup) {
+	t.Helper()
+	joined := make(chan struct{})
+	go func() {
+		defer close(joined)
+		handlers.Wait()
+	}()
+	timer := time.NewTimer(fixtureHandlerJoinTimeout)
+	defer timer.Stop()
+	select {
+	case <-joined:
+	case <-timer.C:
+		// A handler that never returns is a fixture defect. The goroutine
+		// above ends when that handler returns.
+		t.Errorf("a fixture handler did not return within %v after the server closed", fixtureHandlerJoinTimeout)
+	}
+}
+
+// TestFixtureTeardownJoinsHandlersThatOutliveTheConnection proves that the
+// cleanup of serveObservedClosing waits for a handler that is still completing
+// a write after the server closed its connection.
+func TestFixtureTeardownJoinsHandlersThatOutliveTheConnection(t *testing.T) {
+	t.Parallel()
+	const finishDelay = 100 * time.Millisecond
+	var finished atomic.Bool
+	t.Run("handler outlives the close", func(t *testing.T) {
+		started := make(chan struct{})
+		addr, _, _ := serveObservedClosing(t, func(w http.ResponseWriter, r *http.Request) {
+			close(started)
+			// The server closing the connection cancels the request
+			// context. The handler then keeps running, as one that is
+			// completing a write does, and reports its end late.
+			<-r.Context().Done()
+			time.Sleep(finishDelay)
+			finished.Store(true)
+		}, nil, nil, nil)
+		conn, err := net.Dial("tcp", addr)
+		if err != nil {
+			t.Fatalf("dial: %v", err)
+		}
+		defer conn.Close()
+		if _, err := io.WriteString(conn, "GET / HTTP/1.1\r\nHost: x\r\n\r\n"); err != nil {
+			t.Fatalf("write request: %v", err)
+		}
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the handler did not start")
+		}
+	})
+	if !finished.Load() {
+		t.Fatal("t.Run returned while the handler was still running")
+	}
 }
 
 // readBoundary selects how the next keep-alive read of a connection is cut.
@@ -2373,7 +2464,7 @@ func TestObservedHTTP10ExpectationFailedWithoutKeepAlives(t *testing.T) {
 		{"HTTP/1.1 keeps Connection close", "HTTP/1.1", true, "HTTP/1.1 417 "},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			addr, logs, _ := serveObservedWith(t, func(w http.ResponseWriter, r *http.Request) {
+			addr, logs, closed := serveObservedWith(t, func(w http.ResponseWriter, r *http.Request) {
 				w.WriteHeader(http.StatusOK)
 			}, func(srv *http.Server) {
 				srv.SetKeepAlivesEnabled(false)
@@ -2395,12 +2486,90 @@ func TestObservedHTTP10ExpectationFailedWithoutKeepAlives(t *testing.T) {
 			if got := strings.Contains(response, "\r\nConnection: close\r\n"); got != tc.wantConnClose {
 				t.Fatalf("response = %q, Connection: close present = %v, want %v", response, got, tc.wantConnClose)
 			}
-			want := []requestRecord{{Path: "/bad", Status: 417, Bytes: 0}}
-			if got := requestRecords(t, logs); !reflect.DeepEqual(got, want) {
-				t.Errorf("records = %+v, want %+v: %s", got, want, logs.String())
-			}
-			if !strings.Contains(logs.String(), `"method":"GET"`) {
-				t.Errorf("record has no method GET: %s", logs.String())
+			// Wait for the close hook so that the event stream is complete,
+			// then count every observer event, rejected ones included.
+			closed.wait(t)
+			requireSingleRequestEvent(t, logs.String(), observerEvent{Msg: "http_request", Path: "/bad", Status: 417, Bytes: 0, Method: http.MethodGet})
+		})
+	}
+}
+
+// observerEvent is the part of an http_request or http_request_rejected
+// record that the 417 tests compare.
+type observerEvent struct {
+	Msg    string `json:"msg"`
+	Path   string `json:"path"`
+	Status int    `json:"status"`
+	Bytes  int64  `json:"bytes"`
+	Method string `json:"method"`
+}
+
+// errorReporter is the part of testing.TB that requireSingleRequestEvent
+// needs, so that a test can run the helper against a fake reporter.
+type errorReporter interface {
+	Helper()
+	Errorf(format string, args ...any)
+}
+
+// requireSingleRequestEvent reports an error unless logs holds exactly one
+// request event, http_request or http_request_rejected, and that event equals
+// want. Records with other messages are ignored.
+func requireSingleRequestEvent(t errorReporter, logs string, want observerEvent) {
+	t.Helper()
+	var events []observerEvent
+	for _, line := range strings.Split(strings.TrimSpace(logs), "\n") {
+		if line == "" {
+			continue
+		}
+		var entry observerEvent
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			t.Errorf("log line %q is not JSON: %v", line, err)
+			return
+		}
+		if entry.Msg == "http_request" || entry.Msg == "http_request_rejected" {
+			events = append(events, entry)
+		}
+	}
+	if len(events) != 1 || events[0] != want {
+		t.Errorf("request events = %+v, want exactly [%+v]: %s", events, want, logs)
+	}
+}
+
+// fakeReporter records the errors that requireSingleRequestEvent reports.
+type fakeReporter struct{ errors []string }
+
+func (f *fakeReporter) Helper() {}
+
+func (f *fakeReporter) Errorf(format string, args ...any) {
+	f.errors = append(f.errors, fmt.Sprintf(format, args...))
+}
+
+// TestRequireSingleRequestEvent is the negative control of the 417 fixture: the
+// helper accepts one matching event and rejects extra, missing or different
+// events, including an added http_request_rejected record.
+func TestRequireSingleRequestEvent(t *testing.T) {
+	want := observerEvent{Msg: "http_request", Path: "/bad", Status: 417, Method: "GET"}
+	good := `{"msg":"http_request","path":"/bad","status":417,"bytes":0,"method":"GET"}` + "\n"
+	rejected := `{"msg":"http_request_rejected","path":"/bad","status":417,"bytes":0,"method":"GET"}` + "\n"
+	other := `{"msg":"server_started"}` + "\n"
+	for _, tc := range []struct {
+		name    string
+		logs    string
+		wantErr bool
+	}{
+		{"one matching event", other + good, false},
+		{"extra rejected record", good + rejected, true},
+		{"extra second record", good + good, true},
+		{"only a rejected record", rejected, true},
+		{"no event", other, true},
+		{"wrong method", strings.Replace(good, "GET", "POST", 1), true},
+		{"wrong status", strings.Replace(good, "417", "400", 1), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var reporter fakeReporter
+			requireSingleRequestEvent(&reporter, tc.logs, want)
+			if got := len(reporter.errors) > 0; got != tc.wantErr {
+				t.Errorf("reported errors = %v, want error = %v", reporter.errors, tc.wantErr)
 			}
 		})
 	}

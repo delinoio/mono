@@ -8,12 +8,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -22,6 +26,26 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 )
+
+// hasRecordLine reports whether out holds want as one complete line, so a
+// line with an extra prefix or suffix does not match.
+func hasRecordLine(out, want string) bool {
+	return slices.Contains(strings.Split(out, "\n"), want)
+}
+
+// TestHasRecordLineRejectsPartialLines checks that the line helper anchors
+// both ends of a record line.
+func TestHasRecordLineRejectsPartialLines(t *testing.T) {
+	const out = "xvcpu_count: 3\nmemory_mib: 40\n"
+	for _, want := range []string{"vcpu_count: 3", "memory_mib: 4"} {
+		if hasRecordLine(out, want) {
+			t.Errorf("hasRecordLine accepted the partial line %q", want)
+		}
+	}
+	if !hasRecordLine(out, "memory_mib: 40") {
+		t.Error("hasRecordLine rejected a complete line")
+	}
+}
 
 // TestPrintFieldsIntegersUseDecimalForm checks that text mode prints every
 // integer in full decimal form. A float64 would print 1e+06 from one million
@@ -58,7 +82,7 @@ func TestPrintFieldsIntegersUseDecimalForm(t *testing.T) {
 				t.Fatalf("exponent form in:\n%s", out.String())
 			}
 			for _, want := range tc.want {
-				if !strings.Contains(out.String(), want+"\n") {
+				if !hasRecordLine(out.String(), want) {
 					t.Errorf("output misses the line %q:\n%s", want, out.String())
 				}
 			}
@@ -236,21 +260,26 @@ func TestMutationConfirmation(t *testing.T) {
 		{[]string{"template", "delete", resource}, ownsandv1connect.SnapshotServiceDeleteTemplateProcedure, "Deleted template " + resource + ".\n", resource},
 	} {
 		writeDiagnostic := "error: " + errDiskFull.Error() + "\n"
+		shortDiagnostic := "error: " + io.ErrShortWrite.Error() + "\n"
 		const rpcDiagnostic = "error: permission_denied: fixture rejection\n"
 		for _, scenario := range []struct {
 			name, format          string
 			stderrFailures        int
 			failStdout, rejectRPC bool
-			wantCode              int
-			wantStdout            string
-			wantStderrWrites      []string
+			// shortConfirmation makes the first stderr write accept all but its last
+			// byte with a nil error, as an io.Writer must not.
+			shortConfirmation bool
+			wantCode          int
+			wantStdout        string
+			wantStderrWrites  []string
 		}{
-			{"text success", "text", 0, false, false, ExitOK, "", []string{command.confirmation}},
-			{"text confirmation write error", "text", 1, false, false, ExitError, "", []string{command.confirmation, writeDiagnostic}},
-			{"text stderr unavailable", "text", 2, false, false, ExitError, "", []string{command.confirmation, writeDiagnostic}},
-			{"JSON success", "json", 0, false, false, ExitOK, "{}\n", nil},
-			{"JSON stdout write error", "json", 0, true, false, ExitError, "", []string{writeDiagnostic}},
-			{"RPC rejected", "text", 0, false, true, ExitError, "", []string{rpcDiagnostic}},
+			{"text success", "text", 0, false, false, false, ExitOK, "", []string{command.confirmation}},
+			{"text confirmation write error", "text", 1, false, false, false, ExitError, "", []string{command.confirmation, writeDiagnostic}},
+			{"text stderr unavailable", "text", 2, false, false, false, ExitError, "", []string{command.confirmation, writeDiagnostic}},
+			{"text confirmation short write", "text", 0, false, false, true, ExitError, "", []string{command.confirmation, shortDiagnostic}},
+			{"JSON success", "json", 0, false, false, false, ExitOK, "{}\n", nil},
+			{"JSON stdout write error", "json", 0, true, false, false, ExitError, "", []string{writeDiagnostic}},
+			{"RPC rejected", "text", 0, false, true, false, ExitError, "", []string{rpcDiagnostic}},
 		} {
 			name := strings.Join(command.args[:2], " ")
 			if strings.Contains(command.wantBody, "\n") {
@@ -287,6 +316,9 @@ func TestMutationConfirmation(t *testing.T) {
 					}
 					if len(stderrWrites) <= scenario.stderrFailures {
 						return 0, errDiskFull
+					}
+					if scenario.shortConfirmation && len(stderrWrites) == 1 {
+						return len(p) - 1, nil
 					}
 					return len(p), nil
 				})
@@ -369,29 +401,40 @@ func TestBillingStatusUsageTextWriteErrors(t *testing.T) {
 		name, marker, preceding string
 		suspended               bool
 	}{
+		{name: "text field", marker: "billing account:", preceding: "status:"},
 		{name: "usage table", marker: "relay egress", preceding: "month start:"},
 		{name: "freshness note", marker: freshness, preceding: "Class B RPCs"},
-		{name: "suspension note", marker: "running sandboxes are paused", preceding: freshness, suspended: true},
+		{name: "suspension note", marker: "which can still be pending", preceding: freshness, suspended: true},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var control bytes.Buffer
-			if code, stderr := runOwnerBillingStatus(t, &control, tc.suspended, "text"); code != ExitOK || stderr != "" {
-				t.Fatalf("control exit = %d, stderr = %q", code, stderr)
+		// A short write with a nil error is a failed write too: the command
+		// reports io.ErrShortWrite and writes nothing after it.
+		for _, short := range []bool{false, true} {
+			wantErr := errDiskFull
+			name := tc.name
+			if short {
+				wantErr = io.ErrShortWrite
+				name += " short write"
 			}
-			stdout := &billingWriteFailure{marker: tc.marker}
-			code, stderr := runOwnerBillingStatus(t, stdout, tc.suspended, "text")
-			// Each run gets a new organization ID. Compare the rest of the output.
-			_, controlBody, _ := strings.Cut(control.String(), "\n")
-			_, acceptedBody, _ := strings.Cut(stdout.accepted.String(), "\n")
-			if !strings.Contains(acceptedBody, tc.preceding) || !strings.Contains(stdout.rejected, tc.marker) ||
-				!strings.HasPrefix(controlBody, acceptedBody+stdout.rejected) {
-				t.Fatalf("want accepted %q before rejected %q, matching the control\naccepted: %q\nrejected: %q\ncontrol: %q",
-					tc.preceding, tc.marker, stdout.accepted.String(), stdout.rejected, control.String())
-			}
-			if code != ExitError || !strings.Contains(stderr, errDiskFull.Error()) {
-				t.Fatalf("exit = %d, want %d with %q on stderr; got %q", code, ExitError, errDiskFull, stderr)
-			}
-		})
+			t.Run(name, func(t *testing.T) {
+				var control bytes.Buffer
+				if code, stderr := runOwnerBillingStatus(t, &control, tc.suspended, "text"); code != ExitOK || stderr != "" {
+					t.Fatalf("control exit = %d, stderr = %q", code, stderr)
+				}
+				stdout := &billingWriteFailure{marker: tc.marker, short: short}
+				code, stderr := runOwnerBillingStatus(t, stdout, tc.suspended, "text")
+				// Each run gets a new organization ID. Compare the rest of the output.
+				_, controlBody, _ := strings.Cut(control.String(), "\n")
+				_, acceptedBody, _ := strings.Cut(stdout.accepted.String(), "\n")
+				if !strings.Contains(acceptedBody, tc.preceding) || !strings.Contains(stdout.rejected, tc.marker) ||
+					!strings.HasPrefix(controlBody, acceptedBody+stdout.rejected) {
+					t.Fatalf("want accepted %q before rejected %q, matching the control\naccepted: %q\nrejected: %q\ncontrol: %q",
+						tc.preceding, tc.marker, stdout.accepted.String(), stdout.rejected, control.String())
+				}
+				if code != ExitError || !strings.Contains(stderr, wantErr.Error()) {
+					t.Fatalf("exit = %d, want %d with %q on stderr; got %q", code, ExitError, wantErr, stderr)
+				}
+			})
+		}
 	}
 }
 
@@ -424,13 +467,19 @@ func TestBillingStatusUsageJSONWriteError(t *testing.T) {
 	if err := protojson.Unmarshal(out.Usage, &usage); err != nil || !proto.Equal(&usage, billingUsage()) {
 		t.Fatalf("want the fixture usage and its meters, got %s (decode error: %v)", out.Usage, err)
 	}
-	stdout := &billingWriteFailure{marker: `"meter_usages"`}
-	code, stderr := runOwnerBillingStatus(t, stdout, false, "json")
-	if stdout.accepted.Len() != 0 || stdout.rejected != control.String() {
-		t.Fatalf("want the first write of the usage-bearing JSON rejected, got accepted %q, rejected %q", stdout.accepted.String(), stdout.rejected)
-	}
-	if code != ExitError || !strings.Contains(stderr, errDiskFull.Error()) {
-		t.Fatalf("exit = %d, want %d with %q on stderr; got %q", code, ExitError, errDiskFull, stderr)
+	for _, short := range []bool{false, true} {
+		wantErr := errDiskFull
+		if short {
+			wantErr = io.ErrShortWrite
+		}
+		stdout := &billingWriteFailure{marker: `"meter_usages"`, short: short}
+		code, stderr := runOwnerBillingStatus(t, stdout, false, "json")
+		if stdout.accepted.Len() != 0 || stdout.rejected != control.String() {
+			t.Fatalf("short %v: want the first write of the usage-bearing JSON rejected, got accepted %q, rejected %q", short, stdout.accepted.String(), stdout.rejected)
+		}
+		if code != ExitError || !strings.Contains(stderr, wantErr.Error()) {
+			t.Fatalf("short %v: exit = %d, want %d with %q on stderr; got %q", short, code, ExitError, wantErr, stderr)
+		}
 	}
 }
 
@@ -586,6 +635,13 @@ func TestPrintTableAlignment(t *testing.T) {
 			want:    "NAME  ROLE\n\u2122\ufe0f    owner\n\u2122     owner\n漢字  owner\nabcd  owner\n",
 		},
 		{
+			// The qualified circled M takes two cells, the plain one one cell.
+			name:    "qualified and plain circled m",
+			headers: []string{"NAME", "ROLE"},
+			rows:    [][]string{{"\u24c2\ufe0f", "owner"}, {"\u24c2", "owner"}, {"ab", "owner"}},
+			want:    "NAME  ROLE\n\u24c2\ufe0f    owner\n\u24c2     owner\nab    owner\n",
+		},
+		{
 			name:    "keycaps",
 			headers: []string{"NAME", "ROLE"},
 			rows:    [][]string{{"1\ufe0f\u20e3", "owner"}, {"ab", "owner"}, {"#\ufe0f\u20e3", "owner"}, {"1", "owner"}},
@@ -659,6 +715,9 @@ func TestDisplayWidth(t *testing.T) {
 		{"qualified copyright sign", "\u00a9\ufe0f", 2},
 		{"qualified registered sign", "\u00ae\ufe0f", 2},
 		{"qualified trade mark sign then text", "\u2122\ufe0fab", 4},
+		{"qualified circled m", "\u24c2\ufe0f", 2},
+		{"plain circled m", "\u24c2", 1},
+		{"qualified circled m then text", "\u24c2\ufe0fab", 4},
 		{"plain digit", "1", 1},
 		{"plain digits", "123", 3},
 		{"unqualified keycap", "1\u20e3", 1},
@@ -699,6 +758,67 @@ func TestPrintFieldsReturnsWriteError(t *testing.T) {
 	}
 }
 
+// TestPrintFieldsShortWrite checks that a record write that a writer cuts
+// short without an error fails with io.ErrShortWrite and that no later field
+// is written.
+func TestPrintFieldsShortWrite(t *testing.T) {
+	a := &app{}
+	writes := 0
+	w := outputWriterFunc(func(p []byte) (int, error) {
+		writes++
+		if writes == 1 {
+			return len(p) - 1, nil
+		}
+		return 0, errors.New("unexpected later write")
+	})
+	if err := a.printFields(w, &ownsandv1.Resources{VcpuCount: 1, MemoryMib: 2, DiskGib: 3}); !errors.Is(err, io.ErrShortWrite) {
+		t.Fatalf("err %v, want %v", err, io.ErrShortWrite)
+	}
+	if writes != 1 {
+		t.Fatalf("%d writes, want 1", writes)
+	}
+}
+
+// TestPrintMessageJSONShortWrite checks the same for the JSON record.
+func TestPrintMessageJSONShortWrite(t *testing.T) {
+	a := &app{fmt: FormatJSON, env: Env{Stdout: outputWriterFunc(func(p []byte) (int, error) { return len(p) - 1, nil })}}
+	if err := a.printMessage(&ownsandv1.Resources{VcpuCount: 1}); !errors.Is(err, io.ErrShortWrite) {
+		t.Fatalf("err %v, want %v", err, io.ErrShortWrite)
+	}
+}
+
+// TestRecordShortWriteFailsCommand checks that a command that prints one
+// record exits with status 1 and reports a short write in both formats, and
+// that an explicit write error stays visible.
+func TestRecordShortWriteFailsCommand(t *testing.T) {
+	for _, format := range []string{"text", "json"} {
+		for _, short := range []bool{true, false} {
+			wantErr := errDiskFull
+			if short {
+				wantErr = io.ErrShortWrite
+			}
+			t.Run(format+fmt.Sprintf(" short %v", short), func(t *testing.T) {
+				r := newRunner(t)
+				writes := 0
+				stdout := outputWriterFunc(func(p []byte) (int, error) {
+					writes++
+					if writes > 1 {
+						return 0, errors.New("unexpected later write")
+					}
+					if short {
+						return len(p) - 1, nil
+					}
+					return 0, errDiskFull
+				})
+				var stderr bytes.Buffer
+				if code := r.runWriters(stdout, &stderr, "org", "get", "--no-color", "--format", format); code != ExitError || !strings.Contains(stderr.String(), wantErr.Error()) {
+					t.Fatalf("exit %d, stderr %q, want %d with %q", code, stderr.String(), ExitError, wantErr)
+				}
+			})
+		}
+	}
+}
+
 // TestPrintSecretWritesSecretWhenStderrFails checks that the one-time secret
 // still reaches standard output when the fields on standard error fail, and
 // that the failure is still reported.
@@ -723,6 +843,154 @@ func TestPrintSecretWritesSecretWhenStderrFails(t *testing.T) {
 	}
 	if !strings.Contains(errb.String(), "name: ci") || strings.Contains(errb.String(), "osk_secret") {
 		t.Errorf("stderr %q", errb.String())
+	}
+}
+
+// gatedStderr is a standard error writer that blocks every write until the
+// test releases the gate, like a pipe whose reader has stopped reading.
+type gatedStderr struct {
+	gate    chan struct{}
+	entered chan struct{} // closed when the first write starts
+	once    sync.Once
+	mu      sync.Mutex
+	buf     bytes.Buffer
+}
+
+func newGatedStderr() *gatedStderr {
+	return &gatedStderr{gate: make(chan struct{}), entered: make(chan struct{})}
+}
+
+func (g *gatedStderr) Write(p []byte) (int, error) {
+	g.once.Do(func() { close(g.entered) })
+	<-g.gate
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.buf.Write(p)
+}
+
+func (g *gatedStderr) String() string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.buf.String()
+}
+
+// lineSignalWriter records standard output and signals once a complete line
+// has arrived.
+type lineSignalWriter struct {
+	mu   sync.Mutex
+	buf  bytes.Buffer
+	line chan struct{}
+	once sync.Once
+}
+
+func newLineSignalWriter() *lineSignalWriter {
+	return &lineSignalWriter{line: make(chan struct{})}
+}
+
+func (w *lineSignalWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	n, err := w.buf.Write(p)
+	if bytes.HasSuffix(w.buf.Bytes(), []byte("\n")) {
+		w.once.Do(func() { close(w.line) })
+	}
+	return n, err
+}
+
+func (w *lineSignalWriter) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.String()
+}
+
+// TestPrintSecretWritesStdoutBeforeBlockedStderr checks that the one-time
+// secret reaches standard output while the writer of standard error is still
+// blocked, and that standard error then receives only the fields and the
+// warning.
+func TestPrintSecretWritesStdoutBeforeBlockedStderr(t *testing.T) {
+	meta := &ownsandv1.ApiKey{ApiKeyId: "id", Name: "ci"}
+	stdout := newLineSignalWriter()
+	stderr := newGatedStderr()
+	// The cleanup releases the gate if the test fails early, so the goroutine
+	// never stays blocked.
+	var release sync.Once
+	releaseGate := func() { release.Do(func() { close(stderr.gate) }) }
+	t.Cleanup(releaseGate)
+
+	a := &app{env: Env{Stdout: stdout, Stderr: stderr}}
+	done := make(chan error, 1)
+	go func() { done <- a.printSecret(meta, "api_key_secret", "osk_secret") }()
+
+	select {
+	case <-stdout.line:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the secret did not reach standard output while standard error was blocked")
+	}
+	if got := stdout.String(); got != "osk_secret\n" {
+		t.Fatalf("stdout %q", got)
+	}
+	select {
+	case err := <-done:
+		t.Fatalf("printSecret returned %v before the standard error gate was released", err)
+	case <-stderr.entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("printSecret did not start writing to standard error")
+	}
+	if got := stderr.String(); got != "" {
+		t.Fatalf("stderr %q before the gate was released", got)
+	}
+
+	releaseGate()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("err %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("printSecret did not return after the gate was released")
+	}
+	if got := stdout.String(); got != "osk_secret\n" {
+		t.Errorf("stdout after release %q", got)
+	}
+	got := stderr.String()
+	if !strings.Contains(got, "name: ci") || !strings.Contains(got, "The secret is shown once; store it now.") || strings.Contains(got, "osk_secret") {
+		t.Errorf("stderr %q", got)
+	}
+}
+
+// TestSecretCommandWritesStdoutBeforeBlockedStderr runs a secret command with
+// a blocked standard error and checks the exit status after the release.
+func TestSecretCommandWritesStdoutBeforeBlockedStderr(t *testing.T) {
+	r := newRunner(t)
+	stdout := newLineSignalWriter()
+	stderr := newGatedStderr()
+	var release sync.Once
+	releaseGate := func() { release.Do(func() { close(stderr.gate) }) }
+	t.Cleanup(releaseGate)
+
+	done := make(chan int, 1)
+	go func() { done <- r.runWriters(stdout, stderr, "--no-color", "api-key", "create", "--name", "ci") }()
+
+	select {
+	case <-stdout.line:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the secret did not reach standard output while standard error was blocked")
+	}
+	if got := stdout.String(); got != "osk_newsecretvalue\n" {
+		t.Fatalf("stdout %q", got)
+	}
+	releaseGate()
+	select {
+	case code := <-done:
+		if code != ExitOK {
+			t.Fatalf("exit %d, stderr %q", code, stderr.String())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the command did not finish after the gate was released")
+	}
+	got := stderr.String()
+	if !strings.Contains(got, "name: ci") || !strings.Contains(got, "The secret is shown once; store it now.") || strings.Contains(got, "osk_newsecretvalue") {
+		t.Errorf("stderr %q", got)
 	}
 }
 
@@ -784,6 +1052,42 @@ func TestStickyWriterKeepsFirstError(t *testing.T) {
 	}
 	if got := out.String(); got != "a" {
 		t.Errorf("wrapped writer output = %q, want %q", got, "a")
+	}
+}
+
+// TestStickyWriterTreatsShortWriteAsError checks that a short count with a nil
+// error becomes io.ErrShortWrite and that the writer drops every later write.
+func TestStickyWriterTreatsShortWriteAsError(t *testing.T) {
+	calls := 0
+	w := &stickyWriter{w: outputWriterFunc(func(p []byte) (int, error) {
+		calls++
+		return len(p) - 1, nil
+	})}
+	if n, err := w.Write([]byte("abc")); n != 2 || !errors.Is(err, io.ErrShortWrite) {
+		t.Errorf("Write(abc) = (%d, %v), want (2, %v)", n, err, io.ErrShortWrite)
+	}
+	if n, err := w.Write([]byte("d")); n != 0 || !errors.Is(err, io.ErrShortWrite) {
+		t.Errorf("Write(d) = (%d, %v), want (0, %v)", n, err, io.ErrShortWrite)
+	}
+	if calls != 1 || !errors.Is(w.err, io.ErrShortWrite) {
+		t.Errorf("wrapped writer called %d times, stored error %v; want 1 call and %v", calls, w.err, io.ErrShortWrite)
+	}
+}
+
+// TestWriteJSONShortWrite checks that writeJSON reports a short write and
+// writes the value and its newline in one call.
+func TestWriteJSONShortWrite(t *testing.T) {
+	calls := 0
+	err := writeJSON(outputWriterFunc(func(p []byte) (int, error) {
+		calls++
+		return len(p) - 1, nil
+	}), map[string]int{"a": 1})
+	if !errors.Is(err, io.ErrShortWrite) || calls != 1 {
+		t.Fatalf("err %v after %d writes, want %v after 1", err, calls, io.ErrShortWrite)
+	}
+	var out bytes.Buffer
+	if err := writeJSON(&out, map[string]int{"a": 1}); err != nil || out.String() != "{\"a\":1}\n" {
+		t.Fatalf("output %q, err %v", out.String(), err)
 	}
 }
 
@@ -892,19 +1196,31 @@ func assertNoControlBytes(t *testing.T, s string) {
 func TestTextOutputEscapesServerStrings(t *testing.T) {
 	r := newRunner(t)
 	r.f.labels = hostileLabels
-	for _, args := range [][]string{{"sandbox", "get", r.f.sb}, {"sandbox", "list"}} {
-		res := r.run(append(args, "--no-color")...)
-		if res.code != ExitOK {
-			t.Fatalf("%v: %+v", args, res)
-		}
-		if args[1] == "get" {
-			assertNoControlBytes(t, res.stdout)
-			if !strings.Contains(res.stdout, `labels.evil\x1b[2Jkey: v\x07al\rue\nforged: line\tx`) {
-				t.Fatalf("stdout %q", res.stdout)
-			}
-		}
+	res := r.run("sandbox", "get", r.f.sb, "--no-color")
+	if res.code != ExitOK {
+		t.Fatalf("%+v", res)
 	}
-	res := r.run("sandbox", "get", r.f.sb, "--format", "json")
+	assertNoControlBytes(t, res.stdout)
+	if !strings.Contains(res.stdout, `labels.evil\x1b[2Jkey: v\x07al\rue\nforged: line\tx`) {
+		t.Fatalf("stdout %q", res.stdout)
+	}
+
+	// The list table does not render labels, so the hostile string goes in
+	// the DEVICE column.
+	r.f.listDeviceID = "dev\x1b[2J\x07\rice\nforged\trow"
+	res = r.run("sandbox", "list", "--no-color")
+	if res.code != ExitOK {
+		t.Fatalf("%+v", res)
+	}
+	assertNoControlBytes(t, res.stdout)
+	lines := strings.Split(strings.TrimSuffix(res.stdout, "\n"), "\n")
+	if len(lines) != 2 || !strings.HasPrefix(lines[0], "ID") || !strings.Contains(lines[0], "DEVICE") {
+		t.Fatalf("want header and one data row, got %q", res.stdout)
+	}
+	if !strings.Contains(lines[1], `dev\x1b[2J\x07\rice\nforged\trow`) {
+		t.Fatalf("escaped device cell missing in %q", lines[1])
+	}
+	res = r.run("sandbox", "get", r.f.sb, "--format", "json")
 	if res.code != ExitOK {
 		t.Fatalf("%+v", res)
 	}
@@ -935,17 +1251,28 @@ func TestTextOutputEscapesServerStrings(t *testing.T) {
 
 // TestLogHandlerEscapesRecordText checks that a --verbose record keeps one
 // line and prints no control byte from its message, keys or values, and that
-// the color codes surround only the level.
+// the color codes surround only the level. Each field has its own hostile
+// text, so a missing field or moved color code fails the exact line match.
 func TestLogHandlerEscapesRecordText(t *testing.T) {
-	const hostile = "a\x1b]0;PWNED\x07\x1b[2K\rforged\nerror: fake"
+	const (
+		message  = "msg\x1b]0;PWNED-MSG\x07\x1b[2K\rforged\nerror: fake"
+		boundKey = "bkey\x1b[31mBOUNDKEY\r\x07"
+		boundVal = "bval\x1b]0;BOUNDVAL\x07\nlevel=FAKE"
+		recKey   = "rkey\x1b[2JRECKEY\x07\r"
+		recVal   = "rval\x1b]0;RECVAL\x07\n\x1b[0m"
+		id       = "0190a2f4-1111-7222-8333-944455556666"
+	)
+	timePrefix := regexp.MustCompile(`^\d{2}:\d{2}:\d{2}\.\d{3} `)
 	for _, color := range []bool{false, true} {
 		var buf bytes.Buffer
-		l := slog.New(newLogHandler(&buf, color).WithAttrs([]slog.Attr{slog.String("pre"+hostile, hostile)}))
-		l.Error(hostile, hostile+"key", hostile, "id", "0190a2f4-1111-7222-8333-944455556666", "n", 3)
+		l := slog.New(newLogHandler(&buf, color).WithAttrs([]slog.Attr{slog.String(boundKey, boundVal)}))
+		l.Error(message, recKey, recVal, "id", id, "n", 3)
 		out := buf.String()
 		want := 0
+		level := "ERROR"
 		if color {
 			want = 2 // one color sequence and one reset around the level
+			level = ansiRed + level + ansiReset
 		}
 		if got := strings.Count(out, "\x1b"); got != want {
 			t.Errorf("color=%t: %d ESC bytes in %q, want %d", color, got, out, want)
@@ -953,10 +1280,17 @@ func TestLogHandlerEscapesRecordText(t *testing.T) {
 		if strings.Count(out, "\n") != 1 || !strings.HasSuffix(out, "\n") || strings.ContainsAny(out, "\r\x07") {
 			t.Errorf("color=%t: record is not one clean line: %q", color, out)
 		}
-		for _, w := range []string{`\x1b]0;PWNED\x07\x1b[2K\rforged\nerror: fake`, "id=0190a2f4-1111-7222-8333-944455556666", " n=3"} {
-			if !strings.Contains(out, w) {
-				t.Errorf("color=%t: %q misses %q", color, out, w)
-			}
+		loc := timePrefix.FindStringIndex(out)
+		if loc == nil {
+			t.Errorf("color=%t: %q has no time prefix", color, out)
+			continue
+		}
+		wantRest := level + " " + safeText(message) +
+			" " + safeText(boundKey) + "=" + safeText(boundVal) +
+			" " + safeText(recKey) + "=" + safeText(recVal) +
+			" id=" + id + " n=3\n"
+		if rest := out[loc[1]:]; rest != wantRest {
+			t.Errorf("color=%t: after the time prefix got %q, want %q", color, rest, wantRest)
 		}
 	}
 }

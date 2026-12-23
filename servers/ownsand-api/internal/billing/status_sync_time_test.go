@@ -101,9 +101,18 @@ func TestHigherSequenceKeepsNewestSyncTime(t *testing.T) {
 			if _, err := tx.Exec(ctx, "INSERT INTO organizations (organization_id, name, create_time) VALUES ($1, 'org', $2)", org1, earlier); err != nil {
 				return err
 			}
-			return billing.InsertStatus(ctx, tx, org1, confirmed)
+			if err := billing.InsertStatus(ctx, tx, org1, confirmed); err != nil {
+				return err
+			}
+			// InsertStatus writes an unlinked status without a sync time, so
+			// seed the later one directly: only then can the new link inherit it.
+			_, err := tx.Exec(ctx, "UPDATE organization_billing SET status_sync_time = $2 WHERE organization_id = $1", org1, later)
+			return err
 		}); err != nil {
 			t.Fatal(err)
+		}
+		if seeded, ok, err := billing.LoadStatus(ctx, d.Pool, org1, false); err != nil || !ok || seeded.BillingAccountID != "" || !equalTime(seeded.SyncTime, later) {
+			t.Fatalf("seeded status = %+v, %v, %v; want an unlinked status with sync time %v", seeded, ok, err, later)
 		}
 		var linked billing.Status
 		if err := d.InTx(ctx, func(tx pgx.Tx) error {

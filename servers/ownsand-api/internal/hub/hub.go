@@ -83,6 +83,11 @@ type Conn struct {
 	configWaiters atomic.Int32
 	// queueFullWaitHook is the optional observer of SetQueueFullWaitHook.
 	queueFullWaitHook atomic.Pointer[func()]
+	// configSettled is closed once the handler finished the first
+	// configuration send, whether it succeeded or failed; see
+	// SettleInitialConfiguration.
+	configSettled     chan struct{}
+	configSettledOnce sync.Once
 }
 
 // SetQueueFullWaitHook makes the channel call fn each time a send finds the
@@ -302,6 +307,37 @@ func (c *Conn) lock(ctx context.Context, gate chan struct{}) (func(), error) {
 	return unlock, nil
 }
 
+// SettleInitialConfiguration records that the first configuration send of the
+// channel ended, with success or with a failure. The channel handler calls it
+// once after the send returns. A failed send has already closed the channel,
+// so a caller that waits in WaitInitialConfiguration then sees the close. A
+// repeat call does nothing.
+func (c *Conn) SettleInitialConfiguration() {
+	c.configSettledOnce.Do(func() { close(c.configSettled) })
+}
+
+// WaitInitialConfiguration blocks until the first configuration send of the
+// channel ended, the channel closed or ctx ended. It returns nil only when the
+// first send ended before the channel closed, so the configuration envelope is
+// queued ahead of anything the caller queues next. It returns
+// ErrChannelClosed for a closed channel and the context error for an ended
+// ctx. Take no configuration or update lock while waiting: the first
+// configuration send holds the configuration lock.
+func (c *Conn) WaitInitialConfiguration(ctx context.Context) error {
+	select {
+	case <-c.configSettled:
+	case <-c.Done():
+		return ErrChannelClosed
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	// A settled send that failed closed the channel before it settled.
+	if c.ctx.Err() != nil {
+		return ErrChannelClosed
+	}
+	return nil
+}
+
 // ConfigLockWaiters reports the number of senders that wait in LockConfig for
 // the holder to release the lock. A test uses this count to observe that a
 // second sender reached the lock. Production code does not read it.
@@ -462,6 +498,7 @@ func (h *Hub) register(parent context.Context, deviceID, orgID string) (*Conn, e
 		out: make(chan *ownsandv1.AgentEnvelope, outboundQueue), occupied: make(chan struct{}, outboundQueue),
 		ctx: ctx, cancel: cancel,
 		queueFullWait: h.QueueFullWait, updateLock: make(chan struct{}, 1), configLock: make(chan struct{}, 1),
+		configSettled: make(chan struct{}),
 	}
 	h.mu.Lock()
 	if err := parent.Err(); err != nil {

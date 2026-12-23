@@ -180,6 +180,41 @@ func TestPostWebhookStatusStopsBlockedDeliveries(t *testing.T) {
 	})
 }
 
+func TestPostWebhookStatusWithinUsesExplicitTimeout(t *testing.T) {
+	t.Parallel()
+
+	// A handler that answers after a delay, which is longer than the short
+	// timeout of the Env and far shorter than the explicit budget.
+	const answerDelay = 300 * time.Millisecond
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		select {
+		case <-time.After(answerDelay):
+			w.WriteHeader(http.StatusOK)
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(srv.Close)
+	env := Env{t: t, URL: srv.URL, webhookTimeout: 100 * time.Millisecond}
+
+	// The Env timeout ends the delivery before the handler answers.
+	if _, err := env.PostWebhookStatus([]byte("{}"), ""); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("PostWebhookStatus error = %v; want a deadline error", err)
+	}
+	// An explicit budget replaces the Env timeout and lets the answer arrive.
+	if code, err := env.PostWebhookStatusWithin([]byte("{}"), "", 30*time.Second); err != nil || code != http.StatusOK {
+		t.Fatalf("PostWebhookStatusWithin = %d, %v; want 200 within the explicit budget", code, err)
+	}
+	// An explicit budget still bounds the delivery.
+	if _, err := env.PostWebhookStatusWithin([]byte("{}"), "", 50*time.Millisecond); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("PostWebhookStatusWithin short budget error = %v; want a deadline error", err)
+	}
+	// A timeout that is not positive is a caller error, not an unbounded delivery.
+	if code, err := env.PostWebhookStatusWithin([]byte("{}"), "", 0); err == nil || code != 0 {
+		t.Fatalf("PostWebhookStatusWithin zero budget = %d, %v; want an error", code, err)
+	}
+}
+
 // failureRecorder is a testing.TB whose Fatal records the message and ends the
 // calling goroutine, like the real Fatal, without failing any real test.
 type failureRecorder struct {

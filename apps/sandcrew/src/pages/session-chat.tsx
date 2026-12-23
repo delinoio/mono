@@ -448,6 +448,7 @@ export function TranscriptView({
 }) {
   const { t } = useI18n();
   const end = useRef<HTMLDivElement>(null);
+  const chat = useRef<HTMLElement>(null);
   const count = transcript.items.length;
   // True while the end of the transcript is in view. Content that is added
   // or that grows (streamed message chunks merge into one item) scrolls the
@@ -480,6 +481,16 @@ export function TranscriptView({
       resize?.disconnect();
     };
   }, [composerRef, composerHeight, followEnd]);
+  // Content can grow without a React update, for example when a Markdown
+  // image finishes loading. Follow that growth too; followEnd keeps the
+  // position of a reader who scrolled away.
+  useEffect(() => {
+    const section = chat.current;
+    if (!loaded || !section || typeof ResizeObserver === "undefined") return;
+    const resize = new ResizeObserver(followEnd);
+    resize.observe(section);
+    return () => resize.disconnect();
+  }, [loaded, followEnd]);
   useLayoutEffect(() => {
     followEnd();
   }, [followEnd, loaded, transcript]);
@@ -494,7 +505,11 @@ export function TranscriptView({
   }
   if (!loaded) return <Loading label={t("chat.transcript.loading")} />;
   return (
-    <section className="chat" aria-label={t("chat.transcript.label")}>
+    <section
+      ref={chat}
+      className="chat"
+      aria-label={t("chat.transcript.label")}
+    >
       {count === 0 ? (
         <p className="muted">{t("chat.transcript.empty")}</p>
       ) : (
@@ -529,6 +544,9 @@ function Composer({
   const unconfirmed = useRef<{ text: string; clientMessageId: string }>(
     undefined,
   );
+  // Counts the user's edits of the field. A send that succeeds compares it to
+  // the count at submission, because a new draft can repeat the sent text.
+  const draftRevision = useRef(0);
   const send = useMutation(SessionService.method.sendMessage);
   const cancel = useMutation(SessionService.method.cancelTurn);
   // A turn that waits for a permission answer is still running: the
@@ -552,6 +570,7 @@ function Composer({
         ? unconfirmed.current.clientMessageId
         : uuidV7();
     unconfirmed.current = { text: message, clientMessageId };
+    const submittedRevision = draftRevision.current;
     try {
       await runSessionAction(() =>
         send.mutateAsync({
@@ -562,9 +581,9 @@ function Composer({
         }),
       );
       unconfirmed.current = undefined;
-      // The textarea stays editable while the message sends; keep a newer
-      // draft and clear only the text that was sent.
-      setText((current) => (current === text ? "" : current));
+      // The textarea stays editable while the message sends; clear only the
+      // submitted draft, and keep one the user entered after submitting it.
+      if (draftRevision.current === submittedRevision) setText("");
     } catch {
       // The composer shows the mutation error and keeps the text.
     }
@@ -587,6 +606,7 @@ function Composer({
         description={t("chat.composer.help")}
         value={text}
         onValueChange={(v: string) => {
+          draftRevision.current += 1;
           setText(v);
           setError(undefined);
         }}
