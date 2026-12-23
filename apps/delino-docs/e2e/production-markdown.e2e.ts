@@ -215,24 +215,113 @@ const introductionBundles = [
   },
 ];
 
+/** One page section of an `llms-full.txt` bundle. */
+export interface BundleSection {
+  /** The absolute Markdown URL of the section header. */
+  url: string;
+  /** The text after the header, up to the next real section header. */
+  body: string;
+}
+
+/** An open Markdown code fence: its marker character and opening length. */
+interface CodeFence {
+  marker: "`" | "~";
+  length: number;
+}
+
 /**
- * Returns the body of the `llms-full.txt` section whose frontmatter is exactly
- * `url: <url>`, up to the next section frontmatter, or `undefined` when the
- * bundle has no such section. Sections are separated by a `---`, `url: ...`,
- * `---` frontmatter block.
+ * Returns the code fence that a line opens, or `undefined`. A fence opens with
+ * at least three backticks or tildes after at most three spaces. A backtick
+ * fence cannot have a backtick in its info string (CommonMark).
+ */
+function openingCodeFence(line: string): CodeFence | undefined {
+  const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+  if (!match) return undefined;
+  const [, run, info] = match;
+  if (run[0] === "`" && info.includes("`")) return undefined;
+  return { marker: run[0] as CodeFence["marker"], length: run.length };
+}
+
+/**
+ * Returns whether a line closes an open fence: at most three spaces, then at
+ * least as many markers of the same character as the opening and nothing else.
+ */
+function closesCodeFence(line: string, fence: CodeFence): boolean {
+  const match = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line);
+  return (
+    match !== null &&
+    match[1][0] === fence.marker &&
+    match[1].length >= fence.length
+  );
+}
+
+/**
+ * Returns the sections of an `llms-full.txt` bundle in order. A section header
+ * is the four lines `---`, `url: <URL>`, `---` and a blank line. Rspress emits
+ * it before each rendered page, but the same line pattern can also appear in a
+ * fenced code example inside a page. The scanner therefore tracks Markdown
+ * code fences and recognises a header only outside them, so an example never
+ * starts a section, never ends the enclosing section and never matches a URL.
+ * Text before the first header belongs to no section. A fence that is never
+ * closed hides every later header, so such a bundle reports missing sections.
+ * Every bundle check uses this one boundary definition.
+ */
+export function parseBundleSections(bundle: string): BundleSection[] {
+  const lines = bundle.split("\n");
+  // offsets[index] is the character offset at which lines[index] starts.
+  const offsets: number[] = [];
+  let offset = 0;
+  for (const line of lines) {
+    offsets.push(offset);
+    offset += line.length + 1;
+  }
+  const headers: { url: string; headerStart: number; bodyStart: number }[] = [];
+  let fence: CodeFence | undefined;
+  for (let index = 0; index < lines.length; index += 1) {
+    const line = lines[index];
+    if (fence) {
+      if (closesCodeFence(line, fence)) fence = undefined;
+      continue;
+    }
+    const opening = openingCodeFence(line);
+    if (opening) {
+      fence = opening;
+      continue;
+    }
+    // The blank line must end with a newline, so it cannot be the last line.
+    if (line !== "---" || index + 4 >= lines.length) continue;
+    const url = /^url: (\S+)$/.exec(lines[index + 1])?.[1];
+    if (url === undefined || lines[index + 2] !== "---" || lines[index + 3]) {
+      continue;
+    }
+    headers.push({
+      url,
+      headerStart: offsets[index],
+      bodyStart: offsets[index + 4],
+    });
+    index += 3;
+  }
+  return headers.map(({ url, bodyStart }, position) => ({
+    url,
+    body: bundle.slice(
+      bodyStart,
+      headers[position + 1]?.headerStart ?? bundle.length,
+    ),
+  }));
+}
+
+/**
+ * Returns the body of the `llms-full.txt` section whose header is exactly
+ * `url: <url>`, up to the next section header, or `undefined` when the bundle
+ * has no such section. A header-shaped example inside a code fence is not a
+ * section header (see `parseBundleSections`).
  */
 export function extractBundleSection(
   bundle: string,
   url: string,
 ): string | undefined {
-  const sections = bundle.split(/^---\nurl: (\S+)\n---\n/m);
-  // split() with one capture group yields [preamble, url, body, url, body, ...].
-  for (let index = 1; index + 1 < sections.length; index += 2) {
-    if (sections[index] === url) {
-      return sections[index + 1];
-    }
-  }
-  return undefined;
+  return parseBundleSections(bundle).find((section) => section.url === url)
+    ?.body;
 }
 
 /**
@@ -561,8 +650,9 @@ export function markdownPreambleProblems(
     }
     return problems;
   }
-  // `llms-full.txt` sections are `---`, `url: ...`, `---` frontmatter blocks.
-  const bodies = text.split(/^---\nurl: \S+\n---\n\n/m).slice(1);
+  // `llms-full.txt` sections are `---`, `url: ...`, `---` frontmatter blocks
+  // outside code fences.
+  const bodies = parseBundleSections(text).map(({ body }) => body);
   if (bodies.length === 0) {
     problems.push(`${name} must contain page sections`);
   }
@@ -1275,6 +1365,135 @@ describe("introduction paragraph line endings", () => {
         input,
       ),
       [],
+    );
+  });
+});
+
+describe("fenced section headers in llms-full.txt", () => {
+  const hint = renderHint(englishHintTemplate, "en");
+  const enUrl = `${siteOrigin}/guide/introduction.md`;
+  const otherUrl = `${siteOrigin}/guide/getting-started.md`;
+  const sampleUrl = `${siteOrigin}/sample.md`;
+  const paragraph = "This page is a placeholder. Describe what Delino is.";
+  const header = (url: string) => `---\nurl: ${url}\n---\n\n`;
+  // A header-shaped example, as a page would show it in its documentation.
+  const example = (fence = "```") =>
+    `${fence}yaml\n${header(sampleUrl)}${fence}\n\n`;
+  const page = (url: string, body: string) =>
+    `${header(url)}> ${hint}\n\n# Title\n\n${body}`;
+  const entry = `- [Introduction](${enUrl})`;
+  const llmsTxt = `${entry}: description\n`;
+  const input = { url: enUrl, entry, paragraph };
+
+  test("counts one valid page and two valid pages once", () => {
+    const one = page(enUrl, `${paragraph}\n\n`);
+    const two = one + page(otherUrl, "Other.\n\n");
+    assert.deepEqual(
+      parseBundleSections(one).map(({ url }) => url),
+      [enUrl],
+    );
+    assert.deepEqual(
+      parseBundleSections(two).map(({ url }) => url),
+      [enUrl, otherUrl],
+    );
+    assert.deepEqual(markdownPreambleProblems("llms-full.txt", one, hint), []);
+    assert.deepEqual(markdownPreambleProblems("llms-full.txt", two, hint), []);
+  });
+
+  test("keeps a fenced header example and the text after it in its page", () => {
+    for (const fence of ["```", "~~~", "````"]) {
+      const bundle =
+        page(otherUrl, "Other.\n\n") +
+        page(enUrl, `Before.\n\n${example(fence)}${paragraph}\n\n`);
+      assert.deepEqual(
+        parseBundleSections(bundle).map(({ url }) => url),
+        [otherUrl, enUrl],
+        fence,
+      );
+      assert.deepEqual(
+        markdownPreambleProblems("llms-full.txt", bundle, hint),
+        [],
+        fence,
+      );
+      const section = extractBundleSection(bundle, enUrl);
+      assert.ok(section?.includes(`url: ${sampleUrl}`), fence);
+      assert.ok(section?.includes(paragraph), fence);
+      assert.deepEqual(
+        bundleContentProblems(llmsTxt, bundle, input),
+        [],
+        fence,
+      );
+    }
+  });
+
+  test("closes a fence only with a matching marker of at least its length", () => {
+    // The inner backtick run and the tilde run do not close the four-backtick
+    // fence, so the example stays one block and the page keeps one section.
+    const body = `\`\`\`\`yaml\n${header(sampleUrl)}\`\`\`\n~~~~\n${header(sampleUrl)}\`\`\`\`\n\n${paragraph}\n\n`;
+    const bundle = page(enUrl, body);
+    assert.deepEqual(
+      parseBundleSections(bundle).map(({ url }) => url),
+      [enUrl],
+    );
+    assert.deepEqual(bundleContentProblems(llmsTxt, bundle, input), []);
+  });
+
+  test("rejects a fence-only input that holds the hint and no real section", () => {
+    const bundle = `# Delino\n\n\`\`\`text\n${header(enUrl)}> ${hint}\n\n${paragraph}\n\`\`\`\n`;
+    assert.deepEqual(parseBundleSections(bundle), []);
+    assert.deepEqual(markdownPreambleProblems("llms-full.txt", bundle, hint), [
+      "llms-full.txt must contain page sections",
+    ]);
+    assert.deepEqual(bundleContentProblems(llmsTxt, bundle, input), [
+      `llms-full.txt must have a section for ${enUrl}`,
+    ]);
+    assert.deepEqual(homeSiblingLinkProblems(bundle, enUrl, paragraph), [
+      `llms-full.txt must have a section for ${enUrl}`,
+    ]);
+  });
+
+  test("rejects a requested URL that appears only inside another page's fence", () => {
+    const bundle = page(
+      otherUrl,
+      `Other.\n\n\`\`\`yaml\n${header(enUrl)}${paragraph}\n\`\`\`\n\n`,
+    );
+    assert.equal(extractBundleSection(bundle, enUrl), undefined);
+    assert.deepEqual(bundleContentProblems(llmsTxt, bundle, input), [
+      `llms-full.txt must have a section for ${enUrl}`,
+    ]);
+  });
+
+  test("still rejects a real page without the hint after a fenced example", () => {
+    const bundle =
+      page(enUrl, `${example()}${paragraph}\n\n`) +
+      `${header(otherUrl)}# No hint\n\n`;
+    assert.deepEqual(markdownPreambleProblems("llms-full.txt", bundle, hint), [
+      `llms-full.txt section 2 must open with ${JSON.stringify(hint)}`,
+    ]);
+  });
+
+  test("keeps real page headers as boundaries around a closed fence", () => {
+    const bundle =
+      page(enUrl, `${example()}${paragraph}\n\n`) +
+      page(otherUrl, `${example("~~~")}Other.\n\n`);
+    const sections = parseBundleSections(bundle);
+    assert.deepEqual(
+      sections.map(({ url }) => url),
+      [enUrl, otherUrl],
+    );
+    assert.ok(sections[0].body.includes(paragraph));
+    assert.ok(!sections[0].body.includes("Other."));
+    assert.ok(sections[1].body.includes("Other."));
+  });
+
+  test("ignores text before the first header and a header without a blank line", () => {
+    const bundle = `Preface\n\n---\nurl: ${enUrl}\n---\n`;
+    assert.deepEqual(parseBundleSections(bundle), []);
+    assert.deepEqual(
+      parseBundleSections(`Preface\n\n${page(enUrl, "Body.\n")}`).map(
+        ({ url }) => url,
+      ),
+      [enUrl],
     );
   });
 });

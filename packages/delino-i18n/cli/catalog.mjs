@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { createHash, randomUUID } from "node:crypto";
 import {
+  lstat,
   mkdir,
   open,
   readFile,
@@ -11,7 +12,7 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import yaml from "js-yaml";
 import {
@@ -93,6 +94,10 @@ export async function writeJson(path, data) {
 
 export async function files(directory) {
   try {
+    // readdir follows a link at the directory itself, so check the requested
+    // directory too. Its descendants are checked as entries below.
+    if ((await lstat(directory)).isSymbolicLink())
+      throw new Error("Translation inputs must not be symbolic links.");
     const entries = await readdir(directory, { withFileTypes: true });
     const nested = await Promise.all(
       entries.map(async (entry) => {
@@ -195,14 +200,15 @@ function deactivateLinkOpeners(openers) {
 // inactive, so its `]` closes nothing and its destination is prose, while an
 // earlier `![` opener stays active (an image can contain a link). `scan`
 // is the result of `scanMarkdown` for the same offsets: the continuation
-// lines, the ranges of the blocks that hold inline content and the raw HTML
-// ranges. Text between those block ranges (for example container markers) is
+// lines, the ranges of the blocks that hold inline content, the raw HTML
+// ranges and the container markers (`prefixes`) that continuation lines
+// consume, which an inline link skips where it continues on the next line. Text between those block ranges (for example container markers) is
 // one segment per gap, so it never pairs with the blocks around it. An HTML
 // block or comment is not Markdown: its text holds no links, definitions or
 // autolinks, whatever it looks like.
 function markdownLinkNodes(
   text,
-  { continuations, blocks, rawHtml, definitionStarts },
+  { continuations, blocks, rawHtml, definitionStarts, prefixes },
 ) {
   const definitions = scanReferenceDefinitions(
     text,
@@ -276,7 +282,7 @@ function markdownLinkNodes(
       if (opener.inactive) continue;
       const link =
         text[tokens.lastIndex] === "(" &&
-        scanInlineLinkDestination(text, tokens.lastIndex + 1);
+        scanInlineLinkDestination(text, tokens.lastIndex + 1, prefixes);
       if (link) {
         tokens.lastIndex = link.close + 1;
         nodes.push({
@@ -1450,6 +1456,27 @@ export function parseConcurrency(text) {
   return value;
 }
 
+// A link above the locale directories, such as a linked `docs/`, passes the
+// input checks. Resolve the nearest existing part of a generated page path, so
+// that nothing is created or replaced outside the app.
+async function assertInsideApp(appRoot, path) {
+  let existing = path;
+  let resolved;
+  while (resolved === undefined) {
+    try {
+      resolved = await realpath(existing);
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+      existing = dirname(existing);
+    }
+  }
+  const inside = relative(appRoot, resolved);
+  if (inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside))
+    throw new Error(
+      `Generated page ${path} resolves outside the app, to ${resolved}. Replace the symbolic link in that path with a regular directory.`,
+    );
+}
+
 export async function generate(
   project,
   translate,
@@ -1493,6 +1520,15 @@ async function generateProject(project, translate, lang, concurrency) {
     throw new Error("Unknown target language.");
   const { obsolete, pending } = await inspect(project, lang);
   if (obsolete.length) throw new Error(obsolete.join("\n"));
+  // Check every pending page before the first request and the first write.
+  const appRoot = await realpath(project.root);
+  for (const { locale, unit } of pending) {
+    if (unit.markdown)
+      await assertInsideApp(
+        appRoot,
+        join(project.root, "docs", locale.lang, unit.path),
+      );
+  }
   let count = 0;
   for (const locale of project.locales.filter(
     (locale) =>

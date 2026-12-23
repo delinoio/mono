@@ -41,6 +41,13 @@ type conn struct {
 	mu       sync.Mutex
 	acked    time.Time
 	sentHB   uint64
+	// sendMu orders the admission of an envelope against the closure of
+	// done, so that a closed connection accepts nothing. It guards no other
+	// state and is never held while close cancels the stream.
+	sendMu sync.Mutex
+	// beforeAdmit, when set by a test, runs after Send saw an open
+	// connection and before it admits the envelope.
+	beforeAdmit func()
 }
 
 func (c *conn) Generation() uint64    { return c.gen }
@@ -57,30 +64,52 @@ func (c *conn) ClosedAt() time.Time {
 	}
 }
 
-// Send queues env. It never blocks: a full queue closes the channel and
-// cancels its stream, even when the writer is blocked in a send, so a stalled
-// control plane leads to a reconnect and a full state report.
+// Send queues env. It never blocks on the queue: a full queue closes the
+// channel and cancels its stream, even when the writer is blocked in a send, so
+// a stalled control plane leads to a reconnect and a full state report. It
+// returns false, and does not queue env, when the channel closed.
 func (c *conn) Send(env *ownsandv1.AgentEnvelope) bool {
 	select {
 	case <-c.done:
 		return false
 	default:
 	}
-	select {
-	case c.queue <- env:
-		return true
-	default:
+	if c.beforeAdmit != nil {
+		c.beforeAdmit()
+	}
+	queued, full := c.admit(env)
+	if full {
 		c.logger.Warn("agent channel send queue full", "generation", c.gen, "queue_size", cap(c.queue))
 		c.close()
-		return false
+	}
+	return queued
+}
+
+// admit queues env unless the connection closed or its queue is full. It holds
+// sendMu, so close cannot signal done between the check and the enqueue.
+func (c *conn) admit(env *ownsandv1.AgentEnvelope) (queued, full bool) {
+	c.sendMu.Lock()
+	defer c.sendMu.Unlock()
+	select {
+	case <-c.done:
+		return false, false
+	default:
+	}
+	select {
+	case c.queue <- env:
+		return true, false
+	default:
+		return false, true
 	}
 }
 
 // close ends the connection once: it signals done and cancels the stream.
 func (c *conn) close() {
 	c.once.Do(func() {
+		c.sendMu.Lock()
 		c.closedAt = time.Now()
 		close(c.done)
+		c.sendMu.Unlock()
 		if c.cancel != nil {
 			c.cancel()
 		}

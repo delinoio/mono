@@ -114,17 +114,23 @@ func TestCreateDatabaseCleanup(t *testing.T) {
 			dropConn := &fakeAdminConn{onExec: func() { delete(catalog, cleanupFixtureName) }}
 			connects := 0
 			var createErr error
+			// events observes the creator lock, the catalog lookup and the create in
+			// one sequence, because the lookup must run while the lock is held.
+			var events []string
 			t.Run("create", func(t *testing.T) {
 				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 				defer cancel()
 				createErr = createDatabase(cleanupFixtureName, func(sql string) error {
 					if sql == creatorLockSQL(cleanupFixtureName) {
+						events = append(events, "lock")
 						createConn.statements = append(createConn.statements, sql)
 						return nil
 					}
+					events = append(events, "create")
 					_, err := createConn.Exec(ctx, sql)
 					return err
 				}, func() (bool, error) {
+					events = append(events, "lookup")
 					return catalog[cleanupFixtureName] && !tc.raced, nil
 				}, func(waitForCreator bool) {
 					t.Cleanup(func() {
@@ -145,11 +151,16 @@ func TestCreateDatabaseCleanup(t *testing.T) {
 					t.Errorf("create error = %v, want %v", createErr, wantErr)
 				}
 				want := []string{creatorLockSQL(cleanupFixtureName)}
+				wantEvents := []string{"lock", "lookup"}
 				if tc.wantCreate {
 					want = append(want, "CREATE DATABASE "+cleanupFixtureName)
+					wantEvents = append(wantEvents, "create")
 				}
 				if !slices.Equal(createConn.statements, want) {
 					t.Errorf("create statements = %q, want %q", createConn.statements, want)
+				}
+				if !slices.Equal(events, wantEvents) {
+					t.Errorf("create events = %q, want %q", events, wantEvents)
 				}
 			})
 			if tc.wantCleanup {
@@ -277,11 +288,13 @@ func TestDropDatabaseReportsExpiredCreatorWait(t *testing.T) {
 
 func TestCreateDatabaseReportsFreeNameCheckFailure(t *testing.T) {
 	t.Parallel()
-	var statements []string
+	var statements, events []string
 	err := createDatabase(cleanupFixtureName, func(sql string) error {
+		events = append(events, "lock")
 		statements = append(statements, sql)
 		return nil
 	}, func() (bool, error) {
+		events = append(events, "lookup")
 		return false, cleanupDriverError
 	}, func(bool) {
 		t.Error("no cleanup may be registered when the create was never sent")
@@ -291,6 +304,9 @@ func TestCreateDatabaseReportsFreeNameCheckFailure(t *testing.T) {
 	}
 	if want := []string{creatorLockSQL(cleanupFixtureName)}; !slices.Equal(statements, want) {
 		t.Fatalf("create statements = %q, want %q", statements, want)
+	}
+	if want := []string{"lock", "lookup"}; !slices.Equal(events, want) {
+		t.Fatalf("create events = %q, want %q", events, want)
 	}
 }
 
