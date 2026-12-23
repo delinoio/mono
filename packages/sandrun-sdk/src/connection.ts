@@ -104,15 +104,62 @@ export function createApiTransport(options: ConnectionOptions): Transport {
   return {
     unary: transport.unary,
     stream(...args) {
-      const opening = transport.stream(...args);
-      // Connect starts the call now and first awaits it when the caller reads.
-      // Handle an early rejection (for example a token source failure) so an
-      // unread raw stream raises no unhandled rejection, while the original
-      // promise still rejects with the original error on a later read.
-      void opening.catch(() => {});
-      return opening;
+      // Connect calls `stream` when the raw client method is called, but it
+      // awaits the result only inside the response generator. If the caller
+      // returns that generator before the first read, the generator never runs
+      // and nothing would release an already opened call. Open the call on the
+      // first `then`, which the generator body issues on the first read, so a
+      // stream that is never read opens no call. A failure to open, such as a
+      // token source failure, then rejects that first read with the original
+      // error, and no early rejection can go unobserved.
+      return new LazyStreamOpening(() => transport.stream(...args));
     },
   };
+}
+
+interface Settle<T> {
+  resolve: (value: T | PromiseLike<T>) => void;
+  reject: (reason: unknown) => void;
+}
+
+/**
+ * A promise that starts its work on the first `then` (which `await`, `catch`
+ * and `finally` also reach) and shares the result with later calls.
+ */
+class LazyStreamOpening<T> extends Promise<T> {
+  // Derived promises of `then` are plain promises. They must not run the
+  // constructor again with an executor that expects to be the opening.
+  static override get [Symbol.species](): PromiseConstructor {
+    return Promise;
+  }
+
+  readonly #start: () => Promise<T>;
+  #started = false;
+  readonly #settle: Settle<T>;
+
+  constructor(start: () => Promise<T>) {
+    let settle!: Settle<T>;
+    super((resolve, reject) => {
+      settle = { resolve, reject };
+    });
+    this.#settle = settle;
+    this.#start = start;
+  }
+
+  override then<TResult1 = T, TResult2 = never>(
+    onfulfilled?: ((value: T) => TResult1 | PromiseLike<TResult1>) | null,
+    onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null,
+  ): Promise<TResult1 | TResult2> {
+    if (!this.#started) {
+      this.#started = true;
+      try {
+        this.#settle.resolve(this.#start());
+      } catch (error) {
+        this.#settle.reject(error);
+      }
+    }
+    return super.then(onfulfilled, onrejected);
+  }
 }
 
 async function currentToken(
