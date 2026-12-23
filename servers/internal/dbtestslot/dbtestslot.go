@@ -32,6 +32,11 @@
 // that server is dropped. A test never waits for a second slot on a server
 // where it already holds one, so the slots of one server cannot deadlock.
 //
+// A server is the one that the slot connection reached, not the one that the
+// admin URL names: its system identifier and start time identify it. Host
+// aliases and addresses of one server therefore share its slot, and URLs with
+// host lists that reach different servers hold a slot on each of them.
+//
 // Tests that hold a slot on one server while they wait for a slot on another
 // can block each other in a cycle, for example when two tests take two full
 // servers in opposite orders. Such a wait therefore has a time limit, after
@@ -45,9 +50,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
-	"net"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -107,6 +110,10 @@ var (
 	// errNoServerAnswer is errSlotConnect for a connection without an answer
 	// of the server.
 	errNoServerAnswer = fmt.Errorf("%w", errSlotConnect)
+	// errServerChanged reports a slot connection that reached another server
+	// than the one of the slot to take, as a later connection of a URL with a
+	// host list can.
+	errServerChanged = errors.New("the fixture slot connection reached another server")
 )
 
 // crossServerWaitLimit bounds the wait for a slot while the same top-level
@@ -130,10 +137,16 @@ type Locker func(ctx context.Context) (release func(), err error)
 type holdKey struct {
 	root   string
 	server string
+	// identification numbers a pending identification of a server, which has
+	// no server yet. It is zero for a slot.
+	identification uint64
 }
 
-// hold is the slot of one top-level test on one server.
+// hold is the slot of one top-level test on one server, or a pending
+// identification of a server.
 type hold struct {
+	// name names the server in errors.
+	name    string
 	refs    int
 	ready   chan struct{}
 	err     error
@@ -152,6 +165,8 @@ type hold struct {
 type Limiter struct {
 	mu    sync.Mutex
 	holds map[holdKey]*hold
+	// identifications counts the identifications of servers.
+	identifications uint64
 	// waitLimit replaces crossServerWaitLimit when it is not zero.
 	waitLimit time.Duration
 }
@@ -163,21 +178,75 @@ var (
 	servers   = map[string]*server{}
 )
 
-// Acquire takes a slot for the top-level test of t on the server of the admin
-// URL, and frees it in a cleanup of t when no other database of that
-// top-level test on that server still uses it. A test that uses two servers
-// holds one slot on each. Call it before the test creates a database, so that
-// the cleanup frees the slot after the database is dropped. While the
-// top-level test holds a slot on another server, the wait for a free slot
-// fails the test after 2 minutes. Otherwise the wait has no time limit of its
-// own; the `go test` timeout ends it.
+// Acquire takes a slot for the top-level test of t on the server that the
+// admin URL reaches, and frees it in a cleanup of t when no other database of
+// that top-level test on that server still uses it. A test that uses two
+// servers holds one slot on each. Call it before the test creates a database,
+// so that the cleanup frees the slot after the database is dropped. While the
+// top-level test holds a slot, the wait to reach the server of another URL and
+// the wait for a free slot on another server each fail the test after 2
+// minutes. Otherwise the waits have no time limit of their own; the `go test`
+// timeout ends them.
 func Acquire(t testing.TB, admin string) {
 	t.Helper()
 	srv, err := serverFor(admin)
 	if err != nil {
 		t.Fatalf("dbtestslot: take a test database slot: %v", err)
 	}
-	std.Acquire(t, srv.identity(), srv.lock)
+	std.acquireServer(t, topLevelName(t), srv)
+}
+
+// topLevelName returns the name of the top-level test of t.
+func topLevelName(t testing.TB) string {
+	root, _, _ := strings.Cut(t.Name(), "/")
+	return root
+}
+
+// acquireServer takes the slot of the top-level test named root on the server
+// that the slot connection of srv reaches.
+func (l *Limiter) acquireServer(t testing.TB, root string, srv *server) {
+	t.Helper()
+	for {
+		id, name, err := l.identify(t.Context(), root, srv)
+		if err != nil {
+			t.Fatalf("dbtestslot: take a test database slot: %v", err)
+		}
+		// A caller that shares the slot of another caller needs no slot
+		// connection of its own.
+		if l.acquire(t, holdKey{root: root, server: id}, name, srv.lockOn(id), srv.closeIdle) {
+			return
+		}
+	}
+}
+
+// identify returns the identity and the name of the server that the slot
+// connection of srv reaches. That server can be another one than those on
+// which the top-level test named root holds a slot, so the wait for it has the
+// time limit of a wait across servers.
+func (l *Limiter) identify(ctx context.Context, root string, srv *server) (id, name string, err error) {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	l.mu.Lock()
+	if l.holds == nil {
+		l.holds = map[holdKey]*hold{}
+	}
+	l.identifications++
+	key := holdKey{root: root, identification: l.identifications}
+	h := &hold{name: "the server of another fixture URL", cancel: cancel}
+	l.holds[key] = h
+	l.limitWaitsLocked(root)
+	l.mu.Unlock()
+	id, name, err = srv.identify(ctx)
+	if cause := context.Cause(ctx); err != nil && errors.Is(cause, errCrossServerWait) {
+		err = cause
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if h.limit != nil {
+		h.limit.Stop()
+	}
+	delete(l.holds, key)
+	return id, name, err
 }
 
 // Acquire is the Acquire function of the package with an explicit locker. The
@@ -187,14 +256,20 @@ func Acquire(t testing.TB, admin string) {
 // wait across servers.
 func (l *Limiter) Acquire(t testing.TB, server string, lock Locker) {
 	t.Helper()
-	root, _, _ := strings.Cut(t.Name(), "/")
-	l.acquireAs(t, root, server, lock)
+	l.acquireAs(t, topLevelName(t), server, lock)
 }
 
 // acquireAs takes the slot of the top-level test named root on the server.
 func (l *Limiter) acquireAs(t testing.TB, root, server string, lock Locker) {
 	t.Helper()
-	key := holdKey{root: root, server: server}
+	l.acquire(t, holdKey{root: root, server: server}, server, lock, func() {})
+}
+
+// acquire takes the slot of key, or shares it with the caller that took or
+// takes it, in which case it calls share first. It reports false, without a
+// failure of the test, when the lock ended with errServerChanged.
+func (l *Limiter) acquire(t testing.TB, key holdKey, name string, lock Locker, share func()) bool {
+	t.Helper()
 	l.mu.Lock()
 	if l.holds == nil {
 		l.holds = map[holdKey]*hold{}
@@ -203,10 +278,10 @@ func (l *Limiter) acquireAs(t testing.TB, root, server string, lock Locker) {
 	if h == nil {
 		ctx, cancel := context.WithCancelCause(t.Context())
 		defer cancel(nil)
-		h = &hold{ready: make(chan struct{}), cancel: cancel}
+		h = &hold{name: name, ready: make(chan struct{}), cancel: cancel}
 		l.holds[key] = h
 		h.refs++
-		l.limitWaitsLocked(root)
+		l.limitWaitsLocked(key.root)
 		l.mu.Unlock()
 		release, err := lock(ctx)
 		if cause := context.Cause(ctx); err != nil && errors.Is(cause, errCrossServerWait) {
@@ -218,19 +293,28 @@ func (l *Limiter) acquireAs(t testing.TB, root, server string, lock Locker) {
 		}
 		h.cancel, h.limit = nil, nil
 		h.release, h.err, h.held = release, err, err == nil
+		if errors.Is(err, errServerChanged) {
+			// Later callers must not share a hold that takes no slot.
+			delete(l.holds, key)
+		}
 		// The new slot bounds the other waits of this top-level test.
-		l.limitWaitsLocked(root)
+		l.limitWaitsLocked(key.root)
 		l.mu.Unlock()
 		close(h.ready)
 	} else {
 		h.refs++
 		l.mu.Unlock()
+		share()
 		<-h.ready
+	}
+	if errors.Is(h.err, errServerChanged) {
+		return false
 	}
 	t.Cleanup(func() { l.unref(key, h) })
 	if h.err != nil {
 		t.Fatalf("dbtestslot: take a test database slot: %v", h.err)
 	}
+	return true
 }
 
 func (l *Limiter) unref(key holdKey, h *hold) {
@@ -255,7 +339,7 @@ func (l *Limiter) limitWaitsLocked(root string) {
 	var held []string
 	for key, h := range l.holds {
 		if key.root == root && h.held {
-			held = append(held, key.server)
+			held = append(held, h.name)
 		}
 	}
 	slices.Sort(held)
@@ -276,7 +360,7 @@ func (l *Limiter) limitWaitsLocked(root string) {
 			}
 			cancel := h.cancel
 			cause := fmt.Errorf("%w: no free slot on %s after %s while this test holds a slot on %s; tests that use several servers can block each other unless all take them in the same order",
-				errCrossServerWait, key.server, limit, strings.Join(held, ", "))
+				errCrossServerWait, h.name, limit, strings.Join(held, ", "))
 			h.limit = time.AfterFunc(limit, func() { cancel(cause) })
 		}
 	}
@@ -320,6 +404,10 @@ type server struct {
 	// generation counts the connections. A lock taken on an earlier
 	// connection ended with that connection's session.
 	generation int
+	// id identifies the server that conn reached, and name is its address.
+	// Each connection sets them, because the connections of a URL with a host
+	// list can reach different servers.
+	id, name string
 	// held has the slots that this process holds on conn. A session can
 	// take an advisory lock that it already holds again, so the process
 	// must not try those slots for another test.
@@ -351,24 +439,69 @@ func serverFor(admin string) (*server, error) {
 	return srv, nil
 }
 
-// identity names the server that the slot connection uses: its address, so
-// admin URLs that differ only in the database, user or options share the
-// slots of one server.
-func (s *server) identity() string {
-	return net.JoinHostPort(s.config.Host, strconv.Itoa(int(s.config.Port)))
+// identify waits until the slot connection reaches a server and returns the
+// identity and the name of that server. It connects when the process keeps no
+// slot connection, and then keeps that connection for the next probe.
+func (s *server) identify(ctx context.Context) (id, name string, err error) {
+	err = s.await(ctx, func() (bool, error) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		if s.conn == nil {
+			if err := s.connect(ctx); err != nil {
+				return false, err
+			}
+		}
+		id, name = s.id, s.name
+		return true, nil
+	})
+	return id, name, err
 }
 
 // lock waits until this process holds a free slot and returns the function
-// that frees it. A server without a free connection for the slot connection is
-// tried again, like a server without a free slot. A connection without an
-// answer is tried again up to maxUnansweredConnects times in a row: a process
-// that waits without a connection opens many of them.
+// that frees it.
 func (s *server) lock(ctx context.Context) (func(), error) {
+	return s.lockOn("")(ctx)
+}
+
+// lockOn returns the Locker of the slots of the server with the identity id,
+// or of any server that the slot connection reaches when id is empty. It fails
+// with errServerChanged when the connection reaches another server.
+func (s *server) lockOn(id string) Locker {
+	return func(ctx context.Context) (func(), error) {
+		var release func()
+		err := s.await(ctx, func() (bool, error) {
+			slot, generation, ok, err := s.tryLock(ctx, id)
+			if ok {
+				release = func() { s.unlock(slot, generation) }
+			}
+			return ok, err
+		})
+		if err != nil {
+			// The wait can end before the first probe of the connection that
+			// identify opened. A connection that reached another server stays
+			// open for the next identification.
+			if !errors.Is(err, errServerChanged) {
+				s.closeIdle()
+			}
+			return nil, err
+		}
+		return release, nil
+	}
+}
+
+// await calls try until it reports success. A server without a free connection
+// for the slot connection is tried again, like a server without a free slot. A
+// connection without an answer is tried again up to maxUnansweredConnects times
+// in a row: a process that waits without a connection opens many of them.
+func (s *server) await(ctx context.Context, try func() (bool, error)) error {
 	interval := pollInterval
 	reportedFull := false
 	unanswered := 0
 	for {
-		slot, generation, ok, err := s.tryLock(ctx)
+		done, err := try()
 		if errors.Is(err, errNoServerAnswer) {
 			unanswered++
 		} else {
@@ -383,14 +516,14 @@ func (s *server) lock(ctx context.Context) (func(), error) {
 			}
 		case unanswered > 0 && unanswered < maxUnansweredConnects:
 		case err != nil:
-			return nil, err
-		case ok:
-			return func() { s.unlock(slot, generation) }, nil
+			return err
+		case done:
+			return nil
 		}
 		wait := interval/2 + rand.N(interval)
 		select {
 		case <-ctx.Done():
-			return nil, ctx.Err()
+			return ctx.Err()
 		case <-time.After(wait):
 		}
 		if s.connected() {
@@ -411,8 +544,9 @@ func (s *server) connected() bool {
 // tryLock tries every slot that this process does not hold, starting at a
 // random slot so that waiting processes do not all compete for the same one.
 // It connects first when the process holds no slot, and closes that connection
-// again when it takes none.
-func (s *server) tryLock(ctx context.Context) (slot int32, generation int, ok bool, err error) {
+// again when it takes none. A connection that reached another server than the
+// one with the identity id is not probed, unless id is empty.
+func (s *server) tryLock(ctx context.Context, id string) (slot int32, generation int, ok bool, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// A done context fails before the probe sends any SQL. Return its error
@@ -429,6 +563,9 @@ func (s *server) tryLock(ctx context.Context) (slot int32, generation int, ok bo
 	s.reconcileAllLocked()
 	if s.conn == nil {
 		return 0, 0, false, errors.New("the fixture slot connection ended")
+	}
+	if id != "" && s.id != id {
+		return 0, 0, false, errServerChanged
 	}
 	slot, generation, ok, err = s.probeLocked(ctx)
 	s.closeIdleLocked()
@@ -494,6 +631,13 @@ func (s *server) failedLocked(slot int32) {
 	s.reconcileLocked(slot)
 }
 
+// closeIdle is closeIdleLocked for a caller that does not hold s.mu.
+func (s *server) closeIdle() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.closeIdleLocked()
+}
+
 // closeIdleLocked closes a connection that holds no slot for a test, so that a
 // waiting or idle process uses no connection of the server. It also frees every
 // lock of a suspect slot, which no later call of this process is certain to
@@ -543,6 +687,13 @@ func (s *server) reconcileAllLocked() {
 	}
 }
 
+// serverQuery reads the settings and the identity of the server of a slot
+// connection. The start time is a number, so that it does not depend on the
+// time zone or date style of the session.
+const serverQuery = `SELECT current_setting('max_connections')::int,
+	(SELECT system_identifier FROM pg_control_system()),
+	(extract(epoch FROM pg_postmaster_start_time()) * 1000000)::bigint`
+
 func (s *server) connect(ctx context.Context) error {
 	config := s.config.Copy()
 	config.Database = CoordinationDatabase
@@ -550,15 +701,22 @@ func (s *server) connect(ctx context.Context) error {
 	if err != nil {
 		return connectError(ctx, err)
 	}
+	// The system identifier and the start time of the server process identify
+	// the server, whatever address reached it. Copies of one data directory
+	// share the identifier but not the start time. Every role can execute
+	// both functions by default.
 	var maxConnections int
-	if err := conn.QueryRow(ctx, "SELECT current_setting('max_connections')::int").Scan(&maxConnections); err != nil {
+	var systemIdentifier, startMicros int64
+	if err := conn.QueryRow(ctx, serverQuery).Scan(&maxConnections, &systemIdentifier, &startMicros); err != nil {
 		closeConn(conn)
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return ctxErr
 		}
-		return errors.New("read max_connections failed")
+		return errors.New("read max_connections and the server identity failed")
 	}
 	s.conn = conn
+	s.id = fmt.Sprintf("%d/%d", systemIdentifier, startMicros)
+	s.name = conn.PgConn().Conn().RemoteAddr().String()
 	s.slots = Slots(maxConnections)
 	if s.slotCount != 0 {
 		s.slots = s.slotCount
