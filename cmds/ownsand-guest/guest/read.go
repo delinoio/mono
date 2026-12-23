@@ -300,8 +300,10 @@ func markerStateOf(active bool) byte {
 // file exists, the call removes the file it created, so that no marker outlives
 // a preparation that published nothing (a retry of the read_id would otherwise
 // fail with aborted although no snapshot was ever served). A marker that
-// predates the call is never removed. It performs file system calls: never call
-// it with m.mu held.
+// predates the call is never removed. A rollback whose removal fails is
+// recorded in m.pendingMarkers, so that the marker of an unpublished
+// preparation is not forgotten. It performs file system calls: never call it
+// with m.mu held.
 func (m *readManager) writeReadIDMarker(readID string, at time.Time, create, active bool) error {
 	if m.touchMarker != nil {
 		return m.touchMarker(m.readIDMarker(readID), at, create)
@@ -354,9 +356,12 @@ func (m *readManager) writeReadIDMarker(readID string, at time.Time, create, act
 		if m.markerOpsClosed() {
 			m.logger.Warn("keep read marker of a failed publication after close", "read_id", readID)
 		} else {
-			// Best effort: the failure is logged, and the marker of an
-			// unpublished preparation is not an expired read to retry.
-			_ = m.deleteReadIDMarker(readID)
+			// A removal that fails stays pending (see pendingMarkers), so that the
+			// next preparation of the read_id retries it and the sweep clears it
+			// even when no read comes. Otherwise the leftover marker would make
+			// that preparation fail with aborted, as if a snapshot had been served.
+			// The record exists before the caller sees the failure.
+			m.removeExpiredMarker(readID)
 		}
 	}
 	return err
@@ -505,10 +510,11 @@ func (m *readManager) deleteReadIDMarker(readID string) error {
 	return nil
 }
 
-// removeExpiredMarker deletes the marker of an expired readID and reports
-// whether it is gone. A failed removal is recorded in m.pendingMarkers, so that
-// a later sweep retries it. It performs file system calls: never call it with
-// m.mu held.
+// removeExpiredMarker deletes the marker of an expired readID, or the marker
+// that a failed publication of readID created (see writeReadIDMarker), and
+// reports whether it is gone. A failed removal is recorded in m.pendingMarkers,
+// so that a later sweep or preparation of the same read_id retries it. It
+// performs file system calls: never call it with m.mu held.
 func (m *readManager) removeExpiredMarker(readID string) bool {
 	err := m.deleteReadIDMarker(readID)
 	m.mu.Lock()
