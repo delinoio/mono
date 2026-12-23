@@ -2082,7 +2082,10 @@ func TestLostRenewalResponseReturnsInstalledGrant(t *testing.T) {
 func TestGrantLifetimeUsesExpiresInNotCallerClock(t *testing.T) {
 	t.Parallel()
 	cp := newFakeCP(t)
-	cp.agent.run = lineRun(4, 5*time.Millisecond)
+	// Every stdout line is exactly one frame, so the number of frames (and so
+	// of continuations) does not depend on how writes are scheduled.
+	cp.agent.execChunk = len("line 0\n")
+	cp.agent.run = lineRun(4, 0)
 	cp.relayScript = func(string, int) relayAction { return relayAction{endAfter: 1} }
 	// expire_time looks expired on the caller's clock, but expires_in
 	// leaves enough time: the grant is reused.
