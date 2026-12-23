@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { describe, test } from "@e2e-dev/web";
 import registry from "../i18n/locales.json" with { type: "json" };
+import { notFoundReferenceProblems } from "./not-found-references";
 import { rspressBin } from "./rspress-bin";
 
 // Production origin: Rspress derives every absolute URL from `siteOrigin`.
@@ -725,13 +726,10 @@ async function checkNotFoundPages(outDir: string) {
     assert.doesNotMatch(html, /\brp-llms-hint\b/, file);
     assert.ok(!html.includes("/404.md"), `${file} must omit /404.md`);
   }
-  for (const file of ["sitemap.xml", "llms.txt", "llms-full.txt"]) {
-    assert.doesNotMatch(
-      await readFile(join(outDir, file), "utf8"),
-      /\/404(?:\.md|\.html)?\b/,
-      `${file} must not list a 404 page`,
-    );
-  }
+  assert.deepEqual(
+    await notFoundReferenceProblems(outDir, languages.map(bundleDirectory)),
+    [],
+  );
 }
 
 async function checkMarkdownDiscovery(outDir: string) {
