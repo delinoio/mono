@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { MessageInitShape } from "@bufbuild/protobuf";
+import { timestampFromMs } from "@bufbuild/protobuf/wkt";
 import {
   createConnectQueryKey,
   createInfiniteQueryOptions,
@@ -38,7 +38,6 @@ import {
 } from "@delino/ownsand-protos/v1/common_pb";
 import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
 import {
-  CreateSandboxRequestSchema,
   type Sandbox,
   SandboxService,
 } from "@delino/ownsand-protos/v1/sandbox_pb";
@@ -97,31 +96,36 @@ import {
 } from "../pagination.ts";
 import { can, Permission } from "../roles.ts";
 import { Link, RouteId, routePath, useRouter } from "../router.tsx";
+import {
+  CREATE_RESERVATION_MS,
+  type CreateAttempt,
+  type CreateForm,
+  CreateStatus,
+  useCreateAttempts,
+} from "../sandbox-create-attempts.tsx";
 import { useSnapshots, useTemplates } from "../snapshot-lists.ts";
 import { enumText, type Text } from "../text.ts";
 import { uuidV7 } from "../uuid.ts";
 
 const ALL = "all";
-const CREATE_RESERVATION_MS = 24 * 60 * 60 * 1000;
 const SANDBOX_ID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-interface CreateAttempt {
-  readonly request: MessageInitShape<typeof CreateSandboxRequestSchema> & {
-    organizationId: string;
-  };
-  readonly wallDeadline: number;
-  readonly monotonicDeadline: number;
-  status: "pending" | "unconfirmed" | "expired";
-  /**
-   * The Unauthenticated rejection of the latest replay. While it is set, the
-   * session is gone: the dialog offers sign-in and no retry, and the outcome
-   * of the first request stays uncertain. The next outcome of any other kind
-   * clears it.
-   */
-  replayAuthError?: ConnectError;
-  sourceLabel: string;
-  deviceLabel: string | undefined;
+/** Ends the replay window of an attempt. */
+function expire(attempt: CreateAttempt): CreateAttempt {
+  return { ...attempt, status: CreateStatus.Expired };
+}
+
+/**
+ * Whether the replay window of an uncertain attempt has ended, also before its
+ * timer has run.
+ */
+function hasLapsed(attempt: CreateAttempt): boolean {
+  return (
+    attempt.status === CreateStatus.Expired ||
+    (attempt.status === CreateStatus.Unconfirmed &&
+      createReplayRemainingMs(attempt) <= 0)
+  );
 }
 
 function createReplayRemainingMs(attempt: CreateAttempt): number {
@@ -735,7 +739,11 @@ function CreateSandboxDialog({
   const create = useMutation(SandboxService.method.createSandbox, {
     transport: createTransport,
   });
-  const [attempt, setAttempt] = useState<CreateAttempt>();
+  const { store, attempts } = useCreateAttempts(organizationId);
+  // The key of the request whose locked view the dialog shows. Without one,
+  // the dialog shows the draft below.
+  const [shownKey, setShownKey] = useState<string>();
+  const attempt = attempts.find((item) => item.key === shownKey);
   const sending = useRef(false);
   const [source, setSource] = useState(`base:${BaseImage.LINUX}`);
   const vcpuDraft = useRef<NumberInputDraft>(null);
@@ -752,7 +760,19 @@ function CreateSandboxDialog({
   const [device, setDevice] = useState(ALL);
   const [labelText, setLabelText] = useState("");
   const [validation, setValidation] = useState<Validation>();
-  const errors = validation?.(i18n) ?? {};
+  const errors = attempt ? {} : (validation?.(i18n) ?? {});
+  // A locked view shows the values of its request and leaves the draft as is.
+  const shown = attempt?.form ?? {
+    source,
+    vcpu,
+    memory,
+    disk,
+    idleMinutes,
+    maxHours,
+    network,
+    device,
+    labelText,
+  };
   const sourceRequest = sourceOf(source);
   const sourceOptions = [
     ...[BaseImage.LINUX, BaseImage.MACOS, BaseImage.WINDOWS].map((image) => ({
@@ -768,7 +788,7 @@ function CreateSandboxDialog({
     ...snapshotOptions,
   ];
   const selectedSource = sourceOptions.find(
-    (option) => option.value === source,
+    (option) => option.value === shown.source,
   );
   // Each option shows the name and the state. Devices with the same text also
   // show their ID.
@@ -782,36 +802,69 @@ function CreateSandboxDialog({
       ),
     [devices, i18n],
   );
-  const selectedDevice = devices.find((item) => item.deviceId === device);
-  const deviceUnavailable = device !== ALL && !selectedDevice;
-  const retryAttempt = attempt?.status === "unconfirmed" ? attempt : undefined;
-  const expired = attempt?.status === "expired";
+  const selectedDevice = devices.find((item) => item.deviceId === shown.device);
+  const deviceUnavailable = shown.device !== ALL && !selectedDevice;
+  const retryAttempt =
+    attempt?.status === CreateStatus.Unconfirmed ? attempt : undefined;
+  const expired = attempt?.status === CreateStatus.Expired;
   const recovering = retryAttempt !== undefined || expired;
   const replayAuthError = retryAttempt?.replayAuthError;
   const fieldsLocked = attempt !== undefined;
+  // Requests of earlier openings that the draft offers to recover.
+  const earlier = fieldsLocked
+    ? []
+    : attempts.filter(
+        (item) => item.status !== CreateStatus.Pending && !item.replaying,
+      );
 
   useEffect(() => {
-    if (!retryAttempt) return;
-    let timer: number;
-    const expireOrSchedule = () => {
-      const remaining = createReplayRemainingMs(retryAttempt);
-      if (remaining > 0) {
-        timer = window.setTimeout(expireOrSchedule, Math.ceil(remaining));
-        return;
-      }
-      setAttempt((current) =>
-        current === retryAttempt ? { ...current, status: "expired" } : current,
-      );
-    };
-    expireOrSchedule();
-    return () => window.clearTimeout(timer);
-  }, [retryAttempt]);
+    const timers: number[] = [];
+    attempts.forEach((item, index) => {
+      if (item.status !== CreateStatus.Unconfirmed) return;
+      const expireOrSchedule = () => {
+        const remaining = createReplayRemainingMs(item);
+        if (remaining > 0) {
+          timers[index] = window.setTimeout(
+            expireOrSchedule,
+            Math.ceil(remaining),
+          );
+          return;
+        }
+        store.update(organizationId, item.key, expire);
+      };
+      expireOrSchedule();
+    });
+    return () => timers.forEach((timer) => window.clearTimeout(timer));
+  }, [attempts, organizationId, store]);
+
+  // Reviewing removes the focused button, so the focus moves to the
+  // explanation of the locked view instead of leaving the dialog.
+  const explanation = useRef<HTMLDivElement>(null);
+  const focusExplanation = useRef(false);
+  useEffect(() => {
+    if (!focusExplanation.current) return;
+    focusExplanation.current = false;
+    explanation.current?.focus();
+  }, [shownKey]);
+  const review = (item: CreateAttempt) => {
+    if (createReplayRemainingMs(item) <= 0) {
+      store.update(organizationId, item.key, expire);
+    }
+    focusExplanation.current = true;
+    setShownKey(item.key);
+  };
 
   const reset = () => {
     sending.current = false;
-    setAttempt(undefined);
+    setShownKey(undefined);
     setValidation(undefined);
     setLabelText("");
+    // The dialog showed these, so the next opening need not repeat them.
+    for (const item of store.list(organizationId)) {
+      if (hasLapsed(item) && !item.replaying) {
+        store.remove(organizationId, item.key);
+      }
+    }
   };
 
   return (
@@ -824,7 +877,7 @@ function CreateSandboxDialog({
         recovering ? t("sandboxes.createDialog.retry") : t("common.create")
       }
       submitDisabled={
-        attempt?.status === "pending" ||
+        attempt?.status === CreateStatus.Pending ||
         expired ||
         replayAuthError !== undefined ||
         (!fieldsLocked && (!selectedSource || deviceUnavailable))
@@ -842,11 +895,11 @@ function CreateSandboxDialog({
         const issuedOnCurrentVisit = isCurrentVisit;
         let submission = attempt;
         if (submission) {
-          if (submission.status !== "unconfirmed") return;
+          if (submission.status !== CreateStatus.Unconfirmed) return;
           // The session is gone: only sign-in can continue this attempt.
           if (submission.replayAuthError) return;
           if (createReplayRemainingMs(submission) <= 0) {
-            setAttempt({ ...submission, status: "expired" });
+            store.update(organizationId, submission.key, expire);
             return;
           }
         } else {
@@ -903,8 +956,23 @@ function CreateSandboxDialog({
 
           // Start the retry window before dispatch. A lost response can
           // hide a reservation made with this key.
+          const key = uuidV7();
+          const form: CreateForm = {
+            source,
+            vcpu: vcpu!,
+            memory: memoryValue!,
+            disk: disk!,
+            idleMinutes: idleMinutes!,
+            maxHours: maxHours!,
+            network,
+            device: selectedDevice ? selectedDevice.deviceId : ALL,
+            labelText,
+          };
           submission = {
-            status: "pending",
+            key,
+            form,
+            status: CreateStatus.Pending,
+            replaying: false,
             wallDeadline: Date.now() + CREATE_RESERVATION_MS,
             monotonicDeadline: performance.now() + CREATE_RESERVATION_MS,
             sourceLabel: selectedSource.label,
@@ -913,7 +981,7 @@ function CreateSandboxDialog({
               : undefined,
             request: {
               organizationId,
-              idempotencyKey: uuidV7(),
+              idempotencyKey: key,
               source: sourceRequest,
               resources: {
                 vcpuCount: vcpu!,
@@ -929,28 +997,42 @@ function CreateSandboxDialog({
               labels: parsed.labels,
             },
           };
-          setAttempt(submission);
+          store.add(submission);
+          setShownKey(key);
+        }
+        if (submission.status === CreateStatus.Unconfirmed) {
+          store.update(organizationId, submission.key, (current) => ({
+            ...current,
+            replaying: true,
+          }));
         }
         sending.current = true;
         replayDeadline.current =
-          submission.status === "unconfirmed"
+          submission.status === CreateStatus.Unconfirmed
             ? createReplayDeadline(submission)
             : undefined;
+        // The outcome is recorded whether or not this opening is still
+        // open, so a dismissed request stays recoverable.
+        const attemptOrg = submission.request.organizationId;
         let res;
         let authError: ConnectError | undefined;
         try {
           res = await create.mutateAsync(submission.request);
         } catch (error) {
-          if (!opening.isCurrent()) return;
-          if (submission.status === "pending" && isCreateRejection(error)) {
-            setAttempt(undefined);
+          if (
+            submission.status === CreateStatus.Pending &&
+            isCreateRejection(error)
+          ) {
+            store.remove(attemptOrg, submission.key);
+            if (!opening.isCurrent()) return;
+            setShownKey(undefined);
             throw error;
           }
           // An error on a replay cannot rule out a reservation from the
           // first request. Unavailable is also ambiguous on the first
           // request, even when the cached device state is offline.
           authError =
-            submission.status === "unconfirmed" &&
+            submission.status === CreateStatus.Unconfirmed &&
             error instanceof ConnectError &&
             error.code === Code.Unauthenticated
               ? error
@@ -965,28 +1047,33 @@ function CreateSandboxDialog({
           const listKey = createConnectQueryKey({
             schema: SandboxService.method.listSandboxes,
             cardinality: "infinite",
-            input: { organizationId: submission.request.organizationId },
+            input: { organizationId: attemptOrg },
           });
           void cancelUncachedList(queryClient, listKey, { exact: false }).then(
             () => invalidateServices(queryClient, SandboxService),
           );
         }
+        const sandboxId = res?.sandbox?.sandboxId;
+        const confirmed = sandboxId !== undefined && SANDBOX_ID.test(sandboxId);
+        if (confirmed) {
+          store.remove(attemptOrg, submission.key);
+        } else {
+          const deadlineReached = createReplayRemainingMs(submission) <= 0;
+          store.update(attemptOrg, submission.key, (current) => ({
+            ...current,
+            replaying: false,
+            replayAuthError: authError,
+            status:
+              deadlineReached || current.status === CreateStatus.Expired
+                ? CreateStatus.Expired
+                : CreateStatus.Unconfirmed,
+          }));
+        }
         // A request of a dismissed opening neither closes the form of a
         // later opening nor moves the user away from the page they went to.
         // History navigation is the same: it ends the visit before React
         // commits the route, so the opening can still look current here.
-        if (!opening.isCurrent() || !issuedOnCurrentVisit()) return;
-        const sandboxId = res?.sandbox?.sandboxId;
-        if (!sandboxId || !SANDBOX_ID.test(sandboxId)) {
-          const deadlineReached = createReplayRemainingMs(submission) <= 0;
-          setAttempt((current) => ({
-            ...submission,
-            replayAuthError: authError,
-            status:
-              deadlineReached || current?.status === "expired"
-                ? "expired"
-                : "unconfirmed",
-          }));
+        if (!confirmed || !opening.isCurrent() || !issuedOnCurrentVisit()) {
           return;
         }
         onOpenChange(false);
@@ -1000,6 +1087,38 @@ function CreateSandboxDialog({
         );
       }}
     >
+      {fieldsLocked ? null : (
+        <div className="create-recovery" role="status">
+          {earlier.map((item) => {
+            const lapsed = hasLapsed(item);
+            const values = {
+              source: item.sourceLabel,
+              time: formatTime(
+                timestampFromMs(item.wallDeadline - CREATE_RESERVATION_MS),
+                i18n.lang,
+              ),
+            };
+            return (
+              <div key={item.key} className="notice notice-error">
+                <p>
+                  {lapsed
+                    ? t("sandboxes.createDialog.earlierExpired", values)
+                    : t("sandboxes.createDialog.earlierUnconfirmed", values)}
+                </p>
+                {lapsed ? null : (
+                  <Button
+                    type="button"
+                    variant={ButtonVariant.Secondary}
+                    onClick={() => review(item)}
+                  >
+                    {t("sandboxes.createDialog.reviewEarlier")}
+                  </Button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
       {!fieldsLocked &&
       (templates.boundary.isPending || snapshots.boundary.isPending) ? (
         // Render the source picker once its options are known, so the
@@ -1008,7 +1127,7 @@ function CreateSandboxDialog({
       ) : (
         <Select
           label={t("sandboxes.createDialog.source")}
-          value={selectedSource || fieldsLocked ? source : null}
+          value={selectedSource || fieldsLocked ? shown.source : null}
           placeholder={t("sandboxes.createDialog.chooseSource")}
           disabled={fieldsLocked}
           onValueChange={(v) => v && setSource(v)}
@@ -1019,7 +1138,9 @@ function CreateSandboxDialog({
             </SelectOption>
           ))}
           {!selectedSource && attempt ? (
-            <SelectOption value={source}>{attempt.sourceLabel}</SelectOption>
+            <SelectOption value={shown.source}>
+              {attempt.sourceLabel}
+            </SelectOption>
           ) : null}
         </Select>
       )}
@@ -1054,7 +1175,7 @@ function CreateSandboxDialog({
           label={t("sandboxes.createDialog.vcpus")}
           decrementLabel={t("common.decrease")}
           incrementLabel={t("common.increase")}
-          value={vcpu}
+          value={shown.vcpu}
           disabled={fieldsLocked}
           onValueChange={setVcpu}
           draftRef={vcpuDraft}
@@ -1068,7 +1189,7 @@ function CreateSandboxDialog({
           label={t("sandboxes.createDialog.memory")}
           decrementLabel={t("common.decrease")}
           incrementLabel={t("common.increase")}
-          value={memory}
+          value={shown.memory}
           disabled={fieldsLocked}
           onValueChange={setMemory}
           draftRef={memoryDraft}
@@ -1084,7 +1205,7 @@ function CreateSandboxDialog({
           label={t("sandboxes.createDialog.disk")}
           decrementLabel={t("common.decrease")}
           incrementLabel={t("common.increase")}
-          value={disk}
+          value={shown.disk}
           disabled={fieldsLocked}
           onValueChange={setDisk}
           draftRef={diskDraft}
@@ -1101,7 +1222,7 @@ function CreateSandboxDialog({
           description={t("sandboxes.createDialog.idleTtlDescription")}
           decrementLabel={t("common.decrease")}
           incrementLabel={t("common.increase")}
-          value={idleMinutes}
+          value={shown.idleMinutes}
           disabled={fieldsLocked}
           onValueChange={setIdleMinutes}
           integerBoundsDraftRef={idleTtlDraft}
@@ -1113,7 +1234,7 @@ function CreateSandboxDialog({
           description={t("sandboxes.createDialog.maxTtlDescription")}
           decrementLabel={t("common.decrease")}
           incrementLabel={t("common.increase")}
-          value={maxHours}
+          value={shown.maxHours}
           disabled={fieldsLocked}
           onValueChange={setMaxHours}
           integerBoundsDraftRef={maxTtlDraft}
@@ -1125,7 +1246,7 @@ function CreateSandboxDialog({
       <div className="field-row">
         <Select
           label={t("sandboxes.createDialog.network")}
-          value={network}
+          value={shown.network}
           disabled={fieldsLocked}
           onValueChange={(v) => v && setNetwork(v)}
         >
@@ -1138,7 +1259,7 @@ function CreateSandboxDialog({
         </Select>
         <Select
           label={t("sandboxes.createDialog.device")}
-          value={deviceUnavailable && !fieldsLocked ? null : device}
+          value={deviceUnavailable && !fieldsLocked ? null : shown.device}
           placeholder={t("sandboxes.createDialog.chooseDevice")}
           error={
             deviceUnavailable && !fieldsLocked
@@ -1164,7 +1285,9 @@ function CreateSandboxDialog({
             </SelectOption>
           ))}
           {!selectedDevice && attempt?.deviceLabel ? (
-            <SelectOption value={device}>{attempt.deviceLabel}</SelectOption>
+            <SelectOption value={shown.device}>
+              {attempt.deviceLabel}
+            </SelectOption>
           ) : null}
         </Select>
       </div>
@@ -1172,23 +1295,27 @@ function CreateSandboxDialog({
       <Textarea
         label={t("sandboxes.createDialog.labels")}
         description={t("sandboxes.createDialog.labelsDescription")}
-        value={labelText}
+        value={shown.labelText}
         disabled={fieldsLocked}
         onValueChange={setLabelText}
         rows={3}
         error={errors.labels}
       />
-      {replayAuthError ? (
-        <ErrorNotice error={replayAuthError}>
-          <p>{t("sandboxes.createDialog.unconfirmedRetry")}</p>
-        </ErrorNotice>
-      ) : recovering ? (
-        <div className="notice notice-error" role="alert">
-          <p>
-            {expired
-              ? t("sandboxes.createDialog.unconfirmedExpired")
-              : t("sandboxes.createDialog.unconfirmedRetry")}
-          </p>
+      {recovering ? (
+        <div ref={explanation} tabIndex={-1}>
+          {replayAuthError ? (
+            <ErrorNotice error={replayAuthError}>
+              <p>{t("sandboxes.createDialog.unconfirmedRetry")}</p>
+            </ErrorNotice>
+          ) : (
+            <div className="notice notice-error" role="alert">
+              <p>
+                {expired
+                  ? t("sandboxes.createDialog.unconfirmedExpired")
+                  : t("sandboxes.createDialog.unconfirmedRetry")}
+              </p>
+            </div>
+          )}
         </div>
       ) : null}
     </FormDialog>
