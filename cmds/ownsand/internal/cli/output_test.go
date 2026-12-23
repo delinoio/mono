@@ -892,19 +892,31 @@ func assertNoControlBytes(t *testing.T, s string) {
 func TestTextOutputEscapesServerStrings(t *testing.T) {
 	r := newRunner(t)
 	r.f.labels = hostileLabels
-	for _, args := range [][]string{{"sandbox", "get", r.f.sb}, {"sandbox", "list"}} {
-		res := r.run(append(args, "--no-color")...)
-		if res.code != ExitOK {
-			t.Fatalf("%v: %+v", args, res)
-		}
-		if args[1] == "get" {
-			assertNoControlBytes(t, res.stdout)
-			if !strings.Contains(res.stdout, `labels.evil\x1b[2Jkey: v\x07al\rue\nforged: line\tx`) {
-				t.Fatalf("stdout %q", res.stdout)
-			}
-		}
+	res := r.run("sandbox", "get", r.f.sb, "--no-color")
+	if res.code != ExitOK {
+		t.Fatalf("%+v", res)
 	}
-	res := r.run("sandbox", "get", r.f.sb, "--format", "json")
+	assertNoControlBytes(t, res.stdout)
+	if !strings.Contains(res.stdout, `labels.evil\x1b[2Jkey: v\x07al\rue\nforged: line\tx`) {
+		t.Fatalf("stdout %q", res.stdout)
+	}
+
+	// The list table does not render labels, so the hostile string goes in
+	// the DEVICE column.
+	r.f.listDeviceID = "dev\x1b[2J\x07\rice\nforged\trow"
+	res = r.run("sandbox", "list", "--no-color")
+	if res.code != ExitOK {
+		t.Fatalf("%+v", res)
+	}
+	assertNoControlBytes(t, res.stdout)
+	lines := strings.Split(strings.TrimSuffix(res.stdout, "\n"), "\n")
+	if len(lines) != 2 || !strings.HasPrefix(lines[0], "ID") || !strings.Contains(lines[0], "DEVICE") {
+		t.Fatalf("want header and one data row, got %q", res.stdout)
+	}
+	if !strings.Contains(lines[1], `dev\x1b[2J\x07\rice\nforged\trow`) {
+		t.Fatalf("escaped device cell missing in %q", lines[1])
+	}
+	res = r.run("sandbox", "get", r.f.sb, "--format", "json")
 	if res.code != ExitOK {
 		t.Fatalf("%+v", res)
 	}
