@@ -172,6 +172,81 @@ func TestEnrollmentLockReleasesAcquisitionAfterCancellation(t *testing.T) {
 	lockEnrollment(t, s)()
 }
 
+// TestEnrollmentLockErrorsAfterContextEnds covers the error branches of the
+// open and try-lock operations: a filesystem error that arrives after the
+// context ended keeps both promised identities and the filesystem error, and
+// the same error with an active context stays a plain filesystem failure.
+func TestEnrollmentLockErrorsAfterContextEnds(t *testing.T) {
+	errFS := errors.New("filesystem failure")
+	tryFails := func(end func()) func(*os.File, enrollmentLockAccess) (bool, error) {
+		return func(*os.File, enrollmentLockAccess) (bool, error) {
+			end()
+			return false, errFS
+		}
+	}
+	openFails := func(end func()) func(string) (*os.File, error) {
+		return func(string) (*os.File, error) {
+			end()
+			return nil, errFS
+		}
+	}
+	tests := []struct {
+		name string
+		run  func(ctx context.Context, dir string, end func()) error
+	}{
+		{"try-lock", func(ctx context.Context, dir string, end func()) error {
+			f, err := openEnrollmentLock(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			return waitEnrollmentLock(ctx, f, enrollmentExclusive, tryFails(end))
+		}},
+		{"open", func(ctx context.Context, dir string, end func()) error {
+			unlock, err := acquireEnrollmentLockWith(ctx, dir, enrollmentExclusive, openFails(end), tryLockFile)
+			if unlock != nil {
+				unlock()
+				t.Fatal("acquired the lock after the open failed")
+			}
+			return err
+		}},
+		{"acquire try-lock", func(ctx context.Context, dir string, end func()) error {
+			unlock, err := acquireEnrollmentLockWith(ctx, dir, enrollmentExclusive, openEnrollmentLock, tryFails(end))
+			if unlock != nil {
+				unlock()
+				t.Fatal("acquired the lock after the try-lock failed")
+			}
+			return err
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name+"/canceled", func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			err := tt.run(ctx, t.TempDir(), cancel)
+			if !errors.Is(err, ErrEnrollmentBusy) || !errors.Is(err, context.Canceled) || !errors.Is(err, errFS) {
+				t.Fatalf("error = %v, want ErrEnrollmentBusy, Canceled and the filesystem error", err)
+			}
+		})
+		t.Run(tt.name+"/expired", func(t *testing.T) {
+			expiring := newExpiringContext(t.Context())
+			err := tt.run(expiring, t.TempDir(), expiring.expire)
+			if !errors.Is(err, ErrEnrollmentBusy) || !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, errFS) {
+				t.Fatalf("error = %v, want ErrEnrollmentBusy, DeadlineExceeded and the filesystem error", err)
+			}
+		})
+		t.Run(tt.name+"/active", func(t *testing.T) {
+			err := tt.run(t.Context(), t.TempDir(), func() {})
+			if !errors.Is(err, errFS) {
+				t.Fatalf("error = %v, want the filesystem error", err)
+			}
+			if errors.Is(err, ErrEnrollmentBusy) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("error = %v, want no busy or context identity while the context is active", err)
+			}
+		})
+	}
+}
+
 // deadlineBeforeSignal models a context whose timer has not reported expiry yet.
 type deadlineBeforeSignal struct {
 	context.Context
