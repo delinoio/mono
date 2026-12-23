@@ -17,6 +17,10 @@ func (m *writeManager) pinStagingDir(*writeEntry, string) {}
 // removePinnedStaging is unreachable here because no directory is pinned.
 func (m *writeManager) removePinnedStaging(*writeEntry) error { return errors.ErrUnsupported }
 
+// removeFallbackStaging does nothing on this platform, because cleanup never
+// moves a staging entry.
+func (m *writeManager) removeFallbackStaging(*writeEntry) error { return nil }
+
 func (m *writeManager) removeStagingByPath(e *writeEntry) error {
 	return m.removeStagingName(e, os.Remove)
 }

@@ -163,7 +163,7 @@ func (m *writeManager) moveStagingAside(e *writeEntry, parent int, name, moved s
 	dir, _ := splitTarget(e.tmp)
 	var err error
 	// The state workspace cannot take an entry of another mount.
-	for _, workspace := range []string{m.reservationDir, siblingPath(dir, m.reservationName)} {
+	for _, workspace := range m.retireWorkspaces(dir) {
 		var private int
 		if private, err = openRetireWorkspace(workspace); err != nil {
 			break
@@ -173,6 +173,43 @@ func (m *writeManager) moveStagingAside(e *writeEntry, parent int, name, moved s
 		}
 	}
 	return -1, err
+}
+
+// retireWorkspaces returns the private workspaces that can take the staging
+// entry of a write whose destination directory is dir, in the order of use.
+func (m *writeManager) retireWorkspaces(dir string) []string {
+	return []string{m.reservationDir, siblingPath(dir, m.reservationName)}
+}
+
+// removeFallbackStaging removes the staging link that an interrupted removal
+// left in a private workspace. The record of a write does not name the
+// workspace that took its entry, so cleanup looks in each one.
+func (m *writeManager) removeFallbackStaging(e *writeEntry) error {
+	if e.identity == nil {
+		return nil
+	}
+	if e.reservation != nil {
+		// Without the reservation file, another file can have the identity.
+		owned, err := e.ownsStaging()
+		if err != nil || !owned {
+			return err
+		}
+	}
+	dir, _ := splitTarget(e.tmp)
+	for _, workspace := range m.retireWorkspaces(dir) {
+		root, _, err := openWriteWorkspace(workspace, false)
+		if isAbsentError(err) || errors.Is(err, errWriteWorkspaceRejected) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		root.Close()
+		if err := removeRetiredStaging(workspace, *e.identity); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // moveStagingInto closes private when the move fails.

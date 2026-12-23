@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 // swapFixture is a write that waits for expiry, with the path of its staging
@@ -293,6 +295,58 @@ func TestWriteRecoveryRemovesInterruptedStagingMove(t *testing.T) {
 		}
 		if got, err := os.ReadFile(other); err != nil || string(got) != "keep" {
 			t.Fatalf("foreign entry = %q, %v", got, err)
+		}
+	}
+}
+
+// A write without a usable private reservation moves its staging entry to a
+// private workspace, which its record does not name. The next helper removes
+// the link of an interrupted removal from there, but not another file.
+func TestWriteRecoveryRemovesInterruptedFallbackStagingMove(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"live", "legacy"} {
+		for _, place := range []string{"state", "sibling"} {
+			t.Run(kind+"/"+place, func(t *testing.T) {
+				t.Parallel()
+				f := newSwapFixture(t, kind)
+				if kind == "live" {
+					releaseWriteFiles(f.h)
+					reservation := filepath.Join(f.h.srv.writes.reservationDir, privateNames(t, f.h)[0])
+					if err := os.Chmod(reservation, 0o750); err != nil {
+						t.Fatal(err)
+					}
+				}
+				dir, _ := splitTarget(f.stage)
+				workspace := f.h.srv.writes.retireWorkspaces(dir)[0]
+				if place == "sibling" {
+					workspace = f.h.srv.writes.retireWorkspaces(dir)[1]
+				}
+				private, err := openRetireWorkspace(workspace)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := unix.Close(private); err != nil {
+					t.Fatal(err)
+				}
+				moved := filepath.Join(workspace, writeRetirePrefix+"interrupted")
+				if err := os.Rename(f.stage, moved); err != nil {
+					t.Fatal(err)
+				}
+				other := filepath.Join(workspace, writeRetirePrefix+"other")
+				if err := os.WriteFile(other, []byte("keep"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+
+				f.h = restart(t, f.h, nil)
+
+				f.requireRetired(t)
+				if exists(t, moved) {
+					t.Fatal("interrupted staging link stayed")
+				}
+				if got, err := os.ReadFile(other); err != nil || string(got) != "keep" {
+					t.Fatalf("foreign entry = %q, %v", got, err)
+				}
+			})
 		}
 	}
 }

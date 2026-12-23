@@ -496,6 +496,10 @@ func (m *writeManager) cleanup(e *writeEntry) error {
 			return err
 		}
 	}
+	// Look before removeReservation releases the file that pins the identity.
+	if err := m.removeFallbackStaging(e); err != nil {
+		return err
+	}
 	// The staging name is gone or kept for good, so the directory needs no
 	// further pin. A failed cleanup returned above and keeps the pin for the
 	// retry.
