@@ -109,8 +109,11 @@ func linkedOrg(t *testing.T, env *testenv.Env, fake *accountstest.Server, owner,
 	t.Helper()
 	fake.AddAccount(account, "Account of "+owner, map[string]accountsv1.BillingAccountRole{owner: accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_OWNER})
 	org := env.NewUnlinkedOrg(owner)
-	resp, err := org.OwnerClient.Billing.LinkBillingAccount(context.Background(), connect.NewRequest(&ownsandv1.LinkBillingAccountRequest{OrganizationId: org.ID, BillingAccountId: account}))
-	if err != nil {
+	var resp *connect.Response[ownsandv1.LinkBillingAccountResponse]
+	if err := billingStage(t.Context(), billingFixtureTimeout, "link billing account", func(ctx context.Context) (err error) {
+		resp, err = org.OwnerClient.Billing.LinkBillingAccount(ctx, connect.NewRequest(&ownsandv1.LinkBillingAccountRequest{OrganizationId: org.ID, BillingAccountId: account}))
+		return err
+	}); err != nil {
 		t.Fatalf("link billing account: %v", err)
 	}
 	if resp.Msg.GetBilling().GetPhase() != billing.PhaseAllowed || resp.Msg.GetBillingAccountName() != "Account of "+owner {
@@ -121,7 +124,12 @@ func linkedOrg(t *testing.T, env *testenv.Env, fake *accountstest.Server, owner,
 
 func pollBilling(t *testing.T, env *testenv.Env) {
 	t.Helper()
-	if err := env.App.Billing.Poll(context.Background()); err != nil {
+	pollBillingWithin(t, env, billingFixtureTimeout)
+}
+
+func pollBillingWithin(t testing.TB, env *testenv.Env, timeout time.Duration) {
+	t.Helper()
+	if err := billingStage(t.Context(), timeout, "poll billing statuses", env.App.Billing.Poll); err != nil {
 		t.Fatalf("poll billing statuses: %v", err)
 	}
 }
@@ -137,8 +145,16 @@ func enforceBilling(t *testing.T, env *testenv.Env) {
 
 func billingStatus(t *testing.T, c *testenv.Clients, orgID string) *ownsandv1.OrganizationBilling {
 	t.Helper()
-	resp, err := c.Billing.GetBillingStatus(context.Background(), connect.NewRequest(&ownsandv1.GetBillingStatusRequest{OrganizationId: orgID}))
-	if err != nil {
+	return billingStatusWithin(t, c, orgID, billingFixtureTimeout)
+}
+
+func billingStatusWithin(t testing.TB, c *testenv.Clients, orgID string, timeout time.Duration) *ownsandv1.OrganizationBilling {
+	t.Helper()
+	var resp *connect.Response[ownsandv1.GetBillingStatusResponse]
+	if err := billingStage(t.Context(), timeout, "GetBillingStatus", func(ctx context.Context) (err error) {
+		resp, err = c.Billing.GetBillingStatus(ctx, connect.NewRequest(&ownsandv1.GetBillingStatusRequest{OrganizationId: orgID}))
+		return err
+	}); err != nil {
 		t.Fatalf("GetBillingStatus: %v", err)
 	}
 	return resp.Msg.GetBilling()
@@ -323,9 +339,8 @@ func (g *gateFixture) openCalls() []gatedCall {
 // open call succeeds.
 func (g *gateFixture) expectGates(t *testing.T, rejected map[string]bool, reason ownsandv1.BillingReason) {
 	t.Helper()
-	ctx := context.Background()
 	for _, c := range append(g.blockedCalls(), g.suspendedCalls()...) {
-		err := c.call(ctx)
+		err := runGatedCall(t, c, billingFixtureTimeout)
 		got := billingReasonOf(t, c.name, err)
 		if rejected[c.name] {
 			if got != reason {
@@ -338,7 +353,7 @@ func (g *gateFixture) expectGates(t *testing.T, rejected map[string]bool, reason
 		}
 	}
 	for _, c := range g.openCalls() {
-		if err := c.call(ctx); err != nil {
+		if err := runGatedCall(t, c, billingFixtureTimeout); err != nil {
 			t.Errorf("%s failed: %v", c.name, err)
 		}
 	}
@@ -357,7 +372,9 @@ func names(calls ...[]gatedCall) map[string]bool {
 func pausedByBilling(t *testing.T, env *testenv.Env, sandboxID string) bool {
 	t.Helper()
 	var marked bool
-	if err := env.DB.Pool.QueryRow(context.Background(), "SELECT paused_by_billing FROM sandboxes WHERE sandbox_id = $1", sandboxID).Scan(&marked); err != nil {
+	if err := billingStage(t.Context(), billingFixtureTimeout, "read the billing pause mark", func(ctx context.Context) error {
+		return env.DB.Pool.QueryRow(ctx, "SELECT paused_by_billing FROM sandboxes WHERE sandbox_id = $1", sandboxID).Scan(&marked)
+	}); err != nil {
 		t.Fatal(err)
 	}
 	return marked
@@ -380,7 +397,7 @@ func pauseCommands(agent *testenv.FakeAgent, sandboxID string) int {
 func TestBillingPhasesOfLinkedOrganization(t *testing.T) {
 	t.Parallel()
 	env, fake := billingEnv(t)
-	ctx := context.Background()
+	ctx := billingContext(t)
 	org := linkedOrg(t, env, fake, "alice", billingAccountA)
 	_, agent := setupAgent(t, env, org, nil)
 	c := org.OwnerClient
@@ -535,7 +552,7 @@ func TestBillingPhasesOfLinkedOrganization(t *testing.T) {
 func TestBillingUnlinkedOrganization(t *testing.T) {
 	t.Parallel()
 	env, fake := billingEnv(t)
-	ctx := context.Background()
+	ctx := billingContext(t)
 	created := env.Clock.Now()
 	org := env.NewUnlinkedOrg("bob")
 	c := org.OwnerClient
@@ -549,7 +566,7 @@ func TestBillingUnlinkedOrganization(t *testing.T) {
 		if call.name == "Enroll" {
 			continue // no enrollment token can exist
 		}
-		if got := billingReasonOf(t, call.name, call.call(ctx)); got != ownsandv1.BillingReason_BILLING_REASON_ACCOUNT_REQUIRED {
+		if got := billingReasonOf(t, call.name, runGatedCall(t, call, billingFixtureTimeout)); got != ownsandv1.BillingReason_BILLING_REASON_ACCOUNT_REQUIRED {
 			t.Errorf("%s: reason %v", call.name, got)
 		}
 	}
@@ -608,7 +625,7 @@ func TestBillingUnlinkedOrganization(t *testing.T) {
 func TestBillingConditionalUnlink(t *testing.T) {
 	t.Parallel()
 	env, fake := billingEnv(t)
-	ctx := t.Context()
+	ctx := billingContext(t)
 	org := linkedOrg(t, env, fake, "owner", billingAccountA)
 	status := func(client *testenv.Clients) *ownsandv1.GetBillingStatusResponse {
 		t.Helper()
@@ -690,7 +707,7 @@ func TestBillingConditionalUnlink(t *testing.T) {
 func TestBillingFailOpen(t *testing.T) {
 	t.Parallel()
 	env, fake := billingEnv(t)
-	ctx := context.Background()
+	ctx := billingContext(t)
 	org := linkedOrg(t, env, fake, "carol", billingAccountA)
 	c := org.OwnerClient
 	_, _ = setupAgent(t, env, org, nil)
@@ -713,8 +730,10 @@ func TestBillingFailOpen(t *testing.T) {
 	// enforced, after it the gates fail open.
 	fake.Fail(accountstest.MethodListBillingStatusChanges, connect.NewError(connect.CodeUnavailable, errors.New("down")))
 	env.Clock.Advance(time.Hour)
-	if err := env.App.Billing.Poll(ctx); err == nil {
+	if err := billingStage(t.Context(), billingFixtureTimeout, "poll while delino-accounts is down", env.App.Billing.Poll); err == nil {
 		t.Fatal("the poll succeeded while delino-accounts is down")
+	} else if errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
 	}
 	if b := billingStatus(t, c, org.ID); b.GetPhase() != billing.PhaseSuspended {
 		t.Fatalf("status at 1 hour = %v", b)
@@ -756,7 +775,7 @@ func TestBillingFailOpen(t *testing.T) {
 func TestBillingOwnershipTransferAndDeletionUnlink(t *testing.T) {
 	t.Parallel()
 	env, fake := billingEnv(t)
-	ctx := context.Background()
+	ctx := billingContext(t)
 	// RetryPendingUnlinks is lease-gated and returns without work while the
 	// instance still acquires the lease, so wait before staging the retry.
 	env.WaitForLease()
@@ -837,7 +856,7 @@ func TestBillingOwnershipTransferAndDeletionUnlink(t *testing.T) {
 func TestBillingLinkableAccountsTokenBoundToUser(t *testing.T) {
 	t.Parallel()
 	env, fake := billingEnv(t)
-	ctx := context.Background()
+	ctx := billingContext(t)
 	org := env.NewUnlinkedOrg("ivy")
 	fake.AddAccount(billingAccountA, "Owned", map[string]accountsv1.BillingAccountRole{org.Owner: accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_OWNER, org.Admin: accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_OWNER})
 	fake.AddAccount(billingAccountB, "Administered", map[string]accountsv1.BillingAccountRole{org.Owner: accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_ADMIN, org.Admin: accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_ADMIN})
@@ -879,7 +898,7 @@ func TestBillingLinkableAccountsTokenBoundToUser(t *testing.T) {
 func TestBillingLinkableAccountsLongPageToken(t *testing.T) {
 	t.Parallel()
 	env, fake := billingEnv(t)
-	ctx := context.Background()
+	ctx := billingContext(t)
 	org := env.NewUnlinkedOrg("lena")
 	// The 256-byte user ID is the worst case of the token size. The user
 	// becomes the owner, because only the owner lists billing accounts.
@@ -938,7 +957,7 @@ func TestBillingLinkableAccountsLongPageToken(t *testing.T) {
 func TestBillingRPCs(t *testing.T) {
 	t.Parallel()
 	env, fake := billingEnv(t)
-	ctx := context.Background()
+	ctx := billingContext(t)
 	org := env.NewUnlinkedOrg("gina")
 	c := org.OwnerClient
 	fake.AddAccount(billingAccountA, "Owned", map[string]accountsv1.BillingAccountRole{org.Owner: accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_OWNER})
@@ -1098,8 +1117,9 @@ func TestBillingErrorDetailCodecs(t *testing.T) {
 	env, _ := billingEnv(t)
 	org := env.NewUnlinkedOrg("hank")
 	req := &ownsandv1.CreateEnrollmentTokenRequest{OrganizationId: org.ID, Ttl: durationpb.New(time.Hour)}
-	_, binErr := org.OwnerClient.Device.CreateEnrollmentToken(context.Background(), connect.NewRequest(req))
-	_, jsonErr := env.JSONDeviceClient(testenv.UserToken(org.Owner)).CreateEnrollmentToken(context.Background(), connect.NewRequest(req))
+	ctx := billingContext(t)
+	_, binErr := org.OwnerClient.Device.CreateEnrollmentToken(ctx, connect.NewRequest(req))
+	_, jsonErr := env.JSONDeviceClient(testenv.UserToken(org.Owner)).CreateEnrollmentToken(ctx, connect.NewRequest(req))
 	for name, err := range map[string]error{"binary": binErr, "json": jsonErr} {
 		if got := billingReasonOf(t, name, err); got != ownsandv1.BillingReason_BILLING_REASON_ACCOUNT_REQUIRED {
 			t.Fatalf("%s: reason = %v (err %v)", name, got, err)
@@ -1116,7 +1136,7 @@ func TestBillingErrorDetailCodecs(t *testing.T) {
 func TestBillingLegacyWriterOrganization(t *testing.T) {
 	t.Parallel()
 	env, fake := billingEnv(t)
-	ctx := context.Background()
+	ctx := billingContext(t)
 	const owner, admin, orgID = "legacy-owner", "legacy-admin", "018f0000-0000-7000-8000-0000000000f1"
 	created := env.Clock.Now().Add(-time.Hour)
 	err := env.DB.InTx(ctx, func(tx pgx.Tx) error {
@@ -1172,20 +1192,24 @@ func TestBillingLegacyWriterOrganization(t *testing.T) {
 // billingAccountA, on a fake delino-accounts that the test can make lose
 // responses of the link call.
 type linkAttemptFixture struct {
-	env  *testenv.Env
-	fake *accountstest.Server
-	org  *testenv.Org
+	// testCtx is the context of the test that created the fixture.
+	testCtx context.Context
+	env     *testenv.Env
+	fake    *accountstest.Server
+	org     *testenv.Org
 }
 
 func newLinkAttemptFixture(t *testing.T, owner string, opts ...testenv.Option) *linkAttemptFixture {
 	t.Helper()
 	env, fake := billingEnvWith(t, opts...)
 	fake.AddAccount(billingAccountA, "Account of "+owner, map[string]accountsv1.BillingAccountRole{owner: accountsv1.BillingAccountRole_BILLING_ACCOUNT_ROLE_OWNER})
-	return &linkAttemptFixture{env: env, fake: fake, org: env.NewUnlinkedOrg(owner)}
+	return &linkAttemptFixture{testCtx: t.Context(), env: env, fake: fake, org: env.NewUnlinkedOrg(owner)}
 }
 
 func (f *linkAttemptFixture) link(c *testenv.Clients, account string) error {
-	return f.linkWithContext(context.Background(), c, account)
+	return billingStage(f.testCtx, billingFixtureTimeout, "link billing account", func(ctx context.Context) error {
+		return f.linkWithContext(ctx, c, account)
+	})
 }
 
 func (f *linkAttemptFixture) linkWithContext(ctx context.Context, c *testenv.Clients, account string) error {
@@ -1194,8 +1218,10 @@ func (f *linkAttemptFixture) linkWithContext(ctx context.Context, c *testenv.Cli
 }
 
 func (f *linkAttemptFixture) unlink(c *testenv.Clients) error {
-	_, err := c.Billing.UnlinkBillingAccount(context.Background(), connect.NewRequest(&ownsandv1.UnlinkBillingAccountRequest{OrganizationId: f.org.ID}))
-	return err
+	return billingStage(f.testCtx, billingFixtureTimeout, "unlink billing account", func(ctx context.Context) error {
+		_, err := c.Billing.UnlinkBillingAccount(ctx, connect.NewRequest(&ownsandv1.UnlinkBillingAccountRequest{OrganizationId: f.org.ID}))
+		return err
+	})
 }
 
 // loseLinkResponse makes delino-accounts commit every later link and fail
@@ -1218,8 +1244,10 @@ func (f *linkAttemptFixture) loseLinkResponse(t *testing.T) {
 // billing_pending_unlinks of the organization.
 func (f *linkAttemptFixture) rows(t *testing.T) (attempts, all int) {
 	t.Helper()
-	if err := f.env.DB.Pool.QueryRow(context.Background(), `SELECT count(*) FILTER (WHERE link_attempt_id IS NOT NULL), count(*)
-		FROM billing_pending_unlinks WHERE organization_id = $1`, f.org.ID).Scan(&attempts, &all); err != nil {
+	if err := billingStage(t.Context(), billingFixtureTimeout, "count the pending unlink rows", func(ctx context.Context) error {
+		return f.env.DB.Pool.QueryRow(ctx, `SELECT count(*) FILTER (WHERE link_attempt_id IS NOT NULL), count(*)
+			FROM billing_pending_unlinks WHERE organization_id = $1`, f.org.ID).Scan(&attempts, &all)
+	}); err != nil {
 		t.Fatal(err)
 	}
 	return attempts, all
@@ -1259,7 +1287,7 @@ func (f *linkAttemptFixture) restart() *billing.Statuses {
 func TestBillingLinkLostResponseIsReconciled(t *testing.T) {
 	t.Parallel()
 	f := newLinkAttemptFixture(t, "ivy")
-	ctx := context.Background()
+	ctx := billingContext(t)
 	f.loseLinkResponse(t)
 
 	// The restarted instance waits until the recovery deadline, even after
@@ -1318,7 +1346,7 @@ func TestBillingLinkLostResponseRetryRecovers(t *testing.T) {
 	}
 	// Nothing is left for the lease holder to remove.
 	f.env.Clock.Advance(time.Hour)
-	if err := f.restart().RetryPendingUnlinks(context.Background()); err != nil {
+	if err := f.restart().RetryPendingUnlinks(billingContext(t)); err != nil {
 		t.Fatal(err)
 	}
 	f.wantRemoteLink(t, true)
@@ -1393,7 +1421,7 @@ func TestBillingUnlinkRemovesUnconfirmedLink(t *testing.T) {
 // an attempt that has no cached account ID.
 func TestBillingTransferAndDeletionRemoveUnconfirmedLink(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
+	ctx := billingContext(t)
 	f := newLinkAttemptFixture(t, "mona")
 	f.loseLinkResponse(t)
 	if _, err := f.org.OwnerClient.Organization.TransferOwnership(ctx, connect.NewRequest(&ownsandv1.TransferOwnershipRequest{OrganizationId: f.org.ID, UserId: f.org.Admin})); err != nil {
@@ -1465,7 +1493,7 @@ func TestBillingLinkLocalCommitFailure(t *testing.T) {
 	} {
 		t.Run(fault.stage, func(t *testing.T) {
 			f := newLinkAttemptFixture(t, "pia")
-			ctx := t.Context()
+			ctx := billingContext(t)
 			// PostgreSQL reports the command that fired the trigger. In the
 			// deferred case, COMMIT can fire it only after the update succeeds.
 			for _, stmt := range []string{
@@ -1623,7 +1651,7 @@ func TestBillingLinkDefinitiveFailureLeavesNothing(t *testing.T) {
 func TestBillingLinkStaleCompletionDoesNothing(t *testing.T) {
 	t.Parallel()
 	f := newLinkAttemptFixture(t, "rosa")
-	ctx := context.Background()
+	ctx := billingContext(t)
 	// RetryPendingUnlinks is lease-gated and returns without work while the
 	// instance still acquires the lease, so wait before staging the retry.
 	f.env.WaitForLease()
@@ -1697,7 +1725,7 @@ func TestBillingLinkStaleCompletionDoesNothing(t *testing.T) {
 func TestBillingTakeoverGuardBlocksOwnerRequests(t *testing.T) {
 	t.Parallel()
 	f := newLinkAttemptFixture(t, "tess")
-	ctx := context.Background()
+	ctx := billingContext(t)
 	gate := f.fake.Hold(accountstest.MethodLinkOrganization)
 	t.Cleanup(gate.Release)
 	done := make(chan error, 1)
@@ -1766,11 +1794,13 @@ func TestBillingTakeoverGuardBlocksOwnerRequests(t *testing.T) {
 // the link does, and the gate would report the worker's arrival as the link's.
 func (f *linkAttemptFixture) holdPendingUnlinkOfNewOwner(t *testing.T) (*accountstest.Gate, <-chan error) {
 	t.Helper()
-	ctx := context.Background()
 	f.loseLinkResponse(t)
 	f.env.Clock.Advance(time.Minute)
 	f.fake.Fail(accountstest.MethodUnlinkOrganization, connect.NewError(connect.CodeUnavailable, errors.New("down")))
-	if _, err := f.org.OwnerClient.Organization.TransferOwnership(ctx, connect.NewRequest(&ownsandv1.TransferOwnershipRequest{OrganizationId: f.org.ID, UserId: f.org.Admin})); err != nil {
+	if err := billingStage(t.Context(), billingFixtureTimeout, "transfer the ownership", func(ctx context.Context) error {
+		_, err := f.org.OwnerClient.Organization.TransferOwnership(ctx, connect.NewRequest(&ownsandv1.TransferOwnershipRequest{OrganizationId: f.org.ID, UserId: f.org.Admin}))
+		return err
+	}); err != nil {
 		t.Fatal(err)
 	}
 	f.fake.Fail(accountstest.MethodUnlinkOrganization, nil)
@@ -1832,7 +1862,7 @@ func TestBillingLinkExpiredBeforeDispatchStartsNoCall(t *testing.T) {
 func TestBillingLinkBoundsCallToRemainingWindow(t *testing.T) {
 	t.Parallel()
 	f, advanceAfterInsert, recorder := newLinkAttemptFixtureAdvancingAfterInsert(t, "vera")
-	ctx := t.Context()
+	ctx := billingContext(t)
 	gate, done := f.holdPendingUnlinkOfNewOwner(t)
 	// The attempt deadline starts when the pending unlink has finished, so
 	// the clock does not move before the attempt row is written.
@@ -1914,8 +1944,11 @@ func TestBillingLinkBoundsCallToRemainingWindow(t *testing.T) {
 // link that an earlier release lost.
 func (f *linkAttemptFixture) linkUpstreamOnly(t *testing.T) {
 	t.Helper()
-	if _, err := f.fake.Client().LinkOrganization(context.Background(), connect.NewRequest(&accountsv1.LinkOrganizationRequest{
-		Service: billing.ServiceID, OrganizationId: f.org.ID, BillingAccountId: billingAccountA, UserId: f.org.Owner, OrganizationName: "untraced"})); err != nil {
+	if err := billingStage(t.Context(), billingFixtureTimeout, "link on delino-accounts only", func(ctx context.Context) error {
+		_, err := f.fake.Client().LinkOrganization(ctx, connect.NewRequest(&accountsv1.LinkOrganizationRequest{
+			Service: billing.ServiceID, OrganizationId: f.org.ID, BillingAccountId: billingAccountA, UserId: f.org.Owner, OrganizationName: "untraced"}))
+		return err
+	}); err != nil {
 		t.Fatal(err)
 	}
 	f.wantRemoteLink(t, true)
@@ -1980,7 +2013,7 @@ func TestBillingUnlinkRemovesUntracedLink(t *testing.T) {
 // removes nothing of the new link.
 func TestBillingTransferAndDeletionRemoveUntracedLink(t *testing.T) {
 	t.Parallel()
-	ctx := context.Background()
+	ctx := billingContext(t)
 	// Transfer: the unlink works at once.
 	f := newLinkAttemptFixture(t, "sara")
 	f.linkUpstreamOnly(t)
