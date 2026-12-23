@@ -900,6 +900,14 @@ func (h DataPathHandler) AuthorizeRelay(ctx context.Context, req *connect.Reques
 	if err := h.waitForRelayGrant(ctx, g, deadline); err != nil {
 		return nil, err
 	}
+	// Relay admission accepts only a grant of the device's current channel.
+	// The hub makes a replacement current before the replaced channel removes
+	// its grants, so the registry can still hold a grant of that channel.
+	if current := h.S.Hub.Get(g.DeviceID); current == nil || current.Generation != g.ChannelGen {
+		h.S.Logger.InfoContext(ctx, "relay_grant_channel_replaced", slog.String("grant_id", g.ID), slog.String("sandbox_id", g.SandboxID),
+			slog.String("device_id", g.DeviceID), slog.Uint64("channel_generation", g.ChannelGen), slog.Bool("retry", existing))
+		return nil, errUnavailable("the agent channel of the relay grant was closed or replaced")
+	}
 	now := h.S.now()
 	h.metrics.recordSignaling(ctx, dataPathRPCAuthorizeRelay, ownsandv1.DataPathTransport_DATA_PATH_TRANSPORT_RELAY)
 	h.S.Logger.InfoContext(ctx, "relay_grant_issued", slog.String("grant_id", g.ID), slog.String("sandbox_id", g.SandboxID),
