@@ -4,6 +4,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -2506,11 +2507,14 @@ func TestExecExitStatusTable(t *testing.T) {
 
 func TestExecArgumentForms(t *testing.T) {
 	r := newRunner(t)
+	// The override differs from OWNSAND_ORG, so an ignored --org is visible.
+	overrideOrg := newID(t)
 	for i, tc := range []struct {
 		args       []string
 		timeout    *durationpb.Duration
 		env        map[string]string
 		workingDir string
+		org        string // Empty expects OWNSAND_ORG.
 	}{
 		{args: []string{"sandbox", "exec", r.f.sb, "--", "echo", "-n", "x"}},
 		{
@@ -2522,8 +2526,9 @@ func TestExecArgumentForms(t *testing.T) {
 			env:  map[string]string{"A": "B"},
 		},
 		{
-			args:       []string{"--org", r.f.org, "sandbox", "exec", r.f.sb, "--cwd", "/", "--", "echo", "-n", "x"},
+			args:       []string{"--org", overrideOrg, "sandbox", "exec", r.f.sb, "--cwd", "/", "--", "echo", "-n", "x"},
 			workingDir: "/",
+			org:        overrideOrg,
 		},
 		{args: []string{"--", "sandbox", "exec", r.f.sb, "--", "echo", "-n", "x"}},
 	} {
@@ -2539,6 +2544,13 @@ func TestExecArgumentForms(t *testing.T) {
 		}
 		req := r.f.execRequests[i]
 		r.f.mu.Unlock()
+		if got := req.GetSandboxId(); got != r.f.sb {
+			t.Errorf("%v: relay sandbox ID = %q, want %q", tc.args, got, r.f.sb)
+		}
+		wantOrg := cmp.Or(tc.org, r.env[ownsand.EnvOrganization])
+		if got := req.GetOrganizationId(); got != wantOrg {
+			t.Errorf("%v: relay organization ID = %q, want %q", tc.args, got, wantOrg)
+		}
 		if got := req.GetTimeout(); !proto.Equal(got, tc.timeout) {
 			t.Errorf("%v: relay timeout = %v, want %v", tc.args, got, tc.timeout)
 		}
