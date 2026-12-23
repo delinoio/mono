@@ -51,6 +51,7 @@ import {
 import { create, isMessage } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import {
+  focusManager,
   onlineManager,
   QueryClient,
   QueryClientProvider,
@@ -1854,6 +1855,108 @@ describe("session list", () => {
       expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
       expect(screen.getByRole("button", { name: "Show more" })).toBeTruthy();
       expect(state.firstPages).toBe(requestsBefore);
+    });
+
+    /** Fails the Show more request of an opened list and waits for the retry. */
+    async function failContinuation() {
+      const opened = await openFailingList("update");
+      opened.state.failContinuation = true;
+      await click(screen.getByRole("button", { name: "Show more" }));
+      await screen.findByRole("button", { name: "Try again" });
+      expect(opened.state.tokens).toHaveLength(1);
+      return opened;
+    }
+
+    /** Retries the failed continuation and checks that it asks for the same token. */
+    async function expectRetryFetchesFailedPage(
+      opened: Awaited<ReturnType<typeof failContinuation>>,
+    ) {
+      const { state, idle } = opened;
+      const rowsBefore = within(
+        screen.getByRole("list", { name: "Sessions" }),
+      ).getAllByRole("link").length;
+      state.failContinuation = false;
+      await click(screen.getByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(idle()).toBe(true));
+      expect(state.tokens).toHaveLength(2);
+      expect(state.tokens[1]).toBe(state.tokens[0]);
+      await waitFor(() =>
+        expect(
+          within(screen.getByRole("list", { name: "Sessions" })).getAllByRole(
+            "link",
+          ),
+        ).toHaveLength(rowsBefore + 1),
+      );
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    }
+
+    test("keeps a failed Show more and its retry when the tab regains focus", async () => {
+      const opened = await failContinuation();
+      const { state } = opened;
+      const requestsBefore = state.firstPages;
+
+      await act(async () => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+      });
+      await settle();
+      // The first page is not loaded again, so the failure stays.
+      expect(state.firstPages).toBe(requestsBefore);
+      expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+
+      await expectRetryFetchesFailedPage(opened);
+    });
+
+    test("keeps a failed Show more and its retry when a resumed watch refreshes the list", async () => {
+      const opened = await failContinuation();
+      const { state, idle } = opened;
+      const requestsBefore = state.firstPages;
+      let visibility = "visible";
+      const original = Object.getOwnPropertyDescriptor(
+        document,
+        "visibilityState",
+      );
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        get: () => visibility,
+      });
+      const setVisibility = (next: string) =>
+        act(async () => {
+          visibility = next;
+          document.dispatchEvent(new Event("visibilitychange"));
+        });
+      try {
+        // The page hides and returns: a new stream reloads the loaded pages.
+        await setVisibility("hidden");
+        await setVisibility("visible");
+        await waitFor(() => expect(state.firstPages).toBe(requestsBefore + 1));
+        await waitFor(() => expect(idle()).toBe(true));
+        await settle();
+        expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+        expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+        expect(state.firstPages).toBe(requestsBefore + 1);
+
+        await expectRetryFetchesFailedPage(opened);
+      } finally {
+        if (original) {
+          Object.defineProperty(document, "visibilityState", original);
+        } else {
+          delete (document as { visibilityState?: string }).visibilityState;
+        }
+      }
+    });
+
+    test("refreshes a healthy list when the tab regains focus", async () => {
+      const { state, idle } = await openFailingList("update");
+      const requestsBefore = state.firstPages;
+      await act(async () => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+      });
+      await waitFor(() => expect(state.firstPages).toBe(requestsBefore + 1));
+      await waitFor(() => expect(idle()).toBe(true));
+      expect(screen.getByRole("button", { name: "Show more" })).toBeTruthy();
     });
   });
 
