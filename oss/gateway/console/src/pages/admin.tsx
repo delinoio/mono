@@ -947,7 +947,8 @@ export function ConfigurationPage({
                 </div>
                 <div className="kv-row">
                   <dt>Key cooldown</dt>
-                  <dd className="tabular">{`${health.KeyCooldown ?? 0} s`}</dd>
+                  {/* config.get returns this duration in nanoseconds. */}
+                  <dd className="tabular">{`${Number(health.KeyCooldown ?? 0) / 1e9} s`}</dd>
                 </div>
               </dl>
             </article>

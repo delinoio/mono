@@ -8,6 +8,7 @@ import {
   formatMicroUSD,
   formatNumber,
   formatRelativeTime,
+  statusTone,
 } from "../format";
 import { canOperate, execute, type Page, type Values } from "../operations";
 import { Badge, KpiCard } from "../ui";
@@ -19,6 +20,14 @@ interface ReadinessSummary {
   aliases?: Values[];
   keys?: Values[];
   statuses?: Values[];
+}
+
+// The `status.get` health values that the summary counts by name.
+enum ServiceHealth {
+  Healthy = "healthy",
+  Degraded = "degraded",
+  Stale = "stale",
+  Unknown = "unknown",
 }
 
 const setupSteps: { page: Page; fallbackHint: string }[] = [
@@ -126,12 +135,22 @@ export function OverviewPage({
   }
 
   const statuses = summary.statuses ?? [];
-  const healthyCount = statuses.filter(
-    (s) => String(s.Health ?? "").toLowerCase() === "healthy",
-  ).length;
-  const degradedCount = statuses.filter(
-    (s) => String(s.Health ?? "").toLowerCase() === "degraded",
-  ).length;
+  const countHealth = (health: ServiceHealth) =>
+    statuses.filter((s) => String(s.Health ?? "").toLowerCase() === health)
+      .length;
+  const healthyCount = countHealth(ServiceHealth.Healthy);
+  const degradedCount = countHealth(ServiceHealth.Degraded);
+  const staleCount = countHealth(ServiceHealth.Stale);
+  // Every other row has no confirmed health, so it is never counted as healthy.
+  const unknownCount =
+    statuses.length - healthyCount - degradedCount - staleCount;
+  const unconfirmedSummary = [
+    staleCount > 0 && `${staleCount} ${ServiceHealth.Stale}`,
+    unknownCount > 0 && `${unknownCount} ${ServiceHealth.Unknown}`,
+    `${healthyCount} ${ServiceHealth.Healthy}`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
   const latestUpdate = statuses
     .map((s) => s.Updated)
     .filter(Boolean)
@@ -299,6 +318,17 @@ export function OverviewPage({
               ) : degradedCount > 0 ? (
                 <Badge tone={BadgeTone.Warning} dot>
                   {degradedCount} degraded · {healthyCount} healthy
+                </Badge>
+              ) : healthyCount < statuses.length ? (
+                <Badge
+                  tone={statusTone(
+                    staleCount > 0
+                      ? ServiceHealth.Stale
+                      : ServiceHealth.Unknown,
+                  )}
+                  dot
+                >
+                  {unconfirmedSummary}
                 </Badge>
               ) : (
                 <Badge tone={BadgeTone.Success} dot>
