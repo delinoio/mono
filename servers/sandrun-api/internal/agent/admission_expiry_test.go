@@ -4,6 +4,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"sync"
@@ -12,11 +13,13 @@ import (
 	"time"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/servers/internal/dbtesturl"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/integration"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/work"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -102,14 +105,56 @@ type admissionFixture struct {
 
 const fixtureVendor = sandrunv1.AgentVendor_AGENT_VENDOR_CURSOR
 
+// fixtureSetupTimeout bounds each fixture statement and each fixture cleanup
+// step, so a starved or stalled connection fails the test instead of blocking
+// it until the package timeout.
+const fixtureSetupTimeout = 30 * time.Second
+
+// admissionPoolSizes lists the application pool sizes of the outcome tests.
+// Zero keeps the pool size of the test database URL. One is the smallest pool:
+// the fixture must not need a second pooled connection while a transaction is
+// open, because the held transaction uses a dedicated session.
+var admissionPoolSizes = []int{0, 1}
+
+func admissionPoolName(poolSize int) string {
+	if poolSize == 0 {
+		return "default pool"
+	}
+	return fmt.Sprintf("pool_max_conns=%d", poolSize)
+}
+
 func newAdmissionFixture(t *testing.T) *admissionFixture {
 	t.Helper()
-	database := dbtest.New(t)
+	return newAdmissionFixtureWithPool(t, 0)
+}
+
+// newAdmissionFixtureWithPool is like newAdmissionFixture with an application
+// pool of poolSize connections. Zero keeps the pool size of the test database
+// URL.
+func newAdmissionFixtureWithPool(t *testing.T, poolSize int) *admissionFixture {
+	t.Helper()
+	var database *db.DB
+	if poolSize == 0 {
+		database = dbtest.New(t)
+	} else {
+		url := dbtesturl.AppendParams(dbtest.NewURL(t), fmt.Sprintf("pool_max_conns=%d", poolSize))
+		var err error
+		database, err = dbtest.OpenWithin(t.Context(), url, dbtest.OpenTimeout)
+		if err != nil {
+			t.Fatalf("open test database: %v", err)
+		}
+		t.Cleanup(database.Close)
+		if got := database.Pool.Config().MaxConns; got != int32(poolSize) {
+			t.Fatalf("pool MaxConns = %d, want %d", got, poolSize)
+		}
+	}
 	f := &admissionFixture{orgID: api.NewID(), inID: api.NewID(), vendor: &admissionVendor{owner: AdmissionOurs}}
-	if _, err := database.Pool.Exec(t.Context(), `INSERT INTO organizations (organization_id, name, create_time) VALUES ($1, 'org', now())`, f.orgID); err != nil {
+	ctx, cancel := context.WithTimeout(t.Context(), fixtureSetupTimeout)
+	defer cancel()
+	if _, err := database.Pool.Exec(ctx, `INSERT INTO organizations (organization_id, name, create_time) VALUES ($1, 'org', now())`, f.orgID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := database.Pool.Exec(t.Context(), `INSERT INTO agent_integrations (agent_integration_id, organization_id, vendor, name, create_time, update_time)
+	if _, err := database.Pool.Exec(ctx, `INSERT INTO agent_integrations (agent_integration_id, organization_id, vendor, name, create_time, update_time)
 		VALUES ($1, $2, $3, 'integration', now(), now())`, f.inID, f.orgID, int16(fixtureVendor)); err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +175,9 @@ func (f *admissionFixture) pending(t *testing.T, transactionID string, local boo
 	t.Helper()
 	requestID := api.NewID()
 	key := vendorRequestKey{f.orgID, fixtureVendor, "vendor-" + requestID}
-	if _, err := f.h.svc.DB.Pool.Exec(t.Context(), `INSERT INTO pending_agent_claims
+	ctx, cancel := context.WithTimeout(t.Context(), fixtureSetupTimeout)
+	defer cancel()
+	if _, err := f.h.svc.DB.Pool.Exec(ctx, `INSERT INTO pending_agent_claims
 		(request_id, organization_id, agent_integration_id, vendor, vendor_request_id, phase, worker_id)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)`, requestID, f.orgID, f.inID, int16(fixtureVendor), key.vendorRequestID,
 		int16(admissionAccepted), "sandrun-"+requestID); err != nil {
@@ -165,14 +212,64 @@ func (f *admissionFixture) hasLocalEntry(key vendorRequestKey) bool {
 }
 
 // transactionID runs a transaction that takes an ID and ends in the given
-// way. For "open" it keeps the transaction open until the test ends.
+// way. For "open" it keeps the transaction open until the test ends, on a
+// dedicated session, so the held transaction does not occupy a pooled
+// connection that the fixture's later statements need.
 func (f *admissionFixture) transactionID(t *testing.T, end string) string {
 	t.Helper()
-	id, err := takeTransactionID(t, f.h.svc.DB.Pool, "SELECT pg_current_xact_id()::text", end)
+	var id string
+	var err error
+	if end == "open" {
+		id, err = holdTransactionID(t, f.h.svc.DB)
+	} else {
+		id, err = takeTransactionID(t, f.h.svc.DB.Pool, "SELECT pg_current_xact_id()::text", end)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
 	return id
+}
+
+// holdTransactionID begins a transaction on a dedicated session outside the
+// pool, reads its ID and leaves the transaction open until the test ends. The
+// cleanup rolls the transaction back and closes the session, also when the
+// ID read failed. It runs under its own bounded context, because the test
+// context is already canceled when cleanups run.
+func holdTransactionID(t *testing.T, database *db.DB) (string, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), fixtureSetupTimeout)
+	defer cancel()
+	holder, err := database.ConnectSession(ctx)
+	if err != nil {
+		return "", err
+	}
+	var tx pgx.Tx
+	t.Cleanup(func() {
+		cleanupCtx, cancelCleanup := context.WithTimeout(context.WithoutCancel(t.Context()), fixtureSetupTimeout)
+		defer cancelCleanup()
+		if tx != nil {
+			_ = tx.Rollback(cleanupCtx)
+		}
+		_ = holder.Close(cleanupCtx)
+	})
+	tx, err = holder.Begin(ctx)
+	if err != nil {
+		return "", err
+	}
+	var id string
+	if err := tx.QueryRow(ctx, "SELECT pg_current_xact_id()::text").Scan(&id); err != nil {
+		return "", err
+	}
+	// Another session must see the transaction as running, so a fixture that
+	// held nothing cannot pass the in-progress cases for the wrong reason.
+	var status *string
+	if err := database.Pool.QueryRow(ctx, "SELECT pg_xact_status($1::text::xid8)", id).Scan(&status); err != nil {
+		return "", err
+	}
+	if status == nil || *status != "in progress" {
+		return "", fmt.Errorf("held transaction %s status = %v, want in progress", id, status)
+	}
+	return id, nil
 }
 
 // takeTransactionID begins a transaction, reads its ID with query and ends the
@@ -224,23 +321,28 @@ func TestTakeTransactionIDReleasesCheckoutAfterFailedRead(t *testing.T) {
 
 func TestProbeAdmissionClassifiesTransactionStatus(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		name string
-		id   func(*admissionFixture, *testing.T) string
-		want admissionOutcome
-	}{
-		{"committed", func(f *admissionFixture, t *testing.T) string { return f.transactionID(t, "commit") }, admissionCommitted},
-		{"aborted", func(f *admissionFixture, t *testing.T) string { return f.transactionID(t, "rollback") }, admissionAborted},
-		{"in progress", func(f *admissionFixture, t *testing.T) string { return f.transactionID(t, "open") }, admissionUnresolved},
-		{"expired", func(*admissionFixture, *testing.T) string { return expiredTransactionID }, admissionExpired},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, poolSize := range admissionPoolSizes {
+		t.Run(admissionPoolName(poolSize), func(t *testing.T) {
 			t.Parallel()
-			f := newAdmissionFixture(t)
-			key := f.pending(t, tc.id(f, t), true)
-			p := f.h.pendingAdmissions[key]
-			if got := f.h.probeAdmission(t.Context(), p); got != tc.want {
-				t.Fatalf("probe = %q, want %q", got, tc.want)
+			for _, tc := range []struct {
+				name string
+				id   func(*admissionFixture, *testing.T) string
+				want admissionOutcome
+			}{
+				{"committed", func(f *admissionFixture, t *testing.T) string { return f.transactionID(t, "commit") }, admissionCommitted},
+				{"aborted", func(f *admissionFixture, t *testing.T) string { return f.transactionID(t, "rollback") }, admissionAborted},
+				{"in progress", func(f *admissionFixture, t *testing.T) string { return f.transactionID(t, "open") }, admissionUnresolved},
+				{"expired", func(*admissionFixture, *testing.T) string { return expiredTransactionID }, admissionExpired},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					t.Parallel()
+					f := newAdmissionFixtureWithPool(t, poolSize)
+					key := f.pending(t, tc.id(f, t), true)
+					p := f.h.pendingAdmissions[key]
+					if got := f.h.probeAdmission(t.Context(), p); got != tc.want {
+						t.Fatalf("probe = %q, want %q", got, tc.want)
+					}
+				})
 			}
 		})
 	}
@@ -320,42 +422,47 @@ func TestReconcileAdmissionExpiredStatusKeepsForeignBindingUntouched(t *testing.
 
 func TestReconcileAdmissionOutcomes(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		name         string
-		id           func(*admissionFixture, *testing.T) string
-		want         admissionOutcome
-		wantLocal    bool
-		wantRow      bool
-		wantReleases int
-	}{
-		// A committed outcome settles in the transaction that stored the
-		// request. This fixture has no such transaction, so the row stays.
-		{"committed", func(f *admissionFixture, t *testing.T) string { return f.transactionID(t, "commit") }, admissionCommitted, false, true, 0},
-		{"aborted", func(f *admissionFixture, t *testing.T) string { return f.transactionID(t, "rollback") }, admissionAborted, false, false, 1},
-		{"in progress", func(f *admissionFixture, t *testing.T) string { return f.transactionID(t, "open") }, admissionUnresolved, true, true, 0},
-		{"expired", func(*admissionFixture, *testing.T) string { return expiredTransactionID }, admissionExpired, false, true, 0},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, poolSize := range admissionPoolSizes {
+		t.Run(admissionPoolName(poolSize), func(t *testing.T) {
 			t.Parallel()
-			f := newAdmissionFixture(t)
-			key := f.pending(t, tc.id(f, t), true)
-			unlock, err := f.h.lockVendorRequest(t.Context(), key)
-			if err != nil {
-				t.Fatal(err)
-			}
-			got := f.h.reconcileAdmission(key)
-			unlock()
-			if got != tc.want {
-				t.Fatalf("outcome = %q, want %q", got, tc.want)
-			}
-			if local := f.hasLocalEntry(key); local != tc.wantLocal {
-				t.Fatalf("local entry = %t, want %t", local, tc.wantLocal)
-			}
-			if row := f.hasPendingRow(t, key); row != tc.wantRow {
-				t.Fatalf("pending row = %t, want %t", row, tc.wantRow)
-			}
-			if releases, _ := f.vendor.calls(); releases != tc.wantReleases {
-				t.Fatalf("releases = %d, want %d", releases, tc.wantReleases)
+			for _, tc := range []struct {
+				name         string
+				id           func(*admissionFixture, *testing.T) string
+				want         admissionOutcome
+				wantLocal    bool
+				wantRow      bool
+				wantReleases int
+			}{
+				// A committed outcome settles in the transaction that stored the
+				// request. This fixture has no such transaction, so the row stays.
+				{"committed", func(f *admissionFixture, t *testing.T) string { return f.transactionID(t, "commit") }, admissionCommitted, false, true, 0},
+				{"aborted", func(f *admissionFixture, t *testing.T) string { return f.transactionID(t, "rollback") }, admissionAborted, false, false, 1},
+				{"in progress", func(f *admissionFixture, t *testing.T) string { return f.transactionID(t, "open") }, admissionUnresolved, true, true, 0},
+				{"expired", func(*admissionFixture, *testing.T) string { return expiredTransactionID }, admissionExpired, false, true, 0},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					t.Parallel()
+					f := newAdmissionFixtureWithPool(t, poolSize)
+					key := f.pending(t, tc.id(f, t), true)
+					unlock, err := f.h.lockVendorRequest(t.Context(), key)
+					if err != nil {
+						t.Fatal(err)
+					}
+					got := f.h.reconcileAdmission(key)
+					unlock()
+					if got != tc.want {
+						t.Fatalf("outcome = %q, want %q", got, tc.want)
+					}
+					if local := f.hasLocalEntry(key); local != tc.wantLocal {
+						t.Fatalf("local entry = %t, want %t", local, tc.wantLocal)
+					}
+					if row := f.hasPendingRow(t, key); row != tc.wantRow {
+						t.Fatalf("pending row = %t, want %t", row, tc.wantRow)
+					}
+					if releases, _ := f.vendor.calls(); releases != tc.wantReleases {
+						t.Fatalf("releases = %d, want %d", releases, tc.wantReleases)
+					}
+				})
 			}
 		})
 	}

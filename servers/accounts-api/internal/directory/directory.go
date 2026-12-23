@@ -2,9 +2,10 @@
 
 // Package directory reads Logto user profiles through the Logto Management
 // API with the machine-to-machine credential of accounts-api. It is used only
-// for the primary email of the caller of AcceptInvitation and the display
-// names of ListMembers (docs/servers-accounts-api-foundation.md,
-// Authentication).
+// for the primary email of the caller of AcceptInvitation, the display names
+// of ListMembers and the primary email of each billing notification recipient
+// (docs/servers-accounts-api-foundation.md, Authentication and the Delivery
+// bullet of the billing notification contract).
 package directory
 
 import (

@@ -19,12 +19,23 @@ export type CheckboxProps = Omit<
   description?: React.ReactNode;
 };
 
+/**
+ * Report whether the event target is an element. The checkbox can render into
+ * another same-origin document, such as an iframe. Its elements are instances
+ * of the constructors of that document's window, not the global ones, so
+ * check the target with the `Element` of its own window.
+ */
+function isElementTarget(target: EventTarget | null): target is Element {
+  const view = (target as Node | null)?.ownerDocument?.defaultView;
+  return !!view && target instanceof view.Element;
+}
+
 function activateCustomCheckbox(event: React.MouseEvent<HTMLLabelElement>) {
   const label = event.currentTarget;
   const target = event.target;
   if (
     event.defaultPrevented ||
-    !(target instanceof Element) ||
+    !isElementTarget(target) ||
     !label.control?.matches('[data-slot="checkbox-input"]')
   ) {
     return;
