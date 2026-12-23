@@ -51,13 +51,69 @@ function lineEndingChanged(a: TextLine, b: TextLine): boolean {
 }
 
 /**
+ * For each value, the length of the longest strictly increasing subsequence
+ * that ends with it.
+ */
+function increasingRanks(values: number[]): number[] {
+  // tails[n]: the smallest end of an increasing subsequence of length n + 1.
+  const tails: number[] = [];
+  return values.map((value) => {
+    let low = 0;
+    let high = tails.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (tails[mid]! < value) low = mid + 1;
+      else high = mid;
+    }
+    tails[low] = value;
+    return low + 1;
+  });
+}
+
+function longestIncreasingLength(values: number[]): number {
+  return increasingRanks(values).reduce((a, b) => Math.max(a, b), 0);
+}
+
+/** A line of the old side and the line of the new side with the same text. */
+interface LinePair {
+  oldIndex: number;
+  newIndex: number;
+}
+
+/**
+ * The pairs that every longest in-order alignment keeps. `pairs` is in old-line
+ * order, and so is the result, which is also in new-line order.
+ */
+function unambiguousAnchors(pairs: LinePair[]): LinePair[] {
+  const newIndexes = pairs.map(({ newIndex }) => newIndex);
+  const endingAt = increasingRanks(newIndexes);
+  // The same ranks from the other end: the longest one that starts with a pair.
+  const startingAt = increasingRanks(
+    newIndexes.map((index) => -index).reverse(),
+  ).reverse();
+  const length = endingAt.reduce((a, b) => Math.max(a, b), 0);
+  const onLongest = endingAt.map(
+    (rank, k) => rank + startingAt[k]! - 1 === length,
+  );
+  const candidates = new Array<number>(length + 1).fill(0);
+  endingAt.forEach((rank, k) => {
+    if (onLongest[k]) candidates[rank]!++;
+  });
+  // A pair is in every longest alignment if no other pair can take its rank.
+  return pairs.filter((_, k) => onLongest[k] && candidates[endingAt[k]!] === 1);
+}
+
+/**
  * Without the LCS, compare endings only on matches that need no search: the
  * common prefix and suffix, then lines whose text occurs exactly once on each
- * side of the remaining lines, then (for sides with the same line count)
- * lines at the same position with equal text, then the lines whose text occurs
+ * side of the remaining lines, as far as they keep their order, then (for sides
+ * with the same line count) lines at the same position with equal text, then the lines whose text occurs
  * on the other side, paired by their common prefix and suffix, then (for
  * filtered sides of equal length) the pairs of an alignment that skips one line
  * on each side.
+ *
+ * This clears the ending of each line whose text occurs once on each side, so
+ * that the later checks do not pair a reordered line again.
  */
 function overCapLineEndingsChanged(a: TextLine[], b: TextLine[]): boolean {
   const limit = Math.min(a.length, b.length);
@@ -77,29 +133,64 @@ function overCapLineEndingsChanged(a: TextLine[], b: TextLine[]): boolean {
     endA--;
     endB--;
   }
+  // The index of each text that occurs once in the range, else null.
   const unique = (
     lines: TextLine[],
     end: number,
-  ): Map<string, TextLine | null> => {
-    const seen = new Map<string, TextLine | null>();
+  ): Map<string, number | null> => {
+    const seen = new Map<string, number | null>();
     for (let k = start; k < end; k++) {
-      const line = lines[k]!;
-      seen.set(line.text, seen.has(line.text) ? null : line);
+      const { text } = lines[k]!;
+      seen.set(text, seen.has(text) ? null : k);
     }
     return seen;
   };
   const oldUnique = unique(a, endA);
   const newUnique = unique(b, endB);
-  for (const [text, oldLine] of oldUnique) {
-    const newLine = newUnique.get(text);
-    if (oldLine && newLine && lineEndingChanged(oldLine, newLine)) return true;
+  const pairs: LinePair[] = [];
+  // A map keeps insertion order, so the pairs are in old-line order.
+  for (const [text, oldIndex] of oldUnique) {
+    const newIndex = newUnique.get(text);
+    if (oldIndex !== null && typeof newIndex === "number") {
+      pairs.push({ oldIndex, newIndex });
+    }
+  }
+  // Reordered lines cannot all match. Report a change only if the alignments
+  // that keep their endings are shorter than the longest alignment, so that
+  // each longest alignment has an LF/CRLF change.
+  const keptEndings = pairs.filter(
+    ({ oldIndex, newIndex }) => !lineEndingChanged(a[oldIndex]!, b[newIndex]!),
+  );
+  if (
+    longestIncreasingLength(keptEndings.map(({ newIndex }) => newIndex)) <
+    longestIncreasingLength(pairs.map(({ newIndex }) => newIndex))
+  ) {
+    return true;
+  }
+  const anchors = unambiguousAnchors(pairs);
+  for (const { oldIndex, newIndex } of pairs) {
+    a[oldIndex]!.ending = LineEnding.None;
+    b[newIndex]!.ending = LineEnding.None;
   }
   // Same-position pairs with equal text are an in-order common subsequence, so
   // they are valid matches without a search. This covers repeated lines that
-  // the prefix, suffix and unique-line checks cannot pair.
+  // the prefix, suffix and unique-line checks cannot pair. Skip a position that
+  // an anchor moves across, because that pair is not in the anchor alignment.
   if (a.length === b.length) {
+    let oldBefore = 0;
+    let newBefore = 0;
     for (let k = start; k < endA; k++) {
-      if (a[k]!.text === b[k]!.text && lineEndingChanged(a[k]!, b[k]!)) {
+      while (oldBefore < anchors.length && anchors[oldBefore]!.oldIndex < k) {
+        oldBefore++;
+      }
+      while (newBefore < anchors.length && anchors[newBefore]!.newIndex < k) {
+        newBefore++;
+      }
+      if (
+        oldBefore === newBefore &&
+        a[k]!.text === b[k]!.text &&
+        lineEndingChanged(a[k]!, b[k]!)
+      ) {
         return true;
       }
     }
