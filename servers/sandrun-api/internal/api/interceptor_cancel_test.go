@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -145,6 +146,72 @@ func receiveWithin[T any](t *testing.T, f cancelFixture, ch <-chan T, phase stri
 	}
 }
 
+// awaitWaiting blocks until the caller selects on its context's Done channel,
+// which is the point where it has joined the shared key fetch. It releases the
+// held fetch and fails the test naming caller when the caller returns first or
+// does not arrive within cancelTestWait.
+func awaitWaiting(t *testing.T, f cancelFixture, waiting <-chan struct{}, result <-chan error, caller string) {
+	t.Helper()
+	timer := time.NewTimer(cancelTestWait)
+	defer timer.Stop()
+	select {
+	case <-waiting:
+	case err := <-result:
+		f.release()
+		t.Fatalf("%s returned before it joined the key lookup wait: %v", caller, err)
+	case <-timer.C:
+		f.release()
+		t.Fatalf("timed out after %v waiting for %s to join the key lookup wait", cancelTestWait, caller)
+	}
+}
+
+// observedContext reports on waiting once the key lookup selects on the
+// context's Done channel. The lookup does that only after the caller
+// registered with the shared key fetch, and nothing earlier in the
+// interceptor chain reads Done. A context that has not ended reports no error.
+type observedContext struct {
+	context.Context
+	waiting chan struct{}
+	once    sync.Once
+}
+
+func (c *observedContext) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.waiting) })
+	return c.Context.Done()
+}
+
+// expiringContext behaves like a context whose deadline elapses when the test
+// calls expire. The test controls the moment, so the deadline cannot pass
+// before the caller reaches the shared key fetch, which a wall-clock timeout
+// cannot guarantee.
+type expiringContext struct {
+	observedContext
+	done chan struct{}
+}
+
+func newExpiringContext() *expiringContext {
+	return &expiringContext{
+		observedContext: observedContext{Context: context.Background(), waiting: make(chan struct{})},
+		done:            make(chan struct{}),
+	}
+}
+
+func (c *expiringContext) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.waiting) })
+	return c.done
+}
+
+func (c *expiringContext) Err() error {
+	select {
+	case <-c.done:
+		return context.DeadlineExceeded
+	default:
+		return nil
+	}
+}
+
+func (c *expiringContext) expire() { close(c.done) }
+
 func TestAuthenticateCallerContextEndsDuringKeyLookup(t *testing.T) {
 	t.Parallel()
 	for name, call := range map[string]func(cancelFixture, context.Context, string) error{
@@ -170,15 +237,22 @@ func TestAuthenticateCallerContextEndsDuringKeyLookup(t *testing.T) {
 				t.Fatalf("timed out after %v waiting for the key lookup to start", cancelTestWait)
 			}
 
-			canceled, cancel := context.WithCancel(context.Background())
+			// Each later caller must reach the shared key wait with a live
+			// context before the test ends that context. Otherwise the caller
+			// could take the early context-error return and report the same
+			// result code without ever waiting on the held fetch.
+			cancelCtx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			canceled := &observedContext{Context: cancelCtx, waiting: make(chan struct{})}
 			canceledResult := make(chan error, 1)
 			go func() { canceledResult <- call(f, canceled, f.token) }()
-			expired, cancelExpired := context.WithTimeout(context.Background(), 200*time.Millisecond)
-			defer cancelExpired()
+			expired := newExpiringContext()
 			expiredResult := make(chan error, 1)
 			go func() { expiredResult <- call(f, expired, f.token) }()
-			time.Sleep(50 * time.Millisecond)
+			awaitWaiting(t, f, canceled.waiting, canceledResult, "the canceled caller")
+			awaitWaiting(t, f, expired.waiting, expiredResult, "the expired caller")
 			cancel()
+			expired.expire()
 
 			if err := receiveWithin(t, f, canceledResult, "the canceled caller result"); connect.CodeOf(err) != connect.CodeCanceled {
 				t.Fatalf("canceled caller: code = %v (%v), want canceled", connect.CodeOf(err), err)
