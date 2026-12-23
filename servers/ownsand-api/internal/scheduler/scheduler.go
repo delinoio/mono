@@ -292,7 +292,9 @@ func Evaluate(req Request, d Device, now time.Time) (Outcome, string) {
 	if alloc.GetMemoryMib() > limits.GetMemoryMib()-memory {
 		return Transient, "running sandboxes hold the memory capacity"
 	}
-	if alloc.GetDiskGib()+req.DiskGiB > limits.GetDiskGib() {
+	// As for memory: the Permanent disk check above guarantees request <= the
+	// limit, and adding the allocation and the request could wrap negative.
+	if alloc.GetDiskGib() > limits.GetDiskGib()-req.DiskGiB {
 		return Transient, "running sandboxes hold the disk capacity"
 	}
 	freeGiB := caps.GetFreeDiskBytes()>>30 - d.reservedDiskGiB()
