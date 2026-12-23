@@ -123,11 +123,16 @@ function moduleSpecifiers(file) {
       ts.isLiteralTypeNode(node.argument)
     ) {
       specifier = node.argument.literal;
-    } else if (
-      ts.isCallExpression(node) &&
-      node.expression.kind === ts.SyntaxKind.ImportKeyword
-    ) {
-      specifier = node.arguments[0];
+    } else if (ts.isCallExpression(node)) {
+      // Dynamic `import("...")` calls and direct `require("...")` calls, which
+      // CommonJS sources can use instead of an import form.
+      const callee = ts.skipOuterExpressions(node.expression);
+      if (
+        callee.kind === ts.SyntaxKind.ImportKeyword ||
+        (ts.isIdentifier(callee) && callee.text === "require")
+      ) {
+        specifier = node.arguments[0];
+      }
     }
 
     if (specifier && ts.isStringLiteralLike(specifier)) {
