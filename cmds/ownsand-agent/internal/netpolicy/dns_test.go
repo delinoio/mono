@@ -1435,31 +1435,52 @@ func isCappedDNSRetry(rec map[string]any) bool {
 	return time.Duration(delay) >= dnsServeBackoffMax*4/5
 }
 
+// At the capped delay, one serve loop logs a retry at most once per
+// dnsServeBackoffMax and keeps logging while it fails. The waits are 0.8 to
+// 1 second, so a loop without the throttle logs records that are closer than
+// that. The test calls retryServe on a virtual clock: each wait lasts exactly
+// its delay, so the gaps between the record times do not depend on the host.
 func TestDNSForwarderThrottlesCappedRetryLogs(t *testing.T) {
-	t.Parallel()
+	for _, transport := range []DNSTransport{DNSTransportTCP, DNSTransportUDP} {
+		t.Run(string(transport), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				logs := &syncBuffer{}
+				f := &DNSForwarder{
+					logger: slog.New(slog.NewJSONHandler(logs, nil)),
+					closed: make(chan struct{}),
+					ctx:    context.Background(),
+				}
+				// Enough consecutive errors to pass the uncapped steps and
+				// then wait at the cap many times.
+				r := &dnsServeRetry{b: backoff.Backoff{Min: dnsServeBackoffMin, Max: dnsServeBackoffMax}}
+				for range 50 {
+					if !f.retryServe(transport, errors.New("synthetic transient error"), r) {
+						t.Fatal("retryServe asked to stop an open forwarder")
+					}
+				}
 
-	logs := &syncBuffer{}
-	f := startTestDNS(t, "127.0.0.1:1", slog.New(slog.NewJSONHandler(logs, nil)), dnsLimits{maxUDPQueries: 1, maxTCPConns: 1})
-	defer f.Close()
-
-	if err := f.tcp.SetDeadline(time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.udp.SetReadDeadline(time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	transports := []DNSTransport{DNSTransportTCP, DNSTransportUDP}
-	for _, transport := range transports {
-		waitForSocketError(t, logs, transport, 10*time.Second, isCappedDNSRetry)
-	}
-	before := make(map[DNSTransport]int, len(transports))
-	for _, transport := range transports {
-		before[transport] = len(logs.socketErrorRecords(transport))
-	}
-	time.Sleep(3 * dnsServeBackoffMax)
-	for _, transport := range transports {
-		if count := len(logs.socketErrorRecords(transport)) - before[transport]; count < 1 || count > 4 {
-			t.Errorf("%s logged %d retries in three seconds at the cap, want 1 to 4", transport, count)
-		}
+				var last time.Time
+				for _, rec := range logs.socketErrorRecords(transport) {
+					if !isCappedDNSRetry(rec) {
+						continue
+					}
+					logged, _ := rec["time"].(string)
+					at, err := time.Parse(time.RFC3339Nano, logged)
+					if err != nil {
+						t.Fatalf("%s retry record has no valid time: %v", transport, rec)
+					}
+					if !last.IsZero() {
+						if gap := at.Sub(last); gap < dnsServeBackoffMax || gap > 2*dnsServeBackoffMax {
+							t.Fatalf("%s logged capped retries %v apart, want %v to %v", transport, gap, dnsServeBackoffMax, 2*dnsServeBackoffMax)
+						}
+					}
+					last = at
+				}
+				// The loop must still log at the end of the run.
+				if last.IsZero() || time.Since(last) > 2*dnsServeBackoffMax {
+					t.Fatalf("%s stopped logging retries at the cap: %v", transport, logs.socketErrorRecords(transport))
+				}
+			})
+		})
 	}
 }

@@ -252,7 +252,7 @@ func TestWorkIDReadFailure(t *testing.T) {
 		warning string
 		run     func(*Engine, context.Context)
 	}{
-		{"dispatch", "dispatcher_list_failed", (*Engine).passAll},
+		{"dispatch", "dispatcher_list_failed", func(e *Engine, ctx context.Context) { e.passAll(ctx, nil) }},
 		{"expiry", "dispatcher_pass_failed", func(e *Engine, ctx context.Context) { e.Pass(ctx, "org") }},
 		{"expiry list", "dispatcher_expiry_list_failed", (*Engine).expireAll},
 		{"reconcile", "reconcile_list_failed", (*Engine).reconcile},

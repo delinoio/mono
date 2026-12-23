@@ -50,8 +50,10 @@ func TestSecrets(t *testing.T) {
 		// a value with other bits there is not a canonical encoding.
 		"sandrun_" + strings.Repeat("A", 42) + "B",
 		good.Value[:len(good.Value)-1] + "+",
-		"sri_" + good.Value[5:],
-		"SANDRUN_" + good.Value[5:],
+		// The next two have the length of a valid API key, so that only
+		// the prefix check can reject them.
+		"sri_" + good.Value[len("sri_"):],
+		"SANDRUN_" + good.Value[len("sandrun_"):],
 	} {
 		if WellFormed(SecretAPIKey, bad) {
 			t.Errorf("WellFormed(%q) = true", bad)
