@@ -2574,6 +2574,23 @@ test("link destination scanning composes with reference definitions", () => {
   );
 });
 
+test("a bare reference destination with an unmatched parenthesis is prose", () => {
+  // CommonMark requires balanced unescaped parentheses in a bare destination.
+  for (const line of ["[guide]: /guide)", "[guide]: /guide("]) {
+    const source = `${line}\n`;
+    assert.equal(localizeLinks(source, "ko", "en"), source);
+    validateTranslation(source, source, true);
+  }
+  for (const [line, expected] of [
+    ["[guide]: /guide_(v2)", "[guide]: /ko/guide_(v2)"],
+    ["[guide]: /guide\\(", "[guide]: /ko/guide\\("],
+    ["[guide]: /guide\\)", "[guide]: /ko/guide\\)"],
+    ["[guide]: </guide(>", "[guide]: </ko/guide(>"],
+  ]) {
+    assert.equal(localizeLinks(`${line}\n`, "ko", "en"), `${expected}\n`);
+  }
+});
+
 test("a reference definition title never pairs with a code span delimiter after it", () => {
   // The title backtick is literal text, so the span in the next line stays
   // protected: changing its code fails and translating the prose passes.
