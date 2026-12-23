@@ -270,6 +270,10 @@ export class OwnSandClient {
    * before any request, because the handle could not be built after it.
    */
   async createSandbox(input: CreateSandboxInput): Promise<Sandbox> {
+    // Read the caller's signal once. The caller owns `input` and can reuse it
+    // for another create, so reading `input.signal` again after an await
+    // could apply a later call's signal to this create.
+    const callerSignal = input.signal;
     assertTransportAvailable(this.#forced, this.#Peer);
     validateTtl(input.idleTtl, input.maxTtl);
     validateResources(input.resources);
@@ -310,7 +314,7 @@ export class OwnSandClient {
     let lastFailure: unknown;
     for (let attempt = 0; ; attempt++) {
       // A caller abort stays terminal and sends no further call.
-      input.signal?.throwIfAborted();
+      callerSignal?.throwIfAborted();
       // The back-off can wake later than planned (a suspended process or a
       // starved event loop), after the window ended. The window then allows
       // no further call: the create returns the last failure.
@@ -319,7 +323,7 @@ export class OwnSandClient {
       }
       const bound = new AbortController();
       const stopBound = new AbortController();
-      let signal = input.signal;
+      let signal = callerSignal;
       if (budget !== undefined) {
         // Cancel the retry with a timer, not with a Connect request timeout.
         this.#clock
@@ -329,9 +333,9 @@ export class OwnSandClient {
             () => {},
           );
         signal =
-          input.signal === undefined
+          callerSignal === undefined
             ? bound.signal
-            : AbortSignal.any([input.signal, bound.signal]);
+            : AbortSignal.any([callerSignal, bound.signal]);
       }
       let result: { response: CreateSandboxResponse } | { error: unknown };
       try {
@@ -347,7 +351,7 @@ export class OwnSandClient {
       } finally {
         stopBound.abort();
       }
-      input.signal?.throwIfAborted();
+      callerSignal?.throwIfAborted();
       // Check the clock in case the retry timer callback has not run.
       if (
         bound.signal.aborted ||
@@ -384,7 +388,7 @@ export class OwnSandClient {
         throw error;
       }
       lastFailure = error;
-      await this.#clock.sleep(delay, input.signal);
+      await this.#clock.sleep(delay, callerSignal);
     }
   }
 
