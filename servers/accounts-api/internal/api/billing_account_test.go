@@ -1424,7 +1424,7 @@ func auditEvents(t *testing.T, env *testenv.Env, accountID string) []auditEvent 
 
 // auditRetentionProblem checks the audit events of an account after a
 // deletion against the events captured before it. It returns an empty string
-// when every earlier event is still present and the only new event is one
+// when every earlier event is still present with its kind and the only new event is one
 // billing_account_deleted event.
 func auditRetentionProblem(before, after []auditEvent) string {
 	afterByID := make(map[string]auditEvent, len(after))
@@ -1432,8 +1432,12 @@ func auditRetentionProblem(before, after []auditEvent) string {
 		afterByID[e.ID] = e
 	}
 	for _, e := range before {
-		if _, ok := afterByID[e.ID]; !ok {
+		kept, ok := afterByID[e.ID]
+		if !ok {
 			return fmt.Sprintf("audit event %s (%s) is missing after the deletion", e.ID, e.Kind)
+		}
+		if kept.Kind != e.Kind {
+			return fmt.Sprintf("audit event %s changed kind from %q to %q after the deletion", e.ID, e.Kind, kept.Kind)
 		}
 		delete(afterByID, e.ID)
 	}
@@ -1464,6 +1468,7 @@ func TestAuditRetentionProblem(t *testing.T) {
 		{"only the deletion event remains", []auditEvent{deleted}, false},
 		{"an earlier event is omitted", []auditEvent{created, deleted}, false},
 		{"no deletion event is added", []auditEvent{created, renamed}, false},
+		{"an earlier event keeps its ID with another kind", []auditEvent{created, {ID: renamed.ID, Kind: "billing_account_created"}, deleted}, false},
 		{"the new event is not a deletion", []auditEvent{created, renamed, extra}, false},
 		{"two new events", []auditEvent{created, renamed, deleted, extra}, false},
 	}
