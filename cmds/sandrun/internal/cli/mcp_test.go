@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"strings"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/delinoio/mono/cmds/internal/credstore"
 	"github.com/delinoio/mono/go/sandrun/sandruntest"
+	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 )
 
 const unknownTransferID = "00000000-0000-4000-8000-000000000002"
@@ -89,6 +91,8 @@ func TestMCPCommandPicksUpLoginAfterStart(t *testing.T) {
 	if err := st.Save(creds); err != nil {
 		t.Fatal(err)
 	}
+	const listProcedure = sandrunv1connect.DevSessionServiceListDevSessionsProcedure
+	listsBefore := f.srv.Calls(listProcedure)
 	var calls sync.WaitGroup
 	for range 4 {
 		calls.Go(func() {
@@ -96,11 +100,14 @@ func TestMCPCommandPicksUpLoginAfterStart(t *testing.T) {
 			if err != nil {
 				t.Errorf("call list_sessions after login: %v", err)
 			} else if res.IsError {
-				t.Errorf("list_sessions returned an error after login: %v", res.Content[0].(*mcp.TextContent).Text)
+				t.Errorf("list_sessions returned an error after login: %s", mcpResultText(res))
 			}
 		})
 	}
 	calls.Wait()
+	if got := f.srv.Calls(listProcedure) - listsBefore; got != 4 {
+		t.Errorf("list procedure calls after login = %d, want 4 (one per tool call)", got)
+	}
 	if f.srv.LastCredential() != sandruntest.CredentialAccessToken {
 		t.Error("the stored Logto access token was not used")
 	}
@@ -141,7 +148,7 @@ func TestMCPCommandReloadsReplacedLogtoSession(t *testing.T) {
 	if err := issuer.save("replacement", "new-refresh", f.srv.AccessToken, time.Hour); err != nil {
 		t.Fatal(err)
 	}
-	checkMCPListSessions(t, ctx, cs)
+	checkMCPListSessions(t, ctx, cs, f, sandruntest.CredentialAccessToken)
 	release()
 	old := <-oldCall
 	if old.err != nil {
@@ -153,7 +160,7 @@ func TestMCPCommandReloadsReplacedLogtoSession(t *testing.T) {
 	if msg, ok := old.result.Content[0].(*mcp.TextContent); !ok || !strings.Contains(msg.Text, "stored credentials were replaced") {
 		t.Fatalf("original call returned %v, want a session replacement error", old.result.Content[0])
 	}
-	checkMCPListSessions(t, ctx, cs)
+	checkMCPListSessions(t, ctx, cs, f, sandruntest.CredentialAccessToken)
 	issuer.assertCalls("rt-0")
 	stored, err := issuer.store.Load()
 	if err != nil {
@@ -168,25 +175,59 @@ func TestMCPCommandAPIKeyTakesPrecedenceOverLogtoSession(t *testing.T) {
 	f := newFixture(t)
 	f.env[EnvAPIKey] = f.srv.APIKey
 	ctx, cs := startMCPCommand(t, f)
-	checkMCPListSessions(t, ctx, cs)
+	// The stored Logto session is still valid here, so only the credential kind
+	// observed right after this call proves the API key won.
+	checkMCPListSessions(t, ctx, cs, f, sandruntest.CredentialAPIKey)
 	st := credstore.Store{Dir: f.cfg, Program: "sandrun"}
 	if err := os.WriteFile(st.Path(), []byte("invalid credential file"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	checkMCPListSessions(t, ctx, cs)
-	if f.srv.LastCredential() != sandruntest.CredentialAPIKey {
-		t.Error("the API key was not used")
-	}
+	checkMCPListSessions(t, ctx, cs, f, sandruntest.CredentialAPIKey)
 }
 
-func checkMCPListSessions(t *testing.T, ctx context.Context, cs *mcp.ClientSession) {
+// checkMCPListSessions calls list_sessions and checks the credential kind that
+// the fake endpoint saw for this call, before the caller changes the fixture.
+func checkMCPListSessions(t *testing.T, ctx context.Context, cs *mcp.ClientSession, f *fixture, want sandruntest.CredentialKind) {
 	t.Helper()
 	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "list_sessions", Arguments: map[string]any{}})
 	if err != nil {
 		t.Fatalf("call list_sessions: %v", err)
 	}
 	if res.IsError {
-		t.Fatalf("list_sessions returned a tool error: %v", res.Content[0])
+		t.Fatalf("list_sessions returned a tool error: %s", mcpResultText(res))
+	}
+	if got := f.srv.LastCredential(); got != want {
+		t.Fatalf("list_sessions used credential kind %v, want %v", got, want)
+	}
+}
+
+// mcpResultText formats the first text item of a tool result for a fixture
+// diagnostic. It formats the whole result when the content is empty or not
+// text, so a malformed result reports a failure and does not panic.
+func mcpResultText(res *mcp.CallToolResult) string {
+	if len(res.Content) > 0 {
+		if text, ok := res.Content[0].(*mcp.TextContent); ok {
+			return text.Text
+		}
+	}
+	return fmt.Sprintf("%+v", res)
+}
+
+func TestMCPResultText(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		res  *mcp.CallToolResult
+		want string
+	}{
+		{"text", &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: "boom"}}}, "boom"},
+		{"no content", &mcp.CallToolResult{IsError: true}, "IsError:true"},
+		{"nontext content", &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.ImageContent{}}}, "IsError:true"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := mcpResultText(tc.res); !strings.Contains(got, tc.want) {
+				t.Errorf("mcpResultText = %q, want it to contain %q", got, tc.want)
+			}
+		})
 	}
 }
 
