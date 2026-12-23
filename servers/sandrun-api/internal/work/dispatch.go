@@ -27,7 +27,10 @@ import (
 
 // RunDispatcher is the dispatcher lease component. It runs a pass for an
 // organization when Kick names it and a pass for every organization with
-// queued requests or warm runner profiles at least every PassInterval.
+// queued requests or warm runner profiles at least every PassInterval. A pass
+// runs beside the passes of other organizations (see passScheduler), so one
+// that waits for a remote service, for example the claim check of a vendor,
+// does not delay them.
 //
 // A separate loop ends the QUEUED requests whose maximum queue wait ended, on
 // its own PassInterval ticker, and a pass does not wait for that work. Expiry
@@ -35,7 +38,7 @@ import (
 // that check can take as long as a vendor call. The loop runs the expiry of each
 // organization in its own goroutine (see maxExpiryOrganizations), so a stalled
 // check delays neither a pass nor the expiry of another organization. The
-// dispatcher waits for this work before it returns.
+// dispatcher waits for its passes and this work before it returns.
 func (e *Engine) RunDispatcher(ctx context.Context) error {
 	expiryCtx, stopExpiry := context.WithCancel(ctx)
 	expiryDone := make(chan struct{})
@@ -48,17 +51,23 @@ func (e *Engine) RunDispatcher(ctx context.Context) error {
 		stopExpiry()
 		<-expiryDone
 	}()
+	passCtx, stopPasses := context.WithCancel(ctx)
+	passes := newPassScheduler(maxPassOrganizations, maxPassSlotHold, e.Pass)
+	defer func() {
+		stopPasses()
+		passes.wait()
+	}()
 	t := time.NewTicker(e.timing.PassInterval)
 	defer t.Stop()
-	e.passAll(ctx)
+	e.passAll(passCtx, passes)
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
 		case orgID := <-e.kicks:
-			e.Pass(ctx, orgID)
+			passes.schedule(passCtx, orgID)
 		case <-t.C:
-			e.passAll(ctx)
+			e.passAll(passCtx, passes)
 		}
 	}
 }
@@ -178,7 +187,9 @@ func (e *Engine) endExpiry(orgID string) {
 	e.mu.Unlock()
 }
 
-func (e *Engine) passAll(ctx context.Context) {
+// passAll schedules a pass of every organization with queued requests or warm
+// runners to keep.
+func (e *Engine) passAll(ctx context.Context, passes *passScheduler) {
 	rows, err := e.queryWorkIDs(ctx, `SELECT organization_id::text FROM requests WHERE state = $1
 		UNION SELECT organization_id::text FROM runner_profiles WHERE warm_count > 0
 		UNION SELECT organization_id::text FROM runners WHERE state = $2`, int16(reqQueued), int16(runWarm))
@@ -196,7 +207,7 @@ func (e *Engine) passAll(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		e.Pass(ctx, org)
+		passes.schedule(ctx, org)
 	}
 }
 
@@ -302,8 +313,8 @@ requests:
 		}
 		if res == createStalled {
 			// OwnSand did not answer in time: end this organization's pass,
-			// so one stalled organization delays the others at most by one
-			// CreateTimeout per pass. The driver repeats the call.
+			// so it does not spend one CreateTimeout on each further request.
+			// The driver repeats the call.
 			return nil
 		}
 	}
