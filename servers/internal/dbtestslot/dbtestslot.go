@@ -259,11 +259,19 @@ type slotConn interface {
 // statement can be done.
 const recoveryTimeout = 10 * time.Second
 
+// probeTimeout bounds one slot probe. A probe does not wait for the lock, so a
+// probe without an answer in this time means that the connection no longer
+// answers.
+const probeTimeout = 10 * time.Second
+
 // server is the slot connection of this process for one admin URL.
 type server struct {
 	config *pgx.ConnConfig
 	// namespace is the first key of the slot advisory locks.
 	namespace int32
+
+	// probeLimit replaces probeTimeout when it is not zero.
+	probeLimit time.Duration
 
 	// mu serializes the use of conn, which is not safe for concurrent use.
 	mu    sync.Mutex
@@ -374,18 +382,14 @@ func (s *server) tryLock(ctx context.Context) (slot int32, generation int, ok bo
 // probeLocked tries every free slot once. ended reports that a failed probe
 // closed the connection because it no longer answered. The caller holds s.mu.
 func (s *server) probeLocked(ctx context.Context) (slot int32, generation int, ok, ended bool, err error) {
-	// pgx closes a connection whose statement context ends, which frees the
-	// slots of the other tests. A probe never waits, so ctx only ends the
-	// wait between two probes.
-	probeCtx := context.WithoutCancel(ctx)
 	first := rand.IntN(s.slots)
 	for i := range s.slots {
 		slot := int32((first + i) % s.slots)
 		if s.held[slot] || s.suspect[slot] {
 			continue
 		}
-		var locked bool
-		if err := s.conn.QueryRow(probeCtx, "SELECT pg_try_advisory_lock($1, $2)", s.namespace, slot).Scan(&locked); err != nil {
+		locked, err := s.probeSlotLocked(ctx, slot)
+		if err != nil {
 			// The probe may or may not have taken the lock. A usable
 			// connection keeps the locks of other tests; the slot of the
 			// probe stays unavailable until the session is verified.
@@ -401,6 +405,24 @@ func (s *server) probeLocked(ctx context.Context) (slot int32, generation int, o
 		}
 	}
 	return 0, 0, false, false, nil
+}
+
+// probeSlotLocked tries to take slot once. The caller holds s.mu.
+//
+// pgx closes a connection whose statement context ends, which frees the slots
+// of the other tests. The probe therefore does not end with ctx, which only
+// ends the wait between two probes. It has its own time limit, because a
+// connection without an answer would otherwise block this server for every
+// test.
+func (s *server) probeSlotLocked(ctx context.Context, slot int32) (locked bool, err error) {
+	limit := s.probeLimit
+	if limit == 0 {
+		limit = probeTimeout
+	}
+	probeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), limit)
+	defer cancel()
+	err = s.conn.QueryRow(probeCtx, "SELECT pg_try_advisory_lock($1, $2)", s.namespace, slot).Scan(&locked)
+	return locked, err
 }
 
 // failedLocked handles a failed statement for slot. A dead connection is
