@@ -336,27 +336,50 @@ func (l *Links) evictObserved(orgID string, observed cachedClient, hadObserved b
 	delete(l.lookups, orgID)
 }
 
+// uncertainRemovalTimeout bounds the reconciliation after a failed removal
+// transaction, including its wait for a pending delete of the link row.
+const uncertainRemovalTimeout = 5 * time.Second
+
 // reconcileUncertainRemoval settles the client cache after a link removal
 // whose final transaction returned an error. The error can be a lost COMMIT
-// reply for a transaction that PostgreSQL committed, and then the post-commit
-// eviction never runs. The link row is the authority: a missing row evicts
-// the client cached before the read, and a present row (a rollback, or a newer
-// link) keeps the cache, because client() compares the credential revision.
+// reply for a transaction that PostgreSQL committed or still runs, and then the
+// post-commit eviction never runs. After the pending delete is settled, the
+// link row is the authority: a missing row evicts the cached client, and a
+// present row (a rollback, or a newer link) keeps the cache, because client()
+// compares the credential revision. It also evicts when the outcome stays
+// unknown, because the delete can still commit; the next client lookup reads
+// the row and rebuilds the client of a link that still exists.
 func (l *Links) reconcileUncertainRemoval(ctx context.Context, orgID string) {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), uncertainRemovalTimeout)
 	defer cancel()
+	err := l.awaitPendingLinkDelete(ctx, orgID)
+	// Observe the cache after the wait. A lookup that ran during it still read
+	// the row of the pending delete and can have cached that client.
 	observed, hadObserved := l.cachedEntry(orgID)
-	_, ok, err := l.Get(ctx, l.svc.DB.Pool, orgID)
-	if err != nil {
-		// The next client lookup evicts when the row is missing.
+	var found bool
+	if err == nil {
+		// A new statement sees a link that replaced the removed one.
+		_, found, err = l.Get(ctx, l.svc.DB.Pool, orgID)
+	}
+	switch {
+	case err != nil:
+		l.evictObserved(orgID, observed, hadObserved)
 		l.svc.Logger.WarnContext(ctx, "ownsand_link_removal_reconcile_failed", slog.String("organization_id", orgID), slog.Any("error", err))
-		return
+	case !found:
+		l.evictObserved(orgID, observed, hadObserved)
+		l.svc.Logger.WarnContext(ctx, "ownsand_link_removal_commit_reply_lost", slog.String("organization_id", orgID))
 	}
-	if ok {
-		return
-	}
-	l.evictObserved(orgID, observed, hadObserved)
-	l.svc.Logger.WarnContext(ctx, "ownsand_link_removal_commit_reply_lost", slog.String("organization_id", orgID))
+}
+
+// awaitPendingLinkDelete returns after PostgreSQL has settled a transaction
+// that deletes the link of an organization. A plain read does not wait for it
+// and still sees the row. FOR KEY SHARE conflicts with the delete, and READ
+// COMMITTED lets the statement continue after that transaction ends.
+func (l *Links) awaitPendingLinkDelete(ctx context.Context, orgID string) error {
+	return l.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, "SELECT 1 FROM ownsand_links WHERE organization_id = $1 FOR KEY SHARE", orgID)
+		return err
+	})
 }
 
 // Reencrypt reseals the stored keys whose key is not the primary key of
