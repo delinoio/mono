@@ -111,7 +111,7 @@ The tool follows the official Sign in with ChatGPT [registration](https://develo
 
 ## Logging
 
-The tool prints one JSON object per event: `translations_updated` (`language`, `units`) after each saved batch, `translations_up_to_date` (`result: "passed"`, `units: 0`, and `language` when a target language was specified) when no selected translations need work, `translations_checked` after a passing check and `localization_failed` (`message`) on failure. Messages never contain tokens. The runtime logs `i18n_catalog_load_failed` and `i18n_missing_key` with `console.error`.
+The tool prints one JSON object per event: `translations_updated` (`language`, `units`) after each saved batch, `translations_up_to_date` (`result: "passed"`, `units: 0`, and `language` when a target language was specified) when no selected translations need work, `translations_checked` after a passing check and `localization_failed` (`message`) on failure. Messages never contain tokens. When a successful token reply of a login or refresh cannot be read or decoded as JSON, the message is fixed text without any reply content. The runtime logs `i18n_catalog_load_failed` and `i18n_missing_key` with `console.error`.
 
 ## Build and Test
 
