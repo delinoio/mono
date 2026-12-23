@@ -101,7 +101,14 @@ func TestWriteFileRelayLateAckRetriesSameChunk(t *testing.T) {
 			t.Parallel()
 			cp := newFakeCP(t)
 			c := cp.client(t, TransportRelay)
-			c.timing.writeAttemptDeadline = 300 * time.Millisecond
+			// Only the intentionally late first attempt runs against a short
+			// real deadline. The retry and the timely row get a generous one,
+			// so a slow runner cannot turn a correct reply into a late one.
+			first := agentGateTimeout
+			if tc.late {
+				first = 300 * time.Millisecond
+			}
+			(&attemptDeadlineSchedule{first: first, rest: agentGateTimeout}).install(c, withAttemptTimer)
 			lt := &lateWriteInterceptor{}
 			lt.late.Store(tc.late)
 			lt.install(c, cp.srv.URL)
