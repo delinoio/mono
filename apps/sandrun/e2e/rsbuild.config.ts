@@ -35,6 +35,7 @@ export default mergeRsbuildConfig(consoleConfig, {
       "runner-profile-update-mask-fixture":
         "./e2e/runner-profile-update-mask-fixture.ts",
       "work-pagination-fixture": "./e2e/work-pagination-fixture.ts",
+      "toast-viewport-fixture": "./e2e/toast-viewport-fixture.tsx",
     },
   },
 });
