@@ -124,6 +124,30 @@ binary_rows() {
   jq -r '.[] | [.name, .version, .dir, .binary] | @tsv' <<< "$BINARIES"
 }
 
+# Prints the rows of `binary_rows` or `manifest_rows`, and only as a complete
+# list: the producer succeeds and prints one row for each binary of the plan
+# that matches the jq condition. The publication steps read the rows from this
+# function before their loop, because the status of a process substitution does
+# not reach a `set -e` caller, so a failed producer would end the loop early
+# with success.
+complete_rows() {
+  local producer="$1" condition="$2" expected rows count=0
+  if ! expected="$(jq "[.[] | select($condition)] | length" <<< "$BINARIES")" ||
+    ! rows="$("$producer")"; then
+    echo "::error::Could not list the planned binaries ($producer)." >&2
+    return 1
+  fi
+  if [[ -n "$rows" ]]; then
+    count="$(printf '%s\n' "$rows" | wc -l)"
+    count="${count//[[:space:]]/}"
+  fi
+  if [[ "$count" != "$expected" ]]; then
+    echo "::error::$producer listed $count of $expected planned binaries." >&2
+    return 1
+  fi
+  printf '%s\n' "$rows"
+}
+
 # Prints the platforms of a binary that match a jq filter on (platform, cgo).
 platforms_of() {
   local name="$1" filter="$2"
@@ -717,8 +741,9 @@ list_assets() {
 # later release stops the run before `github_releases` changes any release.
 check_release_assets() {
   local assets="$1" manifests="$2"
-  local name version dir binary tag key current asset digest staged remote work inventory
+  local name version dir binary tag key current asset digest staged remote work inventory rows
   local -A signed
+  rows="$(complete_rows binary_rows true)" || exit 1
   work="$(mktemp -d)"
   # Quote the path now so the trap can run even after the local variable goes
   # out of scope. Keep the original exit status if cleanup fails.
@@ -783,7 +808,7 @@ check_release_assets() {
         rm -f "$remote"
       fi
     done
-  done 3< <(binary_rows)
+  done 3<<< "$rows"
   rm -rf -- "$work"
   trap - EXIT
 }
@@ -849,10 +874,11 @@ github_releases() {
   echo "## GitHub Releases" >> "$summary"
   local -A listed=() release_json=() existing_assets=() asset_files=()
   check_release_assets "$assets" "$manifests"
-  local name version dir binary
+  local name version dir binary rows
+  rows="$(complete_rows binary_rows true)" || exit 1
   while IFS=$'\t' read -r -u 3 name version dir binary; do
     publish_release "$name" "$version" "$dir" "$manifests"
-  done 3< <(binary_rows)
+  done 3<<< "$rows"
 }
 
 # Prints the rows name, version, binary, object key and public URL of every
@@ -864,11 +890,21 @@ manifest_rows() {
 # Returns success when a planned binary has an update manifest. The manifest
 # steps do nothing, and need no secret, for a run without one.
 has_manifests() {
-  if jq -e 'any(.[]; .manifestObjectKey != "")' <<< "$BINARIES" > /dev/null; then
-    return 0
-  fi
-  echo "::notice::No planned binary release has an update manifest."
-  return 1
+  local status=0
+  jq -e 'any(.[]; .manifestObjectKey != "")' <<< "$BINARIES" > /dev/null || status=$?
+  case "$status" in
+    0) return 0 ;;
+    # `jq -e` exits with 1 for a `false` result and with another status when it
+    # fails. A failure must not skip the manifest steps with success.
+    1)
+      echo "::notice::No planned binary release has an update manifest."
+      return 1
+      ;;
+    *)
+      echo "::error::Could not check the plan for update manifests (jq exit status $status)." >&2
+      exit 1
+      ;;
+  esac
 }
 
 # Writes `has_manifests=true` or `has_manifests=false` to the step output. The
@@ -937,7 +973,8 @@ fetch_manifests() {
   require_binaries
   has_manifests || return 0
   require_r2
-  local name version binary key url manifest_code sig_code
+  local name version binary key url manifest_code sig_code rows
+  rows="$(complete_rows manifest_rows '.manifestObjectKey != ""')" || exit 1
   while IFS=$'\t' read -r -u 3 name version binary key url; do
     mkdir -p "$dir/$name"
     rm -f "$dir/$name/current.json" "$dir/$name/current.json.sig"
@@ -951,7 +988,7 @@ fetch_manifests() {
       echo "::error::The releases bucket has only one of $key and $key.sig (HTTP $manifest_code and $sig_code). Restore both before a new release." >&2
       exit 1
     fi
-  done 3< <(manifest_rows)
+  done 3<<< "$rows"
 }
 
 # Returns success when `prepare-manifests` marked the binary as superseded.
@@ -968,7 +1005,8 @@ prepare_manifests() {
   require_binaries
   has_manifests || return 0
   require_env REPOSITORY
-  local name version binary key url args status
+  local name version binary key url args status rows
+  rows="$(complete_rows manifest_rows '.manifestObjectKey != ""')" || exit 1
   while IFS=$'\t' read -r -u 3 name version binary key url; do
     mkdir -p "$dir/$name"
     rm -f "$dir/$name/superseded"
@@ -991,7 +1029,7 @@ prepare_manifests() {
     rm -f "$dir/$name/manifest.json" "$dir/$name/manifest.json.sig"
     : > "$dir/$name/superseded"
     echo "::warning::$key lists a version newer than $name@$version. Its manifest and GitHub Release stay unchanged; the other binaries are published."
-  done 3< <(manifest_rows)
+  done 3<<< "$rows"
 }
 
 sign_manifests() {
@@ -999,12 +1037,13 @@ sign_manifests() {
   require_binaries
   has_manifests || return 0
   require_env OWNSAND_AGENT_RELEASE_SIGNING_KEY
-  local name version binary key url
+  local name version binary key url rows
+  rows="$(complete_rows manifest_rows '.manifestObjectKey != ""')" || exit 1
   while IFS=$'\t' read -r -u 3 name version binary key url; do
     is_superseded "$dir" "$name" && continue
     run_manifest_tool sign --manifest "$dir/$name/manifest.json" --out "$dir/$name/manifest.json.sig"
     run_manifest_tool verify --manifest "$dir/$name/manifest.json" --signature "$dir/$name/manifest.json.sig"
-  done 3< <(manifest_rows)
+  done 3<<< "$rows"
 }
 
 # Uploads the signed manifest of one binary, then its signature, and checks
@@ -1059,11 +1098,12 @@ upload_manifests() {
   require_binaries
   has_manifests || return 0
   require_r2
+  local name version binary key url rows
+  rows="$(complete_rows manifest_rows '.manifestObjectKey != ""')" || exit 1
   echo "## Release manifests" >> "$summary"
-  local name version binary key url
   while IFS=$'\t' read -r -u 3 name version binary key url; do
     upload_manifest "$dir" "$name" "$version" "$key" "$url"
-  done 3< <(manifest_rows)
+  done 3<<< "$rows"
 }
 
 # The publication step of the workflow. Publishes the binaries one by one in
@@ -1085,7 +1125,8 @@ publish_binaries() {
   echo "## Binary releases" >> "$summary"
   local -A listed=() release_json=() existing_assets=() asset_files=()
   check_release_assets "$assets" "$manifests"
-  local name version dir binary key url
+  local name version dir binary key url rows
+  rows="$(complete_rows binary_rows true)" || exit 1
   while IFS=$'\t' read -r -u 3 name version dir binary; do
     publish_release "$name" "$version" "$dir" "$manifests"
     key="$(field_of "$name" manifestObjectKey)"
@@ -1093,7 +1134,7 @@ publish_binaries() {
     [[ -n "$key" ]] || continue
     url="$(field_of "$name" manifestPublicUrl)"
     upload_manifest "$manifests" "$name" "$version" "$key" "$url"
-  done 3< <(binary_rows)
+  done 3<<< "$rows"
 }
 
 command="${1:-}"
