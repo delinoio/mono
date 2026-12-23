@@ -8,7 +8,14 @@ import {
   rs,
   test,
 } from "@rstest/core";
-import { act, cleanup, render, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import type * as React from "react";
 import { renderToString } from "react-dom/server";
 import { Button } from "./button.tsx";
@@ -339,5 +346,152 @@ describe("TooltipTrigger name in server markup and after hydration", () => {
     expect(container.querySelector("button")?.hasAttribute("unnamed")).toBe(
       false,
     );
+  });
+});
+
+describe("TooltipTrigger keeps caller descriptions", () => {
+  const fixture = (trigger: TriggerProps, root?: TooltipRootProps) => (
+    <Fixture trigger={trigger} root={root}>
+      Save
+    </Fixture>
+  );
+
+  test("lists the caller reference before the tooltip before and after hydration", async () => {
+    const tree = fixture({ "aria-describedby": "external" });
+    const { container, button, scope } = serverRender(tree);
+    const tooltipId = container.querySelector('[role="tooltip"]')?.id;
+
+    expect(tokens(button, "aria-describedby")).toEqual(["external", tooltipId]);
+    expect(
+      scope.getByRole("button", {
+        name: "Save",
+        description: "Caller help Hint",
+      }),
+    ).toBe(button);
+
+    const { reported } = await hydrate(container, tree);
+
+    expect(reported).toEqual([]);
+    expect(container.querySelector("button")).toBe(button);
+    expect(tokens(button, "aria-describedby")).toEqual(["external", tooltipId]);
+    expect(
+      scope.getByRole("button", {
+        name: "Save",
+        description: "Caller help Hint",
+      }),
+    ).toBe(button);
+    expectReferencesResolve(container, button);
+  });
+
+  test("keeps both references while the tooltip opens and closes", async () => {
+    const tree = fixture({ "aria-describedby": "external other" });
+    const { container, button, scope } = serverRender(tree);
+    const tooltipId = container.querySelector('[role="tooltip"]')?.id;
+    const expected = ["external", "other", tooltipId];
+    expect((await hydrate(container, tree)).reported).toEqual([]);
+
+    expect(tokens(button, "aria-describedby")).toEqual(expected);
+    // The tooltip opens on keyboard focus, not on pointer focus.
+    fireEvent.keyDown(document.body, { key: "Tab" });
+    act(() => button.focus());
+    await waitFor(() =>
+      expect(
+        container.querySelector('[role="tooltip"]')?.hasAttribute("hidden"),
+      ).toBe(false),
+    );
+    expect(tokens(button, "aria-describedby")).toEqual(expected);
+    expect(
+      scope.getByRole("button", {
+        name: "Save",
+        description: "Caller help Other help Hint",
+      }),
+    ).toBe(button);
+
+    act(() => button.blur());
+    await waitFor(() =>
+      expect(
+        container.querySelector('[role="tooltip"]')?.hasAttribute("hidden"),
+      ).toBe(true),
+    );
+    expect(tokens(button, "aria-describedby")).toEqual(expected);
+  });
+
+  test("keeps the tooltip reference alone without a caller description", () => {
+    const { container, button, scope } = serverRender(fixture({}));
+    expect(tokens(button, "aria-describedby")).toEqual([
+      container.querySelector('[role="tooltip"]')?.id ?? "",
+    ]);
+    expect(
+      scope.getByRole("button", { name: "Save", description: "Hint" }),
+    ).toBe(button);
+  });
+
+  test("keeps the caller reference when the tooltip names the trigger", async () => {
+    const tree = (
+      <Fixture
+        root={{ type: "label" }}
+        trigger={{ "aria-describedby": "external" }}
+      />
+    );
+    const { container, button, scope } = serverRender(tree);
+    expect(tokens(button, "aria-describedby")).toEqual(["external"]);
+    expect(
+      scope.getByRole("button", { name: "Hint", description: "Caller help" }),
+    ).toBe(button);
+    expect((await hydrate(container, tree)).reported).toEqual([]);
+    expect(tokens(button, "aria-describedby")).toEqual(["external"]);
+  });
+
+  test("does not repeat a tooltip reference that the caller already lists", async () => {
+    const first = serverRender(fixture({}));
+    const tooltipId = first.container.querySelector('[role="tooltip"]')?.id;
+    cleanup();
+    document.body.replaceChildren();
+    // Hydration reuses the id that React generates for the same tree position.
+    const tree = fixture({ "aria-describedby": `external ${tooltipId}` });
+    const { button } = serverRender(tree);
+    expect(
+      tokens(button, "aria-describedby").filter((id) => id === tooltipId),
+    ).toHaveLength(1);
+  });
+
+  test("keeps the caller reference of an unconnected trigger", () => {
+    const { container } = render(
+      <>
+        <p id="external">Caller help</p>
+        <TooltipTrigger aria-describedby="external">Save</TooltipTrigger>
+      </>,
+    );
+    expect(
+      container.querySelector("button")?.getAttribute("aria-describedby"),
+    ).toBe("external");
+  });
+
+  test("composes with a caller render function and a render element", () => {
+    const withFunction = serverRender(
+      fixture({
+        "aria-describedby": "external",
+        render: (props) => <button {...props} data-custom="" />,
+      }),
+    );
+    const tooltipId =
+      withFunction.container.querySelector('[role="tooltip"]')?.id;
+    expect(withFunction.button.hasAttribute("data-custom")).toBe(true);
+    expect(tokens(withFunction.button, "aria-describedby")).toEqual([
+      "external",
+      tooltipId,
+    ]);
+    cleanup();
+    document.body.replaceChildren();
+
+    const withElement = serverRender(
+      fixture({
+        "aria-describedby": "external",
+        render: <button data-custom="" />,
+      }),
+    );
+    expect(withElement.button.hasAttribute("data-custom")).toBe(true);
+    expect(tokens(withElement.button, "aria-describedby")[0]).toBe("external");
+    expect(tokens(withElement.button, "aria-describedby")).toHaveLength(2);
   });
 });

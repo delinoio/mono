@@ -115,3 +115,21 @@ export function triggerUnnamedHint(props: {
       return undefined;
   }
 }
+
+/**
+ * Joins `aria-describedby` references into one value without a blank or
+ * repeated reference. The caller's references come first.
+ */
+export function joinIdReferences(
+  ...lists: (string | undefined)[]
+): string | undefined {
+  const ids: string[] = [];
+  for (const list of lists) {
+    for (const id of list?.split(/\s+/) ?? []) {
+      if (id !== "" && !ids.includes(id)) {
+        ids.push(id);
+      }
+    }
+  }
+  return ids.length > 0 ? ids.join(" ") : undefined;
+}
