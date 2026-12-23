@@ -212,8 +212,12 @@ func listenStopped(ctx context.Context, err error) bool {
 // returned, so no task outlives it. A Paddle charge that has started can
 // finish its request and attempt to record the outcome before shutdown.
 //
-// Cancellation before onStart skips the callback. Cancellation before or
-// during onStart closes listener and skips all serving and background work.
+// Cancellation before onStart skips the callback. Cancellation observed before
+// the startup decision, which follows the dispatch of the background tasks,
+// closes listener and skips all serving and background work. The dispatched
+// tasks wait for that decision, so they start together with srv or not at all.
+// Cancellation after the decision drains srv. dispatchWorker must therefore
+// return without waiting for its function.
 //
 // The metrics listener is not optional infrastructure once it is bound: when
 // serveMetrics fails by itself (for example a permanent Accept error), runServers
@@ -242,12 +246,21 @@ func runServers(ctx context.Context, stop func(), srv *http.Server, listener net
 
 	background, stopBackground := context.WithCancel(context.Background())
 	defer stopBackground()
+	// decided is closed after skipStartup has its final value.
+	decided := make(chan struct{})
+	skipStartup := false
 	backgroundErrs := []<-chan error{dispatchWorker(func() error {
+		if <-decided; skipStartup {
+			return nil
+		}
 		worker(background)
 		return nil
 	})}
 	if serveMetrics != nil {
 		backgroundErrs = append(backgroundErrs, runAsync(func() error {
+			if <-decided; skipStartup {
+				return nil
+			}
 			err := serveMetrics(background)
 			// metrics.Serve returns nil after a shutdown, so an error here, while
 			// background is still live, is a terminal listener failure. The
@@ -265,7 +278,18 @@ func runServers(ctx context.Context, stop func(), srv *http.Server, listener net
 			stop()
 		}
 	}
-	serveErr := serve(serveCtx, stopSignal, srv, listener, logger, timeout)
+	// The startup decision: a signal observed here skips startup instead of
+	// draining a server that never served.
+	var serveErr error
+	if ctx.Err() != nil {
+		skipStartup = true
+		stop()
+		_ = listener.Close()
+		close(decided)
+	} else {
+		close(decided)
+		serveErr = serve(serveCtx, stopSignal, srv, listener, logger, timeout)
+	}
 	stopBackground()
 	errs := []error{serveErr}
 	for _, errc := range backgroundErrs {
