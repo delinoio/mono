@@ -93,12 +93,13 @@ function leadingIsArgument(selector: string): string | null {
 /**
  * Whether any selector of a comma-separated list starts with the `a` element,
  * or with an `:is()` whose own list does. `:is()` matches what its arguments
- * match, so an unlayered `:is(a)` rule styles Button anchors too.
+ * match, so an unlayered `:is(a)` rule styles Button anchors too. HTML type
+ * selectors ignore ASCII case, so `A` names the same element.
  */
 function targetsAnchor(selectorList: string): boolean {
   return splitSelectorList(selectorList).some((part) => {
     const selector = part.trim();
-    if (/^a(?![\w-])/.test(selector)) return true;
+    if (/^a(?![\w-])/i.test(selector)) return true;
     const argument = leadingIsArgument(selector);
     return argument !== null && targetsAnchor(argument);
   });
@@ -128,6 +129,24 @@ describe("global anchor rules", () => {
     }
   });
 
+  test("report an extra top-level anchor rule in either case", () => {
+    const selectors = [
+      "a:hover",
+      "A",
+      "A:hover",
+      "b, A:hover",
+      "A:hover, b",
+      ":is(A):hover",
+    ];
+    for (const selector of selectors) {
+      const source = `${css}\n${selector} { color: red; }\n`;
+      expect(anchorSelectors(source)).toEqual([
+        ...anchorSelectors(css),
+        selector,
+      ]);
+    }
+  });
+
   test("ignore selectors in comments, nested rules and non-anchor names", () => {
     const source = [
       "/* a { color: red; } */",
@@ -136,7 +155,9 @@ describe("global anchor rules", () => {
       "}",
       "@layer base { a:hover { color: red; } }",
       "article { color: red; }",
+      "Abbr { color: red; }",
       "a-b { color: red; }",
+      "A-b { color: red; }",
       ".a { color: red; }",
     ].join("\n");
     expect(anchorSelectors(source)).toEqual([]);
