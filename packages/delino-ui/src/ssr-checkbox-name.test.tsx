@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { afterEach, expect, test } from "@rstest/core";
+import { afterEach, beforeEach, expect, test } from "@rstest/core";
 import {
   act,
   cleanup,
@@ -7,6 +7,8 @@ import {
   render,
   within,
 } from "@testing-library/react";
+import { Window } from "happy-dom";
+import { createPortal } from "react-dom";
 import { renderToString } from "react-dom/server";
 import { Checkbox, CheckboxGroup } from "./checkbox.tsx";
 
@@ -263,4 +265,133 @@ test("keeps a controlled custom checkbox on the caller's value", async () => {
       .getAttribute("aria-checked"),
   ).toBe("false");
   expect(new FormData(form).get("controlled")).toBeNull();
+});
+
+// A checkbox can render through a portal into another same-origin document,
+// such as an iframe. Happy DOM gives each `Window` its own constructors, so a
+// second window stands in for the iframe realm.
+const foreignWindows: Window[] = [];
+let restoreDispatch = () => {};
+
+// Workaround: the UI SDK observes the document with the global
+// `MutationObserver`, and Happy DOM throws when that observer receives a node
+// of another window. A real browser accepts it. Scope: these tests only.
+// Remove it when Happy DOM observes nodes of any window.
+const observe = MutationObserver.prototype.observe;
+
+beforeEach(() => {
+  MutationObserver.prototype.observe = function (target, options) {
+    if (target.ownerDocument !== document && target !== document) {
+      return;
+    }
+    return observe.call(this, target, options);
+  };
+});
+
+afterEach(() => {
+  // Unmount before the foreign windows close.
+  cleanup();
+  MutationObserver.prototype.observe = observe;
+  restoreDispatch();
+  for (const foreign of foreignWindows.splice(0)) {
+    void foreign.happyDOM.close();
+  }
+});
+
+function renderInForeignDocument(fixture: React.ReactElement) {
+  const foreign = new Window();
+  foreignWindows.push(foreign);
+  // Workaround: the UI SDK dispatches events built with the global `Event`
+  // after it changes a hidden input, and Happy DOM rejects an event of another
+  // window. A real browser accepts it. Scope: these tests only. Remove it
+  // when Happy DOM accepts events of any window.
+  let owner: object | null = Object.getPrototypeOf(foreign.document.body);
+  while (owner && !Object.hasOwn(owner, "dispatchEvent")) {
+    owner = Object.getPrototypeOf(owner);
+  }
+  const target = owner as EventTarget;
+  const dispatchEvent = target.dispatchEvent;
+  restoreDispatch = () => {
+    target.dispatchEvent = dispatchEvent;
+  };
+  target.dispatchEvent = function (event) {
+    return dispatchEvent.call(
+      this,
+      event instanceof foreign.Event
+        ? event
+        : (new foreign.Event(event.type, {
+            bubbles: event.bubbles,
+            cancelable: event.cancelable,
+            composed: event.composed,
+          }) as unknown as Event),
+    );
+  };
+  const host = foreign.document.createElement("div");
+  foreign.document.body.append(host);
+  render(createPortal(fixture, host as unknown as HTMLElement));
+  return {
+    scope: within(host as unknown as HTMLElement),
+    formData: (form: HTMLFormElement) =>
+      new foreign.FormData(form as unknown as never) as unknown as FormData,
+    // `fireEvent` rejects events built by another window, so dispatch a click
+    // from the window that owns the element. Returns false when cancelled.
+    click: (element: HTMLElement) => {
+      let proceeded = true;
+      act(() => {
+        proceeded = element.dispatchEvent(
+          new foreign.MouseEvent("click", {
+            bubbles: true,
+            cancelable: true,
+          }) as unknown as Event,
+        );
+      });
+      return proceeded;
+    },
+  };
+}
+
+test("toggles a custom checkbox from its label in another document", () => {
+  const { scope, click, formData } = renderInForeignDocument(
+    <form aria-label="Preferences">
+      <Checkbox name="custom" value="c" label="Custom" render={<div />} />
+      <Checkbox
+        name="locked"
+        value="l"
+        label="Locked"
+        render={<div />}
+        disabled
+      />
+      <Checkbox
+        name="linked"
+        value="k"
+        label={<a href="#docs">Docs</a>}
+        render={<div />}
+      />
+    </form>,
+  );
+  const form = scope.getByRole<HTMLFormElement>("form", {
+    name: "Preferences",
+  });
+  const custom = scope.getByRole("checkbox", { name: "Custom" });
+  expect(custom instanceof Element).toBe(false);
+
+  expect(click(scope.getByText("Custom"))).toBe(false);
+  expect(custom.getAttribute("aria-checked")).toBe("true");
+  expect(formData(form).get("custom")).toBe("c");
+
+  click(scope.getByText("Custom"));
+  expect(custom.getAttribute("aria-checked")).toBe("false");
+  expect(formData(form).get("custom")).toBeNull();
+
+  click(scope.getByText("Locked"));
+  expect(
+    scope
+      .getByRole("checkbox", { name: "Locked" })
+      .getAttribute("aria-checked"),
+  ).toBe("false");
+  expect(formData(form).get("locked")).toBeNull();
+
+  // An interactive child keeps its own behavior.
+  expect(click(scope.getByText("Docs"))).toBe(true);
+  expect(formData(form).get("linked")).toBeNull();
 });
