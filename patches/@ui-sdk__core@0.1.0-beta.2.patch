@@ -194,6 +194,43 @@ index 739f19f0160fe21bb4312d472f1f612e8a752dad..c76dd0f5453d51443248cebb13e4ccc7
          };
        },
        // Only panels in the page can be pointed at.
+diff --git a/dist/components/toast/toast-api.js b/dist/components/toast/toast-api.js
+index cd35f4ec0893f0ee987592b6f5ac424c9d4a3940..fc2688b63cfefaed2bd974b51b3b22f02c09115a 100644
+--- a/dist/components/toast/toast-api.js
++++ b/dist/components/toast/toast-api.js
+@@ -9,7 +9,10 @@ import {
+ } from "../../foundation/platform/announce.js";
+ import { on } from "../../foundation/kernel/events.js";
+ import { applyAttrs } from "../../foundation/kernel/live.js";
+-import { trackKeyboard } from "../../foundation/platform/keyboard.js";
++import {
++  followViewport,
++  trackKeyboard
++} from "../../foundation/platform/keyboard.js";
+ import { bindPersistentLayer } from "../../foundation/platform/layers.js";
+ import { isRTL } from "../../foundation/platform/env.js";
+ import {
+@@ -510,6 +513,20 @@ function toastRegionApiBody(context) {
+       characterData: true,
+       attributeFilter: ["class"]
+     });
++    const view = el.ownerDocument.defaultView ?? window;
++    let frame;
++    // The viewport and the keyboard inset bound the toast height. A larger
++    // bound does not resize the box, so the observers above never see it.
++    const remeasure = () => {
++      view.cancelAnimationFrame(frame);
++      frame = view.requestAnimationFrame(measure);
++    };
++    cleanups.push(
++      on(view, "resize", remeasure),
++      view.visualViewport ? followViewport(view, view.visualViewport, remeasure) : () => {
++      },
++      () => view.cancelAnimationFrame(frame)
++    );
+     measure();
+     cleanups.push(
+       () => {
 diff --git a/dist/components/toggle/toggle-group.js b/dist/components/toggle/toggle-group.js
 index 379161e396f7123de30bda997f0da3a3fa3524dc..00671035530b25591bcf0fc06cedff2dc6d70205 100644
 --- a/dist/components/toggle/toggle-group.js
