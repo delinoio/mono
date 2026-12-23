@@ -56,6 +56,7 @@ import {
 } from "../format.ts";
 import { useI18n } from "../i18n.ts";
 import { can, Permission } from "../roles.ts";
+import { useRefreshRejectedLink } from "../use-refresh-rejected-link.ts";
 
 const ALL = "all";
 
@@ -99,6 +100,7 @@ export function RunnersPage() {
     useWorkRunnerProfiles(organizationId);
   const effectiveProfileId = profileNames?.has(profileId) ? profileId : "";
   const devices = useQuery(WorkService.method.getCapacity, { organizationId });
+  useRefreshRejectedLink(organizationId, devices);
   const deviceNames = useMemo(
     () =>
       new Map(
