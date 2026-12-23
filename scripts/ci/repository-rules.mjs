@@ -523,11 +523,21 @@ export function checkMarkdownLinks(repo) {
         );
         continue;
       }
+      // As on GitHub, a destination that starts with `/` is relative to the
+      // repository root, not to the directory of the document.
+      const rootRelative = decodedFile.startsWith("/");
       const resolved =
         file === ""
           ? path
-          : posix.normalize(posix.join(posix.dirname(path), decodedFile));
+          : posix.normalize(
+              rootRelative
+                ? `.${decodedFile}`
+                : posix.join(posix.dirname(path), decodedFile),
+            );
+      // The repository root is not a prefix of any listed path, so `/` needs
+      // its own existence case.
       const exists =
+        (rootRelative && resolved === "./") ||
         repo.tracked.has(resolved) ||
         repo.files.some((candidate) =>
           candidate.startsWith(`${resolved.replace(/\/$/, "")}/`),
