@@ -313,7 +313,7 @@ func TestOrgDeleteCleanupFailureWarns(t *testing.T) {
 	if r.code != 0 {
 		t.Fatalf("org delete = %d, want 0: %s", r.code, r.stderr)
 	}
-	if !strings.Contains(r.stderr, "Deleted the organization") || !strings.Contains(r.stderr, "Warning: could not clear the saved organization "+f.org) {
+	if !strings.Contains(r.stderr, "Deleted the organization") || !strings.Contains(r.stderr, "warning: could not clear the saved organization "+f.org) {
 		t.Fatalf("stderr = %q, want the delete message and the cleanup warning", r.stderr)
 	}
 	if got := savedOrganization(t, f); got != f.org {
@@ -366,7 +366,7 @@ func TestCleanupSettingsReadFailureWarns(t *testing.T) {
 				if r.code != ExitOK {
 					t.Fatalf("%s = %d, want 0: %s", command, r.code, r.stderr)
 				}
-				if !strings.Contains(r.stderr, "Warning: could not clear the saved organization "+f.org) {
+				if !strings.Contains(r.stderr, "warning: could not clear the saved organization "+f.org) {
 					t.Fatalf("stderr = %q, want the cleanup warning", r.stderr)
 				}
 				intact()
@@ -398,7 +398,7 @@ func TestCleanupWithoutMatchingSelectionDoesNotWarn(t *testing.T) {
 				seedSavedOrganization(t, f, saved)
 			}
 			r := f.ok("", "org", "delete", f.org)
-			if strings.Contains(r.stderr, "Warning") {
+			if strings.Contains(r.stderr, "warning:") {
 				t.Fatalf("stderr = %q, want no warning", r.stderr)
 			}
 			if got := savedOrganization(t, f); got != saved {
@@ -727,7 +727,7 @@ func TestDepartureRecordFailureWarns(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := f.ok("", "org", "delete", f.org)
-	if !strings.Contains(r.stderr, "Warning: could not clear the saved organization "+f.org) {
+	if !strings.Contains(r.stderr, "warning: could not clear the saved organization "+f.org) {
 		t.Fatalf("stderr = %q, want the cleanup warning", r.stderr)
 	}
 	if got := savedOrganization(t, f); got != "" {

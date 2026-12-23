@@ -713,7 +713,7 @@ func (a *app) removeSelection(org string) error {
 // the operation, so a failing exit status would make scripts repeat it.
 func (a *app) forgetOrganization(org string) {
 	if err := a.clearSavedOrganization(org); err != nil {
-		fmt.Fprintf(a.env.Stderr, "Warning: could not clear the saved organization %s: %v\n", org, err)
+		a.warnf("could not clear the saved organization %s: %v", org, err)
 	}
 }
 
