@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -291,17 +292,25 @@ func TestAwaitRefreshRotationStopsAfterPollOnCancel(t *testing.T) {
 			err     error
 		}
 		done := make(chan rotationResult, 1)
-		polls := 0
+		// canceled is set before cancel() so that a load after cancellation is
+		// reported and ends the waiter instead of leaving a runnable goroutine
+		// that keeps the synctest bubble from becoming idle.
+		var canceled atomic.Bool
+		var polls atomic.Int32
+		errUnexpectedLoad := errors.New("unexpected load after cancellation")
 		go func() {
 			defer close(done)
 			rotated, err := awaitRefreshRotation(ctx, func(context.Context, time.Time) (*credstore.Credentials, error) {
-				polls++
-				if polls == 1 {
+				if canceled.Load() {
+					t.Errorf("waiter loaded credentials after cancellation (poll %d)", polls.Add(1))
+					return nil, errUnexpectedLoad
+				}
+				if polls.Add(1) == 1 {
 					close(firstPoll)
 				}
 				return nil, nil
-			}, func(*credstore.Credentials, error) (bool, error) {
-				return false, nil
+			}, func(_ *credstore.Credentials, err error) (bool, error) {
+				return false, err
 			})
 			done <- rotationResult{rotated: rotated, err: err}
 		}()
@@ -331,6 +340,7 @@ func TestAwaitRefreshRotationStopsAfterPollOnCancel(t *testing.T) {
 			t.Fatalf("context ended before cancellation: %v", err)
 		}
 
+		canceled.Store(true)
 		cancel()
 		synctest.Wait()
 		select {
@@ -341,8 +351,8 @@ func TestAwaitRefreshRotationStopsAfterPollOnCancel(t *testing.T) {
 		default:
 			t.Fatal("waiter did not return after cancellation before the next poll")
 		}
-		if polls != 1 {
-			t.Fatalf("waiter polled %d times, want 1", polls)
+		if got := polls.Load(); got != 1 {
+			t.Fatalf("waiter polled %d times, want 1", got)
 		}
 	})
 }
