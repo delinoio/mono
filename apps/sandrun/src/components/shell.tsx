@@ -27,10 +27,7 @@ import {
   OrganizationService,
 } from "@delino/sandrun-protos/v1/organization_pb";
 import { OwnSandLinkService } from "@delino/sandrun-protos/v1/ownsand_link_pb";
-import {
-  useQuery as useReactQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { useQuery as useReactQuery } from "@tanstack/react-query";
 import { createContext, type ReactNode, useContext } from "react";
 import { useAuth } from "../auth.tsx";
 import { ACCOUNTS_URL, OWNSAND_CONSOLE_URL, suiteAppUrls } from "../config.ts";
@@ -361,7 +358,6 @@ export function OrgShell({
   const transport = useTransport();
   const method = OrganizationService.method.getOrganization;
   const input = { organizationId: organizationId.toLowerCase() };
-  const queryClient = useQueryClient();
   const queryOptions = createQueryOptions(method, input, { transport });
   const org = useReactQuery({
     ...queryOptions,
@@ -375,17 +371,22 @@ export function OrgShell({
           Code.Internal,
         );
       }
-      // A read that started before a settings save committed can arrive after
-      // the console applied that save. Compare when the reply arrives, so the
-      // older read cannot bring back the settings that the save replaced.
-      const organization = keepNewestSettings(
-        response.organization,
-        queryClient.getQueryData<GetOrganizationResponse>(queryOptions.queryKey)
-          ?.organization,
+      return response;
+    },
+    // A read that started before a settings save committed can reach the
+    // cache after the console applied that save. Compare where the reply is
+    // written: `queryFn` returns before that write, and a save can be applied
+    // between the two, so a comparison there can miss it.
+    structuralSharing: (previous, next) => {
+      const read = next as GetOrganizationResponse;
+      const cached = previous as GetOrganizationResponse | undefined;
+      const organization =
+        read.organization &&
+        keepNewestSettings(read.organization, cached?.organization);
+      return queryOptions.structuralSharing(
+        previous,
+        organization === read.organization ? read : { ...read, organization },
       );
-      return organization === response.organization
-        ? response
-        : { ...response, organization };
     },
   });
   const organization = org.data?.organization;
