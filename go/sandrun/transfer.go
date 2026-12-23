@@ -3,6 +3,7 @@
 package sandrun
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -70,11 +71,27 @@ type TransferProgress struct {
 // with the same chunk request. progress receives the bytes confirmed by
 // valid write acknowledgements.
 func (c *Client) writeGuestFile(ctx context.Context, s *sandrunv1.DevSession, path string, mode uint32, r io.Reader, progress func(int64)) (int64, error) {
+	n, _, err := c.uploadGuestFile(ctx, s, path, mode, r, progress)
+	return n, err
+}
+
+// writeGuestRecord writes the manifest or a recovery journal. For a failed
+// write, finalSent reports whether the SDK sent a request for the final chunk.
+// The guest cannot publish a write whose final chunk it never received, so
+// only a failure with finalSent can have an unknown outcome.
+func (c *Client) writeGuestRecord(ctx context.Context, s *sandrunv1.DevSession, path string, body []byte) (finalSent bool, err error) {
+	_, finalSent, err = c.uploadGuestFile(ctx, s, path, 0o644, bytes.NewReader(body), nil)
+	return finalSent, err
+}
+
+// uploadGuestFile implements writeGuestFile. finalSent reports whether the
+// SDK sent at least one request for the final chunk.
+func (c *Client) uploadGuestFile(ctx context.Context, s *sandrunv1.DevSession, path string, mode uint32, r io.Reader, progress func(int64)) (written int64, finalSent bool, err error) {
 	cur := make([]byte, ChunkSize)
 	nxt := make([]byte, ChunkSize)
 	n, eof, err := readUploadChunk(r, cur)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
 	cur = cur[:n]
 	var writeID string
@@ -85,7 +102,7 @@ func (c *Client) writeGuestFile(ctx context.Context, s *sandrunv1.DevSession, pa
 		if !final {
 			m, eof, err = readUploadChunk(r, nxt)
 			if err != nil {
-				return offset, err
+				return offset, false, err
 			}
 			final = m == 0
 		}
@@ -94,7 +111,7 @@ func (c *Client) writeGuestFile(ctx context.Context, s *sandrunv1.DevSession, pa
 			// lookahead are ready, so slow source reads cannot consume it.
 			writeID, err = uuidv7.NewString()
 			if err != nil {
-				return 0, err
+				return 0, false, err
 			}
 		}
 		req := &sandrunv1.WriteDevSessionFileRequest{
@@ -109,15 +126,15 @@ func (c *Client) writeGuestFile(ctx context.Context, s *sandrunv1.DevSession, pa
 		if final {
 			req.Mode = mode
 		}
-		if err := c.writeGuestChunk(ctx, req); err != nil {
-			return offset, err
+		if sent, err := c.writeGuestChunk(ctx, req); err != nil {
+			return offset, final && sent, err
 		}
 		offset += int64(len(cur))
 		if progress != nil {
 			progress(offset)
 		}
 		if final {
-			return offset, nil
+			return offset, true, nil
 		}
 		cur, nxt = nxt[:m], cur[:cap(cur)]
 	}
@@ -356,22 +373,26 @@ func markUnconfirmedWrite(ctx context.Context, err error) error {
 // only that the last attempt was rejected, so the function marks it with
 // unconfirmedWriteError, and a matching acknowledgement from a later attempt
 // settles the write and returns nil.
-func (c *Client) writeGuestChunk(ctx context.Context, req *sandrunv1.WriteDevSessionFileRequest) error {
+//
+// sent reports whether the SDK sent at least one request for the chunk. It is
+// false when the caller or the transfer window ended before the first attempt.
+func (c *Client) writeGuestChunk(ctx context.Context, req *sandrunv1.WriteDevSessionFileRequest) (sent bool, err error) {
 	window := newTransferWindow(ctx, c.timing.retryBudget)
 	defer window.close()
 	bo := backoff{min: c.timing.backoffMin, max: c.timing.backoffMax}
 	earlierUnknown := false
 	for attempt := 0; ; attempt++ {
 		if err := window.check(false); err != nil {
-			return err
+			return sent, err
 		}
+		sent = true
 		reply, err := c.devSessions.WriteDevSessionFile(window.ctx, connect.NewRequest(req))
 		retry := transient(ctx, err)
 		if ctxErr := window.check(false); ctxErr != nil {
-			return ctxErr
+			return sent, ctxErr
 		}
 		if err == nil {
-			return checkWriteAcknowledgement(req, reply)
+			return sent, checkWriteAcknowledgement(req, reply)
 		}
 		if !retry {
 			// Only this rejection can look definitive. The other returns are
@@ -379,9 +400,9 @@ func (c *Client) writeGuestChunk(ctx context.Context, req *sandrunv1.WriteDevSes
 			// already treats as unknown, and callers compare context errors
 			// by identity.
 			if earlierUnknown && req.GetFinal() {
-				return &unconfirmedWriteError{err: err}
+				return sent, &unconfirmedWriteError{err: err}
 			}
-			return err
+			return sent, err
 		}
 		if finalWriteOutcomeUnknown(ctx, err) {
 			earlierUnknown = true
@@ -389,7 +410,7 @@ func (c *Client) writeGuestChunk(ctx context.Context, req *sandrunv1.WriteDevSes
 		delay := bo.next()
 		c.logger.DebugContext(ctx, "sandrun rpc retries", "op", "write-file", "id", req.GetWriteId(), "attempt", attempt+1, "delay", delay, "code", codeText(err))
 		if err := sleep(window.ctx, delay); err != nil {
-			return transferContextError(window.ctx)
+			return sent, transferContextError(window.ctx)
 		}
 	}
 }
