@@ -151,7 +151,22 @@ type cleanUpSentKey struct{}
 // starts its local clean-up without a reconnect. The command goes out at most
 // once per channel; a later caller returns without acting because the first
 // caller closes the channel.
+//
+// The configuration is the first message of a channel, so the command waits
+// until the handler ended the first configuration send. The wait ends when ctx
+// ends or the channel closes. The removal event worker calls this while the
+// channel handler may still read the device limits, which is the only caller
+// that can arrive earlier. When the wait fails, the channel closes with
+// errDeviceRemoved (an earlier close cause stays) and no clean-up command
+// goes out, so the agent never sees a clean-up command ahead of the
+// configuration. The agent then reconnects and learns of the removal from
+// Authenticate.
 func (s *Service) cleanUpRemovedDevice(ctx context.Context, conn *hub.Conn) {
+	if err := conn.WaitInitialConfiguration(ctx); err != nil {
+		s.Logger.WarnContext(ctx, "device_removal_cleanup_skipped", slog.String("device_id", conn.DeviceID), slog.Uint64("generation", conn.Generation), slog.Any("error", err))
+		conn.Close(errDeviceRemoved)
+		return
+	}
 	if !conn.ClaimValue(cleanUpSentKey{}) {
 		return
 	}
@@ -353,7 +368,12 @@ func (h AgentHandler) Channel(ctx context.Context, stream *connect.BidiStream[ow
 		}
 	}()
 
-	if err := h.sendConfiguration(conn.Context(), conn); err != nil {
+	err = h.sendConfiguration(conn.Context(), conn)
+	// Release a removal that waits for the first configuration send. After a
+	// failed send the channel is already closed, so that removal takes the
+	// close path and queues no clean-up command.
+	conn.SettleInitialConfiguration()
+	if err != nil {
 		return streamReadLimitError(context.Cause(conn.Context()))
 	}
 	refreshHeartbeat := startHeartbeatWatchdog(conn, log, h.Timing.HeartbeatTimeout)
