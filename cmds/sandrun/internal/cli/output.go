@@ -477,9 +477,11 @@ func (h *logHandler) Handle(_ context.Context, r slog.Record) error {
 		}
 		level = code + level + ansiReset
 	}
-	fmt.Fprintf(&b, "%s %s %s", r.Time.Format("15:04:05.000"), level, r.Message)
+	fmt.Fprintf(&b, "%s %s %s", r.Time.Format("15:04:05.000"), level, safeText(r.Message))
 	write := func(a slog.Attr) bool {
-		fmt.Fprintf(&b, " %s=%v", a.Key, a.Value)
+		// Values such as the configured organization are user-controlled, so
+		// escape them to keep each record on one physical line.
+		fmt.Fprintf(&b, " %s=%s", safeText(a.Key), safeText(fmt.Sprint(a.Value.Resolve())))
 		return true
 	}
 	for _, a := range h.attrs {
