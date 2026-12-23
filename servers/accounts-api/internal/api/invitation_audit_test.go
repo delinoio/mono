@@ -3,6 +3,7 @@
 package api_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,8 +11,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5"
 
 	accountsv1 "github.com/delinoio/mono/protos/delino/accounts/v1"
 	"github.com/delinoio/mono/servers/accounts-api/internal/api"
@@ -268,12 +271,50 @@ func TestInvitationDeliveryFailureWithRevocationCommitFailure(t *testing.T) {
 	}
 }
 
+// duringSendResult is what the send hook of the acceptance-during-send tests
+// observed.
+type duringSendResult struct {
+	called        bool
+	creationCount int
+	err           error
+}
+
+// observeInvitationDuringSend is the body of the send hook. It reads the
+// stored creation audit and lets the guest accept the invitation of msg. The
+// sender holds the fake email sender's lock and waits for the hook, so a hook
+// that never returns would hang the RPC that sends the email. Every database
+// read and RPC of the hook therefore uses hookCtx, and the hook returns an
+// error when hookCtx ends first.
+func observeInvitationDuringSend(hookCtx context.Context, env *testenv.Env, guest person, accountID string, msg email.Message) duringSendResult {
+	result := duringSendResult{called: true}
+	if err := env.DB.Pool.QueryRow(hookCtx, `SELECT count(*) FROM billing_audit_events
+		WHERE billing_account_id = $1 AND kind = $2`, accountID, string(api.AuditInvitationCreated)).Scan(&result.creationCount); err != nil {
+		result.err = fmt.Errorf("count audit events: %w", err)
+		return result
+	}
+	token, err := tokenOf(msg)
+	if err != nil {
+		result.err = err
+		return result
+	}
+	if _, err := guest.Client.AcceptInvitation(hookCtx, connect.NewRequest(&accountsv1.AcceptInvitationRequest{InvitationToken: token})); err != nil {
+		result.err = fmt.Errorf("AcceptInvitation: %w", err)
+	}
+	return result
+}
+
 // A recipient who accepts while CreateInvitation is still sending the email
 // (the invitation is committed and its creation audit is stored by then) gets
 // the membership, and CreateInvitation still succeeds with its creation audit
 // intact. Before the creation audit moved into the first transaction, a failing
 // audit write after the send could not undo the acceptance and left the sender
 // with an internal error; the audit write cannot fail at this point any more.
+//
+// One deadline bounds the outer RPC, the hook's audit read and the nested
+// acceptance. Without it, a regression that sends inside the invitation
+// transaction would hold the only connection of a pool_max_conns=1 database
+// while the hook waits for a connection, and the test would hang until the
+// Go test timeout instead of failing.
 func TestInvitationAcceptedDuringSendKeepsCreationAudit(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
@@ -282,30 +323,17 @@ func TestInvitationAcceptedDuringSendKeepsCreationAudit(t *testing.T) {
 	guest := newPerson(env, "guest")
 	env.Directory.Set(guest.ID, directoryUser("guest@example.com"))
 
-	type sendResult struct {
-		called        bool
-		creationCount int
-		err           error
-	}
+	deadlineCtx, cancel := context.WithTimeout(t.Context(), lockWaitDeadline)
+	defer cancel()
 	var hookMu sync.Mutex
-	var hookResult sendResult
+	var hookResult duringSendResult
 	env.Email.SetOnSend(func(msg email.Message) {
-		result := sendResult{called: true}
-		result.creationCount, result.err = queryAuditRowCount(env, accountID, api.AuditInvitationCreated)
-		if result.err == nil {
-			var token string
-			token, result.err = tokenOf(msg)
-			if result.err == nil {
-				if _, err := accept(guest, token); err != nil {
-					result.err = fmt.Errorf("AcceptInvitation: %w", err)
-				}
-			}
-		}
+		result := observeInvitationDuringSend(deadlineCtx, env, guest, accountID, msg)
 		hookMu.Lock()
 		hookResult = result
 		hookMu.Unlock()
 	})
-	resp, err := owner.Client.CreateInvitation(ctx(), connect.NewRequest(&accountsv1.CreateInvitationRequest{
+	resp, err := owner.Client.CreateInvitation(deadlineCtx, connect.NewRequest(&accountsv1.CreateInvitationRequest{
 		BillingAccountId: accountID, Email: "guest@example.com", Role: roleViewer,
 	}))
 	hookMu.Lock()
@@ -337,5 +365,89 @@ func TestInvitationAcceptedDuringSendKeepsCreationAudit(t *testing.T) {
 	}
 	if n := auditRowCount(t, env, accountID, api.AuditInvitationAccepted); n != 1 {
 		t.Errorf("%d invitation_accepted rows, want 1", n)
+	}
+}
+
+// stalledHookDeadline is the hook deadline of the stall tests. A stalled hook
+// operation must fail at this deadline, not at the end of the test process.
+const stalledHookDeadline = 2 * time.Second
+
+// A hook database operation that PostgreSQL cannot finish ends with the hook
+// deadline: the hook returns an error, which releases the send of the email,
+// instead of waiting for the lock holder or the Go test timeout.
+func TestInvitationSendHookStallEndsAtDeadline(t *testing.T) {
+	t.Parallel()
+	stalls := []struct {
+		name string
+		// hold makes the hook operation stall, on a connection outside the pool.
+		hold func(t *testing.T, env *testenv.Env, tx pgx.Tx, accountID string)
+		// auditReadStalls is true when the hook stalls at its audit read, so
+		// it has no audit count to report.
+		auditReadStalls bool
+	}{
+		{
+			name: "audit read",
+			hold: func(t *testing.T, _ *testenv.Env, tx pgx.Tx, _ string) {
+				t.Helper()
+				if _, err := tx.Exec(t.Context(), `LOCK TABLE billing_audit_events IN ACCESS EXCLUSIVE MODE`); err != nil {
+					t.Fatalf("lock the audit table: %v", err)
+				}
+			},
+			auditReadStalls: true,
+		},
+		{
+			name: "acceptance RPC",
+			hold: func(t *testing.T, _ *testenv.Env, tx pgx.Tx, accountID string) {
+				t.Helper()
+				// The acceptance locks the account row before it changes anything.
+				var locked int
+				if err := tx.QueryRow(t.Context(), `SELECT 1 FROM billing_accounts WHERE billing_account_id = $1 FOR UPDATE`, accountID).Scan(&locked); err != nil {
+					t.Fatalf("lock the account row: %v", err)
+				}
+			},
+		},
+	}
+	for _, tc := range stalls {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			env := testenv.New(t, testenv.WithMinPoolConns(stagedRequestConns))
+			owner := newPerson(env, "owner")
+			accountID := createAccount(t, owner, "Team").GetBillingAccountId()
+			guest := newPerson(env, "guest")
+			env.Directory.Set(guest.ID, directoryUser("guest@example.com"))
+			// Create the invitation before the hold, which blocks the acceptance.
+			invite(t, owner, accountID, "guest@example.com", roleViewer)
+			messages := env.Email.Messages()
+			if len(messages) != 1 {
+				t.Fatalf("%d emails, want 1", len(messages))
+			}
+			tc.hold(t, env, beginDedicatedHolder(t, env), accountID)
+
+			hookCtx, cancel := context.WithTimeout(t.Context(), stalledHookDeadline)
+			defer cancel()
+			started := time.Now()
+			result := observeInvitationDuringSend(hookCtx, env, guest, accountID, messages[0])
+			elapsed := time.Since(started)
+
+			if result.err == nil {
+				t.Fatal("hook error = nil, want the deadline error of the stalled operation")
+			}
+			// The server of the nested RPC enforces the deadline that the client
+			// sent, so it can answer a moment before the client context ends.
+			// Accept the deadline error of either side.
+			if !errors.Is(result.err, context.DeadlineExceeded) && connect.CodeOf(result.err) != connect.CodeDeadlineExceeded {
+				t.Errorf("hook error = %v, want a deadline error", result.err)
+			}
+			// A hook that fails at once did not stall, so the test would prove nothing.
+			if elapsed < stalledHookDeadline/2 {
+				t.Errorf("hook returned after %s, before the %s deadline: the operation did not stall (%v)", elapsed, stalledHookDeadline, result.err)
+			}
+			if elapsed > stalledHookDeadline+lockObservationTimeout {
+				t.Errorf("hook took %s, want it to end near its %s deadline", elapsed, stalledHookDeadline)
+			}
+			if !tc.auditReadStalls && result.creationCount != 1 {
+				t.Errorf("%d invitation_created rows read before the stall, want 1", result.creationCount)
+			}
+		})
 	}
 }
