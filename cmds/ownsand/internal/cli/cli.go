@@ -172,6 +172,13 @@ type app struct {
 	// " <device-id>". The command sets it before it parses its flags, so the
 	// implicit help of the flag set can show it after "[flags]".
 	operands string
+	// helpOperandsInvalid makes the implicit help of the running command a
+	// usage error when an operand accompanies the help alias. Only commands
+	// that take no operands set it (login and logout), through
+	// noOperands; the help of every other command ignores the operands it
+	// does not parse, as before. Removal condition: none; it is part of the
+	// operand contract of those commands.
+	helpOperandsInvalid bool
 	// ctx is the context of the invocation that a.run received. Client
 	// setup is synchronous and has no context parameter, so it reads the
 	// invocation context here to keep the first credential read cancelable.
@@ -360,6 +367,12 @@ func (a *app) parseUntil(fs *flag.FlagSet, args []string, stopAfter int) ([]stri
 		return nil, false, errFlagsValidated
 	}
 	if helpRequested {
+		// A command without operands validates them before it prints the
+		// help, so `login --help -- extra` is a usage error, as `login extra`
+		// is, and not a successful help.
+		if a.helpOperandsInvalid && len(positional) > 0 {
+			return nil, false, usageErr("usage: ownsand %s [flags]%s", fs.Name(), a.operands)
+		}
 		// A failed write of the help (a full disk or a closed pipe) exits
 		// with 1 and the write error, as a failed result does.
 		if werr := a.printFlags(fs); werr != nil {

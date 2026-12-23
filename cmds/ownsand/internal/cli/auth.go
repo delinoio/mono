@@ -67,7 +67,7 @@ func logtoScopes(extra string) []string {
 func (a *app) login(ctx context.Context, args []string) error {
 	fs := a.newFlags("login")
 	// login takes no operands: reject any before the sign-in starts.
-	if _, err := a.positional(fs, args); err != nil {
+	if err := a.noOperands(fs, args); err != nil {
 		return err
 	}
 	if a.getenv(ownsand.EnvAPIKey) != "" {
@@ -145,7 +145,7 @@ func (a *app) login(ctx context.Context, args []string) error {
 func (a *app) logout(args []string) error {
 	fs := a.newFlags("logout")
 	// logout takes no operands: reject any before the store is touched.
-	if _, err := a.positional(fs, args); err != nil {
+	if err := a.noOperands(fs, args); err != nil {
 		return err
 	}
 	st, err := a.store()
