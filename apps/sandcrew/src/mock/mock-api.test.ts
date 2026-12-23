@@ -1539,8 +1539,17 @@ test("does not pause a deleted session", async () => {
     expect((await sessions.getSession(target)).session?.state).toBe(
       SessionState.WAITING_FOR_INPUT,
     );
+    // The fake clock counts every timer that anything creates while it is
+    // installed, not only the timers of this session. An absolute count of
+    // zero failed on loaded CI runners with one or two timers left, and the
+    // failure did not reproduce locally. Compare with the count right before
+    // the delete instead: removing the session must clear its idle pause timer
+    // and nothing else changes the count. Remove this comparison only when the
+    // source of the extra timers is known and gone.
+    const timersBeforeDelete = rs.getTimerCount();
+    expect(timersBeforeDelete).toBeGreaterThan(0);
     await sessions.deleteSession(target);
-    expect(rs.getTimerCount()).toBe(0);
+    expect(rs.getTimerCount()).toBe(timersBeforeDelete - 1);
     await rs.advanceTimersByTimeAsync(11 * 60_000);
     await expect(sessions.getSession(target)).rejects.toMatchObject({
       code: Code.NotFound,
