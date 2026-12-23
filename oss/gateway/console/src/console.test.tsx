@@ -9,6 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import { Console } from "./console";
+import { toYamlPreview } from "./format";
 import {
   pages,
   rememberSession,
@@ -354,6 +355,138 @@ test("configuration confirmation submits exactly the previewed input", async () 
     ),
   );
   expect(screen.queryByRole("button", { name: "Apply revision" })).toBeNull();
+});
+
+test("the workspace YAML card carries the whole configuration into preview and copy", async () => {
+  const config = {
+    Providers: {
+      local: {
+        Name: "local",
+        BaseURL: "",
+        Mock: true,
+        Steps: null,
+        Operations: [],
+      },
+    },
+    Aliases: {
+      "my-token": {
+        Name: "my-token",
+        Routes: [{ Provider: "local", Model: "true", BytesPerToken: 4 }],
+        Rules: null,
+      },
+    },
+    Policy: { Access: { Providers: [], Models: null }, Secret: "hidden" },
+    Keys: {},
+    Customers: null,
+    Queue: { Priorities: { "123": 1 } },
+    DefaultAlias: "my-token",
+    TimeoutSeconds: 60,
+    ShadowAlias: "",
+  };
+  const calls = mockGateway({
+    "config.get": config,
+    "config.preview": { Confirmation: "preview-token" },
+  });
+  let copied = "";
+  Object.defineProperty(navigator, "clipboard", {
+    configurable: true,
+    value: {
+      writeText: (text: string) => {
+        copied = text;
+        return Promise.resolve();
+      },
+    },
+  });
+  rememberSession(window, { ID: "local" });
+  render(<Console />);
+  await screen.findByText("$0.8125");
+  fireEvent.click(button("Configuration"));
+  const preview = await screen.findByRole("button", {
+    name: "Preview changes",
+  });
+  const shown = preview.closest("article")?.querySelector("pre")?.textContent;
+  expect(shown).toBe(
+    [
+      "Providers:",
+      "  local:",
+      "    Name: local",
+      '    BaseURL: ""',
+      "    Mock: true",
+      "    Steps: null",
+      "    Operations: []",
+      "Aliases:",
+      "  my-token:",
+      "    Name: my-token",
+      "    Routes:",
+      "      - Provider: local",
+      '        Model: "true"',
+      "        BytesPerToken: 4",
+      "    Rules: null",
+      "Policy:",
+      "  Access:",
+      "    Providers: []",
+      "    Models: null",
+      '  Secret: "••••••"',
+      "Keys: {}",
+      "Customers: null",
+      "Queue:",
+      "  Priorities:",
+      '    "123": 1',
+      "DefaultAlias: my-token",
+      "TimeoutSeconds: 60",
+      'ShadowAlias: ""',
+    ].join("\n"),
+  );
+  fireEvent.click(button("Copy YAML"));
+  await screen.findByRole("button", { name: "Copied" });
+  expect(copied).toBe(shown);
+  fireEvent.click(preview);
+  fireEvent.click(
+    within(screen.getByRole("dialog")).getByRole("button", {
+      name: "Preview YAML",
+    }),
+  );
+  await waitFor(() =>
+    expect(
+      calls.find((call) => call.action === "config.preview")?.input,
+    ).toEqual({ YAML: shown }),
+  );
+});
+
+test("workspace YAML quotes strings that would not parse back as written", () => {
+  expect(
+    toYamlPreview({
+      "": "",
+      a: "null",
+      b: "Yes",
+      c: "1.5",
+      d: "2026-01-01",
+      e: "- item",
+      f: " padded ",
+      g: "line\nbreak\u0085next\u007f",
+      h: "plain model/name.v1",
+      i: null,
+      j: [[], {}, [1, "x:y"]],
+    }),
+  ).toBe(
+    [
+      '"": ""',
+      'a: "null"',
+      'b: "Yes"',
+      'c: "1.5"',
+      'd: "2026-01-01"',
+      'e: "- item"',
+      'f: " padded "',
+      'g: "line\\nbreak\\u0085next\\u007f"',
+      "h: plain model/name.v1",
+      "i: null",
+      "j:",
+      "  - []",
+      "  - {}",
+      "  - - 1",
+      '    - "x:y"',
+    ].join("\n"),
+  );
 });
 
 test("an expired restored session returns to sign-in without exposing server details", async () => {
