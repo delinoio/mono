@@ -157,6 +157,8 @@ func (c *Client) download(ctx context.Context, p DownloadParams, limits download
 	case 0:
 	case exitNotFound:
 		return nil, localError(connect.CodeNotFound, fmt.Errorf("sandrun: the guest path %s does not exist", guestPath))
+	case exitUnsupportedType:
+		return nil, localError(connect.CodeFailedPrecondition, fmt.Errorf("sandrun: the guest path %s is not a regular file or a directory (unsupported file type)", guestPath))
 	default:
 		return nil, pr.failure(opProbe)
 	}
