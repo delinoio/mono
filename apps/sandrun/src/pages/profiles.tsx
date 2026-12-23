@@ -160,7 +160,7 @@ export function ProfilesPage() {
     onSuccess: async (_, { organizationId }, issuingTransport) => {
       if (organizationId === undefined) return;
       await Promise.all([
-        refreshRunnerProfiles(queryClient),
+        refreshRunnerProfiles(queryClient, issuingTransport, organizationId),
         resetWorkLists(queryClient, issuingTransport, organizationId),
       ]);
     },
@@ -459,12 +459,23 @@ function ProfileDialog({
   const warmCountDraft = useRef<NumberInputDraft>(null);
   const { integrations, hasNextPage, hasTokenCycle, isLoadingMore, query } =
     agentIntegrations;
-  const refresh = () => refreshRunnerProfiles(queryClient);
+  const transport = useTransport();
   const createProfile = useMutation(
     RunnerProfileService.method.createRunnerProfile,
-    { onSuccess: refresh },
+    {
+      transport,
+      // Keep the issuing transport so a late response refreshes its own cache.
+      onMutate: () => transport,
+      onSuccess: (_, { organizationId }, issuingTransport) =>
+        organizationId === undefined
+          ? undefined
+          : refreshRunnerProfiles(
+              queryClient,
+              issuingTransport,
+              organizationId,
+            ),
+    },
   );
-  const transport = useTransport();
   const updateProfile = useMutation(
     RunnerProfileService.method.updateRunnerProfile,
     {
@@ -473,7 +484,13 @@ function ProfileDialog({
       onMutate: () => transport,
       onSuccess: async (_, { organizationId }, issuingTransport) => {
         await Promise.all([
-          refresh(),
+          organizationId === undefined
+            ? undefined
+            : refreshRunnerProfiles(
+                queryClient,
+                issuingTransport,
+                organizationId,
+              ),
           // A rename changes the profile name that Dev Sessions rows show.
           organizationId === undefined
             ? undefined
