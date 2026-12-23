@@ -30,14 +30,27 @@ var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // error that ends the server normally.
 var mcpTransport = func(env Env) mcp.Transport {
 	var reader io.ReadCloser
-	if f, ok := env.Stdin.(*os.File); ok {
+	switch f, isFile := env.Stdin.(*os.File); {
+	case isFile:
 		// Closing the file unblocks the read loop at shutdown, like the SDK's
 		// stdio transport does.
 		reader = f
-	} else {
+	case env.StdinCloser != nil:
+		// The embedder declared that closing releases a blocked read.
+		reader = readCloser{Reader: env.Stdin, Closer: env.StdinCloser}
+	default:
+		// An ordinary caller-managed stream stays open: the CLI never closes
+		// a reader that the embedder did not offer for closing.
 		reader = io.NopCloser(env.Stdin)
 	}
 	return &stdioTransport{reader: reader, stdout: env.Stdout}
+}
+
+// readCloser pairs an injected input with the closer that the embedder
+// offered for it in Env.StdinCloser.
+type readCloser struct {
+	io.Reader
+	io.Closer
 }
 
 // stdioTransport is an mcp.IOTransport whose writer the context of Connect,

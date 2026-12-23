@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"strings"
@@ -318,6 +319,95 @@ func TestMCPOutputFlag(t *testing.T) {
 			r := f.run("", tc.args...)
 			if r.code != ExitOK || r.stdout != "" || !strings.Contains(r.stderr, "sandrun mcp serves") {
 				t.Errorf("exit = %d, stdout = %q, stderr = %q, want exit %d, empty stdout, and the serving log", r.code, r.stdout, r.stderr, ExitOK)
+			}
+		})
+	}
+}
+
+// closableInput is an injected input whose blocked Read returns once Close is
+// called, like a pipe or a connection.
+type closableInput struct {
+	entered   chan struct{}
+	enterOnce sync.Once
+	closed    chan struct{}
+	closeOnce sync.Once
+	readDone  chan struct{}
+}
+
+func newClosableInput() *closableInput {
+	return &closableInput{entered: make(chan struct{}), closed: make(chan struct{}), readDone: make(chan struct{})}
+}
+
+func (c *closableInput) Read([]byte) (int, error) {
+	c.enterOnce.Do(func() { close(c.entered) })
+	<-c.closed
+	close(c.readDone)
+	return 0, io.ErrClosedPipe
+}
+
+func (c *closableInput) Close() error {
+	c.closeOnce.Do(func() { close(c.closed) })
+	return nil
+}
+
+// TestMCPShutdownClosesDeclaredInput checks that cancelling sandrun mcp
+// releases a blocked read of an injected input when the embedder declared the
+// input closable in Env.StdinCloser, and that the CLI does not close an input
+// that the embedder did not declare, even when its type has a Close method.
+func TestMCPShutdownClosesDeclaredInput(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		declared bool
+	}{
+		{name: "declared closer releases the blocked read", declared: true},
+		{name: "undeclared input stays open", declared: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			in := newClosableInput()
+			t.Cleanup(func() { in.Close() })
+
+			env := Env{
+				Args: []string{"mcp", "--org", f.org}, Stdin: in, Stdout: io.Discard, Stderr: io.Discard,
+				LookupEnv:  func(k string) (string, bool) { v, ok := f.env[k]; return v, ok },
+				HTTPClient: f.httpClient,
+				Getwd:      func() (string, error) { return f.wd, nil },
+			}
+			if tc.declared {
+				env.StdinCloser = in
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			done := make(chan int, 1)
+			go func() { done <- Run(ctx, env) }()
+
+			select {
+			case <-in.entered:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the decoder did not start reading the input")
+			}
+			cancel()
+			select {
+			case code := <-done:
+				if code != ExitOK {
+					t.Fatalf("sandrun mcp exited %d, want %d", code, ExitOK)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("sandrun mcp did not stop")
+			}
+
+			if tc.declared {
+				select {
+				case <-in.readDone:
+				case <-time.After(5 * time.Second):
+					t.Fatal("the blocked read was not released after shutdown")
+				}
+				return
+			}
+			select {
+			case <-in.closed:
+				t.Fatal("the CLI closed an input that the embedder did not declare closable")
+			case <-time.After(100 * time.Millisecond):
 			}
 		})
 	}

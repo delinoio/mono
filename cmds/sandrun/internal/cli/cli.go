@@ -82,6 +82,12 @@ type Env struct {
 	Stdin  io.Reader
 	Stdout io.Writer
 	Stderr io.Writer
+	// StdinCloser is optional. An embedder sets it when closing it releases
+	// a blocked read of Stdin that is not an *os.File. sandrun mcp closes it
+	// when the server stops, possibly more than once, so Close must be safe
+	// to repeat. A nil value means the CLI never closes Stdin: its owner
+	// does. An *os.File Stdin is always closed by sandrun mcp, as before.
+	StdinCloser io.Closer
 	// LookupEnv reads environment variables; nil means os.LookupEnv.
 	LookupEnv func(string) (string, bool)
 	// HTTPClient overrides the HTTP client of the SDK and of Logto (tests).
