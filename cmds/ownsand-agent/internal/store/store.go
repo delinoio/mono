@@ -636,9 +636,19 @@ func (s *Store) SaveExecs(v any) error {
 	return s.writeJSON(s.Path(ExecsFile), v)
 }
 
-// LoadExecs reads the exec records into v.
+// LoadExecs reads the exec records into v. A top-level JSON null is an error,
+// like in LoadIdentity: it decodes into an empty slice, and the dispatcher
+// would then replace the file and lose the replay protection.
 func (s *Store) LoadExecs(v any) error {
-	return s.readJSON(s.Path(ExecsFile), v)
+	path := s.Path(ExecsFile)
+	var raw json.RawMessage
+	if err := s.readJSON(path, &raw); err != nil {
+		return err
+	}
+	if string(raw) == "null" {
+		return fmt.Errorf("store: decode %s: expected an exec record array, got null", ExecsFile)
+	}
+	return decodeJSON(path, raw, nil, v)
 }
 
 // Reset deletes local state, including the identity, under the enrollment
