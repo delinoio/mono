@@ -1023,8 +1023,8 @@ func TestBuildKernelRetainsStageWhenContainerLookupFails(t *testing.T) {
 	if got, err := os.ReadFile(filepath.Join(stages[0], "container-label")); err != nil || !strings.HasPrefix(string(got), "ownsand-build-") {
 		t.Fatalf("retained stage lacks the container identity: %q, %v", got, err)
 	}
-	if !strings.Contains(out, stages[0]) {
-		t.Fatalf("the diagnostic does not name %s:\n%s", stages[0], out)
+	if stage := physicalPath(t, stages[0]); !strings.Contains(out, stage) {
+		t.Fatalf("the diagnostic does not name %s:\n%s", stage, out)
 	}
 }
 
