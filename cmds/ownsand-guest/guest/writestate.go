@@ -515,9 +515,18 @@ func (m *writeManager) removeStaging(e *writeEntry) error {
 			return err
 		}
 	}
-	if e.stageDir != nil && m.removeFile == nil {
-		return e.removePinnedStaging()
+	switch {
+	case m.removeFile != nil:
+		return m.removeStagingName(e, m.removeFile)
+	case e.stageDir != nil:
+		return m.removePinnedStaging(e)
+	default:
+		return m.removeStagingByPath(e)
 	}
+}
+
+// removeStagingName checks the staging path and then removes it with remove.
+func (m *writeManager) removeStagingName(e *writeEntry, remove func(string) error) error {
 	if e.identity != nil {
 		current, err := identityOfPath(e.tmp)
 		switch {
@@ -529,10 +538,6 @@ func (m *writeManager) removeStaging(e *writeEntry) error {
 			m.logger.Warn("keep replaced file at the write staging path", "write_id", e.id)
 			return nil
 		}
-	}
-	remove := m.removeFile
-	if remove == nil {
-		remove = os.Remove
 	}
 	if err := remove(e.tmp); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err

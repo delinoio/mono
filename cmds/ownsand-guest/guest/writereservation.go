@@ -14,6 +14,9 @@ const (
 	reservationPrefix = ".ownsand-reserve-"
 	writeSeedName     = "file"
 	writePublishName  = "publish"
+	// writeRetirePrefix starts the private name of a staging entry that the
+	// Unix cleanup moved out of the destination directory to verify it.
+	writeRetirePrefix = "retire-"
 )
 
 type writeReservation struct {
@@ -218,6 +221,9 @@ func (e *writeEntry) removeReservation() error {
 				return err
 			}
 		}
+		if err := removeRetiredStaging(r.Dir, *e.identity); err != nil {
+			return err
+		}
 		owned, err = checkWriteIdentity(seed, *e.identity)
 	} else {
 		// The initial intent only authorizes cleanup inside the verified,
@@ -246,6 +252,34 @@ func (e *writeEntry) removeReservation() error {
 	if len(items) == 0 {
 		if err := os.Remove(r.Dir); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
+		}
+	}
+	return nil
+}
+
+// removeRetiredStaging removes the staging link that an interrupted cleanup
+// left under a private name in dir. Another file under such a name stays.
+func removeRetiredStaging(dir string, identity fileIdentity) error {
+	items, err := os.ReadDir(dir)
+	if isAbsentError(err) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, item := range items {
+		if !strings.HasPrefix(item.Name(), writeRetirePrefix) {
+			continue
+		}
+		path := siblingPath(dir, item.Name())
+		owned, err := checkWriteIdentity(path, identity)
+		if err != nil {
+			return err
+		}
+		if owned {
+			if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
 		}
 	}
 	return nil

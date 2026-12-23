@@ -4,7 +4,10 @@
 
 package guest
 
-import "errors"
+import (
+	"errors"
+	"os"
+)
 
 // pinStagingDir does nothing on this platform. An open directory handle
 // would block the rename of the destination directory, which the helper does
@@ -12,4 +15,8 @@ import "errors"
 func (m *writeManager) pinStagingDir(*writeEntry, string) {}
 
 // removePinnedStaging is unreachable here because no directory is pinned.
-func (e *writeEntry) removePinnedStaging() error { return errors.ErrUnsupported }
+func (m *writeManager) removePinnedStaging(*writeEntry) error { return errors.ErrUnsupported }
+
+func (m *writeManager) removeStagingByPath(e *writeEntry) error {
+	return m.removeStagingName(e, os.Remove)
+}
