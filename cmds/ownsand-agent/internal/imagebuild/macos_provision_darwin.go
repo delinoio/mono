@@ -76,16 +76,24 @@ var macOSProvisionCommands = [][]string{
 // runTool runs a host tool and returns its standard output.
 var runTool hostRunner = runHostTool
 
+// plutilPath is the host tool that converts a property list to JSON. Tests
+// replace it with a stand-in converter.
+var plutilPath = "/usr/bin/plutil"
+
 // plistJSON runs a tool that prints a property list and decodes it as JSON.
 func plistJSON(ctx context.Context, v any, name string, args ...string) error {
 	out, err := runTool(ctx, name, args...)
 	if err != nil {
 		return err
 	}
-	cmd := exec.CommandContext(ctx, "/usr/bin/plutil", "-convert", "json", "-o", "-", "-")
+	cmd := exec.CommandContext(ctx, plutilPath, "-convert", "json", "-o", "-", "-")
 	cmd.Stdin = bytes.NewReader(out)
 	js, err := cmd.Output()
 	if err != nil {
+		// A converter that the ending context killed reports only the signal.
+		if ctxErr := ctx.Err(); ctxErr != nil && !errors.Is(err, ctxErr) {
+			err = fmt.Errorf("%w: %w", ctxErr, err)
+		}
 		return fmt.Errorf("plutil: %w", err)
 	}
 	return json.Unmarshal(js, v)
