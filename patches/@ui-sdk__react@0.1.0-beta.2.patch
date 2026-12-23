@@ -90,3 +90,111 @@ index 22d55454041a9f237977e4b704d92ef10142ad65..70b59921892251d52d4068d3e0fa2ac6
  }
  function MenuGroupLabel({ render, ...props }) {
    const menu = useMenu();
+diff --git a/dist/popover.js b/dist/popover.js
+index 5a67a7c3ff8b2a309bfd60d4ea5da4801d5acf29..b0459d6def9e86b8b1788d9df4f44c55474fe210 100644
+--- a/dist/popover.js
++++ b/dist/popover.js
+@@ -32,10 +32,90 @@ var parts = createParts(popover, {
+ });
+ var ContainerContext = React.createContext(void 0);
+ var TriggerContext = React.createContext(null);
++// Workaround: the core names and describes a popover by its parts only once
++// those bind in the browser. These read them from the element tree, so the
++// server markup references them too (see `declaredContentAttrs` in the core
++// `popover.js`). The search enters host elements, fragments, arrays and the
++// components marked as rendering their children: any other component can drop
++// its children, so a part inside one is bound after hydration, as before, unless
++// the component is marked as that part. Remove it, and the markers, when UI SDK
++// binds these in server markup itself.
++var triggerMarker = /* @__PURE__ */ Symbol.for("ui-sdk.popover-trigger");
++var contentMarker = /* @__PURE__ */ Symbol.for("ui-sdk.popover-content");
++var titleMarker = /* @__PURE__ */ Symbol.for("ui-sdk.popover-title");
++var descriptionMarker = /* @__PURE__ */ Symbol.for("ui-sdk.popover-description");
++var childrenMarker = /* @__PURE__ */ Symbol.for("ui-sdk.renders-children");
++var TriggerDeclaredContext = React.createContext({});
++var isTrigger = (element) => element.type === PopoverTrigger || !!element.type[triggerMarker];
++var isTitle = (element) => element.type === PopoverTitle || !!element.type[titleMarker];
++var isDescription = (element) => element.type === PopoverDescription || !!element.type[descriptionMarker];
++var entered = (element) => typeof element.type === "string" || element.type === React.Fragment || !!element.type[childrenMarker];
++function declaredElement(node, matches) {
++  if (Array.isArray(node)) {
++    for (const child of node) {
++      const found = declaredElement(child, matches);
++      if (found) {
++        return found;
++      }
++    }
++    return;
++  }
++  if (!React.isValidElement(node)) {
++    return;
++  }
++  if (matches(node)) {
++    return node;
++  }
++  if (entered(node)) {
++    return declaredElement(node.props.children, matches);
++  }
++}
++// The trigger of this popover in `node`, `null` when `node` can hold none, or
++// `undefined` when something in it could render one. A trigger in the tree counts
++// even with a `controller`: the server renders it as a part of this popover.
++function declaredTriggerIn(node) {
++  if (Array.isArray(node)) {
++    let result = null;
++    for (const child of node) {
++      const found = declaredTriggerIn(child);
++      if (found) {
++        return found;
++      }
++      if (found === void 0) {
++        result = void 0;
++      }
++    }
++    return result;
++  }
++  if (!React.isValidElement(node)) {
++    // Portals, iterables and render functions can hold one.
++    return node && (typeof node === "object" || typeof node === "function") ? void 0 : null;
++  }
++  if (isTrigger(node)) {
++    return node;
++  }
++  if (node.type === PopoverContent || node.type[contentMarker]) {
++    return declaredElement(node.props.children, isTrigger) ?? null;
++  }
++  return entered(node) ? declaredTriggerIn(node.props.children) : void 0;
++}
++// The id of a declared element that the caller gave, or `true` for a made one.
++function declaredIdOf(element) {
++  if (!element) {
++    return false;
++  }
++  const { render, id } = element.props;
++  const own = (React.isValidElement(render) ? render.props.id : void 0) ?? id;
++  return typeof own === "string" && own ? own : true;
++}
+ function Popover({ children, container, ...options }) {
+   const handle = usePrimitive(popover, options);
+   useControllerEntry(options.controller, handle);
+-  return /* @__PURE__ */ jsx(HandleScope, { handle, children: /* @__PURE__ */ jsx(ContainerContext.Provider, { value: container, children }) });
++  const trigger = declaredTriggerIn(children);
++  const declaredTrigger = declaredIdOf(trigger);
++  const triggerless = trigger === null;
++  const declared = React.useMemo(() => ({ declaredTrigger, triggerless }), [declaredTrigger, triggerless]);
++  return /* @__PURE__ */ jsx(HandleScope, { handle, children: /* @__PURE__ */ jsx(ContainerContext.Provider, { value: container, children: /* @__PURE__ */ jsx(TriggerDeclaredContext.Provider, { value: declared, children }) }) });
+ }
+ function PopoverTrigger({
+   controller,
+@@ -99,7 +179,10 @@ function PopoverContent({
+     anchor,
+     initialFocus,
+     finalFocus,
+-    keepMounted
++    keepMounted,
++    ...React.useContext(TriggerDeclaredContext),
++    declaredTitle: declaredIdOf(declaredElement(props.children, isTitle)),
++    declaredDescription: declaredIdOf(declaredElement(props.children, isDescription))
+   };
+   const handle = useHandle(popover);
+   const partProps = {

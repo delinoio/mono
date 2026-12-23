@@ -115,6 +115,13 @@ export function KeepFocusOnOpen({ children }: { children?: React.ReactNode }) {
   );
 }
 
+// Workaround: the UI SDK patch looks for popover parts through this component
+// only when it says it renders its children. Scope: `initialFocus="none"`
+// popovers. Remove it with the popover part of that patch.
+Object.assign(KeepFocusOnOpen, {
+  [Symbol.for("ui-sdk.renders-children")]: true,
+});
+
 // Match the SDK's fallback candidates, including controls with a positive
 // tabindex. Initial focus uses DOM order, unlike sequential keyboard focus.
 const tabbableSelector = [

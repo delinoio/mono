@@ -199,6 +199,63 @@ index c56b3e6ecc52a7078c4708b6256398ff0c0a2e77..75cded7d790caf12bd1b841310cac3da
      ...options.open === void 0 ? {} : { open: options.open }
    }),
    api: (context) => {
+diff --git a/dist/components/popover/popover.js b/dist/components/popover/popover.js
+index 2006e2268a033e10935d0b6282b31dcdb3bfdaf0..5f3941b54b51fc767f0cc5708ca3036fc29af357 100644
+--- a/dist/components/popover/popover.js
++++ b/dist/components/popover/popover.js
+@@ -45,6 +45,33 @@ function popoverApiBody(context) {
+   };
+ }
+ var popoverApi = popoverApiBody;
++// Workaround: the title and description register from their DOM bindings, which
++// never run during server rendering, so the server markup named the popover by
++// its trigger, or by a missing one, and never described it. The React adapter
++// reads the parts from the element tree and passes what it found:
++// `declaredTitle`, `declaredDescription` and `declaredTrigger` (`true`, or the
++// caller id of that element), and `triggerless` when the tree can hold no
++// trigger of this popover. Scope: popover content. Remove it, with the adapter
++// search and markers, when UI SDK binds these in server markup itself.
++var declaredId = (declared, made) => typeof declared === "string" ? declared : declared ? made : void 0;
++function declaredContentAttrs(state, id, props) {
++  const result = {};
++  if (state.titled !== true) {
++    const title = declaredId(props.declaredTitle, `${id}-title`);
++    if (title) {
++      result["aria-labelledby"] = title;
++    } else if (state.titled === null && typeof props.declaredTrigger === "string") {
++      result["aria-labelledby"] = props.declaredTrigger;
++    } else if (props.triggerless && state.trigger === null) {
++      // No trigger bound, and none can: the made trigger id would dangle.
++      result["aria-labelledby"] = void 0;
++    }
++  }
++  if (!state.described && props.declaredDescription) {
++    result["aria-describedby"] = declaredId(props.declaredDescription, `${id}-description`);
++  }
++  return result;
++}
+ var popoverPrimitive = /* @__PURE__ */ definePrimitive({
+   name: "popover",
+   options: {
+@@ -124,6 +151,18 @@ var popoverPrimitive = /* @__PURE__ */ definePrimitive({
+       // `"pointer"` modal, and presents as a popover or a sheet.
+       content: slot({
+         ...content,
++        // Private: set by the React adapter, see `declaredContentAttrs`.
++        props: {
++          ...content.props,
++          declaredTitle: "value",
++          declaredDescription: "value",
++          declaredTrigger: "value",
++          triggerless: "boolean"
++        },
++        attrs: (state, part) => ({
++          ...content.attrs(state, part),
++          ...declaredContentAttrs(state, part.id, part.props)
++        }),
+         state: (state) => ({
+           open: state.open,
+           modal: state.modal,
 diff --git a/dist/components/radio/radio-api.js b/dist/components/radio/radio-api.js
 index 953cda6467abdfbd54fb958309570509db1440be..eead262a4a41609b22edde0d7d89fcf9c8d2995d 100644
 --- a/dist/components/radio/radio-api.js
