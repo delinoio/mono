@@ -20,6 +20,8 @@
 // Infisical access (for example an external contributor's) keeps working.
 // When the configuration exists, injection is required: a missing CLI, a
 // missing login or a failed fetch stops startup and the command does not run.
+// The fetch never receives the `INFISICAL_*` or `TOKEN` variables of the
+// shell, so the linked project and the CLI login apply; see exportEnvironment.
 //
 // Why `export` and not `infisical run`: `infisical run` keeps running as the
 // parent of the command and forwards every signal that it receives to it. In a
@@ -227,18 +229,30 @@ function nameKey(name, platform) {
   return platform === "win32" ? name.toUpperCase() : name;
 }
 
-// Environment of the fetch: the inherited environment without the CLI
-// logging variables. The development command still receives them. On win32
-// the variables match without regard to case, because Windows treats `Log_Level`
-// as `LOG_LEVEL`; elsewhere only the uppercase spellings are removed.
+// Variables that select the CLI's project, account or instance: the
+// `INFISICAL_*` variables and the legacy `TOKEN`. The CLI prefers them over the
+// project configuration and the user's login. Turbo strict mode removes them
+// from task environments, so a direct package launch removes them too, and both
+// launches resolve the linked project.
+const CliSelectorPrefix = "INFISICAL_";
+const CliTokenVariable = "TOKEN";
+
+// Environment of the CLI (the fetch and the root login check): the inherited
+// environment without the CLI logging and selector variables. The development
+// command still receives them. On win32 the variables match without regard to
+// case, because Windows treats `Log_Level` as `LOG_LEVEL`; elsewhere only the
+// uppercase spellings are removed.
 export function exportEnvironment(env, platform = process.platform) {
-  const logging = new Set(
-    CliLoggingVariables.map((name) => nameKey(name, platform)),
+  const removed = new Set(
+    [...CliLoggingVariables, CliTokenVariable].map((name) =>
+      nameKey(name, platform),
+    ),
   );
   return Object.fromEntries(
-    Object.entries(env).filter(
-      ([name]) => !logging.has(nameKey(name, platform)),
-    ),
+    Object.entries(env).filter(([name]) => {
+      const key = nameKey(name, platform);
+      return !removed.has(key) && !key.startsWith(CliSelectorPrefix);
+    }),
   );
 }
 
