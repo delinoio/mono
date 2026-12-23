@@ -152,6 +152,68 @@ func TestFinishConfirmedRemovalWaitsForEnrollmentLock(t *testing.T) {
 	unlock()
 }
 
+// The final cleanup checks the confirmed record again after the lock wait, so
+// an enrollment that replaces the record while the cleanup waits keeps its
+// identity and agent record.
+func TestFinishConfirmedRemovalRechecksRecordAfterLockWait(t *testing.T) {
+	st, dir := confirmedRemovalFixture(t)
+	unlock, err := st.LockEnrollment(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Release the holder on a fatal assertion too. unlock is idempotent, so the
+	// explicit release below stays valid.
+	defer unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	busy := make(chan struct{})
+	ctx = WithEnrollmentLockBusyObserver(ctx, func() { close(busy) })
+	type result struct {
+		finished bool
+		err      error
+	}
+	done := make(chan result, 1)
+	go func() {
+		finished, err := st.FinishConfirmedRemoval(ctx)
+		done <- result{finished, err}
+	}()
+
+	// The observer runs after the finalizer read the confirmed record and found
+	// the lock busy.
+	select {
+	case <-busy:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the finalizer did not report the busy enrollment lock")
+	}
+	// An enrollment replaces the confirmed record while it holds the lock.
+	if _, err := st.UpdateAgent(func(a *AgentState) error {
+		a.Removal = RemovalRecord{}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	unlock()
+
+	select {
+	case got := <-done:
+		if got.err != nil || got.finished {
+			t.Fatalf("FinishConfirmedRemoval after the replacement = %v, %v; want no work", got.finished, got.err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the finalizer did not return after the lock release")
+	}
+	for _, name := range []string{IdentityFile, AgentFile, "agent.log"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Errorf("%s was deleted after the record was replaced: %v", name, err)
+		}
+	}
+	state, err := st.LoadAgent()
+	if err != nil || state.Removal.Confirmed {
+		t.Fatalf("agent record after the finalizer: %+v, %v", state, err)
+	}
+}
+
 // Standalone reset keeps its best-effort deletion of every entry, including
 // agent.json, when one entry fails, and reports the failure.
 func TestResetDeletesConfirmedRecordWhenAnotherEntryFails(t *testing.T) {
