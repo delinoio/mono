@@ -256,13 +256,20 @@ export class ChatGPT {
   }
 
   async token(form) {
-    return (
-      await this.request(`${ISSUER}/api/accounts/oauth/token`, {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({ ...form, resource: RESOURCE }),
-      })
-    ).json();
+    const response = await this.request(`${ISSUER}/api/accounts/oauth/token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ ...form, resource: RESOURCE }),
+    });
+    try {
+      return await response.json();
+    } catch {
+      // Drop the read or decode error: it can quote the reply, which carries
+      // credentials, and the CLI logs the message.
+      throw new Error(
+        "ChatGPT returned an unreadable token response. Retry the command.",
+      );
+    }
   }
 
   async applyTokens(profile, tokens, nonce) {

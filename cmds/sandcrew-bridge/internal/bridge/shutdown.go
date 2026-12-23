@@ -117,8 +117,18 @@ func (b *Bridge) stopAndWait() bool {
 	return b.stopWaited
 }
 
-// canceledByStop reports whether err is the cancellation of a call that a
-// bridge stop (the cancellation of the Run context) caused.
+// stopCaused reports whether err is the failure of a call that the end of ctx
+// caused. ctx is the Run context: it ends with context.Canceled for a signal
+// or a cancellation by the caller, and with context.DeadlineExceeded for a
+// deadline of the caller. The bridge's own call deadlines belong to a child
+// context, so ctx has no error for them.
+func stopCaused(ctx context.Context, err error) bool {
+	stopErr := ctx.Err()
+	return stopErr != nil && errors.Is(err, stopErr)
+}
+
+// canceledByStop reports whether err is the end of a call that a bridge stop
+// (the end of the Run context) caused.
 func (b *Bridge) canceledByStop(err error) bool {
-	return errors.Is(err, context.Canceled) && b.ctx.Err() == context.Canceled
+	return stopCaused(b.ctx, err)
 }

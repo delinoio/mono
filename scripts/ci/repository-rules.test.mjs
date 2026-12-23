@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 import { isolateGitEnvironment } from "./git-fixture-env.mjs";
 import {
   cargoWorkspaceMembers,
+  checkCargoWorkspace,
   checkNonEnglishComments,
   goImports,
   LfsThresholdBytes,
@@ -176,6 +177,96 @@ test("large files need a Git LFS attribute", (t) => {
   );
 });
 
+test("large files need an exact-path Git LFS attribute", (t) => {
+  const big = "x".repeat(LfsThresholdBytes);
+  const lfs = "filter=lfs diff=lfs merge=lfs -text";
+  const reported = (files) =>
+    rulesOf(fixture(t, files))
+      .filter((rule) => rule.startsWith(RuleKind.LargeFileWithoutLfs))
+      .map((rule) => rule.slice(rule.indexOf(" ") + 1))
+      .sort();
+
+  const assets = { "apps/demo/a.dat": big, "apps/demo/b.dat": big };
+  assert.deepEqual(
+    reported({ ...assets, ".gitattributes": `*.dat ${lfs}\n` }),
+    ["apps/demo/a.dat", "apps/demo/b.dat"],
+  );
+  assert.deepEqual(
+    reported({
+      ...assets,
+      ".gitattributes": `*.dat ${lfs}\napps/demo/a.dat ${lfs}\n`,
+    }),
+    ["apps/demo/b.dat"],
+  );
+  // A comment, a line without the filter and a pattern that names another
+  // directory are no exact-path entry.
+  assert.deepEqual(
+    reported({
+      "apps/demo/#a.dat": big,
+      "apps/demo/b.dat": big,
+      "apps/demo/sub/c.dat": big,
+      ".gitattributes": `*.dat ${lfs}\n#a.dat ${lfs}\napps/demo/b.dat -text\n`,
+      "apps/.gitattributes": `c.dat ${lfs}\n`,
+      "apps/demo/.gitattributes": `#a.dat ${lfs}\n`,
+    }),
+    ["apps/demo/#a.dat", "apps/demo/b.dat", "apps/demo/sub/c.dat"],
+  );
+  // The exact-path entry must also be the effective attribute.
+  assert.deepEqual(
+    reported({
+      "apps/demo/a.dat": big,
+      ".gitattributes": `apps/demo/a.dat ${lfs}\n*.dat -filter\n`,
+    }),
+    ["apps/demo/a.dat"],
+  );
+  // The forms that `git lfs track --filename` writes, a quoted pattern, a
+  // nested file and CRLF line endings are exact-path entries.
+  assert.deepEqual(
+    reported({
+      "root.dat": big,
+      "apps/demo/a b[1].dat": big,
+      "apps/demo/#h.dat": big,
+      "apps/demo/c d.dat": big,
+      "apps/demo/é.dat": big,
+      "apps/demo/nested.dat": big,
+      ".gitattributes": [
+        `root.dat ${lfs}`,
+        `apps/demo/a[[:space:]]b\\[1\\].dat ${lfs}`,
+        `"apps/demo/c d.dat" ${lfs}`,
+        `"apps/demo/\\303\\251.dat" ${lfs}`,
+        "",
+      ].join("\r\n"),
+      "apps/demo/.gitattributes": `  \\#h.dat ${lfs}\n/nested.dat ${lfs}\n`,
+    }),
+    [],
+  );
+});
+
+test("files below the Git LFS threshold need no attribute", (t) => {
+  const root = fixture(t, {
+    "apps/demo/small.dat": "x".repeat(LfsThresholdBytes - 1),
+  });
+  assert.deepEqual(rulesOf(root), []);
+});
+
+test("an exact-path Git LFS entry follows the tracked and untracked modes", (t) => {
+  const root = fixture(t, {
+    ".gitattributes": "*.dat filter=lfs diff=lfs merge=lfs -text\n",
+  });
+  writeFileSync(join(root, "apps/demo/a.dat"), "x".repeat(LfsThresholdBytes));
+  execFileSync("git", ["add", "-A"], { cwd: root, env: gitEnv });
+  writeFileSync(
+    join(root, "apps/demo/.gitattributes"),
+    "a.dat filter=lfs diff=lfs merge=lfs -text\n",
+  );
+  const largeFiles = (options) =>
+    verifyRepositoryRules(root, options)
+      .filter((problem) => problem.rule === RuleKind.LargeFileWithoutLfs)
+      .map((problem) => problem.path);
+  assert.deepEqual(largeFiles(), ["apps/demo/a.dat"]);
+  assert.deepEqual(largeFiles({ untracked: true }), []);
+});
+
 test("Cargo crates must be explicit root workspace members", (t) => {
   assert.deepEqual(
     cargoWorkspaceMembers(
@@ -195,6 +286,93 @@ test("Cargo crates must be explicit root workspace members", (t) => {
     `${RuleKind.CargoWorkspaceMember} crates/b/Cargo.toml`,
     `${RuleKind.CargoWorkspaceMember} crates/b/Cargo.toml`,
   ]);
+});
+
+// TOML comments and literal strings in the Cargo workspace check.
+
+// The paths that the Cargo check reports for a repository of these manifests.
+function reported(manifests) {
+  const files = Object.keys(manifests);
+  return checkCargoWorkspace({
+    files,
+    tracked: new Set(files),
+    read: (path) => manifests[path],
+  }).map(({ path }) => path);
+}
+
+const crate = '[package]\nname = "a"\n';
+
+test("comments in the members array are not TOML", () => {
+  for (const [members, expected] of [
+    ['"a",\n  # "b",', ["a"]],
+    ['"a", # a ]\n  "b",', ["a", "b"]],
+    ['"a", # "legacy"\n  "b",', ["a", "b"]],
+    ['"a", # it\'s \'c\'\n  "b",', ["a", "b"]],
+  ]) {
+    assert.deepEqual(
+      cargoWorkspaceMembers(`[workspace]\nmembers = [\n  ${members}\n]\n`),
+      expected,
+      members,
+    );
+  }
+});
+
+test("a commented member entry does not make its crate a member", () => {
+  assert.deepEqual(
+    reported({
+      "Cargo.toml":
+        '[workspace]\nmembers = [\n  "a",\n  # "b",\n  # "ghost",\n]\n',
+      "a/Cargo.toml": crate,
+      "b/Cargo.toml": crate,
+    }),
+    ["b/Cargo.toml"],
+  );
+});
+
+test("a commented header and literal strings keep explicit membership", () => {
+  assert.deepEqual(
+    reported({
+      "Cargo.toml": "[workspace] # root\nmembers = ['a', \"b\"] # all\n",
+      "a/Cargo.toml": crate,
+      "b/Cargo.toml": crate,
+    }),
+    [],
+  );
+});
+
+test("a commented header in a crate manifest is still a header", () => {
+  assert.deepEqual(
+    reported({
+      "Cargo.toml": '[workspace]\nmembers = ["a"]\n',
+      "a/Cargo.toml": `${crate}\n[workspace] # nested\n`,
+      "b/Cargo.toml": "[package] # unlisted\n",
+    }),
+    ["a/Cargo.toml", "b/Cargo.toml"],
+  );
+});
+
+test("a # inside a string does not start a comment", () => {
+  for (const value of [
+    '"C#"',
+    "'C#'",
+    '"a \\" # b"',
+    '"""\n# """ ',
+    "'''\n# ''' ",
+    '"""a """"',
+    "'''a ''''",
+  ]) {
+    assert.deepEqual(
+      cargoWorkspaceMembers(
+        `[workspace]\nx = [${value}, """y""", '''z''']\nmembers = ["a"]\n`,
+      ),
+      ["a"],
+      value,
+    );
+  }
+  assert.deepEqual(
+    cargoWorkspaceMembers("[workspace]\nmembers = [\"a#b\", 'c#d']\n"),
+    ["a#b", "c#d"],
+  );
 });
 
 test("docs must be catalogued, well named and register every component", (t) => {
@@ -268,6 +446,66 @@ test("Markdown links must resolve to a file and heading", (t) => {
     `${RuleKind.MarkdownLink} AGENTS.md`,
     `${RuleKind.MarkdownLink} AGENTS.md`,
   ]);
+});
+
+test("headings inside backtick and tilde code fences are not anchors", () => {
+  for (const [markdown, expected] of [
+    ["~~~md\n## In\n~~~\n## Out\n", ["out"]],
+    ["```md\n## In\n```\n## Out\n", ["out"]],
+    ["~~~~\n~~~\n## In\n~~~~~\n## Out\n", ["out"]],
+    ["````\n```\n## In\n````\n## Out\n", ["out"]],
+    ["~~~\n```\n~~~ x\n## In\n~~~\n## Out\n", ["out"]],
+    ["~~~ `a`\n## In\n~~~\n## Out\n", ["out"]],
+    ["  ~~~\n## In\n   ~~~  \n## Out\n", ["out"]],
+    ["~~~\n## In\n", []],
+    ["~~~\r\n## In\r\n~~~\r\n## Out\r\n", ["out"]],
+    ["```a``` b\n## Out\n", ["out"]],
+    ["- ~~~\n  x\n  ~~~\n## Out\n", ["out"]],
+    ['1. a\n\n    ~~~\n    <a name="in"></a>\n    ~~~\n## Out\n', ["out"]],
+    ["    ```\n## Out\n", ["out"]],
+    ['> ~~~\n> <a name="in"></a>\n> ~~~\n## Out\n', ["out"]],
+    ["> ~~~\n## Out\n", ["out"]],
+    ['~~~\n> ~~~\n<a name="in"></a>\n~~~\n## Out\n', ["out"]],
+    // An unclosed fence ends with its list item.
+    ["- ```\n  example\n\n## Out\n", ["out"]],
+    ["10. ~~~\n    x\n## Out\n", ["out"]],
+    ["- item\n\n  ```\n  code\n## Out\n", ["out"]],
+    ['- ~~~\n\n  <a name="in"></a>\n## Out\n', ["out"]],
+    ["- item\nlazy\n  ~~~\n## Out\n", ["out"]],
+    ["- - -\n  ~~~\n## In\n", []],
+    // An item without content ends at a blank line.
+    ["- \n\n  ~~~\n## In\n", []],
+    // A setext underline ends the paragraph before indented code.
+    ['Title\n-\n    <a name="in"></a>\n## Out\n', ["out"]],
+    // List items and blockquotes nest in either order.
+    ['- > ```html\n  > <a name="in"></a>\n  > ```\n## Out\n', ["out"]],
+    ['> - > ~~~\n>   > <a name="in"></a>\n## Out\n', ["out"]],
+    ['- a\n\n      <a name="in"></a>\n## Out\n', ["out"]],
+    // A fence-like line in raw HTML opens nothing.
+    ["<pre>\n~~~\n</pre>\n\n## Out\n", ["out"]],
+    ["<!--\n```\n## In\n```\n-->\n## Out\n", ["out"]],
+    ["- <!--\n  ~~~\n## Out\n", ["out"]],
+    ["<!-- a -->\n~~~\n## In\n~~~\n## Out\n", ["out"]],
+    ['<div>\n~~~\n<a name="kept"></a>\n\n## Out\n', ["out", "kept"]],
+    ["<x-y>\n~~~\n\n## Out\n", ["out"]],
+    ["text\n<x-y>\n~~~\n## In\n", []],
+  ]) {
+    assert.deepEqual([...markdownAnchors(markdown)], expected, markdown);
+  }
+});
+
+test("a heading link needs a heading outside tilde code fences", (t) => {
+  for (const [body, expected] of [
+    ["~~~md\n## Missing\n~~~\n", [`${RuleKind.MarkdownLink} AGENTS.md`]],
+    ["```md\n## Missing\n```\n", [`${RuleKind.MarkdownLink} AGENTS.md`]],
+    ["~~~md\n## Example\n~~~\n\n## Missing\n", []],
+  ]) {
+    const root = fixture(t, {
+      "AGENTS.md": "# Root\n\n[x](docs/README.md#missing)\n",
+      "docs/README.md": `${baseFiles["docs/README.md"]}\n${body}`,
+    });
+    assert.deepEqual(rulesOf(root), expected, body);
+  }
 });
 
 test("root-relative Markdown links resolve from the repository root", (t) => {
@@ -559,6 +797,25 @@ test("money fields are int64 micro-USD", (t) => {
     `${RuleKind.MoneyField} protos/delino/demo/v1/demo.proto:4`,
     `${RuleKind.MoneyField} protos/delino/demo/v1/demo.proto:5`,
     `${RuleKind.MoneyField} servers/api/schema.sql:3`,
+  ]);
+});
+
+test("SQL money columns with a string type are reported", (t) => {
+  const root = fixture(t, {
+    "servers/api/schema.sql":
+      "CREATE TABLE t (\n  a_usd_micros TEXT,\n  b_usd_micros varchar(20),\n  c_usd_micros character varying,\n  d_usd_micros CHAR(8),\n  e_usd_micros /* micro-USD */ text,\n  note TEXT, f_usd_micros BIGINT,\n  currency text DEFAULT 'usd'\n);\n",
+    "servers/api/queries.sql":
+      "-- total_usd text is prose, not a column.\n/* total_usd text\n   total_usd numeric */\nSELECT sum(amount_usd_micros)::text, CAST(fee_usd_micros AS text) FROM t;\nSELECT '--', g_usd_micros text;\n",
+    "docs/project-demo.md":
+      "# Demo\n\n`apps/demo/`, `internal/util/`, `servers/api/`.\n",
+  });
+  assert.deepEqual(rulesOf(root).sort(), [
+    `${RuleKind.MoneyField} servers/api/queries.sql:5`,
+    `${RuleKind.MoneyField} servers/api/schema.sql:2`,
+    `${RuleKind.MoneyField} servers/api/schema.sql:3`,
+    `${RuleKind.MoneyField} servers/api/schema.sql:4`,
+    `${RuleKind.MoneyField} servers/api/schema.sql:5`,
+    `${RuleKind.MoneyField} servers/api/schema.sql:6`,
   ]);
 });
 

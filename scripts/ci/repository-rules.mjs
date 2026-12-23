@@ -326,6 +326,90 @@ export function checkTrackedDist(repo) {
     );
 }
 
+// One character of a `.gitattributes` pattern. Git LFS writes a space as
+// `[[:space:]]` and escapes glob characters and `\` with a backslash.
+const AttributePatternToken = /(\[\[:space:\]\])|\\([\s\S])|([*?[])|([\s\S])/gu;
+
+// Single-character escapes of a C-style quoted `.gitattributes` pattern.
+const CEscapes = Object.freeze({
+  a: "\x07",
+  b: "\b",
+  f: "\f",
+  n: "\n",
+  r: "\r",
+  t: "\t",
+  v: "\v",
+  '"': '"',
+  "\\": "\\",
+});
+
+// The text of a quoted pattern. Git writes other bytes as octal escapes of
+// their UTF-8 encoding.
+function unquotePattern(text) {
+  return text.replace(/((?:\\[0-7]{3})+)|\\(.)/g, (match, octal, escaped) =>
+    octal
+      ? Buffer.from(
+          octal
+            .split("\\")
+            .slice(1)
+            .map((byte) => Number.parseInt(byte, 8)),
+        ).toString("utf8")
+      : (CEscapes[escaped] ?? match),
+  );
+}
+
+// Whether the pattern names the path `relative` without a wildcard. A leading
+// `/` only anchors the pattern to the directory of its file.
+function namesPath(pattern, relative) {
+  const tokens = [
+    ...pattern.replace(/^\//, "").matchAll(AttributePatternToken),
+  ];
+  const characters = [...relative];
+  return (
+    tokens.length === characters.length &&
+    tokens.every(([, space, escaped, wildcard, literal], index) =>
+      space
+        ? /[ \t\n\v\f\r]/.test(characters[index])
+        : !wildcard && (escaped ?? literal) === characters[index],
+    )
+  );
+}
+
+// Whether a `.gitattributes` line of the repository names `path` itself and
+// sets `filter=lfs`. `git check-attr` does not say which pattern matched, so a
+// wildcard line and an exact-path line give it the same result.
+function hasExactLfsEntry(repo, path) {
+  const segments = path.split("/");
+  return segments.some((_, depth) => {
+    const directory = segments
+      .slice(0, depth)
+      .map((segment) => `${segment}/`)
+      .join("");
+    const file = `${directory}.gitattributes`;
+    // Git does not follow a `.gitattributes` symbolic link.
+    if (!repo.tracked.has(file)) return false;
+    if (!lstatSync(join(repo.root, file)).isFile()) return false;
+    return repo
+      .read(file)
+      .replace(/^\uFEFF/, "")
+      .split("\n")
+      .some((line) => {
+        const text = line.replace(/^[ \t\r]+/, "");
+        if (text.startsWith("#")) return false;
+        const quoted = /^"((?:\\.|[^"\\])*)"(.*)/s.exec(text);
+        const [, pattern, attributes] =
+          quoted ?? /^([^ \t\r]*)(.*)/s.exec(text);
+        return (
+          attributes.split(/[ \t\r]+/).includes("filter=lfs") &&
+          namesPath(
+            quoted ? unquotePattern(pattern) : pattern,
+            path.slice(directory.length),
+          )
+        );
+      });
+  });
+}
+
 export function checkLargeFiles(repo) {
   const large = repo.files.filter((path) => {
     try {
@@ -337,7 +421,7 @@ export function checkLargeFiles(repo) {
   });
   const lfs = repo.lfsFiles(large);
   return large
-    .filter((path) => !lfs.has(path))
+    .filter((path) => !lfs.has(path) || !hasExactLfsEntry(repo, path))
     .map((path) =>
       problem(
         RuleKind.LargeFileWithoutLfs,
@@ -465,12 +549,168 @@ export function markdownLinks(text) {
     .filter((target) => !/^[a-z][a-z0-9+.-]*:/i.test(target));
 }
 
+const blockquoteMarker = /^ {0,3}> ?/;
+// A list marker with the spaces up to its content.
+const listMarker = /^ {0,3}(?:[-+*]|(\d{1,9})[.)])(?: +|$)/;
+const thematicBreak = /^ {0,3}([-*_])(?: *\1){2,} *$/;
+// A backtick after three backticks makes the line a code span instead.
+const fenceOpener = /^ {0,3}(`{3,}(?=[^`]*$)|~{3,})/;
+const atxHeading = /^ {0,3}#{1,6}(?: |$)/;
+const setextUnderline = /^ {0,3}(?:-+|=+) *$/;
+// The raw HTML blocks of CommonMark with the line that ends each. Without an
+// end pattern a blank line ends the block.
+const htmlBlocks = [
+  {
+    start: /^ {0,3}<(?:pre|script|style|textarea)(?:[ >]|$)/i,
+    end: /<\/(?:pre|script|style|textarea)>/i,
+  },
+  { start: /^ {0,3}<!--/, end: /-->/ },
+  { start: /^ {0,3}<\?/, end: /\?>/ },
+  { start: /^ {0,3}<![a-z]/i, end: />/ },
+  { start: /^ {0,3}<!\[CDATA\[/, end: /\]\]>/ },
+  {
+    start:
+      /^ {0,3}<\/?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul)(?: |\/?>|$)/i,
+  },
+];
+// A line with one other complete tag also starts a block, but it cannot
+// interrupt a paragraph.
+const htmlTagLine = {
+  start:
+    /^ {0,3}(?:<(?!(?:pre|script|style|textarea)[ />])[a-z][a-z0-9-]*(?: +[a-z_:][\w.:-]*(?: *= *(?:[^ "'=<>`]+|'[^']*'|"[^"]*"))?)* *\/?>|<\/[a-z][a-z0-9-]* *>) *$/i,
+};
+// The lines that end a paragraph instead of continuing it.
+const blockStarts = [
+  blockquoteMarker,
+  listMarker,
+  thematicBreak,
+  fenceOpener,
+  atxHeading,
+  ...htmlBlocks.map((block) => block.start),
+];
+
+// Removes fenced and indented code blocks, and indents raw HTML lines so that
+// they keep their anchors but define no heading. A closing fence repeats the
+// opening character at least as often. A fenced block without one runs to the
+// end of its list item or blockquote, and otherwise of the document. Only as
+// much of the CommonMark block structure is tracked as decides those
+// boundaries.
+function stripLiteralBlocks(text) {
+  const kept = [];
+  // The open containers, outermost first: 0 for a blockquote, otherwise the
+  // content column of a list item.
+  const containers = [];
+  let fence = null;
+  let html = null;
+  let paragraph = false;
+  // Whether the innermost list item has no content yet.
+  let emptyItem = false;
+  for (const line of text.split(/\r?\n/)) {
+    // Tabs advance to the next multiple of four columns.
+    let rest = line.replace(/([^\t]*)\t/g, (_, before) =>
+      before.padEnd(before.length + 4 - (before.length % 4)),
+    );
+    // Such an item ends at a blank line.
+    if (emptyItem && rest.trim() === "") containers.pop();
+    emptyItem = false;
+    let matched = 0;
+    for (const column of containers) {
+      if (column === 0) {
+        const marker = blockquoteMarker.exec(rest);
+        if (!marker) break;
+        rest = rest.slice(marker[0].length);
+      } else {
+        if (rest.trim() !== "" && rest.search(/\S/) < column) break;
+        rest = rest.slice(column);
+      }
+      matched += 1;
+    }
+    if (matched < containers.length) {
+      // A plain line continues the paragraph of a container without its
+      // marker or indentation.
+      if (
+        paragraph &&
+        rest.trim() !== "" &&
+        !blockStarts.some((pattern) => pattern.test(rest))
+      ) {
+        kept.push(line);
+        continue;
+      }
+      containers.length = matched;
+      fence = null;
+      html = null;
+      paragraph = false;
+    }
+    if (fence) {
+      const close = /^ {0,3}(`{3,}|~{3,}) *$/.exec(rest)?.[1];
+      if (close?.startsWith(fence)) fence = null;
+      continue;
+    }
+    if (html) {
+      // A fence-like line in raw HTML opens nothing.
+      if (html.end ? html.end.test(rest) : rest.trim() === "") html = null;
+      kept.push(` ${line}`);
+      continue;
+    }
+    // Containers that start on this line, in any order of nesting.
+    for (;;) {
+      const quote = blockquoteMarker.exec(rest);
+      if (quote) {
+        containers.push(0);
+        rest = rest.slice(quote[0].length);
+      } else {
+        const item = !thematicBreak.test(rest) && listMarker.exec(rest);
+        if (!item) break;
+        const [prefix, number] = item;
+        const empty = prefix.length === rest.length;
+        // Neither an empty item nor a list from another number than 1 can
+        // interrupt a paragraph.
+        if (paragraph && (empty || (number && Number(number) !== 1))) break;
+        // After five or more spaces the content is indented code, which
+        // starts one column after the marker.
+        const markerEnd = prefix.trimEnd().length;
+        const column =
+          empty || prefix.length - markerEnd > 4
+            ? markerEnd + 1
+            : prefix.length;
+        containers.push(column);
+        rest = rest.slice(column);
+        emptyItem = empty;
+      }
+      paragraph = false;
+    }
+    const opener = fenceOpener.exec(rest)?.[1];
+    if (opener) {
+      fence = opener;
+      paragraph = false;
+      continue;
+    }
+    if (!paragraph && /^ {4}/.test(rest) && rest.trim() !== "") continue;
+    const block =
+      htmlBlocks.find(({ start }) => start.test(rest)) ??
+      (!paragraph && htmlTagLine.start.test(rest) ? htmlTagLine : null);
+    if (block) {
+      html = block.end?.test(rest) ? null : block;
+      paragraph = false;
+      kept.push(line);
+      continue;
+    }
+    paragraph =
+      rest.trim() !== "" &&
+      !(paragraph && setextUnderline.test(rest)) &&
+      !atxHeading.test(rest) &&
+      !thematicBreak.test(rest);
+    kept.push(line);
+  }
+  return kept.join("\n");
+}
+
 // GitHub heading anchors plus explicit HTML anchors of a document.
 export function markdownAnchors(text) {
   const anchors = new Set();
   // Every taken heading anchor, with the last number tried for it as a base.
   const counts = new Map();
-  const body = text.replace(/```[\s\S]*?```/g, "");
+  const body = stripLiteralBlocks(text);
   for (const match of body.matchAll(/^#{1,6}\s+(.*?)\s*#*\s*$/gm)) {
     const slug = match[1]
       .trim()
@@ -990,16 +1230,30 @@ export function checkNonEnglishComments(repo) {
   return problems;
 }
 
+// A quoted literal or identifier, or a comment. Matching both in one pass keeps
+// a `--` inside quotes from starting a comment.
+const SqlQuotedOrCommentPattern =
+  /('[^']*'|"[^"]*")|--[^\n]*|\/\*[\s\S]*?\*\//g;
+
+// The SQL text with its comments blanked. Line numbers stay the same.
+function withoutSqlComments(text) {
+  return text.replace(
+    SqlQuotedOrCommentPattern,
+    (match, quoted) => quoted ?? match.replace(/[^\n]/g, " "),
+  );
+}
+
 // Money is integer micro-USD: protobuf fields and SQL columns whose name
 // contains `usd` must be 64-bit integers named `<name>_usd_micros`.
 export function checkMoneyFields(repo) {
   const problems = [];
   for (const path of repo.files) {
-    const lines =
-      path.endsWith(".proto") || path.endsWith(".sql")
-        ? repo.read(path).split("\n")
-        : null;
-    if (!lines) continue;
+    if (!path.endsWith(".proto") && !path.endsWith(".sql")) continue;
+    const text = repo.read(path);
+    // A SQL comment declares no column, but its prose can look like one.
+    const lines = (
+      path.endsWith(".sql") ? withoutSqlComments(text) : text
+    ).split("\n");
     lines.forEach((line, index) => {
       let name = null;
       let valid = false;
@@ -1024,7 +1278,7 @@ export function checkMoneyFields(repo) {
         }
       } else {
         const column =
-          /\b(\w*usd\w*)\s+(bigint|int8|integer|int4|int|smallint|numeric|decimal|real|double precision|float\d*|money)\b/i.exec(
+          /\b(\w*usd\w*)\s+(bigint|int8|integer|int4|int|smallint|numeric|decimal|real|double precision|float\d*|money|text|varchar|character|char)\b/i.exec(
             line,
           );
         if (column) {

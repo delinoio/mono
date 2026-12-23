@@ -83,6 +83,10 @@ type Runtime struct {
 	// results of a supervisor, such as a reaped supervisor whose helper exit
 	// is not confirmed.
 	launchHelper func(context.Context, *exec.Cmd, *slog.Logger) (helperProcess, helperEnd, error)
+	// recordSocketDir is a test seam: it is nil in production, which records
+	// the socket directory with recordSocketDir. A test replaces it to make the
+	// record write of Create fail.
+	recordSocketDir func(dir, socketDir string) error
 }
 
 // Options configures a process runtime.
@@ -533,10 +537,12 @@ func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM
 		return nil, err
 	}
 	v := &vm{id: spec.SandboxID, dir: dir, socket: socket, socketDir: socketDir, exited: make(chan struct{}), completed: make(chan struct{}), restore: restore, listProcesses: r.listProcesses}
-	if err := recordSocketDir(dir, socketDir); err != nil {
-		fsutil.RemoveAll(dir)
-		removeSocketDir(v)
-		return nil, err
+	record := recordSocketDir
+	if r.recordSocketDir != nil {
+		record = r.recordSocketDir
+	}
+	if err := record(dir, socketDir); err != nil {
+		return nil, r.discardUnrecorded(v, err)
 	}
 	// A restore that was canceled after the last copied entry, or while the
 	// socket was prepared, must not start a helper. Only a restore checks
@@ -701,6 +707,24 @@ func (r *Runtime) deleteAfterFailedStart(v *vm) {
 	if err := r.removeSandbox(v); err != nil {
 		r.logger.Error("process sandbox cleanup after a failed start failed", "sandbox_id", v.id, "error", err)
 	}
+}
+
+// discardUnrecorded removes the sandbox of a Create that could not record its
+// socket directory, and returns recordErr together with any cleanup error. No
+// helper has started. When the removal fails, the sandbox stays tracked so that
+// Delete can retry it: without the record, only this process knows the socket
+// directory.
+func (r *Runtime) discardUnrecorded(v *vm, recordErr error) error {
+	v.settle(helperNeverStarted, nil)
+	err := r.removeSandbox(v)
+	if err == nil {
+		return recordErr
+	}
+	r.mu.Lock()
+	r.vms[v.id] = v
+	r.mu.Unlock()
+	r.logger.Error("process sandbox cleanup after a failed socket directory record is incomplete; delete can be retried", "sandbox_id", v.id, "socket_dir", v.socketDir, "error", err)
+	return errors.Join(recordErr, fmt.Errorf("processrt: remove sandbox %s with socket directory %s: %w", v.id, v.socketDir, err))
 }
 
 // removeSocketDir removes the socket directory of a sandbox, if it has one.

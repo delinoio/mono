@@ -185,6 +185,28 @@ function isSequentiallyFocusable(element: HTMLElement) {
 }
 
 /**
+ * Report whether the element is inert. A browser applies `inert` through the
+ * flat tree, while `closest` follows DOM ancestors only, so walk from the
+ * assigned slot, else the parent element, else the host of the shadow root.
+ * Script cannot read the assigned slot of a closed shadow tree, so `inert`
+ * inside such a tree is not detected.
+ */
+function isInert(element: Element) {
+  let node: Element | null | undefined = element;
+  while (node) {
+    if (node.hasAttribute("inert")) {
+      return true;
+    }
+    node =
+      node.assignedSlot ??
+      node.parentElement ??
+      // Only a shadow root has a `host` among the possible parent nodes here.
+      (node.parentNode as ShadowRoot | null)?.host;
+  }
+  return false;
+}
+
+/**
  * Report whether the element can receive automatic focus. A panel can render
  * into another same-origin document, such as an iframe, whose elements are
  * instances of that window's constructors, not of the global ones. Resolve the
@@ -199,7 +221,7 @@ function isTabbable(element: Element): element is HTMLElement {
     !(element instanceof view.HTMLElement) ||
     !isSequentiallyFocusable(element) ||
     element.matches(":disabled") ||
-    element.closest("[inert]")
+    isInert(element)
   ) {
     return false;
   }

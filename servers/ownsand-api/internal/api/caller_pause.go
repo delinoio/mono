@@ -147,7 +147,7 @@ func (s *Service) settleCallerPause(ctx context.Context, conn *hub.Conn, command
 	if !uuidv7.Valid(commandID) || (entry == nil && !rejected) {
 		return false, nil
 	}
-	var matched bool
+	var matched, settled bool
 	var applied entryResult
 	var sandboxID string
 	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
@@ -178,14 +178,21 @@ func (s *Service) settleCallerPause(ctx context.Context, conn *hub.Conn, command
 		_, err = tx.Exec(ctx, `UPDATE sandboxes SET caller_pause_command_id = NULL,
 			paused_by_billing = paused_by_billing AND NOT $2 WHERE sandbox_id = $1`, sandboxID,
 			!rejected && entry.GetState() == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
+		settled = err == nil
 		return err
 	})
 	settlement.record(sandboxID, applied)
 	if err != nil {
 		return matched, err
 	}
-	if matched {
+	// An invalid state entry leaves the marker pending. Keep the record of an
+	// undispatched attempt then, so that billing can still retire it.
+	switch {
+	case settled:
 		s.undispatchedCallerPauses.forget(sandboxID, commandID)
+	case matched:
+		s.Logger.WarnContext(ctx, "caller_pause_result_unsettled", slog.String("sandbox_id", sandboxID),
+			slog.String("command_id", commandID), slog.String("device_id", conn.DeviceID))
 	}
 	return matched, nil
 }
