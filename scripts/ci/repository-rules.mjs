@@ -451,11 +451,51 @@ export function markdownLinks(text) {
     .filter((target) => !/^[a-z][a-z0-9+.-]*:/i.test(target));
 }
 
+// Removes fenced code blocks of backticks or tildes, also in list items and
+// blockquotes. A closing line repeats the opening character at least as often.
+// A block without one runs to the end of its blockquote or, when indented more
+// than three spaces, of its list item, and otherwise of the document.
+function stripFencedCode(text) {
+  const kept = [];
+  let fence = null;
+  for (const line of text.split(/\r?\n/)) {
+    const quote = /^(?: {0,3}>[ \t]?)*/.exec(line)[0];
+    const depth = quote.split(">").length - 1;
+    const rest = line.slice(quote.length);
+    if (fence) {
+      const indent = rest.length - rest.trimStart().length;
+      const containerEnded =
+        depth < fence.depth ||
+        (fence.indent > 3 && rest.trim() !== "" && indent < fence.indent);
+      if (!containerEnded) {
+        const close = /^[ \t]*(`{3,}|~{3,})[ \t]*$/.exec(rest)?.[1];
+        if (
+          depth === fence.depth &&
+          indent <= fence.indent + 3 &&
+          close?.startsWith(fence.marker)
+        ) {
+          fence = null;
+        }
+        continue;
+      }
+      fence = null;
+    }
+    // A backtick after three backticks makes the line a code span instead.
+    const open =
+      /^([ \t]*(?:(?:[-+*]|\d{1,9}[.)])[ \t]+)*)(`{3,}(?=[^`]*$)|~{3,})/.exec(
+        rest,
+      );
+    if (open) fence = { depth, indent: open[1].length, marker: open[2] };
+    else kept.push(line);
+  }
+  return kept.join("\n");
+}
+
 // GitHub heading anchors plus explicit HTML anchors of a document.
 export function markdownAnchors(text) {
   const anchors = new Set();
   const counts = new Map();
-  const body = text.replace(/```[\s\S]*?```/g, "");
+  const body = stripFencedCode(text);
   for (const match of body.matchAll(/^#{1,6}\s+(.*?)\s*#*\s*$/gm)) {
     const slug = match[1]
       .trim()

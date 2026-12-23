@@ -269,6 +269,43 @@ test("Markdown links must resolve to a file and heading", (t) => {
   ]);
 });
 
+test("headings inside backtick and tilde code fences are not anchors", () => {
+  for (const [markdown, expected] of [
+    ["~~~md\n## In\n~~~\n## Out\n", ["out"]],
+    ["```md\n## In\n```\n## Out\n", ["out"]],
+    ["~~~~\n~~~\n## In\n~~~~~\n## Out\n", ["out"]],
+    ["````\n```\n## In\n````\n## Out\n", ["out"]],
+    ["~~~\n```\n~~~ x\n## In\n~~~\n## Out\n", ["out"]],
+    ["~~~ `a`\n## In\n~~~\n## Out\n", ["out"]],
+    ["  ~~~\n## In\n   ~~~  \n## Out\n", ["out"]],
+    ["~~~\n## In\n", []],
+    ["~~~\r\n## In\r\n~~~\r\n## Out\r\n", ["out"]],
+    ["```a``` b\n## Out\n", ["out"]],
+    ["- ~~~\n  x\n  ~~~\n## Out\n", ["out"]],
+    ['1. a\n\n    ~~~\n    <a name="in"></a>\n    ~~~\n## Out\n', ["out"]],
+    ["    ```\n## Out\n", ["out"]],
+    ['> ~~~\n> <a name="in"></a>\n> ~~~\n## Out\n', ["out"]],
+    ["> ~~~\n## Out\n", ["out"]],
+    ['~~~\n> ~~~\n<a name="in"></a>\n~~~\n## Out\n', ["out"]],
+  ]) {
+    assert.deepEqual([...markdownAnchors(markdown)], expected, markdown);
+  }
+});
+
+test("a heading link needs a heading outside tilde code fences", (t) => {
+  for (const [body, expected] of [
+    ["~~~md\n## Missing\n~~~\n", [`${RuleKind.MarkdownLink} AGENTS.md`]],
+    ["```md\n## Missing\n```\n", [`${RuleKind.MarkdownLink} AGENTS.md`]],
+    ["~~~md\n## Example\n~~~\n\n## Missing\n", []],
+  ]) {
+    const root = fixture(t, {
+      "AGENTS.md": "# Root\n\n[x](docs/README.md#missing)\n",
+      "docs/README.md": `${baseFiles["docs/README.md"]}\n${body}`,
+    });
+    assert.deepEqual(rulesOf(root), expected, body);
+  }
+});
+
 test("issue and pull request references are rejected in owned agent text only", (t) => {
   const root = fixture(t, {
     "docs/project-demo.md":
