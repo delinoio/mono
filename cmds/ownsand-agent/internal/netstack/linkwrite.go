@@ -15,8 +15,8 @@ import (
 )
 
 // guestLinkWriteTimeout bounds the send of one complete Ethernet frame to
-// the guest link, including every retry after ENOBUFS. The switch of
-// gvisor-tap-vsock writes to the link synchronously and under one write
+// the guest link, including every retry after a full socket buffer. The switch
+// of gvisor-tap-vsock writes to the link synchronously and under one write
 // lock, and the stack sends the packets of every flow through that call, so
 // a link that accepts no data would hold the relay of each flow that writes
 // to the guest, and with it the admission slot of the flow, for as long as
@@ -25,15 +25,15 @@ import (
 const guestLinkWriteTimeout = 10 * time.Second
 
 // guestLinkRetryPause is the wait between two sends of one frame after the
-// kernel reported ENOBUFS (a full socket buffer), so the retries do not
-// spin on the CPU.
+// kernel reported a full socket buffer, so the retries do not spin on the CPU.
 const guestLinkRetryPause = time.Millisecond
 
 // linkWriter bounds the frame writes to the guest link of one attachment.
 // Network.Serve passes it to the switch instead of the connection.
 //
 // The switch calls Write once per frame, and again with the same frame after
-// ENOBUFS, until it returns another result. linkWriter starts the time
+// ENOBUFS, until it returns another result. fullBufferError makes the full
+// buffer of the Windows link match ENOBUFS. linkWriter starts the time
 // limit with the first call of a frame and keeps it across the retries. A
 // write that exceeds the limit ends by the framing of the link:
 //
@@ -112,6 +112,7 @@ func (w *linkWriter) Write(p []byte) (int, error) {
 		return w.timedOut(0, len(p), os.ErrDeadlineExceeded)
 	}
 	n, err := w.Conn.Write(p)
+	err = fullBufferError(n, err)
 	switch {
 	case err == nil:
 		w.setRetrying(false)
