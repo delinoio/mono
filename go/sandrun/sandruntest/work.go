@@ -177,6 +177,9 @@ func (w *workService) ListRequests(_ context.Context, req *connect.Request[sandr
 func (w *workService) GetRequest(_ context.Context, req *connect.Request[sandrunv1.GetRequestRequest]) (*connect.Response[sandrunv1.GetRequestResponse], error) {
 	w.s.mu.Lock()
 	defer w.s.mu.Unlock()
+	if _, err := w.s.requireOrg(req.Msg.GetOrganizationId()); err != nil {
+		return nil, err
+	}
 	orgID, id := req.Msg.GetOrganizationId(), req.Msg.GetRequestId()
 	if ds := w.s.findSessionLocked(orgID, id); ds != nil {
 		return connect.NewResponse(&sandrunv1.GetRequestResponse{Request: proto.CloneOf(ds.workRequestLocked())}), nil
@@ -191,6 +194,9 @@ func (w *workService) GetRequest(_ context.Context, req *connect.Request[sandrun
 func (w *workService) CancelRequest(_ context.Context, req *connect.Request[sandrunv1.CancelRequestRequest]) (*connect.Response[sandrunv1.CancelRequestResponse], error) {
 	w.s.mu.Lock()
 	defer w.s.mu.Unlock()
+	if _, err := w.s.requireOrg(req.Msg.GetOrganizationId()); err != nil {
+		return nil, err
+	}
 	orgID, id := req.Msg.GetOrganizationId(), req.Msg.GetRequestId()
 	ds := w.s.findSessionLocked(orgID, id)
 	var r *sandrunv1.Request
@@ -264,6 +270,9 @@ func (w *workService) ListRunners(_ context.Context, req *connect.Request[sandru
 func (w *workService) GetRunner(_ context.Context, req *connect.Request[sandrunv1.GetRunnerRequest]) (*connect.Response[sandrunv1.GetRunnerResponse], error) {
 	w.s.mu.Lock()
 	defer w.s.mu.Unlock()
+	if _, err := w.s.requireOrg(req.Msg.GetOrganizationId()); err != nil {
+		return nil, err
+	}
 	for _, r := range w.s.runners {
 		if r.GetOrganizationId() == req.Msg.GetOrganizationId() && r.GetRunnerId() == req.Msg.GetRunnerId() {
 			return connect.NewResponse(&sandrunv1.GetRunnerResponse{Runner: proto.CloneOf(r)}), nil
