@@ -243,6 +243,10 @@ func TestEnrollRetryAfterLostResponseRecoversDevice(t *testing.T) {
 		t.Fatal("enrollment succeeded; want the lost reply")
 	}
 	pubKey := requirePendingKey(t, st)
+	committed := cp.ConsumedEnrollDeviceID()
+	if committed == "" {
+		t.Fatal("the control plane committed no device on the first call")
+	}
 
 	id, err := Enroll(context.Background(), st, client, testcp.Token, "host", quietLogger())
 	if err != nil {
@@ -256,8 +260,8 @@ func TestEnrollRetryAfterLostResponseRecoversDevice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if stored.DeviceID == "" || stored.DeviceID != id.DeviceID {
-		t.Fatalf("stored identity %+v, returned %+v", stored, id)
+	if err := checkRecoveredDevice(committed, id.DeviceID, stored.DeviceID); err != nil {
+		t.Fatal(err)
 	}
 	// A later attempt cannot replace the identity that has a device ID.
 	if _, err := Enroll(context.Background(), st, client, testcp.Token, "host", quietLogger()); !errors.Is(err, ErrAlreadyEnrolled) {
@@ -265,6 +269,48 @@ func TestEnrollRetryAfterLostResponseRecoversDevice(t *testing.T) {
 	}
 	if len(cp.EnrollPublicKeys()) != 2 {
 		t.Fatal("a later enrollment reached the control plane")
+	}
+}
+
+// checkRecoveredDevice returns an error unless the device ID that the retry
+// returned and the one it saved both equal the device that the control plane
+// committed on the first call.
+func checkRecoveredDevice(committed, returned, stored string) error {
+	if committed == "" {
+		return errors.New("no committed device ID to compare with")
+	}
+	if returned != committed {
+		return fmt.Errorf("returned device ID %q, want the committed %q", returned, committed)
+	}
+	if stored != committed {
+		return fmt.Errorf("stored device ID %q, want the committed %q", stored, committed)
+	}
+	return nil
+}
+
+// TestCheckRecoveredDeviceRejectsOtherDevice is the negative control of the
+// recovery assertions: a retry that returns or stores another device ID,
+// even a consistent one, must fail them.
+func TestCheckRecoveredDeviceRejectsOtherDevice(t *testing.T) {
+	cases := []struct {
+		name                       string
+		committed, returned, saved string
+		wantErr                    bool
+	}{
+		{"same device", "dev-1", "dev-1", "dev-1", false},
+		{"other device returned and stored", "dev-1", "dev-2", "dev-2", true},
+		{"other device returned", "dev-1", "dev-2", "dev-1", true},
+		{"other device stored", "dev-1", "dev-1", "dev-2", true},
+		{"empty ids", "dev-1", "", "", true},
+		{"no committed device", "", "dev-2", "dev-2", true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			err := checkRecoveredDevice(c.committed, c.returned, c.saved)
+			if (err != nil) != c.wantErr {
+				t.Fatalf("checkRecoveredDevice error = %v, want error: %v", err, c.wantErr)
+			}
+		})
 	}
 }
 

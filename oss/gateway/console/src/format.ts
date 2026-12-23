@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { display, type Values } from "./operations";
+import { display, isSecretKey, secretMask, type Values } from "./operations";
 
 const usd = new Intl.NumberFormat("en-US", {
   style: "currency",
@@ -156,6 +156,18 @@ export function redactValue<T>(value: T): T {
   return JSON.parse(display(value)) as T;
 }
 
+// The YAML card is submitted back as the complete configuration, so mask only
+// string values. Masking whole entries, like `redactValue` does, would also hit
+// user-chosen alias or provider names such as "my-token" and numeric fields such
+// as BytesPerToken.
+export function redactSecretStrings(value: unknown): unknown {
+  return JSON.parse(
+    JSON.stringify(value, (key, item) =>
+      typeof item === "string" && isSecretKey(key) ? secretMask : item,
+    ),
+  );
+}
+
 export function asRecord(value: unknown): Values {
   return value && typeof value === "object" && !Array.isArray(value)
     ? (value as Values)
@@ -166,16 +178,27 @@ export function asArray<T = Values>(value: unknown): T[] {
   return Array.isArray(value) ? (value as T[]) : [];
 }
 
+// Only simple words stay plain. The Gateway parses the preview back, so anything
+// that YAML could read as another type or syntax must be quoted.
+const plainScalar = /^[A-Za-z_](?:[A-Za-z0-9_./ -]*[A-Za-z0-9_./-])?$/;
+const reservedScalar = /^(?:null|true|false|yes|no|on|off|y|n)$/i;
+
+function yamlString(value: string): string {
+  if (plainScalar.test(value) && !reservedScalar.test(value)) return value;
+  // A JSON string is a YAML double-quoted scalar, but YAML rejects or folds
+  // these characters when they appear unescaped.
+  return JSON.stringify(value).replace(
+    /[\u007f-\u009f\u2028\u2029\ufeff\ufffe\uffff]/g,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+}
+
 export function toYamlPreview(value: unknown, indent = 0): string {
   const pad = "  ".repeat(indent);
   if (value === null || value === undefined) return "null";
   if (typeof value === "boolean" || typeof value === "number")
     return String(value);
-  if (typeof value === "string") {
-    if (value === "" || /[:#\n\r{}[\],&*!|>'"%@`]/.test(value))
-      return JSON.stringify(value);
-    return value;
-  }
+  if (typeof value === "string") return yamlString(value);
   if (Array.isArray(value)) {
     if (value.length === 0) return "[]";
     return value
@@ -194,7 +217,8 @@ export function toYamlPreview(value: unknown, indent = 0): string {
   );
   if (entries.length === 0) return "{}";
   return entries
-    .map(([k, v]) => {
+    .map(([key, v]) => {
+      const k = yamlString(key);
       if (v && typeof v === "object") {
         const isEmpty = Array.isArray(v)
           ? v.length === 0

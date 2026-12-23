@@ -5,6 +5,7 @@ import {
   cleanup,
   fireEvent,
   render,
+  screen,
   within,
 } from "@testing-library/react";
 import { Field, FieldDescription } from "@ui-sdk/react/field";
@@ -195,4 +196,71 @@ test("preserves keyboard, form and label interactions after hydration", async ()
   expect(yearly.getAttribute("aria-checked")).toBe("true");
   expect(monthly.getAttribute("aria-checked")).toBe("false");
   expect(values).toEqual(["yearly", "monthly", "yearly"]);
+});
+
+// A label can render into a same-origin iframe. Its elements are instances of
+// that window's `Element`, so the global `Element` of the parent window does
+// not match them. Happy DOM cannot render the SDK into a second window, so the
+// test renders in this document. It makes the global `Element` reject the
+// clicked label, as it rejects an iframe element, and lets the owner document
+// report a view whose `Element` accepts it.
+test("checks a custom radio from a label click in another realm", async () => {
+  const values: (string | null)[] = [];
+  render(
+    <form aria-label="Billing">
+      <RadioGroup
+        label="Plan"
+        name="plan"
+        defaultValue="monthly"
+        onValueChange={(value) => values.push(value)}
+      >
+        <RadioGroupItem value="monthly">Monthly</RadioGroupItem>
+        <RadioGroupItem value="yearly" render={<div />}>
+          Yearly
+        </RadioGroupItem>
+      </RadioGroup>
+    </form>,
+  );
+  await act(async () => {});
+
+  const monthly = screen.getByRole("radio", { name: "Monthly" });
+  const yearly = screen.getByRole("radio", { name: "Yearly" });
+  const label = screen.getByText("Yearly");
+
+  const RealElement = Element;
+  class ParentRealmElement {
+    static [Symbol.hasInstance](value: unknown) {
+      return value !== label && value instanceof RealElement;
+    }
+  }
+  const view = new Proxy(window, {
+    get: (target, key) =>
+      key === "Element" ? RealElement : Reflect.get(target, key, target),
+  });
+  Object.defineProperty(document, "defaultView", {
+    configurable: true,
+    get: () => view,
+  });
+  let notCanceled = true;
+  globalThis.Element = ParentRealmElement as unknown as typeof Element;
+  try {
+    expect(label instanceof Element).toBe(false);
+    await act(async () => {
+      // A canceled label click does not activate the hidden input. The SDK
+      // cancels that activation and the browser then restores the previous
+      // input, so the form value would stay on the old option.
+      notCanceled = label.dispatchEvent(
+        new MouseEvent("click", { bubbles: true, cancelable: true }),
+      );
+    });
+  } finally {
+    globalThis.Element = RealElement;
+    delete (document as { defaultView?: unknown }).defaultView;
+  }
+
+  expect(notCanceled).toBe(false);
+  expect(document.activeElement).toBe(yearly);
+  expect(yearly.getAttribute("aria-checked")).toBe("true");
+  expect(monthly.getAttribute("aria-checked")).toBe("false");
+  expect(values).toEqual(["yearly"]);
 });

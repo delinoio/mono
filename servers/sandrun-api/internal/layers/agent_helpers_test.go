@@ -370,13 +370,30 @@ func (w *agentWorld) waitRequest(t *testing.T, id string, state sandrunv1.Reques
 	return r
 }
 
+// waitRunnerState polls a runner until it reaches state. Every read runs under
+// ctx, the shared deadline of the wait, so a stalled GetRunner ends the wait
+// with the expected-state timeout report instead of hanging the test.
+func waitRunnerState(ctx context.Context, work sandrunv1connect.WorkServiceClient, organizationID, id string, state sandrunv1.RunnerState) (*sandrunv1.Runner, error) {
+	var r *sandrunv1.Runner
+	err := waitObservedUntil(ctx, "runner "+state.String(), func(ctx context.Context) (bool, error) {
+		got, err := getRunner(ctx, work, organizationID, id)
+		if err != nil {
+			return false, err
+		}
+		r = got
+		return r.GetState() == state, nil
+	})
+	return r, err
+}
+
 func (w *agentWorld) waitRunner(t *testing.T, id string, state sandrunv1.RunnerState) *sandrunv1.Runner {
 	t.Helper()
-	var r *sandrunv1.Runner
-	eventually(t, "runner "+state.String(), func() bool {
-		r = w.runner(t, id)
-		return r.GetState() == state
-	})
+	ctx, cancel := context.WithTimeout(t.Context(), observeBudget)
+	defer cancel()
+	r, err := waitRunnerState(ctx, w.env.User(w.org.Owner).Work, w.org.ID, id, state)
+	if err != nil {
+		t.Fatal(err)
+	}
 	return r
 }
 

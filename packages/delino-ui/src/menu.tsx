@@ -51,16 +51,18 @@ export function MenuTrigger({
   );
 }
 
-export type MenuContentProps = React.ComponentProps<typeof MenuContentPart>;
+export type MenuContentProps<Payload = unknown> = React.ComponentProps<
+  typeof MenuContentPart<Payload>
+>;
 
 /** The menu panel. It opens 8px from the trigger by default. */
-export function MenuContent({
+export function MenuContent<Payload = unknown>({
   className,
   sideOffset = 8,
   ...props
-}: MenuContentProps) {
+}: MenuContentProps<Payload>) {
   return (
-    <MenuContentPart
+    <MenuContentPart<Payload>
       className={mergeClassName("dui-menu", className)}
       sideOffset={sideOffset}
       {...props}

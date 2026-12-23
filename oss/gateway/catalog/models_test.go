@@ -4,11 +4,15 @@ package catalog
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -156,6 +160,60 @@ func TestFetch(t *testing.T) {
 		t.Fatal("accepted cleartext credential")
 	}
 }
+
+func TestFetchHosts(t *testing.T) {
+	var requests atomic.Int64
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		io.WriteString(w, `{"data":[{"id":"llama3"}]}`)
+	})
+	fetch := func(t *testing.T, client *http.Client, baseURL string) {
+		t.Helper()
+		before := requests.Load()
+		models, err := Fetch(t.Context(), client, baseURL, "")
+		if err != nil || len(models) != 1 || models[0].ID != "llama3" || requests.Load() != before+1 {
+			t.Fatal(models, err, requests.Load()-before)
+		}
+	}
+	plain := httptest.NewServer(handler)
+	defer plain.Close()
+	t.Run("IPv4 loopback", func(t *testing.T) { fetch(t, nil, plain.URL) })
+	t.Run("localhost", func(t *testing.T) {
+		fetch(t, nil, strings.Replace(plain.URL, "127.0.0.1", "localhost", 1))
+	})
+	t.Run("IPv6 loopback", func(t *testing.T) {
+		listener, err := net.Listen("tcp", "[::1]:0")
+		if err != nil {
+			t.Skip("IPv6 loopback is unavailable:", err)
+		}
+		server := httptest.NewUnstartedServer(handler)
+		server.Listener.Close()
+		server.Listener = listener
+		server.Start()
+		defer server.Close()
+		fetch(t, nil, server.URL)
+	})
+	t.Run("HTTPS", func(t *testing.T) {
+		server := httptest.NewTLSServer(handler)
+		defer server.Close()
+		fetch(t, server.Client(), server.URL)
+	})
+	t.Run("remote cleartext", func(t *testing.T) {
+		client := &http.Client{Transport: transportFunc(func(r *http.Request) (*http.Response, error) {
+			t.Error("sent a request to", r.URL)
+			return nil, errors.New("blocked")
+		})}
+		for _, baseURL := range []string{"http://example.com", "http://localhost.example.com", "http://192.0.2.1:8080", "http://[2001:db8::1]:8080"} {
+			if _, err := Fetch(t.Context(), client, baseURL, "fixture"); err != ErrInvalid {
+				t.Error(baseURL, err)
+			}
+		}
+	})
+}
+
+type transportFunc func(*http.Request) (*http.Response, error)
+
+func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 // Opt in with go test ./oss/gateway/catalog -run TestPublicModels -args -catalog.live.
 // This only exercises public discovery, independently from account acceptance.

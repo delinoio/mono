@@ -99,6 +99,17 @@ function parentOf(pid) {
   }
 }
 
+function groupOf(pid) {
+  try {
+    const out = execFileSync("ps", ["-o", "pgid=", "-p", String(pid)], {
+      encoding: "utf8",
+    }).trim();
+    return /^[1-9]\d*$/.test(out) ? Number(out) : null;
+  } catch {
+    return null;
+  }
+}
+
 // The fake server. Every forwarded signal prints one event. The mode (set
 // through FAKE_MODE) selects the reaction:
 //   drain       SIGINT and SIGTERM start a drain that ends after a short time
@@ -412,6 +423,81 @@ function stopAll(run) {
   } catch {
     // The launcher's group is already gone.
   }
+}
+
+// A process ID that a fixture cleanup may signal. kill(2) gives special
+// meanings to some values: 0 and -0 address the group of the caller, 1 is init
+// and -1 addresses every process that the caller may signal. A value that
+// parentOf or readPid could not read (null, NaN) must therefore never reach
+// process.kill. The test runner and the leader of its group are not owned by a
+// fixture either. `runnerGroup` is null when the group of the runner is
+// unknown; then no pid is accepted, because a group kill of it could not be
+// told from a kill of the runner's group.
+function isSignalablePid(pid, { runnerPid, runnerGroup }) {
+  return (
+    Number.isInteger(pid) &&
+    pid > 1 &&
+    pid <= MaxPid &&
+    pid !== runnerPid &&
+    runnerGroup !== null &&
+    pid !== runnerGroup
+  );
+}
+
+// The independent cleanup of a test whose setup can fail before waitBuild or
+// waitServer record any pid in run.pids (so stopAll knows none of them). It
+// holds only process IDs that the test confirmed as its own, kills each by
+// group and by pid like stopAll, and signals nothing derived from a value that
+// isSignalablePid rejects. `kill`, `lookup` and `runner` can be replaced so
+// that the unit tests send no signal and start no process.
+function createOwnedCleanup({
+  kill = process.kill,
+  lookup = parentOf,
+  runner = () => ({
+    runnerPid: process.pid,
+    runnerGroup: groupOf(process.pid),
+  }),
+} = {}) {
+  const owned = new Set();
+  return {
+    owned,
+    // Records a pid that the test read from its own fixture; false when the
+    // pid is not a valid signal target.
+    own(pid) {
+      if (!isSignalablePid(pid, runner())) return false;
+      owned.add(pid);
+      return true;
+    },
+    // Records the supervisor of a build or server pid and returns it, only
+    // when it is the launcher's child: assertSupervised relies on the same
+    // relation. The parent of an orphan is init and a missing lookup is null;
+    // neither is the fixture's supervisor, so they return null and nothing is
+    // recorded.
+    ownSupervisor(pid, launcherPid) {
+      const supervisor = lookup(pid);
+      if (supervisor === null || lookup(supervisor) !== launcherPid)
+        return null;
+      return this.own(supervisor) ? supervisor : null;
+    },
+    // The fixture confirmed that all recorded processes are gone, so a later
+    // kill must not address a pid that the system may have reused.
+    disarm() {
+      owned.clear();
+    },
+    killAll() {
+      const identity = runner();
+      for (const pid of owned) {
+        if (!isSignalablePid(pid, identity)) continue;
+        for (const target of [-pid, pid]) {
+          try {
+            kill(target, "SIGKILL");
+          } catch {
+            // Already gone.
+          }
+        }
+      }
+    },
+  };
 }
 
 async function waitFor(run, predicate, what, timeout = WaitTimeout) {
@@ -928,6 +1014,156 @@ for (const [phase, label] of [
   );
 }
 
+// The unit tests of the held-escalation cleanup use a recording kill, a fake
+// process lookup and a fake identity of the runner: no process exists and no
+// signal is sent.
+const Runner = { runnerPid: 5_000, runnerGroup: 4_000 };
+const LauncherPid = 7_000;
+
+function cleanupHarness({ parents = {}, runner = Runner } = {}) {
+  const signals = [];
+  const cleanup = createOwnedCleanup({
+    kill: (target, signal) => signals.push([target, signal]),
+    lookup: (pid) => (pid in parents ? parents[pid] : null),
+    runner: () => runner,
+  });
+  return { cleanup, signals };
+}
+
+test("isSignalablePid rejects values that kill(2) treats specially", () => {
+  for (const pid of [
+    null,
+    undefined,
+    NaN,
+    "7001",
+    1.5,
+    -0,
+    0,
+    1,
+    -1,
+    -7_001,
+    MaxPid + 1,
+    Runner.runnerPid,
+    Runner.runnerGroup,
+  ]) {
+    assert.equal(isSignalablePid(pid, Runner), false, String(pid));
+  }
+  assert.equal(isSignalablePid(2, Runner), true);
+  assert.equal(isSignalablePid(MaxPid, Runner), true);
+  assert.equal(
+    isSignalablePid(7_001, { runnerPid: 5_000, runnerGroup: null }),
+    false,
+    "an unknown runner group fails closed",
+  );
+});
+
+test("cleanup of a missing or invalid supervisor signals nothing", () => {
+  // The early failure: the supervisor lookup returned no pid, so only the pids
+  // that the test read from its fixture are owned.
+  const missing = cleanupHarness({ parents: { 7_001: null } });
+  missing.cleanup.own(7_001);
+  missing.cleanup.own(7_002);
+  assert.equal(missing.cleanup.ownSupervisor(7_001, LauncherPid), null);
+  missing.cleanup.killAll();
+  assert.deepEqual(missing.signals, [
+    [-7_001, "SIGKILL"],
+    [7_001, "SIGKILL"],
+    [-7_002, "SIGKILL"],
+    [7_002, "SIGKILL"],
+  ]);
+
+  for (const bad of [null, NaN, 0, 1, -1, MaxPid + 1, Runner.runnerPid]) {
+    const { cleanup, signals } = cleanupHarness({
+      parents: { 7_001: bad, [bad]: LauncherPid },
+    });
+    assert.equal(cleanup.own(bad), false, String(bad));
+    assert.equal(cleanup.ownSupervisor(7_001, LauncherPid), null, String(bad));
+    assert.equal(cleanup.owned.size, 0, String(bad));
+    cleanup.killAll();
+    assert.deepEqual(signals, [], String(bad));
+  }
+});
+
+test("cleanup does not own a supervisor that the launcher did not start", () => {
+  // An orphan whose parent is init, and a process of another parent.
+  for (const parent of [1, 4_000, 9_999]) {
+    const { cleanup, signals } = cleanupHarness({
+      parents: { 7_001: 7_100, 7_100: parent },
+    });
+    assert.equal(
+      cleanup.ownSupervisor(7_001, LauncherPid),
+      null,
+      String(parent),
+    );
+    assert.equal(cleanup.owned.size, 0);
+    cleanup.killAll();
+    assert.deepEqual(signals, []);
+  }
+});
+
+test("cleanup of a verified supervisor kills only its own pid and group", () => {
+  const { cleanup, signals } = cleanupHarness({
+    parents: { 7_001: 7_100, 7_100: LauncherPid },
+  });
+  assert.equal(cleanup.own(7_001), true);
+  assert.equal(cleanup.own(7_002), true);
+  assert.equal(cleanup.ownSupervisor(7_001, LauncherPid), 7_100);
+  cleanup.killAll();
+  assert.deepEqual(signals, [
+    [-7_001, "SIGKILL"],
+    [7_001, "SIGKILL"],
+    [-7_002, "SIGKILL"],
+    [7_002, "SIGKILL"],
+    [-7_100, "SIGKILL"],
+    [7_100, "SIGKILL"],
+  ]);
+  for (const [target] of signals) {
+    assert.notEqual(Math.abs(target), Runner.runnerGroup);
+    assert.notEqual(Math.abs(target), Runner.runnerPid);
+    assert.ok(Math.abs(target) > 1);
+  }
+});
+
+test("cleanup rechecks a pid when it signals", () => {
+  // The runner can be identified differently between the registration and the
+  // signal; a pid that is not valid then is skipped.
+  let identity = Runner;
+  const signals = [];
+  const cleanup = createOwnedCleanup({
+    kill: (target) => signals.push(target),
+    runner: () => identity,
+  });
+  assert.equal(cleanup.own(7_001), true);
+  identity = { runnerPid: 7_001, runnerGroup: 4_000 };
+  cleanup.killAll();
+  assert.deepEqual(signals, []);
+});
+
+test("a disarmed cleanup signals nothing after the processes are confirmed gone", () => {
+  const { cleanup, signals } = cleanupHarness({
+    parents: { 7_001: 7_100, 7_100: LauncherPid },
+  });
+  cleanup.own(7_001);
+  cleanup.ownSupervisor(7_001, LauncherPid);
+  cleanup.disarm();
+  cleanup.killAll();
+  assert.deepEqual(signals, []);
+});
+
+test("cleanup ignores a process that is already gone", () => {
+  const attempts = [];
+  const cleanup = createOwnedCleanup({
+    kill: (target) => {
+      attempts.push(target);
+      throw Object.assign(new Error("no such process"), { code: "ESRCH" });
+    },
+    runner: () => Runner,
+  });
+  cleanup.own(7_001);
+  cleanup.killAll();
+  assert.deepEqual(attempts, [-7_001, 7_001]);
+});
+
 test(
   "removing the fixture directory releases a held escalation",
   { skip, timeout: Timeout },
@@ -941,19 +1177,10 @@ test(
       },
     });
     // Independent of stopAll and of run.pids: the aim is a setup that fails
-    // before waitBuild registers any pid, so only this test knows them.
-    const owned = new Set();
-    t.after(() => {
-      for (const pid of owned) {
-        for (const target of [-pid, pid]) {
-          try {
-            process.kill(target, "SIGKILL");
-          } catch {
-            // Already gone.
-          }
-        }
-      }
-    });
+    // before waitBuild registers any pid, so only this test knows them. It
+    // signals only pids that createOwnedCleanup accepts.
+    const cleanup = createOwnedCleanup();
+    t.after(() => cleanup.killAll());
     await waitFor(
       run,
       () => existsSync(join(run.markerDir, "descendant-pid-written")),
@@ -962,8 +1189,10 @@ test(
     const go = readPid(join(run.markerDir, "go.pid"));
     const descendant = readPid(join(run.markerDir, "descendant.pid.tmp"));
     assert.ok(go !== null && descendant !== null, "build pids are missing");
-    const supervisor = parentOf(go);
-    for (const pid of [go, descendant, supervisor]) owned.add(pid);
+    cleanup.own(go);
+    cleanup.own(descendant);
+    const supervisor = cleanup.ownSupervisor(go, run.child.pid);
+    assert.ok(supervisor !== null, "the build supervisor is not verified");
     // One PID marker is still held back, so waitBuild cannot register.
     assert.equal(readPid(join(run.markerDir, "descendant.pid")), null);
     assert.equal(run.pids.size, 0);
@@ -991,6 +1220,8 @@ test(
       "the build group to end after the fixture directory is removed",
       15_000,
     );
+    // Everything confirmed gone, so the fallback must not signal a reused pid.
+    cleanup.disarm();
   },
 );
 

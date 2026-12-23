@@ -99,3 +99,56 @@ func TestOutboxHelperDistinguishesMissingRowFromLookupError(t *testing.T) {
 		}
 	})
 }
+
+// TestCounterHelperFailsOnCanceledContext is the control for the proxied
+// fixture deadline: a read under a canceled or expired context fails the test
+// with a message that names the query, instead of blocking or reading as zero.
+func TestCounterHelperFailsOnCanceledContext(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, t0)
+	ctx := context.Background()
+	if _, err := f.db.Pool.Exec(ctx, `INSERT INTO usage_counters (organization_id, meter, window_start, quantity)
+		VALUES ($1, $2, $3, 5)`, org1, int16(classA), t0); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("live context reads the sum", func(t *testing.T) {
+		t.Parallel()
+		rec := &failureRecorder{TB: t}
+		var got int64
+		runRecorded(func() { got = f.counterContext(ctx, rec, org1, classA, t0) })
+		if rec.failed {
+			t.Fatalf("a live read failed the test: %s", rec.message)
+		}
+		if got != 5 {
+			t.Fatalf("counter = %d, want 5", got)
+		}
+	})
+
+	t.Run("canceled context fails the test", func(t *testing.T) {
+		t.Parallel()
+		canceled, cancel := context.WithCancel(ctx)
+		cancel()
+		rec := &failureRecorder{TB: t}
+		runRecorded(func() { f.counterContext(canceled, rec, org1, classA, t0) })
+		if !rec.failed {
+			t.Fatal("a canceled read did not fail the test")
+		}
+		for _, want := range []string{"usage_counters", org1, fmt.Sprint(classA), t0.Format(time.RFC3339), "context canceled"} {
+			if !strings.Contains(rec.message, want) {
+				t.Fatalf("failure message %q misses %q", rec.message, want)
+			}
+		}
+	})
+
+	t.Run("expired context fails the test", func(t *testing.T) {
+		t.Parallel()
+		expired, cancel := context.WithDeadline(ctx, time.Now().Add(-time.Second))
+		defer cancel()
+		rec := &failureRecorder{TB: t}
+		runRecorded(func() { f.counterContext(expired, rec, org1, classA, t0) })
+		if !rec.failed || !strings.Contains(rec.message, "deadline exceeded") {
+			t.Fatalf("an expired read failed=%v message=%q, want a deadline failure", rec.failed, rec.message)
+		}
+	})
+}

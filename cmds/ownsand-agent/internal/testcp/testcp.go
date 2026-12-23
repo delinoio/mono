@@ -147,6 +147,15 @@ func (s *Server) ConsumeEnrollToken() {
 	s.mu.Unlock()
 }
 
+// ConsumedEnrollDeviceID returns the ID of the device that the first Enroll
+// call created after ConsumeEnrollToken. It is empty until that call
+// committed.
+func (s *Server) ConsumedEnrollDeviceID() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.consumedDev
+}
+
 // DropNextEnrollResponse makes the fake commit the next Enroll call (it
 // creates the device) and answer with an unavailable error, as a lost
 // response looks to the agent. Later calls answer normally.

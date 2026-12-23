@@ -32,9 +32,9 @@ func TestReleaseUnconfirmedOrganizationDeletion(t *testing.T) {
 			databaseURL = dbtesturl.AppendParams(adminURL, fmt.Sprintf("pool_max_conns=%d", poolSize))
 		}
 		t.Run(name, func(t *testing.T) {
-			database, err := db.Open(t.Context(), databaseURL)
+			database, err := dbtest.OpenWithin(t.Context(), databaseURL, dbtest.OpenTimeout)
 			if err != nil {
-				t.Fatalf("open test database: %v", err)
+				t.Fatalf("open test database (%s): %v", name, err)
 			}
 			t.Cleanup(database.Close)
 			testReleaseUnconfirmedOrganizationDeletion(t, database)

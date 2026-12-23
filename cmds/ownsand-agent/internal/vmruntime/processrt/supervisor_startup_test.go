@@ -138,6 +138,62 @@ func TestAwaitSupervisorReplyLateReplyKeepsCancelPrecedence(t *testing.T) {
 	}
 }
 
+// replyReadyContext is a canceled context whose Done method returns only after
+// the decode goroutine has returned and had time to publish its result.
+// awaitSupervisorReplyAt calls Done when it enters its select, so the select
+// then finds the canceled context and the decoded reply ready together, which
+// the plain select cannot guarantee because the goroutine may not have run yet.
+type replyReadyContext struct {
+	context.Context
+	decoded <-chan struct{}
+}
+
+func (c replyReadyContext) Done() <-chan struct{} {
+	<-c.decoded
+	// Gives the goroutine time to send the decoded result to its channel.
+	time.Sleep(2 * time.Millisecond)
+	return c.Context.Done()
+}
+
+func TestAwaitSupervisorReplyCanceledContextRejectsReadyReply(t *testing.T) {
+	t.Parallel()
+	// Both the canceled context and the decoded reply are ready, and select
+	// picks between them at random, so the check repeats to make an unfixed
+	// implementation fail with near certainty.
+	const attempts = 128
+	for range attempts {
+		canceled, cancel := context.WithCancel(context.Background())
+		cancel()
+		decoded := make(chan struct{})
+		ctx := replyReadyContext{Context: canceled, decoded: decoded}
+		reply, err := awaitSupervisorReplyAt(ctx, time.Minute, func() (supervisorReply, error) {
+			defer close(decoded)
+			return supervisorReply{PID: 42}, nil
+		}, steppedClock(time.Now(), time.Nanosecond))
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v; want context.Canceled for a reply that is ready after the cancellation", err)
+		}
+		if reply.PID != 0 {
+			t.Fatalf("reply = %+v; want no PID after the cancellation", reply)
+		}
+	}
+}
+
+func TestAwaitSupervisorReplyLiveContextAcceptsReadyReply(t *testing.T) {
+	t.Parallel()
+	// The control for the canceled-context test: the same timely reply with a
+	// live context is accepted on every attempt.
+	const attempts = 128
+	for range attempts {
+		reply, err := awaitSupervisorReplyAt(context.Background(), time.Minute, func() (supervisorReply, error) {
+			return supervisorReply{PID: 42}, nil
+		}, steppedClock(time.Now(), time.Nanosecond))
+		if err != nil || reply.PID != 42 {
+			t.Fatalf("reply = %+v, err = %v; want PID 42 for a live context", reply, err)
+		}
+	}
+}
+
 func TestReapUnresponsiveSupervisorWaitsForGracefulExit(t *testing.T) {
 	t.Parallel()
 	exited := make(chan struct{})

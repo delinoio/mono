@@ -4460,6 +4460,85 @@ describe("ToastRegion", () => {
         block('.dui-toast-region[data-expanded][data-align="end"]'),
       ).toContain("margin-inline-end: calc(-1 * var(--dui-toast-bleed))");
     });
+
+    // The UI SDK sets inline `touch-action: none` on a dismissible toast, which
+    // blocks the native pan that scrolls a toast taller than the bound. The
+    // stylesheet beats it with `!important` only for an overflowing toast that
+    // scrolls, so a short toast keeps its swipe to dismiss.
+    test("pans an overflowing toast vertically with the browser", () => {
+      const rule = block(
+        ".dui-toast[data-overflowing]:is([data-front], [data-expanded])",
+      );
+      expect(rule).toContain("touch-action: pan-y !important");
+      expect(css).not.toMatch(/\.dui-toast\s*\{[^}]*touch-action/);
+    });
+  });
+
+  // happy-dom computes no layout, so the test stubs the box sizes and the
+  // `ResizeObserver` of the toast to check that `data-overflowing` follows them.
+  test("marks a toast whose content overflows its box", async () => {
+    const observers: Array<(entries: unknown[]) => void> = [];
+    class StubResizeObserver {
+      constructor(callback: (entries: unknown[]) => void) {
+        observers.push(callback);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    const sizes = { scrollHeight: 400, clientHeight: 188 };
+    const original = {
+      resize: globalThis.ResizeObserver,
+      scroll: Object.getOwnPropertyDescriptor(
+        HTMLElement.prototype,
+        "scrollHeight",
+      ),
+      client: Object.getOwnPropertyDescriptor(
+        HTMLElement.prototype,
+        "clientHeight",
+      ),
+    };
+    globalThis.ResizeObserver =
+      StubResizeObserver as unknown as typeof ResizeObserver;
+    Object.defineProperty(HTMLElement.prototype, "scrollHeight", {
+      configurable: true,
+      get: () => sizes.scrollHeight,
+    });
+    Object.defineProperty(HTMLElement.prototype, "clientHeight", {
+      configurable: true,
+      get: () => sizes.clientHeight,
+    });
+    try {
+      const toaster = createToaster();
+      render(<ToastRegion toaster={toaster} aria-label="Notifications" />);
+      await act(async () => {
+        toaster("Tall", { description: "Long text", duration: Infinity });
+      });
+      const toast = () => document.querySelector(".dui-toast")!;
+      expect(toast().hasAttribute("data-overflowing")).toBe(true);
+
+      sizes.scrollHeight = 188;
+      await act(async () => observers.forEach((notify) => notify([])));
+      expect(toast().hasAttribute("data-overflowing")).toBe(false);
+
+      sizes.scrollHeight = 189;
+      await act(async () => observers.forEach((notify) => notify([])));
+      expect(toast().hasAttribute("data-overflowing")).toBe(true);
+    } finally {
+      globalThis.ResizeObserver = original.resize;
+      for (const [name, descriptor] of [
+        ["scrollHeight", original.scroll],
+        ["clientHeight", original.client],
+      ] as const) {
+        if (descriptor) {
+          Object.defineProperty(HTMLElement.prototype, name, descriptor);
+        } else {
+          delete (HTMLElement.prototype as unknown as Record<string, unknown>)[
+            name
+          ];
+        }
+      }
+    }
   });
 
   // happy-dom computes no layout, so this checks the stylesheet source: the

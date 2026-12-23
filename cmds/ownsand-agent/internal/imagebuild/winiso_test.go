@@ -58,6 +58,9 @@ func TestMountedISOFailedExplicitDismountIsRetriedByDeferred(t *testing.T) {
 	if len(rec.ctxErrs) != 2 {
 		t.Fatalf("the runner ran %d times, want 2", len(rec.ctxErrs))
 	}
+	if !errors.Is(rec.ctxErrs[0], context.Canceled) {
+		t.Errorf("the explicit dismount did not use the canceled build context: %v", rec.ctxErrs[0])
+	}
 	if rec.ctxErrs[1] != nil {
 		t.Errorf("the deferred dismount ran with a canceled context: %v", rec.ctxErrs[1])
 	}

@@ -15,6 +15,8 @@ import { ButtonSize, ButtonVariant } from "./button.tsx";
 import { mergeClassName } from "./class-name.ts";
 import {
   getDialogAutoFocusTarget,
+  getFocusedElement,
+  isFocusHolder,
   PanelAutoFocus,
   PanelAutoFocusContext,
 } from "./panel-autofocus.ts";
@@ -82,7 +84,9 @@ export function DialogTrigger({
   );
 }
 
-export type DialogContentProps = React.ComponentProps<typeof DialogContentPart>;
+export type DialogContentProps<Payload = unknown> = React.ComponentProps<
+  typeof DialogContentPart<Payload>
+>;
 
 /**
  * Record the element that has focus before the content below it mounts. It
@@ -97,7 +101,7 @@ function OpenerRecorder({
   openerRef: React.RefObject<Element | null>;
 }) {
   React.useLayoutEffect(() => {
-    openerRef.current = open ? document.activeElement : null;
+    openerRef.current = open ? getFocusedElement() : null;
   }, [open, openerRef]);
   return null;
 }
@@ -124,26 +128,19 @@ function DialogAutoFocusScope({
     // Children run their layout effects first, so the focus that React moved
     // is visible here. Remember that control for automatic initial focus, and
     // put focus back on the opener so that the SDK captures it as the element
-    // to return to when the dialog closes.
+    // to return to when the dialog closes. The panel can render into a
+    // same-origin iframe, so both readings look through iframe documents.
     nativeTargetRef.current = null;
     if (!open) {
       return;
     }
     const opener = openerRef.current;
-    const active = document.activeElement;
-    if (
-      !(active instanceof HTMLElement) ||
-      active === document.body ||
-      active === opener
-    ) {
+    const active = getFocusedElement();
+    if (!isFocusHolder(active) || active === opener) {
       return;
     }
     nativeTargetRef.current = active;
-    if (
-      opener instanceof HTMLElement &&
-      opener !== document.body &&
-      opener.isConnected
-    ) {
+    if (isFocusHolder(opener) && opener.isConnected) {
       opener.focus({ preventScroll: true });
     } else {
       active.blur();
@@ -165,13 +162,13 @@ function DialogAutoFocusScope({
 }
 
 /** The dialog panel, centered over a dimmed page. */
-export function DialogContent({
+export function DialogContent<Payload = unknown>({
   className,
   initialFocus = "auto",
   ref,
   render,
   ...props
-}: DialogContentProps) {
+}: DialogContentProps<Payload>) {
   const contentRef = React.useRef<HTMLDivElement>(null);
   // The native `autoFocus` control that React focused when the dialog opened.
   const nativeTargetRef = React.useRef<HTMLElement | null>(null);
@@ -181,7 +178,7 @@ export function DialogContent({
         className="dui-dialog-backdrop"
         render={backdropIn(props.container)}
       />
-      <DialogContentPart
+      <DialogContentPart<Payload>
         className={mergeClassName("dui-dialog-content", className)}
         {...props}
         ref={mergeProps({ ref }, { ref: contentRef }).ref}

@@ -84,6 +84,7 @@ func TestWithAttachedDiskRealProcesses(t *testing.T) {
 		failDetach   bool
 		use          func(ctx context.Context, cancel context.CancelFunc) error
 		wantErr      string
+		wantCause    error
 		wantLogLines []string
 	}{
 		{
@@ -103,6 +104,7 @@ func TestWithAttachedDiskRealProcesses(t *testing.T) {
 				return err
 			},
 			wantErr:      "context canceled",
+			wantCause:    context.Canceled,
 			wantLogLines: []string{"hdiutil info -plist", "hdiutil detach /dev/disk4"},
 		},
 		{
@@ -178,6 +180,9 @@ func TestWithAttachedDiskRealProcesses(t *testing.T) {
 			}
 			if tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
 				t.Fatalf("error = %v, want one containing %q", err, tc.wantErr)
+			}
+			if tc.wantCause != nil && !errors.Is(err, tc.wantCause) {
+				t.Fatalf("error = %v, want one wrapping %v", err, tc.wantCause)
 			}
 			b, rerr := os.ReadFile(logPath)
 			if rerr != nil {

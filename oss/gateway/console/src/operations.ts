@@ -644,19 +644,21 @@ export function inputFor(op: Operation, form: FormData): Values {
   return op.build ? op.build(data) : data;
 }
 
+export const secretMask = "••••••";
+
+export function isSecretKey(key: string, oneTime = false) {
+  return (
+    /^(password|secret|ref|authorization|ciphertext|credential|hash|digest)$/i.test(
+      key,
+    ) ||
+    (!oneTime && /token$/i.test(key))
+  );
+}
+
 export function display(value: unknown, oneTime = false) {
   return JSON.stringify(
     value,
-    (key, item) => {
-      if (
-        /^(password|secret|ref|authorization|ciphertext|credential|hash|digest)$/i.test(
-          key,
-        )
-      )
-        return "••••••";
-      if (!oneTime && /token$/i.test(key)) return "••••••";
-      return item;
-    },
+    (key, item) => (isSecretKey(key, oneTime) ? secretMask : item),
     2,
   );
 }

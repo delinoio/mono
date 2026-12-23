@@ -660,10 +660,14 @@ func runInspectScript(t *testing.T, ws string, entries []string, tool inspectHas
 // TestSyncKeepsCreatedFileAtOrBelowSkippedRoot checks that recovery of a file
 // from a failed sync leaves a path alone once it becomes a nested repository
 // root, and a path below that root, while a similarly named sibling stays
-// eligible for normal recovery.
+// eligible for normal recovery. A case-insensitive guest also leaves a
+// differently spelled path alone, and a Linux guest keeps spellings distinct.
+// The fake guest keeps the created file at its exact path on every host.
 func TestSyncKeepsCreatedFileAtOrBelowSkippedRoot(t *testing.T) { //nolint:paralleltest // Not parallel: the fixture sets environment variables.
+	const linux, macos = sandrunv1.GuestOs_GUEST_OS_LINUX, sandrunv1.GuestOs_GUEST_OS_MACOS
 	for _, tc := range []struct {
 		name string
+		osys sandrunv1.GuestOs
 		// skipped is the path that becomes a nested repository.
 		skipped string
 		// created is the path that the failed sync created.
@@ -672,13 +676,17 @@ func TestSyncKeepsCreatedFileAtOrBelowSkippedRoot(t *testing.T) { //nolint:paral
 		wantDeleted int
 		wantGuest   bool
 	}{
-		{name: "exact root", skipped: createdNew, created: createdNew, wantDeleted: 0, wantGuest: true},
-		{name: "below root", skipped: "sub", created: "sub/new.txt", wantDeleted: 0, wantGuest: true},
-		{name: "similarly named sibling", skipped: "sub", created: "sub-other.txt", wantDeleted: 1, wantGuest: false},
-		{name: "sibling directory", skipped: "sub", created: "sub-other/new.txt", wantDeleted: 1, wantGuest: false},
+		{name: "exact root", osys: linux, skipped: createdNew, created: createdNew, wantDeleted: 0, wantGuest: true},
+		{name: "below root", osys: linux, skipped: "sub", created: "sub/new.txt", wantDeleted: 0, wantGuest: true},
+		{name: "similarly named sibling", osys: linux, skipped: "sub", created: "sub-other.txt", wantDeleted: 1, wantGuest: false},
+		{name: "sibling directory", osys: linux, skipped: "sub", created: "sub-other/new.txt", wantDeleted: 1, wantGuest: false},
+		{name: "case alias of the root on macOS", osys: macos, skipped: "Sub", created: "sub", wantDeleted: 0, wantGuest: true},
+		{name: "below a case alias on macOS", osys: macos, skipped: "Sub", created: "sub/new.txt", wantDeleted: 0, wantGuest: true},
+		{name: "sibling of a case alias on macOS", osys: macos, skipped: "Sub", created: "sub-other/new.txt", wantDeleted: 1, wantGuest: false},
+		{name: "below a case alias on Linux", osys: linux, skipped: "Sub", created: "sub/new.txt", wantDeleted: 1, wantGuest: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newCreatedFixture(t)
+			f := newCreatedFixtureFor(t, tc.osys)
 			if dir := pathDir(tc.created); dir != "" {
 				if err := os.MkdirAll(filepath.Join(f.dir, dir), 0o755); err != nil {
 					t.Fatal(err)

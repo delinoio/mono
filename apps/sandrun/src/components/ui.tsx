@@ -565,10 +565,26 @@ export function FormDialog({
     setError(undefined);
   }
   const dialogOpening = useDialogOpening(open);
-  const submit = async (event: FormEvent) => {
+  // The control that held the focus at the submit. A browser drops the focus of
+  // a control when its fieldset is disabled, also for a submit that only shows
+  // a validation error, so give it back when the fields are enabled again.
+  const submittedFrom = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (pending) return;
+    const target = submittedFrom.current;
+    submittedFrom.current = null;
+    const active = document.activeElement;
+    if (open && (active === null || active === document.body)) target?.focus();
+  }, [open, pending]);
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!open || pending || submitDisabled) return;
     const opening = dialogOpening.begin();
+    const focused = document.activeElement;
+    submittedFrom.current =
+      focused instanceof HTMLElement && event.currentTarget.contains(focused)
+        ? focused
+        : null;
     setPending(true);
     setError(undefined);
     try {
@@ -585,6 +601,7 @@ export function FormDialog({
       onOpenChange={(next) => {
         if (!next) {
           dialogOpening.end();
+          submittedFrom.current = null;
           setPending(false);
           setError(undefined);
         }
@@ -597,7 +614,12 @@ export function FormDialog({
           <DialogDescription>{description}</DialogDescription>
         ) : null}
         <form className="form" onSubmit={submit} noValidate>
-          {children}
+          {/* The fields stay disabled while a request is in flight: the request
+              holds the values from the submit, so a later edit would be dropped
+              when a successful request closes the form. Cancel stays enabled. */}
+          <fieldset className="form-fields" disabled={pending}>
+            {children}
+          </fieldset>
           {error !== undefined ? <ErrorNotice error={error} /> : null}
           <DialogActions>
             <DialogClose>{t("common.cancel")}</DialogClose>

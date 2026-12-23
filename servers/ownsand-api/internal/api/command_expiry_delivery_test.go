@@ -22,13 +22,19 @@ func TestPauseCommandIDCapturedAfterRPCReturns(t *testing.T) {
 	t.Parallel()
 	timing := commandExpiryTiming()
 	env := testenv.New(t, func(o *app.Options) { o.Timing = timing })
-	ctx := context.Background()
+	// The creation and pause RPCs run under an outer deadline that is much
+	// larger than the 300 ms command wait under test, so a stalled database
+	// or command wait fails the fixture instead of blocking it forever.
+	ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
+	defer cancel()
 	org := env.NewOrg("alice")
 	c := org.OwnerClient
 	_, agent := setupAgent(t, env, org, nil)
+	// Release the read stall on every exit so teardown can always finish.
+	t.Cleanup(agent.ResumeReads)
 	created, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(org.ID)))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("CreateSandbox within %s: %v", fixtureLockTimeout, err)
 	}
 	sandboxID := created.Msg.GetSandbox().GetSandboxId()
 	waitState(t, c, org.ID, sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
@@ -41,7 +47,7 @@ func TestPauseCommandIDCapturedAfterRPCReturns(t *testing.T) {
 	agent.WaitFor("stalling heartbeat ack", func(e *ownsandv1.AgentEnvelope) bool { return e.GetHeartbeatAck().GetSequence() == 700 })
 
 	if _, err := c.Sandbox.PauseSandbox(ctx, connect.NewRequest(&ownsandv1.PauseSandboxRequest{OrganizationId: org.ID, SandboxId: sandboxID})); connect.CodeOf(err) != connect.CodeUnavailable {
-		t.Fatalf("PauseSandbox = %v, want unavailable", err)
+		t.Fatalf("PauseSandbox within %s = %v, want unavailable", fixtureLockTimeout, err)
 	}
 	// The agent did not read since the stall, so the RPC returned before
 	// the command arrived: the snapshot that the old tests took is empty.

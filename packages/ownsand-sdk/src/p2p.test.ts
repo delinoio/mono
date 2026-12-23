@@ -2775,7 +2775,7 @@ describe("peer-to-peer data path", () => {
       ["error", (peer: FakeAgentPeer) => peer.failWithError()],
     ] as const)(
       "an idle channel %s switches concurrent and later reads to relay",
-      async (_event, fail) => {
+      async (event, fail) => {
         const records: LogRecord[] = [];
         const { h, rtc } = p2pSetup(readEmptyFile, {
           logger: (record) => records.push(record),
@@ -2789,6 +2789,9 @@ describe("peer-to-peer data path", () => {
         const read = () => sandbox.readFileBytes("/file");
         expect(await h.clock.run(read())).toHaveLength(0);
 
+        // The error case checks that the SDK error listener alone ends the
+        // session, so the fixture's own close event is suppressed.
+        if (event === "error") rtc.channels[0]!.suppressCloseEvent = true;
         fail(rtc.peers[0]!);
         await h.clock.settle();
         expect(rtc.closedConnections).toBe(1);

@@ -30,9 +30,17 @@ func TestPostCommitClaimReleaseTimesOut(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()
 		var err error
+		var noDeadline bool
 		e := &Engine{
 			svc: &api.Service{Logger: slog.New(slog.DiscardHandler)},
 			adapters: map[sandrunv1.WorkloadKind]Adapter{kind: claimReleaseAdapter{release: func(ctx context.Context) error {
+				// Return before the channel receive when the context can never
+				// end: a detached context has a nil Done channel, and blocking
+				// on it would deadlock the synctest bubble instead of failing.
+				if _, ok := ctx.Deadline(); !ok {
+					noDeadline = true
+					return nil
+				}
 				<-ctx.Done()
 				err = ctx.Err()
 				return err
@@ -43,6 +51,9 @@ func TestPostCommitClaimReleaseTimesOut(t *testing.T) {
 		const wantTimeout = 65 * time.Second
 		start := time.Now()
 		e.releaseClaim(context.WithoutCancel(ctx), &Request{Kind: kind})
+		if noDeadline {
+			t.Fatal("claim release context has no deadline")
+		}
 		if elapsed := time.Since(start); elapsed != wantTimeout || !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("release returned %v after %v, want deadline exceeded after %v", err, elapsed, wantTimeout)
 		}

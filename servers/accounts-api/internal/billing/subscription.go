@@ -498,9 +498,10 @@ func (s *Service) pendingCheckoutPayable(ctx context.Context, accountID, transac
 // created reports whether a new checkout was created. A new checkout also
 // recomputes the link statuses of the account in tx; a reused one changes
 // nothing. The checkout created log waits in observations until the
-// caller's transaction commits.
-func (s *Service) StartSubscription(ctx context.Context, tx pgx.Tx, observations *TxObservations, accountID string) (txnID string, sub Subscription, created bool, err error) {
-	now := s.timestamp()
+// caller's transaction commits. now is the handler clock sample taken after
+// the account lock; a new checkout and its subscription row use it as their
+// local times.
+func (s *Service) StartSubscription(ctx context.Context, tx pgx.Tx, observations *TxObservations, accountID string, now time.Time) (txnID string, sub Subscription, created bool, err error) {
 	sub, err = LoadSubscription(ctx, tx, accountID, true)
 	if err != nil {
 		return "", Subscription{}, false, err
@@ -550,9 +551,10 @@ func (s *Service) StartSubscription(ctx context.Context, tx pgx.Tx, observations
 }
 
 // changeSubscription stores the confirmed result of a Paddle schedule change
-// for the current subscription. tx holds the billing account and subscription locks.
-func (s *Service) changeSubscription(ctx context.Context, tx pgx.Tx, observations *TxObservations, accountID, operation string, sub Subscription, call func(id string) (paddle.Subscription, error)) (Subscription, error) {
-	startedAt := s.timestamp()
+// for the current subscription. tx holds the billing account and subscription
+// locks. now is the handler clock sample taken after the account lock; the
+// local update uses it, while provider timestamps stay unchanged.
+func (s *Service) changeSubscription(ctx context.Context, tx pgx.Tx, observations *TxObservations, accountID, operation string, now time.Time, sub Subscription, call func(id string) (paddle.Subscription, error)) (Subscription, error) {
 	acct, err := lockAccount(ctx, tx, accountID)
 	if err != nil {
 		return Subscription{}, err
@@ -576,7 +578,7 @@ func (s *Service) changeSubscription(ctx context.Context, tx pgx.Tx, observation
 			slog.String("paddle_subscription_id", sub.PaddleSubscriptionID))
 		return Subscription{}, unavailable("the payment provider did not confirm the subscription change; try again later")
 	}
-	applied, err := s.applyPaddleSubscription(ctx, tx, observations, acct, entity, startedAt)
+	applied, err := s.applyPaddleSubscription(ctx, tx, observations, acct, entity, now)
 	if err != nil {
 		return Subscription{}, err
 	}
@@ -591,8 +593,9 @@ func (s *Service) changeSubscription(ctx context.Context, tx pgx.Tx, observation
 
 // CancelSubscription schedules the cancellation at the end of the paid
 // period. tx holds the billing account lock. A scheduled cancellation is
-// kept unchanged.
-func (s *Service) CancelSubscription(ctx context.Context, tx pgx.Tx, observations *TxObservations, accountID string) (Subscription, bool, error) {
+// kept unchanged. now is the handler clock sample taken after the account
+// lock.
+func (s *Service) CancelSubscription(ctx context.Context, tx pgx.Tx, observations *TxObservations, accountID string, now time.Time) (Subscription, bool, error) {
 	sub, err := LoadSubscription(ctx, tx, accountID, true)
 	if err != nil {
 		return Subscription{}, false, err
@@ -603,15 +606,16 @@ func (s *Service) CancelSubscription(ctx context.Context, tx pgx.Tx, observation
 	if sub.CancelAtPeriodEnd {
 		return sub, false, nil
 	}
-	sub, err = s.changeSubscription(ctx, tx, observations, accountID, "cancel_subscription", sub, func(id string) (paddle.Subscription, error) {
+	sub, err = s.changeSubscription(ctx, tx, observations, accountID, "cancel_subscription", now, sub, func(id string) (paddle.Subscription, error) {
 		return s.paddle.CancelSubscription(ctx, id, paddle.EffectiveNextBillingPeriod)
 	})
 	return sub, err == nil, err
 }
 
 // ResumeSubscription removes a scheduled cancellation. tx holds the billing
-// account lock. Without a scheduled cancellation nothing changes.
-func (s *Service) ResumeSubscription(ctx context.Context, tx pgx.Tx, observations *TxObservations, accountID string) (Subscription, bool, error) {
+// account lock. Without a scheduled cancellation nothing changes. now is the
+// handler clock sample taken after the account lock.
+func (s *Service) ResumeSubscription(ctx context.Context, tx pgx.Tx, observations *TxObservations, accountID string, now time.Time) (Subscription, bool, error) {
 	sub, err := LoadSubscription(ctx, tx, accountID, true)
 	if err != nil {
 		return Subscription{}, false, err
@@ -622,7 +626,7 @@ func (s *Service) ResumeSubscription(ctx context.Context, tx pgx.Tx, observation
 	if !sub.CancelAtPeriodEnd {
 		return sub, false, nil
 	}
-	sub, err = s.changeSubscription(ctx, tx, observations, accountID, "resume_subscription", sub, func(id string) (paddle.Subscription, error) {
+	sub, err = s.changeSubscription(ctx, tx, observations, accountID, "resume_subscription", now, sub, func(id string) (paddle.Subscription, error) {
 		return s.paddle.RemoveScheduledChange(ctx, id)
 	})
 	return sub, err == nil, err
@@ -774,6 +778,18 @@ func (s *Service) cancelSubscriptionNow(ctx context.Context, tx pgx.Tx, observat
 			slog.String("paddle_subscription_id", sub.PaddleSubscriptionID))
 		return nil
 	default:
+		// A 2xx answer without a usable subscription (null or absent data, an
+		// empty or undecodable body) is an unconfirmed cancellation, as is a
+		// decoded answer that does not confirm it. Paddle may have applied the
+		// request, so the deletion fails with unavailable before any local
+		// write. The log carries neither the error text nor the answer body.
+		if outcome == paddle.OutcomeUnknown && errors.Is(err, paddle.ErrInvalidResponse) {
+			s.logger.WarnContext(ctx, "billing_paddle_cancel_unconfirmed",
+				slog.String("operation", "cancel_subscription_immediately"),
+				slog.String("billing_account_id", acct.ID),
+				slog.String("paddle_subscription_id", sub.PaddleSubscriptionID))
+			return unavailable("the payment provider is unavailable; try again later")
+		}
 		if outcome == paddle.OutcomeRejected {
 			current, getErr := s.paddle.GetSubscription(ctx, sub.PaddleSubscriptionID)
 			if getErr != nil {

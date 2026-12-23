@@ -1017,6 +1017,20 @@
     user-select: none;
   }
 
+  /* Workaround: the UI SDK sets inline `touch-action: none` on a dismissible
+     toast so that its swipe handler gets the pointer moves, and that blocks the
+     native touch pan that scrolls a toast taller than the bound. `toast.tsx`
+     sets `data-overflowing` while the content overflows. Then the toast pans
+     vertically with the browser, and a vertical swipe scrolls it instead of
+     dismissing it. A horizontal swipe still reaches the swipe handler. Only a
+     toast that scrolls (`front` or `expanded`) is affected, because the other
+     toasts clip their overflow. The `!important` is needed to beat the
+     non-important inline value. Remove this rule when the UI SDK lets a toast
+     that scrolls pan natively. */
+  .dui-toast[data-overflowing]:is([data-front], [data-expanded]) {
+    touch-action: pan-y !important;
+  }
+
   /* The UI SDK draws a 1px border on every toast, and tints it for `error`,
      only in its optional stylesheet, which apps do not load, so the package
      cannot rely on it. The package surface is a borderless inverted surface,

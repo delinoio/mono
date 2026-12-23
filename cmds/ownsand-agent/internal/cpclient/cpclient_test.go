@@ -180,9 +180,14 @@ func enrolled(t *testing.T) (*testcp.Server, *Client, string, *identity.Key) {
 	return cp, c, resp.Msg.GetDeviceId(), key
 }
 
+// documentedDefaultAuthTimeout is the default of docs/cmds-ownsand-agent-foundation.md.
+// It is a literal on purpose: the tests must fail when only the production
+// constant DefaultAuthTimeout changes.
+const documentedDefaultAuthTimeout = 30 * time.Second
+
 func TestDefaultAuthTimeout(t *testing.T) {
-	if got := (&Client{}).authTimeout(); got != DefaultAuthTimeout {
-		t.Fatalf("zero AuthTimeout gives %s, want %s", got, DefaultAuthTimeout)
+	if got := (&Client{}).authTimeout(); got != documentedDefaultAuthTimeout {
+		t.Fatalf("zero AuthTimeout gives %s, want documented %s", got, documentedDefaultAuthTimeout)
 	}
 	if got := (&Client{AuthTimeout: time.Second}).authTimeout(); got != time.Second {
 		t.Fatalf("AuthTimeout 1s gives %s", got)
@@ -473,8 +478,8 @@ func TestConfirmRemovalEndsWhenTheControlPlaneStalls(t *testing.T) {
 
 func TestEnrollContextDeadline(t *testing.T) {
 	c := &Client{}
-	if got := c.EnrollTimeout(); got != DefaultAuthTimeout {
-		t.Fatalf("zero AuthTimeout gives EnrollTimeout %s, want %s", got, DefaultAuthTimeout)
+	if got := c.EnrollTimeout(); got != documentedDefaultAuthTimeout {
+		t.Fatalf("zero AuthTimeout gives EnrollTimeout %s, want documented %s", got, documentedDefaultAuthTimeout)
 	}
 	c.AuthTimeout = time.Minute
 	ctx, cancel := c.EnrollContext(context.Background())

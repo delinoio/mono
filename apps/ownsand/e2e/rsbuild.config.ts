@@ -40,6 +40,7 @@ export default mergeRsbuildConfig(consoleConfig, {
       "sandbox-idempotency": "./e2e/sandbox-idempotency-fixture.ts",
       "sandbox-offline": "./e2e/sandbox-offline-fixture.ts",
       "sign-out-failure": "./e2e/sign-out-failure-fixture.tsx",
+      "toast-focus": "./e2e/toast-focus-fixture.tsx",
     },
   },
   resolve: {

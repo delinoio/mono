@@ -2574,6 +2574,23 @@ test("link destination scanning composes with reference definitions", () => {
   );
 });
 
+test("a bare reference destination with an unmatched parenthesis is prose", () => {
+  // CommonMark requires balanced unescaped parentheses in a bare destination.
+  for (const line of ["[guide]: /guide)", "[guide]: /guide("]) {
+    const source = `${line}\n`;
+    assert.equal(localizeLinks(source, "ko", "en"), source);
+    validateTranslation(source, source, true);
+  }
+  for (const [line, expected] of [
+    ["[guide]: /guide_(v2)", "[guide]: /ko/guide_(v2)"],
+    ["[guide]: /guide\\(", "[guide]: /ko/guide\\("],
+    ["[guide]: /guide\\)", "[guide]: /ko/guide\\)"],
+    ["[guide]: </guide(>", "[guide]: </ko/guide(>"],
+  ]) {
+    assert.equal(localizeLinks(`${line}\n`, "ko", "en"), `${expected}\n`);
+  }
+});
+
 test("a reference definition title never pairs with a code span delimiter after it", () => {
   // The title backtick is literal text, so the span in the next line stays
   // protected: changing its code fails and translating the prose passes.
@@ -4594,6 +4611,57 @@ test("a reference-like line that continues a paragraph is prose, not a definitio
     assert.equal(localizeLinks(prose, "ko", "en"), prose, prose);
 });
 
+// A regular expression that backtracks cannot be interrupted by a test timeout,
+// so each case scans in a child process that is killed when it does not finish.
+const timedScan = `
+import { readFileSync } from "node:fs";
+const { localizeLinks, validateTranslation } = await import(process.argv[1]);
+const text = readFileSync(0, "utf8");
+let started = performance.now();
+const localized = localizeLinks(text, "ko", "en");
+const localizeMs = performance.now() - started;
+started = performance.now();
+validateTranslation(text, text, true);
+const validateMs = performance.now() - started;
+process.stdout.write(JSON.stringify({ localized, localizeMs, validateMs }));
+`;
+
+for (const [name, source, expected = source] of [
+  ["an open label in a list item", `- [a\n${"  word\n".repeat(40)}\nend\n`],
+  ["an open label in a block quote", `> [a\n${"> word\n".repeat(40)}\nend\n`],
+  ["an open label with tab indents", `- [a\n${"\tword\n".repeat(40)}\nend\n`],
+  ["an open label with deep indents", `[a\n${"    word\n".repeat(40)}\nend\n`],
+  ["an open label over many plain lines", `[a\n${"word\n".repeat(5000)}`],
+  [
+    "a wrapped inline link",
+    `- [${Array.from({ length: 40 }, (_, i) => `word${i}`).join("\n  ")}](/guide)\n`,
+    `- [${Array.from({ length: 40 }, (_, i) => `word${i}`).join("\n  ")}](/ko/guide)\n`,
+  ],
+  [
+    "a reference definition in a block quote",
+    `> [a\n${">   word\n".repeat(40)}> ]: /guide\n`,
+    `> [a\n${">   word\n".repeat(40)}> ]: /ko/guide\n`,
+  ],
+])
+  test(`scanning ${name} finishes in bounded time`, () => {
+    const child = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "--eval",
+        timedScan,
+        new URL("./catalog.mjs", import.meta.url).href,
+      ],
+      { encoding: "utf8", input: source, timeout: 10_000 },
+    );
+    assert.equal(child.signal, null, "the scan did not finish");
+    assert.equal(child.status, 0, child.stderr);
+    const { localized, localizeMs, validateMs } = JSON.parse(child.stdout);
+    assert.equal(localized, expected);
+    assert.ok(localizeMs < 1_000, `localizeLinks took ${localizeMs} ms`);
+    assert.ok(validateMs < 1_000, `validateTranslation took ${validateMs} ms`);
+  });
+
 test("a reference-like line with trailing prose is prose, not a definition", () => {
   // CommonMark: only horizontal whitespace may follow the destination or the
   // title, so these lines are paragraphs. Nothing is localized or protected.
@@ -5445,6 +5513,104 @@ test("inline links inside one block still localize and stay protected", () => {
       ),
     /Translation changed protected links/u,
   );
+});
+
+// Each row is a link that CommonMark (micromark 4.0.3) renders as one link to
+// `/guide` although its resource continues on a later line behind the markers
+// of a block container. The markers belong to the block structure, not to the
+// destination, the title or the closing parenthesis.
+const CONTAINER_RESOURCES = [
+  ["destination on the next quoted line", "> [Guide](\n> /guide)\n"],
+  ["quote marker without a following space", "> [Guide](\n>/guide)\n"],
+  ["quote marker followed by a tab", ">\t[Guide](\n>\t/guide)\n"],
+  ["nested quotes", "> > [Guide](\n> > /guide)\n"],
+  ["nested quote with one marker", "> > [Guide](\n> /guide)\n"],
+  ["lazy continuation line", "> [Guide](\n/guide)\n"],
+  ["CRLF", "> [Guide](\r\n> /guide)\r\n"],
+  ["title on the next quoted line", '> [Guide](/guide\n> "t")\n'],
+  ["closing parenthesis on the next quoted line", "> [Guide](/guide\n> )\n"],
+  ["closing parenthesis without a space", '> [Guide](/guide "t"\n>)\n'],
+  [
+    "title and closing parenthesis on later lines",
+    "> [Guide](\n> /guide\n> 't'\n> )\n",
+  ],
+  ["angle destination and title", "> [Guide](\n> </guide?a=1#b> 'T'\n> )\n"],
+  ["list item indentation", "- [Guide](\n  /guide)\n"],
+  ["quote in a list item", "- > [Guide](\n  > /guide)\n"],
+  ["list item in a quote", "> - [Guide](\n>   /guide)\n"],
+  ["Setext heading in a quote", "> [Guide](\n> /guide)\n> ===\n"],
+];
+
+test("inline link resources that continue behind block container markers localize and stay protected", () => {
+  for (const [name, text] of CONTAINER_RESOURCES) {
+    // The localized text keeps every other byte, including the markers, the
+    // title spelling, the angle delimiters, the query and the fragment.
+    const localized = text.replace("/guide", "/ko/guide");
+    assert.notEqual(localized, text, name);
+    assert.equal(localizeLinks(text, "ko", "en"), localized, name);
+    validateTranslation(text, text, true);
+    for (const changed of [
+      localized,
+      text.replace("/guide", "/other"),
+      text.replace("/guide", ""),
+      text.replace("[Guide](", "[Guide] ("),
+    ])
+      if (changed !== text)
+        assert.throws(
+          () => validateTranslation(text, changed, true),
+          /Translation changed protected links/u,
+          name,
+        );
+  }
+  // The same-line control and a link in a plain paragraph behave alike.
+  for (const text of ["> [Guide](/guide)\n", "[Guide](\n/guide)\n"]) {
+    assert.equal(
+      localizeLinks(text, "ko", "en"),
+      text.replace("/guide", "/ko/guide"),
+    );
+  }
+});
+
+test("a quote marker that no block consumed is not skipped inside a link resource", () => {
+  // The renderer reads no link in these inputs: the second line opens a block
+  // quote (or a nested one) and interrupts the paragraph, so its `>` is a
+  // marker of that quote, not part of a destination.
+  for (const text of ["[Guide](\n> /guide)\n", "> [Guide](\n> > /guide)\n"]) {
+    assert.equal(localizeLinks(text, "ko", "en"), text, text);
+    validateTranslation(text, text.replace("/guide", "/other"), true);
+  }
+  // A `>` after a consumed marker stays part of the destination.
+  const literal = "> [Guide](\n> />guide)\n";
+  assert.equal(
+    localizeLinks(literal, "ko", "en"),
+    literal.replace("/>guide", "/ko/>guide"),
+  );
+});
+
+test("code spans and heading IDs treat a link that continues behind container markers as the renderer does", () => {
+  // A backtick in the title of a quoted multiline link opens no code span, as
+  // in the unquoted control, and the later span stays one span.
+  for (const text of [
+    '> [a](/x\n> "`") and `code`\n',
+    '[a](/x\n"`") and `code`\n',
+  ]) {
+    const { code } = scanMarkdown(text);
+    assert.deepEqual(
+      code.map(({ start, end }) => text.slice(start, end)),
+      ["`code`"],
+      text,
+    );
+  }
+  // An explicit ID marker inside a link label belongs to the generated anchor.
+  for (const text of ["> [a {#id}](\n> /x)\n> ===\n", "[a {#id}](\n/x)\n===\n"])
+    assert.deepEqual(
+      scanMarkdown(text).headings,
+      [{ level: 1, ids: [] }],
+      text,
+    );
+  assert.deepEqual(scanMarkdown("> # [a {#id}](\n> /x)\n").headings, [
+    { level: 1, ids: ["{#id}"] },
+  ]);
 });
 
 async function lockProject(t) {

@@ -63,16 +63,13 @@ func TestPendingUnlinkBackoffAfterLockWait(t *testing.T) {
 	t.Parallel()
 	t0 := time.Date(2026, 11, 9, 9, 0, 0, 0, time.UTC)
 	f := newStatusFixture(t, t0)
-	ctx := context.Background()
 	f.addOrg(t, org1)
 	f.link(t, org1, accountA)
 	f.addPendingUnlink(t, org1)
 	f.fake.Fail(accountstest.MethodUnlinkOrganization, connect.NewError(connect.CodeUnavailable, errors.New("down")))
 
 	holder := beginFixtureLock(t, f.db.Pool)
-	if _, err := holder.Exec(ctx, "SELECT 1 FROM organizations WHERE organization_id = $1 FOR UPDATE", org1); err != nil {
-		t.Fatal(err)
-	}
+	execFixtureLock(t, holder, "acquire the organization lock", "SELECT 1 FROM organizations WHERE organization_id = $1 FOR UPDATE", org1)
 	holderPID := holder.Conn().PgConn().PID()
 	worker := startStatusWorker(t, "UnlinkPending", nil, func(ctx context.Context) error {
 		return f.statuses.UnlinkPending(ctx, org1)
@@ -87,9 +84,7 @@ func TestPendingUnlinkBackoffAfterLockWait(t *testing.T) {
 				AND $1 = ANY(pg_blocking_pids(pid))
 		)`, int32(holderPID))
 	f.clock.Advance(10 * time.Second)
-	if err := holder.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
+	commitFixtureLock(t, holder, "release the organization lock")
 	if err := worker.waitForResult(t); err != nil {
 		t.Fatal(err)
 	}

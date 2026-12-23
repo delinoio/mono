@@ -301,11 +301,12 @@ func TestResetDeletesIdentityWhenAnotherEntryFails(t *testing.T) {
 	if err := os.Mkdir(stuck, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	errStuck := errors.New("stuck entry")
 	orig := removeAll
 	t.Cleanup(func() { removeAll = orig })
 	removeAll = func(path string) error {
 		if path == stuck {
-			return errors.New("stuck entry")
+			return errStuck
 		}
 		return orig(path)
 	}
@@ -318,8 +319,11 @@ func TestResetDeletesIdentityWhenAnotherEntryFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := st.Reset(); err == nil {
-		t.Fatal("Reset did not report the entry that it could not delete")
+	if err := st.Reset(); !errors.Is(err, errStuck) {
+		t.Fatalf("Reset error = %v, want the injected removal error", err)
+	}
+	if _, err := os.Stat(stuck); err != nil {
+		t.Errorf("the entry that failed to delete is gone after Reset: %v", err)
 	}
 	for _, name := range []string{AgentFile, IdentityFile, "agent.log"} {
 		if _, err := os.Stat(filepath.Join(dir, name)); !errors.Is(err, os.ErrNotExist) {

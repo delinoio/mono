@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -544,6 +545,13 @@ func (h *Handler) GetCapacity(ctx context.Context, req *connect.Request[sandrunv
 	}
 	devices, err := client.ListDevices(ctx)
 	if err != nil {
+		// A caller context that has ended makes the SDK answer with a Connect
+		// deadline_exceeded or canceled code. That is not an OwnSand outage,
+		// so return the context error and let Service.Internal map it to the
+		// caller's own deadline_exceeded or canceled status.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, s.Internal(ctx, "get capacity", fmt.Errorf("list devices: %w", ctxErr))
+		}
 		if isCode(err, connect.CodeUnavailable) || isCode(err, connect.CodeDeadlineExceeded) {
 			return nil, api.ErrUnavailable("OwnSand is unavailable; try again")
 		}
