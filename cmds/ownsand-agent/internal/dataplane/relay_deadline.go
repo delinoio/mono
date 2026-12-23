@@ -62,23 +62,22 @@ func (r *relay) dropGrantLocked(g *grant) {
 
 // expireGrant ends the grant at its stream deadline: it removes the grant
 // and ends every open stream with SESSION_END_REASON_EXPIRED through the
-// nonblocking terminal path of endGrantStreams. The deadline timer, the
+// nonblocking terminal path of endGrantLocked. The deadline timer, the
 // housekeeping sweep and the admission check of enqueueStream can all reach
-// the deadline; the grant is removed once, and finishStream ends each stream
-// once, so the control plane gets a single terminal frame per stream.
+// the deadline; the grant is removed once, and each stream ends once, so the
+// control plane gets a single terminal frame per stream.
 // fromTimer limits the call to a grant that is still installed: a grant that
 // something else removed already ended its streams.
 func (r *relay) expireGrant(g *grant, fromTimer bool) {
 	r.mu.Lock()
 	installed := r.grants[g.id] == g
-	if installed {
-		r.dropGrantLocked(g)
-	}
-	r.mu.Unlock()
 	if fromTimer && !installed {
+		r.mu.Unlock()
 		return
 	}
-	r.endGrantStreams(g, ownsandv1.SessionEndReason_SESSION_END_REASON_EXPIRED)
+	ended := r.endGrantLocked(g, ownsandv1.SessionEndReason_SESSION_END_REASON_EXPIRED)
+	r.mu.Unlock()
+	ended()
 	if installed {
 		r.d.logger.Info("relay grant reached its stream deadline", "grant_id", g.id)
 	}
