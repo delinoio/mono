@@ -17,8 +17,13 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// imageFIFOChildEnv marks the agent CLI child of TestImageBuildRejectsHelperFIFO.
+// The `--` separator alone does not identify the child, because a direct test
+// binary invocation can also have it.
+const imageFIFOChildEnv = "OWNSAND_AGENT_TEST_IMAGE_FIFO_CHILD"
+
 func TestImageBuildRejectsHelperFIFO(t *testing.T) {
-	if len(os.Args) > 2 && os.Args[2] == "--" {
+	if os.Getenv(imageFIFOChildEnv) == "1" && len(os.Args) > 2 && os.Args[2] == "--" {
 		clearAgentEnv(t)
 		os.Exit(run(os.Args[3:], nil, os.Stdout, os.Stderr))
 	}
@@ -61,6 +66,7 @@ func TestImageBuildRejectsHelperFIFO(t *testing.T) {
 					args := []string{"-test.run=^TestImageBuildRejectsHelperFIFO$", "--",
 						"image", "build", "--guest-binary", path, "--state-dir", state, "--no-color"}
 					cmd := exec.CommandContext(ctx, os.Args[0], append(args, target.args...)...)
+					cmd.Env = append(os.Environ(), imageFIFOChildEnv+"=1")
 					out, err := cmd.CombinedOutput()
 					cancel()
 					exit, ok := errors.AsType[*exec.ExitError](err)
