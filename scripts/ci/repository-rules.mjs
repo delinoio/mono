@@ -19,6 +19,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, readlinkSync } from "node:fs";
 import { join, normalize, posix, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
+import { commentLines } from "./source-comments.mjs";
 import { isWorkspaceCli } from "./workspace-node.mjs";
 
 // Stable identifiers of the rules. A problem names its rule with one of them.
@@ -104,7 +105,7 @@ const SpdxExtensions = new Set([
 // Generated files that carry no header of their own.
 const GeneratedSourcePattern = /(\.pb\.go|\.connect\.go|_pb\.ts)$/;
 
-// Line comments in source code (`//`, `/*`, `*`, `#`) are checked for
+// Comments in source code, on their own line or after code, are checked for
 // Hangul, kana and Han characters. String literals are not checked, because
 // localization fixtures need non-English text.
 const CommentExtensions = new Set([
@@ -121,7 +122,6 @@ const CommentExtensions = new Set([
   ".proto",
   ".css",
 ]);
-const CommentLinePattern = /^\s*(\/\/|\/\*|\*|#(?!!))/;
 const NonEnglishScriptPattern =
   /[\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/u;
 
@@ -905,21 +905,20 @@ export function checkNonEnglishComments(repo) {
       GeneratedSourcePattern.test(path)
     )
       continue;
-    repo
-      .read(path)
-      .split("\n")
-      .forEach((line, index) => {
-        if (!CommentLinePattern.test(line)) return;
-        if (NonEnglishScriptPattern.test(line.replace(/`[^`]*`/g, ""))) {
-          problems.push(
-            problem(
-              RuleKind.NonEnglishComment,
-              `${path}:${index + 1}`,
-              "write comments in English",
-            ),
-          );
-        }
-      });
+    const text = repo.read(path);
+    // Most files have no such character, so they need no comment scan.
+    if (!NonEnglishScriptPattern.test(text)) continue;
+    for (const [line, comment] of commentLines(text, extensionOf(path))) {
+      if (NonEnglishScriptPattern.test(comment.replace(/`[^`]*`/g, ""))) {
+        problems.push(
+          problem(
+            RuleKind.NonEnglishComment,
+            `${path}:${line}`,
+            "write comments in English",
+          ),
+        );
+      }
+    }
   }
   return problems;
 }

@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: Apache-2.0
+// Which lines `non-english-comment` reports: comments on their own line or
+// after code, and never the content of a literal.
+import assert from "node:assert/strict";
+import test from "node:test";
+import { checkNonEnglishComments } from "./repository-rules.mjs";
+
+// The reported line numbers of one file with the given lines.
+function reported(path, ...lines) {
+  const text = lines.join("\n");
+  return checkNonEnglishComments({ files: [path], read: () => text }).map(
+    (problem) => Number(problem.path.slice(path.length + 1)),
+  );
+}
+
+test("a comment after code is reported like a comment on its own line", () => {
+  assert.deepEqual(
+    reported(
+      "a.mjs",
+      "const value = 1; // 설명",
+      "// ガイド",
+      "const other = 2; /* 說明 */ const next = 3;",
+      "call(value); // English",
+      "/* opens",
+      "   continues without a star: 설명",
+      "*/ const last = 4;",
+    ),
+    [1, 2, 3, 6],
+  );
+  for (const [path, line] of [
+    ["a.go", "value := 1 // 설명"],
+    ["a.rs", "let value = 1; // 설명"],
+    ["a.proto", "int32 value = 1; // 설명"],
+    ["a.css", "a { color: red; } /* 설명 */"],
+    ["a.sh", "echo ok # 설명"],
+    ["a.tsx", "const view = <p>text</p>; // 설명"],
+  ]) {
+    assert.deepEqual(reported(path, line), [1], path);
+  }
+});
+
+test("a code span in a comment may hold localized text", () => {
+  assert.deepEqual(
+    reported(
+      "a.ts",
+      "const value = 1; // keeps `설명` here",
+      "// keeps `설명` here",
+      "// keeps 설명 here",
+    ),
+    [3],
+  );
+});
+
+test("literals may be localized, with comment markers inside them", () => {
+  assert.deepEqual(
+    reported(
+      "a.ts",
+      'const a = "https://예시 # 설명"; // English',
+      "const b = '/* 설명 */';",
+      "const c = `",
+      "# 日本語",
+      "// 설명 ${value /* English */} // 설명",
+      "`;",
+      "const d = /[\"'`]\\/\\/ 설명/.test(a);",
+      'const e = a.length / 2; const f = "// 설명";',
+      "const g = a! / 2; // 설명",
+      "const h = `${`// 설명`}`; // 설명",
+    ),
+    [9, 10],
+  );
+  assert.deepEqual(
+    reported(
+      "a.go",
+      "var a = `",
+      "// 설명",
+      "`",
+      'var b, c = \'"\', "// 설명"',
+      "func set(p *string) {",
+      '\t*p = "한국어"',
+      "}",
+    ),
+    [],
+  );
+  assert.deepEqual(
+    reported(
+      "a.rs",
+      '#[error("한국어")]',
+      "fn f<'a>(x: &'a str) -> char { let q = '\"'; g(\"// 설명\"); q }",
+      'const R: &str = r#"',
+      '" // 설명',
+      '"#;',
+      "/* outer /* inner */ 설명 */",
+    ),
+    [6],
+  );
+  assert.deepEqual(
+    reported(
+      "a.css",
+      "#한국어 { color: red; }",
+      'a::after { content: "/* 설명 */"; }',
+      "b { background: url(https://예시); }",
+    ),
+    [],
+  );
+  assert.deepEqual(
+    reported("a.proto", 'option a = "// 설명";', "// 설명"),
+    [2],
+  );
+});
+
+test("shell quotes, expansions and here-documents are not comments", () => {
+  assert.deepEqual(
+    reported(
+      "a.sh",
+      "#!/usr/bin/env bash",
+      "echo '# 설명' \"# 설명\" ${#list} $# a#설명",
+      'title="$(printf %s "# 설명") # 설명"',
+      "cat <<-'EOF' >notes.md",
+      "\t# 설명",
+      "\tEOF",
+      "bits=$((1<<shift)) # 설명",
+      "bash -c '",
+      "  # 설명",
+      "'",
+      'value="$(',
+      "  true # 설명",
+      ')"',
+    ),
+    [7, 12],
+  );
+});
+
+test("JSX text is not code, and comments inside JSX are comments", () => {
+  assert.deepEqual(
+    reported(
+      "a.tsx",
+      "const view = (",
+      "  <>",
+      "    <p title='//설명'>don't open https://예시 // 설명</p>",
+      "    {/* 설명 */}",
+      "    <List<string> items={items} // 설명",
+      "    />",
+      '    {ok ? <b>"설명</b> : `// 설명`}',
+      "  </>",
+      "); // 설명",
+    ),
+    [4, 5, 9],
+  );
+  // A generic is not an element, so the code after it stays code.
+  assert.deepEqual(
+    reported(
+      "a.tsx",
+      "const same = <T,>(value: T) => value; // 설명",
+      "const keep = <T extends object>(value: T) => value; // 설명",
+      "type Fn = <T>(value: T) => T; // 설명",
+      "const s = '// 설명';",
+    ),
+    [1, 2, 3],
+  );
+});
