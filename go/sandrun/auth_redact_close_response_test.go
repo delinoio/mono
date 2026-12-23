@@ -86,7 +86,7 @@ func (emptyWork) WatchQueue(context.Context, *connect.Request[sandrunv1.WatchQue
 // TestStreamCloseRedactsCredentialFromBodyCloseError closes a server stream
 // whose caller-supplied transport fails to close the response body with an
 // error that holds the credential. The close error reaches the caller only
-// after redaction, and a clean close stays nil.
+// after redaction and keeps its Connect code, and a clean close stays nil.
 func TestStreamCloseRedactsCredentialFromBodyCloseError(t *testing.T) {
 	t.Parallel()
 	mux := http.NewServeMux()
@@ -98,7 +98,9 @@ func TestStreamCloseRedactsCredentialFromBodyCloseError(t *testing.T) {
 		closeErr error
 		wantErr  bool
 	}{
-		"failing close": {closeErr: errors.New("body close failed for " + trimmedKey), wantErr: true},
+		// CodeOf reports CodeUnknown for an error that lost its code, so the
+		// injected code must differ from it.
+		"failing close": {closeErr: connect.NewError(connect.CodeDataLoss, errors.New("body close failed for "+trimmedKey)), wantErr: true},
 		"clean close":   {},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -124,8 +126,8 @@ func TestStreamCloseRedactsCredentialFromBodyCloseError(t *testing.T) {
 			if err == nil || strings.Contains(err.Error(), trimmedKey) || !strings.Contains(err.Error(), "[REDACTED]") {
 				t.Fatalf("close error: %v", err)
 			}
-			if connect.CodeOf(err) == connect.Code(0) {
-				t.Fatalf("code lost: %v", err)
+			if code := connect.CodeOf(err); code != connect.CodeDataLoss {
+				t.Fatalf("code = %v, want %v: %v", code, connect.CodeDataLoss, err)
 			}
 		})
 	}
