@@ -95,6 +95,39 @@ test("CLAUDE.md files and a missing .claude/skills link are rejected", (t) => {
   ]);
 });
 
+// Writes `.claude/skills` as a checkout without symlink support does: a regular
+// file that holds `target`, recorded in the index with `mode`.
+function writeSkillsFile(root, target, mode) {
+  const git = (...args) =>
+    execFileSync("git", args, { cwd: root, env: gitEnv, encoding: "utf8" });
+  mkdirSync(join(root, ".claude"), { recursive: true });
+  writeFileSync(join(root, ".claude/skills"), target);
+  const oid = git("hash-object", "-w", ".claude/skills").trim();
+  git("update-index", "--add", "--cacheinfo", `${mode},${oid},.claude/skills`);
+}
+
+test("a .claude/skills placeholder needs the symbolic link index mode and target", (t) => {
+  const rejected = [`${RuleKind.ClaudeSkillsLink} .claude/skills`];
+  for (const [target, mode, expected] of [
+    ["../.agents/skills", "120000", []],
+    ["../.agents/skills", "100644", rejected],
+    ["../.agents/other", "120000", rejected],
+  ]) {
+    const root = fixture(t, {}, { claudeLink: false });
+    writeSkillsFile(root, target, mode);
+    assert.deepEqual(rulesOf(root), expected, `${mode} ${target}`);
+  }
+});
+
+test("a .claude/skills symbolic link to another directory is rejected", (t) => {
+  const root = fixture(t, {}, { claudeLink: false });
+  mkdirSync(join(root, ".claude"), { recursive: true });
+  symlinkSync("../docs", join(root, ".claude/skills"), "dir");
+  assert.deepEqual(rulesOf(root), [
+    `${RuleKind.ClaudeSkillsLink} .claude/skills`,
+  ]);
+});
+
 test("tracked dist output, nested Go modules and secret files are rejected", (t) => {
   const root = fixture(t, {
     "apps/demo/dist/index.js": "// SPDX-License-Identifier: Apache-2.0\n",
