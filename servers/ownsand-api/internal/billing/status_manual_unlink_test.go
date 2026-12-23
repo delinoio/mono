@@ -48,8 +48,8 @@ func TestRunManualUnlinkRetry(t *testing.T) {
 			workers.Go(func() { worker.Run(ctx) })
 
 			if !tc.manual {
-				eventually(t, "the automatic retry of the due unlink", func() bool {
-					_, _, pending := f.pendingUnlink(t, org1)
+				eventuallyContext(t, "the automatic retry of the due unlink", func(ctx context.Context) bool {
+					_, _, pending := f.pendingUnlinkContext(ctx, t, org1)
 					return !pending
 				})
 				if n := f.fake.Calls(accountstest.MethodUnlinkOrganization); n != 1 {

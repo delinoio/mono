@@ -138,11 +138,47 @@ func (f *statusFixture) link(t *testing.T, org, account string) billing.Status {
 	return st
 }
 
+// fixtureReadTimeout bounds one direct fixture read of the database. A read in
+// an eventual predicate uses the remaining budget of that wait instead.
+const fixtureReadTimeout = 10 * time.Second
+
+// fixtureReadContext returns the bounded context of a direct fixture read.
+func fixtureReadContext(t *testing.T) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(t.Context(), fixtureReadTimeout)
+}
+
+// fixtureReadError adds the cause of an ended context to the error of a read,
+// so the failure of a stalled read names the observation that timed out.
+func fixtureReadError(ctx context.Context, err error) error {
+	if ctx.Err() == nil {
+		return err
+	}
+	return fmt.Errorf("%w (%w)", err, context.Cause(ctx))
+}
+
+// load reads the status of the organization under the fixture read budget, so
+// a stalled query fails the test instead of blocking it.
 func (f *statusFixture) load(t *testing.T, org string) billing.Status {
 	t.Helper()
-	st, ok, err := billing.LoadStatus(context.Background(), f.db.Pool, org, false)
-	if err != nil || !ok {
-		t.Fatalf("load status: %v %v", ok, err)
+	ctx, cancel := fixtureReadContext(t)
+	defer cancel()
+	return f.loadContext(ctx, t, org)
+}
+
+// loadContext is load with a caller-supplied context, for reads inside an
+// eventual predicate that must stay within the remaining observation budget. A
+// context that ends before the query returns fails the test with the cause of
+// the context.
+func (f *statusFixture) loadContext(ctx context.Context, t testing.TB, org string) billing.Status {
+	t.Helper()
+	st, ok, err := billing.LoadStatus(ctx, f.db.Pool, org, false)
+	if err != nil {
+		t.Fatalf("load status for %s: %v", org, fixtureReadError(ctx, err))
+		return billing.Status{}
+	}
+	if !ok {
+		t.Fatalf("load status for %s: the status row does not exist", org)
+		return billing.Status{}
 	}
 	return st
 }
@@ -1157,15 +1193,28 @@ func (f *statusFixture) addPendingUnlink(t *testing.T, org string) {
 }
 
 // pendingUnlink returns the retry state of the pending unlink of the
-// organization.
+// organization. It runs under the fixture read budget, so a stalled query
+// fails the test instead of blocking it.
 func (f *statusFixture) pendingUnlink(t *testing.T, org string) (attempts int, next time.Time, ok bool) {
 	t.Helper()
-	err := f.db.Pool.QueryRow(context.Background(), "SELECT attempts, next_attempt_time FROM billing_pending_unlinks WHERE organization_id = $1", org).Scan(&attempts, &next)
+	ctx, cancel := fixtureReadContext(t)
+	defer cancel()
+	return f.pendingUnlinkContext(ctx, t, org)
+}
+
+// pendingUnlinkContext is pendingUnlink with a caller-supplied context, for
+// reads inside an eventual predicate that must stay within the remaining
+// observation budget. A missing row is the ordinary ok=false result; any
+// other error, including an ended context, fails the test.
+func (f *statusFixture) pendingUnlinkContext(ctx context.Context, t testing.TB, org string) (attempts int, next time.Time, ok bool) {
+	t.Helper()
+	err := f.db.Pool.QueryRow(ctx, "SELECT attempts, next_attempt_time FROM billing_pending_unlinks WHERE organization_id = $1", org).Scan(&attempts, &next)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, time.Time{}, false
 	}
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("read pending unlink for %s: %v", org, fixtureReadError(ctx, err))
+		return 0, time.Time{}, false
 	}
 	return attempts, next, true
 }

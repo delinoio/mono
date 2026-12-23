@@ -1816,12 +1816,31 @@ func TestRunTickChecksLeaseAfterSampling(t *testing.T) {
 	}
 }
 
+// eventuallyTimeout is the observation budget of eventually.
+const eventuallyTimeout = 10 * time.Second
+
 func eventually(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
+	eventuallyContext(t, what, func(context.Context) bool { return cond() })
+}
+
+// eventuallyContext is eventually for a predicate that reads the database. The
+// context that it passes ends at the deadline of the whole wait, so every read
+// uses the remaining observation budget and a stalled read returns control to
+// the test. The cause of the context names the observation.
+func eventuallyContext(t *testing.T, what string, cond func(ctx context.Context) bool) {
+	t.Helper()
+	eventuallyWithin(t, eventuallyTimeout, what, cond)
+}
+
+// eventuallyWithin is eventuallyContext with an explicit observation budget.
+func eventuallyWithin(t testing.TB, budget time.Duration, what string, cond func(ctx context.Context) bool) {
+	t.Helper()
+	ctx, cancel := context.WithTimeoutCause(t.Context(), budget, fmt.Errorf("timed out waiting for %s", what))
+	defer cancel()
+	for !cond(ctx) {
+		if ctx.Err() != nil {
+			t.Fatalf("%v", context.Cause(ctx))
 		}
 		time.Sleep(10 * time.Millisecond)
 	}

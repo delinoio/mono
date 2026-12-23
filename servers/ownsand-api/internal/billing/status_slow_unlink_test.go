@@ -60,8 +60,8 @@ func TestRunSlowPendingUnlinkDoesNotDelayWorker(t *testing.T) {
 			}
 
 			f.clock.Advance(billing.SuspendAfter + time.Hour)
-			eventually(t, "the time-based suspension while an unlink is in flight", func() bool {
-				return f.load(t, org2).Phase == billing.PhaseSuspended
+			eventuallyContext(t, "the time-based suspension while an unlink is in flight", func(ctx context.Context) bool {
+				return f.loadContext(ctx, t, org2).Phase == billing.PhaseSuspended
 			})
 			if n := f.fake.Calls(accountstest.MethodUnlinkOrganization); n != 1 {
 				t.Fatalf("UnlinkOrganization calls = %d while the first call is held, want 1", n)
@@ -73,8 +73,8 @@ func TestRunSlowPendingUnlinkDoesNotDelayWorker(t *testing.T) {
 
 			// The retries go on once the call returns.
 			gate.Release()
-			eventually(t, "the confirmed unlink", func() bool {
-				_, _, ok := f.pendingUnlink(t, org1)
+			eventuallyContext(t, "the confirmed unlink", func(ctx context.Context) bool {
+				_, _, ok := f.pendingUnlinkContext(ctx, t, org1)
 				return !ok
 			})
 			if _, _, linked := f.fake.Link(org1); linked {

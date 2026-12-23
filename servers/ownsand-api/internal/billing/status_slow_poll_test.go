@@ -66,9 +66,9 @@ func TestRunSlowPollDoesNotDelayMaintenance(t *testing.T) {
 	}
 	eventually(t, "both instances' initial gauges", func() bool { return gauges(0, 1) })
 	f.clock.Advance(2 * time.Second)
-	eventually(t, "the stored suspension and confirmed unlink while the poll is held", func() bool {
-		_, _, pending := f.pendingUnlink(t, org1)
-		return !pending && f.load(t, org2).Phase == billing.PhaseSuspended
+	eventuallyContext(t, "the stored suspension and confirmed unlink while the poll is held", func(ctx context.Context) bool {
+		_, _, pending := f.pendingUnlinkContext(ctx, t, org1)
+		return !pending && f.loadContext(ctx, t, org2).Phase == billing.PhaseSuspended
 	})
 	eventually(t, "both instances' refreshed gauges", func() bool { return gauges(1, 0) })
 	eventually(t, "the suspension and unlink logs", func() bool {
@@ -227,10 +227,10 @@ func TestRunMaintainsLocalStatusWithoutAccounts(t *testing.T) {
 	defer func() { cancel(); <-done }()
 	statuses.KickPoll()
 
-	eventually(t, "the stored suspension and gauges without an Accounts client", func() bool {
+	eventuallyContext(t, "the stored suspension and gauges without an Accounts client", func(ctx context.Context) bool {
 		suspended, phaseOK := f.registry.gauge(t, "ownsand_billing_organizations", attribute.String("phase", "suspended"))
 		unlinks, unlinksOK := f.registry.gauge(t, "ownsand_billing_pending_unlinks")
-		return phaseOK && unlinksOK && suspended == 1 && unlinks == 1 && f.load(t, org1).Phase == billing.PhaseSuspended
+		return phaseOK && unlinksOK && suspended == 1 && unlinks == 1 && f.loadContext(ctx, t, org1).Phase == billing.PhaseSuspended
 	})
 	if _, _, ok := f.pendingUnlink(t, org1); !ok {
 		t.Fatal("the due unlink was removed without an Accounts client")

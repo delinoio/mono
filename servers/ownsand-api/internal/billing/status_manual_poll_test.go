@@ -3,6 +3,7 @@
 package billing_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -30,8 +31,8 @@ func TestRunManualPollLeavesPollsToTheCaller(t *testing.T) {
 		})
 		startStatusRun(t, statuses, nil)
 
-		eventually(t, "the stored suspension of the maintenance loop", func() bool {
-			return f.load(t, org1).Phase == billing.PhaseSuspended
+		eventuallyContext(t, "the stored suspension of the maintenance loop", func(ctx context.Context) bool {
+			return f.loadContext(ctx, t, org1).Phase == billing.PhaseSuspended
 		})
 		statuses.KickPoll()
 		time.Sleep(10 * tick)

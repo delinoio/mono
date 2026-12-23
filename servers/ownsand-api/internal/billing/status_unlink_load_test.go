@@ -116,8 +116,8 @@ func TestRunUnlinkLoadFailure(t *testing.T) {
 	assertUnlinkLoadFailure(t, f.unlinkLoadFailures(t)[0])
 
 	restore()
-	eventually(t, "the retry after the table returned", func() bool {
-		_, _, pending := f.pendingUnlink(t, org1)
+	eventuallyContext(t, "the retry after the table returned", func(ctx context.Context) bool {
+		_, _, pending := f.pendingUnlinkContext(ctx, t, org1)
 		return !pending
 	})
 }
