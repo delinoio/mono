@@ -158,11 +158,12 @@ export function UsagePage({
   let unsettledCount = 0;
   for (const r of records) {
     const cost = typeof r.MicroUSD === "number" ? r.MicroUSD : 0;
+    // A record nests its counts under Usage. Input and Output already include
+    // the Cached and Reasoning subsets, so their sum matches usage.get.
+    const usage = asRecord(r.Usage);
     const tok =
-      typeof r.Tokens === "number"
-        ? r.Tokens
-        : (typeof r.InputTokens === "number" ? r.InputTokens : 0) +
-          (typeof r.OutputTokens === "number" ? r.OutputTokens : 0);
+      (typeof usage.Input === "number" ? usage.Input : 0) +
+      (typeof usage.Output === "number" ? usage.Output : 0);
     totalMicroUsd += cost;
     totalTokens += tok;
     if (r.Unsettled || String(r.Basis ?? "").toLowerCase() === "estimated") {
