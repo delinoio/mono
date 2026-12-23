@@ -156,7 +156,10 @@ func TestSandboxLifecycleOverTheAgentChannel(t *testing.T) {
 		t.Fatalf("resume: %v %v", resumed, err)
 	}
 	// Device allocation counts the running sandbox.
-	d, _ := org.OwnerClient.Device.GetDevice(ctx, connect.NewRequest(&ownsandv1.GetDeviceRequest{OrganizationId: org.ID, DeviceId: dev.ID}))
+	d, err := org.OwnerClient.Device.GetDevice(ctx, connect.NewRequest(&ownsandv1.GetDeviceRequest{OrganizationId: org.ID, DeviceId: dev.ID}))
+	if err != nil {
+		t.Fatalf("get device: %v", err)
+	}
 	if d.Msg.GetDevice().GetAllocation().GetVcpuCount() != 2 || d.Msg.GetDevice().GetState() != ownsandv1.DeviceState_DEVICE_STATE_ONLINE {
 		t.Fatalf("device = %v", d.Msg.GetDevice())
 	}
@@ -568,7 +571,10 @@ func TestCreateRejectedByAgent(t *testing.T) {
 	if sb.GetEndReason() != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED {
 		t.Fatalf("end reason = %v", sb.GetEndReason())
 	}
-	d, _ := c.Device.GetDevice(ctx, connect.NewRequest(&ownsandv1.GetDeviceRequest{OrganizationId: org.ID, DeviceId: agent.Device.ID}))
+	d, err := c.Device.GetDevice(ctx, connect.NewRequest(&ownsandv1.GetDeviceRequest{OrganizationId: org.ID, DeviceId: agent.Device.ID}))
+	if err != nil {
+		t.Fatalf("get device: %v", err)
+	}
 	if d.Msg.GetDevice().GetAllocation().GetVcpuCount() != 0 {
 		t.Fatalf("reservation not released: %v", d.Msg.GetDevice().GetAllocation())
 	}
