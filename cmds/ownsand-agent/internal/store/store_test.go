@@ -343,7 +343,7 @@ func TestResetAndWipeRemoveSandboxCleanupMarkers(t *testing.T) {
 			if ids, err := st.LoadSandboxCleanups(); err != nil || len(ids) != 0 {
 				t.Fatalf("markers in an existing store without inventory = %v, %v", ids, err)
 			}
-			if err := st.SaveSandboxCleanup("sandbox"); err != nil {
+			if err := st.SaveSandboxCleanup("sandbox", struct{}{}); err != nil {
 				t.Fatal(err)
 			}
 			if ids, err := st.LoadSandboxCleanups(); err != nil || !reflect.DeepEqual(ids, []string{"sandbox"}) {
