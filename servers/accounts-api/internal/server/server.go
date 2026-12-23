@@ -70,7 +70,7 @@ func NewHandler(logger *slog.Logger, opts ...Option) http.Handler {
 }
 
 // withGeneralOptions answers "OPTIONS *" and passes every other request to
-// next. It reproduces net/http's built-in handler: 200 with Content-Length 0,
+// next. It reproduces net/http's built-in handler: 200 with Content-Length 0 and Vary: Origin,
 // reading at most maxOptionsBodyBytes of request body.
 func withGeneralOptions(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -78,6 +78,9 @@ func withGeneralOptions(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
+		// The response skips the cors middleware, so it adds the Vary token
+		// that every response carries (see the HTTP contract).
+		w.Header().Add("Vary", "Origin")
 		w.Header().Set("Content-Length", "0")
 		if r.ContentLength != 0 {
 			// http.MaxBytesReader tells the server to close the connection
