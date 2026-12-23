@@ -49,8 +49,12 @@ func wireToFileMode(wire uint32) fs.FileMode {
 }
 
 // errUnverifiedStaging means that publication could not verify the source.
-// Other filesystem errors leave the write available for retry.
 var errUnverifiedStaging = errors.New("write staging identity could not be verified")
+
+// errPublicationUncertain means that the publication rename reported an error
+// but might have replaced the destination. The write must not publish again.
+// Publication errors other than these two leave the write available for retry.
+var errPublicationUncertain = errors.New("write publication outcome is unknown")
 
 // Tests replace these operations to inject failures while finishing a write
 // or reopening a retained staging file. The finish-stage close is not here:
@@ -114,6 +118,9 @@ type writeEntry struct {
 	// lookup failed with an error other than absence. Cleanup keeps the
 	// staging link, reservation and record until the lookup succeeds.
 	publishUnknown bool
+	// completionUnknown marks a live write whose publication outcome is
+	// unknown. It is gone, and every later call fails with that outcome.
+	completionUnknown bool
 	// recovered marks a write of an earlier helper process: it has a staging
 	// file but no open file and no written ranges, so it can only expire.
 	recovered bool
@@ -344,6 +351,9 @@ func (m *writeManager) apply(req *ownsandv1.WriteFileRequest) (*ownsandv1.WriteF
 	}
 	if e.recovered && e.publication {
 		return nil, errorf(ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, "write completion is unknown after helper restart")
+	}
+	if e.completionUnknown {
+		return nil, completionUnknownError()
 	}
 	if e.gone {
 		return nil, errorf(ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, "write expired")
@@ -586,6 +596,24 @@ func (e *writeEntry) retire() error {
 	return errorf(ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, "write staging file is gone")
 }
 
+func completionUnknownError() error {
+	return errorf(ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND, "write completion is unknown")
+}
+
+// abandonPublication ends a live write whose publication might have happened,
+// because another publication could replace a newer destination. The sweep
+// removes the staging files, and the publication fence holds the ID as long as
+// it holds a finished write.
+func (m *writeManager) abandonPublication(e *writeEntry, cause error) error {
+	e.gone, e.completionUnknown = true, true
+	e.closeModeFile()
+	if e.publication {
+		m.setPublicationDeadline(e, m.now().Add(m.retention+ExpiredMemory))
+	}
+	m.logger.Warn("write publication outcome is unknown", "write_id", e.id, "error", sanitizedError(cause))
+	return completionUnknownError()
+}
+
 // complete checks that the written ranges cover exactly [0, size), applies
 // the mode and publishes the verified staging file.
 func (m *writeManager) complete(e *writeEntry, finish *ownsandv1.WriteFileFinish) error {
@@ -645,6 +673,9 @@ func (m *writeManager) complete(e *writeEntry, finish *ownsandv1.WriteFileFinish
 		if errors.Is(err, errUnverifiedStaging) {
 			e.closeModeFile()
 			return e.retire()
+		}
+		if errors.Is(err, errPublicationUncertain) {
+			return m.abandonPublication(e, err)
 		}
 		// Restore a writable mode and reopen for retry. If reopening
 		// also fails, the next call retries it and reports its own error.

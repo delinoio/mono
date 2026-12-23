@@ -6,10 +6,15 @@ package guest
 
 import (
 	"errors"
+	"fmt"
 	"os"
 
 	"golang.org/x/sys/unix"
 )
+
+// renamePublication renames the private publication link onto the target.
+// Tests replace it to report an error for a rename that took effect.
+var renamePublication = unix.Renameat
 
 func publishWriteFile(e *writeEntry, identity fileIdentity) error {
 	if e.reservation == nil {
@@ -44,8 +49,8 @@ func publishWriteFile(e *writeEntry, identity fileIdentity) error {
 	if err := verifyWriteLink(parent, staging, identity); err != nil {
 		return err
 	}
-	if err := unix.Renameat(private, writePublishName, parent, target); err != nil {
-		return err
+	if err := renamePublication(private, writePublishName, parent, target); err != nil {
+		return classifyRenameError(err, private, parent, target, identity)
 	}
 	// POSIX can leave both names intact when the destination already names
 	// this inode. In that case the staging name could alias the destination.
@@ -85,6 +90,22 @@ func (e *writeEntry) openPrivateReservation(parent int) (int, error) {
 		return -1, err
 	}
 	return private, nil
+}
+
+// classifyRenameError keeps a failed rename retryable only when it did not
+// publish. A file system such as NFS can apply a rename and still report an
+// error, and a later publication could then replace a newer destination.
+func classifyRenameError(err error, private, parent int, target string, identity fileIdentity) error {
+	// EIO and ETIMEDOUT can mean that no reply arrived. A client can then
+	// answer the lookups below from its cache, so they prove nothing.
+	lost := errors.Is(err, unix.EIO) || errors.Is(err, unix.ETIMEDOUT)
+	// The rename did not happen only if the publication link is still there
+	// and the destination does not name the staged file.
+	if !lost && verifyWriteLink(private, writePublishName, identity) == nil &&
+		verifyWriteLink(parent, target, identity) != nil {
+		return err
+	}
+	return fmt.Errorf("%w: %w", errPublicationUncertain, err)
 }
 
 func verifyWriteLink(dir int, name string, identity fileIdentity) error {

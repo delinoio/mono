@@ -37,7 +37,7 @@ import {
 } from "./focus.ts";
 import { ACCOUNTS_URL } from "../config.ts";
 import { errorMessage, labels } from "../format.ts";
-import { useI18n } from "../i18n.ts";
+import { useI18n, useLatestTranslate } from "../i18n.ts";
 import type { FollowedPages } from "../pagination.ts";
 import { useRouter } from "../router.tsx";
 import { enumText, type MessageKey } from "../text.ts";
@@ -79,39 +79,51 @@ export interface ActionAttempt {
  * Call `startAction` before each direct action. Within one route visit the
  * completed attempt with the highest number decides the sign-in notice: a
  * success clears it and an authentication failure sets it, so an older
- * completion never overrides a newer one. A completion from an earlier visit
- * is ignored.
+ * completion never overrides a newer one. Any other failure leaves the notice
+ * as it is, and an authentication failure of an older attempt that completes
+ * after it does not show the notice. A completion from an earlier visit is
+ * ignored. An error toast uses the language that is active when the action
+ * fails.
  */
 export function useActionSignInNotice() {
-  const i18n = useI18n();
+  const latestT = useLatestTranslate();
   const { isCurrentVisit } = useRouter();
   const [outcome, setOutcome] = useState<{
     visit: typeof isCurrentVisit;
     attempt: number;
     error?: ConnectError;
   }>();
-  const counter = useRef<{ visit: typeof isCurrentVisit; last: number }>(
-    undefined,
-  );
+  const counter = useRef<{
+    visit: typeof isCurrentVisit;
+    last: number;
+    /** The highest attempt that failed for another reason than sign-in. */
+    lastOtherFailure: number;
+  }>(undefined);
 
   function settle(
     visit: typeof isCurrentVisit,
     attempt: number,
     error?: ConnectError,
+    superseded = false,
   ) {
     if (!visit()) return;
-    setOutcome((current) =>
-      current?.visit === visit && current.attempt > attempt
-        ? current
-        : { visit, attempt, error },
-    );
+    setOutcome((current) => {
+      if (current?.visit !== visit) {
+        return { visit, attempt, error: superseded ? undefined : error };
+      }
+      if (current.attempt > attempt) return current;
+      return { visit, attempt, error: superseded ? current.error : error };
+    });
   }
 
   function startAction(): ActionAttempt {
     const visit = isCurrentVisit;
     // A batched leave and return can reuse this component for a new visit.
-    if (counter.current?.visit !== visit) counter.current = { visit, last: 0 };
-    const attempt = ++counter.current.last;
+    if (counter.current?.visit !== visit) {
+      counter.current = { visit, last: 0, lastOtherFailure: 0 };
+    }
+    const attempts = counter.current;
+    const attempt = ++attempts.last;
     return {
       reportSuccess: () => settle(visit, attempt),
       reportActionError(error: unknown) {
@@ -119,14 +131,24 @@ export function useActionSignInNotice() {
           error instanceof ConnectError &&
           error.code === Code.Unauthenticated
         ) {
-          settle(visit, attempt, error);
+          // A newer attempt that failed for another reason keeps this older
+          // failure from changing the notice. It still counts as a
+          // completion, so an even older success does not override it.
+          settle(visit, attempt, error, attempts.lastOtherFailure > attempt);
           return;
         }
 
-        const message = errorMessage(error, i18n);
+        attempts.lastOtherFailure = Math.max(
+          attempts.lastOtherFailure,
+          attempt,
+        );
+        const message = errorMessage(error, { t: latestT });
         if (billingReasonOf(error) !== undefined) {
           toast.error(message, {
-            action: { label: i18n.t("common.openBilling"), href: ACCOUNTS_URL },
+            action: {
+              label: latestT("common.openBilling"),
+              href: ACCOUNTS_URL,
+            },
           });
           return;
         }

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { timestampFromMs } from "@bufbuild/protobuf/wkt";
 import { createRouterTransport, type Transport } from "@connectrpc/connect";
 import {
   EnrollmentTokenState,
@@ -46,7 +47,15 @@ export function revokeCollisionTransport(
     return { rows: [second], nextPageToken: "" };
   }
 
-  const timestamp = { seconds: 1760000000n };
+  // A PENDING row must be unexpired when a list returns it, so the lifetimes
+  // start now. They follow production: a token lives at most one day and an
+  // invitation lives seven days.
+  const createdAtMs = Date.now();
+  const createTime = timestampFromMs(createdAtMs);
+  const tokenExpireTime = timestampFromMs(createdAtMs + 60 * 60 * 1000);
+  const invitationExpireTime = timestampFromMs(
+    createdAtMs + 7 * 24 * 60 * 60 * 1000,
+  );
   const secondId =
     variant === "duplicate" ? FIRST_REVOCATION_ID : SECOND_REVOCATION_ID;
   const fixture = createRouterTransport((router) => {
@@ -62,8 +71,8 @@ export function revokeCollisionTransport(
           )
             ? EnrollmentTokenState.REVOKED
             : EnrollmentTokenState.PENDING,
-        createTime: timestamp,
-        expireTime: timestamp,
+        createTime,
+        expireTime: tokenExpireTime,
       });
       const { rows, nextPageToken } = await page(
         request.pageToken,
@@ -92,8 +101,8 @@ export function revokeCollisionTransport(
           revoked.has(revocationKey(request.organizationId, "invitation", id))
             ? InvitationState.REVOKED
             : InvitationState.PENDING,
-        createTime: timestamp,
-        expireTime: timestamp,
+        createTime,
+        expireTime: invitationExpireTime,
       });
       const { rows, nextPageToken } = await page(
         request.pageToken,

@@ -365,6 +365,16 @@ func (a *app) sandboxExec(ctx context.Context, name string, args []string) error
 	if err != nil {
 		return err
 	}
+	// The first interrupt must end the command even while a consumer holds a
+	// full output pipe open without reading it, so every write of exec output
+	// stops waiting when ctx ends. This includes every later write to standard
+	// error: the guest output, the warnings, the diagnostics of this function
+	// and of Run and the --verbose records. After one of them is abandoned, the
+	// writer rejects all the others.
+	stderr := &cancelableWriter{ctx: ctx, w: a.env.Stderr}
+	a.env.Stderr = stderr
+	// Rebuild the logger, which the SDK client keeps, on that writer.
+	a.applyGlobals(a.fmt)
 	org, err := a.orgSetup()
 	if err != nil {
 		return err
@@ -376,11 +386,7 @@ func (a *app) sandboxExec(ctx context.Context, name string, args []string) error
 	defer s.Close()
 
 	jsonMode := a.fmt == FormatJSON
-	// The first interrupt must end the command even while a consumer holds a
-	// full output pipe open without reading it, so every write of exec output
-	// stops waiting when ctx ends.
 	stdout := &cancelableWriter{ctx: ctx, w: a.env.Stdout}
-	stderr := &cancelableWriter{ctx: ctx, w: a.env.Stderr}
 	jw := &execJSONWriter{a: a, out: stdout, binary: *binary}
 	// started records that the guest confirmed the exec with a started
 	// event. An interrupt before that event leaves the exec unconfirmed: the
@@ -414,6 +420,12 @@ func (a *app) sandboxExec(ctx context.Context, name string, args []string) error
 				parts = append(parts, fmt.Sprintf("stderr bytes %d to %d", ev.MissingStderr.From, ev.MissingStderr.To))
 			}
 			a.warnf("output was lost: %s", strings.Join(parts, " and "))
+			// An abandoned warning ends the stream like abandoned guest
+			// output, so the interrupt decides the status even when the
+			// result of the exec already follows.
+			if stderr.isAbandoned() {
+				return errOutputAbandoned
+			}
 		}
 		return nil
 	}

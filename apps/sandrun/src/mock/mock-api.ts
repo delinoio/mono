@@ -233,6 +233,8 @@ const API_KEY_DISPLAY_PREFIX_LENGTH = "sandrun_".length + 4;
 const TIMESTAMP_MIN_SECONDS = -62_135_596_800n;
 const TIMESTAMP_MAX_SECONDS = 253_402_300_799n;
 const TIMESTAMP_MAX_NANOS = 999_999_999;
+// `maxSettingLength` of the production integration service.
+const MAX_CURSOR_POOL_NAME_CHARS = 200;
 
 /**
  * Derive a deterministic GitHub account ID for a linked installation. The
@@ -3210,17 +3212,22 @@ export function createMockTransport(
 }
 
 // Mirrors the production service: a Cursor pool name is interpolated into a
-// quoted selector, so it must not contain a double quote.
+// quoted selector, so it must not contain a double quote, and `api.ValidateName`
+// limits its length in Unicode code points, not UTF-16 code units.
 function requireValidCursorPoolName(settings: {
   case: string | undefined;
   value?: unknown;
 }): void {
-  if (
-    settings.case === "cursor" &&
-    (settings.value as { poolName?: string }).poolName?.includes('"')
-  )
+  if (settings.case !== "cursor") return;
+  const poolName = (settings.value as { poolName?: string }).poolName ?? "";
+  if (poolName.includes('"'))
     throw new ConnectError(
       "invalid settings.cursor.pool_name: must not contain a double quote",
+      Code.InvalidArgument,
+    );
+  if ([...poolName].length > MAX_CURSOR_POOL_NAME_CHARS)
+    throw new ConnectError(
+      `invalid settings.cursor.pool_name: must be at most ${MAX_CURSOR_POOL_NAME_CHARS} characters`,
       Code.InvalidArgument,
     );
 }

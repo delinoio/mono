@@ -19,6 +19,7 @@ import {
 } from "@delino/ownsand-protos/v1/api_key_pb";
 import { useMemo, useState } from "react";
 import { invalidateServices } from "../api.ts";
+import { useOpenerRemovalFocus } from "../components/focus.ts";
 import { useOrg } from "../components/shell.tsx";
 import {
   ConfirmDialog,
@@ -119,6 +120,11 @@ export function ApiKeysPage() {
   const [nameError, setNameError] = useState<NameError>();
   const [secret, setSecret] = useState<string>();
   const [revoking, setRevoking] = useState<ApiKey>();
+  // The Revoke button that opened the confirmation. When the list refresh of a
+  // revoke fails, a later refresh removes that button after the focus already
+  // returned to it, so the page heading takes the focus then.
+  const [revokeOpener, setRevokeOpener] = useState<HTMLElement | null>(null);
+  const openerRemovalFocus = useOpenerRemovalFocus(organizationId);
 
   if (isTerminalError(pages.error) && revoking !== undefined) {
     setRevoking(undefined);
@@ -214,7 +220,10 @@ export function ApiKeysPage() {
                                     prefix: k.keyPrefix,
                                   })
                             }
-                            onClick={() => setRevoking(k)}
+                            onClick={(event) => {
+                              setRevokeOpener(event.currentTarget);
+                              setRevoking(k);
+                            }}
                           >
                             {t("apiKeys.revoke")}
                           </Button>
@@ -318,7 +327,8 @@ export function ApiKeysPage() {
           </>
         }
         confirmLabel={t("apiKeys.revokeDialog.confirm")}
-        onConfirm={async () => {
+        onClosed={openerRemovalFocus.closed}
+        onConfirm={async (opening) => {
           if (!revoking) return false;
           // A list response can update the cache before this handler re-renders.
           // A terminal error retires the confirmation and drops the selection.
@@ -335,6 +345,9 @@ export function ApiKeysPage() {
             organizationId,
             apiKeyId: revoking.apiKeyId,
           });
+          // A request of a dismissed opening leaves the focus where the SDK
+          // returned it.
+          if (opening.isCurrent()) openerRemovalFocus.watch(revokeOpener);
         }}
       />
     </>
