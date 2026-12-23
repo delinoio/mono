@@ -408,12 +408,26 @@ func TestExecNoKillWhenCommandEndsBeforeTimeout(t *testing.T) {
 		helperWaitFileEnv: "",
 	}
 	req.Timeout = durationpb.New(200 * time.Millisecond)
-	evs := h.runExec(req)
+	// A real 200 ms timer raced the shell on a loaded runner: the timeout could
+	// kill the command before it wrote the pid file. Hold the timeout until
+	// the command has finished, and deliver it afterwards.
+	armed := controlExecTimeout(h)
+	collect := h.startExecWithin(req)
+	evs := collect()
 	childPid := readPidFile(t, pidFile)
 	if err := requireExplicitSuccess(evs[len(evs)-1]); err != nil {
 		t.Fatal(err)
 	}
 	// Neither the timeout nor the escalation may run for a finished command.
+	// The exec stops its timer when the command ends, so delivery may report
+	// that the timeout is no longer pending; a delivered timeout must still
+	// not signal the finished command.
+	select {
+	case fire := <-armed:
+		fire()
+	case <-time.After(execFixtureBound):
+		t.Fatal("the exec did not arm its timeout")
+	}
 	time.Sleep(time.Second)
 	if !pidRunning(childPid) {
 		t.Fatal("a command that ended before its timeout had its process group killed")
