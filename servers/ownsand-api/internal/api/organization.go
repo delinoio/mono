@@ -46,7 +46,8 @@ func (h OrganizationHandler) CreateOrganization(ctx context.Context, req *connec
 	// microseconds, so it can differ from now by under one microsecond;
 	// returning it keeps this response equal to Get and ListOrganizations.
 	var created time.Time
-	var inserted bool
+	auditID := newID() // identifies this attempt's commit, see resolveOrganizationCreateCommit
+	var prepared bool
 	err = h.DB.InTx(ctx, func(tx pgx.Tx) error {
 		// The lock is held until COMMIT or ROLLBACK finishes on the server,
 		// so commit recovery can wait for a COMMIT that is still settling.
@@ -56,7 +57,6 @@ func (h OrganizationHandler) CreateOrganization(ctx context.Context, req *connec
 		if err := tx.QueryRow(ctx, "INSERT INTO organizations (organization_id, name, create_time) VALUES ($1, $2, $3) RETURNING create_time", orgID, name, now).Scan(&created); err != nil {
 			return err
 		}
-		inserted = true
 		if _, err := tx.Exec(ctx, "INSERT INTO memberships (membership_id, organization_id, user_id, role, join_time) VALUES ($1, $2, $3, $4, $5)",
 			newID(), orgID, p.ID, int16(ownsandv1.Role_ROLE_OWNER), now); err != nil {
 			return err
@@ -66,23 +66,22 @@ func (h OrganizationHandler) CreateOrganization(ctx context.Context, req *connec
 		if err := billing.InsertStatus(ctx, tx, orgID, now); err != nil {
 			return err
 		}
-		return h.writeAudit(ctx, tx, auditEvent{
-			OrganizationID: orgID, Action: ownsandv1.AuditAction_AUDIT_ACTION_ORGANIZATION_CREATED, Actor: p,
+		if err := h.writeAudit(ctx, tx, auditEvent{
+			ID: auditID, OrganizationID: orgID, Action: ownsandv1.AuditAction_AUDIT_ACTION_ORGANIZATION_CREATED, Actor: p,
 			TargetKind: ownsandv1.AuditTargetKind_AUDIT_TARGET_KIND_ORGANIZATION, TargetID: orgID,
-		})
+		}); err != nil {
+			return err
+		}
+		prepared = true
+		return nil
 	})
 	if err != nil {
 		// COMMIT can fail after PostgreSQL committed, for example when the
-		// connection drops before the reply. The generated organization ID
-		// identifies this request's row, so a retry from the client would
-		// create a duplicate organization. Resolve the outcome by that ID.
-		// The callback only succeeds in the last statement before COMMIT, so
-		// a failure of an earlier statement is a definite rollback.
-		committed, ok := false, false
-		if inserted && db.IsCommitOutcomeUnknown(err) {
-			created, committed, ok = h.resolveOrganizationCreateCommit(ctx, orgID, err)
-		}
-		if !ok || !committed {
+		// connection drops before the reply. A retry from the client would
+		// then create a duplicate organization, so resolve the outcome. The
+		// callback succeeds only after its last statement, so a failure of
+		// any statement is a definite rollback: pgx sent no COMMIT.
+		if !prepared || !db.IsCommitOutcomeUnknown(err) || !h.resolveOrganizationCreateCommit(ctx, orgID, auditID, err) {
 			return nil, h.internal(ctx, "create organization", err)
 		}
 	}
@@ -94,55 +93,58 @@ func (h OrganizationHandler) CreateOrganization(ctx context.Context, req *connec
 // lockOrganizationCreate takes the transaction-scoped advisory lock that
 // serializes the create of one organization ID with the recovery of its
 // commit outcome. CreateOrganization takes it before the first insert, and
-// resolveOrganizationCreateCommit takes it before it reads the row. The
-// generated ID is unique to one request, so the lock never delays another
+// resolveOrganizationCreateCommit takes it before it reads the audit event.
+// The generated ID is unique to one request, so the lock never delays another
 // create. orgID is a generated UUID.
 func lockOrganizationCreate(ctx context.Context, tx pgx.Tx, orgID string) error {
 	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('ownsand.organization-create:' || $1::text, 0))", orgID)
 	return err
 }
 
-// resolveOrganizationCreateCommit looks up the organization row that a
-// CreateOrganization transaction inserted when its COMMIT outcome is unknown.
-// The lookup ignores request cancellation, because the caller has already
-// lost its connection, and is bounded by Timing.CreateFailTimeout. It returns
-// the stored create_time and committed=true when the row exists. ok is false
-// when the lookup itself failed; committed=false with ok=true means no row
-// is visible, so the caller reports the original error.
+// resolveOrganizationCreateCommit reports whether a CreateOrganization
+// transaction whose COMMIT outcome is unknown committed. It looks up the audit
+// event that the attempt wrote, by its exact audit_event_id. The organization
+// row does not answer this: the owner can list and delete a committed
+// organization before the lookup runs, while the audit event survives the
+// deletion because audit_events has no foreign key to organizations. The
+// lookup ignores request cancellation, because the caller has already lost its
+// connection, and is bounded by Timing.CreateFailTimeout. It returns true only
+// when the event is committed. It returns false, and the caller reports the
+// original error, when the event is absent or when the lookup itself failed.
 //
 // The original COMMIT can still be settling on the server when the error
 // reaches the caller, for example when the connection dropped before the
-// reply. A plain read would then see no row although the transaction commits
+// reply. A plain read would then see no event although the transaction commits
 // a moment later. The original transaction holds the advisory lock of the ID
 // until it ends, so the lookup first takes the same lock, which waits for the
-// outcome, and then reads the row in a new READ COMMITTED statement that sees
+// outcome, and then reads the event in a new READ COMMITTED statement that sees
 // every commit made before the lock was granted. A wait that outlasts the
-// budget ends the lookup with ok=false and is logged as
-// organization_create_commit_lookup_failed with the outcome unresolved, never
-// as a rollback.
-func (s *Service) resolveOrganizationCreateCommit(ctx context.Context, orgID string, commitErr error) (created time.Time, committed, ok bool) {
+// budget is logged as organization_create_commit_lookup_failed with the
+// outcome unresolved, never as a rollback.
+func (s *Service) resolveOrganizationCreateCommit(ctx context.Context, orgID, auditID string, commitErr error) bool {
 	dbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.createFailTimeout())
 	defer cancel()
-	attrs := []any{slog.String("organization_id", orgID), slog.Any("commit_error", commitErr)}
+	attrs := []any{slog.String("organization_id", orgID), slog.String("audit_event_id", auditID), slog.Any("commit_error", commitErr)}
+	var committed bool
 	attempts, err := s.retryTransientDB(dbCtx, "organization_create_commit_lookup_retry", attrs, func(c context.Context) error {
 		return s.DB.InTx(c, func(tx pgx.Tx) error {
 			if err := lockOrganizationCreate(c, tx, orgID); err != nil {
 				return err
 			}
-			return tx.QueryRow(c, "SELECT create_time FROM organizations WHERE organization_id = $1", orgID).Scan(&created)
+			return tx.QueryRow(c, "SELECT EXISTS (SELECT 1 FROM audit_events WHERE organization_id = $1 AND audit_event_id = $2)", orgID, auditID).Scan(&committed)
 		})
 	})
 	attrs = append(attrs, slog.Int("attempts", attempts))
 	switch {
-	case err == nil:
-		s.Logger.WarnContext(ctx, "organization_create_commit_recovered", attrs...)
-		return created, true, true
-	case errors.Is(err, pgx.ErrNoRows):
-		s.Logger.WarnContext(ctx, "organization_create_commit_not_found", attrs...)
-		return time.Time{}, false, true
-	default:
+	case err != nil:
 		s.Logger.ErrorContext(ctx, "organization_create_commit_lookup_failed", append(attrs, slog.String("outcome", "unresolved"), slog.Any("error", err))...)
-		return time.Time{}, false, false
+		return false
+	case committed:
+		s.Logger.WarnContext(ctx, "organization_create_commit_recovered", attrs...)
+		return true
+	default:
+		s.Logger.WarnContext(ctx, "organization_create_commit_not_found", attrs...)
+		return false
 	}
 }
 
