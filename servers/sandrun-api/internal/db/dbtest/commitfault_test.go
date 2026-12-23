@@ -58,7 +58,12 @@ func commitFaultFixture(t *testing.T) (*pgxpool.Config, *pgxpool.Pool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plain, err := pgxpool.NewWithConfig(t.Context(), cfg.Copy())
+	// A test holds a lock on one connection of plain while it reads through
+	// plain, so it needs a second one although the URL can set
+	// pool_max_conns=1.
+	plainCfg := cfg.Copy()
+	plainCfg.MaxConns = max(plainCfg.MaxConns, 2)
+	plain, err := pgxpool.NewWithConfig(t.Context(), plainCfg)
 	if err != nil {
 		t.Fatal(err)
 	}

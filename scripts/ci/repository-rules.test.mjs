@@ -418,6 +418,38 @@ test("a heading link needs a heading outside tilde code fences", (t) => {
   }
 });
 
+test("root-relative Markdown links resolve from the repository root", (t) => {
+  const links = [
+    "/LICENSE-APACHE",
+    "/",
+    "/docs/",
+    "/README.md#review",
+    "nested.txt",
+    "#demo",
+    "/nested.txt",
+    "/README.md#catalog",
+  ]
+    .map((target) => `[link](${target})`)
+    .join(" ");
+  const root = fixture(t, {
+    "README.md": "# Demo\n\n## Review\n",
+    "LICENSE-APACHE": "terms\n",
+    "docs/nested.txt": "nested\n",
+    "docs/project-demo.md": `${baseFiles["docs/project-demo.md"]}\n${links}\n`,
+  });
+  // `docs/nested.txt` and the `Catalog` heading of `docs/README.md` sit beside
+  // the document, so they must not satisfy the root-relative destinations.
+  assert.deepEqual(
+    verifyRepositoryRules(root)
+      .filter((problem) => problem.rule === RuleKind.MarkdownLink)
+      .map((problem) => problem.message),
+    [
+      "link target /nested.txt does not exist",
+      "link target /README.md#catalog has no such heading",
+    ],
+  );
+});
+
 test("colliding Markdown headings keep unique anchors", (t) => {
   const orders = [
     [

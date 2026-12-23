@@ -160,6 +160,130 @@ index 379161e396f7123de30bda997f0da3a3fa3524dc..00671035530b25591bcf0fc06cedff2d
    }),
    api: toggleGroupApi,
    slots: (slot) => ({
+diff --git a/dist/components/tooltip/tooltip.d.ts b/dist/components/tooltip/tooltip.d.ts
+index 8deee978c47d8024880d9ebd6eccdddc93b0494e..7e7acca5f423a410497161c1a4f8e1e227e1e28b 100644
+--- a/dist/components/tooltip/tooltip.d.ts
++++ b/dist/components/tooltip/tooltip.d.ts
+@@ -95,6 +95,13 @@ type TooltipOptions = PortalProps & {
+ type TriggerProps = {
+     /** Data for the content to render when this trigger opens the tooltip, like the row it belongs to. */
+     payload?: unknown;
++    /**
++     * Whether the trigger has no name of its own, as far as you can tell from what you render. With
++     * the default `type`, the tooltip names an unnamed trigger and describes a named one. This sets
++     * which, in server markup and until the browser has read the trigger. Then the name the trigger
++     * has in the page decides, unless `unnamed` is `false`.
++     */
++    unnamed?: boolean;
+ };
+ type ContentProps = PositionProps & PortalProps & {
+     /**
+@@ -185,7 +192,7 @@ type TooltipShortcutState = {
+ };
+ type TooltipState = PopupState & {
+     instant: boolean;
+-    unnamed: boolean;
++    unnamed: boolean | null;
+     type: "label" | "description" | undefined;
+     shortcut: string | undefined;
+     apple: boolean;
+diff --git a/dist/components/tooltip/tooltip.js b/dist/components/tooltip/tooltip.js
+index 9df2d7441d75ae35189ae86b111a30b9da35566b..6542baf3eae9d4114c923e9084502ca33d0ebdb6 100644
+--- a/dist/components/tooltip/tooltip.js
++++ b/dist/components/tooltip/tooltip.js
+@@ -33,7 +33,17 @@ import {
+ function createTooltipController() {
+   return createPopupController();
+ }
+-var labels = (state) => (state.type ?? (state.unnamed ? "label" : "description")) === "label";
++// Whether the tooltip names the trigger (`label`) or describes it. An explicit
++// `type` wins. Otherwise the name the trigger has in the page decides, once the
++// trigger has been read (`state.unnamed`). Until then, `unnamed` of the trigger
++// decides, which the caller can tell from the props it renders: a trigger that
++// the caller says is unnamed is named by the tooltip in server markup too. A
++// trigger that the caller says has a name of its own always keeps it.
++// Workaround: the beta reads the trigger name only after mount, so the server
++// markup and the first render described an unnamed trigger, and it never read
++// the name again. Scope: the tooltip trigger. Remove it when UI SDK picks the
++// relationship from the rendered trigger and follows its name itself.
++var labels = (state, unnamed) => (state.type ?? ((unnamed === false ? false : state.unnamed ?? unnamed === true) ? "label" : "description")) === "label";
+ function hasOwnName(el, contentId) {
+   const labelledby = el.getAttribute("aria-labelledby");
+   return !!el.getAttribute("aria-label")?.trim() || !!labelledby && labelledby !== contentId || !!el.getAttribute("title")?.trim() || !!textOf(el).trim() || !!el.querySelector("img[alt]:not([alt=''])");
+@@ -168,7 +178,8 @@ var tooltipPrimitive = /* @__PURE__ */ definePrimitive({
+   state: (options) => ({
+     ...popupState(options),
+     instant: false,
+-    unnamed: false,
++    // `null` until a trigger has been read in the page.
++    unnamed: null,
+     type: options.type,
+     shortcut: options.shortcut,
+     apple: initialApple()
+@@ -190,13 +201,13 @@ var tooltipPrimitive = /* @__PURE__ */ definePrimitive({
+       // trigger too, like a menu's, and those are its own.
+       trigger: slot({
+         ...trigger,
+-        props: { id: "id", payload: "value" },
++        props: { id: "id", payload: "value", unnamed: "boolean" },
+         state: (state, { key }) => ({
+           open: state.open && (state.trigger === null || state.trigger === key)
+         }),
+-        attrs: (state, { id, key }) => {
++        attrs: (state, { id, key, props }) => {
+           const active = state.trigger === null || state.trigger === key;
+-          const label = labels(state);
++          const label = labels(state, props.unnamed);
+           return {
+             type: "button",
+             "aria-labelledby": label ? `${id}-content` : void 0,
+@@ -212,19 +223,34 @@ var tooltipPrimitive = /* @__PURE__ */ definePrimitive({
+         press: ({ api, key, props }, event) => api.internal.tooltipPress(key, props.payload, event),
+         // Asleep too, since the trigger is named or described before it's hovered or focused.
+         bind: void 0,
+-        asleep(el, { key, store, id }) {
++        asleep(el, part) {
++          const { key, store, id } = part;
+           if (dev) {
+             checkName(el, "The trigger", { component: "tooltip", id });
+           }
+           const unbind = bindTrigger(store, key);
+           adoptPlatform(store);
+           trackInput();
+-          queueMicrotask(() => {
++          const classify = () => {
+             if (store.get().trigger === key) {
+-              store.set({ unnamed: !hasOwnName(el, `${id}-content`) });
++              const unnamed = !hasOwnName(el, `${id}-content`);
++              if (store.get().unnamed !== unnamed) {
++                store.set({ unnamed });
++              }
+             }
++          };
++          queueMicrotask(classify);
++          // The name of the trigger can change while it is mounted: an
++          // `aria-label` or `title` comes or goes, or its content does.
++          const observer = new MutationObserver(classify);
++          observer.observe(el, {
++            subtree: true,
++            childList: true,
++            characterData: true,
++            attributes: true,
++            attributeFilter: ["aria-label", "aria-labelledby", "title", "alt", "aria-hidden", "hidden"]
+           });
+-          const unname = dev ? nameFrom(el, () => labels(store.get())) : void 0;
++          const unname = dev ? nameFrom(el, () => labels(store.get(), part.props.unnamed)) : void 0;
+           if (el.matches(":disabled")) {
+             warn(
+               "The trigger is a disabled button, which keyboard users can't reach, so they never see its tooltip. Use aria-disabled and ignore its presses instead, as the Tooltip docs show under Disabled buttons.",
+@@ -232,6 +258,7 @@ var tooltipPrimitive = /* @__PURE__ */ definePrimitive({
+             );
+           }
+           return () => {
++            observer.disconnect();
+             unname?.();
+             unbind();
+           };
 diff --git a/dist/foundation/number/steps.js b/dist/foundation/number/steps.js
 index 418cafe84ee281a7c530c771b14dbf85c5533882..352f3c0fc0ad6fdb8124d0b26a3dc2481db519d7 100644
 --- a/dist/foundation/number/steps.js
