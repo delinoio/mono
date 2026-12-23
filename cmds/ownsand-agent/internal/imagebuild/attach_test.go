@@ -230,6 +230,7 @@ func discardLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Disca
 
 func TestWithAttachedDiskDetachesAfterUse(t *testing.T) {
 	useErr := errors.New("convert the volume list: plutil exited")
+	normalErr := errors.New("resource busy")
 	forceErr := errors.New("still busy")
 	for _, tc := range []struct {
 		name       string
@@ -252,14 +253,14 @@ func TestWithAttachedDiskDetachesAfterUse(t *testing.T) {
 		},
 		{
 			name: "forced detach fails after a successful use", out: attachPlist, wantUsed: []string{"disk4"},
-			detachErrs: []error{errors.New("resource busy"), forceErr},
+			detachErrs: []error{normalErr, forceErr},
 			wantErr:    forceErr,
 			wantForce:  true,
 			wantDetach: [][]string{{"detach", "/dev/disk4"}, {"detach", "-force", "/dev/disk4"}},
 		},
 		{
 			name: "forced detach fails but the original error stays", out: attachPlist, use: useErr, wantUsed: []string{"disk4"},
-			detachErrs: []error{errors.New("resource busy"), forceErr},
+			detachErrs: []error{normalErr, forceErr},
 			wantErr:    useErr,
 			wantForce:  true,
 			wantDetach: [][]string{{"detach", "/dev/disk4"}, {"detach", "-force", "/dev/disk4"}},
@@ -278,6 +279,10 @@ func TestWithAttachedDiskDetachesAfterUse(t *testing.T) {
 			}
 			if errors.Is(err, errDiskDetachUnconfirmed) != tc.wantForce || errors.Is(err, forceErr) != tc.wantForce {
 				t.Fatalf("error = %v, want forced detach failure = %v", err, tc.wantForce)
+			}
+			// The returned error keeps both attempt errors, not only the forced one.
+			if errors.Is(err, normalErr) != tc.wantForce {
+				t.Fatalf("error = %v, want normal detach failure retained = %v", err, tc.wantForce)
 			}
 			if got := f.detaches(); !reflect.DeepEqual(got, tc.wantDetach) {
 				t.Fatalf("detach calls = %v, want %v", got, tc.wantDetach)
@@ -458,6 +463,7 @@ func TestWithAttachedDiskPreservesInterruptedHostError(t *testing.T) {
 
 	const device = "/dev/disk4"
 	detachErr := errors.New("disk busy")
+	forceDetachErr := errors.New("forced disk busy")
 	var calls [][]string
 	run := func(ctx context.Context, _ string, args ...string) ([]byte, error) {
 		calls = append(calls, args)
@@ -467,6 +473,9 @@ func TestWithAttachedDiskPreservesInterruptedHostError(t *testing.T) {
 		case "info":
 			return []byte(diskInfoPlist(disk, device)), nil
 		case "detach":
+			if len(args) > 1 && args[1] == "-force" {
+				return nil, forceDetachErr
+			}
 			return nil, detachErr
 		default:
 			t.Fatalf("unexpected host arguments %v", args)
@@ -482,7 +491,7 @@ func TestWithAttachedDiskPreservesInterruptedHostError(t *testing.T) {
 	if !errors.Is(err, context.Canceled) || !errors.As(err, &exitErr) || exitErr.ExitCode() != -1 {
 		t.Fatalf("error = %v, want cancellation and a killed subprocess", err)
 	}
-	if !errors.Is(err, detachErr) || !errors.Is(err, errDiskDetachUnconfirmed) || !strings.Contains(err.Error(), "attach diagnostic") {
+	if !errors.Is(err, detachErr) || !errors.Is(err, forceDetachErr) || !errors.Is(err, errDiskDetachUnconfirmed) || !strings.Contains(err.Error(), "attach diagnostic") {
 		t.Fatalf("error = %v, want the attach diagnostic and detach failure", err)
 	}
 	wantCalls := [][]string{
