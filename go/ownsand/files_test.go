@@ -814,6 +814,55 @@ func TestReadFileCallbackErrorCountsAcceptedPrefix(t *testing.T) {
 	}
 }
 
+// silentShortWriter violates the io.Writer contract on its failing call: it
+// accepts a strict prefix and returns a nil error.
+type silentShortWriter struct {
+	buf        bytes.Buffer
+	failOnCall int
+	calls      int
+}
+
+func (w *silentShortWriter) Write(p []byte) (int, error) {
+	w.calls++
+	if w.calls == w.failOnCall {
+		n := len(p) - 1
+		w.buf.Write(p[:n])
+		return n, nil
+	}
+	w.buf.Write(p)
+	return len(p), nil
+}
+
+func TestReadFileShortWriteWithoutErrorFails(t *testing.T) {
+	t.Parallel()
+	for _, tr := range []Transport{TransportRelay, TransportPeerToPeer} {
+		t.Run(tr.String(), func(t *testing.T) {
+			cp := newFakeCP(t)
+			cp.agent.readChunk = 10
+			want := randomBytes(t, 95)
+			cp.agent.setFile("/f", want)
+			s := cp.handle(t, cp.client(t, tr))
+			w := &silentShortWriter{failOnCall: 2}
+			size, err := s.ReadFile(context.Background(), "/f", w)
+			if !errors.Is(err, io.ErrShortWrite) {
+				t.Fatalf("want io.ErrShortWrite, got %v", err)
+			}
+			var dp *DataPathError
+			if errors.As(err, &dp) {
+				t.Fatalf("callback error must not be wrapped: %v", err)
+			}
+			if size != 19 || int64(w.buf.Len()) != size || !bytes.Equal(w.buf.Bytes(), want[:size]) {
+				t.Fatalf("returned %d bytes, writer accepted %d, want 19", size, w.buf.Len())
+			}
+			if tr == TransportRelay {
+				if n := cp.relayCount("ReadFile"); n != 1 {
+					t.Fatalf("%d ReadFile calls, want 1: a short write is not retried", n)
+				}
+			}
+		})
+	}
+}
+
 func TestReadFileCompleteChunksCountOnce(t *testing.T) {
 	t.Parallel()
 	for _, tr := range []Transport{TransportRelay, TransportPeerToPeer} {
