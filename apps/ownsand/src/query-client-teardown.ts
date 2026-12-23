@@ -34,17 +34,26 @@ export class QueryClientTracker {
    * timer again.
    *
    * The order matters:
-   * 1. `cancelQueries` settles the fetches in flight first. A held query that
+   * 1. The callbacks of each mutation cache and of each mutation are dropped,
+   *    before the first `await`. A mutation whose request is still in flight
+   *    runs them when it settles, and a callback such as a `setQueryData` in
+   *    `onSuccess` would then add an entry and its GC timer to a client that
+   *    the tracker has forgotten.
+   * 2. `cancelQueries` settles the fetches in flight. A held query that
    *    settles after `clear()` would otherwise schedule a new GC timer on the
    *    query that `clear()` already dropped from the cache.
-   * 2. `destroy` clears the GC timer of each cached mutation. `clear()` alone
+   * 3. `destroy` clears the GC timer of each cached mutation. `clear()` alone
    *    only drops mutations from the cache and leaves their timers pending.
-   * 3. `clear()` empties the query and mutation caches; removing a query
+   * 4. `clear()` empties the query and mutation caches; removing a query
    *    clears its own GC timer.
+   *
+   * Code that awaits `mutateAsync` is not a mutation callback: it still
+   * continues when the request settles.
    */
   async dispose(): Promise<void> {
     const clients = [...this.#clients];
     this.#clients.clear();
+    for (const client of clients) dropMutationCallbacks(client);
     for (const client of clients) {
       await client.cancelQueries();
       for (const mutation of client.getMutationCache().getAll()) {
@@ -52,5 +61,20 @@ export class QueryClientTracker {
       }
       client.clear();
     }
+  }
+}
+
+/** Removes every callback that a cached mutation would still run. */
+function dropMutationCallbacks(client: QueryClient): void {
+  const mutationCache = client.getMutationCache();
+  mutationCache.config = {};
+  for (const mutation of mutationCache.getAll()) {
+    mutation.options = {
+      ...mutation.options,
+      onMutate: undefined,
+      onSuccess: undefined,
+      onError: undefined,
+      onSettled: undefined,
+    };
   }
 }
