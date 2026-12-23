@@ -311,7 +311,10 @@ func TestRunnerProfileUpdateRetryUsesCurrentMembership(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			gate := newAuthorizeGate()
-			w := newWorld(t, testenv.WithQueryTracer(t, gate))
+			// The update and the membership change each hold an application
+			// connection while they wait for a lock, so a pool_max_conns=1 URL
+			// needs two. The tracer copies the raised limit into its own pool.
+			w := newWorld(t, testenv.WithPoolCapacityAtLeast(t, 2), testenv.WithQueryTracer(t, gate))
 			// A failed phase cancels the workers and opens the gate, then the
 			// join waits for them before the fixture closes the server and database.
 			workers := newProfileWorkers(t, gate.open)
