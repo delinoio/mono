@@ -328,7 +328,7 @@ func TestStartTimeoutWriteRetry(t *testing.T) {
 			ctx := t.Context()
 			pool := w.env.DB.Pool
 			const failure = "injected start failure write rejection"
-			probe := installStartFailureProbe(t, pool, failure, tc.failureDelay)
+			probe := installStartFailureProbe(t, pool, failure, tc.failureDelay, sandrunv1.RunnerState_RUNNER_STATE_CREATING)
 
 			profileID := w.createProfile(t, devProfileProto("linux-dev", 0, 0))
 			session := w.createSession(t, w.env.User(w.org.Member), profileID)
@@ -382,7 +382,7 @@ func TestStartTimeoutWriteRetry(t *testing.T) {
 // start-failure write and the next attempt reaches the configured interval.
 func checkRetryWait(shortest, want time.Duration) error {
 	if shortest < want {
-		return fmt.Errorf("the driver retried the rejected timeout write %v after the previous attempt ended, want at least the %v poll interval", shortest, want)
+		return fmt.Errorf("the driver retried the rejected start-failure write %v after the previous attempt ended, want at least the %v poll interval", shortest, want)
 	}
 	return nil
 }
@@ -394,8 +394,8 @@ type startFailureProbe struct {
 }
 
 // installStartFailureProbe rejects every start-failure write of a runner
-// (CREATING to FAILED) after it waits delay, and records the cadence of the
-// attempts in the database.
+// (from the state "from" to FAILED) after it waits delay, and records the
+// cadence of the attempts in the database.
 //
 // A rejected transaction rolls back, so a table cannot hold the attempt times,
 // and the driver logs only after the transaction returns. A sequence is not
@@ -408,7 +408,7 @@ type startFailureProbe struct {
 //
 // The database computes the gap, so the test goroutine can read it at any time
 // and the delay of the rejected write does not enter the measurement.
-func installStartFailureProbe(t *testing.T, pool *pgxpool.Pool, failure string, delay time.Duration) startFailureProbe {
+func installStartFailureProbe(t *testing.T, pool *pgxpool.Pool, failure string, delay time.Duration, from sandrunv1.RunnerState) startFailureProbe {
 	t.Helper()
 	const micros = "(extract(epoch FROM clock_timestamp()) * 1000000)::bigint"
 	_, err := pool.Exec(t.Context(), fmt.Sprintf(`
@@ -439,7 +439,7 @@ func installStartFailureProbe(t *testing.T, pool *pgxpool.Pool, failure string, 
 		CREATE TRIGGER reject_start_failure BEFORE UPDATE OF state ON runners
 		FOR EACH ROW WHEN (OLD.state = %[4]d AND NEW.state = %[5]d)
 		EXECUTE FUNCTION reject_start_failure();`, micros, delay.Seconds(), failure,
-		sandrunv1.RunnerState_RUNNER_STATE_CREATING, sandrunv1.RunnerState_RUNNER_STATE_FAILED))
+		from, sandrunv1.RunnerState_RUNNER_STATE_FAILED))
 	if err != nil {
 		t.Fatal(err)
 	}
