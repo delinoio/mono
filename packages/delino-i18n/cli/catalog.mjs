@@ -1154,6 +1154,11 @@ function validateDocumentLinks(text, routes, path) {
   });
 }
 
+// A registry tag names catalog files, document directories and route segments,
+// so it can hold only the ASCII letters, digits and hyphens of BCP 47. This is
+// the path-safety check; Intl.getCanonicalLocales decides if the syntax is valid.
+const PATH_SAFE_TAG = /^[A-Za-z0-9-]+$/u;
+
 export async function loadProject(root) {
   const registry = await json(join(root, "i18n/locales.json"));
   const { sourceLang, locales, context } = registry;
@@ -1171,7 +1176,7 @@ export async function loadProject(root) {
   for (const locale of locales) {
     if (
       typeof locale.lang !== "string" ||
-      !/^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/u.test(locale.lang) ||
+      !PATH_SAFE_TAG.test(locale.lang) ||
       !locale.label?.trim()
     )
       throw new Error("Invalid or duplicate language registry entry.");
