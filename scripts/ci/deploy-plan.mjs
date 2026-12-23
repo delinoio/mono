@@ -97,6 +97,15 @@ const reservedAssetNames = new Set([
 // A Go symbol for `go build -ldflags -X`: `<import path>.<name>`.
 const goSymbol = /^[A-Za-z0-9_.\/-]+\.[A-Za-z_][A-Za-z0-9_]*$/;
 
+// A Go import path has no empty, `.` or `..` element. Such an element lets a
+// value with the package prefix name a package outside the package directory.
+function hasPlainImportPath(symbol) {
+  return symbol
+    .slice(0, symbol.lastIndexOf("."))
+    .split("/")
+    .every((element) => !["", ".", ".."].includes(element));
+}
+
 // The release manifest object key inside the releases bucket.
 const manifestObjectKey = /^(?!.*\.\.)(?!.*\/\/)[a-z0-9][a-z0-9._\/-]*\.json$/;
 
@@ -151,6 +160,7 @@ function binaryFields(name, deploy, dir) {
     if (
       typeof versionVariable !== "string" ||
       !goSymbol.test(versionVariable) ||
+      !hasPlainImportPath(versionVariable) ||
       !versionVariable.startsWith(`github.com/delinoio/mono/${dir}/`)
     ) {
       throw new DeployPlanError(
