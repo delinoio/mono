@@ -31,8 +31,10 @@ type resourceControlPlane struct {
 	snapshotID  string
 	empty       bool
 	emptyID     bool // CreateSandbox returns a sandbox whose sandbox_id is empty
+	emptySnapID bool // CreateSnapshot returns a snapshot whose snapshot_id is empty
 	createCalls atomic.Int32
 	getCalls    atomic.Int32
+	snapCalls   atomic.Int32
 }
 
 func (f *resourceControlPlane) sandbox(state ownsandv1.SandboxState) *ownsandv1.Sandbox {
@@ -69,10 +71,15 @@ func (f *resourceControlPlane) DeleteSandbox(context.Context, *connect.Request[o
 }
 
 func (f *resourceControlPlane) CreateSnapshot(context.Context, *connect.Request[ownsandv1.CreateSnapshotRequest]) (*connect.Response[ownsandv1.CreateSnapshotResponse], error) {
+	f.snapCalls.Add(1)
 	if f.empty {
 		return connect.NewResponse(&ownsandv1.CreateSnapshotResponse{}), nil
 	}
-	return connect.NewResponse(&ownsandv1.CreateSnapshotResponse{Snapshot: &ownsandv1.Snapshot{SnapshotId: f.snapshotID}}), nil
+	snap := &ownsandv1.Snapshot{SnapshotId: f.snapshotID}
+	if f.emptySnapID {
+		snap = &ownsandv1.Snapshot{State: ownsandv1.SnapshotState_SNAPSHOT_STATE_CREATING}
+	}
+	return connect.NewResponse(&ownsandv1.CreateSnapshotResponse{Snapshot: snap}), nil
 }
 
 // startResourceControlPlane serves the fake over h2c and returns a client for
@@ -143,6 +150,51 @@ func TestCreateSandboxEmptySandboxID(t *testing.T) {
 		}
 		if n := cp.createCalls.Load(); n != 1 {
 			t.Fatalf("CreateSandbox sent %d create RPCs, want 1", n)
+		}
+	})
+}
+
+// TestSnapshotEmptySnapshotID checks that a successful reply whose snapshot
+// has no snapshot_id is a terminal error with no snapshot and one RPC, while a
+// reply with an identifier returns the snapshot unchanged and an absent
+// snapshot keeps its own error.
+func TestSnapshotEmptySnapshotID(t *testing.T) {
+	t.Parallel()
+	t.Run("empty id", func(t *testing.T) {
+		cp, _, s := startResourceControlPlane(t, false)
+		cp.emptySnapID = true
+		snap, err := s.Snapshot(context.Background())
+		if err == nil {
+			t.Fatal("Snapshot accepted a snapshot without a snapshot_id")
+		}
+		if snap != nil {
+			t.Fatalf("Snapshot returned a record with an error: %+v", snap)
+		}
+		if !strings.Contains(err.Error(), "snapshot_id") {
+			t.Fatalf("error does not name the missing snapshot_id: %v", err)
+		}
+		if kind, _ := classify(context.Background(), err); kind != failTerminal {
+			t.Fatalf("error is not terminal: %v", err)
+		}
+		if n := cp.snapCalls.Load(); n != 1 {
+			t.Fatalf("Snapshot sent %d CreateSnapshot RPCs, want exactly 1", n)
+		}
+	})
+	t.Run("valid id", func(t *testing.T) {
+		cp, _, s := startResourceControlPlane(t, false)
+		snap, err := s.Snapshot(context.Background())
+		if err != nil || snap == nil || snap.GetSnapshotId() != cp.snapshotID {
+			t.Fatalf("Snapshot = %+v, %v; want a snapshot with ID %q", snap, err, cp.snapshotID)
+		}
+	})
+	t.Run("absent snapshot", func(t *testing.T) {
+		cp, _, s := startResourceControlPlane(t, true)
+		snap, err := s.Snapshot(context.Background())
+		if err == nil || snap != nil || !strings.Contains(err.Error(), "no snapshot") || strings.Contains(err.Error(), "snapshot_id") {
+			t.Fatalf("Snapshot = %+v, %v; want the absent-snapshot error", snap, err)
+		}
+		if n := cp.snapCalls.Load(); n != 1 {
+			t.Fatalf("Snapshot sent %d CreateSnapshot RPCs, want 1", n)
 		}
 	})
 }
