@@ -1772,7 +1772,7 @@ export function createMockTransport(
         if (target === undefined)
           throw new ConnectError("member not found", Code.NotFound);
         const { member: m, membershipId } = target;
-        if (m.role === Role.OWNER || m.userId === userId)
+        if (m.role === Role.OWNER)
           throw new ConnectError(
             "cannot change this role",
             Code.PermissionDenied,
