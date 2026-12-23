@@ -602,9 +602,16 @@ func requireSendFailureLogs(t *testing.T, env *testenv.Env, msg, snapshotID stri
 
 // requireNoCreateSnapshotCommand checks that the agent never received a
 // CreateSnapshot command for the snapshot: the send failed before the
-// command was queued.
+// command was queued. The agent must be reading its current channel. The
+// server writes its queue in order, so a command that is queued on that
+// channel reaches the agent before the acknowledgement of this heartbeat.
 func requireNoCreateSnapshotCommand(t *testing.T, agent *testenv.FakeAgent, snapshotID string) {
 	t.Helper()
+	const sequence = 901
+	agent.Heartbeat(sequence)
+	agent.WaitFor("heartbeat ack after the failed send", func(e *ownsandv1.AgentEnvelope) bool {
+		return e.GetHeartbeatAck().GetSequence() == sequence
+	})
 	for _, cmd := range agent.Commands() {
 		if cmd.GetCreateSnapshot().GetSnapshotId() == snapshotID {
 			t.Fatalf("the agent received the create command of snapshot %s", snapshotID)
@@ -665,6 +672,7 @@ func TestCreateSnapshotSendFailCompensation(t *testing.T) {
 					}
 				}
 				connStaysOpen(t, conn)
+				agent.ResumeReads()
 				requireNoCreateSnapshotCommand(t, agent, snapID)
 				return
 			}
@@ -675,6 +683,14 @@ func TestCreateSnapshotSendFailCompensation(t *testing.T) {
 			}
 			fault.off()
 			agent.ResumeReads()
+			// Read the closed channel to its end before reconnect cancels it
+			// on the agent side, so that everything the server wrote to it is
+			// recorded.
+			select {
+			case <-agent.Closed():
+			case <-time.After(rpcTimeout):
+				t.Fatal("the closed channel did not end for the agent")
+			}
 			reconnect(agent)
 			testenv.Eventually(t, "snapshot FAILED by the replacement report", func() bool {
 				return snapshotStateOf(t, c, org.ID, snapID) == ownsandv1.SnapshotState_SNAPSHOT_STATE_FAILED
