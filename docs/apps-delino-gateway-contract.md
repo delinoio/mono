@@ -20,6 +20,8 @@ Use same-origin Connect requests. Show effective grants, decisions, usage and pe
 
 Use hashbang routes for console pages and tabs, such as `#!/provider-keys` and `#!/requests/playground`. Restore the view after sign-in, reload, and browser Back or Forward navigation. An empty or unknown page opens Overview. An unknown or unavailable tab opens the first visible tab. Keep form input, record identifiers and credentials out of routes.
 
+On Overview, the Workspace health card reports that all models are healthy only when every `status.get` row is `healthy`. A `degraded` row shows the degraded and healthy counts. Without a degraded row, a `stale` or `unknown` row shows the stale, unknown and healthy counts in a non-success tone: warning when any row is stale, otherwise neutral. An empty result shows that no probe data exists yet.
+
 Keep Access available without a workspace. Use the signed-in account and current organization and team grants from `identity.list` for personal and scope actions.
 
 On Policies, the guardrail card shows the guard settings of each `Inherited` entry and of `Direct` in the `policy.get` response. Show each layer separately, because allowlists of different layers intersect. Show each content rule's ID and action and every tool list entry. Show an empty allowlist as a denial of all tool calls. Show the empty state only when no layer sets a rule or restricts tools. Never render guard rule patterns on this page, including its raw JSON view, because a pattern can contain the text that it matches.
