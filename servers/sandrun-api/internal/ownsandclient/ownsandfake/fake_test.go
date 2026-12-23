@@ -1163,6 +1163,12 @@ func TestReadSnapshotIdleExpiry(t *testing.T) {
 			}
 		})
 		var wg sync.WaitGroup
+		releaseGate := sync.OnceFunc(func() { close(release) })
+		// A failed assertion below must still release and join the gated call,
+		// or the bubble panics with a deadlock. Deferred calls run in reverse
+		// order, so the release comes first.
+		defer wg.Wait()
+		defer releaseGate()
 		wg.Add(1)
 		var firstBuf *bytes.Buffer
 		var firstErr error
@@ -1177,7 +1183,7 @@ func TestReadSnapshotIdleExpiry(t *testing.T) {
 		if err != nil || size != 8 || buf.String() != "ginal" {
 			t.Fatalf("overlapping replay = %d, %q, %v, want the original bytes", size, buf.String(), err)
 		}
-		close(release)
+		releaseGate()
 		wg.Wait()
 		if firstErr != nil || firstBuf.String() != "original" {
 			t.Fatalf("gated read = %q, %v", firstBuf.String(), firstErr)
