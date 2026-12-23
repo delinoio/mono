@@ -126,10 +126,14 @@ export interface CreateSandboxInput {
    * Receives the `CreateSandboxRequest` once, after validation and before
    * the first call, with the organization and the idempotency key that every
    * retry reuses. A caller that loses the response keeps it for
-   * `GetSandboxByCreateRequest`. Treat it as read-only. If the callback
-   * throws, the create fails before any request.
+   * `GetSandboxByCreateRequest`. Treat it as read-only. The callback may
+   * return a promise: `createSandbox` waits for it to settle before it sends
+   * the first request, and the callback runs at most once, also across
+   * retries. If the callback throws or its promise rejects, the create fails
+   * with that error before any request. If `signal` aborts while the promise
+   * is pending, the create fails with the abort reason before any request.
    */
-  onCreateRequest?: (request: CreateSandboxRequest) => void;
+  onCreateRequest?: (request: CreateSandboxRequest) => void | PromiseLike<void>;
 }
 
 /**
@@ -301,7 +305,13 @@ export class OwnSandClient {
         input.network === undefined ? undefined : { mode: input.network },
       labels: { ...input.labels },
     });
-    input.onCreateRequest?.(request);
+    const hookResult = input.onCreateRequest?.(request);
+    if (hookResult !== undefined) {
+      // A hook that returns a promise (or another thenable) finishes before
+      // the first request. `abortable` also consumes a later rejection, so it
+      // is never unhandled, and ends the wait if the caller aborts.
+      await abortable(Promise.resolve(hookResult), input.signal);
+    }
     // The retry window of the contract: it starts with the first retried
     // failure, lasts 60 seconds (`FixedBudget`) and also bounds each retry in
     // flight. `lastFailure` is what the create returns when the
