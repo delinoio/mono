@@ -195,14 +195,15 @@ function deactivateLinkOpeners(openers) {
 // inactive, so its `]` closes nothing and its destination is prose, while an
 // earlier `![` opener stays active (an image can contain a link). `scan`
 // is the result of `scanMarkdown` for the same offsets: the continuation
-// lines, the ranges of the blocks that hold inline content and the raw HTML
-// ranges. Text between those block ranges (for example container markers) is
+// lines, the ranges of the blocks that hold inline content, the raw HTML
+// ranges and the container markers (`prefixes`) that continuation lines
+// consume, which an inline link skips where it continues on the next line. Text between those block ranges (for example container markers) is
 // one segment per gap, so it never pairs with the blocks around it. An HTML
 // block or comment is not Markdown: its text holds no links, definitions or
 // autolinks, whatever it looks like.
 function markdownLinkNodes(
   text,
-  { continuations, blocks, rawHtml, definitionStarts },
+  { continuations, blocks, rawHtml, definitionStarts, prefixes },
 ) {
   const definitions = scanReferenceDefinitions(
     text,
@@ -276,7 +277,7 @@ function markdownLinkNodes(
       if (opener.inactive) continue;
       const link =
         text[tokens.lastIndex] === "(" &&
-        scanInlineLinkDestination(text, tokens.lastIndex + 1);
+        scanInlineLinkDestination(text, tokens.lastIndex + 1, prefixes);
       if (link) {
         tokens.lastIndex = link.close + 1;
         nodes.push({
