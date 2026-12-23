@@ -3,6 +3,7 @@
 package directory_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -789,5 +791,205 @@ func TestLogtoRejectsIncompleteJSONBodies(t *testing.T) {
 				t.Fatalf("PrimaryEmail = %q, want %q", user.PrimaryEmail, tc.wantEmail)
 			}
 		})
+	}
+}
+
+func TestSameOrigin(t *testing.T) {
+	cases := []struct {
+		a, b string
+		want bool
+	}{
+		{"https://auth.example", "https://auth.example/api/users/u1", true},
+		{"https://auth.example", "https://AUTH.example:443/x", true},
+		{"http://auth.example", "http://auth.example:80/x", true},
+		{"https://auth.example:8443", "https://auth.example:8443/x", true},
+		{"https://auth.example", "http://auth.example", false},
+		{"https://auth.example", "https://sub.auth.example", false},
+		{"https://sub.auth.example", "https://auth.example", false},
+		{"https://auth.example", "https://auth.example:8443", false},
+		{"https://auth.example", "https://other.example", false},
+	}
+	for _, tc := range cases {
+		a, err := url.Parse(tc.a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := url.Parse(tc.b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := directory.SameOrigin(a, b); got != tc.want {
+			t.Errorf("SameOrigin(%q, %q) = %v, want %v", tc.a, tc.b, got, tc.want)
+		}
+	}
+}
+
+// syncBuffer is a bytes.Buffer that log handlers can write from several
+// goroutines.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+// TestLogtoRedirectPolicy checks that the default client follows a redirect
+// within the configured origin and refuses a redirect that changes the scheme,
+// host name or port, so that a foreign origin never receives a request, and
+// that the error and the log record hold no credential or redirect target.
+func TestLogtoRedirectPolicy(t *testing.T) {
+	const secret = "s3cret-redirect-probe"
+	const tokenValue = "tok-redirect-probe"
+
+	type target struct {
+		name string
+		// location builds the redirect target from the URL of the configured
+		// server and the URL of the foreign server.
+		location func(home, foreign *url.URL) string
+		// follow is true when the redirect stays on the configured origin.
+		follow bool
+	}
+	targets := []target{
+		{name: "same origin path", follow: true, location: func(home, _ *url.URL) string { return home.String() + "/moved" }},
+		{name: "same origin relative path", follow: true, location: func(_, _ *url.URL) string { return "/moved" }},
+		{name: "other port", location: func(_, foreign *url.URL) string { return foreign.String() + "/moved" }},
+		{name: "other host name", location: func(home, _ *url.URL) string { return "http://localhost:" + home.Port() + "/moved" }},
+		{name: "other scheme", location: func(home, _ *url.URL) string { return "https://" + home.Host + "/moved" }},
+	}
+	type request struct {
+		name string
+		// path is the path on the configured server that redirects.
+		path string
+		// wantErr is the error when the redirect is refused.
+		wantErr string
+	}
+	requests := []request{
+		{name: "token", path: "/oidc/token", wantErr: "logto token status 307"},
+		{name: "profile", path: "/api/users/u1", wantErr: "logto user status 307"},
+	}
+	for _, tg := range targets {
+		for _, rq := range requests {
+			t.Run(tg.name+"/"+rq.name, func(t *testing.T) {
+				t.Parallel()
+				var foreignRequests atomic.Int32
+				foreign := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					foreignRequests.Add(1)
+					w.WriteHeader(http.StatusOK)
+				}))
+				defer foreign.Close()
+				foreignURL, err := url.Parse(foreign.URL)
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				var home *url.URL
+				var movedRequests atomic.Int32
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					switch {
+					case r.URL.Path == "/moved" && r.Method == http.MethodPost:
+						// The 307 redirect repeats the token request with its
+						// credentials.
+						movedRequests.Add(1)
+						if id, pw, ok := r.BasicAuth(); !ok || id != "m2m" || pw != secret {
+							w.WriteHeader(http.StatusUnauthorized)
+							return
+						}
+						_ = json.NewEncoder(w).Encode(map[string]any{"access_token": tokenValue, "expires_in": 3600})
+					case r.URL.Path == "/moved":
+						movedRequests.Add(1)
+						if r.Header.Get("Authorization") != "Bearer "+tokenValue {
+							w.WriteHeader(http.StatusUnauthorized)
+							return
+						}
+						_ = json.NewEncoder(w).Encode(map[string]any{"name": "Ann"})
+					case r.URL.Path == "/oidc/token" && rq.path == "/oidc/token":
+						w.Header().Set("Location", tg.location(home, foreignURL))
+						w.WriteHeader(http.StatusTemporaryRedirect)
+					case r.URL.Path == "/oidc/token":
+						_ = json.NewEncoder(w).Encode(map[string]any{"access_token": tokenValue, "expires_in": 3600})
+					case r.URL.Path == rq.path:
+						w.Header().Set("Location", tg.location(home, foreignURL))
+						w.WriteHeader(http.StatusTemporaryRedirect)
+					case r.URL.Path == "/api/users/u1":
+						_ = json.NewEncoder(w).Encode(map[string]any{"name": "Ann"})
+					default:
+						w.WriteHeader(http.StatusNotFound)
+					}
+				}))
+				defer srv.Close()
+				home, err = url.Parse(srv.URL)
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				logs := &syncBuffer{}
+				l := directory.NewLogto(directory.LogtoConfig{
+					Endpoint: srv.URL, ClientID: "m2m", ClientSecret: secret,
+					Logger: slog.New(slog.NewJSONHandler(logs, nil)),
+				})
+				user, err := l.User(context.Background(), "u1")
+
+				if foreignRequests.Load() != 0 {
+					t.Fatalf("foreign origin received %d requests, want 0", foreignRequests.Load())
+				}
+				if tg.follow {
+					if err != nil || user.Name != "Ann" || movedRequests.Load() == 0 {
+						t.Fatalf("User() = %+v, %v after %d moved requests, want a followed redirect", user, err, movedRequests.Load())
+					}
+					if strings.Contains(logs.String(), "logto_management_redirect_refused") {
+						t.Fatalf("log = %s, want no refused redirect", logs.String())
+					}
+					return
+				}
+				if err == nil || err.Error() != rq.wantErr {
+					t.Fatalf("User() error = %v, want %q", err, rq.wantErr)
+				}
+				if !strings.Contains(logs.String(), `"msg":"logto_management_redirect_refused"`) || !strings.Contains(logs.String(), `"status":307`) {
+					t.Fatalf("log = %s, want logto_management_redirect_refused with status 307", logs.String())
+				}
+				location := tg.location(home, foreignURL)
+				for _, text := range []string{err.Error(), logs.String()} {
+					for _, forbidden := range []string{secret, tokenValue, "Bearer", "Authorization", location, foreignURL.Host, "localhost", "/moved"} {
+						if strings.Contains(text, forbidden) {
+							t.Fatalf("%q contains %q, want no credential or redirect target", text, forbidden)
+						}
+					}
+				}
+			})
+		}
+	}
+}
+
+// TestLogtoRedirectLimit checks that the default client keeps the limit of 10
+// redirects within the configured origin.
+func TestLogtoRedirectLimit(t *testing.T) {
+	var requests atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		http.Redirect(w, r, "/oidc/token", http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+	l := directory.NewLogto(directory.LogtoConfig{
+		Endpoint: srv.URL, ClientID: "m2m", ClientSecret: "s3cret",
+		Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+	})
+	_, err := l.User(context.Background(), "u1")
+	if err == nil || !strings.Contains(err.Error(), "stopped after 10 redirects") {
+		t.Fatalf("User() error = %v, want the redirect limit", err)
+	}
+	// The policy of net/http stops before the 11th request, as the default
+	// policy does.
+	if got := requests.Load(); got != 10 {
+		t.Fatalf("server received %d requests, want 10", got)
 	}
 }

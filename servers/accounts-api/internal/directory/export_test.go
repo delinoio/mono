@@ -13,3 +13,6 @@ func (l *Logto) RefreshWaiters() int {
 	}
 	return l.inflight.waiters
 }
+
+// SameOrigin exposes the origin comparison of the default redirect policy.
+var SameOrigin = sameOrigin
