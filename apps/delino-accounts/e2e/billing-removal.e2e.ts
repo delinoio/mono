@@ -229,7 +229,14 @@ describe("billing account removal navigation", () => {
           await waitForDialogExit(browser);
 
           if (staysOnAccount) {
-            await screen.getByRole("link", "Overview").click();
+            const overviewLink = screen.getByRole("link", "Overview");
+            await overviewLink.click();
+            // The detail URL does not change with the tab, so assert the
+            // selection to prove the initiating view is no longer mounted.
+            await expect(overviewLink).toHaveAttribute("aria-current", "page");
+            await expect(
+              screen.getByRole("link", action.tab),
+            ).not.toHaveAttribute("aria-current", "page");
           } else {
             await listLink.click();
             await expect(accountALink).toBeVisible();
