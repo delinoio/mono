@@ -31,7 +31,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/grafana/pyroscope-go"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.opentelemetry.io/contrib/bridges/otelslog"
@@ -97,7 +96,7 @@ type Telemetry struct {
 	meterProvider  *sdkmetric.MeterProvider
 	loggerProvider *sdklog.LoggerProvider
 	reporter       *errorReporter
-	profiler       *pyroscope.Profiler
+	profiler       *profilerStopper
 	failureLogger  *slog.Logger
 }
 
@@ -240,7 +239,7 @@ func New(ctx context.Context, opts Options) (*Telemetry, error) {
 		if err != nil {
 			return nil, err
 		}
-		t.profiler = profiler
+		t.profiler = newProfilerStopper(profiler)
 		t.Profiling = true
 	}
 	succeeded = true
@@ -308,8 +307,9 @@ func (t *Telemetry) MetricsHandler(errorLog *log.Logger) http.Handler {
 // metrics, the log export, the error reports and the profiles shut down in
 // parallel under the same ctx: run one after the other, a collector that does
 // not answer would use up the whole deadline and the queued records of the
-// others would never be sent. Shutdown reports failures on stdout and returns
-// the joined errors.
+// others would never be sent. The profiler stops once: a call that overlaps or
+// follows another one waits for the same stop. Shutdown reports failures on
+// stdout and returns the joined errors.
 func (t *Telemetry) Shutdown(ctx context.Context) error {
 	var metricsErr, logsErr, reportsErr, profilesErr error
 	var wg sync.WaitGroup
@@ -327,7 +327,7 @@ func (t *Telemetry) Shutdown(ctx context.Context) error {
 		wg.Go(func() { reportsErr = t.reporter.shutdown(ctx) })
 	}
 	if t.profiler != nil {
-		wg.Go(func() { profilesErr = stopProfiler(ctx, t.profiler) })
+		wg.Go(func() { profilesErr = t.profiler.stop(ctx) })
 	}
 	wg.Wait()
 	err := errors.Join(metricsErr, logsErr, reportsErr, profilesErr)
