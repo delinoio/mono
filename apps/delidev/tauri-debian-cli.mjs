@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   copyFileSync,
@@ -91,24 +91,38 @@ function throwIfCancelled(build) {
 // rustc and their descendants. Terminal Ctrl-C does not reach a detached group.
 // Windows has no process groups: the child stays attached to the console and a
 // cancellation ends its process tree instead (see process-group.mjs).
-function runInGroup(build, command, args) {
+// With `captureStdout`, the promise resolves with the standard output as text.
+function runInGroup(build, command, args, { captureStdout = false } = {}) {
   return new Promise((resolve, reject) => {
     if (build.signal.aborted) {
       reject(new CliBuildCancelled(build.signal.reason ?? "SIGTERM"));
       return;
     }
     const child = spawn(command, args, {
-      stdio: "inherit",
+      stdio: ["ignore", captureStdout ? "pipe" : "inherit", "inherit"],
       detached: process.platform !== "win32",
     });
     if (child.pid !== undefined) build.groups.add(child.pid);
+    let output = "";
+    if (captureStdout) {
+      child.stdout.setEncoding("utf8");
+      child.stdout.on("data", (chunk) => {
+        output += chunk;
+      });
+      // A descendant outside the group can keep the pipe open after the group
+      // ended, and "close" waits for the pipe. A canceled build must not wait
+      // for it, and it needs no more output.
+      build.signal.addEventListener("abort", () => child.stdout.destroy(), {
+        once: true,
+      });
+    }
     child.once("error", (error) => {
       build.groups.delete(child.pid);
       reject(error);
     });
     child.once("close", (code, signal) => {
       build.groups.delete(child.pid);
-      if (code === 0) resolve();
+      if (code === 0) resolve(output);
       else {
         reject(
           new Error(`${command} exited with ${signal ?? `status ${code}`}`),
@@ -208,18 +222,10 @@ export async function patchedCefCli() {
   if (manifest.devDependencies["@tauri-apps/cli"] !== cli.version) {
     throw new Error("Review the CEF backport for the new Tauri CLI version");
   }
-  const rustc = execFileSync("rustc", ["-vV"], { encoding: "utf8" });
-  const host = /^host: (.+)$/m.exec(rustc)?.[1];
-  if (!host) throw new Error("Could not determine the Rust host target");
 
-  const patches = backport(host);
-  const { cacheDir } = patches;
-  const executable = join(cacheDir, patches.executableName);
-  if (existsSync(executable)) return executable;
-
-  // Own the signals for the whole preparation. The wrapper must stop Cargo and
-  // remove the build directory before it exits, and it must not publish a
-  // partial executable.
+  // Own the signals for the whole preparation, from the Rust host probe on. The
+  // wrapper must stop the probe, the download and Cargo, and remove the build
+  // directory before it exits, and it must not publish a partial executable.
   const abort = new AbortController();
   const { promise: cancellation, resolve: onSignal } = Promise.withResolvers();
   const cancel = (signal) => {
@@ -231,41 +237,45 @@ export async function patchedCefCli() {
       ? ["SIGINT", "SIGTERM", "SIGBREAK", "SIGHUP"]
       : ["SIGINT", "SIGTERM"];
   for (const signal of signals) process.on(signal, cancel);
-  mkdirSync(cacheDir, { recursive: true });
-  const workDir = mkdtempSync(join(cacheDir, "build-"));
-  const build = { workDir, signal: abort.signal, groups: new Set() };
-  const building = buildCli(build, host, patches, executable);
-  // The cancellation path awaits the build; avoid an unhandled rejection
+  // The cache location depends on the host, so the build directory exists only
+  // after the probe: `workDir` stays undefined until then.
+  const build = { workDir: undefined, signal: abort.signal, groups: new Set() };
+  const preparing = prepareCli(build);
+  // The cancellation path awaits the preparation; avoid an unhandled rejection
   // while it is still being stopped.
-  building.catch(() => {});
+  preparing.catch(() => {});
   // Keep the build directory when a canceled subprocess group (on Windows,
   // process tree) could not be verified as ended, because a surviving process
   // may still write into it.
   let retainWorkDir = false;
   try {
-    const result = await Promise.race([building, cancellation]);
+    const result = await Promise.race([preparing, cancellation]);
     if (typeof result === "string") return result;
     const { signal } = result;
     const verified = await Promise.all(
       [...build.groups].map((group) => stopProcessGroup(group, signal)),
     );
-    await building.catch(() => {});
+    await preparing.catch(() => {});
     if (verified.includes(false)) {
       retainWorkDir = true;
       const unverified =
         process.platform === "win32"
           ? "ended, because taskkill did not succeed"
           : "ended after SIGKILL";
+      // The host probe runs before the build directory exists.
+      const kept = build.workDir
+        ? ` Kept the build directory ${build.workDir}; remove it after the processes have ended.`
+        : "";
       console.error(
-        `Could not verify that the Tauri CLI build processes ${unverified}. Kept the build directory ${workDir}; remove it after the processes have ended.`,
+        `Could not verify that the Tauri CLI build processes ${unverified}.${kept}`,
       );
     }
     throw new CliBuildCancelled(signal);
   } finally {
     for (const signal of signals) process.off(signal, cancel);
     // Windows can keep files of a just-terminated process locked for a moment.
-    if (!retainWorkDir) {
-      rmSync(workDir, {
+    if (build.workDir && !retainWorkDir) {
+      rmSync(build.workDir, {
         recursive: true,
         force: true,
         maxRetries: 10,
@@ -273,6 +283,27 @@ export async function patchedCefCli() {
       });
     }
   }
+}
+
+// Detects the host, then reuses or builds the CLI. Every subprocess runs in an
+// owned group of `build`, so a cancellation can stop it. A cancellation that
+// the probe survives must not reach the cache, so the check follows the probe.
+async function prepareCli(build) {
+  const rustc = await runInGroup(build, "rustc", ["-vV"], {
+    captureStdout: true,
+  });
+  throwIfCancelled(build);
+  const host = /^host: (.+)$/m.exec(rustc)?.[1];
+  if (!host) throw new Error("Could not determine the Rust host target");
+
+  const patches = backport(host);
+  const { cacheDir } = patches;
+  const executable = join(cacheDir, patches.executableName);
+  if (existsSync(executable)) return executable;
+
+  mkdirSync(cacheDir, { recursive: true });
+  build.workDir = mkdtempSync(join(cacheDir, "build-"));
+  return buildCli(build, host, patches, executable);
 }
 
 async function buildCli(build, host, patches, executable) {

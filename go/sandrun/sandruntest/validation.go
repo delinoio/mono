@@ -5,6 +5,7 @@ package sandruntest
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -16,9 +17,26 @@ import (
 
 // Name limits of sandrun-api.
 const (
-	maxOrganizationNameLength = 100
-	maxAPIKeyNameLength       = 64
+	maxOrganizationNameLength  = 100
+	maxAPIKeyNameLength        = 64
+	maxRunnerProfileNameLength = 40
 )
+
+// runnerProfileNamePattern and maxRunnerProfileNameLength repeat the sandrun-api
+// runner profile name rule because this Apache-2.0 package cannot import the
+// FSL-1.1-ALv2 server package. Remove the copy if the rule moves to a shared
+// Apache-2.0 package.
+var runnerProfileNamePattern = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*$`)
+
+// validateRunnerProfileName applies the runner profile name rule of
+// sandrun-api: lowercase kebab-case, 1 to 40 characters.
+func validateRunnerProfileName(name string) error {
+	// The pattern accepts only ASCII, so the byte length is the character count.
+	if len(name) > maxRunnerProfileNameLength || !runnerProfileNamePattern.MatchString(name) {
+		return connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("invalid name: must be lowercase kebab-case, 1 to %d characters", maxRunnerProfileNameLength))
+	}
+	return nil
+}
 
 // validateDisplayName applies the display name rules of sandrun-api: 1 to
 // maxChars characters of valid UTF-8, not only white space, without C0, DEL or
