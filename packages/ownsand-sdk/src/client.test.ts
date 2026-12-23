@@ -1589,6 +1589,9 @@ describe("createSandbox", () => {
   });
 
   describe("keeps the placement of the invocation across retries", () => {
+    const DEVICE_1 = "0190b5a0-0000-7000-8000-0000000000d1";
+    const DEVICE_2 = "0190b5a0-0000-7000-8000-0000000000d2";
+
     // Creates a sandbox whose first attempt loses its reply. `afterFirst` runs
     // when the first request reaches the service, so a caller change to its
     // placement falls between the first attempt and the retry.
@@ -1615,43 +1618,43 @@ describe("createSandbox", () => {
 
     test("sends equal bodies when the caller changes a typed placement", async () => {
       const typed = create(PlacementSchema, {
-        deviceId: "device-1",
+        deviceId: DEVICE_1,
         hostOs: HostOs.LINUX,
       });
       const { sent, bodies } = await createWithMutation(typed, () => {
-        typed.deviceId = "device-2";
+        typed.deviceId = DEVICE_2;
         typed.hostOs = undefined;
       });
       expect(bodies[1]).toEqual(bodies[0]);
-      expect(sent[1].placement.deviceId).toBe("device-1");
+      expect(sent[1].placement.deviceId).toBe(DEVICE_1);
       expect(sent[1].placement.hostOs).toBe(HostOs.LINUX);
       expect(sent[1].idempotencyKey).toBe(sent[0].idempotencyKey);
     });
 
     test("keeps an optional field that was absent at the call absent", async () => {
-      const typed = create(PlacementSchema, { deviceId: "device-1" });
+      const typed = create(PlacementSchema, { deviceId: DEVICE_1 });
       const { sent, bodies } = await createWithMutation(typed, () => {
         typed.arch = Arch.AMD64;
       });
       expect(bodies[1]).toEqual(bodies[0]);
-      expect(sent[1].placement.deviceId).toBe("device-1");
+      expect(sent[1].placement.deviceId).toBe(DEVICE_1);
       expect(sent[1].placement.arch).toBeUndefined();
     });
 
     test("sends equal bodies when the caller changes a plain placement", async () => {
-      const plain = { deviceId: "device-1", arch: Arch.AMD64 };
+      const plain = { deviceId: DEVICE_1, arch: Arch.AMD64 };
       const { sent, bodies } = await createWithMutation(plain, () => {
-        plain.deviceId = "device-2";
+        plain.deviceId = DEVICE_2;
         (plain as { hostOs?: HostOs }).hostOs = HostOs.LINUX;
       });
       expect(bodies[1]).toEqual(bodies[0]);
-      expect(sent[1].placement.deviceId).toBe("device-1");
+      expect(sent[1].placement.deviceId).toBe(DEVICE_1);
       expect(sent[1].placement.hostOs).toBeUndefined();
     });
 
     test("sends the same placement for a typed and a plain placement", async () => {
       const fields = {
-        deviceId: "device-1",
+        deviceId: DEVICE_1,
         hostOs: HostOs.LINUX,
         arch: Arch.AMD64,
       };
@@ -1672,7 +1675,7 @@ describe("createSandbox", () => {
     test("keeps an empty placement empty", async () => {
       const typed = create(PlacementSchema);
       const { sent, bodies } = await createWithMutation(typed, () => {
-        typed.deviceId = "device-2";
+        typed.deviceId = DEVICE_2;
       });
       expect(bodies[1]).toEqual(bodies[0]);
       expect(sent[0].placement).toBeDefined();
@@ -1691,16 +1694,20 @@ describe("createSandbox", () => {
 
     test("keeps the unknown fields of a typed placement", async () => {
       // Field 15 as a varint is not in the schema; decoding keeps it unknown.
-      const wire = new Uint8Array([0x0a, 0x08, ...Buffer.from("device-1")]);
+      const wire = new Uint8Array([
+        0x0a,
+        DEVICE_1.length,
+        ...Buffer.from(DEVICE_1),
+      ]);
       const typed = fromBinary(
         PlacementSchema,
         new Uint8Array([...wire, 0x78, 0x07]),
       );
       const { sent, bodies } = await createWithMutation(typed, () => {
-        typed.deviceId = "device-2";
+        typed.deviceId = DEVICE_2;
       });
       expect(bodies[1]).toEqual(bodies[0]);
-      expect(sent[1].placement.deviceId).toBe("device-1");
+      expect(sent[1].placement.deviceId).toBe(DEVICE_1);
       expect(sent[1].placement.$unknown).toHaveLength(1);
     });
   });

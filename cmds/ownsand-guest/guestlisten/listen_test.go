@@ -584,15 +584,14 @@ func bindLiteralAt(t *testing.T, path, goos string) net.Listener {
 // that the file at path stands for in a test: unlinkingListener only reads the
 // address for its prefix check and for the path of the file.
 func unlinkingListenerAt(l net.Listener, path, goos string) net.Listener {
-	wrapped := unlinkingListener(l, "@"+path, goos)
+	info, err := os.Lstat(path)
+	if err != nil {
+		panic(err)
+	}
+	wrapped := unlinkingListener(l, "@"+path, goos, info)
 	if lal, ok := wrapped.(*literalAtListener); ok {
 		// The test file lives at path, not at "@"+path.
 		lal.path = path
-		info, err := os.Lstat(path)
-		if err != nil {
-			panic(err)
-		}
-		lal.bound = info
 	}
 	return wrapped
 }
@@ -682,7 +681,7 @@ func TestUnlinkingListenerLeavesOtherListenersAlone(t *testing.T) {
 		{"relative path", l, "g.sock", "darwin"},
 		{"not a unix listener", tcp, "@name", "darwin"},
 	} {
-		if got := unlinkingListener(tc.l, tc.address, tc.goos); got != tc.l {
+		if got := unlinkingListener(tc.l, tc.address, tc.goos, nil); got != tc.l {
 			t.Errorf("%s: unlinkingListener wrapped the listener (%T)", tc.name, got)
 		}
 	}

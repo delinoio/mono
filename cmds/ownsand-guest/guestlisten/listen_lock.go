@@ -44,6 +44,10 @@ var (
 	// stale socket file and before the listener removes it. It lets a test
 	// start a second listener inside the window that the lock closes.
 	beforeUnixRemove func()
+	// afterUnixBind runs while the lock is held, after the socket file of a
+	// literal "@" listener appeared at its address and before the listener is
+	// returned. It lets a test replace the entry during that setup.
+	afterUnixBind func()
 )
 
 // lockUnixAddress serializes the listener starts of one unix socket path

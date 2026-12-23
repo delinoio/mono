@@ -187,6 +187,13 @@ func (c *Client) CreateSandbox(ctx context.Context, p CreateSandboxParams) (*San
 		}
 		rec.fail(err)
 		if berr := rec.backoff(ctx, c.timing, delay); berr != nil {
+			// backoff marks a window that ended during the delay with the
+			// relay recovery deadline error. CreateSandbox uses no relay, so it
+			// returns the last failure itself, as the expiry checks above do.
+			// A context error of the caller is returned as it is.
+			if errors.Is(berr, errRecoveryDeadline) {
+				return nil, rec.err()
+			}
 			return nil, berr
 		}
 	}
