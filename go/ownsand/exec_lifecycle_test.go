@@ -207,6 +207,21 @@ func TestPausedPeerAttachResumesAtRequestedOffset(t *testing.T) {
 	if err != nil || result == nil || result.Kind != ExecResultExited || string(output) != "after" || polls.Load() != 2 {
 		t.Fatalf("result = %+v, error = %v, output = %q, polls = %d", result, err, output, polls.Load())
 	}
+	// The local output reader trims bytes that were already delivered, so the
+	// callback alone cannot show that the resumed request asked the peer for
+	// the requested offsets instead of replaying stdout from the start. The
+	// fake answers the first request with the scripted paused event before it
+	// records the request, so the recorded attach is the resume.
+	cp.mu.Lock()
+	requests := cp.p2pRequests
+	attaches := append([]*ownsandv1.AttachExecRequest(nil), cp.p2pAttaches...)
+	cp.mu.Unlock()
+	if requests != 2 || len(attaches) != 1 {
+		t.Fatalf("peer requests = %d, recorded AttachExec requests = %d, want 2 (initial and resume after the pause) and 1 (the resume)", requests, len(attaches))
+	}
+	if req := attaches[0]; req.GetExecId() != id || req.GetStdoutOffset() != 6 || req.GetStderrOffset() != 0 {
+		t.Errorf("resumed AttachExec: exec ID %q, stdout offset %d, stderr offset %d, want %q, 6 and 0", req.GetExecId(), req.GetStdoutOffset(), req.GetStderrOffset(), id)
+	}
 }
 
 // TestPausedPeerAttachResetsConsecutiveSessionFailures checks that a paused

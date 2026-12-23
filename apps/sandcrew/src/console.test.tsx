@@ -51,6 +51,7 @@ import {
 import { create, isMessage } from "@bufbuild/protobuf";
 import { TimestampSchema } from "@bufbuild/protobuf/wkt";
 import {
+  focusManager,
   onlineManager,
   QueryClient,
   QueryClientProvider,
@@ -1854,6 +1855,108 @@ describe("session list", () => {
       expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
       expect(screen.getByRole("button", { name: "Show more" })).toBeTruthy();
       expect(state.firstPages).toBe(requestsBefore);
+    });
+
+    /** Fails the Show more request of an opened list and waits for the retry. */
+    async function failContinuation() {
+      const opened = await openFailingList("update");
+      opened.state.failContinuation = true;
+      await click(screen.getByRole("button", { name: "Show more" }));
+      await screen.findByRole("button", { name: "Try again" });
+      expect(opened.state.tokens).toHaveLength(1);
+      return opened;
+    }
+
+    /** Retries the failed continuation and checks that it asks for the same token. */
+    async function expectRetryFetchesFailedPage(
+      opened: Awaited<ReturnType<typeof failContinuation>>,
+    ) {
+      const { state, idle } = opened;
+      const rowsBefore = within(
+        screen.getByRole("list", { name: "Sessions" }),
+      ).getAllByRole("link").length;
+      state.failContinuation = false;
+      await click(screen.getByRole("button", { name: "Try again" }));
+      await waitFor(() => expect(idle()).toBe(true));
+      expect(state.tokens).toHaveLength(2);
+      expect(state.tokens[1]).toBe(state.tokens[0]);
+      await waitFor(() =>
+        expect(
+          within(screen.getByRole("list", { name: "Sessions" })).getAllByRole(
+            "link",
+          ),
+        ).toHaveLength(rowsBefore + 1),
+      );
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    }
+
+    test("keeps a failed Show more and its retry when the tab regains focus", async () => {
+      const opened = await failContinuation();
+      const { state } = opened;
+      const requestsBefore = state.firstPages;
+
+      await act(async () => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+      });
+      await settle();
+      // The first page is not loaded again, so the failure stays.
+      expect(state.firstPages).toBe(requestsBefore);
+      expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+
+      await expectRetryFetchesFailedPage(opened);
+    });
+
+    test("keeps a failed Show more and its retry when a resumed watch refreshes the list", async () => {
+      const opened = await failContinuation();
+      const { state, idle } = opened;
+      const requestsBefore = state.firstPages;
+      let visibility = "visible";
+      const original = Object.getOwnPropertyDescriptor(
+        document,
+        "visibilityState",
+      );
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        get: () => visibility,
+      });
+      const setVisibility = (next: string) =>
+        act(async () => {
+          visibility = next;
+          document.dispatchEvent(new Event("visibilitychange"));
+        });
+      try {
+        // The page hides and returns: a new stream reloads the loaded pages.
+        await setVisibility("hidden");
+        await setVisibility("visible");
+        await waitFor(() => expect(state.firstPages).toBe(requestsBefore + 1));
+        await waitFor(() => expect(idle()).toBe(true));
+        await settle();
+        expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+        expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
+        expect(state.firstPages).toBe(requestsBefore + 1);
+
+        await expectRetryFetchesFailedPage(opened);
+      } finally {
+        if (original) {
+          Object.defineProperty(document, "visibilityState", original);
+        } else {
+          delete (document as { visibilityState?: string }).visibilityState;
+        }
+      }
+    });
+
+    test("refreshes a healthy list when the tab regains focus", async () => {
+      const { state, idle } = await openFailingList("update");
+      const requestsBefore = state.firstPages;
+      await act(async () => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+      });
+      await waitFor(() => expect(state.firstPages).toBe(requestsBefore + 1));
+      await waitFor(() => expect(idle()).toBe(true));
+      expect(screen.getByRole("button", { name: "Show more" })).toBeTruthy();
     });
   });
 
@@ -6618,7 +6721,7 @@ describe("web push opt-in", () => {
       name: "Acme Robotics",
       callerRole: Role.OWNER,
     });
-    render(
+    return render(
       <AuthContextProvider value={auth()}>
         <TransportProvider transport={transport}>
           <QueryClientProvider client={testQueryClient()}>
@@ -6841,6 +6944,101 @@ describe("web push opt-in", () => {
         name: "Turn on notifications on this browser",
       }),
     ).toBeNull();
+  });
+
+  function watchedEnvironment(permission: NotificationPermission) {
+    const listeners = new Set<() => void>();
+    const calls: string[] = [];
+    const notification = {
+      permission,
+      requestPermission: async () => {
+        calls.push("requestPermission");
+        return "granted" as NotificationPermission;
+      },
+    };
+    const env: PushEnvironment = {
+      hasPushManager: true,
+      notification,
+      serviceWorker: {
+        register: async () => {
+          calls.push("register");
+          throw new Error("not called");
+        },
+      },
+      watchPermission: (onChange) => {
+        listeners.add(onChange);
+        return () => listeners.delete(onChange);
+      },
+    };
+    const change = (next: NotificationPermission) => {
+      notification.permission = next;
+      act(() => {
+        for (const listener of [...listeners]) listener();
+      });
+    };
+    return { env, listeners, calls, change };
+  }
+
+  const turnOnName = "Turn on notifications on this browser";
+
+  test("shows the opt-in button after the user allows a blocked site", async () => {
+    const { env, calls, change } = watchedEnvironment("denied");
+    renderSettings(env);
+    expect(
+      await screen.findByText(/Notifications are blocked for this site/),
+    ).toBeTruthy();
+    // Let the subscription list settle so that no other render can help.
+    expect(
+      await screen.findByText("No browser gets notifications"),
+    ).toBeTruthy();
+    change("default");
+    expect(
+      await screen.findByRole("button", { name: turnOnName }),
+    ).toBeTruthy();
+    expect(
+      screen.queryByText(/Notifications are blocked for this site/),
+    ).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  test("shows the blocked notice after the user blocks the site", async () => {
+    const { env, calls, change } = watchedEnvironment("default");
+    renderSettings(env);
+    expect(
+      await screen.findByRole("button", { name: turnOnName }),
+    ).toBeTruthy();
+    change("denied");
+    expect(
+      await screen.findByText(/Notifications are blocked for this site/),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: turnOnName })).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  test("stops watching the permission when the page closes", async () => {
+    const { env, listeners } = watchedEnvironment("default");
+    const view = renderSettings(env);
+    await screen.findByRole("button", { name: turnOnName });
+    expect(listeners.size).toBe(1);
+    view.unmount();
+    expect(listeners.size).toBe(0);
+  });
+
+  test("does not watch the permission in an unsupported browser", async () => {
+    let watched = 0;
+    renderSettings({
+      hasPushManager: false,
+      notification: undefined,
+      serviceWorker: undefined,
+      watchPermission: () => {
+        watched++;
+        return () => {};
+      },
+    });
+    expect(
+      await screen.findByText(/does not support notifications/),
+    ).toBeTruthy();
+    expect(watched).toBe(0);
   });
 });
 

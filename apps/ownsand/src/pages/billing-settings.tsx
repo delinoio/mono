@@ -52,6 +52,7 @@ import { useI18n, useLatestTranslate } from "../i18n.ts";
 import { repeatedLabels } from "../revocation.ts";
 import { can, Permission } from "../roles.ts";
 import { enumText, type Text } from "../text.ts";
+import { useUtcMonthRollover } from "../usage-rollover.ts";
 
 /** The usage quantity of a meter in its display unit. */
 function meterQuantity(usage: BillingMeterUsage, text: Text): string {
@@ -176,6 +177,10 @@ export function BillingSection() {
       void refetch();
     }
   }, [organizationId, linked, billingAccountId, isStale, isFetching, refetch]);
+  // The usage query has no other time trigger, so a view that stays open
+  // across the UTC month boundary would keep the previous month. A failed
+  // read keeps the previous response, which still names its own month.
+  useUtcMonthRollover(linked === true, () => void refetch());
   const usageAccountMismatch =
     Boolean(billingAccountId) &&
     usage.data !== undefined &&
