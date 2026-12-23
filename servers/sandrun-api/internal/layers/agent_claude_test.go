@@ -1367,7 +1367,8 @@ func (h stallingLogHandler) WithGroup(name string) slog.Handler {
 // TestClaudeStalledOutputSink checks that an orchestrator that exits while the
 // log sink is blocked is still restarted: for a complete line that the copy
 // goroutine of the process output is writing, and for an incomplete last line
-// that the exit path flushes.
+// that the exit path flushes. Another goroutine logs the queued lines, so the
+// test holds the replacement launch until the sink has the line.
 func TestClaudeStalledOutputSink(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
@@ -1400,7 +1401,20 @@ exit 17
 			releaseSink := func() { releaseOnce.Do(func() { close(release) }) }
 			// Release before the environment shuts down, whatever happens.
 			defer releaseSink()
-			w := newAgentWorld(t, layers.Options{Claude: claude.Options{ClaudePath: script, Start: claude.ExecStart, StopTimeout: 5 * time.Second}},
+			var launches atomic.Int32
+			holdReplacement := func(ctx context.Context, _ string) {
+				if launches.Add(1) == 1 {
+					return
+				}
+				// The test bounds its own wait for the sink. If that wait
+				// fails, the deferred release ends this one.
+				select {
+				case <-entered:
+				case <-release:
+				case <-ctx.Done():
+				}
+			}
+			w := newAgentWorld(t, layers.Options{Claude: claude.Options{ClaudePath: script, Start: claude.ExecStart, StopTimeout: 5 * time.Second, BeforeStart: holdReplacement}},
 				testenv.Option(func(o *app.Options) {
 					o.Logger = slog.New(stallingLogHandler{Handler: o.Logger.Handler(), entered: entered, release: release, once: &once})
 				}))
@@ -1419,7 +1433,12 @@ exit 17
 			if err := os.WriteFile(filepath.Join(scratch, "crash"), nil, 0o600); err != nil {
 				t.Fatal(err)
 			}
-			// The sink is still blocked when the restart happens.
+			const sinkTimeout = 15 * time.Second
+			select {
+			case <-entered:
+			case <-time.After(sinkTimeout):
+				t.Fatalf("the orchestrator output did not reach the stalled sink within %s; logs:\n%s", sinkTimeout, w.env.Logs.String())
+			}
 			eventually(t, "a replacement orchestrator with a new socket", func() bool {
 				b, err := os.ReadFile(filepath.Join(scratch, "restarted"))
 				socket := strings.TrimSpace(string(b))
@@ -1429,15 +1448,8 @@ exit 17
 				info, err := os.Stat(socket)
 				return err == nil && info.Mode()&os.ModeSocket != 0
 			})
-			select {
-			case <-entered:
-			default:
-				t.Fatal("the orchestrator output never reached the stalled sink")
-			}
-			select {
-			case <-release:
-				t.Fatal("the sink was released before the restart")
-			default:
+			if strings.Contains(w.env.Logs.String(), stallMarker) {
+				t.Fatal("the stalled line passed the sink before the restart")
 			}
 			releaseSink()
 			eventually(t, "the stalled line in the log", func() bool {
