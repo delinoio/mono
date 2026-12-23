@@ -2420,9 +2420,14 @@ describe("chat view", () => {
       const pending: Array<() => void> = [];
       window.addEventListener(
         "restore-mock-session-timers",
-        () => {
+        (event) => {
           timers.setTimeout = schedule;
-          pending.splice(0).forEach((next) => next());
+          const released = pending.splice(0);
+          // Report how many held timers the release reached, so the test can
+          // prove a waiting resume existed. The dispatch is synchronous.
+          (event as CustomEvent<{ released: number }>).detail.released =
+            released.length;
+          released.forEach((next) => next());
         },
         { once: true },
       );
@@ -2460,9 +2465,20 @@ describe("chat view", () => {
     await expect(screen.getByRole("status", "Session state")).toContainText(
       "The session is resuming.",
     );
-    await browser.evaluate(() =>
-      window.dispatchEvent(new Event("restore-mock-session-timers")),
-    );
+    // Neither prompt may reach the transcript before the resume completes:
+    // both sends sit in the resume input queue.
+    await expect(transcript.getByText(first, { exact: true })).toHaveCount(0);
+    await expect(transcript.getByText(second, { exact: true })).toHaveCount(0);
+    const released = await browser.evaluate(() => {
+      const detail = { released: 0 };
+      window.dispatchEvent(
+        new CustomEvent("restore-mock-session-timers", { detail }),
+      );
+      return detail.released;
+    });
+    // The release must have reached a waiting resume; zero means the hold was
+    // not installed or the resume had already finished.
+    expect(released).toBeGreaterThan(0);
 
     // Both prompts and both replies arrive, each once and in order.
     await expect(
