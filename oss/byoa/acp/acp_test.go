@@ -269,7 +269,7 @@ func TestRunSettings(t *testing.T) {
 			t.Errorf("calls:\n%s", got)
 		}
 	})
-	for version, rules := range map[string]string{"1.19.0": openCodePermission, "2.6.7": openCodeConfig} {
+	for version, rules := range map[string]string{"1.19.0": openCodePermission, "2.6.7": `{"permissions":` + openCodeRules + "}"} {
 		t.Run("opencode asks only without automatic approval in "+version, func(t *testing.T) {
 			t.Setenv("BYOA_FAKE_VERSION", version)
 			d := use(t, "user", NewOpenCode)
@@ -280,6 +280,26 @@ func TestRunSettings(t *testing.T) {
 				t.Errorf("settings = %s", got)
 			}
 		})
+	}
+}
+
+func TestOpenCodeKeepsInheritedConfig(t *testing.T) {
+	got, err := openCodeConfig(`{"model":"a/b","permissions":[{"action":"shell","resource":"*","effect":"allow"}]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The last rule has priority, so the rules of byoa are at the end.
+	want := `{"model":"a/b","permissions":[{"action":"shell","resource":"*","effect":"allow"},` + openCodeRules[1:] + "}"
+	if got != want {
+		t.Errorf("config = %s\nwant %s", got, want)
+	}
+	t.Setenv("BYOA_FAKE_VERSION", "2.6.7")
+	for _, invalid := range []string{"{// comment\n}", `{"permissions":{}}`, "[]"} {
+		t.Setenv("OPENCODE_CONFIG_CONTENT", invalid)
+		result := fakeagent.Execute(t.Context(), use(t, "user", NewOpenCode), agent.RunRequest{Prompt: "work"}, nil)
+		if result.Code() != byoav1.ErrorCode_ERROR_CODE_AGENT_FAILED || len(result.Events) != 0 {
+			t.Errorf("%s: events = %q, error = %v", invalid, result.Events, result.Err)
+		}
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"os"
 	"regexp"
 	"strings"
 
@@ -143,13 +144,38 @@ func antigravityLogin(ctx context.Context, _ *Driver, path string, progress func
 const openCodePermission = `{"*":"ask","read":{"*":"allow","*.env":"ask","*.env.*":"ask","*.env.example":"allow"},` +
 	`"glob":"allow","grep":"allow","list":"allow","lsp":"allow","skill":"allow","todowrite":"allow","question":"deny"}`
 
-// openCodeConfig is the value of OPENCODE_CONFIG_CONTENT for OpenCode 2, which
-// ignores OPENCODE_PERMISSION and has another format for its rules.
-const openCodeConfig = `{"permissions":[{"action":"*","resource":"*","effect":"ask"},` +
+// openCodeRules are the rules for OpenCode 2, which ignores OPENCODE_PERMISSION.
+const openCodeRules = `[{"action":"*","resource":"*","effect":"ask"},` +
 	`{"action":"read","resource":"*","effect":"allow"},{"action":"read","resource":"*.env","effect":"ask"},` +
 	`{"action":"read","resource":"*.env.*","effect":"ask"},{"action":"read","resource":"*.env.example","effect":"allow"},` +
 	`{"action":"glob","resource":"*","effect":"allow"},{"action":"grep","resource":"*","effect":"allow"},` +
-	`{"action":"skill","resource":"*","effect":"allow"},{"action":"question","resource":"*","effect":"deny"}]}`
+	`{"action":"skill","resource":"*","effect":"allow"},{"action":"question","resource":"*","effect":"deny"}]`
+
+// openCodeConfig adds the rules to the value of OPENCODE_CONFIG_CONTENT, which
+// can hold other settings of the user, for example a provider.
+func openCodeConfig(inherited string) (string, error) {
+	config := map[string]json.RawMessage{}
+	var rules, own []json.RawMessage
+	if strings.TrimSpace(inherited) != "" && json.Unmarshal([]byte(inherited), &config) != nil ||
+		len(config["permissions"]) > 0 && json.Unmarshal(config["permissions"], &rules) != nil {
+		// Without the rules OpenCode would act without asking, and without the
+		// settings it would use another configuration than the user expects.
+		return "", agent.Errorf(byoav1.ErrorCode_ERROR_CODE_AGENT_FAILED, "OPENCODE_CONFIG_CONTENT is not a valid JSON configuration")
+	}
+	if config == nil {
+		config = map[string]json.RawMessage{}
+	}
+	if err := json.Unmarshal([]byte(openCodeRules), &own); err != nil {
+		return "", err
+	}
+	merged, err := json.Marshal(append(rules, own...))
+	if err != nil {
+		return "", err
+	}
+	config["permissions"] = merged
+	value, err := json.Marshal(config)
+	return string(value), err
+}
 
 // openCodeAskEnvironment fails for a version whose rules are unknown, because
 // OpenCode would then act without asking.
@@ -158,7 +184,11 @@ func openCodeAskEnvironment(version string) ([]string, error) {
 	case "1":
 		return []string{"OPENCODE_PERMISSION=" + openCodePermission}, nil
 	case "2":
-		return []string{"OPENCODE_CONFIG_CONTENT=" + openCodeConfig}, nil
+		config, err := openCodeConfig(os.Getenv("OPENCODE_CONFIG_CONTENT"))
+		if err != nil {
+			return nil, err
+		}
+		return []string{"OPENCODE_CONFIG_CONTENT=" + config}, nil
 	default:
 		return nil, agent.Errorf(byoav1.ErrorCode_ERROR_CODE_AGENT_INCOMPATIBLE,
 			"byoa cannot make this version of opencode ask for permission")
