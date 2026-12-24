@@ -171,10 +171,15 @@ func TestClosedRequestDoesNotTakeTheNextAnswer(t *testing.T) {
 		return &byoav1.PermissionRequest{PermissionRequestId: id, Options: []*byoav1.PermissionOption{{OptionId: "yes"}, {OptionId: "no"}}}
 	}
 	got := make(chan string, 4)
+	// The first request closes before it can ask, also when a line waits.
+	answers.turn.Lock()
 	answers.ask(request("1"), func(option string) { got <- "first " + option })
 	answers.close("1")
+	early := "nonsense"
+	answers.kept = &early
+	answers.turn.Unlock()
 	answers.ask(request("2"), func(option string) { got <- "second " + option })
-	if _, err := io.WriteString(terminal, "nonsense\n2\n"); err != nil {
+	if _, err := io.WriteString(terminal, "2\n"); err != nil {
 		t.Fatal(err)
 	}
 	if answer := <-got; answer != "second no" {

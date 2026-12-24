@@ -341,6 +341,9 @@ type asker struct {
 	turn  sync.Mutex
 	start func()
 	lines chan string
+	// kept is a line that arrived after its request closed. The next question
+	// gets it. turn protects it.
+	kept *string
 
 	mu     sync.Mutex
 	closed map[string]chan struct{}
@@ -369,29 +372,58 @@ func (a *asker) ask(request *byoav1.PermissionRequest, answer func(optionID stri
 	go func() {
 		a.turn.Lock()
 		defer a.turn.Unlock()
+		if isClosed(closed) {
+			return
+		}
 		a.start()
 		for i, option := range request.GetOptions() {
 			fmt.Fprintf(a.output, "  %d) %s\n", i+1, option.GetLabel())
 		}
 		for {
 			fmt.Fprint(a.output, "Select an option: ")
-			select {
-			case <-closed:
+			line, open := a.next(closed)
+			if isClosed(closed) {
+				if open {
+					a.kept = &line
+				}
 				fmt.Fprintln(a.output, "\nThe request closed.")
 				return
-			case line, open := <-a.lines:
-				if !open {
-					answer(rejection(request))
-					return
-				}
-				number, err := strconv.Atoi(strings.TrimSpace(line))
-				if err == nil && number >= 1 && number <= len(request.GetOptions()) {
-					answer(request.GetOptions()[number-1].GetOptionId())
-					return
-				}
+			}
+			if !open {
+				answer(rejection(request))
+				return
+			}
+			number, err := strconv.Atoi(strings.TrimSpace(line))
+			if err == nil && number >= 1 && number <= len(request.GetOptions()) {
+				answer(request.GetOptions()[number-1].GetOptionId())
+				return
 			}
 		}
 	}()
+}
+
+// next returns the next line. open is false after the end of the input or of
+// the request. The caller holds turn.
+func (a *asker) next(closed <-chan struct{}) (line string, open bool) {
+	if a.kept != nil {
+		line, a.kept = *a.kept, nil
+		return line, true
+	}
+	select {
+	case line, open = <-a.lines:
+		return line, open
+	case <-closed:
+		return "", false
+	}
+}
+
+func isClosed(channel <-chan struct{}) bool {
+	select {
+	case <-channel:
+		return true
+	default:
+		return false
+	}
 }
 
 // close ends the question for a request, also when it was answered.
