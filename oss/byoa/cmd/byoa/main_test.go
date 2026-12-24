@@ -150,6 +150,20 @@ func TestServeEndsNormallyWhenNobodyReadsStdout(t *testing.T) {
 	}
 }
 
+func TestRunStopsWhileItReadsThePrompt(t *testing.T) {
+	stdin, open, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer open.Close()
+	defer stdin.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if code := (&app{stdin: stdin, stdout: io.Discard, stderr: io.Discard}).run(ctx, []string{"run", "-"}); code != exitInterrupted {
+		t.Errorf("code = %d", code)
+	}
+}
+
 func TestClosedRequestDoesNotTakeTheNextAnswer(t *testing.T) {
 	input, terminal := io.Pipe()
 	answers := newAsker(input, io.Discard)

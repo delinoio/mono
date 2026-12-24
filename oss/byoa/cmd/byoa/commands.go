@@ -230,11 +230,11 @@ func (a *app) runTurn(ctx context.Context, arguments []string) error {
 	prompt := strings.Join(positional, " ")
 	canAsk := isTerminal(a.stdin)
 	if prompt == "-" {
-		text, err := io.ReadAll(a.stdin)
+		text, err := readAll(ctx, a.stdin)
 		if err != nil {
 			return err
 		}
-		prompt, canAsk = string(text), false
+		prompt, canAsk = text, false
 	}
 	if strings.TrimSpace(prompt) == "" {
 		return a.usageError(set, "the prompt is empty")
@@ -292,6 +292,27 @@ func (a *app) runTurn(ctx context.Context, arguments []string) error {
 		return errors.New("the agent stopped at its own limit")
 	default:
 		return nil
+	}
+}
+
+// readAll reads the input to its end, unless ctx ends first. A read of a
+// terminal or a pipe cannot be interrupted, so its goroutine then stays until
+// the program ends.
+func readAll(ctx context.Context, input io.Reader) (string, error) {
+	type result struct {
+		text []byte
+		err  error
+	}
+	done := make(chan result, 1)
+	go func() {
+		text, err := io.ReadAll(input)
+		done <- result{text: text, err: err}
+	}()
+	select {
+	case read := <-done:
+		return string(read.text), read.err
+	case <-ctx.Done():
+		return "", ctx.Err()
 	}
 }
 
