@@ -7,7 +7,7 @@ This contract owns the protocol of [`byoa`](project-byoa.md) in the protobuf pac
 - `protos/delino/byoa/v1/`: `agent.proto` (installation, account and login), `run.proto` (runs and their events) and `wire.proto` (the message envelopes, errors and versions), with the committed Go bindings (Go package `byoav1`) and TypeScript bindings.
 - `protos/delino/byoa/`: the npm package `@delino/byoa-protocol`, with the generated messages and the `Transport` interface in `transport.ts`.
 
-The protocol is a draft. No program implements it. It can change without compatibility until the first release of the `byoa` command or of `@delino/byoa-protocol`.
+The protocol is a draft. `byoa serve --stdio` implements it. It can change without compatibility until the first release of the `byoa` command or of `@delino/byoa-protocol`.
 
 ## Runtime and Language
 
@@ -24,14 +24,15 @@ Protocol Buffers `proto3`. The generation tools and their versions are the same 
 ### Framing
 
 - Each message is one protobuf JSON object in UTF-8 on one line that ends with a line feed. The client writes `ClientMessage` to stdin. `byoa` writes `ServerMessage` to stdout and nothing else. Logs go to stderr.
-- A line is at most 4 MiB. `byoa` answers a longer line with `ERROR_CODE_INVALID_REQUEST` and continues with the next line. It never writes a longer line: it shortens `ToolCall.output` and `ToolCall.diffs` and sets `truncated`, and it divides long text into more chunks. It also shortens long titles, commands, reasons, option labels and model names, and the IDs of texts and tool calls, which only group events. It never shortens an ID that the client sends back: a session ID above 1 KiB is empty, so no run can continue the session, and a permission request with such an option ID or with more than 32 options closes without an event, like a request without an answer.
+- A line is at most 4 MiB. `byoa` answers a longer line with `ERROR_CODE_INVALID_REQUEST` and continues with the next line. It never writes a longer line: it shortens `ToolCall.output` and `ToolCall.diffs` and sets `truncated`, and it divides long text into more chunks. It also shortens long titles, commands, reasons, option labels and model names, the IDs of texts and tool calls, which only group events, and the names of an account. It stops a login with `ERROR_CODE_AGENT_FAILED` when the page or the code is longer than 64 KiB. It never shortens an ID that the client sends back: a session ID above 1 KiB is empty, so no run can continue the session, and a permission request with such an option ID or with more than 32 options closes without an event, like a request without an answer.
 - The Tauri plugin passes the lines without a change and does not interpret them.
 
 ### Requests
 
 - The client selects a unique `id` for each request of a connection. Every message about the request has this value in `request_id`. Requests can run at the same time, and their messages can be mixed.
 - Each request gets exactly one final message: its response or `error`. Only `login` and `start_run` can get progress messages before it. No message for the request follows the final message.
-- `request_id` is empty only when `byoa` could not read the ID of a line.
+- An `id` has at most 128 bytes. `byoa` answers a longer one with `ERROR_CODE_INVALID_REQUEST` and an empty `request_id`.
+- `request_id` is empty only when `byoa` could not use the ID of a line: it could not read the ID, the ID is too long, or an active request has the same ID. An error with the ID of the active request would end that request for the client.
 
 | Request             | Progress         | Final message       |
 | ------------------- | ---------------- | ------------------- |

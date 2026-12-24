@@ -37,9 +37,9 @@ Go. The command runs on Linux, macOS and Windows. It has no configuration file a
 - Flags of every command: `--agent-path <agent>=<path>` selects an executable, and `--log-level` sets the log level. The default is `info` for `serve` and `warn` for the other commands.
 - Flags of `run`: `--agent` (default `codex`), `--dir` (default: the current directory), `--model`, `--session`, `--auto-approve` and `--no-color`. The variable `NO_COLOR` has the same effect as `--no-color`.
 - Flags of `serve`: `--allow-dir <path>` (repeated) and `--allow-auto-approve`. Without `--allow-dir`, no run can start.
-- `byoa run` asks for each permission request in the terminal. When stdin is not a terminal or holds the prompt, it rejects the request.
+- `byoa run` asks for each permission request in the terminal. When stdin or stderr is not a terminal, or stdin holds the prompt, it rejects the request. When the agent gives no option to reject it, the run stops with an error. It asks one request at a time and shows the action together with its options. While a question is open, the other output of the run waits. A line that the user typed without an open question answers nothing.
 - Exit codes: 0 success, 1 failure, 2 wrong arguments, 130 interrupted.
-- The command removes control characters from agent text before it prints the text.
+- The command removes control characters and characters that change the text direction from agent text before it prints the text. `byoa status --json` is for programs and prints the text as JSON. It marks each further line of a description, so that agent text cannot look like an option. The description of a permission request has the command, the reason, the paths and the diff of each file. It also says when the action was shortened.
 
 ### Search for a program
 
@@ -83,8 +83,8 @@ A run with `PERMISSION_MODE_AUTO_APPROVE` works in one of two ways. Codex gets i
 
 ### Slow and lost clients
 
-- `serve` reads its input and writes its output independently. A client that does not read its answers cannot hide the end of stdin.
-- After the end of stdin or a signal, `serve` waits at most 15 seconds for its requests and 2 seconds for the last output.
+- `serve` reads its input and writes its output independently. A client that does not read its answers cannot hide the end of stdin. When such a client also sends more lines than the queue holds, `serve` stops after 30 seconds.
+- After the end of stdin or a signal, `serve` waits at most 15 seconds for its requests and 2 seconds for the last output. If the complete stop takes longer than 25 seconds, the process ends with exit code 1. This limit does not depend on the application that started `byoa`, and a log that nobody reads does not extend it.
 - When stdout has no reader anymore, `serve` stops its agents and exits.
 
 ## Storage
@@ -102,7 +102,7 @@ A run with `PERMISSION_MODE_AUTO_APPROVE` works in one of two ways. Codex gets i
 
 ## Logging
 
-`log/slog` writes JSON lines to stderr. The [logging rules of the protocol](protos-byoa-contract.md#logging) apply. The stable events are `request_started`, `request_completed`, `request_failed`, `client_connected`, `agent_process_started`, `agent_process_ended` (with `reason` and `exit_code`), `agent_version_unknown`, `agent_line_ignored`, `agent_input_failed`, `server_stopping` and `output_failed`.
+`log/slog` writes JSON lines to stderr. The [logging rules of the protocol](protos-byoa-contract.md#logging) apply. The stable events are `request_started`, `request_completed`, `request_failed`, `client_connected`, `agent_process_started`, `agent_process_ended` (with `reason` and `exit_code`), `agent_version_unknown`, `agent_line_ignored`, `agent_line_too_long`, `agent_input_failed`, `server_stopping`, `server_stop_overdue`, `input_blocked`, `message_encode_failed` and `output_failed`. An internal error is logged with its Go type and without its text. The name and the version of a client have at most 1 KiB.
 
 ## Build and Test
 

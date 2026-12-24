@@ -53,7 +53,7 @@ enum ErrorCode {
 
 // One request of the client.
 message ClientMessage {
-  // Chosen by the client and unique for the connection.
+  // Chosen by the client and unique for the connection. At most 128 bytes.
   string id = 1;
   oneof request {
     HelloRequest hello = 10;
@@ -70,7 +70,7 @@ message ClientMessage {
 // (login_progress or run_event) and then exactly one final message.
 message ServerMessage {
   // The ID of the request. Empty only for an Error about a line whose ID byoa
-  // could not read.
+  // could not use.
   string request_id = 1;
   oneof message {
     Error error = 2;
