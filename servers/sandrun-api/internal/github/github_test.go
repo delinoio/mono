@@ -405,6 +405,10 @@ func TestJobMatching(t *testing.T) {
 		{"sandrun-macos"},
 		{"sandrun-linux", "sandrun-other"},
 		{"self-hosted", "linux", "sandrun-linux"},
+		{" sandrun-linux "},
+		{"sandrun-linux\t"},
+		{" self-hosted ", "sandrun-linux"},
+		{"self-hosted", "sandrun-linux\n"},
 	} {
 		w.send(t, "workflow_job", job("queued", 501, int64(100+i), labels, ""))
 	}
@@ -430,6 +434,12 @@ func TestMatchProfileName(t *testing.T) {
 		{[]string{"sandrun-linux"}, "linux"},
 		{[]string{"self-hosted", "sandrun-linux"}, "linux"},
 		{[]string{"sandrun-linux", "sandrun-linux"}, "linux"},
+		{[]string{"Self-Hosted", "SANDRUN-Linux"}, "linux"},
+		{[]string{" sandrun-linux "}, ""},
+		{[]string{"sandrun-linux\t"}, ""},
+		{[]string{"self-hosted", "sandrun-linux\n"}, ""},
+		{[]string{" self-hosted ", "sandrun-linux"}, ""},
+		{[]string{"sandrun-linux", "sandrun-linux "}, ""},
 		{[]string{"sandrun-linux", "x64"}, ""},
 		{[]string{"sandrun-"}, ""},
 		{[]string{"self-hosted"}, ""},

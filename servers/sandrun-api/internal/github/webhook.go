@@ -226,13 +226,18 @@ func safeHeader(v string) string {
 
 // MatchProfileName returns the runner profile name of a job's labels: the
 // labels must be exactly one label sandrun-<name>, optionally with
-// self-hosted (GitHub compares labels without case). Every other job is
+// self-hosted (GitHub compares labels without case, not around whitespace:
+// a label with surrounding whitespace never matches). Every other job is
 // ignored, so a SandRun runner never waits for a job whose other labels it
 // does not have.
 func MatchProfileName(labels []string) (string, bool) {
 	name := ""
 	for _, label := range labels {
-		label = strings.ToLower(strings.TrimSpace(label))
+		// A label with surrounding whitespace is a different label on GitHub.
+		if label != strings.TrimSpace(label) {
+			return "", false
+		}
+		label = strings.ToLower(label)
 		if label == selfHostedLabel {
 			continue
 		}
