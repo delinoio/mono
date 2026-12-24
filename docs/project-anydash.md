@@ -44,7 +44,7 @@ Neither credential identifies a person or gives access to a Delino account or an
 ### Deviations from repository defaults
 
 - The app uses Rust and TypeScript because Tauri requires them. The relay uses Go.
-- The app uses Tauri 3, which is in alpha, like [DeliDev](project-delidev.md). Pin the Tauri crates and npm packages to the same exact versions as DeliDev, because alpha releases can break APIs, and update both apps together. Unlike DeliDev, the app uses the system webview (`tauri-runtime-wry`) on every target, because it does not need Chromium features and a smaller download matters more.
+- The app uses Tauri 3, which is in alpha, like [DeliDev](project-delidev.md). Pin the Tauri crates and npm packages to the same exact versions as DeliDev, because alpha releases can break APIs, and update both apps together. Desktop builds use the Chromium Embedded Framework (CEF) through `tauri-runtime-cef`, so that the app renders with the same Chromium version on every desktop operating system. CEF support exists only in Tauri 3. CEF has no Android or iOS port, so mobile builds use the system webview through `tauri-runtime-wry`.
 - The frontend uses Rsbuild, not Rspress, because it is an application that ships in the native bundles.
 - The app calls third-party HTTP APIs, so its business flows do not use Connect RPC.
 - The app does not collect product analytics or send error reports to Delino.

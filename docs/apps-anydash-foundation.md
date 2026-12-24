@@ -6,7 +6,7 @@ This contract owns the `anydash-app` component of [`anydash`](project-anydash.md
 
 ## Runtime and Language
 
-- Shell: Rust with Tauri 3 alpha and `tauri-runtime-wry`, pinned to exact versions under the [project index](project-anydash.md#deviations-from-repository-defaults). It owns network requests to services, credentials, the vault, sync and background checks.
+- Shell: Rust with Tauri 3 alpha, `tauri-runtime-cef` on desktop and `tauri-runtime-wry` on mobile, pinned to exact versions under the [project index](project-anydash.md#deviations-from-repository-defaults). It owns network requests to services, credentials, the vault, sync and background checks.
 - Frontend: React and TypeScript, built with Rsbuild. It never receives a stored credential.
 - Targets: iOS, Android, macOS, Windows and Linux. Phone layouts are the primary design target.
 
@@ -89,6 +89,7 @@ Use `tracing`. Log the service ID, connection ID, operation, duration and failur
 
 - The frontend uses [`@delino/ui`](packages-delino-ui-foundation.md) and [`delino-i18n`](packages-delino-i18n-foundation.md), and follows the React app rules and languages of the [localization contract](repository-localization-contract.md).
 - Before a feature depends on a Tauri plugin, confirm that the plugin supports the pinned Tauri 3 version on iOS and Android. Write a small native plugin in the app when no maintained plugin does.
+- Desktop bundles include the CEF license notices. Follow the CEF packaging, helper process and notice rules of the [DeliDev foundation contract](apps-delidev-foundation.md), and share its build tools instead of copying them.
 - New dependencies follow the [dependency security contract](repository-dependency-security-contract.md).
 - Store publication needs an Apple Developer Program membership, a Google Play developer account, a privacy policy and Google's OAuth verification.
 
