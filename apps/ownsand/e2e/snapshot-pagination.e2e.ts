@@ -469,7 +469,13 @@ describe("snapshot write completion", () => {
           if (dialog) {
             await expect(dialog).toBeHidden();
           } else {
-            await expect(screen.getByText("The export started.")).toBeVisible();
+            // Scope the toast to its region: the toast announcer, a live
+            // region of the same page, briefly repeats the text.
+            await expect(
+              screen
+                .getByRole("region", "Notifications")
+                .getByText("The export started."),
+            ).toBeVisible();
           }
           await app.screenshot(`${action.method}-completed-during-refresh`);
         } finally {
