@@ -34,15 +34,12 @@ func (a *app) status(ctx context.Context, arguments []string) error {
 		return a.usageError(set, "status takes no argument")
 	}
 	drivers := a.drivers(a.logger())
-	response := &byoav1.ListAgentsResponse{Agents: make([]*byoav1.AgentStatus, len(drivers))}
-	var reading sync.WaitGroup
-	for i, driver := range drivers {
-		reading.Go(func() {
-			response.Agents[i] = driver.Status(ctx)
-			driver.Close()
-		})
+	response := serve.ListAgents(ctx, drivers)
+	var closing sync.WaitGroup
+	for _, driver := range drivers {
+		closing.Go(driver.Close)
 	}
-	reading.Wait()
+	closing.Wait()
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}

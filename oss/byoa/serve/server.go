@@ -307,7 +307,7 @@ func (s *server) line(line []byte) {
 	case *byoav1.ClientMessage_ListAgents:
 		name = "list_agents"
 		work = func(ctx context.Context, _ *activeRequest) (*byoav1.ServerMessage, error) {
-			return s.listAgents(ctx), nil
+			return &byoav1.ServerMessage{Message: &byoav1.ServerMessage_ListAgents{ListAgents: ListAgents(ctx, s.Drivers)}}, nil
 		}
 	case *byoav1.ClientMessage_Login:
 		name, cancelable = "login", true
@@ -399,6 +399,12 @@ func (s *server) send(message *byoav1.ServerMessage) {
 	line, err := protojson.Marshal(message)
 	if err != nil {
 		s.Log.Error("message_encode_failed", "request_id", message.GetRequestId())
+		if message.GetRunEvent() == nil && message.GetLoginProgress() == nil {
+			// The client waits for the final message of the request.
+			s.send(&byoav1.ServerMessage{RequestId: message.GetRequestId(), Message: &byoav1.ServerMessage_Error{Error: &byoav1.Error{
+				Code: byoav1.ErrorCode_ERROR_CODE_INTERNAL, Message: "internal error",
+			}}})
+		}
 		return
 	}
 	s.output.send(append(line, '\n'))
@@ -453,16 +459,6 @@ func (s *server) driver(name byoav1.Agent) (agent.Driver, error) {
 	return nil, agent.Errorf(byoav1.ErrorCode_ERROR_CODE_UNSUPPORTED_FEATURE, "this version does not support the agent")
 }
 
-func (s *server) listAgents(ctx context.Context) *byoav1.ServerMessage {
-	statuses := make([]*byoav1.AgentStatus, len(s.Drivers))
-	var reading sync.WaitGroup
-	for i, driver := range s.Drivers {
-		reading.Go(func() { statuses[i] = driver.Status(ctx) })
-	}
-	reading.Wait()
-	return &byoav1.ServerMessage{Message: &byoav1.ServerMessage_ListAgents{ListAgents: &byoav1.ListAgentsResponse{Agents: statuses}}}
-}
-
 // claimLogin reserves the login of an agent. A login and a logout exclude each
 // other.
 func (s *server) claimLogin(name byoav1.Agent) (release func(), err error) {
@@ -489,14 +485,14 @@ func (s *server) login(ctx context.Context, id string, request *byoav1.LoginRequ
 		return nil, err
 	}
 	defer release()
-	err = driver.Login(ctx, request.GetMethod(), func(progress *byoav1.LoginProgress) {
+	err = login(ctx, driver, request.GetMethod(), func(progress *byoav1.LoginProgress) {
 		s.send(&byoav1.ServerMessage{RequestId: id, Message: &byoav1.ServerMessage_LoginProgress{LoginProgress: progress}})
 	})
 	if err != nil {
 		return nil, err
 	}
 	return &byoav1.ServerMessage{Message: &byoav1.ServerMessage_Login{
-		Login: &byoav1.LoginResponse{Status: driver.Status(ctx)},
+		Login: &byoav1.LoginResponse{Status: readStatus(ctx, driver)},
 	}}, nil
 }
 
@@ -514,7 +510,7 @@ func (s *server) logout(ctx context.Context, request *byoav1.LogoutRequest) (*by
 		return nil, err
 	}
 	return &byoav1.ServerMessage{Message: &byoav1.ServerMessage_Logout{
-		Logout: &byoav1.LogoutResponse{Status: driver.Status(ctx)},
+		Logout: &byoav1.LogoutResponse{Status: readStatus(ctx, driver)},
 	}}, nil
 }
 

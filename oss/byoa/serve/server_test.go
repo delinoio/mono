@@ -19,6 +19,7 @@ import (
 	"github.com/delinoio/mono/oss/byoa/agent"
 	byoav1 "github.com/delinoio/mono/protos/delino/byoa/v1"
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 )
 
 // driver is an agent whose prompts select the behavior.
@@ -27,16 +28,23 @@ type driver struct {
 	closed  atomic.Bool
 	// closing delays Close.
 	closing time.Duration
+	account *byoav1.Account
+	// page is the page of a login.
+	page string
 }
 
 func (d *driver) Agent() byoav1.Agent { return byoav1.Agent_AGENT_CODEX }
 
 func (d *driver) Status(context.Context) *byoav1.AgentStatus {
-	return &byoav1.AgentStatus{Agent: d.Agent(), Version: "1.0.0"}
+	return &byoav1.AgentStatus{Agent: d.Agent(), Version: "1.0.0", Account: proto.CloneOf(d.account)}
 }
 
 func (d *driver) Login(ctx context.Context, _ byoav1.LoginMethod, progress func(*byoav1.LoginProgress)) error {
-	progress(&byoav1.LoginProgress{Step: &byoav1.LoginProgress_Browser{Browser: &byoav1.BrowserLogin{Url: "https://example.com"}}})
+	page := d.page
+	if page == "" {
+		page = "https://example.com"
+	}
+	progress(&byoav1.LoginProgress{Step: &byoav1.LoginProgress_Browser{Browser: &byoav1.BrowserLogin{Url: page}}})
 	<-ctx.Done()
 	return ctx.Err()
 }
@@ -248,6 +256,21 @@ func TestLoginExcludesSecondLogin(t *testing.T) {
 	c.send(`{"id":"4","logout":{"agent":"AGENT_CODEX"}}`)
 	if got := c.receive(); got.GetLogout().GetStatus().GetVersion() != "1.0.0" {
 		t.Fatalf("logout = %v", got)
+	}
+}
+
+func TestTextOfAgentsFitsInMessages(t *testing.T) {
+	c := connect(t, Policy{}).hello()
+	c.driver.account = &byoav1.Account{DisplayName: "a\xffb", PlanName: "x" + strings.Repeat("ä", maximumLine)}
+	c.send(`{"id":"1","listAgents":{}}`)
+	account := c.receive().GetListAgents().GetAgents()[0].GetAccount()
+	if account.GetDisplayName() != "ab" || account.GetPlanName() != "x"+strings.Repeat("ä", maximumAccountText/2-1) {
+		t.Errorf("account = %q, %d bytes", account.GetDisplayName(), len(account.GetPlanName()))
+	}
+	for _, page := range []string{strings.Repeat("x", maximumLine), "https://example.com/\xff"} {
+		c.driver.page = page
+		c.send(`{"id":"2","login":{"agent":"AGENT_CODEX"}}`)
+		c.expectError("2", byoav1.ErrorCode_ERROR_CODE_AGENT_FAILED)
 	}
 }
 
