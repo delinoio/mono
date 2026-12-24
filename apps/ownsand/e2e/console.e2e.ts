@@ -198,7 +198,13 @@ describe("organizations", () => {
     const invalidLink = "invalid invitation";
     await screen.getByRole("textbox", "Invitation link").fill(invalidLink);
     await screen.getByRole("button", "Continue").tap();
-    const englishError = screen.getByText("Paste the whole invitation link.");
+    // Scope both messages to the join region. The UI SDK also announces a
+    // field error through a shared live region outside it, which holds the
+    // same text until the next announcement, so an unscoped text lookup can
+    // match two nodes.
+    const englishError = screen
+      .getByRole("region", "Join with an invitation")
+      .getByText("Paste the whole invitation link.");
     await expect(englishError).toBeVisible();
     await app.screenshot("invitation-link-error-en");
 

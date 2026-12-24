@@ -198,8 +198,15 @@ describe("recovering from a stale billing invitation revoke", () => {
 
         revokedElsewhere = true;
         await staleRow.getByRole("button", "Revoke").click();
+        // The UI SDK copies a toast into a hidden live region
+        // ([data-ui-sdk-announcer]) 100 ms after it shows it, and the e2e
+        // engine counts that copy as on screen. Query the toast inside the
+        // notification region, so the check does not also match the copy when
+        // it runs later than 100 ms.
         await expect(
-          screen.getByText("the invitation is not pending"),
+          screen
+            .getByRole("region", "Notifications")
+            .getByText("the invitation is not pending"),
         ).toBeVisible();
         await expect
           .poll(() => invitationRequests.slice(0, initialRequests.length + 1))
