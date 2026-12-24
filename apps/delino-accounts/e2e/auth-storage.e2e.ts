@@ -132,6 +132,49 @@ describe("Logto startup storage", () => {
       .toBe("/billing");
   });
 
+  for (const key of ["signInSession", "legacy"] as const) {
+    test(`shows the sign-in recovery on the callback for an empty ${key} session`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.addInitScript(
+        ({ key, appOrigin, appId, invitationKey }) => {
+          if (location.origin !== appOrigin) return;
+          sessionStorage.setItem(invitationKey, "bai_fixture_pending");
+          sessionStorage.setItem(
+            key === "legacy"
+              ? `logto:${appId}`
+              : `logto:${appId}:signInSession`,
+            "",
+          );
+        },
+        {
+          key,
+          appOrigin: app.baseUrl,
+          appId: LOGTO_APP_ID,
+          invitationKey: PENDING_INVITATION_KEY,
+        },
+      );
+
+      await app.open("/callback?code=fixture-code&state=fixture-state");
+      await expect(screen.getByText(SIGN_IN_RECOVERY)).toBeVisible();
+      await expect(
+        screen.getByRole("button", "Sign in with Delino"),
+      ).toBeVisible();
+      expect(await browser.evaluate(() => location.pathname)).toBe("/callback");
+      await expect
+        .poll(() =>
+          browser.evaluate(
+            (key) => sessionStorage.getItem(key),
+            PENDING_INVITATION_KEY,
+          ),
+        )
+        .toBe(null);
+      await app.screenshot(`callback-with-empty-${key}-session`);
+    });
+  }
+
   test("restores a stored Logto session when local storage is readable", async ({
     app,
     browser,

@@ -168,7 +168,9 @@ export enum LogtoSignInRedirect {
  * `logto:<appId>`) and its `redirectUri` equals the origin and path of this
  * address.
  *
- * A stored session that is not valid JSON, or whose `redirectUri`,
+ * A stored session that is not valid JSON (an empty string included: the
+ * SDK reads it as no session, but a key that exists with no content shows a
+ * damaged store, so the app offers recovery for it), or whose `redirectUri`,
  * `codeVerifier` or `state` is not a string, is `Unreadable`. So is a session
  * storage that cannot be read: the SDK reads the same store and throws for
  * it, and a failed read does not show that no redirect is pending. The SDK
@@ -197,7 +199,7 @@ export function readLogtoSignInRedirect(
   } catch {
     return LogtoSignInRedirect.Unreadable;
   }
-  if (stored === null || stored === "") return LogtoSignInRedirect.None;
+  if (stored === null) return LogtoSignInRedirect.None;
   let session: unknown;
   try {
     session = JSON.parse(stored);

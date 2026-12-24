@@ -367,6 +367,36 @@ describe("sign-in callback with an unreadable stored session", () => {
     },
   );
 
+  test.each([
+    ["the current key", SIGN_IN_SESSION_KEY],
+    ["the legacy key", LEGACY_SIGN_IN_SESSION_KEY],
+  ])(
+    "an empty string under %s shows the recovery and mounts no hook",
+    async (_name, key) => {
+      window.sessionStorage.setItem(key, "");
+      pendingInvitation.save(TOKEN);
+      renderCallback({ url: "/callback?code=abc&state=xyz" });
+      await settle();
+      expect(recoveryNotice()).toBeTruthy();
+      expect(
+        screen.getByRole("button", { name: "Sign in with Delino" }),
+      ).toBeTruthy();
+      expect(window.location.pathname).toBe("/callback");
+      expect(pendingInvitation.read()).toBeUndefined();
+      expect(completions).toBe(0);
+      expect(rejections).toEqual([]);
+    },
+  );
+
+  test("an empty current key hides a valid legacy session", async () => {
+    window.sessionStorage.setItem(SIGN_IN_SESSION_KEY, "");
+    storeSignInSession(LEGACY_SIGN_IN_SESSION_KEY);
+    renderCallback({ url: "/callback?code=abc&state=xyz" });
+    await settle();
+    expect(recoveryNotice()).toBeTruthy();
+    expect(completions).toBe(0);
+  });
+
   test("shows the failure under StrictMode too", async () => {
     window.sessionStorage.setItem(SIGN_IN_SESSION_KEY, "{not json");
     pendingInvitation.save(TOKEN);
@@ -463,6 +493,42 @@ describe("readLogtoSignInRedirect", () => {
   test("is none without a stored session", () => {
     expect(readLogtoSignInRedirect("app", location, storage({}))).toBe(
       LogtoSignInRedirect.None,
+    );
+  });
+
+  test("is unreadable for an empty string under the current key", () => {
+    expect(
+      readLogtoSignInRedirect(
+        "app",
+        location,
+        storage({ "logto:app:signInSession": "" }),
+      ),
+    ).toBe(LogtoSignInRedirect.Unreadable);
+  });
+
+  test("is unreadable for an empty string under the legacy key", () => {
+    expect(
+      readLogtoSignInRedirect("app", location, storage({ "logto:app": "" })),
+    ).toBe(LogtoSignInRedirect.Unreadable);
+  });
+
+  test("an empty current key wins over a valid legacy session", () => {
+    const items = {
+      "logto:app:signInSession": "",
+      "logto:app": session("https://accounts.test/callback"),
+    };
+    expect(readLogtoSignInRedirect("app", location, storage(items))).toBe(
+      LogtoSignInRedirect.Unreadable,
+    );
+  });
+
+  test("a valid current key wins over an empty legacy value", () => {
+    const items = {
+      "logto:app:signInSession": session("https://accounts.test/callback"),
+      "logto:app": "",
+    };
+    expect(readLogtoSignInRedirect("app", location, storage(items))).toBe(
+      LogtoSignInRedirect.Pending,
     );
   });
 
