@@ -7,6 +7,7 @@ import {
   type ReactElement,
   type ReactNode,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -96,7 +97,9 @@ export function useCopy(text: string): { copied: boolean; copy: () => void } {
 export function useFocusFallback<T extends HTMLElement>() {
   const container = useRef<T>(null);
   const focused = useRef<Element>(null);
-  useEffect(() => {
+  // A layout effect moves the focus in the commit that removes the control, so
+  // the user cannot press a key while nothing has the focus.
+  useLayoutEffect(() => {
     const element = focused.current;
     if (!element || element.isConnected) return;
     focused.current = null;
