@@ -89,7 +89,7 @@ func describe(status *byoav1.AgentStatus, login string) string {
 		var details []string
 		for _, detail := range []string{account.GetDisplayName(), account.GetPlanName()} {
 			if detail != "" {
-				details = append(details, detail)
+				details = append(details, printableLine(detail))
 			}
 		}
 		if account.GetKind() == byoav1.AccountKind_ACCOUNT_KIND_API_KEY {
@@ -139,10 +139,10 @@ func (a *app) login(ctx context.Context, arguments []string) error {
 			} else {
 				fmt.Fprintln(a.stderr, "Open this page to log in:")
 			}
-			fmt.Fprintln(a.stderr, browser.GetUrl())
+			fmt.Fprintln(a.stderr, printableLine(browser.GetUrl()))
 		}
 		if code := progress.GetDeviceCode(); code != nil {
-			fmt.Fprintf(a.stderr, "Open this page and enter the code %s:\n%s\n", code.GetUserCode(), code.GetVerificationUrl())
+			fmt.Fprintf(a.stderr, "Open this page and enter the code %s:\n%s\n", printableLine(code.GetUserCode()), printableLine(code.GetVerificationUrl()))
 		}
 	})
 	if err != nil {
@@ -383,7 +383,7 @@ func (a *asker) ask(request *byoav1.PermissionRequest, answer func(optionID stri
 		}
 		a.start()
 		for i, option := range request.GetOptions() {
-			fmt.Fprintf(a.output, "  %d) %s\n", i+1, option.GetLabel())
+			fmt.Fprintf(a.output, "  %d) %s\n", i+1, printableLine(option.GetLabel()))
 		}
 		for {
 			fmt.Fprint(a.output, "Select an option: ")
@@ -458,7 +458,7 @@ func (p *printer) event(event *byoav1.RunEvent) {
 	case *byoav1.RunEvent_Started:
 		p.session = value.Started.GetSessionId()
 		if model := value.Started.GetModel(); model != "" {
-			p.note(p.agent + ", " + model)
+			p.note(p.agent + ", " + printableLine(model))
 		}
 	case *byoav1.RunEvent_MessageChunk:
 		if p.textID != value.MessageChunk.GetTextId() {
@@ -538,8 +538,14 @@ func (p *printer) breakText() {
 func (p *printer) end() {
 	p.breakText()
 	if p.session != "" {
-		p.note("Session: " + p.session)
+		p.note("Session: " + printableLine(p.session))
 	}
+}
+
+// printableLine also removes line feeds, so that a label or a name cannot look
+// like another line of byoa.
+func printableLine(text string) string {
+	return strings.NewReplacer("\n", " ", "\t", " ").Replace(printable(text))
 }
 
 // printable removes control characters, because the text of an agent must not

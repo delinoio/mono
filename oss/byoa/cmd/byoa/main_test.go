@@ -193,6 +193,34 @@ func TestClosedRequestDoesNotTakeTheNextAnswer(t *testing.T) {
 	}
 }
 
+func TestAgentTextCannotControlTheTerminal(t *testing.T) {
+	// The labels and names come from the agent.
+	hostile := "Reject\x1b[2K\r\n  2) Allow\u009b1A"
+	const want = "Reject[2K   2) Allow1A"
+	var output bytes.Buffer
+	done := make(chan struct{})
+	newAsker(strings.NewReader("1\n"), &output).ask(&byoav1.PermissionRequest{
+		PermissionRequestId: "1", Options: []*byoav1.PermissionOption{{OptionId: "yes", Label: hostile}},
+	}, func(string) { close(done) })
+	<-done
+	if got := output.String(); got != "  1) "+want+"\nSelect an option: " {
+		t.Errorf("question = %q", got)
+	}
+
+	output.Reset()
+	printer := &printer{app: &app{stdout: io.Discard, stderr: &output}, agent: "Agent"}
+	printer.event(&byoav1.RunEvent{Event: &byoav1.RunEvent_Started{Started: &byoav1.RunStarted{SessionId: hostile, Model: hostile}}})
+	printer.end()
+	if got := output.String(); got != "Agent, "+want+"\nSession: "+want+"\n" {
+		t.Errorf("notes = %q", got)
+	}
+
+	status := &byoav1.AgentStatus{LoginState: byoav1.LoginState_LOGIN_STATE_LOGGED_IN, Account: &byoav1.Account{DisplayName: hostile}}
+	if got := describe(status, ""); got != "ready ("+want+")" {
+		t.Errorf("status = %q", got)
+	}
+}
+
 func TestAgentNamesMatchDrivers(t *testing.T) {
 	drivers := (&app{}).drivers(fakeagent.Log())
 	if len(drivers) != len(agentNames) || len(drivers) != len(byoav1.Agent_name)-1 {
