@@ -330,8 +330,14 @@ func (t *turn) request(message agent.Incoming) {
 		if call.GetTitle() == "" {
 			call.Title = "Use additional permissions"
 		}
+		// The user must see what an approval permits. Each client shows the
+		// reason, also when the tool call has a command.
+		reason := "Requested access: " + describePermissions(params.Permissions)
+		if params.Reason != "" {
+			reason = params.Reason + " (" + reason + ")"
+		}
 		nothing := map[string]any{"permissions": map[string]any{}, "scope": "turn"}
-		t.ask(message.ID, call, params.Reason, []choice{
+		t.ask(message.ID, call, reason, []choice{
 			newChoice("turn", "Allow once", allowOnce, map[string]any{"permissions": params.Permissions, "scope": "turn"}),
 			newChoice("session", "Always allow in this session", allowAlways, map[string]any{"permissions": params.Permissions, "scope": "session"}),
 			newChoice("decline", "Reject", rejectOnce, nothing),
@@ -344,6 +350,64 @@ func (t *turn) request(message agent.Incoming) {
 	default:
 		t.client.ReplyError(message.ID, agent.RPCMethodNotFound, "byoa does not support this request")
 	}
+}
+
+// describePermissions lists the requested access. An unknown format is shown as
+// it is.
+func describePermissions(raw json.RawMessage) string {
+	var profile struct {
+		Network *struct {
+			Enabled bool `json:"enabled"`
+		} `json:"network"`
+		FileSystem *struct {
+			Read    []string `json:"read"`
+			Write   []string `json:"write"`
+			Entries []struct {
+				Access string `json:"access"`
+				Path   struct {
+					Type    string          `json:"type"`
+					Path    string          `json:"path"`
+					Pattern string          `json:"pattern"`
+					Value   json.RawMessage `json:"value"`
+				} `json:"path"`
+			} `json:"entries"`
+		} `json:"fileSystem"`
+	}
+	if json.Unmarshal(raw, &profile) != nil {
+		return string(raw)
+	}
+	var lines []string
+	add := func(line string) {
+		// Codex repeats the paths of `read` and `write` in `entries`.
+		if !slices.Contains(lines, line) {
+			lines = append(lines, line)
+		}
+	}
+	if profile.Network != nil && profile.Network.Enabled {
+		add("network")
+	}
+	if files := profile.FileSystem; files != nil {
+		for _, path := range files.Read {
+			add("read " + path)
+		}
+		for _, path := range files.Write {
+			add("write " + path)
+		}
+		for _, entry := range files.Entries {
+			path := entry.Path.Path
+			switch entry.Path.Type {
+			case "glob_pattern":
+				path = entry.Path.Pattern
+			case "special":
+				path = string(entry.Path.Value)
+			}
+			add(entry.Access + " " + path)
+		}
+	}
+	if len(lines) == 0 {
+		return string(raw)
+	}
+	return strings.Join(lines, ", ")
 }
 
 // commandChoices returns the options for a command. Codex names the decisions

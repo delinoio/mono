@@ -133,6 +133,15 @@ func appServer(arguments []string) {
 			case "withdraw":
 				stream.Write(message{"id": 91, "method": "item/fileChange/requestApproval", "params": message{"threadId": "thread", "itemId": "f"}})
 				notify("serverRequest/resolved", message{"threadId": "thread", "requestId": 91})
+			case "permissions":
+				stream.Write(message{"id": 93, "method": "item/permissions/requestApproval", "params": message{
+					"threadId": "thread", "itemId": "p", "permissions": message{"network": message{"enabled": true}, "fileSystem": message{
+						"write": []string{"/data"}, "entries": []message{
+							{"access": "write", "path": message{"type": "path", "path": "/data"}},
+							{"access": "read", "path": message{"type": "special", "value": message{"kind": "root"}}},
+						},
+					}},
+				}})
 			case "subscriptions":
 				item("item/completed", message{"type": "agentMessage", "id": "a", "text": fmt.Sprint(unsubscribed)})
 				done("completed", nil)
@@ -228,6 +237,20 @@ func TestRunSendsAllSettings(t *testing.T) {
 		if !strings.Contains(automatic.Events[1], want) {
 			t.Errorf("settings %s do not have %s", automatic.Events[1], want)
 		}
+	}
+}
+
+func TestRunPermissionShowsRequestedAccess(t *testing.T) {
+	result := fakeagent.Execute(t.Context(), newDriver(t), agent.RunRequest{Prompt: "permissions"}, func(string) string { return "decline" })
+	if result.Err != nil {
+		t.Fatal(result.Err)
+	}
+	result.Expect(t, "started thread new-model",
+		`permission p OTHER UNSPECIFIED "Use additional permissions" reason=Requested access: network, write /data, read {"kind":"root"} `+
+			`[turn:ALLOW_ONCE:Allow once] [session:ALLOW_ALWAYS:Always allow in this session] [decline:REJECT_ONCE:Reject]`,
+		"resolved decline", `message answer "{\"permissions\":{},\"scope\":\"turn\"}"`)
+	if got := describePermissions(json.RawMessage(`{"future":1}`)); got != `{"future":1}` {
+		t.Errorf("unknown format = %s", got)
 	}
 }
 
