@@ -1,0 +1,154 @@
+// SPDX-License-Identifier: Apache-2.0
+
+syntax = "proto3";
+
+package delino.byoa.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/delinoio/mono/protos/delino/byoa/v1;byoav1";
+
+// The agents on the user's machine: installation, account and login. The
+// owning contract is docs/protos-byoa-contract.md. No message of this package
+// has a field for a token, an API key or another credential.
+
+// A coding agent that the user installs.
+enum Agent {
+  AGENT_UNSPECIFIED = 0;
+  // OpenAI Codex.
+  AGENT_CODEX = 1;
+  // Claude Code.
+  AGENT_CLAUDE_CODE = 2;
+}
+
+// Whether byoa can use the agent installation.
+enum InstallState {
+  INSTALL_STATE_UNSPECIFIED = 0;
+  // byoa did not find the agent.
+  INSTALL_STATE_NOT_INSTALLED = 1;
+  // The agent is older than AgentStatus.minimum_version.
+  INSTALL_STATE_INCOMPATIBLE = 2;
+  INSTALL_STATE_INSTALLED = 3;
+}
+
+// Whether the agent has a usable login.
+enum LoginState {
+  LOGIN_STATE_UNSPECIFIED = 0;
+  LOGIN_STATE_LOGGED_OUT = 1;
+  LOGIN_STATE_LOGGED_IN = 2;
+  // byoa could not read the login state, for example because the agent is not
+  // installed or did not answer.
+  LOGIN_STATE_UNKNOWN = 3;
+}
+
+// How the agent pays for model use.
+enum AccountKind {
+  ACCOUNT_KIND_UNSPECIFIED = 0;
+  // A subscription plan of the user.
+  ACCOUNT_KIND_SUBSCRIPTION = 1;
+  // An API key that the user configured in the agent.
+  ACCOUNT_KIND_API_KEY = 2;
+  // Another account that the agent reports, for example a cloud provider.
+  ACCOUNT_KIND_OTHER = 3;
+}
+
+// How the user completes a login.
+enum LoginMethod {
+  LOGIN_METHOD_UNSPECIFIED = 0;
+  // The user completes the login in a browser on this machine.
+  LOGIN_METHOD_BROWSER = 1;
+  // The user enters a one-time code in a browser on any machine.
+  LOGIN_METHOD_DEVICE_CODE = 2;
+}
+
+// An optional feature of an agent. A client hides the controls of a feature
+// that the agent does not list.
+enum AgentCapability {
+  AGENT_CAPABILITY_UNSPECIFIED = 0;
+  // The agent can ask before an action (PERMISSION_MODE_ASK).
+  AGENT_CAPABILITY_PERMISSION_REQUESTS = 1;
+  // A run can continue an earlier session (StartRunRequest.session_id).
+  AGENT_CAPABILITY_RESUME_SESSION = 2;
+  // byoa can log the agent out (LogoutRequest).
+  AGENT_CAPABILITY_LOGOUT = 3;
+}
+
+// The state of one agent.
+message AgentStatus {
+  Agent agent = 1;
+  InstallState install_state = 2;
+  // The installed version. Empty when it is unknown.
+  string version = 3;
+  // The oldest version that byoa supports.
+  string minimum_version = 4;
+  LoginState login_state = 5;
+  // Set when login_state is LOGIN_STATE_LOGGED_IN.
+  Account account = 6;
+  // The login methods that byoa can start. Empty when the user must log in
+  // with the agent itself.
+  repeated LoginMethod login_methods = 7;
+  repeated AgentCapability capabilities = 8;
+}
+
+// The account that the agent reports.
+message Account {
+  AccountKind kind = 1;
+  // An email address or another name that identifies the account to the user.
+  // Empty when the agent does not report one.
+  string display_name = 2;
+  // The plan name as the agent reports it. Empty when it is unknown.
+  string plan_name = 3;
+}
+
+message ListAgentsRequest {}
+
+message ListAgentsResponse {
+  // One entry for each agent that this byoa version supports.
+  repeated AgentStatus agents = 1;
+}
+
+// Starts a login. byoa sends LoginProgress messages and then one
+// LoginResponse or Error.
+message LoginRequest {
+  Agent agent = 1;
+  // One of AgentStatus.login_methods.
+  LoginMethod method = 2;
+}
+
+// What the user must do now. A later message replaces an earlier one.
+message LoginProgress {
+  oneof step {
+    BrowserLogin browser = 1;
+    DeviceCodeLogin device_code = 2;
+  }
+}
+
+message BrowserLogin {
+  // The login page of the vendor. The client opens it or shows it to the user.
+  // It can hold one-time login values, so it is never logged.
+  string url = 1;
+}
+
+message DeviceCodeLogin {
+  // The vendor page where the user enters the code.
+  string verification_url = 1;
+  // The one-time code. It is shown to the user and never logged.
+  string user_code = 2;
+  // When the code expires. Unset when the agent does not report it.
+  google.protobuf.Timestamp expire_time = 3;
+}
+
+message LoginResponse {
+  // The status after the login.
+  AgentStatus status = 1;
+}
+
+// Logs the agent out for every program that uses the same installation.
+message LogoutRequest {
+  Agent agent = 1;
+}
+
+message LogoutResponse {
+  // The status after the logout.
+  AgentStatus status = 1;
+}

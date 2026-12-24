@@ -1,0 +1,136 @@
+# protos-byoa contract
+
+## Scope
+
+This contract owns the protocol of [`byoa`](project-byoa.md) in the protobuf package `delino.byoa.v1`:
+
+- `protos/delino/byoa/v1/`: `agent.proto` (installation, account and login), `run.proto` (runs and their events) and `wire.proto` (the message envelopes, errors and versions), with the committed Go bindings (Go package `byoav1`) and TypeScript bindings.
+- `protos/delino/byoa/`: the npm package `@delino/byoa-protocol`.
+
+The protocol is a draft. No program implements it. It can change without compatibility until the first release of the `byoa` command or of `@delino/byoa-protocol`.
+
+## Runtime and Language
+
+Protocol Buffers `proto3`. The generation tools and their versions are the same as for the other schemas in `protos/`. The package has no Connect RPC service.
+
+## Users and Operators
+
+- `byoa serve --stdio`, which reads `ClientMessage` and writes `ServerMessage`.
+- `@delino/byoa-tauri` and `@delino/byoa-react`.
+- Developers who write a `Transport` or a client in another language.
+
+## Interfaces and Contracts
+
+### Framing
+
+- Each message is one protobuf JSON object in UTF-8 on one line that ends with a line feed. The client writes `ClientMessage` to stdin. `byoa` writes `ServerMessage` to stdout and nothing else. Logs go to stderr.
+- A line is at most 4 MiB. `byoa` answers a longer line with `ERROR_CODE_INVALID_REQUEST` and continues with the next line. It never writes a longer line: it shortens `ToolCall.output` and `ToolCall.diffs` and sets `truncated`, and it divides long text into more chunks.
+- The Tauri plugin passes the lines without a change and does not interpret them.
+
+### Requests
+
+- The client selects a unique `id` for each request of a connection. Every message about the request has this value in `request_id`. Requests can run at the same time, and their messages can be mixed.
+- Each request gets exactly one final message: its response or `error`. Only `login` and `start_run` can get progress messages before it. No message for the request follows the final message.
+- `request_id` is empty only when `byoa` could not read the ID of a line.
+
+| Request             | Progress         | Final message       |
+| ------------------- | ---------------- | ------------------- |
+| `hello`             | None             | `hello`             |
+| `list_agents`       | None             | `list_agents`       |
+| `login`             | `login_progress` | `login`             |
+| `logout`            | None             | `logout`            |
+| `start_run`         | `run_event`      | `run`               |
+| `answer_permission` | None             | `answer_permission` |
+| `cancel`            | None             | `cancel`            |
+
+- `cancel` names a `login` or `start_run` request in `target_id`. Its response confirms that `byoa` accepted the cancellation. The target then ends with `ERROR_CODE_CANCELLED`, unless it ended first. An unknown or finished target gives `ERROR_CODE_NOT_FOUND`.
+
+### Versions
+
+- `hello` is the first request. `byoa` answers an earlier request with `ERROR_CODE_INVALID_REQUEST`.
+- The protocol version is `1.0`. The major version is equal to the number in the protobuf package name. `byoa` answers a major version that it does not support with `ERROR_CODE_UNSUPPORTED_PROTOCOL`.
+- A new field, enum value, request or event increases the minor version. Both sides work with every minor version of the same major version.
+- Readers ignore what they do not know. Go readers set `DiscardUnknown`, and TypeScript readers set `ignoreUnknownFields`. An unknown enum value reads as the `UNSPECIFIED` value or is missing from a list. A client ignores a `ServerMessage` without a known case. `byoa` answers a `ClientMessage` without a known case with `ERROR_CODE_UNSUPPORTED_REQUEST`.
+- `AgentCapability` and `AgentStatus.login_methods` show which optional features an agent has. A client uses them, not a version number.
+
+### Agents and login
+
+- `list_agents` returns one `AgentStatus` for each agent that the `byoa` version supports, also when the agent is not installed. There is no status notification. A client asks again after a user action, for example "Check again".
+- An agent is ready when `install_state` is `INSTALL_STATE_INSTALLED` and `login_state` is `LOGIN_STATE_LOGGED_IN`.
+- `login` can run once at a time for each agent. A second one fails with `ERROR_CODE_LOGIN_IN_PROGRESS`.
+- `LoginProgress` holds the page to open and, for a device code, the code to show. Each message replaces the earlier one.
+- `logout` changes the login of the installed agent, so it also affects other programs that use it. A client tells the user before it sends the request.
+
+### Runs
+
+- One `start_run` request is one turn of the agent. Its `id` is the run ID. To continue the conversation, start another run with the `session_id` of `RunStarted`.
+- `RunEvent.sequence` starts at 1 and has no gaps. `started` is the first event of a run that reached the agent.
+- `message_chunk` and `reasoning_chunk` hold parts of a text. Chunks with the same `text_id` belong together, in their sequence order. `tool_call` always holds the complete state.
+- With `PERMISSION_MODE_ASK`, each `permission_request` waits for one `answer_permission`. `permission_resolved` follows after an answer and also when the request closes for another reason. An answer to a closed request, or with an unknown option, gives `ERROR_CODE_NOT_FOUND`.
+- `PERMISSION_MODE_UNSPECIFIED` in `start_run` gives `ERROR_CODE_INVALID_REQUEST`, so that an unknown mode never approves an action.
+- `working_directory` must be an absolute path of an existing directory. `byoa` resolves symbolic links before it compares the path with the permitted directories.
+
+### Errors
+
+`ErrorCode` is the stable value for programs. `Error.message` is a diagnostic text for developers and is not user text. `retry_time` is set only when the agent reports a time.
+
+### TypeScript package
+
+- `@delino/byoa-protocol/v1/<file>_pb` exports the generated messages and enums without wrapper types.
+- The package will also export this interface (`planned`). It passes messages and does not know Tauri, stdio or React:
+
+```ts
+interface Transport {
+  /** Opens a connection. Messages arrive in their order. */
+  connect(handlers: {
+    onMessage(message: ServerMessage): void;
+    onClose(reason: TransportCloseReason): void;
+  }): Promise<TransportConnection>;
+}
+
+interface TransportConnection {
+  send(message: ClientMessage): Promise<void>;
+  close(): Promise<void>;
+}
+```
+
+- `TransportCloseReason` separates a missing `byoa` command, a failed start, an unexpected exit and a normal close.
+
+## Storage
+
+The protocol stores nothing. The agents store their sessions and credentials.
+
+## Security
+
+- No message has a field for a token, an API key or another credential.
+- No message can set the executable, its arguments, its environment, the permitted directories or the permission for `PERMISSION_MODE_AUTO_APPROVE`. The [host application sets this policy](project-byoa.md#process-and-security-boundary) when it starts `byoa`.
+- The login URL and the device code are for the user only. A client opens only an `https` login URL.
+- Text, commands, paths, diffs and tool output come from the agent and are untrusted. A client shows them as text and never as HTML.
+
+## Logging
+
+Log the request ID, the case name, the agent, the `ErrorCode` and durations. Never log a complete message, a login URL, a device code, an account name, a prompt, agent output, a command, a path or a diff.
+
+## Build and Test
+
+- After a schema change, run `pnpm install` and `scripts/protos.sh generate`, and commit the schemas and the bindings. `scripts/protos.sh check` and `scripts/protos.sh breaking <base>` cover this package.
+- `go test ./protos/delino/byoa/...` checks the `UNSPECIFIED` enum values, that no field name looks like a credential, the JSON line of each envelope case, and that a reader accepts a message of a newer minor version.
+- `pnpm exec turbo run build typecheck --filter=@delino/byoa-protocol` checks the TypeScript package.
+
+## Dependencies and Integrations
+
+- `google.golang.org/protobuf` for Go and `@bufbuild/protobuf` for TypeScript.
+- The schemas do not import another Delino schema. They use some of the concepts of the [SandCrew bridge schema](protos-sandcrew-api-contract.md), but the two schemas are independent.
+
+## Change Triggers
+
+- Update the [project index](project-byoa.md) when the security boundary, the supported agents or the package changes.
+- Update the TypeScript target list in `scripts/protos.sh` when the schema path changes.
+- After the first release, a change that `scripts/protos.sh breaking` rejects needs the package `delino.byoa.v2`.
+
+## References
+
+- [project-byoa.md](project-byoa.md)
+- [Repository defaults](repository-defaults.md)
+- [Domain contract template](domain-template.md)
+- [ProtoJSON format](https://protobuf.dev/programming-guides/json/)

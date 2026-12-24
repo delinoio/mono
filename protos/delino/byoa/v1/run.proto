@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: Apache-2.0
+
+syntax = "proto3";
+
+package delino.byoa.v1;
+
+import "delino/byoa/v1/agent.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/delinoio/mono/protos/delino/byoa/v1;byoav1";
+
+// One run: a prompt, the events of the agent and the result. The events are
+// the same for every agent; byoa converts the vendor formats. The owning
+// contract is docs/protos-byoa-contract.md.
+
+// How byoa answers the permission requests of the agent.
+enum PermissionMode {
+  PERMISSION_MODE_UNSPECIFIED = 0;
+  // The user answers each request.
+  PERMISSION_MODE_ASK = 1;
+  // The agent acts without asking. The host application must allow this mode
+  // when it starts byoa.
+  PERMISSION_MODE_AUTO_APPROVE = 2;
+}
+
+enum ToolKind {
+  TOOL_KIND_UNSPECIFIED = 0;
+  TOOL_KIND_READ = 1;
+  TOOL_KIND_EDIT = 2;
+  TOOL_KIND_SEARCH = 3;
+  TOOL_KIND_EXECUTE = 4;
+  TOOL_KIND_FETCH = 5;
+  TOOL_KIND_OTHER = 6;
+}
+
+enum ToolCallStatus {
+  TOOL_CALL_STATUS_UNSPECIFIED = 0;
+  TOOL_CALL_STATUS_PENDING = 1;
+  TOOL_CALL_STATUS_IN_PROGRESS = 2;
+  TOOL_CALL_STATUS_COMPLETED = 3;
+  TOOL_CALL_STATUS_FAILED = 4;
+}
+
+enum PermissionOptionKind {
+  PERMISSION_OPTION_KIND_UNSPECIFIED = 0;
+  PERMISSION_OPTION_KIND_ALLOW_ONCE = 1;
+  PERMISSION_OPTION_KIND_ALLOW_ALWAYS = 2;
+  PERMISSION_OPTION_KIND_REJECT_ONCE = 3;
+  PERMISSION_OPTION_KIND_REJECT_ALWAYS = 4;
+}
+
+// Why a run ended without an Error.
+enum RunOutcome {
+  RUN_OUTCOME_UNSPECIFIED = 0;
+  // The agent finished its turn.
+  RUN_OUTCOME_COMPLETED = 1;
+  // The model refused the request.
+  RUN_OUTCOME_REFUSED = 2;
+  // The agent stopped at its own limit of tokens or steps. A usage limit of the
+  // plan is ERROR_CODE_USAGE_LIMIT_REACHED instead.
+  RUN_OUTCOME_LIMIT_REACHED = 3;
+}
+
+// Starts a run. byoa sends RunEvent messages and then one RunResponse or
+// Error. The ID of the request identifies the run.
+message StartRunRequest {
+  Agent agent = 1;
+  string prompt = 2;
+  // An absolute path inside a directory that the host application allowed when
+  // it started byoa.
+  string working_directory = 3;
+  PermissionMode permission_mode = 4;
+  // Continues this session of the same agent. Empty starts a new session.
+  string session_id = 5;
+  // The model name of the agent. Empty uses the default of the agent.
+  string model = 6;
+}
+
+message RunEvent {
+  // Starts at 1 for each run and increases by 1 with each event.
+  uint32 sequence = 1;
+  google.protobuf.Timestamp time = 2;
+  oneof event {
+    RunStarted started = 10;
+    TextChunk message_chunk = 11;
+    TextChunk reasoning_chunk = 12;
+    // The complete current state of a tool call. It replaces the earlier state
+    // with the same tool_call_id.
+    ToolCall tool_call = 13;
+    PermissionRequest permission_request = 14;
+    PermissionResolved permission_resolved = 15;
+  }
+}
+
+message RunStarted {
+  // The session ID that the agent assigned. A later run can continue it.
+  string session_id = 1;
+  // The model that the agent reports. Empty when it is unknown.
+  string model = 2;
+}
+
+// A part of a text. The client appends the chunks with the same text_id.
+message TextChunk {
+  string text_id = 1;
+  string text = 2;
+}
+
+message ToolCall {
+  string tool_call_id = 1;
+  string title = 2;
+  ToolKind kind = 3;
+  ToolCallStatus status = 4;
+  // The command line of a TOOL_KIND_EXECUTE call.
+  string command = 5;
+  // The files that the tool call reads or changes.
+  repeated string paths = 6;
+  repeated FileDiff diffs = 7;
+  // The text output of the tool.
+  string output = 8;
+  // True when byoa shortened output or diffs to fit the message size limit.
+  bool truncated = 9;
+}
+
+message FileDiff {
+  string path = 1;
+  // The change in unified diff format.
+  string unified_diff = 2;
+}
+
+message PermissionRequest {
+  string permission_request_id = 1;
+  // The action that needs permission.
+  ToolCall tool_call = 2;
+  // The reason that the agent gives. Empty when it gives none.
+  string reason = 3;
+  repeated PermissionOption options = 4;
+}
+
+message PermissionOption {
+  string option_id = 1;
+  string label = 2;
+  PermissionOptionKind kind = 3;
+}
+
+// The permission request is closed. The client removes its controls.
+message PermissionResolved {
+  string permission_request_id = 1;
+  // The selected option. Empty when the request closed without an answer.
+  string option_id = 2;
+}
+
+message AnswerPermissionRequest {
+  // The ID of the StartRunRequest message.
+  string run_id = 1;
+  string permission_request_id = 2;
+  string option_id = 3;
+}
+
+message AnswerPermissionResponse {}
+
+message RunResponse {
+  RunOutcome outcome = 1;
+}

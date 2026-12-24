@@ -49,12 +49,14 @@ readonly protos_dir="$root/protos"
 # - delino/sandrun: @delino/sandrun-protos (docs/protos-sandrun-api-contract.md).
 # - delino/sandcrew: @delino/sandcrew-protos
 #   (docs/protos-sandcrew-api-contract.md).
+# - delino/byoa: @delino/byoa-protocol (docs/protos-byoa-contract.md).
 readonly ts_targets=(
   "delino/ownsand"
   "delino/accounts"
   "delino/gateway"
   "delino/sandrun"
   "delino/sandcrew"
+  "delino/byoa"
 )
 
 # The scratch directory that the EXIT trap removes. It is a script-global
