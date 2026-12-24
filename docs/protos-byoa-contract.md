@@ -5,7 +5,7 @@
 This contract owns the protocol of [`byoa`](project-byoa.md) in the protobuf package `delino.byoa.v1`:
 
 - `protos/delino/byoa/v1/`: `agent.proto` (installation, account and login), `run.proto` (runs and their events) and `wire.proto` (the message envelopes, errors and versions), with the committed Go bindings (Go package `byoav1`) and TypeScript bindings.
-- `protos/delino/byoa/`: the npm package `@delino/byoa-protocol`.
+- `protos/delino/byoa/`: the npm package `@delino/byoa-protocol`, with the generated messages and the `Transport` interface in `transport.ts`.
 
 The protocol is a draft. No program implements it. It can change without compatibility until the first release of the `byoa` command or of `@delino/byoa-protocol`.
 
@@ -59,6 +59,8 @@ Protocol Buffers `proto3`. The generation tools and their versions are the same 
 - An agent is ready when `install_state` is `INSTALL_STATE_INSTALLED` and `login_state` is `LOGIN_STATE_LOGGED_IN`.
 - `login` can run once at a time for each agent. A second one fails with `ERROR_CODE_LOGIN_IN_PROGRESS`.
 - `LoginProgress` holds the page to open and, for a device code, the code to show. Each message replaces the earlier one.
+- `BrowserLogin.opened_by_agent` is true when the agent opened the page in the browser itself. The client then does not open the page a second time. It shows the URL as a link for the case that no browser opened.
+- An empty `login_methods` list with `LOGIN_STATE_LOGGED_OUT` means that the user logs in with the agent itself. The client shows the login command of the agent and asks for the state again after a user action.
 - `logout` changes the login of the installed agent, so it also affects other programs that use it. A client tells the user before it sends the request.
 
 ### Runs
@@ -66,13 +68,14 @@ Protocol Buffers `proto3`. The generation tools and their versions are the same 
 - One `start_run` request is one turn of the agent. Its `id` is the run ID. To continue the conversation, start another run with the `session_id` of `RunStarted`.
 - `RunEvent.sequence` starts at 1 and has no gaps. `started` is the first event of a run that reached the agent.
 - `message_chunk` and `reasoning_chunk` hold parts of a text. Chunks with the same `text_id` belong together, in their sequence order. `tool_call` always holds the complete state.
+- With `PERMISSION_MODE_ASK`, the agent decides which actions need a permission request. Each agent runs some actions without a request, for example reading a file or an action that an allow rule in the configuration of the user permits. `byoa` does not add a request for them.
 - With `PERMISSION_MODE_ASK`, each `permission_request` waits for one `answer_permission`. `permission_resolved` follows after an answer and also when the request closes for another reason. An answer to a closed request, or with an unknown option, gives `ERROR_CODE_NOT_FOUND`.
 - `PERMISSION_MODE_UNSPECIFIED` in `start_run` gives `ERROR_CODE_INVALID_REQUEST`, so that an unknown mode never approves an action.
 - `working_directory` must be an absolute path of an existing directory. `byoa` resolves symbolic links before it compares the path with the permitted directories.
 
 ### Agent processes
 
-These rules apply to an agent whose program can serve many sessions in one process, such as `codex app-server`. A driver for another kind of agent adds its own rules here.
+These rules apply to an agent whose program serves many sessions in one process: Codex, Grok, Antigravity and OpenCode. OpenCode has one process for each permission mode, and the rules apply to each of them. Claude Code has one process for each run, which stops when the run ends.
 
 Scope:
 
@@ -82,6 +85,7 @@ Scope:
 Runs:
 
 - `byoa` sends the working directory, the permission mode and the model to the agent for every run, also when the run continues a session. An empty `model` selects the default of the agent, not the model of the earlier run. A run never inherits a setting from an earlier run, so automatic approval cannot stay active in a `PERMISSION_MODE_ASK` run.
+- A session can belong to its working directory. An agent that cannot find a session in the working directory of the run gives `ERROR_CODE_NOT_FOUND`.
 - A session has at most one active run. A `start_run` for a session with an active run gives `ERROR_CODE_INVALID_REQUEST`. `byoa` does not send it to the agent, because Codex adds such a prompt to the active turn.
 - `cancel` stops only the turn of its run and keeps the process. If the agent does not end the turn in 10 seconds, `byoa` stops the process.
 
@@ -105,15 +109,16 @@ End:
 ### TypeScript package
 
 - `@delino/byoa-protocol/v1/<file>_pb` exports the generated messages and enums without wrapper types.
-- The package will also export this interface (`planned`). It passes messages and does not know Tauri, stdio or React:
+- `@delino/byoa-protocol/transport` exports this interface. It passes messages and does not know Tauri, stdio or React:
 
 ```ts
 interface Transport {
-  /** Opens a connection. Messages arrive in their order. */
-  connect(handlers: {
-    onMessage(message: ServerMessage): void;
-    onClose(reason: TransportCloseReason): void;
-  }): Promise<TransportConnection>;
+  connect(handlers: TransportHandlers): Promise<TransportConnection>;
+}
+
+interface TransportHandlers {
+  onMessage(message: ServerMessage): void;
+  onClose(reason: TransportCloseReason): void;
 }
 
 interface TransportConnection {
@@ -122,7 +127,9 @@ interface TransportConnection {
 }
 ```
 
-- `TransportCloseReason` separates a missing `byoa` command, a failed start, an unexpected exit and a normal close.
+- Messages arrive in their order. `onClose` is called exactly once for an opened connection, and no message follows it.
+- When a connection cannot open, `connect` rejects with a `TransportError` and calls no handler. `send` rejects on a closed connection.
+- `TransportCloseReason` separates a missing `byoa` command (`CommandNotFound`), a failed start (`StartFailed`), an unexpected exit (`UnexpectedExit`) and a normal close (`Closed`). `TransportError.reason` uses the same values.
 
 ## Storage
 

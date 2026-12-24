@@ -260,6 +260,9 @@ const (
 	// The agent stopped at its own limit of tokens or steps. A usage limit of the
 	// plan is ERROR_CODE_USAGE_LIMIT_REACHED instead.
 	RunOutcome_RUN_OUTCOME_LIMIT_REACHED RunOutcome = 3
+	// The user rejected an action, and the agent ended its turn because of it.
+	// An agent can also continue after a rejection and end with another outcome.
+	RunOutcome_RUN_OUTCOME_REJECTED RunOutcome = 4
 )
 
 // Enum value maps for RunOutcome.
@@ -269,12 +272,14 @@ var (
 		1: "RUN_OUTCOME_COMPLETED",
 		2: "RUN_OUTCOME_REFUSED",
 		3: "RUN_OUTCOME_LIMIT_REACHED",
+		4: "RUN_OUTCOME_REJECTED",
 	}
 	RunOutcome_value = map[string]int32{
 		"RUN_OUTCOME_UNSPECIFIED":   0,
 		"RUN_OUTCOME_COMPLETED":     1,
 		"RUN_OUTCOME_REFUSED":       2,
 		"RUN_OUTCOME_LIMIT_REACHED": 3,
+		"RUN_OUTCOME_REJECTED":      4,
 	}
 )
 
@@ -1245,13 +1250,14 @@ const file_delino_byoa_v1_run_proto_rawDesc = "" +
 	"!PERMISSION_OPTION_KIND_ALLOW_ONCE\x10\x01\x12'\n" +
 	"#PERMISSION_OPTION_KIND_ALLOW_ALWAYS\x10\x02\x12&\n" +
 	"\"PERMISSION_OPTION_KIND_REJECT_ONCE\x10\x03\x12(\n" +
-	"$PERMISSION_OPTION_KIND_REJECT_ALWAYS\x10\x04*|\n" +
+	"$PERMISSION_OPTION_KIND_REJECT_ALWAYS\x10\x04*\x96\x01\n" +
 	"\n" +
 	"RunOutcome\x12\x1b\n" +
 	"\x17RUN_OUTCOME_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15RUN_OUTCOME_COMPLETED\x10\x01\x12\x17\n" +
 	"\x13RUN_OUTCOME_REFUSED\x10\x02\x12\x1d\n" +
-	"\x19RUN_OUTCOME_LIMIT_REACHED\x10\x03B7Z5github.com/delinoio/mono/protos/delino/byoa/v1;byoav1b\x06proto3"
+	"\x19RUN_OUTCOME_LIMIT_REACHED\x10\x03\x12\x18\n" +
+	"\x14RUN_OUTCOME_REJECTED\x10\x04B7Z5github.com/delinoio/mono/protos/delino/byoa/v1;byoav1b\x06proto3"
 
 var (
 	file_delino_byoa_v1_run_proto_rawDescOnce sync.Once

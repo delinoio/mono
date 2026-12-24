@@ -19,6 +19,12 @@ enum Agent {
   AGENT_CODEX = 1;
   // Claude Code.
   AGENT_CLAUDE_CODE = 2;
+  // Grok Build.
+  AGENT_GROK = 3;
+  // Google Antigravity CLI.
+  AGENT_ANTIGRAVITY = 4;
+  // OpenCode.
+  AGENT_OPENCODE = 5;
 }
 
 // Whether byoa can use the agent installation.
@@ -127,6 +133,9 @@ message BrowserLogin {
   // The login page of the vendor. The client opens it or shows it to the user.
   // It can hold one-time login values, so it is never logged.
   string url = 1;
+  // The agent opened the page in the browser of this machine. The client then
+  // shows the URL only as a fallback and does not open it on its own.
+  bool opened_by_agent = 2;
 }
 
 message DeviceCodeLogin {
