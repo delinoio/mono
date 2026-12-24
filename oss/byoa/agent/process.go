@@ -31,14 +31,16 @@ const (
 	// StartTimeout limits the first messages of an agent process.
 	StartTimeout = 30 * time.Second
 
-	// writeTimeout limits a write to an agent that does not read its input.
-	writeTimeout = 30 * time.Second
 	// drainTimeout is the time to read the remaining output after a process
 	// ended. A child of the agent can keep the output open.
 	drainTimeout = 2 * time.Second
 	// maximumLine protects byoa from an agent that never ends its line.
 	maximumLine = 256 << 20
 )
+
+// writeTimeout limits a write to an agent that does not read its input. A test
+// changes it.
+var writeTimeout = 30 * time.Second
 
 // ErrLineTooLong reports an agent line above maximumLine.
 var errLineTooLong = errors.New("the agent sent a line that is too long")
@@ -150,11 +152,14 @@ func (p *Process) WriteJSON(value any) error {
 	return p.writeLine(line)
 }
 
+// writeLine kills the process when the write takes too long. A deadline of the
+// pipe is not sufficient, because Windows pipes have none, and the process
+// cannot continue after a part of a line.
 func (p *Process) writeLine(line []byte) error {
 	p.writeMu.Lock()
 	defer p.writeMu.Unlock()
-	// Windows pipes have no deadline. The process then ends through Stop.
-	_ = p.input.SetWriteDeadline(time.Now().Add(writeTimeout))
+	timer := time.AfterFunc(writeTimeout, func() { p.Kill(StopInputBlocked) })
+	defer timer.Stop()
 	_, err := p.input.Write(append(line, '\n'))
 	return err
 }
@@ -195,7 +200,7 @@ func (p *Process) CloseInput() {
 // kills the process and its children.
 func (p *Process) Stop(reason StopReason) {
 	p.setReason(reason)
-	// A blocked write holds the lock of CloseInput until its deadline, so close
+	// A blocked write holds the lock of CloseInput until its limit, so close
 	// the file directly. That also ends the write.
 	_ = p.input.Close()
 	timer := time.NewTimer(StopTimeout)

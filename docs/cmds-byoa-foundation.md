@@ -62,7 +62,7 @@ A run with `PERMISSION_MODE_AUTO_APPROVE` works in one of two ways. Codex gets i
 | Antigravity | One for all sessions         | The session mode `default`                                                             |
 | OpenCode    | One for each permission mode | The rule `ask` for all actions except reads and searches                               |
 
-- An agent with a shared process that does not read its input for 30 seconds is killed. A cancellation does not wait for this time.
+- `byoa` kills an agent process that does not read its input for 30 seconds. A cancellation does not wait for this time.
 - The [process rules of the protocol](protos-byoa-contract.md#agent-processes) apply to the shared processes.
 - Codex: an approval request of a subagent belongs to the run that started the subagent. When the driver does not know the subagent, because an earlier process started it, the request belongs to the active run if there is only one.
 - Codex and ACP agents keep the model of the last run in a session. For a resumed run without a model, the driver finds the default model and selects it. ACP reports the default model only in a session, so the first such run in a process can create an empty session.

@@ -248,6 +248,16 @@ func TestCallEndsWithItsContextDuringWrite(t *testing.T) {
 	}
 }
 
+func TestBlockedInputEndsProcess(t *testing.T) {
+	defer agent.SetWriteTimeout(50 * time.Millisecond)()
+	conn := agent.NewConn(start(t, "deaf"), "", func(agent.Incoming) {})
+	err := conn.Call(t.Context(), "large", strings.Repeat("x", 8<<20), nil)
+	if !errors.Is(err, agent.ErrConnectionClosed) {
+		t.Fatalf("call = %v", err)
+	}
+	<-conn.Exited()
+}
+
 func TestReplyHasNullResult(t *testing.T) {
 	var conn *agent.Conn
 	ready := make(chan struct{})
