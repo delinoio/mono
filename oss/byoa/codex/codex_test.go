@@ -31,6 +31,7 @@ func appServer(arguments []string) {
 		return
 	}
 	stream := fakeagent.NewStream()
+	unsubscribed := 0
 	notify := func(method string, params message) { stream.Write(message{"method": method, "params": params}) }
 	item := func(method string, value message) {
 		notify(method, message{"threadId": "thread", "turnId": "turn", "item": value})
@@ -83,6 +84,9 @@ func appServer(arguments []string) {
 				continue
 			}
 			reply(message{"model": "old-model", "thread": message{"id": "thread"}})
+		case "thread/unsubscribe":
+			unsubscribed++
+			reply(message{"status": "unsubscribed"})
 		case "turn/interrupt":
 			reply(message{})
 			done("interrupted", nil)
@@ -129,6 +133,9 @@ func appServer(arguments []string) {
 			case "withdraw":
 				stream.Write(message{"id": 91, "method": "item/fileChange/requestApproval", "params": message{"threadId": "thread", "itemId": "f"}})
 				notify("serverRequest/resolved", message{"threadId": "thread", "requestId": 91})
+			case "subscriptions":
+				item("item/completed", message{"type": "agentMessage", "id": "a", "text": fmt.Sprint(unsubscribed)})
+				done("completed", nil)
 			case "withdraw subagent":
 				notify("thread/started", message{"thread": message{"id": "child", "parentThreadId": "thread"}})
 				stream.Write(message{"id": 92, "method": "item/fileChange/requestApproval", "params": message{"threadId": "child", "itemId": "f"}})
@@ -220,6 +227,15 @@ func TestRunSendsAllSettings(t *testing.T) {
 	for _, want := range []string{`\"approvalPolicy\":\"never\"`, `dangerFullAccess`, `\"model\":\"other\"`} {
 		if !strings.Contains(automatic.Events[1], want) {
 			t.Errorf("settings %s do not have %s", automatic.Events[1], want)
+		}
+	}
+}
+
+func TestRunEndsSubscription(t *testing.T) {
+	d := newDriver(t)
+	for _, want := range []string{`message a "0"`, `message a "1"`} {
+		if result := fakeagent.Execute(t.Context(), d, agent.RunRequest{Prompt: "subscriptions"}, nil); len(result.Events) != 2 || result.Events[1] != want {
+			t.Fatalf("events = %q, error = %v, want %s", result.Events, result.Err, want)
 		}
 	}
 }

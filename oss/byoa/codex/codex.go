@@ -311,6 +311,7 @@ func (d *Driver) Run(ctx context.Context, request agent.RunRequest, sink agent.S
 	if err != nil {
 		return 0, err
 	}
+	defer c.unsubscribe(ctx, threadID)
 	sink.Started(threadID, model)
 
 	t := newTurn(c, sink)
@@ -441,6 +442,14 @@ func (c *client) open(ctx context.Context, request agent.RunRequest, policy poli
 		model = response.Model
 	}
 	return response.Thread.ID, model, nil
+}
+
+// unsubscribe lets Codex unload the thread, which otherwise stays in memory as
+// long as the process runs. A later run resumes the thread.
+func (c *client) unsubscribe(ctx context.Context, threadID string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), agent.StopTimeout)
+	defer cancel()
+	_ = c.Call(ctx, "thread/unsubscribe", map[string]string{"threadId": threadID}, nil)
 }
 
 // defaultModel returns the model that a new thread uses, or an empty string.
