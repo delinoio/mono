@@ -178,10 +178,16 @@ func TestLoginExcludesSecondLogin(t *testing.T) {
 	c.send(`{"id":"1","listAgents":{}}`)
 	c.expectError("1", invalidRequest)
 	c.send(`{"id":"3","cancel":{"targetId":"1"}}`)
-	if got := c.receive(); got.GetRequestId() != "3" || got.GetCancel() == nil {
-		t.Fatalf("cancel = %v", got)
+	// The answer to the cancellation and the end of its target have no order.
+	answered, ended := false, false
+	for range 2 {
+		got := c.receive()
+		answered = answered || got.GetRequestId() == "3" && got.GetCancel() != nil
+		ended = ended || got.GetRequestId() == "1" && got.GetError().GetCode() == cancelled
 	}
-	c.expectError("1", cancelled)
+	if !answered || !ended {
+		t.Fatalf("answered = %v, ended = %v", answered, ended)
+	}
 	c.send(`{"id":"4","logout":{"agent":"AGENT_CODEX"}}`)
 	if got := c.receive(); got.GetLogout().GetStatus().GetVersion() != "1.0.0" {
 		t.Fatalf("logout = %v", got)
