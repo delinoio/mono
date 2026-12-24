@@ -18,9 +18,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::{Policy, find};
 
-/// The time that `byoa` has to exit after its stdin closed. It needs up to 15
-/// seconds to stop a run and its agents.
-const STOP_TIMEOUT: Duration = Duration::from_secs(20);
+/// The time that `byoa` has to exit after its stdin closed. `byoa` limits its
+/// own stop to 25 seconds, also when the application ended and this limit
+/// cannot apply anymore.
+const STOP_TIMEOUT: Duration = Duration::from_secs(30);
 /// The time to read the last lines after the process ended. Another process
 /// can keep its output open.
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(2);
