@@ -87,6 +87,9 @@ func appServer(arguments []string) {
 			reply(message{})
 			done("interrupted", nil)
 		case "turn/start":
+			if params["input"].([]any)[0].(message)["text"] == "silent" {
+				continue
+			}
 			reply(message{"turn": message{"id": "turn"}})
 			switch prompt := params["input"].([]any)[0].(message)["text"]; prompt {
 			case "settings":
@@ -290,6 +293,38 @@ func TestRunErrors(t *testing.T) {
 	result := fakeagent.Execute(t.Context(), d, agent.RunRequest{Prompt: "work", SessionID: "missing"}, nil)
 	if result.Code() != byoav1.ErrorCode_ERROR_CODE_NOT_FOUND {
 		t.Errorf("unknown session: %v", result.Err)
+	}
+}
+
+// A turn without a known ID cannot be interrupted, so its process must end.
+func TestRunWithoutTurnIDStopsProcess(t *testing.T) {
+	for name, limit := range map[string]func(*Driver, context.CancelFunc){
+		"timeout": func(d *Driver, _ context.CancelFunc) { d.startTimeout = 50 * time.Millisecond },
+		"cancel": func(d *Driver, cancel context.CancelFunc) {
+			d.cancelTimeout = 50 * time.Millisecond
+			time.AfterFunc(50*time.Millisecond, cancel)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := newDriver(t)
+			c, release, err := d.pool.Acquire(t.Context(), false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer release()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			limit(d, cancel)
+			result := fakeagent.Execute(ctx, d, agent.RunRequest{Prompt: "silent"}, nil)
+			if result.Err == nil {
+				t.Fatal("the run completed")
+			}
+			select {
+			case <-c.Exited():
+			default:
+				t.Error("the process can still run the turn")
+			}
+		})
 	}
 }
 

@@ -65,6 +65,7 @@ A run with `PERMISSION_MODE_AUTO_APPROVE` works in one of two ways. Codex gets i
 - `byoa` kills an agent process that does not read its input for 30 seconds. A cancellation does not wait for this time.
 - The [process rules of the protocol](protos-byoa-contract.md#agent-processes) apply to the shared processes.
 - Codex: an approval request of a subagent belongs to the run that started the subagent. When the driver does not know the subagent, because an earlier process started it, the request belongs to the active run if there is only one.
+- Codex: `turn/start` must return the ID of the turn in 30 seconds, or in 10 seconds after a cancellation. Without the ID nothing can interrupt the turn, so the driver stops the process.
 - Codex and ACP agents keep the model of the last run in a session. For a resumed run without a model, the driver finds the default model and selects it. ACP reports the default model only in a session, so the first such run in a process can create an empty session.
 - Claude Code finds a session only in the working directory where it started. Another directory gives `ERROR_CODE_NOT_FOUND`.
 - Claude Code: "allow always" adds the suggested rule only to the process of the run. `byoa` never changes a settings file of the user.

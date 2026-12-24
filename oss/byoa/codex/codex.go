@@ -24,6 +24,8 @@ type Driver struct {
 	program *agent.Program
 	pool    *agent.Pool[*client]
 	log     *slog.Logger
+	// startTimeout and cancelTimeout limit the wait for the ID of a new turn.
+	startTimeout, cancelTimeout time.Duration
 }
 
 // New returns a driver. path is the executable that the user selected, or
@@ -32,7 +34,7 @@ func New(path string, log *slog.Logger) *Driver {
 	program := &agent.Program{
 		Agent: byoav1.Agent_AGENT_CODEX, Name: "codex", Minimum: minimumVersion, Override: path, Log: log,
 	}
-	d := &Driver{program: program, log: log}
+	d := &Driver{program: program, log: log, startTimeout: agent.StartTimeout, cancelTimeout: agent.CancelTimeout}
 	d.pool = agent.NewPool(program, d.start)
 	return d
 }
@@ -339,10 +341,19 @@ func (d *Driver) Run(ctx context.Context, request agent.RunRequest, sink agent.S
 		} `json:"turn"`
 	}
 	// A turn that Codex started must be interrupted by its ID, so do not leave
-	// this call when ctx ends.
-	callContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), agent.StartTimeout)
+	// this call at once when ctx ends.
+	callContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), d.startTimeout)
 	defer cancel()
+	stop := context.AfterFunc(ctx, func() { time.AfterFunc(d.cancelTimeout, cancel) })
+	defer stop()
 	if err := c.Call(callContext, "turn/start", params, &started); err != nil {
+		if callContext.Err() != nil {
+			// The turn can run without a known ID, so nothing else can stop it.
+			c.Kill(agent.StopCancelFailed)
+		}
+		if ctx.Err() != nil {
+			return 0, ctx.Err()
+		}
 		return 0, agent.Failure("turn/start", err)
 	}
 	for ctx.Err() == nil {
