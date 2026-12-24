@@ -209,6 +209,12 @@ func (a *app) serve(ctx context.Context, arguments []string) error {
 	log := a.logger()
 	return serve.Serve(ctx, serve.Options{
 		Drivers: a.drivers(log), Policy: policy, Log: log, Input: a.stdin, Output: a.stdout,
+		Overdue: func() {
+			// The application that started byoa can be gone, so nobody else ends a
+			// program that hangs. The agents lose their stdin and end themselves.
+			log.Error("server_stop_overdue")
+			os.Exit(exitFailure)
+		},
 	})
 }
 

@@ -43,7 +43,13 @@ type Options struct {
 	Log     *slog.Logger
 	Input   io.Reader
 	Output  io.Writer
+	// Overdue is called when the stop takes longer than StopLimit. The caller
+	// then ends the program. Nil has no effect.
+	Overdue func()
 }
+
+// StopLimit is longer than all time limits of an orderly stop together.
+const StopLimit = 25 * time.Second
 
 type server struct {
 	Options
@@ -110,6 +116,10 @@ func Serve(caller context.Context, options Options) error {
 		err = caller.Err()
 	}
 	s.Log.Info("server_stopping")
+	if options.Overdue != nil {
+		overdue := time.AfterFunc(StopLimit, options.Overdue)
+		defer overdue.Stop()
+	}
 	stop()
 	// After this point, line adds no work.
 	s.mu.Lock()

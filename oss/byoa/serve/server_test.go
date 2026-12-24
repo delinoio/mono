@@ -25,6 +25,8 @@ import (
 type driver struct {
 	request agent.RunRequest
 	closed  atomic.Bool
+	// closing delays Close.
+	closing time.Duration
 }
 
 func (d *driver) Agent() byoav1.Agent { return byoav1.Agent_AGENT_CODEX }
@@ -41,7 +43,10 @@ func (d *driver) Login(ctx context.Context, _ byoav1.LoginMethod, progress func(
 
 func (d *driver) Logout(context.Context) error { return nil }
 
-func (d *driver) Close() { d.closed.Store(true) }
+func (d *driver) Close() {
+	time.Sleep(d.closing)
+	d.closed.Store(true)
+}
 
 func (d *driver) Run(ctx context.Context, request agent.RunRequest, sink agent.Sink) (byoav1.RunOutcome, error) {
 	d.request = request
@@ -306,6 +311,30 @@ func TestEndOfInputStopsEverything(t *testing.T) {
 		}
 	case <-time.After(30 * time.Second):
 		t.Fatal("the server did not stop")
+	}
+}
+
+func TestOverdueStop(t *testing.T) {
+	for closing, want := range map[time.Duration]bool{time.Second: false, time.Hour: true} {
+		synctest.Test(t, func(t *testing.T) {
+			var overdue atomic.Bool
+			started := time.Now()
+			if err := Serve(t.Context(), Options{
+				Drivers: []agent.Driver{&driver{closing: closing}}, Log: slog.New(slog.DiscardHandler),
+				Input: strings.NewReader(""), Output: io.Discard,
+				Overdue: func() {
+					overdue.Store(true)
+					if elapsed := time.Since(started); elapsed != StopLimit {
+						t.Errorf("overdue after %v", elapsed)
+					}
+				},
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if overdue.Load() != want {
+				t.Errorf("a stop of %v: overdue = %v", closing, overdue.Load())
+			}
+		})
 	}
 }
 

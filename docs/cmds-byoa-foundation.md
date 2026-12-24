@@ -84,7 +84,7 @@ A run with `PERMISSION_MODE_AUTO_APPROVE` works in one of two ways. Codex gets i
 ### Slow and lost clients
 
 - `serve` reads its input and writes its output independently. A client that does not read its answers cannot hide the end of stdin. When such a client also sends more lines than the queue holds, `serve` stops after 30 seconds.
-- After the end of stdin or a signal, `serve` waits at most 15 seconds for its requests and 2 seconds for the last output.
+- After the end of stdin or a signal, `serve` waits at most 15 seconds for its requests and 2 seconds for the last output. If the complete stop takes longer than 25 seconds, the process ends with exit code 1. This limit does not depend on the application that started `byoa`.
 - When stdout has no reader anymore, `serve` stops its agents and exits.
 
 ## Storage
@@ -102,7 +102,7 @@ A run with `PERMISSION_MODE_AUTO_APPROVE` works in one of two ways. Codex gets i
 
 ## Logging
 
-`log/slog` writes JSON lines to stderr. The [logging rules of the protocol](protos-byoa-contract.md#logging) apply. The stable events are `request_started`, `request_completed`, `request_failed`, `client_connected`, `agent_process_started`, `agent_process_ended` (with `reason` and `exit_code`), `agent_version_unknown`, `agent_line_ignored`, `agent_input_failed`, `server_stopping` and `output_failed`.
+`log/slog` writes JSON lines to stderr. The [logging rules of the protocol](protos-byoa-contract.md#logging) apply. The stable events are `request_started`, `request_completed`, `request_failed`, `client_connected`, `agent_process_started`, `agent_process_ended` (with `reason` and `exit_code`), `agent_version_unknown`, `agent_line_ignored`, `agent_input_failed`, `server_stopping`, `server_stop_overdue`, `input_blocked` and `output_failed`.
 
 ## Build and Test
 
