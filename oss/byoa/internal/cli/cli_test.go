@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -151,5 +152,23 @@ func TestServeWritesOnlyMessagesToStdout(t *testing.T) {
 	code := Run(t.Context(), Env{Args: []string{"serve", "--stdio"}, Stdin: reader, Stdout: &stdout, Stderr: &stderr, Version: "9.9.9", Drivers: Drivers})
 	if code != ExitOK || strings.Count(stdout.String(), "\n") != 1 || !strings.HasPrefix(stdout.String(), `{"requestId":"1"`) || !strings.Contains(stderr.String(), "client_connected") {
 		t.Errorf("exit %d\n%s\n%s", code, stdout.String(), stderr.String())
+	}
+}
+
+// Claude Code is off until Anthropic confirms that the use is permitted.
+func TestAgentsThatAreOnByDefault(t *testing.T) {
+	names := func(options DriverOptions) string {
+		options.Logger = slog.New(slog.DiscardHandler)
+		var list []string
+		for _, driver := range Drivers(options) {
+			list = append(list, agent.Name(driver.Agent()))
+		}
+		return strings.Join(list, " ")
+	}
+	if got := names(DriverOptions{}); got != "codex grok opencode" {
+		t.Errorf("default agents %s", got)
+	}
+	if got := names(DriverOptions{Enabled: map[byoav1.Agent]bool{byoav1.Agent_AGENT_CLAUDE_CODE: true}}); got != "codex claude-code grok opencode" {
+		t.Errorf("all agents %s", got)
 	}
 }

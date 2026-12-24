@@ -101,6 +101,16 @@ OpenCode:
 - A rule that the user set for an agent other than `build` wins over the added rules.
 - The user logs in with `opencode auth login`.
 
+#### Claude Code
+
+- The driver is off by default. `--enable-agent claude-code` turns it on. The [project index](project-byoa.md#agents) gives the reason.
+- Command: `claude --print` with JSON messages on stdin and stdout, one process for each run. Minimum version: 2.1.352, the version that was checked.
+- The run has the permission mode `default`, whatever the user configured, and Claude Code sends its permission requests to the driver.
+- With `--print`, Claude Code shows no trust dialog and would apply the permission rules, the hooks and the MCP servers of a project at once. The run thus loads only the settings of the user (`--setting-sources user`). It also does not read the `CLAUDE.md` files of the project.
+- The driver denies the tools that ask the user a question.
+- The driver has no login and no logout. The user runs `claude auth login`.
+- The line numbers in the diff of an edit start at 1, because Claude Code reports only the changed text.
+
 ## Storage
 
 `byoa` stores nothing. The agents store their sessions, settings and credentials.
