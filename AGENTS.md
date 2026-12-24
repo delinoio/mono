@@ -2,6 +2,10 @@
 
 Checks enforce the repository rules that a program can decide. Before you finish, run `pnpm check:changed`. It runs `scripts/ci/repository-rules.mjs` and the CI validation that your change selects (formatting, Go, Rust, workspace packages, CI scripts, workflows). Fix what it reports.
 
+## Threads
+
+- Do not search for, list or read other agent threads, including their messages, session transcripts, unmerged branches and worktrees, even when they look related to the task. Work from the user's messages in the current thread and the repository. Read another thread only when the user explicitly asks for it in the current thread. Tasks that the current thread delegated are part of it.
+
 ## Contracts
 
 - `docs/` is the source of truth. Use [the documentation catalog](docs/README.md) to find the project index and domain contracts that own the paths you change, and read them before you change behavior. New technology choices follow [the repository defaults](docs/repository-defaults.md).
