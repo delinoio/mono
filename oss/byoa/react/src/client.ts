@@ -127,6 +127,8 @@ export class ByoaClient {
   /** Changes with each open and close, so that a late result is ignored. */
   #generation = 0;
   #refresh = 0;
+  /** The agents whose login changed after the last refresh started. */
+  readonly #changedAgents = new Map<Agent, AgentStatus>();
 
   constructor(transport: Transport, options: ClientOptions = {}) {
     this.#transport = transport;
@@ -152,6 +154,7 @@ export class ByoaClient {
     // `close` changes the number, because the state then belongs to the next
     // connection.
     const refresh = ++this.#refresh;
+    this.#changedAgents.clear();
     try {
       await this.#open();
       const { agents } = await this.request(
@@ -159,7 +162,13 @@ export class ByoaClient {
         "listAgents",
       );
       if (refresh === this.#refresh) {
-        this.#update({ agents, refreshing: false });
+        // `byoa` can read an agent before its login ends and answer later.
+        this.#update({
+          agents: agents.map(
+            (entry) => this.#changedAgents.get(entry.agent) ?? entry,
+          ),
+          refreshing: false,
+        });
       }
     } catch (error) {
       if (refresh === this.#refresh) {
@@ -405,6 +414,7 @@ export class ByoaClient {
 
   #replaceAgent(status: AgentStatus | undefined) {
     if (!status) return;
+    this.#changedAgents.set(status.agent, status);
     this.#update({
       agents: this.#state.agents?.map((entry) =>
         entry.agent === status.agent ? status : entry,
