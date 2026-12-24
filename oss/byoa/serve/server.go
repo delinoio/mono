@@ -10,6 +10,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"sync"
@@ -303,6 +304,7 @@ func (s *server) line(line []byte) {
 	var name string
 	var work func(ctx context.Context, active *activeRequest) (*byoav1.ServerMessage, error)
 	cancelable := false
+	var details []any
 	switch request := message.GetRequest().(type) {
 	case *byoav1.ClientMessage_ListAgents:
 		name = "list_agents"
@@ -311,16 +313,19 @@ func (s *server) line(line []byte) {
 		}
 	case *byoav1.ClientMessage_Login:
 		name, cancelable = "login", true
+		details = []any{"agent", request.Login.GetAgent().String()}
 		work = func(ctx context.Context, _ *activeRequest) (*byoav1.ServerMessage, error) {
 			return s.login(ctx, id, request.Login)
 		}
 	case *byoav1.ClientMessage_Logout:
 		name = "logout"
+		details = []any{"agent", request.Logout.GetAgent().String()}
 		work = func(ctx context.Context, _ *activeRequest) (*byoav1.ServerMessage, error) {
 			return s.logout(ctx, request.Logout)
 		}
 	case *byoav1.ClientMessage_StartRun:
 		name, cancelable = "start_run", true
+		details = []any{"agent", request.StartRun.GetAgent().String()}
 		work = func(ctx context.Context, active *activeRequest) (*byoav1.ServerMessage, error) {
 			return s.run(ctx, id, active, request.StartRun)
 		}
@@ -344,7 +349,7 @@ func (s *server) line(line []byte) {
 		defer s.pending.Done()
 		defer cancel()
 		started := time.Now()
-		s.Log.Info("request_started", "request_id", id, "request", name)
+		s.Log.Info("request_started", append([]any{"request_id", id, "request", name}, details...)...)
 		response, err := work(ctx, active)
 		s.mu.Lock()
 		// cancel holds the same lock, so a target that it accepted always ends
@@ -354,7 +359,7 @@ func (s *server) line(line []byte) {
 		}
 		delete(s.requests, id)
 		s.mu.Unlock()
-		s.finish(id, name, err, response, "duration_ms", time.Since(started).Milliseconds())
+		s.finish(id, name, err, response, append(details, "duration_ms", time.Since(started).Milliseconds())...)
 	}()
 }
 
@@ -386,7 +391,8 @@ func (s *server) finish(id, name string, err error, response *byoav1.ServerMessa
 		message := agent.ProtoError(err)
 		attributes = append(attributes, "code", message.GetCode().String())
 		if message.GetCode() == byoav1.ErrorCode_ERROR_CODE_INTERNAL {
-			s.Log.Error("request_failed", append(attributes, "error", err.Error())...)
+			// The text of an unknown error can hold a path or agent output.
+			s.Log.Error("request_failed", append(attributes, "error_type", fmt.Sprintf("%T", err))...)
 		} else {
 			s.Log.Info("request_failed", attributes...)
 		}
@@ -417,13 +423,13 @@ func (s *server) send(message *byoav1.ServerMessage) {
 
 func (s *server) hello(id string, request *byoav1.HelloRequest) {
 	if major := request.GetProtocolVersion().GetMajor(); major != ProtocolMajor {
-		s.fail(id, agent.Errorf(byoav1.ErrorCode_ERROR_CODE_UNSUPPORTED_PROTOCOL, "protocol version %d is not supported", major))
+		s.finish(id, "hello", agent.Errorf(byoav1.ErrorCode_ERROR_CODE_UNSUPPORTED_PROTOCOL, "protocol version %d is not supported", major), nil)
 		return
 	}
 	s.mu.Lock()
 	s.greeted = true
 	s.mu.Unlock()
-	s.Log.Info("client_connected", "client", request.GetClientName(), "client_version", request.GetClientVersion(),
+	s.Log.Info("client_connected", "client", shortText(request.GetClientName()), "client_version", shortText(request.GetClientVersion()),
 		"protocol_minor", request.GetProtocolVersion().GetMinor())
 	s.finish(id, "hello", nil, &byoav1.ServerMessage{Message: &byoav1.ServerMessage_Hello{Hello: &byoav1.HelloResponse{
 		ProtocolVersion: &byoav1.ProtocolVersion{Major: ProtocolMajor, Minor: ProtocolMinor}, ByoaVersion: agent.Version,

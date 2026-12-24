@@ -4,6 +4,7 @@ package serve
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -68,6 +69,8 @@ func (d *driver) Run(ctx context.Context, request agent.RunRequest, sink agent.S
 	}
 	sink.Started(session, "m")
 	switch request.Prompt {
+	case "private error":
+		return 0, errors.New("private error in " + request.Directory)
 	case "wait":
 		<-ctx.Done()
 		return 0, ctx.Err()
@@ -281,13 +284,55 @@ func TestTextOfAgentsFitsInMessages(t *testing.T) {
 	c.driver.account = &byoav1.Account{DisplayName: "a\xffb", PlanName: "x" + strings.Repeat("ä", maximumLine)}
 	c.send(`{"id":"1","listAgents":{}}`)
 	account := c.receive().GetListAgents().GetAgents()[0].GetAccount()
-	if account.GetDisplayName() != "ab" || account.GetPlanName() != "x"+strings.Repeat("ä", maximumAccountText/2-1) {
+	if account.GetDisplayName() != "ab" || account.GetPlanName() != "x"+strings.Repeat("ä", maximumText/2-1) {
 		t.Errorf("account = %q, %d bytes", account.GetDisplayName(), len(account.GetPlanName()))
 	}
 	for _, page := range []string{strings.Repeat("x", maximumLine), "https://example.com/\xff"} {
 		c.driver.page = page
 		c.send(`{"id":"2","login":{"agent":"AGENT_CODEX"}}`)
 		c.expectError("2", byoav1.ErrorCode_ERROR_CODE_AGENT_FAILED)
+	}
+}
+
+func TestLogHoldsNoPrivateText(t *testing.T) {
+	directory := t.TempDir()
+	policy, err := NewPolicy([]string{directory}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	input := `{"id":"h","hello":{"protocolVersion":{"major":1},"clientName":"` + strings.Repeat("n", 2*maximumText) + `"}}` + "\n" +
+		startRun("1", directory, "ASK", "private error", "") + "\n" + startRun("2", directory, "ASK", "private prompt", "") + "\n"
+	reader, writer := io.Pipe()
+	output := bufio.NewReader(reader)
+	inputReader, inputWriter := io.Pipe()
+	ended := make(chan error, 1)
+	go func() {
+		ended <- Serve(t.Context(), Options{
+			Drivers: []agent.Driver{&driver{}}, Policy: policy, Log: slog.New(slog.NewJSONHandler(&log, nil)), Input: inputReader, Output: writer,
+		})
+	}()
+	if _, err := io.WriteString(inputWriter, input); err != nil {
+		t.Fatal(err)
+	}
+	// hello, two started events and two final messages.
+	for range 5 {
+		if _, err := output.ReadBytes('\n'); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = inputWriter.Close()
+	if err := <-ended; err != nil {
+		t.Fatal(err)
+	}
+	text := log.String()
+	for _, private := range []string{"private", directory, strings.Repeat("n", maximumText+1)} {
+		if strings.Contains(text, private) {
+			t.Errorf("the log holds %.40q", private)
+		}
+	}
+	if !strings.Contains(text, `"request":"start_run","agent":"AGENT_CODEX"`) || !strings.Contains(text, `"error_type":"*errors.errorString"`) {
+		t.Errorf("log:\n%s", text)
 	}
 }
 

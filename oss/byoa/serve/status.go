@@ -13,8 +13,8 @@ import (
 )
 
 const (
-	// maximumAccountText limits the names that an agent reports.
-	maximumAccountText = 1 << 10
+	// maximumText limits the names that an agent or a client reports.
+	maximumText = 1 << 10
 	// maximumProgress limits one step of a login. A shorter URL or code would
 	// not work.
 	maximumProgress = 64 << 10
@@ -36,16 +36,16 @@ func ListAgents(ctx context.Context, drivers []agent.Driver) *byoav1.ListAgentsR
 func readStatus(ctx context.Context, driver agent.Driver) *byoav1.AgentStatus {
 	status := driver.Status(ctx)
 	if account := status.GetAccount(); account != nil {
-		account.DisplayName = accountText(account.GetDisplayName())
-		account.PlanName = accountText(account.GetPlanName())
+		account.DisplayName = shortText(account.GetDisplayName())
+		account.PlanName = shortText(account.GetPlanName())
 	}
 	return status
 }
 
-func accountText(text string) string {
-	if len(text) > maximumAccountText {
+func shortText(text string) string {
+	if len(text) > maximumText {
 		// This can cut a character, which the next step removes.
-		text = text[:maximumAccountText]
+		text = text[:maximumText]
 	}
 	return strings.ToValidUTF8(text, "")
 }
