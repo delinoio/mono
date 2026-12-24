@@ -27,6 +27,16 @@ func TestMain(m *testing.M) {
 				fmt.Println("fake-agent v1.2.3 (build 9)")
 			}
 		},
+		// A program that reports each start in a file and prints no version.
+		"unknown version": func([]string) {
+			file, err := os.OpenFile(os.Getenv("BYOA_FAKE_STARTS"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+			if err != nil {
+				os.Exit(2)
+			}
+			_, _ = file.WriteString("x")
+			_ = file.Close()
+			fmt.Println("no version")
+		},
 		// A server that ignores the end of its input and has a child.
 		"stubborn": func([]string) {
 			child := fakeagent.Child()
@@ -117,6 +127,24 @@ func TestProgramVersion(t *testing.T) {
 	}
 	if _, err := p.Require(t.Context()); agent.ProtoError(err).GetCode() != byoav1.ErrorCode_ERROR_CODE_AGENT_INCOMPATIBLE {
 		t.Fatalf("old version: %v", err)
+	}
+}
+
+func TestProgramKeepsUnknownVersion(t *testing.T) {
+	starts := filepath.Join(t.TempDir(), "starts")
+	t.Setenv("BYOA_FAKE_STARTS", starts)
+	p := program(fakeagent.Use(t, "unknown version"))
+	// A cancelled check gives no result to keep.
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	p.Inspect(cancelled)
+	for range 3 {
+		if got := p.Inspect(t.Context()); got.State != byoav1.InstallState_INSTALL_STATE_INSTALLED || got.Version != "" {
+			t.Fatalf("installation = %+v", got)
+		}
+	}
+	if got, err := os.ReadFile(starts); err != nil || string(got) != "x" {
+		t.Fatalf("starts = %q, %v", got, err)
 	}
 }
 

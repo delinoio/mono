@@ -93,9 +93,15 @@ func (p *Program) Version(ctx context.Context, executable Executable) string {
 	}
 	output, _, err := Output(ctx, executable.Path, "--version")
 	version := versionPattern.FindString(output)
-	if err != nil || version == "" {
-		p.Log.Warn("agent_version_unknown", "agent", p.Agent.String())
+	if ctx.Err() != nil {
+		// The caller stopped the command, so its result says nothing.
 		return ""
+	}
+	if err != nil {
+		version = ""
+	}
+	if version == "" {
+		p.Log.Warn("agent_version_unknown", "agent", p.Agent.String())
 	}
 	p.known, p.version = executable, version
 	return version
