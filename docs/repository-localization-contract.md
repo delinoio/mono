@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns the languages and the language selection behavior of every app under `apps/`: `delino-site`, `delino-docs`, `delino-accounts`, `ownsand-console` (`apps/ownsand/`), `sandrun-console` (`apps/sandrun/`), `sandcrew-console` (`apps/sandcrew/`) and `delidev` (`apps/delidev/`). The [`delino-i18n` package contract](packages-delino-i18n-foundation.md) owns the catalog format, the translation tool, the ChatGPT integration and the browser runtime.
+This contract owns the languages and the language selection behavior of every app under `apps/`: `delino-site`, `delino-docs`, `delino-accounts`, `ownsand-console` (`apps/ownsand/`), `sandrun-console` (`apps/sandrun/`), `sandcrew-console` (`apps/sandcrew/`), `delidev` (`apps/delidev/`) and the planned `anydash-app` (`apps/anydash/`). The [`delino-i18n` package contract](packages-delino-i18n-foundation.md) owns the catalog format, the translation tool, the ChatGPT integration and the browser runtime.
 
 ## Languages
 
@@ -24,7 +24,7 @@ The `theme.*` catalog entries originate from the pinned Rspress theme and keep i
 
 ### React apps
 
-`delino-accounts`, `ownsand-console`, `sandrun-console`, `sandcrew-console` and `delidev` keep their routes unchanged in every language, because sign-in redirect URIs, invitation links and deep links are path-based. Before the first render, the app selects the language stored under the `localStorage` key `delino.language`, otherwise the best match for the browser languages, otherwise English (see `matchLanguage` in the package contract). The app shell shows a language menu that lists each registered language by its native label, on signed-in and signed-out pages. A selection applies immediately, without a page reload, and is kept in the browser. The source catalog is part of the main bundle; each target catalog is a separate chunk that loads only when selected.
+`delino-accounts`, `ownsand-console`, `sandrun-console`, `sandcrew-console`, `delidev` and `anydash-app` keep their routes unchanged in every language, because sign-in redirect URIs, invitation links and deep links are path-based. Before the first render, the app selects the language stored under the `localStorage` key `delino.language`, otherwise the best match for the browser languages, otherwise English (see `matchLanguage` in the package contract). The app shell shows a language menu that lists each registered language by its native label, on signed-in and signed-out pages. A selection applies immediately, without a page reload, and is kept in the browser. The source catalog is part of the main bundle; each target catalog is a separate chunk that loads only when selected.
 
 ## Translation workflow
 
@@ -55,4 +55,5 @@ To change text, edit the source catalog or the English page, run `pnpm i18n:tran
 - [sandrun-console foundation](apps-sandrun-console-foundation.md)
 - [sandcrew-console foundation](apps-sandcrew-console-foundation.md)
 - [delidev foundation](apps-delidev-foundation.md)
+- [anydash foundation](apps-anydash-foundation.md)
 - [Repository defaults](repository-defaults.md)

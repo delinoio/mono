@@ -12,10 +12,9 @@ Give people one free, open source app to check and manage the cloud services tha
 
 All paths are planned. Create each path in the change that starts its implementation.
 
-- `oss/anydash/app/`: the Tauri app for iOS, Android, macOS, Windows and Linux: the React frontend and the Rust shell in `src-tauri/`.
-- `oss/anydash/relay/`: the push relay in Go, with its command. Anyone can host it.
-- `oss/anydash/packaging/`: distribution files and release instructions.
-- `servers/anydash-relay/`: the deployment package of the relay that Delino hosts. It holds deployment configuration and a thin entry point only.
+- `apps/anydash/`: workspace package `@apps/anydash`, the Tauri app for iOS, Android, macOS, Windows and Linux: the React frontend and the Rust shell in `src-tauri/`.
+- `oss/anydash/`: the push relay in Go, with its command. Anyone can host it. `proto/` owns the `delino.anydash.v1` schema and `packaging/` owns the distribution files and release instructions.
+- `servers/anydash-api/`: workspace package `@servers/anydash-api`, the server that Delino hosts. It runs the relay from `oss/anydash/` and owns every feature that only the hosted service has.
 
 ## Domain Contract Documents
 
@@ -24,17 +23,17 @@ All paths are planned. Create each path in the change that starts its implementa
 
 ## Cross-Domain Invariants
 
-- Component IDs: `anydash-app` (`oss/anydash/app/`) and `anydash-relay` (`oss/anydash/relay/`).
+- Component IDs: `anydash-app` (`apps/anydash/`), `anydash-relay` (`oss/anydash/`) and `anydash-api` (`servers/anydash-api/`).
 - Application identifier: `io.delino.anydash`. Product name: `AnyDash`.
-- Everything in `oss/anydash/` uses Apache-2.0 and must build without `servers/`. The hosted deployment package uses FSL-1.1-ALv2 under the [license contract](repository-license-contract.md) and imports the relay from `oss/anydash/relay/`.
-- The app is free. It has no paid plan, billing flow or advertisement.
+- The app and the relay use Apache-2.0 and must build without `servers/`. The hosted server uses FSL-1.1-ALv2 under the [license contract](repository-license-contract.md) and imports the relay from `oss/anydash/`.
+- The app and the self-hosted relay are free and have no advertisements. The hosted server has no paid plan now, but Delino can add paid features to it later. Before that change, record the paid features here, use Logto for the accounts that buy them and use `delino-accounts` for billing under the [billing contract](repository-billing-contract.md). Do not put billing code in `oss/anydash/`.
 - The app works without the relay. The relay only makes notifications faster. Service credentials never reach the relay or another Delino server.
 - The app is a client with its own screens for each service. It does not show the website of a service in a webview.
 - Service IDs, used in stored connections and relay events: `google_forms`, `sentry`, `glitchtip`, `grafana`, `cloudflare`, `posthog`, `search_console`, `supabase` and `firebase`.
 
 ### Identity exception
 
-AnyDash has no user accounts and does not use Logto. A user signs in to a third-party service only to use that service. The relay accepts these credentials, which the [authentication contract](repository-auth-contract.md#documented-exceptions) lists:
+AnyDash has no user accounts now and does not use Logto. A user signs in to a third-party service only to use that service. The relay accepts these credentials, which the [authentication contract](repository-auth-contract.md#documented-exceptions) lists:
 
 - A device credential manages the push registration and the endpoints of one installation.
 - An endpoint URL contains a secret and can only submit an event to the installation that created it.
@@ -46,7 +45,7 @@ Neither credential identifies a person or gives access to a Delino account or an
 - The app uses Rust and TypeScript because Tauri requires them. The relay uses Go.
 - The app uses Tauri 3, which is in alpha, like [DeliDev](project-delidev.md). Pin the Tauri crates and npm packages to the same exact versions as DeliDev, because alpha releases can break APIs, and update both apps together. Desktop builds use the Chromium Embedded Framework (CEF) through `tauri-runtime-cef`, so that the app renders with the same Chromium version on every desktop operating system. CEF support exists only in Tauri 3. CEF has no Android or iOS port, so mobile builds use the system webview through `tauri-runtime-wry`.
 - The frontend uses Rsbuild, not Rspress, because it is an application that ships in the native bundles.
-- The app calls third-party HTTP APIs, so its business flows do not use Connect RPC.
+- The app and the relay use Connect RPC. Requests to a third-party service use the API of that service, and the relay accepts webhooks over plain HTTP because the sending service defines their format.
 - The app does not collect product analytics or send error reports to Delino.
 
 ## Change Policy

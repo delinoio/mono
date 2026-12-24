@@ -77,7 +77,7 @@
 
 - [Project index](project-anydash.md)
 - [App foundation](apps-anydash-foundation.md)
-- [Push relay](servers-anydash-relay-contract.md)
+- [Push relay and hosted server](servers-anydash-relay-contract.md)
 
 ### ownsand
 
