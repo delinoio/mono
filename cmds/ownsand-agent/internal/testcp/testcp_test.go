@@ -243,6 +243,18 @@ func appendWithoutSignal(s *Server, env *ownsandv1.AgentEnvelope, at time.Time) 
 	s.receivedAt = append(s.receivedAt, at)
 }
 
+// appendAndSignal records env at the given time and wakes waiters like record
+// does. It reproduces a notification that wakes a waiter with an envelope whose
+// receipt time lies after the cutoff of that waiter.
+func appendAndSignal(s *Server, env *ownsandv1.AgentEnvelope, at time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.received = append(s.received, env)
+	s.receivedAt = append(s.receivedAt, at)
+	close(s.notify)
+	s.notify = make(chan struct{})
+}
+
 func commandResultMatcher(id string) func(*ownsandv1.AgentEnvelope) bool {
 	return func(e *ownsandv1.AgentEnvelope) bool { return e.GetCommandResult().GetCommandId() == id }
 }
@@ -295,6 +307,69 @@ func TestWaitForRescansAtDeadline(t *testing.T) {
 							t.Fatalf("WaitFor = (%v, %d), want the recorded envelope at index 1", got.env, got.idx)
 						}
 					} else if got.env != nil || got.idx != -1 {
+						t.Fatalf("WaitFor = (%v, %d), want a timeout", got.env, got.idx)
+					}
+				default:
+					t.Fatal("WaitFor did not return at its timeout")
+				}
+			})
+		})
+	}
+}
+
+func TestWaitForAppliesCutoffWhenNotificationWakesWaiter(t *testing.T) {
+	const timeout = 10 * time.Second
+	tests := []struct {
+		name      string
+		offset    time.Duration // recorded time relative to the cutoff
+		wantFound bool
+	}{
+		{name: "recorded before the cutoff", offset: -time.Nanosecond, wantFound: true},
+		{name: "recorded at the cutoff", offset: 0, wantFound: true},
+		{name: "recorded after the cutoff", offset: time.Nanosecond, wantFound: false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				s := &Server{notify: make(chan struct{})}
+				cutoff := time.Now().Add(timeout)
+				// An earlier envelope that does not match keeps the original index meaningful.
+				s.record(nil, commandResultEnvelope("other"))
+				type result struct {
+					env *ownsandv1.AgentEnvelope
+					idx int
+				}
+				done := make(chan result, 1)
+				go func() {
+					env, idx := s.WaitFor(timeout, 0, commandResultMatcher("want"))
+					done <- result{env, idx}
+				}()
+				synctest.Wait()
+				// The notification wakes the waiter before its timer fires, while the
+				// receipt time of the envelope may lie after the cutoff.
+				appendAndSignal(s, commandResultEnvelope("want"), cutoff.Add(tc.offset))
+				synctest.Wait()
+				if tc.wantFound {
+					select {
+					case got := <-done:
+						if got.env == nil || got.idx != 1 || got.env.GetCommandResult().GetCommandId() != "want" {
+							t.Fatalf("WaitFor = (%v, %d), want the recorded envelope at index 1", got.env, got.idx)
+						}
+					default:
+						t.Fatal("WaitFor did not return the envelope recorded within the timeout")
+					}
+					return
+				}
+				select {
+				case got := <-done:
+					t.Fatalf("WaitFor = (%v, %d) before its timeout, want it to keep waiting", got.env, got.idx)
+				default:
+				}
+				time.Sleep(timeout)
+				synctest.Wait()
+				select {
+				case got := <-done:
+					if got.env != nil || got.idx != -1 {
 						t.Fatalf("WaitFor = (%v, %d), want a timeout", got.env, got.idx)
 					}
 				default:
