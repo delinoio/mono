@@ -77,8 +77,12 @@ func server(arguments []string) {
 		}
 		switch request["method"] {
 		case "initialize":
+			var resume, closing any = message{}, message{}
+			if os.Getenv("BYOA_FAKE_CAPABILITIES") == "null" {
+				resume, closing = nil, nil
+			}
 			reply(message{"protocolVersion": 1, "_meta": message{"defaultAuthMethodId": method}, "agentCapabilities": message{
-				"loadSession": true, "sessionCapabilities": message{"resume": message{}, "close": message{}},
+				"loadSession": true, "sessionCapabilities": message{"resume": resume, "close": closing},
 			}})
 		case "session/new":
 			if account == "none" {
@@ -90,7 +94,7 @@ func server(arguments []string) {
 				model = "large"
 			}
 			reply(message{"sessionId": "new", "modes": message{"currentModeId": "accept-edits"}, "configOptions": modelOption(model)})
-		case "session/resume":
+		case "session/resume", "session/load":
 			if params["sessionId"] == "missing" {
 				stream.Write(message{"jsonrpc": "2.0", "id": request["id"], "error": message{"code": -32002, "message": "missing"}})
 				continue
@@ -312,6 +316,14 @@ func TestDefaultModelBelongsToDirectory(t *testing.T) {
 				t.Errorf("%s: events = %q, error = %v", test.directory, result.Events, result.Err)
 			}
 		}
+	}
+}
+
+func TestNullCapabilitiesAreNotSupported(t *testing.T) {
+	t.Setenv("BYOA_FAKE_CAPABILITIES", "null")
+	got := settingsOf(t, use(t, "user", NewGrok), agent.RunRequest{Directory: "/work", SessionID: "old", Model: "large"})
+	if want := `session/load{"_meta":{"yoloMode":false},"cwd":"/work","mcpServers":[],"sessionId":"old"}`; got != want {
+		t.Errorf("calls:\n%s", got)
 	}
 }
 

@@ -97,12 +97,21 @@ type client struct {
 	defaultModels map[string]string
 }
 
+// supported is an optional ACP method. Only an object marks support. A missing
+// or null value, and any other value, does not.
+type supported bool
+
+func (s *supported) UnmarshalJSON(raw []byte) error {
+	*s = len(raw) > 0 && raw[0] == '{'
+	return nil
+}
+
 type initializeResponse struct {
 	Capabilities struct {
 		LoadSession bool `json:"loadSession"`
 		Session     struct {
-			Resume json.RawMessage `json:"resume"`
-			Close  json.RawMessage `json:"close"`
+			Resume supported `json:"resume"`
+			Close  supported `json:"close"`
 		} `json:"sessionCapabilities"`
 	} `json:"agentCapabilities"`
 	Meta json.RawMessage `json:"_meta"`
@@ -394,7 +403,7 @@ func (d *Driver) open(ctx context.Context, c *client, request agent.RunRequest) 
 	if request.SessionID != "" {
 		params["sessionId"] = request.SessionID
 		method = "session/load"
-		if len(c.initialized.Capabilities.Session.Resume) > 0 {
+		if c.initialized.Capabilities.Session.Resume {
 			// Unlike a load, a resume does not send the earlier messages again.
 			method = "session/resume"
 		}
@@ -485,7 +494,7 @@ func (d *Driver) modelOfNewSession(ctx context.Context, c *client, directory str
 // closeSession frees the memory of a session. The agent keeps its record, so a
 // later run can resume it.
 func (c *client) closeSession(ctx context.Context, sessionID string) {
-	if len(c.initialized.Capabilities.Session.Close) == 0 {
+	if !c.initialized.Capabilities.Session.Close {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), agent.StopTimeout)
