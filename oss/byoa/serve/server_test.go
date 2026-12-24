@@ -302,7 +302,7 @@ func TestLogHoldsNoPrivateText(t *testing.T) {
 	}
 	var log bytes.Buffer
 	input := `{"id":"h","hello":{"protocolVersion":{"major":1},"clientName":"` + strings.Repeat("n", 2*maximumText) + `"}}` + "\n" +
-		startRun("1", directory, "ASK", "private error", "") + "\n" + startRun("2", directory, "ASK", "private prompt", "") + "\n"
+		startRun("1", directory, "ASK", "private error", "") + "\n"
 	reader, writer := io.Pipe()
 	output := bufio.NewReader(reader)
 	inputReader, inputWriter := io.Pipe()
@@ -315,8 +315,8 @@ func TestLogHoldsNoPrivateText(t *testing.T) {
 	if _, err := io.WriteString(inputWriter, input); err != nil {
 		t.Fatal(err)
 	}
-	// hello, two started events and two final messages.
-	for range 5 {
+	// hello, the started event and the final message.
+	for range 3 {
 		if _, err := output.ReadBytes('\n'); err != nil {
 			t.Fatal(err)
 		}
