@@ -1236,6 +1236,25 @@ test("task single workspace packages declare tasks and select workspace checks",
   }
 });
 
+test("BYOA paths select only the checks that use them", (t) => {
+  const f = fixture(t);
+  f.write("oss/byoa/README.md");
+  let result = plan(f.cwd, f.base, f.commit());
+  assert.equal(result.workspace, false);
+  assert.equal(result.go, false);
+  assert.equal(result.rust, false);
+  let base = f.commit();
+  f.write("oss/byoa/packages/tauri/src/index.ts");
+  result = plan(f.cwd, base, f.commit());
+  assert.equal(result.workspace, true);
+  assert.equal(result.go, false);
+  base = f.commit();
+  f.write("oss/byoa/engine/engine.go");
+  result = plan(f.cwd, base, f.commit());
+  assert.equal(result.go, true);
+  assert.equal(result.workspace, false);
+});
+
 test("workspace glob parser rejects an empty packages block", () => {
   assert.throws(() => workspaceGlobRoots("packages:\n"));
 });
@@ -1479,6 +1498,7 @@ test("Rust sources, Cargo files, toolchain files and Tauri crates select Rust ch
     "apps/example/src-tauri/tauri.conf.json",
     "apps/example/src-tauri/capabilities/default.json",
     "apps/example/src-tauri/Cargo.toml",
+    "oss/byoa/crates/tauri-plugin-byoa/permissions/default.toml",
     "crates/example/src/lib.rs",
     "crates/example/build.rs",
     "Cargo.toml",

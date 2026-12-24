@@ -1,0 +1,9 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = """
+Permits a window to start the byoa command with the policy of the Rust code,
+to exchange protocol messages with it and to stop it. The window cannot select
+the program, its arguments or its environment.
+"""
+permissions = ["allow-connect", "allow-send", "allow-disconnect"]

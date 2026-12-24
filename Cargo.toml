@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["apps/delidev/src-tauri"]
+members = ["apps/delidev/src-tauri", "oss/byoa/crates/tauri-plugin-byoa"]
 
 [workspace.package]
 edition = "2024"

@@ -22,7 +22,18 @@ byoa run <agent> --dir ./project "Explain this project"
 
 ## Use it in an application
 
-Start `byoa serve --stdio --allow-dir <path>` as a child process and exchange one JSON message on each line. The [protocol contract](../../docs/protos-byoa-contract.md) describes the messages.
+In a Tauri 3 application, register the plugin with the directories where an agent can work:
+
+```rust
+tauri::Builder::default()
+    .plugin(tauri_plugin_byoa::init(
+        tauri_plugin_byoa::Policy::default().allow_dir("/path/to/project"),
+    ))
+```
+
+Add the permission `byoa:default` to the capability of the window. In the window, `createTauriTransport()` of `@delino/byoa-tauri` opens the connection.
+
+In another program, start `byoa serve --stdio --allow-dir <path>` as a child process and exchange one JSON message on each line. The [protocol contract](../../docs/protos-byoa-contract.md) describes the messages.
 
 ## Your credentials
 

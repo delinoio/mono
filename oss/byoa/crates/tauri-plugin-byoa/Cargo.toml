@@ -1,0 +1,23 @@
+[package]
+name = "tauri-plugin-byoa"
+version = "0.1.0"
+description = "Tauri plugin that runs the byoa command for a desktop application"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+# The name of the generated permissions, for example `byoa:allow-connect`.
+links = "tauri-plugin-byoa"
+
+[build-dependencies]
+tauri-plugin = { version = "=3.0.0-alpha.4", features = ["build"] }
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+tauri = { version = "=3.0.0-alpha.6", default-features = false }
+thiserror = "2"
+tracing = "0.1"
+
+[dev-dependencies]
+serde_json = "=1.0.154"
+tempfile = "3"

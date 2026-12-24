@@ -512,6 +512,28 @@ importers:
 
   cmds/sandrun: {}
 
+  oss/byoa/packages/tauri:
+    dependencies:
+      '@bufbuild/protobuf':
+        specifier: 2.16.0
+        version: 2.16.0
+      '@delino/byoa-protocol':
+        specifier: workspace:*
+        version: link:../../../../protos/delino/byoa
+    devDependencies:
+      '@rstest/core':
+        specifier: 0.12.6
+        version: 0.12.6(happy-dom@21.0.4)
+      '@tauri-apps/api':
+        specifier: 3.0.0-alpha.3
+        version: 3.0.0-alpha.3
+      happy-dom:
+        specifier: 21.0.4
+        version: 21.0.4
+      typescript:
+        specifier: 6.0.3
+        version: 6.0.3
+
   oss/gateway/cmd/delino-gateway: {}
 
   oss/gateway/console:

@@ -213,6 +213,8 @@ export function isWorkspaceInput(path) {
     workspaceTaskInputs.has(path) ||
     // The Gateway workspace test inspects the CLI's transitive Linux imports.
     path.startsWith("oss/gateway/") ||
+    // The npm packages of BYOA.
+    path.startsWith("oss/byoa/packages/") ||
     path.startsWith("internal/logto/") ||
     isPnpmPatchInput(path) ||
     path === workspaceNodeHelper ||
@@ -386,13 +388,15 @@ const rustInputs = new Set([
 
 // Rust sources, Cargo manifests and lockfiles, the root toolchain files and
 // every path of a Tauri app crate select the Rust checks. A Tauri crate also
-// compiles its `tauri.conf.json`, capabilities and icons into the binary.
+// compiles its `tauri.conf.json`, capabilities and icons into the binary. The
+// BYOA plugin crate compiles its permissions and runs a test script.
 export function isRustInput(path) {
   return (
     rustInputs.has(path) ||
     path.endsWith(".rs") ||
     /(^|\/)Cargo\.(toml|lock)$/.test(path) ||
-    /(^|\/)src-tauri\//.test(path)
+    /(^|\/)src-tauri\//.test(path) ||
+    path.startsWith("oss/byoa/crates/")
   );
 }
 
