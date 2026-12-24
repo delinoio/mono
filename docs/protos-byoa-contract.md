@@ -75,7 +75,7 @@ Protocol Buffers `proto3`. The generation tools and their versions are the same 
 
 ### Agent processes
 
-These rules apply to an agent whose program serves many sessions in one process: Codex, Grok, Antigravity and OpenCode. OpenCode has one process for each permission mode, and the rules apply to each of them. Claude Code has one process for each run, which stops when the run ends.
+These rules apply to an agent whose program serves many sessions in one process: Codex, Grok, Antigravity and OpenCode. OpenCode has one process for each permission mode, and the rules apply to each of them. Claude Code has one process for each run, which stops when the run ends. The [command contract](cmds-byoa-foundation.md#drivers) has the details of each driver.
 
 Scope:
 
@@ -99,7 +99,7 @@ While a process is not idle, `list_agents` returns the state of that process, wh
 End:
 
 - `byoa` stops a process that was idle for 5 minutes. The agent stores its sessions, so a later run can continue them with `session_id` in a new process.
-- To stop a process, `byoa` closes its stdin. If the process does not exit in 5 seconds, `byoa` kills it and its child processes.
+- To stop a process, `byoa` closes its stdin. If the process does not exit in 5 seconds, `byoa` kills it. When a process ends for any reason, `byoa` also ends the processes that remain in its process group, except on Windows.
 - When a process ends unexpectedly or `byoa` stops it after a failed cancellation, each other active run and login of that process ends with `ERROR_CODE_AGENT_FAILED`. A cancelled run still ends with `ERROR_CODE_CANCELLED`. `byoa` never repeats a run, because the agent could have changed files already. The next request starts a new process.
 
 ### Errors

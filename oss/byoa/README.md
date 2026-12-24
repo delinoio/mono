@@ -1,0 +1,50 @@
+# BYOA by Delino
+
+BYOA ("Bring Your Own Agent") runs the coding agent that you already installed, with your own login. An application uses it to offer Codex, Claude Code, Grok, Antigravity or OpenCode without its own agent or API key.
+
+BYOA is not an agent. It finds the installed program, starts it, converts its messages to one protocol and shows its permission requests.
+
+## Agents
+
+| Agent           | Name          | Minimum version | Login with `byoa login` | Login with the agent  |
+| --------------- | ------------- | --------------- | ----------------------- | --------------------- |
+| OpenAI Codex    | `codex`       | 0.160.0         | Browser or device code  | `codex login`         |
+| Claude Code     | `claude-code` | 2.1.300         | No                      | `claude auth login`   |
+| Grok Build      | `grok`        | 1.0.116         | Device code             | `grok login`          |
+| Antigravity CLI | `antigravity` | 1.6.4           | Browser                 | `agy login`           |
+| OpenCode        | `opencode`    | 1.19.0          | No                      | `opencode auth login` |
+
+You install the agents. BYOA never downloads, updates or changes them, and it never reads a credential.
+
+## Use the command
+
+```sh
+byoa status
+byoa login grok
+byoa run --agent claude-code "Explain this repository"
+```
+
+`byoa run` asks before an action that needs permission. Without a terminal it rejects the action. `--auto-approve` lets the agent act without asking.
+
+`byoa run` prints the session ID. Continue the conversation with `--session <ID>` in the same directory.
+
+## Use it in an application
+
+- `byoa serve --stdio` serves the [protocol](../../docs/protos-byoa-contract.md) on stdin and stdout.
+- The Go packages `agent`, `codex`, `claude` and `acp` run the agents in a Go program.
+
+Build the command from a checkout of the repository:
+
+```sh
+go build -o byoa ./oss/byoa/cmd/byoa
+```
+
+## Security
+
+- An agent works with your permissions. The working directory is not a sandbox.
+- With permission requests, the agent decides what needs permission. Each agent runs some actions without asking, for example reading files or commands that your own configuration allows.
+- An agent also loads the configuration of the project in the working directory. Open only projects that you trust.
+
+BYOA is not affiliated with OpenAI, Anthropic, xAI, Google or the OpenCode project. If you ship an application that runs one of these agents, read the terms of its vendor. For Claude Code, see [Legal and compliance](https://code.claude.com/docs/en/legal-and-compliance).
+
+License: [Apache-2.0](LICENSE).

@@ -1,0 +1,127 @@
+# cmds-byoa foundation
+
+## Scope
+
+This contract owns the component `byoa-command` of [`byoa`](project-byoa.md) at `oss/byoa/` (Apache-2.0):
+
+- `oss/byoa/cmd/byoa/`: the command `byoa`.
+- `oss/byoa/serve/`: the server of the [protocol](protos-byoa-contract.md) and the policy of the host application.
+- `oss/byoa/agent/`: the `Driver` interface, `Execution`, the search for programs, processes, the shared connection pool and JSON-RPC.
+- `oss/byoa/codex/`, `oss/byoa/claude/` and `oss/byoa/acp/`: the drivers.
+- `oss/byoa/internal/fakeagent/`: the fake agents of the tests.
+
+## Runtime and Language
+
+Go. The command runs on Linux, macOS and Windows. It has no configuration file and needs no network access of its own.
+
+## Users and Operators
+
+- Users who run an agent in a terminal.
+- `tauri-plugin-byoa` and other programs that start `byoa serve --stdio`.
+- Go programs that import the packages. They must not depend on `servers/` or `cmds/`.
+
+## Interfaces and Contracts
+
+### Commands
+
+| Command                              | Behavior                                                                                                                               |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `byoa status [--json]`               | Prints one line for each agent. `--json` prints the `ListAgentsResponse` message.                                                      |
+| `byoa login [--device-code] <agent>` | Starts the login of the agent and prints the page and the code. For Claude Code and OpenCode it prints the login command of the agent. |
+| `byoa logout <agent>`                | Logs the agent out for all programs.                                                                                                   |
+| `byoa run [flags] <prompt>`          | Runs one turn. The answer goes to stdout, and everything else goes to stderr. The prompt `-` reads stdin.                              |
+| `byoa serve --stdio [flags]`         | Serves the protocol. `--stdio` is required, so that another transport can be added.                                                    |
+| `byoa version`                       | Prints the version.                                                                                                                    |
+
+- Agent names: `codex`, `claude-code`, `grok`, `antigravity` and `opencode`.
+- Flags of every command: `--agent-path <agent>=<path>` selects an executable, and `--log-level` sets the log level. The default is `info` for `serve` and `warn` for the other commands.
+- Flags of `run`: `--agent` (default `codex`), `--dir` (default: the current directory), `--model`, `--session`, `--auto-approve` and `--no-color`. The variable `NO_COLOR` has the same effect as `--no-color`.
+- Flags of `serve`: `--allow-dir <path>` (repeated) and `--allow-auto-approve`. Without `--allow-dir`, no run can start.
+- `byoa run` asks for each permission request in the terminal. When stdin is not a terminal or holds the prompt, it rejects the request.
+- Exit codes: 0 success, 1 failure, 2 wrong arguments, 130 interrupted.
+- The command removes control characters from agent text before it prints the text.
+
+### Search for a program
+
+- The order is: the path of `--agent-path`, `PATH`, and the known installation directories. A selected path that does not work gives "not installed" and never another program. A match in the current directory is ignored.
+- `byoa` runs `<program> --version` once for each executable. A file with another path, size or modification time is another executable. An unknown version does not block the agent.
+- The minimum version of an agent is the oldest version that passed the [live checks](#build-and-test).
+- The `PATH` of an agent process gets the directory of the executable and the known installation directories, because an agent from npm needs `node`.
+
+### Drivers
+
+A driver implements `agent.Driver`. It gets a checked `RunRequest` and reports to a `Sink`. `Execution` owns the event numbers, the permission request IDs, automatic approval, the size limits and the state `RUN_OUTCOME_REJECTED`, so all drivers behave the same.
+
+A run with `PERMISSION_MODE_AUTO_APPROVE` works in one of two ways. Codex gets its own mode without requests. The other agents stay in their asking mode, and `Execution` selects the first `ALLOW_ONCE` option, or else the first `ALLOW_ALWAYS` option, of each request. The deny rules of the user stay active in this way.
+
+| Agent       | Process                      | `PERMISSION_MODE_ASK`                                                                  |
+| ----------- | ---------------------------- | -------------------------------------------------------------------------------------- |
+| Codex       | One for all sessions         | Approval policy `untrusted` with the sandbox `workspace-write` and the reviewer `user` |
+| Claude Code | One for each run             | `--permission-mode default --permission-prompt-tool stdio`                             |
+| Grok        | One for all sessions         | `--permission-mode default`, and `yoloMode: false` for each session                    |
+| Antigravity | One for all sessions         | The session mode `default`                                                             |
+| OpenCode    | One for each permission mode | The rule `ask` for all actions except reads and searches                               |
+
+- The [process rules of the protocol](protos-byoa-contract.md#agent-processes) apply to the shared processes.
+- Codex: an approval request of a subagent belongs to the run that started the subagent. When the driver does not know the subagent, because an earlier process started it, the request belongs to the active run if there is only one.
+- Codex and ACP agents keep the model of the last run in a session. For a resumed run without a model, the driver finds the default model and selects it. ACP reports the default model only in a session, so the first such run in a process can create an empty session.
+- Claude Code finds a session only in the working directory where it started. Another directory gives `ERROR_CODE_NOT_FOUND`.
+- Claude Code: "allow always" adds the suggested rule only to the process of the run. `byoa` never changes a settings file of the user.
+- Claude Code: the tool `AskUserQuestion` is off, because the protocol has no message for a question. Codex questions and MCP forms get an empty answer or a rejection for the same reason.
+- Grok runs a fixed list of commands without a request, for example `ls`, `git status`, `mkdir` and `touch`.
+- OpenCode permits every action by default, so its asking mode needs rules in an environment variable. OpenCode 1 reads `OPENCODE_PERMISSION`, and OpenCode 2 reads `OPENCODE_CONFIG_CONTENT`. The rules have priority over the general rules of the user, so an action that the user denied there becomes a request. The rules that the user gave to one OpenCode agent stay active. For another major version, a run with `PERMISSION_MODE_ASK` fails with `ERROR_CODE_AGENT_INCOMPATIBLE`, because byoa does not know how to make it ask.
+- The ACP driver offers no file system and no terminal to the agent.
+- Only Codex and Claude Code report `ERROR_CODE_USAGE_LIMIT_REACHED`. The other agents do not separate this case, and the run ends with `ERROR_CODE_AGENT_FAILED`.
+- OpenCode always reports `LOGIN_STATE_LOGGED_IN`, because it has models that need no login.
+
+### Login
+
+- `byoa` runs the login of the vendor: `account/login/start` of `codex app-server`, `grok login --device-auth` and `agy login`. A cancellation stops the login of the vendor.
+- `byoa` has no login for Claude Code. See [Agents](project-byoa.md#agents).
+
+### Slow and lost clients
+
+- `serve` reads its input and writes its output independently. A client that does not read its answers cannot hide the end of stdin.
+- After the end of stdin or a signal, `serve` waits at most 15 seconds for its requests and 2 seconds for the last output.
+- When stdout has no reader anymore, `serve` stops its agents and exits.
+
+## Storage
+
+`byoa` stores nothing. The agents store their sessions, credentials and settings in their own directories.
+
+## Security
+
+- The arguments of `serve` are the policy. `serve` resolves symbolic links of `--allow-dir` and of each working directory, compares the results and gives the resolved path to the agent.
+- A session ID and a model name must match a fixed character set and cannot start with `-`, because they become arguments of an agent.
+- The stderr of an agent is discarded, because it can hold prompts and paths.
+- Error messages never hold text from an agent.
+- `byoa` starts only programs from the search above. It passes its own environment to them.
+- The working directory is not a sandbox. An agent also loads the configuration of the project in this directory, for example hooks. The host application permits only directories that the user trusts.
+
+## Logging
+
+`log/slog` writes JSON lines to stderr. The [logging rules of the protocol](protos-byoa-contract.md#logging) apply. The stable events are `request_started`, `request_completed`, `request_failed`, `client_connected`, `agent_process_started`, `agent_process_ended` (with `reason` and `exit_code`), `agent_version_unknown`, `agent_line_ignored`, `server_stopping` and `output_failed`.
+
+## Build and Test
+
+- `go test -race ./oss/byoa/...` runs all tests. The test binaries act as fake agents, so the tests need no installed agent, login or network.
+- Before a change of a driver or of a minimum version, check the real agent through `byoa serve --stdio`: a rejected, a permitted and an automatic action, a cancellation, a continued session, an unknown session and an unknown model. Record the agent versions in the pull request. CI does not do this check, because it needs the login of a user.
+
+## Dependencies and Integrations
+
+- `github.com/delinoio/mono/internal/procgroup` and `internal/semver`, `google.golang.org/protobuf` and the [protocol bindings](protos-byoa-contract.md).
+- The programs `codex`, `claude`, `grok`, `agy` and `opencode`.
+- [Codex app-server](https://learn.chatgpt.com/docs/app-server), [Claude Code headless mode](https://code.claude.com/docs/en/headless) and the [Agent Client Protocol](https://agentclientprotocol.com).
+
+## Change Triggers
+
+- Update the [project index](project-byoa.md) when an agent, a login or the security boundary changes.
+- Update the [protocol contract](protos-byoa-contract.md) in the same change as a message.
+- Update `oss/byoa/README.md` when a command, a flag or a minimum version changes.
+
+## References
+
+- [project-byoa.md](project-byoa.md)
+- [protos-byoa-contract.md](protos-byoa-contract.md)
+- [Repository defaults](repository-defaults.md)
+- [Domain contract template](domain-template.md)
