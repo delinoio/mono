@@ -322,24 +322,27 @@ func TestBlockedClientDoesNotKeepTheServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	synctest.Test(t, func(t *testing.T) {
-		writer := blockedWriter{released: make(chan struct{})}
-		defer close(writer.released)
-		// A run, more answers than the output queue holds, and the end of the input.
-		input := `{"id":"h","hello":{"protocolVersion":{"major":1}}}` + "\n" + startRun("1", directory, "ASK", "wait", "") + "\n" +
-			strings.Repeat("x\n", outputQueue+inputQueue/2)
-		d := &driver{}
-		started := time.Now()
-		if err := Serve(t.Context(), Options{
-			Drivers: []agent.Driver{d}, Policy: policy, Log: slog.New(slog.DiscardHandler),
-			Input: strings.NewReader(input), Output: writer,
-		}); err != nil {
-			t.Fatal(err)
-		}
-		if elapsed := time.Since(started); elapsed > time.Minute || !d.closed.Load() {
-			t.Fatalf("stopped after %v, closed = %v", elapsed, d.closed.Load())
-		}
-	})
+	// A run, more answers than the output queue holds, and the end of the input.
+	// The second number also fills the input queue.
+	for _, lines := range []int{outputQueue + inputQueue/2, 2 * (outputQueue + inputQueue)} {
+		synctest.Test(t, func(t *testing.T) {
+			writer := blockedWriter{released: make(chan struct{})}
+			defer close(writer.released)
+			input := `{"id":"h","hello":{"protocolVersion":{"major":1}}}` + "\n" + startRun("1", directory, "ASK", "wait", "") + "\n" +
+				strings.Repeat("x\n", lines)
+			d := &driver{}
+			started := time.Now()
+			if err := Serve(t.Context(), Options{
+				Drivers: []agent.Driver{d}, Policy: policy, Log: slog.New(slog.DiscardHandler),
+				Input: strings.NewReader(input), Output: writer,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if elapsed := time.Since(started); elapsed > time.Minute || !d.closed.Load() {
+				t.Fatalf("%d lines: stopped after %v, closed = %v", lines, elapsed, d.closed.Load())
+			}
+		})
+	}
 }
 
 func TestNewPolicyRejectsInvalidDirectories(t *testing.T) {

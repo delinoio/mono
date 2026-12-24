@@ -25,8 +25,13 @@ const (
 	ProtocolMinor = 0
 )
 
-// inputQueue is the number of lines that wait for their handler.
-const inputQueue = 256
+const (
+	// inputQueue is the number of lines that wait for their handler.
+	inputQueue = 256
+	// inputTimeout is the time that a full input queue can wait for a client
+	// that does not read its answers.
+	inputTimeout = 30 * time.Second
+)
 
 // maximumLine is the largest line of the protocol without its line feed.
 const maximumLine = 4 << 20
@@ -130,15 +135,22 @@ type inputLine struct {
 
 // read reads the input to its end. Another goroutine handles the lines in
 // their order, so that a client that does not read its answers cannot hide the
-// end of the input.
+// end of the input. When such a client also fills the queue, read gives up.
 func (s *server) read() error {
 	defer close(s.lines)
 	reader := bufio.NewReaderSize(s.Input, 64<<10)
 	for {
 		text, tooLong, err := readLine(reader)
 		if tooLong || len(text) > 0 {
+			full := time.NewTimer(inputTimeout)
 			select {
 			case s.lines <- inputLine{text: text, tooLong: tooLong}:
+				full.Stop()
+			case <-full.C:
+				// The end of the input can be behind this line, so the server
+				// must not wait any longer.
+				s.Log.Error("input_blocked")
+				return nil
 			case <-s.ctx.Done():
 				return nil
 			}
