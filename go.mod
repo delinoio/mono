@@ -12,7 +12,14 @@ require (
 	github.com/coder/websocket v1.8.17
 	github.com/containers/gvisor-tap-vsock v0.9.1
 	github.com/coreos/go-oidc/v3 v3.22.0
-	github.com/fsnotify/fsnotify v1.10.1
+	// Workaround: keep fsnotify below v1.10. Its kqueue backend (macOS) can close
+	// a watched file descriptor twice when a watch is closed while a delete or
+	// rename event is processed, so the second close hits an unrelated file
+	// that reused the descriptor number (for example the bridge event log).
+	// Scope: the inbox and credential file watchers of cmds/sandcrew-bridge.
+	// Remove the pin once an fsnotify release contains the fix for
+	// https://github.com/fsnotify/fsnotify/issues/788.
+	github.com/fsnotify/fsnotify v1.9.0
 	github.com/getsentry/sentry-go v0.50.0
 	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/google/uuid v1.6.0
