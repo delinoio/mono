@@ -69,6 +69,15 @@ A driver converts the messages of one agent. It is a Go package below `oss/byoa/
 - An error message of a driver is a fixed text. It never has text of the agent.
 - The minimum version of an agent is a version whose messages were checked against the driver.
 
+#### OpenAI Codex
+
+- Command: `codex app-server`, one process for all sessions. Minimum version: 0.172.0.
+- Each turn has the approval policy `untrusted`, the reviewer `user` and the sandbox `workspace-write`, whatever the user configured. Codex then asks for each file change and for each command that it does not know as safe.
+- The permission requests of a subagent belong to the run that started it.
+- A continued session without a `model` gets the model of the configuration of the user, or the default of the model catalog.
+- Codex uses its form request also for the permission of an MCP tool call. The driver sends only this kind to the user.
+- When the user configured a model provider that needs no OpenAI login, the login state is `LOGIN_STATE_LOGGED_IN` with `ACCOUNT_KIND_OTHER`.
+
 ## Storage
 
 `byoa` stores nothing. The agents store their sessions, settings and credentials.
