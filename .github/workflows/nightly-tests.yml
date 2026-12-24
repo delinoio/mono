@@ -74,7 +74,19 @@ jobs:
           OWNSAND_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable
           SANDRUN_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable
           OWNSAND_E2E: "1"
-        run: bash scripts/ci/repeat-tests.sh go test -v -count=1 -shuffle=on ./...
+        # The default test binary timeout of 10 minutes is too short for the
+        # package `servers/ownsand-api/internal/api`. It has 767 top-level
+        # tests. Most of them wait for real time while they hold one of the 4
+        # parallel slots of the 4-CPU runner. The package takes about 220
+        # seconds alone in its `ci-go.yml` shard. Here, `./...` runs all
+        # packages at once, and the package took 330 to 520 seconds. In one
+        # batch, all 5 rounds reached the 10 minute limit although no test was
+        # stuck: each goroutine dump showed 715 to 763 of 767 tests finished,
+        # a different set of tests running for 4 seconds or less, and the
+        # others queued for a parallel slot. A real deadlock still fails the
+        # round after 20 minutes. Return to the default when the package takes
+        # less than 5 minutes under this load.
+        run: bash scripts/ci/repeat-tests.sh go test -v -count=1 -shuffle=on -timeout 20m ./...
   go-platforms:
     if: github.ref == 'refs/heads/main'
     strategy:
