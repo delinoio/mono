@@ -21,15 +21,15 @@ In public text, use the name "BYOA by Delino". Another open source project also 
 A `planned` path changes to an actual path in the change that creates it.
 
 - `protos/delino/byoa/`: the protocol schemas in `v1/`, the committed Go bindings and the npm package `@delino/byoa-protocol`.
-- `oss/byoa/`: the Go command, the public Go packages, the Rust crate `tauri-plugin-byoa` and the npm package `@delino/byoa-tauri`. The npm package `@delino/byoa-react` and the distribution tools are `planned` here.
+- `oss/byoa/`: the Go command, the public Go packages, the Rust crate `tauri-plugin-byoa` and the npm packages `@delino/byoa-tauri` and `@delino/byoa-react`. The distribution tools are `planned` here.
 
-| Component ID    | Artifact                | Kind        | Responsibility                                                                         | Status  |
-| --------------- | ----------------------- | ----------- | -------------------------------------------------------------------------------------- | ------- |
-| `byoa-protocol` | `@delino/byoa-protocol` | npm package | Message types and the `Transport` interface                                            | Draft   |
-| `byoa-command`  | `byoa`                  | Go command  | Find, log in to and run the agents; `login`, `status`, `run` and `serve --stdio`       | Draft   |
-| `byoa-tauri`    | `@delino/byoa-tauri`    | npm package | `Transport` through the Tauri plugin                                                   | Draft   |
-| `byoa-tauri-rs` | `tauri-plugin-byoa`     | Rust crate  | Find, start and stop the `byoa` command, and pass its messages between Rust and the UI | Draft   |
-| `byoa-react`    | `@delino/byoa-react`    | npm package | Hooks, unstyled components and optional default styles                                 | Planned |
+| Component ID    | Artifact                | Kind        | Responsibility                                                                         | Status |
+| --------------- | ----------------------- | ----------- | -------------------------------------------------------------------------------------- | ------ |
+| `byoa-protocol` | `@delino/byoa-protocol` | npm package | Message types and the `Transport` interface                                            | Draft  |
+| `byoa-command`  | `byoa`                  | Go command  | Find, log in to and run the agents; `login`, `status`, `run` and `serve --stdio`       | Draft  |
+| `byoa-tauri`    | `@delino/byoa-tauri`    | npm package | `Transport` through the Tauri plugin                                                   | Draft  |
+| `byoa-tauri-rs` | `tauri-plugin-byoa`     | Rust crate  | Find, start and stop the `byoa` command, and pass its messages between Rust and the UI | Draft  |
+| `byoa-react`    | `@delino/byoa-react`    | npm package | Hooks, unstyled components and optional default styles                                 | Draft  |
 
 All components use Apache-2.0.
 
@@ -38,8 +38,7 @@ All components use Apache-2.0.
 - [protos-byoa-contract.md](protos-byoa-contract.md): the protocol between a client and `byoa serve --stdio`.
 - [cmds-byoa-foundation.md](cmds-byoa-foundation.md): the command `byoa`, the Go packages and the drivers.
 - [crates-tauri-plugin-byoa-foundation.md](crates-tauri-plugin-byoa-foundation.md): the Rust crate and the npm package for Tauri.
-
-The change that adds the first runtime code of the React package also adds its domain contract. Until then, the invariants below record the decisions.
+- [packages-byoa-react-foundation.md](packages-byoa-react-foundation.md): the hooks, components and styles for React.
 
 ## Cross-Domain Invariants
 
@@ -95,11 +94,7 @@ The change that adds the first runtime code of the React package also adds its d
 
 ### React package
 
-The package has three layers, and an application can use any of them:
-
-1. Hooks: `useAgents()`, `useLogin()` and `useRun()` give state and actions with plain TypeScript values.
-2. Unstyled components, for example `Agent.Root`, `Agent.Status`, `Login.Trigger`, `Login.DeviceCode`, `Setup.InstallGuide`, `Run.Output`, `Run.Permission` and `Run.Cancel`. Each element accepts `className` and `render` and has a `data-state` attribute. The components own the behavior and the accessibility.
-3. Default styles in the optional file `@delino/byoa-react/styles.css`, with CSS variables.
+The package has hooks, unstyled components, the assembled components `AgentSetup` and `RunView`, and optional default styles. An application can use any of these layers. The [React contract](packages-byoa-react-foundation.md) defines them.
 
 - The package has no dialog, select or toast. The application puts the components in its own dialog.
 - The default text is English. The `messages` property of the provider replaces it.

@@ -15,6 +15,7 @@ packages:
   - oss/gateway/console
   - oss/gateway/proto
   - oss/byoa/tauri
+  - oss/byoa/react
 
 patchedDependencies:
   "@logto/browser@3.1.2": patches/@logto__browser@3.1.2.patch

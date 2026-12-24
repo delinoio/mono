@@ -1,0 +1,442 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
+/* The optional default styles. All rules are in one cascade layer, so any
+   unlayered rule of the application overrides them. */
+@layer byoa {
+  /* Contrast (WCAG 2.1): text at least 4.5:1 and control borders, focus rings
+     and state indicators at least 3:1 on the surface, in both schemes. The
+     colors are the measured pairs of packages/delino-ui/src/styles.css. */
+  .byoa {
+    /* "light dark" follows the system. Set "light" or "dark" to select one. */
+    color-scheme: var(--byoa-color-scheme, light dark);
+
+    --_text: var(--byoa-color-text, light-dark(#191f28, #f9fafb));
+    --_muted: var(--byoa-color-text-muted, light-dark(#4e5968, #b0b8c1));
+    --_surface: var(--byoa-color-surface, light-dark(#ffffff, #1e1e24));
+    --_line: var(--byoa-color-line, light-dark(#e5e8eb, #2e2e38));
+    --_border: var(--byoa-color-border, light-dark(#8b95a1, #6b7684));
+    --_neutral: var(--byoa-color-neutral, light-dark(#f2f4f6, #2c2c35));
+    --_neutral-hover: var(
+      --byoa-color-neutral-hover,
+      light-dark(#e5e8eb, #3c3c47)
+    );
+    --_accent: var(--byoa-color-accent, #1b64da);
+    --_accent-hover: var(--byoa-color-accent-hover, #1957c2);
+    --_on-accent: var(--byoa-color-on-accent, #ffffff);
+    --_accent-graphic: var(
+      --byoa-color-accent-graphic,
+      light-dark(#1b64da, #4593fc)
+    );
+    --_selected: var(--byoa-color-selected, light-dark(#e8f1fe, #1a2b4a));
+    --_success: var(--byoa-color-success, light-dark(#0a733f, #5cd697));
+    --_warning: var(--byoa-color-warning, light-dark(#945200, #f5b856));
+    --_danger: var(--byoa-color-danger, #d22030);
+    --_danger-hover: var(--byoa-color-danger-hover, #b81c2b);
+    --_danger-text: var(--byoa-color-danger-text, light-dark(#d22030, #ff6b78));
+    --_mono: var(
+      --byoa-font-mono,
+      ui-monospace,
+      "SF Mono",
+      "Cascadia Code",
+      Menlo,
+      Consolas,
+      monospace
+    );
+
+    box-sizing: border-box;
+    border: 1px solid var(--_line);
+    border-radius: var(--byoa-radius, 12px);
+    background: var(--_surface);
+    color: var(--_text);
+    font-family: var(--byoa-font, inherit);
+    font-size: 14px;
+    line-height: 1.5;
+  }
+
+  .byoa *,
+  .byoa *::before {
+    box-sizing: border-box;
+  }
+
+  .byoa :is(h2, p) {
+    margin: 0;
+  }
+
+  .byoa :focus-visible,
+  .byoa:focus-visible {
+    outline: 2px solid var(--_accent-graphic);
+    outline-offset: 2px;
+  }
+
+  .byoa-title {
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .byoa-hint,
+  .byoa-status,
+  .byoa-empty {
+    color: var(--_muted);
+    font-size: 13px;
+  }
+
+  .byoa-error {
+    color: var(--_danger-text);
+    font-size: 13px;
+  }
+
+  /* Buttons */
+  .byoa-button {
+    flex: none;
+    min-height: 32px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: 8px;
+    background: var(--_neutral);
+    color: var(--_text);
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .byoa-button:hover {
+    background: var(--_neutral-hover);
+  }
+
+  .byoa-button:is([data-variant="primary"], [data-kind="allow-once"]) {
+    background: var(--_accent);
+    color: var(--_on-accent);
+  }
+
+  .byoa-button:is([data-variant="primary"], [data-kind="allow-once"]):hover {
+    background: var(--_accent-hover);
+  }
+
+  .byoa-button[data-variant="danger"] {
+    background: var(--_danger);
+    color: #ffffff;
+  }
+
+  .byoa-button[data-variant="danger"]:hover {
+    background: var(--_danger-hover);
+  }
+
+  .byoa-button:is(
+    [data-variant="quiet"],
+    [data-kind="reject-once"],
+    [data-kind="reject-always"]
+  ) {
+    background: none;
+    color: var(--_muted);
+    font-weight: 500;
+  }
+
+  .byoa-button:is(
+      [data-variant="quiet"],
+      [data-kind="reject-once"],
+      [data-kind="reject-always"]
+    ):hover {
+    color: var(--_text);
+  }
+
+  .byoa-button:is(:disabled, [aria-disabled="true"]) {
+    opacity: 0.6;
+    cursor: default;
+  }
+
+  .byoa-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  /* A command that the user copies. It scrolls inside its box. */
+  .byoa-command {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 8px 0 10px;
+    padding: 4px;
+    border: 1px solid var(--_line);
+    border-radius: 8px;
+  }
+
+  .byoa-command code {
+    flex: 1;
+    min-width: 0;
+    padding: 4px 6px;
+    overflow-x: auto;
+    font-family: var(--_mono);
+    font-size: 12.5px;
+    white-space: nowrap;
+  }
+
+  /* AgentSetup */
+  .byoa-setup {
+    overflow: hidden;
+  }
+
+  .byoa-problem {
+    padding: 16px;
+  }
+
+  .byoa-problem .byoa-button[data-variant="primary"] {
+    margin-top: 12px;
+  }
+
+  .byoa-problem .byoa-command + .byoa-button {
+    margin-top: 0;
+  }
+
+  .byoa-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 8px 8px 16px;
+  }
+
+  .byoa-empty {
+    padding: 4px 16px 16px;
+  }
+
+  .byoa-agent {
+    border-top: 1px solid var(--_line);
+    outline-offset: -2px;
+  }
+
+  .byoa .byoa-agent:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .byoa-agent[data-selected][data-state="ready"] {
+    background: var(--_selected);
+  }
+
+  .byoa-agent-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-right: 16px;
+  }
+
+  .byoa-agent-row > .byoa-button[data-variant="quiet"] {
+    margin-right: -8px;
+  }
+
+  .byoa-agent-label {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    padding: 10px 0 10px 16px;
+  }
+
+  .byoa-agent[data-state="ready"] .byoa-agent-label {
+    cursor: pointer;
+  }
+
+  .byoa-agent-text {
+    display: grid;
+    min-width: 0;
+  }
+
+  .byoa-name {
+    font-weight: 600;
+  }
+
+  .byoa-status {
+    overflow-wrap: anywhere;
+  }
+
+  .byoa-radio {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    appearance: none;
+    border: 1.5px solid var(--_border);
+    border-radius: 50%;
+    background: var(--_surface);
+    cursor: inherit;
+  }
+
+  .byoa-radio:checked {
+    border: 5px solid var(--_accent-graphic);
+  }
+
+  .byoa-radio:disabled {
+    border-style: dashed;
+    opacity: 0.5;
+  }
+
+  /* Windows high contrast replaces the colors, so draw the native control. */
+  @media (forced-colors: active) {
+    .byoa-radio {
+      appearance: auto;
+    }
+  }
+
+  .byoa-details {
+    padding: 0 16px 14px 42px;
+  }
+
+  .byoa-details .byoa-hint {
+    margin-bottom: 8px;
+  }
+
+  .byoa-code {
+    display: block;
+    margin-bottom: 4px;
+    font-family: var(--_mono);
+    font-size: 28px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+    user-select: all;
+  }
+
+  /* RunView */
+  .byoa-run-content {
+    display: grid;
+    gap: 12px;
+    padding: 14px 16px;
+    border-bottom: 1px solid var(--_line);
+  }
+
+  .byoa-output {
+    display: grid;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .byoa-output:empty {
+    display: none;
+  }
+
+  .byoa-output > *,
+  .byoa-run-content > * {
+    min-width: 0;
+  }
+
+  .byoa-message {
+    max-width: 72ch;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+
+  .byoa-reasoning {
+    color: var(--_muted);
+    font-size: 13px;
+  }
+
+  .byoa-reasoning summary {
+    width: fit-content;
+    cursor: pointer;
+  }
+
+  .byoa-reasoning .byoa-message {
+    margin-top: 4px;
+  }
+
+  .byoa-tool {
+    padding-left: 12px;
+    border-left: 2px solid var(--_line);
+  }
+
+  .byoa-tool-title {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+
+  .byoa-tool-title > :first-child {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .byoa-tool-status {
+    flex: none;
+    color: var(--_muted);
+    font-size: 13px;
+  }
+
+  .byoa :is(.byoa-tool-title code, .byoa-path, .byoa-action) {
+    font-family: var(--_mono);
+    font-size: 12.5px;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+  }
+
+  .byoa-path {
+    display: block;
+    margin-top: 6px;
+    color: var(--_muted);
+  }
+
+  .byoa-pre {
+    max-height: 240px;
+    margin: 6px 0 0;
+    overflow: auto;
+    font-family: var(--_mono);
+    font-size: 12px;
+    line-height: 1.55;
+  }
+
+  /* The sign at the start of a line gives the same information as the color. */
+  .byoa-pre [data-line="added"] {
+    color: var(--_success);
+  }
+
+  .byoa-pre [data-line="removed"] {
+    color: var(--_danger-text);
+  }
+
+  .byoa-pre [data-line="position"] {
+    color: var(--_muted);
+  }
+
+  .byoa-permission {
+    padding: 12px;
+    border: 1px solid var(--_warning);
+    border-radius: 10px;
+  }
+
+  .byoa-action {
+    display: block;
+    margin: 6px 0;
+    padding: 8px 10px;
+    border-radius: 6px;
+    background: var(--_neutral);
+  }
+
+  .byoa-permission .byoa-actions {
+    margin-top: 10px;
+  }
+
+  .byoa-run-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    min-height: 48px;
+    padding: 8px 16px;
+  }
+
+  .byoa-run-status {
+    font-size: 13px;
+  }
+
+  .byoa-run:is(
+      [data-state="failed"],
+      [data-state="cancelled"],
+      [data-state="limit-reached"]
+    )
+    .byoa-run-status {
+    font-size: 14px;
+    font-weight: 600;
+  }
+}

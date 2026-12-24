@@ -1,0 +1,478 @@
+// SPDX-License-Identifier: Apache-2.0
+import { TransportCloseReason } from "@delino/byoa-protocol/transport";
+import { Agent, LoginMethod } from "@delino/byoa-protocol/v1/agent_pb";
+import {
+  PermissionMode,
+  PermissionOptionKind,
+  RunOutcome,
+  ToolCallStatus,
+  ToolKind,
+} from "@delino/byoa-protocol/v1/run_pb";
+import {
+  type ClientMessage,
+  ErrorCode,
+} from "@delino/byoa-protocol/v1/wire_pb";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { afterEach, describe, expect, rs, test } from "@rstest/core";
+import { type ReactNode, StrictMode } from "react";
+import {
+  AgentSetup,
+  ByoaProvider,
+  type ByoaProviderProps,
+  Platform,
+  type RunRequest,
+  RunView,
+  useRun,
+} from "./index.ts";
+import { FakeByoa, loggedOutAgent, readyAgent } from "./testing/fake-byoa.ts";
+
+afterEach(cleanup);
+
+function show(
+  byoa: FakeByoa,
+  children: ReactNode,
+  props: Partial<ByoaProviderProps> = {},
+) {
+  return render(
+    <StrictMode>
+      <ByoaProvider transport={byoa} platform={Platform.MacOS} {...props}>
+        {children}
+      </ByoaProvider>
+    </StrictMode>,
+  );
+}
+
+/** Waits for the row of an agent. */
+async function row(name: string) {
+  const radio = await screen.findByRole("radio", { name });
+  const element = radio.closest<HTMLElement>(".byoa-agent");
+  if (!element) throw new Error("no row");
+  return within(element);
+}
+
+const lastRequest = (
+  byoa: FakeByoa,
+  name: ClientMessage["request"]["case"],
+) => {
+  const message = byoa.requests.findLast(
+    ({ request }) => request.case === name,
+  );
+  if (!message) throw new Error(`no ${name} request`);
+  return message;
+};
+
+describe("AgentSetup", () => {
+  test("selects only a ready agent", async () => {
+    const onValueChange = rs.fn();
+    show(new FakeByoa(), <AgentSetup onValueChange={onValueChange} />);
+    const codex = await row("Codex");
+    codex.getByText("Plus plan, dana@example.com");
+    fireEvent.click(codex.getByRole("radio"));
+    expect(onValueChange).toHaveBeenCalledWith(Agent.CODEX);
+    expect(codex.getByRole<HTMLInputElement>("radio").checked).toBe(true);
+    for (const name of ["Claude Code", "Grok", "Antigravity", "OpenCode"]) {
+      const radio = (await row(name)).getByRole<HTMLInputElement>("radio");
+      expect(radio.disabled).toBe(true);
+    }
+  });
+
+  test("shows the command for each step in a terminal", async () => {
+    show(new FakeByoa(), <AgentSetup />);
+    for (const [name, button, command] of [
+      ["OpenCode", "Set up", "curl -fsSL https://opencode.ai/install | bash"],
+      ["Antigravity", "Update", "agy update"],
+      ["Claude Code", "Log in", "claude auth login"],
+    ] as const) {
+      const agent = await row(name);
+      const toggle = agent.getByRole("button", { name: `${button}, ${name}` });
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      fireEvent.click(toggle);
+      agent.getByText(command);
+      fireEvent.click(agent.getByRole("button", { name: `Close, ${name}` }));
+      expect(agent.queryByText(command)).toBeNull();
+    }
+    expect(screen.getByText(/0\.9\.0 is too old/)).toBeTruthy();
+  });
+
+  test("copies a command", async () => {
+    const writeText = rs.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+    show(new FakeByoa(), <AgentSetup />, { platform: Platform.Windows });
+    const agent = await row("OpenCode");
+    fireEvent.click(agent.getByRole("button", { name: "Set up, OpenCode" }));
+    fireEvent.click(agent.getByRole("button", { name: "Copy" }));
+    expect(writeText).toHaveBeenCalledWith("npm install -g opencode-ai");
+    await agent.findByRole("button", { name: "Copied" });
+  });
+
+  test("completes a login with a code", async () => {
+    const byoa = new FakeByoa();
+    const openUrl = rs.fn();
+    show(byoa, <AgentSetup />, { openUrl });
+    const grok = await row("Grok");
+    fireEvent.click(grok.getByRole("button", { name: "Log in, Grok" }));
+    await grok.findByText("Starting the login");
+    const { id, request } = lastRequest(byoa, "login");
+    expect(request.value).toMatchObject({
+      agent: Agent.GROK,
+      method: LoginMethod.DEVICE_CODE,
+    });
+    const progress = (verificationUrl: string) =>
+      act(() =>
+        byoa.answer(id, {
+          case: "loginProgress",
+          value: {
+            step: {
+              case: "deviceCode",
+              value: { verificationUrl, userCode: "AB12-CD34" },
+            },
+          },
+        }),
+      );
+    progress("javascript:alert(1)");
+    grok.getByText("AB12-CD34");
+    fireEvent.click(grok.getByRole("button", { name: "Open login page" }));
+    expect(openUrl).not.toHaveBeenCalled();
+    progress("https://example.com/device");
+    fireEvent.click(grok.getByRole("button", { name: "Open login page" }));
+    expect(openUrl).toHaveBeenCalledWith("https://example.com/device");
+
+    act(() =>
+      byoa.answer(id, {
+        case: "login",
+        value: { status: readyAgent(Agent.GROK) },
+      }),
+    );
+    await grok.findByText("Subscription");
+    expect(grok.queryByText("AB12-CD34")).toBeNull();
+  });
+
+  test("cancels a login without an error and keeps the focus in the row", async () => {
+    const byoa = new FakeByoa();
+    show(byoa, <AgentSetup />);
+    const grok = await row("Grok");
+    fireEvent.click(grok.getByRole("button", { name: "Log in, Grok" }));
+    const cancel = await grok.findByRole("button", { name: "Cancel, Grok" });
+    cancel.focus();
+    fireEvent.click(cancel);
+    await grok.findByRole("button", { name: "Log in, Grok" });
+    expect(grok.queryByRole("alert")).toBeNull();
+    expect(document.activeElement?.className).toBe("byoa-agent");
+  });
+
+  test("shows why a login failed", async () => {
+    const byoa = new FakeByoa();
+    byoa.onRequest = ({ id }) => byoa.fail(id, ErrorCode.LOGIN_FAILED);
+    show(byoa, <AgentSetup />);
+    const grok = await row("Grok");
+    fireEvent.click(grok.getByRole("button", { name: "Log in, Grok" }));
+    const alert = await grok.findByRole("alert");
+    expect(alert.textContent).toBe(
+      "Grok did not complete the login. Try again.",
+    );
+  });
+
+  test("logs out only after a confirmation", async () => {
+    const byoa = new FakeByoa();
+    byoa.onRequest = ({ id }) =>
+      byoa.answer(id, {
+        case: "logout",
+        value: { status: loggedOutAgent(Agent.CODEX) },
+      });
+    show(byoa, <AgentSetup defaultValue={Agent.CODEX} />);
+    const codex = await row("Codex");
+    fireEvent.click(codex.getByRole("button", { name: "Log out, Codex" }));
+    codex.getByText(/also logs you out of Codex in your terminal/);
+    expect(byoa.requests.some(({ request }) => request.case === "logout")).toBe(
+      false,
+    );
+    fireEvent.click(codex.getByRole("button", { name: "Log out" }));
+    await codex.findByText("Not logged in");
+    expect(codex.getByRole<HTMLInputElement>("radio").checked).toBe(false);
+  });
+
+  test("explains a problem of the command and recovers", async () => {
+    const byoa = new FakeByoa();
+    byoa.failure = TransportCloseReason.CommandNotFound;
+    show(byoa, <AgentSetup />, { installCommand: "install byoa" });
+    await screen.findByText("BYOA is not installed");
+    screen.getByText("install byoa");
+    byoa.failure = undefined;
+    byoa.protocolSupported = false;
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    await screen.findByText("BYOA needs an update");
+    byoa.protocolSupported = true;
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    await row("Codex");
+    act(() => byoa.end(TransportCloseReason.UnexpectedExit));
+    await screen.findByText("BYOA stopped");
+    fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+    await row("Codex");
+  });
+
+  test("replaces the text", async () => {
+    show(new FakeByoa(), <AgentSetup />, {
+      messages: {
+        setupTitle: "에이전트 선택",
+        agentStatus: ({ state }) => state,
+      },
+    });
+    await screen.findByRole("radiogroup", { name: "에이전트 선택" });
+    screen.getByText("not-installed");
+  });
+});
+
+const request: RunRequest = {
+  agent: Agent.CODEX,
+  prompt: "Fix it",
+  workingDirectory: "/work",
+};
+
+function RunExample({ request }: { request: RunRequest }) {
+  const run = useRun();
+  return (
+    <>
+      <button type="button" onClick={() => run.start(request)}>
+        Start
+      </button>
+      <RunView run={run} />
+    </>
+  );
+}
+
+async function startRun(byoa: FakeByoa, value = request) {
+  const view = show(byoa, <RunExample request={value} />);
+  await waitFor(() => lastRequest(byoa, "listAgents"));
+  fireEvent.click(screen.getByRole("button", { name: "Start" }));
+  await waitFor(() => lastRequest(byoa, "startRun"));
+  const { id } = lastRequest(byoa, "startRun");
+  act(() =>
+    byoa.event(id, { case: "started", value: { sessionId: "s", model: "m" } }),
+  );
+  return { id, ...view };
+}
+
+const status = () => screen.getByRole("status").textContent;
+
+describe("RunView", () => {
+  test("shows the output as text", async () => {
+    const byoa = new FakeByoa();
+    const { id, container } = await startRun(byoa);
+    expect(lastRequest(byoa, "startRun").request.value).toMatchObject({
+      permissionMode: PermissionMode.ASK,
+      prompt: "Fix it",
+      sessionId: "",
+    });
+    act(() => {
+      byoa.event(id, {
+        case: "messageChunk",
+        value: { textId: "1", text: "<b>Hel" },
+      });
+      byoa.event(id, {
+        case: "toolCall",
+        value: {
+          toolCallId: "t",
+          title: "Edit",
+          kind: ToolKind.EDIT,
+          status: ToolCallStatus.IN_PROGRESS,
+          paths: ["/work/src/a.ts", "/workshop/b.ts"],
+        },
+      });
+      byoa.event(id, {
+        case: "messageChunk",
+        value: { textId: "1", text: "lo</b>" },
+      });
+      byoa.event(id, {
+        case: "toolCall",
+        value: {
+          toolCallId: "t",
+          title: "Edit",
+          kind: ToolKind.EDIT,
+          status: ToolCallStatus.COMPLETED,
+          paths: ["/work/src/a.ts", "/workshop/b.ts"],
+          diffs: [
+            { path: "/work/src/a.ts", unifiedDiff: "@@ -1 +1 @@\n-a\n+b\n" },
+          ],
+        },
+      });
+    });
+    screen.getByText("<b>Hello</b>");
+    screen.getByText("src/a.ts, /workshop/b.ts");
+    screen.getByText("Done");
+    expect(container.querySelector('[data-line="added"]')?.textContent).toBe(
+      "+b\n",
+    );
+    expect(status()).toBe("Codex is working");
+    act(() =>
+      byoa.answer(id, {
+        case: "run",
+        value: { outcome: RunOutcome.COMPLETED },
+      }),
+    );
+    await waitFor(() => expect(status()).toBe("Finished"));
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+  });
+
+  test("answers a permission request with an option of the agent", async () => {
+    const byoa = new FakeByoa();
+    const { id, container } = await startRun(byoa);
+    act(() =>
+      byoa.event(id, {
+        case: "permissionRequest",
+        value: {
+          permissionRequestId: "7",
+          toolCall: {
+            toolCallId: "t",
+            kind: ToolKind.EXECUTE,
+            command: "rm a",
+          },
+          reason: "It is old",
+          options: [
+            {
+              optionId: "yes",
+              label: "Yes, once",
+              kind: PermissionOptionKind.ALLOW_ONCE,
+            },
+            {
+              optionId: "no",
+              label: "No",
+              kind: PermissionOptionKind.REJECT_ONCE,
+            },
+          ],
+        },
+      }),
+    );
+    const group = within(
+      screen.getByRole("group", { name: "Codex wants to run a command" }),
+    );
+    group.getByText("rm a");
+    group.getByText("It is old");
+    expect(status()).toBe("Waiting for your answer");
+    // A new request does not take the focus.
+    expect(document.activeElement).not.toBe(
+      group.getByRole("button", { name: "Yes, once" }),
+    );
+    const option = group.getByRole("button", { name: "Yes, once" });
+    option.focus();
+    fireEvent.click(option);
+    await waitFor(() => expect(screen.queryByRole("group")).toBeNull());
+    expect(lastRequest(byoa, "answerPermission").request.value).toMatchObject({
+      runId: id,
+      permissionRequestId: "7",
+      optionId: "yes",
+    });
+    expect(document.activeElement).toBe(container.querySelector(".byoa-run"));
+  });
+
+  test("stops a run", async () => {
+    const byoa = new FakeByoa();
+    const { id } = await startRun(byoa);
+    act(() =>
+      byoa.event(id, {
+        case: "toolCall",
+        value: {
+          toolCallId: "t",
+          title: "x",
+          status: ToolCallStatus.IN_PROGRESS,
+        },
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(status()).toBe("You stopped this run"));
+    expect(lastRequest(byoa, "cancel").request.value).toMatchObject({
+      targetId: id,
+    });
+    screen.getByText("Failed");
+  });
+
+  test("cancels the run of an unmounted component", async () => {
+    const byoa = new FakeByoa();
+    const { id, rerender } = await startRun(byoa);
+    rerender(
+      <StrictMode>
+        <ByoaProvider transport={byoa} platform={Platform.MacOS} />
+      </StrictMode>,
+    );
+    await waitFor(() =>
+      expect(lastRequest(byoa, "cancel").request.value).toMatchObject({
+        targetId: id,
+      }),
+    );
+  });
+
+  test("explains how a run ended", async () => {
+    for (const [end, title, detail] of [
+      [
+        (byoa: FakeByoa, id: string) =>
+          byoa.answer(id, {
+            case: "run",
+            value: { outcome: RunOutcome.REJECTED },
+          }),
+        "Codex stopped after you rejected an action",
+        undefined,
+      ],
+      [
+        (byoa: FakeByoa, id: string) =>
+          byoa.fail(
+            id,
+            ErrorCode.USAGE_LIMIT_REACHED,
+            new Date(Date.now() + 60_000),
+          ),
+        "Your Codex plan has no usage left",
+        /You can run it again after/,
+      ],
+      [
+        (byoa: FakeByoa, id: string) => byoa.fail(id, ErrorCode.LOGIN_REQUIRED),
+        "The run failed",
+        /Log in to Codex/,
+      ],
+      [
+        (byoa: FakeByoa) => byoa.end(TransportCloseReason.UnexpectedExit),
+        "The run failed",
+        /BYOA stopped before the run ended/,
+      ],
+    ] as const) {
+      const byoa = new FakeByoa();
+      const { id } = await startRun(byoa);
+      act(() => end(byoa, id));
+      await waitFor(() => expect(status()).toBe(title));
+      if (detail) screen.getByText(detail);
+      cleanup();
+    }
+  });
+
+  test("opens the connection again for a new run", async () => {
+    const byoa = new FakeByoa();
+    await startRun(byoa);
+    act(() => byoa.end(TransportCloseReason.UnexpectedExit));
+    await waitFor(() => expect(status()).toBe("The run failed"));
+    const before = byoa.requests.length;
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    await waitFor(() =>
+      expect(
+        byoa.requests.slice(before).map(({ request }) => request.case),
+      ).toEqual(["hello", "startRun"]),
+    );
+  });
+
+  test("cancels a run that did not reach byoa yet", async () => {
+    const byoa = new FakeByoa();
+    await startRun(byoa);
+    act(() => byoa.end(TransportCloseReason.UnexpectedExit));
+    await waitFor(() => expect(status()).toBe("The run failed"));
+    fireEvent.click(screen.getByRole("button", { name: "Start" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(status()).toBe("You stopped this run"));
+  });
+});
