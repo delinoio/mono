@@ -224,6 +224,10 @@ export class ByoaClient {
       }
       throw error;
     }
+    // The connection can end after the answer and before this line.
+    if (generation !== this.#generation) {
+      throw new ByoaError(undefined, "the byoa connection ended");
+    }
     this.#update({ connection: ConnectionStatus.Connected });
   }
 
