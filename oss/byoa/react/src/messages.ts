@@ -152,7 +152,7 @@ export const defaultMessages: Messages = {
 
   reasoning: "Reasoning",
   output: "Output",
-  truncated: "The output was too long and is not complete.",
+  truncated: "This was too long and is not complete.",
   toolAction: (kind) => {
     switch (kind) {
       case ToolKind.READ:

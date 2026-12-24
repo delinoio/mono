@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
+import type { MessageInitShape } from "@bufbuild/protobuf";
 import { TransportCloseReason } from "@delino/byoa-protocol/transport";
 import { Agent, LoginMethod } from "@delino/byoa-protocol/v1/agent_pb";
 import {
   PermissionMode,
   PermissionOptionKind,
   RunOutcome,
+  type ToolCallSchema,
   ToolCallStatus,
   ToolKind,
 } from "@delino/byoa-protocol/v1/run_pb";
@@ -373,6 +375,52 @@ describe("RunView", () => {
       optionId: "yes",
     });
     expect(document.activeElement).toBe(container.querySelector(".byoa-run"));
+  });
+
+  test("shows the complete action of a permission request", async () => {
+    const byoa = new FakeByoa();
+    const { id } = await startRun(byoa);
+    const ask = (
+      permissionRequestId: string,
+      toolCall: MessageInitShape<typeof ToolCallSchema>,
+    ) => {
+      act(() =>
+        byoa.event(id, {
+          case: "permissionRequest",
+          value: {
+            permissionRequestId,
+            toolCall,
+            options: [{ optionId: "no", label: `No ${permissionRequestId}` }],
+          },
+        }),
+      );
+      const button = screen.getByRole("button", {
+        name: `No ${permissionRequestId}`,
+      });
+      const card = button.closest<HTMLElement>('[role="group"]');
+      if (!card) throw new Error("no card");
+      return [...card.querySelectorAll("code, .byoa-hint")].map(
+        (element) => element.textContent,
+      );
+    };
+    const paths = ["/work/a", "/work/ab"];
+    // The title has only a part of the paths.
+    expect(
+      ask("1", { title: "Delete ab", kind: ToolKind.OTHER, paths }),
+    ).toEqual(["Delete ab", "a", "ab"]);
+    // The command stays visible for an action that only reads.
+    expect(
+      ask("2", { command: "cat a", kind: ToolKind.READ, paths: ["/work/a"] }),
+    ).toEqual(["cat a", "a"]);
+    expect(ask("3", { kind: ToolKind.EDIT, paths })).toEqual(["a, ab"]);
+    expect(
+      ask("4", {
+        title: "Patch",
+        kind: ToolKind.OTHER,
+        diffs: [{ path: "/work/c", unifiedDiff: "+x" }],
+        truncated: true,
+      }),
+    ).toEqual(["Patch", "c", "This was too long and is not complete."]);
   });
 
   test("stops a run", async () => {

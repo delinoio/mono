@@ -123,14 +123,35 @@ function Changes({ call }: { call: ToolCallView }) {
   ));
 }
 
+/** Shows everything that the user needs for the decision. */
 function PermissionCard({ permission }: { permission: PermissionView }) {
-  const title = Run.useToolTitle(permission.call);
+  const { call } = permission;
+  const messages = useMessages();
+  const { request } = Run.useCurrentRun();
+  const toolTitle = Run.useToolTitle(call);
+  // A command that only reads has the paths as its title.
+  const title = call.command || toolTitle;
+  // `Changes` shows the path of each diff only when there are several.
+  const paths = call.diffs.length === 1 ? [call.diffs[0].path] : [];
+  const directory = request?.workingDirectory ?? "";
+  const otherPaths = new Set(
+    [...call.paths, ...paths].map((path) => Run.relativePath(path, directory)),
+  );
+  // Compare complete texts, because a path can be a part of another path.
+  if (title === [...otherPaths].join(", ")) otherPaths.clear();
+  otherPaths.delete(title);
   return (
     <Run.Permission permission={permission} className="byoa-permission">
       <Run.PermissionTitle className="byoa-name" />
       {permission.reason && <p className="byoa-hint">{permission.reason}</p>}
       <code className="byoa-action">{title}</code>
-      <Changes call={permission.call} />
+      {[...otherPaths].map((path) => (
+        <code key={path} className="byoa-path">
+          {path}
+        </code>
+      ))}
+      <Changes call={call} />
+      {call.truncated && <p className="byoa-hint">{messages.truncated}</p>}
       <div className="byoa-actions">
         {permission.options.map((option) => (
           <Run.PermissionOption

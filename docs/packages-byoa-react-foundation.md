@@ -52,6 +52,7 @@ An application can use any of the layers and combine them.
 - The application continues a conversation with the `sessionId` of the earlier run. It owns the prompt field and the list of the conversations.
 - `RunStatus` separates each end of a run: `Completed`, `Refused`, `LimitReached`, `Rejected`, `Cancelled` and `Failed`. `error` is set only for `Failed`.
 - `RunView` shows the text, the reasoning in a closed section, the tool calls with their diffs and output, the open permission requests, the status and the control to stop.
+- A permission request shows the command or the title, all paths, the diffs and the reason. It also says when the action was shortened.
 - The options of a permission request come from the agent. An answered or withdrawn request disappears.
 - Paths in the working directory are relative.
 
