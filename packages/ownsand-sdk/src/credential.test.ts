@@ -18,6 +18,10 @@ import {
   CreateSandboxRequestSchema,
   SandboxService,
 } from "@delino/ownsand-protos/v1/sandbox_pb";
+import {
+  OwnSandConfigError as RootOwnSandConfigError,
+  OwnSandCredentialError as RootOwnSandCredentialError,
+} from "./index.ts";
 import { API_KEY, ORG, SANDBOX, setup } from "./testing/harness.ts";
 
 const HOUR = 3_600_000;
@@ -129,6 +133,27 @@ describe("a failing access token callback (local credential failure)", () => {
       expect(h.api.calls).toHaveLength(0);
       expect(h.clock.now() - started).toBeLessThan(1000);
     });
+  });
+
+  test("exposes the credential error at the package root with the same class identity", async () => {
+    expect(RootOwnSandCredentialError).toBe(OwnSandCredentialError);
+    expect(RootOwnSandConfigError).toBe(OwnSandConfigError);
+    expect(RootOwnSandCredentialError.prototype).toBeInstanceOf(
+      RootOwnSandConfigError,
+    );
+    const { h, client } = tokenSetup(
+      failing(() => Promise.reject(new Error("token source unavailable")))
+        .callback,
+    );
+    const error: any = await h.clock
+      .run(client.sandbox(SANDBOX).get())
+      .catch((e) => e);
+    expect(error).toBeInstanceOf(ConnectError);
+    expect(error.cause).toBeInstanceOf(RootOwnSandCredentialError);
+    // Control: an unrelated configuration error is not a credential error.
+    const config = new RootOwnSandConfigError("origin must not be empty");
+    expect(config).toBeInstanceOf(RootOwnSandConfigError);
+    expect(config).not.toBeInstanceOf(RootOwnSandCredentialError);
   });
 
   test("keeps the empty-token error an OwnSandConfigError", () => {

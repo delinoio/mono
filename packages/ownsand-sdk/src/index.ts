@@ -23,6 +23,7 @@ export {
   InvalidFrameError,
   isBillingError,
   OwnSandConfigError,
+  OwnSandCredentialError,
   OwnSandError,
   OwnSandHandleClosedError,
   OwnSandValidationError,
