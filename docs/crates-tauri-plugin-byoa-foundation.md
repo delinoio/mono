@@ -34,7 +34,7 @@ tauri::Builder::default().plugin(tauri_plugin_byoa::init(|app| {
 - `Policy::new()` permits no run. `allow_directory`, `allow_auto_approve`, `command_path` and `agent_path` extend it. They become the [arguments of `byoa serve`](cmds-byoa-foundation.md#commands).
 - The search for `byoa` has this order: `command_path`, `PATH`, and the known installation directories. A selected path has no fallback. A relative `PATH` entry is ignored.
 - Each connection has its own `byoa` process and belongs to the webview that opened it. Another webview cannot use it.
-- A connection closes when its webview loads another page, when its window is destroyed and when the application exits. The plugin closes the stdin of `byoa`, which then [stops the agents](protos-byoa-contract.md#agent-processes). After 30 seconds the plugin kills `byoa`. After an application exit, the plugin cannot do that, and the [limit of `byoa serve` itself](cmds-byoa-foundation.md#slow-and-lost-clients) applies.
+- A connection closes when its webview loads another page, when its window is destroyed and when the application exits. This also applies while the connection opens. The plugin closes the stdin of `byoa`, which then [stops the agents](protos-byoa-contract.md#agent-processes). After 30 seconds the plugin kills `byoa`. After an application exit, the plugin cannot do that, and the [limit of `byoa serve` itself](cmds-byoa-foundation.md#slow-and-lost-clients) applies.
 - The plugin has the commands `connect`, `send` and `close`. The permission set `byoa:default` permits them.
 - The plugin passes each line without a change. It rejects a line with a line feed or a carriage return, because it would become two messages.
 

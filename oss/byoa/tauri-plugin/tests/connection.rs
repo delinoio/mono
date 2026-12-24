@@ -26,8 +26,9 @@ fn main() {
     passes_lines_in_order_and_closes();
     reports_an_unexpected_exit();
     separates_owners();
+    does_not_start_for_an_ended_webview();
     reports_a_missing_command();
-    println!("test result: ok. 4 passed");
+    println!("test result: ok. 5 passed");
 }
 
 fn fake_byoa(arguments: &[String]) -> ! {
@@ -58,7 +59,7 @@ fn owner(webview: &str) -> Owner {
 fn connect(connections: &Connections, webview: &str) -> (u32, Receiver<Event>) {
     let (sender, receiver) = mpsc::channel();
     let id = connections
-        .connect(owner(webview), &policy(), move |event| {
+        .connect(owner(webview), policy, move |event| {
             let _ = sender.send(event);
         })
         .unwrap();
@@ -133,8 +134,25 @@ fn separates_owners() {
     assert_eq!(next(&second_events), closed(CloseReason::Closed));
 }
 
+/// The page can reload while the application still finds its policy.
+fn does_not_start_for_an_ended_webview() {
+    let connections = Connections::default();
+    for close in [
+        (|c| c.close_webview("main")) as fn(&Connections),
+        |c| c.close_window("window"),
+        Connections::close_all,
+    ] {
+        let late_policy = || {
+            close(&connections);
+            policy()
+        };
+        let result = connections.connect(owner("main"), late_policy, |_| {});
+        assert_eq!(result, Err(CloseReason::Closed));
+    }
+}
+
 fn reports_a_missing_command() {
     let policy = Policy::new().command_path(PathBuf::from("/missing/byoa"));
-    let result = Connections::default().connect(owner("main"), &policy, |_| {});
+    let result = Connections::default().connect(owner("main"), || policy, |_| {});
     assert_eq!(result, Err(CloseReason::CommandNotFound));
 }

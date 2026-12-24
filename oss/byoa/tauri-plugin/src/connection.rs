@@ -86,36 +86,34 @@ impl State {
 
 impl Connections {
     /// Starts `byoa` for a webview. `emit` gets the events in their order.
+    ///
+    /// The connection belongs to the webview from the start of this call, also
+    /// while `policy` runs. When the webview ends in this time, the call
+    /// returns [`CloseReason::Closed`], or the new process stops at once.
     pub fn connect(
         &self,
         owner: Owner,
-        policy: &Policy,
+        policy: impl FnOnce() -> Policy,
         emit: impl Fn(Event) + Send + 'static,
     ) -> Result<u32, CloseReason> {
-        let Some(program) = find::command(policy.command.as_deref()) else {
-            tracing::info!("byoa_command_not_found");
-            return Err(CloseReason::CommandNotFound);
-        };
-        let mut child = spawn(&program, policy).map_err(|error| {
-            tracing::error!(kind = ?error.kind(), "byoa_start_failed");
-            CloseReason::StartFailed
-        })?;
-        let (Some(stdin), Some(stdout), Some(stderr)) =
-            (child.stdin.take(), child.stdout.take(), child.stderr.take())
-        else {
-            return Err(CloseReason::StartFailed);
-        };
-        let id = self.0.next.fetch_add(1, Ordering::Relaxed);
-        tracing::info!(connection = id, pid = child.id(), "byoa_started");
-
         let (lines, receiver) = mpsc::channel();
         let closing = Arc::new(AtomicBool::new(false));
+        let id = self.0.next.fetch_add(1, Ordering::Relaxed);
         let connection = Connection {
             owner,
             lines,
             closing: Arc::clone(&closing),
         };
         self.0.open().insert(id, connection);
+        let mut child = start(&policy(), &closing).inspect_err(|_| {
+            self.0.open().remove(&id);
+        })?;
+        let (Some(stdin), Some(stdout), Some(stderr)) =
+            (child.stdin.take(), child.stdout.take(), child.stderr.take())
+        else {
+            unreachable!("the process starts with three pipes");
+        };
+        tracing::info!(connection = id, pid = child.id(), "byoa_started");
 
         thread::spawn(move || write_lines(stdin, &receiver));
         // The log of byoa has no prompt, path or credential.
@@ -204,6 +202,20 @@ fn close(connection: Option<Connection>) {
         // The writer thread closes stdin when the sender is dropped.
         connection.closing.store(true, Ordering::Release);
     }
+}
+
+fn start(policy: &Policy, closing: &AtomicBool) -> Result<Child, CloseReason> {
+    let Some(program) = find::command(policy.command.as_deref()) else {
+        tracing::info!("byoa_command_not_found");
+        return Err(CloseReason::CommandNotFound);
+    };
+    if closing.load(Ordering::Acquire) {
+        return Err(CloseReason::Closed);
+    }
+    spawn(&program, policy).map_err(|error| {
+        tracing::error!(kind = ?error.kind(), "byoa_start_failed");
+        CloseReason::StartFailed
+    })
 }
 
 fn spawn(program: &Path, policy: &Policy) -> std::io::Result<Child> {

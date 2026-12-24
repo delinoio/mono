@@ -78,15 +78,18 @@ async fn connect<R: Runtime>(
     policy: State<'_, PolicySource<R>>,
     events: Channel<Event>,
 ) -> Result<u32, CloseReason> {
-    let policy = (policy.0)(&app);
     let owner = Owner {
         webview: webview.label().to_owned(),
         window: webview.window().label().to_owned(),
     };
-    connections.connect(owner, &policy, move |event| {
-        // A closed webview ends the connection through its own event.
-        let _ = events.send(event);
-    })
+    connections.connect(
+        owner,
+        || (policy.0)(&app),
+        move |event| {
+            // A closed webview ends the connection through its own event.
+            let _ = events.send(event);
+        },
+    )
 }
 
 #[tauri::command]
