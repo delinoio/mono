@@ -67,10 +67,11 @@ Protocol Buffers `proto3`. The generation tools and their versions are the same 
 - One `start_run` request is one turn of the agent. Its `id` is the run ID. To continue the conversation, start another run with the `session_id` of `RunStarted`.
 - `RunEvent.sequence` starts at 1 and has no gaps. `started` is the first event of a run that reached the agent.
 - `message_chunk` and `reasoning_chunk` hold parts of a text. Chunks with the same `text_id` belong together, in their sequence order. `tool_call` always holds the complete state.
-- `byoa` runs the agent in its asking mode for both permission modes. The mode of the run decides who answers.
+- `byoa` runs the agent in its asking mode for both permission modes. The mode of the run decides who answers. OpenCode is an exception: with `PERMISSION_MODE_AUTO_APPROVE`, it uses the permission rules of the user without a change.
 - With `PERMISSION_MODE_AUTO_APPROVE`, `byoa` answers each request with the option of the kind `PERMISSION_OPTION_KIND_ALLOW_ONCE` and sends no `permission_request`. It rejects a request without such an option.
 - With `PERMISSION_MODE_ASK`, each `permission_request` waits for one `answer_permission`. `permission_resolved` follows after an answer and also when the request closes for another reason. An answer to a closed request, or with an unknown option, gives `ERROR_CODE_NOT_FOUND`.
 - A question of the agent that is not a permission request, for example a form, has no event. `byoa` declines it in both modes, and the agent continues without an answer.
+- When the user rejects an action, the agent can continue or end its turn. In both cases, the run ends without an `Error`.
 - `PERMISSION_MODE_UNSPECIFIED` in `start_run` gives `ERROR_CODE_INVALID_REQUEST`, so that an unknown mode never approves an action.
 - `working_directory` must be an absolute path of an existing directory. `byoa` resolves symbolic links before it compares the path with the permitted directories.
 
@@ -80,7 +81,7 @@ These rules apply to an agent whose program can serve many sessions in one proce
 
 Scope:
 
-- Each `byoa serve` process has at most one process for each agent. The first request that needs the agent starts it, and all sessions, runs and logins of that agent share it. Runs of different sessions can be active at the same time.
+- Each `byoa serve` process has at most one process for each agent. OpenCode has at most one for each permission mode, because its permission rules belong to the process. The first request that needs the agent starts it, and all sessions, runs and logins of that agent share it. Runs of different sessions can be active at the same time.
 - Two `byoa` processes never share an agent process, because each host application sets its own policy. `byoa run` starts its own agent process and stops it when the run ends.
 
 Runs:

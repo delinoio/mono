@@ -78,6 +78,29 @@ A driver converts the messages of one agent. It is a Go package below `oss/byoa/
 - Codex uses its form request also for the permission of an MCP tool call. The driver sends only this kind to the user.
 - When the user configured a model provider that needs no OpenAI login, the login state is `LOGIN_STATE_LOGGED_IN` with `ACCOUNT_KIND_OTHER`.
 
+#### Agent Client Protocol
+
+One driver covers the agents with an ACP server in their command. It starts one process for all sessions. It offers the agent no file system and no terminal, and it closes a session in the agent after each run. The agent keeps the session on the disk.
+
+- The driver sends only options with a known kind to the user.
+- Some agents end the turn as cancelled when the user rejects an action. The run then ends with `RUN_OUTCOME_COMPLETED`.
+- The JSON-RPC error `-32000` means a missing login, and `-32003` means a usage limit.
+
+Grok Build:
+
+- Command: `grok agent --no-leader stdio`. Minimum version: 1.0.45. Version 2, which replaces the Cursor CLI, works in the same way.
+- Grok Build can start a session in a mode that approves actions, from its own configuration or from the settings of Claude Code. The driver turns this mode off for each session before the prompt, with the fields `yoloMode` and `autoMode` and with the notification `_x.ai/yolo_mode_changed`.
+- Grok Build never asks for reads, for its list of read-only shell commands, and for `mkdir` and `touch`.
+- The login, the logout and the account use the `_x.ai/auth/` methods of Grok Build. The login opens the page of the vendor, and Grok Build can also open it itself.
+
+OpenCode:
+
+- Command: `opencode acp`. Minimum version: 2.6.7.
+- OpenCode allows every action by default. For a run with `PERMISSION_MODE_ASK`, the driver adds rules through `OPENCODE_CONFIG_CONTENT` that ask for edits, shell commands, web access, access outside the working directory and tools of MCP servers. OpenCode applies them after the configuration of the project.
+- The rules would also replace a denial of the user. Thus a run with `PERMISSION_MODE_AUTO_APPROVE` uses a second process without them, and the denials of the user stay active.
+- A rule that the user set for an agent other than `build` wins over the added rules.
+- The user logs in with `opencode auth login`.
+
 ## Storage
 
 `byoa` stores nothing. The agents store their sessions, settings and credentials.
