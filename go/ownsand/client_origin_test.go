@@ -3,6 +3,7 @@
 package ownsand
 
 import (
+	"errors"
 	"strings"
 	"testing"
 )
@@ -18,6 +19,33 @@ func TestNewRejectsPortWithoutHostname(t *testing.T) {
 			t.Fatalf("base URL %q returned a client with an error", bad)
 		}
 		if want := "ownsand: invalid base URL: want an http or https origin"; err.Error() != want {
+			t.Fatalf("base URL %q: error %q, want %q", bad, err, want)
+		}
+		if strings.Contains(err.Error(), bad) {
+			t.Fatalf("error echoes the base URL: %v", err)
+		}
+	}
+}
+
+func TestNewRejectsEmptyExplicitPort(t *testing.T) {
+	t.Parallel()
+	const want = "ownsand: invalid base URL: want an http or https origin"
+	for _, bad := range []string{
+		"http://example.test:",
+		"https://example.test:",
+		"http://127.0.0.1:",
+		"http://[::1]:",
+		"https://[::1]:",
+		"http://example.test:/",
+	} {
+		c, err := New(Options{BaseURL: bad, APIKey: "osk_x", LookupEnv: envOf(nil)})
+		if c != nil || err == nil {
+			t.Fatalf("base URL %q: client is nil = %t, error = %v, want a nil client and an error", bad, c == nil, err)
+		}
+		if !errors.Is(err, ErrInvalidBaseURL) {
+			t.Fatalf("base URL %q: error %v does not wrap ErrInvalidBaseURL", bad, err)
+		}
+		if err.Error() != want {
 			t.Fatalf("base URL %q: error %q, want %q", bad, err, want)
 		}
 		if strings.Contains(err.Error(), bad) {

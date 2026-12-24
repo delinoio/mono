@@ -182,7 +182,10 @@ func New(opts Options) (*Client, error) {
 	origin, err := url.Parse(base)
 	// Hostname drops the port, so "http://:18300" has a nonempty Host but no
 	// hostname.
-	if err != nil || origin.Hostname() == "" || (origin.Scheme != "https" && origin.Scheme != "http") {
+	// Port returns "" for an authority that ends in a colon, such as
+	// "http://example.test:" or "http://[::1]:", so check the host suffix to
+	// reject the empty explicit port before the port check below.
+	if err != nil || origin.Hostname() == "" || strings.HasSuffix(origin.Host, ":") || (origin.Scheme != "https" && origin.Scheme != "http") {
 		return nil, fmt.Errorf("%w: want an http or https origin", ErrInvalidBaseURL)
 	}
 	// url.Parse drops an empty fragment and records a bare "?" only as
