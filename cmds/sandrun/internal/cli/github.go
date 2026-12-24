@@ -36,8 +36,12 @@ func (a *app) githubInstallURL(ctx context.Context, name string, args []string) 
 	if _, err := fmt.Fprintln(a.env.Stdout, res.Msg.GetUrl()); err != nil {
 		return err
 	}
-	fmt.Fprintln(a.env.Stderr, githubInstallBrowserSignIn)
-	fmt.Fprintf(a.env.Stderr, "Open the URL before %s. The SandRun console completes the link.\n", ts(res.Msg.GetExpireTime()))
+	if _, err := fmt.Fprintln(a.env.Stderr, githubInstallBrowserSignIn); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(a.env.Stderr, "Open the URL before %s. The SandRun console completes the link.\n", ts(res.Msg.GetExpireTime())); err != nil {
+		return err
+	}
 	return nil
 }
 
