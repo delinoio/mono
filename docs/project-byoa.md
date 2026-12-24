@@ -8,7 +8,7 @@ Problem: each application that runs a coding agent must find the installation, s
 
 BYOA is not an agent harness. It has no agent loop, no tools and no model calls. It does not include a complete chat UI.
 
-The first version supports OpenAI Codex in Tauri desktop applications: installation check, login, run, permission requests and cancellation.
+The first version supports OpenAI Codex, Claude Code, Grok Build, Google Antigravity CLI and OpenCode in Tauri desktop applications: installation check, login, run, permission requests and cancellation.
 
 ## Project ID
 
@@ -67,12 +67,20 @@ The change that adds the first runtime code of the command, the Tauri plugin or 
 
 ### Agents
 
-- `byoa` has one driver for each agent and converts the vendor events to the protocol events. A client never gets a vendor message.
-- OpenAI Codex: the driver starts the installed `codex app-server` and uses its account and conversation methods.
-- Claude Code: not in the first version. It needs both of these results first:
-  - Policy: Anthropic [does not permit](https://code.claude.com/docs/en/legal-and-compliance) third-party developers to offer Claude.ai login in their applications or to route requests through the plan credentials of their users. It permits a user to log in to the unmodified Claude Code program. Confirm with Anthropic that the BYOA use is permitted.
-  - Technology: verify that the installed `claude` command can send permission requests to `byoa` and get the answers.
-- An Agent Client Protocol driver is a candidate for SandCrew. Desktop applications do not use it, because the current adapters need Node.js.
+- `byoa` converts the vendor events to the protocol events. A client never gets a vendor message. The supported agents are:
+
+| `Agent`             | Program    | Integration                                                                        | Login that `byoa` starts                      |
+| ------------------- | ---------- | ---------------------------------------------------------------------------------- | --------------------------------------------- |
+| `AGENT_CODEX`       | `codex`    | `codex app-server`                                                                 | Browser and device code                       |
+| `AGENT_CLAUDE_CODE` | `claude`   | `claude --print` with JSON lines on stdin and stdout                               | None. The user logs in with `claude`          |
+| `AGENT_GROK`        | `grok`     | [Agent Client Protocol](https://agentclientprotocol.com) (ACP), `grok agent stdio` | Device code                                   |
+| `AGENT_ANTIGRAVITY` | `agy`      | ACP, `agy acp`                                                                     | Browser                                       |
+| `AGENT_OPENCODE`    | `opencode` | ACP, `opencode acp`                                                                | None. The user adds providers with `opencode` |
+
+- `byoa` starts only the unmodified program that the user installed. It never uses an adapter that needs its own installation, for example an ACP adapter that needs Node.js.
+- Claude Code: Anthropic [does not permit](https://code.claude.com/docs/en/legal-and-compliance) third-party developers to offer Claude.ai login in their applications, to route requests through the plan credentials of their users or to handle these credentials. It permits a user to log in to the unmodified Claude Code program. Thus `byoa` does not start, show or complete a Claude login. The UI shows the login command of Claude Code. The project owner decided to support Claude Code and to release it without a separate confirmation from Anthropic. A developer who ships an application that runs Claude Code must follow the terms of that page.
+- Use the names of the agents only as plain text to say which program runs. Do not use a vendor logo or a vendor name in a product, feature or package name.
+- Google Gemini CLI, GitHub Copilot CLI and other agents with ACP are candidates. An agent is added only after a run, a permission request, a cancellation and a continued session were tested with its real program.
 
 ### Process and security boundary
 

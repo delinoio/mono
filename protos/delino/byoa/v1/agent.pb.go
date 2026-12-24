@@ -33,6 +33,12 @@ const (
 	Agent_AGENT_CODEX Agent = 1
 	// Claude Code.
 	Agent_AGENT_CLAUDE_CODE Agent = 2
+	// Grok Build.
+	Agent_AGENT_GROK Agent = 3
+	// Google Antigravity CLI.
+	Agent_AGENT_ANTIGRAVITY Agent = 4
+	// OpenCode.
+	Agent_AGENT_OPENCODE Agent = 5
 )
 
 // Enum value maps for Agent.
@@ -41,11 +47,17 @@ var (
 		0: "AGENT_UNSPECIFIED",
 		1: "AGENT_CODEX",
 		2: "AGENT_CLAUDE_CODE",
+		3: "AGENT_GROK",
+		4: "AGENT_ANTIGRAVITY",
+		5: "AGENT_OPENCODE",
 	}
 	Agent_value = map[string]int32{
 		"AGENT_UNSPECIFIED": 0,
 		"AGENT_CODEX":       1,
 		"AGENT_CLAUDE_CODE": 2,
+		"AGENT_GROK":        3,
+		"AGENT_ANTIGRAVITY": 4,
+		"AGENT_OPENCODE":    5,
 	}
 )
 
@@ -744,7 +756,10 @@ type BrowserLogin struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The login page of the vendor. The client opens it or shows it to the user.
 	// It can hold one-time login values, so it is never logged.
-	Url           string `protobuf:"bytes,1,opt,name=url,proto3" json:"url,omitempty"`
+	Url string `protobuf:"bytes,1,opt,name=url,proto3" json:"url,omitempty"`
+	// The agent opened the page in the browser of this machine. The client then
+	// shows the URL only as a fallback and does not open it on its own.
+	OpenedByAgent bool `protobuf:"varint,2,opt,name=opened_by_agent,json=openedByAgent,proto3" json:"opened_by_agent,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -784,6 +799,13 @@ func (x *BrowserLogin) GetUrl() string {
 		return x.Url
 	}
 	return ""
+}
+
+func (x *BrowserLogin) GetOpenedByAgent() bool {
+	if x != nil {
+		return x.OpenedByAgent
+	}
+	return false
 }
 
 type DeviceCodeLogin struct {
@@ -1013,9 +1035,10 @@ const file_delino_byoa_v1_agent_proto_rawDesc = "" +
 	"\abrowser\x18\x01 \x01(\v2\x1c.delino.byoa.v1.BrowserLoginH\x00R\abrowser\x12B\n" +
 	"\vdevice_code\x18\x02 \x01(\v2\x1f.delino.byoa.v1.DeviceCodeLoginH\x00R\n" +
 	"deviceCodeB\x06\n" +
-	"\x04step\" \n" +
+	"\x04step\"H\n" +
 	"\fBrowserLogin\x12\x10\n" +
-	"\x03url\x18\x01 \x01(\tR\x03url\"\x96\x01\n" +
+	"\x03url\x18\x01 \x01(\tR\x03url\x12&\n" +
+	"\x0fopened_by_agent\x18\x02 \x01(\bR\ropenedByAgent\"\x96\x01\n" +
 	"\x0fDeviceCodeLogin\x12)\n" +
 	"\x10verification_url\x18\x01 \x01(\tR\x0fverificationUrl\x12\x1b\n" +
 	"\tuser_code\x18\x02 \x01(\tR\buserCode\x12;\n" +
@@ -1026,11 +1049,15 @@ const file_delino_byoa_v1_agent_proto_rawDesc = "" +
 	"\rLogoutRequest\x12+\n" +
 	"\x05agent\x18\x01 \x01(\x0e2\x15.delino.byoa.v1.AgentR\x05agent\"E\n" +
 	"\x0eLogoutResponse\x123\n" +
-	"\x06status\x18\x01 \x01(\v2\x1b.delino.byoa.v1.AgentStatusR\x06status*F\n" +
+	"\x06status\x18\x01 \x01(\v2\x1b.delino.byoa.v1.AgentStatusR\x06status*\x81\x01\n" +
 	"\x05Agent\x12\x15\n" +
 	"\x11AGENT_UNSPECIFIED\x10\x00\x12\x0f\n" +
 	"\vAGENT_CODEX\x10\x01\x12\x15\n" +
-	"\x11AGENT_CLAUDE_CODE\x10\x02*\x8b\x01\n" +
+	"\x11AGENT_CLAUDE_CODE\x10\x02\x12\x0e\n" +
+	"\n" +
+	"AGENT_GROK\x10\x03\x12\x15\n" +
+	"\x11AGENT_ANTIGRAVITY\x10\x04\x12\x12\n" +
+	"\x0eAGENT_OPENCODE\x10\x05*\x8b\x01\n" +
 	"\fInstallState\x12\x1d\n" +
 	"\x19INSTALL_STATE_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bINSTALL_STATE_NOT_INSTALLED\x10\x01\x12\x1e\n" +

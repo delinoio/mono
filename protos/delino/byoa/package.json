@@ -9,6 +9,12 @@
     "node": ">=24"
   },
   "exports": {
+    "./transport": {
+      "types": "./transport.ts",
+      "browser": "./transport.ts",
+      "node": "./dist/transport.js",
+      "default": "./transport.ts"
+    },
     "./v1/*": {
       "types": "./v1/*.ts",
       "browser": "./v1/*.ts",
@@ -32,6 +38,10 @@
   },
   "publishConfig": {
     "exports": {
+      "./transport": {
+        "types": "./dist/transport.d.ts",
+        "default": "./dist/transport.js"
+      },
       "./v1/*": {
         "types": "./dist/v1/*.d.ts",
         "default": "./dist/v1/*.js"

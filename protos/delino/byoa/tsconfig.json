@@ -17,5 +17,5 @@
     "noUnusedParameters": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["v1/*_pb.ts"]
+  "include": ["transport.ts", "v1/*_pb.ts"]
 }

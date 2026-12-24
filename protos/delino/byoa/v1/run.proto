@@ -59,6 +59,9 @@ enum RunOutcome {
   // The agent stopped at its own limit of tokens or steps. A usage limit of the
   // plan is ERROR_CODE_USAGE_LIMIT_REACHED instead.
   RUN_OUTCOME_LIMIT_REACHED = 3;
+  // The user rejected an action, and the agent ended its turn because of it.
+  // An agent can also continue after a rejection and end with another outcome.
+  RUN_OUTCOME_REJECTED = 4;
 }
 
 // Starts a run. byoa sends RunEvent messages and then one RunResponse or
