@@ -12,7 +12,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/delinoio/mono/oss/byoa/internal/fakeagent"
 	byoav1 "github.com/delinoio/mono/protos/delino/byoa/v1"
@@ -164,50 +166,165 @@ func TestRunStopsWhileItReadsThePrompt(t *testing.T) {
 	}
 }
 
-func TestClosedRequestDoesNotTakeTheNextAnswer(t *testing.T) {
-	input, terminal := io.Pipe()
-	answers := newAsker(input, io.Discard)
-	request := func(id string) *byoav1.PermissionRequest {
-		return &byoav1.PermissionRequest{PermissionRequestId: id, Options: []*byoav1.PermissionOption{{OptionId: "yes"}, {OptionId: "no"}}}
+// lockedBuffer is an output that a test reads while the terminal writes.
+type lockedBuffer struct {
+	mu   sync.Mutex
+	text strings.Builder
+}
+
+func (b *lockedBuffer) Write(data []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.text.Write(data)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.text.String()
+}
+
+// screen is a terminal whose stdout and stderr are one output.
+type screen struct {
+	*terminal
+	t       *testing.T
+	output  *lockedBuffer
+	answers chan string
+}
+
+func newScreen(t *testing.T, input io.Reader) *screen {
+	s := &screen{t: t, output: &lockedBuffer{}, answers: make(chan string, 8)}
+	s.terminal = newTerminal(&printer{app: &app{stdout: s.output, stderr: s.output}, agent: "Agent"}, input, s.output,
+		func(requestID, optionID string) {
+			s.answers <- requestID + "=" + optionID
+			s.resolve(requestID)
+		})
+	return s
+}
+
+func (s *screen) request(id string, options ...string) {
+	request := &byoav1.PermissionRequest{PermissionRequestId: id, ToolCall: &byoav1.ToolCall{Title: "action " + id}}
+	for _, option := range options {
+		request.Options = append(request.Options, &byoav1.PermissionOption{OptionId: option, Label: option})
 	}
-	got := make(chan string, 4)
-	// The first request closes before it can ask, also when a line waits.
-	answers.turn.Lock()
-	answers.ask(request("1"), func(option string) { got <- "first " + option })
-	answers.close("1")
-	early := "nonsense"
-	answers.kept = &early
-	answers.turn.Unlock()
-	answers.ask(request("2"), func(option string) { got <- "second " + option })
-	if _, err := io.WriteString(terminal, "2\n"); err != nil {
-		t.Fatal(err)
+	s.event(&byoav1.RunEvent{Event: &byoav1.RunEvent_PermissionRequest{PermissionRequest: request}})
+}
+
+func (s *screen) resolve(id string) {
+	s.event(&byoav1.RunEvent{Event: &byoav1.RunEvent_PermissionResolved{
+		PermissionResolved: &byoav1.PermissionResolved{PermissionRequestId: id},
+	}})
+}
+
+func (s *screen) message(text string) {
+	s.event(&byoav1.RunEvent{Event: &byoav1.RunEvent_MessageChunk{MessageChunk: &byoav1.TextChunk{TextId: text, Text: text}}})
+}
+
+// waitFor waits until the output ends with the text.
+func (s *screen) waitFor(text string) {
+	s.t.Helper()
+	for end := time.Now().Add(30 * time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
+		if strings.HasSuffix(s.output.String(), text) {
+			return
+		}
 	}
-	if answer := <-got; answer != "second no" {
+	s.t.Fatalf("output %q does not end with %q", s.output.String(), text)
+}
+
+func (s *screen) expect(want string) {
+	s.t.Helper()
+	if got := s.output.String(); got != want {
+		s.t.Errorf("output:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+const question = "Select an option: "
+
+func TestOverlappingRequestsKeepTheirDescriptions(t *testing.T) {
+	input, keyboard := io.Pipe()
+	defer keyboard.Close()
+	s := newScreen(t, input)
+	s.message("before")
+	s.request("1", "yes", "no")
+	s.waitFor(question)
+	// These events arrive while the first question is open.
+	s.message("between")
+	s.request("2", "yes", "no")
+	s.request("withdrawn", "yes")
+	s.resolve("withdrawn")
+	s.message("after")
+	first := "before\nAgent asks for permission: action 1\n  1) yes\n  2) no\n" + question
+	s.expect(first)
+	// An invalid line asks again.
+	_, _ = io.WriteString(keyboard, "nonsense\n")
+	first += question
+	s.waitFor(question + question)
+	_, _ = io.WriteString(keyboard, "1\n")
+	if answer := <-s.answers; answer != "1=yes" {
+		t.Errorf("first answer = %q", answer)
+	}
+	second := first + "between\nAgent asks for permission: action 2\n  1) yes\n  2) no\n" + question
+	s.waitFor("action 2\n  1) yes\n  2) no\n" + question)
+	s.expect(second)
+	_, _ = io.WriteString(keyboard, "2\n")
+	if answer := <-s.answers; answer != "2=no" {
+		t.Errorf("second answer = %q", answer)
+	}
+	s.end()
+	s.expect(second + "after\n")
+}
+
+func TestLineWithoutAQuestionAnswersNothing(t *testing.T) {
+	input, keyboard := io.Pipe()
+	s := newScreen(t, input)
+	s.request("1", "yes")
+	s.waitFor(question)
+	s.resolve("1")
+	s.waitFor("The request closed.\n")
+	// Wait until the question gets no more lines. The pipe returns from the
+	// second write after the reader handled the first line.
+	for open := true; open; {
+		s.mu.Lock()
+		open = s.lines != nil
+		s.mu.Unlock()
+	}
+	_, _ = io.WriteString(keyboard, "1\n")
+	_, _ = io.WriteString(keyboard, "\n")
+	s.request("2", "yes")
+	s.waitFor("action 2\n  1) yes\n" + question)
+	// The end of the input rejects the open question.
+	_ = keyboard.Close()
+	if answer := <-s.answers; answer != "2=" {
 		t.Errorf("answer = %q", answer)
 	}
-	answers.close("2")
-	_ = terminal.Close()
-	answers.ask(request("3"), func(option string) { got <- "third " + option })
-	if answer := <-got; answer != "third " {
-		t.Errorf("after the end of the input: %q", answer)
+	s.end()
+}
+
+func TestWithoutAnInputEachRequestIsDescribedAndRejected(t *testing.T) {
+	s := newScreen(t, nil)
+	s.request("1", "yes")
+	s.request("2", "yes")
+	for _, want := range []string{"1=", "2="} {
+		if answer := <-s.answers; answer != want {
+			t.Errorf("answer = %q, want %q", answer, want)
+		}
 	}
+	s.end()
+	const note = "Rejected, because the terminal cannot ask. Use --auto-approve to permit actions.\n"
+	s.expect("Agent asks for permission: action 1\n" + note + "Agent asks for permission: action 2\n" + note)
 }
 
 func TestAgentTextCannotControlTheTerminal(t *testing.T) {
 	// The labels and names come from the agent.
 	hostile := "Reject\x1b[2K\r\n  2) Allow\u009b1A"
 	const want = "Reject[2K   2) Allow1A"
-	var output bytes.Buffer
-	done := make(chan struct{})
-	newAsker(strings.NewReader("1\n"), &output).ask(&byoav1.PermissionRequest{
-		PermissionRequestId: "1", Options: []*byoav1.PermissionOption{{OptionId: "yes", Label: hostile}},
-	}, func(string) { close(done) })
-	<-done
-	if got := output.String(); got != "  1) "+want+"\nSelect an option: " {
-		t.Errorf("question = %q", got)
-	}
+	s := newScreen(t, strings.NewReader("1\n"))
+	s.request("1", hostile)
+	<-s.answers
+	s.end()
+	s.expect("Agent asks for permission: action 1\n  1) " + want + "\n" + question)
 
-	output.Reset()
+	var output bytes.Buffer
 	printer := &printer{app: &app{stdout: io.Discard, stderr: &output}, agent: "Agent"}
 	printer.event(&byoav1.RunEvent{Event: &byoav1.RunEvent_Started{Started: &byoav1.RunStarted{SessionId: hostile, Model: hostile}}})
 	printer.end()

@@ -3,7 +3,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -12,7 +11,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -263,29 +261,20 @@ func (a *app) runTurn(ctx context.Context, arguments []string) error {
 	}
 	defer driver.Close()
 
-	answers := newAsker(a.stdin, a.stderr)
-	printer := &printer{app: a, color: !a.noColor && isTerminal(os.Stderr), agent: agentLabel(driver.Agent())}
+	var input io.Reader
+	if canAsk {
+		input = a.stdin
+	}
 	var execution *agent.Execution
+	shown := newTerminal(
+		&printer{app: a, color: !a.noColor && isTerminal(os.Stderr), agent: agentLabel(driver.Agent())}, input, a.stderr,
+		func(requestID, optionID string) { _ = execution.Answer(requestID, optionID) },
+	)
 	execution = agent.NewExecution(driver, agent.RunRequest{
 		Prompt: prompt, Directory: path, AutoApprove: *autoApprove, SessionID: *sessionID, Model: *model,
-	}, func(event *byoav1.RunEvent) {
-		printer.event(event)
-		if resolved := event.GetPermissionResolved(); resolved != nil {
-			answers.close(resolved.GetPermissionRequestId())
-		}
-		if request := event.GetPermissionRequest(); request != nil {
-			answer := func(option string) { _ = execution.Answer(request.GetPermissionRequestId(), option) }
-			if canAsk {
-				answers.ask(request, answer)
-				return
-			}
-			printer.note("Rejected, because the terminal cannot ask. Use --auto-approve to permit actions.")
-			// emit must not call the Execution, so answer from another goroutine.
-			go answer(rejection(request))
-		}
-	})
+	}, shown.event)
 	outcome, err := execution.Run(ctx)
-	printer.end()
+	shown.end()
 	if err != nil {
 		return err
 	}
@@ -338,110 +327,6 @@ func rejection(request *byoav1.PermissionRequest) string {
 	return ""
 }
 
-// asker reads the answers of the user. One goroutine reads the input, so that a
-// request that closed without an answer does not take the next answer.
-type asker struct {
-	input  io.Reader
-	output io.Writer
-	// turn lets one request ask at a time.
-	turn  sync.Mutex
-	start func()
-	lines chan string
-	// kept is a line that arrived after its request closed. The next question
-	// gets it. turn protects it.
-	kept *string
-
-	mu     sync.Mutex
-	closed map[string]chan struct{}
-}
-
-func newAsker(input io.Reader, output io.Writer) *asker {
-	a := &asker{input: input, output: output, lines: make(chan string), closed: map[string]chan struct{}{}}
-	a.start = sync.OnceFunc(func() {
-		go func() {
-			defer close(a.lines)
-			scanner := bufio.NewScanner(a.input)
-			for scanner.Scan() {
-				a.lines <- scanner.Text()
-			}
-		}()
-	})
-	return a
-}
-
-// ask calls answer from another goroutine, unless close comes first.
-func (a *asker) ask(request *byoav1.PermissionRequest, answer func(optionID string)) {
-	closed := make(chan struct{})
-	a.mu.Lock()
-	a.closed[request.GetPermissionRequestId()] = closed
-	a.mu.Unlock()
-	go func() {
-		a.turn.Lock()
-		defer a.turn.Unlock()
-		if isClosed(closed) {
-			return
-		}
-		a.start()
-		for i, option := range request.GetOptions() {
-			fmt.Fprintf(a.output, "  %d) %s\n", i+1, printableLine(option.GetLabel()))
-		}
-		for {
-			fmt.Fprint(a.output, "Select an option: ")
-			line, open := a.next(closed)
-			if isClosed(closed) {
-				if open {
-					a.kept = &line
-				}
-				fmt.Fprintln(a.output, "\nThe request closed.")
-				return
-			}
-			if !open {
-				answer(rejection(request))
-				return
-			}
-			number, err := strconv.Atoi(strings.TrimSpace(line))
-			if err == nil && number >= 1 && number <= len(request.GetOptions()) {
-				answer(request.GetOptions()[number-1].GetOptionId())
-				return
-			}
-		}
-	}()
-}
-
-// next returns the next line. open is false after the end of the input or of
-// the request. The caller holds turn.
-func (a *asker) next(closed <-chan struct{}) (line string, open bool) {
-	if a.kept != nil {
-		line, a.kept = *a.kept, nil
-		return line, true
-	}
-	select {
-	case line, open = <-a.lines:
-		return line, open
-	case <-closed:
-		return "", false
-	}
-}
-
-func isClosed(channel <-chan struct{}) bool {
-	select {
-	case <-channel:
-		return true
-	default:
-		return false
-	}
-}
-
-// close ends the question for a request, also when it was answered.
-func (a *asker) close(requestID string) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if closed := a.closed[requestID]; closed != nil {
-		close(closed)
-		delete(a.closed, requestID)
-	}
-}
-
 // printer writes the answer to stdout and everything else to stderr.
 type printer struct {
 	app    *app
@@ -468,16 +353,18 @@ func (p *printer) event(event *byoav1.RunEvent) {
 		fmt.Fprint(p.app.stdout, printable(value.MessageChunk.GetText()))
 	case *byoav1.RunEvent_ToolCall:
 		p.toolCall(value.ToolCall)
-	case *byoav1.RunEvent_PermissionRequest:
-		p.breakText()
-		request := value.PermissionRequest
-		fmt.Fprintf(p.app.stderr, "%s asks for permission: %s\n", p.agent, printable(request.GetToolCall().GetTitle()))
-		if reason := request.GetReason(); reason != "" {
-			fmt.Fprintln(p.app.stderr, "Reason: "+printable(reason))
-		}
-		for _, diff := range request.GetToolCall().GetDiffs() {
-			fmt.Fprint(p.app.stderr, printable(diff.GetUnifiedDiff()))
-		}
+	}
+}
+
+// permission describes the action of a request.
+func (p *printer) permission(request *byoav1.PermissionRequest) {
+	p.breakText()
+	fmt.Fprintf(p.app.stderr, "%s asks for permission: %s\n", p.agent, printable(request.GetToolCall().GetTitle()))
+	if reason := request.GetReason(); reason != "" {
+		fmt.Fprintln(p.app.stderr, "Reason: "+printable(reason))
+	}
+	for _, diff := range request.GetToolCall().GetDiffs() {
+		fmt.Fprint(p.app.stderr, printable(diff.GetUnifiedDiff()))
 	}
 }
 
