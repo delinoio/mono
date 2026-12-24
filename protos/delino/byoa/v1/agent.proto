@@ -19,6 +19,10 @@ enum Agent {
   AGENT_CODEX = 1;
   // Claude Code.
   AGENT_CLAUDE_CODE = 2;
+  // Grok Build, which also replaces the Cursor CLI.
+  AGENT_GROK = 3;
+  // OpenCode.
+  AGENT_OPENCODE = 4;
 }
 
 // Whether byoa can use the agent installation.
@@ -39,6 +43,10 @@ enum LoginState {
   // byoa could not read the login state, for example because the agent is not
   // installed or did not answer.
   LOGIN_STATE_UNKNOWN = 3;
+  // The agent manages the logins of several model providers and does not report
+  // one login state. A run can start, and it ends with
+  // ERROR_CODE_LOGIN_REQUIRED when the selected provider needs a login.
+  LOGIN_STATE_MANAGED_BY_AGENT = 4;
 }
 
 // How the agent pays for model use.
@@ -103,7 +111,8 @@ message Account {
 message ListAgentsRequest {}
 
 message ListAgentsResponse {
-  // One entry for each agent that this byoa version supports.
+  // One entry for each agent that this byoa version supports and the host
+  // application enabled.
   repeated AgentStatus agents = 1;
 }
 

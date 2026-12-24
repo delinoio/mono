@@ -37,7 +37,8 @@ const (
 	// This byoa version does not support the protocol major version.
 	ErrorCode_ERROR_CODE_UNSUPPORTED_PROTOCOL ErrorCode = 4
 	// This byoa version or the agent does not support the agent, the login
-	// method or the requested feature.
+	// method or the requested feature, or the host application did not enable the
+	// agent.
 	ErrorCode_ERROR_CODE_UNSUPPORTED_FEATURE ErrorCode = 5
 	// The run, the permission request, the option or the session does not exist.
 	ErrorCode_ERROR_CODE_NOT_FOUND ErrorCode = 6

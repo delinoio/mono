@@ -24,15 +24,17 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// How byoa answers the permission requests of the agent.
+// How byoa answers the permission requests of the agent. byoa always runs the
+// agent in its asking mode, so the mode of one run never stays active in the
+// agent.
 type PermissionMode int32
 
 const (
 	PermissionMode_PERMISSION_MODE_UNSPECIFIED PermissionMode = 0
 	// The user answers each request.
 	PermissionMode_PERMISSION_MODE_ASK PermissionMode = 1
-	// The agent acts without asking. The host application must allow this mode
-	// when it starts byoa.
+	// byoa allows each request once and does not send it to the client. The host
+	// application must allow this mode when it starts byoa.
 	PermissionMode_PERMISSION_MODE_AUTO_APPROVE PermissionMode = 2
 )
 
@@ -317,7 +319,8 @@ type StartRunRequest struct {
 	PermissionMode   PermissionMode `protobuf:"varint,4,opt,name=permission_mode,json=permissionMode,proto3,enum=delino.byoa.v1.PermissionMode" json:"permission_mode,omitempty"`
 	// Continues this session of the same agent. Empty starts a new session.
 	SessionId string `protobuf:"bytes,5,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	// The model name of the agent. Empty uses the default of the agent.
+	// The model name of the agent. Empty uses the default of the agent. A
+	// continued session of an Agent Client Protocol agent keeps its model.
 	Model         string `protobuf:"bytes,6,opt,name=model,proto3" json:"model,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

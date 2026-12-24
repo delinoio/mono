@@ -13,13 +13,15 @@ option go_package = "github.com/delinoio/mono/protos/delino/byoa/v1;byoav1";
 // the same for every agent; byoa converts the vendor formats. The owning
 // contract is docs/protos-byoa-contract.md.
 
-// How byoa answers the permission requests of the agent.
+// How byoa answers the permission requests of the agent. byoa always runs the
+// agent in its asking mode, so the mode of one run never stays active in the
+// agent.
 enum PermissionMode {
   PERMISSION_MODE_UNSPECIFIED = 0;
   // The user answers each request.
   PERMISSION_MODE_ASK = 1;
-  // The agent acts without asking. The host application must allow this mode
-  // when it starts byoa.
+  // byoa allows each request once and does not send it to the client. The host
+  // application must allow this mode when it starts byoa.
   PERMISSION_MODE_AUTO_APPROVE = 2;
 }
 
@@ -72,7 +74,8 @@ message StartRunRequest {
   PermissionMode permission_mode = 4;
   // Continues this session of the same agent. Empty starts a new session.
   string session_id = 5;
-  // The model name of the agent. Empty uses the default of the agent.
+  // The model name of the agent. Empty uses the default of the agent. A
+  // continued session of an Agent Client Protocol agent keeps its model.
   string model = 6;
 }
 

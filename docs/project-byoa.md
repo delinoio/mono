@@ -8,7 +8,7 @@ Problem: each application that runs a coding agent must find the installation, s
 
 BYOA is not an agent harness. It has no agent loop, no tools and no model calls. It does not include a complete chat UI.
 
-The first version supports OpenAI Codex in Tauri desktop applications: installation check, login, run, permission requests and cancellation.
+The first version supports OpenAI Codex, Grok Build and OpenCode in Tauri desktop applications: installation check, login, run, permission requests and cancellation. It also contains a driver for Claude Code, which is [off by default](#agents).
 
 ## Project ID
 
@@ -68,17 +68,26 @@ The change that adds the first runtime code of the command, the Tauri plugin or 
 ### Agents
 
 - `byoa` has one driver for each agent and converts the vendor events to the protocol events. A client never gets a vendor message.
-- OpenAI Codex: the driver starts the installed `codex app-server` and uses its account and conversation methods.
-- Claude Code: not in the first version. It needs both of these results first:
-  - Policy: Anthropic [does not permit](https://code.claude.com/docs/en/legal-and-compliance) third-party developers to offer Claude.ai login in their applications or to route requests through the plan credentials of their users. It permits a user to log in to the unmodified Claude Code program. Confirm with Anthropic that the BYOA use is permitted.
-  - Technology: verify that the installed `claude` command can send permission requests to `byoa` and get the answers.
-- An Agent Client Protocol driver is a candidate for SandCrew. Desktop applications do not use it, because the current adapters need Node.js.
+- Three driver kinds cover the agents:
+
+| Agent        | Installed command | Driver kind                                                     | Login in the UI      | Default |
+| ------------ | ----------------- | --------------------------------------------------------------- | -------------------- | ------- |
+| OpenAI Codex | `codex`           | `codex app-server`                                              | Browser, device code | On      |
+| Grok Build   | `grok`            | [Agent Client Protocol](https://agentclientprotocol.com/) (ACP) | Browser              | On      |
+| OpenCode     | `opencode`        | ACP                                                             | None                 | On      |
+| Claude Code  | `claude`          | `claude --print` with JSON messages                             | None                 | Off     |
+
+- When the UI has no login, the user logs in with the command of the agent in a terminal, for example `opencode auth login`.
+- ACP: the driver uses only agents that have an ACP server in their own command. It never starts an ACP adapter, because the adapters need Node.js.
+- Cursor: the Cursor CLI [is now part of Grok Build](https://docs.grok.com/build/whats-new), so BYOA has no separate Cursor driver.
+- Claude Code: the driver is off until Anthropic confirms that the BYOA use is permitted. Anthropic [does not permit](https://code.claude.com/docs/en/legal-and-compliance) third-party developers to offer Claude.ai login in their applications or to route requests through the plan credentials of their users. It permits a user to log in to the unmodified Claude Code program. The host application can turn the driver on with `--enable-agent claude-code`. The driver never offers a login or a logout.
+- `byoa` always runs an agent in the mode in which it asks for permission. A permission rule or hook that the user configured in the agent still applies, so the agent does not ask for an action that such a rule allows.
 
 ### Process and security boundary
 
 - The Tauri application starts `byoa serve --stdio` as a child process. BYOA opens no network port.
 - The web content of the application is less trusted than its Rust code. The web content cannot select the executable, its arguments or its environment.
-- The Rust code sets the policy of the process with command arguments: `--allow-dir <path>` for each permitted directory tree and `--allow-auto-approve`. `byoa` enforces this policy for every run. No protocol message can change it.
+- The Rust code sets the policy of the process with command arguments: `--allow-dir <path>` for each permitted directory tree, `--allow-auto-approve` and `--enable-agent <agent>` for each agent that is off by default. `byoa` enforces this policy for every run. No protocol message can change it.
 - `--allow-dir` limits where a run can start. It is not a sandbox: the agent can access what the permissions of the user and the agent allow.
 - When stdin closes, `byoa` cancels its runs and logins, stops the agent processes that it started and exits. This also covers a crash of the application.
 - Mobile applications cannot start `byoa`. They need a `Transport` to a remote service, which is not in this project.
@@ -103,6 +112,7 @@ This project does not change SandCrew. The [SandCrew contracts](project-sandcrew
 
 - The Tauri major versions that `tauri-plugin-byoa` supports. `delidev` uses a Tauri 3 alpha version. If another application uses Tauri 2, a shared Rust crate and one plugin for each major version are necessary.
 - The distribution channels of the `byoa` command.
+- The confirmation from Anthropic that BYOA can run Claude Code with the plan of the user.
 - The npm release workflow. The repository does not publish npm packages yet, so `@delino/byoa-protocol` stays private until that workflow exists.
 
 ## Change Policy

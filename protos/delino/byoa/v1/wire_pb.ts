@@ -357,7 +357,8 @@ export enum ErrorCode {
 
   /**
    * This byoa version or the agent does not support the agent, the login
-   * method or the requested feature.
+   * method or the requested feature, or the host application did not enable the
+   * agent.
    *
    * @generated from enum value: ERROR_CODE_UNSUPPORTED_FEATURE = 5;
    */

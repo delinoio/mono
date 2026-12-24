@@ -56,7 +56,8 @@ export type StartRunRequest = Message<"delino.byoa.v1.StartRunRequest"> & {
   sessionId: string;
 
   /**
-   * The model name of the agent. Empty uses the default of the agent.
+   * The model name of the agent. Empty uses the default of the agent. A
+   * continued session of an Agent Client Protocol agent keeps its model.
    *
    * @generated from field: string model = 6;
    */
@@ -426,7 +427,9 @@ export const RunResponseSchema: GenMessage<RunResponse> = /*@__PURE__*/
   messageDesc(file_delino_byoa_v1_run, 11);
 
 /**
- * How byoa answers the permission requests of the agent.
+ * How byoa answers the permission requests of the agent. byoa always runs the
+ * agent in its asking mode, so the mode of one run never stays active in the
+ * agent.
  *
  * @generated from enum delino.byoa.v1.PermissionMode
  */
@@ -444,8 +447,8 @@ export enum PermissionMode {
   ASK = 1,
 
   /**
-   * The agent acts without asking. The host application must allow this mode
-   * when it starts byoa.
+   * byoa allows each request once and does not send it to the client. The host
+   * application must allow this mode when it starts byoa.
    *
    * @generated from enum value: PERMISSION_MODE_AUTO_APPROVE = 2;
    */

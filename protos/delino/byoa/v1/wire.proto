@@ -25,7 +25,8 @@ enum ErrorCode {
   // This byoa version does not support the protocol major version.
   ERROR_CODE_UNSUPPORTED_PROTOCOL = 4;
   // This byoa version or the agent does not support the agent, the login
-  // method or the requested feature.
+  // method or the requested feature, or the host application did not enable the
+  // agent.
   ERROR_CODE_UNSUPPORTED_FEATURE = 5;
   // The run, the permission request, the option or the session does not exist.
   ERROR_CODE_NOT_FOUND = 6;

@@ -33,6 +33,10 @@ const (
 	Agent_AGENT_CODEX Agent = 1
 	// Claude Code.
 	Agent_AGENT_CLAUDE_CODE Agent = 2
+	// Grok Build, which also replaces the Cursor CLI.
+	Agent_AGENT_GROK Agent = 3
+	// OpenCode.
+	Agent_AGENT_OPENCODE Agent = 4
 )
 
 // Enum value maps for Agent.
@@ -41,11 +45,15 @@ var (
 		0: "AGENT_UNSPECIFIED",
 		1: "AGENT_CODEX",
 		2: "AGENT_CLAUDE_CODE",
+		3: "AGENT_GROK",
+		4: "AGENT_OPENCODE",
 	}
 	Agent_value = map[string]int32{
 		"AGENT_UNSPECIFIED": 0,
 		"AGENT_CODEX":       1,
 		"AGENT_CLAUDE_CODE": 2,
+		"AGENT_GROK":        3,
+		"AGENT_OPENCODE":    4,
 	}
 )
 
@@ -141,6 +149,10 @@ const (
 	// byoa could not read the login state, for example because the agent is not
 	// installed or did not answer.
 	LoginState_LOGIN_STATE_UNKNOWN LoginState = 3
+	// The agent manages the logins of several model providers and does not report
+	// one login state. A run can start, and it ends with
+	// ERROR_CODE_LOGIN_REQUIRED when the selected provider needs a login.
+	LoginState_LOGIN_STATE_MANAGED_BY_AGENT LoginState = 4
 )
 
 // Enum value maps for LoginState.
@@ -150,12 +162,14 @@ var (
 		1: "LOGIN_STATE_LOGGED_OUT",
 		2: "LOGIN_STATE_LOGGED_IN",
 		3: "LOGIN_STATE_UNKNOWN",
+		4: "LOGIN_STATE_MANAGED_BY_AGENT",
 	}
 	LoginState_value = map[string]int32{
-		"LOGIN_STATE_UNSPECIFIED": 0,
-		"LOGIN_STATE_LOGGED_OUT":  1,
-		"LOGIN_STATE_LOGGED_IN":   2,
-		"LOGIN_STATE_UNKNOWN":     3,
+		"LOGIN_STATE_UNSPECIFIED":      0,
+		"LOGIN_STATE_LOGGED_OUT":       1,
+		"LOGIN_STATE_LOGGED_IN":        2,
+		"LOGIN_STATE_UNKNOWN":          3,
+		"LOGIN_STATE_MANAGED_BY_AGENT": 4,
 	}
 )
 
@@ -559,7 +573,8 @@ func (*ListAgentsRequest) Descriptor() ([]byte, []int) {
 
 type ListAgentsResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// One entry for each agent that this byoa version supports.
+	// One entry for each agent that this byoa version supports and the host
+	// application enabled.
 	Agents        []*AgentStatus `protobuf:"bytes,1,rep,name=agents,proto3" json:"agents,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1026,22 +1041,26 @@ const file_delino_byoa_v1_agent_proto_rawDesc = "" +
 	"\rLogoutRequest\x12+\n" +
 	"\x05agent\x18\x01 \x01(\x0e2\x15.delino.byoa.v1.AgentR\x05agent\"E\n" +
 	"\x0eLogoutResponse\x123\n" +
-	"\x06status\x18\x01 \x01(\v2\x1b.delino.byoa.v1.AgentStatusR\x06status*F\n" +
+	"\x06status\x18\x01 \x01(\v2\x1b.delino.byoa.v1.AgentStatusR\x06status*j\n" +
 	"\x05Agent\x12\x15\n" +
 	"\x11AGENT_UNSPECIFIED\x10\x00\x12\x0f\n" +
 	"\vAGENT_CODEX\x10\x01\x12\x15\n" +
-	"\x11AGENT_CLAUDE_CODE\x10\x02*\x8b\x01\n" +
+	"\x11AGENT_CLAUDE_CODE\x10\x02\x12\x0e\n" +
+	"\n" +
+	"AGENT_GROK\x10\x03\x12\x12\n" +
+	"\x0eAGENT_OPENCODE\x10\x04*\x8b\x01\n" +
 	"\fInstallState\x12\x1d\n" +
 	"\x19INSTALL_STATE_UNSPECIFIED\x10\x00\x12\x1f\n" +
 	"\x1bINSTALL_STATE_NOT_INSTALLED\x10\x01\x12\x1e\n" +
 	"\x1aINSTALL_STATE_INCOMPATIBLE\x10\x02\x12\x1b\n" +
-	"\x17INSTALL_STATE_INSTALLED\x10\x03*y\n" +
+	"\x17INSTALL_STATE_INSTALLED\x10\x03*\x9b\x01\n" +
 	"\n" +
 	"LoginState\x12\x1b\n" +
 	"\x17LOGIN_STATE_UNSPECIFIED\x10\x00\x12\x1a\n" +
 	"\x16LOGIN_STATE_LOGGED_OUT\x10\x01\x12\x19\n" +
 	"\x15LOGIN_STATE_LOGGED_IN\x10\x02\x12\x17\n" +
-	"\x13LOGIN_STATE_UNKNOWN\x10\x03*|\n" +
+	"\x13LOGIN_STATE_UNKNOWN\x10\x03\x12 \n" +
+	"\x1cLOGIN_STATE_MANAGED_BY_AGENT\x10\x04*|\n" +
 	"\vAccountKind\x12\x1c\n" +
 	"\x18ACCOUNT_KIND_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19ACCOUNT_KIND_SUBSCRIPTION\x10\x01\x12\x18\n" +

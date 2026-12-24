@@ -55,8 +55,9 @@ Protocol Buffers `proto3`. The generation tools and their versions are the same 
 
 ### Agents and login
 
-- `list_agents` returns one `AgentStatus` for each agent that the `byoa` version supports, also when the agent is not installed. There is no status notification. A client asks again after a user action, for example "Check again".
-- An agent is ready when `install_state` is `INSTALL_STATE_INSTALLED` and `login_state` is `LOGIN_STATE_LOGGED_IN`.
+- `list_agents` returns one `AgentStatus` for each agent that the `byoa` version supports and the host application enabled, also when the agent is not installed. A request for another agent gives `ERROR_CODE_UNSUPPORTED_FEATURE`. There is no status notification. A client asks again after a user action, for example "Check again".
+- An agent is ready when `install_state` is `INSTALL_STATE_INSTALLED` and `login_state` is `LOGIN_STATE_LOGGED_IN` or `LOGIN_STATE_MANAGED_BY_AGENT`.
+- `LOGIN_STATE_MANAGED_BY_AGENT` is for an agent that keeps the logins of several model providers, such as OpenCode. `byoa` cannot tell if the selected provider needs a login. A run that needs one ends with `ERROR_CODE_LOGIN_REQUIRED`.
 - `login` can run once at a time for each agent. A second one fails with `ERROR_CODE_LOGIN_IN_PROGRESS`.
 - `LoginProgress` holds the page to open and, for a device code, the code to show. Each message replaces the earlier one.
 - `logout` changes the login of the installed agent, so it also affects other programs that use it. A client tells the user before it sends the request.
@@ -66,13 +67,16 @@ Protocol Buffers `proto3`. The generation tools and their versions are the same 
 - One `start_run` request is one turn of the agent. Its `id` is the run ID. To continue the conversation, start another run with the `session_id` of `RunStarted`.
 - `RunEvent.sequence` starts at 1 and has no gaps. `started` is the first event of a run that reached the agent.
 - `message_chunk` and `reasoning_chunk` hold parts of a text. Chunks with the same `text_id` belong together, in their sequence order. `tool_call` always holds the complete state.
+- `byoa` runs the agent in its asking mode for both permission modes. The mode of the run decides who answers.
+- With `PERMISSION_MODE_AUTO_APPROVE`, `byoa` answers each request with the option of the kind `PERMISSION_OPTION_KIND_ALLOW_ONCE` and sends no `permission_request`. It rejects a request without such an option.
 - With `PERMISSION_MODE_ASK`, each `permission_request` waits for one `answer_permission`. `permission_resolved` follows after an answer and also when the request closes for another reason. An answer to a closed request, or with an unknown option, gives `ERROR_CODE_NOT_FOUND`.
+- A question of the agent that is not a permission request, for example a form, has no event. `byoa` declines it in both modes, and the agent continues without an answer.
 - `PERMISSION_MODE_UNSPECIFIED` in `start_run` gives `ERROR_CODE_INVALID_REQUEST`, so that an unknown mode never approves an action.
 - `working_directory` must be an absolute path of an existing directory. `byoa` resolves symbolic links before it compares the path with the permitted directories.
 
 ### Agent processes
 
-These rules apply to an agent whose program can serve many sessions in one process, such as `codex app-server`. A driver for another kind of agent adds its own rules here.
+These rules apply to an agent whose program can serve many sessions in one process: `codex app-server` and the ACP servers of Grok Build and OpenCode. [Claude Code](#one-process-for-each-run) has its own rules.
 
 Scope:
 
@@ -81,7 +85,7 @@ Scope:
 
 Runs:
 
-- `byoa` sends the working directory, the permission mode and the model to the agent for every run, also when the run continues a session. An empty `model` selects the default of the agent, not the model of the earlier run. A run never inherits a setting from an earlier run, so automatic approval cannot stay active in a `PERMISSION_MODE_ASK` run.
+- `byoa` sends the working directory, the permission mode and the model to the agent for every run, also when the run continues a session. An empty `model` selects the default of the agent, not the model of the earlier run. ACP is an exception: it has no method that returns the default model, so a continued session of an ACP agent keeps its model. A run never inherits its permission mode from an earlier run, so automatic approval cannot stay active in a `PERMISSION_MODE_ASK` run.
 - A session has at most one active run. A `start_run` for a session with an active run gives `ERROR_CODE_INVALID_REQUEST`. `byoa` does not send it to the agent, because Codex adds such a prompt to the active turn.
 - `cancel` stops only the turn of its run and keeps the process. If the agent does not end the turn in 10 seconds, `byoa` stops the process.
 
@@ -97,6 +101,10 @@ End:
 - `byoa` stops a process that was idle for 5 minutes. The agent stores its sessions, so a later run can continue them with `session_id` in a new process.
 - To stop a process, `byoa` closes its stdin. If the process does not exit in 5 seconds, `byoa` kills it and its child processes.
 - When a process ends unexpectedly or `byoa` stops it after a failed cancellation, each other active run and login of that process ends with `ERROR_CODE_AGENT_FAILED`. A cancelled run still ends with `ERROR_CODE_CANCELLED`. `byoa` never repeats a run, because the agent could have changed files already. The next request starts a new process.
+
+#### One process for each run
+
+One `claude` process serves one conversation. `byoa` starts one process for each run of Claude Code and stops it when the run ends. A run that continues a session starts a new process with the `session_id`. The rules above for cancellation, for the stop of a process and for an unexpected end also apply to this process. `byoa` reads the login state with `claude auth status` in a process of its own, so there is no replacement of an idle process.
 
 ### Errors
 
