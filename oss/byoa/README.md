@@ -31,6 +31,8 @@ byoa run --agent claude-code "Explain this repository"
 ## Use it in an application
 
 - `byoa serve --stdio` serves the [protocol](../../docs/protos-byoa-contract.md) on stdin and stdout.
+- [`tauri-plugin-byoa`](../../docs/crates-tauri-plugin-byoa-foundation.md) and `@delino/byoa-tauri` connect a Tauri application to the command.
+- [`@delino/byoa-react`](../../docs/packages-byoa-react-foundation.md) has the list of agents with their setup and login, and the view of a run with its permission requests.
 - The Go packages `agent`, `codex`, `claude` and `acp` run the agents in a Go program.
 
 Build the command from a checkout of the repository:
