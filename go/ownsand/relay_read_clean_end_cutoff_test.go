@@ -50,8 +50,44 @@ func (b *cleanEndBody) Close() error { return nil }
 // ReadFile stream fails with the unavailable status of firstRelayFailure; the
 // stream n >= 2 is built by stream.
 type cleanEndRelay struct {
-	mu      sync.Mutex
-	streams int
+	mu             sync.Mutex
+	streams        int
+	authorizations int
+	// onReauthorize, when set, runs inside the second AuthorizeRelay call.
+	// That is the call that renews the discarded grant after the first
+	// stream failed, so it is the last step before the SDK reads the recovery
+	// cutoff for the continuation.
+	onReauthorize func()
+}
+
+// authorized counts one AuthorizeRelay call and runs onReauthorize for the
+// call that follows the first failure.
+func (r *cleanEndRelay) authorized() {
+	r.mu.Lock()
+	r.authorizations++
+	run := r.authorizations == 2 && r.onReauthorize != nil
+	r.mu.Unlock()
+	if run {
+		r.onReauthorize()
+	}
+}
+
+// restartWindowAtContinuation makes rec a window of the given length that
+// starts when the SDK renews the grant for the first continuation. The
+// window of a recovery starts at the first failure, and a loaded host can
+// delay the continuation until a short window has ended: the SDK then starts
+// no continuation. The scenario needs a continuation that the local timer
+// ends, so the window starts at the last step before the continuation, the
+// cutoff of the continuation is still the full window away, and the rest of
+// the scenario is unchanged.
+func (r *cleanEndRelay) restartWindowAtContinuation(rec *recovery, window time.Duration) {
+	r.onReauthorize = func() {
+		rec.mu.Lock()
+		defer rec.mu.Unlock()
+		rec.window = window
+		rec.used = 0
+		rec.running = time.Now()
+	}
 }
 
 func (r *cleanEndRelay) count() int {
@@ -71,6 +107,7 @@ func cleanEndOp(t *testing.T, rec *recovery, relay *cleanEndRelay, w io.Writer, 
 		resp := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Request: req}
 		if req.URL.Path == ownsandv1connect.DataPathServiceAuthorizeRelayProcedure {
 			_ = req.Body.Close()
+			relay.authorized()
 			resp.Header.Set("Content-Type", "application/proto")
 			resp.Body = io.NopCloser(bytes.NewReader(grant))
 			return resp, nil
@@ -165,11 +202,12 @@ func TestReadFileRelayCleanEndAtCutoffKeepsFirstFailure(t *testing.T) {
 
 	t.Run("timer_cause_recorded", func(t *testing.T) {
 		t.Parallel()
-		// The window is short. The local timer ends the attempt context with
-		// the recovery deadline cause, and the body still ends cleanly, as a
-		// read that was already in progress.
-		rec := newRecovery(50 * time.Millisecond)
+		// The window is short at the continuation. The local timer ends the
+		// attempt context with the recovery deadline cause, and the body
+		// still ends cleanly, as a read that was already in progress.
+		rec := newRecovery(time.Minute)
 		relay := &cleanEndRelay{}
+		relay.restartWindowAtContinuation(rec, 50*time.Millisecond)
 		var w prefixWriter
 		op := cleanEndOp(t, rec, relay, &w, func(_ int, req *http.Request) io.ReadCloser {
 			return &cleanEndBody{data: end, onEnd: func() {
