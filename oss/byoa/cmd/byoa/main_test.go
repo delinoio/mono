@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/delinoio/mono/oss/byoa/agent"
 	"github.com/delinoio/mono/oss/byoa/internal/fakeagent"
 	byoav1 "github.com/delinoio/mono/protos/delino/byoa/v1"
 )
@@ -312,6 +314,45 @@ func TestWithoutAnInputEachRequestIsDescribedAndRejected(t *testing.T) {
 	s.end()
 	const note = "Rejected, because the terminal cannot ask. Use --auto-approve to permit actions.\n"
 	s.expect("Agent asks for permission: action 1\n" + note + "Agent asks for permission: action 2\n" + note)
+}
+
+// permissionDriver asks for one permission.
+type permissionDriver struct {
+	agent.Driver
+	options []*byoav1.PermissionOption
+}
+
+func (d permissionDriver) Agent() byoav1.Agent { return byoav1.Agent_AGENT_GROK }
+
+func (d permissionDriver) Run(_ context.Context, _ agent.RunRequest, sink agent.Sink) (byoav1.RunOutcome, error) {
+	answered := make(chan string, 1)
+	sink.Permission(&byoav1.PermissionRequest{ToolCall: &byoav1.ToolCall{Title: "x"}, Options: d.options}, func(option string) { answered <- option })
+	sink.Message("1", "answer="+<-answered)
+	return byoav1.RunOutcome_RUN_OUTCOME_COMPLETED, nil
+}
+
+func TestRunWithoutAUserEnds(t *testing.T) {
+	allow := &byoav1.PermissionOption{OptionId: "yes", Kind: byoav1.PermissionOptionKind_PERMISSION_OPTION_KIND_ALLOW_ONCE}
+	reject := &byoav1.PermissionOption{OptionId: "no", Kind: byoav1.PermissionOptionKind_PERMISSION_OPTION_KIND_REJECT_ONCE}
+	for name, test := range map[string]struct {
+		options []*byoav1.PermissionOption
+		input   io.Reader
+		stdout  string
+		err     error
+	}{
+		"rejects":                      {[]*byoav1.PermissionOption{allow, reject}, nil, "answer=no\n", nil},
+		"stops without a rejection":    {[]*byoav1.PermissionOption{allow}, nil, "answer=\n", errCannotReject},
+		"stops at the end of an input": {[]*byoav1.PermissionOption{allow}, strings.NewReader(""), "answer=\n", errCannotReject},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var stdout bytes.Buffer
+			a := &app{stdout: &stdout, stderr: io.Discard}
+			err := a.execute(t.Context(), permissionDriver{options: test.options}, agent.RunRequest{}, test.input)
+			if !errors.Is(err, test.err) || stdout.String() != test.stdout {
+				t.Errorf("error = %v, stdout = %q", err, stdout.String())
+			}
+		})
+	}
 }
 
 func TestPermissionDescribesTheCompleteAction(t *testing.T) {

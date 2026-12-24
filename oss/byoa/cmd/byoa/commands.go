@@ -233,7 +233,8 @@ func (a *app) runTurn(ctx context.Context, arguments []string) error {
 		return a.usageError(set, "run needs a prompt")
 	}
 	prompt := strings.Join(positional, " ")
-	canAsk := isTerminal(a.stdin)
+	// The questions go to stderr, so the user must see it too.
+	canAsk := isTerminal(a.stdin) && isTerminal(os.Stderr)
 	if prompt == "-" {
 		text, err := readAll(ctx, a.stdin)
 		if err != nil {
@@ -266,16 +267,35 @@ func (a *app) runTurn(ctx context.Context, arguments []string) error {
 	if canAsk {
 		input = a.stdin
 	}
+	return a.execute(ctx, driver, agent.RunRequest{
+		Prompt: prompt, Directory: path, AutoApprove: *autoApprove, SessionID: *sessionID, Model: *model,
+	}, input)
+}
+
+// errCannotReject stops a run whose request nobody can answer.
+var errCannotReject = errors.New("the agent asks for permission and gives no option to reject it, so byoa stopped the run")
+
+// execute runs one turn. input is nil when nobody can answer a question.
+func (a *app) execute(ctx context.Context, driver agent.Driver, request agent.RunRequest, input io.Reader) error {
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
 	var execution *agent.Execution
 	shown := newTerminal(
 		&printer{app: a, color: !a.noColor && isTerminal(os.Stderr), agent: agentLabel(driver.Agent())}, input, a.stderr,
-		func(requestID, optionID string) { _ = execution.Answer(requestID, optionID) },
+		func(requestID, optionID string) {
+			if optionID == "" {
+				stop(errCannotReject)
+				return
+			}
+			_ = execution.Answer(requestID, optionID)
+		},
 	)
-	execution = agent.NewExecution(driver, agent.RunRequest{
-		Prompt: prompt, Directory: path, AutoApprove: *autoApprove, SessionID: *sessionID, Model: *model,
-	}, shown.event)
+	execution = agent.NewExecution(driver, request, shown.event)
 	outcome, err := execution.Run(ctx)
 	shown.end()
+	if errors.Is(context.Cause(ctx), errCannotReject) {
+		return errCannotReject
+	}
 	if err != nil {
 		return err
 	}
