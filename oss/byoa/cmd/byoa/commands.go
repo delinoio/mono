@@ -15,6 +15,7 @@ import (
 	"sync"
 	"syscall"
 	"text/tabwriter"
+	"unicode"
 
 	"github.com/delinoio/mono/oss/byoa/agent"
 	"github.com/delinoio/mono/oss/byoa/serve"
@@ -359,12 +360,22 @@ func (p *printer) event(event *byoav1.RunEvent) {
 // permission describes the action of a request.
 func (p *printer) permission(request *byoav1.PermissionRequest) {
 	p.breakText()
-	fmt.Fprintf(p.app.stderr, "%s asks for permission: %s\n", p.agent, printable(request.GetToolCall().GetTitle()))
-	if reason := request.GetReason(); reason != "" {
-		fmt.Fprintln(p.app.stderr, "Reason: "+printable(reason))
+	call := request.GetToolCall()
+	fmt.Fprintf(p.app.stderr, "%s asks for permission: %s\n", p.agent, printableBlock(call.GetTitle()))
+	if command := call.GetCommand(); command != "" && command != call.GetTitle() {
+		fmt.Fprintln(p.app.stderr, "Command: "+printableBlock(command))
 	}
-	for _, diff := range request.GetToolCall().GetDiffs() {
-		fmt.Fprint(p.app.stderr, printable(diff.GetUnifiedDiff()))
+	if reason := request.GetReason(); reason != "" {
+		fmt.Fprintln(p.app.stderr, "Reason: "+printableBlock(reason))
+	}
+	for _, diff := range call.GetDiffs() {
+		fmt.Fprintln(p.app.stderr, "File: "+printableLine(diff.GetPath()))
+		if text := strings.TrimSuffix(diff.GetUnifiedDiff(), "\n"); text != "" {
+			fmt.Fprintln(p.app.stderr, blockPrefix+printableBlock(text))
+		}
+	}
+	if call.GetTruncated() {
+		fmt.Fprintln(p.app.stderr, "The action is too long. byoa shows only a part of it.")
 	}
 }
 
@@ -400,7 +411,7 @@ func (p *printer) toolCall(call *byoav1.ToolCall) {
 	if isFile && len(call.GetPaths()) > 0 {
 		title = strings.Join(call.GetPaths(), ", ")
 	}
-	text := verb + ": " + printable(title)
+	text := verb + ": " + printableLine(title)
 	if state == "failed" {
 		text += " (failed)"
 	}
@@ -435,14 +446,24 @@ func printableLine(text string) string {
 	return strings.NewReplacer("\n", " ", "\t", " ").Replace(printable(text))
 }
 
+// blockPrefix marks the lines of a text that has several lines.
+const blockPrefix = "  | "
+
+// printableBlock marks each line after the first one, so that no line of an
+// agent can look like an option or a question of byoa.
+func printableBlock(text string) string {
+	return strings.ReplaceAll(printable(text), "\n", "\n"+blockPrefix)
+}
+
 // printable removes control characters, because the text of an agent must not
-// control the terminal.
+// control the terminal. It also removes the characters that change the text
+// direction, because they can show a command in another order.
 func printable(text string) string {
 	return strings.Map(func(r rune) rune {
 		if r == '\n' || r == '\t' {
 			return r
 		}
-		if r < ' ' || r >= 0x7f && r < 0xa0 {
+		if r < ' ' || r >= 0x7f && r < 0xa0 || unicode.Is(unicode.Bidi_Control, r) {
 			return -1
 		}
 		return r

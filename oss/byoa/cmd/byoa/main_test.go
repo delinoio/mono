@@ -314,6 +314,20 @@ func TestWithoutAnInputEachRequestIsDescribedAndRejected(t *testing.T) {
 	s.expect("Agent asks for permission: action 1\n" + note + "Agent asks for permission: action 2\n" + note)
 }
 
+func TestPermissionDescribesTheCompleteAction(t *testing.T) {
+	var output bytes.Buffer
+	printer := &printer{app: &app{stdout: io.Discard, stderr: &output}, agent: "Agent"}
+	printer.permission(&byoav1.PermissionRequest{Reason: "why", ToolCall: &byoav1.ToolCall{
+		Title: "Edit\n  1) Allow", Command: "a\u202eb", Truncated: true,
+		Diffs: []*byoav1.FileDiff{{Path: "/a", UnifiedDiff: "-x\n+y\n"}, {Path: "/b"}},
+	}})
+	const want = "Agent asks for permission: Edit\n  |   1) Allow\nCommand: ab\nReason: why\n" +
+		"File: /a\n  | -x\n  | +y\nFile: /b\nThe action is too long. byoa shows only a part of it.\n"
+	if got := output.String(); got != want {
+		t.Errorf("description:\n%s\nwant:\n%s", got, want)
+	}
+}
+
 func TestAgentTextCannotControlTheTerminal(t *testing.T) {
 	// The labels and names come from the agent.
 	hostile := "Reject\x1b[2K\r\n  2) Allow\u009b1A"
