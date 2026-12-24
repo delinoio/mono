@@ -84,7 +84,7 @@ A run with `PERMISSION_MODE_AUTO_APPROVE` works in one of two ways. Codex gets i
 ### Slow and lost clients
 
 - `serve` reads its input and writes its output independently. A client that does not read its answers cannot hide the end of stdin. When such a client also sends more lines than the queue holds, `serve` stops after 30 seconds.
-- After the end of stdin or a signal, `serve` waits at most 15 seconds for its requests and 2 seconds for the last output. If the complete stop takes longer than 25 seconds, the process ends with exit code 1. This limit does not depend on the application that started `byoa`.
+- After the end of stdin or a signal, `serve` waits at most 15 seconds for its requests and 2 seconds for the last output. If the complete stop takes longer than 25 seconds, the process ends with exit code 1. This limit does not depend on the application that started `byoa`, and a log that nobody reads does not extend it.
 - When stdout has no reader anymore, `serve` stops its agents and exits.
 
 ## Storage

@@ -65,7 +65,8 @@ type Options struct {
 	Input   io.Reader
 	Output  io.Writer
 	// Overdue is called when the stop takes longer than StopLimit. The caller
-	// then ends the program. Nil has no effect.
+	// then ends the program. It must not wait for the log, whose reader can be
+	// the reason for the delay. Nil has no effect.
 	Overdue func()
 
 	// limits is zero for defaultLimits.
@@ -122,8 +123,8 @@ func Serve(caller context.Context, options Options) error {
 		requests: map[string]*activeRequest{}, logins: map[byoav1.Agent]struct{}{}, sessions: map[sessionKey]struct{}{},
 	}
 	s.output = newOutput(options.Output, func() {
-		s.Log.Error("output_failed")
 		stop()
+		s.Log.Error("output_failed")
 	})
 	ended := make(chan error, 1)
 	go func() { ended <- s.read() }()
@@ -142,12 +143,17 @@ func Serve(caller context.Context, options Options) error {
 	case <-ctx.Done():
 		err = caller.Err()
 	}
-	s.Log.Info("server_stopping")
+	// Start the limit and the stop before the log, which can block.
 	if options.Overdue != nil {
 		overdue := time.AfterFunc(StopLimit, options.Overdue)
 		defer overdue.Stop()
 	}
 	stop()
+	if errors.Is(err, errInputBlocked) {
+		err = nil
+		s.Log.Error("input_blocked")
+	}
+	s.Log.Info("server_stopping")
 	// After this point, line adds no work.
 	s.mu.Lock()
 	s.stopping = true
@@ -165,6 +171,9 @@ func Serve(caller context.Context, options Options) error {
 	s.output.flush(options.limits.flush)
 	return err
 }
+
+// errInputBlocked ends the input of a client that does not read its answers.
+var errInputBlocked = errors.New("the input queue is full")
 
 // inputLine is one line, or the note that a line was too long.
 type inputLine struct {
@@ -188,8 +197,7 @@ func (s *server) read() error {
 			case <-full.C:
 				// The end of the input can be behind this line, so the server
 				// must not wait any longer.
-				s.Log.Error("input_blocked")
-				return nil
+				return errInputBlocked
 			case <-s.ctx.Done():
 				return nil
 			}

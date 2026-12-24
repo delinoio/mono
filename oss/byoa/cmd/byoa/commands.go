@@ -15,6 +15,7 @@ import (
 	"sync"
 	"syscall"
 	"text/tabwriter"
+	"time"
 	"unicode"
 
 	"github.com/delinoio/mono/oss/byoa/agent"
@@ -208,7 +209,16 @@ func (a *app) serve(ctx context.Context, arguments []string) error {
 		Overdue: func() {
 			// The application that started byoa can be gone, so nobody else ends a
 			// program that hangs. The agents lose their stdin and end themselves.
-			log.Error("server_stop_overdue")
+			logged := make(chan struct{})
+			go func() {
+				defer close(logged)
+				log.Error("server_stop_overdue")
+			}()
+			// The application can also be the reader of the log.
+			select {
+			case <-logged:
+			case <-time.After(time.Second):
+			}
 			os.Exit(exitFailure)
 		},
 	})

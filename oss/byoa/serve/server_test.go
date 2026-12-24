@@ -486,6 +486,35 @@ func TestOverdueStop(t *testing.T) {
 	}
 }
 
+// blockedLog is a log without a reader.
+type blockedLog struct {
+	slog.Handler
+	released chan struct{}
+}
+
+func (l blockedLog) Enabled(context.Context, slog.Level) bool { return true }
+
+func (l blockedLog) Handle(context.Context, slog.Record) error {
+	<-l.released
+	return nil
+}
+
+func TestBlockedLogDoesNotHideAnOverdueStop(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		released := make(chan struct{})
+		started := time.Now()
+		if err := Serve(t.Context(), Options{
+			Drivers: []agent.Driver{&driver{}}, Log: slog.New(blockedLog{released: released}), Input: strings.NewReader("x\n"), Output: io.Discard,
+			Overdue: func() { close(released) },
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if elapsed := time.Since(started); elapsed < StopLimit || elapsed > StopLimit+10*time.Second {
+			t.Errorf("stopped after %v", elapsed)
+		}
+	})
+}
+
 func TestCancellationIsAnError(t *testing.T) {
 	input, open := io.Pipe()
 	defer open.Close()
