@@ -77,9 +77,11 @@ type sessionKey struct {
 }
 
 // Serve answers requests until the input ends, the output fails or ctx ends.
-// Then it cancels its runs and logins and closes the drivers.
-func Serve(ctx context.Context, options Options) error {
-	ctx, stop := context.WithCancel(ctx)
+// Then it cancels its runs and logins and closes the drivers. It returns the
+// error of the caller's ctx when that ended first. The end of the input and a
+// client that no longer reads are not errors.
+func Serve(caller context.Context, options Options) error {
+	ctx, stop := context.WithCancel(caller)
 	defer stop()
 	s := &server{
 		Options: options, ctx: ctx, stop: stop,
@@ -105,6 +107,7 @@ func Serve(ctx context.Context, options Options) error {
 		case <-ctx.Done():
 		}
 	case <-ctx.Done():
+		err = caller.Err()
 	}
 	s.Log.Info("server_stopping")
 	stop()

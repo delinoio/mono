@@ -5,6 +5,7 @@ package serve
 import (
 	"bufio"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -305,6 +306,18 @@ func TestEndOfInputStopsEverything(t *testing.T) {
 		}
 	case <-time.After(30 * time.Second):
 		t.Fatal("the server did not stop")
+	}
+}
+
+func TestCancellationIsAnError(t *testing.T) {
+	input, open := io.Pipe()
+	defer open.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	d := &driver{}
+	time.AfterFunc(10*time.Millisecond, cancel)
+	err := Serve(ctx, Options{Drivers: []agent.Driver{d}, Log: slog.New(slog.DiscardHandler), Input: input, Output: io.Discard})
+	if !errors.Is(err, context.Canceled) || !d.closed.Load() {
+		t.Fatalf("error = %v, closed = %v", err, d.closed.Load())
 	}
 }
 
