@@ -2,6 +2,7 @@
 
 use std::{
     env,
+    fs::Metadata,
     path::{Path, PathBuf},
 };
 
@@ -48,18 +49,21 @@ fn known_directories() -> impl Iterator<Item = PathBuf> {
 }
 
 fn is_program(path: &Path) -> bool {
-    let Ok(metadata) = path.metadata() else {
-        return false;
-    };
-    if !path.is_absolute() || !metadata.is_file() {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        metadata.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
+    path.is_absolute()
+        && path
+            .metadata()
+            .is_ok_and(|metadata| metadata.is_file() && is_executable(&metadata))
+}
+
+#[cfg(unix)]
+fn is_executable(metadata: &Metadata) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    metadata.permissions().mode() & 0o111 != 0
+}
+
+/// Windows has no execute permission. The extension selects the program.
+#[cfg(not(unix))]
+fn is_executable(_metadata: &Metadata) -> bool {
     true
 }
 
