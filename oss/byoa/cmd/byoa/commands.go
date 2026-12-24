@@ -1,0 +1,498 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"text/tabwriter"
+
+	"github.com/delinoio/mono/oss/byoa/agent"
+	"github.com/delinoio/mono/oss/byoa/serve"
+	byoav1 "github.com/delinoio/mono/protos/delino/byoa/v1"
+	"google.golang.org/protobuf/encoding/protojson"
+)
+
+func (a *app) status(ctx context.Context, arguments []string) error {
+	set := a.flags("status", "")
+	asJSON := set.Bool("json", false, "print the ListAgentsResponse message as JSON")
+	positional, err := a.parse(set, arguments)
+	if err != nil {
+		return err
+	}
+	if len(positional) > 0 {
+		return a.usageError(set, "status takes no argument")
+	}
+	drivers := a.drivers(a.logger())
+	response := &byoav1.ListAgentsResponse{Agents: make([]*byoav1.AgentStatus, len(drivers))}
+	var reading sync.WaitGroup
+	for i, driver := range drivers {
+		reading.Go(func() {
+			response.Agents[i] = driver.Status(ctx)
+			driver.Close()
+		})
+	}
+	reading.Wait()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if *asJSON {
+		text, err := protojson.Marshal(response)
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(a.stdout, string(text))
+		return nil
+	}
+	table := tabwriter.NewWriter(a.stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(table, "AGENT\tVERSION\tSTATE")
+	for i, status := range response.GetAgents() {
+		fmt.Fprintf(table, "%s\t%s\t%s\n", agentNames[i].name, orDash(status.GetVersion()), describe(status, agentNames[i].login))
+	}
+	return table.Flush()
+}
+
+func orDash(value string) string {
+	if value == "" {
+		return "-"
+	}
+	return value
+}
+
+func describe(status *byoav1.AgentStatus, login string) string {
+	switch status.GetInstallState() {
+	case byoav1.InstallState_INSTALL_STATE_NOT_INSTALLED:
+		return "not installed"
+	case byoav1.InstallState_INSTALL_STATE_INCOMPATIBLE:
+		return "too old, needs " + status.GetMinimumVersion() + " or later"
+	}
+	switch status.GetLoginState() {
+	case byoav1.LoginState_LOGIN_STATE_LOGGED_OUT:
+		if login != "" {
+			return "logged out, run: " + login
+		}
+		return "logged out"
+	case byoav1.LoginState_LOGIN_STATE_LOGGED_IN:
+		text := "ready"
+		account := status.GetAccount()
+		var details []string
+		for _, detail := range []string{account.GetDisplayName(), account.GetPlanName()} {
+			if detail != "" {
+				details = append(details, detail)
+			}
+		}
+		if account.GetKind() == byoav1.AccountKind_ACCOUNT_KIND_API_KEY {
+			details = append(details, "API key")
+		}
+		if len(details) > 0 {
+			text += " (" + strings.Join(details, ", ") + ")"
+		}
+		return text
+	default:
+		return "login state unknown"
+	}
+}
+
+func (a *app) login(ctx context.Context, arguments []string) error {
+	set := a.flags("login", "<agent>")
+	deviceCode := set.Bool("device-code", false, "log in with a one-time code")
+	positional, err := a.parse(set, arguments)
+	if err != nil {
+		return err
+	}
+	if len(positional) != 1 {
+		return a.usageError(set, "login needs one agent")
+	}
+	for _, entry := range agentNames {
+		if entry.name == positional[0] && entry.login != "" {
+			return fmt.Errorf("%s has its own login; run: %s", entry.label, entry.login)
+		}
+	}
+	driver, err := a.driver(positional[0], a.logger())
+	if err != nil {
+		return err
+	}
+	defer driver.Close()
+	status := driver.Status(ctx)
+	if len(status.GetLoginMethods()) == 0 {
+		return errors.New(describe(status, ""))
+	}
+	method := status.GetLoginMethods()[0]
+	if *deviceCode {
+		method = byoav1.LoginMethod_LOGIN_METHOD_DEVICE_CODE
+	}
+	err = driver.Login(ctx, method, func(progress *byoav1.LoginProgress) {
+		if browser := progress.GetBrowser(); browser != nil {
+			if browser.GetOpenedByAgent() {
+				fmt.Fprintln(a.stderr, "Complete the login in your browser. If no browser opened, open this page:")
+			} else {
+				fmt.Fprintln(a.stderr, "Open this page to log in:")
+			}
+			fmt.Fprintln(a.stderr, browser.GetUrl())
+		}
+		if code := progress.GetDeviceCode(); code != nil {
+			fmt.Fprintf(a.stderr, "Open this page and enter the code %s:\n%s\n", code.GetUserCode(), code.GetVerificationUrl())
+		}
+	})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(a.stderr, agentLabel(driver.Agent())+" is logged in.")
+	return nil
+}
+
+func (a *app) logout(ctx context.Context, arguments []string) error {
+	set := a.flags("logout", "<agent>")
+	positional, err := a.parse(set, arguments)
+	if err != nil {
+		return err
+	}
+	if len(positional) != 1 {
+		return a.usageError(set, "logout needs one agent")
+	}
+	driver, err := a.driver(positional[0], a.logger())
+	if err != nil {
+		return err
+	}
+	defer driver.Close()
+	if err := driver.Logout(ctx); err != nil {
+		return err
+	}
+	fmt.Fprintln(a.stderr, agentLabel(driver.Agent())+" is logged out for all programs.")
+	return nil
+}
+
+// directories is the value of the repeated flag --allow-dir.
+type directories []string
+
+func (d *directories) String() string { return "" }
+
+func (d *directories) Set(value string) error {
+	*d = append(*d, value)
+	return nil
+}
+
+func (a *app) serve(ctx context.Context, arguments []string) error {
+	set := a.flags("serve", "")
+	stdio := set.Bool("stdio", false, "read requests from stdin and write answers to stdout (required)")
+	var allowed directories
+	set.Var(&allowed, "allow-dir", "permit runs in this `directory` and its subdirectories; can be repeated")
+	autoApprove := set.Bool("allow-auto-approve", false, "permit runs that act without asking")
+	a.logLevel = slog.LevelInfo
+	positional, err := a.parse(set, arguments)
+	if err != nil {
+		return err
+	}
+	if len(positional) > 0 || !*stdio {
+		return a.usageError(set, "serve needs --stdio and takes no argument")
+	}
+	policy, err := serve.NewPolicy(allowed, *autoApprove)
+	if err != nil {
+		return err
+	}
+	// By default, a write to a closed stdout ends a Go program at once. After a
+	// crash of the application, byoa must first stop its agents. Notify makes
+	// the write fail instead, and unlike Ignore it does not change the signal
+	// for the child processes.
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
+	log := a.logger()
+	return serve.Serve(ctx, serve.Options{
+		Drivers: a.drivers(log), Policy: policy, Log: log, Input: a.stdin, Output: a.stdout,
+	})
+}
+
+func (a *app) runTurn(ctx context.Context, arguments []string) error {
+	set := a.flags("run", "<prompt>")
+	name := set.String("agent", "codex", "the `agent` to run")
+	directory := set.String("dir", ".", "the working `directory`")
+	model := set.String("model", "", "the `model` of the agent (default: the default of the agent)")
+	sessionID := set.String("session", "", "continue the session with this `ID`")
+	autoApprove := set.Bool("auto-approve", false, "let the agent act without asking")
+	set.BoolVar(&a.noColor, "no-color", os.Getenv("NO_COLOR") != "", "print no color (also: NO_COLOR)")
+	positional, err := a.parse(set, arguments)
+	if err != nil {
+		return err
+	}
+	if len(positional) == 0 {
+		return a.usageError(set, "run needs a prompt")
+	}
+	prompt := strings.Join(positional, " ")
+	canAsk := isTerminal(a.stdin)
+	if prompt == "-" {
+		text, err := io.ReadAll(a.stdin)
+		if err != nil {
+			return err
+		}
+		prompt, canAsk = string(text), false
+	}
+	if strings.TrimSpace(prompt) == "" {
+		return a.usageError(set, "the prompt is empty")
+	}
+	for _, value := range []string{*model, *sessionID} {
+		if value != "" && !agent.ValidIdentifier(value) {
+			return a.usageError(set, "the model or the session ID is malformed")
+		}
+	}
+	path, err := filepath.Abs(*directory)
+	if err == nil {
+		path, err = filepath.EvalSymlinks(path)
+	}
+	if err != nil {
+		return err
+	}
+	driver, err := a.driver(*name, a.logger())
+	if err != nil {
+		return err
+	}
+	defer driver.Close()
+
+	answers := newAsker(a.stdin, a.stderr)
+	printer := &printer{app: a, color: !a.noColor && isTerminal(os.Stderr), agent: agentLabel(driver.Agent())}
+	var execution *agent.Execution
+	execution = agent.NewExecution(driver, agent.RunRequest{
+		Prompt: prompt, Directory: path, AutoApprove: *autoApprove, SessionID: *sessionID, Model: *model,
+	}, func(event *byoav1.RunEvent) {
+		printer.event(event)
+		if resolved := event.GetPermissionResolved(); resolved != nil {
+			answers.close(resolved.GetPermissionRequestId())
+		}
+		if request := event.GetPermissionRequest(); request != nil {
+			answer := func(option string) { _ = execution.Answer(request.GetPermissionRequestId(), option) }
+			if canAsk {
+				answers.ask(request, answer)
+				return
+			}
+			printer.note("Rejected, because the terminal cannot ask. Use --auto-approve to permit actions.")
+			// emit must not call the Execution, so answer from another goroutine.
+			go answer(rejection(request))
+		}
+	})
+	outcome, err := execution.Run(ctx)
+	printer.end()
+	if err != nil {
+		return err
+	}
+	switch outcome {
+	case byoav1.RunOutcome_RUN_OUTCOME_REFUSED:
+		return errors.New("the model refused the request")
+	case byoav1.RunOutcome_RUN_OUTCOME_REJECTED:
+		return errors.New("the agent stopped after the rejected action")
+	case byoav1.RunOutcome_RUN_OUTCOME_LIMIT_REACHED:
+		return errors.New("the agent stopped at its own limit")
+	default:
+		return nil
+	}
+}
+
+func isTerminal(file *os.File) bool {
+	info, err := file.Stat()
+	return err == nil && info.Mode()&os.ModeCharDevice != 0 && file.Name() != os.DevNull
+}
+
+func rejection(request *byoav1.PermissionRequest) string {
+	for _, option := range request.GetOptions() {
+		switch option.GetKind() {
+		case byoav1.PermissionOptionKind_PERMISSION_OPTION_KIND_REJECT_ONCE,
+			byoav1.PermissionOptionKind_PERMISSION_OPTION_KIND_REJECT_ALWAYS:
+			return option.GetOptionId()
+		}
+	}
+	return ""
+}
+
+// asker reads the answers of the user. One goroutine reads the input, so that a
+// request that closed without an answer does not take the next answer.
+type asker struct {
+	input  io.Reader
+	output io.Writer
+	// turn lets one request ask at a time.
+	turn  sync.Mutex
+	start func()
+	lines chan string
+
+	mu     sync.Mutex
+	closed map[string]chan struct{}
+}
+
+func newAsker(input io.Reader, output io.Writer) *asker {
+	a := &asker{input: input, output: output, lines: make(chan string), closed: map[string]chan struct{}{}}
+	a.start = sync.OnceFunc(func() {
+		go func() {
+			defer close(a.lines)
+			scanner := bufio.NewScanner(a.input)
+			for scanner.Scan() {
+				a.lines <- scanner.Text()
+			}
+		}()
+	})
+	return a
+}
+
+// ask calls answer from another goroutine, unless close comes first.
+func (a *asker) ask(request *byoav1.PermissionRequest, answer func(optionID string)) {
+	closed := make(chan struct{})
+	a.mu.Lock()
+	a.closed[request.GetPermissionRequestId()] = closed
+	a.mu.Unlock()
+	go func() {
+		a.turn.Lock()
+		defer a.turn.Unlock()
+		a.start()
+		for i, option := range request.GetOptions() {
+			fmt.Fprintf(a.output, "  %d) %s\n", i+1, option.GetLabel())
+		}
+		for {
+			fmt.Fprint(a.output, "Select an option: ")
+			select {
+			case <-closed:
+				fmt.Fprintln(a.output, "\nThe request closed.")
+				return
+			case line, open := <-a.lines:
+				if !open {
+					answer(rejection(request))
+					return
+				}
+				number, err := strconv.Atoi(strings.TrimSpace(line))
+				if err == nil && number >= 1 && number <= len(request.GetOptions()) {
+					answer(request.GetOptions()[number-1].GetOptionId())
+					return
+				}
+			}
+		}
+	}()
+}
+
+// close ends the question for a request, also when it was answered.
+func (a *asker) close(requestID string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if closed := a.closed[requestID]; closed != nil {
+		close(closed)
+		delete(a.closed, requestID)
+	}
+}
+
+// printer writes the answer to stdout and everything else to stderr.
+type printer struct {
+	app    *app
+	agent  string
+	color  bool
+	textID string
+	shown  map[string]struct{}
+	// session is printed at the end, so that the user can continue it.
+	session string
+}
+
+func (p *printer) event(event *byoav1.RunEvent) {
+	switch value := event.GetEvent().(type) {
+	case *byoav1.RunEvent_Started:
+		p.session = value.Started.GetSessionId()
+		if model := value.Started.GetModel(); model != "" {
+			p.note(p.agent + ", " + model)
+		}
+	case *byoav1.RunEvent_MessageChunk:
+		if p.textID != value.MessageChunk.GetTextId() {
+			p.breakText()
+			p.textID = value.MessageChunk.GetTextId()
+		}
+		fmt.Fprint(p.app.stdout, printable(value.MessageChunk.GetText()))
+	case *byoav1.RunEvent_ToolCall:
+		p.toolCall(value.ToolCall)
+	case *byoav1.RunEvent_PermissionRequest:
+		p.breakText()
+		request := value.PermissionRequest
+		fmt.Fprintf(p.app.stderr, "%s asks for permission: %s\n", p.agent, printable(request.GetToolCall().GetTitle()))
+		if reason := request.GetReason(); reason != "" {
+			fmt.Fprintln(p.app.stderr, "Reason: "+printable(reason))
+		}
+		for _, diff := range request.GetToolCall().GetDiffs() {
+			fmt.Fprint(p.app.stderr, printable(diff.GetUnifiedDiff()))
+		}
+	}
+}
+
+func (p *printer) toolCall(call *byoav1.ToolCall) {
+	state := ""
+	switch call.GetStatus() {
+	case byoav1.ToolCallStatus_TOOL_CALL_STATUS_IN_PROGRESS:
+		state = "started"
+	case byoav1.ToolCallStatus_TOOL_CALL_STATUS_FAILED:
+		state = "failed"
+	default:
+		return
+	}
+	// An agent can report the same state several times.
+	key := call.GetToolCallId() + state
+	if _, shown := p.shown[key]; shown {
+		return
+	}
+	if p.shown == nil {
+		p.shown = map[string]struct{}{}
+	}
+	p.shown[key] = struct{}{}
+	verb := map[byoav1.ToolKind]string{
+		byoav1.ToolKind_TOOL_KIND_READ: "Read", byoav1.ToolKind_TOOL_KIND_EDIT: "Edit",
+		byoav1.ToolKind_TOOL_KIND_SEARCH: "Search", byoav1.ToolKind_TOOL_KIND_EXECUTE: "Run",
+		byoav1.ToolKind_TOOL_KIND_FETCH: "Fetch",
+	}[call.GetKind()]
+	if verb == "" {
+		verb = "Tool"
+	}
+	title := call.GetTitle()
+	isFile := call.GetKind() == byoav1.ToolKind_TOOL_KIND_EDIT || call.GetKind() == byoav1.ToolKind_TOOL_KIND_READ
+	if isFile && len(call.GetPaths()) > 0 {
+		title = strings.Join(call.GetPaths(), ", ")
+	}
+	text := verb + ": " + printable(title)
+	if state == "failed" {
+		text += " (failed)"
+	}
+	p.note(text)
+}
+
+func (p *printer) note(text string) {
+	p.breakText()
+	if p.color {
+		text = "\x1b[2m" + text + "\x1b[0m"
+	}
+	fmt.Fprintln(p.app.stderr, text)
+}
+
+func (p *printer) breakText() {
+	if p.textID != "" {
+		fmt.Fprintln(p.app.stdout)
+		p.textID = ""
+	}
+}
+
+func (p *printer) end() {
+	p.breakText()
+	if p.session != "" {
+		p.note("Session: " + p.session)
+	}
+}
+
+// printable removes control characters, because the text of an agent must not
+// control the terminal.
+func printable(text string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' {
+			return r
+		}
+		if r < ' ' || r >= 0x7f && r < 0xa0 {
+			return -1
+		}
+		return r
+	}, text)
+}

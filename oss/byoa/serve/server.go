@@ -1,0 +1,485 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Package serve is the server of the BYOA protocol on a pair of streams. The
+// owning contracts are docs/protos-byoa-contract.md and
+// docs/cmds-byoa-foundation.md.
+package serve
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/delinoio/mono/oss/byoa/agent"
+	byoav1 "github.com/delinoio/mono/protos/delino/byoa/v1"
+	"google.golang.org/protobuf/encoding/protojson"
+)
+
+// The protocol version of the server.
+const (
+	ProtocolMajor = 1
+	ProtocolMinor = 0
+)
+
+// inputQueue is the number of lines that wait for their handler.
+const inputQueue = 256
+
+// maximumLine is the largest line of the protocol without its line feed.
+const maximumLine = 4 << 20
+
+// Options configures Serve.
+type Options struct {
+	Drivers []agent.Driver
+	Policy  Policy
+	Log     *slog.Logger
+	Input   io.Reader
+	Output  io.Writer
+}
+
+type server struct {
+	Options
+	ctx     context.Context
+	stop    context.CancelFunc
+	pending sync.WaitGroup
+
+	output *output
+	lines  chan inputLine
+	// handled is closed when handle ended.
+	handled chan struct{}
+
+	mu       sync.Mutex
+	greeted  bool
+	stopping bool
+	requests map[string]*activeRequest
+	logins   map[byoav1.Agent]struct{}
+	sessions map[sessionKey]struct{}
+}
+
+type activeRequest struct {
+	cancel context.CancelFunc
+	// cancelable is false for a request that `cancel` cannot name.
+	cancelable bool
+	execution  *agent.Execution
+}
+
+type sessionKey struct {
+	agent byoav1.Agent
+	id    string
+}
+
+// Serve answers requests until the input ends, the output fails or ctx ends.
+// Then it cancels its runs and logins and closes the drivers.
+func Serve(ctx context.Context, options Options) error {
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	s := &server{
+		Options: options, ctx: ctx, stop: stop,
+		lines: make(chan inputLine, inputQueue), handled: make(chan struct{}),
+		requests: map[string]*activeRequest{}, logins: map[byoav1.Agent]struct{}{}, sessions: map[sessionKey]struct{}{},
+	}
+	s.output = newOutput(options.Output, func() {
+		s.Log.Error("output_failed")
+		stop()
+	})
+	ended := make(chan error, 1)
+	go func() { ended <- s.read() }()
+	go s.handle()
+	var err error
+	select {
+	case err = <-ended:
+		// Answer the last lines, unless the client does not read the answers.
+		timer := time.NewTimer(flushTimeout)
+		defer timer.Stop()
+		select {
+		case <-s.handled:
+		case <-timer.C:
+		case <-ctx.Done():
+		}
+	case <-ctx.Done():
+	}
+	s.Log.Info("server_stopping")
+	stop()
+	// After this point, line adds no work.
+	s.mu.Lock()
+	s.stopping = true
+	s.mu.Unlock()
+	// A client that does not read must not keep the agents alive. The requests
+	// end in this time after their cancellation, unless their output waits.
+	blocked := time.AfterFunc(agent.CancelTimeout+agent.StopTimeout, s.output.abandon)
+	s.pending.Wait()
+	<-s.handled
+	blocked.Stop()
+	var closing sync.WaitGroup
+	for _, driver := range s.Drivers {
+		closing.Go(driver.Close)
+	}
+	closing.Wait()
+	s.output.flush()
+	return err
+}
+
+// inputLine is one line, or the note that a line was too long.
+type inputLine struct {
+	text    []byte
+	tooLong bool
+}
+
+// read reads the input to its end. Another goroutine handles the lines in
+// their order, so that a client that does not read its answers cannot hide the
+// end of the input.
+func (s *server) read() error {
+	defer close(s.lines)
+	reader := bufio.NewReaderSize(s.Input, 64<<10)
+	for {
+		text, tooLong, err := readLine(reader)
+		if tooLong || len(text) > 0 {
+			select {
+			case s.lines <- inputLine{text: text, tooLong: tooLong}:
+			case <-s.ctx.Done():
+				return nil
+			}
+		}
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+// handle handles the lines until the end of the input or of the server.
+func (s *server) handle() {
+	defer close(s.handled)
+	for {
+		select {
+		case line, open := <-s.lines:
+			switch {
+			case !open:
+				return
+			case line.tooLong:
+				s.fail("", agent.Errorf(byoav1.ErrorCode_ERROR_CODE_INVALID_REQUEST, "the line is longer than 4 MiB"))
+			default:
+				s.line(line.text)
+			}
+		case <-s.ctx.Done():
+			return
+		}
+	}
+}
+
+// readLine reads one line without its line ending. It consumes a line above
+// the limit but does not keep it.
+func readLine(reader *bufio.Reader) (line []byte, tooLong bool, err error) {
+	for {
+		part, err := reader.ReadSlice('\n')
+		if !tooLong {
+			line = append(line, part...)
+			if len(line) > maximumLine+2 {
+				line, tooLong = nil, true
+			}
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		for len(line) > 0 && (line[len(line)-1] == '\n' || line[len(line)-1] == '\r') {
+			line = line[:len(line)-1]
+		}
+		if len(line) > maximumLine {
+			line, tooLong = nil, true
+		}
+		return line, tooLong, err
+	}
+}
+
+func (s *server) line(line []byte) {
+	message := &byoav1.ClientMessage{}
+	if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(line, message); err != nil {
+		s.fail("", agent.Errorf(byoav1.ErrorCode_ERROR_CODE_INVALID_REQUEST, "the line is not a valid message"))
+		return
+	}
+	id := message.GetId()
+	if id == "" {
+		s.fail("", agent.Errorf(byoav1.ErrorCode_ERROR_CODE_INVALID_REQUEST, "the request has no ID"))
+		return
+	}
+	if hello, ok := message.GetRequest().(*byoav1.ClientMessage_Hello); ok {
+		s.hello(id, hello.Hello)
+		return
+	}
+	s.mu.Lock()
+	greeted := s.greeted
+	s.mu.Unlock()
+	if !greeted {
+		s.fail(id, agent.Errorf(byoav1.ErrorCode_ERROR_CODE_INVALID_REQUEST, "the first request must be hello"))
+		return
+	}
+	// These two requests must keep their order with the request that they name.
+	switch request := message.GetRequest().(type) {
+	case *byoav1.ClientMessage_Cancel:
+		s.finish(id, "cancel", s.cancel(request.Cancel), &byoav1.ServerMessage{
+			Message: &byoav1.ServerMessage_Cancel{Cancel: &byoav1.CancelResponse{}},
+		})
+		return
+	case *byoav1.ClientMessage_AnswerPermission:
+		s.finish(id, "answer_permission", s.answer(request.AnswerPermission), &byoav1.ServerMessage{
+			Message: &byoav1.ServerMessage_AnswerPermission{AnswerPermission: &byoav1.AnswerPermissionResponse{}},
+		})
+		return
+	}
+
+	var name string
+	var work func(ctx context.Context, active *activeRequest) (*byoav1.ServerMessage, error)
+	cancelable := false
+	switch request := message.GetRequest().(type) {
+	case *byoav1.ClientMessage_ListAgents:
+		name = "list_agents"
+		work = func(ctx context.Context, _ *activeRequest) (*byoav1.ServerMessage, error) {
+			return s.listAgents(ctx), nil
+		}
+	case *byoav1.ClientMessage_Login:
+		name, cancelable = "login", true
+		work = func(ctx context.Context, _ *activeRequest) (*byoav1.ServerMessage, error) {
+			return s.login(ctx, id, request.Login)
+		}
+	case *byoav1.ClientMessage_Logout:
+		name = "logout"
+		work = func(ctx context.Context, _ *activeRequest) (*byoav1.ServerMessage, error) {
+			return s.logout(ctx, request.Logout)
+		}
+	case *byoav1.ClientMessage_StartRun:
+		name, cancelable = "start_run", true
+		work = func(ctx context.Context, active *activeRequest) (*byoav1.ServerMessage, error) {
+			return s.run(ctx, id, active, request.StartRun)
+		}
+	default:
+		s.fail(id, agent.Errorf(byoav1.ErrorCode_ERROR_CODE_UNSUPPORTED_REQUEST, "this version does not know the request"))
+		return
+	}
+
+	ctx, cancel := context.WithCancel(s.ctx)
+	active := &activeRequest{cancel: cancel, cancelable: cancelable}
+	s.mu.Lock()
+	if s.stopping {
+		s.mu.Unlock()
+		cancel()
+		return
+	}
+	_, duplicate := s.requests[id]
+	if !duplicate {
+		s.requests[id] = active
+		s.pending.Add(1)
+	}
+	s.mu.Unlock()
+	if duplicate {
+		cancel()
+		s.fail(id, agent.Errorf(byoav1.ErrorCode_ERROR_CODE_INVALID_REQUEST, "the request ID is in use"))
+		return
+	}
+	go func() {
+		defer s.pending.Done()
+		defer cancel()
+		started := time.Now()
+		s.Log.Info("request_started", "request_id", id, "request", name)
+		response, err := work(ctx, active)
+		s.mu.Lock()
+		delete(s.requests, id)
+		s.mu.Unlock()
+		s.finish(id, name, err, response, "duration_ms", time.Since(started).Milliseconds())
+	}()
+}
+
+// finish sends the final message of a request.
+func (s *server) finish(id, name string, err error, response *byoav1.ServerMessage, attributes ...any) {
+	attributes = append(attributes, "request_id", id, "request", name)
+	if err != nil {
+		message := agent.ProtoError(err)
+		attributes = append(attributes, "code", message.GetCode().String())
+		if message.GetCode() == byoav1.ErrorCode_ERROR_CODE_INTERNAL {
+			s.Log.Error("request_failed", append(attributes, "error", err.Error())...)
+		} else {
+			s.Log.Info("request_failed", attributes...)
+		}
+		s.send(&byoav1.ServerMessage{RequestId: id, Message: &byoav1.ServerMessage_Error{Error: message}})
+		return
+	}
+	s.Log.Info("request_completed", attributes...)
+	response.RequestId = id
+	s.send(response)
+}
+
+func (s *server) fail(id string, err error) { s.finish(id, "invalid", err, nil) }
+
+func (s *server) send(message *byoav1.ServerMessage) {
+	line, err := protojson.Marshal(message)
+	if err != nil {
+		s.Log.Error("message_encode_failed", "request_id", message.GetRequestId())
+		return
+	}
+	s.output.send(append(line, '\n'))
+}
+
+func (s *server) hello(id string, request *byoav1.HelloRequest) {
+	if major := request.GetProtocolVersion().GetMajor(); major != ProtocolMajor {
+		s.fail(id, agent.Errorf(byoav1.ErrorCode_ERROR_CODE_UNSUPPORTED_PROTOCOL, "protocol version %d is not supported", major))
+		return
+	}
+	s.mu.Lock()
+	s.greeted = true
+	s.mu.Unlock()
+	s.Log.Info("client_connected", "client", request.GetClientName(), "client_version", request.GetClientVersion(),
+		"protocol_minor", request.GetProtocolVersion().GetMinor())
+	s.finish(id, "hello", nil, &byoav1.ServerMessage{Message: &byoav1.ServerMessage_Hello{Hello: &byoav1.HelloResponse{
+		ProtocolVersion: &byoav1.ProtocolVersion{Major: ProtocolMajor, Minor: ProtocolMinor}, ByoaVersion: agent.Version,
+	}}})
+}
+
+func (s *server) cancel(request *byoav1.CancelRequest) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	target := s.requests[request.GetTargetId()]
+	if target == nil || !target.cancelable {
+		return agent.Errorf(byoav1.ErrorCode_ERROR_CODE_NOT_FOUND, "no active login or run has this ID")
+	}
+	target.cancel()
+	return nil
+}
+
+func (s *server) answer(request *byoav1.AnswerPermissionRequest) error {
+	s.mu.Lock()
+	target := s.requests[request.GetRunId()]
+	var execution *agent.Execution
+	if target != nil {
+		execution = target.execution
+	}
+	s.mu.Unlock()
+	if execution == nil {
+		return agent.Errorf(byoav1.ErrorCode_ERROR_CODE_NOT_FOUND, "no active run has this ID")
+	}
+	return execution.Answer(request.GetPermissionRequestId(), request.GetOptionId())
+}
+
+func (s *server) driver(name byoav1.Agent) (agent.Driver, error) {
+	for _, driver := range s.Drivers {
+		if driver.Agent() == name {
+			return driver, nil
+		}
+	}
+	return nil, agent.Errorf(byoav1.ErrorCode_ERROR_CODE_UNSUPPORTED_FEATURE, "this version does not support the agent")
+}
+
+func (s *server) listAgents(ctx context.Context) *byoav1.ServerMessage {
+	statuses := make([]*byoav1.AgentStatus, len(s.Drivers))
+	var reading sync.WaitGroup
+	for i, driver := range s.Drivers {
+		reading.Go(func() { statuses[i] = driver.Status(ctx) })
+	}
+	reading.Wait()
+	return &byoav1.ServerMessage{Message: &byoav1.ServerMessage_ListAgents{ListAgents: &byoav1.ListAgentsResponse{Agents: statuses}}}
+}
+
+// claimLogin reserves the login of an agent. A login and a logout exclude each
+// other.
+func (s *server) claimLogin(name byoav1.Agent) (release func(), err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, active := s.logins[name]; active {
+		return nil, agent.Errorf(byoav1.ErrorCode_ERROR_CODE_LOGIN_IN_PROGRESS, "a login of this agent is in progress")
+	}
+	s.logins[name] = struct{}{}
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.logins, name)
+	}, nil
+}
+
+func (s *server) login(ctx context.Context, id string, request *byoav1.LoginRequest) (*byoav1.ServerMessage, error) {
+	driver, err := s.driver(request.GetAgent())
+	if err != nil {
+		return nil, err
+	}
+	release, err := s.claimLogin(request.GetAgent())
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	err = driver.Login(ctx, request.GetMethod(), func(progress *byoav1.LoginProgress) {
+		s.send(&byoav1.ServerMessage{RequestId: id, Message: &byoav1.ServerMessage_LoginProgress{LoginProgress: progress}})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &byoav1.ServerMessage{Message: &byoav1.ServerMessage_Login{
+		Login: &byoav1.LoginResponse{Status: driver.Status(ctx)},
+	}}, nil
+}
+
+func (s *server) logout(ctx context.Context, request *byoav1.LogoutRequest) (*byoav1.ServerMessage, error) {
+	driver, err := s.driver(request.GetAgent())
+	if err != nil {
+		return nil, err
+	}
+	release, err := s.claimLogin(request.GetAgent())
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	if err := driver.Logout(ctx); err != nil {
+		return nil, err
+	}
+	return &byoav1.ServerMessage{Message: &byoav1.ServerMessage_Logout{
+		Logout: &byoav1.LogoutResponse{Status: driver.Status(ctx)},
+	}}, nil
+}
+
+func (s *server) run(ctx context.Context, id string, active *activeRequest, message *byoav1.StartRunRequest) (*byoav1.ServerMessage, error) {
+	driver, err := s.driver(message.GetAgent())
+	if err != nil {
+		return nil, err
+	}
+	request, err := s.Policy.request(message)
+	if err != nil {
+		return nil, err
+	}
+	var held *sessionKey
+	hold := func(sessionID string) bool {
+		key := sessionKey{agent: message.GetAgent(), id: sessionID}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if _, busy := s.sessions[key]; busy {
+			return false
+		}
+		s.sessions[key] = struct{}{}
+		held = &key
+		return true
+	}
+	defer func() {
+		if held != nil {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			delete(s.sessions, *held)
+		}
+	}()
+	if request.SessionID != "" && !hold(request.SessionID) {
+		return nil, agent.Errorf(byoav1.ErrorCode_ERROR_CODE_INVALID_REQUEST, "the session has an active run")
+	}
+	execution := agent.NewExecution(driver, request, func(event *byoav1.RunEvent) {
+		if started := event.GetStarted(); started != nil && held == nil {
+			hold(started.GetSessionId())
+		}
+		s.send(&byoav1.ServerMessage{RequestId: id, Message: &byoav1.ServerMessage_RunEvent{RunEvent: event}})
+	})
+	s.mu.Lock()
+	active.execution = execution
+	s.mu.Unlock()
+	outcome, err := execution.Run(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &byoav1.ServerMessage{Message: &byoav1.ServerMessage_Run{Run: &byoav1.RunResponse{Outcome: outcome}}}, nil
+}

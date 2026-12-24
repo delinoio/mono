@@ -21,15 +21,15 @@ In public text, use the name "BYOA by Delino". Another open source project also 
 A `planned` path changes to an actual path in the change that creates it.
 
 - `protos/delino/byoa/`: the protocol schemas in `v1/`, the committed Go bindings and the npm package `@delino/byoa-protocol`.
-- `oss/byoa/`: the public Go packages. The Go command, the npm packages `@delino/byoa-tauri` and `@delino/byoa-react`, the Rust crate `tauri-plugin-byoa` and the distribution tools are `planned` here.
+- `oss/byoa/`: the Go command and the public Go packages. The npm packages `@delino/byoa-tauri` and `@delino/byoa-react`, the Rust crate `tauri-plugin-byoa` and the distribution tools are `planned` here.
 
-| Component ID    | Artifact                | Kind        | Responsibility                                                                         | Status         |
-| --------------- | ----------------------- | ----------- | -------------------------------------------------------------------------------------- | -------------- |
-| `byoa-protocol` | `@delino/byoa-protocol` | npm package | Message types and the `Transport` interface                                            | Draft          |
-| `byoa-command`  | `byoa`                  | Go command  | Find, log in to and run the agents; `login`, `status`, `run` and `serve --stdio`       | In development |
-| `byoa-tauri`    | `@delino/byoa-tauri`    | npm package | `Transport` through the Tauri plugin                                                   | Planned        |
-| `byoa-tauri-rs` | `tauri-plugin-byoa`     | Rust crate  | Find, start and stop the `byoa` command, and pass its messages between Rust and the UI | Planned        |
-| `byoa-react`    | `@delino/byoa-react`    | npm package | Hooks, unstyled components and optional default styles                                 | Planned        |
+| Component ID    | Artifact                | Kind        | Responsibility                                                                         | Status  |
+| --------------- | ----------------------- | ----------- | -------------------------------------------------------------------------------------- | ------- |
+| `byoa-protocol` | `@delino/byoa-protocol` | npm package | Message types and the `Transport` interface                                            | Draft   |
+| `byoa-command`  | `byoa`                  | Go command  | Find, log in to and run the agents; `login`, `status`, `run` and `serve --stdio`       | Draft   |
+| `byoa-tauri`    | `@delino/byoa-tauri`    | npm package | `Transport` through the Tauri plugin                                                   | Planned |
+| `byoa-tauri-rs` | `tauri-plugin-byoa`     | Rust crate  | Find, start and stop the `byoa` command, and pass its messages between Rust and the UI | Planned |
+| `byoa-react`    | `@delino/byoa-react`    | npm package | Hooks, unstyled components and optional default styles                                 | Planned |
 
 All components use Apache-2.0.
 

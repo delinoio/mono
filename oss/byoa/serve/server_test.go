@@ -1,0 +1,355 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package serve
+
+import (
+	"bufio"
+	"context"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/delinoio/mono/oss/byoa/agent"
+	byoav1 "github.com/delinoio/mono/protos/delino/byoa/v1"
+	"google.golang.org/protobuf/encoding/protojson"
+)
+
+// driver is an agent whose prompts select the behavior.
+type driver struct {
+	request agent.RunRequest
+	closed  atomic.Bool
+}
+
+func (d *driver) Agent() byoav1.Agent { return byoav1.Agent_AGENT_CODEX }
+
+func (d *driver) Status(context.Context) *byoav1.AgentStatus {
+	return &byoav1.AgentStatus{Agent: d.Agent(), Version: "1.0.0"}
+}
+
+func (d *driver) Login(ctx context.Context, _ byoav1.LoginMethod, progress func(*byoav1.LoginProgress)) error {
+	progress(&byoav1.LoginProgress{Step: &byoav1.LoginProgress_Browser{Browser: &byoav1.BrowserLogin{Url: "https://example.com"}}})
+	<-ctx.Done()
+	return ctx.Err()
+}
+
+func (d *driver) Logout(context.Context) error { return nil }
+
+func (d *driver) Close() { d.closed.Store(true) }
+
+func (d *driver) Run(ctx context.Context, request agent.RunRequest, sink agent.Sink) (byoav1.RunOutcome, error) {
+	d.request = request
+	session := request.SessionID
+	if session == "" {
+		session = "new"
+	}
+	sink.Started(session, "m")
+	switch request.Prompt {
+	case "wait":
+		<-ctx.Done()
+		return 0, ctx.Err()
+	case "ask":
+		answer := make(chan string, 1)
+		sink.Permission(&byoav1.PermissionRequest{ToolCall: &byoav1.ToolCall{ToolCallId: "t"}, Options: []*byoav1.PermissionOption{{OptionId: "ok"}}},
+			func(option string) { answer <- option })
+		sink.Message("1", <-answer)
+	}
+	return byoav1.RunOutcome_RUN_OUTCOME_COMPLETED, nil
+}
+
+// client is the other side of the streams.
+type client struct {
+	t      *testing.T
+	input  *io.PipeWriter
+	output *bufio.Reader
+	ended  chan error
+	driver *driver
+}
+
+func connect(t *testing.T, policy Policy) *client {
+	t.Helper()
+	inputReader, inputWriter := io.Pipe()
+	outputReader, outputWriter := io.Pipe()
+	c := &client{t: t, input: inputWriter, output: bufio.NewReader(outputReader), ended: make(chan error, 1), driver: &driver{}}
+	go func() {
+		err := Serve(context.Background(), Options{
+			Drivers: []agent.Driver{c.driver}, Policy: policy, Log: slog.New(slog.DiscardHandler), Input: inputReader, Output: outputWriter,
+		})
+		_ = outputWriter.Close()
+		c.ended <- err
+	}()
+	t.Cleanup(func() {
+		_ = inputWriter.Close()
+		_, _ = io.Copy(io.Discard, outputReader)
+	})
+	return c
+}
+
+func (c *client) send(lines ...string) {
+	c.t.Helper()
+	for _, line := range lines {
+		if _, err := io.WriteString(c.input, line+"\n"); err != nil {
+			c.t.Fatal(err)
+		}
+	}
+}
+
+func (c *client) receive() *byoav1.ServerMessage {
+	c.t.Helper()
+	line, err := c.output.ReadBytes('\n')
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	message := &byoav1.ServerMessage{}
+	if err := protojson.Unmarshal(line, message); err != nil {
+		c.t.Fatalf("%s: %v", line, err)
+	}
+	return message
+}
+
+func (c *client) expectError(id string, code byoav1.ErrorCode) {
+	c.t.Helper()
+	if got := c.receive(); got.GetRequestId() != id || got.GetError().GetCode() != code {
+		c.t.Errorf("got %v, want %s for %q", got, code, id)
+	}
+}
+
+func (c *client) hello() *client {
+	c.t.Helper()
+	c.send(`{"id":"h","hello":{"protocolVersion":{"major":1,"minor":9}}}`)
+	if got := c.receive().GetHello(); got.GetProtocolVersion().GetMajor() != 1 || got.GetByoaVersion() == "" {
+		c.t.Fatalf("hello = %v", got)
+	}
+	return c
+}
+
+const (
+	invalidRequest = byoav1.ErrorCode_ERROR_CODE_INVALID_REQUEST
+	notFound       = byoav1.ErrorCode_ERROR_CODE_NOT_FOUND
+	cancelled      = byoav1.ErrorCode_ERROR_CODE_CANCELLED
+)
+
+func TestProtocolErrors(t *testing.T) {
+	c := connect(t, Policy{})
+	c.send(`{"id":"1","listAgents":{}}`)
+	c.expectError("1", invalidRequest)
+	c.send(`{"id":"2","hello":{"protocolVersion":{"major":2}}}`)
+	c.expectError("2", byoav1.ErrorCode_ERROR_CODE_UNSUPPORTED_PROTOCOL)
+	c.hello()
+	c.send(`not JSON`)
+	c.expectError("", invalidRequest)
+	c.send(`{"listAgents":{}}`)
+	c.expectError("", invalidRequest)
+	c.send(`{"id":"3","futureRequest":{}}`)
+	c.expectError("3", byoav1.ErrorCode_ERROR_CODE_UNSUPPORTED_REQUEST)
+	c.send(`{"id":"4","cancel":{"targetId":"x"}}`)
+	c.expectError("4", notFound)
+	c.send(`{"id":"5","answerPermission":{"runId":"x"}}`)
+	c.expectError("5", notFound)
+	c.send(`{"id":"6","logout":{"agent":"AGENT_GROK"}}`)
+	c.expectError("6", byoav1.ErrorCode_ERROR_CODE_UNSUPPORTED_FEATURE)
+	c.send(strings.Repeat("x", maximumLine+1))
+	c.expectError("", invalidRequest)
+	c.send("", `{"id":"7","listAgents":{}}`)
+	if got := c.receive(); got.GetRequestId() != "7" || len(got.GetListAgents().GetAgents()) != 1 {
+		t.Errorf("after a long line: %v", got)
+	}
+}
+
+func TestLoginExcludesSecondLogin(t *testing.T) {
+	c := connect(t, Policy{}).hello()
+	c.send(`{"id":"1","login":{"agent":"AGENT_CODEX","method":"LOGIN_METHOD_BROWSER"}}`)
+	if got := c.receive(); got.GetRequestId() != "1" || got.GetLoginProgress().GetBrowser().GetUrl() == "" {
+		t.Fatalf("progress = %v", got)
+	}
+	c.send(`{"id":"2","login":{"agent":"AGENT_CODEX"}}`)
+	c.expectError("2", byoav1.ErrorCode_ERROR_CODE_LOGIN_IN_PROGRESS)
+	c.send(`{"id":"1","listAgents":{}}`)
+	c.expectError("1", invalidRequest)
+	c.send(`{"id":"3","cancel":{"targetId":"1"}}`)
+	if got := c.receive(); got.GetRequestId() != "3" || got.GetCancel() == nil {
+		t.Fatalf("cancel = %v", got)
+	}
+	c.expectError("1", cancelled)
+	c.send(`{"id":"4","logout":{"agent":"AGENT_CODEX"}}`)
+	if got := c.receive(); got.GetLogout().GetStatus().GetVersion() != "1.0.0" {
+		t.Fatalf("logout = %v", got)
+	}
+}
+
+func startRun(id, directory, mode, prompt, session string) string {
+	message := &byoav1.ClientMessage{Id: id, Request: &byoav1.ClientMessage_StartRun{StartRun: &byoav1.StartRunRequest{
+		Agent: byoav1.Agent_AGENT_CODEX, Prompt: prompt, WorkingDirectory: directory, SessionId: session,
+		PermissionMode: byoav1.PermissionMode(byoav1.PermissionMode_value["PERMISSION_MODE_"+mode]),
+	}}}
+	line, _ := protojson.Marshal(message)
+	return string(line)
+}
+
+func TestRunPolicy(t *testing.T) {
+	root := t.TempDir()
+	permitted, outside := filepath.Join(root, "work"), filepath.Join(root, "work-other")
+	inside := filepath.Join(permitted, "a")
+	for _, directory := range []string{inside, outside} {
+		if err := os.MkdirAll(directory, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	link := filepath.Join(permitted, "link")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Skip("symbolic links are not available")
+	}
+	policy, err := NewPolicy([]string{permitted}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := connect(t, policy).hello()
+	denied := byoav1.ErrorCode_ERROR_CODE_DIRECTORY_NOT_ALLOWED
+	for _, test := range []struct {
+		directory, mode, prompt, session string
+		want                             byoav1.ErrorCode
+	}{
+		{outside, "ASK", "x", "", denied},
+		{link, "ASK", "x", "", denied},
+		{root, "ASK", "x", "", denied},
+		{inside + "/../..", "ASK", "x", "", denied},
+		{"relative", "ASK", "x", "", invalidRequest},
+		{filepath.Join(inside, "missing"), "ASK", "x", "", invalidRequest},
+		{inside, "UNSPECIFIED", "x", "", invalidRequest},
+		{inside, "ASK", " ", "", invalidRequest},
+		{inside, "ASK", "x", "--flag", invalidRequest},
+		{inside, "AUTO_APPROVE", "x", "", byoav1.ErrorCode_ERROR_CODE_AUTO_APPROVE_NOT_ALLOWED},
+	} {
+		c.send(startRun("r", test.directory, test.mode, test.prompt, test.session))
+		c.expectError("r", test.want)
+	}
+	c.send(startRun("r", inside, "ASK", "x", ""))
+	if got := c.receive().GetRunEvent(); got.GetStarted().GetSessionId() != "new" || got.GetSequence() != 1 {
+		t.Fatalf("event = %v", got)
+	}
+	if got := c.receive(); got.GetRun().GetOutcome() != byoav1.RunOutcome_RUN_OUTCOME_COMPLETED {
+		t.Fatalf("result = %v", got)
+	}
+	resolved, _ := filepath.EvalSymlinks(inside)
+	if c.driver.request.Directory != resolved || c.driver.request.AutoApprove {
+		t.Errorf("request = %+v", c.driver.request)
+	}
+}
+
+func TestNoPermittedDirectoryPermitsNoRun(t *testing.T) {
+	c := connect(t, Policy{}).hello()
+	c.send(startRun("r", t.TempDir(), "ASK", "x", ""))
+	c.expectError("r", byoav1.ErrorCode_ERROR_CODE_DIRECTORY_NOT_ALLOWED)
+}
+
+func TestRunAnswerAndSessions(t *testing.T) {
+	directory := t.TempDir()
+	policy, err := NewPolicy([]string{directory}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := connect(t, policy).hello()
+	c.send(startRun("1", directory, "ASK", "ask", ""))
+	c.receive()
+	request := c.receive().GetRunEvent().GetPermissionRequest()
+	c.send(startRun("2", directory, "ASK", "x", "new"))
+	c.expectError("2", invalidRequest)
+	answer := &byoav1.ClientMessage{Id: "3", Request: &byoav1.ClientMessage_AnswerPermission{AnswerPermission: &byoav1.AnswerPermissionRequest{
+		RunId: "1", PermissionRequestId: request.GetPermissionRequestId(), OptionId: "ok",
+	}}}
+	line, _ := protojson.Marshal(answer)
+	c.send(string(line))
+	seen := map[string]bool{}
+	for range 4 {
+		switch got := c.receive(); {
+		case got.GetAnswerPermission() != nil:
+			seen["answer"] = true
+		case got.GetRunEvent().GetPermissionResolved().GetOptionId() == "ok":
+			seen["resolved"] = true
+		case got.GetRunEvent().GetMessageChunk().GetText() == "ok":
+			seen["message"] = true
+		case got.GetRun() != nil:
+			seen["run"] = true
+		}
+	}
+	if len(seen) != 4 {
+		t.Fatalf("messages = %v", seen)
+	}
+	c.send(startRun("4", directory, "AUTO_APPROVE", "x", "new"))
+	c.receive()
+	if got := c.receive(); got.GetRun() == nil || !c.driver.request.AutoApprove {
+		t.Fatalf("the session is free again: %v", got)
+	}
+}
+
+func TestEndOfInputStopsEverything(t *testing.T) {
+	directory := t.TempDir()
+	policy, err := NewPolicy([]string{directory}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := connect(t, policy).hello()
+	c.send(startRun("1", directory, "ASK", "wait", ""))
+	c.receive()
+	_ = c.input.Close()
+	c.expectError("1", cancelled)
+	select {
+	case err := <-c.ended:
+		if err != nil || !c.driver.closed.Load() {
+			t.Fatalf("error = %v, closed = %v", err, c.driver.closed.Load())
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the server did not stop")
+	}
+}
+
+// blockedWriter is a client that never reads.
+type blockedWriter struct{ released chan struct{} }
+
+func (w blockedWriter) Write([]byte) (int, error) {
+	<-w.released
+	return 0, io.ErrClosedPipe
+}
+
+func TestBlockedClientDoesNotKeepTheServer(t *testing.T) {
+	directory := t.TempDir()
+	policy, err := NewPolicy([]string{directory}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		writer := blockedWriter{released: make(chan struct{})}
+		defer close(writer.released)
+		// A run, more answers than the output queue holds, and the end of the input.
+		input := `{"id":"h","hello":{"protocolVersion":{"major":1}}}` + "\n" + startRun("1", directory, "ASK", "wait", "") + "\n" +
+			strings.Repeat("x\n", outputQueue+inputQueue/2)
+		d := &driver{}
+		started := time.Now()
+		if err := Serve(t.Context(), Options{
+			Drivers: []agent.Driver{d}, Policy: policy, Log: slog.New(slog.DiscardHandler),
+			Input: strings.NewReader(input), Output: writer,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if elapsed := time.Since(started); elapsed > time.Minute || !d.closed.Load() {
+			t.Fatalf("stopped after %v, closed = %v", elapsed, d.closed.Load())
+		}
+	})
+}
+
+func TestNewPolicyRejectsInvalidDirectories(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"relative", file, file + "-missing"} {
+		if _, err := NewPolicy([]string{path}, false); err == nil {
+			t.Errorf("%q must not be valid", path)
+		}
+	}
+}
