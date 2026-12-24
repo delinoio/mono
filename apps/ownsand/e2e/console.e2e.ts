@@ -1584,8 +1584,13 @@ describe("agent version policy", () => {
     await input.fill("1.4.2");
     await expect(koreanError).toBeHidden();
     await screen.getByRole("button", "정책 저장").tap();
+    // The UI SDK toast announces the message in a separate live region too, so
+    // an unscoped text locator can match two nodes. Scope it to the toast
+    // region, as the other settings tests do.
     await expect(
-      screen.getByText("에이전트 버전 정책을 저장했습니다."),
+      screen
+        .getByRole("region", "알림")
+        .getByText("에이전트 버전 정책을 저장했습니다."),
     ).toBeVisible();
   });
 
