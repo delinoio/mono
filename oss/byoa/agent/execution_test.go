@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	byoav1 "github.com/delinoio/mono/protos/delino/byoa/v1"
+	"google.golang.org/protobuf/encoding/protojson"
 )
 
 // scripted is a Driver whose Run is a function.
@@ -190,6 +191,44 @@ func TestFitToolCallLimitsEveryField(t *testing.T) {
 		if size := toolCallSize(fitToolCall(call)); size > maximumToolCall {
 			t.Errorf("%s: %d bytes", name, size)
 		}
+	}
+}
+
+// Each byte of the texts needs six bytes in JSON, the worst case.
+func TestExecutionKeepsLineLimitForAllEvents(t *testing.T) {
+	huge := strings.Repeat("\x01", 5<<20)
+	request := func(options int, id string) *byoav1.PermissionRequest {
+		request := &byoav1.PermissionRequest{Reason: huge, ToolCall: &byoav1.ToolCall{ToolCallId: huge, Title: huge, Output: huge}}
+		for range options {
+			request.Options = append(request.Options, &byoav1.PermissionOption{OptionId: id, Label: huge})
+		}
+		return request
+	}
+	closed := 0
+	events, _, err := execute(t.Context(), RunRequest{}, func(_ context.Context, _ RunRequest, sink Sink) (byoav1.RunOutcome, error) {
+		sink.Started(huge, huge)
+		sink.Message(huge, strings.Repeat("\x01", maximumChunk))
+		sink.Reasoning(huge, strings.Repeat("\x01", maximumChunk))
+		sink.Permission(request(maximumOptions, strings.Repeat("\x01", maximumID)), func(string) {})
+		// The client could not answer these requests, so they close at once.
+		sink.Permission(request(1, huge), func(string) { closed++ })
+		sink.Permission(request(maximumOptions+1, "id"), func(string) { closed++ })
+		return completed, nil
+	}, nil)
+	if err != nil || closed != 2 || len(events) != 5 {
+		t.Fatalf("closed = %d, events = %d, error = %v", closed, len(events), err)
+	}
+	for i, event := range events {
+		// Leave room for the message around the event.
+		if line, err := protojson.Marshal(event); err != nil || len(line) > 4<<20-1<<10 {
+			t.Errorf("event %d has %d bytes, %v", i, len(line), err)
+		}
+	}
+	if id := events[0].GetStarted().GetSessionId(); id != "" {
+		t.Errorf("a part of a session ID is not a session ID: %d bytes", len(id))
+	}
+	if got := events[3].GetPermissionRequest().GetOptions(); len(got) != maximumOptions || len(got[0].GetOptionId()) != maximumID {
+		t.Errorf("options = %d", len(got))
 	}
 }
 

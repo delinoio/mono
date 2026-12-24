@@ -19,9 +19,15 @@ const (
 	// maximumToolCall is the JSON size of a tool call, so that a message with
 	// it stays below the line limit of the protocol.
 	maximumToolCall = 3 << 20
-	// maximumID limits the ID of a tool call. A longer ID is always cut in the
-	// same way, so that all states of the tool call keep the same ID.
+	// maximumID limits each ID and name of an agent. The IDs of texts and tool
+	// calls only group events, so a longer one is always cut in the same way.
+	// The client sends a session or option ID back, so it is never cut.
 	maximumID = 1 << 10
+	// These limits keep a permission request with a tool call of
+	// maximumToolCall below the line limit, also when JSON escapes each byte.
+	maximumReason  = 64 << 10
+	maximumLabel   = 1 << 10
+	maximumOptions = 32
 )
 
 // Execution is one run. It numbers the events, answers or forwards the
@@ -140,10 +146,16 @@ func (s *sink) report(event *byoav1.RunEvent) {
 }
 
 func (s *sink) Started(sessionID, model string) {
+	if len(sessionID) > maximumID {
+		// Without an ID, no later run can continue the session.
+		sessionID = ""
+	}
+	model = cut(model, maximumID)
 	s.report(&byoav1.RunEvent{Event: &byoav1.RunEvent_Started{Started: &byoav1.RunStarted{SessionId: sessionID, Model: model}}})
 }
 
 func (s *sink) Message(textID, text string) {
+	textID = cut(textID, maximumID)
 	for text != "" {
 		part := cut(text, maximumChunk)
 		text = text[len(part):]
@@ -152,6 +164,7 @@ func (s *sink) Message(textID, text string) {
 }
 
 func (s *sink) Reasoning(textID, text string) {
+	textID = cut(textID, maximumID)
 	for text != "" {
 		part := cut(text, maximumChunk)
 		text = text[len(part):]
@@ -182,10 +195,14 @@ func (s *sink) Permission(request *byoav1.PermissionRequest, answer func(string)
 			return func() {}
 		}
 	}
+	if !fitPermission(request) {
+		e.mu.Unlock()
+		answer("")
+		return func() {}
+	}
 	e.requests++
 	id := strconv.FormatUint(uint64(e.requests), 10)
 	request.PermissionRequestId = id
-	request.ToolCall = fitToolCall(request.GetToolCall())
 	e.open[id] = &permission{options: options, answer: answer}
 	e.send(&byoav1.RunEvent{Event: &byoav1.RunEvent_PermissionRequest{PermissionRequest: request}})
 	e.mu.Unlock()
@@ -200,6 +217,24 @@ func (s *sink) Permission(request *byoav1.PermissionRequest, answer func(string)
 			open.answer("")
 		}
 	}
+}
+
+// fitPermission shortens the texts of a request. It fails when the client could
+// not get every option with its complete ID. A shorter list could hide the
+// option that the user needs.
+func fitPermission(request *byoav1.PermissionRequest) bool {
+	if len(request.GetOptions()) > maximumOptions {
+		return false
+	}
+	for _, option := range request.GetOptions() {
+		if len(option.GetOptionId()) > maximumID {
+			return false
+		}
+		option.Label = cut(option.GetLabel(), maximumLabel)
+	}
+	request.Reason = cut(request.GetReason(), maximumReason)
+	request.ToolCall = fitToolCall(request.GetToolCall())
+	return true
 }
 
 // approval prefers the option with the smallest effect.
