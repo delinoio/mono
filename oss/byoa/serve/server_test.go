@@ -162,6 +162,12 @@ func TestProtocolErrors(t *testing.T) {
 	c.expectError("", invalidRequest)
 	c.send(`{"listAgents":{}}`)
 	c.expectError("", invalidRequest)
+	c.send(`{"login":{"agent":[]},"id":"m"}`)
+	c.expectError("m", invalidRequest)
+	c.send(`{"id":7,"listAgents":{}}`)
+	c.expectError("", invalidRequest)
+	c.send("{\"id\":\"\xff\",\"listAgents\":{}}")
+	c.expectError("", invalidRequest)
 	c.send(`{"id":"3","futureRequest":{}}`)
 	c.expectError("3", byoav1.ErrorCode_ERROR_CODE_UNSUPPORTED_REQUEST)
 	c.send(`{"id":"4","cancel":{"targetId":"x"}}`)
@@ -223,8 +229,11 @@ func TestLoginExcludesSecondLogin(t *testing.T) {
 	}
 	c.send(`{"id":"2","login":{"agent":"AGENT_CODEX"}}`)
 	c.expectError("2", byoav1.ErrorCode_ERROR_CODE_LOGIN_IN_PROGRESS)
+	// An answer with the ID of the active login would end it for the client.
 	c.send(`{"id":"1","listAgents":{}}`)
-	c.expectError("1", invalidRequest)
+	c.expectError("", invalidRequest)
+	c.send(`{"id":"1","cancel":{"targetId":"1"}}`)
+	c.expectError("", invalidRequest)
 	c.send(`{"id":"3","cancel":{"targetId":"1"}}`)
 	// The answer to the cancellation and the end of its target have no order.
 	answered, ended := false, false

@@ -8,11 +8,13 @@ package serve
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/delinoio/mono/oss/byoa/agent"
 	byoav1 "github.com/delinoio/mono/protos/delino/byoa/v1"
@@ -246,17 +248,31 @@ func readLine(reader *bufio.Reader) (line []byte, tooLong bool, err error) {
 
 func (s *server) line(line []byte) {
 	message := &byoav1.ClientMessage{}
-	if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(line, message); err != nil {
+	malformed := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(line, message) != nil
+	id := message.GetId()
+	if malformed {
+		// The client waits for an answer to this ID.
+		id = readID(line)
+	}
+	if id == "" && malformed {
 		s.fail("", agent.Errorf(byoav1.ErrorCode_ERROR_CODE_INVALID_REQUEST, "the line is not a valid message"))
 		return
 	}
-	id := message.GetId()
 	if id == "" {
 		s.fail("", agent.Errorf(byoav1.ErrorCode_ERROR_CODE_INVALID_REQUEST, "the request has no ID"))
 		return
 	}
 	if len(id) > maximumID {
 		s.fail("", agent.Errorf(byoav1.ErrorCode_ERROR_CODE_INVALID_REQUEST, "the request ID is longer than %d bytes", maximumID))
+		return
+	}
+	if s.isActive(id) {
+		// An answer with this ID would end the active request for the client.
+		s.fail("", agent.Errorf(byoav1.ErrorCode_ERROR_CODE_INVALID_REQUEST, "the request ID is in use"))
+		return
+	}
+	if malformed {
+		s.fail(id, agent.Errorf(byoav1.ErrorCode_ERROR_CODE_INVALID_REQUEST, "the request is not a valid message"))
 		return
 	}
 	if hello, ok := message.GetRequest().(*byoav1.ClientMessage_Hello); ok {
@@ -321,17 +337,9 @@ func (s *server) line(line []byte) {
 		cancel()
 		return
 	}
-	_, duplicate := s.requests[id]
-	if !duplicate {
-		s.requests[id] = active
-		s.pending.Add(1)
-	}
+	s.requests[id] = active
+	s.pending.Add(1)
 	s.mu.Unlock()
-	if duplicate {
-		cancel()
-		s.fail(id, agent.Errorf(byoav1.ErrorCode_ERROR_CODE_INVALID_REQUEST, "the request ID is in use"))
-		return
-	}
 	go func() {
 		defer s.pending.Done()
 		defer cancel()
@@ -343,6 +351,27 @@ func (s *server) line(line []byte) {
 		s.mu.Unlock()
 		s.finish(id, name, err, response, "duration_ms", time.Since(started).Milliseconds())
 	}()
+}
+
+// readID returns the ID of a request that has another invalid field, or an
+// empty string.
+func readID(line []byte) string {
+	var request struct {
+		ID string `json:"id"`
+	}
+	// encoding/json accepts invalid UTF-8 and would change the ID.
+	if !utf8.Valid(line) || json.Unmarshal(line, &request) != nil {
+		return ""
+	}
+	return request.ID
+}
+
+// isActive reports whether a request with this ID has no final message yet.
+// Only the goroutine of handle adds requests.
+func (s *server) isActive(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.requests[id] != nil
 }
 
 // finish sends the final message of a request.
