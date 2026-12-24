@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns the `anydash-app` component of [`anydash`](project-anydash.md) in `oss/anydash/app/`: the frontend, the Rust shell in `src-tauri/`, the service connections, the encrypted vault and the settings sync.
+This contract owns the `anydash-app` component of [`anydash`](project-anydash.md) in `apps/anydash/`: the frontend, the Rust shell in `src-tauri/`, the service connections, the encrypted vault and the settings sync.
 
 ## Runtime and Language
 

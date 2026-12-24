@@ -12,9 +12,8 @@ Give people one free, open source app to check and manage the cloud services tha
 
 All paths are planned. Create each path in the change that starts its implementation.
 
-- `oss/anydash/app/`: the Tauri app for iOS, Android, macOS, Windows and Linux: the React frontend and the Rust shell in `src-tauri/`.
-- `oss/anydash/relay/`: the push relay in Go, with its command. Anyone can host it.
-- `oss/anydash/packaging/`: distribution files and release instructions.
+- `apps/anydash/`: workspace package `@apps/anydash`, the Tauri app for iOS, Android, macOS, Windows and Linux: the React frontend and the Rust shell in `src-tauri/`.
+- `oss/anydash/`: the push relay in Go, with its command. Anyone can host it. `packaging/` owns its distribution files and release instructions.
 - `servers/anydash-relay/`: the deployment package of the relay that Delino hosts. It holds deployment configuration and a thin entry point only.
 
 ## Domain Contract Documents
@@ -24,9 +23,9 @@ All paths are planned. Create each path in the change that starts its implementa
 
 ## Cross-Domain Invariants
 
-- Component IDs: `anydash-app` (`oss/anydash/app/`) and `anydash-relay` (`oss/anydash/relay/`).
+- Component IDs: `anydash-app` (`apps/anydash/`) and `anydash-relay` (`oss/anydash/`).
 - Application identifier: `io.delino.anydash`. Product name: `AnyDash`.
-- Everything in `oss/anydash/` uses Apache-2.0 and must build without `servers/`. The hosted deployment package uses FSL-1.1-ALv2 under the [license contract](repository-license-contract.md) and imports the relay from `oss/anydash/relay/`.
+- The app and the relay use Apache-2.0 and must build without `servers/`. The hosted deployment package uses FSL-1.1-ALv2 under the [license contract](repository-license-contract.md) and imports the relay from `oss/anydash/`.
 - The app is free. It has no paid plan, billing flow or advertisement.
 - The app works without the relay. The relay only makes notifications faster. Service credentials never reach the relay or another Delino server.
 - The app is a client with its own screens for each service. It does not show the website of a service in a webview.

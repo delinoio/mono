@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns the `anydash-relay` component of [`anydash`](project-anydash.md): the relay source in `oss/anydash/relay/` and the Delino deployment package in `servers/anydash-relay/`. The relay changes a webhook from a service into a push notification on the user's devices.
+This contract owns the `anydash-relay` component of [`anydash`](project-anydash.md): the relay source in `oss/anydash/` and the Delino deployment package in `servers/anydash-relay/`. The relay changes a webhook from a service into a push notification on the user's devices.
 
 ## Runtime and Language
 
