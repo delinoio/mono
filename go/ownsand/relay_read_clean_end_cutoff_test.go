@@ -72,6 +72,16 @@ func (r *cleanEndRelay) authorized() {
 	}
 }
 
+// continuationWindow is the length of the window that the timer_cause_recorded
+// scenarios restart at the continuation. The timer needs a window that is
+// short, because the scenario waits for it to end the continuation. The window
+// must also be long enough to outlast the path from the restart to the first
+// request of the continuation: the SDK computes the cutoff, arms the timer
+// and builds the request on the goroutines of a host that other work can
+// load. A window that ends before that request starts makes the SDK open no
+// continuation, and the scenario sees one relay stream.
+const continuationWindow = 200 * time.Millisecond
+
 // restartWindowAtContinuation makes rec a window of the given length that
 // starts when the SDK renews the grant for the first continuation. The
 // window of a recovery starts at the first failure, and a loaded host can
@@ -207,7 +217,7 @@ func TestReadFileRelayCleanEndAtCutoffKeepsFirstFailure(t *testing.T) {
 		// still ends cleanly, as a read that was already in progress.
 		rec := newRecovery(time.Minute)
 		relay := &cleanEndRelay{}
-		relay.restartWindowAtContinuation(rec, 50*time.Millisecond)
+		relay.restartWindowAtContinuation(rec, continuationWindow)
 		var w prefixWriter
 		op := cleanEndOp(t, rec, relay, &w, func(_ int, req *http.Request) io.ReadCloser {
 			return &cleanEndBody{data: end, onEnd: func() {

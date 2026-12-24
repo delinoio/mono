@@ -122,7 +122,7 @@ func TestExecRelayCleanEndAtCutoffKeepsFirstFailure(t *testing.T) {
 				// in progress.
 				rec := newRecovery(time.Minute)
 				relay := &cleanEndRelay{}
-				relay.restartWindowAtContinuation(rec, 50*time.Millisecond)
+				relay.restartWindowAtContinuation(rec, continuationWindow)
 				op := cleanEndExecOp(t, rec, relay, attachOnly, onEvent, func(_ int, req *http.Request) io.ReadCloser {
 					return &cleanEndBody{data: end, onEnd: func() {
 						<-req.Context().Done()
