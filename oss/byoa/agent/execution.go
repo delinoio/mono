@@ -19,6 +19,9 @@ const (
 	// maximumToolCall is the JSON size of a tool call, so that a message with
 	// it stays below the line limit of the protocol.
 	maximumToolCall = 3 << 20
+	// maximumID limits the ID of a tool call. A longer ID is always cut in the
+	// same way, so that all states of the tool call keep the same ID.
+	maximumID = 1 << 10
 )
 
 // Execution is one run. It numbers the events, answers or forwards the
@@ -214,10 +217,23 @@ func approval(options []*byoav1.PermissionOption) string {
 	return ""
 }
 
+// maximumPaths limits the paths of a tool call that is too large.
+const maximumPaths = 1000
+
+// diffOverhead is the size of the JSON names around one diff.
+const diffOverhead = 32
+
 // fitToolCall shortens the texts of a tool call that is too large. It first
 // shortens the output and the diffs, and then the other texts.
 func fitToolCall(call *byoav1.ToolCall) *byoav1.ToolCall {
-	if call == nil || toolCallSize(call) <= maximumToolCall {
+	if call == nil {
+		return nil
+	}
+	if len(call.GetToolCallId()) > maximumID {
+		call = proto.Clone(call).(*byoav1.ToolCall)
+		call.ToolCallId = cut(call.GetToolCallId(), maximumID)
+	}
+	if toolCallSize(call) <= maximumToolCall {
 		return call
 	}
 	call = proto.Clone(call).(*byoav1.ToolCall)
@@ -226,7 +242,9 @@ func fitToolCall(call *byoav1.ToolCall) *byoav1.ToolCall {
 		call.Output = cut(call.GetOutput(), limit)
 		remaining := limit
 		for i, diff := range call.GetDiffs() {
-			if remaining == 0 {
+			// A path is not cut, because a part of it names another file.
+			remaining -= len(diff.GetPath()) + diffOverhead
+			if remaining <= 0 {
 				call.Diffs = call.GetDiffs()[:i]
 				break
 			}
@@ -239,9 +257,13 @@ func fitToolCall(call *byoav1.ToolCall) *byoav1.ToolCall {
 		if limit <= maximumChunk {
 			call.Title = cut(call.GetTitle(), limit)
 			call.Command = cut(call.GetCommand(), limit)
-			call.Paths = call.GetPaths()[:min(len(call.GetPaths()), 1000)]
+			remaining := limit
 			for i, path := range call.GetPaths() {
-				call.Paths[i] = cut(path, limit)
+				remaining -= len(path)
+				if remaining < 0 || i == maximumPaths {
+					call.Paths = call.GetPaths()[:i]
+					break
+				}
 			}
 		}
 	}

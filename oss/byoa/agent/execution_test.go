@@ -174,6 +174,25 @@ func TestExecutionKeepsSizeLimits(t *testing.T) {
 	}
 }
 
+func TestFitToolCallLimitsEveryField(t *testing.T) {
+	long := strings.Repeat("\x01", 2500)
+	diffs := make([]*byoav1.FileDiff, 2000)
+	paths := make([]string, 2000)
+	for i := range diffs {
+		diffs[i], paths[i] = &byoav1.FileDiff{Path: long}, long
+	}
+	for name, call := range map[string]*byoav1.ToolCall{
+		"diffs without text": {Diffs: diffs},
+		"paths":              {Paths: paths},
+		"one long path":      {Paths: []string{strings.Repeat("a", 5<<20)}, Diffs: []*byoav1.FileDiff{{Path: strings.Repeat("a", 5<<20)}}},
+		"ID":                 {ToolCallId: strings.Repeat("a", 5<<20)},
+	} {
+		if size := toolCallSize(fitToolCall(call)); size > maximumToolCall {
+			t.Errorf("%s: %d bytes", name, size)
+		}
+	}
+}
+
 func TestProtoErrorKeepsUnknownErrorsPrivate(t *testing.T) {
 	got := ProtoError(errors.New("secret path"))
 	if got.GetCode() != byoav1.ErrorCode_ERROR_CODE_INTERNAL || strings.Contains(got.GetMessage(), "secret") {
