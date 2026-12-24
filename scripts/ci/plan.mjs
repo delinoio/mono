@@ -385,14 +385,15 @@ const rustInputs = new Set([
 ]);
 
 // Rust sources, Cargo manifests and lockfiles, the root toolchain files and
-// every path of a Tauri app crate select the Rust checks. A Tauri crate also
-// compiles its `tauri.conf.json`, capabilities and icons into the binary.
+// every path of a Tauri app or plugin crate select the Rust checks. A Tauri
+// crate also compiles its `tauri.conf.json`, capabilities, permissions and
+// icons into the binary.
 export function isRustInput(path) {
   return (
     rustInputs.has(path) ||
     path.endsWith(".rs") ||
     /(^|\/)Cargo\.(toml|lock)$/.test(path) ||
-    /(^|\/)src-tauri\//.test(path)
+    /(^|\/)(src-tauri|tauri-plugin)\//.test(path)
   );
 }
 

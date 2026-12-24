@@ -43,6 +43,7 @@ export const workspacePackageDirs = [
   ...taskPackageDirs,
   "oss/gateway/console",
   "oss/gateway/proto",
+  "oss/byoa/tauri",
 ];
 
 // Directory names that pnpm excludes from workspace package discovery by

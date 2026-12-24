@@ -1479,6 +1479,7 @@ test("Rust sources, Cargo files, toolchain files and Tauri crates select Rust ch
     "apps/example/src-tauri/tauri.conf.json",
     "apps/example/src-tauri/capabilities/default.json",
     "apps/example/src-tauri/Cargo.toml",
+    "oss/example/tauri-plugin/permissions/default.toml",
     "crates/example/src/lib.rs",
     "crates/example/build.rs",
     "Cargo.toml",
