@@ -7,12 +7,9 @@ package fakeagent
 import (
 	"bufio"
 	"encoding/json"
-	"io"
 	"log/slog"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"runtime"
 	"testing"
 )
 
@@ -37,38 +34,6 @@ func Use(t *testing.T, program string) string {
 	t.Setenv("GORACE", "atexit_sleep_ms=0")
 	path, err := os.Executable()
 	if err != nil {
-		t.Fatal(err)
-	}
-	return path
-}
-
-// Install puts the test binary with another name in a directory.
-func Install(t *testing.T, directory, name string) string {
-	t.Helper()
-	source, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
-	path := filepath.Join(directory, name)
-	if err := os.Link(source, path); err == nil {
-		return path
-	}
-	input, err := os.Open(source)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer input.Close()
-	output, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o755)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := io.Copy(output, input); err != nil {
-		t.Fatal(err)
-	}
-	if err := output.Close(); err != nil {
 		t.Fatal(err)
 	}
 	return path

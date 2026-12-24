@@ -91,9 +91,21 @@ func program(override string) *agent.Program {
 	return &agent.Program{Agent: byoav1.Agent_AGENT_CODEX, Name: "fake-agent", Minimum: "1.2.0", Override: override, Log: fakeagent.Log()}
 }
 
+// install puts an executable file in a directory. The search never runs it.
+func install(t *testing.T, directory, name string) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	path := filepath.Join(directory, name)
+	if err := os.WriteFile(path, nil, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 func TestProgramFindOrder(t *testing.T) {
 	selected, onPath, home := t.TempDir(), t.TempDir(), t.TempDir()
-	fakeagent.Use(t, "version")
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("PATH", onPath)
@@ -104,15 +116,15 @@ func TestProgramFindOrder(t *testing.T) {
 	if err := os.MkdirAll(known, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	knownPath := fakeagent.Install(t, known, "fake-agent")
+	knownPath := install(t, known, "fake-agent")
 	if got, _ := program("").Find(); got.Path != knownPath {
 		t.Errorf("known directory: %q", got.Path)
 	}
-	pathPath := fakeagent.Install(t, onPath, "fake-agent")
+	pathPath := install(t, onPath, "fake-agent")
 	if got, _ := program("").Find(); got.Path != pathPath {
 		t.Errorf("PATH: %q", got.Path)
 	}
-	selectedPath := fakeagent.Install(t, selected, "other-name")
+	selectedPath := install(t, selected, "other-name")
 	if got, _ := program(selectedPath).Find(); got.Path != selectedPath {
 		t.Errorf("selected path: %q", got.Path)
 	}
