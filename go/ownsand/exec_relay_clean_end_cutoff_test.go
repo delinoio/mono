@@ -34,6 +34,7 @@ func cleanEndExecOp(t *testing.T, rec *recovery, relay *cleanEndRelay, attachOnl
 		resp := &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Request: req}
 		if req.URL.Path == ownsandv1connect.DataPathServiceAuthorizeRelayProcedure {
 			_ = req.Body.Close()
+			relay.authorized()
 			resp.Header.Set("Content-Type", "application/proto")
 			resp.Body = io.NopCloser(bytes.NewReader(grant))
 			return resp, nil
@@ -115,11 +116,13 @@ func TestExecRelayCleanEndAtCutoffKeepsFirstFailure(t *testing.T) {
 			})
 
 			t.Run("timer_cause_recorded", func(t *testing.T) {
-				// The window is short. The local timer ends the attempt
-				// context with the recovery deadline cause, and the body still
-				// ends cleanly, as a read that was already in progress.
-				rec := newRecovery(50 * time.Millisecond)
+				// The window is short at the continuation. The local timer
+				// ends the attempt context with the recovery deadline cause,
+				// and the body still ends cleanly, as a read that was already
+				// in progress.
+				rec := newRecovery(time.Minute)
 				relay := &cleanEndRelay{}
+				relay.restartWindowAtContinuation(rec, 50*time.Millisecond)
 				op := cleanEndExecOp(t, rec, relay, attachOnly, onEvent, func(_ int, req *http.Request) io.ReadCloser {
 					return &cleanEndBody{data: end, onEnd: func() {
 						<-req.Context().Done()
