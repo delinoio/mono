@@ -70,6 +70,34 @@ Protocol Buffers `proto3`. The generation tools and their versions are the same 
 - `PERMISSION_MODE_UNSPECIFIED` in `start_run` gives `ERROR_CODE_INVALID_REQUEST`, so that an unknown mode never approves an action.
 - `working_directory` must be an absolute path of an existing directory. `byoa` resolves symbolic links before it compares the path with the permitted directories.
 
+### Agent processes
+
+These rules apply to an agent whose program can serve many sessions in one process, such as `codex app-server`. A driver for another kind of agent adds its own rules here.
+
+Scope:
+
+- Each `byoa serve` process has at most one process for each agent. The first request that needs the agent starts it, and all sessions, runs and logins of that agent share it. Runs of different sessions can be active at the same time.
+- Two `byoa` processes never share an agent process, because each host application sets its own policy. `byoa run` starts its own agent process and stops it when the run ends.
+
+Runs:
+
+- `byoa` sends the working directory, the permission mode and the model to the agent for every run, also when the run continues a session. An empty `model` selects the default of the agent, not the model of the earlier run. A run never inherits a setting from an earlier run, so automatic approval cannot stay active in a `PERMISSION_MODE_ASK` run.
+- A session has at most one active run. A `start_run` for a session with an active run gives `ERROR_CODE_INVALID_REQUEST`. `byoa` does not send it to the agent, because Codex adds such a prompt to the active turn.
+- `cancel` stops only the turn of its run and keeps the process. If the agent does not end the turn in 10 seconds, `byoa` stops the process.
+
+Replacement: an agent process is idle when it has no active run and no active login. `byoa` replaces only an idle process, in these cases:
+
+- Before it answers `list_agents`. Codex reads its stored login when it starts and does not see a later login or logout by another program. A new process shows the current state.
+- Before `start_run` or `login`, when the path, size or modification time of the agent executable changed, for example after an update.
+
+While a process is not idle, `list_agents` returns the state of that process, which is the login that its runs use. This state can be older than the stored login.
+
+End:
+
+- `byoa` stops a process that was idle for 5 minutes. The agent stores its sessions, so a later run can continue them with `session_id` in a new process.
+- To stop a process, `byoa` closes its stdin. If the process does not exit in 5 seconds, `byoa` kills it and its child processes.
+- When a process ends unexpectedly or `byoa` stops it after a failed cancellation, each other active run and login of that process ends with `ERROR_CODE_AGENT_FAILED`. A cancelled run still ends with `ERROR_CODE_CANCELLED`. `byoa` never repeats a run, because the agent could have changed files already. The next request starts a new process.
+
 ### Errors
 
 `ErrorCode` is the stable value for programs. `Error.message` is a diagnostic text for developers and is not user text. `retry_time` is set only when the agent reports a time.
@@ -109,7 +137,7 @@ The protocol stores nothing. The agents store their sessions and credentials.
 
 ## Logging
 
-Log the request ID, the case name, the agent, the `ErrorCode` and durations. Never log a complete message, a login URL, a device code, an account name, a prompt, agent output, a command, a path or a diff.
+Log the request ID, the case name, the agent, the `ErrorCode` and durations. Log each start and stop of an agent process with its agent, process ID, version, stop reason and exit code. Never log a complete message, a login URL, a device code, an account name, a prompt, agent output, a command, a path or a diff.
 
 ## Build and Test
 
