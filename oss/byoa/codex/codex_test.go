@@ -1,0 +1,310 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package codex
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/delinoio/mono/oss/byoa/agent"
+	"github.com/delinoio/mono/oss/byoa/internal/fakeagent"
+	byoav1 "github.com/delinoio/mono/protos/delino/byoa/v1"
+)
+
+type message = fakeagent.Message
+
+func TestMain(m *testing.M) {
+	fakeagent.Main(m, map[string]func([]string){"codex": appServer})
+}
+
+// appServer is a short version of `codex app-server`. The prompt selects what
+// a turn does, and BYOA_FAKE_ACCOUNT the account.
+func appServer(arguments []string) {
+	if arguments[0] == "--version" {
+		fmt.Println("codex-cli 0.179.0")
+		return
+	}
+	stream := fakeagent.NewStream()
+	notify := func(method string, params message) { stream.Write(message{"method": method, "params": params}) }
+	item := func(method string, value message) {
+		notify(method, message{"threadId": "thread", "turnId": "turn", "item": value})
+	}
+	done := func(status string, failure any) {
+		notify("turn/completed", message{"threadId": "thread", "turn": message{"id": "turn", "status": status, "error": failure}})
+	}
+	for {
+		request := stream.Read()
+		if request == nil {
+			return
+		}
+		params, _ := request["params"].(message)
+		reply := func(result message) { stream.Write(message{"id": request["id"], "result": result}) }
+		switch request["method"] {
+		case nil:
+			// The answer to the approval request.
+			answer, _ := json.Marshal(request["result"])
+			notify("serverRequest/resolved", message{"threadId": "thread", "requestId": request["id"]})
+			item("item/completed", message{"type": "agentMessage", "id": "answer", "text": string(answer)})
+			if strings.Contains(string(answer), "cancel") {
+				done("interrupted", nil)
+			} else {
+				done("completed", nil)
+			}
+		case "initialize":
+			reply(message{})
+		case "account/read":
+			var account message
+			_ = json.Unmarshal([]byte(os.Getenv("BYOA_FAKE_ACCOUNT")), &account)
+			reply(account)
+		case "account/rateLimits/read":
+			reply(message{"rateLimits": message{
+				"primary": message{"usedPercent": 100, "resetsAt": 1000}, "secondary": message{"usedPercent": 40, "resetsAt": 2000},
+			}})
+		case "account/login/start":
+			reply(message{"loginId": "login", "authUrl": "https://example.com/login", "verificationUrl": "https://example.com/code", "userCode": "AB-12"})
+			if params["type"] == "chatgpt" {
+				notify("account/login/completed", message{"loginId": "login", "success": true})
+			}
+		case "account/login/cancel":
+			reply(message{"status": "canceled"})
+		case "config/read":
+			reply(message{"config": message{"model": "default-model"}})
+		case "thread/start":
+			reply(message{"model": "new-model", "thread": message{"id": "thread"}})
+		case "thread/resume":
+			if params["threadId"] != "thread" {
+				stream.Write(message{"id": request["id"], "error": message{"code": -32600, "message": "no thread"}})
+				continue
+			}
+			reply(message{"model": "old-model", "thread": message{"id": "thread"}})
+		case "turn/interrupt":
+			reply(message{})
+			done("interrupted", nil)
+		case "turn/start":
+			reply(message{"turn": message{"id": "turn"}})
+			switch prompt := params["input"].([]any)[0].(message)["text"]; prompt {
+			case "settings":
+				delete(params, "input")
+				settings, _ := json.Marshal(params)
+				item("item/completed", message{"type": "agentMessage", "id": "a", "text": string(settings)})
+				done("completed", nil)
+			case "work":
+				notify("item/agentMessage/delta", message{"threadId": "thread", "itemId": "a", "delta": "he"})
+				notify("item/agentMessage/delta", message{"threadId": "other", "itemId": "a", "delta": "ignored"})
+				notify("item/agentMessage/delta", message{"threadId": "thread", "itemId": "a", "delta": "llo"})
+				item("item/completed", message{"type": "agentMessage", "id": "a", "text": "hello"})
+				notify("item/reasoning/summaryTextDelta", message{"threadId": "thread", "itemId": "r", "delta": "why", "summaryIndex": 1})
+				item("item/started", message{"type": "fileChange", "id": "f", "status": "inProgress", "changes": []message{
+					{"path": "/new", "kind": message{"type": "add"}, "diff": "x\n"}, {"path": "/old", "kind": message{"type": "update"}, "diff": "@@ -1 +1 @@\n-a\n+b\n"},
+				}})
+				item("item/completed", message{
+					"type": "commandExecution", "id": "c", "status": "declined", "command": "/bin/sh -c 'cat a'", "aggregatedOutput": "out",
+					"commandActions": []message{{"type": "read", "command": "cat a", "path": "/a"}},
+				})
+				item("item/completed", message{"type": "mcpToolCall", "id": "m", "status": "completed", "server": "s", "tool": "t",
+					"result": message{"content": []message{{"type": "text", "text": "answer"}}}})
+				item("item/completed", message{"type": "contextCompaction", "id": "x"})
+				done("completed", nil)
+			case "approve", "subagent", "known subagent":
+				thread := "thread"
+				if prompt != "approve" {
+					thread = "child"
+				}
+				if prompt == "subagent" {
+					notify("thread/started", message{"thread": message{"id": "child", "parentThreadId": "thread"}})
+				}
+				stream.Write(message{"id": 90, "method": "item/commandExecution/requestApproval", "params": message{
+					"threadId": thread, "itemId": "c", "command": "rm a", "reason": "why",
+					"availableDecisions": []any{"accept", message{"acceptWithExecpolicyAmendment": message{"execpolicy_amendment": []string{"rm"}}}, "cancel"},
+				}})
+			case "withdraw":
+				stream.Write(message{"id": 91, "method": "item/fileChange/requestApproval", "params": message{"threadId": "thread", "itemId": "f"}})
+				notify("serverRequest/resolved", message{"threadId": "thread", "requestId": 91})
+			case "limit":
+				done("failed", message{"codexErrorInfo": "usageLimitExceeded"})
+			case "detailed":
+				done("failed", message{"codexErrorInfo": message{"httpConnectionFailed": message{}}})
+			case "unauthorized":
+				done("failed", message{"codexErrorInfo": "unauthorized"})
+			case "exit":
+				os.Exit(1)
+			}
+		}
+	}
+}
+
+func newDriver(t *testing.T) *Driver {
+	d := New(fakeagent.Use(t, "codex"), fakeagent.Log())
+	t.Cleanup(d.Close)
+	return d
+}
+
+func TestStatus(t *testing.T) {
+	for account, want := range map[string]string{
+		`{"account":{"type":"chatgpt","email":"a@example.com","planType":"plus"}}`: "LOGIN_STATE_LOGGED_IN ACCOUNT_KIND_SUBSCRIPTION a@example.com plus",
+		`{"account":{"type":"apiKey"}}`:                                            "LOGIN_STATE_LOGGED_IN ACCOUNT_KIND_API_KEY  ",
+		`{"account":null,"requiresOpenaiAuth":true}`:                               "LOGIN_STATE_LOGGED_OUT ACCOUNT_KIND_UNSPECIFIED  ",
+		`{"account":null,"requiresOpenaiAuth":false}`:                              "LOGIN_STATE_LOGGED_IN ACCOUNT_KIND_OTHER  ",
+	} {
+		t.Run(want, func(t *testing.T) {
+			t.Setenv("BYOA_FAKE_ACCOUNT", account)
+			status := newDriver(t).Status(t.Context())
+			got := fmt.Sprint(status.GetLoginState(), status.GetAccount().GetKind(), " ", status.GetAccount().GetDisplayName(), " ", status.GetAccount().GetPlanName())
+			got = strings.Replace(got, "ACCOUNT", " ACCOUNT", 1)
+			if strings.Join(strings.Fields(got), " ") != strings.Join(strings.Fields(want), " ") || status.GetVersion() != "0.179.0" {
+				t.Errorf("status = %q (%v)", got, status)
+			}
+		})
+	}
+}
+
+func TestLogin(t *testing.T) {
+	d := newDriver(t)
+	var progress []*byoav1.LoginProgress
+	collect := func(p *byoav1.LoginProgress) { progress = append(progress, p) }
+	if err := d.Login(t.Context(), byoav1.LoginMethod_LOGIN_METHOD_BROWSER, collect); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	err := d.Login(ctx, byoav1.LoginMethod_LOGIN_METHOD_DEVICE_CODE, func(p *byoav1.LoginProgress) { collect(p); cancel() })
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled login = %v", err)
+	}
+	if len(progress) != 2 || progress[0].GetBrowser().GetUrl() != "https://example.com/login" || progress[1].GetDeviceCode().GetUserCode() != "AB-12" {
+		t.Fatalf("progress = %v", progress)
+	}
+}
+
+func TestRunEvents(t *testing.T) {
+	result := fakeagent.Execute(t.Context(), newDriver(t), agent.RunRequest{Prompt: "work"}, nil)
+	if result.Err != nil || result.Outcome != byoav1.RunOutcome_RUN_OUTCOME_COMPLETED {
+		t.Fatal(result.Outcome, result.Err)
+	}
+	result.Expect(t,
+		`started thread new-model`,
+		`message a "he"`,
+		`message a "llo"`,
+		`reasoning r#1 "why"`,
+		`tool f EDIT IN_PROGRESS "/new, /old" paths=/new,/old diff="@@ -0,0 +1,1 @@\n+x\n" diff="@@ -1 +1 @@\n-a\n+b\n"`,
+		`tool c READ FAILED "cat a" paths=/a output="out"`,
+		`tool m OTHER COMPLETED "s: t" output="answer"`,
+	)
+}
+
+func TestRunSendsAllSettings(t *testing.T) {
+	d := newDriver(t)
+	ask := fakeagent.Execute(t.Context(), d, agent.RunRequest{Prompt: "settings", Directory: "/work", SessionID: "thread"}, nil)
+	if len(ask.Events) != 2 || ask.Events[0] != "started thread default-model" {
+		t.Fatalf("a resumed run must select the default model: %q", ask.Events)
+	}
+	for _, want := range []string{`\"approvalPolicy\":\"untrusted\"`, `workspaceWrite`, `\"approvalsReviewer\":\"user\"`, `\"cwd\":\"/work\"`, `\"model\":\"default-model\"`} {
+		if !strings.Contains(ask.Events[1], want) {
+			t.Errorf("settings %s do not have %s", ask.Events[1], want)
+		}
+	}
+	automatic := fakeagent.Execute(t.Context(), d, agent.RunRequest{Prompt: "settings", SessionID: "thread", Model: "other", AutoApprove: true}, nil)
+	for _, want := range []string{`\"approvalPolicy\":\"never\"`, `dangerFullAccess`, `\"model\":\"other\"`} {
+		if !strings.Contains(automatic.Events[1], want) {
+			t.Errorf("settings %s do not have %s", automatic.Events[1], want)
+		}
+	}
+}
+
+func TestRunPermission(t *testing.T) {
+	request := `permission c EXECUTE UNSPECIFIED "rm a" reason=why [accept:ALLOW_ONCE:Allow once] ` +
+		`[rule-1:ALLOW_ALWAYS:Always allow commands that start with "rm"] [cancel:REJECT_ONCE:Reject and stop]`
+	for _, test := range []struct {
+		prompt, option, answer string
+		outcome                byoav1.RunOutcome
+	}{
+		{"approve", "accept", `{"decision":"accept"}`, byoav1.RunOutcome_RUN_OUTCOME_COMPLETED},
+		{"subagent", "rule-1", `{"decision":{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["rm"]}}}`, byoav1.RunOutcome_RUN_OUTCOME_COMPLETED},
+		{"approve", "cancel", `{"decision":"cancel"}`, byoav1.RunOutcome_RUN_OUTCOME_REJECTED},
+	} {
+		t.Run(test.prompt+" "+test.option, func(t *testing.T) {
+			result := fakeagent.Execute(t.Context(), newDriver(t), agent.RunRequest{Prompt: test.prompt}, func(string) string { return test.option })
+			if result.Err != nil || result.Outcome != test.outcome {
+				t.Fatal(result.Outcome, result.Err)
+			}
+			result.Expect(t, "started thread new-model", request, "resolved "+test.option, fmt.Sprintf("message answer %q", test.answer))
+		})
+	}
+}
+
+func TestRuleLabel(t *testing.T) {
+	if got := ruleLabel([]string{"/bin/zsh", "-lc", "echo hi"}); got != "Always allow this command" {
+		t.Error(got)
+	}
+}
+
+// A later turn uses a subagent without a new announcement, also after byoa
+// replaced the process.
+func TestRunPermissionOfKnownSubagent(t *testing.T) {
+	d := newDriver(t)
+	for _, prompt := range []string{"known subagent", "subagent", "known subagent"} {
+		result := fakeagent.Execute(t.Context(), d, agent.RunRequest{Prompt: prompt}, func(string) string { return "accept" })
+		if result.Err != nil || len(result.Events) != 4 {
+			t.Fatalf("%s: events = %q, error = %v", prompt, result.Events, result.Err)
+		}
+	}
+}
+
+func TestRunWithdrawnPermission(t *testing.T) {
+	result := fakeagent.Execute(t.Context(), newDriver(t), agent.RunRequest{Prompt: "withdraw"}, nil)
+	if result.Err != nil || result.Events[2] != "resolved " {
+		t.Fatalf("events = %q, error = %v", result.Events, result.Err)
+	}
+}
+
+func TestRunErrors(t *testing.T) {
+	d := newDriver(t)
+	for prompt, want := range map[string]byoav1.ErrorCode{
+		"limit":        byoav1.ErrorCode_ERROR_CODE_USAGE_LIMIT_REACHED,
+		"detailed":     byoav1.ErrorCode_ERROR_CODE_AGENT_FAILED,
+		"unauthorized": byoav1.ErrorCode_ERROR_CODE_LOGIN_REQUIRED,
+		"exit":         byoav1.ErrorCode_ERROR_CODE_AGENT_FAILED,
+	} {
+		result := fakeagent.Execute(t.Context(), d, agent.RunRequest{Prompt: prompt}, nil)
+		if result.Code() != want {
+			t.Errorf("%s: %v", prompt, result.Err)
+		}
+		var known *agent.Error
+		if prompt == "limit" && (!errors.As(result.Err, &known) || !known.RetryTime.Equal(time.Unix(1000, 0))) {
+			t.Errorf("limit: retry time of %v", result.Err)
+		}
+	}
+	result := fakeagent.Execute(t.Context(), d, agent.RunRequest{Prompt: "work", SessionID: "missing"}, nil)
+	if result.Code() != byoav1.ErrorCode_ERROR_CODE_NOT_FOUND {
+		t.Errorf("unknown session: %v", result.Err)
+	}
+}
+
+func TestRunCancelKeepsProcess(t *testing.T) {
+	d := newDriver(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	result := fakeagent.Execute(ctx, d, agent.RunRequest{Prompt: "approve"}, func(text string) string {
+		if strings.HasPrefix(text, "permission") {
+			cancel()
+		}
+		return ""
+	})
+	if !errors.Is(result.Err, context.Canceled) {
+		t.Fatal(result.Err)
+	}
+	c, release, err := d.pool.Acquire(t.Context(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	select {
+	case <-c.Exited():
+		t.Fatal("the cancellation stopped the process")
+	default:
+	}
+}
