@@ -37,6 +37,9 @@ func printMode(arguments []string) {
 		}
 		return
 	}
+	if os.Getenv("BYOA_FAKE_DEAF") != "" {
+		time.Sleep(time.Hour)
+	}
 	stream := fakeagent.NewStream()
 	assistant := func(id string, content ...line) {
 		stream.Write(line{"type": "assistant", "message": line{"id": id, "content": content}})
@@ -262,6 +265,23 @@ func TestRunResults(t *testing.T) {
 		if result.Code() != want || len(result.Events) != 0 {
 			t.Errorf("%s: %q, %v", session, result.Events, result.Err)
 		}
+	}
+}
+
+func TestRunCancelWhileClaudeDoesNotRead(t *testing.T) {
+	t.Setenv("BYOA_FAKE_DEAF", "1")
+	d := newDriver(t)
+	d.cancelTimeout = 50 * time.Millisecond
+	ctx, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(100*time.Millisecond, cancel)
+	started := time.Now()
+	result := fakeagent.Execute(ctx, d, agent.RunRequest{Prompt: strings.Repeat("x", 1<<20)}, nil)
+	if !errors.Is(result.Err, context.Canceled) {
+		t.Fatal(result.Err)
+	}
+	// The write alone gives up only after 30 seconds.
+	if elapsed := time.Since(started); elapsed > 15*time.Second {
+		t.Errorf("cancelled after %v", elapsed)
 	}
 }
 

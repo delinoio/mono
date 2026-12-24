@@ -25,12 +25,14 @@ const minimumVersion = "2.1.300"
 type Driver struct {
 	program *agent.Program
 	log     *slog.Logger
+	// cancelTimeout is the time that Claude Code has to end a cancelled turn.
+	cancelTimeout time.Duration
 }
 
 // New returns a driver. path is the executable that the user selected, or
 // empty.
 func New(path string, log *slog.Logger) *Driver {
-	return &Driver{log: log, program: &agent.Program{
+	return &Driver{log: log, cancelTimeout: agent.CancelTimeout, program: &agent.Program{
 		Agent: byoav1.Agent_AGENT_CLAUDE_CODE, Name: "claude", Minimum: minimumVersion, Override: path, Log: log,
 	}}
 }
@@ -128,17 +130,24 @@ func (d *Driver) Run(ctx context.Context, request agent.RunRequest, sink agent.S
 
 	r := newRun(process, sink, request.SessionID != "")
 	go r.read()
-	if err := r.write(map[string]any{
-		"type": "control_request", "request_id": "initialize", "request": map[string]any{"subtype": "initialize"},
-	}); err != nil {
-		return 0, agent.StartFailed(d.program)
-	}
-	if err := r.write(map[string]any{
-		"type": "user", "session_id": "", "parent_tool_use_id": nil,
-		"message": map[string]any{"role": "user", "content": []any{map[string]any{"type": "text", "text": request.Prompt}}},
-	}); err != nil {
-		return 0, agent.StartFailed(d.program)
-	}
+	// A large prompt blocks when Claude Code does not read it. That must not
+	// delay a cancellation.
+	go func() {
+		err := r.write(map[string]any{
+			"type": "control_request", "request_id": "initialize", "request": map[string]any{"subtype": "initialize"},
+		})
+		if err == nil {
+			err = r.write(map[string]any{
+				"type": "user", "session_id": "", "parent_tool_use_id": nil,
+				"message": map[string]any{"role": "user", "content": []any{map[string]any{"type": "text", "text": request.Prompt}}},
+			})
+		}
+		if err != nil {
+			// The process ended or does not read. The read loop then reports the
+			// result, which can explain why the start failed.
+			process.Stop(agent.StopStartFailed)
+		}
+	}()
 	select {
 	case result := <-r.finished:
 		return result.outcome, result.err
@@ -150,7 +159,7 @@ func (d *Driver) Run(ctx context.Context, request agent.RunRequest, sink agent.S
 			"type": "control_request", "request_id": "interrupt", "request": map[string]any{"subtype": "interrupt"},
 		})
 	}()
-	timer := time.NewTimer(agent.CancelTimeout)
+	timer := time.NewTimer(d.cancelTimeout)
 	defer timer.Stop()
 	select {
 	case <-r.finished:
