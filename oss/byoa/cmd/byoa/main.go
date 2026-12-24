@@ -99,7 +99,8 @@ func (a *app) run(ctx context.Context, arguments []string) int {
 		return exitOK
 	case errors.Is(err, errUsage):
 		return exitUsage
-	case errors.Is(err, context.Canceled):
+	case errors.Is(err, context.Canceled), ctx.Err() != nil:
+		// The error of a stopped agent is a result of the interruption.
 		return exitInterrupted
 	default:
 		fmt.Fprintln(a.stderr, "byoa: "+err.Error())

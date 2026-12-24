@@ -91,6 +91,21 @@ func TestUsageErrors(t *testing.T) {
 	}
 }
 
+func TestInterruptedCommandExitsWith130(t *testing.T) {
+	path := fakeagent.Use(t, "claude")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, arguments := range [][]string{
+		{"status"}, {"logout", "grok", "--agent-path", "grok=" + path}, {"login", "grok", "--agent-path", "grok=" + path},
+		{"run", "--agent", "claude-code", "--agent-path", "claude-code=" + path, "--dir", t.TempDir(), "prompt"},
+	} {
+		var stderr bytes.Buffer
+		if code := (&app{stdin: os.Stdin, stdout: io.Discard, stderr: &stderr}).run(ctx, arguments); code != exitInterrupted {
+			t.Errorf("%q: code %d, stderr %q", arguments, code, stderr.String())
+		}
+	}
+}
+
 func TestStatusListsAllAgents(t *testing.T) {
 	path := fakeagent.Use(t, "claude")
 	code, stdout, stderr := runApp(t, "", "status", "--agent-path", "claude-code="+path)
