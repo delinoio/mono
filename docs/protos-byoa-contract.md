@@ -31,7 +31,8 @@ Protocol Buffers `proto3`. The generation tools and their versions are the same 
 
 - The client selects a unique `id` for each request of a connection. Every message about the request has this value in `request_id`. Requests can run at the same time, and their messages can be mixed.
 - Each request gets exactly one final message: its response or `error`. Only `login` and `start_run` can get progress messages before it. No message for the request follows the final message.
-- `request_id` is empty only when `byoa` could not read the ID of a line.
+- An `id` has at most 128 bytes. `byoa` answers a longer one with `ERROR_CODE_INVALID_REQUEST` and an empty `request_id`.
+- `request_id` is empty only when `byoa` could not use the ID of a line.
 
 | Request             | Progress         | Final message       |
 | ------------------- | ---------------- | ------------------- |

@@ -27,7 +27,7 @@ export const file_delino_byoa_v1_wire: GenFile = /*@__PURE__*/
  */
 export type ClientMessage = Message<"delino.byoa.v1.ClientMessage"> & {
   /**
-   * Chosen by the client and unique for the connection.
+   * Chosen by the client and unique for the connection. At most 128 bytes.
    *
    * @generated from field: string id = 1;
    */
@@ -97,7 +97,7 @@ export const ClientMessageSchema: GenMessage<ClientMessage> = /*@__PURE__*/
 export type ServerMessage = Message<"delino.byoa.v1.ServerMessage"> & {
   /**
    * The ID of the request. Empty only for an Error about a line whose ID byoa
-   * could not read.
+   * could not use.
    *
    * @generated from field: string request_id = 1;
    */

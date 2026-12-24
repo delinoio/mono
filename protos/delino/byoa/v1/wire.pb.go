@@ -135,7 +135,7 @@ func (ErrorCode) EnumDescriptor() ([]byte, []int) {
 // One request of the client.
 type ClientMessage struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Chosen by the client and unique for the connection.
+	// Chosen by the client and unique for the connection. At most 128 bytes.
 	Id string `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
 	// Types that are valid to be assigned to Request:
 	//
@@ -309,7 +309,7 @@ func (*ClientMessage_Cancel) isClientMessage_Request() {}
 type ServerMessage struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The ID of the request. Empty only for an Error about a line whose ID byoa
-	// could not read.
+	// could not use.
 	RequestId string `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	// Types that are valid to be assigned to Message:
 	//

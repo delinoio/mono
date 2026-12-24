@@ -64,6 +64,17 @@ func (d *driver) Run(ctx context.Context, request agent.RunRequest, sink agent.S
 		sink.Permission(&byoav1.PermissionRequest{ToolCall: &byoav1.ToolCall{ToolCallId: "t"}, Options: []*byoav1.PermissionOption{{OptionId: "ok"}}},
 			func(option string) { answer <- option })
 		sink.Message("1", <-answer)
+	case "large":
+		// JSON escapes each byte of these texts with six.
+		text := strings.Repeat("\x01", 1<<20)
+		request := &byoav1.PermissionRequest{
+			ToolCall: &byoav1.ToolCall{ToolCallId: text, Title: text, Command: text, Output: text, Paths: []string{text}}, Reason: text,
+		}
+		for i := range 32 {
+			request.Options = append(request.Options, &byoav1.PermissionOption{OptionId: strings.Repeat("\x01", 1023) + string(rune(i+1)), Label: text})
+		}
+		sink.Message(text, text)
+		sink.Permission(request, func(string) {})
 	}
 	return byoav1.RunOutcome_RUN_OUTCOME_COMPLETED, nil
 }
@@ -164,6 +175,43 @@ func TestProtocolErrors(t *testing.T) {
 	c.send("", `{"id":"7","listAgents":{}}`)
 	if got := c.receive(); got.GetRequestId() != "7" || len(got.GetListAgents().GetAgents()) != 1 {
 		t.Errorf("after a long line: %v", got)
+	}
+}
+
+func TestRequestIDLimit(t *testing.T) {
+	directory := t.TempDir()
+	policy, err := NewPolicy([]string{directory}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := connect(t, policy).hello()
+	longest := strings.Repeat("\x01", maximumID)
+	for _, id := range []string{longest + "x", strings.Repeat("x", maximumLine-20)} {
+		c.send(startRun(id, "", "ASK", "", ""))
+		c.expectError("", invalidRequest)
+	}
+	// Each line of the largest run with the longest ID keeps the line limit.
+	c.send(startRun(longest, directory, "ASK", "large", ""))
+	asked := false
+	for {
+		line, err := c.output.ReadBytes('\n')
+		if err != nil {
+			t.Fatal(err)
+		}
+		message := &byoav1.ServerMessage{}
+		if err := protojson.Unmarshal(line, message); err != nil {
+			t.Fatal(err)
+		}
+		if len(line)-1 > maximumLine || message.GetRequestId() != longest {
+			t.Errorf("a line has %d bytes, request ID %q", len(line)-1, message.GetRequestId())
+		}
+		asked = asked || message.GetRunEvent().GetPermissionRequest() != nil
+		if message.GetRun() != nil {
+			break
+		}
+	}
+	if !asked {
+		t.Error("the run asked no permission")
 	}
 }
 

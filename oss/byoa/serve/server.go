@@ -46,8 +46,13 @@ var defaultLimits = limits{
 	input: 30 * time.Second, abandon: agent.CancelTimeout + agent.StopTimeout, flush: 2 * time.Second,
 }
 
-// maximumLine is the largest line of the protocol without its line feed.
-const maximumLine = 4 << 20
+const (
+	// maximumLine is the largest line of the protocol without its line feed.
+	maximumLine = 4 << 20
+	// maximumID is the largest request ID. Each answer repeats the ID, so it
+	// must leave space for the largest event of a run.
+	maximumID = 128
+)
 
 // Options configures Serve.
 type Options struct {
@@ -248,6 +253,10 @@ func (s *server) line(line []byte) {
 	id := message.GetId()
 	if id == "" {
 		s.fail("", agent.Errorf(byoav1.ErrorCode_ERROR_CODE_INVALID_REQUEST, "the request has no ID"))
+		return
+	}
+	if len(id) > maximumID {
+		s.fail("", agent.Errorf(byoav1.ErrorCode_ERROR_CODE_INVALID_REQUEST, "the request ID is longer than %d bytes", maximumID))
 		return
 	}
 	if hello, ok := message.GetRequest().(*byoav1.ClientMessage_Hello); ok {
