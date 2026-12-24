@@ -365,25 +365,30 @@ func TestBlockedClientDoesNotKeepTheServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A run, more answers than the output queue holds, and the end of the input.
-	// The second number also fills the input queue.
+	// The second number also fills the input queue. The test uses the real time:
+	// synctest does not advance its time while a request waits for a mutex.
 	for _, lines := range []int{outputQueue + inputQueue/2, 2 * (outputQueue + inputQueue)} {
-		synctest.Test(t, func(t *testing.T) {
-			writer := blockedWriter{released: make(chan struct{})}
-			defer close(writer.released)
-			input := `{"id":"h","hello":{"protocolVersion":{"major":1}}}` + "\n" + startRun("1", directory, "ASK", "wait", "") + "\n" +
-				strings.Repeat("x\n", lines)
-			d := &driver{}
-			started := time.Now()
-			if err := Serve(t.Context(), Options{
+		writer := blockedWriter{released: make(chan struct{})}
+		input := `{"id":"h","hello":{"protocolVersion":{"major":1}}}` + "\n" + startRun("1", directory, "ASK", "wait", "") + "\n" +
+			strings.Repeat("x\n", lines)
+		d := &driver{}
+		ended := make(chan error, 1)
+		go func() {
+			ended <- Serve(t.Context(), Options{
 				Drivers: []agent.Driver{d}, Policy: policy, Log: slog.New(slog.DiscardHandler),
 				Input: strings.NewReader(input), Output: writer,
-			}); err != nil {
-				t.Fatal(err)
+				limits: limits{input: 20 * time.Millisecond, abandon: 20 * time.Millisecond, flush: 20 * time.Millisecond},
+			})
+		}()
+		select {
+		case err := <-ended:
+			if err != nil || !d.closed.Load() {
+				t.Errorf("%d lines: error = %v, closed = %v", lines, err, d.closed.Load())
 			}
-			if elapsed := time.Since(started); elapsed > time.Minute || !d.closed.Load() {
-				t.Fatalf("%d lines: stopped after %v, closed = %v", lines, elapsed, d.closed.Load())
-			}
-		})
+		case <-time.After(30 * time.Second):
+			t.Errorf("%d lines: the server did not stop", lines)
+		}
+		close(writer.released)
 	}
 }
 

@@ -28,10 +28,23 @@ const (
 const (
 	// inputQueue is the number of lines that wait for their handler.
 	inputQueue = 256
-	// inputTimeout is the time that a full input queue can wait for a client
-	// that does not read its answers.
-	inputTimeout = 30 * time.Second
 )
+
+// limits are the times that the server waits for a client that does not read
+// its answers. A test uses shorter ones.
+type limits struct {
+	// input is the time that a full input queue can wait.
+	input time.Duration
+	// abandon is the time until the requests lose their output after a stop.
+	// They end in this time, unless their output waits.
+	abandon time.Duration
+	// flush is the time to write the last lines after a stop.
+	flush time.Duration
+}
+
+var defaultLimits = limits{
+	input: 30 * time.Second, abandon: agent.CancelTimeout + agent.StopTimeout, flush: 2 * time.Second,
+}
 
 // maximumLine is the largest line of the protocol without its line feed.
 const maximumLine = 4 << 20
@@ -46,6 +59,9 @@ type Options struct {
 	// Overdue is called when the stop takes longer than StopLimit. The caller
 	// then ends the program. Nil has no effect.
 	Overdue func()
+
+	// limits is zero for defaultLimits.
+	limits limits
 }
 
 // StopLimit is longer than all time limits of an orderly stop together.
@@ -89,6 +105,9 @@ type sessionKey struct {
 func Serve(caller context.Context, options Options) error {
 	ctx, stop := context.WithCancel(caller)
 	defer stop()
+	if options.limits == (limits{}) {
+		options.limits = defaultLimits
+	}
 	s := &server{
 		Options: options, ctx: ctx, stop: stop,
 		lines: make(chan inputLine, inputQueue), handled: make(chan struct{}),
@@ -105,7 +124,7 @@ func Serve(caller context.Context, options Options) error {
 	select {
 	case err = <-ended:
 		// Answer the last lines, unless the client does not read the answers.
-		timer := time.NewTimer(flushTimeout)
+		timer := time.NewTimer(options.limits.flush)
 		defer timer.Stop()
 		select {
 		case <-s.handled:
@@ -125,9 +144,8 @@ func Serve(caller context.Context, options Options) error {
 	s.mu.Lock()
 	s.stopping = true
 	s.mu.Unlock()
-	// A client that does not read must not keep the agents alive. The requests
-	// end in this time after their cancellation, unless their output waits.
-	blocked := time.AfterFunc(agent.CancelTimeout+agent.StopTimeout, s.output.abandon)
+	// A client that does not read must not keep the agents alive.
+	blocked := time.AfterFunc(options.limits.abandon, s.output.abandon)
 	s.pending.Wait()
 	<-s.handled
 	blocked.Stop()
@@ -136,7 +154,7 @@ func Serve(caller context.Context, options Options) error {
 		closing.Go(driver.Close)
 	}
 	closing.Wait()
-	s.output.flush()
+	s.output.flush(options.limits.flush)
 	return err
 }
 
@@ -155,7 +173,7 @@ func (s *server) read() error {
 	for {
 		text, tooLong, err := readLine(reader)
 		if tooLong || len(text) > 0 {
-			full := time.NewTimer(inputTimeout)
+			full := time.NewTimer(s.limits.input)
 			select {
 			case s.lines <- inputLine{text: text, tooLong: tooLong}:
 				full.Stop()

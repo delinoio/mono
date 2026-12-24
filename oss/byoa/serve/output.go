@@ -8,12 +8,8 @@ import (
 	"time"
 )
 
-const (
-	// outputQueue is the number of lines that wait for a slow client.
-	outputQueue = 256
-	// flushTimeout is the time to write the last lines after a stop.
-	flushTimeout = 2 * time.Second
-)
+// outputQueue is the number of lines that wait for a slow client.
+const outputQueue = 256
 
 // output writes the lines in one goroutine. A client that does not read
 // blocks the senders, but never the end of the server.
@@ -56,10 +52,10 @@ func (o *output) send(line []byte) {
 	}
 }
 
-// flush writes the remaining lines. No send may follow.
-func (o *output) flush() {
+// flush writes the remaining lines, at most for this time. No send may follow.
+func (o *output) flush(limit time.Duration) {
 	close(o.lines)
-	timer := time.NewTimer(flushTimeout)
+	timer := time.NewTimer(limit)
 	defer timer.Stop()
 	select {
 	case <-o.done:
