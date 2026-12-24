@@ -46,6 +46,8 @@ function handlers() {
   return { ...value, messages, reasons };
 }
 
+const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0));
+
 const line = (id: string) => ({
   type: "line",
   line: JSON.stringify({ requestId: id, cancel: {}, futureField: 1 }),
@@ -56,7 +58,7 @@ test("passes messages in both directions", async () => {
   const target = handlers();
   const connection = await createTauriTransport().connect(target);
   emit(line("late"));
-  await Promise.resolve();
+  await nextTask();
   expect(target.messages.map((message) => message.requestId)).toEqual([
     "early",
     "late",
@@ -73,6 +75,24 @@ test("passes messages in both directions", async () => {
     "plugin:byoa|send",
     { connection: 7, line: '{"id":"1","cancel":{"targetId":"x"}}' },
   ]);
+});
+
+test("gives the connection to the caller before the first event", async () => {
+  plugin((emit) => {
+    emit(line("early"));
+    emit({ type: "closed", reason: "unexpected-exit" });
+  });
+  const order: string[] = [];
+  // An adapter with another promise between the caller and the transport.
+  const connect = async () =>
+    createTauriTransport().connect({
+      onMessage: () => order.push("message"),
+      onClose: () => order.push("close"),
+    });
+  await connect();
+  order.push("connected");
+  await nextTask();
+  expect(order).toEqual(["connected", "message", "close"]);
 });
 
 test("sends one line at a time", async () => {
@@ -100,7 +120,7 @@ test("reports the end of the process once", async () => {
   const { emit } = plugin();
   const target = handlers();
   const connection = await createTauriTransport().connect(target);
-  await Promise.resolve();
+  await nextTask();
   emit({ type: "closed", reason: "unexpected-exit" });
   emit({ type: "closed", reason: "closed" });
   emit(line("late"));
@@ -146,7 +166,7 @@ test("skips a malformed line without its content", async () => {
   const { emit } = plugin();
   const target = handlers();
   await createTauriTransport().connect(target);
-  await Promise.resolve();
+  await nextTask();
   emit({ type: "line", line: "secret" });
   emit(line("next"));
   expect(target.messages).toHaveLength(1);

@@ -46,7 +46,7 @@ async function connect(
     handlers.onClose(reason);
   };
   // The events can arrive before `connect` returns the ID of the connection.
-  // Hold them, because no handler runs before `connect` resolves.
+  // Hold them, because no handler runs before the caller has the connection.
   let waiting: PluginEvent[] | undefined = [];
   const handle = (event: PluginEvent) => {
     if (closed) return;
@@ -71,11 +71,12 @@ async function connect(
       { cause: error },
     );
   }
-  queueMicrotask(() => {
+  // A microtask would run before the code after the `await` of the caller.
+  setTimeout(() => {
     const events = waiting ?? [];
     waiting = undefined;
     for (const event of events) handle(event);
-  });
+  }, 0);
 
   // Tauri runs async commands at the same time, so wait for the earlier line.
   // A cancellation must not arrive before the request that it names.
