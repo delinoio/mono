@@ -1163,7 +1163,13 @@ describe("devices", () => {
 
     await revoke.tap();
     await dialog.getByRole("button", "Revoke token").tap();
-    await expect(screen.getByText("The token is revoked.")).toBeVisible();
+    // Scope the toast to its region: the toast announcer, a live region of the
+    // same page, briefly repeats the text and made an unscoped lookup ambiguous.
+    await expect(
+      screen
+        .getByRole("region", "Notifications")
+        .getByText("The token is revoked."),
+    ).toBeVisible();
     await expect(revoke).toBeHidden();
   });
 
@@ -1564,9 +1570,12 @@ describe("agent version policy", () => {
     const draft = " ";
     await screen.getByRole("textbox", "Pinned version").fill(draft);
     await screen.getByRole("button", "Save policy").tap();
-    const englishError = screen.getByText(
-      "Enter the agent version to pin, for example 1.4.2.",
-    );
+    // Scope the messages to the policy region and the toast to its region. The
+    // announcer, a shared live region outside both, briefly repeats a message
+    // and made an unscoped lookup ambiguous.
+    const englishError = screen
+      .getByRole("region", "Agent version policy")
+      .getByText("Enter the agent version to pin, for example 1.4.2.");
     await expect(englishError).toBeVisible();
     await app.screenshot("pinned-version-error-en");
 
