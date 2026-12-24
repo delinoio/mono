@@ -126,6 +126,11 @@ func appServer(arguments []string) {
 			case "withdraw":
 				stream.Write(message{"id": 91, "method": "item/fileChange/requestApproval", "params": message{"threadId": "thread", "itemId": "f"}})
 				notify("serverRequest/resolved", message{"threadId": "thread", "requestId": 91})
+			case "withdraw subagent":
+				notify("thread/started", message{"thread": message{"id": "child", "parentThreadId": "thread"}})
+				stream.Write(message{"id": 92, "method": "item/fileChange/requestApproval", "params": message{"threadId": "child", "itemId": "f"}})
+				notify("turn/completed", message{"threadId": "child", "turn": message{"id": "turn", "status": "completed"}})
+				notify("serverRequest/resolved", message{"threadId": "child", "requestId": 92})
 			case "limit":
 				done("failed", message{"codexErrorInfo": "usageLimitExceeded"})
 			case "detailed":
@@ -256,9 +261,12 @@ func TestRunPermissionOfKnownSubagent(t *testing.T) {
 }
 
 func TestRunWithdrawnPermission(t *testing.T) {
-	result := fakeagent.Execute(t.Context(), newDriver(t), agent.RunRequest{Prompt: "withdraw"}, nil)
-	if result.Err != nil || result.Events[2] != "resolved " {
-		t.Fatalf("events = %q, error = %v", result.Events, result.Err)
+	d := newDriver(t)
+	for _, prompt := range []string{"withdraw", "withdraw subagent"} {
+		result := fakeagent.Execute(t.Context(), d, agent.RunRequest{Prompt: prompt}, nil)
+		if result.Err != nil || len(result.Events) != 4 || result.Events[2] != "resolved " {
+			t.Fatalf("%s: events = %q, error = %v", prompt, result.Events, result.Err)
+		}
 	}
 }
 
