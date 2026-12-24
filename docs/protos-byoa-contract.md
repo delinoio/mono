@@ -5,7 +5,7 @@
 This contract owns the protocol of [`byoa`](project-byoa.md) in the protobuf package `delino.byoa.v1`:
 
 - `protos/delino/byoa/v1/`: `agent.proto` (installation, account and login), `run.proto` (runs and their events) and `wire.proto` (the message envelopes, errors and versions), with the committed Go bindings (Go package `byoav1`) and TypeScript bindings.
-- `protos/delino/byoa/`: the npm package `@delino/byoa-protocol`.
+- `protos/delino/byoa/`: the npm package `@delino/byoa-protocol`, with the hand-written `transport.ts`.
 
 The protocol is a draft. The [`byoa` command](cmds-byoa-foundation.md) implements it. It can change without compatibility until the first release of the `byoa` command or of `@delino/byoa-protocol`.
 
@@ -114,13 +114,15 @@ One `claude` process serves one conversation. `byoa` starts one process for each
 ### TypeScript package
 
 - `@delino/byoa-protocol/v1/<file>_pb` exports the generated messages and enums without wrapper types.
-- The package will also export this interface (`planned`). It passes messages and does not know Tauri, stdio or React:
+- `@delino/byoa-protocol/transport` exports the interface `Transport`. It passes messages and does not know Tauri, stdio or React:
 
 ```ts
 interface Transport {
-  /** Opens a connection. Messages arrive in their order. */
+  /** Rejects with a TransportError when no connection opened. */
   connect(handlers: {
+    /** Messages arrive in their order. */
     onMessage(message: ServerMessage): void;
+    /** Runs one time when an open connection ended. */
     onClose(reason: TransportCloseReason): void;
   }): Promise<TransportConnection>;
 }
@@ -131,7 +133,7 @@ interface TransportConnection {
 }
 ```
 
-- `TransportCloseReason` separates a missing `byoa` command, a failed start, an unexpected exit and a normal close.
+- `TransportCloseReason` separates a missing `byoa` command, a failed start, an unexpected exit and a normal close. `TransportError.reason` has the same type.
 
 ## Storage
 
