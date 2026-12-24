@@ -92,9 +92,9 @@ type client struct {
 
 	mu       sync.Mutex
 	sessions map[string]*session
-	// defaultModel is the model of a new session. It is empty until the first
-	// new session.
-	defaultModel string
+	// defaultModels has the model of a new session by directory, because a
+	// project can have its own configuration.
+	defaultModels map[string]string
 }
 
 type initializeResponse struct {
@@ -126,7 +126,7 @@ func (d *Driver) start(askEnvironment func(string) ([]string, error)) func(conte
 		if err != nil {
 			return nil, agent.StartFailed(d.program)
 		}
-		c := &client{sessions: map[string]*session{}}
+		c := &client{sessions: map[string]*session{}, defaultModels: map[string]string{}}
 		ready := make(chan struct{})
 		c.Conn = agent.NewConn(process, "2.0", func(message agent.Incoming) {
 			<-ready
@@ -413,7 +413,7 @@ func (d *Driver) open(ctx context.Context, c *client, request agent.RunRequest) 
 	option, current, found := state.model()
 	if request.SessionID == "" && found {
 		c.mu.Lock()
-		c.defaultModel = current
+		c.defaultModels[request.Directory] = current
 		c.mu.Unlock()
 	}
 	if wanted != "" && wanted != current {
@@ -462,10 +462,10 @@ func (d *Driver) sessionParams(directory string) map[string]any {
 }
 
 // modelOfNewSession returns the default model. ACP reports it only in a
-// session, so the first call in a process can open an empty one.
+// session, so the first call for a directory can open an empty one.
 func (d *Driver) modelOfNewSession(ctx context.Context, c *client, directory string) (string, error) {
 	c.mu.Lock()
-	known := c.defaultModel
+	known := c.defaultModels[directory]
 	c.mu.Unlock()
 	if known != "" {
 		return known, nil
@@ -477,7 +477,7 @@ func (d *Driver) modelOfNewSession(ctx context.Context, c *client, directory str
 	c.closeSession(ctx, state.SessionID)
 	_, current, _ := state.model()
 	c.mu.Lock()
-	c.defaultModel = current
+	c.defaultModels[directory] = current
 	c.mu.Unlock()
 	return current, nil
 }

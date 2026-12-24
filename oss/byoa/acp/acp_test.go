@@ -85,7 +85,11 @@ func server(arguments []string) {
 				stream.Write(message{"jsonrpc": "2.0", "id": request["id"], "error": message{"code": -32000, "message": "auth"}})
 				continue
 			}
-			reply(message{"sessionId": "new", "modes": message{"currentModeId": "accept-edits"}, "configOptions": modelOption("small")})
+			model := "small"
+			if params["cwd"] == "/large" {
+				model = "large"
+			}
+			reply(message{"sessionId": "new", "modes": message{"currentModeId": "accept-edits"}, "configOptions": modelOption(model)})
 		case "session/resume":
 			if params["sessionId"] == "missing" {
 				stream.Write(message{"jsonrpc": "2.0", "id": request["id"], "error": message{"code": -32002, "message": "missing"}})
@@ -276,6 +280,18 @@ func TestRunSettings(t *testing.T) {
 				t.Errorf("settings = %s", got)
 			}
 		})
+	}
+}
+
+func TestDefaultModelBelongsToDirectory(t *testing.T) {
+	d := use(t, "user", NewGrok)
+	for _, test := range []struct{ directory, model string }{{"/small", "small"}, {"/large", "large"}, {"/small", "small"}} {
+		for _, session := range []string{"", "old"} {
+			result := fakeagent.Execute(t.Context(), d, agent.RunRequest{Prompt: "end", Directory: test.directory, SessionID: session}, nil)
+			if result.Err != nil || !strings.HasSuffix(result.Events[0], " "+test.model) {
+				t.Errorf("%s: events = %q, error = %v", test.directory, result.Events, result.Err)
+			}
+		}
 	}
 }
 
