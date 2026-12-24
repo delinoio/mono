@@ -46,6 +46,10 @@ const (
 	// publicListenerClosedLine is the helper line printed after its public
 	// listener closed.
 	publicListenerClosedLine = "public_listener_closed"
+	// signalObservedLine is the helper line printed after the Go runtime
+	// delivered a termination signal to the shutdown context. See
+	// signalAndWaitObserved.
+	signalObservedLine = "shutdown_signal_observed"
 )
 
 var errPublicAccept = errors.New("public accept failed permanently")
@@ -143,6 +147,10 @@ func TestSignalHelperProcess(t *testing.T) {
 		return metrics.Serve(ctx, metricsListener, http.NotFoundHandler(), logger)
 	}
 	ctx, stop := shutdownContext()
+	go func() {
+		<-ctx.Done()
+		fmt.Println(signalObservedLine)
+	}()
 	fmt.Println("listening", listener.Addr().String())
 	err := runServers(ctx, stop, newServer(mux, logger), listener, logger, timeout, nil, worker, runAsync, serveMetrics)
 	stop()
@@ -372,6 +380,20 @@ func (h *helperProcess) wait(limit time.Duration) syscall.WaitStatus {
 		h.t.Fatalf("helper still running %v after the signal; output:\n%s", limit, h.out.String())
 	}
 	return h.cmd.ProcessState.Sys().(syscall.WaitStatus)
+}
+
+// signalAndWaitObserved sends sig and returns after the helper reported that
+// its signal handler received it. kill returns once the kernel has queued the
+// signal, not once the helper's runtime has consumed it. A test whose helper
+// can exit without waiting for the signal, because a listener failure already
+// started its drain, must not let the helper finish first: the exit then
+// releases the signal registration, and a signal that is still pending takes
+// the default action and terminates the process with that signal instead of
+// the exit status under test.
+func (h *helperProcess) signalAndWaitObserved(sig syscall.Signal) {
+	h.t.Helper()
+	h.signal(sig)
+	h.waitForLine(signalObservedLine)
 }
 
 // release opens the next gate in the helper.
@@ -727,7 +749,7 @@ func TestFirstTerminationSignalPreservesMetricsFailureDrain(t *testing.T) {
 			h.waitForLine("server_shutdown_started")
 			h.waitForListenerClosure()
 
-			h.signal(sig)
+			h.signalAndWaitObserved(sig)
 			h.release() // Let the request finish.
 			select {
 			case got := <-status:
@@ -772,7 +794,7 @@ func TestServePublicListenerFailureDrainsProcess(t *testing.T) {
 			h.waitForLine("server_shutdown_started")
 			h.waitForListenerClosure()
 			if tc.signal != 0 {
-				h.signal(tc.signal)
+				h.signalAndWaitObserved(tc.signal)
 			}
 			h.release() // Let the held request finish with a live context.
 			select {
