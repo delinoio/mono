@@ -436,7 +436,9 @@ func runUpdates(suggestions []json.RawMessage) (updates []map[string]any, label 
 }
 
 func (r *run) result(m message) (byoav1.RunOutcome, error) {
-	if m.StartupFailure == "resume_target_not_found" || r.resumed && !r.started {
+	// An older version gives no reason. Another reason, such as an invalid
+	// settings file, does not mean that the session is missing.
+	if m.StartupFailure == "resume_target_not_found" || m.StartupFailure == "" && r.resumed && !r.started {
 		return 0, agent.Errorf(byoav1.ErrorCode_ERROR_CODE_NOT_FOUND, "claude cannot open the session in this directory")
 	}
 	if m.StopReason == "refusal" {

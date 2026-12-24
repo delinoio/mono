@@ -48,9 +48,18 @@ func printMode(arguments []string) {
 		}
 		stream.Write(value)
 	}
-	if index := slices.Index(arguments, "--resume"); index >= 0 && arguments[index+1] == "missing" {
-		result("error_during_execution", line{"startup_failure_reason": "resume_target_not_found"})
-		os.Exit(1)
+	if index := slices.Index(arguments, "--resume"); index >= 0 {
+		switch arguments[index+1] {
+		case "missing":
+			result("error_during_execution", line{"startup_failure_reason": "resume_target_not_found"})
+			os.Exit(1)
+		case "missing-old":
+			result("error_during_execution", nil)
+			os.Exit(1)
+		case "invalid-settings":
+			result("error_during_execution", line{"startup_failure_reason": "config_file_invalid"})
+			os.Exit(1)
+		}
 	}
 	for request := stream.Read(); request != nil; request = stream.Read() {
 		switch request["type"] {
@@ -244,9 +253,15 @@ func TestRunResults(t *testing.T) {
 			t.Errorf("limit: retry time of %v", result.Err)
 		}
 	}
-	missing := fakeagent.Execute(t.Context(), d, agent.RunRequest{Prompt: "work", SessionID: "missing"}, nil)
-	if missing.Code() != byoav1.ErrorCode_ERROR_CODE_NOT_FOUND || len(missing.Events) != 0 {
-		t.Errorf("unknown session: %q, %v", missing.Events, missing.Err)
+	for session, want := range map[string]byoav1.ErrorCode{
+		"missing":          byoav1.ErrorCode_ERROR_CODE_NOT_FOUND,
+		"missing-old":      byoav1.ErrorCode_ERROR_CODE_NOT_FOUND,
+		"invalid-settings": byoav1.ErrorCode_ERROR_CODE_AGENT_FAILED,
+	} {
+		result := fakeagent.Execute(t.Context(), d, agent.RunRequest{Prompt: "work", SessionID: session}, nil)
+		if result.Code() != want || len(result.Events) != 0 {
+			t.Errorf("%s: %q, %v", session, result.Events, result.Err)
+		}
 	}
 }
 
