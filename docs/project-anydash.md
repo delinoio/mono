@@ -13,7 +13,7 @@ Give people one free, open source app to check and manage the cloud services tha
 All paths are planned. Create each path in the change that starts its implementation.
 
 - `apps/anydash/`: workspace package `@apps/anydash`, the Tauri app for iOS, Android, macOS, Windows and Linux: the React frontend and the Rust shell in `src-tauri/`.
-- `oss/anydash/`: the push relay in Go, with its command. Anyone can host it. `packaging/` owns its distribution files and release instructions.
+- `oss/anydash/`: the push relay in Go, with its command. Anyone can host it. `proto/` owns the `delino.anydash.v1` schema and `packaging/` owns the distribution files and release instructions.
 - `servers/anydash-relay/`: the deployment package of the relay that Delino hosts. It holds deployment configuration and a thin entry point only.
 
 ## Domain Contract Documents
@@ -45,7 +45,7 @@ Neither credential identifies a person or gives access to a Delino account or an
 - The app uses Rust and TypeScript because Tauri requires them. The relay uses Go.
 - The app uses Tauri 3, which is in alpha, like [DeliDev](project-delidev.md). Pin the Tauri crates and npm packages to the same exact versions as DeliDev, because alpha releases can break APIs, and update both apps together. Desktop builds use the Chromium Embedded Framework (CEF) through `tauri-runtime-cef`, so that the app renders with the same Chromium version on every desktop operating system. CEF support exists only in Tauri 3. CEF has no Android or iOS port, so mobile builds use the system webview through `tauri-runtime-wry`.
 - The frontend uses Rsbuild, not Rspress, because it is an application that ships in the native bundles.
-- The app calls third-party HTTP APIs, so its business flows do not use Connect RPC.
+- The app and the relay use Connect RPC. Requests to a third-party service use the API of that service, and the relay accepts webhooks over plain HTTP because the sending service defines their format.
 - The app does not collect product analytics or send error reports to Delino.
 
 ## Change Policy

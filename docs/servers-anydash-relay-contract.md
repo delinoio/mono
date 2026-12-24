@@ -18,17 +18,33 @@ Go. The hosted relay runs as a container on the shared VPS. The same source buil
 
 Host of the Delino relay: `https://anydash-relay.api.delino.io`.
 
-| Route                                | Credential        | Purpose                                                   |
-| ------------------------------------ | ----------------- | --------------------------------------------------------- |
-| `POST /v1/devices`                   | none              | Register an installation and return its device credential |
-| `PUT /v1/devices/self/push-token`    | device credential | Replace the push token after the platform changes it      |
-| `DELETE /v1/devices/self`            | device credential | Delete the installation and all its endpoints             |
-| `POST /v1/endpoints`                 | device credential | Create an endpoint for one connection and return its URL  |
-| `DELETE /v1/endpoints/{endpoint_id}` | device credential | Delete an endpoint                                        |
-| `POST /v1/hooks/{endpoint_secret}`   | endpoint secret   | Accept a webhook from the service that the endpoint names |
-| `GET /healthz`                       | none              | Report readiness                                          |
+### Relay service
 
-- These routes use plain HTTP and JSON, not Connect RPC, because third-party services call the webhook route and self-hosted relays need a small public interface.
+The app calls the relay with Connect RPC. `oss/anydash/proto/v1/relay.proto` defines `delino.anydash.v1.RelayService`:
+
+| RPC               | Credential        | Purpose                                                   |
+| ----------------- | ----------------- | --------------------------------------------------------- |
+| `RegisterDevice`  | none              | Register an installation and return its device credential |
+| `UpdatePushToken` | device credential | Replace the push token after the platform changes it      |
+| `DeleteDevice`    | device credential | Delete the installation and all its endpoints             |
+| `CreateEndpoint`  | device credential | Create an endpoint for one connection and return its URL  |
+| `DeleteEndpoint`  | device credential | Delete an endpoint                                        |
+
+- Send the device credential as a bearer token in the `Authorization` header.
+- Commit the Go bindings next to the schema, as the [Gateway API](protos-delino-gateway-contract.md) does. The Rust shell of the app calls the service, because the frontend never receives the device credential. Confirm the Rust client library before implementation.
+- Preserve existing field numbers and RPC names after the first release. Installed app versions keep calling the hosted relay.
+
+### Plain HTTP routes
+
+Only callers that cannot use Connect RPC use plain HTTP:
+
+| Route                              | Credential      | Purpose                                                               |
+| ---------------------------------- | --------------- | --------------------------------------------------------------------- |
+| `POST /v1/hooks/{endpoint_secret}` | endpoint secret | Accept a webhook in the format of the service that the endpoint names |
+| `GET /healthz`                     | none            | Report readiness                                                      |
+
+### Events and delivery
+
 - Supported webhook sources: `sentry`, `glitchtip`, `grafana` and `cloudflare`. Other services use background checks until this contract adds them.
 - `google_forms` needs Google Cloud Pub/Sub and a watch that the app renews each week. Define that flow here before its implementation.
 - A push contains the service ID, connection ID, event type, a title of at most 120 characters and an optional resource ID. The app reads the details from the service.
@@ -47,7 +63,7 @@ Host of the Delino relay: `https://anydash-relay.api.delino.io`.
 - The [authentication contract](repository-auth-contract.md#documented-exceptions) lists both credentials. Generate each from 32 random bytes, return it once and store only its SHA-256 hash.
 - The relay reads webhook bodies in memory to make the title. The app tells the user this before it creates an endpoint.
 - Never accept or store a credential of a third-party service.
-- Limit a webhook body to 1 MiB. Limit registrations for each source address, and endpoints and events for each device. Reject requests over a limit with HTTP 429.
+- Limit a webhook body to 1 MiB. Limit registrations for each source address, and endpoints and events for each device. Reject RPCs over a limit with `resource_exhausted` and webhooks over a limit with HTTP 429.
 - An unknown or deleted endpoint returns the same HTTP 404 response.
 - Push platform keys are secrets and follow the [environment contract](repository-environment-contract.md). A self-hosted relay needs its own platform keys and an app build signed for them, because the push platforms bind keys to an app.
 
@@ -67,7 +83,7 @@ Use `log/slog`. Log the device ID, endpoint ID, service ID, result and duration.
 
 ## Change Triggers
 
-- Update the [app contract](apps-anydash-foundation.md) when a route, event or limit that the app uses changes.
+- Update the [app contract](apps-anydash-foundation.md) when an RPC, route, event or limit that the app uses changes.
 - Update the [authentication contract](repository-auth-contract.md) when a credential changes.
 
 ## References
