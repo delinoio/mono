@@ -21,14 +21,14 @@ In public text, use the name "BYOA by Delino". Another open source project also 
 A `planned` path changes to an actual path in the change that creates it.
 
 - `protos/delino/byoa/`: the protocol schemas in `v1/`, the committed Go bindings and the npm package `@delino/byoa-protocol`.
-- `oss/byoa/`: the Go command and the public Go packages. The npm packages `@delino/byoa-tauri` and `@delino/byoa-react`, the Rust crate `tauri-plugin-byoa` and the distribution tools are `planned` here.
+- `oss/byoa/`: the Go command, the public Go packages, the Rust crate `tauri-plugin-byoa` and the npm package `@delino/byoa-tauri`. The npm package `@delino/byoa-react` and the distribution tools are `planned` here.
 
 | Component ID    | Artifact                | Kind        | Responsibility                                                                         | Status  |
 | --------------- | ----------------------- | ----------- | -------------------------------------------------------------------------------------- | ------- |
 | `byoa-protocol` | `@delino/byoa-protocol` | npm package | Message types and the `Transport` interface                                            | Draft   |
 | `byoa-command`  | `byoa`                  | Go command  | Find, log in to and run the agents; `login`, `status`, `run` and `serve --stdio`       | Draft   |
-| `byoa-tauri`    | `@delino/byoa-tauri`    | npm package | `Transport` through the Tauri plugin                                                   | Planned |
-| `byoa-tauri-rs` | `tauri-plugin-byoa`     | Rust crate  | Find, start and stop the `byoa` command, and pass its messages between Rust and the UI | Planned |
+| `byoa-tauri`    | `@delino/byoa-tauri`    | npm package | `Transport` through the Tauri plugin                                                   | Draft   |
+| `byoa-tauri-rs` | `tauri-plugin-byoa`     | Rust crate  | Find, start and stop the `byoa` command, and pass its messages between Rust and the UI | Draft   |
 | `byoa-react`    | `@delino/byoa-react`    | npm package | Hooks, unstyled components and optional default styles                                 | Planned |
 
 All components use Apache-2.0.
@@ -37,8 +37,9 @@ All components use Apache-2.0.
 
 - [protos-byoa-contract.md](protos-byoa-contract.md): the protocol between a client and `byoa serve --stdio`.
 - [cmds-byoa-foundation.md](cmds-byoa-foundation.md): the command `byoa`, the Go packages and the drivers.
+- [crates-tauri-plugin-byoa-foundation.md](crates-tauri-plugin-byoa-foundation.md): the Rust crate and the npm package for Tauri.
 
-The change that adds the first runtime code of the Tauri plugin or the React package also adds its domain contract. Until then, the invariants below record the decisions.
+The change that adds the first runtime code of the React package also adds its domain contract. Until then, the invariants below record the decisions.
 
 ## Cross-Domain Invariants
 
@@ -110,7 +111,7 @@ This project does not change SandCrew. The [SandCrew contracts](project-sandcrew
 
 ### Open decisions
 
-- The Tauri major versions that `tauri-plugin-byoa` supports. `delidev` uses a Tauri 3 alpha version. If another application uses Tauri 2, a shared Rust crate and one plugin for each major version are necessary.
+- Support for Tauri 2. `tauri-plugin-byoa` supports the Tauri 3 alpha version that `delidev` uses. If another application uses Tauri 2, a shared Rust crate and one plugin for each major version are necessary.
 - The distribution channels of the `byoa` command.
 - The npm release workflow. The repository does not publish npm packages yet, so `@delino/byoa-protocol` stays private until that workflow exists.
 

@@ -1,0 +1,45 @@
+{
+  "name": "@delino/byoa-tauri",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "browser": "./src/index.ts",
+      "node": "./dist/index.js",
+      "default": "./src/index.ts"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit",
+    "test": "rstest run"
+  },
+  "dependencies": {
+    "@bufbuild/protobuf": "2.16.0",
+    "@delino/byoa-protocol": "workspace:*"
+  },
+  "peerDependencies": {
+    "@tauri-apps/api": "3.0.0-alpha.3"
+  },
+  "devDependencies": {
+    "@rstest/core": "0.12.6",
+    "@tauri-apps/api": "3.0.0-alpha.3",
+    "happy-dom": "21.0.4",
+    "typescript": "6.0.3"
+  },
+  "publishConfig": {
+    "exports": {
+      ".": {
+        "types": "./dist/index.d.ts",
+        "default": "./dist/index.js"
+      }
+    }
+  }
+}

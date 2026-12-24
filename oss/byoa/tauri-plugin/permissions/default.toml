@@ -1,0 +1,5 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = "Lets a window talk to the byoa command. The Rust code of the application selects the command and its policy."
+permissions = ["allow-connect", "allow-send", "allow-close"]

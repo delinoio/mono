@@ -111,6 +111,7 @@
 - [Project index](project-byoa.md)
 - [Protocol contract](protos-byoa-contract.md)
 - [Command and drivers](cmds-byoa-foundation.md)
+- [Tauri plugin](crates-tauri-plugin-byoa-foundation.md)
 
 Before implementing a new project, add `project-<id>.md`, at least one `<domain>-<project-or-component>-<contract>.md`, and their links here. Use lowercase kebab-case IDs and domain prefixes `apps`, `cmds`, `servers`, `crates`, `protos`, or `packages`.
 

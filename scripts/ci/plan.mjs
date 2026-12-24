@@ -201,13 +201,14 @@ const workspaceTaskInputs = new Set([
   "turbo.json",
 ]);
 
-// Any path inside a workspace package (under a workspace root or a task
-// single package directory), or a root input of its tasks, selects the
+// Any path inside a workspace package (under a workspace root or a single
+// package directory with tasks), or a root input of its tasks, selects the
 // `workspace-packages` and `workspace-servers` jobs. Together they run the
 // build, lint, typecheck and test tasks of every workspace package, because
 // `turbo run --affected` selects no package
 // when only a root input such as `package.json`, `turbo.json` or `go.mod`
-// changes (checked with turbo 2.11.11).
+// changes (checked with turbo 2.11.11). A release-only package has no tasks, so
+// only its manifest is an input.
 export function isWorkspaceInput(path) {
   return (
     workspaceTaskInputs.has(path) ||
@@ -219,7 +220,10 @@ export function isWorkspaceInput(path) {
     path === relayDigestVectors ||
     isWorkspaceManifest(path) ||
     new RegExp(`^(${workspaceRoots.join("|")})/[^/]+/`).test(path) ||
-    taskPackageDirs.some((dir) => path.startsWith(`${dir}/`))
+    workspacePackageDirs.some(
+      (dir) =>
+        !releaseOnlyPackageDirs.includes(dir) && path.startsWith(`${dir}/`),
+    )
   );
 }
 
@@ -385,14 +389,15 @@ const rustInputs = new Set([
 ]);
 
 // Rust sources, Cargo manifests and lockfiles, the root toolchain files and
-// every path of a Tauri app crate select the Rust checks. A Tauri crate also
-// compiles its `tauri.conf.json`, capabilities and icons into the binary.
+// every path of a Tauri app or plugin crate select the Rust checks. A Tauri
+// crate also compiles its `tauri.conf.json`, capabilities, permissions and
+// icons into the binary.
 export function isRustInput(path) {
   return (
     rustInputs.has(path) ||
     path.endsWith(".rs") ||
     /(^|\/)Cargo\.(toml|lock)$/.test(path) ||
-    /(^|\/)src-tauri\//.test(path)
+    /(^|\/)(src-tauri|tauri-plugin)\//.test(path)
   );
 }
 

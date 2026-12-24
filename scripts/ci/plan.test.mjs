@@ -1192,6 +1192,19 @@ test("single workspace package manifests select workspace and fixture checks", (
   assert.equal(result.workspace, false);
 });
 
+test("sources of single workspace packages with tasks select workspace checks", async (t) => {
+  for (const dir of workspacePackageDirs) {
+    await t.test(dir, (t) => {
+      const f = fixture(t);
+      f.write(`${dir}/src/index.ts`);
+      const selected =
+        !releaseOnlyPackageDirs.includes(dir) || dir.startsWith("oss/gateway/");
+      const result = plan(f.cwd, f.base, f.commit());
+      assert.equal(result.workspace, selected);
+    });
+  }
+});
+
 test("task single workspace packages declare tasks and select workspace checks", async (t) => {
   for (const dir of taskPackageDirs) {
     const manifest = JSON.parse(
@@ -1479,6 +1492,7 @@ test("Rust sources, Cargo files, toolchain files and Tauri crates select Rust ch
     "apps/example/src-tauri/tauri.conf.json",
     "apps/example/src-tauri/capabilities/default.json",
     "apps/example/src-tauri/Cargo.toml",
+    "oss/example/tauri-plugin/permissions/default.toml",
     "crates/example/src/lib.rs",
     "crates/example/build.rs",
     "Cargo.toml",
