@@ -46,6 +46,14 @@ const (
 	// publicListenerClosedLine is the helper line printed after its public
 	// listener closed.
 	publicListenerClosedLine = "public_listener_closed"
+	// signalObservedLine is the helper line printed after its signal context
+	// was cancelled. A signal that the parent sent is delivered to the helper
+	// asynchronously, so a parent that must not let the helper finish before
+	// the signal arrived waits for this line (see signalAndWaitForObservation).
+	signalObservedLine = "signal_observed"
+	// registrationReleasedLine is the helper line printed when the code under
+	// test releases the signal registration.
+	registrationReleasedLine = "signal_registration_released"
 )
 
 var errPublicAccept = errors.New("public accept failed permanently")
@@ -54,7 +62,8 @@ var errPublicAccept = errors.New("public accept failed permanently")
 // binary into it. It serves /ping, /slow?ms=<n> (a handler that blocks for n
 // milliseconds) and /hold (a handler that blocks until the parent releases it
 // over the helper's stdin), prints "listening <addr>", "slow_started" and
-// "hold_started" lines, and exits with runServers' result. The failure-first
+// "hold_started" lines, reports "signal_observed" once a signal reached it, and
+// exits with runServers' result. The failure-first
 // modes use the first control byte to fail Accept and the third to finish the
 // worker. The other modes use one byte to release the held request.
 func TestSignalHelperProcess(t *testing.T) {
@@ -143,8 +152,18 @@ func TestSignalHelperProcess(t *testing.T) {
 		return metrics.Serve(ctx, metricsListener, http.NotFoundHandler(), logger)
 	}
 	ctx, stop := shutdownContext()
+	go func() {
+		<-ctx.Done()
+		fmt.Println(signalObservedLine)
+	}()
+	// The code under test gets a stop that reports the release of the signal
+	// registration. The helper's own stop below stays silent.
+	releaseRegistration := func() {
+		fmt.Println(registrationReleasedLine)
+		stop()
+	}
 	fmt.Println("listening", listener.Addr().String())
-	err := runServers(ctx, stop, newServer(mux, logger), listener, logger, timeout, nil, worker, runAsync, serveMetrics)
+	err := runServers(ctx, releaseRegistration, newServer(mux, logger), listener, logger, timeout, nil, worker, runAsync, serveMetrics)
 	stop()
 	if err != nil {
 		logger.Error("server_exited", slog.Any("error", err))
@@ -372,6 +391,31 @@ func (h *helperProcess) wait(limit time.Duration) syscall.WaitStatus {
 		h.t.Fatalf("helper still running %v after the signal; output:\n%s", limit, h.out.String())
 	}
 	return h.cmd.ProcessState.Sys().(syscall.WaitStatus)
+}
+
+// signalDuringFailureDrain sends sig to a helper whose drain a listener failure
+// started and returns after the helper observed the signal. Two things make
+// this a precondition of the tests that use it:
+//
+//   - The drain does not wait for the signal, and the helper finishes it from the
+//     control bytes alone. The kernel delivers a signal to a thread of the
+//     helper asynchronously, so on a loaded machine the signal can still be in
+//     flight after the helper released its signal registration at the end of
+//     its run. Such a signal terminates the process with the default action
+//     and the exit status of the helper is then the signal, not the error. The
+//     test would measure the delivery latency of the signal instead of the
+//     production shutdown order. The helper cannot finish before the parent
+//     released it, so the parent releases it only after the observation.
+//   - The test asserts that the first signal does not break the drain. That
+//     holds only if the code under test kept the signal registration until the
+//     signal arrived, so the helper must not have released it before.
+func (h *helperProcess) signalDuringFailureDrain(sig syscall.Signal) {
+	h.t.Helper()
+	if strings.Contains(h.out.String(), registrationReleasedLine) {
+		h.t.Fatalf("the signal registration was released before the first signal; output:\n%s", h.out.String())
+	}
+	h.signal(sig)
+	h.waitForLine(signalObservedLine)
 }
 
 // release opens the next gate in the helper.
@@ -727,7 +771,7 @@ func TestFirstTerminationSignalPreservesMetricsFailureDrain(t *testing.T) {
 			h.waitForLine("server_shutdown_started")
 			h.waitForListenerClosure()
 
-			h.signal(sig)
+			h.signalDuringFailureDrain(sig)
 			h.release() // Let the request finish.
 			select {
 			case got := <-status:
@@ -772,7 +816,7 @@ func TestServePublicListenerFailureDrainsProcess(t *testing.T) {
 			h.waitForLine("server_shutdown_started")
 			h.waitForListenerClosure()
 			if tc.signal != 0 {
-				h.signal(tc.signal)
+				h.signalDuringFailureDrain(tc.signal)
 			}
 			h.release() // Let the held request finish with a live context.
 			select {
