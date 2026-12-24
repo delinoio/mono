@@ -201,13 +201,14 @@ const workspaceTaskInputs = new Set([
   "turbo.json",
 ]);
 
-// Any path inside a workspace package (under a workspace root or a task
-// single package directory), or a root input of its tasks, selects the
+// Any path inside a workspace package (under a workspace root or a single
+// package directory with tasks), or a root input of its tasks, selects the
 // `workspace-packages` and `workspace-servers` jobs. Together they run the
 // build, lint, typecheck and test tasks of every workspace package, because
 // `turbo run --affected` selects no package
 // when only a root input such as `package.json`, `turbo.json` or `go.mod`
-// changes (checked with turbo 2.11.11).
+// changes (checked with turbo 2.11.11). A release-only package has no tasks, so
+// only its manifest is an input.
 export function isWorkspaceInput(path) {
   return (
     workspaceTaskInputs.has(path) ||
@@ -219,7 +220,10 @@ export function isWorkspaceInput(path) {
     path === relayDigestVectors ||
     isWorkspaceManifest(path) ||
     new RegExp(`^(${workspaceRoots.join("|")})/[^/]+/`).test(path) ||
-    taskPackageDirs.some((dir) => path.startsWith(`${dir}/`))
+    workspacePackageDirs.some(
+      (dir) =>
+        !releaseOnlyPackageDirs.includes(dir) && path.startsWith(`${dir}/`),
+    )
   );
 }
 
