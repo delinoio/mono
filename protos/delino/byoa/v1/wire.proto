@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: Apache-2.0
+
+syntax = "proto3";
+
+package delino.byoa.v1;
+
+import "delino/byoa/v1/agent.proto";
+import "delino/byoa/v1/run.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/delinoio/mono/protos/delino/byoa/v1;byoav1";
+
+// The messages of `byoa serve --stdio`: one protobuf JSON object on each line,
+// ClientMessage on stdin and ServerMessage on stdout. The owning contract is
+// docs/protos-byoa-contract.md.
+
+enum ErrorCode {
+  ERROR_CODE_UNSPECIFIED = 0;
+  // A defect in byoa.
+  ERROR_CODE_INTERNAL = 1;
+  // The message is malformed or a field has an invalid value.
+  ERROR_CODE_INVALID_REQUEST = 2;
+  // This byoa version does not know the request.
+  ERROR_CODE_UNSUPPORTED_REQUEST = 3;
+  // This byoa version does not support the protocol major version.
+  ERROR_CODE_UNSUPPORTED_PROTOCOL = 4;
+  // This byoa version or the agent does not support the agent, the login
+  // method or the requested feature.
+  ERROR_CODE_UNSUPPORTED_FEATURE = 5;
+  // The run, the permission request, the option or the session does not exist.
+  ERROR_CODE_NOT_FOUND = 6;
+  // Another login of the same agent is in progress.
+  ERROR_CODE_LOGIN_IN_PROGRESS = 7;
+  // The client cancelled the request.
+  ERROR_CODE_CANCELLED = 8;
+  ERROR_CODE_AGENT_NOT_INSTALLED = 9;
+  ERROR_CODE_AGENT_INCOMPATIBLE = 10;
+  // The agent has no login, or its login expired.
+  ERROR_CODE_LOGIN_REQUIRED = 11;
+  // The vendor rejected the login, or the login expired before the user
+  // completed it.
+  ERROR_CODE_LOGIN_FAILED = 12;
+  // The plan of the user has no usage left. Error.retry_time can say when it
+  // resets.
+  ERROR_CODE_USAGE_LIMIT_REACHED = 13;
+  // The host application did not allow the working directory.
+  ERROR_CODE_DIRECTORY_NOT_ALLOWED = 14;
+  // The host application did not allow PERMISSION_MODE_AUTO_APPROVE.
+  ERROR_CODE_AUTO_APPROVE_NOT_ALLOWED = 15;
+  // The agent process failed or sent data that byoa cannot read.
+  ERROR_CODE_AGENT_FAILED = 16;
+}
+
+// One request of the client.
+message ClientMessage {
+  // Chosen by the client and unique for the connection.
+  string id = 1;
+  oneof request {
+    HelloRequest hello = 10;
+    ListAgentsRequest list_agents = 11;
+    LoginRequest login = 12;
+    LogoutRequest logout = 13;
+    StartRunRequest start_run = 14;
+    AnswerPermissionRequest answer_permission = 15;
+    CancelRequest cancel = 16;
+  }
+}
+
+// One message of byoa. Each request gets zero or more progress messages
+// (login_progress or run_event) and then exactly one final message.
+message ServerMessage {
+  // The ID of the request. Empty only for an Error about a line whose ID byoa
+  // could not read.
+  string request_id = 1;
+  oneof message {
+    Error error = 2;
+    HelloResponse hello = 10;
+    ListAgentsResponse list_agents = 11;
+    LoginProgress login_progress = 12;
+    LoginResponse login = 13;
+    LogoutResponse logout = 14;
+    RunEvent run_event = 15;
+    RunResponse run = 16;
+    AnswerPermissionResponse answer_permission = 17;
+    CancelResponse cancel = 18;
+  }
+}
+
+message ProtocolVersion {
+  uint32 major = 1;
+  uint32 minor = 2;
+}
+
+// The first request of each connection.
+message HelloRequest {
+  ProtocolVersion protocol_version = 1;
+  // The name and version of the host application, for the byoa log.
+  string client_name = 2;
+  string client_version = 3;
+}
+
+message HelloResponse {
+  ProtocolVersion protocol_version = 1;
+  string byoa_version = 2;
+}
+
+// Cancels a login or a run. The cancelled request ends with
+// ERROR_CODE_CANCELLED, unless it ended first.
+message CancelRequest {
+  // The ID of the request to cancel.
+  string target_id = 1;
+}
+
+message CancelResponse {}
+
+message Error {
+  ErrorCode code = 1;
+  // A diagnostic text in English without credentials, prompts or agent output.
+  // The client selects its user text from the code.
+  string message = 2;
+  // The earliest time when a retry can succeed. Unset when it is unknown.
+  google.protobuf.Timestamp retry_time = 3;
+}

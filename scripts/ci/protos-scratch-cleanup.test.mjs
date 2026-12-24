@@ -174,7 +174,14 @@ function fixture(t, scratchName, relativeScratch = false) {
   write(join(repo, "protos", "buf.yaml"), "version: v2\n");
   write(join(repo, "protos", schemaPath), baseSchema);
   write(join(repo, "protos", "delino", "ownsand", "v1", "gen.pb.go"), "go\n");
-  for (const pkg of ["ownsand", "accounts", "gateway", "sandrun", "sandcrew"]) {
+  for (const pkg of [
+    "ownsand",
+    "accounts",
+    "gateway",
+    "sandrun",
+    "sandcrew",
+    "byoa",
+  ]) {
     const pkgDir =
       pkg === "gateway"
         ? join(repo, "oss/gateway/proto")

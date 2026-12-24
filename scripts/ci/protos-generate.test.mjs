@@ -136,7 +136,14 @@ function packageDirectory(pkg) {
     : join("protos", "delino", pkg);
 }
 
-const tsPackages = ["ownsand", "accounts", "gateway", "sandrun", "sandcrew"];
+const tsPackages = [
+  "ownsand",
+  "accounts",
+  "gateway",
+  "sandrun",
+  "sandcrew",
+  "byoa",
+];
 
 function listingParent(t, symlinked) {
   const dir = mkdtempSync(
