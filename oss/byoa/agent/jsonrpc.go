@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strconv"
 	"sync"
 
@@ -83,6 +84,9 @@ type Conn struct {
 	next    int64
 	pending map[string]chan reply
 	closed  chan struct{}
+	// outgoing has the lines that wait for write, and wake reports a new one.
+	outgoing [][]byte
+	wake     chan struct{}
 }
 
 // NewConn starts to read the process. handle gets each notification and
@@ -92,9 +96,10 @@ type Conn struct {
 func NewConn(process *Process, version string, handle func(Incoming)) *Conn {
 	c := &Conn{
 		Process: process, version: version, handle: handle,
-		pending: map[string]chan reply{}, closed: make(chan struct{}),
+		pending: map[string]chan reply{}, closed: make(chan struct{}), wake: make(chan struct{}, 1),
 	}
 	go c.read()
+	go c.write()
 	return c
 }
 
@@ -138,6 +143,52 @@ func (c *Conn) read() {
 			waiting <- reply{err: message.Error}
 		} else {
 			waiting <- reply{result: message.Result}
+		}
+	}
+}
+
+// WriteJSON sends one line after all earlier ones. It does not wait for the
+// agent, so that an agent that does not read its input cannot delay the end of
+// a context. It hides Process.WriteJSON.
+func (c *Conn) WriteJSON(value any) error {
+	line, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if isClosed(c.closed) {
+		return ErrConnectionClosed
+	}
+	c.outgoing = append(c.outgoing, line)
+	select {
+	case c.wake <- struct{}{}:
+	default:
+	}
+	return nil
+}
+
+func (c *Conn) write() {
+	for {
+		select {
+		case <-c.wake:
+		case <-c.closed:
+			return
+		}
+		c.mu.Lock()
+		lines := c.outgoing
+		c.outgoing = nil
+		c.mu.Unlock()
+		for _, line := range lines {
+			if err := c.writeLine(line); err != nil {
+				// A part of the line can be written, so the agent cannot read the
+				// next one. Stop closes the input itself.
+				if !errors.Is(err, os.ErrClosed) {
+					c.log.Error("agent_input_failed")
+					c.Kill(StopInputBlocked)
+				}
+				return
+			}
 		}
 	}
 }

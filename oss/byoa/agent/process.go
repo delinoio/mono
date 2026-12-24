@@ -53,6 +53,7 @@ const (
 	StopCancelFailed StopReason = "cancel_failed"
 	StopStartFailed  StopReason = "start_failed"
 	StopBadOutput    StopReason = "bad_output"
+	StopInputBlocked StopReason = "input_blocked"
 	StopShutdown     StopReason = "shutdown"
 	stopNone         StopReason = "none"
 )
@@ -146,11 +147,15 @@ func (p *Process) WriteJSON(value any) error {
 	if err != nil {
 		return err
 	}
+	return p.writeLine(line)
+}
+
+func (p *Process) writeLine(line []byte) error {
 	p.writeMu.Lock()
 	defer p.writeMu.Unlock()
 	// Windows pipes have no deadline. The process then ends through Stop.
 	_ = p.input.SetWriteDeadline(time.Now().Add(writeTimeout))
-	_, err = p.input.Write(append(line, '\n'))
+	_, err := p.input.Write(append(line, '\n'))
 	return err
 }
 
@@ -209,6 +214,12 @@ func (p *Process) Kill(reason StopReason) {
 }
 
 func (p *Process) kill() {
+	select {
+	case <-p.exited:
+		// Another process can have the ID now.
+		return
+	default:
+	}
 	killTree(p.command.Process)
 	<-p.exited
 }

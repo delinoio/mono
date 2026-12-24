@@ -62,6 +62,7 @@ A run with `PERMISSION_MODE_AUTO_APPROVE` works in one of two ways. Codex gets i
 | Antigravity | One for all sessions         | The session mode `default`                                                             |
 | OpenCode    | One for each permission mode | The rule `ask` for all actions except reads and searches                               |
 
+- An agent with a shared process that does not read its input for 30 seconds is killed. A cancellation does not wait for this time.
 - The [process rules of the protocol](protos-byoa-contract.md#agent-processes) apply to the shared processes.
 - Codex: an approval request of a subagent belongs to the run that started the subagent. When the driver does not know the subagent, because an earlier process started it, the request belongs to the active run if there is only one.
 - Codex and ACP agents keep the model of the last run in a session. For a resumed run without a model, the driver finds the default model and selects it. ACP reports the default model only in a session, so the first such run in a process can create an empty session.
@@ -100,7 +101,7 @@ A run with `PERMISSION_MODE_AUTO_APPROVE` works in one of two ways. Codex gets i
 
 ## Logging
 
-`log/slog` writes JSON lines to stderr. The [logging rules of the protocol](protos-byoa-contract.md#logging) apply. The stable events are `request_started`, `request_completed`, `request_failed`, `client_connected`, `agent_process_started`, `agent_process_ended` (with `reason` and `exit_code`), `agent_version_unknown`, `agent_line_ignored`, `server_stopping` and `output_failed`.
+`log/slog` writes JSON lines to stderr. The [logging rules of the protocol](protos-byoa-contract.md#logging) apply. The stable events are `request_started`, `request_completed`, `request_failed`, `client_connected`, `agent_process_started`, `agent_process_ended` (with `reason` and `exit_code`), `agent_version_unknown`, `agent_line_ignored`, `agent_input_failed`, `server_stopping` and `output_failed`.
 
 ## Build and Test
 

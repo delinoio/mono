@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -54,6 +55,8 @@ func TestMain(m *testing.M) {
 			fmt.Println("{}")
 			_, _ = io.Copy(io.Discard, os.Stdin)
 		},
+		// An agent that never reads its input.
+		"deaf":  func([]string) { time.Sleep(time.Hour) },
 		"child": func([]string) { time.Sleep(time.Hour) },
 		"rpc": func([]string) {
 			stream := fakeagent.NewStream()
@@ -217,6 +220,20 @@ func TestConn(t *testing.T) {
 		t.Errorf("exit = %v", err)
 	}
 	<-conn.Closed()
+}
+
+func TestCallEndsWithItsContextDuringWrite(t *testing.T) {
+	conn := agent.NewConn(start(t, "deaf"), "", func(agent.Incoming) {})
+	large := strings.Repeat("x", 8<<20)
+	for range 3 {
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		started := time.Now()
+		err := conn.Call(ctx, "large", large, nil)
+		cancel()
+		if !errors.Is(err, context.DeadlineExceeded) || time.Since(started) > 15*time.Second {
+			t.Fatalf("call = %v after %v", err, time.Since(started))
+		}
+	}
 }
 
 func TestReplyHasNullResult(t *testing.T) {
