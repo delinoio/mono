@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns the `anydash-relay` component of [`anydash`](project-anydash.md): the relay source in `oss/anydash/` and the Delino deployment package in `servers/anydash-relay/`. The relay changes a webhook from a service into a push notification on the user's devices.
+This contract owns two components of [`anydash`](project-anydash.md): `anydash-relay`, the relay source in `oss/anydash/`, and `anydash-api`, the server in `servers/anydash-api/` that Delino hosts. `anydash-api` runs the relay and has no other feature now. The relay changes a webhook from a service into a push notification on the user's devices.
 
 ## Runtime and Language
 
@@ -16,7 +16,7 @@ Go. The hosted relay runs as a container on the shared VPS. The same source buil
 
 ## Interfaces and Contracts
 
-Host of the Delino relay: `https://anydash-relay.api.delino.io`.
+Host of `anydash-api`: `https://anydash.api.delino.io`.
 
 ### Relay service
 

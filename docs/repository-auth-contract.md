@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract defines user authentication and identity for every project and domain in the repository. Only the [self-hosted Gateway](project-delino-gateway.md) manages installation identities locally and accepts operator-configured OIDC. Its credentials grant no access to Delino accounts or hosted services. [AnyDash](project-anydash.md) has no user accounts, so it does not use Logto; the exceptions below list its relay credentials. All other project and domain contracts may add authorization rules, but they must not introduce a separate identity system. The credentials listed under [Documented exceptions](#documented-exceptions) are not an identity system for people.
+This contract defines user authentication and identity for every project and domain in the repository. Only the [self-hosted Gateway](project-delino-gateway.md) manages installation identities locally and accepts operator-configured OIDC. Its credentials grant no access to Delino accounts or hosted services. [AnyDash](project-anydash.md) has no user accounts now, so it does not use Logto; the exceptions below list its relay credentials. All other project and domain contracts may add authorization rules, but they must not introduce a separate identity system. The credentials listed under [Documented exceptions](#documented-exceptions) are not an identity system for people.
 
 ## Identity provider
 
