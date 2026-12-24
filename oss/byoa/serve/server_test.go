@@ -46,6 +46,10 @@ func (d *driver) Login(ctx context.Context, _ byoav1.LoginMethod, progress func(
 	}
 	progress(&byoav1.LoginProgress{Step: &byoav1.LoginProgress_Browser{Browser: &byoav1.BrowserLogin{Url: page}}})
 	<-ctx.Done()
+	if d.page == "late" {
+		// The login completed at the same time.
+		return nil
+	}
 	return ctx.Err()
 }
 
@@ -256,6 +260,19 @@ func TestLoginExcludesSecondLogin(t *testing.T) {
 	c.send(`{"id":"4","logout":{"agent":"AGENT_CODEX"}}`)
 	if got := c.receive(); got.GetLogout().GetStatus().GetVersion() != "1.0.0" {
 		t.Fatalf("logout = %v", got)
+	}
+}
+
+func TestAcceptedCancellationEndsAsCancelled(t *testing.T) {
+	c := connect(t, Policy{}).hello()
+	c.driver.page = "late"
+	c.send(`{"id":"1","login":{"agent":"AGENT_CODEX"}}`)
+	c.receive()
+	c.send(`{"id":"2","cancel":{"targetId":"1"}}`)
+	for range 2 {
+		if got := c.receive(); got.GetRequestId() == "1" && got.GetError().GetCode() != cancelled {
+			t.Errorf("login = %v", got)
+		}
 	}
 }
 

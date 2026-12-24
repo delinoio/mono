@@ -347,6 +347,11 @@ func (s *server) line(line []byte) {
 		s.Log.Info("request_started", "request_id", id, "request", name)
 		response, err := work(ctx, active)
 		s.mu.Lock()
+		// cancel holds the same lock, so a target that it accepted always ends
+		// as cancelled, also when the work ended at the same time.
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
 		delete(s.requests, id)
 		s.mu.Unlock()
 		s.finish(id, name, err, response, "duration_ms", time.Since(started).Milliseconds())
