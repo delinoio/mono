@@ -97,7 +97,7 @@ export const ClientMessageSchema: GenMessage<ClientMessage> = /*@__PURE__*/
 export type ServerMessage = Message<"delino.byoa.v1.ServerMessage"> & {
   /**
    * The ID of the request. Empty only for an Error about a line whose ID byoa
-   * could not read.
+   * could not read or whose ID an active request uses.
    *
    * @generated from field: string request_id = 1;
    */

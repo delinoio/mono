@@ -683,7 +683,8 @@ type ToolCall struct {
 	Diffs []*FileDiff `protobuf:"bytes,7,rep,name=diffs,proto3" json:"diffs,omitempty"`
 	// The text output of the tool.
 	Output string `protobuf:"bytes,8,opt,name=output,proto3" json:"output,omitempty"`
-	// True when byoa shortened output or diffs to fit the message size limit.
+	// True when byoa shortened a text of the tool call to fit the message size
+	// limit.
 	Truncated     bool `protobuf:"varint,9,opt,name=truncated,proto3" json:"truncated,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

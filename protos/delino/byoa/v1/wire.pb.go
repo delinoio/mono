@@ -310,7 +310,7 @@ func (*ClientMessage_Cancel) isClientMessage_Request() {}
 type ServerMessage struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The ID of the request. Empty only for an Error about a line whose ID byoa
-	// could not read.
+	// could not read or whose ID an active request uses.
 	RequestId string `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	// Types that are valid to be assigned to Message:
 	//

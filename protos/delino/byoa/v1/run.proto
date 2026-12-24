@@ -120,7 +120,8 @@ message ToolCall {
   repeated FileDiff diffs = 7;
   // The text output of the tool.
   string output = 8;
-  // True when byoa shortened output or diffs to fit the message size limit.
+  // True when byoa shortened a text of the tool call to fit the message size
+  // limit.
   bool truncated = 9;
 }
 

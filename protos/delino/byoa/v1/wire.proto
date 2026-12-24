@@ -71,7 +71,7 @@ message ClientMessage {
 // (login_progress or run_event) and then exactly one final message.
 message ServerMessage {
   // The ID of the request. Empty only for an Error about a line whose ID byoa
-  // could not read.
+  // could not read or whose ID an active request uses.
   string request_id = 1;
   oneof message {
     Error error = 2;

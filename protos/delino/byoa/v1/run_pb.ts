@@ -240,7 +240,8 @@ export type ToolCall = Message<"delino.byoa.v1.ToolCall"> & {
   output: string;
 
   /**
-   * True when byoa shortened output or diffs to fit the message size limit.
+   * True when byoa shortened a text of the tool call to fit the message size
+   * limit.
    *
    * @generated from field: bool truncated = 9;
    */
