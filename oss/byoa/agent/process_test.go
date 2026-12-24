@@ -63,6 +63,10 @@ func TestMain(m *testing.M) {
 				case "echo":
 					stream.Write(fakeagent.Message{"method": "before", "params": 1},
 						fakeagent.Message{"id": message["id"], "result": message["params"]})
+				case "ask":
+					// Returns the raw answer to a question.
+					stream.Write(fakeagent.Message{"id": "q", "method": "question"})
+					stream.Write(fakeagent.Message{"id": message["id"], "result": stream.Read()})
 				case "fail":
 					stream.Write(fakeagent.Message{"id": message["id"], "error": fakeagent.Message{"code": -5, "message": "private"}})
 				case "exit":
@@ -213,6 +217,23 @@ func TestConn(t *testing.T) {
 		t.Errorf("exit = %v", err)
 	}
 	<-conn.Closed()
+}
+
+func TestReplyHasNullResult(t *testing.T) {
+	var conn *agent.Conn
+	ready := make(chan struct{})
+	conn = agent.NewConn(start(t, "rpc"), "2.0", func(message agent.Incoming) {
+		<-ready
+		conn.Reply(message.ID, nil)
+	})
+	close(ready)
+	var answer map[string]any
+	if err := conn.Call(t.Context(), "ask", nil, &answer); err != nil {
+		t.Fatal(err)
+	}
+	if result, found := answer["result"]; !found || result != nil || answer["id"] != "q" {
+		t.Fatalf("answer = %v", answer)
+	}
 }
 
 func TestFollow(t *testing.T) {

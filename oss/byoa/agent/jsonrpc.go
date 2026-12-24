@@ -49,8 +49,15 @@ type wireMessage struct {
 	ID      json.RawMessage `json:"id,omitempty"`
 	Method  string          `json:"method,omitempty"`
 	Params  any             `json:"params,omitempty"`
-	Result  any             `json:"result,omitempty"`
 	Error   *RPCError       `json:"error,omitempty"`
+}
+
+// wireResult is a successful reply. JSON-RPC requires the result also when it
+// is null.
+type wireResult struct {
+	Version string          `json:"jsonrpc,omitempty"`
+	ID      json.RawMessage `json:"id"`
+	Result  any             `json:"result"`
 }
 
 type wireInput struct {
@@ -201,7 +208,7 @@ func (c *Conn) Notify(method string, params any) error {
 // Reply answers a request. A failed write is not an error, because the end of
 // the connection is reported to the waiting run.
 func (c *Conn) Reply(id json.RawMessage, result any) {
-	_ = c.WriteJSON(wireMessage{Version: c.version, ID: id, Result: result})
+	_ = c.WriteJSON(wireResult{Version: c.version, ID: id, Result: result})
 }
 
 // ReplyError rejects a request.
