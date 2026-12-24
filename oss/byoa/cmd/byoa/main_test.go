@@ -369,6 +369,25 @@ func TestPermissionDescribesTheCompleteAction(t *testing.T) {
 	}
 }
 
+func TestPermissionShowsEachPathOnce(t *testing.T) {
+	diff := &byoav1.FileDiff{Path: "/a"}
+	for name, test := range map[string]struct {
+		call *byoav1.ToolCall
+		want string
+	}{
+		"no diff":        {&byoav1.ToolCall{Title: "Delete /ab", Paths: []string{"/a", "/a", "/b\n  1) c"}}, "Delete /ab\nPath: /a\nPath: /b   1) c\n"},
+		"path of a diff": {&byoav1.ToolCall{Title: "Edit", Paths: []string{"/a", "/b"}, Diffs: []*byoav1.FileDiff{diff}}, "Edit\nPath: /b\nFile: /a\n"},
+		"title":          {&byoav1.ToolCall{Title: "/a", Paths: []string{"/a"}}, "/a\n"},
+		"title of all":   {&byoav1.ToolCall{Title: "/a, /b", Paths: []string{"/a", "/b"}}, "/a, /b\n"},
+	} {
+		var output bytes.Buffer
+		(&printer{app: &app{stdout: io.Discard, stderr: &output}, agent: "Agent"}).permission(&byoav1.PermissionRequest{ToolCall: test.call})
+		if got, want := output.String(), "Agent asks for permission: "+test.want; got != want {
+			t.Errorf("%s: %q, want %q", name, got, want)
+		}
+	}
+}
+
 func TestAgentTextCannotControlTheTerminal(t *testing.T) {
 	// The labels and names come from the agent.
 	hostile := "Reject\x1b[2K\r\n  2) Allow\u009b1A"

@@ -385,6 +385,9 @@ func (p *printer) permission(request *byoav1.PermissionRequest) {
 	if command := call.GetCommand(); command != "" && command != call.GetTitle() {
 		fmt.Fprintln(p.app.stderr, "Command: "+printableBlock(command))
 	}
+	for _, path := range otherPaths(call) {
+		fmt.Fprintln(p.app.stderr, "Path: "+printableLine(path))
+	}
 	if reason := request.GetReason(); reason != "" {
 		fmt.Fprintln(p.app.stderr, "Reason: "+printableBlock(reason))
 	}
@@ -397,6 +400,26 @@ func (p *printer) permission(request *byoav1.PermissionRequest) {
 	if call.GetTruncated() {
 		fmt.Fprintln(p.app.stderr, "The action is too long. byoa shows only a part of it.")
 	}
+}
+
+// otherPaths returns the paths that neither the title nor a diff shows. It
+// compares complete texts, because a path can be a part of another path.
+func otherPaths(call *byoav1.ToolCall) []string {
+	if call.GetTitle() == strings.Join(call.GetPaths(), ", ") {
+		return nil
+	}
+	shown := map[string]struct{}{call.GetTitle(): {}}
+	for _, diff := range call.GetDiffs() {
+		shown[diff.GetPath()] = struct{}{}
+	}
+	var result []string
+	for _, path := range call.GetPaths() {
+		if _, found := shown[path]; !found {
+			shown[path] = struct{}{}
+			result = append(result, path)
+		}
+	}
+	return result
 }
 
 func (p *printer) toolCall(call *byoav1.ToolCall) {

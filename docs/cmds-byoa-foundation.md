@@ -39,7 +39,7 @@ Go. The command runs on Linux, macOS and Windows. It has no configuration file a
 - Flags of `serve`: `--allow-dir <path>` (repeated) and `--allow-auto-approve`. Without `--allow-dir`, no run can start.
 - `byoa run` asks for each permission request in the terminal. When stdin or stderr is not a terminal, or stdin holds the prompt, it rejects the request. When the agent gives no option to reject it, the run stops with an error. It asks one request at a time and shows the action together with its options. While a question is open, the other output of the run waits. A line that the user typed without an open question answers nothing.
 - Exit codes: 0 success, 1 failure, 2 wrong arguments, 130 interrupted.
-- The command removes control characters and characters that change the text direction from agent text before it prints the text. It marks each further line of a description, so that agent text cannot look like an option. The description of a permission request has the command, the reason and the path and the diff of each file.
+- The command removes control characters and characters that change the text direction from agent text before it prints the text. It marks each further line of a description, so that agent text cannot look like an option. The description of a permission request has the command, the reason, the paths and the diff of each file. It also says when the action was shortened.
 
 ### Search for a program
 
