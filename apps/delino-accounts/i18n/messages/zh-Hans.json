@@ -1,5 +1,6 @@
 {
   "common.language": "语言",
+  "common.languageLoadFailed": "无法加载{language}。",
   "common.notifications": "通知",
   "common.cancel": "取消",
   "common.save": "保存",

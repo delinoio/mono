@@ -1,5 +1,6 @@
 {
   "common.language": "언어",
+  "common.languageLoadFailed": "{language}을(를) 불러오지 못했습니다.",
   "common.notifications": "알림",
   "common.cancel": "취소",
   "common.save": "저장",
