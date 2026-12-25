@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
-  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -356,13 +355,29 @@ test("fixture teardown writes the stop marker before it inspects any process", a
   assert.deepEqual(markerSeen, [true]);
 });
 
+// macOS may spend several seconds checking a newly written executable on
+// first launch. Until the stubs no longer need that check, do it before
+// measuring ps and supervisor deadlines, without running the fixture body.
+function writeStub(file, script) {
+  writeFileSync(
+    file,
+    `#!/bin/sh\n[ "$1" = --warm-fixture ] && exit 0\n${script}\n`,
+    {
+      mode: 0o755,
+    },
+  );
+  if (process.platform === "darwin") {
+    execFileSync(file, ["--warm-fixture"], { timeout: 30_000 });
+  }
+}
+
 // PATH-shadowed `ps` programs for the inspection tests. Each test gets its own
 // directory; the programs start no process that outlives the test, except the
 // short `sleep` of the slow stub.
 function psStub(t, prefix, script) {
   const dir = mkdtempSync(join(tmpdir(), `${prefix}-ps-`));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  writeFileSync(join(dir, "ps"), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+  writeStub(join(dir, "ps"), script);
   return {
     dir,
     env: { ...process.env, PATH: dir + delimiter + process.env.PATH },
@@ -413,7 +428,13 @@ test(
   { skip, timeout: Timeout },
   async (t) => {
     // The first call reports a live process at once; every later call stalls.
-    const { env, dir } = psStub(t, "sandcrew-api", "exec sleep 30");
+    const counter = mkdtempSync(join(tmpdir(), "sandcrew-api-ps-count-"));
+    t.after(() => rmSync(counter, { recursive: true, force: true }));
+    const { env, dir } = psStub(
+      t,
+      "sandcrew-api",
+      `if [ ! -e "${counter}/first" ]; then : > "${counter}/first"; echo "${ProbePid} S"; exit 0; fi\nexec sleep 30`,
+    );
     const budgetMs = 400;
     const calls = [];
     const origin = performance.now();
@@ -423,10 +444,6 @@ test(
       pids: [ProbePid],
       probe: (pids, options) => {
         calls.push({ at: performance.now() - origin, ...options });
-        // Simulate the first live observation in memory. Starting a fresh
-        // executable can itself consume the budget on macOS. The retry
-        // still exercises a real stalled child process.
-        if (calls.length === 1) return { running: pids, unverified: [] };
         return inspectPids(pids, { ...options, env });
       },
       timeout: budgetMs,
@@ -691,9 +708,7 @@ if (probeDir) {
 function fakeGo(t, script) {
   const dir = mkdtempSync(join(tmpdir(), "sandcrew-api-fake-go-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const file = join(dir, "go");
-  writeFileSync(file, `#!/bin/sh\n${script}\n`);
-  chmodSync(file, 0o755);
+  writeStub(join(dir, "go"), script);
   return dir;
 }
 
@@ -1175,16 +1190,10 @@ test(
     t.after(() => rmSync(shimDir, { recursive: true, force: true }));
     const realPs = ["/bin/ps", "/usr/bin/ps"].find((file) => existsSync(file));
     const state = join(shimDir, "called");
-    writeFileSync(
+    writeStub(
       join(shimDir, "ps"),
-      `#!/bin/sh\nif [ ! -e "${state}" ]; then : > "${state}"; exec ${realPs} "$@"; fi\nexit 1\n`,
+      `if [ ! -e "${state}" ]; then : > "${state}"; exec ${realPs} "$@"; fi\nexit 1`,
     );
-    chmodSync(join(shimDir, "ps"), 0o755);
-    // On macOS, the first execution of a new fixture script can take
-    // longer than the production probe timeout. Warm the fixture and
-    // reset its state so the launcher still sees exactly one success.
-    execFileSync(join(shimDir, "ps"), ["-p", String(process.pid)]);
-    rmSync(state);
     const { file: pidsFile, stopFile } = descendantPidsFile(t);
     const goDir = fakeGo(t, failingBuildScript);
     const started = performance.now();
