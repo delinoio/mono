@@ -353,6 +353,108 @@ func TestSetupUndoKeepsLaterChanges(t *testing.T) {
 	}
 }
 
+func TestSetupUndoFollowsLaterLinks(t *testing.T) {
+	for _, tt := range setupFixtures {
+		// The user moves the file or its directory and leaves a link.
+		for _, moved := range []string{tt.path, filepath.Dir(tt.path)} {
+			t.Run(string(tt.client)+" "+moved, func(t *testing.T) {
+				home := setupHome(t)
+				path, client := filepath.Join(home, tt.path), string(tt.client)
+				setupWrite(t, path, tt.before)
+				setupRun(t, setupTestKey, client, "--model", "coding")
+				link, target := filepath.Join(home, moved), filepath.Join(home, "moved")
+				if err := os.Rename(link, target); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(target, link); err != nil {
+					t.Fatal(err)
+				}
+				setupRun(t, "", client, "--model", "other")
+				setupRun(t, "", client, "--undo")
+				if got, err := os.Readlink(link); err != nil || got != target || setupRead(t, path) != tt.before {
+					t.Errorf("link %q, error %v, content:\n%s", got, err, setupRead(t, path))
+				}
+			})
+		}
+	}
+}
+
+func TestSetupUndoFinishesAndKeepsData(t *testing.T) {
+	for _, tt := range setupFixtures {
+		t.Run(string(tt.client), func(t *testing.T) {
+			path, client := filepath.Join(setupHome(t), tt.path), string(tt.client)
+			private := setupPrivate(t)
+			state, key, backup := filepath.Join(private, client+".json"), filepath.Join(private, client+".key"), filepath.Join(private, client+".backup")
+			format := setupClients[tt.client].format
+			missing := func(paths ...string) {
+				t.Helper()
+				for _, path := range paths {
+					if _, err := os.Lstat(path); !os.IsNotExist(err) {
+						t.Errorf("%s exists", path)
+					}
+				}
+			}
+
+			// An undo that stopped after it restored the configuration.
+			setupWrite(t, path, tt.before)
+			setupRun(t, setupTestKey, client, "--model", "coding")
+			setupWrite(t, path, tt.before)
+			if result := setupRun(t, "", client, "--undo"); len(result.Changes) != 0 || result.Backup != "" || setupRead(t, path) != tt.before {
+				t.Errorf("unexpected result %+v", result)
+			}
+			missing(state, key, backup)
+
+			// The settings come back without the backup.
+			setupRun(t, setupTestKey, client, "--model", "coding")
+			if err := os.Remove(backup); err != nil {
+				t.Fatal(err)
+			}
+			setupRun(t, "", client, "--undo")
+			want, _ := format.decode([]byte(tt.before))
+			if got, err := format.decode([]byte(setupRead(t, path))); err != nil || !reflect.DeepEqual(got, want) {
+				t.Errorf("unexpected settings:\n%s", setupRead(t, path))
+			}
+
+			// An empty file is not a new one.
+			setupWrite(t, path, "")
+			setupRun(t, setupTestKey, client, "--model", "coding")
+			if err := os.Remove(backup); err != nil {
+				t.Fatal(err)
+			}
+			setupRun(t, "", client, "--undo")
+			if _, err := os.Lstat(path); err != nil {
+				t.Error("undo removed an empty file")
+			}
+
+			// The backup is the only copy when the configuration is gone.
+			setupWrite(t, path, tt.before)
+			setupRun(t, setupTestKey, client, "--model", "coding")
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			if result := setupRun(t, "", client, "--undo"); result.Backup != backup || setupRead(t, backup) != tt.before || !strings.Contains(strings.Join(result.Notes, " "), "no longer exists") {
+				t.Errorf("unexpected result %+v", result)
+			}
+			missing(path, state, key)
+
+			// A new file that got a comment stays.
+			if tt.client == clientClaudeCode {
+				return // The file is strict JSON.
+			}
+			setupRun(t, setupTestKey, client, "--model", "coding")
+			comment := "// mine\n"
+			if tt.client == clientCodex {
+				comment = "# mine\n"
+			}
+			setupWrite(t, path, comment+setupRead(t, path))
+			setupRun(t, "", client, "--undo")
+			if !strings.HasPrefix(setupRead(t, path), comment) {
+				t.Errorf("lost the comment:\n%s", setupRead(t, path))
+			}
+		})
+	}
+}
+
 func TestSetupUndoKeepsReferencedKey(t *testing.T) {
 	for _, tt := range []struct {
 		name, client, path, old, new string
@@ -361,6 +463,8 @@ func TestSetupUndoKeepsReferencedKey(t *testing.T) {
 		{"changed helper", "claude-code", ".claude/settings.json", `"cat '`, `"exec cat '`, true},
 		{"changed model", "claude-code", ".claude/settings.json", `"ANTHROPIC_MODEL": "coding"`, `"ANTHROPIC_MODEL": "mine"`, false},
 		{"changed table", "codex", ".codex/config.toml", `name = "Delino Gateway"`, `name = "Mine"`, true},
+		{"inline table", "codex", ".codex/config.toml", "[model_providers.delino-gateway]\nname = \"Delino Gateway\"\nbase_url = \"http://127.0.0.1:8080/v1\"\nwire_api = \"responses\"\n\n[model_providers.delino-gateway.auth]\ncommand = \"cat\"\nargs = [\"KEYFILE\"]\n",
+			"[model_providers]\ndelino-gateway = { auth = { command = \"cat\", args = [\"~/.config/delino-gateway/setup/codex.key\"] } }\n", true},
 		{"renamed table", "codex", ".codex/config.toml", "[model_providers.delino-gateway", "[model_providers.mine", true},
 		{"changed provider", "opencode", ".config/opencode/opencode.jsonc", `"name": "coding"`, `"name": "Mine"`, true},
 		{"renamed provider", "opencode", ".config/opencode/opencode.jsonc", `"delino-gateway": {`, `"mine": {`, true},

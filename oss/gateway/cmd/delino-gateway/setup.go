@@ -196,6 +196,11 @@ func (f setupFiles) load() (*setupState, error) {
 	if err != nil || json.Unmarshal(data, &state) != nil || state.Config == "" {
 		return nil, errors.New("could not read the setup record " + f.state)
 	}
+	// Keep a link that replaced the file or its directory after setup, for
+	// example when somebody moved the file to a dotfiles checkout.
+	if target, err := filepath.EvalSymlinks(state.Config); err == nil {
+		state.Config = target
+	}
 	return &state, nil
 }
 
@@ -348,16 +353,20 @@ func (e *editor) finish() error {
 }
 
 // revert restores one setting. It reports false when the current value is not
-// the value that setup wrote.
+// the value that setup wrote, also when it now has a form that the command
+// cannot edit.
 func (e *editor) revert(record setupRecord) (bool, error) {
-	raw, exists, err := e.format.get(e.data, record.Path)
-	if err != nil {
-		return false, err
-	}
-	if exists != (record.Value != nil) || exists && !e.equal(record.Path, raw, record.Value) {
+	if !e.has(record.Path, record.Value) {
 		return false, nil
 	}
 	return true, e.apply(record.Path, record.Previous)
+}
+
+// has reports whether the setting has this value. A nil value is a missing
+// setting.
+func (e *editor) has(path []string, value *string) bool {
+	raw, exists, err := e.format.get(e.data, path)
+	return err == nil && exists == (value != nil) && (!exists || e.equal(path, raw, value))
 }
 
 func (o options) setup(ctx context.Context, in io.Reader, out io.Writer) error {
@@ -456,7 +465,7 @@ func (o options) runSetup(ctx context.Context, in io.Reader, spec clientSpec, fi
 		ours := false
 		if i := slices.IndexFunc(records, func(r setupRecord) bool { return slices.Equal(r.Path, w.path) }); i >= 0 {
 			old := records[i]
-			if ours = exists == (old.Value != nil) && (!exists || edit.equal(w.path, raw, old.Value)); ours {
+			if ours = edit.has(w.path, old.Value); ours {
 				record.Previous = old.Previous
 			}
 		}
@@ -464,7 +473,7 @@ func (o options) runSetup(ctx context.Context, in io.Reader, spec clientSpec, fi
 			return result, fmt.Errorf("%s already defines %s. Remove or rename that table first", config, strings.Join(w.path, "."))
 		}
 		next.Edits = append(next.Edits, record)
-		if exists == (w.value != nil) && (!exists || edit.equal(w.path, raw, w.value)) {
+		if edit.has(w.path, w.value) {
 			continue
 		}
 		if parent := w.path[:len(w.path)-1]; len(parent) > 0 && w.value != nil {
@@ -598,10 +607,17 @@ func checkConfig(path string, original []byte) error {
 	return nil
 }
 
-// replaceConfig refuses to discard a change that the client made meanwhile.
+// replaceConfig refuses to discard a change that the client made meanwhile. It
+// removes the file when data is nil.
 func replaceConfig(path string, original, data []byte, mode fs.FileMode) error {
 	if err := checkConfig(path, original); err != nil {
 		return err
+	}
+	if data == nil {
+		if os.Remove(path) != nil {
+			return errors.New("could not remove " + path)
+		}
+		return nil
 	}
 	if original != nil && bytes.Equal(original, data) {
 		return nil
@@ -743,6 +759,10 @@ func undoSetup(spec clientSpec, files setupFiles, dryRun bool) (setupResult, err
 				// setup found the setting as it wanted it.
 				continue
 			}
+			if edit.has(record.Path, record.Previous) {
+				// An interrupted undo or the user already restored it.
+				continue
+			}
 			restored, err := edit.revert(record)
 			if err != nil {
 				return result, fmt.Errorf("could not edit %s: %w", state.Config, err)
@@ -764,10 +784,15 @@ func undoSetup(spec clientSpec, files setupFiles, dryRun bool) (setupResult, err
 		if err := edit.finish(); err != nil {
 			return result, err
 		}
-		restored := edit.data
+		// An empty file stays. Only nil removes it.
+		restored := append([]byte{}, edit.data...)
 		if state.Exact && !state.Created && digest(current) == state.Written {
-			if restored, err = os.ReadFile(files.backup); err != nil {
-				return result, errors.New("could not read the backup " + files.backup)
+			// The backup also has the previous formatting. The settings do
+			// not depend on it.
+			if backup, err := os.ReadFile(files.backup); err == nil {
+				if settings, err := spec.format.decode(backup); err == nil && reflect.DeepEqual(settings, edit.want) {
+					restored = backup
+				}
 			}
 		}
 		settings, err := spec.format.decode(restored)
@@ -776,17 +801,19 @@ func undoSetup(spec clientSpec, files setupFiles, dryRun bool) (setupResult, err
 		}
 		keyUsed = files.keyUsed(settings)
 		if !dryRun {
-			if state.Created && len(edit.want) == 0 {
-				err = os.Remove(state.Config)
-			} else {
-				err = replaceConfig(state.Config, current, restored, mode)
+			// Keep a comment that somebody added to the new file.
+			if text := strings.Join(strings.Fields(string(restored)), ""); state.Created && (text == "" || text == "{}") {
+				restored = nil
 			}
-			if err != nil {
-				return result, errors.New("could not restore " + state.Config)
+			if err := replaceConfig(state.Config, current, restored, mode); err != nil {
+				return result, err
 			}
 		}
+	} else if !state.Created {
+		kept = true
+		result.Notes = append(result.Notes, state.Config+" no longer exists. Setup did not bring it back.")
 	}
-	if kept {
+	if kept && current != nil {
 		result.Notes = append(result.Notes, "Settings that changed after setup were kept.")
 	}
 	if keyUsed {
@@ -799,7 +826,7 @@ func undoSetup(spec clientSpec, files setupFiles, dryRun bool) (setupResult, err
 	if dryRun {
 		return result, nil
 	}
-	remove := []string{files.state}
+	var remove []string
 	if !keyUsed {
 		remove = append(remove, files.key)
 	}
@@ -808,7 +835,8 @@ func undoSetup(spec clientSpec, files setupFiles, dryRun bool) (setupResult, err
 	} else {
 		remove = append(remove, files.backup)
 	}
-	for _, path := range remove {
+	// Remove the record last, so that a repeated undo can finish the work.
+	for _, path := range append(remove, files.state) {
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return result, errors.New("could not remove " + path)
 		}
