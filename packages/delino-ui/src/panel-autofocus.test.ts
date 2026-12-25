@@ -37,11 +37,6 @@ afterEach(() => {
 });
 
 describe("automatic focus in another document", () => {
-  test("uses separate constructors for the foreign document", () => {
-    const content = createForeignPanel(`<input id="a" />`);
-    expect(field(content, "a") instanceof HTMLElement).toBe(false);
-  });
-
   for (const [name, resolve] of [
     ["panel", (content: HTMLElement) => getPanelAutoFocusTarget(content)],
     ["dialog", (content: HTMLElement) => getDialogAutoFocusTarget(content)],

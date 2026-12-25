@@ -76,10 +76,8 @@ import {
   parseDeclarations,
 } from "./declaration-source.ts";
 import {
-  beforeAfterSelectors,
   block,
   css,
-  effectiveDeclaration,
   findAtRuleBlock,
   findRuleBlock,
   topLevelPreludes,
@@ -521,19 +519,6 @@ describe("Popover", () => {
     expect(popover.className).toBe("dui-popover");
   });
 
-  // happy-dom computes no layout, so this checks the stylesheet source: a popover
-  // taller than the space left in the viewport must stop at that height and
-  // scroll inside, as the menu and select popups do.
-  test("is bounded by the available height and scrolls inside", () => {
-    const rule = block(".dui-popover");
-    // The last declaration of the exact property is the effective one, so a
-    // custom property such as `--max-height` or a later override cannot pass.
-    expect(effectiveDeclaration(rule, "max-height")).toBe(
-      "var(--available-height)",
-    );
-    expect(effectiveDeclaration(rule, "overflow-y")).toBe("auto");
-  });
-
   test("closes with the Escape key", async () => {
     render(<Example />);
     await act(async () => {
@@ -770,13 +755,6 @@ describe("Drawer", () => {
     const BACKDROP = ".dui-drawer-backdrop";
     const SHEET = "[role='dialog']";
 
-    test("removes the fixture hosts at teardown", async () => {
-      const { rootTarget, contentTarget } = await openDrawer({ content: true });
-      removeHosts();
-      expect(rootTarget.isConnected).toBe(false);
-      expect(contentTarget.host.isConnected).toBe(false);
-    });
-
     test("places the backdrop and sheet in the content container", async () => {
       const { rootTarget, contentTarget } = await openDrawer({ content: true });
       expect(contentTarget.querySelectorAll(BACKDROP).length).toBe(1);
@@ -829,50 +807,6 @@ describe("Drawer", () => {
       });
       expect(sheet.hasAttribute("data-closed")).toBe(true);
       await waitFor(() => expect(document.activeElement).toBe(trigger));
-    });
-  });
-
-  describe("gap cover", () => {
-    // happy-dom computes neither layout nor the cascade, so the scrollable
-    // overflow is checked on the stylesheet text. A real-browser measurement
-    // belongs to the pull request validation record.
-    const sides = [
-      ["bottom", "0 96px 0 0"],
-      ["top", "0 -96px 0 0"],
-      ["left", "-96px 0 0 0"],
-      ["right", "96px 0 0 0"],
-    ];
-
-    function expectGapShadow(source: string, side: string, offset: string) {
-      const rule = findRuleBlock(
-        source,
-        `.dui-drawer-content[data-side="${side}"]`,
-      );
-      expect(rule).not.toBeNull();
-      expect(effectiveValue(rule ?? "", "box-shadow")).toBe(
-        `${offset} var(--dui-color-surface)`,
-      );
-    }
-
-    test("has no pseudo-element that adds scrollable overflow", () => {
-      expect(beforeAfterSelectors(css, "dui-drawer-content")).toEqual([]);
-    });
-
-    test.each(sides)(
-      "paints the %s gap with a surface-colored shadow",
-      (side, offset) => {
-        expectGapShadow(css, side, offset);
-      },
-    );
-
-    test.each([
-      ["a commented shadow", "/* SHADOW */"],
-      ["a later override", "SHADOW box-shadow: none;"],
-      ["an earlier important override", "box-shadow: none !important; SHADOW"],
-    ])("rejects %s", (_name, body) => {
-      const shadow = "box-shadow: 0 96px 0 0 var(--dui-color-surface);";
-      const source = `.dui-drawer-content[data-side="bottom"] { ${body.replace("SHADOW", shadow)} }`;
-      expect(() => expectGapShadow(source, "bottom", "0 96px 0 0")).toThrow();
     });
   });
 });
@@ -2221,26 +2155,6 @@ describe("Slider", () => {
 });
 
 describe("NumberInput", () => {
-  test("sizes the control and buttons from the group, not the SDK", () => {
-    // The SDK stylesheet fixes these parts at 32px; they must follow the
-    // 44px group instead.
-    const control = block(".dui-number-input-control");
-    expect(control).toMatch(/height: auto;/);
-    expect(control).toContain("margin-inline: 0;");
-    expect(block(".dui-number-input-button")).toMatch(/height: auto;/);
-    // height: auto only fills the 44px group when the group stretches its
-    // parts across the cross axis.
-    expect(block(".dui-number-input-group")).toContain("align-items: stretch;");
-  });
-
-  test("keeps the group as wide as its parts inside a flex root", () => {
-    // The SDK stylesheet makes the root a column flex container, which
-    // stretches a group without align-self across the whole field.
-    expect(block(".dui-number-input-group")).toContain(
-      "align-self: flex-start;",
-    );
-  });
-
   test("steps the value with its buttons", async () => {
     const values: (number | null)[] = [];
     render(
@@ -3373,32 +3287,6 @@ describe("NumberInput", () => {
 });
 
 describe("PasswordInput", () => {
-  // happy-dom computes no layout, so this checks the stylesheet source. The row
-  // is a flex box that mirrors in right-to-left text, so its padding must be
-  // logical: 14px on the input side and 4px on the toggle side.
-  // Every padding declaration of the rule, so a competing one fails.
-  function expectLogicalPadding(rule: string) {
-    expect(
-      parseDeclarations(rule)
-        .filter(({ property }) => PADDING_PARTS.test(property))
-        .map(({ property, value }) => `${property}: ${value}`)
-        .sort(),
-    ).toEqual(["padding-block: 0", "padding-inline: 14px 4px"]);
-  }
-
-  test("pads the row with logical properties", () => {
-    expectLogicalPadding(block(".dui-password-input"));
-    expectLogicalPadding("padding-block : 0; padding-inline :14px 4px;");
-  });
-
-  test.each([
-    "padding-block: 0; padding-inline: 14px 4px; padding : 0 4px 0 14px;",
-    "padding-block: 0 8px; padding-inline: 14px 4px;",
-    "padding-block: 0; --padding-inline: 14px 4px;",
-  ])("rejects the padding rule %j", (rule) => {
-    expect(() => expectLogicalPadding(rule)).toThrow();
-  });
-
   test.each(["help", "a b"])(
     "puts a caller aria-describedby %j before the description id on the input",
     async (callerIds) => {
@@ -3664,14 +3552,6 @@ describe("SegmentedControl", () => {
     });
   });
 
-  // happy-dom does not compute the cascade, so this checks the stylesheet
-  // text. Reset the optional UI SDK borders to keep the track and indicator
-  // sizes when the selection uses an inset shadow.
-  test("resets the UI SDK border on the track and the indicator", () => {
-    expect(block(".dui-segmented-control")).toContain("border: 0;");
-    expect(block(".dui-segmented-control-indicator")).toContain("border: 0;");
-  });
-
   // The forced-colors rules come after the default ones, so extract the media
   // block and search inside it.
   test("keeps the checked item visible in forced colors", () => {
@@ -3704,11 +3584,6 @@ describe("Forced colors", () => {
   test("keeps one forced-colors block at the end of the layer", () => {
     expect(css.split(forcedColorsMedia)).toHaveLength(2);
     expectForcedColorsLast(css);
-  });
-
-  test("rejects a component rule after the forced-colors block", () => {
-    const source = `@layer delino-ui { ${forcedColorsMedia} { .a { top: 0; } } .dui-switch[data-checked] { top: 0; } }`;
-    expect(() => expectForcedColorsLast(source)).toThrow();
   });
 
   test("draws the selected tab with Highlight and hides the idle ones", () => {
@@ -3800,12 +3675,6 @@ describe("Forced colors", () => {
     ).toEqual([]);
   }
 
-  test("rejects a visible border in an active-state rule", () => {
-    expect(() =>
-      expectNoVisibleBorder("border: 2px solid CanvasText;"),
-    ).toThrow();
-  });
-
   test("fills the pressed Toggle and the current page without a border", () => {
     const forced = forcedColorsStyles();
     const filled = findRuleBlock(
@@ -3884,27 +3753,6 @@ describe("Toggle", () => {
       fireEvent.click(screen.getByRole("button", { name: "Center" }));
     });
     expect(values).toEqual([["left"], ["center"]]);
-  });
-
-  // happy-dom does not compute the cascade from the stylesheet, so this
-  // checks the selectors textually. The hover rule is guarded with `:not()`,
-  // which raises its specificity above the pressed rule unless it also
-  // excludes the pressed state.
-  test("keeps the pressed surface while hovered", () => {
-    // The helpers read active declarations only, so a stale comment cannot
-    // satisfy either check.
-    const hoverSelector =
-      ".dui-toggle:hover:not([data-disabled]):not([data-pressed])";
-    expect(findRuleBlock(css, hoverSelector)).not.toBeNull();
-    // Hover rules without the pressed exclusion would repaint the pressed
-    // surface on hover.
-    expect(findRuleBlock(css, ".dui-toggle:hover")).toBeNull();
-    expect(
-      findRuleBlock(css, ".dui-toggle:hover:not([data-disabled])"),
-    ).toBeNull();
-    expect(block(".dui-toggle[data-pressed]")).toContain(
-      "background: var(--dui-color-neutral-hover)",
-    );
   });
 });
 

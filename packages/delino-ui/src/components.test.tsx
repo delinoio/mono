@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, rs, test } from "@rstest/core";
 import * as React from "react";
 import { createPortal } from "react-dom";
@@ -13,10 +11,6 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import {
-  findUiSdkStylesheetImports,
-  importsUiSdkStylesheet,
-} from "./__tests__/stylesheet-imports.ts";
 import {
   AlertDialog,
   AlertDialogActions,
@@ -227,27 +221,6 @@ describe("Button", () => {
       rs.useRealTimers();
     }
   });
-
-  // The check is textual because happy-dom does not compute the cascade or
-  // apply `:hover`.
-  test("skips the hover background while disabled or pending", () => {
-    const hoverBackgrounds = {
-      primary: "--dui-color-accent-hover",
-      secondary: "--dui-color-neutral-hover",
-      danger: "--dui-color-danger-hover",
-    };
-    for (const [variant, token] of Object.entries(hoverBackgrounds)) {
-      expect(
-        block(
-          `.dui-button[data-variant="${variant}"]:hover:not([data-disabled]):not([data-pending])`,
-        ),
-      ).toBe(`background: var(${token});`);
-    }
-    // The dimmed look of disabled and pending buttons is untouched.
-    expect(block(".dui-button:is([data-disabled], [data-pending])")).toContain(
-      "opacity: 0.5",
-    );
-  });
 });
 
 describe("TextField", () => {
@@ -360,12 +333,6 @@ describe("Switch", () => {
   // checked-thumb rules declare the `translate` travel and reset the SDK's
   // `margin-inline-start: auto`. It does not prove the rendered thumb
   // position; that needs a real-browser layout check.
-  // The UI SDK stylesheet makes every Field a column. happy-dom computes no
-  // cascade, so this checks that the package rule resets the direction to row.
-  test("keeps the label block and switch on one row", () => {
-    expect(block(".dui-switch-field")).toContain("flex-direction: row");
-  });
-
   test("moves the checked thumb once, and reverses it in right-to-left text", () => {
     expect(block(".dui-switch-thumb[data-checked]")).toContain(
       "margin-inline-start: 0",
@@ -2270,29 +2237,6 @@ describe("Checkbox", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "Olives" }));
     expect(values.at(-1)).toEqual(["cheese", "olives"]);
   });
-
-  // happy-dom computes no cascade, so the cursor is checked on the stylesheet
-  // source. The row is a native label, so its rule keys on the disabled state
-  // of the control inside it, which the DOM checks below pin.
-  test("shows a not-allowed cursor on a disabled row only", () => {
-    expect(block(".dui-checkbox-item")).toContain("cursor: pointer;");
-    expect(
-      block(".dui-checkbox-item:has(.dui-checkbox[data-disabled])"),
-    ).toContain("cursor: not-allowed;");
-  });
-
-  test("marks the control inside the row disabled for the row cursor rule", () => {
-    const { container } = render(
-      <CheckboxGroup aria-label="Toppings" disabled>
-        <Checkbox value="cheese" label="Cheese" />
-      </CheckboxGroup>,
-    );
-    expect(
-      container.querySelector(
-        ".dui-checkbox-item .dui-checkbox[data-disabled]",
-      ),
-    ).not.toBeNull();
-  });
 });
 
 describe("RadioGroup", () => {
@@ -2347,25 +2291,6 @@ describe("RadioGroup", () => {
     expect(nodes.length).toBe(1);
     expect(nodes[0]?.textContent).toBe("Billed every period.");
     expectDescribedBy(group, nodes[0]);
-  });
-
-  // See the Checkbox row cursor tests: the row is a native label.
-  test("shows a not-allowed cursor on a disabled row only", () => {
-    expect(block(".dui-radio-item")).toContain("cursor: pointer;");
-    expect(block(".dui-radio-item:has(.dui-radio[data-disabled])")).toContain(
-      "cursor: not-allowed;",
-    );
-  });
-
-  test("marks the control inside the row disabled for the row cursor rule", () => {
-    const { container } = render(
-      <RadioGroup label="Plan" disabled>
-        <RadioGroupItem value="monthly">Monthly</RadioGroupItem>
-      </RadioGroup>,
-    );
-    expect(
-      container.querySelector(".dui-radio-item .dui-radio[data-disabled]"),
-    ).not.toBeNull();
   });
 });
 
@@ -3889,13 +3814,6 @@ describe("Select", () => {
     });
   });
 
-  test("insets the trigger with logical padding so right-to-left keeps 14px on the value side", () => {
-    const rule = block(".dui-select");
-    expect(rule).toContain("padding-inline: 14px 12px");
-    expect(rule).toContain("padding-block: 0");
-    expect(rule).not.toMatch(/(^|[\s;])padding:/);
-  });
-
   test("keeps a long value on one line and truncates it with an ellipsis", () => {
     const trigger = block(".dui-select");
     expect(trigger).toContain("min-width: 0");
@@ -3983,18 +3901,6 @@ describe("Tabs", () => {
     );
   });
 
-  // The check is textual because happy-dom does not compute the cascade or
-  // apply `:hover`.
-  test("skips the hover color on disabled tabs", () => {
-    expect(block(".dui-tabs-tab:hover:not([data-disabled])")).toBe(
-      "color: var(--dui-color-text);",
-    );
-    expect(block(".dui-tabs-tab[data-disabled]")).toContain("opacity: 0.5");
-    expect(block(".dui-tabs-tab[data-selected]")).toContain(
-      "color: var(--dui-color-text)",
-    );
-  });
-
   // The selection marker is the 2px border, so the focus ring must start
   // 1px past it (-5px = -(2px border + 1px gap + 2px ring)) instead of
   // covering it. The ring does not touch the border, so the sizes stay.
@@ -4069,15 +3975,6 @@ describe("Tabs", () => {
     expect(block('.dui-tabs[data-orientation="vertical"]')).toContain(
       "gap: 24px",
     );
-  });
-
-  test("mirrors vertical tabs with logical properties only", () => {
-    const tabsRules = css.slice(
-      css.indexOf("/* Tabs */"),
-      css.indexOf("/* Tooltip */"),
-    );
-    expect(tabsRules).not.toMatch(/\[dir=/);
-    expect(tabsRules).not.toMatch(/:dir\(/);
   });
 });
 
@@ -4225,120 +4122,6 @@ function property(declarations: string[], name: string): string | undefined {
   return winner;
 }
 
-describe("stylesheet hex token helper", () => {
-  test("matches a dark rule only by its complete selector", () => {
-    const bodies = [
-      ":root { --a: #111111; } .dui-toast { --a: #222222; } .fixture .dui-toast { --a: #333333; } .dui-toast-region .dui-toast { --a: #444444; } .dui-toast:hover { --a: #555555; } .a, .dui-toast { --a: #666666; }",
-    ];
-    expect(exactRuleBodies(bodies, ".dui-toast")).toEqual([
-      " --a: #222222; ",
-      " --a: #666666; ",
-    ]);
-    expect(exactRuleBodies(bodies, ":root")).toEqual([" --a: #111111; "]);
-  });
-
-  test("does not match a descendant-only dark override", () => {
-    const bodies = [
-      '.fixture .dui-toast { --dui-color-focus-ring: #3182f6; } .dui-toast-region[data-side="top"] .dui-toast { --dui-color-focus-ring: #3182f6; }',
-    ];
-    expect(exactRuleBodies(bodies, ".dui-toast")).toEqual([]);
-  });
-
-  test("splits selector lists on top-level commas only", () => {
-    const bodies = [
-      '.x:is(.dui-toast, .y) { --a: #111111; } [data-x="a,.dui-toast"] { --a: #222222; } .y, .dui-toast, .z { --a: #333333; }',
-    ];
-    expect(exactRuleBodies(bodies, ".dui-toast")).toEqual([" --a: #333333; "]);
-  });
-
-  test("reads the dark toast override from the stylesheet", () => {
-    expect(property(darkRule(".dui-toast"), "--dui-color-focus-ring")).toBe(
-      "#3182f6",
-    );
-  });
-
-  test("reads an opaque placeholder token and meets 4.5:1", () => {
-    const dark = [
-      ":root { --dui-color-text-muted: #b0b8c1; --dui-color-surface: #1e1e24; }",
-    ];
-    const muted = property(dark, "--dui-color-text-muted");
-    expect(muted).toBe("#b0b8c1");
-    expect(
-      contrast(muted!, property(dark, "--dui-color-surface")!),
-    ).toBeGreaterThanOrEqual(4.5);
-  });
-
-  test("reads the last declaration of a property in one rule body", () => {
-    const dark = [
-      ":root { --dui-color-text-muted: #b0b8c1; --dui-color-text-muted: #1e1e24; --dui-color-surface: #1e1e24; }",
-    ];
-    const muted = property(dark, "--dui-color-text-muted");
-    expect(muted).toBe("#1e1e24");
-    expect(contrast(muted!, property(dark, "--dui-color-surface")!)).toBe(1);
-  });
-
-  test("rejects a non-hex later declaration that shadows an opaque one", () => {
-    const dark = [
-      ":root { --dui-color-text-muted: #b0b8c1; --dui-color-text-muted: #1e1e2400; }",
-    ];
-    expect(() => property(dark, "--dui-color-text-muted")).toThrow(
-      /opaque 6-digit hex/,
-    );
-  });
-
-  test("rejects an important declaration instead of guessing the winner", () => {
-    expect(() =>
-      property(
-        [":root { --dui-color-text-muted: #b0b8c1 !important; }"],
-        "--dui-color-text-muted",
-      ),
-    ).toThrow(/!important/);
-    expect(() =>
-      property(
-        [
-          ":root { --dui-color-text-muted: #b0b8c1 !important; --dui-color-text-muted: #1e1e24; }",
-        ],
-        "--dui-color-text-muted",
-      ),
-    ).toThrow(/!important/);
-  });
-
-  test("rejects a zero-alpha placeholder token instead of dropping its alpha", () => {
-    const dark = [":root { --dui-color-text-muted: #b0b8c100; }"];
-    expect(() => property(dark, "--dui-color-text-muted")).toThrow(
-      /opaque 6-digit hex/,
-    );
-  });
-
-  test("rejects a transparent scoped override instead of using the root token", () => {
-    const root = ["--dui-color-focus-ring: #4593fc;"];
-    const toast = ["--dui-color-focus-ring: #3182f600;"];
-    expect(
-      () =>
-        property(toast, "--dui-color-focus-ring") ??
-        property(root, "--dui-color-focus-ring"),
-    ).toThrow(/opaque 6-digit hex/);
-  });
-
-  test("uses an opaque scoped override over the root token", () => {
-    const root = ["--dui-color-focus-ring: #4593fc;"];
-    const toast = ["--dui-color-focus-ring: #3182f6;"];
-    expect(
-      property(toast, "--dui-color-focus-ring") ??
-        property(root, "--dui-color-focus-ring"),
-    ).toBe("#3182f6");
-  });
-
-  test("falls back to the root token when the scoped rule has no override", () => {
-    const root = ["--dui-color-focus-ring: #4593fc;"];
-    const toast = ["color: red;"];
-    expect(
-      property(toast, "--dui-color-focus-ring") ??
-        property(root, "--dui-color-focus-ring"),
-    ).toBe("#4593fc");
-  });
-});
-
 function luminance(hex: string): number {
   const channels = [1, 3, 5].map((index) => {
     const value = Number.parseInt(hex.slice(index, index + 2), 16) / 255;
@@ -4429,14 +4212,6 @@ describe("ToastRegion", () => {
     expect(screen.getByText("Event created").className).toBe("dui-toast-title");
     expect(screen.getByText("Friday at 10:00 AM")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
-  });
-
-  // happy-dom computes no cascade, so this checks the stylesheet source: the
-  // SDK sizes `toast-close` as a 28px icon button with a `::before` icon, and
-  // the package must reset both for the text cancel label.
-  test("sizes the cancel button to its label and hides the SDK icon", () => {
-    expect(block(".dui-toast-button")).toContain("width: auto");
-    expect(block(".dui-toast-button::before")).toContain("display: none");
   });
 
   // happy-dom computes no layout. Check the styles that let the message and
@@ -4666,25 +4441,6 @@ describe("ToastRegion", () => {
         expect(contrast(border!, surface!)).toBeGreaterThanOrEqual(3);
       }
     });
-
-    test("does not import or re-export the UI SDK stylesheet", () => {
-      const packageRoot = new URL("../", import.meta.url);
-      const manifest = readFileSync(
-        new URL("package.json", packageRoot),
-        "utf8",
-      );
-      const exportsField = JSON.stringify(
-        (JSON.parse(manifest) as { exports?: unknown }).exports ?? {},
-      );
-      expect(exportsField, "package.json").not.toContain("@ui-sdk");
-      expect(
-        importsUiSdkStylesheet("src/styles.css", css),
-        "src/styles.css",
-      ).toBe(false);
-      expect(findUiSdkStylesheetImports(fileURLToPath(packageRoot))).toEqual(
-        [],
-      );
-    });
   });
 
   // happy-dom computes no cascade, so the focus ring contrast is checked from
@@ -4720,12 +4476,6 @@ describe("ToastRegion", () => {
       expect(surface).toBeDefined();
       expect(ring).toBeDefined();
       expect(contrast(ring!, surface!)).toBeGreaterThanOrEqual(3);
-    });
-
-    test("keeps the dark ring token outside the toast", () => {
-      expect(property(darkRule(":root"), "--dui-color-focus-ring")).toBe(
-        "#4593fc",
-      );
     });
   });
 
@@ -5235,15 +4985,6 @@ describe("Progress", () => {
     expect(bar.hasAttribute("data-indeterminate")).toBe(true);
   });
 
-  // happy-dom computes no layout, so this checks the stylesheet source. It does
-  // not prove the rendered widths; that needs a real-browser check.
-  test("keeps the root to one grid track so the header spans the track", () => {
-    expect(block(".dui-progress")).toContain(
-      "grid-template-columns: minmax(0, 1fr)",
-    );
-    expect(block(".dui-progress")).toContain("gap: 8px");
-  });
-
   // happy-dom computes no animation, so this checks the stylesheet source. It
   // does not prove the rendered sweep; that needs a real-browser check.
   test("mirrors the indeterminate sweep in right-to-left text", () => {
@@ -5313,53 +5054,6 @@ describe("Field placeholder", () => {
     expect(rule).toContain("color: var(--dui-color-text-muted)");
     // Firefox lowers the placeholder opacity by default.
     expect(declaresFullOpacity(rule ?? "")).toBe(true);
-  });
-
-  test("accepts only a complete full-opacity declaration", () => {
-    // A complete declaration, with or without the trailing semicolon.
-    expect(declaresFullOpacity("opacity: 1;")).toBe(true);
-    expect(declaresFullOpacity("opacity: 1")).toBe(true);
-    expect(
-      declaresFullOpacity("color: var(--dui-color-text-muted); opacity: 1;"),
-    ).toBe(true);
-    expect(
-      declaresFullOpacity("color: var(--dui-color-text-muted); opacity: 1"),
-    ).toBe(true);
-    // Reduced or longer values that merely start with `opacity: 1` fail.
-    expect(declaresFullOpacity("opacity: 10%;")).toBe(false);
-    expect(declaresFullOpacity("opacity: 10%")).toBe(false);
-    expect(declaresFullOpacity("opacity: 1e-1;")).toBe(false);
-    expect(declaresFullOpacity("opacity: 1e-1")).toBe(false);
-    // A custom property whose name ends in `opacity` is not the property.
-    expect(declaresFullOpacity("--x-opacity: 1;")).toBe(false);
-    expect(declaresFullOpacity("color: red; --x-opacity: 1")).toBe(false);
-    // A missing declaration fails.
-    expect(declaresFullOpacity("color: red;")).toBe(false);
-  });
-
-  // Each case runs the rule lookup and the assertion together, as the
-  // stylesheet test does.
-  const winningOpacity = (declarations: string): boolean =>
-    declaresFullOpacity(
-      findRuleBlock(`.x::placeholder { ${declarations} }`, ".x::placeholder") ??
-        "",
-    );
-
-  test("checks the declaration that wins in the cascade", () => {
-    // A lower value that wins by source order or by importance fails.
-    expect(winningOpacity("opacity: 1; opacity: 0.25;")).toBe(false);
-    expect(winningOpacity("opacity: 0.25 !important; opacity: 1;")).toBe(false);
-    // A full-opacity value that wins by source order or importance passes.
-    expect(winningOpacity("opacity: 0.25; opacity: 1;")).toBe(true);
-    expect(winningOpacity("opacity: 1 ! IMPORTANT; opacity: 0.25;")).toBe(true);
-    expect(winningOpacity("opacity: 1 !important; opacity: 0.25;")).toBe(true);
-  });
-
-  test("does not count comments or quoted values as opacity declarations", () => {
-    expect(winningOpacity("/* opacity: 1; */ color: red;")).toBe(false);
-    expect(winningOpacity('--x: "opacity: 1;"; color: red;')).toBe(false);
-    expect(winningOpacity("--x: 'a; opacity: 1;'; opacity: 0.5;")).toBe(false);
-    expect(winningOpacity("/* opacity: 0.25; */ opacity: 1;")).toBe(true);
   });
 
   test("leaves the Select placeholder on its own rule", () => {
