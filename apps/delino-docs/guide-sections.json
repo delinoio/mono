@@ -35,7 +35,22 @@
   },
   {
     "page": "sandrun",
-    "pages": []
+    "pages": [
+      "quickstart",
+      "ownsand-link",
+      "images",
+      "profiles",
+      "github-actions",
+      "agent-sessions",
+      "dev-sessions",
+      "mcp",
+      "queue",
+      "organization",
+      "cli",
+      "go-sdk",
+      "security",
+      "troubleshooting"
+    ]
   },
   {
     "page": "accounts-billing",

@@ -1,0 +1,71 @@
+# Vínculo con OwnSand
+
+Una organización de SandRun ejecuta sus tareas en los dispositivos de una organización de OwnSand. El vínculo con OwnSand conecta ambas organizaciones mediante una clave de API de OwnSand.
+
+Una organización de OwnSand solo puede vincularse a una organización de SandRun. Los miembros de ambas organizaciones son independientes: un miembro de SandRun no necesita una cuenta en OwnSand.
+
+## Antes de empezar
+
+- Debes ser propietario o administrador de la organización de SandRun.
+- Necesitas una organización de OwnSand con al menos un dispositivo y una cuenta de facturación. La [guía de inicio rápido de OwnSand](/es/guide/ownsand/quickstart) explica ambos requisitos.
+- Un propietario o administrador de la organización de OwnSand debe crear la clave de API. Todas las claves de API de una organización de OwnSand tienen los mismos permisos, por lo que no hay que seleccionar ninguno.
+
+Crea una clave independiente para SandRun. Así podrás revocarla sin afectar a otros programas.
+
+## Crear el vínculo
+
+1. En la [consola de OwnSand](https://ownsand.delino.io), abre **Claves de API** y selecciona **Crear clave de API**. Copia la clave.
+2. Copia el ID de la organización de OwnSand. Es el UUID que aparece en la dirección de la consola de OwnSand después de `/orgs/`.
+3. En la [consola de SandRun](https://sandrun.delino.io), abre **Integraciones** y selecciona **Vincular OwnSand**.
+4. Introduce el **ID de la organización de OwnSand** y la **Clave de API de OwnSand** y selecciona **Vincular**.
+
+SandRun primero realiza una llamada a OwnSand con la clave. Si OwnSand rechaza la clave o si esta pertenece a otra organización, SandRun no guarda nada y muestra el error.
+
+Cuando el vínculo está **Activo**, SandRun inicia los runners para las solicitudes en espera y la página **Resumen** muestra los dispositivos.
+
+## Estados del vínculo
+
+| Estado        | Significado                                                                                                          |
+| ------------- | -------------------------------------------------------------------------------------------------------------------- |
+| **Activo**    | SandRun puede crear sandboxes.                                                                                       |
+| **No válido** | OwnSand ha rechazado la clave guardada, por ejemplo, porque alguien la ha revocado. SandRun no inicia ningún runner. |
+
+Cuando el estado del vínculo es **No válido**, todas las páginas muestran el mensaje **Se ha detenido la asignación de solicitudes**. Las solicitudes nuevas y las que ya estaban en espera permanecen en la cola hasta que se agota su tiempo máximo de espera. Sustituye la clave para continuar.
+
+## Sustituir la clave de API
+
+Sustituye la clave si se ha revocado, si una persona que la conocía deja la organización o según un calendario establecido.
+
+1. Crea una clave nueva en la consola de OwnSand.
+2. En la consola de SandRun, abre **Integraciones** y selecciona **Sustituir clave de API**. Introduce la clave nueva y selecciona **Sustituir clave**.
+3. Comprueba que el vínculo esté **Activo**.
+4. Revoca la clave anterior en la consola de OwnSand.
+
+Sigue los pasos en este orden. Las tareas en ejecución continúan cuando sustituyes la clave. Si revocas primero la clave anterior, los comandos y las transferencias de archivos de las sesiones de desarrollo fallarán hasta que introduzcas la clave nueva.
+
+No puedes cambiar la organización de OwnSand de un vínculo de esta manera. Para usar otra organización de OwnSand, elimina el vínculo y crea uno nuevo.
+
+## Eliminar el vínculo
+
+**Advertencia:** Esta acción detiene todas las tareas de la organización. SandRun finaliza todas las solicitudes en cola, en proceso de inicio y en ejecución, y elimina todos los runners y la clave de API guardada.
+
+1. Abre **Integraciones** y selecciona **Eliminar vínculo**. Confirma la acción.
+2. En la consola de OwnSand, revoca la clave de API que usaba SandRun.
+
+SandRun elimina los sandboxes antes de eliminar el vínculo. Si un dispositivo está desconectado, la eliminación puede fallar y aparecerá un mensaje que indica que está pendiente. Vuelve a intentarlo cuando el dispositivo esté conectado.
+
+Se conservan los perfiles de runner, las instalaciones de GitHub y las integraciones de agentes. Los perfiles que usan una plantilla conservan el ID de la plantilla de la organización de OwnSand anterior, así que modifícalos antes de usar un vínculo nuevo.
+
+## Cómo usa SandRun los dispositivos
+
+- OwnSand selecciona el dispositivo para cada runner. SandRun no puede seleccionar un dispositivo por su nombre.
+- SandRun contabiliza los recursos de todos los sandboxes de la organización de OwnSand, incluidos los que hayan creado otras personas o programas. SandRun nunca elimina los sandboxes que no ha creado.
+- Puedes cambiar los límites de los dispositivos y la sobreasignación de vCPU en la consola de OwnSand. SandRun muestra estos valores en **Grupo de dispositivos** en la página **Resumen**.
+- Los sandboxes de los runners tienen las etiquetas `sandrun.organization-id`, `sandrun.runner-id` y `sandrun.runner-profile-id` en OwnSand.
+
+**Advertencia:** Los miembros de la organización de OwnSand pueden ejecutar comandos en todos los sandboxes, incluidos los de los runners de SandRun. Concede acceso a OwnSand solo a quienes estén autorizados a ver todas las tareas.
+
+## Próximos pasos
+
+- [Imágenes de runner](/es/guide/sandrun/images)
+- [Perfiles de runner](/es/guide/sandrun/profiles)
