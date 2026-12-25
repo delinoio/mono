@@ -182,6 +182,10 @@ func newPlanVendor(t *testing.T) *planVendor {
 			w.Header().Set("Retry-After", "3600")
 			w.WriteHeader(status)
 		}
+		if strings.Contains(r.URL.Path, "/v1/responses") {
+			_, _ = io.WriteString(w, `{"id":"upstream","object":"response","status":"completed","output":[]}`)
+			return
+		}
 		_, _ = io.WriteString(w, okBody)
 	}))
 	t.Cleanup(v.Close)
@@ -290,6 +294,46 @@ func TestPooledRequests(t *testing.T) {
 	p.manage(t, "pool.set", pool{Name: "mine", Members: members("one", "two", "three")})
 	if w, _ := p.chat(t); w.Code != 200 || !slices.Equal(v.take(), []string{"three /openai" + chatOp}) {
 		t.Fatal(w.Code, w.Body)
+	}
+}
+
+// Another API base of the same account does not have the stored response.
+func TestPooledResourceStaysAtItsProvider(t *testing.T) {
+	p, v := ownedPool(t, "one")
+	const op = "/v1/responses"
+	for _, name := range []string{"first", "second"} {
+		p.manage(t, "provider.set", map[string]any{"Name": name, "RequiresKey": true, "BaseURL": v.URL + "/" + name, "Operations": []string{op}})
+		p.manage(t, "model.set", map[string]any{"Provider": name, "ID": "m", "Context": 100000, "InputUSD": "0.000001", "OutputUSD": "0.000001"})
+	}
+	p.manage(t, "credential.set", map[string]any{"Name": "one", "Provider": "chat", "Endpoints": []string{"first", "second"}, "Secret": "one", "OwnAccount": true})
+	// The price of a request that continues a stored response is not known.
+	p.update(t, func(s *state) error { s.space(p.person.Workspace).Config.AllowUnknownPrice = true; return nil })
+	limit := func(rpm int) {
+		p.manage(t, "provider.set", map[string]any{"Name": "first", "RequiresKey": true, "BaseURL": v.URL + "/first", "Operations": []string{op}, "Limits": map[string]int{"RPM": rpm}})
+	}
+	create := func() string {
+		t.Helper()
+		w, _ := p.send(t, op, `{"model":"coding","input":"hi"}`)
+		var out struct{ ID string }
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || w.Code != 200 || out.ID == "" || out.ID == "upstream" {
+			t.Fatal(w.Code, w.Body, err)
+		}
+		return out.ID
+	}
+	limit(1)
+	ids := []string{create(), create()}
+	if got := v.take(); !slices.Equal(got, []string{"one /first" + op, "one /second" + op}) {
+		t.Fatal(got)
+	}
+	limit(0)
+	for i, want := range []string{"/first", "/second"} {
+		body, _ := json.Marshal(map[string]string{"model": "coding", "input": "more", "previous_response_id": ids[i]})
+		if w, _ := p.send(t, op, string(body)); w.Code != 200 {
+			t.Fatal(w.Code, w.Body)
+		}
+		if got := v.take(); !slices.Equal(got, []string{"one " + want + op}) {
+			t.Fatalf("a response of %s: %v", want, got)
+		}
 	}
 }
 

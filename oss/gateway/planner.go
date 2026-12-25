@@ -170,7 +170,7 @@ func configuredCandidate(ws string, sp *space, r route) routing.Candidate {
 	p := sp.Config.Providers[r.Provider]
 	k := sp.Credentials[r.Key]
 	return routing.Candidate{
-		Namespace: ws, Provider: r.Provider, Key: r.Key, Account: routeAccount(r, k), QuotaGroup: k.QuotaGroup, Home: k.home(),
+		Namespace: ws, Provider: r.Provider, Key: r.Key, Account: routeAccount(r, k), QuotaGroup: k.QuotaGroup, Home: k.home(), Binding: resourceBinding(r, k),
 		Model: r.Model, Region: r.Region, Version: r.Version, Features: r.Features, Context: r.Context,
 		Priority: r.Priority, KeyPriority: r.KeyPriority, Weight: r.Weight, Timeout: time.Duration(r.TimeoutSeconds) * time.Second,
 		RetentionDays: r.RetentionDays, Local: p.Local || p.Mock, Mock: p.Mock, Users: k.Users, Keys: k.Keys, Models: k.Models,
@@ -182,6 +182,15 @@ func routeAccount(r route, k credential) string {
 		return k.account()
 	}
 	return r.Provider + "/" + cmp.Or(k.Account, r.Key)
+}
+
+// resourceBinding separates the resources of a further provider from those of the
+// first one. No name contains a control character, so the result is unique.
+func resourceBinding(r route, k credential) string {
+	if r.Provider == k.Provider || !k.serves(r.Provider) {
+		return ""
+	}
+	return r.Provider + "\n" + k.account()
 }
 
 func routeCandidate(s *state, ws string, sp *space, r route, access keys.Access, op string, now time.Time) (routing.Candidate, metering.Price, string) {

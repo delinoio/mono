@@ -46,6 +46,9 @@ type Candidate struct {
 	// Home replaces Provider in the identity of the credential's quota, cooldown
 	// and session affinity. It is empty for a credential with one provider.
 	Home string `json:"-"`
+	// Binding replaces Account for upstream resources, such as files. It is empty
+	// when the credential has one provider.
+	Binding string `json:"-"`
 	Pooled
 }
 
@@ -288,7 +291,7 @@ func (s *State) reasons(req Request, c Candidate, p Policy, now time.Time) []str
 		reasons = append(reasons, "credential_unavailable")
 	}
 	reasons = append(reasons, c.grantDenials(req.Key, req.User, p)...)
-	if req.Account != "" && req.Account != c.Account {
+	if req.Account != "" && req.Account != c.ResourceAccount() {
 		reasons = append(reasons, "account_mismatch")
 	}
 	if req.Input > c.Context || req.Output > c.Context-req.Input {

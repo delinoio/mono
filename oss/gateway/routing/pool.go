@@ -24,6 +24,10 @@ type Pooled struct {
 // two endpoints of one vendor has one quota and one cooldown.
 func (c Candidate) home() string { return cmp.Or(c.Home, c.Provider) }
 
+// ResourceAccount identifies where an upstream resource of the candidate is.
+// Another API base of the same account can have different files and responses.
+func (c Candidate) ResourceAccount() string { return cmp.Or(c.Binding, c.Account) }
+
 // named reports whether a route selected this model by its upstream ID or by the
 // name that a pool resolved. No route selects an empty name.
 func (c Candidate) named(model string) bool {

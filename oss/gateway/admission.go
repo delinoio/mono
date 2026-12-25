@@ -166,7 +166,7 @@ func (g *gateway) admit(ctx context.Context, r *http.Request, op *call) (dispatc
 				delete(s.Requests, op.id)
 				if hit.JobID != "" {
 					res, e := s.Resources.Prepare(d.grant, "GET", q.Path+"/"+hit.JobID, "", nil, now)
-					if e != nil || res.Account != dec.Plan.Routes[0].Account {
+					if e != nil || res.Account != dec.Plan.Routes[0].ResourceAccount() {
 						return errDenied
 					}
 					hit.Body, _ = json.Marshal(map[string]string{"id": hit.JobID})
