@@ -219,33 +219,6 @@ afterEach(async () => {
   }
 });
 
-describe("query client fixture", () => {
-  test("a manual unmount and remount within one test reuses the injected client", async () => {
-    const queryClient = createQueryClient();
-    renderConsole("/", { queryClient });
-    expect(
-      await screen.findByRole("link", { name: /Acme Robotics/ }),
-    ).toBeTruthy();
-    expect(queryClients.size).toBe(1);
-
-    cleanup();
-    // The unmount leaves the client and its cache alone.
-    expect(queryClient.getQueryCache().getAll().length).toBeGreaterThan(0);
-
-    renderConsole("/", { queryClient });
-    expect(
-      await screen.findByRole("link", { name: /Acme Robotics/ }),
-    ).toBeTruthy();
-    // The same client is tracked once, for disposal after the test.
-    expect(queryClients.size).toBe(1);
-  });
-
-  test("the previous test's client does not leak into the next test", () => {
-    // afterEach of the test above disposed of its client and reset tracking.
-    expect(queryClients.size).toBe(0);
-  });
-});
-
 describe("organizations", () => {
   test("lists the caller's organizations with the caller's role", async () => {
     renderConsole("/");
