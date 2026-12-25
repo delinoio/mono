@@ -18,6 +18,8 @@ tauri-build = { version = "=3.0.0-alpha.4", features = [] }
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
+# `tauri::generate_context!` uses this crate for the plugin configuration.
+serde_json = "=1.0.154"
 tauri = { version = "=3.0.0-alpha.6", features = [] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
@@ -27,13 +29,14 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 # ship the CEF distribution, sign it and run `tauri dev` from an `.app` bundle
 # on macOS. CEF has no Android or iOS port, so the mobile targets below keep
 # the system webview through `tauri-runtime-wry`. They also cannot start the
-# `byoa` command.
+# `byoa` command, and the stores update them.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-byoa = { path = "../../../oss/byoa/tauri-plugin" }
+tauri-plugin-updater = { version = "=3.0.0-alpha.3" }
 tauri-runtime-cef = { version = "=3.0.0-alpha.7", features = ["devtools"] }
 
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
 tauri-runtime-wry = { version = "=3.0.0-alpha.6" }
 
-[dev-dependencies]
-serde_json = "=1.0.154"
+[target.'cfg(target_os = "macos")'.dependencies]
+rustix = { version = "1", features = ["fs"] }
