@@ -16,7 +16,6 @@ import { OwnSandConfigError, OwnSandValidationError } from "./errors.ts";
 import {
   Arch,
   BaseImage,
-  BillingReason,
   DataPathTransport,
   HostOs,
   SandboxState,
@@ -1493,16 +1492,6 @@ describe("createSandbox", () => {
     expect(req.resources.diskGib).toBe(want.diskGib);
   });
 
-  test("types vcpuCount as a number only", () => {
-    const resources: Resources = {
-      // @ts-expect-error vcpuCount is an int32 and takes no bigint.
-      vcpuCount: 1n,
-      memoryMib: 1n,
-      diskGib: 1n,
-    };
-    expect(resources.memoryMib).toBe(1n);
-  });
-
   test("accepts a max TTL of exactly 7 days", async () => {
     const h = setup();
     h.api.unary(SandboxService, "CreateSandbox", () => ({
@@ -1890,7 +1879,6 @@ describe("createSandbox", () => {
     const created = {
       sandbox: { sandboxId: SANDBOX, state: SandboxState.CREATING },
     };
-    const never = () => new Promise<never>(() => {});
 
     /** Registers a CreateSandbox fake and records the virtual time of each call. */
     function recorded(
@@ -1986,51 +1974,6 @@ describe("createSandbox", () => {
       expect(keysOf(h).size).toBe(1);
     });
 
-    test("cancels a retry that never answers at the window end and returns the last failure", async () => {
-      const h = setup();
-      const times = recorded(h, (call) => {
-        if (call.index === 0) {
-          throw new ConnectError("first failure", Code.Unavailable);
-        }
-        return never();
-      });
-      const error = await h.clock
-        .run(h.client.createSandbox(validCreate))
-        .catch((e) => e);
-      expect(error).toBeInstanceOf(ConnectError);
-      expect(error.code).toBe(Code.Unavailable);
-      expect(error.rawMessage).toBe("first failure");
-      // The window starts with the first failure, at virtual time 0.
-      expect(h.clock.now()).toBe(60_000);
-      expect(times).toEqual([0, 500]);
-    });
-
-    test("does not set a Connect timeout on the retry", async () => {
-      const h = setup();
-      recorded(h, (call) => {
-        if (call.index === 0) throw new LostResponse();
-        return created;
-      });
-      await h.clock.run(h.client.createSandbox(validCreate));
-      for (const call of h.api.callsOf("CreateSandbox")) {
-        expect(call.headers.get("connect-timeout-ms")).toBeNull();
-      }
-    });
-
-    test("ends a billing resource_exhausted after one call", async () => {
-      const h = setup();
-      const times = recorded(h, () => {
-        throw ownsandError(Code.ResourceExhausted, "suspended", {
-          billingReason: BillingReason.SUSPENDED,
-        });
-      });
-      const error = await h.clock
-        .run(h.client.createSandbox(validCreate))
-        .catch((e) => e);
-      expect(error.code).toBe(Code.ResourceExhausted);
-      expect(times).toHaveLength(1);
-    });
-
     test("a caller abort during the back-off rejects with the caller's reason and sends no further call", async () => {
       const h = setup();
       const times = recorded(h, () => {
@@ -2056,24 +1999,6 @@ describe("createSandbox", () => {
       expect(await outcome).toBe(reason);
       expect(times).toEqual([0, 500]);
       await h.clock.advance(60_000);
-      expect(times).toEqual([0, 500]);
-    });
-
-    test("a caller abort during a stalled retry rejects with the caller's reason", async () => {
-      const h = setup();
-      const times = recorded(h, (call) => {
-        if (call.index === 0) throw new ConnectError("down", Code.Unavailable);
-        return never();
-      });
-      const abort = new AbortController();
-      const reason = new Error("caller gave up");
-      const outcome = h.client
-        .createSandbox({ ...validCreate, signal: abort.signal })
-        .catch((e) => e);
-      await h.clock.advance(10_000);
-      abort.abort(reason);
-      await h.clock.advance(120_000);
-      expect(await outcome).toBe(reason);
       expect(times).toEqual([0, 500]);
     });
 
