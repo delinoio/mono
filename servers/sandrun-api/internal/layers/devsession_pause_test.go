@@ -385,16 +385,13 @@ func TestDevSessionResumeQueueOrder(t *testing.T) {
 	w := newWorkWorld(t, devsession.Timing{})
 	ctx := t.Context()
 	normal := w.createProfile(t, devProfileProto("normal", 0, sandrunv1.Priority_PRIORITY_NORMAL))
-	high := w.createProfile(t, devProfileProto("high", 0, sandrunv1.Priority_PRIORITY_HIGH))
+	// The vCPU count tells the create calls of the two profiles apart.
+	highProfile := devProfileProto("high", 0, sandrunv1.Priority_PRIORITY_HIGH)
+	highProfile.Resources.VcpuCount++
+	high := w.createProfile(t, highProfile)
 	rising := w.createProfile(t, devProfileProto("rising", 0, sandrunv1.Priority_PRIORITY_LOW))
 	owner := w.env.User(w.org.Member)
 	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.MaxSandboxes = 1 })
-	remove := func(id string) {
-		t.Helper()
-		if _, err := owner.DevSession.DeleteDevSession(ctx, connect.NewRequest(&sandrunv1.DeleteDevSessionRequest{OrganizationId: w.org.ID, DevSessionId: id})); err != nil {
-			t.Fatal(err)
-		}
-	}
 	paused := func(profileID string) string {
 		t.Helper()
 		id := w.waitState(t, w.createSession(t, owner, profileID).GetDevSessionId(), stateRunning).GetDevSessionId()
@@ -406,7 +403,7 @@ func TestDevSessionResumeQueueOrder(t *testing.T) {
 	}
 	a, b := paused(normal), paused(rising)
 	// The pauses freed the capacity, and this session takes it.
-	holder := w.waitState(t, w.createSession(t, owner, normal).GetDevSessionId(), stateRunning).GetDevSessionId()
+	w.waitState(t, w.createSession(t, owner, normal).GetDevSessionId(), stateRunning)
 
 	w.env.Clock.Advance(time.Second)
 	older := w.createSession(t, owner, normal).GetDevSessionId()
@@ -434,17 +431,55 @@ func TestDevSessionResumeQueueOrder(t *testing.T) {
 			w.session(t, first).GetState() == stateQueued && w.session(t, older).GetState() == stateQueued
 	})
 
+	// A pass offers each waiting session to OwnSand in queue order. The test reads
+	// this order from the calls of one whole pass while nothing fits. It does not
+	// free capacity to see which session starts: capacity that becomes free in the
+	// middle of a pass goes to the next session of that pass.
+	sandboxes := map[string]string{w.sandboxOf(t, w.session(t, a)): a, w.sandboxOf(t, w.session(t, b)): b}
+	var mu sync.Mutex
+	var calls []string
+	record := func(id string) {
+		mu.Lock()
+		defer mu.Unlock()
+		calls = append(calls, id)
+	}
+	w.fake.SetCreateRequestHook(func(_ context.Context, req *ownsandv1.CreateSandboxRequest) error {
+		if req.GetResources().GetVcpuCount() == highProfile.GetResources().GetVcpuCount() {
+			record(first)
+		} else {
+			record(older)
+		}
+		return nil
+	})
+	w.fake.SetResumeHook(func(_ context.Context, sandboxID string) error {
+		record(sandboxes[sandboxID])
+		return nil
+	})
+	// The pass that runs when the hooks are set can be recorded in part, so the
+	// checked pass is the one between the second and the third call for first.
 	order := []string{first, b, older, a}
-	previous := holder
-	for i, id := range order {
-		remove(previous)
-		w.waitState(t, id, stateRunning)
-		for _, waiting := range order[i+1:] {
-			if s := w.session(t, waiting); s.GetState() != stateQueued && s.GetState() != stateResumeQueued {
-				t.Fatalf("session %d of the order started the session %v early", i, s)
+	var pass []string
+	eventually(t, "a whole pass", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		var starts []int
+		for i, id := range calls {
+			if id == first {
+				starts = append(starts, i)
 			}
 		}
-		previous = id
+		if len(starts) < 3 {
+			return false
+		}
+		pass = slices.Clone(calls[starts[1]:starts[2]])
+		return true
+	})
+	if !slices.Equal(pass, order) {
+		t.Fatalf("a pass offered the sessions %v, want %v", pass, order)
+	}
+	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.MaxSandboxes = 0 })
+	for _, id := range order {
+		w.waitState(t, id, stateRunning)
 	}
 }
 
