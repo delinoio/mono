@@ -2580,6 +2580,7 @@ func TestRequireSingleRequestEvent(t *testing.T) {
 // requestRecord is the part of an http_request record that the 417 tests
 // compare.
 type requestRecord struct {
+	Method string `json:"method"`
 	Path   string `json:"path"`
 	Status int    `json:"status"`
 	Bytes  int64  `json:"bytes"`
@@ -2704,7 +2705,7 @@ func TestHandlerExpectationFailedIsNotClaimedAsARejection(t *testing.T) {
 			handlerClose: true,
 			request:      teapot + missing,
 			statuses:     1,
-			records:      []requestRecord{{Path: "/teapot", Status: 417, Bytes: 0}},
+			records:      []requestRecord{{Method: "GET", Path: "/teapot", Status: 417, Bytes: 0}},
 		},
 		{
 			name:         "handler 417 with Connection close and heads in separate chunks logs only the handler's request",
@@ -2712,7 +2713,7 @@ func TestHandlerExpectationFailedIsNotClaimedAsARejection(t *testing.T) {
 			request:      teapot + missing,
 			splitAt:      len(teapot),
 			statuses:     1,
-			records:      []requestRecord{{Path: "/teapot", Status: 417, Bytes: 0}},
+			records:      []requestRecord{{Method: "GET", Path: "/teapot", Status: 417, Bytes: 0}},
 		},
 		{
 			name:         "handler 417 without Connection close still logs the request that net/http rejects",
@@ -2720,15 +2721,15 @@ func TestHandlerExpectationFailedIsNotClaimedAsARejection(t *testing.T) {
 			request:      teapot + missing,
 			statuses:     2,
 			records: []requestRecord{
-				{Path: "/teapot", Status: 417, Bytes: 0},
-				{Path: "/missing", Status: 417, Bytes: 0},
+				{Method: "GET", Path: "/teapot", Status: 417, Bytes: 0},
+				{Method: "GET", Path: "/missing", Status: 417, Bytes: 0},
 			},
 		},
 		{
 			name:     "a lone Expect request is logged once",
 			request:  missing,
 			statuses: 1,
-			records:  []requestRecord{{Path: "/missing", Status: 417, Bytes: 0}},
+			records:  []requestRecord{{Method: "GET", Path: "/missing", Status: 417, Bytes: 0}},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -3703,11 +3704,15 @@ func TestKeepAliveHeadBeyondTheFirstHeadLimit(t *testing.T) {
 			// wait for the close hook before the exact rejection count.
 			_ = conn.Close()
 			closed.wait(t)
-			if got := strings.Count(logs.String(), `"path":"/missing"`); got != 1 || !strings.Contains(logs.String(), `"status":417`) {
-				t.Errorf("want exactly one /missing record with status 417, got %d: %s", got, logs.String())
+			// Compare each completed record, so that a 417 on /big with a 200 on
+			// /missing does not pass.
+			wantRecords := []requestRecord{
+				{Method: "GET", Path: "/first", Status: http.StatusOK, Bytes: 0},
+				{Method: "GET", Path: "/big", Status: http.StatusOK, Bytes: 0},
+				{Method: "GET", Path: "/missing", Status: http.StatusExpectationFailed, Bytes: 0},
 			}
-			if got := countRecords(logs, "http_request"); got != 3 {
-				t.Errorf("http_request records = %d, want 3: %s", got, logs.String())
+			if got := requestRecords(t, logs); !reflect.DeepEqual(got, wantRecords) {
+				t.Errorf("http_request records = %+v, want %+v: %s", got, wantRecords, logs.String())
 			}
 			if got := countRecords(logs, "http_request_rejected"); got != 0 {
 				t.Errorf("http_request_rejected records = %d, want none: %s", got, logs.String())
