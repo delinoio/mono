@@ -46,6 +46,9 @@ func (op *call) exclude(c routing.Candidate, result native.Result) {
 
 func excluded(skip []routing.Candidate, c routing.Candidate) bool {
 	return slices.ContainsFunc(skip, func(prior routing.Candidate) bool {
+		if prior.Model == "" && c.Key != "" {
+			return prior.Key == c.Key // The refused key can serve several providers.
+		}
 		return prior.Provider == c.Provider && prior.Key == c.Key && (prior.Model == "" || prior.Model == c.Model)
 	})
 }

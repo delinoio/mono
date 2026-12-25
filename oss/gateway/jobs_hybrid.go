@@ -80,15 +80,36 @@ func ValidateHybridConfiguration(raw []byte) error {
 			return errInvalid
 		}
 		sp := space{Config: *cfg, Credentials: map[string]credential{}}
+		// The document names no provider for the accounts of a pool. Check here
+		// that no two people claim one account. The installation checks the owner.
+		for _, p := range cfg.Pools {
+			for _, m := range p.Members {
+				if previous, ok := sp.Credentials[m.Key]; ok && previous.Owner != p.Owner {
+					return errInvalid
+				}
+				sp.Credentials[m.Key] = credential{Owner: p.Owner}
+			}
+		}
 		for _, a := range cfg.Aliases {
 			for _, r := range a.Routes {
 				if r.Key == "" {
 					continue
 				}
-				if previous, ok := sp.Credentials[r.Key]; ok && previous.Provider != r.Provider {
-					return errInvalid
+				// One key can work at several providers of a vendor. Only the
+				// installation knows for which of them it registered the key.
+				c := sp.Credentials[r.Key]
+				if c.Provider == "" {
+					c.Provider = r.Provider
+				} else if !c.serves(r.Provider) {
+					c.Endpoints = append(c.Endpoints, r.Provider)
 				}
-				sp.Credentials[r.Key] = credential{Provider: r.Provider}
+				sp.Credentials[r.Key] = c
+			}
+		}
+		for _, c := range sp.Credentials {
+			// No installation can register one key for two vendors.
+			if validEndpoints(*cfg, c) != nil {
+				return errInvalid
 			}
 		}
 		if validateSettings(*cfg, &sp, ws) != nil {

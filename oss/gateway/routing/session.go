@@ -17,7 +17,7 @@ const (
 	routeAffinity
 )
 
-func (c Candidate) accountID() string { return id(c.Namespace, c.Provider, c.Account) }
+func (c Candidate) accountID() string { return id(c.Namespace, c.home(), c.Account) }
 
 func (s *State) session(req Request, now time.Time) preference {
 	p := s.Sessions[req.sessionID()]
@@ -29,15 +29,17 @@ func (s *State) session(req Request, now time.Time) preference {
 
 // affinity prefers the exact route. Otherwise it prefers the same account with
 // the model of the session, or with the model that a rule selected for this
-// request. Another model of the same account does not precede the configured
-// order, because the account keeps no cache for it.
+// request. The providers of an account can know the model of the session under
+// different upstream IDs, so the name that a pool resolved identifies it too.
+// Another model of the same account does not precede the configured order,
+// because the account keeps no cache for it.
 func (p preference) affinity(c Candidate, ruleModel string) affinity {
 	switch {
 	case p.Route == "":
 		return noAffinity
 	case c.routeID() == p.Route:
 		return routeAffinity
-	case c.accountID() == p.Account && (c.Model == p.Model || ruleModel != "" && c.Model == ruleModel):
+	case c.accountID() == p.Account && (c.named(p.Model) || c.named(p.Requested) || c.named(ruleModel)):
 		return accountAffinity
 	}
 	return noAffinity

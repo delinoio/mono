@@ -62,7 +62,7 @@ func (g *gateway) finishAttempt(s *state, id string, a keys.Access, req routing.
 	failed := result.Code != "" || result.Uncertain || result.Status >= 300
 	if failed {
 		t.Status = "failed"
-		s.Resources.Unavailable(resource, c.Account, result.Status)
+		s.Resources.Unavailable(resource, c.ResourceAccount(), result.Status)
 	} else {
 		s.Routing.Success(req, c, now)
 	}

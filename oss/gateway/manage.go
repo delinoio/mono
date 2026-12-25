@@ -444,6 +444,7 @@ func (g *gateway) dispatchManagement(s *state, actor, ws, action string, raw jso
 	case "estimate", "simulate":
 		return g.simulate(s, ws, action, raw, now)
 	case "provider.set", "provider.delete", "alias.set", "alias.delete", "policy.set", "config.apply", "config.rollback", "backup.restore",
+		"pool.set", "pool.delete", "pool.list", "account.connect",
 		"credential.set", "credential.revoke", "provider.list", "credential.list", "alias.list", "policy.get", "config.get", "config.preview", "config.import", "config.history", "backup.create", "cache.invalidate":
 		return g.configure(s, actor, ws, action, raw, now)
 	case "key.issue", "key.list", "key.rotate", "key.update", "key.schedule", "key.derive", "key.cancel", "key.revoke", "run.list", "run.start", "run.stop", "run.get", "run.confirm", "tool.record":
@@ -498,6 +499,15 @@ func (g *gateway) manageKeys(s *state, actor, ws, action string, raw json.RawMes
 	result, err := s.Keys.Execute(actor, ws, action, raw, now)
 	if err != nil {
 		return nil, err
+	}
+	// An owned account serves a key only if its token went to the owner.
+	switch value := result.(type) {
+	case keys.Issued:
+		s.Keys.Disclosed(value.KeyID, value.VersionID, s.Identity.Person(actor))
+	case *keys.Schedule:
+		if action == "key.schedule" {
+			value.Holder = s.Identity.Person(actor)
+		}
 	}
 	stop, ok := result.(keys.Stop)
 	if !ok {

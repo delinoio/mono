@@ -55,6 +55,11 @@ func shadowAllowed(ctx context.Context, cfg settings, a keys.Access, targetAlias
 		}
 		for _, r := range model.Routes {
 			p, found := cfg.Providers[r.Provider]
+			// A pool contains only real accounts. The plan of the mirror checks
+			// that they belong to the owner of the key.
+			if _, pooled := cfg.Pools[r.Pool]; pooled {
+				p, found = provider{}, true
+			}
 			if !found || p.Mock != sample.mock {
 				return false
 			}

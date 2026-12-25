@@ -138,6 +138,9 @@ func (g *gateway) prepare(ctx context.Context, r *http.Request, op *call, d *dis
 			if cred.Revision != d.credential.Revision {
 				return errDenied
 			}
+			if s.ownerDenial(a.Workspace, cred, a) != "" {
+				return errDenied
+			}
 			cred.Status.Record(now, refresh)
 			sp.Credentials[c.Key] = cred
 			if refresh != nil {
@@ -147,7 +150,7 @@ func (g *gateway) prepare(ctx context.Context, r *http.Request, op *call, d *dis
 		// Resource expiry and deletion change neither the access, the epoch
 		// nor the credential revision. Recheck the references that admit
 		// resolved so that no stale upstream identifier is dispatched.
-		if err := s.Resources.Revalidate(d.grant, d.resource, c.Account, now); err != nil {
+		if err := s.Resources.Revalidate(d.grant, d.resource, c.ResourceAccount(), now); err != nil {
 			slog.Info("resource grant lapsed before dispatch", "request_id", op.id)
 			return err
 		}
@@ -203,7 +206,7 @@ func (g *gateway) dispatch(ctx context.Context, w http.ResponseWriter, r *http.R
 			t.Events = append(t.Events, events...)
 			if err == nil && len(b) > 0 && d.resource.Bound() {
 				var e error
-				b, e = s.Resources.Response(d.grant, d.resource, d.candidate.Account, b, now)
+				b, e = s.Resources.Response(d.grant, d.resource, d.candidate.ResourceAccount(), b, now)
 				return e
 			}
 			return nil

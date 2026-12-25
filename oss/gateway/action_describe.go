@@ -99,7 +99,7 @@ func (g *gateway) available(action string) bool {
 // installation with Hybrid.
 func hybridManaged(action string) bool {
 	switch action {
-	case "provider.set", "provider.delete", "alias.set", "alias.delete", "policy.set", "config.apply", "config.rollback", "backup.restore":
+	case "provider.set", "provider.delete", "alias.set", "alias.delete", "pool.set", "pool.delete", "account.connect", "policy.set", "config.apply", "config.rollback", "backup.restore":
 		return true
 	}
 	return false

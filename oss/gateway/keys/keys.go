@@ -62,6 +62,9 @@ type Key struct {
 type Version struct {
 	ID                            string
 	IssuedAt, LastUsed, RevokedAt time.Time
+	// Holder is the person who received the token of this version. It is empty
+	// for a version from an older release.
+	Holder string `json:",omitempty"`
 }
 
 type Issued struct {
@@ -77,6 +80,9 @@ type Access struct {
 	Workspace, Owner, KeyID, EphemeralID, RunID string
 	Models, Providers                           []string
 	Limits                                      []Limit
+	// Holder is the person who received the presented token. An administrator
+	// can issue or rotate a key for another owner.
+	Holder string `json:",omitempty"`
 }
 
 // Allows applies grants to resolved routes, including fallback candidates.
@@ -219,6 +225,9 @@ func (s *State) Authenticate(token, runID string, now time.Time) (Access, error)
 		v := &k.Versions[i]
 		if v.ID == ref.VersionID && v.active(now) {
 			a, err := s.Inspect(k.Workspace, k.ID, runID, now)
+			if err == nil {
+				a.Holder = v.Holder
+			}
 			if err == nil && now.After(v.LastUsed) {
 				v.LastUsed = now
 			}
@@ -236,6 +245,11 @@ func (s *State) Inspect(workspace, keyID, runID string, now time.Time) (Access, 
 		return Access{}, ErrDenied
 	}
 	a := Access{Workspace: workspace, KeyID: k.ID, Owner: k.Owner, RunID: runID, Models: slices.Clone(k.Models), Providers: slices.Clone(k.Providers)}
+	for _, v := range k.Versions {
+		if v.active(now) {
+			a.Holder = v.Holder // The newest version comes last.
+		}
+	}
 	if k.ParentID != "" {
 		parent, err := s.key(workspace, k.ParentID)
 		if err != nil || !parent.active(now) || parent.ParentID != "" || parent.Owner != k.Owner {

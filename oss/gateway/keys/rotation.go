@@ -20,6 +20,8 @@ type Schedule struct {
 	OverlapSeconds  int64
 	Status          DeliveryStatus
 	UpdatedAt       time.Time
+	// Holder is the person who chose the destination of the new token.
+	Holder string `json:",omitempty"`
 }
 
 type Delivery struct {
@@ -79,6 +81,7 @@ func (s *State) FinishDelivery(id string, delivered bool, now time.Time) error {
 		return nil
 	}
 	s.activate(k, pending.VersionID, pending.Digest, time.Duration(plan.OverlapSeconds)*time.Second, now)
+	s.Disclosed(k.ID, pending.VersionID, plan.Holder)
 	plan.Status = Delivered
 	return nil
 }

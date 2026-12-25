@@ -177,6 +177,10 @@ const (
 	ManagementAction_MANAGEMENT_ACTION_ACTION_DESCRIBE     ManagementAction = 80
 	ManagementAction_MANAGEMENT_ACTION_MODEL_REVIEW        ManagementAction = 81
 	ManagementAction_MANAGEMENT_ACTION_MODEL_RESOLVE       ManagementAction = 82
+	ManagementAction_MANAGEMENT_ACTION_POOL_SET            ManagementAction = 83
+	ManagementAction_MANAGEMENT_ACTION_POOL_DELETE         ManagementAction = 84
+	ManagementAction_MANAGEMENT_ACTION_POOL_LIST           ManagementAction = 85
+	ManagementAction_MANAGEMENT_ACTION_ACCOUNT_CONNECT     ManagementAction = 87
 )
 
 // Enum value maps for ManagementAction.
@@ -265,6 +269,10 @@ var (
 		80: "MANAGEMENT_ACTION_ACTION_DESCRIBE",
 		81: "MANAGEMENT_ACTION_MODEL_REVIEW",
 		82: "MANAGEMENT_ACTION_MODEL_RESOLVE",
+		83: "MANAGEMENT_ACTION_POOL_SET",
+		84: "MANAGEMENT_ACTION_POOL_DELETE",
+		85: "MANAGEMENT_ACTION_POOL_LIST",
+		87: "MANAGEMENT_ACTION_ACCOUNT_CONNECT",
 	}
 	ManagementAction_value = map[string]int32{
 		"MANAGEMENT_ACTION_UNSPECIFIED":         0,
@@ -350,6 +358,10 @@ var (
 		"MANAGEMENT_ACTION_ACTION_DESCRIBE":     80,
 		"MANAGEMENT_ACTION_MODEL_REVIEW":        81,
 		"MANAGEMENT_ACTION_MODEL_RESOLVE":       82,
+		"MANAGEMENT_ACTION_POOL_SET":            83,
+		"MANAGEMENT_ACTION_POOL_DELETE":         84,
+		"MANAGEMENT_ACTION_POOL_LIST":           85,
+		"MANAGEMENT_ACTION_ACCOUNT_CONNECT":     87,
 	}
 )
 
@@ -700,7 +712,7 @@ const file_delino_gateway_v1_management_proto_rawDesc = "" +
 	"GRANT_VIEW\x10\x04\x12\r\n" +
 	"\tGRANT_USE\x10\x05\x12\x10\n" +
 	"\fGRANT_MANAGE\x10\x06\x12\x15\n" +
-	"\x11GRANT_MANAGE_KEYS\x10\a*\xf5$\n" +
+	"\x11GRANT_MANAGE_KEYS\x10\a*\xd3&\n" +
 	"\x10ManagementAction\x12!\n" +
 	"\x1dMANAGEMENT_ACTION_UNSPECIFIED\x10\x00\x12*\n" +
 	"\x17MANAGEMENT_ACTION_LOGIN\x10\x01\x1a\r\xc2\xf3\x18\t\n" +
@@ -885,7 +897,15 @@ const file_delino_gateway_v1_management_proto_rawDesc = "" +
 	"\x1eMANAGEMENT_ACTION_MODEL_REVIEW\x10Q\x1a\x14\xc2\xf3\x18\x10\n" +
 	"\fmodel.review\x10\x04\x12:\n" +
 	"\x1fMANAGEMENT_ACTION_MODEL_RESOLVE\x10R\x1a\x15\xc2\xf3\x18\x11\n" +
-	"\rmodel.resolve\x10\x062e\n" +
+	"\rmodel.resolve\x10\x06\x120\n" +
+	"\x1aMANAGEMENT_ACTION_POOL_SET\x10S\x1a\x10\xc2\xf3\x18\f\n" +
+	"\bpool.set\x10\a\x126\n" +
+	"\x1dMANAGEMENT_ACTION_POOL_DELETE\x10T\x1a\x13\xc2\xf3\x18\x0f\n" +
+	"\vpool.delete\x10\a\x122\n" +
+	"\x1bMANAGEMENT_ACTION_POOL_LIST\x10U\x1a\x11\xc2\xf3\x18\r\n" +
+	"\tpool.list\x10\x04\x12>\n" +
+	"!MANAGEMENT_ACTION_ACCOUNT_CONNECT\x10W\x1a\x17\xc2\xf3\x18\x13\n" +
+	"\x0faccount.connect\x10\a2e\n" +
 	"\x11ManagementService\x12P\n" +
 	"\aExecute\x12!.delino.gateway.v1.ExecuteRequest\x1a\".delino.gateway.v1.ExecuteResponse:c\n" +
 	"\vaction_spec\x12!.google.protobuf.EnumValueOptions\x18\xb8\x8e\x03 \x01(\v2\x1d.delino.gateway.v1.ActionSpecR\n" +

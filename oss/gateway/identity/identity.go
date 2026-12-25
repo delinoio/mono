@@ -85,6 +85,8 @@ type account struct {
 	Salt            string
 	Digest          []byte
 	Issuer, Subject string
+	// Recovered is the time of the last password reset with a recovery ticket.
+	Recovered time.Time `json:",omitzero"`
 }
 
 type invitation struct {

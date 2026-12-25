@@ -169,6 +169,7 @@ func (s *State) reset(in input, now time.Time) (Session, error) {
 	}
 	a.Digest = hash
 	a.Issuer, a.Subject = "", ""
+	a.Recovered = now
 	s.Accounts[a.ID] = a
 	delete(s.Recoveries, key)
 	maps.DeleteFunc(s.Sessions, func(_ string, session Session) bool { return session.Actor == a.ID })

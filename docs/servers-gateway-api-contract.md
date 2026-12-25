@@ -20,6 +20,8 @@ Use the [Gateway v1 management service](protos-delino-gateway-contract.md). Call
 
 `monitor.configure` accepts only rules without a `Destination`. Their alerts appear in `Alerts` of `monitor.get`. A destination or a `Publish` entry fails with `permission_denied`. The service never calls a URL that a user supplies for an alert. A denial for one of these hosted limits locates the refused setting.
 
+Users can connect their [own accounts and pools](servers-delino-gateway-contract.md#owned-accounts-and-pools). `account.connect` creates only providers that pass the same approval as `provider.set` and rejects `Ref`.
+
 ### Service tokens
 
 A Logto user creates a [service account](servers-delino-gateway-contract.md#service-accounts) with `service.create` for one of their teams or workspaces and removes it with `service.revoke`. `Scope` cannot be an organization. The issued `dgsa_` token is a bearer credential only for `ManagementService/Execute`. It has the permissions that the user selected, within the workspaces of its scope, and gets the same restrictions as the user: approved provider origins, no secret references, no local providers and required keys. It cannot create teams or workspaces, manage services, roles or sessions, reach `CloudService` or the Hybrid service, or run inference.

@@ -43,6 +43,17 @@ type Candidate struct {
 	RetentionDays                      *int
 	Local, Mock, Disabled, Unverified  bool
 	Users, Keys, Models                []string // credential grants
+	// Home replaces Provider in the identity of the credential's quota, cooldown
+	// and session affinity. It is empty for a credential with one provider.
+	Home string `json:"-"`
+	// Refused means that a limit, a budget or a full execution slot of the gateway
+	// excludes the candidate now. It stays in the plan, because the admission
+	// decides again and can let the request wait.
+	Refused bool `json:"-"`
+	// Binding replaces Account for upstream resources, such as files. It is empty
+	// when the credential has one provider.
+	Binding string `json:"-"`
+	Pooled
 }
 
 type Alias struct {
@@ -77,6 +88,7 @@ type Denial struct {
 	// RetryAt is set when only a cooldown or an empty quota counter excludes
 	// the candidate.
 	RetryAt time.Time `json:",omitzero"`
+	Pool    string    `json:",omitempty"`
 }
 
 const (
@@ -147,7 +159,7 @@ func (a Alias) Validate() error {
 			return schema.New(ErrInvalidAlias, path+"/Name", "Each rule needs a different name.", "")
 		case rule.MinComplexity < 0:
 			return schema.New(ErrInvalidAlias, path+"/MinComplexity", "This number must not be negative.", "")
-		case !slices.ContainsFunc(a.Candidates, func(c Candidate) bool { return c.Model == rule.Model }):
+		case !slices.ContainsFunc(a.Candidates, func(c Candidate) bool { return c.named(rule.Model) }):
 			return schema.New(ErrInvalidAlias, path+"/Model", "No route of this alias uses this model.", "Use the Model of one of the routes.")
 		}
 		names[rule.Name] = true
@@ -204,8 +216,9 @@ type preference struct {
 	Route string
 	At    time.Time
 	// Account and Model keep the session on its account when the exact route
-	// cannot serve a request. Older entries do not have them.
-	Account, Model string `json:",omitempty"`
+	// cannot serve a request. Requested is the name of the model in the route to a
+	// pool. Older entries do not have them.
+	Account, Model, Requested string `json:",omitempty"`
 }
 
 // Success records affinity only after a successful response. Dispatch and
@@ -219,7 +232,7 @@ func (s *State) Success(req Request, c Candidate, now time.Time) {
 	}
 	key := req.sessionID()
 	if !now.Before(s.Sessions[key].At) {
-		s.Sessions[key] = preference{Route: c.routeID(), At: now, Account: c.accountID(), Model: c.Model}
+		s.Sessions[key] = preference{Route: c.routeID(), At: now, Account: c.accountID(), Model: c.Model, Requested: c.Requested}
 	}
 }
 
@@ -266,13 +279,23 @@ func (c Candidate) grantDenials(key, user string, p Policy) []string {
 	return reasons
 }
 
+// Refusal explains why Plan would not keep the candidate for the request. It is
+// nil for an eligible candidate.
+func (s *State) Refusal(req Request, c Candidate, p Policy, now time.Time) *Denial {
+	reasons := s.reasons(req, c, p, now)
+	if len(reasons) == 0 {
+		return nil
+	}
+	return &Denial{c.Provider, c.Key, c.Model, reasons, s.RetryAt(req, c, p, now), c.Pool}
+}
+
 func (s *State) reasons(req Request, c Candidate, p Policy, now time.Time) []string {
 	var reasons []string
 	if c.Disabled || c.Unverified {
 		reasons = append(reasons, "credential_unavailable")
 	}
 	reasons = append(reasons, c.grantDenials(req.Key, req.User, p)...)
-	if req.Account != "" && req.Account != c.Account {
+	if req.Account != "" && req.Account != c.ResourceAccount() {
 		reasons = append(reasons, "account_mismatch")
 	}
 	if req.Input > c.Context || req.Output > c.Context-req.Input {
@@ -327,8 +350,8 @@ func (s *State) Plan(req Request, a Alias, policies []Policy, now time.Time) (Pl
 	type tier struct{ provider, key int }
 	weighted := map[tier]bool{}
 	for _, c := range a.Candidates {
-		if reasons := s.reasons(req, c, p, now); len(reasons) > 0 {
-			plan.Denied = append(plan.Denied, Denial{c.Provider, c.Key, c.Model, reasons, s.RetryAt(req, c, p, now)})
+		if denial := s.Refusal(req, c, p, now); denial != nil {
+			plan.Denied = append(plan.Denied, *denial)
 			continue
 		}
 		if c.Weight > 0 {
@@ -347,7 +370,7 @@ func (s *State) Plan(req Request, a Alias, policies []Policy, now time.Time) (Pl
 	}
 	var model string
 	for _, rule := range a.Rules {
-		if rule.matches(req) && slices.ContainsFunc(options, func(r rank) bool { return r.c.Model == rule.Model }) {
+		if rule.matches(req) && slices.ContainsFunc(options, func(r rank) bool { return r.c.named(rule.Model) }) {
 			plan.Rule = rule.Name
 			model = rule.Model
 			break
@@ -356,6 +379,7 @@ func (s *State) Plan(req Request, a Alias, policies []Policy, now time.Time) (Pl
 	for i := range options {
 		options[i].affinity = preferred.affinity(options[i].c, model)
 	}
+	releaseHigherTiers(options)
 	slices.SortStableFunc(options, func(l, r rank) int { return compare(l, r, a.Strategy, model) })
 	for _, option := range options {
 		plan.Routes = append(plan.Routes, option.c)
@@ -385,8 +409,8 @@ func prefer(a, b bool) int {
 // Explicit candidate order breaks ties. A positive weight opts the priority tier into
 // weighted selection, with unspecified candidates receiving unit weight.
 func compare(l, r rank, strategy Strategy, model string) int {
-	if v := cmp.Or(prefer(l.c.Model == model, r.c.Model == model), cmp.Compare(r.affinity, l.affinity),
-		cmp.Compare(l.c.Priority, r.c.Priority), cmp.Compare(l.c.KeyPriority, r.c.KeyPriority)); v != 0 {
+	if v := cmp.Or(prefer(l.c.named(model), r.c.named(model)), cmp.Compare(r.affinity, l.affinity),
+		cmp.Compare(l.c.Priority, r.c.Priority), cmp.Compare(l.c.KeyPriority, r.c.KeyPriority), l.c.Pooled.compare(r.c.Pooled)); v != 0 {
 		return v
 	}
 	var metric int

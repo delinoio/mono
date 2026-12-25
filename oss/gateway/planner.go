@@ -30,6 +30,7 @@ type decision struct {
 	Prices    []metering.Price
 	Quotes    []metering.Quote
 	Guards    []guard.Policy
+	Choices   []choice
 }
 
 func featureNames(names []string) []string {
@@ -169,29 +170,48 @@ func configuredCandidate(ws string, sp *space, r route) routing.Candidate {
 	p := sp.Config.Providers[r.Provider]
 	k := sp.Credentials[r.Key]
 	return routing.Candidate{
-		Namespace: ws, Provider: r.Provider, Key: r.Key, Account: r.Provider + "/" + cmp.Or(k.Account, r.Key), QuotaGroup: k.QuotaGroup,
+		Namespace: ws, Provider: r.Provider, Key: r.Key, Account: routeAccount(r, k), QuotaGroup: k.QuotaGroup, Home: k.home(), Binding: resourceBinding(r, k),
 		Model: r.Model, Region: r.Region, Version: r.Version, Features: r.Features, Context: r.Context,
 		Priority: r.Priority, KeyPriority: r.KeyPriority, Weight: r.Weight, Timeout: time.Duration(r.TimeoutSeconds) * time.Second,
 		RetentionDays: r.RetentionDays, Local: p.Local || p.Mock, Mock: p.Mock, Users: k.Users, Keys: k.Keys, Models: k.Models,
 	}
 }
 
-func routeCandidate(s *state, ws string, sp *space, r route, op string, now time.Time) (routing.Candidate, metering.Price, string) {
+func routeAccount(r route, k credential) string {
+	if k.serves(r.Provider) {
+		return k.account()
+	}
+	return r.Provider + "/" + cmp.Or(k.Account, r.Key)
+}
+
+// resourceBinding separates the resources of a further provider from those of the
+// first one. No name contains a control character, so the result is unique.
+func resourceBinding(r route, k credential) string {
+	if r.Provider == k.Provider || !k.serves(r.Provider) {
+		return ""
+	}
+	return r.Provider + "\n" + k.account()
+}
+
+func routeCandidate(s *state, ws string, sp *space, r route, access keys.Access, op string, now time.Time) (routing.Candidate, metering.Price, string) {
 	p, ok := sp.Config.Providers[r.Provider]
 	k := sp.Credentials[r.Key]
 	c := configuredCandidate(ws, sp, r)
 	if !ok {
 		return c, r.Price, "provider_unavailable"
 	}
-	if p.Operations == nil && !p.Mock && op != "/v1/chat/completions" || p.Operations != nil && !slices.Contains(p.Operations, op) {
-		return c, r.Price, "unsupported:" + op
+	if reason := operationDenial(p, op); reason != "" {
+		return c, r.Price, reason
 	}
-	if p.RequiresKey && r.Key == "" || r.Key != "" && (k.Provider != r.Provider || len(k.Value.Ciphertext) == 0) {
+	if p.RequiresKey && r.Key == "" || r.Key != "" && (!k.serves(r.Provider) || len(k.Value.Ciphertext) == 0) {
 		return c, r.Price, "credential_unavailable"
 	}
-	// An external rotation may recover. Re-admit the candidate for a fresh
-	// resolution after the cooldown, never for reuse of stale plaintext.
-	if !k.Status.Verified && !k.Status.LastAttempt.IsZero() && now.Before(k.Status.LastAttempt.Add(30*time.Second)) {
+	if reason := s.ownerDenial(ws, k, access); reason != "" {
+		return c, r.Price, reason
+	}
+	// Re-admit the candidate for a fresh resolution after the wait, never for
+	// reuse of stale plaintext.
+	if k.unresolved(now) {
 		return c, r.Price, "credential_unavailable"
 	}
 	price := r.Price
@@ -271,14 +291,35 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 	alias := routing.Alias{Workspace: ws, Name: name, Strategy: a.Strategy, LocalOnly: a.LocalOnly}
 	prices := map[routeIndex]metering.Price{}
 	quotes := map[routeIndex]metering.Quote{}
-	var denied []routing.Denial
+	permitted, err := routing.Intersect(policies...)
+	if err != nil {
+		return d, err
+	}
+	permitted.LocalOnly = permitted.LocalOnly || a.LocalOnly
 	body := q.Body
 	if len(body) == 0 {
 		body = []byte("{}")
 	}
+	routes, choices, denied := s.planRoutes(ws, sp, a, access, q.Operation, now)
+	d.Choices = choices
+	admission := func(c routing.Candidate, quote metering.Quote) ledger.Candidate {
+		limits := append(slices.Clone(scopes), ledger.Scope{ID: ws + "/provider/" + c.Provider, Limits: cfg.Providers[c.Provider].Limits})
+		if c.Key != "" {
+			limits = append(limits, ledger.Scope{ID: ws + "/credential/" + c.Key, Limits: sp.Credentials[c.Key].Limits})
+		}
+		return ledger.Candidate{Account: c.Account, Scopes: limits, Cost: quote.Expected, Tokens: quote.Tokens(), UnknownPrice: !quote.Known}
+	}
+	// refusals asks the ledger with the same limits as the admission.
+	refusals := func(candidates ...ledger.Candidate) []error {
+		preview := d.Admission
+		preview.Candidates = candidates
+		return s.Ledger.Preview(preview, now)
+	}
 	var mock bool
-	for i, r := range a.Routes {
-		c, price, reason := routeCandidate(s, ws, sp, r, q.Operation, now)
+	for i, planned := range routes {
+		r := planned.route
+		c, price, reason := routeCandidate(s, ws, sp, r, access, q.Operation, now)
+		c.Pooled = planned.Pooled
 		if i == 0 {
 			mock = c.Mock
 		}
@@ -306,37 +347,57 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 			}
 		}
 		if reason != "" {
-			denial := routing.Denial{Provider: r.Provider, Key: r.Key, Model: r.Model, Reasons: []string{reason}}
+			denial := routing.Denial{Provider: r.Provider, Key: r.Key, Model: r.Model, Reasons: []string{reason}, Pool: c.Pool}
 			if reason == "quota_exhausted" {
 				// The policy check runs later only for the remaining routes.
-				p, err := routing.Intersect(policies...)
-				if err != nil {
-					return d, err
-				}
-				p.LocalOnly = p.LocalOnly || a.LocalOnly
 				sized := d.Request
 				sized.Input = quote.Input
-				denial.RetryAt = s.Routing.RetryAt(sized, c, p, now)
+				denial.RetryAt = s.Routing.RetryAt(sized, c, permitted, now)
 			}
 			denied = append(denied, denial)
 			continue
 		}
 		c.Cost, c.UnknownCost = quote.Expected, !quote.Known
+		// An alias can name an account directly and also through a pool. Only one
+		// of these routes takes part: the first one that can serve the request.
+		// The routes can have different limits and prices.
+		same := slices.IndexFunc(alias.Candidates, func(prior routing.Candidate) bool { return indexOfRoute(prior) == indexOfRoute(c) })
+		if same >= 0 {
+			prior := &alias.Candidates[same]
+			denial := s.Routing.Refusal(d.Request, *prior, permitted, now)
+			// Both routes wait for the same slot, so only a price or a budget counts.
+			refused := func(err error) bool { return err != nil && err != ledger.ErrCapacity }
+			reasons := refusals(admission(*prior, quotes[indexOfRoute(c)]), admission(c, quote))
+			if denial == nil && (!refused(reasons[0]) || refused(reasons[1])) {
+				// A rule and a session can name the model as the pool does.
+				prior.Requested = cmp.Or(prior.Requested, c.Requested)
+				continue
+			}
+			if denial != nil {
+				denied = append(denied, *denial)
+			}
+			c.Requested = cmp.Or(c.Requested, prior.Requested)
+			alias.Candidates = slices.Delete(alias.Candidates, same, same+1)
+		}
 		prices[indexOfRoute(c)] = price
 		quotes[indexOfRoute(c)] = quote
 		alias.Candidates = append(alias.Candidates, c)
 	}
 	if len(alias.Candidates) == 0 {
-		d.Plan.Denied = denied
-		d.Plan.Policy, err = routing.Intersect(policies...)
-		if err != nil {
-			return d, err
-		}
-		d.Plan.Policy.LocalOnly = d.Plan.Policy.LocalOnly || a.LocalOnly
+		d.Plan.Denied, d.Plan.Policy = denied, permitted
 		return d, routing.ErrNoRoute
 	}
+	if len(choices) > 0 {
+		var candidates []ledger.Candidate
+		for _, c := range alias.Candidates {
+			candidates = append(candidates, admission(c, quotes[indexOfRoute(c)]))
+		}
+		for i, err := range refusals(candidates...) {
+			alias.Candidates[i].Refused = err != nil
+		}
+	}
 	for _, rule := range a.Rules {
-		if slices.ContainsFunc(alias.Candidates, func(c routing.Candidate) bool { return c.Model == rule.Model }) {
+		if slices.ContainsFunc(alias.Candidates, func(c routing.Candidate) bool { return c.Model == rule.Model || c.Requested == rule.Model }) {
 			alias.Rules = append(alias.Rules, rule)
 		}
 	}
@@ -345,14 +406,11 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 	if err != nil {
 		return d, err
 	}
+	nameServing(d.Choices, d.Plan.Routes)
 	for _, c := range d.Plan.Routes {
 		qi := indexOfRoute(c)
 		quote := quotes[qi]
-		limits := append(slices.Clone(scopes), ledger.Scope{ID: ws + "/provider/" + c.Provider, Limits: cfg.Providers[c.Provider].Limits})
-		if c.Key != "" {
-			limits = append(limits, ledger.Scope{ID: ws + "/credential/" + c.Key, Limits: sp.Credentials[c.Key].Limits})
-		}
-		d.Admission.Candidates = append(d.Admission.Candidates, ledger.Candidate{Account: c.Account, Scopes: limits, Cost: quote.Expected, Tokens: quote.Tokens(), UnknownPrice: !quote.Known})
+		d.Admission.Candidates = append(d.Admission.Candidates, admission(c, quote))
 		d.Prices = append(d.Prices, prices[qi])
 		d.Quotes = append(d.Quotes, quote)
 	}
@@ -366,6 +424,8 @@ type routePreview struct {
 	Prices   []metering.Price
 	Denial   string
 	Selected int
+	// Choices explains the order of the accounts of each pool.
+	Choices []choice `json:",omitempty"`
 }
 
 type simulateInput struct {
@@ -414,7 +474,7 @@ func (g *gateway) simulate(s *state, ws, action string, raw json.RawMessage, now
 		return nil, invalid("/Model", "The model does not match the model of the request.", "")
 	}
 	d, err := plan(s, a, q, r.Header, in.IP, newID(), "", nil, now)
-	result := routePreview{Plan: d.Plan, Quotes: d.Quotes, Prices: d.Prices, Selected: -1}
+	result := routePreview{Plan: d.Plan, Quotes: d.Quotes, Prices: d.Prices, Selected: -1, Choices: d.Choices}
 	if errors.Is(err, routing.ErrNoRoute) {
 		result.Denial = "no_eligible_route"
 		return result, nil
