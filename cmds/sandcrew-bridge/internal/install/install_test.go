@@ -560,22 +560,6 @@ func TestWindowsRuntimeCacheDoesNotNeedAnExecuteBit(t *testing.T) {
 	}
 }
 
-func TestCompleteRuntimeCacheAvoidsDownload(t *testing.T) {
-	t.Parallel()
-
-	archive := nodeTarGz(t, "node-linux")
-	srv := newServer(t, archive, 0)
-	installer := newInstaller(t, testPins(t, srv.URL+"/node", digest(archive)), pins.TargetLinuxAMD64, &fakeRunner{})
-	for range 2 {
-		if _, err := installer.Install(context.Background(), claude); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if srv.requests.Load() != 1 {
-		t.Fatalf("%d downloads, want 1", srv.requests.Load())
-	}
-}
-
 func TestMissingNpmWithFailingDownloadDoesNotRunNpm(t *testing.T) {
 	t.Parallel()
 

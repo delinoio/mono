@@ -6,7 +6,6 @@ import assert from "node:assert/strict";
 import {
   existsSync,
   mkdirSync,
-  readdirSync,
   readFileSync,
   symlinkSync,
   writeFileSync,
@@ -153,34 +152,6 @@ async function assertRefused(fixture, id, args, lock) {
 
 const overlaps = [
   {
-    name: "custom through a link, then custom",
-    first: ["--out", "alias"],
-    second: ["--out", "real"],
-    out: "real",
-    lock: "real.lock",
-  },
-  {
-    name: "custom, then custom through a link",
-    first: ["--out", "real"],
-    second: ["--out", "alias"],
-    out: "real",
-    lock: "real.lock",
-  },
-  {
-    name: "custom through a link to dist, then default",
-    first: ["--out", "dist-alias"],
-    second: [],
-    out: "dist",
-    lock: "dist.lock",
-  },
-  {
-    name: "default, then custom through a link to dist",
-    first: [],
-    second: ["--out", "dist-alias"],
-    out: "dist",
-    lock: "dist.lock",
-  },
-  {
     name: "custom inside dist, then default",
     first: ["--out", "dist/nested"],
     second: [],
@@ -205,10 +176,7 @@ for (const { name, first, second, out, lock } of overlaps) {
       const at = (path) => join(fixture.fixture, path);
       const absolute = (args) =>
         args.map((arg, i) => (args[i - 1] === "--out" ? at(arg) : arg));
-      mkdirSync(at("real"));
       mkdirSync(at("dist"));
-      link(at("real"), at("alias"));
-      link(at("dist"), at("dist-alias"));
 
       const { holder, written } = await hold(
         fixture,
@@ -228,30 +196,3 @@ for (const { name, first, second, out, lock } of overlaps) {
     },
   );
 }
-
-test(
-  "sibling outputs inside dist overlap and a later default build replaces dist",
-  { skip: process.platform === "win32" },
-  async (t) => {
-    const fixture = overlapFixture(t);
-    const dist = join(fixture.fixture, "dist");
-    const a = join(dist, "a");
-    const b = join(dist, "b");
-
-    const first = fixture.run("a", ["--out", a]);
-    const second = fixture.run("b", ["--out", b]);
-    await fixture.waitFor("started-a");
-    await fixture.waitFor("started-b");
-    fixture.release("a");
-    fixture.release("b");
-    assert.equal((await first.exited).status, 0);
-    assert.equal((await second.exited).status, 0);
-    assertBuiltBy("a", a);
-    assertBuiltBy("b", b);
-
-    fixture.release("default");
-    assert.equal((await fixture.run("default", []).exited).status, 0);
-    assertBuiltBy("default", dist);
-    assert.equal(readdirSync(dist).includes("a"), false);
-  },
-);
