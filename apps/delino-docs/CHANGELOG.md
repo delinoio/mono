@@ -1,5 +1,19 @@
 # @apps/delino-docs
 
+## 0.1.2
+
+### Patch Changes
+
+- b5d82cd: Expose documentation search results to assistive technology as the listbox that the search box announces. Each result is an option, and the current result is marked as selected. Tab now skips the results. Use ArrowUp, ArrowDown and Enter to open one, or use a pointer.
+- c1abb1f: Keep the appearance button usable when the browser cannot save the preference: it still switches both ways and reports the appearance of the page.
+- 4239970: Keep the URL fragment, together with the query, when switching the documentation or site language.
+- de032a4: Keep the selected language in the links of home feature cards. A feature card that links to the sibling site now opens the same-language home page in the browser and in the page Markdown and `llms-full.txt`. Explicit language URLs, relative URLs, other origins and unlinked cards are unchanged.
+- 0ddb76f: Keep keyboard activation of the medium navigation button working after a canceled touch.
+- dfdf8c0: Keep the medium navigation popup open when a link opens another tab or window.
+- a7910f6: Keep link navigation, such as a language switch, working when the query has a literal `%`.
+- 365a34f: Return keyboard focus to the small navigation button when a link to the current page closes the menu.
+- 79fa30a: Publish the description of each language in the HTML and Open Graph metadata of its home and 404 pages. Translated pages previously carried the English site description.
+
 ## 0.1.1
 
 ### Patch Changes

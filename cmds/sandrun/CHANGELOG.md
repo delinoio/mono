@@ -1,5 +1,49 @@
 # sandrun-cli
 
+## 0.0.3
+
+### Patch Changes
+
+- 78c5193: Stop a blocked standard error write of the lost-output warning from keeping `sandrun session exec` and `sandrun session attach` running after one interrupt, and omit the interrupt diagnostic when standard error was abandoned.
+- 7414166: Do not look up a token or open a queue watch stream after the caller deadline, also when a reconnect backoff crosses it.
+- 9fe7849: Discard a credential rotation read that returns after the caller deadline.
+- b3cc3a7: Escape control characters in structured log messages, keys and values on standard error, so a configured value with a line break no longer splits a startup log record.
+- 4d8e8dd: Escape control characters and other nonprintable text in the warning that `sandrun org delete` and `sandrun member leave` print when they cannot clear the saved organization. The warning now starts with `warning:`, like the other CLI warnings.
+- 45945f9: Print the saved-organization cleanup warning in the standard warning format, so it stays one escaped line and follows the color mode.
+- b28ff20: Finish a sync retry when a path that an earlier failed sync turned from a file into a directory was then removed locally. Sync no longer fails on every attempt with "Is a directory".
+- 819bb6a: Keep guest files below a skipped repository during sync on macOS and Windows guests, even when the guest path spells the repository directory with a different case.
+- 83a5644: Do not let a concurrent `sandrun org use` save an organization again after `sandrun org delete` or `sandrun member leave` removed it. The older command now exits with an error.
+- 25c18f5: Keep sync from deleting files through a symbolic link on Linux and macOS guests. When a parent directory of a removed file became a symbolic link in the guest, sync now keeps the file, reports a warning and does not count it as deleted.
+- 564d607: A `sandrun` wait for a dev session now reports the cancellation or deadline of the caller, not a temporary server error, when the caller ends the wait while that error is handled.
+- c5669a6: The MCP `exec` and `exec_output` tools now return `deadline_exceeded` when an earlier caller deadline ends before the result completes.
+- af3aeff: An MCP tool of `sandrun mcp` now returns `deadline_exceeded`, not `unauthenticated`, when the deadline ends during credential setup before the call's context reports it.
+- 9e92315: Keep the sync lock, and warn, when a sync cannot confirm its rewrite of the created-file record, so that a late write cannot replace the record of a newer sync.
+- 42289d9: A positive `wait_session` of `sandrun mcp` now advertises its timeout to the server rounded up, so the server cannot end a lookup before the tool deadline. A server deadline error before that deadline, also in the last millisecond, now returns as an error instead of the last session state.
+- 474231f: Keep Windows sync changes inside the workspace. Sync ignores invalid Windows paths in the guest manifest and stops on such paths in the pending update list or the created-file record.
+- 4d2e233: Keep the recovery record of Windows sync when the guest cannot inspect a file or its parent.
+- 4c29643: Omit an inherited JSON default from the help of `sandrun mcp`.
+- 2179eb8: On Windows, when both the replacement of a file and the removal of its temporary file fail, the error message no longer shows the path of the temporary file.
+- 11ebe3b: Reject an explicitly empty `--credentials-file` on `sandrun integration create` and an explicitly empty `--api-key-file` on `sandrun ownsand link` with a usage error, instead of reading standard input.
+- cb4a313: Treat a stored credential record with no values as no stored credential in `sandrun mcp`, so an unknown `transfer_status` returns the sign-in guidance instead of `not_found`.
+- c149d71: Reject an explicitly empty `--org` with a usage error instead of falling back to `SANDRUN_ORG` or the saved organization.
+- 505894f: Reject directory downloads in which a later entry resolves to the same local name as a hard link to a symbolic link, instead of silently replacing that link.
+- 9c8f3fc: Reject an unsupported `--output` value even when a later occurrence is valid, so help and version no longer succeed after an earlier invalid value.
+- 610ed55: Fail a cleartext request of the default SandRun client at once when the proxy settings select a proxy, so the client never sends HTTP/1.1 for an `http://` origin.
+- 78ffaac: Reject an attached value on the help flag of `sandrun help` and `sandrun version` with a usage error, instead of printing help.
+- aad8958: Release the sync lock when a sync fails before it sends the final chunk of its manifest, pending update list or created-file record, so that the next sync does not need `force`.
+- e23ce54: Exit with status 1 when `sandrun github install-url` cannot write the browser sign-in instruction or the expiry to standard error in text mode.
+- 6e726a5: `sandrun org use` now reports the organization it saved as the default. When `SANDRUN_ORG` selects a different organization, it also names the organization that commands without `--org` use.
+- c5267b6: An interrupt during the sign-in token lookup of `sandrun session exec` now reports that the command did not start, instead of suggesting `sandrun session attach` for an exec that was never sent. The exit status stays 130.
+- 4b2e366: Report an existing guest path that is neither a file nor a directory, such as a FIFO, as an unsupported file type in a download on Linux and macOS guests, not as a missing path.
+- 4364eec: Make the MCP `transfer_status` tool report a canceled or expired caller instead of the stored error of a failed transfer. A later poll still returns the stored error.
+- 563b808: Wait up to 10 seconds at a graceful `sandrun mcp` shutdown for a refreshed Logto credential that is still being stored, so a rotation that the issuer already accepted is no longer lost when the credential store is briefly locked.
+- 26606b0: Show the required operands of every command in its help and usage errors.
+- 2915bf7: State in the `sandrun profile update` help for `--template` that Windows guest profiles cannot currently be saved, even with a template.
+- 00e59a1: `sandrun mcp` no longer continues to send a large response after it abandons the blocked write. If the client reads again before the process exits, only the part that was already being written can still arrive.
+- 4312e80: `wait_session` and the other session waits no longer send a new status lookup after the wait deadline has passed, and they end by that deadline.
+- 7554066: Windows sync now creates directory links for a chain of symbolic links to a directory. It reports and retries a link whose chain has a link that the guest could not create.
+- 83a5644: Print the cleanup warning when `sandrun org delete` or `sandrun member leave` succeeds but the saved organization settings cannot be read or parsed.
+
 ## 0.0.2
 
 ### Patch Changes

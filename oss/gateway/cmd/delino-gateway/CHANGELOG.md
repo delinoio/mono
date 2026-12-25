@@ -1,5 +1,34 @@
 # delino-gateway
 
+## 0.2.1
+
+### Patch Changes
+
+- 6d992ed: Keep `config.preview`, `config.apply`, `config.rollback` and backups working for workspaces that have guard patterns with URLs, or aliases, providers, customers or credentials with names such as `token`.
+- 00a5845: Accept the documented native Gemini `embedContent` body `model` field and the `countTokens` `generateContentRequest` envelope. The nested model must be `models/ALIAS` and is rewritten to the resolved model, and guard policies and cost estimates cover the wrapped content.
+- 48eb422: Back up and restore workspaces whose usage records hold tag, customer or run values that look like secrets, such as a URL with a query or a tag named `token`.
+- 5beb016: Show the recorded token counts in the console Usage breakdown before filters are applied, instead of zero.
+- 0638872: Count a key rotation with an unconfirmed delivery as scheduled on the Virtual keys page, in the Scheduled rotations total, the row badge and the next rotation time.
+- f5632cb: Fetch model indexes from providers registered with a plain HTTP `localhost` base URL, so `model.sync` and health probes succeed and unhealthy routes recover.
+- 3a662a9: Return the canonical preset from `catalog.search` when the query is an alias name such as `together-ai`, `fireworks-ai`, `vertex-ai` or `litellm-proxy`.
+- 61925b9: Let requests in progress finish during shutdown. After SIGTERM or SIGINT, `delino-gateway serve` refuses new connections and waits up to 15 seconds, so that healthy requests and streams settle instead of becoming uncertain. Queued requests answer 503. If work remains after the window, the gateway records it as uncertain and exits with status 1.
+- 5d429af: Group the console Usage breakdown by customer and run before filters are applied, instead of listing model groups under those labels.
+- b6d6ba0: Keep the request and agent run detail panels on the latest selection when replies arrive out of order, and update them after the page refreshes, for example after **Stop run** or **Settle charge**.
+- 502fe4a: Keep the alias settings that the console form does not show, such as local-only, strategy, routing rules and route weights, when you edit an alias.
+- d6ac739: Mark an alias that failed in a Playground comparison as failed on its card, with the response status and error code.
+- 38dde24: Name a stale service with an open incident in the console Active incidents tile instead of showing "All clear".
+- 77076a1: Print the help or the version when `-h`, `--help` or `--version` follows a command. `delino-gateway rpc --help`, `login --help`, `bootstrap --help` and the cloud commands previously ran the command with the flag name as an operand.
+- 88e7b5d: Show stale and unknown services as such in the Overview workspace health card instead of reporting all models healthy.
+- 12cf6cc: Route chat completions, responses, embeddings, messages and speech calls without a model through the workspace `DefaultAlias` instead of rejecting them.
+- 59fdbb3: Show every content and tool guard rule that applies on the Policies page of the console, for the workspace and for each virtual key. The page no longer renders guard rule patterns.
+- 80473bb: Show the real scope, kind, threshold, budget period and spend of each entry in the console Budget alerts list.
+- 7b29d5d: Show the complete workspace configuration in the console YAML card, so previewing it without edits reports no changes.
+- 0e3376c: Show the configured queue depth and deadline on the Policies page instead of `Default`.
+- 9d2f04d: Show a virtual key with an empty model or provider list as granting nothing on the Virtual keys page, instead of as All aliases.
+- 76f8ec8: Show the key cooldown on the Configuration page in seconds instead of nanoseconds.
+- 2ecdce5: Show the reported tool calls of an agent run in the run trace on the Agent runs page, with the outcome, blocking rule, duration and reporting run of each call.
+- 2eb92f0: Head the dialog of a confirmed restore or rollback "Result" instead of the preview title.
+
 ## 0.2.0
 
 ### Minor Changes

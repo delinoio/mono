@@ -1,5 +1,81 @@
 # @apps/delino-accounts
 
+## 0.2.1
+
+### Patch Changes
+
+- 6515c3c: Do not send a top-up retry whose access-token refresh ends after the retry window, so a late retry cannot start a second charge.
+- 4d04393: Show an error notice with a retry on the billing account Overview when the linked organization preview fails to load.
+- 9aabf83: Read the subscription again when starting it reports that one already exists, so the stale Start subscription and Continue checkout actions disappear.
+- 956accc: Assert that the Overview tab is selected before the held removal response is released in the Accounts removal e2e tests, so the tests fail when the tab transition does not happen.
+- af28a0f: Show subscription credit that the payment posts after the subscription becomes active. The overview reads the balance for two minutes after the activation.
+- c0419d0: Keep a billing list readable when a page has no rows but the list continues.
+- d70407b: Keep the session and offer a retry when the identity provider answers a token
+  refresh with a JSON 429 or 5xx response. Before, the console asked the user to
+  sign in again.
+- 13f87b3: Show the sign-in recovery on `/callback` when the stored Logto sign-in session is an empty string, and clear the pending invitation token. The callback previously treated it as no sign-in in progress and continued to billing.
+- 4be814c: Translate the visible validation errors of the Create billing account, Invite member and Top up dialogs again when the selected language catalog finishes loading.
+- 7123c92: Keep the session and offer a retry when the identity provider answers a token
+  refresh with HTTP 408. Before, Accounts asked the user to sign in again.
+- ca13a5d: Show the saved name, alert threshold and automatic top-up settings, not an unsaved draft, when a live refresh changes the caller to a viewer. The draft stays in state, so it returns if the caller regains the owner or admin role.
+- ec8ce8d: Validate the Paddle client-side token format during the build: `PUBLIC_PADDLE_CLIENT_TOKEN` must be `test_` (sandbox) or `live_` (production) followed by 27 ASCII letters or digits.
+- Updated dependencies [803b324]
+- Updated dependencies [4295825]
+- Updated dependencies [ff36b53]
+- Updated dependencies [8104671]
+- Updated dependencies [b966cba]
+- Updated dependencies [0fc7b05]
+- Updated dependencies [8fb89e6]
+- Updated dependencies [4a0e3ee]
+- Updated dependencies [ef9f7e9]
+- Updated dependencies [bbac424]
+- Updated dependencies [1dc9c1f]
+- Updated dependencies [eebcd71]
+- Updated dependencies [8e291da]
+- Updated dependencies [7b666b0]
+- Updated dependencies [81a5af6]
+- Updated dependencies [eccaed2]
+- Updated dependencies [ef53dc7]
+- Updated dependencies [2840c38]
+- Updated dependencies [7d8c30c]
+- Updated dependencies [dc4ffe7]
+- Updated dependencies [ae1a0a4]
+- Updated dependencies [eebcd71]
+- Updated dependencies [bf3a385]
+- Updated dependencies [3f99754]
+- Updated dependencies [33b9567]
+- Updated dependencies [1196e1b]
+- Updated dependencies [ab1741b]
+- Updated dependencies [0869d1c]
+- Updated dependencies [a825667]
+- Updated dependencies [93a660a]
+- Updated dependencies [cbd412f]
+- Updated dependencies [cbd412f]
+- Updated dependencies [49558bf]
+- Updated dependencies [a171b4f]
+- Updated dependencies [497093e]
+- Updated dependencies [5acaaed]
+- Updated dependencies [d353370]
+- Updated dependencies [8ea7e99]
+- Updated dependencies [de2fdf7]
+- Updated dependencies [0d1e364]
+- Updated dependencies [967ce1f]
+- Updated dependencies [4985a07]
+- Updated dependencies [5c24a31]
+- Updated dependencies [5c24a31]
+- Updated dependencies [ae1a0a4]
+- Updated dependencies [ed0cdf7]
+- Updated dependencies [b97298f]
+- Updated dependencies [760806a]
+- Updated dependencies [1f28367]
+- Updated dependencies [9ccfe1f]
+- Updated dependencies [8260c0c]
+- Updated dependencies [fa4e462]
+- Updated dependencies [fbefee0]
+  - delino-i18n@0.1.2
+  - @delino/accounts-protos@0.0.3
+  - delino-ui@0.0.3
+
 ## 0.2.0
 
 ### Minor Changes

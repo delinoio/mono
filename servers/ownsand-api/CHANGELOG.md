@@ -1,5 +1,61 @@
 # @servers/ownsand-api
 
+## 0.3.0
+
+### Minor Changes
+
+- ea7382b: Add `Device.limits_revision`, an ordering token that the control plane increments when it changes the device limits, so the console keeps newer limits that a read observed when a delayed save response arrives.
+
+### Patch Changes
+
+- d96a383: Bound the wait for background workers during shutdown. A worker that does not stop, for example one blocked on a log output that takes no data, no longer holds back the HTTP drain: after 15 seconds `ownsand-api` logs `worker_stop_timeout`, continues the shutdown and exits with status 1.
+- 027964a: Stop a usage report pass that began before a lease handover from sending batches in the new lease period, and check the lease again after 10 seconds when the instance loses it during a report.
+- 3c79b8a: Check the remaining logical disk capacity of a device without adding the stored allocation to the requested disk. Before, a sum beyond the signed 64-bit range wrapped negative, and the scheduler could place a sandbox on a device whose disk capacity was already held. Such a request now gets the transient `unavailable` result.
+- 2d6b2a6: Return `unavailable` and log the upstream failure when a gateway refuses a repeated billing link with an HTTP error that carries no Accounts RPC status. An explicit Accounts rejection keeps its status.
+- 65f4bfc: Close agent channels on lease loss before writing the `lease_lost` warning, so a blocked log output does not keep agents connected to the former lease holder.
+- 370c2e4: Describe the usage outbox depth and report lag metrics by the supported-meter rows that lack a local acknowledgement.
+- de84590: Return `unavailable` from `PauseSandbox` and `ResumeSandbox` when the agent confirmation is delivered after the confirmation deadline.
+- aa2a87c: Do not count a relay stream rotation as a Class A call when the caller cancels while the server closes the stream and no final event was sent.
+- 000aa68: Group HTTP server error reports from scoped IPv6 clients (for example `[fe80::1%eth0]:51234`) into one issue by replacing the address and port with `<addr>` in the grouping key.
+- 9af88c1: Keep the configuration as the first message of an agent channel when a device removal arrives during the initial configuration send. The clean-up command and the close now follow the configuration, and a failed configuration closes the channel without a clean-up command.
+- 0106365: Keep every log attribute in error reports, with the value that the log shows. Attributes whose names contain a dot no longer overwrite grouped attributes (the report key now writes such a dot as `\.` and a backslash as `\\`), durations, times, lists and objects keep their JSON form, and a value such as NaN no longer removes all attributes from the report.
+- 8a981ab: Keep the device memory allocation queries readable when active legacy reservations together exceed the largest signed 64-bit value. `GetDevice`, `ListDevices`, device limit updates and sandbox placement now report that maximum instead of failing with a numeric overflow, and placement treats the affected device as having no remaining memory.
+- bf3256e: Keep the export owner device when an earlier release retries a snapshot export on the same imported copy. Before, the retry could remove the owner when the original device was gone, and the copy could not get upload URLs.
+- 8e74fd0: Keep a snapshot and its templates when its original device reconnects without it but another device holds a registered imported copy. The server detaches the missing original instead of deleting the snapshot. An export attempt that ran on the missing original fails, so you can retry it on the other device.
+- e26b86f: Keep server telemetry shutdown bounded when standard output stops taking data. A failed shutdown now waits for its `telemetry_shutdown_failed` record only until the shutdown deadline, plus at most 100 milliseconds, instead of waiting for as long as the write is blocked.
+- 72943d4: Keep the record of an undispatched caller pause when an invalid agent result settles nothing, so that billing keeps its pause ownership and can resume the sandbox after recovery.
+- 89e7639: Make `RevokeInvitation` lock the caller's membership and read the caller's role again before it revokes an invitation. A removal or demotion of the caller that commits first now rejects the revocation with `not_found` or `permission_denied` and leaves the invitation and its audit events unchanged.
+- ee66618: Log `billing_unlink_retry_load_failed` when a retry batch cannot load the due billing unlinks, instead of discarding the error.
+- 965197a: Log `attempts: 0` in the `organization_mutation_commit_recovery` record when PostgreSQL rejected the COMMIT of a DeleteOrganization or TransferOwnership transaction, so that a consumer can tell zero audit reads from a missing value.
+- e1fb99f: `AuthorizeRelay` no longer returns a relay grant of a replaced agent channel. A retry after a channel replacement gets a new grant on the current channel, or fails with `unavailable`.
+- 198795a: Report an organization create as successful when it committed, even if the owner deleted the organization before the lost `COMMIT` reply was resolved.
+- bbde27d: Record the `ownsand_data_path_signaling` counter for each successful `OpenSession` (`PEER_TO_PEER`) and `AuthorizeRelay` (`RELAY`) call, labeled by RPC and `DataPathTransport`, so operators can compare the signaling transports in metrics as well as in logs.
+- 13f2071: Record an error report delivery that ends with any non-2xx response, and give a
+  delivery that gets no response the `transport` error class.
+- c3ca470: Stop at startup when `OTEL_RESOURCE_ATTRIBUTES` has an empty attribute key or a value that is not valid UTF-8 after percent decoding. Before, the server started and silently lost the entry or the resource metadata series.
+- 8fdfeef: Return `unavailable` from OpenSession when the agent channel closed before the server accepted the signaling answer, instead of returning a session for a closed channel.
+- 491ff5e: Relay `ReadFile` and `WriteFile` requests that do not fit in one relay frame, for example because of a very long path, now fail at once with `invalid_argument` instead of `deadline_exceeded` at the request deadline.
+- 458cee5: Reject ordinary processing instructions before the R2 listing root element.
+- 05610d7: Reject a configured browser origin that has an IPv6 address without brackets (for example `https://2001:db8::1:8443`), even with `GODEBUG=urlstrictcolons=0`, instead of reading the last group as a port. Write the address in brackets.
+- f190cf0: Keep the result of a completed audit lookup when OwnSand reconciles an organization deletion or ownership transfer whose COMMIT outcome is unknown. A failure that ends the read-only recovery transaction no longer turns a committed mutation into an internal error that skips its device removal notifications and immediate billing unlink, and it no longer hides a rolled back mutation behind an unresolved outcome.
+- 556cdc3: Retire a pending usage flush batch that reaches the flush receipt retention (minus a 1-hour safety margin) with a `billing_usage_flush_batch_expired` error log instead of applying it again, so a committed batch whose acknowledgement was lost and whose receipt the janitor deleted is never counted twice.
+- 24d51ea: Retire the marker of an automatic billing resume that the agent queue rejected when the immediate marker clear also fails. The next eligible pass on the same instance clears exactly that command ID and sends one fresh resume, also for an agent without resume fence support.
+- a86a856: Delete a detached snapshot, and the templates that reference it, when failed export verification removes its last backing. A snapshot with a registered copy stays. A snapshot also stays while a sandbox is being created from it, and it is deleted afterwards if no copy results. Records that an earlier release left without any backing are deleted on the first verifier pass after the deployment.
+- 0ddee1d: Retry the settlement of an automatic resume result after a transient database error, so that a result that the agent sends once does not leave the resume pending.
+- 24a69db: Return no deadline error when server telemetry shuts down again after the error
+  reports were sent. A repeated or overlapping shutdown with time left no longer
+  writes a `telemetry_shutdown_failed` record with the `deadline_exceeded` class
+  for them.
+- c801111: Judge a relay acceptance or terminal reply by the time the connection received the frame, not the time that connection bookkeeping finished. Before, a reply that arrived before the acceptance deadline could end `Exec`, `AttachExec` or `ReadFile` with `unavailable` when the bookkeeping lock delayed its processing past the deadline. A reply received at or after the deadline still expires.
+- 854b769: Keep STUN serving when packet information is unavailable and the log sink is stalled. The `stun_pktinfo_unavailable` warning no longer delays the fallback path or keeps the process from shutting down.
+- 198795a: An organization create that fails before `COMMIT`, for example on a lost database connection, returns its error without a commit-outcome lookup or a misleading recovery log.
+- 5cef4f3: Stamp the device removal tombstone after the wait for the control event delivery lock, so that a removal or an organization deletion that waits for the lock at commit no longer shortens the 1-year tombstone retention.
+- 665942a: Stop error reports when server telemetry shuts down. A shutdown that reaches its deadline or is canceled now cancels the report request in flight and sends no other report, and loggers that the server created earlier no longer submit reports after the shutdown starts.
+- 7be5e64: Stop continuous profiling once when server telemetry shuts down more than one time. A repeated shutdown no longer waits for its whole deadline on the stopped profiler or leaves a goroutine behind, and overlapping shutdown calls no longer crash the server.
+- 3b84e99: End the usage report pass when the retry time of a report rejected for the balance lower bound cannot be saved, instead of sending the same report again in that pass.
+- bc6b154: Return the same status in the response and in the `relay_rpc` and `rpc` log records when a relay call ends before its handler runs and the call deadline passes while the request gate closes the stream, because the gate now decides the cancellation status once, before it claims the call.
+- f33dc60: Verify the exports that a verifier pass already claimed when a later claim chunk finds the lease ended, instead of delaying them to a later pass.
+
 ## 0.2.0
 
 ### Minor Changes

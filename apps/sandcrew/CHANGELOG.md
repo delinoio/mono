@@ -1,5 +1,93 @@
 # @apps/sandcrew
 
+## 0.1.1
+
+### Patch Changes
+
+- f185d1d: Clarify the paused-session retention notice in every language. It now says that SandCrew deletes the sandbox at the deadline unless the session resumes, and that the session then ends while its owner can still read the transcript.
+- e7ecc41: Keep following the end of the chat transcript when a delayed Markdown image grows the content, and keep the position of a reader who scrolled away.
+- b169996: Stop showing "Line endings changed" on a large tool diff only because a line moved. A line that stays in place and switches between LF and CRLF still shows the notice.
+- 2c2cd4c: Keep the Show more retry of the session list when the tab regains focus or a resumed live stream reloads the list.
+- 27e4519: Keep footnotes with look-alike labels from linking to each other in console messages.
+- 3f99754: Keep the latest selected notification language when the preference writes of two tabs overlap, also when both selections get the same generation.
+- 8b35530: Keep a message draft that is entered while an earlier send is pending, even when it repeats the sent text. A successful send now clears the message field only if it was not edited after sending.
+- a21771a: After a notification click fails to open a chat in one console tab, try the tab that answered next.
+- 530863f: Keep the Show more and refresh retry in the session list when a live update changes a loaded session.
+- d70407b: Keep the session and offer a retry when the identity provider answers a token
+  refresh with a JSON 429 or 5xx response. Before, the console asked the user to
+  sign in again.
+- 6ab08ef: Keep the focus and the scroll position of a user who reads the transcript when a live session ends. The restart form takes focus only when the session is opened already ended or when the composer that held the focus is removed.
+- d57101f: Update the notification opt-in and blocked notice in User Settings when the user changes the browser notification permission while the page is open.
+- 1b021b6: Reject a locale registry that omits its source language when Rsbuild builds or serves the push worker, so the worker cannot ship without its fallback notification catalog.
+- 2845943: Reject an unspecified or unknown vendor in the mock `GetAgentOptions` with `invalid_argument`, like the control plane. A supported vendor still returns its advertised options, or empty lists when it advertised none.
+- 20976c5: Show the line-ending notice in the tool diff of a large edit when a repeated block of lines shifts by one row and one of its matching lines switches between LF and CRLF.
+- 4c203c4: Show a settings read error with a retry, instead of crashing, when an Organization Settings reply has no settings.
+- 63a02f3: Send a `client_request_id` with a new session and with a restart from a transcript, and keep it when you retry the same request, so that the service can recognize the retry.
+- 3b0dec7: In the mock API, finish a pause before the automatic resume for a message or permission answer that arrives while the session is pausing.
+- 2f9f505: Show a load error with a retry when the stored transcript history cursor stops advancing, instead of treating the partial history as complete.
+- 5dcec5c: Show a loading status instead of a blank page while the console restores the sign-in session.
+- 9953f30: Keep the organization side navigation below the top bar when the bar wraps onto a second row.
+- b3caf57: Show the localized unknown label for an input rejection reason that the console does not know or that is unspecified.
+- 0b10858: Seed a session in each of the ten session states in the SandCrew mock owner organization.
+- 99ca199: Seed the `agent_ready`, `input_rejected` and `agent_exited` events in the mock transcript of the active session, so that it holds every transcript event kind that the console supports.
+- a61fcc8: Show the sign-in recovery page on the callback when the browser denies reading the Logto sign-in session from session storage, instead of replacing the callback address with the organization picker.
+- e630c24: Show the unknown label for a permission response with an unspecified or unknown outcome.
+- Updated dependencies [803b324]
+- Updated dependencies [8104671]
+- Updated dependencies [b966cba]
+- Updated dependencies [0fc7b05]
+- Updated dependencies [8fb89e6]
+- Updated dependencies [4a0e3ee]
+- Updated dependencies [ef9f7e9]
+- Updated dependencies [bbac424]
+- Updated dependencies [1dc9c1f]
+- Updated dependencies [eebcd71]
+- Updated dependencies [8e291da]
+- Updated dependencies [7b666b0]
+- Updated dependencies [81a5af6]
+- Updated dependencies [eccaed2]
+- Updated dependencies [ef53dc7]
+- Updated dependencies [2840c38]
+- Updated dependencies [7d8c30c]
+- Updated dependencies [dc4ffe7]
+- Updated dependencies [ae1a0a4]
+- Updated dependencies [eebcd71]
+- Updated dependencies [bf3a385]
+- Updated dependencies [3f99754]
+- Updated dependencies [33b9567]
+- Updated dependencies [1196e1b]
+- Updated dependencies [ab1741b]
+- Updated dependencies [0869d1c]
+- Updated dependencies [a825667]
+- Updated dependencies [93a660a]
+- Updated dependencies [cbd412f]
+- Updated dependencies [cbd412f]
+- Updated dependencies [49558bf]
+- Updated dependencies [a171b4f]
+- Updated dependencies [497093e]
+- Updated dependencies [5acaaed]
+- Updated dependencies [d353370]
+- Updated dependencies [8ea7e99]
+- Updated dependencies [de2fdf7]
+- Updated dependencies [0d1e364]
+- Updated dependencies [967ce1f]
+- Updated dependencies [4985a07]
+- Updated dependencies [5c24a31]
+- Updated dependencies [5c24a31]
+- Updated dependencies [ae1a0a4]
+- Updated dependencies [ed0cdf7]
+- Updated dependencies [b97298f]
+- Updated dependencies [760806a]
+- Updated dependencies [63a02f3]
+- Updated dependencies [1f28367]
+- Updated dependencies [9ccfe1f]
+- Updated dependencies [8260c0c]
+- Updated dependencies [fa4e462]
+- Updated dependencies [fbefee0]
+  - delino-i18n@0.1.2
+  - delino-ui@0.0.3
+  - @delino/sandcrew-protos@0.0.2
+
 ## 0.1.0
 
 ### Minor Changes

@@ -1,5 +1,103 @@
 # @apps/sandrun
 
+## 0.2.1
+
+### Patch Changes
+
+- f8fc959: Let an admin change their own role in the SandRun console mock, as the control plane does.
+- 1207951: Show an API key as revoked as soon as SandRun confirms the revocation, even while the key list refresh is pending or fails.
+- 3269792: Show a deleted dev session as ended immediately after Delete succeeds, even when the list refresh is delayed or fails.
+- a52078b: Clear the idle TTL error in the runner profile form as soon as you correct only the maximum TTL and the idle TTL is at most the maximum TTL. Before, the error stayed until the next save.
+- 3225a36: Keep a failed access token refresh retryable when the identity provider answers with a structured HTTP 429 or 5xx response. The consoles no longer show the ended-session notice for a temporary outage. A rejected refresh token (`invalid_grant`, HTTP 400 or 401) and a missing refresh token still end the session.
+- ff3cb33: Keep mock runner profile pagination stable after a returned profile is deleted by resuming after the last returned profile ID.
+- 8e9d4bb: Keep the Dev Sessions error and timestamp of a filter that holds no matching active row after a work mutation, and keep the end reason unspecified when a deleted runner had already ended on its own.
+- 2ef8707: Keep every request reachable when a request ends while you load more of a list that has open and ended requests.
+- e5115c2: Keep the saved dev session limit when an organization read that started before the save is written to the cache after it.
+- d70407b: Keep the session and offer a retry when the identity provider answers a token
+  refresh with a JSON 429 or 5xx response. Before, the console asked the user to
+  sign in again.
+- 4d6adf6: Reject Cursor pool names of more than 200 Unicode code points in the SandRun console mock, as the SandRun API does.
+- 07a4010: Show the dev session limit save and clear notice in the language that is active when the update completes, also after the user left the Settings page and changed the language while the update was pending.
+- a3cbbfb: Name runner profiles "运行器配置" in the three Simplified Chinese messages that said "配置文件": the deleted-profile request end reason, the Windows guest OS form error and the Windows unsupported profile notice.
+- a0c8848: Show the invalid OwnSand link banner on Runners as soon as its capacity request finds a rejected API key.
+- 9dcc79c: Refresh the organization's cached audit events after an ownership transfer, so Audit shows the transfer at once.
+- 701220f: The console mock now rejects a malformed active-runner page token with `invalid_argument` instead of returning a successful page.
+- df9a2c9: The console mock now rejects a malformed `whsec_` Codex webhook secret with `invalid_argument` on integration creation and credential replacement, as the control plane does.
+- dcfb803: Reject blank Cursor pool names and Cursor pool names with C0 or C1 control characters in the SandRun console mock, as the SandRun API does.
+- cae2d9e: In the mock API, report the Windows guest OS rejection before every other runner profile error on create and update, as the control plane does.
+- 6be68cb: Cap the workspace path of a macOS dev session profile at 959 UTF-8 bytes on create and update, so the sync files next to the workspace fit the 1,024-byte pathname limit of the macOS guest. The console form and mock report the same limit. Linux and Windows keep 1,024 bytes, and an administrator can replace a saved over-limit macOS path in one update.
+- cb0be5a: Reset the cached Requests, Runners and Dev Sessions lists of the organization and API transport after a successful leave, also when the response arrives after the user opened another organization. Rejoining no longer shows the work that the leave canceled.
+- d5eca7a: Return keyboard focus to the opener after the runner profile and agent integration forms close, or to the page heading when the opener is gone.
+- eb290cc: Disable the fields of a dialog form while its request is pending, so an edit made after the submit is no longer dropped when the request succeeds and closes the form.
+- c6a2679: Keep a newer invitation link that the user opens while the console is still starting.
+- b6fd024: Keep the invitation list read of another organization in progress when a role change, member removal or leave finishes after the user opened that organization. The write now refreshes only the invitation list of its own organization.
+- b127792: Keep the runner profile lists of other organizations loading when a profile create, edit or delete completes. Only the lists of the organization and API transport that submitted the change restart.
+- 672b8b2: Show the new audit events after a request cancellation, a runner or dev session deletion, a member role change or removal, and an invitation creation or revocation. Audit could keep the events from before the write for the 10-second stale time.
+- 5d72ab7: Show the localized unknown label for states, end reasons and other enum values from a newer API, instead of a blank label.
+- e0cb986: Record the canonical organization ID as the target of organization settings audit events in the mock API, whichever UUID hex case the request used.
+- Updated dependencies [803b324]
+- Updated dependencies [8104671]
+- Updated dependencies [b966cba]
+- Updated dependencies [0fc7b05]
+- Updated dependencies [8fb89e6]
+- Updated dependencies [4a0e3ee]
+- Updated dependencies [ef9f7e9]
+- Updated dependencies [bbac424]
+- Updated dependencies [1dc9c1f]
+- Updated dependencies [eebcd71]
+- Updated dependencies [c1896b7]
+- Updated dependencies [8e291da]
+- Updated dependencies [7b666b0]
+- Updated dependencies [81a5af6]
+- Updated dependencies [eccaed2]
+- Updated dependencies [5b98856]
+- Updated dependencies [ef53dc7]
+- Updated dependencies [2840c38]
+- Updated dependencies [7d8c30c]
+- Updated dependencies [dc4ffe7]
+- Updated dependencies [ae1a0a4]
+- Updated dependencies [eebcd71]
+- Updated dependencies [bf3a385]
+- Updated dependencies [3f99754]
+- Updated dependencies [33b9567]
+- Updated dependencies [1196e1b]
+- Updated dependencies [ab1741b]
+- Updated dependencies [0869d1c]
+- Updated dependencies [d44fd2b]
+- Updated dependencies [a825667]
+- Updated dependencies [93a660a]
+- Updated dependencies [cbd412f]
+- Updated dependencies [cbd412f]
+- Updated dependencies [49558bf]
+- Updated dependencies [a171b4f]
+- Updated dependencies [497093e]
+- Updated dependencies [5acaaed]
+- Updated dependencies [d353370]
+- Updated dependencies [8ea7e99]
+- Updated dependencies [de2fdf7]
+- Updated dependencies [0d1e364]
+- Updated dependencies [2c1cc1a]
+- Updated dependencies [967ce1f]
+- Updated dependencies [4985a07]
+- Updated dependencies [5c24a31]
+- Updated dependencies [5c24a31]
+- Updated dependencies [ae1a0a4]
+- Updated dependencies [98b1a94]
+- Updated dependencies [ed0cdf7]
+- Updated dependencies [b97298f]
+- Updated dependencies [760806a]
+- Updated dependencies [1f28367]
+- Updated dependencies [9ccfe1f]
+- Updated dependencies [8260c0c]
+- Updated dependencies [27e1756]
+- Updated dependencies [fa4e462]
+- Updated dependencies [fbefee0]
+- Updated dependencies [54f357d]
+  - delino-i18n@0.1.2
+  - delino-ui@0.0.3
+  - @delino/sandrun-protos@0.0.3
+  - sandrun-sdk@0.0.3
+
 ## 0.2.0
 
 ### Minor Changes

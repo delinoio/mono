@@ -1,5 +1,11 @@
 # @delino/ownsand-protos
 
+## 0.1.0
+
+### Minor Changes
+
+- ea7382b: Add `Device.limits_revision`, an ordering token that the control plane increments when it changes the device limits, so the console keeps newer limits that a read observed when a delayed save response arrives.
+
 ## 0.0.1
 
 ### Patch Changes

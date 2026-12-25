@@ -1,5 +1,43 @@
 # delino-ui
 
+## 0.0.3
+
+### Patch Changes
+
+- b966cba: Stop a disabled `SegmentedControl` from submitting its form when Enter is pressed on an item that kept focus.
+- 0fc7b05: Keep a `Slider` on its last grid point when a keyboard step or a pointer at the end passes the safe-integer range with a step above one.
+- 8fb89e6: Show the selected value in the closed `Select` trigger after a custom component drops the option that supplied its label.
+- 8e291da: `Accordion` without `multiple` now opens only the first item when `value` or `defaultValue` lists several items, in client and server rendering. Before, it opened every listed item.
+- 81a5af6: Forward the `form` and `inputMode` props of `NumberInput` to its input. A required field now blocks a form outside its DOM ancestry, and a caller keyboard mode reaches the input.
+- eccaed2: Focus a native `autoFocus` control when `DialogContent` with the default `initialFocus` opens in a same-origin iframe, instead of an earlier tabbable element.
+- ef53dc7: Forward the label click of a custom `Checkbox` to the visible checkbox when it renders into a same-origin iframe, so the hidden input and the submitted form value match the visible state.
+- 2840c38: Keep inactive findable tab panels out of the vertical `Tabs` gap, so the selected panel keeps its 24px spacing and its width.
+- 7d8c30c: Name `Progress`, `Meter` and a range `Slider` group with the `aria-label` or `aria-labelledby` of a custom `render` element when the component has no accessible name prop. The visible label no longer replaces that name.
+- 33b9567: Press only the first listed value of a `ToggleGroup` without `multiple` when `defaultValue` or `value` lists several, in server markup, after hydration and after a controlled update.
+- 1196e1b: Show the label of the selected row in the trigger of an open `Select`, also when a custom component renders a different label in each instance.
+- ab1741b: Keep focus on the previous element when `PopoverContent` with `initialFocus="none"` opens in a same-origin iframe and contains a native `autoFocus` control.
+- 0869d1c: Keep the form value of a custom radio in sync when its label is clicked in a same-origin iframe.
+- a825667: Show the visible child text of a selected `SelectOption` that has an empty `label`, instead of a blank `Select` trigger or option row.
+- 93a660a: Exclude `tabIndex` from `SkeletonProps` and drop it at render time, so a decorative `Skeleton`, which is hidden from screen readers, can no longer become an empty keyboard tab stop.
+- cbd412f: Keep a caller `aria-describedby` on a `TooltipTrigger` next to the tooltip reference, so the trigger is described by both.
+- cbd412f: Name an icon-only `TooltipTrigger` from its tooltip in server markup and after hydration, and switch between name and description when the mounted trigger gains or loses its own name.
+- a171b4f: Give each accordion trigger `aria-controls` for its panel in the server markup and the first hydration render, so assistive technology can follow the reference before and without client scripts. A trigger without a mounted panel still has no reference.
+- 497093e: Link a `DrawerDescription` from the sheet with `aria-describedby` in server-rendered markup, instead of only after hydration.
+- 5acaaed: Give each tab `aria-controls` for its panel in the server markup and the first hydration render when the panel is in the page and `Tabs` finds the `TabsPanel` in its own children, so assistive technology can follow the reference before and without client scripts. A tab without a mounted panel still has no reference.
+- 8ea7e99: Name the option list of an initially open `Select` by its visible label in server-rendered markup, instead of pointing `aria-labelledby` at a missing element.
+- de2fdf7: Name an initially open menu and its labeled groups in server-rendered markup, and keep a caller `aria-label` on the menu or a group.
+- 0d1e364: Name and describe an initially open popover by its title and description in server-rendered markup, without references to missing elements.
+- 967ce1f: Let page controls under an always-expanded `ToastRegion` receive clicks while its toast list is empty.
+- 4985a07: Render the `DialogContent` and `AlertDialogContent` backdrop inside the content `container`, so it no longer stays in the root target or document when the content uses a custom portal.
+- 5c24a31: Keep the UI SDK payload type parameter on `DialogContent` and `DialogContentProps`, so a `render` callback reads a typed `state.payload`.
+- 5c24a31: Keep the UI SDK payload type parameter on `DrawerContent`, `DrawerContentProps`, `MenuContent` and `MenuContentProps`, so a `render` callback reads a typed `state.payload`.
+- ed0cdf7: Measure an open toast again when the viewport grows or the on-screen keyboard closes, so it grows to its content instead of keeping the height of the smaller viewport.
+- 760806a: Scroll an expanded `ToastRegion` so that the toast focused by the notification shortcut (`F6`) is fully visible in a short viewport.
+- 1f28367: Let a touch user scroll a toast that is taller than the viewport bound. A vertical pan on an overflowing toast scrolls it and keeps it open, so tall text and the action and cancel buttons are reachable. A toast that does not overflow still closes with its swipe.
+- 9ccfe1f: Skip marked elements with a noneditable `contenteditable` value when a dialog or panel chooses its opening focus.
+- 8260c0c: Skip controls that a shadow tree places in an inert slot when a dialog or panel chooses its opening focus.
+- fa4e462: Remove `aria-invalid` and `data-invalid`, and with them the danger border, from a field that a native disabled `<fieldset>` disables, as the field already does for the `disabled` prop. The field keeps its description, and the supplied error and its cues return when the fieldset is enabled again.
+
 ## 0.0.2
 
 ### Patch Changes

@@ -1,5 +1,33 @@
 # ownsand-sdk
 
+## 0.0.3
+
+### Patch Changes
+
+- c2e31be: Accept an explicitly `undefined` inactive selector in `SandboxSourceInput` under `exactOptionalPropertyTypes`. A source that defines two selectors still fails to compile and fails validation at runtime.
+- 33be1d4: Accept `ArrayBuffer` pieces in iterable and `ReadableStream` sources of `writeFile`. The `WriteSource` type now includes them.
+- bb4702c: Accept a standard DOM `RTCPeerConnection` constructor in the `webrtc` client option. The `send` signature of the data channel type now takes an `ArrayBuffer`-backed `Uint8Array`, and the session description type uses the W3C `RTCSdpType` values.
+- a621f0d: `createSandbox` now waits for an asynchronous `onCreateRequest` callback before it sends the first request. A rejection of the callback, or a caller abort during the wait, fails the create before any request and leaves no unhandled rejection.
+- 68fac10: End a `writeFile` retry at the end of its 60-second recovery window while a replacement peer-to-peer session is still being set up. The write now fails with the last recorded failure and sends nothing more, instead of waiting until signaling settles or the handle closes.
+- 9bdeefb: Apply the 5-minute-30-second attempt deadline to peer-to-peer file writes, so a missing or late acknowledgement no longer keeps a write pending or completes an expired attempt.
+- ee91d06: Export `OwnSandCredentialError` from the package root so that consumers can identify an access token failure by its class.
+- 3094e55: Keep a pending exec sandbox state lookup live when its deadline timer wakes before the recovery window ends. The SDK now waits for the remaining time, so a timely `DELETED`, `FAILED` or `PAUSED` reply still reaches exec recovery. A lookup that outlasts the window is still canceled, and the caller's abort reason still wins.
+- 21afdc5: Keep a relay exec attempt expired when the first `wait()` or iterator read of an unread handle claims its buffered first event at or after the 90-second idle cutoff, before the SDK's idle timer callback has run. The attempt ends with the idle error and continues with `AttachExec` for the same exec ID from the delivered offsets, instead of getting another 90-second idle interval. A first read before the cutoff still pauses the idle clock.
+- ccecb50: Keep the last relay failure, with its Connect code and message, when a recovery back-off wakes at or after the end of the 60-second window. The SDK no longer replaces it with an `AuthorizeRelay got no response within the window` error and starts no further relay call. A caller cancellation at that point still returns the caller's abort reason.
+- 4c5e5cc: A relay stream that the 90-second idle limit cancelled no longer delivers a late frame or reports a clean end as a normal rotation. The attempt ends with `StreamIdleError`, and recovery continues from the delivered offsets.
+- 78bbb5a: Fail every operation that waits for the shared peer setup with `OwnSandHandleClosedError` when the relay selection logger closes the handle, instead of running it on the relay.
+- 453c282: Pass the abort reason to the body of a create or relay response that arrives after the request was canceled.
+- d38f27b: Read the first billing reason other than `UNSPECIFIED` among the error details of a `resource_exhausted` error, so a detail without a reason no longer hides a later one and the error is terminal instead of retried.
+- 97c4848: `createSandbox` now rejects an `UNSPECIFIED` or unknown network mode, a device ID that is not a UUID v7, and an `UNSPECIFIED` placement host OS or architecture with an `OwnSandValidationError`, before it calls `onCreateRequest` or sends a request.
+- 07f9276: Reject a non-`Uint8Array` chunk of a `ReadableStream` source in `writeFile` with a `TypeError` instead of writing an empty or converted file.
+- 50ced2a: Reject a Windows root device path with no rooted suffix, such as `\??\foo`, as `invalid_argument` before a file read or write sends a request.
+- e8709c3: End E2E sandbox recovery without a removal call when the lookup of the created sandbox rejects, including a rejection with `undefined`.
+- 9c82a2d: Keep the abort signal of each `createSandbox` call for its whole run, so reusing and changing one input object no longer changes the cancellation of a create in progress.
+- 1789dc3: Reject a system clock sleep with the signal's reason when its signal aborts, also when an earlier abort listener on the same signal stops the event propagation. The sleep previously waited for its timer and then fulfilled.
+- cdb4b20: Reject a declared data channel frame length above the frame size limit before the decoder copies any body byte of that frame into its own buffer. The decoder now reads the length prefix first and no longer re-copies pending bytes on every message.
+- Updated dependencies [ea7382b]
+  - @delino/ownsand-protos@0.1.0
+
 ## 0.0.2
 
 ### Patch Changes

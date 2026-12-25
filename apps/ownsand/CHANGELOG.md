@@ -1,5 +1,100 @@
 # @apps/ownsand
 
+## 0.2.1
+
+### Patch Changes
+
+- 495614f: Give every eligible member a distinct label in the New owner picker and the ownership transfer confirmation, also when a member's display name equals the generated `Name (userId)` label of another member.
+- 3225a36: Keep a failed access token refresh retryable when the identity provider answers with a structured HTTP 429 or 5xx response. The consoles no longer show the ended-session notice for a temporary outage. A rejected refresh token (`invalid_grant`, HTTP 400 or 401) and a missing refresh token still end the session.
+- db48e9d: Keep the keyboard focus in the snapshot row when the Export button disappears after an export starts.
+- 8e61b2b: Keep an uncertain sandbox create recoverable after the dialog is dismissed. The create dialog offers the earlier request, which a retry sends again with its original key.
+- d70407b: Keep the session and offer a retry when the identity provider answers a token
+  refresh with a JSON 429 or 5xx response. Before, the console asked the user to
+  sign in again.
+- 9369a85: Match the control plane's blank display-name rule in the mock API: keep a U+FEFF-only or U+FEFF-prefixed name, and report a U+0085-only name as missing.
+- a851ba6: Show the device limits confirmation in the active language when the language changes while the save or its readback is still pending.
+- 9d975ab: Round large device memory and snapshot or disk size labels from the exact int64 value, so values above 2^53 show the correct GiB or TiB figure.
+- 9a99bca: Keep mock agent policy timestamps from moving backward after a clock correction.
+- 9a99bca: Reset mock seeded billing usage at the UTC month boundary.
+- 05eac2d: Make the mock API list linkable billing accounts by creation time and then account ID, like the Accounts service.
+- c431cad: Show a field error for an empty or whitespace-only organization or template name instead of sending a create request.
+- ea7382b: Add `Device.limits_revision`, an ordering token that the control plane increments when it changes the device limits, so the console keeps newer limits that a read observed when a delayed save response arrives.
+- 7da2094: Keep the submitted device label in the locked Create a sandbox form while the device inventory changes.
+- c0ba492: Close the sandbox delete confirmation without an error when a deadline read shows a pending deletion on an offline device.
+- aa57698: Refresh the billing usage in Billing Settings when the UTC month changes while the view stays open. A failed refresh keeps the previous usage labeled with its own month.
+- 1662638: Refresh the sandbox list right away when a delete that timed out is still in progress.
+- 14912d2: Make the mock billing link return `invalid_argument` for an empty or malformed billing account ID and `permission_denied` for an account that the caller only views, like the control plane.
+- 960db6f: Reject malformed invitation, enrollment token and API key IDs in the mock revocation handlers with `invalid_argument`, like the control plane.
+- ee824d5: The OwnSand mock now returns `invalid_argument` for an empty or malformed `sandbox_id` or `snapshot_id` when it reads or changes a sandbox or a snapshot, like the control plane. A valid ID that names no record still returns `not_found`, and either hex case of a valid ID names the same record.
+- 1921fc6: The OwnSand mock now rejects pause, resume and snapshot requests for a sandbox on a device that is not online. It returns `unavailable` and changes nothing, like the control plane.
+- 3a7ac32: Show the error toast of a delayed direct action in the language that is active when the action fails, and keep an older authentication failure from showing the sign-in notice after a newer action failed for another reason.
+- c523169: Recover the Sandboxes, Snapshots and Templates lists after the server rejects a Show more page token: Try again reloads the list from the first page instead of sending the rejected token again.
+- 3c2306a: Move focus to the API Keys heading when a later list refresh removes the focused Revoke button.
+- e033ff5: After a confirmed snapshot deletion, the console moves the focus to the Snapshots heading when a list refresh removes the Delete button after the dialog has finished closing. A focus that moved to another control stays there.
+- 418cd6f: Translate visible API key name errors and the billing account choice error again when the console language changes.
+- 58ee636: Show "The last refresh failed" when the refresh that restarts a list after a repeated continuation token fails with a transient error.
+- aa08a86: Stop **Show more** on the sandbox list when a successful page repeats a continuation token that the loaded chain already used. The list keeps each loaded row once, shows an error notice with **Try again** that reads the list again from the first page, and pauses polling and automatic refresh while the repeated token stays.
+- 4bb3d11: Show the member role change, snapshot export and agent version policy save success toasts in the language that is active when the request completes, not the language of the submit.
+- f8a8400: Show the billing link success toast and the sandbox Pause, Resume and Take snapshot toasts in the language that is active when the request completes, not the language of the click.
+- f263e16: Reject an empty or malformed organization ID in the console mock API with `invalid_argument`, like the control plane, instead of `not_found`.
+- 48f6e7c: The OwnSand mock now rejects an empty or malformed source sandbox ID filter when it lists snapshots. It returns `invalid_argument` for `sandbox_id`, like the control plane. Omission, either hex case of a valid ID, and a valid ID that matches no snapshot return the same results as before.
+- 5b44c4c: Reject an empty or malformed `source.snapshot_id` or `source.template_id` in the mock `CreateSandbox` with `invalid_argument` before the idempotency replay lookup and the source lookup, like the control plane.
+- Updated dependencies [803b324]
+- Updated dependencies [8104671]
+- Updated dependencies [b966cba]
+- Updated dependencies [0fc7b05]
+- Updated dependencies [8fb89e6]
+- Updated dependencies [4a0e3ee]
+- Updated dependencies [ef9f7e9]
+- Updated dependencies [bbac424]
+- Updated dependencies [1dc9c1f]
+- Updated dependencies [eebcd71]
+- Updated dependencies [8e291da]
+- Updated dependencies [7b666b0]
+- Updated dependencies [81a5af6]
+- Updated dependencies [eccaed2]
+- Updated dependencies [ef53dc7]
+- Updated dependencies [2840c38]
+- Updated dependencies [7d8c30c]
+- Updated dependencies [dc4ffe7]
+- Updated dependencies [ae1a0a4]
+- Updated dependencies [eebcd71]
+- Updated dependencies [bf3a385]
+- Updated dependencies [3f99754]
+- Updated dependencies [33b9567]
+- Updated dependencies [1196e1b]
+- Updated dependencies [ab1741b]
+- Updated dependencies [0869d1c]
+- Updated dependencies [a825667]
+- Updated dependencies [93a660a]
+- Updated dependencies [cbd412f]
+- Updated dependencies [cbd412f]
+- Updated dependencies [49558bf]
+- Updated dependencies [a171b4f]
+- Updated dependencies [497093e]
+- Updated dependencies [5acaaed]
+- Updated dependencies [d353370]
+- Updated dependencies [8ea7e99]
+- Updated dependencies [de2fdf7]
+- Updated dependencies [0d1e364]
+- Updated dependencies [ea7382b]
+- Updated dependencies [967ce1f]
+- Updated dependencies [4985a07]
+- Updated dependencies [5c24a31]
+- Updated dependencies [5c24a31]
+- Updated dependencies [ae1a0a4]
+- Updated dependencies [ed0cdf7]
+- Updated dependencies [b97298f]
+- Updated dependencies [760806a]
+- Updated dependencies [1f28367]
+- Updated dependencies [9ccfe1f]
+- Updated dependencies [8260c0c]
+- Updated dependencies [fa4e462]
+- Updated dependencies [fbefee0]
+  - delino-i18n@0.1.2
+  - delino-ui@0.0.3
+  - @delino/ownsand-protos@0.1.0
+
 ## 0.2.0
 
 ### Minor Changes

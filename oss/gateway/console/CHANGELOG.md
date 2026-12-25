@@ -1,5 +1,26 @@
 # @apps/delino-gateway
 
+## 0.1.3
+
+### Patch Changes
+
+- 5beb016: Show the recorded token counts in the console Usage breakdown before filters are applied, instead of zero.
+- 0638872: Count a key rotation with an unconfirmed delivery as scheduled on the Virtual keys page, in the Scheduled rotations total, the row badge and the next rotation time.
+- 5d429af: Group the console Usage breakdown by customer and run before filters are applied, instead of listing model groups under those labels.
+- b6d6ba0: Keep the request and agent run detail panels on the latest selection when replies arrive out of order, and update them after the page refreshes, for example after **Stop run** or **Settle charge**.
+- 502fe4a: Keep the alias settings that the console form does not show, such as local-only, strategy, routing rules and route weights, when you edit an alias.
+- d6ac739: Mark an alias that failed in a Playground comparison as failed on its card, with the response status and error code.
+- 38dde24: Name a stale service with an open incident in the console Active incidents tile instead of showing "All clear".
+- 88e7b5d: Show stale and unknown services as such in the Overview workspace health card instead of reporting all models healthy.
+- 59fdbb3: Show every content and tool guard rule that applies on the Policies page of the console, for the workspace and for each virtual key. The page no longer renders guard rule patterns.
+- 80473bb: Show the real scope, kind, threshold, budget period and spend of each entry in the console Budget alerts list.
+- 7b29d5d: Show the complete workspace configuration in the console YAML card, so previewing it without edits reports no changes.
+- 0e3376c: Show the configured queue depth and deadline on the Policies page instead of `Default`.
+- 9d2f04d: Show a virtual key with an empty model or provider list as granting nothing on the Virtual keys page, instead of as All aliases.
+- 76f8ec8: Show the key cooldown on the Configuration page in seconds instead of nanoseconds.
+- 2ecdce5: Show the reported tool calls of an agent run in the run trace on the Agent runs page, with the outcome, blocking rule, duration and reporting run of each call.
+- 2eb92f0: Head the dialog of a confirmed restore or rollback "Result" instead of the preview title.
+
 ## 0.1.2
 
 ### Patch Changes

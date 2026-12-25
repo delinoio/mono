@@ -1,5 +1,106 @@
 # ownsand-agent
 
+## 0.1.2
+
+### Patch Changes
+
+- 5194b7c: Added a test seam to the Windows status writer so that the cancellation test cancels only after a failed replacement. The one-second retry limit and the status publication behavior do not change.
+- 13e8bc7: Limit the concurrent gateway DNS work of each Windows sandbox to 64 forwarded UDP queries and 32 TCP connections.
+- 515f5be: Cancel a pending Hyper-V connect to the guest helper on Windows hosts when the caller cancels, the dial times out, the VM exits or the image build VM closes. The native socket and operation are released before the dial returns.
+- 48517e3: Stop accepting relay responses for a grant as soon as the agent removes it because of a revocation, a replacement, the stream deadline or the loss of the agent channel. Before, a response accepted while the agent ended the grant's streams could reach the caller in place of the expected session end.
+- 3886500: Keep the files that the macOS image build installs on the guest inside the mounted Data volume. A symbolic link on the guest disk that leads outside the volume now fails the build instead of changing host files as root.
+- 83e08cb: Report an error when the process runtime cannot read the details of a live member of a tracked worker group. The worker enumeration and the final pause confirmation scan now classify unreadable process entries in the same way as the first confirmation scan, so a pause no longer succeeds with an unconfirmed worker. The supervisor cleanup after an agent exit still kills the discovered worker groups when one of their members is unreadable, so those workers are not orphaned.
+- 954012b: Count a failed create whose VM stop is not confirmed against the device limits. The agent now reserves its vCPUs, memory, disk and macOS guest slot until the cleanup succeeds, also across a restart. Previously, later creates could exceed the configured limits.
+- f38a758: Final device removal now deletes a case-variant hard link to the state record (such as `Agent.json` on a case-sensitive file system) instead of leaving it in the state directory.
+- 4772c29: Detach a Windows installation ISO that attaches after its mount command timed out or was killed, so that a failed image build does not leave it attached.
+- ca64bfb: The Windows Hyper-V runtime now closes a guest connection and returns a VM-stopped error when it already knows that the VM exited as the dial completes.
+- ef6682c: End the Hyper-V console copy of a stopped or deleted sandbox when a write to `console.log` is stalled.
+- 1abc169: The Windows guest helper now ends every process that a timed-out command started, including processes whose parent already exited, never signals a process that only reuses a process ID, and logs a warning when the cleanup is unresolved. A command with a timeout can no longer start a process with `CREATE_BREAKAWAY_FROM_JOB`.
+- dc112f2: On Linux, flush the state directory after `enroll` writes the control plane origin and again after it writes the completed identity, and report a failed flush as an enrollment error instead of success.
+- 0bf80ac: Flush the Ownsand guest state path even when an ancestor that the guest helper can write to cannot be opened for reading.
+- 270c47c: Offer Windows guests only on a native x64 Windows host: an x64 agent that runs under emulation on a Windows Arm64 host no longer reports the Windows guest or Windows base image, and rejects a Windows create before it prepares a disk.
+- 91aa1d4: Reject a guest supervisor reply that is ready after the create context ended. Create now returns the cancellation error and the background cleanup reaps the supervisor, instead of accepting the helper PID and running synchronous failed-start cleanup.
+- 0001341: Recover stale macOS image build staging on case-sensitive volumes when a mount belongs to a separate directory whose name differs from staging only in letter case.
+- 6f6e8dd: On Windows, a service stop now keeps the exit code of a payload that exited before the console interrupt. It no longer reports a stop failure for that payload.
+- 24ea2e0: Keep the console of a macOS Linux guest draining when a cold boot follows a failed memory-state restore whose console log write is still stalled. Until that write returns, the agent discards the console output of the cold-boot attempt, so the guest does not block.
+- ab270a7: Report a missing program interpreter, not a missing program, when the Linux guest helper reaches the program through a symlink followed by `..`.
+- 9be9f6f: Keep the guest helper's read markers across a helper restart, so a resumed download fails with `aborted` instead of continuing with bytes from a newer version of the file.
+- 49f9602: Fix read and write deadlines on the Hyper-V network tunnel: start no I/O after a deadline, report a deadline or a close as such, and keep I/O buffers pinned until the operation completes.
+- 7a3e9af: Keep the last reported macOS base image, its hardware models and its check when the virtualization entitlement check fails while an image build or recovery defers the image probe.
+- 7d17f83: Keep the recorded end reason, such as a caller delete, when a queued TTL cleanup runs after a failed end attempt.
+- c64cc40: The guest helper `unix://` test listener no longer deletes an entry that replaces its stale socket file while it cleans up. It keeps that entry and fails to start with the in-use error.
+- d432944: Report the cancellation or deadline error when a macOS image build is interrupted during a disk plist conversion, instead of only `plutil: signal: killed`.
+- b46973d: Keep the guest helper socket of the macOS `process` test runtime connectable when the agent runs under a umask that removes owner write access, so a snapshot restore no longer stalls at guest readiness.
+- 7296763: Keep the cleanup state of a macOS process-runtime sandbox when the agent cannot record its socket directory and also cannot remove it. The create now reports both errors, and a later delete removes the directory.
+- 4c606ef: Keep a file that replaces a write staging entry while the Linux or macOS guest helper cleans up an expired write.
+- f2d8bb7: Keep an unrelated `.payload-<digest>.exe.new.tmp-<n>` file when the launcher prunes abandoned staging files.
+- 4e58127: On macOS, closing a guest helper `unix://@name` test listener no longer removes a socket that another process put at the path while the listener started.
+- 0b0026f: Keep the macOS VM of a failed memory-state restore after its first unconfirmed stop. The create no longer starts a second 10-second stop window or falls back to the disk. It returns the stop error, `ErrVMMayRun` and any create context error, and a later stop retry removes the VM.
+- 2af1d08: Keep the last reported Windows base image when a Host Compute Service check fails while an image build or recovery defers the image probe.
+- 614cc62: On Windows, DNS forwarding for a guest now keeps the network interface of an IPv6 link-local DNS server of the host, so record types such as `SOA`, `CAA` and `PTR` reach that server.
+- 2c86ade: Sync each write record refresh before it replaces the record, so a power loss cannot leave a staging file without a cleanup record.
+- 2179eb8: On Windows, when both the replacement of a file and the removal of its temporary file fail, the error message no longer shows the path of the temporary file.
+- 5252d34: End a peer-to-peer session when the caller sends a text message on the data channel, instead of accepting it as data.
+- d898fc8: Report the caller's cancellation or deadline when the Enroll call returns a late RPC error after the caller's context ended.
+- 631cf9a: On Windows, gateway DNS forwarding no longer uses a host DNS server in `fec0::/10`. Before, only the servers in `fec0::/16` were excluded.
+- 43e4b04: On macOS, a snapshot capture now fails when the agent cannot read the size of a required snapshot file. Before, it could publish a `READY` snapshot with an understated size or a missing file.
+- 05e77b0: The guest helper now keeps the 5-second shutdown grace for open requests when a shutdown signal overlaps a terminal accept error. It still reports the accept error.
+- fa9d03d: Omit the internal `--service-manager` flag from command help and flag-error usage.
+- 9b818d9: Close the agent channel when a heartbeat acknowledgement is processed at or after the acknowledgement deadline, instead of letting it extend the expired channel.
+- 86ff631: Preserve idle expiry when a sandbox VM exits while an exec is still recorded as running.
+- 506eb2a: Keep a queued update when a pin to the running version is rejected because the agent cannot clear an earlier pending update record. The queued update can still install.
+- c3dfdc7: Reject a Windows disk that is not a fixed or dynamic VHDX before the Hyper-V runtime opens it for growth. A differencing disk in an imported snapshot can name any parent path, including a UNC path, and the agent opened that path with its own account. The runtime now checks the provider subtype of the copy without opening its parents, and a create from a differencing disk fails as unsupported.
+- 414959e: Reject a macOS guest disk whose GPT header has a nonzero `Reserved` field. The agent accepted such a primary or backup header on a disk that already had the requested size, and a disk growth copied the value of the primary header into both headers. Both operations now return a `gpt:` error and leave the disk unchanged.
+- 93fbfbc: Stop the agent startup with a state error when `execs.json` holds a top-level JSON `null`, instead of replacing the exec records with an empty list.
+- a30aaf3: `ownsand-agent service migrate` and `ownsand-agent service prepare` now reject unexpected arguments before they prepare the Windows launcher or change the service.
+- 28e22b4: `ownsand-agent service print` on Windows now fails when a setting holds a character that Command Prompt would change in the printed `reg.exe` command: a double quote, a control character, or exclamation marks with delayed expansion. Use `ownsand-agent service install` for those settings.
+- f72affb: On Windows hosts, send a guest link frame again when the Hyper-V socket buffer is full, for at most 10 seconds, instead of closing the tunnel connection at once.
+- 56cf08f: On Windows, an image build now stops before it removes staging when it cannot tell where the `--iso` or `--guest-binary` path leads, for example through a junction with an NT device target. It also checks the path below a reparse point that is not a link, such as a cloud placeholder directory.
+- 4e0fe42: Check the usable sector range of both GPT headers on a macOS disk that already has the requested size. A header whose first or last usable sector differs from the partition table, or whose range overlaps the backup entry array, now returns a `gpt:` error before the cold boot proceeds.
+- f40670f: The Windows gateway DNS forwarder now spends at most 2 seconds on one host DNS server, including a TCP retry, and keeps the DNSSEC OK (DO) bit of a guest query, so the guest can receive DNSSEC records.
+- 4c77ec6: On Windows, a status read in progress no longer blocks the deletion of the status report, so it cannot interrupt the local cleanup of a device removal or `reset`.
+- 5106a15: Keep `/1` routes whose outgoing interface is unknown in the blocked set of `OUTBOUND` sandboxes. Before, two such routes, for example routes that refer to nexthop objects only by `nhid`, counted as a default route and guests could reach their prefixes.
+- 4d94f42: Give a new read marker mode 0600 under a restrictive umask, so the guest helper can record the end of the read.
+- 2daa097: The Linux guest helper now logs an error when it cannot read the kernel command line during network tunnel setup. It still serves without a tunnel.
+- 7da5db6: On Windows, the guest helper now starts an abstract `unix://@name` listener when a file with the same name exists. The file stays unchanged.
+- c1d0872: On Windows, the guest helper now keeps the temporary file of an upload separate from a target whose name Win32 resolves to that temporary file, such as a name with a trailing period or space. Unfinished uploads no longer show at the target.
+- 0889bfa: Send ready exec output, a truncation marker or the final event instead of a keepalive when it arrived before the keepalive interval expired.
+- 69fa551: Keep the busy and context errors when an enrollment lock open or lock attempt fails after its context ended.
+- 819d537: Keep a snapshot directory when its record entry exists but cannot be read, such as a dangling symbolic link. Startup now fails with a load error instead of removing the snapshot content as an incomplete snapshot. A directory with no record entry is still removed.
+- c3b619b: Recover the Windows service payload when an abandoned staged executable leaves no space for the restore.
+- 7593902: Refuse a snapshot import whose part sizes add up to more than the signed 64-bit range. Before, the free-disk check wrapped and could let such an import start. It now fails with `RESOURCE_EXHAUSTED`.
+- 6c3e06a: Refuse an agent channel envelope when the channel closes while the agent sends it, so that the agent logs the unsent message instead of treating it as queued.
+- c1fe720: Fixed a guest file write retry that could replace a newer destination. When the rename into place reports an error and the Linux or macOS guest helper cannot confirm that nothing was published, the write now fails with `not_found` (`write completion is unknown`) and is not published again. NFS can apply a rename and still report an error.
+- 5bea4ce: Reject a nonblank `OWNSAND_AGENT_RELEASE_PUBLIC_KEYS` value that holds only separators and whitespace. The agent now stops with a configuration error that names the setting.
+- dedf9a9: Reject a volume root, such as `C:\` or the root of a UNC share, as the Windows state directory before the agent changes permissions, creates entries or deletes state.
+- 50c01d6: Reject a pause or resume whose VM exits before the new state is published, and end the sandbox from its previous state.
+- 1ffdfb1: On Windows image builds, `ownsand-agent image build` now rejects a `--guest-binary` helper that declares the amd64 machine but has a PE32 optional header. Windows cannot run such a file.
+- c8090be: Reject a snapshot restore whose requested disk is below the actual capacity of the snapshot disk. Legacy snapshots can hold a larger disk than their recorded size. The create now fails with the unsupported-resource error before the agent registers a VM, attaches a disk or restores a memory state, and keeps the snapshot.
+- a8e6972: Reject a symbolic link at the state root in `reset` on Linux and macOS before the command takes the enrollment lock or deletes content, so that reset no longer wipes the link target. The startup check already rejected such a root.
+- 7365d33: Fail a snapshot export before it requests upload URLs when the snapshot holds a symbolic link that the import would reject, such as a link to itself or a link that leaves the snapshot through another link.
+- d9fef5d: Release the console cap warning entry of a VM log after the VM directory is removed (sandbox delete, or cleanup of a failed create, on Firecracker, Virtualization.framework and Hyper-V). Previously each capped log left one entry in the agent process until it restarted. A log that stays in place after a failed stop or removal keeps its entry, so a reopened file still logs the cap event once.
+- 753337f: Repair a Windows state file or directory that has an empty access control list. The agent restores the inherited access instead of failing with "Access is denied".
+- 815adcd: Report a closed standard output pipe when `ownsand-guest --version` cannot write the version, instead of ending from SIGPIPE without a diagnostic.
+- bf62f7f: Report a failed metadata read of the source file during a guest file read as a file system error instead of a file-changed abort.
+- 5362225: Report the resolved physical state directory in the `reset` success message, so it names the directory that reset deleted when a symlinked parent is followed by `..`.
+- c237f78: Report an unreadable saved `agent.json` before `enroll` sends the enrollment call, so the one-time token is not spent on a local failure.
+- 1d63f1f: Keep a process-runtime sandbox, its files and its exit notification until the guest helper exit is confirmed, so a supervisor that ended without proof, such as one that was killed on macOS, no longer lets cleanup remove the files of a helper that may still run.
+- bec3460: Restore the state layout (sandbox, snapshot, VM, image and update directories) when `enroll` finishes an earlier confirmed device removal, so `status` reports empty inventories after re-enrollment before the agent service starts.
+- 40893fe: Treat `ENOTDIR` as absence when the guest looks up the private publication name after a write, so a finished write whose path now runs through a regular file is retired instead of being retried on every sweep.
+- cf2bc39: The guest helper now keeps a read marker whose removal failed at read expiry and retries the removal in later sweeps, so a transient file system error no longer leaves a stale marker that makes a later read of the same ID fail with `aborted`.
+- 727061e: Retry the removal of a read marker that the guest helper created for a preparation that failed to publish. A same-ID read after the file system recovers now prepares a fresh snapshot instead of failing with `ABORTED`, and fails with `UNAVAILABLE` while the removal still fails.
+- 4221a96: Retry `EINTR` and `ECONNABORTED` immediately in the guest helper's vsock accept, so a queued connection that resets before accept no longer ends the helper on macOS guests.
+- 741b284: The Windows guest helper now tries the clock privilege setup again after an error, and reads only the 32-bit result of the Windows clock call.
+- 9ab7638: Start the next Windows guest log record on its own line after a write that committed only a part of a record.
+- b607b88: Let a Windows guest read a stable file that another application holds open with delete access, instead of failing the read snapshot with a sharing violation.
+- eb035c8: Canceling an OwnSand root file system build now signals only the build's own formatter. A canceled build whose formatter already exited can no longer signal an unrelated process that reused the formatter's process ID.
+- 8d8cc4b: Do not let a pending idle deadline report publish a pause or resume record that the maximum TTL overtook while it was saved.
+- 15499f1: Keep the host network resources when `ownsand-agent reset` cannot take the enrollment lock. The reset no longer deletes the tap devices and firewall rules of a VM whose stop it has not confirmed, and it still prints the retry message and exits with status 1.
+- 023f59d: Keep Firecracker host network resources when `reset` fails before it can check the VM launch records, for example when the enrollment lock cannot be opened.
+- 5cb107b: Stop guest readiness retries when the caller deadline has passed, even before the context signals it.
+- 13991c6: Stop ordinary exec workers in the `process` test runtime when their guest helper exits unexpectedly.
+- 10bbc9f: After a Virtualization.framework memory-state restore, the agent now logs a warning when the guest clock update reports success only after its 10-second timeout expired.
+
 ## 0.1.1
 
 ### Patch Changes

@@ -1,5 +1,12 @@
 # @delino/accounts-protos
 
+## 0.0.3
+
+### Patch Changes
+
+- 4295825: Document that the `REFUND` ledger entry kind also covers approved chargebacks, and that a chargeback reversal that restores credit is `CHARGEBACK_REVERSAL`.
+- ff36b53: Document that `UsageSummaryRow.meter` is `METER_UNSPECIFIED` when the stored meter identifier of an older usage report is not a known meter, and that the row still carries the summed quantity and amount.
+
 ## 0.0.2
 
 ### Patch Changes
