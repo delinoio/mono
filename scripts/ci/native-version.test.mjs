@@ -52,6 +52,26 @@ version = "9.9.9"
   "version": "9.9.9"
 }
 `,
+  "apps/two/src-tauri/gen/apple/project.yml": `targets:
+  two_iOS:
+    info:
+      properties:
+        CFBundleShortVersionString: 9.9.9
+        CFBundleVersion: "9.9.9"
+    settings:
+      IPHONEOS_DEPLOYMENT_TARGET: 9.9.9
+`,
+  "apps/two/src-tauri/gen/apple/two_iOS/Info.plist": `<plist version="1.0">
+<dict>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleShortVersionString</key>
+	<string>9.9.9</string>
+	<key>CFBundleVersion</key>
+	<string>9.9.9</string>
+</dict>
+</plist>
+`,
   "apps/web/package.json": `{
   "name": "@apps/web",
   "version": "4.0.0"
@@ -107,7 +127,7 @@ test("sync copies each package version and keeps every other byte", (t) => {
     ),
     "apps/two/package.json": files["apps/two/package.json"].replace(
       "9.9.9",
-      "1.0.0",
+      "10.0.0",
     ),
   });
   assert.throws(
@@ -122,7 +142,7 @@ test("sync copies each package version and keeps every other byte", (t) => {
     ]),
     [
       ["@apps/one", "10.20.30", 3],
-      ["@apps/two", "1.0.0", 3],
+      ["@apps/two", "10.0.0", 5],
     ],
   );
   check(root);
@@ -141,8 +161,17 @@ test("sync copies each package version and keeps every other byte", (t) => {
     read(root, "Cargo.lock"),
     files["Cargo.lock"]
       .replace('version = "0.0.1"\ndep', 'version = "10.20.30"\ndep')
-      .replace("9.9.9", "1.0.0"),
+      .replace("9.9.9", "10.0.0"),
   );
+  const project = "apps/two/src-tauri/gen/apple/project.yml";
+  assert.equal(
+    read(root, project),
+    files[project]
+      .replace("String: 9.9.9", "String: 10.0.0")
+      .replace('"9.9.9"', '"10.0.0"'),
+  );
+  const plist = "apps/two/src-tauri/gen/apple/two_iOS/Info.plist";
+  assert.equal(read(root, plist), files[plist].replaceAll("9.9.9", "10.0.0"));
   // A second run has nothing to change.
   assert.ok(sync(root).every(({ changed }) => changed.length === 0));
 });

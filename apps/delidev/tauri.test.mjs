@@ -29,7 +29,10 @@ import {
   readPngHeader,
 } from "./mobile-icons.mjs";
 import { stopProcessGroup } from "./process-group.mjs";
-import { patchCefLinuxDependencies } from "./tauri-debian-cli.mjs";
+import {
+  patchAppImageTools,
+  patchCefLinuxDependencies,
+} from "./tauri-debian-cli.mjs";
 
 // `workspacePrefix` names the temporary workspace directory. `preloads` lists
 // files (relative to the fixture root) that the launched CLI loads with
@@ -294,6 +297,39 @@ test("changes only the CEF arm of the pinned Linux dependency mapping", () => {
     assert.throws(
       () => patchCefLinuxDependencies(source),
       /Could not locate the pinned CEF Linux dependency mapping/,
+    );
+  }
+});
+
+const appImageBundler = `    "https://raw.githubusercontent.com/FabianLars/Anylinux-AppImages/refs/heads/main/useful-tools/quick-sharun.sh",
+    .env("HOOKSRC", "https://raw.githubusercontent.com/FabianLars/Anylinux-AppImages/refs/heads/main/useful-tools/hooks")
+    .env("ADD_HOOKS", "fix-namespaces.hook");
+`;
+
+test("downloads the AppImage tools from fixed versions", () => {
+  const patched = patchAppImageTools(appImageBundler);
+  assert.doesNotMatch(patched, /refs\/heads|releases\/latest/);
+  assert.equal(
+    patched.match(/Anylinux-AppImages\/[0-9a-f]{40}\/useful-tools\//g).length,
+    4,
+  );
+  for (const name of [
+    "ANYLINUX_LIB_SOURCE",
+    "GTK_CLASS_FIX_SOURCE",
+    "APPIMAGETOOL_LINK",
+  ]) {
+    assert.ok(patched.includes(`.env("${name}", `), name);
+  }
+  // The file has the machine name `x86_64`, not the package name `amd64`.
+  assert.match(patched, /appimagetool-\{\}-linux", std::env::consts::ARCH/);
+  for (const source of [
+    "",
+    appImageBundler + appImageBundler,
+    appImageBundler.replace("ADD_HOOKS", "HOOKS"),
+  ]) {
+    assert.throws(
+      () => patchAppImageTools(source),
+      /Could not locate the pinned AppImage tool sources/,
     );
   }
 });
@@ -2503,7 +2539,8 @@ function coldCacheFixture(t, platform = "linux") {
     "tauri-bundler": Object.fromEntries([
       ...["debian.rs", "rpm.rs", "appimage/sharun_cef.rs"].map((file) => [
         `src/bundle/linux/${file}`,
-        '      // ANGLE support\n      "libEGL.so",\n      "libGLESv2.so",\n',
+        '      // ANGLE support\n      "libEGL.so",\n      "libGLESv2.so",\n' +
+          (file.startsWith("appimage/") ? appImageBundler : ""),
       ]),
       ...["msi", "nsis"].map((format) => [
         `src/bundle/windows/${format}/mod.rs`,

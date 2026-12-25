@@ -59,6 +59,35 @@ const cefDependencyPatch = {
       Self::Other => &[GTK],`,
 };
 
+// The pinned bundler runs an AppImage script from the main branch of its
+// repository, and that script compiles two files from the main branch of
+// another repository, which no longer has them. Use one commit that has all
+// the files, and a fixed release of appimagetool, so that a change in these
+// repositories cannot break or change a build. Remove this patch when the
+// published CLI pin uses fixed versions.
+const appImageSources =
+  "https://raw.githubusercontent.com/FabianLars/Anylinux-AppImages/";
+const appImageCommit = "3e280d1b2270fecfcb2c2c823b490c782ecf1277";
+const appImagePatch = {
+  path: "src/bundle/linux/appimage/sharun_cef.rs",
+  branch: `${appImageSources}refs/heads/main/`,
+  commit: `${appImageSources}${appImageCommit}/`,
+  before: '    .env("ADD_HOOKS", "fix-namespaces.hook");',
+  after: `    .env("ADD_HOOKS", "fix-namespaces.hook")
+    .env("ANYLINUX_LIB_SOURCE", "${appImageSources}${appImageCommit}/useful-tools/lib/anylinux.c")
+    .env("GTK_CLASS_FIX_SOURCE", "${appImageSources}${appImageCommit}/useful-tools/lib/gtk-class-fix.c")
+    .env("APPIMAGETOOL_LINK", format!("https://github.com/pkgforge-dev/appimagetool/releases/download/0.7.2/appimagetool-{}-linux", std::env::consts::ARCH));`,
+};
+
+export function patchAppImageTools(source) {
+  const { branch, commit, before, after } = appImagePatch;
+  // The bundler names the branch for the script and for its hooks.
+  if (source.split(branch).length !== 3 || source.split(before).length !== 2) {
+    throw new Error("Could not locate the pinned AppImage tool sources");
+  }
+  return source.replaceAll(branch, commit).replace(before, () => after);
+}
+
 export function patchCefLinuxDependencies(source) {
   const { before, after } = cefDependencyPatch;
   const index = source.indexOf(before);
@@ -190,6 +219,7 @@ function backport(host) {
       cacheDir: join(cache, "delidev", "tauri-cli", version),
       executableName: "cargo-tauri.exe",
       cliPatches: [],
+      bundlerPatches: [],
       copyLists: windowsAngleCopyLists,
       removedFiles: windowsAngleFiles,
     };
@@ -200,7 +230,12 @@ function backport(host) {
       ? XDG_CACHE_HOME
       : join(homedir(), ".cache");
   const version = hash(
-    JSON.stringify([angleCopyLists, angleFiles, cefDependencyPatch]),
+    JSON.stringify([
+      angleCopyLists,
+      angleFiles,
+      cefDependencyPatch,
+      appImagePatch,
+    ]),
   );
   return {
     platformName: "Linux",
@@ -209,6 +244,7 @@ function backport(host) {
     cliPatches: [
       { path: cefDependencyPatch.path, apply: patchCefLinuxDependencies },
     ],
+    bundlerPatches: [{ path: appImagePatch.path, apply: patchAppImageTools }],
     copyLists: angleCopyLists,
     removedFiles: angleFiles,
   };
@@ -313,9 +349,14 @@ async function buildCli(build, host, patches, executable) {
   );
   const cliDir = await unpackCrate(build, cli);
   const bundlerDir = await unpackCrate(build, bundler);
-  for (const { path, apply } of patches.cliPatches) {
-    const patched = join(cliDir, path);
-    writeFileSync(patched, apply(readFileSync(patched, "utf8")));
+  for (const [directory, sourcePatches] of [
+    [cliDir, patches.cliPatches],
+    [bundlerDir, patches.bundlerPatches],
+  ]) {
+    for (const { path, apply } of sourcePatches) {
+      const patched = join(directory, path);
+      writeFileSync(patched, apply(readFileSync(patched, "utf8")));
+    }
   }
   for (const copyList of patches.copyLists) {
     const sourcePath = join(bundlerDir, copyList);
