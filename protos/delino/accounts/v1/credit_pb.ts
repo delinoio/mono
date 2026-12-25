@@ -1025,8 +1025,10 @@ export enum LedgerEntryKind {
   EXPIRY = 5,
 
   /**
-   * Removal of refunded credit after a refund in the Paddle dashboard.
-   * Negative amount; the balance can become negative.
+   * Removal of credit after an approved refund or an approved chargeback in
+   * Paddle. Negative amount; the balance can become negative. An approved
+   * reversal of a chargeback that restores credit is not a REFUND entry; it
+   * is CHARGEBACK_REVERSAL.
    *
    * @generated from enum value: LEDGER_ENTRY_KIND_REFUND = 6;
    */
