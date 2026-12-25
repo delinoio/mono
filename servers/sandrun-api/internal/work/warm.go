@@ -58,7 +58,8 @@ func lockWarmOutcomeProfile(ctx context.Context, tx pgx.Tx, r *Runner) error {
 // allowWarmCreate runs after LockOrganizationShare. The pass read its queue
 // before that lock, so a request queued or released since then must be
 // dispatched first: re-read the queue and the open runners in this
-// transaction and yield to any uncovered request of any profile.
+// transaction and yield to any uncovered request of any profile that is
+// still before its queue deadline.
 //
 // The profile row lock can wait for a profile update or deletion. A request
 // of another profile can commit during that wait, so the queue is read again
@@ -76,6 +77,10 @@ func (e *Engine) allowWarmCreate(ctx context.Context, tx pgx.Tx, r *Runner) erro
 	if err != nil {
 		return err
 	}
+	// A request at or past its queue deadline is not demand: the pass skips
+	// it, and the expiry loop ends it after its source check. Counting it here
+	// would stop warm filling for as long as that check takes.
+	queued = e.liveQueued(queued)
 	if len(queued) > 0 {
 		runners, err := e.openRunnersFrom(ctx, tx, r.OrganizationID)
 		if err != nil {
