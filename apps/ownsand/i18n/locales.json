@@ -1,6 +1,6 @@
 {
   "sourceLang": "en",
-  "context": "User interface text of the OwnSand web console. OwnSand turns devices that a team already owns into a private sandbox cloud: organizations register devices and create isolated sandboxes, snapshots and API keys on them. Keep product names (OwnSand, Delino) and technical terms such as sandbox, snapshot, vCPU and API key in their conventional form for the target language.",
+  "context": "User interface text of the OwnSand web console. OwnSand turns devices that a team already owns into a private sandbox cloud: organizations register devices and create isolated sandboxes, snapshots and API keys on them. Keep product names (OwnSand, Delino) and technical terms such as sandbox, snapshot, vCPU and API key in their conventional form for the target language. In Korean, always translate \"device\" as \"기기\".",
   "locales": [
     {
       "lang": "en",
