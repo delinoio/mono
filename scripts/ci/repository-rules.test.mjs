@@ -1030,7 +1030,7 @@ test("Go imports respect license, internal and release-signing boundaries", (t) 
     goImports(
       'package x\n\n// import "c"\nimport "a"\nimport (\n\tb "b/x"\n\t_ "e.com/y" // z\n)\n\nfunc f() { _ = "nope" }\n',
     ),
-    ["b/x", "e.com/y", "a"],
+    ["a", "b/x", "e.com/y"],
   );
   const header = (license) => `// SPDX-License-Identifier: ${license}\n\n`;
   const root = fixture(t, {
@@ -1080,6 +1080,47 @@ test("Go comments do not change the import inventory", () => {
   assert.equal(found[0].rule, RuleKind.GoImportBoundary);
   assert.match(found[0].message, /golang\.org\/x\/sys\/unix$/);
   assert.deepEqual(found, problems("// see note"));
+});
+
+test("Go import paths do not depend on how a declaration is written", () => {
+  const imports = (declarations) =>
+    goImports(`package x\n\n${declarations}\nfunc main() {}\n`);
+  // Each form is valid Go for one import of `fmt`.
+  for (const spec of [
+    '"fmt"',
+    "`fmt`",
+    '"f\\x6dt"',
+    '"\\u0066m\\U00000074"',
+    '"\\146mt"',
+    'format "fmt"',
+    'τύπος "fmt"',
+    '형식_2 "fmt"',
+    'ǅ٣ "fmt"',
+    '. "fmt"',
+    '_ "fmt"',
+    "τύπος`fmt`",
+    'format/* c */"fmt"',
+  ]) {
+    assert.deepEqual(imports(`import ${spec}`), ["fmt"], spec);
+    assert.deepEqual(imports(`import (\n\t${spec}\n)`), ["fmt"], spec);
+  }
+  for (const declarations of [
+    'import (\n\t"fmt"\n\ttypes "go/types"\n\t`os`\n)',
+    'import ("fmt"; types "go/types"; `os`)',
+    'import "fmt"; import types "go/types"; import `os`',
+    'import/* ) */("fmt" /* " */; types/**/"go/types" // )\n\t`os`)',
+    '  import "fmt"\nimport()\nimport (\n\t"go/types"\n)\nimport(`os`)',
+  ]) {
+    assert.deepEqual(
+      imports(declarations),
+      ["fmt", "go/types", "os"],
+      declarations,
+    );
+  }
+  // Text after the import declarations adds nothing.
+  assert.deepEqual(imports('import "fmt"\n\nconst s = `\nimport "hidden"\n`'), [
+    "fmt",
+  ]);
 });
 
 test("comments are written in English, string literals may be localized", (t) => {
