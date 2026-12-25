@@ -633,6 +633,16 @@ func TestConnectSessions(t *testing.T) {
 			t.Error(text)
 		}
 	}
+	// The gateway would refuse these inputs only after the person has a new key.
+	opened = ""
+	for field, bad := range map[string]object{
+		"/Name": {"name": " new", "pool": "plans"}, "/Pool": {"name": "new", "pool": ""}, "/Tier": {"name": "new", "pool": "plans", "tier": 101}, "/FeeUSD": {"name": "new", "pool": "plans", "fee_usd": "-1"},
+	} {
+		bad["service"], bad["sign_in"] = "openrouter", true
+		if text, failed := f.call("connect_account", bad); !failed || !strings.Contains(text, field) || opened != "" {
+			t.Errorf("%s: %s, opened %q", field, text, opened)
+		}
+	}
 	if _, failed := f.call("get_account_connection", object{"session": "unknown"}); !failed {
 		t.Error("found a session")
 	}

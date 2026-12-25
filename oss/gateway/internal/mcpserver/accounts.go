@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/delinoio/mono/oss/gateway"
 	"github.com/delinoio/mono/oss/gateway/internal/connect"
 	"github.com/delinoio/mono/oss/gateway/plans"
 	"github.com/google/uuid"
@@ -285,6 +286,11 @@ func (s *Server) registerAccountsManage() {
 		func(ctx context.Context, _ *mcp.CallToolRequest, in connectAccountInput) (*mcp.CallToolResult, connection, error) {
 			plan, err := parsePlan(in)
 			if err != nil {
+				return nil, connection{}, err
+			}
+			// A refusal after the person created or approved a key would leave a
+			// key that nothing uses.
+			if err := gateway.ValidateAccount(in.Name, in.Pool, in.Tier, plan); err != nil {
 				return nil, connection{}, err
 			}
 			service, err := connect.Lookup(ctx, s.cfg, in.Service)

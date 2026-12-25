@@ -24,6 +24,7 @@ import (
 
 	"github.com/delinoio/mono/oss/gateway/internal/connect"
 	"github.com/delinoio/mono/oss/gateway/plans"
+	"github.com/delinoio/mono/oss/gateway/schema"
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -231,6 +232,10 @@ func read[In, Out any](s *Server, t tool, handle func(context.Context, In) (Out,
 // toolError keeps the code and the request ID that an agent needs to continue.
 func toolError(err error) error {
 	var p *connect.Problem
+	if e := (*schema.Error)(nil); errors.As(err, &e) {
+		// A check of this process has the same form as one of the gateway.
+		err = &connect.Problem{Code: "invalid_argument", Message: e.Message, Field: e.Field, Hint: e.Hint}
+	}
 	if !errors.As(err, &p) {
 		return err
 	}
