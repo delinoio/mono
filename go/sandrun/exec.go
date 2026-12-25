@@ -628,7 +628,10 @@ func (o *execOp) output(ctx context.Context, kind ExecEventKind, next *int64, ch
 		if err != nil {
 			return err
 		}
-		if err := ctx.Err(); err != nil {
+		// The gap callback can run past the caller's absolute deadline before
+		// the context timer publishes the expiry. Keep the chunk unacknowledged
+		// then, so a later attach can replay it.
+		if err := contextEnded(ctx); err != nil {
 			return err
 		}
 	}

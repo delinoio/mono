@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"reflect"
 	"slices"
 	"testing"
 	"testing/synctest"
@@ -165,6 +166,175 @@ func TestExecDiscardsEventAtDeadline(t *testing.T) {
 					}
 				})
 			})
+		}
+	}
+}
+
+// TestExecInferredGapDeadline checks that Exec and AttachExec close the stream
+// before they deliver the chunk that revealed an inferred gap when the caller's
+// absolute deadline passes during the gap callback, even when the context has
+// not reported the expiry yet. The gap stays accepted and the chunk stays
+// available for replay. A gap callback that returns in time keeps the order of
+// the gap and the chunk.
+func TestExecInferredGapDeadline(t *testing.T) {
+	const execID = "exec"
+	output := func(kind ExecEventKind, offset int64, data string) *sandrunv1.DevSessionExecEvent {
+		chunk := &sandrunv1.DevSessionExecOutput{Offset: offset, Data: []byte(data)}
+		if kind == ExecEventStdout {
+			return &sandrunv1.DevSessionExecEvent{Event: &sandrunv1.DevSessionExecEvent_Stdout{Stdout: chunk}}
+		}
+		return &sandrunv1.DevSessionExecEvent{Event: &sandrunv1.DevSessionExecEvent_Stderr{Stderr: chunk}}
+	}
+	for _, kind := range []ExecEventKind{ExecEventStdout, ExecEventStderr} {
+		// Both streams start at (1, 2). The chunk starts at offset 8 on the stream under test.
+		wantStdout, wantStderr := int64(1), int64(2)
+		if kind == ExecEventStdout {
+			wantStdout = 8
+		} else {
+			wantStderr = 8
+		}
+		chunk := ExecEvent{Kind: kind, ExecID: execID, Offset: 8, Data: []byte("end")}
+		for _, method := range []struct {
+			name string
+			path string
+		}{
+			{name: "Exec", path: sandrunv1connect.DevSessionServiceExecDevSessionProcedure},
+			{name: "AttachExec", path: sandrunv1connect.DevSessionServiceAttachDevSessionExecProcedure},
+		} {
+			initial := method.name == "Exec"
+			for _, tc := range []struct {
+				name        string
+				gapDuration time.Duration
+				late        bool
+			}{
+				{name: "deadline passes during gap callback", gapDuration: 2 * time.Second, late: true},
+				{name: "gap callback returns in time", gapDuration: 500 * time.Millisecond},
+			} {
+				t.Run(kind.String()+"/"+method.name+"/"+tc.name, func(t *testing.T) {
+					synctest.Test(t, func(t *testing.T) {
+						const deadline = time.Second
+						ctx := absoluteDeadlineContext{Context: t.Context(), deadline: time.Now().Add(deadline)}
+
+						events := []*sandrunv1.DevSessionExecEvent{retryStarted}
+						if initial {
+							events = append(events, output(ExecEventStdout, 0, "a"), output(ExecEventStderr, 0, "bc"))
+						}
+						events = append(events, output(kind, 8, "end"), retryExited)
+						newMessages := func(events []*sandrunv1.DevSessionExecEvent) []proto.Message {
+							var messages []proto.Message
+							for _, event := range events {
+								if initial {
+									messages = append(messages, &sandrunv1.ExecDevSessionResponse{Event: event})
+								} else {
+									messages = append(messages, &sandrunv1.AttachDevSessionExecResponse{Event: event})
+								}
+							}
+							return messages
+						}
+						// The second request is the replay: an attach that resumes at the reported offsets.
+						bodies := []*connectTestBody{
+							newConnectTestBody(t, nil, newMessages(events)...),
+							newConnectTestBody(t, nil, []proto.Message{
+								&sandrunv1.AttachDevSessionExecResponse{Event: retryStarted},
+								&sandrunv1.AttachDevSessionExecResponse{Event: output(kind, 8, "end")},
+								&sandrunv1.AttachDevSessionExecResponse{Event: retryExited},
+							}...),
+						}
+						var paths []string
+						client, err := New(Options{
+							BaseURL: "http://127.0.0.1:18400",
+							APIKey:  "test-token",
+							HTTPClient: &http.Client{Transport: connectTestTransport(func(req *http.Request) (*http.Response, error) {
+								_ = req.Body.Close()
+								paths = append(paths, req.URL.Path)
+								if len(paths) > len(bodies) {
+									t.Errorf("unexpected RPC %d to %q", len(paths), req.URL.Path)
+									return nil, errors.New("unexpected RPC")
+								}
+								return &http.Response{
+									StatusCode: http.StatusOK,
+									Header:     http.Header{"Content-Type": {"application/connect+proto"}},
+									Body:       bodies[len(paths)-1],
+								}, nil
+							})},
+						})
+						if err != nil {
+							t.Fatal(err)
+						}
+
+						var got []ExecEvent
+						onEvent := func(ev ExecEvent) error {
+							got = append(got, ev)
+							if ev.Kind == ExecEventOutputTruncated {
+								time.Sleep(tc.gapDuration)
+							}
+							return nil
+						}
+						var result *ExecResult
+						if initial {
+							result, err = client.Exec(ctx, ExecParams{ExecID: execID, Command: []string{"fixture"}, OnEvent: onEvent})
+						} else {
+							result, err = client.AttachExec(ctx, AttachParams{ExecID: execID, StdoutOffset: 1, StderrOffset: 2, OnEvent: onEvent})
+						}
+
+						var chunkEvents []ExecEvent
+						for _, ev := range got {
+							if ev.Kind == kind && ev.Offset == 8 {
+								chunkEvents = append(chunkEvents, ev)
+							}
+						}
+						gapAt := slices.IndexFunc(got, func(ev ExecEvent) bool { return ev.Kind == ExecEventOutputTruncated })
+						if gapAt < 0 {
+							t.Fatalf("events = %+v, want an inferred gap notice", got)
+						}
+						if !tc.late {
+							endOffset := map[ExecEventKind][2]int64{
+								ExecEventStdout: {11, 2},
+								ExecEventStderr: {1, 11},
+							}[kind]
+							if err != nil || result == nil || result.Kind != ExecResultExited || !result.Incomplete ||
+								result.StdoutOffset != endOffset[0] || result.StderrOffset != endOffset[1] {
+								t.Fatalf("timely result = %+v, error = %v, want an incomplete exited result at offsets %v", result, err, endOffset)
+							}
+							if !reflect.DeepEqual(chunkEvents, []ExecEvent{chunk}) || got[len(got)-1].Kind != kind {
+								t.Fatalf("events = %+v, want the gap notice followed by %+v", got, chunk)
+							}
+							if len(paths) != 1 {
+								t.Errorf("RPCs = %d, want 1", len(paths))
+							}
+							return
+						}
+
+						if result != nil {
+							t.Fatalf("result = %+v, want nil", result)
+						}
+						if len(chunkEvents) != 0 {
+							t.Fatalf("events = %+v, want no chunk callback after the deadline", got)
+						}
+						if got[len(got)-1].Kind != ExecEventOutputTruncated {
+							t.Fatalf("events = %+v, want the gap notice as the last event (the chunk must not reach the callback)", got)
+						}
+						streamErr := requireExecRetryError(t, err, execID, wantStdout, wantStderr, true)
+						if !errors.Is(streamErr, context.DeadlineExceeded) {
+							t.Fatalf("error = %v, want it to wrap context.DeadlineExceeded", streamErr)
+						}
+						if len(paths) != 1 {
+							t.Errorf("RPCs = %d, want 1 (the SDK does not retry)", len(paths))
+						}
+
+						// The chunk stays available for replay from the reported offsets.
+						got = nil
+						result, err = client.AttachExec(t.Context(), AttachParams{
+							ExecID: streamErr.ExecID, StdoutOffset: streamErr.StdoutOffset, StderrOffset: streamErr.StderrOffset,
+							OnEvent: func(ev ExecEvent) error { got = append(got, ev); return nil },
+						})
+						if err != nil || result == nil || result.Kind != ExecResultExited || result.Incomplete ||
+							!reflect.DeepEqual(got, []ExecEvent{chunk}) {
+							t.Fatalf("replay result = %+v, error = %v, events = %+v, want one replay of %+v", result, err, got, chunk)
+						}
+					})
+				})
+			}
 		}
 	}
 }
