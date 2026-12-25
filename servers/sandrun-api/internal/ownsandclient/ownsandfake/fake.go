@@ -423,6 +423,13 @@ func (c *client) CreateSandbox(ctx context.Context, req *ownsandv1.CreateSandbox
 		return nil, err
 	}
 	defer c.f.mu.Unlock()
+	// OwnSand authorizes the request organization before it creates a sandbox and
+	// answers not_found for an organization-scoped key of another organization.
+	// Reject an explicit organization_id that differs from the client organization
+	// here, before any admission, key or sandbox state changes.
+	if orgID := req.GetOrganizationId(); orgID != "" && orgID != o.ID {
+		return nil, connect.NewWireError(connect.CodeNotFound, errors.New("organization not found"))
+	}
 	if o.CreateAdmissionError != nil {
 		return nil, o.CreateAdmissionError
 	}
