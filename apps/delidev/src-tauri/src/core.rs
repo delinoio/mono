@@ -1,0 +1,608 @@
+// SPDX-License-Identifier: Apache-2.0
+
+//! Connects the vault, the cache and the HTTP client for every command.
+
+use std::{future::Future, sync::Arc, time::Instant};
+
+use reqwest::Method;
+use serde::{Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use url::Url;
+use uuid::Uuid;
+
+use crate::{
+    cache::{Cache, Cached},
+    connections::{Connection, ConnectionChanges, Connections, Region, Server},
+    error::{CommandError, ErrorCode, Field},
+    http::{Endpoint, HttpClient, Request, Response},
+    operation::{Operation, log_result},
+    secret::Secret,
+    service::ServiceId,
+    vault::{now_ms, record::Credential},
+};
+
+/// Addresses of the services that a user does not configure.
+#[derive(Debug, Clone)]
+pub struct Endpoints {
+    pub sentry_us: Endpoint,
+    pub sentry_eu: Endpoint,
+}
+
+impl Default for Endpoints {
+    fn default() -> Self {
+        Self {
+            // `sentry.io` does not return the data of an organization in the
+            // EU. <https://docs.sentry.io/organization/data-storage-location/>
+            sentry_us: Endpoint::https("https://us.sentry.io/"),
+            sentry_eu: Endpoint::https("https://de.sentry.io/"),
+        }
+    }
+}
+
+/// Result of a command that reads from a service.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceData<T> {
+    /// The current data, or the last successful data when `failure` is set.
+    pub data: Option<T>,
+    pub fetched_at_ms: Option<u64>,
+    pub failure: Option<CommandError>,
+}
+
+/// What a command needs to know before it calls a service.
+#[derive(Debug, Clone, Copy)]
+pub struct Target {
+    pub operation: Operation,
+    pub connection_id: Uuid,
+    /// Services that support the command.
+    pub services: &'static [ServiceId],
+}
+
+/// Access to the service of one connection.
+#[derive(Clone)]
+pub struct Session {
+    pub service_id: ServiceId,
+    pub endpoint: Endpoint,
+    connection_id: Uuid,
+    credential: Secret,
+    credential_revision: Option<(Uuid, u64)>,
+    http: HttpClient,
+}
+
+impl Session {
+    pub async fn send(
+        &self,
+        method: Method,
+        url: Url,
+        body: Option<Value>,
+    ) -> Result<Response, CommandError> {
+        self.http
+            .send(Request {
+                method,
+                url,
+                allow_http: self.endpoint.allow_http,
+                credential: Some(&self.credential),
+                body,
+            })
+            .await
+    }
+
+    pub async fn get(&self, url: Url) -> Result<Response, CommandError> {
+        self.send(Method::GET, url, None).await
+    }
+}
+
+/// The app state that the commands use.
+#[derive(Clone)]
+pub struct Core {
+    connections: Connections,
+    cache: Cache,
+    /// Without trusted certificates, only the requests to services fail. The
+    /// app still starts and shows the stored data.
+    http: Result<HttpClient, CommandError>,
+    endpoints: Arc<Endpoints>,
+}
+
+impl Core {
+    pub fn new(
+        connections: Connections,
+        cache: Cache,
+        http: Result<HttpClient, CommandError>,
+        endpoints: Endpoints,
+    ) -> Self {
+        Self {
+            connections,
+            cache,
+            http,
+            endpoints: Arc::new(endpoints),
+        }
+    }
+
+    pub fn connections(&self) -> &Connections {
+        &self.connections
+    }
+
+    pub fn update_connection(
+        &self,
+        id: Uuid,
+        changes: ConnectionChanges,
+    ) -> Result<Connection, CommandError> {
+        // The new credential can belong to another account.
+        let replaces_credential = changes.credential.is_some();
+        let updated = self.connections.update(id, changes)?;
+        if replaces_credential {
+            self.remove_cached(id)?;
+        }
+        Ok(updated)
+    }
+
+    pub fn delete_connection(&self, id: Uuid) -> Result<Connection, CommandError> {
+        let deleted = self.connections.delete(id)?;
+        self.remove_cached(id)?;
+        Ok(deleted)
+    }
+
+    pub fn reset_vault(&self) -> Result<(), CommandError> {
+        self.connections.vault().reset()?;
+        self.cache
+            .remove_all()
+            .map_err(|_| ErrorCode::StorageFailed.into())
+    }
+
+    fn remove_cached(&self, id: Uuid) -> Result<(), CommandError> {
+        self.cache
+            .remove_connection(id)
+            .map_err(|_| ErrorCode::StorageFailed.into())
+    }
+
+    /// Runs `work` on a thread that may block.
+    pub async fn blocking<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Self) -> Result<T, CommandError> + Send + 'static,
+    ) -> Result<T, CommandError> {
+        let core = self.clone();
+        tauri::async_runtime::spawn_blocking(move || work(&core))
+            .await
+            .unwrap_or_else(|_| Err(ErrorCode::Internal.into()))
+    }
+
+    /// Runs a local operation and logs its result.
+    pub async fn local<T: Send + 'static>(
+        &self,
+        operation: Operation,
+        service_id: Option<ServiceId>,
+        connection_id: Option<Uuid>,
+        work: impl FnOnce(&Self) -> Result<T, CommandError> + Send + 'static,
+    ) -> Result<T, CommandError> {
+        let started = Instant::now();
+        let result = self.blocking(work).await;
+        log_result(operation, service_id, connection_id, started, &result);
+        result
+    }
+
+    fn session(&self, target: Target) -> Result<Session, CommandError> {
+        let id = target.connection_id;
+        let contents = self.connections.vault().read()?;
+        let (_, body) = contents
+            .connection(id)
+            .ok_or(ErrorCode::ConnectionNotFound)?;
+        if !target.services.contains(&body.service_id) {
+            return Err(ErrorCode::WrongService.into());
+        }
+        let endpoint = match (body.service_id, &body.server) {
+            (ServiceId::Sentry, Some(Server::Region { region })) => match region {
+                Region::Us => self.endpoints.sentry_us.clone(),
+                Region::Eu => self.endpoints.sentry_eu.clone(),
+            },
+            (
+                _,
+                Some(Server::Url {
+                    url,
+                    accept_insecure_http,
+                }),
+            ) => Endpoint {
+                url: url.clone(),
+                allow_http: *accept_insecure_http,
+            },
+            _ => return Err(CommandError::invalid(Field::Server)),
+        };
+        let Some(Credential::Token { token }) = contents.credential(id) else {
+            return Err(ErrorCode::CredentialMissing.into());
+        };
+
+        Ok(Session {
+            service_id: body.service_id,
+            endpoint,
+            connection_id: id,
+            credential: token.clone(),
+            credential_revision: contents.credential_revision(id),
+            http: self.http.clone()?,
+        })
+    }
+
+    /// The key of cached data. It names the credential, so that requests with
+    /// different credentials never replace the data of each other.
+    fn cache_key(revision: Option<(Uuid, u64)>, key: &Value) -> Value {
+        json!([revision, key])
+    }
+
+    /// Stores data unless the credential changed during the request. The second
+    /// check runs after the write, so either this call or the change deletes
+    /// data that does not belong to the connection any more.
+    fn store<T: Serialize>(&self, session: &Session, key: &Value, data: &T, fetched_at_ms: u64) {
+        let id = session.connection_id;
+        let is_current = || {
+            self.connections.vault().read().is_ok_and(|contents| {
+                contents.credential_revision(id) == session.credential_revision
+            })
+        };
+        // A write can delete the oldest data, which belongs to the current
+        // credential.
+        if !is_current() {
+            return;
+        }
+        let key = Self::cache_key(session.credential_revision, key);
+        // Without cached data the command still has its result, so a full disk
+        // is not a failure here.
+        let _ = self.cache.store(id, &key, data, fetched_at_ms);
+        if !is_current() {
+            self.cache.remove(id, &key);
+        }
+    }
+
+    /// Loads the last data of the current credential.
+    fn load<T: DeserializeOwned>(
+        &self,
+        id: Uuid,
+        key: &Value,
+    ) -> Result<Option<Cached<T>>, CommandError> {
+        let revision = self.connections.vault().read()?.credential_revision(id);
+        Ok(self.cache.load(id, &Self::cache_key(revision, key)))
+    }
+
+    /// Reads from a service and keeps the data for a later failure. `arguments`
+    /// identify the data together with the operation.
+    ///
+    /// A failed connection is part of a successful result, so that the frontend
+    /// can show the last data with it. The call fails only when the vault, the
+    /// connection or an argument is not usable.
+    pub async fn read<T, F>(
+        &self,
+        target: Target,
+        arguments: Value,
+        fetch: impl FnOnce(Session) -> F,
+    ) -> Result<ServiceData<T>, CommandError>
+    where
+        T: Clone + Serialize + DeserializeOwned + Send + 'static,
+        F: Future<Output = Result<T, CommandError>>,
+    {
+        let started = Instant::now();
+        let id = target.connection_id;
+        let key = json!([format!("{:?}", target.operation), arguments]);
+        let session = self.blocking(move |core| core.session(target)).await;
+        let service_id = session.as_ref().ok().map(|session| session.service_id);
+
+        let result = match session {
+            Ok(session) => match fetch(session.clone()).await {
+                Ok(data) => {
+                    let fetched_at_ms = now_ms();
+                    let (key, copy) = (key.clone(), data.clone());
+                    self.blocking(move |core| {
+                        core.store(&session, &key, &copy, fetched_at_ms);
+                        Ok(())
+                    })
+                    .await
+                    .map(|()| (data, fetched_at_ms))
+                }
+                Err(error) => Err(error),
+            },
+            Err(error) => Err(error),
+        };
+        log_result(target.operation, service_id, Some(id), started, &result);
+
+        match result {
+            Ok((data, fetched_at_ms)) => Ok(ServiceData {
+                data: Some(data),
+                fetched_at_ms: Some(fetched_at_ms),
+                failure: None,
+            }),
+            Err(failure) if failure.code.is_connection_failure() => {
+                let cached = self.blocking(move |core| core.load::<T>(id, &key)).await?;
+                Ok(ServiceData {
+                    fetched_at_ms: cached.as_ref().map(|cached| cached.fetched_at_ms),
+                    data: cached.map(|cached| cached.data),
+                    failure: Some(failure),
+                })
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Changes data at a service. Every failure is an error of the command.
+    pub async fn change<T, F>(
+        &self,
+        target: Target,
+        work: impl FnOnce(Session) -> F,
+    ) -> Result<T, CommandError>
+    where
+        F: Future<Output = Result<T, CommandError>>,
+    {
+        let started = Instant::now();
+        let session = self.blocking(move |core| core.session(target)).await;
+        let service_id = session.as_ref().ok().map(|session| session.service_id);
+        let result = match session {
+            Ok(session) => work(session).await,
+            Err(error) => Err(error),
+        };
+        log_result(
+            target.operation,
+            service_id,
+            Some(target.connection_id),
+            started,
+            &result,
+        );
+        result
+    }
+}
+
+#[cfg(test)]
+pub mod testing {
+    use std::time::Duration;
+
+    use super::*;
+    use crate::{
+        http::Limits,
+        vault::{Vault, key_store::testing::MemoryKeyStore, testing::TestDirectory},
+    };
+
+    /// A core with one connection whose service is a fixture.
+    pub struct TestCore {
+        pub core: Core,
+        pub connection_id: Uuid,
+        pub directory: TestDirectory,
+    }
+
+    impl TestCore {
+        /// Uses `url` for services with a fixed address and for `server`.
+        pub fn new(service_id: ServiceId, url: &Url) -> Self {
+            let directory = TestDirectory::new();
+            let vault = Vault::new(directory.0.clone(), Arc::new(MemoryKeyStore::default()));
+            let connections = Connections::new(Arc::new(vault));
+            let endpoint = Endpoint {
+                url: url.clone(),
+                allow_http: true,
+            };
+            let limits = Limits {
+                connect_timeout: Duration::from_secs(5),
+                total_timeout: Duration::from_secs(5),
+                ..Limits::default()
+            };
+            let core = Core::new(
+                connections,
+                Cache::new(directory.0.join("cache")),
+                HttpClient::new(limits),
+                Endpoints {
+                    sentry_us: endpoint.clone(),
+                    sentry_eu: endpoint,
+                },
+            );
+            let server = match service_id.server_requirement() {
+                crate::service::ServerRequirement::None => Value::Null,
+                crate::service::ServerRequirement::Region => {
+                    json!({ "type": "region", "region": "us" })
+                }
+                _ => json!({ "type": "url", "url": url, "acceptInsecureHttp": true }),
+            };
+            let input = serde_json::from_value(json!({
+                "serviceId": service_id,
+                "displayName": "Fixture",
+                "server": server,
+                "credential": { "type": "token", "token": "secret-token" },
+            }))
+            .unwrap();
+            let connection_id = core.connections.create(input).unwrap().id;
+            Self {
+                core,
+                connection_id,
+                directory,
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::fs;
+
+    use super::{testing::TestCore, *};
+    use crate::http::testing::{Fixture, ok, respond};
+
+    const SERVICES: &[ServiceId] = &[ServiceId::Sentry];
+
+    fn target(test: &TestCore) -> Target {
+        Target {
+            operation: Operation::IssuesList,
+            connection_id: test.connection_id,
+            services: SERVICES,
+        }
+    }
+
+    fn read(test: &TestCore) -> Result<ServiceData<u32>, CommandError> {
+        tauri::async_runtime::block_on(test.core.read(
+            target(test),
+            json!(["same"]),
+            |session| async move {
+                let url = session.endpoint.path(&["number"])?;
+                session.get(url).await?.json()
+            },
+        ))
+    }
+
+    fn cached_files(test: &TestCore) -> usize {
+        fs::read_dir(
+            test.directory
+                .0
+                .join("cache")
+                .join(test.connection_id.to_string()),
+        )
+        .map_or(0, |entries| entries.count())
+    }
+
+    #[test]
+    fn a_failure_returns_the_last_successful_data() {
+        let fixture = Fixture::new(vec![
+            respond(401, &[], ""),
+            ok(json!(7)),
+            respond(429, &["Retry-After: 2"], ""),
+            respond(200, &[], "not JSON"),
+        ]);
+        let test = TestCore::new(ServiceId::Sentry, &fixture.url);
+
+        let first = read(&test).unwrap();
+        assert_eq!((first.data, first.fetched_at_ms), (None, None));
+        assert_eq!(first.failure.unwrap().code, ErrorCode::CredentialExpired);
+
+        let success = read(&test).unwrap();
+        assert_eq!((success.data, success.failure), (Some(7), None));
+
+        let limited = read(&test).unwrap();
+        assert_eq!(limited.data, Some(7));
+        assert_eq!(limited.fetched_at_ms, success.fetched_at_ms);
+        assert_eq!(limited.failure.unwrap().retry_after_ms, Some(2000));
+
+        let unreadable = read(&test).unwrap();
+        assert_eq!(unreadable.data, Some(7));
+        assert_eq!(
+            unreadable.failure.unwrap().code,
+            ErrorCode::UnreadableResponse
+        );
+    }
+
+    #[test]
+    fn a_sentry_connection_uses_the_address_of_its_region() {
+        let mut test = TestCore::new(ServiceId::Sentry, &Url::parse("http://127.0.0.1/").unwrap());
+        test.core.endpoints = Arc::new(Endpoints::default());
+
+        for (region, expected) in [
+            ("eu", "https://de.sentry.io/"),
+            ("us", "https://us.sentry.io/"),
+        ] {
+            let changes = serde_json::from_value(json!({
+                "server": { "type": "region", "region": region },
+                "credential": { "type": "token", "token": "t" },
+            }))
+            .unwrap();
+            test.core
+                .update_connection(test.connection_id, changes)
+                .unwrap();
+
+            let session = test.core.session(target(&test)).unwrap();
+            assert_eq!(session.endpoint.url.as_str(), expected);
+        }
+    }
+
+    #[test]
+    fn deleting_a_connection_deletes_its_data() {
+        let fixture = Fixture::new(vec![ok(json!(7))]);
+        let test = TestCore::new(ServiceId::Sentry, &fixture.url);
+        read(&test).unwrap();
+        assert_eq!(cached_files(&test), 1);
+
+        test.core.delete_connection(test.connection_id).unwrap();
+
+        assert_eq!(cached_files(&test), 0);
+        assert_eq!(
+            read(&test),
+            Err(CommandError::from(ErrorCode::ConnectionNotFound))
+        );
+    }
+
+    #[test]
+    fn a_new_credential_deletes_the_data_of_the_old_one() {
+        let fixture = Fixture::new(vec![ok(json!(7))]);
+        let test = TestCore::new(ServiceId::Sentry, &fixture.url);
+        read(&test).unwrap();
+
+        let rename = serde_json::from_value(json!({ "displayName": "New" })).unwrap();
+        test.core
+            .update_connection(test.connection_id, rename)
+            .unwrap();
+        assert_eq!(cached_files(&test), 1);
+        let credential =
+            serde_json::from_value(json!({ "credential": { "type": "token", "token": "b" } }))
+                .unwrap();
+        test.core
+            .update_connection(test.connection_id, credential)
+            .unwrap();
+        assert_eq!(cached_files(&test), 0);
+    }
+
+    #[test]
+    fn a_response_after_the_deletion_leaves_no_data() {
+        let fixture = Fixture::new(vec![ok(json!(7))]);
+        let test = TestCore::new(ServiceId::Sentry, &fixture.url);
+        let core = test.core.clone();
+        let id = test.connection_id;
+
+        let result = tauri::async_runtime::block_on(test.core.read(
+            target(&test),
+            json!([]),
+            |session| async move {
+                let url = session.endpoint.path(&["number"])?;
+                let number: u32 = session.get(url).await?.json()?;
+                core.blocking(move |core| core.delete_connection(id))
+                    .await?;
+                Ok(number)
+            },
+        ));
+
+        assert_eq!(result.unwrap().data, Some(7));
+        assert_eq!(cached_files(&test), 0);
+    }
+
+    #[test]
+    fn a_late_response_keeps_the_data_of_the_new_credential() {
+        // The old request succeeds in one round and fails in the other one.
+        for (late, expected) in [(ok(json!(1)), Some(1)), (respond(500, &[], ""), Some(7))] {
+            let fixture = Fixture::new(vec![ok(json!(7)), late, respond(500, &[], "")]);
+            let test = TestCore::new(ServiceId::Sentry, &fixture.url);
+            let core = test.core.clone();
+            let target = target(&test);
+            let credential =
+                serde_json::from_value(json!({ "credential": { "type": "token", "token": "b" } }))
+                    .unwrap();
+            let fetch = |session: Session| async move {
+                let url = session.endpoint.path(&["number"])?;
+                session.get(url).await?.json::<u32>()
+            };
+
+            let old = tauri::async_runtime::block_on(test.core.read(
+                target,
+                json!(["same"]),
+                |session| async move {
+                    core.update_connection(target.connection_id, credential)?;
+                    core.read(target, json!(["same"]), fetch).await?;
+                    fetch(session).await
+                },
+            ));
+
+            assert_eq!(old.unwrap().data, expected);
+            assert_eq!(cached_files(&test), 1);
+            let failed = read(&test).unwrap();
+            assert_eq!(failed.data, Some(7));
+            assert_eq!(failed.failure.unwrap().code, ErrorCode::ServiceFailed);
+            assert_eq!(
+                fixture.received()[1].authorization.as_deref(),
+                Some("Bearer secret-token")
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_a_connection_of_another_service() {
+        let fixture = Fixture::new(vec![]);
+        let test = TestCore::new(ServiceId::Supabase, &fixture.url);
+
+        assert_eq!(read(&test), Err(ErrorCode::WrongService.into()));
+    }
+}

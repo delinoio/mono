@@ -10,13 +10,17 @@
 mod app_info;
 #[cfg(desktop)]
 mod byoa;
+mod cache;
 mod commands;
 mod connections;
+mod core;
 mod error;
+mod http;
 mod logging;
 mod operation;
 mod secret;
 mod service;
+mod services;
 #[cfg(desktop)]
 mod updater;
 mod vault;
@@ -24,7 +28,9 @@ mod vault;
 use std::sync::Arc;
 
 use app_info::AppInfo;
+use cache::Cache;
 use connections::Connections;
+use http::{HttpClient, Limits};
 use tauri::Manager;
 use vault::{Vault, key_store::SystemKeyStore};
 
@@ -57,7 +63,15 @@ pub fn run() {
         // A second `setup` replaces the first one, so this is the only one.
         .setup(|app| {
             let vault = Vault::new(app.path().app_data_dir()?, Arc::new(SystemKeyStore));
-            app.manage(Connections::new(Arc::new(vault)));
+            // The system can delete the cache directory, which is fine: the app
+            // reads the data again.
+            let cache = Cache::new(app.path().app_cache_dir()?.join("service-data"));
+            app.manage(crate::core::Core::new(
+                Connections::new(Arc::new(vault)),
+                cache,
+                HttpClient::new(Limits::default()),
+                crate::core::Endpoints::default(),
+            ));
             #[cfg(desktop)]
             updater::start(app.handle())?;
             Ok(())
@@ -71,6 +85,12 @@ pub fn run() {
             commands::connection_create,
             commands::connection_update,
             commands::connection_delete,
+            commands::issue_organizations_list,
+            commands::issues_list,
+            commands::issue_read,
+            commands::issue_latest_event_read,
+            commands::issue_resolve,
+            commands::issue_ignore,
         ])
         .build(tauri::generate_context!())
         .expect("error while building the delidev app");

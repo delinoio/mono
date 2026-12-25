@@ -25,9 +25,14 @@ getrandom = "0.4"
 # Common interface of the operating system stores that hold the vault key. The
 # target sections below select one store crate per operating system.
 keyring-core = "=1.1.0"
+# `rustls-no-provider` avoids a second cryptography library: the app installs
+# `ring`, which the lockfile already contains.
+reqwest = { version = "0.13", default-features = false, features = ["http2", "rustls-no-provider", "system-proxy"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 # `tauri::generate_context!` uses this crate for the plugin configuration.
 serde_json = "=1.0.157"
+sha2 = "0.11"
 tauri = { version = "=3.0.0-alpha.6", features = [] }
 thiserror = "2"
 tracing = "0.1"
@@ -61,6 +66,11 @@ apple-native-keyring-store = { version = "=1.0.3", features = ["protected"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 android-native-keyring-store = "=2.0.0"
+# The system verifier of `rustls` needs a Kotlin component in the Android host
+# project, which the repository does not contain yet. Until then, Android trusts
+# these bundled Mozilla roots. Remove this crate together with
+# `platform_roots` in `src/http.rs` when the component is in the host project.
+webpki-root-certs = "1"
 
 [target.'cfg(windows)'.dependencies]
 windows-native-keyring-store = { version = "=1.1.0", default-features = false }

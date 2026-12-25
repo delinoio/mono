@@ -47,6 +47,7 @@ impl ServiceId {
     /// How a connection names the server of the service.
     pub const fn server_requirement(self) -> ServerRequirement {
         match self {
+            Self::Sentry => ServerRequirement::Region,
             Self::Glitchtip | Self::Grafana => ServerRequirement::Url,
             Self::Posthog => ServerRequirement::RegionOrUrl,
             _ => ServerRequirement::None,
@@ -89,6 +90,8 @@ impl ServiceId {
 pub enum ServerRequirement {
     /// The service has one fixed address.
     None,
+    /// The user selects a region.
+    Region,
     /// The user enters the server URL.
     Url,
     /// The user selects a region or enters a server URL.
@@ -158,7 +161,7 @@ mod tests {
             catalog[0],
             serde_json::json!({
                 "serviceId": "sentry",
-                "server": "none",
+                "server": "region",
                 "signInMethods": [
                     { "method": "device-authorization", "available": false },
                     { "method": "token", "available": true },
