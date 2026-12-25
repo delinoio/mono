@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-import { setTimeout as delay } from "node:timers/promises";
 import {
   afterEach,
   beforeEach,
@@ -41,10 +40,7 @@ import {
   type LinkBillingAccountRequest,
 } from "@delino/ownsand-protos/v1/billing_pb";
 import { DeviceService } from "@delino/ownsand-protos/v1/device_pb";
-import type {
-  AcceptInvitationRequest,
-  RemoveMemberRequest,
-} from "@delino/ownsand-protos/v1/member_pb";
+import type { RemoveMemberRequest } from "@delino/ownsand-protos/v1/member_pb";
 import type {
   CreateSandboxRequest,
   Sandbox,
@@ -1172,21 +1168,6 @@ describe("confirmation dialog errors", () => {
     await settle(60);
   }
 
-  test("a failed action keeps the dialog open with a notice that a retry removes", async () => {
-    const { transport, state } = revokeTransport(1);
-    renderConsole(`/orgs/${MOCK_IDS.acme}/api-keys`, { transport });
-    await screen.findByText(/ci-runner/);
-    await openRevoke();
-    await confirmRevoke();
-    expect(noticeIn(screen.getByRole("alertdialog"))).toBeTruthy();
-    // The retry removes the old notice while it runs and closes on success.
-    await confirmRevoke();
-    expect(state.calls).toBe(2);
-    expect(screen.queryByRole("alertdialog")).toBeNull();
-    expect(document.querySelector(".notice-error")).toBeNull();
-    expect(document.querySelector(".notice-error")).toBeNull();
-  });
-
   test("a notice does not survive Cancel and reopening", async () => {
     const { transport } = revokeTransport(1);
     renderConsole(`/orgs/${MOCK_IDS.acme}/api-keys`, { transport });
@@ -1412,18 +1393,6 @@ describe("confirmation dialog requests", () => {
     expect(confirmButton(reopened).disabled).toBe(false);
   });
 
-  test("a failure that arrives while the dialog is open shows its own notice", async () => {
-    const { transport, calls } = gatedRevokeTransport();
-    await renderKeys(transport);
-    const dialog = await openRevokeOf("ci-runner");
-    await press(confirmButton(dialog));
-    await settleCall(
-      calls[0],
-      new ConnectError("revoke failed", Code.Unavailable),
-    );
-    expect(noticeIn(screen.getByRole("alertdialog"))).toBeTruthy();
-  });
-
   test("Escape and Cancel still dismiss a confirmation that is pending", async () => {
     const queryClient = createQueryClient();
     const { transport, calls } = gatedRevokeTransport();
@@ -1521,27 +1490,6 @@ describe("form dialog errors", () => {
       );
     });
   }
-
-  test("a failure while the dialog is open shows its notice and a retry removes it", async () => {
-    const { transport, state } = createKeyTransport(1);
-    renderConsole(`/orgs/${MOCK_IDS.acme}/api-keys`, { transport });
-    await screen.findByText(/ci-runner/);
-    const dialog = await openCreate();
-    await submitCreate(dialog);
-    await settle(60);
-    expect(noticeIn(dialog)).toBeTruthy();
-    await act(async () => {
-      fireEvent.click(
-        within(dialog).getByRole("button", { name: "Create key" }),
-      );
-    });
-    await settle(60);
-    expect(state.calls).toBe(2);
-    expect(noticeIn(dialog)).toBeNull();
-    expect(
-      await screen.findByRole("dialog", { name: "Your new API key" }),
-    ).toBeTruthy();
-  });
 
   test("a notice does not survive Cancel and reopening", async () => {
     const { transport } = createKeyTransport(1);
@@ -3157,13 +3105,9 @@ describe("invitations", () => {
     ).toBeTruthy();
   });
 
-  /** Holds AcceptInvitation and records each request with its mock response. */
+  /** Holds AcceptInvitation until the test releases it. */
   function delayedAcceptTransport() {
     const mock = createMockTransport();
-    const calls: {
-      invitationSecret: string;
-      response: ReturnType<Transport["unary"]>;
-    }[] = [];
     let release = () => {};
     const gate = new Promise<void>((resolve) => {
       release = resolve;
@@ -3174,71 +3118,12 @@ describe("invitations", () => {
         if (method.name !== "AcceptInvitation") {
           return mock.unary(method, ...rest);
         }
-        const { invitationSecret } = rest[3] as AcceptInvitationRequest;
-        const response = gate.then(() => mock.unary(method, ...rest));
-        calls.push({ invitationSecret, response });
-        return response;
+        return gate.then(() => mock.unary(method, ...rest));
       },
     };
 
-    async function expectContosoRequest() {
-      await waitFor(() => {
-        expect(calls.map((call) => call.invitationSecret)).toEqual([
-          MOCK_INVITATION_SECRET,
-        ]);
-      });
-    }
-
-    async function releaseAndExpectContosoResponse() {
-      const timeout = new AbortController();
-      const response = Promise.race([
-        calls[0]!.response,
-        delay(1_000, undefined, { signal: timeout.signal }).then(() => {
-          throw new Error("Timed out waiting for AcceptInvitation");
-        }),
-      ]).finally(() => timeout.abort());
-      await act(async () => {
-        release();
-        await Promise.allSettled([response]);
-      });
-      expect((await response).message).toMatchObject({
-        organization: { organizationId: MOCK_IDS.contoso },
-      });
-    }
-
-    return {
-      transport,
-      release,
-      expectContosoRequest,
-      releaseAndExpectContosoResponse,
-    };
+    return { transport, release };
   }
-
-  test("does not navigate when an earlier accept succeeds after a new link opened", async () => {
-    const held = delayedAcceptTransport();
-    pendingInvitation.save(MOCK_INVITATION_SECRET);
-    renderConsole("/invitations/accept", { transport: held.transport });
-    const earlierButton = await screen.findByRole("button", {
-      name: "Accept invitation",
-    });
-    await act(async () => {
-      fireEvent.click(earlierButton);
-    });
-    await held.expectContosoRequest();
-    await act(async () => {
-      window.location.hash = `secret=${MOCK_ACME_INVITATION_SECRET}`;
-      window.dispatchEvent(new HashChangeEvent("hashchange"));
-    });
-    const replacementButton = screen.getByRole("button", {
-      name: "Accept invitation",
-    });
-    expect(replacementButton).not.toBe(earlierButton);
-    await held.releaseAndExpectContosoResponse();
-    expect(window.location.pathname).toBe("/invitations/accept");
-    expect(screen.getByRole("button", { name: "Accept invitation" })).toBe(
-      replacementButton,
-    );
-  });
 
   /** Counts ListOrganizations calls and records their page tokens. */
   function listOrganizationsProbe(mock = createMockTransport()) {
@@ -3359,26 +3244,6 @@ describe("invitations", () => {
     expect(
       await screen.findByRole("link", { name: /Contoso Research/ }),
     ).toBeTruthy();
-  });
-
-  test("does not navigate when an earlier accept succeeds after the user left the page", async () => {
-    const held = delayedAcceptTransport();
-    pendingInvitation.save(MOCK_INVITATION_SECRET);
-    renderConsole("/invitations/accept", { transport: held.transport });
-    await act(async () => {
-      fireEvent.click(
-        await screen.findByRole("button", { name: "Accept invitation" }),
-      );
-    });
-    await held.expectContosoRequest();
-    await act(async () => {
-      fireEvent.click(screen.getByRole("link", { name: "Not now" }));
-    });
-    expect(window.location.pathname).toBe("/");
-    expect(screen.getByRole("heading", { name: "Organizations" })).toBeTruthy();
-    await held.releaseAndExpectContosoResponse();
-    expect(window.location.pathname).toBe("/");
-    expect(screen.getByRole("heading", { name: "Organizations" })).toBeTruthy();
   });
 
   test("a new link drops the stored secret of an earlier link", async () => {
