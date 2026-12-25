@@ -326,6 +326,13 @@ func TestFitRejectsInconsistentBackupHeader(t *testing.T) {
 		// a check of the array size alone would accept them.
 		{"same array size with fewer larger entries", func(h *header) { h.NumEntries, h.EntrySize = 64, 256 }, "backup header declares 64 entries"},
 		{"same array size with even fewer larger entries", func(h *header) { h.NumEntries, h.EntrySize = 32, 512 }, "backup header declares 32 entries"},
+		// The entry arrays take 32 sectors, so the backup array starts at
+		// sector sectors-33 and the usable range ends at sectors-34.
+		{"backup first usable sector after the primary one", func(h *header) { h.FirstUsableLBA++ }, "backup header declares sector 35 as the first usable sector but the partition table has sector 34"},
+		{"backup first usable sector before the primary one", func(h *header) { h.FirstUsableLBA-- }, "backup header declares sector 33 as the first usable sector but the partition table has sector 34"},
+		{"backup last usable sector before the array", func(h *header) { h.LastUsableLBA-- }, "backup header declares sector 16349 as the last usable sector, not sector 16350 before the backup entry array"},
+		{"backup usable range overlaps the backup array", func(h *header) { h.LastUsableLBA = sectors - 33 }, "backup header declares sector 16351 as the last usable sector"},
+		{"backup usable range reaches the backup header", func(h *header) { h.LastUsableLBA = sectors - 2 }, "backup header declares sector 16382 as the last usable sector"},
 		{"matching headers", func(*header) {}, ""},
 	}
 	for _, c := range cases {
@@ -415,6 +422,51 @@ func TestVerifyRejectsMismatchedEntryLayout(t *testing.T) {
 			t.Fatalf("verify of matching headers: %v", err)
 		}
 	})
+}
+
+// TestVerifyRejectsMismatchedUsableRange checks that verify names the field
+// when the primary or the backup header declares another first or last usable
+// sector than the table, including a range that overlaps the backup entry
+// array, and that it does not change the disk.
+func TestVerifyRejectsMismatchedUsableRange(t *testing.T) {
+	const sectors = 1 << 14
+	headers := []struct {
+		name string
+		lba  uint64
+	}{{"primary", 1}, {"backup", sectors - 1}}
+	edits := []struct {
+		name    string
+		edit    func(*header)
+		wantErr string
+	}{
+		{"first usable sector", func(h *header) { h.FirstUsableLBA++ }, "as the first usable sector"},
+		{"last usable sector before the array", func(h *header) { h.LastUsableLBA-- }, "as the last usable sector"},
+		{"last usable sector inside the array", func(h *header) { h.LastUsableLBA = sectors - 33 }, "as the last usable sector"},
+	}
+	for _, hd := range headers {
+		for _, e := range edits {
+			t.Run(hd.name+" "+e.name, func(t *testing.T) {
+				path := newDisk(t, sectors)
+				tbl := read(t, path)
+				rewriteHeaderAt(t, path, hd.lba, e.edit)
+				f, err := os.Open(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer f.Close()
+				before := diskDigest(t, f)
+				err = tbl.verify(f)
+				if err == nil || !strings.HasPrefix(err.Error(), "gpt:") ||
+					!strings.Contains(err.Error(), hd.name+" header declares sector") ||
+					!strings.Contains(err.Error(), e.wantErr) {
+					t.Fatalf("verify = %v, want a gpt error about the %s header %s", err, hd.name, e.wantErr)
+				}
+				if diskDigest(t, f) != before {
+					t.Fatal("verify changed the disk")
+				}
+			})
+		}
+	}
 }
 
 func TestVerifyDetectsDamagedEntryArrays(t *testing.T) {
