@@ -700,3 +700,55 @@ func TestAwaitToolOutcomeBufferedResult(t *testing.T) {
 		})
 	}
 }
+
+// TestAwaitToolOutcomeToolCutoff checks the result policy of an ordinary
+// handler against the tool deadline when the caller is still active. A result
+// that completed strictly after the cutoff is a call that was pending at the
+// deadline, whichever receive of the select gets it. A result that completed at
+// or before the cutoff stays available even when it is received later.
+func TestAwaitToolOutcomeToolCutoff(t *testing.T) {
+	t.Parallel()
+	created := sessionResult{Session: Session{SessionID: "test-session", State: "QUEUED"}}
+	const margin = 5 * time.Millisecond
+	for _, tc := range []struct {
+		name string
+		// ctxEnded selects a context that ended at the tool deadline, where
+		// both receives of the select are ready. Otherwise only the result
+		// is ready, so the first receive gets it.
+		ctxEnded bool
+		// offset is the completion time relative to the tool deadline.
+		offset     time.Duration
+		wantResult bool
+	}{
+		{name: "late result after the context ended", ctxEnded: true, offset: margin},
+		{name: "late result before the context ended", offset: margin},
+		{name: "result at the cutoff after the context ended", ctxEnded: true, wantResult: true},
+		{name: "result at the cutoff before the context ended", wantResult: true},
+		{name: "early result after the context ended", ctxEnded: true, offset: -margin, wantResult: true},
+		{name: "early result before the context ended", offset: -margin, wantResult: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			// Both receives are ready when the context ended, so the select
+			// order is random: repeat.
+			for range 200 {
+				cutoff := time.Now().Add(time.Hour)
+				if tc.ctxEnded {
+					cutoff = time.Now().Add(-time.Hour)
+				}
+				ctx, cancel := context.WithDeadlineCause(t.Context(), cutoff, errToolDeadline)
+				ctx = context.WithValue(ctx, toolDeadlineKey{}, cutoff)
+				done := make(chan toolOutcome[sessionResult], 1)
+				done <- toolOutcome[sessionResult]{output: created, completed: cutoff.Add(tc.offset)}
+				_, res, err := awaitToolOutcome(ctx, t.Context(), done, &toolDeadlineHandoff{ch: make(chan struct{})})
+				cancel()
+				switch {
+				case tc.wantResult && (err != nil || res != created):
+					t.Fatalf("tool = %+v, %v; want the created session %+v", res, err, created)
+				case !tc.wantResult && (err == nil || !strings.HasPrefix(err.Error(), "deadline_exceeded:") || res != sessionResult{}):
+					t.Fatalf("tool = %+v, %v; want a deadline_exceeded error", res, err)
+				}
+			}
+		})
+	}
+}
