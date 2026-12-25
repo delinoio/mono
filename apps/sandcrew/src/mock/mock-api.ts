@@ -607,7 +607,6 @@ export function createMockTransport(
       profile(MOCK_IDS.macosProfile, "macOS 4 vCPU", GuestOs.MACOS),
       profile(MOCK_IDS.windowsProfile, "Windows 4 vCPU", GuestOs.WINDOWS, [
         ProfileIneligibility.GUEST_OS_UNSUPPORTED,
-        ProfileIneligibility.NETWORK_NOT_OUTBOUND,
       ]),
       profile(MOCK_IDS.shortProfile, "Short-lived Linux", GuestOs.LINUX, [
         ProfileIneligibility.HAS_MAXIMUM_LIFETIME,
