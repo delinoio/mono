@@ -15,6 +15,8 @@ export enum SandboxTransitionOutcome {
   Pending = "pending",
   Missing = "missing",
   Rejected = "rejected",
+  /** The command finishes after the response, which is `unavailable`. */
+  Unconfirmed = "unconfirmed",
 }
 
 export function mockSandboxTransition(
@@ -24,6 +26,7 @@ export function mockSandboxTransition(
   const client = createClient(SandboxService, base);
   const resolve = async (
     request: Pick<GetSandboxRequest, "organizationId" | "sandboxId">,
+    method: "pauseSandbox" | "resumeSandbox",
   ) => {
     switch (outcome) {
       case SandboxTransitionOutcome.Pending:
@@ -35,12 +38,20 @@ export function mockSandboxTransition(
           "Synthetic transition failure",
           Code.Unavailable,
         );
+      case SandboxTransitionOutcome.Unconfirmed:
+        // Like the control plane: the dispatched command takes effect, but the
+        // confirmation did not arrive in time.
+        await client[method](request);
+        throw new ConnectError(
+          "Synthetic unconfirmed transition",
+          Code.Unavailable,
+        );
     }
   };
   const { pauseSandbox, resumeSandbox } = SandboxService.method;
   const fixture = createRouterTransport((router) => {
-    router.rpc(pauseSandbox, resolve);
-    router.rpc(resumeSandbox, resolve);
+    router.rpc(pauseSandbox, (request) => resolve(request, "pauseSandbox"));
+    router.rpc(resumeSandbox, (request) => resolve(request, "resumeSandbox"));
   });
   return {
     ...base,

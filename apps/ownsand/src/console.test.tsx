@@ -2056,7 +2056,10 @@ describe("sandbox transition notices", () => {
       );
       expect(screen.queryByText(completion)).toBeNull();
       expect(screen.queryByText(requested)).toBeNull();
-      expect(calls.GetSandbox).toBe(1);
+      // The rejection is `unavailable`, so the page reads the sandbox once more
+      // to check the state; the read shows the old state, so the action stays.
+      expect(calls.GetSandbox).toBe(2);
+      expect(screen.getByText(initialState)).toBeTruthy();
       expect(button.hasAttribute("data-pending")).toBe(false);
     });
 
