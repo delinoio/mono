@@ -392,6 +392,7 @@ export function selectSteps(
         (path) =>
           path.startsWith("protos/") ||
           path.startsWith("oss/gateway/proto/") ||
+          path.startsWith("oss/delidev/proto/") ||
           path === "scripts/protos.sh",
       )
     ) {
