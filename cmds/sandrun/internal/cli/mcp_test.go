@@ -78,6 +78,46 @@ func TestMCPCommandUnknownTransferWithCredential(t *testing.T) {
 	}
 }
 
+// TestMCPCommandUnknownTransferWithEmptyCredentialRecord checks that a stored
+// JSON object with no credential values gives the sign-in guidance, like a
+// missing file, and that a top-level null keeps its invalid-file error.
+func TestMCPCommandUnknownTransferWithEmptyCredentialRecord(t *testing.T) {
+	for _, tc := range []struct {
+		name, content string
+		wantSignIn    bool
+	}{
+		{name: "empty object", content: "{}", wantSignIn: true},
+		{name: "empty object with whitespace", content: " {\n}\n", wantSignIn: true},
+		{name: "null", content: "null"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			cfg := t.TempDir()
+			f.env[EnvConfigDir] = cfg
+			if err := os.WriteFile((credstore.Store{Dir: cfg, Program: "sandrun"}).Path(), []byte(tc.content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			f.httpClient = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+				t.Errorf("unexpected HTTP request: %s %s", r.Method, r.URL.Path)
+				return nil, errors.New("unexpected HTTP request")
+			})}
+			ctx, cs := startMCPCommand(t, f)
+			got := mcpCommandToolError(t, ctx, cs, "transfer_status", map[string]any{
+				"transfer_id": unknownTransferID, "wait_seconds": 0,
+			})
+			if tc.wantSignIn {
+				if want := checkMCPCommandUnauthenticated(t, ctx, cs); got != want {
+					t.Errorf("transfer_status = %q, want %q", got, want)
+				}
+				return
+			}
+			if want := "unauthenticated: credstore: the credential file is not valid; run sandrun logout and sandrun login"; got != want {
+				t.Errorf("transfer_status = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestMCPCommandPicksUpLoginAfterStart(t *testing.T) {
 	f := newFixture(t)
 	creds, err := (credstore.Store{Dir: f.cfg, Program: "sandrun"}).Load()
