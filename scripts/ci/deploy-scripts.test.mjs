@@ -1699,6 +1699,51 @@ test(
 );
 
 test(
+  "release writes the version of a native app to its Cargo and Tauri files",
+  { skip },
+  (t) => {
+    const { remote, work } = releaseFixture(t);
+    // The repository config still ignores the app. Select it, as the change
+    // that enables its releases does.
+    writeFileSync(
+      join(work, ".changeset/config.json"),
+      JSON.stringify({ ...JSON.parse(changesetConfig), ignore: [] }),
+    );
+    const native = join(work, "apps/delidev/src-tauri");
+    mkdirSync(native);
+    writeFileSync(
+      join(work, "apps/delidev/package.json"),
+      '{\n  "name": "@apps/delidev",\n  "version": "0.0.1",\n  "private": true\n}\n',
+    );
+    const crate = 'name = "delidev"\nversion = "0.0.1"\n';
+    writeFileSync(join(native, "Cargo.toml"), `[package]\n${crate}`);
+    writeFileSync(join(work, "Cargo.lock"), `[[package]]\n${crate}`);
+    writeFileSync(
+      join(native, "tauri.conf.json"),
+      '{\n  "productName": "DeliDev",\n  "version": "0.0.1"\n}\n',
+    );
+    commitAll(work, "native app");
+    const sha = addChangeset(work, "native", { "@apps/delidev": "minor" });
+    const result = runRelease(work, sha, [
+      { name: "@apps/delidev", version: "0.1.0" },
+    ]);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    for (const file of [
+      "apps/delidev/package.json",
+      "apps/delidev/src-tauri/Cargo.toml",
+      "apps/delidev/src-tauri/tauri.conf.json",
+      "Cargo.lock",
+    ]) {
+      assert.match(
+        remoteGit(remote, "show", `@apps/delidev@0.1.0:${file}`),
+        /"?version"?(?:: | = )"0\.1\.0"/,
+        file,
+      );
+    }
+  },
+);
+
+test(
   "release keeps tags on the deployed tree when main moved",
   { skip },
   (t) => {

@@ -86,6 +86,9 @@ if [[ "$(git rev-parse HEAD)" != "$SHA" ]]; then
   echo "::error::changeset version created a commit; the Changesets \`commit\` setting in .changeset/config.json must be false. The version commit and tags were not pushed."
   exit 1
 fi
+# `changeset version` changes only the npm manifest of a native app. Copy that
+# version to its Cargo and Tauri files in the same commit.
+node "$script_dir/native-version.mjs" sync
 pnpm install --lockfile-only --no-frozen-lockfile --ignore-scripts
 git add -A
 if git diff --cached --quiet; then
