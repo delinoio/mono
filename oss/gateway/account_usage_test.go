@@ -474,6 +474,40 @@ func TestRecoveryOfABlockAndAQuota(t *testing.T) {
 	}
 }
 
+// A report stays in use until its window ends. Its age must not change the rate.
+func TestDepletionOfAnOldReport(t *testing.T) {
+	start := time.Date(2026, 5, 4, 11, 0, 0, 0, time.UTC)
+	at := func(hours float64) time.Time { return start.Add(time.Duration(hours * float64(time.Hour))) }
+	account := func(percent, observed float64) credential {
+		return credential{
+			Plan:  &plans.Plan{Windows: []plans.Window{{Kind: plans.FiveHour, Anchor: plans.FirstUse, LimitUSD: "10"}}},
+			Usage: planUsage{Reports: []plans.Reading{reading(plans.FiveHour, percent, at(5), at(observed))}},
+		}
+	}
+	for _, tc := range []struct {
+		name     string
+		accounts []credential
+		now      float64
+		want     float64 // Zero is no projection.
+	}{
+		{"new report", []credential{account(80, 1)}, 1, 1.25},
+		{"the same report later", []credential{account(80, 1)}, 1.2, 1.25},
+		{"a slow rate during a long outage", []credential{account(40, 1)}, 2.4, 2.5},
+		{"a passed end before the next report", []credential{account(80, 1)}, 1.5, 1.25},
+		{"a passed end that the accounts disproved", []credential{account(80, 1)}, 2.1, 0},
+		{"a measured end", []credential{account(100, 1)}, 4, 1},
+		{"measured in the first minutes", []credential{account(10, 0.25)}, 2, 0},
+		// The first account has 40 of 100 left after two hours at its rate.
+		{"reports of different ages", []credential{account(30, 1), account(50, 2)}, 2.1, 2 + 90/55.0},
+		{"an account that ended before the other report", []credential{account(80, 1), account(20, 2)}, 2, 2 + 80/90.0},
+	} {
+		got := depletion(tc.accounts, at(tc.now))
+		if want := at(tc.want).Truncate(time.Second); got.IsZero() != (tc.want == 0) || !got.IsZero() && got.Sub(want).Abs() > time.Second {
+			t.Errorf("%s: %v, want %v", tc.name, got, want)
+		}
+	}
+}
+
 // Months do not have 30 days.
 func TestDepletionInAShortMonth(t *testing.T) {
 	now := time.Date(2026, 2, 3, 0, 0, 0, 0, time.UTC)

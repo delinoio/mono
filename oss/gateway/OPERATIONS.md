@@ -309,7 +309,7 @@ This call changes only the plan and needs no key. It keeps the running first-use
 
 `ListValueUSD` is the use since `Since` at the prices in `model.list`. `Ratio` divides it by the fee. A charge that the vendor reports, for example zero for a plan, does not change the list value. Some plans have no list price, for example Kimi Code. Their requests count in `UnpricedRequests`. To measure them, set rates with `model.set`.
 
-For a pool, `DepletedAt` projects when no account has allowance if you continue at the same rate. It is null if any window of an available account resets or a blocked account recovers before that, or if an account has no data. An account with a five-hour window therefore has a projection only for the time until that window resets. While more than one account can serve, each of them also needs a `LimitUSD` for the window, because the gateway cannot compare the percentages of unknown allowances.
+For a pool, `DepletedAt` projects when no account has allowance if you continue at the same rate. It is null if any window of an available account resets or a blocked account recovers before that, or if an account has no data. An account with a five-hour window therefore has a projection only for the time until that window resets. The projection starts at the last measurement, so it does not move while the usage API of the vendor gives no new report. A time in the past means that the allowance should have ended already. If the accounts still serve one hour after the last measurement, such a time becomes null. While more than one account can serve, each of them also needs a `LimitUSD` for the window, because the gateway cannot compare the percentages of unknown allowances.
 
 ## Inference compatibility matrix
 

@@ -75,7 +75,8 @@ type poolUsage struct {
 	// window of an available account.
 	NextReset *time.Time
 	// DepletedAt is when the present rate of use ends the allowance of all
-	// accounts. It is null when any window of an available account resets or a
+	// accounts. A time in the past means that it should have ended already. It is
+	// null when any window of an available account resets or a
 	// blocked account recovers first, when data is missing, or when the allowances of several accounts
 	// cannot be compared.
 	DepletedAt *time.Time
@@ -209,6 +210,10 @@ func (s *state) poolUsage(ws string, p pool, now time.Time) poolUsage {
 // would otherwise predict the end of a weekly allowance.
 const minBurnTime = 30 * time.Minute
 
+// passedProjection is how long a projected end in the past stays valid after the
+// last measurement. The next report of an account in use comes much earlier.
+const passedProjection = 2 * idleUsageInterval
+
 // depletion projects when no account has allowance, if the pool continues at the
 // mean rate of the present windows. The accounts share the work, so add their
 // rates and what remains. Percentages of different allowances cannot be added,
@@ -229,15 +234,25 @@ func depletion(accounts []credential, now time.Time) time.Time {
 	return soonest
 }
 
+// depletionOf projects one kind of window. A report stays in use until its
+// window ends, so its rate covers only the time until the measurement, and the
+// projection starts there. A later read of the same reports has the same result.
 func depletionOf(kind plans.Kind, accounts []credential, now time.Time) time.Time {
-	var remaining, rate float64
+	type share struct {
+		remaining, rate float64
+		at              time.Time
+	}
+	var shares []share
+	var rate, measured float64
+	var latest time.Time
 	for _, c := range accounts {
 		list := c.readings(now)
 		i := slices.IndexFunc(list, func(r plans.Reading) bool { return r.Kind == kind && r.PercentUsed != nil })
 		if i < 0 {
 			return time.Time{} // This window does not limit the account.
 		}
-		elapsed := now.Sub(c.began(list[i], now))
+		r := list[i]
+		elapsed := r.ObservedAt.Sub(c.began(r, now))
 		if elapsed < minBurnTime {
 			return time.Time{}
 		}
@@ -247,15 +262,29 @@ func depletionOf(kind plans.Kind, accounts []credential, now time.Time) time.Tim
 				return time.Time{}
 			}
 		}
-		remaining += allowance * (100 - *list[i].PercentUsed)
-		rate += allowance * *list[i].PercentUsed / elapsed.Hours()
+		one := share{allowance * (100 - *r.PercentUsed), allowance * *r.PercentUsed / elapsed.Hours(), r.ObservedAt}
+		shares = append(shares, one)
+		rate += one.rate
+		measured += one.remaining
+		latest = laterOf(latest, one.at)
 	}
 	if rate <= 0 {
 		return time.Time{}
 	}
+	// Continue the older reports to the time of the latest one.
+	var remaining float64
+	for _, one := range shares {
+		remaining += max(0, one.remaining-one.rate*latest.Sub(one.at).Hours())
+	}
 	// A window of 32 days is the longest one. Larger values can overflow.
 	hours := min(remaining/rate, 1000)
-	return now.Add(time.Duration(hours * float64(time.Hour))).UTC().Truncate(time.Second)
+	at := latest.Add(time.Duration(hours * float64(time.Hour))).UTC().Truncate(time.Second)
+	// The accounts still serve long after the projected end, so it was wrong. A
+	// measured end stays true until the window resets.
+	if measured > 0 && !now.Before(at) && now.Sub(latest) > passedProjection {
+		return time.Time{}
+	}
+	return at
 }
 
 // notifyAccounts evaluates the alert rules about pools and owned accounts.
