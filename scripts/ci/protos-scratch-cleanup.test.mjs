@@ -3,7 +3,8 @@
 // Tests that `scripts/protos.sh generate`, `check` and `breaking` remove their
 // scratch directory on success and on failure, and keep the exit status of
 // the failing command, when the temporary directory path contains a space and
-// an apostrophe. The script runs in a throwaway Git repository with a fake
+// an apostrophe. They also check that a scratch directory that
+// the script cannot enter is removed. The script runs in a throwaway Git repository with a fake
 // `go` executable that stands in for `go run buf@<version>`. The breaking
 // cases also check that the script passes the archived base schema to Buf.
 import assert from "node:assert/strict";
@@ -114,6 +115,20 @@ else
 fi
 `;
 
+// Fake `mktemp`. It delegates to the real `mktemp` and, when
+// FAKE_MKTEMP_UNENTERABLE is set, removes all permissions from the directory
+// that it created, so the script cannot resolve the directory to an absolute
+// path. FAKE_MKTEMP_PATH is the PATH without the fake bin directory.
+const fakeMktemp = `#!/usr/bin/env bash
+set -euo pipefail
+real="$(PATH="$FAKE_MKTEMP_PATH" command -v mktemp)"
+created="$("$real" "$@")"
+if [[ -n "\${FAKE_MKTEMP_UNENTERABLE:-}" ]]; then
+  chmod 000 "$created"
+fi
+printf '%s\\n' "$created"
+`;
+
 // Paths with a space and an apostrophe, the characters that broke the former
 // single-quoted trap text.
 const scratchNames = ["it's a tmp dir", "with space"];
@@ -194,6 +209,10 @@ function fixture(t, scratchName, relativeScratch = false) {
   }
   write(join(bin, "go"), fakeGo);
   chmodSync(join(bin, "go"), 0o755);
+  write(join(bin, "mktemp"), fakeMktemp);
+  chmodSync(join(bin, "mktemp"), 0o755);
+  env.FAKE_MKTEMP_PATH = process.env.PATH;
+  delete env.FAKE_MKTEMP_UNENTERABLE;
   const baseSha = commitFixture(repo, env, "fixture base");
   return { dir, repo, scratch, env, baseSha };
 }
@@ -406,3 +425,31 @@ test(
     assertNoProtosLeftovers(f);
   },
 );
+
+// A scratch directory that mktemp created but the script cannot enter makes
+// the path resolution fail. The script must exit nonzero and remove the
+// directory, because the failed resolution must not drop the cleanup path.
+// A process with root rights enters every directory, so the fixture cannot
+// make the resolution fail for it.
+const skipUnenterable =
+  skip ||
+  (typeof process.getuid === "function" &&
+    process.getuid() === 0 &&
+    "root can enter a directory without permissions");
+
+for (const command of ["generate", "check", "breaking"]) {
+  test(
+    `${command} removes a scratch directory that it cannot resolve`,
+    { skip: skipUnenterable },
+    (t) => {
+      const f =
+        command === "breaking"
+          ? breakingFixture(t, relativeScratchName)
+          : fixture(t, relativeScratchName);
+      const args = command === "breaking" ? [command, f.baseSha] : [command];
+      const result = run(f, args, { FAKE_MKTEMP_UNENTERABLE: "1" });
+      assert.notEqual(result.status, 0, `${result.stdout}${result.stderr}`);
+      assert.deepEqual(readdirSync(f.scratch), []);
+    },
+  );
+}

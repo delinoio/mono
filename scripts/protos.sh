@@ -411,7 +411,7 @@ restore_bindings() {
 # of the script, so mktemp prints an absolute path; the resolution below keeps
 # the path absolute and physical in every other case.
 make_scratch_dir() {
-  local created
+  local created resolved
   # macOS mktemp prefers the Darwin user directory over TMPDIR when it
   # builds its own template. Keep staging and recovery files under the
   # caller's TMPDIR on every platform that supports explicit templates.
@@ -421,9 +421,12 @@ make_scratch_dir() {
     created="$(mktemp -d)" || return 1
   fi
   # Register the directory for cleanup before resolving it, so a failure
-  # below does not leave it behind.
+  # below does not leave it behind. Resolve into a separate variable: a failed
+  # command substitution yields an empty string, which would replace the
+  # registered path and make cleanup skip the directory.
   scratch_dir="$created"
-  scratch_dir="$(cd -- "$created" && pwd -P)" || return 1
+  resolved="$(cd -- "$created" && pwd -P)" || return 1
+  scratch_dir="$resolved"
 }
 
 generate() {
