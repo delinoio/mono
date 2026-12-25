@@ -688,7 +688,7 @@ func (c *Control) sweepOfflineDevices(parent context.Context) {
 	}
 	live, cutoff := snapshot()
 
-	var updated []string
+	var updated, reconnecting []string
 	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
 		// Take device locks in ID order before sharing the lease lock, so
 		// lease release and takeover can proceed while a device row is busy.
@@ -706,25 +706,49 @@ func (c *Control) sweepOfflineDevices(parent context.Context) {
 		if err != nil || expiry.IsZero() {
 			return err
 		}
-		// Waiting for the locks can take long enough for a device to
-		// reconnect, and the wall clock can step back meanwhile. Read the
-		// live channel set and the cutoff again, so a device whose new
-		// channel registered after the first snapshot is not set offline by
-		// the stale predicate. Registration precedes the reconcile that
-		// refreshes the row, so the channel set covers a reconcile still
-		// waiting on the device lock held here.
-		live, cutoff = snapshot()
+		// Hold the hub fences of the locked devices from the final snapshot
+		// to the end of the write, so that no channel registers between the
+		// two (a registration waits for the fence). Waiting for the locks can
+		// take long enough for a device to reconnect, and the wall clock can
+		// step back meanwhile. Read the live channel set and the cutoff
+		// again, so a device whose new channel registered after the first
+		// snapshot is not set offline by the stale predicate. Registration
+		// precedes the reconcile that refreshes the row, so the channel set
+		// covers a reconcile still waiting on the device lock held here.
 		// Check the database clock after both locks. Keep the lease row
 		// locked until commit so another holder cannot take over mid-write.
-		rows, err = tx.Query(ctx, `UPDATE devices SET state = $4 WHERE `+eligible+`
-			AND device_id = ANY($5::text[]::uuid[])
-			AND (SELECT clock_timestamp() < $6::timestamptz)
-			RETURNING device_id::text`, online, cutoff, live, offline, locked, expiry)
-		if err != nil {
+		return s.Hub.HoldDevices(locked, func(connected func(string) bool) error {
+			live, cutoff = snapshot()
+			rows, err := tx.Query(ctx, `UPDATE devices SET state = $4 WHERE `+eligible+`
+				AND device_id = ANY($5::text[]::uuid[])
+				AND (SELECT clock_timestamp() < $6::timestamptz)
+				RETURNING device_id::text`, online, cutoff, live, offline, locked, expiry)
+			if err != nil {
+				return err
+			}
+			written, err := pgx.CollectRows(rows, pgx.RowTo[string])
+			if err != nil {
+				return err
+			}
+			// A channel that asked to register while the update ran waits for
+			// its fence and is not in the snapshot. The device is reconnecting,
+			// so undo the write instead of reporting it offline until the
+			// first state report of the new channel.
+			updated, reconnecting = updated[:0], reconnecting[:0]
+			for _, id := range written {
+				if connected(id) {
+					reconnecting = append(reconnecting, id)
+				} else {
+					updated = append(updated, id)
+				}
+			}
+			if len(reconnecting) == 0 {
+				return nil
+			}
+			_, err = tx.Exec(ctx, `UPDATE devices SET state = $1 WHERE state = $2
+				AND device_id = ANY($3::text[]::uuid[])`, online, offline, reconnecting)
 			return err
-		}
-		updated, err = pgx.CollectRows(rows, pgx.RowTo[string])
-		return err
+		})
 	})
 	if err != nil {
 		if !errors.Is(err, ctx.Err()) {
@@ -734,6 +758,9 @@ func (c *Control) sweepOfflineDevices(parent context.Context) {
 	}
 	for _, id := range updated {
 		s.Logger.InfoContext(parent, "device_offline", slog.String("device_id", id), slog.String("cause", "not heard from"))
+	}
+	for _, id := range reconnecting {
+		s.Logger.InfoContext(parent, "offline_sweep_device_reconnecting", slog.String("device_id", id), slog.String("reason", "a channel registered during the offline sweep"))
 	}
 }
 
