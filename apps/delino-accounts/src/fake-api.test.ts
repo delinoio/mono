@@ -751,6 +751,100 @@ describe("fake subscription checkout", () => {
   });
 });
 
+describe("fake subscription cancellation and resumption", () => {
+  const PERIOD_END = new Date("2026-12-01T00:00:00Z");
+
+  function setup(status: SubscriptionStatus, cancelAtPeriodEnd = false) {
+    const api = createFakeApi();
+    const account = api.accounts.get(ACCOUNT_ID)!;
+    account.subscription = { status, cancelAtPeriodEnd, periodEnd: PERIOD_END };
+    return { api, account, credit: createClient(CreditService, api.transport) };
+  }
+
+  const operations = [
+    {
+      name: "CancelSubscription",
+      call: (credit: ReturnType<typeof setup>["credit"]) =>
+        credit.cancelSubscription({ billingAccountId: ACCOUNT_ID }),
+      // The flag that a successful call stores.
+      stored: true,
+    },
+    {
+      name: "ResumeSubscription",
+      call: (credit: ReturnType<typeof setup>["credit"]) =>
+        credit.resumeSubscription({ billingAccountId: ACCOUNT_ID }),
+      stored: false,
+    },
+  ];
+
+  describe.each(operations)("$name", ({ call, stored }) => {
+    test.each([
+      SubscriptionStatus.NONE,
+      SubscriptionStatus.PENDING,
+      SubscriptionStatus.CANCELED,
+    ])("rejects subscription status %s and keeps it", async (status) => {
+      const { account, credit } = setup(status, !stored);
+      const before = structuredClone(account.subscription);
+
+      const error = await rejection(call(credit));
+
+      expect(error.code).toBe(Code.FailedPrecondition);
+      expect(account.subscription).toEqual(before);
+    });
+
+    test("rejects a freshly created account", async () => {
+      const { account, credit } = setup(SubscriptionStatus.NONE);
+      account.subscription = {
+        status: SubscriptionStatus.NONE,
+        cancelAtPeriodEnd: false,
+      };
+      const error = await rejection(call(credit));
+      expect(error.code).toBe(Code.FailedPrecondition);
+      expect(account.subscription).toEqual({
+        status: SubscriptionStatus.NONE,
+        cancelAtPeriodEnd: false,
+      });
+    });
+
+    test.each([SubscriptionStatus.ACTIVE, SubscriptionStatus.PAST_DUE])(
+      "stores the flag for status %s and leaves a repeat unchanged",
+      async (status) => {
+        const { account, credit } = setup(status, !stored);
+
+        const first = await call(credit);
+        expect(first.subscription?.cancelAtPeriodEnd).toBe(stored);
+        expect(first.subscription?.status).toBe(status);
+        expect(account.subscription.cancelAtPeriodEnd).toBe(stored);
+        const afterFirst = structuredClone(account.subscription);
+
+        const repeat = await call(credit);
+        expect(repeat.subscription?.cancelAtPeriodEnd).toBe(stored);
+        expect(account.subscription).toEqual(afterFirst);
+      },
+    );
+
+    test("keeps the role check ahead of the status check", async () => {
+      const { api, account, credit } = setup(SubscriptionStatus.NONE);
+      const before = structuredClone(account.subscription);
+      api.userId = VIEWER;
+      expect((await rejection(call(credit))).code).toBe(Code.PermissionDenied);
+      api.userId = OUTSIDER;
+      expect((await rejection(call(credit))).code).toBe(Code.NotFound);
+      expect(account.subscription).toEqual(before);
+    });
+
+    test.each([BillingAccountRole.OWNER, BillingAccountRole.ADMIN])(
+      "allows role %s on an active subscription",
+      async (role) => {
+        const { api, credit } = setup(SubscriptionStatus.ACTIVE, !stored);
+        api.userId = role === BillingAccountRole.OWNER ? OWNER : ADMIN;
+        const response = await call(credit);
+        expect(response.subscription?.cancelAtPeriodEnd).toBe(stored);
+      },
+    );
+  });
+});
+
 describe("fake invoice URL lookup", () => {
   const SECOND_ID = "0193a1b2-0001-7000-8000-000000000001";
 
