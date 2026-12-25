@@ -5,6 +5,7 @@ package acp
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 )
 
 // ProtocolVersion is the ACP major version that the bridge speaks.
@@ -183,6 +184,33 @@ type PermissionOption struct {
 	OptionID string `json:"optionId"`
 	Name     string `json:"name"`
 	Kind     string `json:"kind"`
+}
+
+// errMalformedPermissionOption is the decoding error of a permission option
+// that lacks a required field. It never repeats agent content.
+var errMalformedPermissionOption = errors.New("acp: permission option without a string optionId, name or kind")
+
+// UnmarshalJSON decodes a permission option and fails when `optionId`, `name`
+// or `kind` is absent, null or not a string. ACP requires all three, and a Go
+// string cannot tell an absent member from an explicit empty string, so
+// without this check a malformed option would reach the console as a blank
+// button or an automatic answer without an `optionId`. An explicit empty
+// string stays a value; an unrecognized kind string is kept for the caller to
+// map.
+func (o *PermissionOption) UnmarshalJSON(data []byte) error {
+	var fields struct {
+		OptionID *string `json:"optionId"`
+		Name     *string `json:"name"`
+		Kind     *string `json:"kind"`
+	}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	if fields.OptionID == nil || fields.Name == nil || fields.Kind == nil {
+		return errMalformedPermissionOption
+	}
+	*o = PermissionOption{OptionID: *fields.OptionID, Name: *fields.Name, Kind: *fields.Kind}
+	return nil
 }
 
 // Permission option kinds.
