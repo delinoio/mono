@@ -327,6 +327,10 @@ func (f *Fake) ExecDevSession(ctx context.Context, r *connect.Request[v1.ExecDev
 	if err != nil {
 		return err
 	}
+	send := func(ev *v1.DevSessionExecEvent) error { return s.Send(&v1.ExecDevSessionResponse{Event: ev}) }
+	if err := f.stall(send); err != nil {
+		return err
+	}
 	if n := proto.Size(&v1.ExecDevSessionRequest{Command: r.Msg.Command, Env: r.Msg.Env, WorkingDirectory: r.Msg.WorkingDirectory}); n > 256<<10 {
 		return connect.NewError(connect.CodeInvalidArgument, errors.New("command, env and working_directory are too large"))
 	}
@@ -351,13 +355,16 @@ func (f *Fake) ExecDevSession(ctx context.Context, r *connect.Request[v1.ExecDev
 	if err := f.end(c); err != nil {
 		return err
 	}
-	return g.follow(ctx, e, 0, func(ev *v1.DevSessionExecEvent) error {
-		return s.Send(&v1.ExecDevSessionResponse{Event: ev})
-	})
+	return g.follow(ctx, e, 0, send)
 }
+
 func (f *Fake) AttachDevSessionExec(ctx context.Context, r *connect.Request[v1.AttachDevSessionExecRequest], s *connect.ServerStream[v1.AttachDevSessionExecResponse]) error {
 	g, _, err := f.operable(ctx, "AttachDevSessionExec", r.Header(), r.Msg.OrganizationId, r.Msg.DevSessionId)
 	if err != nil {
+		return err
+	}
+	send := func(ev *v1.DevSessionExecEvent) error { return s.Send(&v1.AttachDevSessionExecResponse{Event: ev}) }
+	if err := f.stall(send); err != nil {
 		return err
 	}
 	f.mu.Lock()
@@ -369,9 +376,7 @@ func (f *Fake) AttachDevSessionExec(ctx context.Context, r *connect.Request[v1.A
 	if e == nil {
 		return connect.NewError(connect.CodeNotFound, errors.New("exec not found"))
 	}
-	return g.follow(ctx, e, r.Msg.StdoutOffset, func(ev *v1.DevSessionExecEvent) error {
-		return s.Send(&v1.AttachDevSessionExecResponse{Event: ev})
-	})
+	return g.follow(ctx, e, r.Msg.StdoutOffset, send)
 }
 
 // follow sends the events of an exec from the stdout offset until it ends or

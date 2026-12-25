@@ -374,7 +374,9 @@ func (c *Collector) follow(ctx context.Context, stream sandrun.ExecStream) (outc
 		if err != nil {
 			return streamBroken, err
 		}
-		if !attached && ev.GetFailed() == nil && ev.GetSandboxEnded() == nil {
+		// SandRun sends keepalives also before it knows whether the exec
+		// exists, so a keepalive confirms nothing.
+		if !attached && ev.GetKeepalive() == nil && ev.GetFailed() == nil && ev.GetSandboxEnded() == nil {
 			attached = true
 			c.delay.Reset()
 			if err := c.attached(ctx); err != nil {

@@ -59,6 +59,7 @@ type Fake struct {
 	autoRun, autoPause, autoResume bool
 	maxPage                        int
 	rotation                       int
+	slow                           bool
 }
 
 // New starts a fake server for one test. Dev sessions start, pause and resume
@@ -396,3 +397,17 @@ func (f *Fake) Workspace(org string) string {
 
 // Rotate ends every open exec stream with an OK status.
 func (f *Fake) Rotate() { f.locked(func() { f.rotation++ }) }
+
+// SlowExecs makes the outcome of every exec and attach call take so long that
+// SandRun sends a keepalive before it.
+func (f *Fake) SlowExecs(slow bool) { f.locked(func() { f.slow = slow }) }
+
+func (f *Fake) stall(send func(*v1.DevSessionExecEvent) error) error {
+	f.mu.Lock()
+	slow := f.slow
+	f.mu.Unlock()
+	if !slow {
+		return nil
+	}
+	return send(&v1.DevSessionExecEvent{Event: &v1.DevSessionExecEvent_Keepalive{Keepalive: &v1.DevSessionExecKeepalive{}}})
+}

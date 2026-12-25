@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
@@ -135,12 +136,22 @@ func (b *Starter) start(ctx context.Context, cur *Session) (sandrun.ExecStream, 
 	if err != nil {
 		return nil, err
 	}
-	// The status of a rejected exec comes with the first event.
+	// The status of a rejected exec comes in place of the first event. SandRun
+	// can send keepalives before both, while it waits for the outcome.
 	first, err := stream.Next()
+	waited := false
+	for err == nil && first.GetKeepalive() != nil {
+		waited = true
+		first, err = stream.Next()
+	}
 	if err == nil {
 		return &peeked{ExecStream: stream, first: first}, nil
 	}
 	stream.Close()
+	if waited && errors.Is(err, io.EOF) {
+		// The stream rotated before the outcome. An attach finds it.
+		return nil, ErrExecKnown
+	}
 	switch sandrun.Code(err) {
 	case connect.CodeInvalidArgument:
 		return oversized()

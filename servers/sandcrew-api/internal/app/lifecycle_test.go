@@ -301,12 +301,19 @@ func errorOf[T any](_ T, err error) error { return err }
 // The processes of the guest are gone after the resume, so the bridge starts
 // again on its log.
 func TestBridgeRestartAfterResume(t *testing.T) {
+	t.Run("fast", func(t *testing.T) { testBridgeRestartAfterResume(t, false) })
+	// A keepalive before the not_found of the attach confirms no exec.
+	t.Run("slow attach", func(t *testing.T) { testBridgeRestartAfterResume(t, true) })
+}
+
+func testBridgeRestartAfterResume(t *testing.T, slow bool) {
 	e := newEnv(t).setup()
 	c := e.manual()
 	s, m := e.idleSession(c)
 	last := e.sequence(s.SessionId)
 	e.pause(s.SessionId)
 	m.g.Forget(m.x)
+	e.fake.SlowExecs(slow)
 	call(t, e.as(alice).SendMessage, e.message(s, "continue"))
 	next := e.next(c)
 	if next.x.ID == m.x.ID || next.g != m.g {
@@ -451,6 +458,17 @@ func TestStartFailures(t *testing.T) {
 		"write": func(e *env) {
 			e.fake.Before("WriteDevSessionFile", func(context.Context, sandrunfake.Call) error {
 				return connect.NewError(connect.CodePermissionDenied, errors.New("read-only"))
+			})
+		},
+		"exec rejected after a keepalive": func(e *env) {
+			e.fake.SlowExecs(true)
+			var calls atomic.Int32
+			e.fake.After("ExecDevSession", func(sandrunfake.Call) error {
+				// The probe passes.
+				if calls.Add(1) == 1 {
+					return nil
+				}
+				return connect.NewError(connect.CodeInvalidArgument, errors.New("too large"))
 			})
 		},
 		"exec": func(e *env) {
