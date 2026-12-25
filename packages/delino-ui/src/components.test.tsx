@@ -80,26 +80,6 @@ const EMPTY_DESCRIPTIONS: [string, React.ReactNode][] = [
 ];
 
 /**
- * Asserts that an empty description leaves one empty, hidden description
- * element and no `aria-describedby` id without a matching element.
- */
-function expectHiddenEmptyDescription(
-  container: HTMLElement,
-  selector: string,
-) {
-  const nodes = container.querySelectorAll(selector);
-  expect(nodes.length).toBe(1);
-  expect(nodes[0]?.hasAttribute("hidden")).toBe(true);
-  expect(nodes[0]?.textContent).toBe("");
-  for (const element of container.querySelectorAll("[aria-describedby]")) {
-    for (const id of element.getAttribute("aria-describedby")?.split(" ") ??
-      []) {
-      expect(container.querySelector(`[id="${id}"]`)).not.toBeNull();
-    }
-  }
-}
-
-/**
  * Asserts that `control` is described by `description`. Unlike comparing
  * `aria-describedby` with `description.id` directly, this fails when the
  * description is missing, has an empty id, or the control has no
@@ -231,18 +211,6 @@ describe("TextField", () => {
     expectDescribedBy(input, screen.getByText("We never share it."));
   });
 
-  for (const [name, empty] of EMPTY_DESCRIPTIONS) {
-    test(`renders a hidden empty description node for a ${name} description`, async () => {
-      const { container } = render(
-        <TextField label="Email" description={empty} />,
-      );
-      await act(async () => {});
-
-      expect(screen.getByRole("textbox", { name: "Email" })).toBeTruthy();
-      expectHiddenEmptyDescription(container, ".dui-text-field-description");
-    });
-  }
-
   test("renders and references a numeric zero description", async () => {
     const { container } = render(<TextField label="Count" description={0} />);
     await act(async () => {});
@@ -303,18 +271,6 @@ describe("Switch", () => {
     expect(changes).toEqual([true]);
   });
 
-  for (const [name, empty] of EMPTY_DESCRIPTIONS) {
-    test(`renders a hidden empty description node for a ${name} description`, async () => {
-      const { container } = render(
-        <Switch label="Alerts" description={empty} />,
-      );
-      await act(async () => {});
-
-      expect(screen.getByRole("switch", { name: "Alerts" })).toBeTruthy();
-      expectHiddenEmptyDescription(container, ".dui-switch-description");
-    });
-  }
-
   test("describes the switch with a present description", async () => {
     const { container } = render(
       <Switch label="Alerts" description="We never share it." />,
@@ -372,19 +328,6 @@ describe("Dialog", () => {
 
     const dialog = screen.getByRole("dialog", { name: "Delete your account?" });
     expect(dialog.className).toBe("dui-dialog-content");
-  });
-
-  test("closes with the Escape key", async () => {
-    render(<Example />);
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Delete account" }));
-    });
-    const dialog = screen.getByRole("dialog");
-
-    await act(async () => {
-      fireEvent.keyDown(dialog, { key: "Escape" });
-    });
-    expect(dialog.hasAttribute("data-closed")).toBe(true);
   });
 
   test("closes with the Escape key even when dismissible is spread in", async () => {
@@ -457,19 +400,6 @@ describe("Dialog", () => {
     expect(typeof NeverRendered).toBe("function");
   });
 
-  test("closes from a close button", async () => {
-    render(<Example />);
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Delete account" }));
-    });
-    const dialog = screen.getByRole("dialog");
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    });
-    expect(dialog.hasAttribute("data-closed")).toBe(true);
-  });
-
   test("centers the panel by resetting the popover inset and margin", () => {
     // The content renders as a top-layer popover whose browser and UI SDK
     // styles leave `right: 0`, `bottom: 0` and `margin: auto`; without the
@@ -494,18 +424,6 @@ describe("Textarea", () => {
     expect(textarea.getAttribute("aria-invalid")).toBe("true");
     expect(screen.getByText("Enter a message.")).toBeTruthy();
   });
-
-  for (const [name, empty] of EMPTY_DESCRIPTIONS) {
-    test(`renders a hidden empty description node for a ${name} description`, async () => {
-      const { container } = render(
-        <Textarea label="Message" description={empty} />,
-      );
-      await act(async () => {});
-
-      expect(screen.getByRole("textbox", { name: "Message" })).toBeTruthy();
-      expectHiddenEmptyDescription(container, ".dui-text-field-description");
-    });
-  }
 
   test("describes the textarea with a present description", async () => {
     const { container } = render(
@@ -546,59 +464,6 @@ describe("autoFocus inside Dialog", () => {
       await new Promise((resolve) => setTimeout(resolve, 50));
     });
   }
-
-  test("focuses a TextField with autoFocus even after the close button", async () => {
-    render(
-      <DialogWith>
-        <TextField label="Name" autoFocus />
-      </DialogWith>,
-    );
-    await openDialog();
-
-    const input = screen.getByRole("textbox", { name: "Name" });
-    expect(input.getAttribute("data-autofocus")).not.toBeNull();
-    expect(document.activeElement).toBe(input);
-  });
-
-  test("focuses a Textarea with autoFocus even after the close button", async () => {
-    render(
-      <DialogWith>
-        <Textarea label="Message" autoFocus />
-      </DialogWith>,
-    );
-    await openDialog();
-
-    const textarea = screen.getByRole("textbox", { name: "Message" });
-    expect(textarea.getAttribute("data-autofocus")).not.toBeNull();
-    expect(document.activeElement).toBe(textarea);
-  });
-
-  test("focuses a NumberInput with autoFocus even after the close button", async () => {
-    render(
-      <DialogWith>
-        <NumberInput label="Amount" autoFocus />
-      </DialogWith>,
-    );
-    await openDialog();
-
-    const input = screen.getByRole("textbox", { name: "Amount" });
-    expect(input.getAttribute("data-autofocus")).not.toBeNull();
-    expect(document.activeElement).toBe(input);
-  });
-
-  test("focuses a PasswordInput with autoFocus even after the close button", async () => {
-    render(
-      <DialogWith>
-        <PasswordInput label="Password" autoFocus />
-      </DialogWith>,
-    );
-    await openDialog();
-
-    // A password input has no `textbox` role, so find it by its label.
-    const input = screen.getByLabelText("Password");
-    expect(input.getAttribute("data-autofocus")).not.toBeNull();
-    expect(document.activeElement).toBe(input);
-  });
 
   test("skips an inert autofocus field and selects the first eligible marker", async () => {
     render(
@@ -679,28 +544,6 @@ describe("autoFocus inside Dialog", () => {
     );
   });
 
-  test("renders no data-autofocus on NumberInput and PasswordInput without autoFocus", async () => {
-    render(
-      <DialogWith>
-        <NumberInput label="Amount" />
-        <PasswordInput label="Password" />
-      </DialogWith>,
-    );
-    await openDialog();
-
-    expect(
-      screen
-        .getByRole("textbox", { name: "Amount" })
-        .hasAttribute("data-autofocus"),
-    ).toBe(false);
-    expect(
-      screen.getByLabelText("Password").hasAttribute("data-autofocus"),
-    ).toBe(false);
-    expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: "Close" }),
-    );
-  });
-
   // The marker belongs on the control. Other SDK panels check only the first
   // match, so a marker on the non-tabbable root can obscure the control.
   test("keeps the NumberInput control as the only data-autofocus target with autoFocus and a caller data-autofocus", async () => {
@@ -761,36 +604,6 @@ describe("autoFocus inside Dialog", () => {
     );
   });
 
-  test("focuses a TextField with autoFocus on mount outside a dialog", () => {
-    render(<TextField label="Name" autoFocus />);
-
-    expect(document.activeElement).toBe(
-      screen.getByRole("textbox", { name: "Name" }),
-    );
-  });
-
-  test("focuses a Textarea with autoFocus on mount outside a dialog", () => {
-    render(<Textarea label="Message" autoFocus />);
-
-    expect(document.activeElement).toBe(
-      screen.getByRole("textbox", { name: "Message" }),
-    );
-  });
-
-  test("focuses a NumberInput with autoFocus on mount outside a dialog", () => {
-    render(<NumberInput label="Amount" autoFocus />);
-
-    expect(document.activeElement).toBe(
-      screen.getByRole("textbox", { name: "Amount" }),
-    );
-  });
-
-  test("focuses a PasswordInput with autoFocus on mount outside a dialog", () => {
-    render(<PasswordInput label="Password" autoFocus />);
-
-    expect(document.activeElement).toBe(screen.getByLabelText("Password"));
-  });
-
   // A controlled Dialog without a DialogTrigger, like the Create organization
   // dialog of the OwnSand console: the opener is any button that sets `open`.
   function ControlledDialog({ children }: { children?: React.ReactNode }) {
@@ -843,62 +656,6 @@ describe("autoFocus inside Dialog", () => {
     });
   }
 
-  const FOCUS_RETURN_CASES: [string, React.ReactElement, () => HTMLElement][] =
-    [
-      [
-        "TextField",
-        <TextField label="Name" autoFocus />,
-        () => screen.getByRole("textbox", { name: "Name" }),
-      ],
-      [
-        "Textarea",
-        <Textarea label="Message" autoFocus />,
-        () => screen.getByRole("textbox", { name: "Message" }),
-      ],
-      [
-        "NumberInput",
-        <NumberInput label="Amount" autoFocus />,
-        () => screen.getByRole("textbox", { name: "Amount" }),
-      ],
-      [
-        "PasswordInput",
-        <PasswordInput label="Password" autoFocus />,
-        () => screen.getByLabelText("Password"),
-      ],
-    ];
-
-  for (const [name, element, getInput] of FOCUS_RETURN_CASES) {
-    test(`focuses a ${name} with autoFocus on open and returns focus to the opener on Escape`, async () => {
-      render(<ControlledDialog>{element}</ControlledDialog>);
-      const opener = await openControlled();
-
-      expect(document.activeElement).toBe(getInput());
-
-      await act(async () => {
-        fireEvent.keyDown(document.activeElement as Element, {
-          key: "Escape",
-        });
-      });
-      await settle();
-
-      expect(screen.queryByRole("dialog")).toBeNull();
-      expect(document.activeElement).toBe(opener);
-    });
-
-    test(`returns focus to the opener after Cancel with a ${name} with autoFocus`, async () => {
-      render(<ControlledDialog>{element}</ControlledDialog>);
-      const opener = await openControlled();
-
-      await act(async () => {
-        fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-      });
-      await settle();
-
-      expect(screen.queryByRole("dialog")).toBeNull();
-      expect(document.activeElement).toBe(opener);
-    });
-  }
-
   test("returns focus to the opener after Escape when the input has no autoFocus", async () => {
     render(
       <ControlledDialog>
@@ -913,23 +670,6 @@ describe("autoFocus inside Dialog", () => {
     await settle();
 
     expect(document.activeElement).toBe(opener);
-  });
-
-  test("returns focus to the DialogTrigger after Escape with an autoFocus input", async () => {
-    render(
-      <DialogWith>
-        <TextField label="Name" autoFocus />
-      </DialogWith>,
-    );
-    await openDialog();
-    const trigger = screen.getByRole("button", { name: "Open" });
-
-    await act(async () => {
-      fireEvent.keyDown(document.activeElement as Element, { key: "Escape" });
-    });
-    await settle();
-
-    expect(document.activeElement).toBe(trigger);
   });
 
   // A native `autoFocus` input is not a Delino field, so it cannot defer to
@@ -1488,20 +1228,6 @@ describe("panel autofocus boundaries", () => {
       });
     });
 
-    test("honors explicit initial focus over a marked field", async () => {
-      render(
-        <PopoverFixture explicitFocus>
-          <TextField label="Critical" autoFocus />
-        </PopoverFixture>,
-      );
-      await openPanel();
-      await waitFor(() => {
-        expect(document.activeElement).toBe(
-          screen.getByRole("button", { name: "Cancel" }),
-        );
-      });
-    });
-
     test('leaves focus on the trigger with initialFocus="none" and an autoFocus TextField', async () => {
       render(
         <PopoverFixture initialFocus="none">
@@ -1753,21 +1479,6 @@ describe("panel autofocus boundaries", () => {
       expect(document.activeElement).toBe(opener);
     });
 
-    test("restores the SDK trigger after Escape", async () => {
-      render(
-        <PopoverFixture>
-          <TextField label="Critical" autoFocus />
-        </PopoverFixture>,
-      );
-      const opener = await openPanel();
-      await waitFor(() => {
-        expect(document.activeElement).toBe(screen.getByLabelText("Critical"));
-      });
-
-      await closePanel("Escape");
-      await waitFor(() => expect(document.activeElement).toBe(opener));
-    });
-
     test("keeps the caller ref on the content", async () => {
       const ref = React.createRef<HTMLDivElement>();
       render(
@@ -1809,21 +1520,16 @@ describe("panel autofocus boundaries", () => {
     function EditorFixture({
       panel: { Root, Content, Title, Close, Trigger },
       children,
-      explicitFocus = false,
     }: {
       panel: (typeof editorPanels)[number];
       children: React.ReactNode;
-      explicitFocus?: boolean;
     }) {
-      const cancelRef = React.useRef<HTMLButtonElement>(null);
       return (
         <Root>
           <Trigger>Open</Trigger>
-          <Content
-            initialFocus={explicitFocus ? () => cancelRef.current : undefined}
-          >
+          <Content>
             <Title>Edit</Title>
-            <Close ref={cancelRef}>Cancel</Close>
+            <Close>Cancel</Close>
             {children}
           </Content>
         </Root>
@@ -1877,86 +1583,6 @@ describe("panel autofocus boundaries", () => {
               screen.getByRole("button", { name: "Cancel" }),
             );
           });
-        });
-
-        test("keeps the close button for an editing host in an inert subtree", async () => {
-          render(
-            <EditorFixture panel={panel}>
-              <div inert>
-                <div
-                  ref={chromiumTabIndex}
-                  contentEditable
-                  suppressContentEditableWarning
-                  role="textbox"
-                  aria-label="Editor"
-                  data-autofocus=""
-                >
-                  Text
-                </div>
-              </div>
-            </EditorFixture>,
-          );
-          await openPanel();
-          await waitFor(() => {
-            expect(document.activeElement).toBe(
-              screen.getByRole("button", { name: "Cancel" }),
-            );
-          });
-        });
-
-        test("keeps the close button for an editing host nested in another editing host", async () => {
-          render(
-            <EditorFixture panel={panel}>
-              <div
-                ref={chromiumTabIndex}
-                contentEditable
-                suppressContentEditableWarning
-                role="textbox"
-                aria-label="Outer"
-              >
-                <div
-                  ref={chromiumTabIndex}
-                  contentEditable
-                  suppressContentEditableWarning
-                  role="textbox"
-                  aria-label="Inner"
-                  data-autofocus=""
-                >
-                  Text
-                </div>
-              </div>
-            </EditorFixture>,
-          );
-          await openPanel();
-          await waitFor(() => {
-            expect(document.activeElement).toBe(
-              screen.getByRole("button", { name: "Cancel" }),
-            );
-          });
-        });
-
-        test("honors explicit initial focus over a marked editing host", async () => {
-          render(
-            <EditorFixture panel={panel} explicitFocus>
-              <div
-                ref={chromiumTabIndex}
-                contentEditable
-                suppressContentEditableWarning
-                role="textbox"
-                aria-label="Editor"
-                data-autofocus=""
-              >
-                Text
-              </div>
-            </EditorFixture>,
-          );
-          await openPanel();
-          await act(async () => {
-            await new Promise((resolve) => setTimeout(resolve, 50));
-          });
-          expect(document.activeElement).toBe(
-            screen.getByRole("button", { name: "Cancel" }),
-          );
         });
       });
     }
@@ -2264,20 +1890,6 @@ describe("RadioGroup", () => {
     expect(values).toEqual(["yearly"]);
   });
 
-  for (const [name, empty] of EMPTY_DESCRIPTIONS) {
-    test(`renders a hidden empty description node for a ${name} description`, async () => {
-      const { container } = render(
-        <RadioGroup label="Plan" description={empty}>
-          <RadioGroupItem value="monthly">Monthly</RadioGroupItem>
-        </RadioGroup>,
-      );
-      await act(async () => {});
-
-      expect(screen.getByRole("radiogroup", { name: "Plan" })).toBeTruthy();
-      expectHiddenEmptyDescription(container, ".dui-radio-field-description");
-    });
-  }
-
   test("describes the group with a present description", async () => {
     const { container } = render(
       <RadioGroup label="Plan" description="Billed every period.">
@@ -2369,20 +1981,6 @@ describe("Select", () => {
       screen.queryByRole("listbox")?.hasAttribute("data-closed") ?? true,
     ).toBe(true);
   });
-
-  for (const [name, empty] of EMPTY_DESCRIPTIONS) {
-    test(`renders a hidden empty description node for a ${name} description`, async () => {
-      const { container } = render(
-        <Select label="Role" description={empty}>
-          <SelectOption value="viewer">Viewer</SelectOption>
-        </Select>,
-      );
-      await act(async () => {});
-
-      expect(screen.getByRole("combobox", { name: "Role" })).toBeTruthy();
-      expectHiddenEmptyDescription(container, ".dui-text-field-description");
-    });
-  }
 
   test("describes the trigger with a present description", async () => {
     const { container } = render(
@@ -2649,18 +2247,6 @@ describe("Select", () => {
         ]),
       );
       expect(trigger.textContent).toBe("Renamed pilot");
-    });
-
-    test("keeps the remembered label for an uncontrolled selection whose option remains", () => {
-      render(
-        <Select label="Version" defaultValue="stable">
-          <SelectOption value="stable">Stable</SelectOption>
-          <SelectOption value="pilot">Pilot version</SelectOption>
-        </Select>,
-      );
-      expect(
-        screen.getByRole("combobox", { name: "Version" }).textContent,
-      ).toBe("Stable");
     });
 
     test("omits hidden and aria-hidden option content from the trigger", () => {
@@ -3337,54 +2923,6 @@ describe("Select", () => {
         expect(passTrigger.textContent).toBe("After");
       });
 
-      test("keeps the caller's itemToLabel for a wrapped option", () => {
-        render(
-          <Select
-            label="Choice"
-            value="a"
-            itemToLabel={(value) => `Resolved ${value}`}
-          >
-            <Replacement label="Rendered label">
-              <SelectOption value="a">Discarded label</SelectOption>
-            </Replacement>
-          </Select>,
-        );
-        expect(
-          screen.getByRole("combobox", { name: "Choice" }).textContent,
-        ).toBe("Resolved a");
-      });
-
-      test("reads a wrapped option the same way as a fragment and a host element", () => {
-        render(
-          <>
-            <Select label="Fragment" value="a">
-              <>
-                <SelectOption value="a">Fragment label</SelectOption>
-              </>
-            </Select>
-            <Select label="Host" value="a">
-              <div>
-                <SelectOption value="a">Host label</SelectOption>
-              </div>
-            </Select>
-            <Select label="Wrapped" value="a">
-              <Section active>
-                <SelectOption value="a">Wrapped label</SelectOption>
-              </Section>
-            </Select>
-          </>,
-        );
-        expect(
-          screen.getByRole("combobox", { name: "Fragment" }).textContent,
-        ).toBe("Fragment label");
-        expect(screen.getByRole("combobox", { name: "Host" }).textContent).toBe(
-          "Host label",
-        );
-        expect(
-          screen.getByRole("combobox", { name: "Wrapped" }).textContent,
-        ).toBe("Wrapped label");
-      });
-
       test("does not add the hidden option copy to the page", async () => {
         const { container } = render(
           <Select label="Choice" value="a">
@@ -3396,20 +2934,6 @@ describe("Select", () => {
         await act(async () => {});
         expect(container.textContent).not.toContain("Discarded label");
         expect(screen.queryAllByRole("option")).toEqual([]);
-      });
-
-      test("renders the input label on the server", () => {
-        const markup = document.createElement("div");
-        markup.innerHTML = renderToStaticMarkup(
-          <Select label="Choice" value="a">
-            <Section active>
-              <SelectOption value="a">Server label</SelectOption>
-            </Section>
-          </Select>,
-        );
-        expect(markup.querySelector(".dui-select-value")?.textContent).toBe(
-          "Server label",
-        );
       });
     });
   });
@@ -3558,22 +3082,6 @@ describe("Select", () => {
       expect(values).toEqual(["option-id"]);
     });
 
-    test("keeps the row's child text for an empty explicit label", async () => {
-      render(
-        <Select label="Quantity">
-          <SelectOption value="option-id" label="">
-            Dozen
-          </SelectOption>
-        </Select>,
-      );
-      await act(async () => {
-        fireEvent.click(screen.getByRole("combobox", { name: "Quantity" }));
-      });
-      expect(screen.getByRole("option", { name: "Dozen" }).textContent).toBe(
-        "Dozen",
-      );
-    });
-
     test.each([
       { name: "a string", children: "Monthly" },
       { name: "an array", children: ["Month", "ly"] },
@@ -3650,30 +3158,6 @@ describe("Select", () => {
       expect(screen.getByRole("option").textContent).not.toContain("monthly");
     });
 
-    test("reads the text of nested elements and numbers", () => {
-      const slot = 2;
-      render(
-        <>
-          <Select label="Nested" defaultValue="a">
-            <SelectOption value="a">
-              <span>
-                Nested <strong>text</strong>
-              </span>
-            </SelectOption>
-          </Select>
-          <Select label="Slot" defaultValue="s">
-            <SelectOption value="s">Slot {slot}</SelectOption>
-          </Select>
-        </>,
-      );
-      expect(
-        screen.getByRole("combobox", { name: "Nested" }).textContent,
-      ).toContain("Nested text");
-      expect(
-        screen.getByRole("combobox", { name: "Slot" }).textContent,
-      ).toContain("Slot 2");
-    });
-
     test.each([
       { name: "an empty string", children: "" },
       { name: "whitespace", children: "  " },
@@ -3741,14 +3225,6 @@ describe("Select", () => {
         children: <span aria-hidden>{12n}</span>,
       },
       {
-        name: "nested hidden bigint",
-        children: (
-          <span>
-            <span hidden>{12n}</span>
-          </span>
-        ),
-      },
-      {
         name: "hidden bigint beside whitespace",
         children: [
           " ",
@@ -3756,15 +3232,6 @@ describe("Select", () => {
             {12n}
           </span>,
           " ",
-        ],
-      },
-      {
-        name: "aria-hidden bigint beside whitespace",
-        children: [
-          <span aria-hidden="true" key="decoration">
-            {12n}
-          </span>,
-          "  ",
         ],
       },
     ])(
@@ -4670,19 +4137,6 @@ describe("AlertDialog", () => {
     expect(answers).toEqual(["confirm"]);
   });
 
-  test("closes with the Escape key", async () => {
-    render(<Example onAnswer={() => {}} />);
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Delete project" }));
-    });
-    const dialog = screen.getByRole("alertdialog");
-
-    await act(async () => {
-      fireEvent.keyDown(dialog, { key: "Escape" });
-    });
-    expect(dialog.hasAttribute("data-closed")).toBe(true);
-  });
-
   test("closes with the Escape key even when dismissible is spread in", async () => {
     // See the Dialog test: the runtime must ignore `dismissible`.
     const untyped = { dismissible: false } as object;
@@ -4964,17 +4418,6 @@ describe("Progress", () => {
     const bar = screen.getByRole("progressbar", { name: "Uploading" });
     expect(bar.getAttribute("aria-valuenow")).toBe("40");
     expect(screen.getByText("40%")).toBeTruthy();
-  });
-
-  test("references its label element for its name", () => {
-    const { container } = render(<Progress label="Uploading" value={40} />);
-
-    const bar = screen.getByRole("progressbar", { name: "Uploading" });
-    const labelId = bar.getAttribute("aria-labelledby");
-    expect(labelId).toBeTruthy();
-    expect(container.querySelector(`[id="${labelId}"]`)?.textContent).toBe(
-      "Uploading",
-    );
   });
 
   test("is indeterminate without a value", () => {

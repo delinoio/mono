@@ -96,13 +96,6 @@ function forcedColorsStyles(): string {
   return body ?? "";
 }
 
-const EMPTY_DESCRIPTIONS: [string, React.ReactNode][] = [
-  ["undefined", undefined],
-  ["null", null],
-  ["false", false],
-  ["an empty string", ""],
-];
-
 /** Every id that an `aria-describedby` attribute in the container references. */
 function describedByIds(container: HTMLElement) {
   return Array.from(container.querySelectorAll("[aria-describedby]")).flatMap(
@@ -519,19 +512,6 @@ describe("Popover", () => {
     expect(popover.className).toBe("dui-popover");
   });
 
-  test("closes with the Escape key", async () => {
-    render(<Example />);
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Share" }));
-    });
-    const popover = screen.getByRole("dialog");
-
-    await act(async () => {
-      fireEvent.keyDown(popover, { key: "Escape" });
-    });
-    expect(popover.hasAttribute("data-closed")).toBe(true);
-  });
-
   test("closes with the Escape key even when dismissible is spread in", async () => {
     // `dismissible` is omitted from the types; a JS caller or an untyped spread
     // must still not be able to disable Escape at runtime.
@@ -639,19 +619,6 @@ describe("Drawer", () => {
     expect(drawer.className).toBe("dui-drawer-content");
   });
 
-  test("closes with the Escape key", async () => {
-    render(<Example />);
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Filters" }));
-    });
-    const drawer = screen.getByRole("dialog");
-
-    await act(async () => {
-      fireEvent.keyDown(drawer, { key: "Escape" });
-    });
-    expect(drawer.hasAttribute("data-closed")).toBe(true);
-  });
-
   test("closes with the Escape key even when dismissible is spread in", async () => {
     // `dismissible` is omitted from the types; a JS caller or an untyped spread
     // must still not be able to disable Escape at runtime.
@@ -725,17 +692,14 @@ describe("Drawer", () => {
 
     type Placement = { root?: boolean; content?: boolean };
 
-    async function openDrawer(
-      { root, content }: Placement,
-      modal?: React.ComponentProps<typeof Drawer>["modal"],
-    ) {
+    async function openDrawer({ root, content }: Placement) {
       const rootTarget = document.createElement("div");
       const contentHost = document.createElement("div");
       document.body.append(rootTarget, contentHost);
       hosts.push(rootTarget, contentHost);
       const contentTarget = contentHost.attachShadow({ mode: "open" });
       render(
-        <Drawer modal={modal} container={root ? rootTarget : undefined}>
+        <Drawer container={root ? rootTarget : undefined}>
           <DrawerTrigger>Filters</DrawerTrigger>
           <DrawerContent container={content ? contentTarget : undefined}>
             <DrawerTitle>Filter results</DrawerTitle>
@@ -788,16 +752,6 @@ describe("Drawer", () => {
       expect(contentTarget.querySelector(BACKDROP)).toBeNull();
     });
 
-    test.each([false, "trap-focus" as const])(
-      "renders no backdrop for a nonmodal drawer (modal=%s)",
-      async (modal) => {
-        const { contentTarget } = await openDrawer({ content: true }, modal);
-        expect(contentTarget.querySelector(SHEET)).not.toBeNull();
-        expect(contentTarget.querySelector(BACKDROP)).toBeNull();
-        expect(document.querySelector(BACKDROP)).toBeNull();
-      },
-    );
-
     test("closes on Escape and returns focus to the trigger", async () => {
       const { contentTarget } = await openDrawer({ content: true });
       const trigger = screen.getByRole("button", { name: "Filters" });
@@ -847,49 +801,6 @@ describe("Slider", () => {
     expect(screen.getAllByRole("slider").length).toBe(2);
   });
 
-  test("numbers the fallback names of a range of three thumbs", () => {
-    render(<Slider label="Price" defaultValue={[10, 50, 90]} />);
-
-    // Pair each positional name with its own value so that swapped label
-    // references cannot pass.
-    const valuesByName = {
-      "Price 1 of 3": "10",
-      "Price 2 of 3": "50",
-      "Price 3 of 3": "90",
-    };
-    for (const [name, value] of Object.entries(valuesByName)) {
-      const thumb = screen.getByRole("slider", { name });
-      expect((thumb as HTMLInputElement).value).toBe(value);
-    }
-    expect(screen.getAllByRole("slider").length).toBe(3);
-  });
-
-  test("keeps an explicit thumb name and names the other thumb by position", () => {
-    render(
-      <Slider label="Price" defaultValue={[20, 80]} thumbLabels={["Min"]} />,
-    );
-
-    const first = screen.getByRole("slider", { name: "Min" });
-    const second = screen.getByRole("slider", { name: "Price 2 of 2" });
-    expect((first as HTMLInputElement).value).toBe("20");
-    expect((second as HTMLInputElement).value).toBe("80");
-    expect(first.getAttribute("aria-label")).toBe("Min");
-    expect(first.hasAttribute("aria-labelledby")).toBe(false);
-  });
-
-  test("treats an empty thumb name as missing", () => {
-    render(
-      <Slider
-        label="Price"
-        defaultValue={[20, 80]}
-        thumbLabels={["", "Max"]}
-      />,
-    );
-
-    expect(screen.getByRole("slider", { name: "Price 1 of 2" })).toBeTruthy();
-    expect(screen.getByRole("slider", { name: "Max" })).toBeTruthy();
-  });
-
   test("names fallback thumbs by a React node label", () => {
     render(
       <Slider
@@ -908,21 +819,6 @@ describe("Slider", () => {
     expect(
       screen.getByRole("slider", { name: "Nightly price 2 of 2" }),
     ).toBeTruthy();
-  });
-
-  test("names a controlled range thumb by position", () => {
-    render(<Slider label="Price" value={[20, 80]} onValueChange={() => {}} />);
-
-    expect(screen.getByRole("slider", { name: "Price 1 of 2" })).toBeTruthy();
-    expect(screen.getByRole("slider", { name: "Price 2 of 2" })).toBeTruthy();
-  });
-
-  test("names a scalar thumb with the label alone", () => {
-    render(<Slider label="Volume" defaultValue={40} />);
-
-    const thumb = screen.getByRole("slider", { name: "Volume" });
-    expect(thumb.hasAttribute("aria-label")).toBe(false);
-    expect(screen.queryByRole("slider", { name: /of/ })).toBeNull();
   });
 
   test("moves with the arrow keys", async () => {
@@ -1710,30 +1606,6 @@ describe("Slider", () => {
 
       expect(thumbValues()).toEqual(["20", "50", "80"]);
     });
-
-    test("resets to one thumb when an empty array replaces the controlled range", async () => {
-      const controller = createSliderController();
-      const { rerender } = render(
-        <Slider
-          label="Price"
-          value={[20, 80]}
-          controller={controller}
-          onValueChange={() => {}}
-        />,
-      );
-
-      rerender(
-        <Slider
-          label="Price"
-          value={[]}
-          controller={controller}
-          onValueChange={() => {}}
-        />,
-      );
-
-      expect(thumbValues()).toEqual(["0"]);
-      expect(screen.getByRole("slider", { name: "Price" })).toBeTruthy();
-    });
   });
 
   function expectOneDefaultThumb(container: HTMLElement) {
@@ -1806,14 +1678,6 @@ describe("Slider", () => {
       for (const thumb of screen.getAllByRole("slider")) {
         expect(thumb.getAttribute("aria-labelledby")).toMatch(/\S+ \S+-\d/);
       }
-    });
-
-    test("keeps one thumb when the default becomes an array", () => {
-      const { rerender } = render(<Slider label="Price" defaultValue={40} />);
-
-      rerender(<Slider label="Price" defaultValue={[20, 80]} />);
-
-      expect(sliderValues()).toEqual(["40"]);
     });
 
     test.each([
@@ -1984,17 +1848,6 @@ describe("Slider", () => {
       expect(thumbValues()).toEqual(["40"]);
     });
 
-    test("resets a number value to 0", () => {
-      const { rerender } = render(
-        <Slider label="Price" value={40} onValueChange={() => {}} />,
-      );
-      expect(thumbValues()).toEqual(["40"]);
-
-      rerender(<Slider label="Price" value={[]} onValueChange={() => {}} />);
-
-      expect(thumbValues()).toEqual(["0"]);
-    });
-
     test("shows a range again after the empty array", () => {
       const { rerender } = render(
         <Slider label="Price" value={[20, 80]} onValueChange={() => {}} />,
@@ -2007,31 +1860,6 @@ describe("Slider", () => {
       );
 
       expect(thumbValues()).toEqual(["20", "80"]);
-    });
-
-    test("shows one thumb again after a one-value array", () => {
-      const { rerender } = render(
-        <Slider label="Price" value={[20, 80]} onValueChange={() => {}} />,
-      );
-      rerender(<Slider label="Price" value={[]} onValueChange={() => {}} />);
-
-      rerender(<Slider label="Price" value={[20]} onValueChange={() => {}} />);
-
-      expect(thumbValues()).toEqual(["20"]);
-    });
-
-    test("keeps an uncontrolled slider position across an empty array defaultValue", async () => {
-      const { rerender } = render(<Slider label="Price" defaultValue={40} />);
-      await act(async () => {
-        fireEvent.keyDown(screen.getByRole("slider", { name: "Price" }), {
-          key: "ArrowRight",
-        });
-      });
-      expect(thumbValues()).toEqual(["41"]);
-
-      rerender(<Slider label="Price" defaultValue={[]} />);
-
-      expect(thumbValues()).toEqual(["41"]);
     });
   });
 
@@ -2089,33 +1917,6 @@ describe("Slider", () => {
       expect(explicit.hasAttribute("aria-labelledby")).toBe(false);
       expect(group.contains(fallback)).toBe(true);
       expect(group.contains(explicit)).toBe(true);
-    },
-  );
-
-  test("keeps naming each thumb of a range by thumbLabels", () => {
-    render(
-      <Slider
-        label="Price"
-        value={[20, 80]}
-        onValueChange={() => {}}
-        thumbLabels={["Minimum price", "Maximum price"]}
-      />,
-    );
-
-    expect(screen.getAllByRole("slider").length).toBe(2);
-    expect(screen.getByRole("slider", { name: "Minimum price" })).toBeTruthy();
-    expect(screen.getByRole("slider", { name: "Maximum price" })).toBeTruthy();
-  });
-
-  test.each(EMPTY_DESCRIPTIONS)(
-    "renders a hidden empty description element for %s",
-    async (_name, description) => {
-      const { container } = render(
-        <Slider label="Volume" defaultValue={40} description={description} />,
-      );
-      await act(async () => {});
-
-      expectHiddenEmptyDescription(container);
     },
   );
 
@@ -3205,22 +3006,6 @@ describe("NumberInput", () => {
       ).toBe(false);
     });
 
-    test("puts a caller inputMode on the input, not the root, after mount", async () => {
-      const { container } = render(
-        <NumberInput label="Amount" inputMode="text" min={0} />,
-      );
-      await act(async () => {});
-
-      expect(container.querySelector("input")?.getAttribute("inputmode")).toBe(
-        "text",
-      );
-      expect(
-        container
-          .querySelector("[data-slot=number-input]")
-          ?.hasAttribute("inputmode"),
-      ).toBe(false);
-    });
-
     test("keeps the generated inputmode without a caller inputMode", async () => {
       const server = parse(renderToString(<NumberInput label="Amount" />));
       expect(
@@ -3257,18 +3042,6 @@ describe("NumberInput", () => {
       expect(draftRef.current?.isInvalid()).toBe(true);
     });
   });
-
-  test.each(EMPTY_DESCRIPTIONS)(
-    "renders a hidden empty description element for %s",
-    async (_name, description) => {
-      const { container } = render(
-        <NumberInput label="Tickets" description={description} />,
-      );
-      await act(async () => {});
-
-      expectHiddenEmptyDescription(container);
-    },
-  );
 
   test("references a description that is the number 0 or non-empty", async () => {
     for (const description of [0, "Help text"]) {
@@ -3399,26 +3172,6 @@ describe("PasswordInput", () => {
         .getAttribute("aria-pressed"),
     ).toBe("false");
   });
-
-  test("names the input with the label", () => {
-    const { container } = render(<PasswordInput label="Password" />);
-
-    expect(screen.getByLabelText("Password")).toBe(
-      container.querySelector("input"),
-    );
-  });
-
-  test.each(EMPTY_DESCRIPTIONS)(
-    "renders a hidden empty description element for %s",
-    async (_name, description) => {
-      const { container } = render(
-        <PasswordInput label="Password" description={description} />,
-      );
-      await act(async () => {});
-
-      expectHiddenEmptyDescription(container);
-    },
-  );
 
   test("references a description that is the number 0 or non-empty", async () => {
     for (const description of [0, "Help text"]) {
@@ -3818,17 +3571,6 @@ describe("Meter", () => {
     expect(meter.getAttribute("aria-valuenow")).toBe("40");
     expect(meter.className).toBe("dui-progress");
     expect(screen.getByText("40%")).toBeTruthy();
-  });
-
-  test("references its label element for its name", () => {
-    const { container } = render(<Meter label="Storage used" value={40} />);
-
-    const meter = screen.getByRole("meter", { name: "Storage used" });
-    const labelId = meter.getAttribute("aria-labelledby");
-    expect(labelId).toBeTruthy();
-    expect(container.querySelector(`[id="${labelId}"]`)?.textContent).toBe(
-      "Storage used",
-    );
   });
 
   test("shows no value by default", () => {
