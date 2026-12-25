@@ -245,7 +245,7 @@ You need the `manage_keys` permission for `account.connect` and `pool.set`, `man
 
 5. Check the accounts with `pool.list`. Check the selected account of a request with `simulate`. `Choices` lists the accounts in order, with the reason.
 
-To replace the key of an account, call `account.connect` again with the same `Name`. For a provider without a preset, use `provider.set`, then `credential.set` with `OwnAccount: true`, then `pool.set`. If one key works at several API bases of the vendor, name the further providers in `Endpoints` of `credential.set`. They must have the same host.
+To replace the key of an account, call `account.connect` again with the same `Name`. The account keeps its providers, also when another provider has the same base URL. For a provider without a preset, use `provider.set`, then `credential.set` with `OwnAccount: true`, then `pool.set`. If one key works at several API bases of the vendor, name the further providers in `Endpoints` of `credential.set`. They must have the same host.
 
 #### Pool settings
 

@@ -57,9 +57,13 @@ func (g *gateway) connectAccount(s *state, actor, ws string, raw json.RawMessage
 		return cfg, out, invalid("/OwnAccount", "Confirm that this is your own account.", "Set OwnAccount to true if the account belongs to you and the provider's terms allow this use.")
 	}
 	cfg.Providers, cfg.Pools = copySettings(cfg.Providers), copySettings(cfg.Pools)
+	old, replaced := sp.Credentials[in.Name]
+	if replaced && old.Owner != person {
+		return cfg, out, schema.New(errDenied, "/Name", "This name belongs to a credential that is not your account.", "Use a new name.")
+	}
 	names := make([]string, len(presets))
 	for i, preset := range presets {
-		name, created, err := g.presetProvider(cfg, preset)
+		name, created, err := g.presetProvider(cfg, preset, old.providers())
 		if err != nil {
 			return cfg, out, err
 		}
@@ -67,16 +71,19 @@ func (g *gateway) connectAccount(s *state, actor, ws string, raw json.RawMessage
 		out.Providers = append(out.Providers, connectedProvider{name, created})
 	}
 	home, endpoints := names[0], names[1:]
-	if old, ok := sp.Credentials[in.Name]; ok {
-		if old.Owner != person {
-			return cfg, out, schema.New(errDenied, "/Name", "This name belongs to a credential that is not your account.", "Use a new name.")
-		}
+	if replaced {
 		if !slices.Contains(names, old.Provider) {
 			return cfg, out, invalid("/Name", "This account belongs to a different service.", "Use a new name.")
 		}
-		// The first provider cannot change, because it identifies the quota.
+		// The first provider cannot change, because it identifies the quota. The
+		// account also keeps the further providers that a person gave it.
 		home, out.Replaced = old.Provider, true
-		endpoints = slices.DeleteFunc(slices.Clone(names), func(name string) bool { return name == home })
+		endpoints = slices.Clone(old.Endpoints)
+		for _, name := range names {
+			if !old.serves(name) {
+				endpoints = append(endpoints, name)
+			}
+		}
 	}
 	// register validates the credential against the providers of the workspace.
 	sp.Config = cfg
@@ -114,9 +121,11 @@ func (g *gateway) connectAccount(s *state, actor, ws string, raw json.RawMessage
 }
 
 // presetProvider reuses the provider with the base URL of a preset. A name that
-// a person chose for the provider therefore stays in use.
-func (g *gateway) presetProvider(cfg settings, preset catalog.ServicePreset) (string, bool, error) {
-	for _, name := range slices.Sorted(maps.Keys(cfg.Providers)) {
+// a person chose for the provider therefore stays in use. More than one provider
+// can have that base URL: prefer one that the account already uses, and then the
+// one with the name of the preset.
+func (g *gateway) presetProvider(cfg settings, preset catalog.ServicePreset, used []string) (string, bool, error) {
+	for _, name := range slices.Concat(used, []string{preset.ID}, slices.Sorted(maps.Keys(cfg.Providers))) {
 		if p := cfg.Providers[name]; !p.Mock && catalog.SameBase(p.BaseURL, preset.BaseURL) {
 			return name, false, nil
 		}

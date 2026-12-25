@@ -97,6 +97,49 @@ func TestConnectAccount(t *testing.T) {
 	}
 }
 
+// More than one provider can have the base URL of a preset. A new one must not
+// move an account or prevent a new key for it.
+func TestReconnectKeepsTheProviders(t *testing.T) {
+	p := newPeople(t)
+	in := func(service, name string) map[string]any {
+		return map[string]any{"Service": service, "Name": name, "Pool": "mine", "Secret": "secret", "OwnAccount": true}
+	}
+	copied := func(from, name string) {
+		next := p.s.space(p.ws).Config.Providers[from]
+		next.Name = name
+		p.must(p.alice, "provider.set", next)
+	}
+	p.must(p.alice, "account.connect", in("openai", "metered"))
+	p.must(p.alice, "account.connect", in("opencode-go", "go"))
+	copied("openai", "a-openai")
+	copied("opencode-go", "a-go")
+	copied("opencode-go-anthropic", "a-go-anthropic")
+	for service, name := range map[string]string{"openai": "metered", "opencode-go": "go", "opencode-go-anthropic": "go"} {
+		before := p.s.space(p.ws).Credentials[name]
+		out := p.must(p.alice, "account.connect", in(service, name)).(connectResult)
+		after := p.s.space(p.ws).Credentials[name]
+		if !out.Replaced || after.Revision == before.Revision || !slices.Equal(after.providers(), before.providers()) {
+			t.Errorf("%s: %v, want %v", service, after.providers(), before.providers())
+		}
+	}
+	// A new account uses the same providers as the others.
+	out := p.must(p.alice, "account.connect", in("opencode-go", "go-2")).(connectResult)
+	if want := p.s.space(p.ws).Credentials["go"].providers(); !slices.Equal(append([]string{out.Account.Provider}, out.Account.Endpoints...), want) {
+		t.Fatalf("%+v, want %v", out.Account, want)
+	}
+	// A new key does not remove a further provider that a direct route uses.
+	p.must(p.alice, "credential.set", map[string]any{"Name": "go", "Provider": "opencode-go", "Secret": "s", "OwnAccount": true, "Endpoints": []string{"a-go", "a-go-anthropic"}})
+	p.alias(route{Provider: "a-go", Key: "go", Model: "glm-5.3"})
+	p.must(p.alice, "account.connect", in("opencode-go", "go"))
+	if got := p.s.space(p.ws).Credentials["go"].Endpoints; !slices.Equal(got, []string{"a-go", "a-go-anthropic"}) {
+		t.Fatal(got)
+	}
+	// An account of another service stays separate.
+	if _, err := p.call(p.alice, "account.connect", in("openai", "go")); located(err).Field != "/Name" {
+		t.Fatal(err, located(err))
+	}
+}
+
 func TestManagedAccounts(t *testing.T) {
 	approved := func(url string) bool { return strings.HasPrefix(url, "https://opencode.ai/") }
 	p := newPeople(t)
