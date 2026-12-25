@@ -208,6 +208,14 @@ func (e *ExecStreamError) Unwrap() error { return e.Err }
 // recovery deadline. An event admitted before the deadline keeps its
 // callback semantics. Command progress clears the deadline for the stream.
 //
+// The SDK also checks the caller context before it sends each continuation
+// request, and the retry backoff ends at the caller's absolute deadline. If
+// the context has ended, or the deadline has passed before the context
+// reports the expiry, the SDK sends no request and returns an
+// *ExecStreamError with the last accepted offsets. A terminal status that
+// ends the initial response at or after the deadline gets the same error,
+// while a timely status stays unchanged.
+//
 // If the caller context ends while the callback accepts an inferred gap,
 // the stream stops before delivering the chunk that revealed the gap.
 // The ExecStreamError offset for that stream points to the start of the
@@ -375,6 +383,15 @@ func (o *execOp) run(ctx context.Context) (*ExecResult, error) {
 	var retryDeadline time.Time
 	var retryErr error
 	for attempt := 1; ; attempt++ {
+		// A continuation must not start after the caller's absolute deadline,
+		// even when the context timer has not published the expiry yet.
+		// ctx.Err() alone would let the next attach request go out after the
+		// backoff or after a rotated stream.
+		if attempt > 1 {
+			if err := contextEnded(ctx); err != nil {
+				return nil, o.streamErr(err, false)
+			}
+		}
 		a := o.receive(ctx, retryDeadline)
 		if a.result != nil {
 			return a.result, nil
@@ -393,8 +410,10 @@ func (o *execOp) run(ctx context.Context) (*ExecResult, error) {
 			// A status decoded after the caller stopped waiting is not a timely
 			// answer to the initial request. Report the caller's cancellation with
 			// the exec ID so the caller can attach, instead of the bare status.
-			if ctx.Err() != nil {
-				return nil, o.streamErr(ctx.Err(), false)
+			// A status that completes at or after the absolute deadline counts
+			// even when the context has not reported the expiry yet.
+			if err := contextEnded(ctx); err != nil {
+				return nil, o.streamErr(err, false)
 			}
 			if a.err != nil && !a.received {
 				if connect.IsWireError(a.err) && connect.CodeOf(a.err) != connect.CodeUnavailable {
@@ -403,8 +422,8 @@ func (o *execOp) run(ctx context.Context) (*ExecResult, error) {
 			}
 			o.start = nil
 		}
-		if ctx.Err() != nil {
-			return nil, o.streamErr(ctx.Err(), false)
+		if err := contextEnded(ctx); err != nil {
+			return nil, o.streamErr(err, false)
 		}
 		if a.expired {
 			if retryErr == nil {
@@ -434,7 +453,14 @@ func (o *execOp) run(ctx context.Context) (*ExecResult, error) {
 		}
 		delay := max(0, min(bo.next(), time.Until(retryDeadline)))
 		o.c.logger.DebugContext(ctx, "sandrun exec continues", "exec_id", o.execID, "attempt", attempt, "delay", delay, "code", codeText(a.err))
-		if err := sleep(ctx, min(delay, time.Until(retryDeadline))); err != nil {
+		// End the backoff at the caller's absolute deadline so that Exec
+		// returns on time even when the context has not reported the expiry.
+		// The check at the top of the loop then reports the deadline.
+		pause := min(delay, time.Until(retryDeadline))
+		if dl, ok := ctx.Deadline(); ok {
+			pause = max(0, min(pause, time.Until(dl)))
+		}
+		if err := sleep(ctx, pause); err != nil {
 			return nil, o.streamErr(err, false)
 		}
 	}

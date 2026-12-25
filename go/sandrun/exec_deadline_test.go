@@ -12,6 +12,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"connectrpc.com/connect"
 	"google.golang.org/protobuf/proto"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
@@ -336,5 +337,110 @@ func TestExecInferredGapDeadline(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// TestExecBackoffEndsAtCallerDeadline checks that Exec sends no continuation
+// request when the caller's absolute deadline passes during the retry backoff,
+// even when the context has not reported the expiry yet. The error carries the
+// exec ID and the last acknowledged offsets. A caller whose deadline has not
+// passed continues from those offsets.
+func TestExecBackoffEndsAtCallerDeadline(t *testing.T) {
+	const execID = "exec"
+	for _, tc := range []struct {
+		name     string
+		deadline time.Duration
+		late     bool
+	}{
+		{name: "deadline passes during backoff", deadline: 5 * time.Millisecond, late: true},
+		{name: "deadline after backoff", deadline: time.Hour},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c, f := newExecRetryFixture(t, func(_ context.Context, index int, send func(*sandrunv1.DevSessionExecEvent) error) error {
+					if index > 0 {
+						return send(retryExited)
+					}
+					for _, ev := range []*sandrunv1.DevSessionExecEvent{retryStarted, execRetryStdout(0, "abc")} {
+						if err := send(ev); err != nil {
+							return err
+						}
+					}
+					return execRetryUnavailable()
+				})
+				start := time.Now()
+				ctx := absoluteDeadlineContext{Context: t.Context(), deadline: start.Add(tc.deadline)}
+				res, err := c.Exec(ctx, ExecParams{ExecID: execID, Command: []string{"true"}})
+				calls := f.calls()
+				if !tc.late {
+					want := []execRetryCall{{initial: true, id: execID}, {id: execID, stdout: 3}}
+					if err != nil || res == nil || res.Kind != ExecResultExited || res.StdoutOffset != 3 || !slices.Equal(calls, want) {
+						t.Fatalf("result = %+v, error = %v, calls = %+v, want an exited result after the attach %+v", res, err, calls, want)
+					}
+					return
+				}
+				if res != nil {
+					t.Fatalf("result = %+v, want nil", res)
+				}
+				if want := []execRetryCall{{initial: true, id: execID}}; !slices.Equal(calls, want) {
+					t.Fatalf("calls = %+v, want only the initial exec %+v", calls, want)
+				}
+				se := requireExecRetryError(t, err, execID, 3, 0, true)
+				if !errors.Is(se, context.DeadlineExceeded) {
+					t.Fatalf("error = %v, want it to wrap context.DeadlineExceeded", se)
+				}
+				if elapsed := time.Since(start); elapsed != tc.deadline {
+					t.Errorf("Exec returned after %s, want the %s caller deadline", elapsed, tc.deadline)
+				}
+			})
+		})
+	}
+}
+
+// TestExecInitialStatusAtCallerDeadline checks that a terminal status that
+// ends the initial response at or after the caller's absolute deadline returns
+// the caller's deadline error with the exec ID and offsets, even when the
+// context has not reported the expiry yet. A timely status stays unchanged.
+func TestExecInitialStatusAtCallerDeadline(t *testing.T) {
+	const (
+		execID      = "exec"
+		statusAfter = 10 * time.Millisecond
+	)
+	for _, tc := range []struct {
+		name     string
+		deadline time.Duration
+		timely   bool
+	}{
+		{name: "status before deadline", deadline: statusAfter + time.Millisecond, timely: true},
+		{name: "status at deadline", deadline: statusAfter},
+		{name: "status after deadline", deadline: statusAfter - time.Millisecond},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				c, f := newExecRetryFixture(t, func(context.Context, int, func(*sandrunv1.DevSessionExecEvent) error) error {
+					time.Sleep(statusAfter)
+					return connect.NewError(connect.CodeFailedPrecondition, errors.New("dev session is stopped"))
+				})
+				ctx := absoluteDeadlineContext{Context: t.Context(), deadline: time.Now().Add(tc.deadline)}
+				res, err := c.Exec(ctx, ExecParams{ExecID: execID, Command: []string{"true"}})
+				if res != nil {
+					t.Fatalf("result = %+v, want nil", res)
+				}
+				if calls := f.calls(); len(calls) != 1 || !calls[0].initial {
+					t.Fatalf("calls = %+v, want only the initial exec", calls)
+				}
+				if tc.timely {
+					var se *ExecStreamError
+					if errors.As(err, &se) || connect.CodeOf(err) != connect.CodeFailedPrecondition {
+						t.Fatalf("error = %#v, want the bare failed_precondition status", err)
+					}
+					return
+				}
+				se := requireExecRetryError(t, err, execID, 0, 0, false)
+				if !errors.Is(se, context.DeadlineExceeded) {
+					t.Fatalf("error = %v, want it to wrap context.DeadlineExceeded", se)
+				}
+			})
+		})
 	}
 }
