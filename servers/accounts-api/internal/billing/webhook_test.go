@@ -1017,10 +1017,14 @@ func TestUpdateBeforeCreatedActivatesNewCheckout(t *testing.T) {
 	f.webhook("subscription.canceled", map[string]any{"id": oldSub, "status": "canceled", "updated_at": f.clock.Now()})
 	txnID := f.checkout(acct)
 	newSub := f.paddle.NewID("sub")
-	f.webhook("subscription.updated", map[string]any{
+	// webhookResult requires HTTP 200, so a failed and rolled-back delivery,
+	// which would leave the same PENDING state, cannot pass.
+	if result := f.webhookResult("subscription.updated", map[string]any{
 		"id": newSub, "status": "active", "updated_at": f.clock.Now().Add(time.Minute),
 		"custom_data": map[string]any{paddle.CustomDataBillingAccountID: acct},
-	})
+	}); result != webhookUnmatched {
+		t.Fatalf("early subscription.updated result = %q, want %q", result, webhookUnmatched)
+	}
 	sub, _ := LoadSubscription(ctx(), f.db.Pool, acct, false)
 	if sub.Status != SubscriptionPending || sub.CheckoutTransactionID != txnID || sub.PaddleSubscriptionID != "" {
 		t.Fatalf("subscription after the early update = %+v", sub)
@@ -1045,10 +1049,14 @@ func TestPendingWithoutCheckoutAcceptsFirstEntity(t *testing.T) {
 		return saveSubscription(ctx(), tx, acct, Subscription{Status: SubscriptionPending}, "", f.s.timestamp())
 	})
 	first := f.paddle.NewID("sub")
-	f.webhook("subscription.updated", map[string]any{
+	// webhookResult requires HTTP 200, so a failed and rolled-back delivery,
+	// which would leave the same PENDING state, cannot pass.
+	if result := f.webhookResult("subscription.updated", map[string]any{
 		"id": first, "status": "active", "updated_at": f.clock.Now(),
 		"custom_data": map[string]any{paddle.CustomDataBillingAccountID: acct},
-	})
+	}); result != webhookUnmatched {
+		t.Fatalf("subscription.updated result = %q, want %q", result, webhookUnmatched)
+	}
 	sub, _ := LoadSubscription(ctx(), f.db.Pool, acct, false)
 	if sub.Status != SubscriptionPending || sub.PaddleSubscriptionID != "" {
 		t.Fatalf("subscription = %+v", sub)
