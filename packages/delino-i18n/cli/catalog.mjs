@@ -480,6 +480,30 @@ function decodeYamlDoubleQuoted(written) {
   }
 }
 
+// The text before a block-context scalar on its line: indentation, any
+// sequence or explicit-key markers (`- `, `? `), an optional mapping key (plain
+// or quoted) with its colon, and any anchors or tags. A quote that follows
+// exactly this prefix opens a quoted scalar; a quote anywhere else on the line
+// is literal text of a plain scalar (`description: it is a ' mark`).
+const YAML_BLOCK_SCALAR_PREFIX =
+  /^[ \t]*(?:[-?][ \t]+)*(?:(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\n]|'')*'|(?:[^\s:#'"[\]{},&*!|>%@`-]|[-?:](?=\S))(?:[^:\n#]|:(?=\S)|(?<=\S)#)*?)[ \t]*:[ \t]+)?(?:[!&]\S*[ \t]+)*$/u;
+
+// Whether the quote at `index` opens a quoted YAML scalar. A quote opens one
+// only where a scalar value or key starts: at the start of a line, after a
+// block marker or a mapping key, or (in flow context) after `[`, `{`, `,` or a
+// mapping colon. Elsewhere it is literal text inside a plain scalar, and the
+// scanner must not skip to a matching quote that may be far away, because that
+// would hide every later `link` field from localization and route checks.
+function yamlQuoteStartsScalar(yamlText, index, inFlow) {
+  const lineStart = yamlText.lastIndexOf("\n", index - 1) + 1;
+  const prefix = yamlText.slice(lineStart, index);
+  if (YAML_BLOCK_SCALAR_PREFIX.test(prefix)) return true;
+  if (!inFlow) return false;
+  let cursor = index - 1;
+  while (cursor >= 0 && /\s/u.test(yamlText[cursor])) cursor--;
+  return cursor < 0 || /[[{,:]/u.test(yamlText[cursor]);
+}
+
 // Finds absolute `link` values in the YAML frontmatter slice. It reads block
 // and flow mappings, quoted keys and quoted values, and skips quoted strings,
 // comments and block scalar bodies so that prose containing `link:` is not a
@@ -588,7 +612,10 @@ function* frontmatterLinkValues(yamlText) {
       index = Math.max(end, index + key[0].length);
       continue;
     }
-    if (char === '"' || char === "'") {
+    if (
+      (char === '"' || char === "'") &&
+      yamlQuoteStartsScalar(yamlText, index, flowDepth > 0)
+    ) {
       let end = index + 1;
       while (end < yamlText.length) {
         if (char === '"' && yamlText[end] === "\\") end++;
