@@ -3258,6 +3258,27 @@ test("check validates the content of the entitlements plist", async (t) => {
       message: `${prefix}is not a well-formed XML property list (character reference &#x110000; is not an XML character)`,
     },
     {
+      name: "valid comments with single hyphens",
+      content: wrap(
+        `<dict><!-- line with a single - hyphen --><!----><!--- leading hyphen --><!-->-->${key}<true/></dict>`,
+      ),
+    },
+    {
+      name: "comment with a double hyphen",
+      content: wrap(`<dict><!-- invalid -- interior -->${key}<true/></dict>`),
+      message: `${prefix}is not a well-formed XML property list (invalid comment: "--" is not allowed in a comment)`,
+    },
+    {
+      name: "comment ending in a hyphen",
+      content: wrap(`<dict><!-- invalid --->${key}<true/></dict>`),
+      message: `${prefix}is not a well-formed XML property list (invalid comment: "--" is not allowed in a comment)`,
+    },
+    {
+      name: "valid comment without the entitlement",
+      content: wrap("<dict><!-- line with a single - hyphen --></dict>"),
+      message: `${prefix}does not set com.apple.security.virtualization`,
+    },
+    {
       name: "binary",
       content: "bplist00\u0000",
       message: `${prefix}a binary property list is not supported; use an XML property list`,

@@ -135,6 +135,11 @@ function tokenize(source) {
     } else if (source.startsWith("<!--", i)) {
       const end = source.indexOf("-->", i + 4);
       if (end === -1) throw new Error("unterminated comment");
+      // XML forbids `--` inside a comment and a `-` right before `-->`.
+      const comment = source.slice(i + 4, end);
+      if (comment.includes("--") || comment.endsWith("-")) {
+        throw new Error('invalid comment: "--" is not allowed in a comment');
+      }
       i = end + 3;
     } else if (source.startsWith("<?", i)) {
       const end = source.indexOf("?>", i + 2);
