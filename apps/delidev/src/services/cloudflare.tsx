@@ -921,6 +921,7 @@ function RecordForm({
           />
         </div>
       ) : null}
+      <WriteAccess connection={connection} />
       {confirmation ? (
         <ConfirmDialog
           {...confirmation}

@@ -273,6 +273,11 @@ describe("Cloudflare", () => {
       expect(button.hasAttribute("disabled")).toBe(true);
     }
     expect(screen.queryByRole("button", { name: "Add record" })).toBeNull();
+    // A phone hides the list, so the form also offers the access.
+    const detail = screen.getByRole("region", { name: "DNS record" });
+    expect(
+      within(detail).getByRole("button", { name: "Allow changes" }),
+    ).toBeTruthy();
   });
 
   test("a purge lists the addresses before it clears them", async () => {
