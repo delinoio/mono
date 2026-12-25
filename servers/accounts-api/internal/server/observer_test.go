@@ -1786,8 +1786,9 @@ func (c *closeCheckpoint) wait(t *testing.T) {
 }
 
 // serveObservedClosing is serveObservedOn that also returns a checkpoint for the
-// completed close hook. A non-nil holdClose delays the real hook of a closing
-// connection until it is closed, to prove that an assertion waits for the hook.
+// completed close hook. A non-nil hold delays the real hook of a closing
+// connection until it is released, to prove that an assertion waits for the
+// hook, and signals through hold.entered that the held callback was entered.
 //
 // The cleanup of the fixture closes the server, waits for the listener loop and
 // then joins every handler call. http.Server.Close closes the connections but
@@ -1795,7 +1796,7 @@ func (c *closeCheckpoint) wait(t *testing.T) {
 // t.Errorf, which panics once the test has completed. t.Cleanup functions run
 // last in, first out, so a release that a test registers after it called this
 // function runs before the join and can still unblock a handler.
-func serveObservedClosing(t *testing.T, handler http.HandlerFunc, configure func(*http.Server), wrap func(net.Listener) net.Listener, holdClose <-chan struct{}) (string, *lockedBuffer, *closeCheckpoint) {
+func serveObservedClosing(t *testing.T, handler http.HandlerFunc, configure func(*http.Server), wrap func(net.Listener) net.Listener, hold *closeHold) (string, *lockedBuffer, *closeCheckpoint) {
 	t.Helper()
 	logs := &lockedBuffer{}
 	logger := slog.New(slog.NewJSONHandler(logs, nil))
@@ -1814,8 +1815,9 @@ func serveObservedClosing(t *testing.T, handler http.HandlerFunc, configure func
 		}),
 		ConnContext: ConnContext,
 		ConnState: func(c net.Conn, state http.ConnState) {
-			if state == http.StateClosed && holdClose != nil {
-				<-holdClose
+			if state == http.StateClosed && hold != nil {
+				hold.enter()
+				<-hold.gate
 			}
 			ConnState(c, state)
 			if state == http.StateClosed {
@@ -3019,7 +3021,7 @@ func TestLeadingCRLFAfterAPostThenStallIsAHeaderReadTimeout(t *testing.T) {
 // assertion that waits on it sees the exact count.
 func TestCloseCheckpointWaitsForADelayedCloseHook(t *testing.T) {
 	const post = "POST /post HTTP/1.1\r\nHost: t\r\nContent-Length: 0\r\n\r\n"
-	hold, release := newCloseHold(t)
+	hold := newCloseHold(t)
 	addr, logs, closed := serveObservedClosing(t, func(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, "ok")
 	}, func(srv *http.Server) {
@@ -3039,8 +3041,12 @@ func TestCloseCheckpointWaitsForADelayedCloseHook(t *testing.T) {
 		time.Sleep(30 * time.Millisecond)
 	}
 	readUntilServerClose(t, conn)
-	// The client saw EOF but the real hook is held, so nothing is logged and the
-	// checkpoint has not fired.
+	// The client saw EOF, but net/http may reach the held callback much later.
+	// Wait until it was entered, so that the absence checks below observe the
+	// state after a checkpoint that is emitted at callback entry would have fired.
+	hold.waitEntered(t)
+	// The real hook is held, so nothing is logged and the checkpoint has not
+	// fired. The grace period gives a premature signal time to arrive.
 	select {
 	case <-closed.closed:
 		t.Fatal("the checkpoint fired before the close hook returned")
@@ -3049,23 +3055,49 @@ func TestCloseCheckpointWaitsForADelayedCloseHook(t *testing.T) {
 	if got := countRecords(logs, "http_request_rejected"); got != 0 {
 		t.Fatalf("records before the close hook ran = %d, want 0: %s", got, logs.String())
 	}
-	release()
+	hold.release()
 	closed.wait(t)
 	if got := countRecords(logs, "http_request_rejected"); got != 1 {
 		t.Fatalf("records after the close hook returned = %d, want 1: %s", got, logs.String())
 	}
 }
 
-// newCloseHold returns a gate for serveObservedClosing and an idempotent
-// release for it. The release also runs from t.Cleanup, so a test that fails or
-// returns before it releases the gate does not leave the held close hook
-// goroutine of net/http blocked after the test ended.
-func newCloseHold(t *testing.T) (<-chan struct{}, func()) {
+// closeHold gates the real close hook of serveObservedClosing. gate blocks the
+// hook until release runs, and entered is closed when a hook first reaches the
+// gate, so that a test can tell a hook that is held from one that net/http has
+// not called yet.
+type closeHold struct {
+	gate    chan struct{}
+	entered chan struct{}
+	enter   func()
+	release func()
+}
+
+// newCloseHold returns a closeHold for serveObservedClosing. Its release is
+// idempotent and also runs from t.Cleanup, so a test that fails or returns
+// before it releases the gate does not leave the held close hook goroutine of
+// net/http blocked after the test ended.
+func newCloseHold(t *testing.T) *closeHold {
 	t.Helper()
-	hold := make(chan struct{})
-	release := sync.OnceFunc(func() { close(hold) })
-	t.Cleanup(release)
-	return hold, release
+	hold := &closeHold{
+		gate:    make(chan struct{}),
+		entered: make(chan struct{}),
+	}
+	hold.enter = sync.OnceFunc(func() { close(hold.entered) })
+	hold.release = sync.OnceFunc(func() { close(hold.gate) })
+	t.Cleanup(hold.release)
+	return hold
+}
+
+// waitEntered blocks until the held close hook was entered. It fails the test
+// when no hook reached the gate in time.
+func (h *closeHold) waitEntered(t *testing.T) {
+	t.Helper()
+	select {
+	case <-h.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the held ConnState(StateClosed) hook was not entered in time")
+	}
 }
 
 // TestCloseHoldIsReleasedWhenTheTestEndsEarly proves that a test that returns
@@ -3073,27 +3105,32 @@ func newCloseHold(t *testing.T) (<-chan struct{}, func()) {
 // that releasing it again is safe.
 func TestCloseHoldIsReleasedWhenTheTestEndsEarly(t *testing.T) {
 	t.Parallel()
-	var (
-		hold    <-chan struct{}
-		release func()
-	)
+	var hold *closeHold
 	t.Run("ends early", func(t *testing.T) {
-		hold, release = newCloseHold(t)
+		hold = newCloseHold(t)
 		select {
-		case <-hold:
+		case <-hold.gate:
 			t.Fatal("the gate was released at creation")
+		default:
+		}
+		select {
+		case <-hold.entered:
+			t.Fatal("the entry signal fired at creation")
 		default:
 		}
 		// Return without releasing, like a test that stopped at an early failure.
 	})
 	select {
-	case <-hold:
+	case <-hold.gate:
 	default:
 		t.Fatal("the gate stayed closed after the test and its cleanup ended")
 	}
 	// The explicit release of the normal path and the cleanup both run, so a
-	// second call must not panic on a double close.
-	release()
+	// second call must not panic on a double close. The same holds for the
+	// entry signal.
+	hold.release()
+	hold.enter()
+	hold.enter()
 }
 
 // TestStallWithFewerThanFourHeadBytesIsNotAHeaderReadTimeout stalls a real
