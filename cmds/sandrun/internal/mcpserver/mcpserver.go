@@ -173,9 +173,9 @@ func enumText(e interface{ String() string }, prefix string) string {
 type noArgs struct{}
 
 func (s *Server) register() {
-	addTool(s.mcp, &mcp.Tool{Name: "list_profiles", Description: "List the dev session profiles: name, guest OS, resources, workspace path, TTLs and maximum queue wait."}, withToolDeadline(s.cfg.maxWait, trackHandler(&s.handlers, s.listProfiles)))
+	addTool(s.mcp, &mcp.Tool{Name: "list_profiles", Description: "List the dev session profiles: name, guest OS, resources, workspace path, TTLs (without max_ttl, a session has no maximum lifetime) and maximum queue wait."}, withToolDeadline(s.cfg.maxWait, trackHandler(&s.handlers, s.listProfiles)))
 	addTool(s.mcp, &mcp.Tool{Name: "create_session", Description: "Create a dev session of a profile. Returns at once with the session ID and state; a session without free capacity is QUEUED. Call wait_session until it is RUNNING."}, withToolDeadline(s.cfg.maxWait, trackHandler(&s.handlers, s.createSession)))
-	addTool(s.mcp, &mcp.Tool{Name: "wait_session", Description: "Wait until a dev session is RUNNING or ended, or the wait passes, and return its state. Call it again while the state is QUEUED or STARTING."}, s.waitSession)
+	addTool(s.mcp, &mcp.Tool{Name: "wait_session", Description: "Wait until a dev session is RUNNING or ended, or the wait passes, and return its state. Call it again while the state is QUEUED, STARTING, RESUME_QUEUED or RESUMING. The owner resumes a PAUSED session with 'sandrun session resume'."}, s.waitSession)
 	addTool(s.mcp, &mcp.Tool{Name: "list_sessions", Description: "List your own dev sessions with ID, profile, guest OS, state, label and times."}, withToolDeadline(s.cfg.maxWait, trackHandler(&s.handlers, s.listSessions)))
 	addTool(s.mcp, &mcp.Tool{Name: "get_session", Description: "Read one dev session."}, withToolDeadline(s.cfg.maxWait, trackHandler(&s.handlers, s.getSession)))
 	addTool(s.mcp, &mcp.Tool{Name: "delete_session", Description: "Delete a dev session (cancel it when queued) and return its final state."}, withToolDeadline(s.cfg.maxWait, trackHandler(&s.handlers, s.deleteSession)))

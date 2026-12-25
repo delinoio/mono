@@ -349,6 +349,8 @@ func TestOperandUsageMatchesHelp(t *testing.T) {
 		"session download":                   "<session-id> <guest-path> <local-path>",
 		"session exec":                       "<session-id> -- <command> [arguments]",
 		"session get":                        "<session-id>",
+		"session pause":                      "<session-id>",
+		"session resume":                     "<session-id>",
 		"session sync":                       "<session-id> [<local-dir>]",
 		"session wait":                       "<session-id>",
 	}

@@ -565,7 +565,7 @@ func init() {
 			"profiles": (*app).sessionProfiles, "create": (*app).sessionCreate, "wait": (*app).sessionWait,
 			"list": (*app).sessionList, "get": (*app).sessionGet, "exec": (*app).sessionExec,
 			"attach": (*app).sessionAttach, "sync": (*app).sessionSync, "download": (*app).sessionDownload,
-			"delete": (*app).sessionDelete,
+			"pause": (*app).sessionPause, "resume": (*app).sessionResume, "delete": (*app).sessionDelete,
 		},
 		"org-settings": {
 			"get": (*app).orgSettingsGet, "set-dev-session-limit": (*app).orgSettingsSetLimit,

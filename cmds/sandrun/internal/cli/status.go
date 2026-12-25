@@ -25,7 +25,9 @@ func (a *app) status(ctx context.Context, name string, args []string) error {
 	if err != nil {
 		return err
 	}
-	queued, err := sandrun.Collect(c.AllRequests(ctx, &sandrunv1.ListRequestsRequest{OrganizationId: org, PageSize: 200, States: []sandrunv1.RequestState{sandrunv1.RequestState_REQUEST_STATE_QUEUED}}))
+	// A paused dev session whose resume waits for capacity is in the same queue.
+	queued, err := sandrun.Collect(c.AllRequests(ctx, &sandrunv1.ListRequestsRequest{OrganizationId: org, PageSize: 200, States: []sandrunv1.RequestState{
+		sandrunv1.RequestState_REQUEST_STATE_QUEUED, sandrunv1.RequestState_REQUEST_STATE_RESUME_QUEUED}}))
 	if err != nil {
 		return err
 	}

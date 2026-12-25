@@ -24,8 +24,9 @@ type Profile struct {
 	DiskGiB       int64  `json:"disk_gib"`
 	WorkspacePath string `json:"workspace_path"`
 	IdleTTL       string `json:"idle_ttl"`
-	MaxTTL        string `json:"max_ttl"`
-	MaxQueueWait  string `json:"max_queue_wait"`
+	// MaxTTL is absent when the sessions of the profile have no maximum lifetime.
+	MaxTTL       string `json:"max_ttl,omitempty"`
+	MaxQueueWait string `json:"max_queue_wait"`
 }
 
 // Session is one dev session.
@@ -40,6 +41,12 @@ type Session struct {
 	QueuedAt      string `json:"queued_at,omitempty"`
 	StartedAt     string `json:"started_at,omitempty"`
 	EndedAt       string `json:"ended_at,omitempty"`
+	// PausedAt is the time of the last pause. ResumeQueuedAt is set while a resume
+	// is in progress.
+	PausedAt       string `json:"paused_at,omitempty"`
+	ResumeQueuedAt string `json:"resume_queued_at,omitempty"`
+	// DeviceState is online or offline while a runner serves the session.
+	DeviceState string `json:"device_state,omitempty"`
 }
 
 func sessionOf(d *sandrunv1.DevSession) Session {
@@ -48,7 +55,11 @@ func sessionOf(d *sandrunv1.DevSession) Session {
 		GuestOS: enumText(d.GetGuestOs(), "GUEST_OS_"), State: enumText(d.GetState(), "REQUEST_STATE_"),
 		Label: d.GetLabel(), WorkspacePath: d.GetWorkspacePath(),
 		QueuedAt: tsText(d.GetQueuedAt(), d.GetQueuedAt() != nil), StartedAt: tsText(d.GetStartedAt(), d.GetStartedAt() != nil),
-		EndedAt: tsText(d.GetEndedAt(), d.GetEndedAt() != nil),
+		EndedAt: tsText(d.GetEndedAt(), d.GetEndedAt() != nil), PausedAt: tsText(d.GetPausedAt(), d.GetPausedAt() != nil),
+		ResumeQueuedAt: tsText(d.GetResumeQueuedAt(), d.GetResumeQueuedAt() != nil),
+	}
+	if d.GetDeviceState() != sandrunv1.DeviceState_DEVICE_STATE_UNSPECIFIED {
+		s.DeviceState = enumText(d.GetDeviceState(), "DEVICE_STATE_")
 	}
 	if d.GetEndReason() != sandrunv1.RequestEndReason_REQUEST_END_REASON_UNSPECIFIED {
 		s.EndReason = enumText(d.GetEndReason(), "REQUEST_END_REASON_")

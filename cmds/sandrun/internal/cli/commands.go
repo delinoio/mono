@@ -51,6 +51,8 @@ var commandOperands = map[string][]string{
 	"session delete":                     {"session-id"},
 	"session download":                   {"session-id", "guest-path", "local-path"},
 	"session get":                        {"session-id"},
+	"session pause":                      {"session-id"},
+	"session resume":                     {"session-id"},
 	"session wait":                       {"session-id"},
 }
 
@@ -237,7 +239,9 @@ var (
 		"queued": sandrunv1.RequestState_REQUEST_STATE_QUEUED, "starting": sandrunv1.RequestState_REQUEST_STATE_STARTING,
 		"running": sandrunv1.RequestState_REQUEST_STATE_RUNNING, "ended": sandrunv1.RequestState_REQUEST_STATE_ENDED,
 		"canceled": sandrunv1.RequestState_REQUEST_STATE_CANCELED, "expired": sandrunv1.RequestState_REQUEST_STATE_EXPIRED,
-		"failed": sandrunv1.RequestState_REQUEST_STATE_FAILED,
+		"failed": sandrunv1.RequestState_REQUEST_STATE_FAILED, "pausing": sandrunv1.RequestState_REQUEST_STATE_PAUSING,
+		"paused": sandrunv1.RequestState_REQUEST_STATE_PAUSED, "resume-queued": sandrunv1.RequestState_REQUEST_STATE_RESUME_QUEUED,
+		"resuming": sandrunv1.RequestState_REQUEST_STATE_RESUMING,
 	}
 )
 
