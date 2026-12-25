@@ -25,6 +25,68 @@ function patternBytes(size: number, seed: number) {
   return Uint8Array.from({ length: size }, (_, i) => (seed + i) % 251);
 }
 
+/** The varint length prefix of a declared frame length. */
+function lengthPrefix(length: number): Uint8Array {
+  const prefix: number[] = [];
+  let n = length;
+  while (n >= 0x80) {
+    prefix.push((n % 0x80) | 0x80);
+    n = Math.floor(n / 0x80);
+  }
+  prefix.push(n);
+  return Uint8Array.from(prefix);
+}
+
+function concat(...parts: Uint8Array[]): Uint8Array {
+  return Uint8Array.from(parts.flatMap((part) => [...part]));
+}
+
+/**
+ * Wraps a message so that the test sees how far into it the decoder reads:
+ * `readEnd()` is one past the highest byte offset that the decoder indexed or
+ * exposed through `subarray`, `slice` or `at`.
+ */
+function watchReads(bytes: Uint8Array) {
+  let end = 0;
+  const view = new Proxy(bytes, {
+    get(target, prop) {
+      if (typeof prop === "string" && /^\d+$/.test(prop)) {
+        end = Math.max(end, Number(prop) + 1);
+        return target[Number(prop)];
+      }
+      if (prop === "subarray" || prop === "slice") {
+        return (from?: number, to?: number) => {
+          end = Math.max(end, to ?? target.length);
+          return target[prop](from, to);
+        };
+      }
+      const value: unknown = Reflect.get(target, prop);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+  return { view, readEnd: () => end };
+}
+
+/** Runs `run` and returns the lengths of the Uint8Arrays it allocated. */
+function allocatedLengths(run: () => void): number[] {
+  const lengths: number[] = [];
+  const Original = globalThis.Uint8Array;
+  class Spy extends Original {
+    constructor(...args: unknown[]) {
+      // @ts-expect-error The spy forwards any constructor overload.
+      super(...args);
+      lengths.push(this.length);
+    }
+  }
+  globalThis.Uint8Array = Spy as unknown as typeof Uint8Array;
+  try {
+    run();
+  } finally {
+    globalThis.Uint8Array = Original;
+  }
+  return lengths;
+}
+
 function chunkFrame(streamId: bigint, size: number) {
   return create(DataFrameSchema, {
     streamId,
@@ -173,6 +235,80 @@ describe("data channel codec", () => {
     const next = decoder.push(encodeFrame(chunkFrame(1n, 1)));
     expect(next.frames).toEqual([]);
     expect(next.error).toBe(error);
+  });
+
+  test("rejects an oversized declared length without reading or allocating the body", () => {
+    const bodySize = 1 << 20;
+    const message = concat(
+      lengthPrefix(MAX_FRAME_SIZE + 1),
+      patternBytes(bodySize, 3),
+    );
+    const prefixSize = message.length - bodySize;
+    const watched = watchReads(message);
+    const decoder = new FrameDecoder();
+    let result: ReturnType<FrameDecoder["push"]> | undefined;
+    const lengths = allocatedLengths(() => {
+      result = decoder.push(watched.view);
+    });
+    expect(result!.frames).toEqual([]);
+    expect(result!.error).toBeInstanceOf(FrameCodecError);
+    // No byte of the rejected body is read, and no buffer of body size exists.
+    expect(watched.readEnd()).toBeLessThanOrEqual(prefixSize);
+    expect(Math.max(0, ...lengths)).toBeLessThan(prefixSize + 1024);
+    const next = decoder.push(encodeFrame(chunkFrame(1n, 1)));
+    expect(next.frames).toEqual([]);
+    expect(next.error).toBe(result!.error);
+  });
+
+  test("rejects an oversized declared length whose prefix is split across pushes", () => {
+    const prefix = lengthPrefix(MAX_FRAME_SIZE + 1);
+    expect(prefix.length).toBeGreaterThan(2);
+    const decoder = new FrameDecoder();
+    for (let i = 0; i < prefix.length - 1; i++) {
+      expect(decoder.push(prefix.subarray(i, i + 1))).toEqual({ frames: [] });
+    }
+    const body = patternBytes(1 << 20, 5);
+    const watched = watchReads(
+      concat(prefix.subarray(prefix.length - 1), body),
+    );
+    let result: ReturnType<FrameDecoder["push"]> | undefined;
+    const lengths = allocatedLengths(() => {
+      result = decoder.push(watched.view);
+    });
+    expect(result!.frames).toEqual([]);
+    expect(result!.error).toBeInstanceOf(FrameCodecError);
+    expect(watched.readEnd()).toBeLessThanOrEqual(1);
+    expect(Math.max(0, ...lengths)).toBeLessThan(1024);
+    expect(decoder.push(Uint8Array.of(0)).error).toBe(result!.error);
+  });
+
+  test("returns the frames before an oversized length in the same message", () => {
+    const first = chunkFrame(1n, 100);
+    const second = chunkFrame(2n, 20_000);
+    const message = concat(
+      encodeFrame(first),
+      encodeFrame(second),
+      lengthPrefix(MAX_FRAME_SIZE + 1),
+      patternBytes(50_000, 7),
+    );
+    const decoder = new FrameDecoder();
+    const { frames, error } = decoder.push(message);
+    assert.deepStrictEqual(frames, [first, second]);
+    expect(error).toBeInstanceOf(FrameCodecError);
+    const next = decoder.push(encodeFrame(chunkFrame(3n, 1)));
+    expect(next.frames).toEqual([]);
+    expect(next.error).toBe(error);
+  });
+
+  test("decodes empty frames, including one at the end of a message", () => {
+    const empty = create(DataFrameSchema, {});
+    const decoder = new FrameDecoder();
+    const stream = concat(encodeFrame(empty), encodeFrame(chunkFrame(1n, 3)));
+    const first = decoder.push(stream.subarray(0, 1));
+    assert.deepStrictEqual(first.frames, [empty]);
+    expect(first.error).toBeUndefined();
+    const second = decoder.push(stream.subarray(1));
+    assert.deepStrictEqual(second.frames, [chunkFrame(1n, 3)]);
   });
 
   test("rejects a length prefix longer than 10 bytes", () => {
