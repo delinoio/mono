@@ -207,7 +207,7 @@ export function OverviewPage() {
             onClick={() => navigate(orgPath(RouteId.Runners, organizationId))}
           >
             <StatCard
-              label={t("overview.kpi.busyRunners")}
+              label={t("runners.kpi.busy")}
               value={formatNumber(busyRunners)}
             />
           </button>
@@ -217,7 +217,7 @@ export function OverviewPage() {
             onClick={() => navigate(orgPath(RouteId.Runners, organizationId))}
           >
             <StatCard
-              label={t("overview.kpi.warmRunners")}
+              label={t("runners.kpi.warm")}
               value={formatNumber(warmRunners)}
             />
           </button>

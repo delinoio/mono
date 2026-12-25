@@ -90,19 +90,19 @@ const SECTIONS: {
 }[] = [
   {
     id: RouteId.Overview,
-    title: "nav.overview",
+    title: "overview.title",
     permission: Permission.ReadOrganization,
     group: NavGroup.Operations,
   },
   {
     id: RouteId.Requests,
-    title: "nav.requests",
+    title: "requests.title",
     permission: Permission.ReadOrganization,
     group: NavGroup.Operations,
   },
   {
     id: RouteId.Runners,
-    title: "nav.runners",
+    title: "runners.title",
     permission: Permission.ReadOrganization,
     group: NavGroup.Operations,
   },
@@ -120,13 +120,13 @@ const SECTIONS: {
   },
   {
     id: RouteId.Integrations,
-    title: "nav.integrations",
+    title: "integrations.title",
     permission: Permission.ReadOrganization,
     group: NavGroup.Configuration,
   },
   {
     id: RouteId.Members,
-    title: "nav.members",
+    title: "members.title",
     permission: Permission.ReadOrganization,
     group: NavGroup.Organization,
   },
@@ -138,13 +138,13 @@ const SECTIONS: {
   },
   {
     id: RouteId.Audit,
-    title: "nav.audit",
+    title: "audit.title",
     permission: Permission.ReadOrganization,
     group: NavGroup.Organization,
   },
   {
     id: RouteId.Settings,
-    title: "nav.settings",
+    title: "settings.title",
     permission: Permission.ChangeSettings,
     group: NavGroup.Organization,
   },
@@ -188,7 +188,7 @@ export function TopBar({ organizationId }: { organizationId?: string }) {
         <>
           {orgs.error ? <RefreshFailedNotice query={orgs} /> : null}
           <Select
-            label={t("topBar.organization")}
+            label={t("nav.group.organization")}
             value={selectedOrganization?.organizationId ?? organizationId}
             onValueChange={(value) => {
               if (value === null) return;
@@ -326,7 +326,7 @@ export function InvalidLinkBanner({
     <section
       className="link-banner"
       role="alert"
-      aria-label={t("linkBanner.label")}
+      aria-label={t("enum.auditTargetKind.ownSandLink")}
     >
       <div className="link-banner-body">
         <h2>{t("linkBanner.title")}</h2>
@@ -402,7 +402,7 @@ export function OrgShell({
     sidebar = (
       <AppSidebar
         className="sidenav"
-        aria-label={t("orgShell.navigation")}
+        aria-label={t("nav.group.organization")}
         header={
           <div className="sidenav-org-header">
             <p className="sidenav-org">{organization.name}</p>

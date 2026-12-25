@@ -551,14 +551,14 @@ function OwnSandLinkSection({ admin }: { admin: boolean }) {
                     }
                   />
                 </Detail>
-                <Detail term={t("integrations.ownSand.apiKey")}>
+                <Detail term={t("enum.auditTargetKind.apiKey")}>
                   {credentialText(
                     current.credentialSet,
                     current.credentialSetAt,
                     i18n,
                   )}
                 </Detail>
-                <Detail term={t("integrations.ownSand.devices")}>
+                <Detail term={t("overview.devices.table")}>
                   <a
                     href={ownsandDevicesUrl(current.ownsandOrganizationId)}
                     target="_blank"
@@ -1144,7 +1144,7 @@ export const VENDOR_CREDENTIALS: Record<
     {
       key: "environmentKey",
       credential: AgentCredential.ENVIRONMENT_KEY,
-      label: "integrations.agent.credential.environmentKey",
+      label: "enum.credential.environmentKey",
       show: "integrations.agent.credential.environmentKeyShow",
       required: "integrations.agent.credential.environmentKeyRequired",
     },
@@ -1162,14 +1162,14 @@ export const VENDOR_CREDENTIALS: Record<
     {
       key: "environmentKey",
       credential: AgentCredential.ENVIRONMENT_KEY,
-      label: "integrations.agent.credential.environmentKey",
+      label: "enum.credential.environmentKey",
       show: "integrations.agent.credential.environmentKeyShow",
       required: "integrations.agent.credential.environmentKeyRequired",
     },
     {
       key: "webhookSecret",
       credential: AgentCredential.WEBHOOK_SECRET,
-      label: "integrations.agent.credential.webhookSecret",
+      label: "enum.credential.webhookSecret",
       show: "integrations.agent.credential.webhookSecretShow",
       required: "integrations.agent.credential.webhookSecretRequired",
     },

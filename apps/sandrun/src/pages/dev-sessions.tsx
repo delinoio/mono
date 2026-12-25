@@ -199,7 +199,7 @@ export function DevSessionsPage() {
               {rich("devSessions.empty.apiKey", {
                 link: (
                   <Link to={orgPath(RouteId.ApiKeys, organizationId)}>
-                    {t("devSessions.empty.apiKeyLink")}
+                    {t("apiKeys.createDialog.title")}
                   </Link>
                 ),
               })}
@@ -209,7 +209,7 @@ export function DevSessionsPage() {
       </section>
       <div className="filters filters-card">
         <Select
-          label={t("devSessions.filter.owner")}
+          label={t("devSessions.column.owner")}
           value={owner}
           onValueChange={(v) =>
             setOwner((v as OwnerFilter) ?? OwnerFilter.Everyone)
@@ -244,7 +244,7 @@ export function DevSessionsPage() {
               {rich("devSessions.empty.apiKey", {
                 link: (
                   <Link to={orgPath(RouteId.ApiKeys, organizationId)}>
-                    {t("devSessions.empty.apiKeyLink")}
+                    {t("apiKeys.createDialog.title")}
                   </Link>
                 ),
               })}
