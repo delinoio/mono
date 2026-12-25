@@ -53,13 +53,19 @@ func billingReason(t *testing.T, err error) ownsandv1.BillingReason {
 // the messages in msgs that the process name did not log as a JSON record, in
 // the order of msgs. The scan observes the lines at the moment it holds the
 // lock, which can be long after it started, so it checks ctx under the lock:
-// when ctx has ended it returns ok == false and no result, because the scan
-// then describes the state after the end of the wait and not the state at it.
+// when ctx has ended, or when the deadline of ctx has passed, it returns
+// ok == false and no result, because the scan then describes the state after
+// the end of the wait and not the state at it. The deadline is compared with
+// the clock on its own, because the timer that cancels ctx can fire after the
+// deadline, and ctx.Err() is still nil in that gap.
 func (l *logSink) missingLogMessages(ctx context.Context, name string, msgs []string) (missing []string, ok bool) {
 	prefix := name + ": "
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if ctx.Err() != nil {
+		return nil, false
+	}
+	if deadline, hasDeadline := ctx.Deadline(); hasDeadline && !time.Now().Before(deadline) {
 		return nil, false
 	}
 	logged := make(map[string]bool, len(msgs))

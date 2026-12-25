@@ -152,3 +152,92 @@ func TestWaitLogMessagesTimelyMatchSucceeds(t *testing.T) {
 		t.Fatalf("missing = %q, want none", missing)
 	}
 }
+
+// deadlinePassedContext reports a deadline that has passed while its Err
+// still returns nil. It models the gap between the deadline and the moment
+// the timer of a context cancels it.
+type deadlinePassedContext struct {
+	context.Context
+	deadline time.Time
+}
+
+func (c deadlinePassedContext) Deadline() (time.Time, bool) { return c.deadline, true }
+
+func (deadlinePassedContext) Done() <-chan struct{} { return nil }
+
+func (deadlinePassedContext) Err() error { return nil }
+
+// TestMissingLogMessagesRejectsScanAtDeadline checks the observation boundary:
+// a scan that gets the log lock at or after the deadline is discarded even
+// when the cancellation of the context is not visible yet, and a scan before
+// the deadline, with or without a deadline, still reports its result.
+func TestMissingLogMessagesRejectsScanAtDeadline(t *testing.T) {
+	t.Parallel()
+	logs := &logSink{}
+	appendLines(logs,
+		`api: {"level":"INFO","msg":"billing_sandbox_paused"}`,
+		`api: {"level":"INFO","msg":"billing_sandbox_resumed"}`,
+	)
+	msgs := []string{"billing_sandbox_resumed", "billing_sandbox_paused"}
+	now := time.Now()
+	for _, tc := range []struct {
+		name     string
+		deadline time.Time
+	}{
+		{name: "elapsed deadline", deadline: now.Add(-time.Hour)},
+		{name: "deadline at the scan", deadline: now},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			// A deadline that is already at or before the clock stays at or
+			// before it when the scan reads the clock, so the case is exact.
+			ctx := deadlinePassedContext{Context: context.Background(), deadline: tc.deadline}
+			if missing, ok := logs.missingLogMessages(ctx, "api", msgs); ok || missing != nil {
+				t.Fatalf("missingLogMessages = (%q, %t), want no result", missing, ok)
+			}
+		})
+	}
+
+	t.Run("timely deadline", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
+		defer cancel()
+		missing, ok := logs.missingLogMessages(ctx, "api", msgs)
+		if !ok || len(missing) != 0 {
+			t.Fatalf("missingLogMessages = (%q, %t), want (none, true)", missing, ok)
+		}
+	})
+	t.Run("no deadline", func(t *testing.T) {
+		t.Parallel()
+		missing, ok := logs.missingLogMessages(context.Background(), "api", msgs)
+		if !ok || len(missing) != 0 {
+			t.Fatalf("missingLogMessages = (%q, %t), want (none, true)", missing, ok)
+		}
+	})
+	t.Run("canceled context", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if missing, ok := logs.missingLogMessages(ctx, "api", msgs); ok || missing != nil {
+			t.Fatalf("missingLogMessages = (%q, %t), want no result", missing, ok)
+		}
+	})
+}
+
+// TestWaitLogMessagesPendingCancelCannotSucceed runs the whole wait with a
+// context whose deadline has passed and whose cancellation is still pending:
+// the matching records must not satisfy it, and the result is the full list in
+// the order of msgs because no scan was timely.
+func TestWaitLogMessagesPendingCancelCannotSucceed(t *testing.T) {
+	t.Parallel()
+	logs := &logSink{}
+	appendLines(logs,
+		`api: {"level":"INFO","msg":"billing_sandbox_paused"}`,
+		`api: {"level":"INFO","msg":"billing_sandbox_resumed"}`,
+	)
+	ctx := deadlinePassedContext{Context: context.Background(), deadline: time.Now().Add(-time.Hour)}
+	missing := logs.waitForLogMessages(ctx, "api", time.Minute, "billing_sandbox_resumed", "billing_sandbox_paused")
+	if want := []string{"billing_sandbox_resumed", "billing_sandbox_paused"}; !slices.Equal(missing, want) {
+		t.Fatalf("missing = %q, want %q", missing, want)
+	}
+}
