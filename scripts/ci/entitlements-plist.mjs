@@ -67,10 +67,14 @@ function validScalar(tag, text) {
       const [year, month, day, hour, minute, second] = match
         .slice(1)
         .map(Number);
-      const date = new Date(
-        Date.UTC(year, month - 1, day, hour, minute, second),
-      );
+      // Date.UTC maps the years 0 to 99 to 1900 to 1999, so a valid date such
+      // as 0001-01-01 would fail the round trip below. setUTCFullYear keeps
+      // the year as written. plistlib rejects year 0000, so require year >= 1.
+      const date = new Date(0);
+      date.setUTCFullYear(year, month - 1, day);
+      date.setUTCHours(hour, minute, second, 0);
       return (
+        year >= 1 &&
         date.getUTCFullYear() === year &&
         date.getUTCMonth() === month - 1 &&
         date.getUTCDate() === day &&
