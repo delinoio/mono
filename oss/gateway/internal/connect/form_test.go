@@ -200,10 +200,41 @@ func TestFormEnds(t *testing.T) {
 	if _, err := f.Wait(ctx); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
+	f = openForm(t, Page{Confirmed: true}, 0)
 	f.Close()
 	if _, err := f.Wait(t.Context()); !errors.Is(err, ErrClosed) {
 		t.Fatal(err)
 	}
+}
+
+// A cancellation during the exchange must not lose the key that OpenRouter
+// creates.
+func TestFormKeepsAnAcceptedSubmission(t *testing.T) {
+	a, _ := NewAuthorization(KeyOptions{})
+	started, release := make(chan struct{}), make(chan struct{})
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		close(started)
+		<-release
+		_, _ = io.WriteString(w, `{"key":"`+testKey+`"}`)
+	}))
+	t.Cleanup(srv.Close)
+	a.keys, a.client = srv.URL, srv.Client()
+	f := openForm(t, Page{Authorization: a, Confirmed: true}, 0)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		send(t, attempt{method: "GET", url: f.callback() + "?code=good&state=" + f.state})
+	}()
+	<-started
+	cancel()
+	time.AfterFunc(20*time.Millisecond, func() { close(release) })
+	e, err := f.Wait(ctx)
+	if err != nil || e.Key.value != testKey {
+		t.Fatal("lost the key", err)
+	}
+	e.Reply(true, "Saved.")
+	<-done
 }
 
 func TestSecretNeverPrints(t *testing.T) {

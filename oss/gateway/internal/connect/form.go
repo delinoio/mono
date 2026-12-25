@@ -143,7 +143,9 @@ func (f *Form) URL() string {
 
 func (f *Form) callback() string { return "http://localhost:" + f.port + f.path + "/callback" }
 
-// Wait returns the submission. Call Reply on the result, and then Close.
+// Wait returns the submission. Call Reply on the result, and then Close. The
+// end of ctx closes the page, but a submission that the page already accepted
+// still arrives. OpenRouter can have created its key.
 func (f *Form) Wait(ctx context.Context) (Entry, error) {
 	select {
 	case e := <-f.entries:
@@ -151,7 +153,13 @@ func (f *Form) Wait(ctx context.Context) (Entry, error) {
 	case err := <-f.failed:
 		return Entry{}, err
 	case <-ctx.Done():
-		return Entry{}, ctx.Err()
+		f.fail(ctx.Err())
+	}
+	select {
+	case e := <-f.entries:
+		return e, nil
+	case err := <-f.failed:
+		return Entry{}, err
 	}
 }
 
