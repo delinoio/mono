@@ -268,11 +268,6 @@ func diskOf(t *testing.T, dir string) string {
 	return string(b)
 }
 
-func exists(p string) bool {
-	_, err := os.Stat(p)
-	return err == nil
-}
-
 func TestCompleteNeedsTheFilesOfTheGuestOS(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), images.MacOSDir)
 	if images.Complete(dir, macOS) {
@@ -331,9 +326,10 @@ func TestMacOSImageRecoveryRejectsLinkedStorage(t *testing.T) {
 			if res, err := images.Recover(dir, macOS); err != nil || res != images.RecoverRestored {
 				t.Fatalf("Recover with backup = %v, %v", res, err)
 			}
-			if got := diskOf(t, dir); got != "backup" || !images.Complete(dir, macOS) || exists(images.OldDir(dir)) {
+			if got := diskOf(t, dir); got != "backup" || !images.Complete(dir, macOS) {
 				t.Fatalf("backup was not installed as a complete image: disk marker %q", got)
 			}
+			assertAbsent(t, images.OldDir(dir))
 			if got, err := os.Readlink(filepath.Join(dir+".invalid", name)); err != nil || got != target {
 				t.Fatalf("moved invalid image link = %q, %v, want %q", got, err, target)
 			}
@@ -417,9 +413,7 @@ func TestRecoverRestoresTheBackupAfterAnInterruptedExchange(t *testing.T) {
 	if got := diskOf(t, dir); got != "old" {
 		t.Fatalf("restored image %q", got)
 	}
-	if exists(dir + ".old") {
-		t.Fatal("the backup is still there")
-	}
+	assertAbsent(t, dir+".old")
 	if got := diskOf(t, images.BuildDir(dir)); got != "new" {
 		t.Fatalf("Recover touched the build directory: %q", got)
 	}
@@ -460,9 +454,7 @@ func TestInstallAfterAnInterruptedExchangeKeepsAndThenReplacesTheOnlyImage(t *te
 		t.Fatalf("installed image %q", got)
 	}
 	for _, p := range []string{images.BuildDir(dir), dir + ".old"} {
-		if exists(p) {
-			t.Fatalf("%s left behind", p)
-		}
+		assertAbsent(t, p)
 	}
 }
 
@@ -541,7 +533,8 @@ func TestInstallKeepsTheOldImageWhenThePublishAndTheRestoreFail(t *testing.T) {
 	if !errors.Is(err, restoreErr) {
 		t.Errorf("Install error = %v, want restore failure", err)
 	}
-	if exists(dir) || diskOf(t, old) != "old" {
+	assertAbsent(t, dir)
+	if diskOf(t, old) != "old" {
 		t.Fatal("the old image is not kept in the backup")
 	}
 
@@ -583,7 +576,8 @@ func TestRecoverNeverConsumesTheBuildDirectory(t *testing.T) {
 	if err != nil || res != images.RecoverNoBackup {
 		t.Fatalf("Recover = %v %v", res, err)
 	}
-	if exists(dir) || diskOf(t, images.BuildDir(dir)) != "unfinished" {
+	assertAbsent(t, dir)
+	if diskOf(t, images.BuildDir(dir)) != "unfinished" {
 		t.Fatal("Recover used the build directory")
 	}
 	// An incomplete backup is not a source either.
@@ -593,9 +587,7 @@ func TestRecoverNeverConsumesTheBuildDirectory(t *testing.T) {
 	if res, err := images.Recover(dir, macOS); err != nil || res != images.RecoverNoBackup {
 		t.Fatalf("Recover with an empty backup = %v %v", res, err)
 	}
-	if exists(dir) {
-		t.Fatal("Recover restored an incomplete backup")
-	}
+	assertAbsent(t, dir)
 }
 
 // Layout 4: a complete canonical image wins over a leftover backup.
@@ -618,9 +610,7 @@ func TestRecoverPrefersAValidCanonicalImage(t *testing.T) {
 	if err := images.Install(t.Context(), dir, macOS); err != nil {
 		t.Fatal(err)
 	}
-	if exists(dir + ".old") {
-		t.Fatal("the stale backup is still there")
-	}
+	assertAbsent(t, dir+".old")
 }
 
 func TestRecoverReplacesAnInvalidCanonicalDirectory(t *testing.T) {
@@ -668,9 +658,7 @@ func TestRecoverWaitsForARunningInstall(t *testing.T) {
 	if err != nil || res != images.RecoverDeferred {
 		t.Fatalf("Recover under the lock = %v %v", res, err)
 	}
-	if exists(dir) {
-		t.Fatal("Recover exchanged directories while another handle held the lock")
-	}
+	assertAbsent(t, dir)
 	if err := release(); err != nil {
 		t.Fatalf("release the build lock: %v", err)
 	}
@@ -686,9 +674,7 @@ func TestRecoverCreatesNoLockFileWhenNothingIsToRestore(t *testing.T) {
 	if _, err := images.Recover(dir, macOS); err != nil {
 		t.Fatal(err)
 	}
-	if exists(images.LockPath(dir)) {
-		t.Fatal("a plain read created a lock file")
-	}
+	assertAbsent(t, images.LockPath(dir))
 }
 
 func TestResolveRecoversAndReadsTheMetadata(t *testing.T) {
