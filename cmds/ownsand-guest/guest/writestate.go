@@ -27,7 +27,8 @@ import (
 // The helper replaces the record after each accepted chunk. These refreshes
 // are best effort. Finish publishes the file before removing the reservation
 // and record. Expiry removes the staging name first, then the reservation
-// and record. The next helper process loads the records and retries cleanup.
+// and record, and flushes the staging directory before it releases either. The
+// next helper process loads the records and retries cleanup.
 //
 // A recovered write can only expire. Its in-memory written ranges were lost,
 // so a chunk or finish for its write_id fails with not_found.
@@ -531,7 +532,8 @@ func (m *writeManager) cleanStaging(e *writeEntry) error {
 // file that the helper created, then the record. It returns the first error
 // and keeps the record when the staging file stays, so a retry has what it
 // needs. A Unix finish can leave the staging name linked to the published
-// file. Remove the staging name before releasing the reservation.
+// file. Remove the staging name and flush its directory before releasing the
+// reservation.
 func (m *writeManager) cleanup(e *writeEntry) error {
 	if e.publishUnknown {
 		// The lookup after the rename failed. Keep the staging link, the
@@ -548,6 +550,14 @@ func (m *writeManager) cleanup(e *writeEntry) error {
 	}
 	// Look before removeReservation releases the file that pins the identity.
 	if err := m.removeFallbackStaging(e); err != nil {
+		return err
+	}
+	// The unlink, or the absence that an earlier attempt or process left, must
+	// be on stable storage before the seed and the record go: a record deleted
+	// first could survive a power loss alone and leave the staging entry
+	// without a record that leads to it. A failure returns here, and the
+	// retry runs the flush again.
+	if err := m.syncStagingDir(e); err != nil {
 		return err
 	}
 	// The staging name is gone or kept for good, so the directory needs no
