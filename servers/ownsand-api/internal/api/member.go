@@ -16,6 +16,7 @@ import (
 	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/authz"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/events"
 )
 
@@ -79,6 +80,11 @@ func (h MemberHandler) CreateInvitation(ctx context.Context, req *connect.Reques
 	}
 	role := req.Msg.GetRole()
 	var resp *ownsandv1.CreateInvitationResponse
+	// The invitation and audit event IDs identify this attempt, so the
+	// outcome of a COMMIT that failed is reconciled against this attempt and
+	// no other creation, see resolveInvitationCreateCommit.
+	id, auditID := newID(), newID()
+	var prepared bool
 	err = h.DB.InTx(ctx, func(tx pgx.Tx) error {
 		p, _, err := h.authorize(ctx, tx, orgID, authz.ActionManageMembers)
 		if err != nil {
@@ -110,7 +116,11 @@ func (h MemberHandler) CreateInvitation(ctx context.Context, req *connect.Reques
 		if err != nil {
 			return err
 		}
-		id := newID()
+		// The lock is held until COMMIT or ROLLBACK finishes on the server,
+		// so commit recovery can wait for a COMMIT that is still settling.
+		if err := lockInvitationCreate(ctx, tx, id); err != nil {
+			return err
+		}
 		now := h.now()
 		row := tx.QueryRow(ctx, `INSERT INTO invitations (invitation_id, organization_id, role, secret_sha256, secret_prefix, created_by_kind, created_by_id, create_time, expire_time)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING `+invitationColumns,
@@ -120,18 +130,88 @@ func (h MemberHandler) CreateInvitation(ctx context.Context, req *connect.Reques
 			return err
 		}
 		if err := h.writeAudit(ctx, tx, auditEvent{
-			OrganizationID: orgID, Action: ownsandv1.AuditAction_AUDIT_ACTION_INVITATION_CREATED, Actor: p,
+			ID: auditID, OrganizationID: orgID, Action: ownsandv1.AuditAction_AUDIT_ACTION_INVITATION_CREATED, Actor: p,
 			TargetKind: ownsandv1.AuditTargetKind_AUDIT_TARGET_KIND_INVITATION, TargetID: id,
 		}); err != nil {
 			return err
 		}
 		resp = &ownsandv1.CreateInvitationResponse{Invitation: inv, InvitationSecret: secret.Value}
+		prepared = true
 		return nil
 	})
 	if err != nil {
-		return nil, h.internal(ctx, "create invitation", err)
+		// COMMIT can fail after PostgreSQL committed, for example when the
+		// connection drops before the reply. The secret exists only in resp,
+		// so returning an error would strand a committed invitation whose
+		// secret nobody holds. The callback succeeds only after its last
+		// statement, so a failure of any statement is a definite rollback:
+		// pgx sent no COMMIT.
+		if !prepared || !db.IsCommitOutcomeUnknown(err) || !h.resolveInvitationCreateCommit(ctx, orgID, id, auditID, err) {
+			return nil, h.internal(ctx, "create invitation", err)
+		}
 	}
 	return connect.NewResponse(resp), nil
+}
+
+// lockInvitationCreate takes the transaction-scoped advisory lock that
+// serializes the create of one invitation ID with the recovery of its commit
+// outcome. CreateInvitation takes it before the insert, and
+// resolveInvitationCreateCommit takes it before it reads the audit event. The
+// generated ID is unique to one request, so the lock never delays another
+// create. invID is a generated UUID.
+func lockInvitationCreate(ctx context.Context, tx pgx.Tx, invID string) error {
+	_, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended('ownsand.invitation-create:' || $1::text, 0))", invID)
+	return err
+}
+
+// resolveInvitationCreateCommit reports whether a CreateInvitation transaction
+// whose COMMIT outcome is unknown committed. It looks up the audit event that
+// the attempt wrote, by its exact audit_event_id, and requires it to name the
+// invitation of the attempt. The invitation row does not answer this: an
+// accepted, revoked or deleted invitation changes or loses its row, while the
+// audit event survives because audit_events has no foreign key to
+// organizations. The lookup ignores request cancellation, because the caller
+// has already lost its connection, and is bounded by Timing.CreateFailTimeout.
+// It returns true only when the event is committed, so that the caller returns
+// the response that it holds in memory. It returns false, and the caller
+// reports the original error without a secret, when the event is absent or
+// when the lookup itself failed.
+//
+// The original COMMIT can still be settling on the server when the error
+// reaches the caller. A plain read would then see no event although the
+// transaction commits a moment later. The original transaction holds the
+// advisory lock of the invitation ID until it ends, so the lookup first takes
+// the same lock, which waits for the outcome, and then reads the event in a
+// new READ COMMITTED statement that sees every commit made before the lock was
+// granted. A wait that outlasts the budget is logged as
+// invitation_create_commit_lookup_failed with the outcome unresolved, never as
+// a rollback. The logs never hold the secret.
+func (s *Service) resolveInvitationCreateCommit(ctx context.Context, orgID, invID, auditID string, commitErr error) bool {
+	dbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.createFailTimeout())
+	defer cancel()
+	attrs := []any{slog.String("organization_id", orgID), slog.String("invitation_id", invID), slog.String("audit_event_id", auditID), slog.Any("commit_error", commitErr)}
+	var committed bool
+	attempts, err := s.retryTransientDB(dbCtx, "invitation_create_commit_lookup_retry", attrs, func(c context.Context) error {
+		return s.DB.InTx(c, func(tx pgx.Tx) error {
+			if err := lockInvitationCreate(c, tx, invID); err != nil {
+				return err
+			}
+			return tx.QueryRow(c, `SELECT EXISTS (SELECT 1 FROM audit_events WHERE organization_id = $1 AND audit_event_id = $2 AND action = $3 AND target_kind = $4 AND target_id = $5)`,
+				orgID, auditID, int16(ownsandv1.AuditAction_AUDIT_ACTION_INVITATION_CREATED), int16(ownsandv1.AuditTargetKind_AUDIT_TARGET_KIND_INVITATION), invID).Scan(&committed)
+		})
+	})
+	attrs = append(attrs, slog.Int("attempts", attempts))
+	switch {
+	case err != nil:
+		s.Logger.ErrorContext(ctx, "invitation_create_commit_lookup_failed", append(attrs, slog.String("outcome", "unresolved"), slog.Any("error", err))...)
+		return false
+	case committed:
+		s.Logger.WarnContext(ctx, "invitation_create_commit_recovered", attrs...)
+		return true
+	default:
+		s.Logger.WarnContext(ctx, "invitation_create_commit_not_found", attrs...)
+		return false
+	}
 }
 
 func (h MemberHandler) ListInvitations(ctx context.Context, req *connect.Request[ownsandv1.ListInvitationsRequest]) (*connect.Response[ownsandv1.ListInvitationsResponse], error) {
