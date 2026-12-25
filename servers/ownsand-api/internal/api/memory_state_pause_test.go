@@ -452,6 +452,104 @@ func TestPauseBetweenOverlappingResumesKeepsTheReservation(t *testing.T) {
 	}
 }
 
+// A resume can arrive while the agent still saves the memory state, so the
+// stored state is RUNNING. The agent then runs it after the pause, and the paused
+// sandbox stays in the allocation until the resume ends. The tracked resume does
+// not charge the running sandbox twice.
+func TestResumeDuringThePauseKeepsTheAllocation(t *testing.T) {
+	t.Parallel()
+	for name, resumed := range map[string]bool{"the resume succeeds": true, "the resume fails": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newPauseFixture(t, true)
+			id := f.mustCreate(t, 4, 1024)
+			pauses, resumes := make(chan *ownsandv1.AgentCommand, 1), make(chan *ownsandv1.AgentCommand, 1)
+			f.agent.SetOnCommand(func(a *testenv.FakeAgent, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult {
+				switch {
+				case cmd.GetPauseSandbox() != nil:
+					pauses <- cmd
+				case cmd.GetResumeSandbox() != nil:
+					resumes <- cmd
+				default:
+					return a.DefaultAnswer(cmd)
+				}
+				return nil
+			})
+			answer := func(cmd *ownsandv1.AgentCommand, res *ownsandv1.AgentCommandResult) {
+				res.CommandId = cmd.GetCommandId()
+				f.agent.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CommandResult{CommandResult: res}})
+			}
+			pauseDone, resumeDone := make(chan error, 1), make(chan error, 1)
+			go func() {
+				_, err := f.org.OwnerClient.Sandbox.PauseSandbox(t.Context(), connect.NewRequest(&ownsandv1.PauseSandboxRequest{OrganizationId: f.org.ID, SandboxId: id}))
+				pauseDone <- err
+			}()
+			pause := <-pauses
+			go func() { resumeDone <- f.resume(t.Context(), id) }()
+			resume := <-resumes
+			if got := f.reservation(t, id); got != resume.GetCommandId() {
+				t.Fatalf("reservation during the pause = %q, want the resume %q", got, resume.GetCommandId())
+			}
+			f.requireAllocation(t, 4, 1024, 10)
+
+			answer(pause, f.agent.DefaultAnswer(pause))
+			if err := <-pauseDone; err != nil {
+				t.Fatal(err)
+			}
+			f.requireAllocation(t, 4, 1024, 11)
+			_, err := f.create(t.Context(), 1, 512)
+			requireConnectCode(t, err, connect.CodeUnavailable)
+
+			if resumed {
+				answer(resume, f.agent.DefaultAnswer(resume))
+				if err := <-resumeDone; err != nil {
+					t.Fatal(err)
+				}
+				f.requireAllocation(t, 4, 1024, 10)
+			} else {
+				answer(resume, &ownsandv1.AgentCommandResult{Error: &ownsandv1.ErrorDetail{Code: ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE, Message: "an update installs"}})
+				requireConnectCode(t, <-resumeDone, connect.CodeUnavailable)
+				f.requireAllocation(t, 0, 0, 11)
+			}
+			if got := f.reservation(t, id); got != "" {
+				t.Fatalf("the settled resume keeps the reservation %q", got)
+			}
+		})
+	}
+}
+
+// The resume of a sandbox that has a VM needs no free capacity, also when the
+// server records its command, and its result removes the command. An agent without
+// resume fences gets no record, because the server could not settle a lost result.
+func TestResumeOfARunningSandboxNeedsNoCapacity(t *testing.T) {
+	t.Parallel()
+	for name, saves := range map[string]bool{"the agent has fences": true, "the agent has no fences": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newPauseFixture(t, saves)
+			id := f.mustCreate(t, 4, 5000)
+			f.setLimits(t, &ownsandv1.DeviceLimits{VcpuCount: 1, MemoryMib: 1024, DiskGib: 100, VcpuOvercommitPercent: 100})
+			f.agent.SetOnCommand(onResume(func(a *testenv.FakeAgent, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult {
+				want := ""
+				if saves {
+					want = cmd.GetCommandId()
+				}
+				if got := f.reservation(t, id); got != want {
+					t.Errorf("reservation = %q, want %q", got, want)
+				}
+				return a.DefaultAnswer(cmd)
+			}))
+			if err := f.resume(t.Context(), id); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.reservation(t, id); got != "" {
+				t.Fatalf("the settled resume keeps the reservation %q", got)
+			}
+			f.requireAllocation(t, 4, 5000, 10)
+		})
+	}
+}
+
 // A resume whose result is lost keeps its reservation. The report of the next
 // channel fences the command, and the answer settles the reservation, also when
 // the report describes the resumed sandbox.

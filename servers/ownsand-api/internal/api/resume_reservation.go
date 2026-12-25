@@ -15,8 +15,8 @@ import (
 	"github.com/delinoio/mono/servers/ownsand-api/internal/scheduler"
 )
 
-// This file reserves the vCPUs and memory of a paused sandbox without a VM for
-// its resume. The owning contract is the Memory-state pause section of
+// This file reserves the vCPUs and memory of a sandbox for its resume. The
+// owning contract is the Memory-state pause section of
 // docs/servers-ownsand-api-foundation.md.
 //
 // The reservation is sandboxes.resume_reservation_command_ids, the resume
@@ -34,7 +34,9 @@ import (
 // A newer revision that does not end the sandbox ends none, also not RUNNING: it
 // can be the outcome of another resume, and a pause can still run before the
 // commands that remain. The reservation has no effect while the sandbox has a
-// VM, because its state already counts the vCPUs and memory.
+// VM, because its state already counts the vCPUs and memory. A resume of such a
+// sandbox is recorded too, without a capacity check: a pause that still runs, or
+// one that the agent runs first, can save the sandbox before the resume starts.
 //
 // A lost result leaves the reservation in place, because the agent can still
 // restore the sandbox. The next state report of the device then fences the
@@ -45,13 +47,13 @@ import (
 // fences it.
 var errResumeReservationNotReleased = errors.New("the reservation of an unsent resume could not be released")
 
-// withResumeReservation reserves the vCPUs and memory of a paused sandbox
-// without a VM under commandID and then queues the resume command. queue returns
-// an error only when the command was not queued; the reservation is then
-// released. A sandbox that has a VM needs no reservation. Without free capacity
-// it fails with unavailable and changes nothing.
+// withResumeReservation reserves the vCPUs and memory of a sandbox under
+// commandID and then queues the resume command. queue returns an error only when
+// the command was not queued; the reservation is then released. When a paused
+// sandbox without a VM finds no free capacity, it fails with unavailable and
+// changes nothing.
 func (s *Service) withResumeReservation(ctx context.Context, conn *hub.Conn, orgID, sandboxID, commandID string, queue func() error) error {
-	attempted, err := s.reserveResume(ctx, conn.DeviceID, orgID, sandboxID, commandID)
+	attempted, err := s.reserveResume(ctx, conn, orgID, sandboxID, commandID)
 	if err == nil {
 		err = queue()
 	}
@@ -62,14 +64,19 @@ func (s *Service) withResumeReservation(ctx context.Context, conn *hub.Conn, org
 }
 
 // reserveResume runs the reservation transaction. attempted is true when the
-// reservation was written, also when the outcome of its commit is unknown. A
-// second resume of the sandbox joins the reservation without another check of
-// the free capacity.
+// reservation was written, also when the outcome of its commit is unknown. Only
+// a sandbox that the allocation does not count yet needs free capacity: one with
+// a VM, or with the reservation of another resume, is already counted.
+//
+// The resume of a sandbox with a VM is recorded only when the agent answers
+// resume fences, because only a fence settles a lost result. Every agent that
+// saves memory states has them.
 //
 // The locks follow the order of placement: the organization, the device, the
 // sandbox. The device lock serializes the check with creates and with other
 // resumes on the device.
-func (s *Service) reserveResume(ctx context.Context, deviceID, orgID, sandboxID, commandID string) (attempted bool, err error) {
+func (s *Service) reserveResume(ctx context.Context, conn *hub.Conn, orgID, sandboxID, commandID string) (attempted bool, err error) {
+	deviceID := conn.DeviceID
 	shortage := ""
 	err = s.DB.InTx(ctx, func(tx pgx.Tx) error {
 		attempted, shortage = false, ""
@@ -81,17 +88,19 @@ func (s *Service) reserveResume(ctx context.Context, deviceID, orgID, sandboxID,
 		}
 		var vcpus int32
 		var memoryMiB int64
-		var reserved bool
-		err := tx.QueryRow(ctx, `SELECT vcpu_count, memory_mib, resume_reservation_command_ids <> '{}' FROM sandboxes
-			WHERE organization_id = $1 AND sandbox_id = $2 AND device_id = $3 AND agent_state = $4 AND memory_state_saved AND NOT delete_pending
-			FOR UPDATE`, orgID, sandboxID, deviceID, int16(ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)).Scan(&vcpus, &memoryMiB, &reserved)
+		var saved, reserved bool
+		err := tx.QueryRow(ctx, `SELECT vcpu_count, memory_mib, agent_state = $4 AND memory_state_saved, resume_reservation_command_ids <> '{}' FROM sandboxes
+			WHERE organization_id = $1 AND sandbox_id = $2 AND device_id = $3 AND NOT delete_pending
+			AND (agent_state = $4 AND memory_state_saved OR $6 AND agent_state IN ($4, $5))
+			FOR UPDATE`, orgID, sandboxID, deviceID, int16(ownsandv1.SandboxState_SANDBOX_STATE_PAUSED),
+			int16(ownsandv1.SandboxState_SANDBOX_STATE_RUNNING), conn.Value(resumeFenceSupportKey{}) == true).Scan(&vcpus, &memoryMiB, &saved, &reserved)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		if !reserved {
+		if saved && !reserved {
 			device, err := s.loadDevice(ctx, tx, orgID, deviceID)
 			if err != nil {
 				return err

@@ -1141,9 +1141,8 @@ func (s *Service) startCommandConfirmationWait() (wait commandConfirmationWait, 
 
 // pauseOrResumeSandbox pauses (pause true) or resumes an authorized sandbox
 // through its device's agent channel and waits up to the command wait for
-// the result. orgID and sandboxID must be canonical. A resume of a sandbox
-// without a VM first reserves its vCPUs and memory again; see
-// withResumeReservation.
+// the result. orgID and sandboxID must be canonical. A resume first reserves the
+// vCPUs and memory of the sandbox; see withResumeReservation.
 func (s *Service) pauseOrResumeSandbox(ctx context.Context, orgID, sandboxID string, pause bool, hooks pauseOrResumeHooks) (*sandboxRow, error) {
 	sb, err := loadSandbox(ctx, s.DB.Pool, orgID, sandboxID, false)
 	if err != nil {
