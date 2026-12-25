@@ -53,6 +53,7 @@ The Chromium Embedded Framework (CEF) has no Android or iOS port, so mobile targ
 - Authentication and account management follow the [authentication contract](repository-auth-contract.md). Billing follows the [billing contract](repository-billing-contract.md). The scaffold has no sign-in or billing flow yet.
 - Sign-in is optional. A person can use the app without a Delino account. Some features need sign-in and others do not, and the contract of each feature states which rule applies. The app asks for sign-in only when the user opens a feature that needs it. Features that need sign-in use Logto. The service connections do not need sign-in; see the [identity exception](#identity-exception).
 - DeliDev has no advertisements. It has no paid plan now, but Delino plans to add paid features later. The paid features are not selected yet. Before that change, record the paid features here, use Logto for the accounts that buy them and use `delino-accounts` for billing under the [billing contract](repository-billing-contract.md).
+- Product analytics are planned for the whole app, and the user can opt out. The [app foundation contract](apps-delidev-foundation.md#product-analytics) owns the rules.
 - Deviation from repository defaults: the frontend uses Rsbuild instead of Rspress because it is an application. It is not a static site and does not deploy to Cloudflare Pages; it ships inside the native bundles.
 - Changesets ignores `@apps/delidev` until `changeset version` can update the Cargo and Tauri versions together with the npm manifest; see the [deployment workflow](repository-workflow-contract.md#release-selection-with-changesets).
 - Open decisions: release signing, notarization, store distribution, auto-update, the Android and iOS native project generation (`gen/android`, `gen/apple`) and the content security policy. Record each decision in the foundation contract before the implementation that depends on it.
@@ -65,7 +66,7 @@ The Chromium Embedded Framework (CEF) has no Android or iOS port, so mobile targ
 - The relay is a required part of the feature: it starts every notification, on every platform and for every service ID.
 - The app and the relay use Apache-2.0 and must build without `servers/`. The hosted server uses FSL-1.1-ALv2 under the [license contract](repository-license-contract.md) and imports the relay from `oss/delidev/`.
 - The self-hosted relay is free. Do not put billing code in `oss/delidev/`.
-- Deviations from repository defaults: the function that forwards Firebase alerts uses TypeScript, because Cloud Functions for Firebase does not support Go. Requests to a third-party service use the API of that service, and the relay accepts webhooks over plain HTTP because the sending service defines their format. The feature does not collect product analytics or send error reports to Delino.
+- Deviations from repository defaults: the function that forwards Firebase alerts uses TypeScript, because Cloud Functions for Firebase does not support Go. Requests to a third-party service use the API of that service, and the relay accepts webhooks over plain HTTP because the sending service defines their format. The feature does not send error reports to Delino.
 
 ### Identity exception
 

@@ -54,6 +54,14 @@ This contract owns the `delidev-frontend` and `delidev-shell` components of [`de
 - Capabilities: `capabilities/default.json` grants `core:default` to the `main` window only.
 - Business flows with Delino services must use Connect RPC through `@connectrpc/connect-query` and React Query, not new Tauri commands. The planned [service connections](apps-delidev-services-contract.md) are an exception: the Rust shell calls the relay and the third-party services, and the frontend uses Tauri commands, because the frontend never receives their credentials.
 
+### Product analytics
+
+Product analytics are planned. They use PostHog Cloud, the [repository default](repository-defaults.md#default-technology-choices), and cover every feature of the app, including the [service connections](apps-delidev-services-contract.md).
+
+- Analytics are on by default. The user can opt out in the app settings, with or without a Delino account.
+- After the user opts out, the app sends no analytics events. The app keeps the choice on the device.
+- Analytics events never contain credentials, tokens, endpoint URLs, server URLs or data that the app reads from a third-party service. An event can contain a service ID.
+
 ### Localization
 
 The frontend follows the React app rules of the [localization contract](repository-localization-contract.md#react-apps). `src/i18n.ts` binds the `delino-i18n` runtime to `i18n/messages/en.json`; `src/index.tsx` loads the selected language before the first render. The webview's browser languages, which follow the system language, select the initial language. The header shows a language menu next to the app name. When the catalog of the latest selection fails to load, the active language and the stored preference stay, and the header shows a localized alert below the menu. The menu stays usable for another attempt, a new selection clears the alert, and the failure of a superseded selection shows nothing. The Rust shell has no user-visible text.
