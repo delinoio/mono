@@ -860,22 +860,23 @@ export async function execute<T = unknown>(
     body.requestId ||
     body.details?.[0]?.debug?.requestId;
   if (!response.ok) {
-    // The gateway describes an input problem with fixed text. Never show the
-    // untyped message of the response, because it can repeat private content.
+    // The gateway describes an input problem, or a limit of the deployment,
+    // with fixed text. Never show the untyped message of the response, because
+    // it can repeat private content.
     const problem = body.details?.[0]?.debug;
-    const field = problem?.field ? ` (${problem.field})` : "";
+    const located =
+      problem?.message &&
+      problem.message + (problem.field ? ` (${problem.field})` : "");
     const denied = body.code === "permission_denied";
     const expired = body.code === "unauthenticated";
     const reason = denied
-      ? "Access denied. Ask a workspace owner for permission."
+      ? located || "Access denied. Ask a workspace owner for permission."
       : expired
         ? "Authentication failed. Check your details and sign in again."
         : body.code === "already_exists" && action === "provider.set"
           ? "That provider already exists. Choose a new name."
           : body.code === "invalid_argument"
-            ? problem?.message
-              ? problem.message + field
-              : "Check your input and try again."
+            ? located || "Check your input and try again."
             : "Request failed. Check its status before retrying.";
     throw new ManagementError(
       body.code || "failed",
