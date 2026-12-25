@@ -84,6 +84,11 @@ type Config struct {
 	// after a stop request. Defaults to time.After. Tests replace it to run
 	// the wait on virtual time.
 	StopTimer func(d time.Duration) <-chan time.Time
+	// PromptSentTimeout bounds how long cancel_turn blocks the inbox scan
+	// while it waits for the write of the session/prompt of the turn. After
+	// it, the cancel is still sent once the prompt was written. Defaults to
+	// one minute (callTimeout). Tests shorten it.
+	PromptSentTimeout time.Duration
 	// OpenEventLog opens the event log file for appending. Defaults to the
 	// eventlog default (tests inject failures).
 	OpenEventLog func(path string) (eventlog.File, error)
@@ -143,6 +148,9 @@ func (c *Config) defaults() error {
 	}
 	if c.StopTimer == nil {
 		c.StopTimer = time.After
+	}
+	if c.PromptSentTimeout == 0 {
+		c.PromptSentTimeout = callTimeout
 	}
 	if c.NewID == nil {
 		c.NewID = func() string {
