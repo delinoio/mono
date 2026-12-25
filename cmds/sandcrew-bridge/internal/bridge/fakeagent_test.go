@@ -33,6 +33,10 @@ import (
 //   - "malformed permission requests": sends session/request_permission
 //     requests without a valid tool call or without options, then one valid
 //     request, and ends the turn with end_turn.
+//   - "foreign session messages": sends session/update notifications and
+//     session/request_permission requests whose session ID is different,
+//     empty or missing, then one valid update and one valid request, and ends
+//     the turn with end_turn.
 //   - "close stdin": closes stdin after release, then requests permission.
 //   - "close stdout": closes stdout after release and keeps running.
 //   - "exit": sends a final update and ends the process with exit code 7.
@@ -612,6 +616,34 @@ func (f *fakeAgent) prompt(id json.RawMessage, text string, cancelled <-chan str
 		}
 		result := f.request("session/request_permission", map[string]any{
 			"sessionId": "fake-session", "toolCall": validToolCall, "options": validOptions,
+		})
+		var answer map[string]any
+		_ = json.Unmarshal(result, &answer)
+		f.mu.Lock()
+		f.permissions = append(f.permissions, answer)
+		f.mu.Unlock()
+		f.reply(id, map[string]any{"stopReason": "end_turn"})
+	case "foreign session messages":
+		wrong := map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "wrong session"}}
+		for _, params := range []map[string]any{
+			{"sessionId": "other-session", "update": wrong},
+			{"sessionId": "", "update": wrong},
+			{"update": wrong},
+		} {
+			f.send(map[string]any{"jsonrpc": "2.0", "method": "session/update", "params": params})
+		}
+		foreignToolCall := map[string]any{"toolCallId": "call-foreign", "title": "Run rm", "kind": "execute"}
+		validOptions := []map[string]any{{"optionId": "once", "name": "Once", "kind": "allow_once"}}
+		for _, params := range []map[string]any{
+			{"sessionId": "other-session", "toolCall": foreignToolCall, "options": validOptions},
+			{"sessionId": "", "toolCall": foreignToolCall, "options": validOptions},
+			{"toolCall": foreignToolCall, "options": validOptions},
+		} {
+			f.request("session/request_permission", params)
+		}
+		f.update(map[string]any{"sessionUpdate": "agent_message_chunk", "content": map[string]any{"type": "text", "text": "right session"}})
+		result := f.request("session/request_permission", map[string]any{
+			"sessionId": "fake-session", "toolCall": map[string]any{"toolCallId": "call-3", "title": "Run ls", "kind": "execute"}, "options": validOptions,
 		})
 		var answer map[string]any
 		_ = json.Unmarshal(result, &answer)
