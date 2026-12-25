@@ -19,15 +19,54 @@ import (
 // the PendingUpdate record after the installer error fails too. It replaces
 // agent.json with a directory, which every platform refuses to read or to
 // rename a file onto. restore puts the saved bytes back.
+//
+// Before it breaks the store, Install checks that the persisted PendingUpdate
+// holds wantTarget and wantPrevious. The updater must write that record before
+// it calls the installer, and without this check a missing record would still
+// pass the later assertions because the broken store refuses every clear.
 type storeBreakingInstaller struct {
-	t       *testing.T
-	st      *store.Store
-	saved   []byte
-	broken  atomic.Bool
-	failErr error
+	t            *testing.T
+	st           *store.Store
+	wantTarget   string
+	wantPrevious string
+	saved        []byte
+	broken       atomic.Bool
+	failErr      error
+}
+
+// newStoreBreakingInstaller returns an installer that expects the updater to
+// have persisted a PendingUpdate for the 1.0.0 to 1.1.0 update when it runs.
+func newStoreBreakingInstaller(t *testing.T, u *Updater) *storeBreakingInstaller {
+	t.Helper()
+	return &storeBreakingInstaller{
+		t:            t,
+		st:           u.opts.Store,
+		wantTarget:   "1.1.0",
+		wantPrevious: "1.0.0",
+		failErr:      errors.New("injected installer failure"),
+	}
+}
+
+// checkPendingRecord reports an error unless the persisted PendingUpdate holds
+// the expected target and previous versions.
+func (i *storeBreakingInstaller) checkPendingRecord() {
+	i.t.Helper()
+	agent, err := i.st.LoadAgent()
+	if err != nil {
+		i.t.Errorf("load agent state before the installer breaks it: %v", err)
+		return
+	}
+	if agent.PendingUpdate == nil {
+		i.t.Errorf("no pending update record when the installer ran; want target %q, previous %q", i.wantTarget, i.wantPrevious)
+		return
+	}
+	if got := *agent.PendingUpdate; got.TargetVersion != i.wantTarget || got.PreviousVersion != i.wantPrevious {
+		i.t.Errorf("pending update record when the installer ran = %+v; want target %q, previous %q", got, i.wantTarget, i.wantPrevious)
+	}
 }
 
 func (i *storeBreakingInstaller) Install(string) error {
+	i.checkPendingRecord()
 	path := i.st.Path(store.AgentFile)
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -78,7 +117,7 @@ func TestFailedPendingClearIsReconciledBeforeSettle(t *testing.T) {
 			if err := update(u, "1.1.0", false); err != nil {
 				t.Fatalf("queue update: %v", err)
 			}
-			breaker := &storeBreakingInstaller{t: t, st: u.opts.Store, failErr: errors.New("injected installer failure")}
+			breaker := newStoreBreakingInstaller(t, u)
 			u.opts.Installer = breaker
 			busy.Store(false)
 			if installed, err := u.TryInstall(); installed || err == nil {
@@ -155,7 +194,7 @@ func TestRejectedPinKeepsQueuedUpdate(t *testing.T) {
 			if err := update(u, "1.1.0", false); err != nil {
 				t.Fatalf("queue update: %v", err)
 			}
-			breaker := &storeBreakingInstaller{t: t, st: u.opts.Store, failErr: errors.New("injected installer failure")}
+			breaker := newStoreBreakingInstaller(t, u)
 			u.opts.Installer = breaker
 			busy.Store(false)
 			if installed, err := u.TryInstall(); installed || err == nil {
