@@ -23,14 +23,16 @@ func TestWatchQueueRequestIteration(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name         string
-		failSnapshot int
+		failSnapshot bool
 		failPoll     bool
 		// wantGoodReads is how many request rows the failing watch read must
-		// evaluate successfully before it reaches the failing row.
+		// evaluate successfully before it reaches the failing row. The fault
+		// binds to this read position, not to a row, so it holds in whatever
+		// order Postgres scans the seeded rows.
 		wantGoodReads int
 	}{
-		{name: "snapshot fails before first row", failSnapshot: 98},
-		{name: "snapshot fails after first row", failSnapshot: 100, wantGoodReads: 1},
+		{name: "snapshot fails before first row", failSnapshot: true},
+		{name: "snapshot fails after first row", failSnapshot: true, wantGoodReads: 1},
 		{name: "poll fails after first changed row", failPoll: true, wantGoodReads: 1},
 		{name: "successful snapshot and poll"},
 	} {
@@ -54,22 +56,18 @@ func TestWatchQueueRequestIteration(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			seedWatchQueue(t, ctx, env, org.ID, 98, 100, 99, tc.failSnapshot, tc.failSnapshot != 0)
+			seedWatchQueue(t, ctx, env, org.ID, 98, 100, 99, tc.failSnapshot, tc.wantGoodReads, tc.failSnapshot)
 			watch, err := env.User(org.Member).Work.WatchQueue(ctx, connect.NewRequest(&sandrunv1.WatchQueueRequest{OrganizationId: org.ID}))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if tc.failSnapshot == 0 {
+			if !tc.failSnapshot {
 				requireWatchQueueRows(t, watch, 98, 99, 100)
 				if !watch.Receive() || watch.Msg().GetSnapshotComplete() == nil {
 					t.Fatalf("watch did not complete the snapshot: %v", watch.Err())
 				}
 
-				var failSeq int
-				if tc.failPoll {
-					failSeq = 102
-				}
-				seedWatchQueue(t, ctx, env, org.ID, 101, 102, 1203, failSeq, tc.failPoll)
+				seedWatchQueue(t, ctx, env, org.ID, 101, 102, 1203, tc.failPoll, tc.wantGoodReads, tc.failPoll)
 				if !tc.failPoll {
 					requireWatchQueueRows(t, watch, 101, 102, 1203)
 					return
@@ -115,21 +113,29 @@ func watchQueueID(seq int) string {
 	return fmt.Sprintf("018f0000-0000-7000-8000-%012d", seq)
 }
 
-func seedWatchQueue(t *testing.T, ctx context.Context, env *testenv.Env, orgID string, first, second, runner, failSeq int, markRunner bool) {
+// seedWatchQueue inserts two request rows and one runner row. When failRead is
+// set, it labels both request rows so that the watch read fails on the row it
+// reads after failAfter good request rows, whichever of the two that is. When
+// markRunner is set, it also marks the runner row with a distinct read error.
+func seedWatchQueue(t *testing.T, ctx context.Context, env *testenv.Env, orgID string, first, second, runner int, failRead bool, failAfter int, markRunner bool) {
 	t.Helper()
+	requestLabel := ""
+	if failRead {
+		requestLabel = fmt.Sprintf("fail-after-%d", failAfter)
+	}
 	// Commit all rows together so a poll cannot see only part of the fixture.
 	_, err := env.DB.Pool.Exec(ctx, `
 		WITH inserted_requests AS (
 			INSERT INTO watch_requests (request_id, organization_id, runner_profile_id, kind, source, source_key, state, priority,
 				queue_time, queue_deadline, raw_label, create_time, update_time, change_seq, watch_xact_id)
 			SELECT req.id, $1, $2, 3, 1, req.id::text, 1, 2, now(), now() + interval '1 hour',
-				CASE WHEN req.seq = $9 THEN 'fail' ELSE '' END, now(), now(), req.seq, pg_current_xact_id()
+				$9::text, now(), now(), req.seq, pg_current_xact_id()
 			FROM (VALUES ($3::uuid, $4::bigint), ($5::uuid, $6::bigint)) AS req(id, seq)
 		)
 		INSERT INTO watch_runners (runner_id, organization_id, runner_profile_id, kind, guest_os, state,
 			idempotency_key, create_request, raw_device_id, create_time, update_time, change_seq, watch_xact_id)
 		VALUES ($7, $1, $2, 3, 1, 5, $7, '', CASE WHEN $10 THEN 'mark' ELSE '' END, now(), now(), $8, pg_current_xact_id())
-	`, orgID, watchQueueID(1), watchQueueID(first), first, watchQueueID(second), second, watchQueueID(runner), runner, failSeq, markRunner)
+	`, orgID, watchQueueID(1), watchQueueID(first), first, watchQueueID(second), second, watchQueueID(runner), runner, requestLabel, markRunner)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,15 +150,18 @@ const watchQueueFaultSchema = `
 	ALTER TABLE watch_runners DISABLE TRIGGER runners_touch;
 
 	-- The function is VOLATILE because it records, in a transaction-local
-	-- setting, how many good rows the current read evaluated before the failing
-	-- row. A read-only transaction may set a setting but not write a table or
-	-- sequence. The watch evaluates the view in the order of its own scan, so
-	-- the count in the error shows what that read scanned before it failed.
+	-- setting, how many good rows the current read evaluated so far. A
+	-- read-only transaction may set a setting but not write a table or
+	-- sequence. A label 'fail-after-N' makes the read fail on the row that it
+	-- evaluates after N good rows. The fault is bound to this read position,
+	-- not to a row, because the watch query has no ORDER BY and Postgres may
+	-- scan the seeded rows in either order. The count in the error shows what
+	-- that read evaluated before it failed.
 	CREATE FUNCTION watch_request_read(label text) RETURNS text VOLATILE LANGUAGE plpgsql AS $$
 	DECLARE
 		good_reads int := coalesce(nullif(current_setting('watch.request_good_reads', true), ''), '0')::int;
 	BEGIN
-		IF label = 'fail' THEN
+		IF label = 'fail-after-' || good_reads::text THEN
 			RAISE EXCEPTION 'injected request row read failure after % good request rows', good_reads;
 		END IF;
 		PERFORM set_config('watch.request_good_reads', (good_reads + 1)::text, true);
