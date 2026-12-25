@@ -131,7 +131,7 @@ function runInGroup(build, command, args, { captureStdout = false } = {}) {
       stdio: ["ignore", captureStdout ? "pipe" : "inherit", "inherit"],
       detached: process.platform !== "win32",
     });
-    if (child.pid !== undefined) build.groups.add(child.pid);
+    if (child.pid !== undefined) build.groups.set(child.pid, child);
     let output = "";
     if (captureStdout) {
       child.stdout.setEncoding("utf8");
@@ -275,7 +275,7 @@ export async function patchedCefCli() {
   for (const signal of signals) process.on(signal, cancel);
   // The cache location depends on the host, so the build directory exists only
   // after the probe: `workDir` stays undefined until then.
-  const build = { workDir: undefined, signal: abort.signal, groups: new Set() };
+  const build = { workDir: undefined, signal: abort.signal, groups: new Map() };
   const preparing = prepareCli(build);
   // The cancellation path awaits the preparation; avoid an unhandled rejection
   // while it is still being stopped.
@@ -288,12 +288,19 @@ export async function patchedCefCli() {
     const result = await Promise.race([preparing, cancellation]);
     if (typeof result === "string") return result;
     const { signal } = result;
+    const surviving = [...build.groups];
     const verified = await Promise.all(
-      [...build.groups].map((group) => stopProcessGroup(group, signal)),
+      surviving.map(([group]) => stopProcessGroup(group, signal)),
     );
-    await preparing.catch(() => {});
     if (verified.includes(false)) {
       retainWorkDir = true;
+      // A subprocess that survived the bounded shutdown may never close, so
+      // waiting for the preparation would keep the cancellation pending. The
+      // aborted signal already stops the preparation from publishing. Release
+      // every subprocess handle, so a survivor cannot keep this process alive.
+      // Remove this branch only if the cancellation no longer needs to bound
+      // the wait for an unverified process.
+      for (const [, child] of surviving) child.unref();
       const unverified =
         process.platform === "win32"
           ? "ended, because taskkill did not succeed"
@@ -305,6 +312,8 @@ export async function patchedCefCli() {
       console.error(
         `Could not verify that the Tauri CLI build processes ${unverified}.${kept}`,
       );
+    } else {
+      await preparing.catch(() => {});
     }
     throw new CliBuildCancelled(signal);
   } finally {
