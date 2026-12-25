@@ -33,6 +33,14 @@ pub struct Organization {
     pub name: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrganizationPage {
+    pub organizations: Vec<Organization>,
+    /// `null` on the last page.
+    pub next_cursor: Option<String>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum IssueStatus {
@@ -237,9 +245,20 @@ fn url(session: &Session, segments: &[&str]) -> Result<Url, CommandError> {
 }
 
 /// Needs the scope `org:read`.
-pub async fn organizations(session: Session) -> Result<Vec<Organization>, CommandError> {
-    let url = url(&session, &["organizations"])?;
-    session.get(url).await?.json()
+pub async fn organizations(
+    session: Session,
+    cursor: Option<String>,
+) -> Result<OrganizationPage, CommandError> {
+    let mut url = url(&session, &["organizations"])?;
+    if let Some(cursor) = cursor {
+        url.query_pairs_mut().append_pair("cursor", &cursor);
+    }
+    let response = session.get(url).await?;
+
+    Ok(OrganizationPage {
+        organizations: response.json()?,
+        next_cursor: next_cursor(&response),
+    })
 }
 
 /// Needs the scope `event:read`.
@@ -546,14 +565,30 @@ mod tests {
     }
 
     #[test]
-    fn lists_organizations() {
-        let fixture = Fixture::new(vec![ok(json!([
-            { "id": "1", "slug": "acme", "name": "Acme", "links": {} },
-        ]))]);
+    fn lists_every_page_of_the_organizations() {
+        let link = r#"Link: <https://x/>; rel="next"; results="true"; cursor="0:100:0""#;
+        let organization = |slug: &str| json!([{ "id": "1", "slug": slug, "name": "Acme" }]);
+        for service in [ServiceId::Sentry, ServiceId::Glitchtip] {
+            let first = respond(200, &[link], &organization("acme").to_string());
+            let fixture = Fixture::new(vec![first, ok(organization("last"))]);
 
-        let result = run(ServiceId::Sentry, &fixture, organizations).unwrap();
+            let (first, last) = run(service, &fixture, |session| async move {
+                let first = organizations(session.clone(), None).await?;
+                let last = organizations(session, first.next_cursor.clone()).await?;
+                Ok((first, last))
+            })
+            .unwrap();
 
-        assert_eq!(fixture.lines(), ["GET /api/0/organizations/"]);
-        assert_eq!(result[0].slug, "acme");
+            assert_eq!(
+                fixture.lines(),
+                [
+                    "GET /api/0/organizations/",
+                    "GET /api/0/organizations/?cursor=0%3A100%3A0",
+                ]
+            );
+            assert_eq!(first.organizations[0].slug, "acme");
+            assert_eq!(last.organizations[0].slug, "last");
+            assert_eq!(last.next_cursor, None);
+        }
     }
 }

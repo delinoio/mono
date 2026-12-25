@@ -13,7 +13,7 @@ use crate::{
     error::CommandError,
     operation::Operation,
     service::{self, ServiceInfo},
-    services::issues::{self, Issue, IssueChange, IssueEvent, IssuePage, Organization},
+    services::issues::{self, Issue, IssueChange, IssueEvent, IssuePage, OrganizationPage},
     vault::VaultState,
 };
 
@@ -93,9 +93,13 @@ fn issue_target(operation: Operation, connection_id: Uuid) -> Target {
 pub async fn issue_organizations_list(
     core: State<'_, Core>,
     connection_id: Uuid,
-) -> Result<ServiceData<Vec<Organization>>> {
+    cursor: Option<String>,
+) -> Result<ServiceData<OrganizationPage>> {
     let target = issue_target(Operation::IssueOrganizationsList, connection_id);
-    core.read(target, json!([]), issues::organizations).await
+    core.read(target, json!([cursor]), |session| {
+        issues::organizations(session, cursor)
+    })
+    .await
 }
 
 #[tauri::command]

@@ -79,16 +79,16 @@ The frontend uses the feature only through Tauri commands. Names, fields, enum v
 
 `sentry` and `glitchtip` support these commands:
 
-| Command                    | Arguments                              | Result                        | Purpose                                                    |
-| -------------------------- | -------------------------------------- | ----------------------------- | ---------------------------------------------------------- |
-| `issue_organizations_list` | none                                   | `ServiceData<Organization[]>` | List the organizations of the credential                   |
-| `issues_list`              | `organization`, `query?`, `cursor?`    | `ServiceData<IssuePage>`      | List up to 50 issues. The default query is `is:unresolved` |
-| `issue_read`               | `organization`, `issueId`              | `ServiceData<Issue>`          | Read one issue                                             |
-| `issue_latest_event_read`  | `organization`, `issueId`              | `ServiceData<IssueEvent>`     | Read the exceptions of the latest event                    |
-| `issue_resolve`            | `organization`, `issueId`, `issueName` | `Issue`                       | Resolve an issue                                           |
-| `issue_ignore`             | `organization`, `issueId`, `issueName` | `Issue`                       | Ignore an issue                                            |
+| Command                    | Arguments                              | Result                          | Purpose                                                    |
+| -------------------------- | -------------------------------------- | ------------------------------- | ---------------------------------------------------------- |
+| `issue_organizations_list` | `cursor?`                              | `ServiceData<OrganizationPage>` | List a page of the credential's organizations              |
+| `issues_list`              | `organization`, `query?`, `cursor?`    | `ServiceData<IssuePage>`        | List up to 50 issues. The default query is `is:unresolved` |
+| `issue_read`               | `organization`, `issueId`              | `ServiceData<Issue>`            | Read one issue                                             |
+| `issue_latest_event_read`  | `organization`, `issueId`              | `ServiceData<IssueEvent>`       | Read the exceptions of the latest event                    |
+| `issue_resolve`            | `organization`, `issueId`, `issueName` | `Issue`                         | Resolve an issue                                           |
+| `issue_ignore`             | `organization`, `issueId`, `issueName` | `Issue`                         | Ignore an issue                                            |
 
-- `Organization`: `slug` and `name`. The argument `organization` is the slug.
+- `OrganizationPage`: `organizations` and `nextCursor` (or `null` on the last page). `Organization`: `slug` and `name`. The argument `organization` is the slug.
 - `IssuePage`: `issues` and `nextCursor` (or `null` on the last page).
 - `Issue`: `id`, `name`, `title`, `culprit`, `level` (`sample`, `debug`, `info`, `warning`, `error`, `fatal` or `unknown`), `status` (`unresolved`, `resolved`, `ignored` or `other`), `project` (`id`, `slug`, `name`), `eventCount`, `userCount`, `firstSeen`, `lastSeen` and `webUrl`. `name` is the short ID, or the title of an issue without one. The argument `issueName` is this value.
 - `IssueEvent`: `id`, `title`, `message`, `platform`, `receivedAt` and `exceptions`. An exception has `type`, `value` and `frames`, and a frame has `file`, `function`, `line` and `inApp`. The last frame is the newest one.
