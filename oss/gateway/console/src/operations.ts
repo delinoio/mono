@@ -173,6 +173,20 @@ const definitions = {
     "Revoke the key and remove its routes",
     "manage_keys",
   ),
+  "account.connect": {
+    title: "Connect account",
+    permission: "manage_keys",
+    // The dialog has its own form, because the inputs depend on the service.
+    fields: [],
+  },
+  "pool.list": read("Account pools"),
+  "pool.set": { title: "Edit pool", permission: "manage_keys", fields: [] },
+  "pool.delete": confirmed(
+    "Delete pool",
+    [name],
+    "Remove this pool and keep its accounts",
+    "manage_keys",
+  ),
   "alias.delete": confirmed(
     "Delete alias",
     [name],
@@ -341,6 +355,7 @@ const definitions = {
       ["Operations?", "Allowed API paths, comma-separated", "list"],
     ],
   },
+  "provider.list": read("Providers"),
   "catalog.search": {
     title: "Find presets",
     fields: [["Query?", "Search provider names"]],
@@ -929,6 +944,13 @@ const navigation = {
     ["credential.set", "credential.revoke"],
     ["Name", "Provider", "Status"],
   ],
+  Accounts: [
+    "account.usage",
+    "Pool your own subscriptions and see what is left in each one.",
+    "M3 6h18v13H3zM3 10h18M7 15h4",
+    ["account.connect", "pool.list", "pool.set", "pool.delete"],
+    ["Key", "Status", "Pools"],
+  ],
   Models: [
     "model.list",
     "Check model prices, capabilities and retirement dates.",
@@ -1065,6 +1087,7 @@ const pageNeeds: Record<SharedPage, Action[]> = {
   Overview: [],
   Providers: ["catalog.search"],
   "Provider keys": [],
+  Accounts: ["pool.list", "provider.list", "catalog.search"],
   Models: ["model.compare", "model.retirements", "model.status"],
   Aliases: ["simulate", "estimate"],
   "Virtual keys": [],

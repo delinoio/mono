@@ -1,0 +1,585 @@
+// SPDX-License-Identifier: Apache-2.0
+import { afterEach, expect, rs, test } from "@rstest/core";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { formatMoney, formatWait, percentLeft } from "./accounts";
+import { Console } from "./console";
+import { rememberSession, type Values } from "./operations";
+
+afterEach(() => {
+  cleanup();
+  window.history.replaceState(null, "", window.location.href.split("#")[0]);
+  window.sessionStorage.clear();
+  rs.restoreAllMocks();
+});
+
+const minute = 60_000;
+// Half a minute keeps each rounded time stable while a test runs.
+const after = (minutes: number) =>
+  new Date(Date.now() + minutes * minute - minute / 2).toISOString();
+
+function details(more: Values = {}): Values {
+  return {
+    Plan: null,
+    Windows: [],
+    FeeUSD: null,
+    RenewsAt: null,
+    ExpiresAt: null,
+    ListValueUSD: "0",
+    UnpricedRequests: 0,
+    ...more,
+  };
+}
+
+function account(Key: string, more: Values = {}): Values {
+  return {
+    Key,
+    Owner: "me",
+    Providers: ["opencode-go", "opencode-go-anthropic"],
+    Pools: ["coding-pool"],
+    Status: "active",
+    Until: null,
+    IdleDays: 0,
+    Details: details(),
+    ...more,
+  };
+}
+
+function plan(
+  Kind: string,
+  PercentUsed: number | null,
+  ResetsAt: string,
+  Source = "official",
+) {
+  return { Kind, PercentUsed, ResetsAt, Source };
+}
+
+const pool = { Name: "coding-pool", Owner: "me", Strategy: "reset_soonest" };
+const presets = [
+  {
+    ID: "opencode-go",
+    Name: "OpenCode Go",
+    Kind: "subscription",
+    Service: "opencode-go",
+    BaseURL: "https://opencode.ai/go/openai",
+    KeyURL: "https://opencode.ai/console",
+    Plans: [{ Name: "Go", FeeUSD: "10" }],
+    References: { Policy: "https://opencode.ai/terms" },
+  },
+  {
+    ID: "opencode-go-anthropic",
+    Name: "OpenCode Go (Anthropic API)",
+    Kind: "subscription",
+    Service: "opencode-go",
+    BaseURL: "https://opencode.ai/go/anthropic",
+    KeyURL: "https://opencode.ai/console",
+  },
+  {
+    ID: "kimi-code",
+    Name: "Kimi Code",
+    Kind: "subscription",
+    BaseURL: "https://api.kimi.ai/coding",
+    KeyURL: "https://www.kimi.ai/code/console",
+  },
+  {
+    ID: "openai",
+    Name: "OpenAI",
+    Kind: "metered",
+    KeyURL: "https://platform.openai.com/api-keys",
+  },
+  { ID: "other", Name: "Other" },
+];
+
+function openAccounts(responses: Values, permissions?: string[]) {
+  const calls: { action: string; input: Values }[] = [];
+  const results: Values = {
+    "identity.list": {
+      Actor: "me",
+      Users: [
+        { ID: "me", Email: "me@example.org" },
+        { ID: "bob", Email: "bob@example.org" },
+      ],
+      Workspaces: [{ ID: "w", Name: "Workspace one" }],
+      Permissions: {
+        w: permissions ?? ["view", "use", "manage", "manage_keys"],
+      },
+    },
+    "provider.list": presets.map(({ ID, BaseURL }) => ({ Name: ID, BaseURL })),
+    "catalog.search": presets,
+    "pool.list": [],
+    ...responses,
+  };
+  rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
+    const { action, inputJson } = JSON.parse(String(options?.body));
+    calls.push({ action, input: JSON.parse(inputJson) });
+    const result = results[action];
+    if (result instanceof Response) return result.clone();
+    return Response.json({
+      requestId: "request-1",
+      resultJson: JSON.stringify(result ?? null),
+    });
+  });
+  rememberSession(window, { ID: "local" });
+  window.history.replaceState(null, "", "#!/accounts");
+  render(<Console />);
+  return { calls, results };
+}
+
+const button = (name: string) => screen.getByRole("button", { name });
+const enter = (label: string, value: string) =>
+  fireEvent.change(screen.getByLabelText(label), { target: { value } });
+const card = (label: string) =>
+  screen.getByText(label).closest("article")!.textContent;
+const row = (name: string) =>
+  screen.getByRole("heading", { name }).closest("li")!;
+const sent = (calls: { action: string; input: Values }[], action: string) =>
+  calls.filter((call) => call.action === action).map((call) => call.input);
+
+const four = [
+  account("glm-1", {
+    Providers: ["kimi-code"],
+    IdleDays: 9,
+    Details: details({
+      Windows: [plan("five_hour", 10.4, after(270), "estimated")],
+    }),
+  }),
+  account("go-1", {
+    Details: details({
+      FeeUSD: "10",
+      RenewsAt: "2027-01-04T12:00:00Z",
+      ListValueUSD: "61.5",
+      Windows: [
+        plan("weekly", 29, after(3 * 24 * 60)),
+        plan("five_hour", 62, after(220)),
+        plan("monthly", null, "2027-01-04T12:00:00Z", "estimated"),
+      ],
+    }),
+  }),
+  account("go-2", {
+    Status: "waiting_for_reset",
+    Until: after(72),
+    Details: details({
+      FeeUSD: "10",
+      RenewsAt: "2027-01-11T12:00:00Z",
+      ListValueUSD: "12.5",
+      Windows: [plan("five_hour", 100, after(72))],
+    }),
+  }),
+  account("kimi-1", {
+    Providers: ["kimi-code"],
+    Status: "reconnect_needed",
+  }),
+];
+
+test("the page shows what is left in each account", async () => {
+  const waiting = four[2] as { Until: string; Details: Values };
+  waiting.Until = (waiting.Details.Windows as Values[])[0].ResetsAt as string;
+  openAccounts({
+    "account.usage": { Accounts: four, Pools: [pool] },
+    "pool.list": [
+      {
+        ...pool,
+        Members: ["go-1", "go-2", "glm-1", "kimi-1"].map((Key) => ({ Key })),
+        Accounts: [],
+      },
+    ],
+  });
+  await screen.findByText("OpenCode Go · renews Jan 4");
+  expect(card("Available accounts")).toBe(
+    "Available accounts2 of 41 waits for a reset · 1 needs to reconnect",
+  );
+  expect(card("Next reset")).toBe("Next reset1h 12mgo-2 · 5-hour window");
+  expect(card("Used vs. paid")).toBe(
+    "Used vs. paid$74 / $203.7× at list price this cycle · 2 without a known fee or value",
+  );
+
+  const list = screen.getByRole("list", { name: "Accounts of coding-pool" });
+  expect(
+    within(list)
+      .getAllByRole("heading")
+      .map((item) => item.textContent),
+  ).toEqual(["go-1", "go-2", "glm-1", "kimi-1"]);
+  screen.getByText("Reset soonest first");
+  screen.getByText("Owner only");
+
+  expect(row("go-1").textContent).toMatch(
+    /5-hour38% left · resets 3h 40mWeekly71% left · resets \w+MonthlyUse unknown · resets Jan 4Active\$61.50 used of \$10 paid$/,
+  );
+  const bars = within(row("go-1")).getAllByRole("meter");
+  expect(bars.map((bar) => bar.getAttribute("aria-label"))).toEqual([
+    "5-hour window of go-1",
+    "Weekly window of go-1",
+  ]);
+  expect(bars[0].getAttribute("aria-valuetext")).toBe("62% used, 38% left");
+
+  within(row("go-2")).getByText("Waiting for reset");
+  within(row("go-2")).getByText("0% left · resets 1h 12m");
+  within(row("glm-1")).getByText("Estimated");
+  within(row("glm-1")).getByText("~90% left · resets 4h 30m");
+  within(row("glm-1")).getByText("Idle for 9 days");
+  within(row("kimi-1")).getByText("Reconnect needed");
+  within(row("kimi-1")).getByText(
+    "The provider rejected this key. Requests use the other accounts.",
+  );
+  expect(within(row("kimi-1")).queryByRole("meter")).toBeNull();
+});
+
+test("an account explains why it needs its person", async () => {
+  const broken = (Key: string, more: Values = {}) =>
+    account(Key, { Status: "reconnect_needed", ...more });
+  openAccounts({
+    "account.usage": {
+      Accounts: [
+        broken("expired", {
+          Details: details({ ExpiresAt: "2026-01-01T00:00:00Z" }),
+        }),
+        broken("recovered"),
+        broken("alone", { Pools: [] }),
+        account("spent", {
+          Pools: [],
+          Status: "exhausted",
+          Until: after(30),
+        }),
+        account("fresh", { Pools: [], Status: "unknown", IdleDays: 3 }),
+      ],
+      Pools: [pool, { ...pool, Name: "empty" }],
+    },
+    "pool.list": [
+      {
+        ...pool,
+        Members: [],
+        Accounts: [{ Key: "recovered", Reason: "account_owner_unavailable" }],
+      },
+    ],
+  });
+  await screen.findByText(
+    /^Confirm again that this is your account, or ask for access to this workspace\. No other account of this pool/,
+  );
+  within(row("expired")).getByText(/^This key expired\. No other account/);
+  within(
+    screen.getByRole("list", { name: "Accounts without a pool" }),
+  ).getByText("The provider rejected this key.");
+  within(row("spent")).getByText("Exhausted");
+  within(row("spent")).getByText(
+    "The plan has no allowance left. Next try: 30m.",
+  );
+  within(row("fresh")).getByText("Unknown");
+  within(row("fresh")).getByText("Not used yet");
+  screen.getByText(
+    "This pool has no accounts, so its routes serve no requests.",
+  );
+});
+
+test("a manager sees only the status of another person's account", async () => {
+  openAccounts({
+    "account.usage": {
+      Accounts: [
+        account("bob-1", {
+          Owner: "bob",
+          Status: "reconnect_needed",
+          IdleDays: 4,
+          Details: null,
+        }),
+      ],
+      Pools: [{ ...pool, Owner: "bob" }],
+    },
+  });
+  await screen.findByText("OpenCode Go · bob@example.org");
+  within(row("bob-1")).getByText("Reconnect needed");
+  within(row("bob-1")).getByText("Only the owner sees the plan and the usage.");
+  expect(row("bob-1").textContent).not.toMatch(/used|Idle/);
+  expect(screen.queryByRole("button", { name: /Reconnect|Edit pool/ })).toBe(
+    null,
+  );
+  expect(card("Available accounts")).toBe(
+    "Available accounts0 of 0You have no connected accounts",
+  );
+});
+
+test("the first use and missing permissions have their own text", async () => {
+  const none = { "account.usage": { Accounts: [], Pools: [] } };
+  openAccounts(none);
+  await screen.findByRole("heading", { name: "No accounts yet" });
+  expect(button("+ Connect account")).toBeTruthy();
+  cleanup();
+
+  openAccounts(none, ["view"]);
+  await screen.findByText(/^You need the permission to manage keys/);
+  expect(screen.queryByRole("button", { name: "+ Connect account" })).toBe(
+    null,
+  );
+});
+
+test("denied and failed requests stay visible", async () => {
+  openAccounts({
+    "account.usage": Response.json(
+      { code: "permission_denied" },
+      { status: 403 },
+    ),
+  });
+  expect((await screen.findByRole("alert")).textContent).toMatch(
+    /^Access denied\./,
+  );
+  cleanup();
+
+  const failed = Response.json({ code: "unavailable" }, { status: 503 });
+  const { results } = openAccounts({
+    "account.usage": { Accounts: four, Pools: [pool] },
+    "catalog.search": failed,
+  });
+  await screen.findByText(
+    "Some details could not be loaded. Refresh to try again.",
+  );
+  // A failed refresh keeps the known accounts.
+  results["account.usage"] = failed;
+  fireEvent.click(button("Refresh"));
+  await screen.findByText(/^Request failed\./);
+  expect(row("go-1")).toBeTruthy();
+  screen.getByText("Stale data. Refresh to check for changes.");
+});
+
+test("connecting an account sends the key once and clears its input", async () => {
+  const { calls, results } = openAccounts({
+    "account.usage": { Accounts: [account("go-1")], Pools: [pool] },
+    "account.connect": Response.json(
+      {
+        code: "invalid_argument",
+        details: [
+          { debug: { message: "This value is not valid.", field: "/Pool" } },
+        ],
+      },
+      { status: 400 },
+    ),
+  });
+  await screen.findByRole("heading", { name: "go-1" });
+  fireEvent.click(button("+ Connect account"));
+  const service = await screen.findByLabelText("Service");
+  expect(document.activeElement).toBe(service);
+  await screen.findByRole("option", { name: "Kimi Code" });
+  expect(
+    within(service)
+      .getAllByRole("option")
+      .map((item) => item.textContent),
+  ).toEqual(["Choose your subscription", "Kimi Code", "OpenCode Go"]);
+  enter("Service", "opencode-go");
+  expect(
+    screen
+      .getByRole("link", { name: /^Create a key at OpenCode Go/ })
+      .getAttribute("href"),
+  ).toBe("https://opencode.ai/console");
+  expect(
+    screen
+      .getByRole("link", { name: /^Read the terms of OpenCode Go/ })
+      .getAttribute("href"),
+  ).toBe("https://opencode.ai/terms");
+
+  const secret = screen.getByLabelText("Key") as HTMLInputElement;
+  const consent = screen.getByLabelText(
+    "This is my own account, and the provider's terms allow this use",
+  ) as HTMLInputElement;
+  expect(secret.type).toBe("password");
+  expect(consent.required).toBe(true);
+  expect((screen.getByLabelText("Pool") as HTMLInputElement).value).toBe(
+    "coding-pool",
+  );
+  enter("Account name", "go-1");
+  enter("Key", "private-key");
+  const form = secret.closest("form")!;
+  fireEvent.submit(form);
+  screen.getByText("An account with this name exists. Choose a new name.");
+  expect(sent(calls, "account.connect")).toEqual([]);
+
+  enter("Account name", "go-2");
+  enter("Plan (optional)", "Go");
+  enter("Next renewal (optional)", "2027-01-11");
+  fireEvent.click(consent);
+  fireEvent.submit(form);
+  await screen.findByText("This value is not valid. (/Pool)");
+  expect(secret.value).toBe("");
+  expect(sent(calls, "account.connect")).toEqual([
+    {
+      Service: "opencode-go",
+      Name: "go-2",
+      Pool: "coding-pool",
+      Secret: "private-key",
+      OwnAccount: true,
+      Plan: {
+        Name: "Go",
+        CycleStart: new Date("2027-01-11T12:00").toISOString(),
+      },
+    },
+  ]);
+
+  results["account.connect"] = { Replaced: false };
+  enter("Key", "private-key");
+  fireEvent.submit(form);
+  await screen.findByText(/^Request ID/);
+  expect(document.body.innerHTML).not.toContain("private-key");
+  expect(JSON.stringify({ ...sessionStorage })).not.toContain("private-key");
+  await waitFor(() => expect(sent(calls, "account.usage")).toHaveLength(2));
+});
+
+test("the dialog reports a failed service list and tries again", async () => {
+  const { results } = openAccounts({
+    "account.usage": { Accounts: [], Pools: [] },
+    "catalog.search": Response.json({ code: "unavailable" }, { status: 503 }),
+  });
+  await screen.findByRole("heading", { name: "No accounts yet" });
+  fireEvent.click(button("+ Connect account"));
+  const retry = await screen.findByRole("button", { name: "Retry" });
+  results["catalog.search"] = presets;
+  fireEvent.click(retry);
+  await screen.findByRole("option", { name: "OpenCode Go" });
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+});
+
+test("Reconnect asks only for the new key", async () => {
+  const { calls } = openAccounts({
+    "account.usage": { Accounts: four, Pools: [pool] },
+    "account.connect": { Replaced: true },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /^Reconnect/ }));
+  screen.getByRole("heading", { name: "Reconnect kimi-1" });
+  const secret = screen.getByLabelText("Key");
+  expect(document.activeElement).toBe(secret);
+  expect(screen.queryByLabelText("Service")).toBeNull();
+  enter("Key", "new-key");
+  fireEvent.click(screen.getByRole("checkbox"));
+  fireEvent.submit(secret.closest("form")!);
+  await waitFor(() =>
+    expect(sent(calls, "account.connect")).toEqual([
+      {
+        Service: "kimi-code",
+        Name: "kimi-1",
+        Pool: "coding-pool",
+        Secret: "new-key",
+        OwnAccount: true,
+      },
+    ]),
+  );
+});
+
+test("an account of an uncurated provider reconnects with a provider key", async () => {
+  openAccounts({
+    "account.usage": {
+      Accounts: [
+        account("own-1", {
+          Providers: ["custom"],
+          Pools: [],
+          Status: "reconnect_needed",
+        }),
+      ],
+      Pools: [],
+    },
+  });
+  fireEvent.click(await screen.findByRole("button", { name: /^Reconnect/ }));
+  screen.getByRole("heading", { name: "Save provider key" });
+  expect(
+    (screen.getByLabelText("Provider name") as HTMLInputElement).value,
+  ).toBe("custom");
+  expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe(
+    "own-1",
+  );
+});
+
+test("Edit pool starts from the current pool and keeps its models", async () => {
+  const Models = { m: ["m", "vendor/m"] };
+  const { calls, results } = openAccounts({
+    "account.usage": {
+      Accounts: [
+        account("go-1"),
+        account("go-2"),
+        account("new", { Pools: [] }),
+      ],
+      Pools: [pool],
+    },
+    "pool.set": {},
+  });
+  await screen.findByRole("heading", { name: "coding-pool" });
+  results["pool.list"] = [
+    {
+      ...pool,
+      Models,
+      Members: [{ Key: "go-2", Tier: 1 }, { Key: "go-1" }],
+      Accounts: [],
+    },
+  ];
+  fireEvent.click(button("Edit pool coding-pool"));
+  await screen.findByRole("button", { name: "Save pool" });
+  enter("Order of the accounts", "ordered");
+  fireEvent.click(screen.getByLabelText("go-1"));
+  fireEvent.click(screen.getByLabelText("new"));
+  enter("Tier of new", "2");
+  fireEvent.submit(button("Save pool").closest("form")!);
+  await waitFor(() =>
+    expect(sent(calls, "pool.set")).toEqual([
+      {
+        Name: "coding-pool",
+        Strategy: "ordered",
+        Members: [
+          { Key: "go-2", Tier: 1 },
+          { Key: "new", Tier: 2 },
+        ],
+        Models,
+      },
+    ]),
+  );
+});
+
+test("Delete pool asks for a confirmation", async () => {
+  const { calls } = openAccounts({
+    "account.usage": { Accounts: [], Pools: [pool] },
+    "pool.list": [{ ...pool, Members: null, Accounts: [] }],
+    "pool.delete": true,
+  });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Edit pool coding-pool" }),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Delete pool" }));
+  expect(sent(calls, "pool.delete")).toEqual([]);
+  fireEvent.click(
+    screen.getByLabelText("Remove this pool and keep its accounts"),
+  );
+  fireEvent.submit(button("Delete pool").closest("form")!);
+  await waitFor(() =>
+    expect(sent(calls, "pool.delete")).toEqual([{ Name: "coding-pool" }]),
+  );
+});
+
+test("a pool that disappeared is not recreated", async () => {
+  openAccounts({ "account.usage": { Accounts: [], Pools: [pool] } });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Edit pool coding-pool" }),
+  );
+  await screen.findByText("This pool no longer exists. Refresh the page.");
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("times, amounts and percentages keep small and large values distinct", () => {
+  const now = new Date("2026-12-25T12:00:00").getTime();
+  const at = (minutes: number) =>
+    new Date(now + minutes * minute).toISOString();
+  expect([-1, 1, 59, 60, 1439].map((n) => formatWait(at(n), now))).toEqual([
+    "now",
+    "1m",
+    "59m",
+    "1h 0m",
+    "23h 59m",
+  ]);
+  expect(formatWait(at(3 * 1440), now)).toBe("Mon");
+  expect(formatWait(at(7 * 1440), now)).toBe("Jan 1");
+  expect([0, 0.001, 10, 13.99, 1234.5].map(formatMoney)).toEqual([
+    "$0",
+    "<$0.01",
+    "$10",
+    "$13.99",
+    "$1,234.50",
+  ]);
+  expect([0, 62, 99.9, 100, 120].map(percentLeft)).toEqual([100, 38, 1, 0, 0]);
+});

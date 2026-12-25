@@ -245,7 +245,7 @@ You need the `manage_keys` permission for `account.connect` and `pool.set`, `man
 
 5. Check the accounts with `pool.list` and [`account.usage`](#plan-windows-and-usage). Check the selected account of a request with `simulate`. `Choices` lists the accounts in order, with the reason.
 
-To replace the key of an account, call `account.connect` again with the same `Name`. The account keeps its providers, also when another provider has the same base URL. For a provider without a preset, use `provider.set`, then `credential.set` with `OwnAccount: true`, then `pool.set`. If one key works at several API bases of the vendor, name the further providers in `Endpoints` of `credential.set`. They must have the same host.
+In the console, **Accounts** connects a subscription and edits a pool. To replace the key of an account, select **Reconnect** or call `account.connect` again with the same `Name`. The account keeps its providers, also when another provider has the same base URL. For a provider without a preset, use `provider.set`, then `credential.set` with `OwnAccount: true`, then `pool.set`. If one key works at several API bases of the vendor, name the further providers in `Endpoints` of `credential.set`. They must have the same host.
 
 #### Pool settings
 
@@ -275,7 +275,7 @@ An alias can contain the pools of several people. Each person reaches only their
 
 ### Plan windows and usage
 
-Call `account.usage` to see your accounts and pools. For each account, it shows the status, the last use and, in `Details`, the plan windows, the fee, the renewal date and the value of your use at list prices. A person with the `manage` permission also sees the other accounts of the workspace with their status, without `Details`. `credential.list` shows the same status in `AccountStatus`.
+Open **Accounts** in the console or call `account.usage` to see your accounts and pools. For each account, it shows the status, the last use and, in `Details`, the plan windows, the fee, the renewal date and the value of your use at list prices. A person with the `manage` permission also sees the other accounts of the workspace with their status, without `Details`. `credential.list` shows the same status in `AccountStatus`.
 
 | `Status`            | Meaning                                                                                                                                                                                            |
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

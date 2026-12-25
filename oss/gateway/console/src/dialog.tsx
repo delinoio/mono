@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useLayoutEffect, useRef, useState, type SubmitEvent } from "react";
+import { ConnectAccountForm, PoolForm } from "./account-forms";
 import {
   asArray,
   asRecord,
@@ -66,6 +67,7 @@ const destructiveMethods = new Set<Method>([
   "provider.delete",
   "credential.revoke",
   "alias.delete",
+  "pool.delete",
   "cache.invalidate",
   "key.cancel",
   "key.revoke",
@@ -1068,7 +1070,8 @@ function oneTime(method: Method) {
 
 function title(view: DialogView) {
   if ("row" in view) return String(view.row.Name || view.row.ID || view.page);
-  if ("action" in view) return operations[view.action].title;
+  if ("action" in view)
+    return view.initial?.Title ?? operations[view.action].title;
   if (oneTime(view.method)) return "Copy your token now";
   return view.method === "config.apply" || view.applied
     ? "Result"
@@ -1228,6 +1231,31 @@ export function OperationDialog({
               onCancel={() => dialog.current?.close()}
               onSubmitParams={(params) =>
                 void perform("credential.set", params)
+              }
+            />
+          ) : view.action === "account.connect" ? (
+            <ConnectAccountForm
+              session={session}
+              initial={view.initial}
+              pending={pending}
+              statusFeedback={statusFeedback}
+              onCancel={() => dialog.current?.close()}
+              onSubmitParams={(params) =>
+                void perform("account.connect", params)
+              }
+            />
+          ) : view.action === "pool.set" ? (
+            <PoolForm
+              initial={view.initial}
+              pending={pending}
+              statusFeedback={statusFeedback}
+              onCancel={() => dialog.current?.close()}
+              onSubmitParams={(params) => void perform("pool.set", params)}
+              onDelete={
+                canOperate("pool.delete", permissions)
+                  ? (Name) =>
+                      onOpen({ action: "pool.delete", initial: { Name } })
+                  : undefined
               }
             />
           ) : view.action === "policy.set" ? (

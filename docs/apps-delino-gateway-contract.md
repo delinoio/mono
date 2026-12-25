@@ -30,6 +30,15 @@ On Providers, **Use preset** opens an editable draft with the canonical ID as it
 
 On Provider keys, a key with an active `CooldownUntil` shows `Cooldown` and the reason from `Block`. Otherwise a key whose latest attempt failed (`Verified` is false and `LastAttempt` is set) shows `Error`. A key without an attempt has not failed and shows `Active`. **Active credentials** counts only the `Active` keys.
 
+On Accounts, show the pools and accounts of `account.usage`:
+
+- The cards cover only the accounts of the signed-in person, which are the accounts with `Details`. **Available accounts** counts `active` and `unknown`, and its caption counts the others by status. **Next reset** is the soonest end of a wait or reset of a window with allowance. **Used vs. paid** compares only accounts with a known fee and list value, and its caption counts the others.
+- Each pool has a card with one row for each account. Accounts without a pool have their own card. For the account of another person, show the status and no plan, use or idle time.
+- A bar shows the used part of a plan window. The text gives the remaining percentage and the reset. Mark an estimate with `Estimated` and `~`. A window without a known use has no bar. Show 0% only when nothing remains.
+- `provider.list` and `catalog.search` supply the name of the service, and `pool.list` the order of the accounts and the reason for a reconnection. If one of them fails, keep the page and report it.
+- **Connect account** offers the catalog services with the kind `subscription` and a `KeyURL`, and links that page. It requires the statement that the account is the person's own. Keep the key only in its password input, and clear the input on each submission. **Reconnect** calls `account.connect` for the same account. For a provider without a catalog service, it opens the provider key form.
+- **Edit pool** reads the pool again before it opens, because `pool.set` replaces the complete pool. Send the `Models` of the pool, which the form does not show. Only the owner can edit a pool.
+
 On Models, **Price changes to review** lists the open proposals of `model.review` above the catalog and appears only when there is one. Show each further rate that the proposal changes, such as a cache or tier rate. A decision sends the proposal that the row shows. If another proposal replaced it, load the reviews again and ask again.
 
 On Configuration, **Declarative workspace YAML** shows every key that `config.get` returns, because `config.preview` and `config.apply` treat the submitted YAML as the complete next configuration. Copy YAML and Preview changes use exactly the shown text, so previewing it without edits reports no changes. Quote every string that YAML could read as another value. Mask only string values under secret-like keys, so that alias, provider and priority names survive. The **Timeouts & Probes** card shows `Health.KeyCooldown`, which `config.get` returns in nanoseconds, in seconds. The shown YAML keeps the nanosecond value.
