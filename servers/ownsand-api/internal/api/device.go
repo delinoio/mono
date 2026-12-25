@@ -228,7 +228,7 @@ func (h DeviceHandler) RevokeEnrollmentToken(ctx context.Context, req *connect.R
 // computeReservedSQL selects the sandboxes that reserve vCPUs and memory: every
 // active one except a PAUSED sandbox whose memory state is saved on the device
 // disk, which has no VM. A resume command in flight reserves them again.
-const computeReservedSQL = `(s.agent_state <> 3 OR NOT s.memory_state_saved OR s.resume_reservation_command_id IS NOT NULL)`
+const computeReservedSQL = `(s.agent_state <> 3 OR NOT s.memory_state_saved OR s.resume_reservation_command_ids <> '{}')`
 
 // effectiveMemorySQL matches scheduler.EffectiveMemoryMiB, which saturates at
 // MaxInt64.

@@ -19,13 +19,19 @@ import (
 // its resume. The owning contract is the Memory-state pause section of
 // docs/servers-ownsand-api-foundation.md.
 //
-// The reservation is sandboxes.resume_reservation_command_id: while it is set,
-// the allocation queries count the vCPUs and memory of the PAUSED sandbox. It
-// ends with the first of these events:
+// The reservation is sandboxes.resume_reservation_command_ids, the resume
+// commands without an outcome: while it holds one, the allocation queries count
+// the vCPUs and memory of the PAUSED sandbox. Concurrent resumes of one sandbox
+// share the reservation, and each command removes only its own ID, so their
+// outcomes can arrive in any order. These events end the reservation of every
+// command:
 //
 //   - a newer revision of the sandbox (applySandboxEntry), normally RUNNING;
+//   - the end of the sandbox (endSandboxTx).
+//
+// These events end the reservation of one command:
+//
 //   - the result of the command (settleResumeReservation), also a late one;
-//   - the end of the sandbox (endSandboxTx);
 //   - a command that was never queued (releaseResumeReservation).
 //
 // A lost result leaves the reservation in place, because the agent can still
@@ -43,28 +49,28 @@ var errResumeReservationNotReleased = errors.New("the reservation of an unsent r
 // released. A sandbox that has a VM needs no reservation. Without free capacity
 // it fails with unavailable and changes nothing.
 func (s *Service) withResumeReservation(ctx context.Context, conn *hub.Conn, orgID, sandboxID, commandID string, queue func() error) error {
-	attempted, previous, err := s.reserveResume(ctx, conn.DeviceID, orgID, sandboxID, commandID)
+	attempted, err := s.reserveResume(ctx, conn.DeviceID, orgID, sandboxID, commandID)
 	if err == nil {
 		err = queue()
 	}
 	if err != nil && attempted {
-		s.releaseResumeReservation(ctx, conn, sandboxID, commandID, previous)
+		s.releaseResumeReservation(ctx, conn, sandboxID, commandID)
 	}
 	return err
 }
 
 // reserveResume runs the reservation transaction. attempted is true when the
-// reservation was written, also when the outcome of its commit is unknown.
-// previous is the command that held the reservation before: a second resume
-// takes it over, because the agent runs the commands of a sandbox in order.
+// reservation was written, also when the outcome of its commit is unknown. A
+// second resume of the sandbox joins the reservation without another check of
+// the free capacity.
 //
 // The locks follow the order of placement: the organization, the device, the
 // sandbox. The device lock serializes the check with creates and with other
 // resumes on the device.
-func (s *Service) reserveResume(ctx context.Context, deviceID, orgID, sandboxID, commandID string) (attempted bool, previous string, err error) {
+func (s *Service) reserveResume(ctx context.Context, deviceID, orgID, sandboxID, commandID string) (attempted bool, err error) {
 	shortage := ""
 	err = s.DB.InTx(ctx, func(tx pgx.Tx) error {
-		attempted, previous, shortage = false, "", ""
+		attempted, shortage = false, ""
 		if _, err := tx.Exec(ctx, "SELECT 1 FROM organizations WHERE organization_id = $1 FOR KEY SHARE", orgID); err != nil {
 			return err
 		}
@@ -73,16 +79,17 @@ func (s *Service) reserveResume(ctx context.Context, deviceID, orgID, sandboxID,
 		}
 		var vcpus int32
 		var memoryMiB int64
-		err := tx.QueryRow(ctx, `SELECT vcpu_count, memory_mib, COALESCE(resume_reservation_command_id::text, '') FROM sandboxes
+		var reserved bool
+		err := tx.QueryRow(ctx, `SELECT vcpu_count, memory_mib, resume_reservation_command_ids <> '{}' FROM sandboxes
 			WHERE organization_id = $1 AND sandbox_id = $2 AND device_id = $3 AND agent_state = $4 AND memory_state_saved AND NOT delete_pending
-			FOR UPDATE`, orgID, sandboxID, deviceID, int16(ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)).Scan(&vcpus, &memoryMiB, &previous)
+			FOR UPDATE`, orgID, sandboxID, deviceID, int16(ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)).Scan(&vcpus, &memoryMiB, &reserved)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		if previous == "" {
+		if !reserved {
 			device, err := s.loadDevice(ctx, tx, orgID, deviceID)
 			if err != nil {
 				return err
@@ -92,31 +99,35 @@ func (s *Service) reserveResume(ctx context.Context, deviceID, orgID, sandboxID,
 			}
 		}
 		attempted = true
-		_, err = tx.Exec(ctx, "UPDATE sandboxes SET resume_reservation_command_id = $2 WHERE sandbox_id = $1", sandboxID, commandID)
+		_, err = tx.Exec(ctx, `UPDATE sandboxes SET resume_reservation_command_ids = array_append(array_remove(resume_reservation_command_ids, $2::uuid), $2::uuid)
+			WHERE sandbox_id = $1`, sandboxID, commandID)
 		return err
 	})
 	if err != nil {
-		return attempted, previous, s.internal(ctx, "reserve the resources of the resume", err)
+		return attempted, s.internal(ctx, "reserve the resources of the resume", err)
 	}
 	if shortage != "" {
 		s.Logger.InfoContext(ctx, "sandbox_resume_no_capacity", slog.String("device_id", deviceID), slog.String("sandbox_id", sandboxID), slog.String("reason", shortage))
-		return false, "", errUnavailable("the device has no free capacity to resume the sandbox: " + shortage)
+		return false, errUnavailable("the device has no free capacity to resume the sandbox: " + shortage)
 	}
-	return attempted, previous, nil
+	return attempted, nil
 }
 
+// releaseResumeSQL removes the command $2 from the reservation of the sandbox $1.
+const releaseResumeSQL = `UPDATE sandboxes SET resume_reservation_command_ids = array_remove(resume_reservation_command_ids, $2::uuid)
+	WHERE sandbox_id = $1 AND $2::uuid = ANY(resume_reservation_command_ids)`
+
 // releaseResumeReservation ends the reservation of a resume that never reached
-// the agent and restores the reservation that it took over. The write matches
-// the exact command ID. It does not depend on ctx, whose end is a common cause
-// of the failure, and it retries transient database errors. When it fails, the
-// channel closes, and the state report of the replacement fences the command.
-func (s *Service) releaseResumeReservation(ctx context.Context, conn *hub.Conn, sandboxID, commandID, previous string) {
+// the agent. The reservations of other resumes of the sandbox stay. The write
+// does not depend on ctx, whose end is a common cause of the failure, and it
+// retries transient database errors. When it fails, the channel closes, and the
+// state report of the replacement fences the command.
+func (s *Service) releaseResumeReservation(ctx context.Context, conn *hub.Conn, sandboxID, commandID string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.createFailTimeout())
 	defer cancel()
 	attrs := []any{slog.String("device_id", conn.DeviceID), slog.String("sandbox_id", sandboxID), slog.String("command_id", commandID)}
 	attempts, err := s.retryTransientDB(ctx, "resume_reservation_release_retry", attrs, func(ctx context.Context) error {
-		_, err := s.DB.Pool.Exec(ctx, `UPDATE sandboxes SET resume_reservation_command_id = NULLIF($3, '')::uuid
-			WHERE sandbox_id = $1 AND resume_reservation_command_id = $2`, sandboxID, commandID, previous)
+		_, err := s.DB.Pool.Exec(ctx, releaseResumeSQL, sandboxID, commandID)
 		return err
 	})
 	if err != nil {
@@ -137,7 +148,8 @@ func (s *Service) settleResumeReservation(ctx context.Context, conn *hub.Conn, c
 	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
 		sandboxID, applied = "", entryResult{}
 		err := tx.QueryRow(ctx, `SELECT sandbox_id::text FROM sandboxes
-			WHERE resume_reservation_command_id = $1 AND device_id = $2 FOR UPDATE`, commandID, conn.DeviceID).Scan(&sandboxID)
+			WHERE device_id = $2 AND resume_reservation_command_ids <> '{}' AND $1::uuid = ANY(resume_reservation_command_ids)
+			FOR UPDATE`, commandID, conn.DeviceID).Scan(&sandboxID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -150,8 +162,7 @@ func (s *Service) settleResumeReservation(ctx context.Context, conn *hub.Conn, c
 			}
 			settlement.matched = settlement.matched || applied.known
 		}
-		_, err = tx.Exec(ctx, `UPDATE sandboxes SET resume_reservation_command_id = NULL
-			WHERE sandbox_id = $1 AND resume_reservation_command_id = $2`, sandboxID, commandID)
+		_, err = tx.Exec(ctx, releaseResumeSQL, sandboxID, commandID)
 		return err
 	})
 	if sandboxID != "" {
@@ -160,7 +171,7 @@ func (s *Service) settleResumeReservation(ctx context.Context, conn *hub.Conn, c
 	return err
 }
 
-// resumeFence is a resume command whose reservation has no outcome yet.
+// resumeFence is a resume command that has a reservation and no outcome yet.
 type resumeFence struct{ sandboxID, commandID string }
 
 // unsettledResumesTx lists the reservations that remain after a full state
@@ -168,8 +179,9 @@ type resumeFence struct{ sandboxID, commandID string }
 // new channel, so every listed command went to an earlier channel or was never
 // sent.
 func unsettledResumesTx(ctx context.Context, tx pgx.Tx, deviceID string) ([]resumeFence, error) {
-	rows, err := tx.Query(ctx, `SELECT sandbox_id::text, resume_reservation_command_id::text FROM sandboxes
-		WHERE device_id = $1 AND resume_reservation_command_id IS NOT NULL ORDER BY sandbox_id`, deviceID)
+	rows, err := tx.Query(ctx, `SELECT s.sandbox_id::text, r.command_id::text
+		FROM sandboxes s CROSS JOIN LATERAL unnest(s.resume_reservation_command_ids) WITH ORDINALITY r(command_id, position)
+		WHERE s.device_id = $1 AND s.resume_reservation_command_ids <> '{}' ORDER BY s.sandbox_id, r.position`, deviceID)
 	if err != nil {
 		return nil, err
 	}

@@ -1677,13 +1677,8 @@ func TestMemoryStatePauseMigration(t *testing.T) {
 	}
 	exec(oldInsert, after, org, device)
 	var saved int
-	if err := d.Pool.QueryRow(ctx, "SELECT count(*) FROM sandboxes WHERE memory_state_saved OR resume_reservation_command_id IS NOT NULL").Scan(&saved); err != nil || saved != 0 {
+	if err := d.Pool.QueryRow(ctx, "SELECT count(*) FROM sandboxes WHERE memory_state_saved OR resume_reservation_command_ids <> '{}'").Scan(&saved); err != nil || saved != 0 {
 		t.Fatalf("rows with a saved state or a reservation = %d, %v, want none", saved, err)
-	}
-	const reserve = "UPDATE sandboxes SET resume_reservation_command_id = $2 WHERE sandbox_id = $1"
-	exec(reserve, before, device)
-	if _, err := d.Pool.Exec(ctx, reserve, after, device); err == nil {
-		t.Fatal("one resume command reserved the resources of two sandboxes")
 	}
 }
 

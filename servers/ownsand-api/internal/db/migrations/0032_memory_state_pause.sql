@@ -8,9 +8,11 @@
 --                                  the device disk. It then uses no vCPU and no
 --                                  memory of the device. The column has a
 --                                  meaning only while agent_state is PAUSED.
---   resume_reservation_command_id  the resume command that reserved the vCPUs
---                                  and the memory of such a sandbox again, until
---                                  the command has a result.
+--   resume_reservation_command_ids the resume commands that keep the vCPUs and
+--                                  the memory of such a sandbox reserved. Each
+--                                  command adds and removes only its own ID, so
+--                                  the reservation ends with the last command
+--                                  that has an outcome.
 --
 -- The previous release ignores both columns: it counts the vCPUs and the memory
 -- of every paused sandbox, which reserves too much and never too little. It can
@@ -20,6 +22,6 @@
 
 -- +goose Up
 ALTER TABLE sandboxes ADD COLUMN memory_state_saved boolean NOT NULL DEFAULT false;
-ALTER TABLE sandboxes ADD COLUMN resume_reservation_command_id uuid;
-CREATE UNIQUE INDEX sandboxes_resume_reservation_command_id_idx
-    ON sandboxes (resume_reservation_command_id) WHERE resume_reservation_command_id IS NOT NULL;
+ALTER TABLE sandboxes ADD COLUMN resume_reservation_command_ids uuid[] NOT NULL DEFAULT '{}';
+CREATE INDEX sandboxes_resume_reservation_idx
+    ON sandboxes (device_id) WHERE resume_reservation_command_ids <> '{}';

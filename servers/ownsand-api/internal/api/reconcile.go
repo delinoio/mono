@@ -163,7 +163,7 @@ func (s *Service) applySandboxEntry(ctx context.Context, tx pgx.Tx, deviceID str
 		if _, err := tx.Exec(ctx, `UPDATE sandboxes SET agent_state = $2, revision_epoch = $3, revision_counter = $4,
 			idle_deadline = COALESCE($5, idle_deadline), idle_deadline_ns_remainder = COALESCE($6, idle_deadline_ns_remainder),
 			idle_deadline_precision_write = NOT idle_deadline_precision_write, restore_path = COALESCE($7, restore_path),
-			memory_state_saved = $8, resume_reservation_command_id = NULL WHERE sandbox_id = $1`,
+			memory_state_saved = $8, resume_reservation_command_ids = '{}' WHERE sandbox_id = $1`,
 			r.ID, int16(e.GetState()), epoch, int64(rev.GetCounter()), idle, idleRemainder, restore, memoryStateSaved); err != nil {
 			return res, err
 		}

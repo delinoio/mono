@@ -109,11 +109,12 @@ func (f *pauseFixture) requireAllocation(t *testing.T, vcpus, memoryMiB, diskGiB
 	}
 }
 
-// reservation returns the command that holds the resume reservation, or "".
+// reservation returns the commands that hold the resume reservation, separated by
+// commas, or "".
 func (f *pauseFixture) reservation(t *testing.T, id string) string {
 	t.Helper()
 	var command string
-	if err := f.env.DB.Pool.QueryRow(t.Context(), "SELECT COALESCE(resume_reservation_command_id::text, '') FROM sandboxes WHERE sandbox_id = $1", id).Scan(&command); err != nil {
+	if err := f.env.DB.Pool.QueryRow(t.Context(), "SELECT array_to_string(resume_reservation_command_ids, ',') FROM sandboxes WHERE sandbox_id = $1", id).Scan(&command); err != nil {
 		t.Fatal(err)
 	}
 	return command
@@ -263,6 +264,76 @@ func TestUnsentResumeReleasesTheReservation(t *testing.T) {
 	if r := f.reservation(t, id); r != "" {
 		t.Fatalf("the unsent resume keeps the reservation %q", r)
 	}
+}
+
+// reserved returns the number of commands that hold the resume reservation.
+func (f *pauseFixture) reserved(t *testing.T, id string) int {
+	t.Helper()
+	commands := f.reservation(t, id)
+	if commands == "" {
+		return 0
+	}
+	return strings.Count(commands, ",") + 1
+}
+
+// Resumes of one sandbox that overlap and never reach the agent release the
+// reservation in every order.
+func TestOverlappingUnsentResumesReleaseTheReservation(t *testing.T) {
+	t.Parallel()
+	for name, firstEndsFirst := range map[string]bool{"the first one ends first": true, "the second one ends first": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newPauseFixture(t, true)
+			f.env.App.Service.Hub.QueueFullWait = committedStateQueueFullWait
+			id := f.mustCreate(t, 4, 1024)
+			f.mustPause(t, id)
+			saturate(t, f.env, f.agent)
+			resume := func(reserved int) context.CancelFunc {
+				ctx, cancel := context.WithCancel(t.Context())
+				go func() { _ = f.resume(ctx, id) }()
+				testenv.Eventually(t, "the reservation of the waiting resume", func() bool { return f.reserved(t, id) == reserved })
+				return cancel
+			}
+			first, second := resume(1), resume(2)
+			if !firstEndsFirst {
+				first, second = second, first
+			}
+			first()
+			testenv.Eventually(t, "the release of the first canceled resume", func() bool { return f.reserved(t, id) == 1 })
+			f.requireAllocation(t, 4, 1024, 11)
+			second()
+			testenv.Eventually(t, "the release of the second canceled resume", func() bool { return f.reserved(t, id) == 0 })
+			f.requireAllocation(t, 0, 0, 11)
+			assertChannelOpen(t, f.agent)
+		})
+	}
+}
+
+// The result of one resume leaves the reservation of another resume that the
+// agent has not answered yet.
+func TestOverlappingResumeResultsSettleTheirOwnReservation(t *testing.T) {
+	t.Parallel()
+	f := newPauseFixture(t, true)
+	id := f.mustCreate(t, 4, 1024)
+	f.mustPause(t, id)
+	commands := make(chan string, 2)
+	f.agent.SetOnCommand(onResume(func(_ *testenv.FakeAgent, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult {
+		commands <- cmd.GetCommandId()
+		return nil
+	}))
+	done := make(chan error, 2)
+	var sent []string
+	for range 2 {
+		go func() { done <- f.resume(t.Context(), id) }()
+		sent = append(sent, <-commands)
+	}
+	for i, command := range sent {
+		f.agent.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CommandResult{CommandResult: &ownsandv1.AgentCommandResult{CommandId: command,
+			Error: &ownsandv1.ErrorDetail{Code: ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, Message: "device vCPU limit reached"}}}})
+		f.agent.Eventually("the settled resume", func() bool { return f.reservation(t, id) == strings.Join(sent[i+1:], ",") })
+		requireConnectCode(t, <-done, connect.CodeResourceExhausted)
+	}
+	f.requireAllocation(t, 0, 0, 11)
 }
 
 // A resume whose result is lost keeps its reservation. The report of the next
