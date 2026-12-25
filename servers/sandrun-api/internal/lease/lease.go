@@ -268,6 +268,16 @@ func (l *Lease) beginLossLocked(reason string) (after func(), done <-chan struct
 
 // lose ends the ownership period when there is one and reports whether it did.
 func (l *Lease) lose(reason string) bool {
+	return l.loseWith(reason, false)
+}
+
+// loseWith is lose with a choice for the loss log of a drain. When a drain
+// already owns the cleanup, the callbacks of the loss only write the lease_lost
+// log. With detachDrainLog the log runs in its own goroutine, so a blocked log
+// sink cannot hold the caller. A loss that still owes the cleanup always runs
+// its callbacks in the caller, because OnLose must finish before the caller
+// goes on.
+func (l *Lease) loseWith(reason string, detachDrainLog bool) bool {
 	l.init()
 	l.transitionMu.Lock()
 	l.mu.Lock()
@@ -276,8 +286,17 @@ func (l *Lease) lose(reason string) bool {
 		l.transitionMu.Unlock()
 		return false
 	}
-	after, _ := l.beginLossLocked(reason)
+	after, cleanup := l.beginLossLocked(reason)
 	l.transitionMu.Unlock()
+	if detachDrainLog && cleanup == nil {
+		// Workaround for a log sink that blocks (a full stdout pipe). The
+		// goroutine is abandoned when the sink never returns. It holds no lock
+		// and owns no cleanup, so the only cost is the lost record. Scope: the
+		// loss during a drain. Remove it when the logger can no longer block
+		// its caller.
+		go after()
+		return true
+	}
 	after()
 	return true
 }
@@ -702,9 +721,11 @@ func afterEnd(ctx context.Context, grace time.Duration) (context.Context, contex
 // canceled or failed after the database committed it never set the local
 // ownership, and its row would otherwise block the replacement until the
 // TTL ends. The delete is scoped to this holder, so the row of another
-// instance stays.
+// instance stays. The lease_lost log of a release during a drain runs in the
+// background and does not delay the delete or the shutdown that waits for the
+// release, so a blocked log sink cannot hold either.
 func (l *Lease) Release() {
-	l.lose(reasonReleased)
+	l.loseWith(reasonReleased, true)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if _, err := l.DB.Pool.Exec(ctx, "DELETE FROM instance_leases WHERE lease_name = $1 AND holder = $2", Name, l.InstanceID); err != nil {
