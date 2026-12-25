@@ -812,6 +812,7 @@ mod tests {
             "user_code": "ABCD-EFGH",
             "verification_uri": url,
             "expires_in": 600,
+            "interval": 1,
         }))
     }
 
@@ -884,6 +885,34 @@ mod tests {
     }
 
     #[test]
+    fn a_device_sign_in_stores_the_region_of_the_connection() {
+        let fixture = Fixture::with_url(|url| {
+            vec![
+                device_response(url),
+                ok(json!({ "access_token": "access" })),
+            ]
+        });
+        let test = TestCore::new(ServiceId::Sentry, &fixture.url);
+        let region = json!({ "type": "region", "region": "eu" });
+        let started = sign_in(
+            &test,
+            json!({
+                "serviceId": "sentry",
+                "displayName": "Acme",
+                "server": region,
+                "access": "read",
+            }),
+        )
+        .unwrap();
+
+        let connection =
+            tauri::async_runtime::block_on(test.core.finish_sign_in(started.id, String::new()))
+                .unwrap();
+
+        assert_eq!(serde_json::to_value(connection.server).unwrap(), region);
+    }
+
+    #[test]
     fn a_sign_in_can_be_canceled_and_replaced() {
         let fixture = Fixture::with_url(|url| vec![device_response(url), device_response(url)]);
         let test = TestCore::new(ServiceId::Sentry, &fixture.url);
@@ -918,7 +947,7 @@ mod tests {
 
         for (input, expected) in [
             (
-                json!({ "serviceId": "grafana", "displayName": "x", "access": "read" }),
+                json!({ "serviceId": "supabase", "displayName": "x", "access": "read" }),
                 ErrorCode::SignInUnavailable.into(),
             ),
             (
@@ -928,6 +957,10 @@ mod tests {
             (
                 json!({ "serviceId": "firebase", "displayName": "", "access": "read" }),
                 CommandError::invalid(Field::DisplayName),
+            ),
+            (
+                json!({ "serviceId": "sentry", "displayName": "x", "access": "read" }),
+                CommandError::invalid(Field::Server),
             ),
             (
                 json!({ "connectionId": Uuid::now_v7(), "access": "read" }),

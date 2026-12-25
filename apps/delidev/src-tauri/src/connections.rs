@@ -52,7 +52,7 @@ pub enum Region {
 
 /// A server that the user enters. The URL is text here, so that the app reports
 /// an unusable one as an error of the argument.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(
     tag = "type",
     rename_all = "kebab-case",
@@ -158,6 +158,8 @@ pub enum SignInConnection {
     New {
         service_id: ServiceId,
         display_name: String,
+        #[serde(default)]
+        server: Option<ServerInput>,
     },
 }
 
@@ -337,8 +339,10 @@ impl Connections {
             SignInConnection::New {
                 service_id,
                 display_name,
+                server,
             } => {
                 valid_display_name(display_name)?;
+                valid_server(*service_id, server.clone())?;
                 Ok(*service_id)
             }
             SignInConnection::Existing { connection_id } => {
@@ -363,12 +367,13 @@ impl Connections {
                 SignInConnection::New {
                     service_id,
                     display_name,
+                    server,
                 } => {
                     let id = Uuid::now_v7();
                     let body = ConnectionBody {
                         service_id,
                         display_name: valid_display_name(&display_name)?,
-                        server: None,
+                        server: valid_server(service_id, server)?,
                         created_at_ms: now,
                         extra: Map::new(),
                     };
