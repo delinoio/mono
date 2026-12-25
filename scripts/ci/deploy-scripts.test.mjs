@@ -185,7 +185,7 @@ function guardFixture(
   const dir = scratch(t);
   const bin = stubGh(dir, {
     [mainBranch]: [mainBranchResponse()],
-    [comparePath(sha)]: [{ body: { status: "ahead", files: [] } }],
+    [comparePath(sha)]: [compareResponse()],
     ...responses,
   });
   const env = {
@@ -282,6 +282,11 @@ const mainBranchResponse = (sha = mainSha, tree = rootSha) => ({
 });
 const comparePath = (base = plannedSha, head = mainSha) =>
   `repos/owner/repo/compare/${base}...${head}`;
+// `baseTree` is the root tree of the planned revision. By default, it is the
+// tree of `main`, so the guard does not need to read it.
+const compareResponse = (status = "ahead", baseTree = rootSha) => ({
+  body: { status, base_commit: { commit: { tree: { sha: baseTree } } } },
+});
 const treeEntry = (path, sha, type = "blob") => ({ path, sha, type });
 const treeResponse = (sha, tree) => ({ body: { sha, tree, truncated: false } });
 const mainTreeResponse = (subtree = treeSha, root = rootSha) =>
@@ -360,7 +365,7 @@ test(
           { body: { jobs: [] }, stderr },
         ],
         [mainBranch]: [{ ...mainBranchResponse(), stderr }],
-        [comparePath()]: [{ body: { status: "ahead", files: [] }, stderr }],
+        [comparePath()]: [{ ...compareResponse(), stderr }],
         [rootTree]: [{ ...mainTreeResponse(), stderr }],
         [changesetTree]: [
           { ...treeResponse(treeSha, [treeEntry("a.md", blobA)]), stderr },
@@ -634,7 +639,7 @@ test("guard reports a rewound main as stale", { skip }, (t) => {
     const result = runGuard(
       t,
       {
-        [comparePath()]: [{ body: { status: compare } }],
+        [comparePath()]: [compareResponse(compare)],
         ...runs([7, "in_progress"]),
         ...changeset("a", blobA),
       },
@@ -794,7 +799,7 @@ test("guard resolves main again on the next check", { skip }, (t) => {
         mainBranchResponse(nextSha, nextRootSha),
       ],
       [comparePath(plannedSha, nextSha)]: [
-        { body: { status: "ahead", files: [] } },
+        compareResponse("ahead", nextRootSha),
       ],
       [nextRootTree]: [mainTreeResponse(blobNew, nextRootSha)],
       [otherTree]: [treeResponse(blobNew, [treeEntry("a.md", blobNew)])],
@@ -830,12 +835,18 @@ test("guard resolves main again on the next check", { skip }, (t) => {
 });
 
 test(
-  "guard rejects main movement during revision verification",
+  "guard checks the new tip when main moves during verification",
   { skip },
   (t) => {
-    for (const [nextSha, nextRootSha] of [
-      ["2".repeat(40), "3".repeat(40)], // Advance with a manifest change.
-      ["4".repeat(40), rootSha], // Rewrite with the same tree.
+    const nextSha = "2".repeat(40);
+    const nextRootSha = "3".repeat(40);
+    const nextRootTree = `${trees}/${nextRootSha}`;
+    const otherTree = `${trees}/${blobNew}`;
+    for (const [compare, blob, message] of [
+      ["ahead", blobA, /The plan is current/],
+      ["ahead", blobNew, staleChangedA],
+      // A rewrite of main during the verification.
+      ["diverged", blobA, /main no longer contains the planned revision/],
     ]) {
       const result = runGuard(
         t,
@@ -846,25 +857,63 @@ test(
             mainBranchResponse(),
             mainBranchResponse(nextSha, nextRootSha),
           ],
+          [comparePath(plannedSha, nextSha)]: [
+            compareResponse(compare, nextRootSha),
+          ],
+          [nextRootTree]: [mainTreeResponse(blobNew, nextRootSha)],
+          [otherTree]: [treeResponse(blobNew, [treeEntry("a.md", blob)])],
         },
         { a: blobA },
       );
-      assert.equal(result.status, 1, result.stdout + result.stderr);
-      assert.match(
-        result.stdout,
-        /The plan is stale: the tip of main changed during verification\. Start a new deployment/,
+      const isCurrent = compare === "ahead" && blob === blobA;
+      assert.equal(
+        result.status,
+        isCurrent ? 0 : 1,
+        result.stdout + result.stderr,
       );
-      assert.doesNotMatch(result.stdout, /The plan is current/);
-      assert.deepEqual(result.args.trim().split("\n").slice(1), [
-        mainBranch,
-        `${comparePath()}?per_page=100`,
-        rootTree,
-        changesetTree,
-        mainBranch,
-      ]);
+      assert.match(result.stdout, /main moved during verification/);
+      assert.match(result.stdout, message);
+      if (isCurrent) {
+        // The second round reads everything from the new tip.
+        assert.deepEqual(result.args.trim().split("\n").slice(1), [
+          mainBranch,
+          `${comparePath()}?per_page=100`,
+          rootTree,
+          changesetTree,
+          mainBranch,
+          `${comparePath(plannedSha, nextSha)}?per_page=100`,
+          nextRootTree,
+          otherTree,
+          mainBranch,
+        ]);
+      } else {
+        assert.doesNotMatch(result.stdout, /The plan is current/);
+      }
     }
   },
 );
+
+test("guard stops when main moves during every check", { skip }, (t) => {
+  const tips = Array.from({ length: 11 }, (_, i) =>
+    (i + 16).toString(16).repeat(20),
+  );
+  const result = runGuard(
+    t,
+    {
+      ...runs([7, "in_progress"]),
+      ...changeset("a", blobA),
+      [mainBranch]: tips.map((tip) => mainBranchResponse(tip)),
+      ...Object.fromEntries(
+        tips.map((tip) => [comparePath(plannedSha, tip), [compareResponse()]]),
+      ),
+    },
+    { a: blobA },
+  );
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stdout, /main moved during each of 10 checks/);
+  assert.doesNotMatch(result.stdout, /The plan is (current|stale)/);
+  assert.equal(result.calls[mainBranch], 11);
+});
 
 test("guard requires valid main branch responses", { skip }, (t) => {
   for (const [responses, expectedCalls] of [
@@ -985,128 +1034,93 @@ test("guard reports a missing changeset directory as stale", { skip }, (t) => {
 });
 
 test(
-  "guard stops an upload after main changed package manifests",
+  "guard stops an upload after main changed the Changesets settings",
   { skip },
   (t) => {
-    for (const [files, message] of [
+    const baseRootSha = "9".repeat(40);
+    const baseTreeSha = "8".repeat(40);
+    const config = (sha) => treeEntry("config.json", sha);
+    const pre = (sha) => treeEntry("pre.json", sha);
+    for (const [planned, current, message] of [
       [
-        [{ filename: "src/a.ts" }, { filename: "apps/web/package.json" }],
-        /main changed package manifests or Changesets files since the plan \(apps\/web\/package\.json\)/,
+        [config(blobA)],
+        [config(blobNew)],
+        /settings since the plan \(\.changeset\/config\.json\)/,
       ],
-      [[{ filename: "pnpm-lock.yaml" }], /\(pnpm-lock\.yaml\)/],
+      [[], [pre(blobA)], /settings since the plan \(\.changeset\/pre\.json\)/],
+      [[pre(blobA)], [], /settings since the plan \(\.changeset\/pre\.json\)/],
       [
-        [
-          {
-            filename: "apps/web/package.disabled",
-            previous_filename: "apps/web/package.json",
-          },
-        ],
-        /\(apps\/web\/package\.json\)/,
+        [config(blobA), pre(blobA)],
+        [config(blobNew), pre(blobNew)],
+        /\(\.changeset\/config\.json, \.changeset\/pre\.json\)/,
       ],
-      [[{ filename: ".changeset/pre.json" }], /\(\.changeset\/pre\.json\)/],
-      [
-        [{ filename: ".changeset/config.json" }],
-        /\(\.changeset\/config\.json\)/,
-      ],
-      [
-        [
-          {
-            filename: ".changeset/pre.disabled",
-            previous_filename: ".changeset/pre.json",
-          },
-        ],
-        /\(\.changeset\/pre\.json\)/,
-      ],
-      [
-        Array.from({ length: 300 }, (_, i) => ({ filename: `src/${i}.ts` })),
-        /too many files since the plan/,
-      ],
+      // Another changed file, such as a later changeset, is allowed.
+      [[config(blobA)], [config(blobA), treeEntry("later.md", blobNew)], null],
     ]) {
       const result = runGuard(
         t,
         {
-          [comparePath()]: [{ body: { status: "ahead", files } }],
           ...runs([7, "in_progress"]),
-          ...changeset("a", blobA),
+          ...changesetTrees([treeEntry("a.md", blobA), ...current]),
+          [comparePath()]: [compareResponse("ahead", baseRootSha)],
+          [`${trees}/${baseRootSha}`]: [
+            mainTreeResponse(baseTreeSha, baseRootSha),
+          ],
+          [`${trees}/${baseTreeSha}`]: [
+            treeResponse(baseTreeSha, [treeEntry("a.md", blobA), ...planned]),
+          ],
         },
         { a: blobA },
       );
-      assert.equal(result.status, 1, result.stdout + result.stderr);
-      assert.match(result.stdout, message);
+      assert.equal(
+        result.status,
+        message ? 1 : 0,
+        result.stdout + result.stderr,
+      );
+      assert.match(result.stdout, message ?? /The plan is current/);
     }
   },
 );
 
-test(
-  "guard stops an upload when an ahead comparison lists no files",
-  { skip },
-  (t) => {
-    // An omitted, null or non-array `files` would look like zero changed
-    // files and could not prove that no manifest changed.
-    for (const body of [
-      { status: "ahead" },
-      { status: "ahead", files: null },
-      { status: "ahead", files: {} },
-      { status: "ahead", files: "package.json" },
-      { status: "ahead", files: 0 },
-    ]) {
-      const result = runGuard(
-        t,
-        {
-          [comparePath()]: [{ body }],
-          ...runs([7, "in_progress"]),
-          ...changeset("a", blobA),
-        },
-        { a: blobA },
-      );
-      assert.equal(result.status, 1, JSON.stringify(body));
-      assert.match(
-        result.stdout,
-        /plan is stale: the comparison of main with the planned revision .* lists no changed files/,
-      );
-      assert.equal(result.calls[rootTree], undefined, JSON.stringify(body));
-      assert.equal(result.calls[changesetTree], undefined);
-    }
-  },
-);
+test("guard rejects a comparison without the planned tree", { skip }, (t) => {
+  for (const body of [
+    { status: "ahead" },
+    { status: "ahead", base_commit: { commit: { tree: { sha: "main" } } } },
+  ]) {
+    const result = runGuard(
+      t,
+      {
+        [comparePath()]: [{ body }],
+        ...runs([7, "in_progress"]),
+        ...changeset("a", blobA),
+      },
+      { a: blobA },
+    );
+    assert.equal(result.status, 1, JSON.stringify(body));
+    assert.match(
+      result.stdout,
+      /Could not compare the planned revision with main: .*invalid tree SHA/,
+    );
+    assert.equal(result.calls[rootTree], undefined, JSON.stringify(body));
+  }
+});
 
-test(
-  "guard accepts an empty or omitted file list when allowed",
-  { skip },
-  (t) => {
-    for (const body of [
-      { status: "ahead", files: [] },
-      { status: "identical" },
-      { status: "identical", files: [] },
-    ]) {
-      const result = runGuard(
-        t,
-        {
-          [comparePath()]: [{ body }],
-          ...runs([7, "in_progress"]),
-          ...changeset("a", blobA),
-        },
-        { a: blobA },
-      );
-      assert.equal(result.status, 0, JSON.stringify(body) + result.stdout);
-      assert.equal(result.calls[changesetTree], 1);
-    }
-  },
-);
-
-test("guard allows unrelated changes on main", { skip }, (t) => {
+test("guard allows other changes on main", { skip }, (t) => {
+  // The trees differ, for example in a package manifest or the lockfile, but
+  // both have the same `.changeset` tree.
+  const baseRootSha = "9".repeat(40);
   const result = runGuard(
     t,
     {
-      [comparePath()]: [
-        { body: { status: "ahead", files: [{ filename: "docs/x.md" }] } },
-      ],
       ...runs([7, "in_progress"]),
       ...changeset("a", blobA),
+      [comparePath()]: [compareResponse("ahead", baseRootSha)],
+      [`${trees}/${baseRootSha}`]: [mainTreeResponse(treeSha, baseRootSha)],
     },
     { a: blobA },
   );
   assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(result.calls[changesetTree], 1);
 });
 
 test("guard reports a released changeset as stale", { skip }, (t) => {
@@ -1874,22 +1888,156 @@ exec git "$@"
   );
 }
 
-test("release stops when main changed package manifests", { skip }, (t) => {
+// Runs the release after `change` edited `main` in another clone, and returns
+// the tip that the change made.
+function runReleaseAfterChange(t, change) {
   const { dir, remote, work } = releaseFixture(t);
   const sha = addChangeset(work, "one", { a: "patch" });
-  moveMain(
-    dir,
-    remote,
-    "pkgs/b/package.json",
-    `${JSON.stringify({ name: "b", version: "0.0.0", private: true, dependencies: { a: "workspace:0.0.0" } }, null, 2)}\n`,
-  );
+  const other = join(dir, "manifests");
+  git(dir, "clone", "--quiet", "--branch", "main", remote, other);
+  change(other);
+  commitAll(other, "change manifests");
+  git(other, "push", "--quiet", "origin", "HEAD:refs/heads/main");
+  const tip = remoteGit(remote, "rev-parse", "main");
   const result = runRelease(work, sha, [{ name: "a", version: "0.0.1" }]);
-  assert.equal(result.status, 1);
-  assert.match(
-    result.stdout,
-    /main changed package manifests .*pkgs\/b\/package\.json/,
+  return { remote, result, sha, tip };
+}
+const writeManifest = (dir, path, manifest) =>
+  writeFileSync(join(dir, path), `${JSON.stringify(manifest, null, 2)}\n`);
+const updateLockfile = (dir) =>
+  execFileSync(
+    "pnpm",
+    ["install", "--lockfile-only", "--no-frozen-lockfile", "--ignore-scripts"],
+    { cwd: dir, env: baseEnv, stdio: "ignore" },
   );
-  assert.equal(remoteGit(remote, "tag"), "");
+
+test("release accepts changed package manifests on main", { skip }, (t) => {
+  for (const [name, change] of [
+    [
+      "a new workspace dependency and lockfile",
+      (other) => {
+        writeManifest(other, "pkgs/b/package.json", {
+          name: "b",
+          version: "0.0.0",
+          private: true,
+          dependencies: { a: "workspace:*" },
+        });
+        updateLockfile(other);
+      },
+    ],
+    [
+      "a dependency by relative path",
+      (other) => {
+        writeManifest(other, "pkgs/b/package.json", {
+          name: "b",
+          version: "0.0.0",
+          private: true,
+          dependencies: { a: "workspace:../a" },
+        });
+        updateLockfile(other);
+      },
+    ],
+    [
+      "a removed package",
+      (other) => {
+        git(other, "mv", "pkgs/b/package.json", "pkgs/b/package.disabled");
+        updateLockfile(other);
+      },
+    ],
+  ]) {
+    const { remote, result, sha, tip } = runReleaseAfterChange(t, change);
+    assert.equal(result.status, 0, name + result.stdout + result.stderr);
+    assert.match(result.stdout, /main changed package manifests/, name);
+    assert.equal(remoteGit(remote, "rev-parse", "main^"), tip, name);
+    assert.match(
+      remoteGit(remote, "show", "main:pkgs/a/package.json"),
+      /"version": "0\.0\.1"/,
+    );
+    // The tag keeps the deployed revision and not the changes of `main`.
+    assert.equal(remoteGit(remote, "rev-parse", "a@0.0.1^{commit}^"), sha);
+    assert.equal(
+      remoteGit(remote, "show", "main:pnpm-lock.yaml"),
+      remoteGit(remote, "show", `${tip}:pnpm-lock.yaml`),
+      name,
+    );
+  }
+});
+
+test("release updates a stale lockfile of main", { skip }, (t) => {
+  // The new manifest is on `main` without its lockfile entry. The replay adds
+  // it, as the version commit does for a changed workspace range.
+  const { remote, result } = runReleaseAfterChange(t, (other) => {
+    mkdirSync(join(other, "pkgs/c"));
+    writeManifest(other, "pkgs/c/package.json", {
+      name: "c",
+      version: "0.0.0",
+      private: true,
+      dependencies: { a: "workspace:*" },
+    });
+  });
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.match(
+    remoteGit(remote, "show", "main:pnpm-lock.yaml"),
+    /^ {2}pkgs\/c:$/m,
+  );
+  assert.match(
+    remoteGit(remote, "log", "-1", "--format=%B", "main"),
+    /^Deployed revision: /m,
+  );
+});
+
+test("release stops when the versions do not fit main", { skip }, (t) => {
+  for (const [name, change, message] of [
+    [
+      "an exact range on the old version",
+      (other) => {
+        writeManifest(other, "pkgs/b/package.json", {
+          name: "b",
+          version: "0.0.0",
+          private: true,
+          dependencies: { a: "workspace:0.0.0" },
+        });
+        updateLockfile(other);
+      },
+      /pkgs\/b\/package\.json on main has the range a@workspace:0\.0\.0, .* Start a new deployment/,
+    ],
+    [
+      "an exact range of an alias on the old version",
+      (other) => {
+        writeManifest(other, "pkgs/b/package.json", {
+          name: "b",
+          version: "0.0.0",
+          private: true,
+          dependencies: { alias: "workspace:a@0.0.0" },
+        });
+        updateLockfile(other);
+      },
+      /pkgs\/b\/package\.json on main has the range a@workspace:0\.0\.0, /,
+    ],
+    [
+      // Git applies the version to the renamed file.
+      "a released package that main removed",
+      (other) =>
+        git(other, "mv", "pkgs/a/package.json", "pkgs/a/package.disabled"),
+      /main has no package manifest for a@0\.0\.1 after the replay|conflicts with main/,
+    ],
+    [
+      "another version of the released package",
+      (other) =>
+        writeManifest(other, "pkgs/a/package.json", {
+          name: "a",
+          version: "0.5.0",
+          private: true,
+        }),
+      /The version commit conflicts with main \(pkgs\/a\/package\.json\)/,
+    ],
+  ]) {
+    const { remote, result, tip } = runReleaseAfterChange(t, change);
+    assert.equal(result.status, 1, name + result.stdout + result.stderr);
+    assert.match(result.stdout, message, name);
+    assert.equal(remoteGit(remote, "rev-parse", "main"), tip, name);
+    assert.equal(remoteGit(remote, "tag"), "", name);
+  }
 });
 
 test(
@@ -1918,27 +2066,6 @@ test(
     }
     assert.equal(remoteGit(remote, "rev-parse", "main"), sha);
     assert.equal(git(work, "status", "--porcelain"), "");
-  },
-);
-
-test(
-  "release stops when main renamed a package manifest away",
-  { skip },
-  (t) => {
-    const { dir, remote, work } = releaseFixture(t);
-    const sha = addChangeset(work, "one", { a: "patch" });
-    const other = join(dir, "rename");
-    git(dir, "clone", "--quiet", "--branch", "main", remote, other);
-    git(other, "mv", "pkgs/b/package.json", "pkgs/b/package.disabled");
-    commitAll(other, "rename manifest");
-    git(other, "push", "--quiet", "origin", "HEAD:refs/heads/main");
-    const result = runRelease(work, sha, [{ name: "a", version: "0.0.1" }]);
-    assert.equal(result.status, 1);
-    assert.match(
-      result.stdout,
-      /main changed package manifests .*pkgs\/b\/package\.json/,
-    );
-    assert.equal(remoteGit(remote, "tag"), "");
   },
 );
 
@@ -1988,7 +2115,7 @@ test("release stops when main changed the prerelease state", { skip }, (t) => {
     assert.equal(result.status, 1, name + result.stdout + result.stderr);
     assert.match(
       result.stdout,
-      /main changed package manifests or Changesets files .*\.changeset\/pre\.(json|disabled)/,
+      /main changed the Changesets settings during the deployment \(\.changeset\/pre\.json\)/,
       name,
     );
     assert.equal(remoteGit(remote, "tag"), "", name);
@@ -2065,7 +2192,7 @@ exec git "$@"
 }
 
 for (const [limit, attempts] of [
-  [undefined, 3],
+  [undefined, 5],
   ["7", 7],
   ["010", 10],
   ["08", 8],
@@ -2150,10 +2277,21 @@ function landedRelease(
     emptyChangelog = false,
     multi = false,
     noRelease = false,
+    movedPackage = false,
   } = {},
 ) {
   const fixture = releaseFixture(t, { sandrun: mixed });
   const { dir, remote, work } = fixture;
+  if (movedPackage) {
+    // An earlier release wrote the changelogs. Git reports a conflict for a
+    // new file in a moved directory.
+    for (const pkg of ["a", "b"]) {
+      writeFileSync(
+        join(work, `pkgs/${pkg}/CHANGELOG.md`),
+        `# ${pkg}\n\n## 0.0.0\n\n### Patch Changes\n\n- An earlier change.\n`,
+      );
+    }
+  }
   const name = mixed ? "sandrun-cli" : "a";
   if (mixed) {
     addChangeset(work, "native", { "@apps/delidev": "patch" });
@@ -2191,6 +2329,15 @@ function landedRelease(
   assert.ok(noRelease || release, `the plan releases ${name}`);
   const tag = noRelease ? null : `${name}@${release.version}`;
   if (moved) moveMain(dir, remote, "moved.txt", "moved\n");
+  if (movedPackage) {
+    const other = join(dir, "move-packages");
+    git(dir, "clone", "--quiet", "--branch", "main", remote, other);
+    git(other, "mv", "pkgs/a", "pkgs/new-a");
+    git(other, "mv", "pkgs/b", "pkgs/new-b");
+    updateLockfile(other);
+    commitAll(other, "move the packages");
+    git(other, "push", "--quiet", "origin", "HEAD:refs/heads/main");
+  }
   // `main` adds an empty changelog of the released package during the
   // deployment. The version commit adds the same path, so the tagged commit
   // has status `A` and the cherry-picked copy on `main` has status `M`.
@@ -2281,6 +2428,21 @@ test("recovery accepts a cherry-picked version commit", { skip }, (t) => {
   assert.notEqual(tagged, remoteGit(state.remote, "rev-parse", "main"));
   const result = runRecovery(t, state);
   assert.equal(result.recovered, "recovered=true");
+  assert.ok(result.refsUnchanged);
+});
+
+test("recovery accepts packages that main moved", { skip }, (t) => {
+  const state = landedRelease(t, { movedPackage: true, multi: true });
+  assert.match(
+    remoteGit(state.remote, "show", "main:pkgs/new-a/package.json"),
+    /"version": "0\.0\.1"/,
+  );
+  const result = runRecovery(t, state);
+  assert.equal(
+    result.recovered,
+    "recovered=true",
+    result.stdout + result.stderr,
+  );
   assert.ok(result.refsUnchanged);
 });
 

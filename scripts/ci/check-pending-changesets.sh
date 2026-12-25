@@ -16,7 +16,13 @@
 # - `main` no longer contains the planned revision (rewound or rewritten);
 # - a planned changeset is no longer on `main` (another run released it);
 # - a planned changeset changed on `main` after planning (different blob);
-# - the tip of `main` changes during revision verification.
+# - the Changesets config or prerelease state (`.changeset/config.json` or
+#   `.changeset/pre.json`) changed on `main` after planning.
+#
+# Every check of a round reads the same tip of `main`. When `main` moves during
+# a round, the guard checks the new tip in another round. A changed package
+# manifest or lockfile does not make the plan stale: `deploy-release.sh`
+# replays the version commit on the new `main` and checks the result.
 #
 # A missing changeset entry is stale only if a complete tree proves it.
 # The tree lookups report HTTP 404 as an error. Other API errors are retried.
@@ -182,52 +188,6 @@ read_main() {
   fi
 }
 
-read_main
-IFS=$'\t' read -r main_sha main_tree_sha <<< "$main_output"
-
-# The planned revision must still be on `main`. A `main` that was rewound or
-# rewritten after planning can keep a changeset with the same blob, but the
-# code to deploy is no longer on `main`.
-# The same comparison lists the files that changed on `main` since the plan,
-# with both paths of a rename (a manifest renamed away also counts).
-# A changed package manifest, lockfile, workspace file, Changesets config or
-# Changesets prerelease state (`.changeset/pre.json`) makes the release job
-# refuse to version and tag, so stop before uploading.
-# An `ahead` comparison must carry its `files` array: a response that omits
-# it (or has `null` or a non-array) would look like zero changed files and
-# could not prove that no manifest changed. `identical` lists no file, so a
-# missing list is accepted for it.
-status=0
-api "repos/$REPOSITORY/compare/$SHA...$main_sha?per_page=100" \
-  --jq '(if (.files | type) == "array" then .files else [] end) as $files | {status, files_listed: ((.files | type) == "array"), total: ($files | length), manifests: [$files[] | .filename, (.previous_filename // empty) | select(test("(^|/)package\\.json$") or . == "pnpm-lock.yaml" or . == "pnpm-workspace.yaml" or . == ".changeset/config.json" or . == ".changeset/pre.json")]}' \
-  || status=$?
-case "$status" in
-  0) ;;
-  4) stale "the planned revision $SHA or the pinned main revision $main_sha is no longer in the repository." ;;
-  *)
-    echo "::error::Could not compare the planned revision with main: $api_error"
-    exit 1
-    ;;
-esac
-compare="$api_output"
-compare_status="$(jq -r '.status' <<< "$compare")"
-case "$compare_status" in
-  identical | ahead) ;;
-  *) stale "main no longer contains the planned revision $SHA (compare status: $compare_status)." ;;
-esac
-if [[ "$compare_status" == ahead && "$(jq -r '.files_listed' <<< "$compare")" != true ]]; then
-  stale "the comparison of main with the planned revision $SHA lists no changed files, so the guard cannot check the package manifests."
-fi
-manifests="$(jq -r '.manifests | join(", ")' <<< "$compare")"
-if [[ -n "$manifests" ]]; then
-  stale "main changed package manifests or Changesets files since the plan ($manifests); the release would not version or tag this deployment."
-fi
-# The compare API lists at most 300 changed files; a list that may be
-# truncated cannot prove that no manifest changed.
-if (( $(jq '.total' <<< "$compare") >= 300 )); then
-  stale "main changed too many files since the plan to check its package manifests."
-fi
-
 # Validate the full nonrecursive tree before using any entry. Each path
 # must name exactly one direct child.
 tree_filter="$git_sha_filter"'
@@ -261,34 +221,111 @@ read_tree() {
   fi
 }
 
-# Read the root tree from the pinned commit, then the subtree it names.
-# Both requests omit the recursive parameter so paths are direct children.
-read_tree "$main_tree_sha" "the root tree on main" \
-  'first(.[] | select(.path == ".changeset" and .type == "tree") | .sha) // ""'
-if [[ -z "$tree_output" ]]; then
-  stale "the .changeset directory is no longer on main."
-fi
+# Prints the SHA of the `.changeset` tree in the root tree, or nothing.
+changeset_tree_filter='first(.[] | select(.path == ".changeset" and .type == "tree") | .sha) // ""'
+# The Changesets files that decide the versions, as one JSON object.
+settings_filter='([.[] | select(.type == "blob" and (.path == "config.json" or .path == "pre.json")) | {key: .path, value: .sha}] | from_entries | tojson)'
 
-# Match planned blobs against the directory listing in one jq call.
-read_tree "$tree_output" "the .changeset tree on main ($tree_output)" '
-  (map(select(.type == "blob") | {key: .path, value: .sha}) | from_entries) as $current
-  | $plan[0].blobs | to_entries[]
-  | [.key, .value, ($current[.key + ".md"] // "")] | @tsv
-' --slurpfile plan "$CHANGESET_PLAN_FILE"
+# Checks the planned changesets against the tip of `main` in `main_output`.
+check_main() {
+  local main_sha main_tree_sha base_tree_sha compare_status status
+  local changeset_tree base_changeset_tree main_settings base_settings changed
+  local id expected actual
+  IFS=$'\t' read -r main_sha main_tree_sha <<< "$main_output"
+
+  # The planned revision must still be on `main`. A `main` that was rewound or
+  # rewritten after planning can keep a changeset with the same blob, but the
+  # code to deploy is no longer on `main`.
+  status=0
+  api "repos/$REPOSITORY/compare/$SHA...$main_sha?per_page=100" \
+    --jq '{status, base_tree: .base_commit.commit.tree.sha}' || status=$?
+  case "$status" in
+    0) ;;
+    4) stale "the planned revision $SHA or the pinned main revision $main_sha is no longer in the repository." ;;
+    *)
+      echo "::error::Could not compare the planned revision with main: $api_error"
+      exit 1
+      ;;
+  esac
+  compare_status="$(jq -r '.status' <<< "$api_output")"
+  case "$compare_status" in
+    identical | ahead) ;;
+    *) stale "main no longer contains the planned revision $SHA (compare status: $compare_status)." ;;
+  esac
+  # `identical` means that the trees are the same.
+  base_tree_sha="$main_tree_sha"
+  if [[ "$compare_status" == ahead ]] && ! base_tree_sha="$(jq -er \
+      "$git_sha_filter"' .base_tree | if git_sha then . else error("invalid tree SHA of the planned revision") end' \
+      2>"$api_stderr_file" <<< "$api_output")"; then
+    echo "::error::Could not compare the planned revision with main: $(<"$api_stderr_file")"
+    exit 1
+  fi
+
+  # Read the root tree from the pinned commit, then the subtree it names.
+  # Both requests omit the recursive parameter so paths are direct children.
+  read_tree "$main_tree_sha" "the root tree on main" "$changeset_tree_filter"
+  changeset_tree="$tree_output"
+  if [[ -z "$changeset_tree" ]]; then
+    stale "the .changeset directory is no longer on main."
+  fi
+
+  # Match planned blobs against the directory listing in one jq call.
+  read_tree "$changeset_tree" "the .changeset tree on main ($changeset_tree)" "$settings_filter"', (
+    (map(select(.type == "blob") | {key: .path, value: .sha}) | from_entries) as $current
+    | $plan[0].blobs | to_entries[]
+    | [.key, .value, ($current[.key + ".md"] // "")] | @tsv
+  )' --slurpfile plan "$CHANGESET_PLAN_FILE"
+  main_settings="${tree_output%%$'\n'*}"
+  checked=0
+  while IFS=$'\t' read -r id expected actual; do
+    if [[ -z "$actual" ]]; then
+      stale ".changeset/$id.md is no longer on main; another run already released it."
+    fi
+    if [[ "$actual" != "$expected" ]]; then
+      stale ".changeset/$id.md changed on main after planning."
+    fi
+    (( checked += 1 ))
+  done <<< "${tree_output#*$'\n'}"
+
+  # `changeset version` reads the Changesets config and prerelease state of the
+  # planned revision. When `main` changed them, the versions of this plan can
+  # be wrong for `main`. Compare the trees and not the changed files of the
+  # comparison, because the API lists at most 300 changed files.
+  if [[ "$base_tree_sha" != "$main_tree_sha" ]]; then
+    read_tree "$base_tree_sha" "the root tree of the planned revision" "$changeset_tree_filter"
+    base_changeset_tree="$tree_output"
+    base_settings="{}"
+    if [[ "$base_changeset_tree" == "$changeset_tree" ]]; then
+      base_settings="$main_settings"
+    elif [[ -n "$base_changeset_tree" ]]; then
+      read_tree "$base_changeset_tree" "the .changeset tree of the planned revision ($base_changeset_tree)" "$settings_filter"
+      base_settings="$tree_output"
+    fi
+    changed="$(jq -rn --argjson base "$base_settings" --argjson main "$main_settings" '
+      [("config.json", "pre.json") | select($base[.] != $main[.]) | ".changeset/" + .] | join(", ")')"
+    if [[ -n "$changed" ]]; then
+      stale "main changed the Changesets settings since the plan ($changed); the release would not version or tag this deployment."
+    fi
+  fi
+}
+
+# Another merge can move `main` while the requests of one round run. Check the
+# new tip then, so that the checks still describe one revision of `main`.
+max_rounds=10
 checked=0
-while IFS=$'\t' read -r id expected actual; do
-  if [[ -z "$actual" ]]; then
-    stale ".changeset/$id.md is no longer on main; another run already released it."
-  fi
-  if [[ "$actual" != "$expected" ]]; then
-    stale ".changeset/$id.md changed on main after planning."
-  fi
-  (( checked += 1 ))
-done <<< "$tree_output"
-
 read_main
-if [[ "${main_output%%$'\t'*}" != "$main_sha" ]]; then
-  stale "the tip of main changed during verification."
-fi
+for (( round = 1; ; round++ )); do
+  checked_main="$main_output"
+  check_main
+  read_main
+  if [[ "$main_output" == "$checked_main" ]]; then
+    break
+  fi
+  if (( round >= max_rounds )); then
+    echo "::error::Could not verify the plan: main moved during each of $max_rounds checks. Rerun the failed jobs."
+    exit 1
+  fi
+  echo "main moved during verification; checking the new tip (round $round of $max_rounds)."
+done
 
 echo "The plan is current: no newer run, and all $checked planned changesets are unchanged on main."

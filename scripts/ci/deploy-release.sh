@@ -15,7 +15,7 @@
 #                        (`Deployment run:`), so that `release-recovery.sh`
 #                        binds a landed release to the run that made it.
 #   GITHUB_STEP_SUMMARY  optional summary file.
-#   DEPLOY_RELEASE_MAX_ATTEMPTS  optional push attempts (default 3 when unset); a positive
+#   DEPLOY_RELEASE_MAX_ATTEMPTS  optional push attempts (default 5 when unset); a positive
 #                        decimal integer, where leading zeros are padding
 #                        (`010` means 10).
 set -euo pipefail
@@ -28,7 +28,7 @@ fi
 
 summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
 # Only an unset variable selects the default; an empty value is invalid.
-max_attempts="${DEPLOY_RELEASE_MAX_ATTEMPTS-3}"
+max_attempts="${DEPLOY_RELEASE_MAX_ATTEMPTS-5}"
 # Bash treats a leading zero as octal unless the base is explicit. Strip the
 # padding and compare the decimal conversion with the unpadded digits to
 # detect overflow.
@@ -127,6 +127,74 @@ for tag in "${tags[@]}"; do
   tag_refspecs+=("refs/tags/$tag")
 done
 
+replay_failed() {
+  echo "::error::$1 Start a new deployment. The version commit and tags were not pushed."
+  exit 1
+}
+
+# Prints each range with a version on a released package in the manifest at
+# `$1` (a Git object name). `workspace:*`, `workspace:^` and `workspace:~`
+# follow every version, and so does a relative path (`workspace:../a`). A pnpm
+# alias (`workspace:a@1.2.3`) names the package in the value.
+versioned_ranges() {
+  git show "$1" 2> /dev/null | jq -r --argjson releases "$RELEASES" '
+    ($releases | map(.name)) as $names
+    | (.dependencies, .devDependencies, .optionalDependencies, .peerDependencies) // {}
+    | to_entries[]
+    | select(.value | test("^workspace:\\.\\.?/") | not)
+    | . + ((.value | capture("^workspace:(?<key>@?[^@]+)@(?<range>.*)$") | {key, value: "workspace:\(.range)"}) // {})
+    | select(.key | IN($names[]))
+    | select(.value | IN("*", "workspace:*", "workspace:^", "workspace:~") | not)
+    | "\(.key)@\(.value)"' || true
+}
+
+# Applies the version commit to the checked-out tip of `main`, given as $1. The
+# tags stay on the original commit, so only the consistency of `main` matters
+# here. `main` can have other package manifests than the deployed revision.
+replay_version_commit() {
+  local tip="$1" conflicts changed_manifests manifests versions release path range deployed_ranges
+  if ! git cherry-pick "$version_commit"; then
+    conflicts="$(git diff --name-only --diff-filter=U)"
+    replay_failed "The version commit conflicts with main (${conflicts//$'\n'/, })."
+  fi
+  changed_manifests="$(git diff --no-renames --name-only "$SHA" "$tip" -- package.json '*/package.json' pnpm-lock.yaml pnpm-workspace.yaml)"
+  [[ -n "$changed_manifests" ]] || return 0
+  echo "main changed package manifests during the deployment (${changed_manifests//$'\n'/, }); checking the replayed version commit."
+
+  # Git can apply a version to a renamed file, and `main` can have removed or
+  # renamed a released package. Each planned version must be in a manifest.
+  manifests="$(git ls-files -- package.json '*/package.json')"
+  versions="$(while IFS= read -r path; do
+    jq -r '"\(.name)@\(.version)"' "$path" || true
+  done <<< "$manifests")"
+  for release in "${tags[@]}"; do
+    if ! grep -qxF -- "$release" <<< "$versions"; then
+      replay_failed "main has no package manifest for $release after the replay."
+    fi
+  done
+  # `changeset version` updated the ranges of the deployed revision only. A
+  # range with a version that `main` added can exclude the new version, and
+  # pnpm does not reject it.
+  while IFS= read -r path; do
+    [[ "$path" == package.json || "$path" == */package.json ]] || continue
+    deployed_ranges="$(versioned_ranges "$version_commit:$path")"
+    while IFS= read -r range; do
+      [[ -n "$range" ]] || continue
+      if ! grep -qxF -- "$range" <<< "$deployed_ranges"; then
+        replay_failed "$path on main has the range $range, which changeset version did not update."
+      fi
+    done <<< "$(versioned_ranges "HEAD:$path")"
+  done <<< "$changed_manifests"
+  # The new versions and the manifests of `main` can need another lockfile.
+  if ! pnpm install --lockfile-only --no-frozen-lockfile --ignore-scripts; then
+    replay_failed "pnpm could not update the lockfile for the versions on main."
+  fi
+  if ! git diff --quiet -- pnpm-lock.yaml; then
+    git add pnpm-lock.yaml
+    git commit --quiet --amend --no-edit
+  fi
+}
+
 # Push `main` and every tag atomically, so a rejected push leaves neither on
 # the remote. Retry only when `main` moved forward from the rejected push's
 # lease tip. Replay the version commit on the new `main` and leave changesets
@@ -170,20 +238,18 @@ for (( attempt = 1; ; attempt++ )); do
       exit 1
     fi
   done <<< "$planned_changesets"
-  # `changeset version` saw only the manifests of the deployed revision. A
-  # manifest or lockfile change on `main` (for example a new exact workspace
-  # dependency on a released package) needs a fresh plan. So does a change of
-  # the Changesets config or prerelease state (`.changeset/pre.json`), which
-  # `changeset version` reads to assemble the versions.
-  # `--no-renames` lists both paths of a rename, so a manifest renamed away
-  # also counts.
-  changed_manifests="$(git diff --no-renames --name-only "$SHA" "$tip" -- package.json '*/package.json' pnpm-lock.yaml pnpm-workspace.yaml .changeset/config.json .changeset/pre.json)"
-  if [[ -n "$changed_manifests" ]]; then
-    echo "::error::main changed package manifests or Changesets files during the deployment (${changed_manifests//$'\n'/, }); start a new deployment. The version commit and tags were not pushed."
+  # `changeset version` read the Changesets config and prerelease state
+  # (`.changeset/pre.json`) of the deployed revision. When `main` changed them,
+  # the versions can be wrong for `main` and need a fresh plan.
+  # `--no-renames` lists both paths of a rename, so a file renamed away also
+  # counts.
+  changed_settings="$(git diff --no-renames --name-only "$SHA" "$tip" -- .changeset/config.json .changeset/pre.json)"
+  if [[ -n "$changed_settings" ]]; then
+    echo "::error::main changed the Changesets settings during the deployment (${changed_settings//$'\n'/, }); start a new deployment. The version commit and tags were not pushed."
     exit 1
   fi
   echo "::warning::main moved during the deployment; replaying the version commit (attempt $attempt of $max_attempts)."
   git reset --quiet --hard "$tip"
-  git cherry-pick "$version_commit"
+  replay_version_commit "$tip"
   expected_tip="$tip"
 done
