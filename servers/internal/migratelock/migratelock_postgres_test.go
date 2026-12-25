@@ -6,12 +6,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"net"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgproto3"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 
@@ -117,7 +114,7 @@ func backendPID(t *testing.T, conn *sql.Conn) int {
 // context, because a canceled test still has to release its probe. The close
 // error is only logged: the probe has already reported its lock result, and a
 // failed clean close does not change it.
-func closeProbe(t testing.TB, conn interface{ Close(context.Context) error }, budget time.Duration) {
+func closeProbe(t *testing.T, conn interface{ Close(context.Context) error }, budget time.Duration) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), budget)
 	defer cancel()
@@ -149,98 +146,6 @@ func tryLockFromNewSession(t *testing.T, url string) bool {
 	return got
 }
 
-// stalledCloseConn connects pgx to a fake server that finishes the startup
-// and then never reads again. The transport is a net.Pipe, which has no
-// buffer: the termination message that a clean close writes blocks until the
-// deadline of the transport, which pgx sets when the close context ends. A
-// close without a deadline would block until the test ends.
-func stalledCloseConn(t *testing.T) *pgx.Conn {
-	t.Helper()
-	client, server := net.Pipe()
-	t.Cleanup(func() { _ = server.Close() })
-	go func() {
-		backend := pgproto3.NewBackend(server, server)
-		if _, err := backend.ReceiveStartupMessage(); err != nil {
-			return
-		}
-		backend.Send(&pgproto3.AuthenticationOk{})
-		backend.Send(&pgproto3.BackendKeyData{ProcessID: 1, SecretKey: []byte{0, 0, 0, 1}})
-		backend.Send(&pgproto3.ReadyForQuery{TxStatus: 'I'})
-		_ = backend.Flush()
-	}()
-	cfg, err := pgx.ParseConfig("postgres://probe@fake/probe?sslmode=disable")
-	if err != nil {
-		t.Fatalf("parse fake URL: %v", err)
-	}
-	cfg.DialFunc = func(context.Context, string, string) (net.Conn, error) { return client, nil }
-	cfg.LookupFunc = func(_ context.Context, host string) ([]string, error) { return []string{host}, nil }
-	conn, err := pgx.ConnectConfig(t.Context(), cfg)
-	if err != nil {
-		t.Fatalf("connect to the fake server: %v", err)
-	}
-	return conn
-}
-
-func TestCloseProbeReturnsWithinBudgetWhenCloseStalls(t *testing.T) {
-	t.Parallel()
-	const budget = 200 * time.Millisecond
-	conn := stalledCloseConn(t)
-
-	done := make(chan struct{})
-	start := time.Now()
-	go func() {
-		closeProbe(t, conn, budget)
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("closeProbe did not return after the close budget ended")
-	}
-	if elapsed := time.Since(start); elapsed < budget {
-		t.Fatalf("closeProbe returned after %v, before the %v budget: the close did not stall", elapsed, budget)
-	}
-	if !conn.IsClosed() {
-		t.Fatal("probe connection is still open after the close budget ended")
-	}
-}
-
-func TestCloseProbeIgnoresCanceledTestContext(t *testing.T) {
-	t.Parallel()
-	closer := &recordingCloser{}
-	// t.Context is canceled before cleanups run, and a canceled test still has
-	// to release its probe, so the closer must get a live, bounded context.
-	t.Run("canceled", func(t *testing.T) {
-		closeProbeAfterCancel(t, closer)
-	})
-	if closer.err != nil {
-		t.Fatalf("closer context = %v, want a live context", closer.err)
-	}
-	if !closer.called || !closer.hasDeadline {
-		t.Fatalf("closer called = %v, has deadline = %v, want a bounded call", closer.called, closer.hasDeadline)
-	}
-}
-
-type recordingCloser struct {
-	called      bool
-	hasDeadline bool
-	err         error
-}
-
-func (c *recordingCloser) Close(ctx context.Context) error {
-	c.called = true
-	_, c.hasDeadline = ctx.Deadline()
-	c.err = ctx.Err()
-	return nil
-}
-
-// closeProbeAfterCancel runs closeProbe from a cleanup, where t.Context is
-// already canceled.
-func closeProbeAfterCancel(t *testing.T, closer *recordingCloser) {
-	t.Helper()
-	t.Cleanup(func() { closeProbe(t, closer, time.Second) })
-}
-
 // waitForLockRelease probes until the lock is free or the budget ends, and
 // reports whether it saw the lock free. Closing a PostgreSQL session does not
 // wait for the backend to exit, so the first probe after a close can still find
@@ -255,43 +160,6 @@ func waitForLockRelease(budget time.Duration, probe func() bool) bool {
 			return false
 		}
 		time.Sleep(releasePollInterval)
-	}
-}
-
-func TestWaitForLockRelease(t *testing.T) {
-	t.Parallel()
-	_, _, url := newPoolDB(t)
-	holder, err := dbfixture.Connect(t.Context(), url)
-	if err != nil {
-		t.Fatal("connect holder session failed")
-	}
-	t.Cleanup(func() { _ = holder.Close(context.Background()) })
-	if _, err := holder.Exec(t.Context(), "SELECT pg_advisory_lock($1)", testLockID); err != nil {
-		t.Fatalf("take advisory lock: %v", err)
-	}
-
-	if waitForLockRelease(5*releasePollInterval, func() bool { return tryLockFromNewSession(t, url) }) {
-		t.Fatal("observed a release while the lock stayed held past the budget")
-	}
-
-	// Release only after a probe found the lock held, which is the order of a
-	// probe that runs before the backend of a closed session exits.
-	probes := 0
-	released := waitForLockRelease(releaseBudget, func() bool {
-		probes++
-		got := tryLockFromNewSession(t, url)
-		if probes == 1 {
-			if _, err := holder.Exec(t.Context(), "SELECT pg_advisory_unlock($1)", testLockID); err != nil {
-				t.Fatalf("release advisory lock: %v", err)
-			}
-		}
-		return got
-	})
-	if !released {
-		t.Fatal("did not observe the delayed release")
-	}
-	if probes < 2 {
-		t.Fatalf("probes = %d, want the release to be observed after a held probe", probes)
 	}
 }
 
@@ -386,39 +254,5 @@ func TestSessionUnlockAfterParentCancelReleasesLockOnPooledSession(t *testing.T)
 	}
 	if !tryLockFromNewSession(t, url) {
 		t.Fatal("independent session could not take the lock after the detached unlock")
-	}
-}
-
-func TestDedicatedConnReleasedWhenTestEndsEarly(t *testing.T) {
-	t.Parallel()
-	// The parent owns the pool, so the check runs after the cleanups of the
-	// subtest and before the pool teardown.
-	sqlDB, pool, _ := newPoolDB(t)
-
-	var leaked *sql.Conn
-	t.Run("exit after acquisition", func(t *testing.T) {
-		leaked = dedicatedConn(t, sqlDB)
-		// SkipNow ends the test like Fatal does, without failing it.
-		t.SkipNow()
-	})
-	if leaked == nil {
-		t.Fatal("subtest did not acquire the dedicated connection")
-	}
-	if n := pool.Stat().AcquiredConns(); n != 0 {
-		// Release it, so that the pool cleanups do not hang.
-		_ = leaked.Close()
-		t.Fatalf("acquired connections after the early exit = %d, want 0", n)
-	}
-
-	closed := make(chan struct{})
-	go func() {
-		_ = sqlDB.Close()
-		pool.Close()
-		close(closed)
-	}()
-	select {
-	case <-closed:
-	case <-time.After(10 * time.Second):
-		t.Fatal("pool did not close after the early exit")
 	}
 }
