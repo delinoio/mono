@@ -238,17 +238,25 @@ func (s *service) WatchEvents(ctx context.Context, _ *connect.Request[delidevv1.
 	if !isDesktop(device.Platform) {
 		return connect.NewError(connect.CodeFailedPrecondition, errors.New("a mobile device receives pushes"))
 	}
-	deadline := func() {}
+	setWriteDeadline := func(time.Time) {}
 	if l, ok := ctx.Value(requestLogKey{}).(*requestLog); ok {
 		// The request is complete. Without this change, the read deadline would
 		// end the stream.
 		_ = l.controller.SetReadDeadline(time.Time{})
-		deadline = func() { _ = l.controller.SetWriteDeadline(time.Now().Add(writeTimeout)) }
+		setWriteDeadline = func(at time.Time) { _ = l.controller.SetWriteDeadline(at) }
 	}
 	send := func(m *delidevv1.WatchEventsResponse) error {
-		deadline()
-		return out.Send(m)
+		setWriteDeadline(time.Now().Add(s.relay.writeTime))
+		if err := out.Send(m); err != nil {
+			return err
+		}
+		// HTTP/2 resets a stream when its deadline expires, also when no write is
+		// blocked, so an idle stream must not have one.
+		setWriteDeadline(time.Time{})
+		return nil
 	}
+	// The end of the response is a write too.
+	defer func() { setWriteDeadline(time.Now().Add(s.relay.writeTime)) }()
 	open, err := s.relay.hub.attach(device.ID)
 	if err != nil {
 		return err

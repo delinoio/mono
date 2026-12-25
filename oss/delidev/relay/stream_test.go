@@ -12,6 +12,7 @@ import (
 	"connectrpc.com/connect"
 
 	delidevv1 "github.com/delinoio/mono/oss/delidev/proto/v1"
+	"github.com/delinoio/mono/oss/delidev/proto/v1/delidevv1connect"
 )
 
 const (
@@ -136,6 +137,23 @@ func TestStreamKeepaliveAndEnd(t *testing.T) {
 	if err := w.end(); err != nil {
 		t.Errorf("the stream ended with %v, want no error", err)
 	}
+}
+
+// HTTP/2 resets a stream when its write deadline expires, also when it is idle.
+func TestIdleStreamOutlivesTheWriteTimeout(t *testing.T) {
+	t.Parallel()
+	h := start(t, func(c *Config) { c.writeTime, c.keepalive = 100*time.Millisecond, time.Hour })
+	protocols := new(http.Protocols)
+	protocols.SetUnencryptedHTTP2(true)
+	transport := &http.Transport{Protocols: protocols}
+	defer transport.CloseIdleConnections()
+	h.client = delidevv1connect.NewRelayServiceClient(&http.Client{Transport: transport}, h.server.URL)
+	d := h.register(linux, "")
+	e := d.webhook(delidevv1.Service_SERVICE_SUPABASE)
+	w := d.watch()
+	time.Sleep(400 * time.Millisecond)
+	h.wantStatus(e.GetEndpointSecret(), supabaseEvent("1"), http.StatusOK)
+	w.event()
 }
 
 func TestStreamTimesMatchTheContract(t *testing.T) {

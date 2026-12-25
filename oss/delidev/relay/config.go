@@ -57,7 +57,8 @@ type Config struct {
 
 	// now replaces the clock in tests.
 	now func() time.Time
-	// keepalive and streamTime replace the times of a stream in tests.
+	// keepalive, streamTime and writeTime replace the times of a stream in tests.
 	keepalive  time.Duration
 	streamTime time.Duration
+	writeTime  time.Duration
 }

@@ -46,6 +46,7 @@ type Relay struct {
 	hub           *hub
 	bus           *bus
 	keepalive     time.Duration
+	writeTime     time.Duration
 	streamTime    time.Duration
 	streamJitter  time.Duration
 }
@@ -65,6 +66,9 @@ func Open(ctx context.Context, cfg Config) (*Relay, error) {
 	}
 	if r.keepalive == 0 {
 		r.keepalive = keepaliveInterval
+	}
+	if r.writeTime = cfg.writeTime; r.writeTime == 0 {
+		r.writeTime = writeTimeout
 	}
 	if r.streamTime == 0 {
 		r.streamTime = streamMin
