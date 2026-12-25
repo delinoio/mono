@@ -43,7 +43,7 @@ func TestNativeUsage(t *testing.T) {
 	cases := map[string]Usage{
 		`{"usage":{"prompt_tokens":10,"completion_tokens":5,"prompt_tokens_details":{"cached_tokens":3},"completion_tokens_details":{"reasoning_tokens":2},"cost":0.0000005}}`: {Input: 10, Output: 5, Cached: 3, Reasoning: 2, ChargeUSD: "0.0000005"},
 		`data: {"response":{"usage":{"input_tokens":4,"output_tokens":5,"input_tokens_details":{"cached_tokens":3}}}}`:                                                         {Input: 4, Output: 5, Cached: 3},
-		`{"usage":{"input_tokens":1,"cache_read_input_tokens":2,"cache_creation_input_tokens":3,"output_tokens":4}}`:                                                           {Input: 6, Output: 4, Cached: 2},
+		`{"usage":{"input_tokens":1,"cache_read_input_tokens":2,"cache_creation_input_tokens":3,"output_tokens":4}}`:                                                           {Input: 6, Output: 4, Cached: 2, CacheWrite: 3},
 		`{"usageMetadata":{"promptTokenCount":11,"cachedContentTokenCount":2,"candidatesTokenCount":13,"thoughtsTokenCount":5}}`:                                               {Input: 11, Output: 18, Cached: 2, Reasoning: 5},
 		`{"meta":{"billed_units":{"input_tokens":1,"output_tokens":2}}}`:                                                                                                       {Input: 1, Output: 2},
 		`{"usage":{"images":2,"audio_ms":90,"video_ms":10,"cost":"0"}}`:                                                                                                        {Images: 2, AudioMS: 90, VideoMS: 10, ChargeUSD: "0"},

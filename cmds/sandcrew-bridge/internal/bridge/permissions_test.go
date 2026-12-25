@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -58,7 +59,9 @@ func TestAutoApproveAnswersAndRecordsPermissionRequests(t *testing.T) {
 }
 
 // A permission request without a valid tool call or without options gets the
-// JSON-RPC error invalid params and one ACP_PROTOCOL_ERROR. It starts no
+// JSON-RPC error invalid params and one ACP_PROTOCOL_ERROR. A request without a
+// session ID gets the error but no ACP_PROTOCOL_ERROR (see
+// TestMessagesOfAnotherSessionAreDropped). It starts no
 // pending request and publishes no permission event, so the turn does not wait
 // on a request that nobody can answer. A valid request after it works as usual.
 func TestMalformedPermissionRequestsAreRejectedWithoutPendingState(t *testing.T) {
@@ -95,9 +98,11 @@ func TestMalformedPermissionRequestsAreRejectedWithoutPendingState(t *testing.T)
 					protocolErrors++
 				}
 			}
-			const malformed = 8
-			if requests != 1 || protocolErrors != malformed {
-				t.Fatalf("%d permission_request events and %d protocol errors, want 1 and %d: %v", requests, protocolErrors, malformed, kinds(events))
+			// The first two requests (null params and an empty object) name no
+			// session, so the session check drops them without a protocol error.
+			const malformed, withoutSession = 8, 2
+			if requests != 1 || protocolErrors != malformed-withoutSession {
+				t.Fatalf("%d permission_request events and %d protocol errors, want 1 and %d: %v", requests, protocolErrors, malformed-withoutSession, kinds(events))
 			}
 			codes := h.agent.requestErrors()
 			if len(codes) != malformed {
@@ -107,6 +112,65 @@ func TestMalformedPermissionRequestsAreRejectedWithoutPendingState(t *testing.T)
 				if code != acp.CodeInvalidParams {
 					t.Fatalf("error codes %v, want only %d", codes, acp.CodeInvalidParams)
 				}
+			}
+			_, _, _, _, permissions := h.agent.snapshot()
+			if fmt.Sprint(permissions) != "[map[outcome:map[optionId:once outcome:selected]]]" {
+				t.Fatalf("agent received %v", permissions)
+			}
+			h.checkLog()
+		})
+	}
+}
+
+// A session update or a permission request whose session ID is different,
+// empty or missing does not belong to the session of the bridge. The update
+// adds nothing to the transcript, and the permission request gets the JSON-RPC
+// error invalid params, with no pending request and no event. Messages for the
+// established session after them work as usual.
+func TestMessagesOfAnotherSessionAreDropped(t *testing.T) {
+	for name, mode := range map[string]harnessOption{"auto-approve": nil, "ask": askMode} {
+		t.Run(name, func(t *testing.T) {
+			var options []harnessOption
+			if mode != nil {
+				options = append(options, mode)
+			}
+			h := newHarness(t, options...)
+			h.run()
+			idle := h.waitIdle()
+			h.write(prompt("foreign session messages"))
+			// The valid request of the fake agent waits in ASK mode.
+			if name == "ask" {
+				request := h.waitKind(idle, "permission_request")
+				requestID := h.events()[request].GetPermissionRequest().GetPermissionRequestId()
+				h.write(&sandcrewv1.BridgeInput{Input: &sandcrewv1.BridgeInput_PermissionAnswer{PermissionAnswer: &sandcrewv1.PermissionAnswerInput{
+					PermissionRequestId: requestID, OptionId: "once",
+				}}})
+			}
+			h.waitKind(idle, "turn_ended")
+			h.waitIdle()
+			events := h.events()[idle:]
+			var chunks []string
+			requests := 0
+			for _, event := range events {
+				if text := event.GetAgentMessageChunk().GetContent().GetText(); text != "" {
+					chunks = append(chunks, text)
+				}
+				if event.GetPermissionRequest() != nil {
+					requests++
+					if got := event.GetPermissionRequest().GetToolCallId(); got != "call-3" {
+						t.Fatalf("permission_request for tool call %q, want call-3", got)
+					}
+				}
+				if event.GetBridgeError() != nil {
+					t.Fatalf("unexpected bridge_error %v: a dropped message must not add a transcript item", event.GetBridgeError())
+				}
+			}
+			if !slices.Equal(chunks, []string{"right session"}) || requests != 1 {
+				t.Fatalf("message chunks %q and %d permission_request events, want only the established session's: %v", chunks, requests, kinds(events))
+			}
+			codes := h.agent.requestErrors()
+			if !slices.Equal(codes, []int{acp.CodeInvalidParams, acp.CodeInvalidParams, acp.CodeInvalidParams}) {
+				t.Fatalf("the agent received error codes %v, want three %d", codes, acp.CodeInvalidParams)
 			}
 			_, _, _, _, permissions := h.agent.snapshot()
 			if fmt.Sprint(permissions) != "[map[outcome:map[optionId:once outcome:selected]]]" {
@@ -243,7 +307,7 @@ echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}}'
 IFS= read -r line || exit 1
 echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"fixture"}}'
 IFS= read -r line || exit 1
-echo '{"jsonrpc":"2.0","id":"ask","method":"session/request_permission","params":{"toolCall":{"toolCallId":"fixture"},"options":[{"optionId":"once","name":"Allow once","kind":"allow_once"}]}}'
+echo '{"jsonrpc":"2.0","id":"ask","method":"session/request_permission","params":{"sessionId":"fixture","toolCall":{"toolCallId":"fixture"},"options":[{"optionId":"once","name":"Allow once","kind":"allow_once"}]}}'
 exit 7
 `
 	modes := map[string]harnessOption{

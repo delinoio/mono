@@ -458,7 +458,7 @@ IFS= read -r line || exit 1
 echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"fixture"}}'
 IFS= read -r line || exit 1
 if [ "$1" != clean ]; then
-  echo '{"jsonrpc":"2.0","id":"ask","method":"session/request_permission","params":{"toolCall":{"toolCallId":"fixture"},"options":[{"optionId":"once","name":"Allow once","kind":"allow_once"}]}}'
+  echo '{"jsonrpc":"2.0","id":"ask","method":"session/request_permission","params":{"sessionId":"fixture","toolCall":{"toolCallId":"fixture"},"options":[{"optionId":"once","name":"Allow once","kind":"allow_once"}]}}'
   echo '{"jsonrpc":"2.0","id":"unsupported","method":"fixture/unsupported"}'
   while [ ! -f "$2" ]; do sleep 0.01; done
 fi

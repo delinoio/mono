@@ -92,6 +92,10 @@ func Parse(body []byte) (Usage, bool) {
 		outputDetails = data.nested("completion_tokens_details")
 	}
 	u.Cached = count(inputDetails, "cached_tokens")
+	// OpenAI and OpenRouter itemize cache writes inside the input tokens. Bound
+	// the count for compatible servers that report it outside, so that one
+	// unusual detail does not discard the usage and its reported charge.
+	u.CacheWrite = min(count(inputDetails, "cache_write_tokens", "cache_creation_input_tokens"), max(0, u.Input-u.Cached))
 	u.Reasoning = count(outputDetails, "reasoning_tokens")
 	if data["cachedContentTokenCount"] != nil {
 		u.Cached = count(data, "cachedContentTokenCount")
@@ -112,6 +116,7 @@ func Parse(body []byte) (Usage, bool) {
 			return Usage{}, false
 		}
 		u.Input += u.Cached + created
+		u.CacheWrite = created
 	}
 	if invalid || !u.valid() {
 		return Usage{}, false

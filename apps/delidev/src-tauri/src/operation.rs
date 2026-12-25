@@ -38,6 +38,14 @@ pub enum Operation {
     CloudflareDnsRecordUpdate,
     CloudflareDnsRecordDelete,
     CloudflareCachePurge,
+    PosthogOrganizationsList,
+    PosthogProjectsList,
+    PosthogInsightsList,
+    PosthogInsightRead,
+    PosthogDashboardsList,
+    PosthogDashboardRead,
+    SupabaseProjectsList,
+    SupabaseProjectHealthRead,
 }
 
 /// Writes one event for a finished operation.

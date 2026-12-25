@@ -1,0 +1,22 @@
+{
+  "name": "@servers/sandcrew-api",
+  "version": "0.0.0",
+  "private": true,
+  "license": "FSL-1.1-ALv2",
+  "deploy": {
+    "target": "vps",
+    "service": "sandcrew-api",
+    "hostname": "sandcrew.api.delino.io",
+    "port": 8080,
+    "upstreamProtocol": "h2c",
+    "needs": [
+      "@servers/sandrun-api"
+    ]
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "dev": "node ../../scripts/dev/with-infisical.mjs --path=/servers/sandcrew-api -- node scripts/dev.mjs",
+    "lint": "go vet ./...",
+    "test": "go test -count=1 ./... && node --test \"scripts/*.test.mjs\""
+  }
+}

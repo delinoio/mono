@@ -76,10 +76,20 @@ export function parseUsd(text: string): ParsedAmount {
   };
 }
 
-/** Parses an amount that must be a whole number of cents. */
+/**
+ * Parses an amount that must be a whole number of cents. An amount with more
+ * than six decimal places can never be a whole number of cents that the
+ * form accepts, so it gets the whole-cent error, not the micro-USD precision
+ * error of `parseUsd`, which would suggest a precision these forms reject.
+ */
 export function parseUsdCents(text: string): ParsedAmount {
   const parsed = parseUsd(text);
-  if (parsed.ok && parsed.micros % MICROS_PER_CENT !== 0n) {
+  if (!parsed.ok) {
+    return parsed.error === AmountError.TooPrecise
+      ? { ok: false, error: AmountError.NotWholeCents }
+      : parsed;
+  }
+  if (parsed.micros % MICROS_PER_CENT !== 0n) {
     return { ok: false, error: AmountError.NotWholeCents };
   }
   return parsed;

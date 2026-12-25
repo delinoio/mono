@@ -10,7 +10,16 @@ Open [gateway.delino.io](https://gateway.delino.io) and sign in with your Delino
 
 Set `DELINO_GATEWAY_LOGTO_ENDPOINT` to the shared Logto tenant origin and `DELINO_GATEWAY_LOGTO_APP_ID` to the Gateway native application ID supplied by your administrator. The application needs device authorization, offline access and the `gateway:manage` permission for `https://gateway.api.delino.io`.
 
-Run the following examples in Bash with `jq` installed. Disable shell tracing. Follow the prompt in your browser. The command sends the sign-in instructions to stderr and returns the access token on stdout. Capture the token without printing it.
+To stay signed in, save the login. Later `cloud` commands use it and refresh the access token automatically.
+
+```bash
+delino-gateway cloud login --save
+delino-gateway cloud whoami
+```
+
+The CLI stores the login in the OS keychain or, without one, in a [private file](cmd/delino-gateway/README.md#sign-in). It saves your first workspace as the default for `cloud rpc`. Pass `--workspace` to `cloud login --save` or to a command to select another one. If a command reports that the login is no longer valid, sign in again. Run `delino-gateway cloud logout` to revoke and delete the login. `DELINO_GATEWAY_CLOUD_TOKEN` wins over a saved login.
+
+To keep the token in the current shell only, run the following examples in Bash with `jq` installed. Disable shell tracing. Follow the prompt in your browser. The command sends the sign-in instructions to stderr and returns the access token on stdout. Capture the token without printing it.
 
 ```bash
 DELINO_GATEWAY_CLOUD_TOKEN="$(delino-gateway cloud login)"
@@ -31,6 +40,15 @@ jq -n --arg scope "$workspace" --arg expires "$(date -u -d '+30 days' +%Y-%m-%dT
 ```
 
 On macOS, use `date -u -v+30d +%Y-%m-%dT%H:%M:%SZ` for the expiry. The file contains the token. Move `Token` to the secret manager of the agent as `DELINO_GATEWAY_CLOUD_TOKEN` and delete the file. The token works only with `cloud rpc` in the selected workspace. It cannot create teams, workspaces or other service tokens, change Hybrid installations or run inference. Find active service accounts under `Services` in `identity.list`. Revoke one with `service.revoke` and its `ID`. Keys that the account issued for itself stop with it. Revoke keys with another `Owner` separately with `key.revoke`.
+
+An agent that has its own user account on a computer can save the token instead of a variable. Pipe it there from your secret manager or from the file.
+
+```bash
+jq -er '.Token' service.json | delino-gateway cloud login --token --save
+delino-gateway cloud whoami
+```
+
+The CLI checks the token with Cloud and saves its workspace as the default for `cloud rpc`. A token without the `view` permission cannot show its workspace, so add `--workspace` to `cloud login`. The token replaces an earlier saved Cloud login. `cloud logout` deletes the saved token but does not revoke it.
 
 ## Hosted inference
 
