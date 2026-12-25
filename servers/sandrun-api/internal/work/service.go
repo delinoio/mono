@@ -141,6 +141,17 @@ func parseRequestID(value string) (pgtype.UUID, bool) {
 	return id, ok
 }
 
+// queuePriority reports whether value is a priority that a queued request can
+// have: one of the defined priorities, not PRIORITY_UNSPECIFIED. The int16
+// width of the stored column is not the domain of the queue key.
+func queuePriority(value int64) bool {
+	switch sandrunv1.Priority(value) {
+	case sandrunv1.Priority_PRIORITY_HIGH, sandrunv1.Priority_PRIORITY_NORMAL, sandrunv1.Priority_PRIORITY_LOW:
+		return true
+	}
+	return false
+}
+
 func parseQueueBoundary(parts []string) (*requestPageBoundary, bool) {
 	if len(parts) != 3 {
 		return nil, false
@@ -148,7 +159,7 @@ func parseQueueBoundary(parts []string) (*requestPageBoundary, bool) {
 	priority, priorityErr := strconv.ParseInt(parts[0], 10, 16)
 	queueTime, timeErr := time.Parse(time.RFC3339Nano, parts[1])
 	id, ok := parseRequestID(parts[2])
-	if priorityErr != nil || timeErr != nil || !ok {
+	if priorityErr != nil || !queuePriority(priority) || timeErr != nil || !ok {
 		return nil, false
 	}
 	return &requestPageBoundary{section: requestSectionOpen, priority: int16(priority), queueTime: queueTime, requestID: id}, true
