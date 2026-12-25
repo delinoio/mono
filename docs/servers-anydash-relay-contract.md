@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns two components of [`anydash`](project-anydash.md): `anydash-relay`, the relay source in `oss/anydash/`, and `anydash-api`, the server in `servers/anydash-api/` that Delino hosts. `anydash-api` runs the relay and has no other feature now. The relay changes a webhook from a service into a push notification on the user's devices.
+This contract owns two components of [`anydash`](project-anydash.md): `anydash-relay`, the relay source in `oss/anydash/`, and `anydash-api`, the server in `servers/anydash-api/` that Delino hosts. `anydash-api` runs the relay and has no other feature now. The relay changes a webhook from a service into a push notification on the user's iOS and Android devices. It is the only source of notifications on these platforms.
 
 ## Runtime and Language
 
@@ -45,10 +45,10 @@ Only callers that cannot use Connect RPC use plain HTTP:
 
 ### Events and delivery
 
-- Supported webhook sources: `sentry`, `glitchtip`, `grafana` and `cloudflare`. Other services use background checks until this contract adds them.
+- Supported webhook sources: `sentry`, `glitchtip`, `grafana` and `cloudflare`. Other services have no notifications on iOS and Android until this contract adds them.
 - `google_forms` needs Google Cloud Pub/Sub and a watch that the app renews each week. Define that flow here before its implementation.
 - A push contains the service ID, connection ID, event type, a title of at most 120 characters and an optional resource ID. The app reads the details from the service.
-- Send Android pushes through Firebase Cloud Messaging and iOS pushes through Apple Push Notification service. Desktop apps use background checks.
+- Send Android pushes through Firebase Cloud Messaging and iOS pushes through Apple Push Notification service. Desktop apps do not receive pushes. They [check connections while they run](apps-anydash-foundation.md#notifications).
 - Delivery is best effort. The relay removes duplicate deliveries, retries temporary push failures for at most five minutes and deletes a device when the platform reports that its push token is no longer valid.
 
 ## Storage

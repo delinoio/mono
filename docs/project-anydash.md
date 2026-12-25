@@ -27,7 +27,7 @@ All paths are planned. Create each path in the change that starts its implementa
 - Application identifier: `io.delino.anydash`. Product name: `AnyDash`.
 - The app and the relay use Apache-2.0 and must build without `servers/`. The hosted server uses FSL-1.1-ALv2 under the [license contract](repository-license-contract.md) and imports the relay from `oss/anydash/`.
 - The app and the self-hosted relay are free and have no advertisements. The hosted server has no paid plan now, but Delino can add paid features to it later. Before that change, record the paid features here, use Logto for the accounts that buy them and use `delino-accounts` for billing under the [billing contract](repository-billing-contract.md). Do not put billing code in `oss/anydash/`.
-- The app works without the relay. The relay only makes notifications faster. Service credentials never reach the relay or another Delino server.
+- The relay is a required part of the product: every notification on iOS and Android goes through it. The app reads and manages each service directly, not through the relay. Service credentials never reach the relay or another Delino server.
 - The app is a client with its own screens for each service. It does not show the website of a service in a webview.
 - Service IDs, used in stored connections and relay events: `google_forms`, `sentry`, `glitchtip`, `grafana`, `cloudflare`, `posthog`, `search_console`, `supabase` and `firebase`.
 

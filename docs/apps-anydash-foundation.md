@@ -6,7 +6,7 @@ This contract owns the `anydash-app` component of [`anydash`](project-anydash.md
 
 ## Runtime and Language
 
-- Shell: Rust with Tauri 3 alpha, `tauri-runtime-cef` on desktop and `tauri-runtime-wry` on mobile, pinned to exact versions under the [project index](project-anydash.md#deviations-from-repository-defaults). It owns network requests to services, credentials, the vault, sync and background checks.
+- Shell: Rust with Tauri 3 alpha, `tauri-runtime-cef` on desktop and `tauri-runtime-wry` on mobile, pinned to exact versions under the [project index](project-anydash.md#deviations-from-repository-defaults). It owns network requests to services, credentials, the vault, sync, push registration and the desktop checks for notifications.
 - Frontend: React and TypeScript, built with Rsbuild. It never receives a stored credential.
 - Targets: iOS, Android, macOS, Windows and Linux. Phone layouts are the primary design target.
 
@@ -46,8 +46,10 @@ Use the system browser and PKCE where the service supports it. Do not embed a cl
 
 ### Notifications
 
-- Without the relay, the app checks connections in the background and shows local notifications. The operating system controls the schedule: Android allows an interval of 15 minutes or more, and iOS can delay a check for hours. The app states this limit where the user enables notifications.
-- With the relay, a service sends its webhook to an endpoint URL that the app shows. The relay is optional for each connection. See the [relay contract](servers-anydash-relay-contract.md).
+- On iOS and Android, all notifications are push notifications from the relay. The app does not check connections in the background on these platforms.
+- When the user enables notifications for a connection, the app creates a relay endpoint and shows its URL. The user adds the URL to the service as a webhook. See the [relay contract](servers-anydash-relay-contract.md).
+- On iOS and Android, a connection to a service that the relay does not support has no notifications. The app states this in the settings of the connection.
+- On desktop, the app checks connections at an interval while it runs and shows local notifications. It does not check when it is closed.
 - Users can change the relay URL to a relay that they host.
 
 ## Storage
