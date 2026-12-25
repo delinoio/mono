@@ -776,11 +776,11 @@ func TestSetupWithAnUnknownKey(t *testing.T) {
 			_, _ = io.WriteString(w, `{"code":"permission_denied"}`)
 		}, false},
 	} {
+		setupHome(t)
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			tc.answer(w)
 		}))
-		t.Setenv("HOME", t.TempDir())
 		t.Setenv("DELINO_GATEWAY_TOKEN", "session")
 		_, err := command(t, "", nil, "setup", "codex", "--model", "coding", "--issue-key", "--workspace", "ws-1", "--url", server.URL)
 		if err == nil || strings.Contains(err.Error(), "key.list") != tc.named || strings.Contains(err.Error(), `name "codex`) != tc.named {
