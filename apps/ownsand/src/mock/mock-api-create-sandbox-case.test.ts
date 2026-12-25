@@ -94,3 +94,114 @@ describe("mock createSandbox UUID case variants", () => {
     });
   });
 });
+
+describe("mock createSandbox source IDs", () => {
+  const organizationId = MOCK_IDS.acme;
+  const UNKNOWN_ID = "0193a000-0000-7000-8000-00000000ffff";
+  // A UUID v4 has the right shape but the wrong version.
+  const MALFORMED = [
+    "",
+    "not-a-uuid",
+    "0193a000-0000-4000-8000-000000000001",
+    `${UNKNOWN_ID} `,
+  ];
+  const SOURCES = [
+    { field: "source.snapshot_id", kind: "snapshotId" as const },
+    { field: "source.template_id", kind: "templateId" as const },
+  ];
+  const request = (
+    idempotencyKey: string,
+    source: { kind: "snapshotId" | "templateId"; value: string },
+  ) => ({
+    organizationId,
+    idempotencyKey,
+    source: { source: { case: source.kind, value: source.value } },
+    resources: { vcpuCount: 1, memoryMib: 1024n, diskGib: 20n },
+    idleTtl: { seconds: 600n },
+    maxTtl: { seconds: 3600n },
+  });
+
+  test.each(SOURCES)(
+    "a malformed $field is invalid_argument and reserves nothing",
+    async ({ field, kind }) => {
+      const client = createClient(SandboxService, createMockTransport());
+      const before = await client.listSandboxes({ organizationId });
+      for (const value of MALFORMED) {
+        await expect(
+          client.createSandbox(request(KEY_A, { kind, value })),
+        ).rejects.toMatchObject({
+          code: Code.InvalidArgument,
+          rawMessage: expect.stringContaining(field),
+        });
+      }
+      const after = await client.listSandboxes({ organizationId });
+      expect(after.sandboxes.length).toBe(before.sandboxes.length);
+      // The same key still creates a sandbox with a valid source.
+      const valid =
+        kind === "snapshotId" ? MOCK_IDS.snapshot : MOCK_IDS.template;
+      const { sandbox } = await client.createSandbox(
+        request(KEY_A, { kind, value: valid }),
+      );
+      expect(sandbox?.sandboxId).toBeDefined();
+    },
+  );
+
+  test.each(SOURCES)(
+    "a reserved key with a malformed $field reports the source error",
+    async ({ field, kind }) => {
+      const client = createClient(SandboxService, createMockTransport());
+      const valid =
+        kind === "snapshotId" ? MOCK_IDS.snapshot : MOCK_IDS.template;
+      await client.createSandbox(request(KEY_B, { kind, value: valid }));
+      await expect(
+        client.createSandbox(request(KEY_B, { kind, value: "not-a-uuid" })),
+      ).rejects.toMatchObject({
+        code: Code.InvalidArgument,
+        rawMessage: expect.stringContaining(field),
+      });
+    },
+  );
+
+  test.each(SOURCES)(
+    "a valid unknown $field is not_found in both hex cases",
+    async ({ kind }) => {
+      const client = createClient(SandboxService, createMockTransport());
+      for (const value of [UNKNOWN_ID, UNKNOWN_ID.toUpperCase()]) {
+        await expect(
+          client.createSandbox(request(KEY_C, { kind, value })),
+        ).rejects.toMatchObject({ code: Code.NotFound });
+      }
+    },
+  );
+
+  test("a template ID in uppercase names the same template", async () => {
+    const client = createClient(SandboxService, createMockTransport());
+    const upper = MOCK_IDS.template.toUpperCase();
+    expect(upper).not.toBe(MOCK_IDS.template);
+    const first = await client.createSandbox(
+      request(KEY_D, { kind: "templateId", value: MOCK_IDS.template }),
+    );
+    const replay = await client.createSandbox(
+      request(KEY_D.toUpperCase(), { kind: "templateId", value: upper }),
+    );
+    expect(replay.sandbox?.sandboxId).toBe(first.sandbox?.sandboxId);
+  });
+
+  test("the source check follows the key and billing checks", async () => {
+    const client = createClient(SandboxService, createMockTransport());
+    await expect(
+      client.createSandbox(
+        request("", { kind: "snapshotId", value: "not-a-uuid" }),
+      ),
+    ).rejects.toMatchObject({
+      code: Code.InvalidArgument,
+      rawMessage: expect.stringContaining("idempotency_key"),
+    });
+    await expect(
+      client.createSandbox({
+        ...request(KEY_E, { kind: "snapshotId", value: "not-a-uuid" }),
+        organizationId: UNKNOWN_ID,
+      }),
+    ).rejects.toMatchObject({ code: Code.NotFound });
+  });
+});

@@ -2378,6 +2378,21 @@ function createMockTransportFor(
             Code.InvalidArgument,
           );
         }
+        // Like the real API, a snapshot or template source ID must be a UUID v7
+        // (an explicit empty one included), and the check follows the
+        // idempotency key and precedes the resources. It runs before the replay
+        // lookup and the source lookup, so a rejected request leaves no
+        // allocation and a reserved key reports this error, not a conflict.
+        switch (req.source?.source.case) {
+          case "snapshotId":
+            requireUuidV7(req.source.source.value, "source.snapshot_id");
+            break;
+          case "templateId":
+            requireUuidV7(req.source.source.value, "source.template_id");
+            break;
+          default:
+            break;
+        }
         // The real API validates the resources before the TTLs.
         requireResources(req.resources);
         const idleTtlNanos = ttlNanos(req.idleTtl, "idle_ttl");
