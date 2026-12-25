@@ -996,9 +996,36 @@ const installations: PageDefinition = [
   "M4 4h16v6H4zM4 14h16v6H4zM7 7h1M7 17h1",
 ];
 
+// The actions behind the tabs and forms that a page always shows, in addition
+// to its own request. Other buttons check their action on their own.
+const pageNeeds: Record<SharedPage, Action[]> = {
+  Overview: [],
+  Providers: ["catalog.search"],
+  "Provider keys": [],
+  Models: ["model.compare", "model.retirements", "model.status"],
+  Aliases: ["simulate", "estimate"],
+  "Virtual keys": [],
+  Policies: ["policy.get"],
+  Usage: ["usage.get", "usage.list"],
+  Requests: ["request.get", "playground", "estimate", "shadow.compare"],
+  "Agent runs": ["run.get"],
+  Health: ["monitor.get", "budget.alerts", "audit.list"],
+  Access: [],
+  Configuration: [
+    "config.history",
+    "config.preview",
+    "config.import",
+    "backup.create",
+    "backup.restore",
+  ],
+};
+
 /** The definition of a page, or undefined if this console does not offer it. */
 export function pageDefinition(page: Page): PageDefinition | undefined {
   if (page === "Installations") return host && installations;
   const definition = pages[page];
-  return !host || host.actions.has(definition[0]) ? definition : undefined;
+  return !host ||
+    (host.actions.has(definition[0]) && pageNeeds[page].every(supports))
+    ? definition
+    : undefined;
 }

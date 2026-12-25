@@ -9,7 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import { type Host, setHost, Workspace } from "./embed";
-import type { Values } from "./operations";
+import { getHost, type Values } from "./operations";
 
 const directory = {
   Actor: "alice",
@@ -32,14 +32,25 @@ const actions = [
   "provider.set",
   "credential.list",
   "credential.set",
+  "catalog.search",
   "model.list",
+  "model.compare",
+  "model.retirements",
+  "model.status",
   "alias.list",
+  "simulate",
+  "estimate",
   "policy.get",
   "key.list",
   "key.issue",
   "usage.get",
   "usage.list",
   "request.list",
+  "request.get",
+  "playground",
+  "shadow.compare",
+  // Without the other Configuration actions, this one must not show the page.
+  "config.get",
 ];
 
 const session = { ID: "alice" };
@@ -144,6 +155,16 @@ test("navigation and routes contain only the pages that the host offers", async 
   fireEvent.click(within(nav).getByRole("button", { name: "Installations" }));
   await screen.findByText("Managed installations");
   expect(window.location.hash).toBe("#!/installations");
+});
+
+test("a page needs every action behind its tabs", async () => {
+  setHost({
+    ...getHost()!,
+    actions: new Set(actions.filter((name) => name !== "shadow.compare")),
+  });
+  open("#!/requests/shadow");
+  await screen.findByText("https://api.example/v1");
+  expect(screen.queryByRole("button", { name: "Requests" })).toBeNull();
 });
 
 test("Access keeps the team and workspace actions and drops the rest", async () => {
