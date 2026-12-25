@@ -77,9 +77,10 @@ func (g *gateway) attachCatalog(s *state) {
 	})
 }
 
-// adoptModels gives the models of a workspace's routes the current models.dev
-// facts. Run it in the transaction that changes a route, so that the next
-// request sees its price. The maintenance worker covers all other changes.
+// adoptModels gives the current models.dev facts to the models of a workspace's
+// routes and to the models that an operator edited. Run it in the transaction
+// that changes a route, so that the next request sees its price. The
+// maintenance worker covers all other changes.
 func (g *gateway) adoptModels(s *state, ws string) {
 	sp := s.Spaces[ws]
 	if sp == nil || g.reference.get() == nil {
@@ -87,6 +88,7 @@ func (g *gateway) adoptModels(s *state, ws string) {
 	}
 	g.attachCatalog(s)
 	changed := s.Catalog.Reconcile(ws, time.Now().UTC())
+	changed = s.Catalog.AdoptStored(ws) || changed
 	for _, a := range sp.Config.Aliases {
 		for _, r := range a.Routes {
 			if !sp.Config.Providers[r.Provider].Mock {

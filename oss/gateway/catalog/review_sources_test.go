@@ -217,3 +217,44 @@ func TestReviewWithoutCacheRate(t *testing.T) {
 		}
 	})
 }
+
+func TestReviewOfEditedModelWithoutRoute(t *testing.T) {
+	for _, refreshed := range []bool{false, true} {
+		p := &priceSource{t, &State{}, day, ModelsDev}
+		models := func(price string) *Reference {
+			return referenceOf(p.now, "vendor", Update{ID: "edited", InputUSD: price}, Update{ID: "idle", InputUSD: price}, Update{ID: "unknown", InputUSD: price})
+		}
+		// An edit before the first models.dev data is an edit too.
+		setModel(t, p.s, `{"Provider":"p","ID":"unknown","Context":10}`, day)
+		attach(p.s, models("1"), Metered)
+		setModel(t, p.s, `{"Provider":"p","ID":"edited","Context":10}`, day)
+		if !p.s.AdoptStored("w") || p.s.AdoptStored("w") {
+			t.Fatal("unexpected adoption")
+		}
+		p.now = p.now.Add(24 * time.Hour)
+		attach(p.s, models("100"), Metered)
+		if refreshed && !p.s.AdoptStored("w") {
+			t.Fatal("not adopted")
+		}
+		if n := len(p.s.Workspaces["w"]["p"].Models); n != 2 {
+			t.Fatal("stored a model that nobody edited", n)
+		}
+		rows := pending(t, p.s, `{}`)
+		if len(rows) != 2 || rows[0].Model != "edited" || rows[1].Model != "unknown" {
+			t.Fatalf("%+v", rows)
+		}
+		for _, row := range rows {
+			m := listed(t, p.s)[row.Model]
+			if m.Review == nil || m.Review.Proposal != row.Proposal || m.InputUSD != "1" || row.Current.InputUSD != "1" {
+				t.Fatalf("the list and the review differ: %+v %+v", m, row)
+			}
+			raw, _ := json.Marshal(map[string]string{"Provider": "p", "ID": row.Model, "Proposal": row.Proposal, "Decision": "accept"})
+			if out, err := p.s.Execute("w", "model.resolve", raw, p.now); err != nil || out.(Model).InputUSD != "100" || out.(Model).Context != 10 {
+				t.Fatalf("%+v %v", out, err)
+			}
+		}
+		if len(pending(t, p.s, `{"All":true}`)) != 0 {
+			t.Fatal("an answered proposal came back")
+		}
+	}
+}

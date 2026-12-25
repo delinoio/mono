@@ -441,6 +441,30 @@ func TestSubscriptionZeroPriceRoute(t *testing.T) {
 	}
 }
 
+func TestMaintenanceRefreshesEditedModels(t *testing.T) {
+	s, _, _, now := plannerFixture()
+	g := &gateway{}
+	sp := s.space("w")
+	sp.Config.Aliases = nil
+	sp.Config.Providers = map[string]provider{"p": {Name: "p", BaseURL: "https://api.openai.com"}}
+	for i, price := range []string{"1", "100"} {
+		g.reference.current = &catalog.Reference{Providers: map[string]catalog.Section{
+			"openai": {RefreshedAt: now.Add(time.Duration(i) * time.Hour), Models: map[string]catalog.Update{"edited": {ID: "edited", InputUSD: price}, "idle": {ID: "idle", InputUSD: price}}},
+		}}
+		g.attachCatalog(s)
+		if i == 0 {
+			if _, err := s.Catalog.Execute("w", "model.set", []byte(`{"Provider":"p","ID":"edited","Context":10}`), now); err != nil {
+				t.Fatal(err)
+			}
+		}
+		g.adoptModels(s, "w")
+	}
+	models := s.Catalog.Workspaces["w"]["p"].Models
+	if m := models["edited"]; len(models) != 1 || m.Review == nil || m.InputUSD != "1" || m.Review.Proposed.InputUSD != "100" {
+		t.Fatalf("%+v", models)
+	}
+}
+
 func TestManagedInstallationHasReference(t *testing.T) {
 	url := os.Getenv("DELINO_GATEWAY_TEST_DATABASE_URL")
 	if url == "" {

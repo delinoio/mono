@@ -191,7 +191,10 @@ func (s *State) reviews(workspace, provider string, all bool) []PriceReview {
 		if provider != "" && name != provider {
 			continue
 		}
-		for id, m := range inv.Models {
+		for id := range inv.Models {
+			// Show the same reviews as model.list, also before the maintenance
+			// worker stores newer models.dev facts.
+			m := s.current(workspace, name, id)
 			if r := m.Review; r != nil && (all || !r.Kept) {
 				out = append(out, PriceReview{Provider: name, Model: id, Current: m.Rates(), Proposed: r.Proposed, Source: r.Source, At: r.At, Proposal: r.Proposal, Kept: r.Kept})
 			}
@@ -211,10 +214,13 @@ func (s *State) decide(workspace, provider, id, answered string, decision Decisi
 		return Model{}, ErrInvalid
 	}
 	inv := s.Workspaces[workspace][provider]
-	if inv == nil || inv.Models[id].Review == nil {
+	if inv == nil || inv.Models[id].ID == "" {
 		return Model{}, ErrInvalid
 	}
-	m := inv.Models[id]
+	m := s.current(workspace, provider, id)
+	if m.Review == nil {
+		return Model{}, ErrInvalid
+	}
 	if m.Review.Proposal != answered {
 		return Model{}, ErrReviewChanged
 	}

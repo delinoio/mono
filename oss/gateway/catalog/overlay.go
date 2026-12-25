@@ -4,6 +4,7 @@ package catalog
 
 import (
 	"maps"
+	"slices"
 	"time"
 )
 
@@ -99,6 +100,25 @@ func (s *State) adopted(workspace, provider, id string) (Model, bool) {
 		m.Fields["ID"] = Origin{ModelsDev, section.RefreshedAt}
 	}
 	return m, true
+}
+
+// AdoptStored gives the current models.dev facts to the models that already
+// hold such facts or manual values. It adds no other model to the state. It
+// reports whether a model changed.
+func (s *State) AdoptStored(workspace string) bool {
+	changed := false
+	for provider, inv := range s.Workspaces[workspace] {
+		if _, _, ok := s.section(workspace, provider); !ok {
+			continue
+		}
+		for id, m := range inv.Models {
+			edited := func(f field) bool { return m.Fields[f.name].Source == Manual }
+			if m.ReferenceID != "" || slices.ContainsFunc(fields, edited) {
+				changed = s.Adopt(workspace, provider, id) || changed
+			}
+		}
+	}
+	return changed
 }
 
 // Adopt stores the current models.dev facts of one model in the workspace. The
