@@ -16,6 +16,7 @@ import (
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/auth"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/authz"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 )
 
 // APIKeyHandler serves ApiKeyService. Callers manage only their own
@@ -58,7 +59,14 @@ func apiKeyState(now time.Time, expires, revoked *time.Time) sandrunv1.ApiKeySta
 
 func (h APIKeyHandler) CreateApiKey(ctx context.Context, req *connect.Request[sandrunv1.CreateApiKeyRequest]) (*connect.Response[sandrunv1.CreateApiKeyResponse], error) {
 	var resp *sandrunv1.CreateApiKeyResponse
+	// settled is the status that PostgreSQL reports for the transaction after
+	// an uncertain COMMIT. It stays unknown when COMMIT succeeds or fails
+	// without such a status, and when the callback fails before COMMIT.
+	var settled db.CommitOutcome
 	err := h.DB.InTx(ctx, func(tx pgx.Tx) error {
+		// The callback makes InTx ask PostgreSQL for the final status of an
+		// uncertain COMMIT before it returns.
+		db.OnCommitSettled(tx, func(outcome db.CommitOutcome) { settled = outcome })
 		c, err := h.Authorize(ctx, tx, req.Msg.GetOrganizationId(), authz.ActionManageOwnAPIKeys)
 		if err != nil {
 			return err
@@ -118,7 +126,30 @@ func (h APIKeyHandler) CreateApiKey(ctx context.Context, req *connect.Request[sa
 		return nil
 	})
 	if err != nil {
-		return nil, h.Internal(ctx, "create api key", err)
+		// COMMIT can fail after PostgreSQL committed, for example when the
+		// connection drops before the reply. The secret exists only in this
+		// response, so an error for a committed key would strand an active key
+		// whose secret nobody holds. The secret goes to the caller only when
+		// PostgreSQL itself reports the transaction as committed.
+		if db.CommitRejected(err) {
+			return nil, h.Internal(ctx, "create api key", err)
+		}
+		switch settled {
+		case db.CommitOutcomeCommitted:
+			h.Logger.WarnContext(ctx, "api_key_create_commit_recovered",
+				slog.String("api_key_id", resp.GetApiKey().GetApiKeyId()), slog.Any("commit_error", err))
+		case db.CommitOutcomeAborted:
+			// Only a transaction that PostgreSQL reported as aborted proves
+			// that no key or audit event was or will be created, so a retry is
+			// safe.
+			return nil, ErrUnavailable("API key was not created; retry the request")
+		default:
+			// The outcome is unknown, or the callback failed before COMMIT.
+			// The transaction may still commit, and the secret is unconfirmed,
+			// so return no secret. Do not suggest a retry that could leave a
+			// second active key.
+			return nil, h.Internal(ctx, "create api key", err)
+		}
 	}
 	return connect.NewResponse(resp), nil
 }
