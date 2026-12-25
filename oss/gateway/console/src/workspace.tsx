@@ -4,8 +4,9 @@ import { OperationDialog, type DialogView } from "./dialog";
 import {
   execute,
   friendly,
+  getHost,
   ManagementError,
-  pages,
+  pageDefinition,
   type Directory,
   type Page,
   type Session,
@@ -44,9 +45,15 @@ const navGroups: { label?: string; items: Page[] }[] = [
   },
   {
     label: "Administration",
-    items: ["Access", "Configuration"],
+    items: ["Access", "Configuration", "Installations"],
   },
 ];
+
+function offeredNavGroups() {
+  return navGroups
+    .map((group) => ({ ...group, items: group.items.filter(pageDefinition) }))
+    .filter((group) => group.items.length > 0);
+}
 
 function pageSlug(page: Page) {
   return page.toLowerCase().replaceAll(" ", "-");
@@ -65,7 +72,7 @@ interface Route extends PageNavigateOptions {
 function readRoute(): Route {
   const [prefix, slug, tab, extra] = window.location.hash.split("/");
   const page = prefix === "#!" && pagesBySlug.get(slug);
-  if (!page) return { page: "Overview" };
+  if (!page || !pageDefinition(page)) return { page: "Overview" };
   return { page, tab: extra === undefined ? tab : undefined };
 }
 
@@ -115,7 +122,9 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
   const [dialog, setDialog] = useState<DialogView>();
   const selection = useRef(session.Workspace);
   const reset = useEffectEvent(onReset);
-  const [method, description] = pages[page];
+  // Routes and navigation contain only offered pages.
+  const [method, description] = pageDefinition(page)!;
+  const host = getHost();
 
   function refresh() {
     setRevision((n) => n + 1);
@@ -309,7 +318,12 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
             </svg>
             Refresh
           </button>
-          {actorDisplay && (
+          {host && (
+            <a className="topbar-link" href={host.accountUrl}>
+              Account
+            </a>
+          )}
+          {!host && actorDisplay && (
             <div className="actor-chip" title={actorDisplay}>
               <span className="actor-dot" aria-hidden="true">
                 {actorDisplay.slice(0, 1).toUpperCase()}
@@ -333,7 +347,7 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
       <div className="app-body">
         <aside className="app-sidebar">
           <nav className="sidebar-nav" aria-label="Workspace">
-            {navGroups.map((group, groupIndex) => (
+            {offeredNavGroups().map((group, groupIndex) => (
               <div className="nav-group" key={group.label ?? groupIndex}>
                 {group.label && (
                   <span className="nav-group-label">{group.label}</span>
@@ -346,7 +360,7 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
                     onClick={() => navigate(name)}
                   >
                     <svg viewBox="0 0 24 24" aria-hidden="true">
-                      <path d={pages[name][2]} />
+                      <path d={pageDefinition(name)![2]} />
                     </svg>
                     <span>{name}</span>
                   </button>

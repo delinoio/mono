@@ -16,6 +16,7 @@ import {
   canOperate,
   execute,
   friendly,
+  supports,
   type Values,
 } from "../operations";
 import {
@@ -67,10 +68,16 @@ export function AccessPage({
   for (const w of workspaces) scopeNames.set(w.ID, w.Name || w.ID);
 
   const { tabs, active: tab } = pageTabs(requestedTab, [
-    { id: "members", label: "Members & Roles" },
+    ...(supports("role.bind")
+      ? [{ id: "members" as const, label: "Members & Roles" }]
+      : []),
     { id: "scopes", label: "Org & Workspaces" },
-    { id: "services", label: "Service accounts" },
-    { id: "sessions", label: "My sessions" },
+    ...(supports("service.create")
+      ? [{ id: "services" as const, label: "Service accounts" }]
+      : []),
+    ...(supports("session.list")
+      ? [{ id: "sessions" as const, label: "My sessions" }]
+      : []),
     ...(isOwner
       ? [{ id: "hybrid" as const, label: "Hybrid", badge: "Owner" }]
       : []),
@@ -132,8 +139,9 @@ export function AccessPage({
             Access
           </h1>
           <p id="description">
-            Manage organizations, teams, member roles, service accounts, and
-            personal sessions.
+            {supports("role.bind")
+              ? "Manage organizations, teams, member roles, service accounts, and personal sessions."
+              : "Manage your teams and workspaces."}
           </p>
         </div>
         <div className="page-primary-action">
@@ -157,12 +165,14 @@ export function AccessPage({
         </div>
       </div>
 
-      <SubTabs
-        label="Access views"
-        active={tab}
-        onChange={setTab}
-        tabs={tabs}
-      />
+      {tabs.length > 1 && (
+        <SubTabs
+          label="Access views"
+          active={tab}
+          onChange={setTab}
+          tabs={tabs}
+        />
+      )}
 
       {tab === "members" && (
         <>

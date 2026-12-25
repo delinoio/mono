@@ -10,7 +10,14 @@ import {
   formatRelativeTime,
   statusTone,
 } from "../format";
-import { canOperate, execute, type Page, type Values } from "../operations";
+import {
+  canOperate,
+  execute,
+  getHost,
+  pageDefinition,
+  type Page,
+  type Values,
+} from "../operations";
 import { Badge, KpiCard } from "../ui";
 import type { PageContext } from "./types";
 
@@ -48,7 +55,8 @@ export function OverviewPage({
   const { state: copyState, copy } = useCopyState();
   const [summary, setSummary] = useState<ReadinessSummary>({});
   const usage = asRecord(data);
-  const endpoint = location.origin + "/v1";
+  const endpoint = (getHost()?.origin ?? location.origin) + "/v1";
+  const showHealth = pageDefinition("Health") !== undefined;
 
   useEffect(() => {
     if (!session.Workspace || !permissions.includes("view")) return;
@@ -60,7 +68,7 @@ export function OverviewPage({
         ["credentials", "credential.list"],
         ["aliases", "alias.list"],
         ["keys", "key.list"],
-        ["statuses", "status.get"],
+        ...(showHealth ? ([["statuses", "status.get"]] as const) : []),
       ] as const;
       const results = await Promise.allSettled(
         queries.map(([, action]) => execute(session, action, {}, signal)),
@@ -301,51 +309,53 @@ export function OverviewPage({
             </pre>
           </article>
 
-          <article className="surface-card">
-            <div className="card-header-compact">
-              <h2>Workspace health</h2>
-              <button
-                type="button"
-                className="text-link"
-                onClick={() => navigate("Health")}
-              >
-                View Health →
-              </button>
-            </div>
-            <div className="health-summary-row">
-              {statuses.length === 0 ? (
-                <Badge tone={BadgeTone.Neutral}>No probe data yet</Badge>
-              ) : degradedCount > 0 ? (
-                <Badge tone={BadgeTone.Warning} dot>
-                  {degradedCount} degraded · {healthyCount} healthy
-                </Badge>
-              ) : healthyCount < statuses.length ? (
-                <Badge
-                  tone={statusTone(
-                    staleCount > 0
-                      ? ServiceHealth.Stale
-                      : ServiceHealth.Unknown,
-                  )}
-                  dot
+          {showHealth && (
+            <article className="surface-card">
+              <div className="card-header-compact">
+                <h2>Workspace health</h2>
+                <button
+                  type="button"
+                  className="text-link"
+                  onClick={() => navigate("Health")}
                 >
-                  {unconfirmedSummary}
-                </Badge>
-              ) : (
-                <Badge tone={BadgeTone.Success} dot>
-                  All {statuses.length} models healthy
-                </Badge>
-              )}
-              {latestUpdate ? (
-                <span className="caption">
-                  Last probe {formatRelativeTime(latestUpdate)}
-                </span>
-              ) : (
-                <span className="caption">
-                  Send traffic or configure monitoring probes
-                </span>
-              )}
-            </div>
-          </article>
+                  View Health →
+                </button>
+              </div>
+              <div className="health-summary-row">
+                {statuses.length === 0 ? (
+                  <Badge tone={BadgeTone.Neutral}>No probe data yet</Badge>
+                ) : degradedCount > 0 ? (
+                  <Badge tone={BadgeTone.Warning} dot>
+                    {degradedCount} degraded · {healthyCount} healthy
+                  </Badge>
+                ) : healthyCount < statuses.length ? (
+                  <Badge
+                    tone={statusTone(
+                      staleCount > 0
+                        ? ServiceHealth.Stale
+                        : ServiceHealth.Unknown,
+                    )}
+                    dot
+                  >
+                    {unconfirmedSummary}
+                  </Badge>
+                ) : (
+                  <Badge tone={BadgeTone.Success} dot>
+                    All {statuses.length} models healthy
+                  </Badge>
+                )}
+                {latestUpdate ? (
+                  <span className="caption">
+                    Last probe {formatRelativeTime(latestUpdate)}
+                  </span>
+                ) : (
+                  <span className="caption">
+                    Send traffic or configure monitoring probes
+                  </span>
+                )}
+              </div>
+            </article>
+          )}
         </div>
       </div>
     </>
