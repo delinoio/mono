@@ -4,6 +4,7 @@ package vmruntime
 
 import (
 	"context"
+	"fmt"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
@@ -26,6 +27,12 @@ func OffersMemoryStatePause(checks []*ownsandv1.HypervisorCheck) bool {
 	return false
 }
 
+// ErrSaveUnfinished reports a memory-state pause whose state is staged on disk
+// while the stop of the VM or the completion of the state failed. The VM can have
+// ended already. The state stays, and a repeated PauseToMemoryState with the same
+// directory finishes it. It wraps ErrStateUncertain.
+var ErrSaveUnfinished = fmt.Errorf("the pause to the saved memory state is unfinished: %w", ErrStateUncertain)
+
 // SavedStateInfo describes a sandbox memory state saved to disk by a runtime.
 type SavedStateInfo struct {
 	Dir       string
@@ -43,7 +50,9 @@ type MemoryStatePauser interface {
 	// and returns an error so the sandbox stays RUNNING. ctx ends the pause
 	// only before the save starts. An error that wraps ErrStateUncertain
 	// leaves the VM in an unknown state, and a repeated call with the same
-	// stateDir finishes the pause or reports a definite result.
+	// stateDir finishes the pause or reports a definite result. The error wraps
+	// ErrSaveUnfinished when only the last steps after the save are missing, also
+	// when the VM already ended.
 	PauseToMemoryState(ctx context.Context, vm VM, stateDir string) (SavedStateInfo, error)
 
 	// RestoreFromMemoryState creates a new VM from the saved state in stateDir

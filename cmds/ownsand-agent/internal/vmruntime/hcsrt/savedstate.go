@@ -142,8 +142,22 @@ func reserveSavedState(dir string, s savedState) error {
 }
 
 // commitSavedState writes the record of s, which makes the state in dir
-// complete, and returns the size of the state file.
+// complete, and returns the size of the state file. A repeated call writes the
+// record again. A failure wraps vmruntime.ErrSaveUnfinished unless a file of the
+// state is gone.
 func commitSavedState(dir string, s savedState) (int64, error) {
+	size, err := writeSavedStateRecord(dir, s)
+	if err == nil {
+		return size, nil
+	}
+	err = fmt.Errorf("hcsrt: complete the saved memory state: %w", err)
+	if !errors.Is(err, fs.ErrNotExist) {
+		err = fmt.Errorf("%w: %w", vmruntime.ErrSaveUnfinished, err)
+	}
+	return 0, err
+}
+
+func writeSavedStateRecord(dir string, s savedState) (int64, error) {
 	st, err := os.Stat(filepath.Join(dir, s.StateFile))
 	if err != nil {
 		return 0, err

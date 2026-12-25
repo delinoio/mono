@@ -47,9 +47,10 @@ type memoryPauseOps struct {
 //   - the pause of the vCPUs is unconfirmed (see Pause);
 //   - the save failed and so did the resume after it, so the VM is still
 //     paused, and a later Resume or PauseToMemoryState tries again;
-//   - the state is saved but the exit of the VM is not confirmed. A later
-//     PauseToMemoryState with the same stateDir stops the VM again and
-//     completes the state.
+//   - the state is saved but the exit of the VM is not confirmed or the state
+//     could not be completed. The error then wraps vmruntime.ErrSaveUnfinished,
+//     and a later PauseToMemoryState with the same stateDir stops the VM again
+//     and completes the state.
 //
 // A successful pause closes the Exited channel of the VM. ctx ends the pause only
 // before the save starts: the HCS cannot cancel a save.
@@ -172,7 +173,7 @@ func (r *Runtime) finishMemoryPause(v *vm, saved *pendingSavedState, start time.
 	if err := r.stopVM(v); err != nil {
 		// The VM may still hold its disk and memory, so the state stays
 		// incomplete and the registration stays for a retry or a delete.
-		return vmruntime.SavedStateInfo{}, fmt.Errorf("%w: stop the VM after its memory state was saved: %w", vmruntime.ErrStateUncertain, err)
+		return vmruntime.SavedStateInfo{}, fmt.Errorf("%w: stop the VM after its memory state was saved: %w", vmruntime.ErrSaveUnfinished, err)
 	}
 	if err := flushFile(filepath.Join(saved.dir, saved.state.StateFile), savedStateFlushTimeout); err != nil {
 		// The state still survives an agent restart, only not a power loss
@@ -181,7 +182,8 @@ func (r *Runtime) finishMemoryPause(v *vm, saved *pendingSavedState, start time.
 	}
 	size, err := commitSavedState(saved.dir, saved.state)
 	if err != nil {
-		return vmruntime.SavedStateInfo{}, fmt.Errorf("hcsrt: complete the saved memory state: %w", err)
+		// The registration stays, so that a repeated call can complete the state.
+		return vmruntime.SavedStateInfo{}, err
 	}
 	r.unregister(v)
 	r.logger.Info("VM memory state saved", "sandbox_id", v.id, "guest_os", v.guestOS.String(), "bytes", size,

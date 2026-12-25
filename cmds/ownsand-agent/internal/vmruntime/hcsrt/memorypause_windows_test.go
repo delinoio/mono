@@ -285,6 +285,35 @@ func TestPauseToMemoryStateUnconfirmedStop(t *testing.T) {
 	f.requireTracked(false)
 }
 
+// A failed completion after the exit of the VM keeps the state, and a repeated
+// pause only completes it.
+func TestPauseToMemoryStateFailedCompletion(t *testing.T) {
+	f := newMemoryPauseFixture(t)
+	v := f.create()
+	record := filepath.Join(f.stateDir, savedStateRecordFile)
+	terminate := f.sys.terminateFn
+	f.sys.terminateFn = func() error {
+		// A directory in place of the record makes its write fail.
+		return errors.Join(os.MkdirAll(filepath.Join(record, "block"), 0o700), terminate())
+	}
+	if _, err := f.pause(v); !errors.Is(err, vmruntime.ErrSaveUnfinished) {
+		t.Fatalf("failed completion = %v, want ErrSaveUnfinished", err)
+	}
+	waitForSignal(t, v.Exited(), "VM exited")
+	f.requireComplete(false)
+	f.requireTracked(true)
+	if err := os.RemoveAll(record); err != nil {
+		t.Fatal(err)
+	}
+	f.steps = nil
+	if info, err := f.pause(v); err != nil || info.SizeBytes != 6 {
+		t.Fatalf("second pause = %+v, %v", info, err)
+	}
+	f.requireSteps()
+	f.requireComplete(true)
+	f.requireTracked(false)
+}
+
 func TestPauseToMemoryStateNeedsTheOption(t *testing.T) {
 	f := newMemoryPauseFixture(t)
 	v := f.create()

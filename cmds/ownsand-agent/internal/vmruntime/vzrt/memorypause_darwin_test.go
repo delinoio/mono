@@ -189,6 +189,34 @@ func TestMemoryStatePauseFailures(t *testing.T) {
 	requireSavedState(t, r, dir, true)
 }
 
+// A failed completion after the stop keeps the state and the registration, and a
+// repeated pause only completes the state.
+func TestMemoryStatePauseRepeatsAFailedCompletion(t *testing.T) {
+	r, v, _, dir, calls := newStateTestRuntime(t, ownsandv1.GuestOs_GUEST_OS_LINUX, ownsandv1.NetworkMode_NETWORK_MODE_NONE)
+	record := filepath.Join(dir, "state.json")
+	stop := r.stateOps.stop
+	r.stateOps.stop = func(v *vm) error {
+		// A directory in place of the record makes the rename fail.
+		if calls.stops == 0 {
+			if err := os.MkdirAll(filepath.Join(record, "block"), 0o700); err != nil {
+				t.Error(err)
+			}
+		}
+		return stop(v)
+	}
+	if _, err := r.PauseToMemoryState(t.Context(), v, dir); !errors.Is(err, vmruntime.ErrSaveUnfinished) {
+		t.Fatalf("failed completion = %v, want ErrSaveUnfinished", err)
+	}
+	requireSavedState(t, r, dir, false)
+	if err := os.RemoveAll(record); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.PauseToMemoryState(t.Context(), v, dir); err != nil || calls.saves != 1 {
+		t.Fatalf("repeated pause = %v after %d saves", err, calls.saves)
+	}
+	requireSavedState(t, r, dir, true)
+}
+
 func TestMemoryStateRestoreFailures(t *testing.T) {
 	r, v, spec, dir, calls := newStateTestRuntime(t, ownsandv1.GuestOs_GUEST_OS_LINUX, ownsandv1.NetworkMode_NETWORK_MODE_NONE)
 	if _, err := r.PauseToMemoryState(t.Context(), v, dir); err != nil {

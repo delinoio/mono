@@ -74,6 +74,22 @@ func (m *Manager) pauseResume(ctx context.Context, id string, pause bool) (*owns
 			return nil, err
 		}
 	}
+	if sb.saveUnfinished && sb.vm != nil && sb.rec.SavedPause() {
+		// The undo of a failed resume left its state on disk. Neither command can
+		// use the VM any more, so finish the state first.
+		vm := sb.vm
+		m.mu.Unlock()
+		m.finishSave(ctx, sb, vm, true)
+		m.mu.Lock()
+		if err := m.pauseResumeAdmissionLocked(ctx, sb); err != nil {
+			m.mu.Unlock()
+			return nil, err
+		}
+		if sb.vm != nil {
+			m.mu.Unlock()
+			return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE, "sandbox VM state could not be confirmed")
+		}
+	}
 	from, to := ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED
 	if !pause {
 		from, to = to, from

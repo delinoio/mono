@@ -105,8 +105,9 @@ func (r *Runtime) memoryOps() memoryStateOps {
 //
 // The error wraps vmruntime.ErrStateUncertain when the pause of the vCPUs is
 // unconfirmed, when the resume after a failed save failed too, or when the
-// state is saved and the VM did not stop. In the last case a repeated call stops
-// the VM again and completes the state.
+// state is saved and the VM did not stop or the state could not be completed. In
+// the last case it wraps vmruntime.ErrSaveUnfinished, and a repeated call stops the
+// VM again and completes the state.
 func (r *Runtime) PauseToMemoryState(ctx context.Context, m vmruntime.VM, stateDir string) (vmruntime.SavedStateInfo, error) {
 	if !r.opts.MemoryStatePause {
 		return vmruntime.SavedStateInfo{}, fmt.Errorf("%w: the memory-state pause is not enabled for the Virtualization.framework runtime", vmruntime.ErrUnsupported)
@@ -211,13 +212,11 @@ func (r *Runtime) finishMemoryPause(v *vm, stateDir string, start time.Time) (vm
 	if err := r.memoryOps().stop(v); err != nil {
 		// The VM may still hold its disk, so the state stays incomplete and the
 		// registration stays for a retry or a delete.
-		return vmruntime.SavedStateInfo{}, fmt.Errorf("%w: stop the VM after its memory state was saved: %w", vmruntime.ErrStateUncertain, err)
+		return vmruntime.SavedStateInfo{}, fmt.Errorf("%w: stop the VM after its memory state was saved: %w", vmruntime.ErrSaveUnfinished, err)
 	}
-	if err := vmruntime.CompleteSavedState(stateDir); err != nil {
-		return vmruntime.SavedStateInfo{}, err
-	}
-	_, size, err := vmruntime.ReadSavedState(stateDir)
+	size, err := vmruntime.FinishSavedState(stateDir)
 	if err != nil {
+		// The registration stays, so that a repeated call can finish the state.
 		return vmruntime.SavedStateInfo{}, err
 	}
 	r.release(v)

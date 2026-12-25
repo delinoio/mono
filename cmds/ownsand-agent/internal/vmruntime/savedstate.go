@@ -104,12 +104,42 @@ func flushSavedStateFile(path string) (int64, error) {
 }
 
 // CompleteSavedState makes the staged state of dir complete. The caller runs it
-// after the exit of the VM is confirmed. The rename needs no disk space.
+// after the exit of the VM is confirmed. The rename needs no disk space. A state
+// that an earlier call completed stays complete.
 func CompleteSavedState(dir string) error {
-	if err := os.Rename(filepath.Join(dir, savedStatePendingFile), filepath.Join(dir, savedStateRecordFile)); err != nil {
+	record := filepath.Join(dir, savedStateRecordFile)
+	err := os.Rename(filepath.Join(dir, savedStatePendingFile), record)
+	if errors.Is(err, fs.ErrNotExist) {
+		if _, serr := os.Lstat(record); serr == nil {
+			return nil
+		} else if !errors.Is(serr, fs.ErrNotExist) {
+			err = serr
+		}
+	}
+	if err != nil {
 		return fmt.Errorf("vmruntime: complete the saved state: %w", err)
 	}
 	return nil
+}
+
+// FinishSavedState completes the staged state of dir after the exit of the VM and
+// returns the size of its files. A failed file operation wraps ErrSaveUnfinished,
+// because the state is still staged and a repeated call can finish it. A missing
+// or damaged state is lost, and its error does not wrap ErrSaveUnfinished.
+func FinishSavedState(dir string) (int64, error) {
+	err := CompleteSavedState(dir)
+	if err == nil {
+		var size int64
+		if _, size, err = ReadSavedState(dir); err == nil {
+			return size, nil
+		}
+	}
+	var pathErr *fs.PathError
+	var linkErr *os.LinkError
+	if (errors.As(err, &pathErr) || errors.As(err, &linkErr)) && !errors.Is(err, fs.ErrNotExist) {
+		err = fmt.Errorf("%w: %w", ErrSaveUnfinished, err)
+	}
+	return 0, err
 }
 
 // ReadSavedState returns the record of the complete state in dir and the total

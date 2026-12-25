@@ -34,6 +34,22 @@ func stagedState(t *testing.T) string {
 	return dir
 }
 
+// blockRecord makes the completion of the state in dir fail until the returned
+// function runs: a file cannot replace a directory that is not empty.
+func blockRecord(t *testing.T, dir string) (repair func()) {
+	t.Helper()
+	record := filepath.Join(dir, savedStateRecordFile)
+	if err := os.MkdirAll(filepath.Join(record, "block"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		t.Helper()
+		if err := os.RemoveAll(record); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestSavedStateIsCompleteOnlyAfterTheStop(t *testing.T) {
 	dir := stagedState(t)
 	if _, _, err := ReadSavedState(dir); !errors.Is(err, ErrIncompleteSavedState) {
@@ -54,6 +70,36 @@ func TestSavedStateIsCompleteOnlyAfterTheStop(t *testing.T) {
 	}
 	if _, _, err := ReadSavedState(dir); !errors.Is(err, ErrIncompleteSavedState) {
 		t.Fatalf("an invalidated state reads as complete: %v", err)
+	}
+}
+
+// A failed file operation keeps the staged state for a repeated finish. A missing
+// or damaged state is lost.
+func TestFinishSavedState(t *testing.T) {
+	dir := stagedState(t)
+	repair := blockRecord(t, dir)
+	if _, err := FinishSavedState(dir); !errors.Is(err, ErrSaveUnfinished) || !errors.Is(err, ErrStateUncertain) {
+		t.Fatalf("blocked finish = %v, want an unfinished save", err)
+	}
+	repair()
+	for range 2 {
+		if size, err := FinishSavedState(dir); err != nil || size != 19 {
+			t.Fatalf("finish = %d, %v", size, err)
+		}
+	}
+	for name, damage := range map[string]func(dir string) error{
+		"no record":      InvalidateSavedState,
+		"no directory":   os.RemoveAll,
+		"missing file":   func(dir string) error { return os.Remove(filepath.Join(dir, "memory")) },
+		"truncated file": func(dir string) error { return os.Truncate(filepath.Join(dir, "memory"), 3) },
+	} {
+		dir := stagedState(t)
+		if err := damage(dir); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := FinishSavedState(dir); err == nil || errors.Is(err, ErrStateUncertain) {
+			t.Errorf("%s: finish = %v, want a lost state", name, err)
+		}
 	}
 }
 

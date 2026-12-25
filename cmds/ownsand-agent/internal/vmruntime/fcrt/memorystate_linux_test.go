@@ -317,6 +317,37 @@ func TestMemoryStatePauseRepeatsAnUnconfirmedStop(t *testing.T) {
 	}
 }
 
+// A failed completion after the exit of the process keeps the state, and a
+// repeated pause only completes it.
+func TestMemoryStatePauseRepeatsAFailedCompletion(t *testing.T) {
+	f := newStateFixture(t)
+	r := f.runtime()
+	v := f.create(r)
+	record := filepath.Join(f.stateDir, "state.json")
+	signalGroup := r.signalGroup
+	r.signalGroup = func(pid int) error {
+		// A directory in place of the record makes the rename fail.
+		return errors.Join(os.MkdirAll(filepath.Join(record, "block"), 0o700), signalGroup(pid))
+	}
+	if _, err := r.PauseToMemoryState(context.Background(), v, f.stateDir); !errors.Is(err, vmruntime.ErrSaveUnfinished) {
+		t.Fatalf("failed completion = %v, want ErrSaveUnfinished", err)
+	}
+	if !v.(*vm).hasExited() {
+		t.Fatal("the process did not end before the completion")
+	}
+	f.requireComplete(r, false)
+	if err := os.RemoveAll(record); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.PauseToMemoryState(context.Background(), v, f.stateDir); err != nil {
+		t.Fatal(err)
+	}
+	f.requireComplete(r, true)
+	if n := f.count("PUT /snapshot/create"); n != 1 {
+		t.Fatalf("saves = %d, want 1", n)
+	}
+}
+
 func TestMemoryStateRestoreFailureNeverBootsCold(t *testing.T) {
 	f := newStateFixture(t)
 	r := f.runtime()

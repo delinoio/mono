@@ -179,3 +179,27 @@ func TestRestoreDocument(t *testing.T) {
 		})
 	}
 }
+
+// A failed write of the record can be repeated. A state without its file is lost.
+func TestCommitSavedStateFailures(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := commitSavedState(dir, testSavedState()); err == nil || errors.Is(err, vmruntime.ErrStateUncertain) {
+		t.Fatalf("commit without the state file = %v, want a lost state", err)
+	}
+	writeTestFile(t, filepath.Join(dir, testSavedState().StateFile), "memory")
+	record := filepath.Join(dir, savedStateRecordFile)
+	if err := os.MkdirAll(filepath.Join(record, "block"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := commitSavedState(dir, testSavedState()); !errors.Is(err, vmruntime.ErrSaveUnfinished) {
+		t.Fatalf("blocked commit = %v, want ErrSaveUnfinished", err)
+	}
+	if err := os.RemoveAll(record); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if size, err := commitSavedState(dir, testSavedState()); err != nil || size != 6 {
+			t.Fatalf("commit = %d, %v, want 6", size, err)
+		}
+	}
+}

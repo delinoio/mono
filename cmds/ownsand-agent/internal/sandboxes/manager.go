@@ -105,6 +105,14 @@ type sandbox struct {
 	// repeated PauseToMemoryState settles it, so the recovery repeats the pause
 	// and does not resume the VM.
 	savePending bool
+	// saveUnfinished is set when the last memory-state pause of the VM ended with
+	// vmruntime.ErrSaveUnfinished: the state is on disk, so the exit of the VM
+	// does not end the sandbox while the pause can still be finished.
+	saveUnfinished bool
+	// exitWatchDeferred is set when the exit watcher of the VM returned because
+	// of saveUnfinished. A later pause that cannot finish the state starts the
+	// watcher again.
+	exitWatchDeferred bool
 	// restoring is true while a resume restores the saved memory state, so the
 	// sandbox counts its vCPUs and memory again.
 	restoring bool

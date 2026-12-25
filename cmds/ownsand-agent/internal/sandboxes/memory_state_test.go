@@ -537,6 +537,104 @@ func TestUncertainSaveIsRepeated(t *testing.T) {
 	})
 }
 
+// A state that is on disk keeps its sandbox after the VM ended, until the pause is
+// finished or the state is lost.
+func TestUnfinishedSaveKeepsTheSandboxAfterTheVMExit(t *testing.T) {
+	setup := func(t *testing.T) (e *env, id string, saveErr *atomic.Pointer[error]) {
+		e, rt := newSavingEnv(t)
+		id = e.create(time.Hour, 2*time.Hour).GetSandboxId()
+		saveErr = &atomic.Pointer[error]{}
+		saveErr.Store(&vmruntime.ErrSaveUnfinished)
+		rt.onSave = func(context.Context) error {
+			rt.mu.Lock()
+			vm := rt.vms[id]
+			rt.mu.Unlock()
+			vm.stop()
+			if err := saveErr.Load(); err != nil {
+				return *err
+			}
+			return nil
+		}
+		return e, id, saveErr
+	}
+	// requireKept waits until the exit watcher left the sandbox to the recovery.
+	requireKept := func(e *env, id string, state ownsandv1.SandboxState) {
+		e.t.Helper()
+		sb, _ := e.m.get(id)
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			e.m.mu.Lock()
+			deferred, ending, got := sb.exitWatchDeferred, sb.ending, sb.rec.State
+			e.m.mu.Unlock()
+			if deferred && !ending && got == state {
+				return
+			}
+			if time.Now().After(deadline) {
+				e.t.Fatalf("deferred = %v, ending = %v, state = %v, want a kept %v sandbox", deferred, ending, got, state)
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+	for name, finish := range map[string]func(e *env, id string){
+		"tick":  func(e *env, _ string) { e.m.Tick(context.Background(), false) },
+		"pause": func(e *env, id string) { e.mustPause(id) },
+		"resume": func(e *env, id string) {
+			if entry, err := e.resumeCmd(id); err != nil || entry.GetState() != stateRunning {
+				e.t.Fatalf("resume = %v, %v", entry, err)
+			}
+			e.mustPause(id)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, id, saveErr := setup(t)
+			_, err := e.pauseCmd(id)
+			requireCode(t, err, ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE)
+			requireKept(e, id, stateRunning)
+			_, err = e.pauseCmd(id)
+			requireCode(t, err, ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE)
+			requireKept(e, id, stateRunning)
+			saveErr.Store(nil)
+			finish(e, id)
+			waitState(t, e.m, id, statePaused)
+			if entry, err := e.resumeCmd(id); err != nil || entry.GetState() != stateRunning {
+				t.Fatalf("resume = %v, %v", entry, err)
+			}
+		})
+	}
+	for name, lost := range map[string]error{"lost state": errors.New("the state is gone"), "unknown state": vmruntime.ErrStateUncertain} {
+		t.Run(name, func(t *testing.T) {
+			e, id, saveErr := setup(t)
+			_, err := e.pauseCmd(id)
+			requireCode(t, err, ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE)
+			requireKept(e, id, stateRunning)
+			saveErr.Store(&lost)
+			e.m.Tick(context.Background(), false)
+			e.requireEnded(id, stateFailed, reasonLost)
+		})
+	}
+	t.Run("undone resume", func(t *testing.T) {
+		e, id, saveErr := setup(t)
+		saveErr.Store(nil)
+		e.mustPause(id)
+		saveErr.Store(&vmruntime.ErrSaveUnfinished)
+		repair := breakFile(t, e.st.Path(store.AgentFile))
+		if _, err := e.resumeCmd(id); err == nil {
+			t.Fatal("the resume succeeded without a revision")
+		}
+		repair()
+		requireKept(e, id, statePaused)
+		for _, command := range []func(string) (*ownsandv1.SandboxStateEntry, error){e.pauseCmd, e.resumeCmd} {
+			_, err := command(id)
+			requireCode(t, err, ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE)
+			requireKept(e, id, statePaused)
+		}
+		saveErr.Store(nil)
+		if entry, err := e.resumeCmd(id); err != nil || entry.GetState() != stateRunning {
+			t.Fatalf("resume = %v, %v", entry, err)
+		}
+	})
+}
+
 // The device limits count a paused sandbox with a saved state by its disk and
 // its memory state only, and a resume needs free vCPUs and memory again.
 func TestSavedPauseReleasesItsAllocation(t *testing.T) {

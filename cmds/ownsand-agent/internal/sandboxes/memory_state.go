@@ -130,6 +130,7 @@ func (m *Manager) canPublishSaveLocked(sb *sandbox) bool {
 //
 // After an uncertain result the sandbox stays RUNNING with savePending set, and
 // the next pause, resume or Tick repeats the pause until its result is definite.
+// An unfinished save keeps the sandbox also after the exit of its VM.
 func (m *Manager) saveMemoryState(ctx context.Context, sb *sandbox, vm vmruntime.VM) (*ownsandv1.SandboxStateEntry, error) {
 	id := sb.rec.SandboxID
 	dir, err := m.st.MemoryStateDir(id)
@@ -153,6 +154,7 @@ func (m *Manager) saveMemoryState(ctx context.Context, sb *sandbox, vm vmruntime
 	info, err := m.pauser.PauseToMemoryState(ctx, vm, dir)
 	if err != nil {
 		uncertain := errors.Is(err, vmruntime.ErrStateUncertain)
+		m.noteSaveError(sb, vm, err)
 		m.mu.Lock()
 		sb.runtimeStateUncertain, sb.savePending = uncertain, uncertain
 		guest, ending := sb.guest, sb.ending
@@ -192,6 +194,22 @@ func (m *Manager) saveMemoryState(ctx context.Context, sb *sandbox, vm vmruntime
 	return updated, nil
 }
 
+// noteSaveError records whether the failed pause of vm can still be finished. When
+// it no longer can and the exit watcher of vm returned for it, the watcher runs
+// again and ends the sandbox. The caller holds sb.cmdMu.
+func (m *Manager) noteSaveError(sb *sandbox, vm vmruntime.VM, err error) {
+	m.mu.Lock()
+	sb.saveUnfinished = errors.Is(err, vmruntime.ErrSaveUnfinished)
+	watch := sb.exitWatchDeferred && !sb.saveUnfinished
+	if watch {
+		sb.exitWatchDeferred = false
+	}
+	m.mu.Unlock()
+	if watch {
+		go m.watchVM(sb, vm)
+	}
+}
+
 // dropVM forgets the VM that a memory-state pause stopped and ends the calls to
 // its guest helper. The exec bookkeeping attaches again after the restore.
 func (m *Manager) dropVM(sb *sandbox) {
@@ -199,6 +217,7 @@ func (m *Manager) dropVM(sb *sandbox) {
 	guest := sb.guest
 	sb.vm, sb.guest = nil, nil
 	sb.runtimeStateUncertain, sb.savePending = false, false
+	sb.saveUnfinished, sb.exitWatchDeferred = false, false
 	m.mu.Unlock()
 	if guest != nil {
 		guest.Disconnect()
@@ -357,6 +376,7 @@ func (m *Manager) undoRestore(sb *sandbox, vm vmruntime.VM, dir string, updateEr
 	sb.runtimeStateUncertain = true
 	m.mu.Unlock()
 	if _, err := m.pauser.PauseToMemoryState(context.Background(), vm, dir); err != nil {
+		m.noteSaveError(sb, vm, err)
 		m.logger.Error("undo of a restore after a failed record update failed; the VM state is unknown", "sandbox_id", sb.rec.SandboxID, "error", err)
 		return errors.Join(updateErr, err)
 	}
@@ -381,6 +401,7 @@ func (m *Manager) finishSave(ctx context.Context, sb *sandbox, vm vmruntime.VM, 
 		_, err = m.pauser.PauseToMemoryState(ctx, vm, dir)
 	}
 	if err != nil {
+		m.noteSaveError(sb, vm, err)
 		m.logger.Warn("save of the recorded paused sandbox failed; retrying on a later tick", "sandbox_id", id, "error", err)
 		return
 	}
