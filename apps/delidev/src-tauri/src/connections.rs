@@ -22,8 +22,7 @@ use crate::{
 const MAX_DISPLAY_NAME_CHARS: usize = 80;
 const MAX_TOKEN_BYTES: usize = 8 * 1024;
 
-/// The server of a connection. The vault, the arguments and the results of the
-/// commands use the same shape.
+/// The server of a connection in the vault and in the results of the commands.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "type",
@@ -50,16 +49,36 @@ pub enum Region {
     Eu,
 }
 
-impl Server {
+/// A server that the user enters. The URL is text here, so that the app reports
+/// an unusable one as an error of the argument.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "kebab-case",
+    rename_all_fields = "camelCase"
+)]
+pub enum ServerInput {
+    Region {
+        region: Region,
+    },
+    Url {
+        url: String,
+        #[serde(default)]
+        accept_insecure_http: bool,
+    },
+}
+
+impl ServerInput {
     /// Checks a URL from the user and removes the parts that do not matter.
-    fn normalized(self) -> Result<Self, CommandError> {
-        let Self::Url {
-            mut url,
-            accept_insecure_http,
-        } = self
-        else {
-            return Ok(self);
+    fn validated(self) -> Result<Server, CommandError> {
+        let (url, accept_insecure_http) = match self {
+            Self::Region { region } => return Ok(Server::Region { region }),
+            Self::Url {
+                url,
+                accept_insecure_http,
+            } => (url, accept_insecure_http),
         };
+        let mut url = Url::parse(url.trim()).map_err(|_| CommandError::invalid(Field::Server))?;
         let has_unusable_part = !url.has_host()
             || !url.username().is_empty()
             || url.password().is_some()
@@ -78,7 +97,7 @@ impl Server {
         let path = format!("{}/", url.path().trim_end_matches('/'));
         url.set_path(&path);
 
-        Ok(Self::Url {
+        Ok(Server::Url {
             url,
             accept_insecure_http,
         })
@@ -115,7 +134,7 @@ pub struct NewConnection {
     pub service_id: ServiceId,
     pub display_name: String,
     #[serde(default)]
-    pub server: Option<Server>,
+    pub server: Option<ServerInput>,
     pub credential: CredentialInput,
 }
 
@@ -124,7 +143,7 @@ pub struct NewConnection {
 #[serde(rename_all = "camelCase", default)]
 pub struct ConnectionChanges {
     pub display_name: Option<String>,
-    pub server: Option<Server>,
+    pub server: Option<ServerInput>,
     pub credential: Option<CredentialInput>,
 }
 
@@ -192,12 +211,12 @@ fn valid_display_name(name: &str) -> Result<String, CommandError> {
 
 fn valid_server(
     service: ServiceId,
-    server: Option<Server>,
+    server: Option<ServerInput>,
 ) -> Result<Option<Server>, CommandError> {
     match (service.server_requirement(), server) {
         (ServerRequirement::None, None) => Ok(None),
-        (ServerRequirement::Url, Some(server @ Server::Url { .. }))
-        | (ServerRequirement::RegionOrUrl, Some(server)) => server.normalized().map(Some),
+        (ServerRequirement::Url, Some(server @ ServerInput::Url { .. }))
+        | (ServerRequirement::RegionOrUrl, Some(server)) => server.validated().map(Some),
         _ => Err(CommandError::invalid(Field::Server)),
     }
 }
@@ -383,6 +402,8 @@ mod tests {
             "https://example.test/?a=1",
             "https://example.test/#a",
             "data:text/plain,hi",
+            "example.test",
+            "",
         ] {
             assert_eq!(
                 connections.create(grafana(url, true)),

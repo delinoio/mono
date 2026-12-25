@@ -46,7 +46,7 @@ The frontend uses the feature only through Tauri commands. Names, fields, enum v
 - Every command is asynchronous. Argument names and result fields use camelCase. Enum values use kebab-case, except for service IDs.
 - IDs are strings with a UUID v7. Every field with the suffix `Ms` contains milliseconds since the Unix epoch or a duration in milliseconds.
 - No result contains a credential.
-- A failed command rejects with a `CommandError`.
+- A failed command rejects with a `CommandError`. An argument that is absent or has the wrong JSON type or enum value rejects with a text from Tauri, because only a defect in the frontend can cause it.
 - A command that changes or deletes data at a service takes the ID and the name of the affected resource, so that the frontend can name it in the confirmation.
 
 | Command             | Arguments                                      | Result          | Purpose                                                   |
