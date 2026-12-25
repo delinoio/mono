@@ -82,7 +82,7 @@ Use the system browser and PKCE where the service supports it. Do not embed a cl
 
 ## Logging
 
-Use `tracing`. Log the service ID, connection ID, operation, duration and failure class. Never log credentials, passphrases, endpoint URLs or response bodies. Logs stay on the device. Product analytics follow the [app foundation contract](apps-delidev-foundation.md#product-analytics).
+Use `tracing`. Log the service ID, connection ID, operation, duration and failure class. Never log credentials, passphrases, endpoint URLs or response bodies. Logs stay on the device. Product analytics and error reports follow the [app foundation contract](apps-delidev-foundation.md#product-analytics-and-error-reports).
 
 ## Build and Test
 

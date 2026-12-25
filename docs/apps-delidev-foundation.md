@@ -54,13 +54,14 @@ This contract owns the `delidev-frontend` and `delidev-shell` components of [`de
 - Capabilities: `capabilities/default.json` grants `core:default` to the `main` window only.
 - Business flows with Delino services must use Connect RPC through `@connectrpc/connect-query` and React Query, not new Tauri commands. The planned [service connections](apps-delidev-services-contract.md) are an exception: the Rust shell calls the relay and the third-party services, and the frontend uses Tauri commands, because the frontend never receives their credentials.
 
-### Product analytics
+### Product analytics and error reports
 
-Product analytics are planned. They use PostHog Cloud, the [repository default](repository-defaults.md#default-technology-choices), and cover every feature of the app, including the [service connections](apps-delidev-services-contract.md).
+Product analytics and error reports are planned. They use the [repository defaults](repository-defaults.md#default-technology-choices): PostHog Cloud for analytics and GlitchTip for error reports. They cover every feature of the app, including the [service connections](apps-delidev-services-contract.md).
 
-- Analytics are on by default. The user can opt out in the app settings, with or without a Delino account.
-- After the user opts out, the app sends no analytics events. The app keeps the choice on the device.
-- Analytics events never contain credentials, tokens, endpoint URLs, server URLs or data that the app reads from a third-party service. An event can contain a service ID.
+- When the app starts for the first time after installation, it asks the user about both. The screen has one checkbox for product analytics and one for error reports. The two choices are independent, and both checkboxes start cleared.
+- The app sends no analytics events and no error reports before the user answers. After the answer, it sends only what the user selected. The user can use the app without selecting either.
+- The user can change each choice later in the app settings, with or without a Delino account. After the user turns one off, the app stops sending it. The app keeps the choices on the device.
+- Analytics events and error reports never contain credentials, tokens, endpoint URLs, server URLs or data that the app reads from a third-party service. They can contain a service ID.
 
 ### Localization
 
