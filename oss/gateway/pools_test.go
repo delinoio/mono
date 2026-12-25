@@ -657,6 +657,15 @@ func TestPoolSelectsAnEligibleProvider(t *testing.T) {
 	if got := providers(); !slices.Equal(got, []string{"plan"}) {
 		t.Fatal(got)
 	}
+	// A failed provider excludes itself, and a refused key all of them.
+	first := routing.Candidate{Provider: "plan", Key: "a", Model: "m"}
+	if d, err := p.planToken(key.Token, chatOp, nil, first); err != nil || d.Plan.Routes[0].Provider != "plan-2" {
+		t.Fatal("no fallback to the other provider", err, reasons(d))
+	}
+	first.Model = ""
+	if d, err := p.planToken(key.Token, chatOp, nil, first); err == nil {
+		t.Fatal("selected a refused key again", names(d))
+	}
 	grant := func(names ...string) {
 		p.must(p.alice, "policy.set", policy{Key: key.KeyID, Access: routing.Policy{Providers: names}})
 	}

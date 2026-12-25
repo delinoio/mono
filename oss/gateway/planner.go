@@ -314,7 +314,8 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 	}
 	routes, choices, denied := s.planRoutes(ws, sp, a, access, q.Operation, func(r route) bool {
 		c, _, _, reason := assess(r)
-		return reason == "" && s.Routing.Eligible(d.Request, c, permitted, now)
+		// Another provider of the account can serve after a failure of the first.
+		return reason == "" && !excluded(skip, c) && s.Routing.Eligible(d.Request, c, permitted, now)
 	})
 	d.Choices = choices
 	var mock bool
