@@ -4,12 +4,12 @@ Um alias é o nome do modelo que os aplicativos enviam. Suas rotas informam ao g
 
 Para alterar aliases, você precisa da permissão `manage` no espaço de trabalho.
 
-## Vincular um alias
+## Vincular um alias {#bind}
 
 No console:
 
 1. Abra **Aliases** e selecione **Vincular alias**.
-2. Insira o **Nome do alias** e os valores da primeira rota.
+2. Insira o **Nome do alias** e os valores da primeira rota. Para usar um [pool das suas próprias contas](/pt-BR/guide/gateway/account-pools), selecione **Account pool** em **Route to** e insira o nome do pool.
 3. Para adicionar outra rota, selecione **+ Adicionar rota de contingência**. Use **Mover para cima** e **Mover para baixo** para alterar a ordem.
 4. Selecione **Vincular alias**.
 
@@ -41,7 +41,7 @@ printf '%s\n' '{
 }' | delino-gateway rpc alias.set --input -
 ```
 
-`alias.set` substitui o alias inteiro. O formulário do console mostra apenas parte das configurações e mantém as que não exibe. Ele não consegue salvar um alias com uma rota para um pool: use a CLI para esse alias.
+`alias.set` substitui o alias inteiro. O formulário do console mostra apenas parte das configurações e mantém as que não exibe. Se você mudar uma rota de um provedor para um pool, o formulário removerá as configurações que uma rota para um pool [não pode ter](/pt-BR/guide/gateway/account-pools#pool).
 
 Nos caminhos do Gemini, o nome do alias faz parte da URL. Use apenas letras, dígitos, `.`, `_` e `-` nesse nome.
 

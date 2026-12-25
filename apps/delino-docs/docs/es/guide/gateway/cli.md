@@ -60,19 +60,19 @@ La dirección debe usar HTTPS. HTTP solo funciona con una dirección IP de bucle
 
 ## Variables de entorno
 
-| Variable                        | Significado                                                                                          |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `DELINO_GATEWAY_URL`            | Dirección de la puerta de enlace para `login` y `rpc`.                                               |
-| `DELINO_GATEWAY_TOKEN`          | Token de una sesión personal o de una cuenta de servicio para `rpc`.                                 |
-| `DELINO_GATEWAY_WORKSPACE`      | ID del espacio de trabajo para `rpc`.                                                                |
-| `DELINO_GATEWAY_PASSWORD`       | Contraseña para `bootstrap` y `login`. Si no está definida, pasa la contraseña mediante una tubería. |
-| `DELINO_GATEWAY_KEY`            | Clave virtual para `setup`.                                                                          |
-| `DELINO_GATEWAY_PROVIDER_KEY`   | Clave de proveedor para `account connect` y `account reconnect`.                                     |
-| `DELINO_GATEWAY_CLOUD_TOKEN`    | Token de acceso para los comandos `cloud`.                                                           |
-| `DELINO_GATEWAY_LOGTO_ENDPOINT` | Punto de conexión de inicio de sesión para `cloud login`.                                            |
-| `DELINO_GATEWAY_LOGTO_APP_ID`   | ID de la aplicación para `cloud login`.                                                              |
-| `DELINO_GATEWAY_LOGIN_STORE`    | `keychain` (predeterminado) o `file`. Ubicación del [inicio de sesión guardado](#saved-login).       |
-| `NO_COLOR`                      | Cualquier valor desactiva el color de los errores.                                                   |
+| Variable                        | Significado                                                                                                                                 |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DELINO_GATEWAY_URL`            | Dirección de la puerta de enlace para `login` y `rpc`.                                                                                      |
+| `DELINO_GATEWAY_TOKEN`          | Token de una sesión personal o de una cuenta de servicio para `rpc` y `actions`. Sin él, usan el [inicio de sesión guardado](#saved-login). |
+| `DELINO_GATEWAY_WORKSPACE`      | ID del espacio de trabajo para `rpc`.                                                                                                       |
+| `DELINO_GATEWAY_PASSWORD`       | Contraseña para `bootstrap` y `login`. Si no está definida, pasa la contraseña mediante una tubería.                                        |
+| `DELINO_GATEWAY_KEY`            | Clave virtual para `setup`.                                                                                                                 |
+| `DELINO_GATEWAY_PROVIDER_KEY`   | Clave de proveedor para `account connect` y `account reconnect`.                                                                            |
+| `DELINO_GATEWAY_CLOUD_TOKEN`    | Token de acceso para los comandos `cloud`.                                                                                                  |
+| `DELINO_GATEWAY_LOGTO_ENDPOINT` | Punto de conexión de inicio de sesión para `cloud login`.                                                                                   |
+| `DELINO_GATEWAY_LOGTO_APP_ID`   | ID de la aplicación para `cloud login`.                                                                                                     |
+| `DELINO_GATEWAY_LOGIN_STORE`    | `keychain` (predeterminado) o `file`. Ubicación del [inicio de sesión guardado](#saved-login).                                              |
+| `NO_COLOR`                      | Cualquier valor desactiva el color de los errores.                                                                                          |
 
 El comando nunca solicita una contraseña en la terminal. Solo guarda el inicio de sesión con `--save`.
 
@@ -131,7 +131,7 @@ Envía los campos en un único objeto JSON. Los nombres de los campos empiezan c
 
 La columna **Permiso** indica el [permiso](/es/guide/gateway/access#roles) necesario en el espacio de trabajo.
 
-La propia puerta de enlace describe sus acciones. El primer comando enumera todas las acciones con su permiso, y el segundo muestra el esquema de entrada y un ejemplo de una acción:
+La propia puerta de enlace describe sus acciones. Ambos comandos usan tu [inicio de sesión guardado](#saved-login) o `DELINO_GATEWAY_TOKEN`. El primer comando enumera todas las acciones con su permiso, y el segundo muestra el esquema de entrada y un ejemplo de una acción:
 
 ```bash
 delino-gateway actions

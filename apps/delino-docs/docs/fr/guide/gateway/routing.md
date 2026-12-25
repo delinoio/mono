@@ -4,12 +4,12 @@ Un alias est le nom de modèle que les applications envoient. Ses routes indique
 
 Pour modifier les alias, vous devez disposer de l’autorisation `manage` dans l’espace de travail.
 
-## Lier un alias
+## Lier un alias {#bind}
 
 Dans la console :
 
 1. Ouvrez **Alias**, puis sélectionnez **Lier un alias**.
-2. Saisissez le **Nom de l’alias** et les valeurs de la première route.
+2. Saisissez le **Nom de l’alias** et les valeurs de la première route. Pour utiliser un [pool de vos propres comptes](/fr/guide/gateway/account-pools), sélectionnez **Account pool** dans **Route to** et saisissez le nom du pool.
 3. Pour ajouter une autre route, sélectionnez **+ Ajouter une route de secours**. Utilisez **Monter** et **Descendre** pour modifier l’ordre.
 4. Sélectionnez **Lier un alias**.
 
@@ -41,7 +41,7 @@ printf '%s\n' '{
 }' | delino-gateway rpc alias.set --input -
 ```
 
-`alias.set` remplace l’intégralité de l’alias. Le formulaire de la console n’affiche qu’une partie des paramètres et conserve ceux qu’il n’affiche pas. Il ne peut pas enregistrer un alias comportant une route vers un pool : utilisez la CLI pour un tel alias.
+`alias.set` remplace l’intégralité de l’alias. Le formulaire de la console n’affiche qu’une partie des paramètres et conserve ceux qu’il n’affiche pas. Si vous remplacez le fournisseur d’une route par un pool, le formulaire supprime les paramètres qu’une route vers un pool [ne peut pas avoir](/fr/guide/gateway/account-pools#pool).
 
 Pour les chemins Gemini, le nom de l’alias fait partie de l’URL. Utilisez uniquement des lettres, des chiffres et les caractères `.`, `_` et `-` dans ce nom.
 

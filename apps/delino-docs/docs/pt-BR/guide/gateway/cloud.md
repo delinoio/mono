@@ -119,7 +119,7 @@ O arquivo `service.json` contém o token. Transfira o valor de `Token` para o ge
 
 - Se o programa tiver sua própria conta de usuário em um computador, ele poderá, como alternativa, [salvar o token](/pt-BR/guide/gateway/cli#saved-login) com `delino-gateway cloud login --token --save`.
 - `Scope` é o ID de uma equipe ou de um espaço de trabalho. O campo `ExpiresAt` é opcional e pode indicar uma data de até 365 dias no futuro.
-- `Permissions` pode conter `view`, `use`, `manage` e `manage_keys`. Um programa que conecta contas ou altera pools precisa de `manage_keys`.
+- `Permissions` pode conter `view`, `use`, `manage` e `manage_keys`. Um programa que conecta contas ou altera pools precisa de `manage_keys`. Para verificar uma nova conta e mostrar o status dela, ele também precisa de `view`. Para emitir uma chave virtual, ele precisa de `manage` e `use`.
 - O token funciona com `cloud rpc` e com os comandos `account`, `setup` e `mcp` e a opção `--cloud` deles. Ele não permite executar inferências, alterar instalações híbridas nem criar equipes, espaços de trabalho ou outros tokens de serviço.
 - `identity.list` mostra as contas de serviço ativas em `Services`. Para revogar uma delas, use `service.revoke` com o respectivo `ID`. As chaves virtuais que a conta emitiu para si mesma deixam de funcionar ao mesmo tempo.
 

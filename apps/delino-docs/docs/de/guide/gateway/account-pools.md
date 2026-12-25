@@ -33,7 +33,7 @@ Ein Pool kann auch ein Konto enthalten, das pro Token abgerechnet wird, zum Beis
 
 ## Konto verbinden {#connect}
 
-Sie benötigen die Berechtigung `manage_keys`, um ein Konto zu verbinden, sowie die Berechtigungen `manage` und `use` für den Alias und den virtuellen Schlüssel. [Speichern Sie zuerst eine Anmeldung](/de/guide/gateway/cli#saved-login).
+Um ein Konto zu verbinden, benötigen Sie nur die Berechtigung `manage_keys`. Die Suche in Schritt 1, die kostenlose Prüfung, der Status und die anderen `account`-Befehle benötigen zusätzlich `view`. Der Alias benötigt `manage`, der virtuelle Schlüssel `manage` und `use`. [Speichern Sie zuerst eine Anmeldung](/de/guide/gateway/cli#saved-login).
 
 1. Suchen Sie den Dienst und lesen Sie die unter `Policy` angegebene Seite:
 
@@ -61,18 +61,20 @@ Sie benötigen die Berechtigung `manage_keys`, um ein Konto zu verbinden, sowie 
 
 5. [Verbinden Sie einen Coding-Agenten](/de/guide/gateway/applications#coding-agents) mit dem Alias oder [stellen Sie einen virtuellen Schlüssel aus](/de/guide/gateway/virtual-keys). Stellen Sie den Schlüssel selbst aus: Ein Schlüssel, den eine andere Person für Sie ausgestellt hat, kann Ihre Konten nicht nutzen.
 
-Öffnen Sie in der Konsole **Accounts** und wählen Sie **+ Connect account**. Das Formular bietet die Abonnements an. Verwenden Sie für andere Dienste und für eine Route zu einem Pool die CLI.
+Öffnen Sie in der Konsole **Accounts** und wählen Sie **+ Connect account**. Das Formular bietet die Abonnements an. Verwenden Sie für andere Dienste die CLI. Um einen Alias an den Pool zu binden, wählen Sie im [Aliasformular](/de/guide/gateway/routing#bind) unter **Route to** die Option **Account pool**.
 
 ### Ergebnis der Prüfung {#result}
 
-| Ergebnis     | Bedeutung                                                                                                                                    |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `connected`  | Der Anbieter hat den Schlüssel akzeptiert.                                                                                                   |
-| `unverified` | Der Schlüssel ist gespeichert, aber es ist noch nicht erkennbar, ob der Anbieter ihn akzeptiert. Sehen Sie später mit `account status` nach. |
-| `rejected`   | Der Schlüssel ist gespeichert, aber der Anbieter hat ihn abgelehnt. [Ersetzen Sie den Schlüssel](#manage).                                   |
-| `failed`     | Das Gateway hat nichts gespeichert. Die Ausgabe nennt den Grund.                                                                             |
+| Ergebnis     | Bedeutung                                                                                                                                                                                                                                       |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `connected`  | Der Anbieter hat den Schlüssel akzeptiert.                                                                                                                                                                                                      |
+| `unverified` | Der Schlüssel ist gespeichert, aber es ist noch nicht erkennbar, ob der Anbieter ihn akzeptiert. Sehen Sie später mit `account status` nach. Ohne die Berechtigung `view` kann der Befehl den Schlüssel nicht prüfen und zeigt dieses Ergebnis. |
+| `rejected`   | Der Schlüssel ist gespeichert, aber der Anbieter hat ihn abgelehnt. [Ersetzen Sie den Schlüssel](#manage).                                                                                                                                      |
+| `failed`     | Das Gateway hat nichts gespeichert. Die Ausgabe nennt den Grund.                                                                                                                                                                                |
 
-`--test` sendet eine kurze echte Anfrage mit dem Konto. Das kann Kosten verursachen. Wählen Sie das Modell mit `--test-model`.
+`--test` sendet eine kurze echte Anfrage mit dem Konto. Das kann Kosten verursachen und erfordert die Berechtigungen `view`, `manage` und `use`. Wählen Sie das Modell mit `--test-model`. Lehnt der Anbieter den Schlüssel ab, ist das Ergebnis `rejected` und der nächste Schritt `reconnect`.
+
+Die Ausgabe nennt auch die nächsten Schritte. `add_models` bedeutet, dass das Gateway kein Modell des Kontos kennt. Erlaubt der Anbieter `/v1/models`, bietet dieser Schritt `model.sync` an. Fügen Sie bei einem anderen Anbieter jedes Modell mit seinem Preis über [`model.set`](/de/guide/gateway/providers#models) hinzu.
 
 ### Möglichkeiten, den Schlüssel zu übergeben {#key-input}
 
@@ -141,9 +143,11 @@ printf '%s\n' '{
 
 Eine bestehende [Sitzung](/de/guide/gateway/routing#sessions) bleibt bei ihrem Konto, solange dieses antworten kann. [Fallback](/de/guide/gateway/routing#fallback) und [gesperrte Schlüssel](/de/guide/gateway/routing#blocked-keys) funktionieren wie bei anderen Routen. Alle API-Formate eines Kontos teilen sich dessen Kontingent und dessen Sperre.
 
+Ein Konto kann mehrere Anbieter haben, einen für jede Basis-URL des Dienstes. Das Gateway verwendet den ersten Anbieter, der das Modell anbietet, den der virtuelle Schlüssel und die Limits erlauben und der fehlerfrei arbeitet. Nach einem Fehler dieses Anbieters kann der nächste Anbieter desselben Kontos die Anfrage beantworten.
+
 Eine Route mit `Pool` kann auch `Model`, `Priority`, `TimeoutSeconds`, `Context`, `Features` und Preise haben. Sie kann `Provider`, `Key`, `Weight`, `KeyPriority`, `Region`, `Version` und `RetentionDays` nicht haben. Ein Alias mit `LocalOnly` kann keinen Pool verwenden.
 
-Ein Alias kann die Pools mehrerer Personen enthalten. Jede Person erreicht nur den eigenen Pool. Nur der Inhaber kann einen Pool erstellen oder ändern. Ein Administrator kann ihn löschen.
+Ein Alias kann die Pools mehrerer Personen enthalten. Jede Person erreicht nur den eigenen Pool. Nur der Inhaber kann einen Pool erstellen oder ändern. Ein Administrator kann ihn löschen. Wenn Sie [eine Sicherung wiederherstellen](/de/guide/gateway/backup-upgrade#restore), bleiben die Pools anderer Personen in ihrem aktuellen Zustand.
 
 ## Tarif und Nutzung ansehen {#usage}
 
@@ -186,6 +190,21 @@ printf '%s\n' '{
 - `--key-expires` speichert das Ablaufdatum des Anbieterschlüssels für eine Warnmeldung.
 
 Der Wert zu Listenpreisen ist keine Forderung des Anbieters. Ein Tarif ohne Listenpreis, zum Beispiel Kimi Code, zeigt keinen Wert an, bis Sie die Preise mit `model.set` festlegen.
+
+### Daten mit einem Programm lesen {#data}
+
+`account.usage` liefert dieselben Daten als JSON. Beim Konto oder Pool einer anderen Person sind `Details` und `DepletedAt` `null`.
+
+```bash
+delino-gateway rpc account.usage --json
+```
+
+| Feld                     | Bedeutung                                                                                                                                                                                                                                                 |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Details.ListValueUSD`   | Wert Ihrer Nutzung zu Listenpreisen seit `Details.Since`. Vom Anbieter gemeldete Kosten sind nicht enthalten. Der Wert ist `null`, wenn keine der Anfragen einen Listenpreis hatte.                                                                       |
+| `Details.Ratio`          | `ListValueUSD` geteilt durch die Gebühr.                                                                                                                                                                                                                  |
+| `Details.ModelListAt`    | Zeitpunkt, zu dem ein Anbieter zuletzt seine Modelle für den aktuellen Schlüssel aufgelistet hat. Der Wert ist `null`, wenn es für diesen Schlüssel noch keine Liste gab.                                                                                 |
+| `DepletedAt` eines Pools | Zeitpunkt, zu dem kein Konto mehr ein verfügbares Kontingent hat, wenn Sie im gleichen Tempo weitermachen. Der Wert ist `null`, wenn vorher ein Nutzungsfenster zurückgesetzt wird oder ein gesperrtes Konto wieder verfügbar ist oder wenn Daten fehlen. |
 
 ## Warnmeldung erhalten {#alerts}
 

@@ -33,7 +33,7 @@ A pool can also contain an account that pays for each token, for example `openai
 
 ## Connect an account {#connect}
 
-You need the `manage_keys` permission to connect an account, and the `manage` and `use` permissions for the alias and the virtual key. [Save a login](/guide/gateway/cli#saved-login) first.
+To connect an account, you need only the `manage_keys` permission. The search in step 1, the free check, the status and the other `account` commands also need `view`. The alias needs `manage`, and the virtual key needs `manage` and `use`. [Save a login](/guide/gateway/cli#saved-login) first.
 
 1. Find the service, and read the page in `Policy`:
 
@@ -61,18 +61,20 @@ You need the `manage_keys` permission to connect an account, and the `manage` an
 
 5. [Connect a coding agent](/guide/gateway/applications#coding-agents) to the alias, or [issue a virtual key](/guide/gateway/virtual-keys). Issue the key yourself: a key that another person issued for you cannot use your accounts.
 
-In the console, open **Accounts**, and select **+ Connect account**. The form offers the subscriptions. For other services and for a route to a pool, use the CLI.
+In the console, open **Accounts**, and select **+ Connect account**. The form offers the subscriptions. For other services, use the CLI. To bind an alias to the pool, select **Account pool** in **Route to** of the [alias form](/guide/gateway/routing#bind).
 
 ### Result of the check {#result}
 
-| Result       | Meaning                                                                                               |
-| ------------ | ----------------------------------------------------------------------------------------------------- |
-| `connected`  | The provider accepted the key.                                                                        |
-| `unverified` | The key is saved, but nothing shows yet that the provider accepts it. Look at `account status` later. |
-| `rejected`   | The key is saved, but the provider refused it. [Replace the key](#manage).                            |
-| `failed`     | The gateway saved nothing. The output shows the reason.                                               |
+| Result       | Meaning                                                                                                                                                                                      |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `connected`  | The provider accepted the key.                                                                                                                                                               |
+| `unverified` | The key is saved, but nothing shows yet that the provider accepts it. Look at `account status` later. Without the `view` permission, the command cannot check the key and shows this result. |
+| `rejected`   | The key is saved, but the provider refused it. [Replace the key](#manage).                                                                                                                   |
+| `failed`     | The gateway saved nothing. The output shows the reason.                                                                                                                                      |
 
-`--test` sends one short real request with the account. This can cost money. Select the model with `--test-model`.
+`--test` sends one short real request with the account. This can cost money, and needs the permissions `view`, `manage` and `use`. Select the model with `--test-model`. If the provider refuses the key, the result is `rejected`, and the next step is `reconnect`.
+
+The output also lists the next steps. `add_models` means that the gateway knows no model of the account. If the provider permits `/v1/models`, this step offers `model.sync`. For another provider, add each model with its price with [`model.set`](/guide/gateway/providers#models).
 
 ### Ways to supply the key {#key-input}
 
@@ -141,9 +143,11 @@ printf '%s\n' '{
 
 An existing [session](/guide/gateway/routing#sessions) stays on its account while the account can answer. [Fallback](/guide/gateway/routing#fallback) and [blocked keys](/guide/gateway/routing#blocked-keys) work as for other routes. All API formats of an account share its quota and its block.
 
+An account can have several providers, one for each base URL of the service. The gateway uses the first provider that has the model, that the virtual key and the limits permit, and that is healthy. After a failure of this provider, the next provider of the same account can answer the request.
+
 A route with `Pool` can also have `Model`, `Priority`, `TimeoutSeconds`, `Context`, `Features` and prices. It cannot have `Provider`, `Key`, `Weight`, `KeyPriority`, `Region`, `Version` or `RetentionDays`. An alias with `LocalOnly` cannot use a pool.
 
-One alias can contain pools of several people. Each person reaches only the own pool. Only the owner can create or change a pool. An admin can delete it.
+One alias can contain pools of several people. Each person reaches only the own pool. Only the owner can create or change a pool. An admin can delete it. When you [restore a backup](/guide/gateway/backup-upgrade#restore), the pools of other people stay as they are now.
 
 ## See the plan and the use {#usage}
 
@@ -186,6 +190,21 @@ printf '%s\n' '{
 - `--key-expires` saves the end date of the provider key, for an alert.
 
 The value at list prices is not a charge of the provider. A plan without a list price, for example Kimi Code, shows no value until you set the prices with `model.set`.
+
+### Read the data with a program {#data}
+
+`account.usage` returns the same data as JSON. For the account or the pool of another person, `Details` and `DepletedAt` are `null`.
+
+```bash
+delino-gateway rpc account.usage --json
+```
+
+| Field                  | Meaning                                                                                                                                                                            |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Details.ListValueUSD` | Value of your use at list prices since `Details.Since`. It does not include charges that the provider reports. It is `null` if none of the requests had a list price.              |
+| `Details.Ratio`        | `ListValueUSD` divided by the fee.                                                                                                                                                 |
+| `Details.ModelListAt`  | Last time that a provider listed its models for the current key. It is `null` if there was no list for this key yet.                                                               |
+| `DepletedAt` of a pool | Time when no account has allowance, if you continue at the same rate. It is `null` if a usage window resets or a blocked account recovers before this time, or if data is missing. |
 
 ## Get an alert {#alerts}
 

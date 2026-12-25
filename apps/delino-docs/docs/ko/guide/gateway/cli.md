@@ -60,19 +60,19 @@
 
 ## 환경 변수
 
-| 변수                            | 설명                                                                                           |
-| ------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `DELINO_GATEWAY_URL`            | `login`과 `rpc`에 사용할 게이트웨이 주소입니다.                                                |
-| `DELINO_GATEWAY_TOKEN`          | `rpc`에 사용할 개인 세션 또는 서비스 계정의 토큰입니다.                                        |
-| `DELINO_GATEWAY_WORKSPACE`      | `rpc`에 사용할 워크스페이스 ID입니다.                                                          |
-| `DELINO_GATEWAY_PASSWORD`       | `bootstrap`과 `login`에 사용할 비밀번호입니다. 설정하지 않으면 파이프로 비밀번호를 전달하세요. |
-| `DELINO_GATEWAY_KEY`            | `setup`에 사용할 가상 키입니다.                                                                |
-| `DELINO_GATEWAY_PROVIDER_KEY`   | `account connect`와 `account reconnect`에 사용할 제공업체 키입니다.                            |
-| `DELINO_GATEWAY_CLOUD_TOKEN`    | `cloud` 명령어에 사용할 액세스 토큰입니다.                                                     |
-| `DELINO_GATEWAY_LOGTO_ENDPOINT` | `cloud login`에 사용할 로그인 엔드포인트입니다.                                                |
-| `DELINO_GATEWAY_LOGTO_APP_ID`   | `cloud login`에 사용할 애플리케이션 ID입니다.                                                  |
-| `DELINO_GATEWAY_LOGIN_STORE`    | `keychain`(기본값) 또는 `file`입니다. [로그인 정보](#saved-login)를 저장할 위치입니다.         |
-| `NO_COLOR`                      | 값을 지정하면 오류 메시지의 색상 표시가 꺼집니다.                                              |
+| 변수                            | 설명                                                                                                                                 |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `DELINO_GATEWAY_URL`            | `login`과 `rpc`에 사용할 게이트웨이 주소입니다.                                                                                      |
+| `DELINO_GATEWAY_TOKEN`          | `rpc`와 `actions`에 사용할 개인 세션 또는 서비스 계정의 토큰입니다. 설정하지 않으면 [저장된 로그인 정보](#saved-login)를 사용합니다. |
+| `DELINO_GATEWAY_WORKSPACE`      | `rpc`에 사용할 워크스페이스 ID입니다.                                                                                                |
+| `DELINO_GATEWAY_PASSWORD`       | `bootstrap`과 `login`에 사용할 비밀번호입니다. 설정하지 않으면 파이프로 비밀번호를 전달하세요.                                       |
+| `DELINO_GATEWAY_KEY`            | `setup`에 사용할 가상 키입니다.                                                                                                      |
+| `DELINO_GATEWAY_PROVIDER_KEY`   | `account connect`와 `account reconnect`에 사용할 제공업체 키입니다.                                                                  |
+| `DELINO_GATEWAY_CLOUD_TOKEN`    | `cloud` 명령어에 사용할 액세스 토큰입니다.                                                                                           |
+| `DELINO_GATEWAY_LOGTO_ENDPOINT` | `cloud login`에 사용할 로그인 엔드포인트입니다.                                                                                      |
+| `DELINO_GATEWAY_LOGTO_APP_ID`   | `cloud login`에 사용할 애플리케이션 ID입니다.                                                                                        |
+| `DELINO_GATEWAY_LOGIN_STORE`    | `keychain`(기본값) 또는 `file`입니다. [로그인 정보](#saved-login)를 저장할 위치입니다.                                               |
+| `NO_COLOR`                      | 값을 지정하면 오류 메시지의 색상 표시가 꺼집니다.                                                                                    |
 
 명령어는 터미널에서 비밀번호 입력을 요청하지 않습니다. `--save`를 지정한 경우에만 로그인 정보를 저장합니다.
 
@@ -131,7 +131,7 @@ unset password session
 
 **권한** 열에는 워크스페이스에서 필요한 [권한](/ko/guide/gateway/access#roles)이 표시됩니다.
 
-게이트웨이는 자체 작업을 직접 설명합니다. 첫 번째 명령어는 모든 작업을 권한과 함께 표시하고, 두 번째 명령어는 작업 하나의 입력 스키마와 예시를 표시합니다.
+게이트웨이는 자체 작업을 직접 설명합니다. 두 명령어 모두 [저장된 로그인 정보](#saved-login) 또는 `DELINO_GATEWAY_TOKEN`을 사용합니다. 첫 번째 명령어는 모든 작업을 권한과 함께 표시하고, 두 번째 명령어는 작업 하나의 입력 스키마와 예시를 표시합니다.
 
 ```bash
 delino-gateway actions

@@ -4,12 +4,12 @@ Un alias es el nombre del modelo que envían las aplicaciones. Sus rutas indican
 
 Para modificar los alias, necesitas el permiso `manage` en el espacio de trabajo.
 
-## Vincular un alias
+## Vincular un alias {#bind}
 
 En la consola:
 
 1. Abre **Alias** y selecciona **Vincular alias**.
-2. Introduce el **Nombre del alias** y los valores de la primera ruta.
+2. Introduce el **Nombre del alias** y los valores de la primera ruta. Para usar un [grupo de tus propias cuentas](/es/guide/gateway/account-pools), selecciona **Account pool** en **Route to** e introduce el nombre del grupo.
 3. Para añadir otra ruta, selecciona **+ Añadir ruta de respaldo**. Usa **Subir** y **Bajar** para cambiar el orden.
 4. Selecciona **Vincular alias**.
 
@@ -41,7 +41,7 @@ printf '%s\n' '{
 }' | delino-gateway rpc alias.set --input -
 ```
 
-`alias.set` sustituye el alias completo. El formulario de la consola solo muestra una parte de la configuración y conserva los ajustes que no muestra. No puede guardar un alias que tenga una ruta hacia un grupo: para ese alias, usa la CLI.
+`alias.set` sustituye el alias completo. El formulario de la consola solo muestra una parte de la configuración y conserva los ajustes que no muestra. Si cambias una ruta de un proveedor a un grupo, el formulario elimina los ajustes que una ruta hacia un grupo [no puede tener](/es/guide/gateway/account-pools#pool).
 
 En las rutas de Gemini, el nombre del alias forma parte de la URL. Usa únicamente letras, dígitos, `.`, `_` y `-` en estos nombres.
 

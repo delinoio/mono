@@ -60,19 +60,19 @@ O endereço deve usar HTTPS. HTTP funciona apenas com um endereço IP de loopbac
 
 ## Variáveis de ambiente
 
-| Variável                        | Significado                                                                                      |
-| ------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `DELINO_GATEWAY_URL`            | Endereço do gateway para `login` e `rpc`.                                                        |
-| `DELINO_GATEWAY_TOKEN`          | Token de uma sessão pessoal ou de uma conta de serviço para `rpc`.                               |
-| `DELINO_GATEWAY_WORKSPACE`      | ID do espaço de trabalho para `rpc`.                                                             |
-| `DELINO_GATEWAY_PASSWORD`       | Senha para `bootstrap` e `login`. Se a variável não estiver definida, envie a senha por um pipe. |
-| `DELINO_GATEWAY_KEY`            | Chave virtual para `setup`.                                                                      |
-| `DELINO_GATEWAY_PROVIDER_KEY`   | Chave do provedor para `account connect` e `account reconnect`.                                  |
-| `DELINO_GATEWAY_CLOUD_TOKEN`    | Token de acesso para os comandos `cloud`.                                                        |
-| `DELINO_GATEWAY_LOGTO_ENDPOINT` | Endpoint de login para `cloud login`.                                                            |
-| `DELINO_GATEWAY_LOGTO_APP_ID`   | ID do aplicativo para `cloud login`.                                                             |
-| `DELINO_GATEWAY_LOGIN_STORE`    | `keychain` (padrão) ou `file`. Local de armazenamento de um [login salvo](#saved-login).         |
-| `NO_COLOR`                      | Qualquer valor desativa as cores nas mensagens de erro.                                          |
+| Variável                        | Significado                                                                                                                             |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `DELINO_GATEWAY_URL`            | Endereço do gateway para `login` e `rpc`.                                                                                               |
+| `DELINO_GATEWAY_TOKEN`          | Token de uma sessão pessoal ou de uma conta de serviço para `rpc` e `actions`. Sem ele, os comandos usam o [login salvo](#saved-login). |
+| `DELINO_GATEWAY_WORKSPACE`      | ID do espaço de trabalho para `rpc`.                                                                                                    |
+| `DELINO_GATEWAY_PASSWORD`       | Senha para `bootstrap` e `login`. Se a variável não estiver definida, envie a senha por um pipe.                                        |
+| `DELINO_GATEWAY_KEY`            | Chave virtual para `setup`.                                                                                                             |
+| `DELINO_GATEWAY_PROVIDER_KEY`   | Chave do provedor para `account connect` e `account reconnect`.                                                                         |
+| `DELINO_GATEWAY_CLOUD_TOKEN`    | Token de acesso para os comandos `cloud`.                                                                                               |
+| `DELINO_GATEWAY_LOGTO_ENDPOINT` | Endpoint de login para `cloud login`.                                                                                                   |
+| `DELINO_GATEWAY_LOGTO_APP_ID`   | ID do aplicativo para `cloud login`.                                                                                                    |
+| `DELINO_GATEWAY_LOGIN_STORE`    | `keychain` (padrão) ou `file`. Local de armazenamento de um [login salvo](#saved-login).                                                |
+| `NO_COLOR`                      | Qualquer valor desativa as cores nas mensagens de erro.                                                                                 |
 
 O comando nunca solicita uma senha no terminal. Ele só armazena o login com `--save`.
 
@@ -131,7 +131,7 @@ Envie os campos como um único objeto JSON. Os nomes dos campos começam com let
 
 A coluna **Permissão** indica a [permissão](/pt-BR/guide/gateway/access#roles) necessária no espaço de trabalho.
 
-O próprio gateway descreve suas ações. O primeiro comando lista todas as ações com a permissão, e o segundo mostra o esquema de entrada e um exemplo de uma ação:
+O próprio gateway descreve suas ações. Os dois comandos usam o seu [login salvo](#saved-login) ou `DELINO_GATEWAY_TOKEN`. O primeiro comando lista todas as ações com a permissão, e o segundo mostra o esquema de entrada e um exemplo de uma ação:
 
 ```bash
 delino-gateway actions

@@ -118,7 +118,7 @@ El comando solo cambia los ajustes de tu usuario y conserva los demás ajustes y
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
 | `--model <alias>`    | Alias para todo el trabajo del cliente, incluido el que hace en segundo plano.                                                                  |
 | `--context <tokens>` | Tamaño del contexto del alias. Sin esta opción, el cliente usa su propio valor para un modelo desconocido. Claude Code usa un millón de tokens. |
-| `--issue-key`        | Emite una clave virtual con tu inicio de sesión. Si repites el comando, conserva la clave emitida.                                              |
+| `--issue-key`        | Emite una clave virtual con tu inicio de sesión. Si repites el comando, conserva la clave emitida. Necesita los permisos `manage` y `use`.      |
 | `--cloud`            | Usa [Gateway Cloud](/es/guide/gateway/cloud) y su inicio de sesión.                                                                             |
 | `--url <url>`        | Dirección de la puerta de enlace. Con `--issue-key`, el valor predeterminado es el servidor de tu inicio de sesión guardado.                    |
 | `--dry-run`          | Muestra los cambios. El comando no escribe ningún archivo ni emite ninguna clave.                                                               |

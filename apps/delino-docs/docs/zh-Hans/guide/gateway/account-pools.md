@@ -33,7 +33,7 @@ Z.AI 的 GLM Coding Plan 以及阿里云的 Coding Plan 和 Token Plan 没有预
 
 ## 连接账号 {#connect}
 
-连接账号需要 `manage_keys` 权限，创建别名和虚拟密钥需要 `manage` 和 `use` 权限。请先[保存登录信息](/zh-Hans/guide/gateway/cli#saved-login)。
+连接账号只需要 `manage_keys` 权限。第 1 步的搜索、免费检查、状态显示以及其他 `account` 命令还需要 `view` 权限。别名需要 `manage` 权限，虚拟密钥需要 `manage` 和 `use` 权限。请先[保存登录信息](/zh-Hans/guide/gateway/cli#saved-login)。
 
 1. 查找服务，并阅读 `Policy` 中的页面：
 
@@ -61,18 +61,20 @@ Z.AI 的 GLM Coding Plan 以及阿里云的 Coding Plan 和 Token Plan 没有预
 
 5. 将[编码智能体连接](/zh-Hans/guide/gateway/applications#coding-agents)到该别名，或[签发虚拟密钥](/zh-Hans/guide/gateway/virtual-keys)。请自己签发密钥：他人为你签发的密钥无法使用你的账号。
 
-在控制台中，打开 **Accounts**，然后选择 **+ Connect account**。表单中只提供订阅服务。对于其他服务以及指向账号池的路由，请使用 CLI。
+在控制台中，打开 **Accounts**，然后选择 **+ Connect account**。表单中只提供订阅服务。对于其他服务，请使用 CLI。要将别名绑定到账号池，请在[别名表单](/zh-Hans/guide/gateway/routing#bind)的 **Route to** 中选择 **Account pool**。
 
 ### 检查结果 {#result}
 
-| 结果         | 含义                                                                  |
-| ------------ | --------------------------------------------------------------------- |
-| `connected`  | 提供商已接受密钥。                                                    |
-| `unverified` | 密钥已保存，但尚无法确认提供商是否接受。请稍后查看 `account status`。 |
-| `rejected`   | 密钥已保存，但提供商拒绝了该密钥。请[更换密钥](#manage)。             |
-| `failed`     | 网关未保存任何内容。输出中会显示原因。                                |
+| 结果         | 含义                                                                                                                            |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| `connected`  | 提供商已接受密钥。                                                                                                              |
+| `unverified` | 密钥已保存，但尚无法确认提供商是否接受。请稍后查看 `account status`。如果没有 `view` 权限，命令无法检查密钥，因此会显示此结果。 |
+| `rejected`   | 密钥已保存，但提供商拒绝了该密钥。请[更换密钥](#manage)。                                                                       |
+| `failed`     | 网关未保存任何内容。输出中会显示原因。                                                                                          |
 
-`--test` 会使用该账号发送一个简短的真实请求，可能会产生费用。可使用 `--test-model` 选择模型。
+`--test` 会使用该账号发送一个简短的真实请求，可能会产生费用，并且需要 `view`、`manage` 和 `use` 权限。可使用 `--test-model` 选择模型。如果提供商拒绝该密钥，结果为 `rejected`，后续步骤为 `reconnect`。
+
+输出还会列出后续步骤。`add_models` 表示网关不知道该账号有任何模型。如果提供商允许 `/v1/models`，该步骤会提供 `model.sync`。对于其他提供商，请使用 [`model.set`](/zh-Hans/guide/gateway/providers#models) 添加每个模型及其价格。
 
 ### 提供密钥的方式 {#key-input}
 
@@ -141,9 +143,11 @@ printf '%s\n' '{
 
 只要账号仍能响应，现有[会话](/zh-Hans/guide/gateway/routing#sessions)就会一直使用该账号。[故障回退](/zh-Hans/guide/gateway/routing#fallback)和[被阻止的密钥](/zh-Hans/guide/gateway/routing#blocked-keys)与其他路由的处理方式相同。一个账号的所有 API 格式共用其配额和阻止状态。
 
+一个账号可以有多个提供商，服务的每个基础 URL 对应一个。网关会使用第一个提供该模型、被虚拟密钥和限制允许且状态正常的提供商。如果该提供商发生故障，同一账号的下一个提供商可以响应该请求。
+
 带有 `Pool` 的路由还可以设置 `Model`、`Priority`、`TimeoutSeconds`、`Context`、`Features` 和价格，但不能设置 `Provider`、`Key`、`Weight`、`KeyPriority`、`Region`、`Version` 或 `RetentionDays`。设置了 `LocalOnly` 的别名不能使用账号池。
 
-一个别名可以包含多个人的账号池，每个人只能使用自己的账号池。只有所有者可以创建或更改账号池。管理员可以删除账号池。
+一个别名可以包含多个人的账号池，每个人只能使用自己的账号池。只有所有者可以创建或更改账号池。管理员可以删除账号池。当你[恢复备份](/zh-Hans/guide/gateway/backup-upgrade#restore)时，其他人的账号池会保持当前状态。
 
 ## 查看套餐和用量 {#usage}
 
@@ -186,6 +190,21 @@ printf '%s\n' '{
 - `--key-expires` 保存提供商密钥的到期日期，用于告警。
 
 按标价计算的金额并非提供商收取的费用。对于没有标价的套餐（例如 Kimi Code），在你使用 `model.set` 设置价格之前不会显示金额。
+
+### 通过程序读取数据 {#data}
+
+`account.usage` 以 JSON 形式返回相同的数据。对于其他人的账号或账号池，`Details` 和 `DepletedAt` 为 `null`。
+
+```bash
+delino-gateway rpc account.usage --json
+```
+
+| 字段                   | 含义                                                                                                                          |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `Details.ListValueUSD` | 自 `Details.Since` 以来的用量按标价计算的金额。不包括提供商报告的费用。如果没有任何请求有标价，则为 `null`。                  |
+| `Details.Ratio`        | `ListValueUSD` 除以套餐费用。                                                                                                 |
+| `Details.ModelListAt`  | 提供商最近一次针对当前密钥返回模型列表的时间。如果该密钥尚未获得过列表，则为 `null`。                                         |
+| 账号池的 `DepletedAt`  | 如果你继续以相同速度使用，所有账号的额度都用尽的时间。如果在此之前用量窗口重置或被阻止的账号恢复，或者缺少数据，则为 `null`。 |
 
 ## 接收告警 {#alerts}
 

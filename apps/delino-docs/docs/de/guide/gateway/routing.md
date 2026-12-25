@@ -4,12 +4,12 @@ Ein Alias ist der Modellname, den Anwendungen senden. Seine Routen geben dem Gat
 
 Um Aliase zu ändern, benötigen Sie im Arbeitsbereich die Berechtigung `manage`.
 
-## Einen Alias binden
+## Einen Alias binden {#bind}
 
 In der Konsole:
 
 1. Öffnen Sie **Aliase** und wählen Sie **Alias binden**.
-2. Geben Sie den **Aliasnamen** und die Werte für die erste Route ein.
+2. Geben Sie den **Aliasnamen** und die Werte für die erste Route ein. Um einen [Pool aus eigenen Konten](/de/guide/gateway/account-pools) zu verwenden, wählen Sie unter **Route to** die Option **Account pool** und geben Sie den Namen des Pools ein.
 3. Um eine weitere Route hinzuzufügen, wählen Sie **+ Ausweichroute hinzufügen**. Mit **Nach oben** und **Nach unten** ändern Sie die Reihenfolge.
 4. Wählen Sie **Alias binden**.
 
@@ -41,7 +41,7 @@ printf '%s\n' '{
 }' | delino-gateway rpc alias.set --input -
 ```
 
-`alias.set` ersetzt den gesamten Alias. Das Formular in der Konsole zeigt nur einen Teil der Einstellungen an und behält die nicht angezeigten Einstellungen bei. Einen Alias mit einer Route zu einem Pool kann es nicht speichern. Verwenden Sie dafür die CLI.
+`alias.set` ersetzt den gesamten Alias. Das Formular in der Konsole zeigt nur einen Teil der Einstellungen an und behält die nicht angezeigten Einstellungen bei. Wenn Sie eine Route von einem Anbieter auf einen Pool umstellen, entfernt das Formular die Einstellungen, die eine Route zu einem Pool [nicht haben kann](/de/guide/gateway/account-pools#pool).
 
 Bei den Gemini-Pfaden ist der Aliasname Teil der URL. Verwenden Sie in einem solchen Namen nur Buchstaben, Ziffern, `.`, `_` und `-`.
 

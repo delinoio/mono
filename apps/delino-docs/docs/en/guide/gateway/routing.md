@@ -4,12 +4,12 @@ An alias is the model name that applications send. Its routes tell the gateway w
 
 To change aliases, you need the `manage` permission in the workspace.
 
-## Bind an alias
+## Bind an alias {#bind}
 
 In the console:
 
 1. Open **Aliases**, and select **Bind alias**.
-2. Enter the **Alias name**, and the values of the first route.
+2. Enter the **Alias name**, and the values of the first route. To use a [pool of your own accounts](/guide/gateway/account-pools), select **Account pool** in **Route to**, and enter the name of the pool.
 3. To add another route, select **+ Add fallback route**. Use **Move up** and **Move down** to change the order.
 4. Select **Bind alias**.
 
@@ -41,7 +41,7 @@ printf '%s\n' '{
 }' | delino-gateway rpc alias.set --input -
 ```
 
-`alias.set` replaces the complete alias. The console form shows only a part of the settings, and keeps the settings that it does not show. It cannot save an alias with a route to a pool: use the CLI for such an alias.
+`alias.set` replaces the complete alias. The console form shows only a part of the settings, and keeps the settings that it does not show. If you change a route from a provider to a pool, the form removes the settings that a route to a pool [cannot have](/guide/gateway/account-pools#pool).
 
 For the Gemini paths, the alias name is part of the URL. Use only letters, digits, `.`, `_` and `-` in such a name.
 

@@ -119,7 +119,7 @@ Le fichier `service.json` contient le jeton. Transférez la valeur de `Token` da
 
 - Si le programme dispose de son propre compte utilisateur sur un ordinateur, il peut à la place [enregistrer le jeton](/fr/guide/gateway/cli#saved-login) avec `delino-gateway cloud login --token --save`.
 - `Scope` est l’ID d’une équipe ou d’un espace de travail. Le champ `ExpiresAt` est facultatif et permet de fixer une date d’expiration dans un délai maximal de 365 jours.
-- `Permissions` peut contenir `view`, `use`, `manage` et `manage_keys`. Un programme qui connecte des comptes ou modifie des pools a besoin de `manage_keys`.
+- `Permissions` peut contenir `view`, `use`, `manage` et `manage_keys`. Un programme qui connecte des comptes ou modifie des pools a besoin de `manage_keys`. Pour vérifier un nouveau compte et afficher son état, il a aussi besoin de `view`. Pour créer une clé virtuelle, il a besoin de `manage` et `use`.
 - Le jeton fonctionne avec `cloud rpc`, ainsi qu’avec les commandes `account`, `setup` et `mcp` et leur option `--cloud`. Il ne permet pas d’exécuter des inférences, de modifier les installations hybrides ni de créer des équipes, des espaces de travail ou d’autres jetons de service.
 - `identity.list` affiche les comptes de service actifs dans `Services`. Pour en révoquer un, utilisez `service.revoke` avec son `ID`. Les clés virtuelles que le compte a créées pour lui-même cessent de fonctionner au même moment.
 

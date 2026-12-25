@@ -60,19 +60,19 @@
 
 ## 環境変数
 
-| 変数                            | 説明                                                                                              |
-| ------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `DELINO_GATEWAY_URL`            | `login` と `rpc` で使用するゲートウェイのアドレス。                                               |
-| `DELINO_GATEWAY_TOKEN`          | `rpc` で使用する個人セッションまたはサービスアカウントのトークン。                                |
-| `DELINO_GATEWAY_WORKSPACE`      | `rpc` で使用するワークスペース ID。                                                               |
-| `DELINO_GATEWAY_PASSWORD`       | `bootstrap` と `login` で使用するパスワード。未設定の場合は、パイプでパスワードを渡してください。 |
-| `DELINO_GATEWAY_KEY`            | `setup` で使用する仮想キー。                                                                      |
-| `DELINO_GATEWAY_PROVIDER_KEY`   | `account connect` と `account reconnect` で使用するプロバイダーキー。                             |
-| `DELINO_GATEWAY_CLOUD_TOKEN`    | `cloud` コマンドで使用するアクセストークン。                                                      |
-| `DELINO_GATEWAY_LOGTO_ENDPOINT` | `cloud login` のサインインエンドポイント。                                                        |
-| `DELINO_GATEWAY_LOGTO_APP_ID`   | `cloud login` のアプリケーション ID。                                                             |
-| `DELINO_GATEWAY_LOGIN_STORE`    | `keychain`（デフォルト）または `file`。[ログイン情報](#saved-login)の保存先。                     |
-| `NO_COLOR`                      | 任意の値を設定すると、エラーの色表示が無効になります。                                            |
+| 変数                            | 説明                                                                                                                                                |
+| ------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DELINO_GATEWAY_URL`            | `login` と `rpc` で使用するゲートウェイのアドレス。                                                                                                 |
+| `DELINO_GATEWAY_TOKEN`          | `rpc` と `actions` で使用する個人セッションまたはサービスアカウントのトークン。設定しない場合は、[保存したログイン情報](#saved-login)を使用します。 |
+| `DELINO_GATEWAY_WORKSPACE`      | `rpc` で使用するワークスペース ID。                                                                                                                 |
+| `DELINO_GATEWAY_PASSWORD`       | `bootstrap` と `login` で使用するパスワード。未設定の場合は、パイプでパスワードを渡してください。                                                   |
+| `DELINO_GATEWAY_KEY`            | `setup` で使用する仮想キー。                                                                                                                        |
+| `DELINO_GATEWAY_PROVIDER_KEY`   | `account connect` と `account reconnect` で使用するプロバイダーキー。                                                                               |
+| `DELINO_GATEWAY_CLOUD_TOKEN`    | `cloud` コマンドで使用するアクセストークン。                                                                                                        |
+| `DELINO_GATEWAY_LOGTO_ENDPOINT` | `cloud login` のサインインエンドポイント。                                                                                                          |
+| `DELINO_GATEWAY_LOGTO_APP_ID`   | `cloud login` のアプリケーション ID。                                                                                                               |
+| `DELINO_GATEWAY_LOGIN_STORE`    | `keychain`（デフォルト）または `file`。[ログイン情報](#saved-login)の保存先。                                                                       |
+| `NO_COLOR`                      | 任意の値を設定すると、エラーの色表示が無効になります。                                                                                              |
 
 コマンドがターミナルでパスワードの入力を求めることはありません。ログイン情報を保存するのは `--save` を指定した場合のみです。
 
@@ -131,7 +131,7 @@ unset password session
 
 **権限**列には、ワークスペースで必要な[権限](/ja/guide/gateway/access#roles)を示します。
 
-ゲートウェイは、自身のアクションの説明を提供します。最初のコマンドは、すべてのアクションを権限とともに表示します。2 番目のコマンドは、1 つのアクションの入力スキーマと例を表示します。
+ゲートウェイは、自身のアクションの説明を提供します。どちらのコマンドも、[保存したログイン情報](#saved-login)または `DELINO_GATEWAY_TOKEN` を使用します。最初のコマンドは、すべてのアクションを権限とともに表示します。2 番目のコマンドは、1 つのアクションの入力スキーマと例を表示します。
 
 ```bash
 delino-gateway actions

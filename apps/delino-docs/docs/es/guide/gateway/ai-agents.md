@@ -86,6 +86,8 @@ El agente necesita tu aprobación antes de hacer algo de esto:
 
 Si el cliente puede mostrar un cuadro de diálogo, te enseña el cambio y te pregunta. Si no puede, el agente recibe una vista previa y un valor de confirmación. El valor es válido una sola vez, durante 10 minutos y únicamente para ese cambio exacto. El agente debe mostrarte antes la vista previa.
 
+Para cambiar una política, el agente usa la herramienta `set_policy`, que te muestra la política nueva y la que sustituye. La herramienta general `run_action` rechaza `policy.set`.
+
 **Advertencia:** Sin un cuadro de diálogo, la puerta de enlace no puede comprobar que el agente te haya preguntado. Usa las solicitudes de permiso de tu cliente para las herramientas que cambian algo.
 
 Estas tareas siempre te corresponden a ti:
@@ -121,9 +123,11 @@ delino-gateway skill
 
 Usa `--undo` para eliminar la habilidad y `--dry-run` para ver antes el archivo. El comando no sustituye otra habilidad con el mismo nombre.
 
+Si el directorio de habilidades del cliente cambió después de la instalación, una instalación nueva se detiene y muestra el archivo anterior. Ejecuta primero `skill install` con `--undo`, que elimina el archivo anterior. Después, vuelve a instalar la habilidad.
+
 ## Usar otro programa {#api}
 
-- `delino-gateway actions --json` devuelve todas las acciones de administración con su permiso, su esquema de entrada y un ejemplo. Otro programa puede llamar a [`action.describe`](/es/guide/gateway/cli#actions). `Destructive` marca una acción que necesita la aprobación de una persona.
+- `delino-gateway actions --json` devuelve todas las acciones de administración con su permiso, su esquema de entrada y un ejemplo. Otro programa puede llamar a [`action.describe`](/es/guide/gateway/cli#actions). `Destructive` marca una acción que necesita la aprobación de una persona. El comando usa tu [inicio de sesión guardado](/es/guide/gateway/cli#saved-login) o `DELINO_GATEWAY_TOKEN`.
 - `GET /llms.txt` en la puerta de enlace es un texto público breve para agentes. No contiene datos sobre tu instalación.
 
 ## Pasos siguientes

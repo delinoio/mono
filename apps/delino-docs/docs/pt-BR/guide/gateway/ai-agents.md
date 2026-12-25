@@ -86,6 +86,8 @@ O agente precisa da sua aprovação antes de fazer qualquer uma destas ações:
 
 Se o cliente puder exibir uma caixa de diálogo, ele mostrará a alteração e perguntará a você. Caso contrário, o agente receberá uma prévia e um valor de confirmação. O valor é válido uma única vez, por 10 minutos e somente para essa alteração exata. O agente deve mostrar a prévia a você primeiro.
 
+Para alterar uma política, o agente usa a ferramenta `set_policy`, que mostra a você a nova política e a que será substituída. A ferramenta geral `run_action` recusa `policy.set`.
+
 **Aviso:** Sem uma caixa de diálogo, o gateway não consegue verificar se o agente perguntou a você. Use as solicitações de permissão do seu cliente para as ferramentas que alteram algo.
 
 Estas tarefas sempre ficam com você:
@@ -121,9 +123,11 @@ delino-gateway skill
 
 Use `--undo` para remover a habilidade e `--dry-run` para ver o arquivo antes. O comando não substitui outra habilidade com o mesmo nome.
 
+Se o diretório de habilidades do cliente mudou depois da instalação, uma nova instalação é interrompida e mostra o arquivo antigo. Primeiro, execute `skill install` com `--undo`, que remove o arquivo antigo. Depois, instale a habilidade novamente.
+
 ## Usar outro programa {#api}
 
-- `delino-gateway actions --json` retorna todas as ações de gerenciamento com a permissão, o esquema de entrada e um exemplo. Outro programa pode chamar [`action.describe`](/pt-BR/guide/gateway/cli#actions). `Destructive` indica uma ação que precisa da aprovação de uma pessoa.
+- `delino-gateway actions --json` retorna todas as ações de gerenciamento com a permissão, o esquema de entrada e um exemplo. Outro programa pode chamar [`action.describe`](/pt-BR/guide/gateway/cli#actions). `Destructive` indica uma ação que precisa da aprovação de uma pessoa. O comando usa o seu [login salvo](/pt-BR/guide/gateway/cli#saved-login) ou `DELINO_GATEWAY_TOKEN`.
 - `GET /llms.txt` no gateway é um texto público curto para agentes. Ele não contém dados sobre a sua instalação.
 
 ## Próximas etapas

@@ -60,19 +60,19 @@ L’adresse doit utiliser HTTPS. HTTP fonctionne uniquement avec une adresse IP 
 
 ## Variables d’environnement
 
-| Variable                        | Signification                                                                                                        |
-| ------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `DELINO_GATEWAY_URL`            | Adresse de la passerelle pour `login` et `rpc`.                                                                      |
-| `DELINO_GATEWAY_TOKEN`          | Jeton d’une session personnelle ou d’un compte de service pour `rpc`.                                                |
-| `DELINO_GATEWAY_WORKSPACE`      | Identifiant de l’espace de travail pour `rpc`.                                                                       |
-| `DELINO_GATEWAY_PASSWORD`       | Mot de passe pour `bootstrap` et `login`. Si la variable n’est pas définie, transmettez le mot de passe par un tube. |
-| `DELINO_GATEWAY_KEY`            | Clé virtuelle pour `setup`.                                                                                          |
-| `DELINO_GATEWAY_PROVIDER_KEY`   | Clé de fournisseur pour `account connect` et `account reconnect`.                                                    |
-| `DELINO_GATEWAY_CLOUD_TOKEN`    | Jeton d’accès pour les commandes `cloud`.                                                                            |
-| `DELINO_GATEWAY_LOGTO_ENDPOINT` | Point de terminaison de connexion pour `cloud login`.                                                                |
-| `DELINO_GATEWAY_LOGTO_APP_ID`   | Identifiant de l’application pour `cloud login`.                                                                     |
-| `DELINO_GATEWAY_LOGIN_STORE`    | `keychain` (par défaut) ou `file`. Emplacement de stockage d’une [connexion enregistrée](#saved-login).              |
-| `NO_COLOR`                      | Toute valeur désactive la coloration des erreurs.                                                                    |
+| Variable                        | Signification                                                                                                                                                  |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DELINO_GATEWAY_URL`            | Adresse de la passerelle pour `login` et `rpc`.                                                                                                                |
+| `DELINO_GATEWAY_TOKEN`          | Jeton d’une session personnelle ou d’un compte de service pour `rpc` et `actions`. Sans lui, ces commandes utilisent la [connexion enregistrée](#saved-login). |
+| `DELINO_GATEWAY_WORKSPACE`      | Identifiant de l’espace de travail pour `rpc`.                                                                                                                 |
+| `DELINO_GATEWAY_PASSWORD`       | Mot de passe pour `bootstrap` et `login`. Si la variable n’est pas définie, transmettez le mot de passe par un tube.                                           |
+| `DELINO_GATEWAY_KEY`            | Clé virtuelle pour `setup`.                                                                                                                                    |
+| `DELINO_GATEWAY_PROVIDER_KEY`   | Clé de fournisseur pour `account connect` et `account reconnect`.                                                                                              |
+| `DELINO_GATEWAY_CLOUD_TOKEN`    | Jeton d’accès pour les commandes `cloud`.                                                                                                                      |
+| `DELINO_GATEWAY_LOGTO_ENDPOINT` | Point de terminaison de connexion pour `cloud login`.                                                                                                          |
+| `DELINO_GATEWAY_LOGTO_APP_ID`   | Identifiant de l’application pour `cloud login`.                                                                                                               |
+| `DELINO_GATEWAY_LOGIN_STORE`    | `keychain` (par défaut) ou `file`. Emplacement de stockage d’une [connexion enregistrée](#saved-login).                                                        |
+| `NO_COLOR`                      | Toute valeur désactive la coloration des erreurs.                                                                                                              |
 
 La commande ne demande jamais de mot de passe dans le terminal. Elle n’enregistre la connexion qu’avec `--save`.
 
@@ -131,7 +131,7 @@ Envoyez les champs dans un seul objet JSON. Les noms des champs commencent par u
 
 La colonne **Autorisation** indique l’[autorisation](/fr/guide/gateway/access#roles) requise dans l’espace de travail.
 
-La passerelle décrit elle-même ses actions. La première commande répertorie toutes les actions avec leur autorisation, et la seconde affiche le schéma d’entrée et un exemple d’une action :
+La passerelle décrit elle-même ses actions. Les deux commandes utilisent votre [connexion enregistrée](#saved-login) ou `DELINO_GATEWAY_TOKEN`. La première commande répertorie toutes les actions avec leur autorisation, et la seconde affiche le schéma d’entrée et un exemple d’une action :
 
 ```bash
 delino-gateway actions

@@ -60,19 +60,19 @@
 
 ## 环境变量
 
-| 变量                            | 含义                                                                |
-| ------------------------------- | ------------------------------------------------------------------- |
-| `DELINO_GATEWAY_URL`            | `login` 和 `rpc` 使用的网关地址。                                   |
-| `DELINO_GATEWAY_TOKEN`          | `rpc` 使用的个人会话或服务账号令牌。                                |
-| `DELINO_GATEWAY_WORKSPACE`      | `rpc` 使用的工作区 ID。                                             |
-| `DELINO_GATEWAY_PASSWORD`       | `bootstrap` 和 `login` 使用的密码。如果未设置，请通过管道传入密码。 |
-| `DELINO_GATEWAY_KEY`            | 用于 `setup` 的虚拟密钥。                                           |
-| `DELINO_GATEWAY_PROVIDER_KEY`   | 用于 `account connect` 和 `account reconnect` 的提供商密钥。        |
-| `DELINO_GATEWAY_CLOUD_TOKEN`    | `cloud` 命令使用的访问令牌。                                        |
-| `DELINO_GATEWAY_LOGTO_ENDPOINT` | `cloud login` 使用的登录端点。                                      |
-| `DELINO_GATEWAY_LOGTO_APP_ID`   | `cloud login` 使用的应用 ID。                                       |
-| `DELINO_GATEWAY_LOGIN_STORE`    | `keychain`（默认值）或 `file`。[登录信息的保存位置](#saved-login)。 |
-| `NO_COLOR`                      | 设置为任意值即可关闭错误信息的彩色显示。                            |
+| 变量                            | 含义                                                                                                  |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `DELINO_GATEWAY_URL`            | `login` 和 `rpc` 使用的网关地址。                                                                     |
+| `DELINO_GATEWAY_TOKEN`          | `rpc` 和 `actions` 使用的个人会话或服务账号令牌。如果未设置，则使用[已保存的登录信息](#saved-login)。 |
+| `DELINO_GATEWAY_WORKSPACE`      | `rpc` 使用的工作区 ID。                                                                               |
+| `DELINO_GATEWAY_PASSWORD`       | `bootstrap` 和 `login` 使用的密码。如果未设置，请通过管道传入密码。                                   |
+| `DELINO_GATEWAY_KEY`            | 用于 `setup` 的虚拟密钥。                                                                             |
+| `DELINO_GATEWAY_PROVIDER_KEY`   | 用于 `account connect` 和 `account reconnect` 的提供商密钥。                                          |
+| `DELINO_GATEWAY_CLOUD_TOKEN`    | `cloud` 命令使用的访问令牌。                                                                          |
+| `DELINO_GATEWAY_LOGTO_ENDPOINT` | `cloud login` 使用的登录端点。                                                                        |
+| `DELINO_GATEWAY_LOGTO_APP_ID`   | `cloud login` 使用的应用 ID。                                                                         |
+| `DELINO_GATEWAY_LOGIN_STORE`    | `keychain`（默认值）或 `file`。[登录信息的保存位置](#saved-login)。                                   |
+| `NO_COLOR`                      | 设置为任意值即可关闭错误信息的彩色显示。                                                              |
 
 命令不会在终端中提示你输入密码。只有使用 `--save` 时才会保存登录信息。
 
@@ -131,7 +131,7 @@ unset password session
 
 **权限**列列出了在工作区中执行操作所需的[权限](/zh-Hans/guide/gateway/access#roles)。
 
-网关会提供自身操作的说明。第一条命令列出所有操作及其权限，第二条命令显示某个操作的输入架构和示例：
+网关会提供自身操作的说明。两条命令都使用[已保存的登录信息](#saved-login)或 `DELINO_GATEWAY_TOKEN`。第一条命令列出所有操作及其权限，第二条命令显示某个操作的输入架构和示例：
 
 ```bash
 delino-gateway actions

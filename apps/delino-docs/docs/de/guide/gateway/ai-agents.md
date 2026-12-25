@@ -86,6 +86,8 @@ Der Agent benötigt Ihre Genehmigung, bevor er Folgendes tut:
 
 Kann der Client einen Dialog anzeigen, zeigt er Ihnen die Änderung und fragt Sie. Andernfalls erhält der Agent eine Vorschau und einen Bestätigungswert. Der Wert gilt einmalig, 10 Minuten lang und nur für genau diese Änderung. Der Agent muss Ihnen zuerst die Vorschau zeigen.
 
+Um eine Richtlinie zu ändern, verwendet der Agent das Werkzeug `set_policy`. Es zeigt Ihnen die neue und die zu ersetzende Richtlinie. Das allgemeine Werkzeug `run_action` lehnt `policy.set` ab.
+
 **Warnung:** Ohne Dialog kann das Gateway nicht prüfen, ob der Agent Sie gefragt hat. Nutzen Sie für Werkzeuge, die etwas ändern, die Berechtigungsabfragen Ihres Clients.
 
 Diese Aufgaben bleiben immer bei Ihnen:
@@ -121,9 +123,11 @@ delino-gateway skill
 
 Verwenden Sie `--undo`, um den Skill zu entfernen, und `--dry-run`, um die Datei vorher anzusehen. Der Befehl ersetzt keinen anderen Skill mit demselben Namen.
 
+Hat sich das Skill-Verzeichnis des Clients nach der Installation geändert, bricht eine neue Installation ab und nennt die alte Datei. Führen Sie zuerst `skill install` mit `--undo` aus, um die alte Datei zu entfernen. Installieren Sie den Skill danach erneut.
+
 ## Anderes Programm verwenden {#api}
 
-- `delino-gateway actions --json` liefert jede Verwaltungsaktion mit ihrer Berechtigung, ihrem Eingabeschema und einem Beispiel. Ein anderes Programm kann [`action.describe`](/de/guide/gateway/cli#actions) aufrufen. `Destructive` kennzeichnet eine Aktion, die die Genehmigung einer Person erfordert.
+- `delino-gateway actions --json` liefert jede Verwaltungsaktion mit ihrer Berechtigung, ihrem Eingabeschema und einem Beispiel. Ein anderes Programm kann [`action.describe`](/de/guide/gateway/cli#actions) aufrufen. `Destructive` kennzeichnet eine Aktion, die die Genehmigung einer Person erfordert. Der Befehl verwendet Ihre [gespeicherte Anmeldung](/de/guide/gateway/cli#saved-login) oder `DELINO_GATEWAY_TOKEN`.
 - `GET /llms.txt` auf dem Gateway ist ein kurzer öffentlicher Text für Agenten. Er enthält keine Daten über Ihre Installation.
 
 ## Nächste Schritte

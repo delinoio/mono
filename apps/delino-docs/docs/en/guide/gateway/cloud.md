@@ -119,7 +119,7 @@ The file `service.json` contains the token. Move `Token` to the secret manager o
 
 - If the program has its own user account on a computer, it can [save the token](/guide/gateway/cli#saved-login) with `delino-gateway cloud login --token --save` instead.
 - `Scope` is the ID of a team or a workspace. `ExpiresAt` is optional, and at most 365 days away.
-- `Permissions` can contain `view`, `use`, `manage` and `manage_keys`. A program that connects accounts or changes pools needs `manage_keys`.
+- `Permissions` can contain `view`, `use`, `manage` and `manage_keys`. A program that connects accounts or changes pools needs `manage_keys`. To check a new account and show its status, it also needs `view`. To issue a virtual key, it needs `manage` and `use`.
 - The token works with `cloud rpc`, and with the commands `account`, `setup` and `mcp` and their option `--cloud`. It cannot run inference, change Hybrid installations, or create teams, workspaces or other service tokens.
 - `identity.list` shows the active service accounts in `Services`. To revoke one, use `service.revoke` with its `ID`. Virtual keys that the account issued for itself stop at the same time.
 

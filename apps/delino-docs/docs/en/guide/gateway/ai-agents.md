@@ -86,6 +86,8 @@ The agent needs your approval before it does one of these things:
 
 If the client can show a dialog, it shows you the change and asks you. If it cannot, the agent gets a preview and a confirmation value. The value is valid once, for 10 minutes and only for exactly this change. The agent must show you the preview first.
 
+To change a policy, the agent uses the tool `set_policy`, which shows you the new policy and the policy that it replaces. The general tool `run_action` refuses `policy.set`.
+
 **Warning:** Without a dialog, the gateway cannot check that the agent asked you. Use the permission prompts of your client for the tools that change something.
 
 These tasks always stay with you:
@@ -121,9 +123,11 @@ delino-gateway skill
 
 Use `--undo` to remove the skill, and `--dry-run` to see the file first. The command does not replace another skill with the same name.
 
+If the skill directory of the client changed after the installation, a new installation stops and shows the old file. Run `skill install` with `--undo` first, which removes the old file. Then install the skill again.
+
 ## Use another program {#api}
 
-- `delino-gateway actions --json` returns every management action with its permission, its input schema and an example. Another program can call [`action.describe`](/guide/gateway/cli#actions). `Destructive` marks an action that needs the approval of a person.
+- `delino-gateway actions --json` returns every management action with its permission, its input schema and an example. Another program can call [`action.describe`](/guide/gateway/cli#actions). `Destructive` marks an action that needs the approval of a person. The command uses your [saved login](/guide/gateway/cli#saved-login) or `DELINO_GATEWAY_TOKEN`.
 - `GET /llms.txt` on the gateway is a short public text for agents. It contains no data about your installation.
 
 ## Next steps

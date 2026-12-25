@@ -33,7 +33,7 @@ Um pool também pode conter uma conta cobrada por token, por exemplo, `openai` o
 
 ## Conectar uma conta {#connect}
 
-Você precisa da permissão `manage_keys` para conectar uma conta e das permissões `manage` e `use` para o alias e a chave virtual. Primeiro, [salve um login](/pt-BR/guide/gateway/cli#saved-login).
+Para conectar uma conta, você precisa somente da permissão `manage_keys`. A busca da etapa 1, a verificação gratuita, o status e os outros comandos `account` também precisam de `view`. O alias precisa de `manage`, e a chave virtual precisa de `manage` e `use`. Primeiro, [salve um login](/pt-BR/guide/gateway/cli#saved-login).
 
 1. Encontre o serviço e leia a página indicada em `Policy`:
 
@@ -61,18 +61,20 @@ Você precisa da permissão `manage_keys` para conectar uma conta e das permiss�
 
 5. [Conecte um agente de programação](/pt-BR/guide/gateway/applications#coding-agents) ao alias ou [emita uma chave virtual](/pt-BR/guide/gateway/virtual-keys). Emita a chave você mesmo: uma chave que outra pessoa emitiu para você não pode usar suas contas.
 
-No console, abra **Accounts** e selecione **+ Connect account**. O formulário oferece as assinaturas. Para outros serviços e para uma rota até um pool, use a CLI.
+No console, abra **Accounts** e selecione **+ Connect account**. O formulário oferece as assinaturas. Para outros serviços, use a CLI. Para vincular um alias ao pool, selecione **Account pool** em **Route to** no [formulário de alias](/pt-BR/guide/gateway/routing#bind).
 
 ### Resultado da verificação {#result}
 
-| Resultado    | Significado                                                                                                     |
-| ------------ | --------------------------------------------------------------------------------------------------------------- |
-| `connected`  | O provedor aceitou a chave.                                                                                     |
-| `unverified` | A chave foi salva, mas ainda não há indicação de que o provedor a aceita. Consulte `account status` mais tarde. |
-| `rejected`   | A chave foi salva, mas o provedor a recusou. [Substitua a chave](#manage).                                      |
-| `failed`     | O gateway não salvou nada. A saída mostra o motivo.                                                             |
+| Resultado    | Significado                                                                                                                                                                                               |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `connected`  | O provedor aceitou a chave.                                                                                                                                                                               |
+| `unverified` | A chave foi salva, mas ainda não há indicação de que o provedor a aceita. Consulte `account status` mais tarde. Sem a permissão `view`, o comando não consegue verificar a chave e mostra este resultado. |
+| `rejected`   | A chave foi salva, mas o provedor a recusou. [Substitua a chave](#manage).                                                                                                                                |
+| `failed`     | O gateway não salvou nada. A saída mostra o motivo.                                                                                                                                                       |
 
-`--test` envia uma solicitação real curta com a conta. Isso pode gerar custos. Selecione o modelo com `--test-model`.
+`--test` envia uma solicitação real curta com a conta. Isso pode gerar custos e precisa das permissões `view`, `manage` e `use`. Selecione o modelo com `--test-model`. Se o provedor recusar a chave, o resultado será `rejected`, e a próxima etapa será `reconnect`.
+
+A saída também mostra as próximas etapas. `add_models` significa que o gateway não conhece nenhum modelo da conta. Se o provedor permitir `/v1/models`, essa etapa oferecerá `model.sync`. Para outro provedor, adicione cada modelo e o preço dele com [`model.set`](/pt-BR/guide/gateway/providers#models).
 
 ### Formas de fornecer a chave {#key-input}
 
@@ -141,9 +143,11 @@ printf '%s\n' '{
 
 Uma [sessão](/pt-BR/guide/gateway/routing#sessions) existente permanece na sua conta enquanto a conta puder responder. As [rotas alternativas](/pt-BR/guide/gateway/routing#fallback) e as [chaves bloqueadas](/pt-BR/guide/gateway/routing#blocked-keys) funcionam como nas outras rotas. Todos os formatos de API de uma conta compartilham a cota e o bloqueio dela.
 
+Uma conta pode ter vários provedores, um para cada URL base do serviço. O gateway usa o primeiro provedor que oferece o modelo, que a chave virtual e os limites permitem e que está íntegro. Após uma falha desse provedor, o próximo provedor da mesma conta pode responder à solicitação.
+
 Uma rota com `Pool` também pode ter `Model`, `Priority`, `TimeoutSeconds`, `Context`, `Features` e preços. Ela não pode ter `Provider`, `Key`, `Weight`, `KeyPriority`, `Region`, `Version` nem `RetentionDays`. Um alias com `LocalOnly` não pode usar um pool.
 
-Um alias pode conter pools de várias pessoas. Cada pessoa acessa somente o próprio pool. Apenas o proprietário pode criar ou alterar um pool. Um administrador pode excluí-lo.
+Um alias pode conter pools de várias pessoas. Cada pessoa acessa somente o próprio pool. Apenas o proprietário pode criar ou alterar um pool. Um administrador pode excluí-lo. Quando você [restaura um backup](/pt-BR/guide/gateway/backup-upgrade#restore), os pools de outras pessoas permanecem como estão agora.
 
 ## Ver o plano e o uso {#usage}
 
@@ -186,6 +190,21 @@ printf '%s\n' '{
 - `--key-expires` salva a data de expiração da chave do provedor para um alerta.
 
 O valor a preços de tabela não é uma cobrança do provedor. Um plano sem preço de tabela, por exemplo, o Kimi Code, não mostra nenhum valor até que você defina os preços com `model.set`.
+
+### Ler os dados com um programa {#data}
+
+`account.usage` retorna os mesmos dados em JSON. Para a conta ou o pool de outra pessoa, `Details` e `DepletedAt` são `null`.
+
+```bash
+delino-gateway rpc account.usage --json
+```
+
+| Campo                   | Significado                                                                                                                                                                                               |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Details.ListValueUSD`  | Valor do seu uso a preços de tabela desde `Details.Since`. Não inclui as cobranças que o provedor informa. É `null` se nenhuma das solicitações tinha um preço de tabela.                                 |
+| `Details.Ratio`         | `ListValueUSD` dividido pela mensalidade.                                                                                                                                                                 |
+| `Details.ModelListAt`   | Última vez que um provedor retornou a lista de modelos dele para a chave atual. É `null` se ainda não houve nenhuma lista para essa chave.                                                                |
+| `DepletedAt` de um pool | Momento em que nenhuma conta terá cota disponível se você continuar no mesmo ritmo. É `null` se, antes disso, uma janela de uso for redefinida ou uma conta bloqueada se recuperar, ou se faltarem dados. |
 
 ## Receber um alerta {#alerts}
 

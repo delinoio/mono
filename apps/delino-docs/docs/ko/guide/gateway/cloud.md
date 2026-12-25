@@ -119,7 +119,7 @@ macOS에서는 첫 번째 줄에 `date -u -v+30d +%Y-%m-%dT%H:%M:%SZ`를 사용�
 
 - 프로그램에 컴퓨터의 별도 사용자 계정이 있다면 대신 `delino-gateway cloud login --token --save`로 [토큰을 저장](/ko/guide/gateway/cli#saved-login)할 수 있습니다.
 - `Scope`는 팀 또는 워크스페이스의 ID입니다. `ExpiresAt`은 선택 사항이며, 최대 365일 후까지 지정할 수 있습니다.
-- `Permissions`에는 `view`, `use`, `manage`, `manage_keys`를 포함할 수 있습니다. 계정을 연결하거나 풀을 변경하는 프로그램에는 `manage_keys`가 필요합니다.
+- `Permissions`에는 `view`, `use`, `manage`, `manage_keys`를 포함할 수 있습니다. 계정을 연결하거나 풀을 변경하는 프로그램에는 `manage_keys`가 필요합니다. 새 계정을 확인하고 상태를 표시하려면 `view`도 필요합니다. 가상 키를 발급하려면 `manage`와 `use`가 필요합니다.
 - 이 토큰은 `cloud rpc`에서 작동하며, `--cloud` 옵션을 지정한 `account`, `setup`, `mcp` 명령어에서도 작동합니다. 추론을 실행하거나 하이브리드 인스턴스를 변경하거나 팀, 워크스페이스 또는 다른 서비스 토큰을 생성할 수 없습니다.
 - `identity.list`는 `Services`에 활성 서비스 계정을 표시합니다. 서비스 계정을 해지하려면 해당 계정의 `ID`를 지정하여 `service.revoke`를 사용합니다. 해당 계정이 자체적으로 사용하기 위해 발급한 가상 키도 동시에 작동을 멈춥니다.
 

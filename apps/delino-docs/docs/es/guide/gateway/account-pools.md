@@ -33,7 +33,7 @@ Un grupo también puede contener una cuenta que paga por token, por ejemplo, `op
 
 ## Conectar una cuenta {#connect}
 
-Necesitas el permiso `manage_keys` para conectar una cuenta, y los permisos `manage` y `use` para el alias y la clave virtual. Antes, [guarda un inicio de sesión](/es/guide/gateway/cli#saved-login).
+Para conectar una cuenta, solo necesitas el permiso `manage_keys`. La búsqueda del paso 1, la comprobación gratuita, el estado y los demás comandos `account` también necesitan `view`. El alias necesita `manage`, y la clave virtual necesita `manage` y `use`. Antes, [guarda un inicio de sesión](/es/guide/gateway/cli#saved-login).
 
 1. Busca el servicio y lee la página que aparece en `Policy`:
 
@@ -61,18 +61,20 @@ Necesitas el permiso `manage_keys` para conectar una cuenta, y los permisos `man
 
 5. [Conecta un agente de programación](/es/guide/gateway/applications#coding-agents) al alias o [emite una clave virtual](/es/guide/gateway/virtual-keys). Emite la clave tú mismo: una clave que otra persona haya emitido para ti no puede usar tus cuentas.
 
-En la consola, abre **Accounts** y selecciona **+ Connect account**. El formulario ofrece las suscripciones. Para otros servicios y para una ruta hacia un grupo, usa la CLI.
+En la consola, abre **Accounts** y selecciona **+ Connect account**. El formulario ofrece las suscripciones. Para otros servicios, usa la CLI. Para vincular un alias al grupo, selecciona **Account pool** en **Route to** del [formulario de alias](/es/guide/gateway/routing#bind).
 
 ### Resultado de la comprobación {#result}
 
-| Resultado    | Significado                                                                                                       |
-| ------------ | ----------------------------------------------------------------------------------------------------------------- |
-| `connected`  | El proveedor aceptó la clave.                                                                                     |
-| `unverified` | La clave está guardada, pero todavía nada indica que el proveedor la acepte. Consulta `account status` más tarde. |
-| `rejected`   | La clave está guardada, pero el proveedor la rechazó. [Sustituye la clave](#manage).                              |
-| `failed`     | La puerta de enlace no guardó nada. La salida muestra el motivo.                                                  |
+| Resultado    | Significado                                                                                                                                                                                               |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `connected`  | El proveedor aceptó la clave.                                                                                                                                                                             |
+| `unverified` | La clave está guardada, pero todavía nada indica que el proveedor la acepte. Consulta `account status` más tarde. Sin el permiso `view`, el comando no puede comprobar la clave y muestra este resultado. |
+| `rejected`   | La clave está guardada, pero el proveedor la rechazó. [Sustituye la clave](#manage).                                                                                                                      |
+| `failed`     | La puerta de enlace no guardó nada. La salida muestra el motivo.                                                                                                                                          |
 
-`--test` envía una solicitud real breve con la cuenta. Puede tener coste. Selecciona el modelo con `--test-model`.
+`--test` envía una solicitud real breve con la cuenta. Puede tener coste y necesita los permisos `view`, `manage` y `use`. Selecciona el modelo con `--test-model`. Si el proveedor rechaza la clave, el resultado es `rejected` y el paso siguiente es `reconnect`.
+
+La salida también muestra los pasos siguientes. `add_models` significa que la puerta de enlace no conoce ningún modelo de la cuenta. Si el proveedor permite `/v1/models`, este paso ofrece `model.sync`. Con otro proveedor, añade cada modelo y su precio con [`model.set`](/es/guide/gateway/providers#models).
 
 ### Formas de proporcionar la clave {#key-input}
 
@@ -141,9 +143,11 @@ printf '%s\n' '{
 
 Una [sesión](/es/guide/gateway/routing#sessions) existente permanece en su cuenta mientras esta pueda responder. Las [rutas alternativas](/es/guide/gateway/routing#fallback) y las [claves bloqueadas](/es/guide/gateway/routing#blocked-keys) funcionan como en las demás rutas. Todos los formatos de API de una cuenta comparten su cuota y su bloqueo.
 
+Una cuenta puede tener varios proveedores, uno por cada URL base del servicio. La puerta de enlace usa el primer proveedor que ofrece el modelo, que la clave virtual y los límites permiten y que está en buen estado. Tras un fallo de este proveedor, el siguiente proveedor de la misma cuenta puede responder a la solicitud.
+
 Una ruta con `Pool` también puede tener `Model`, `Priority`, `TimeoutSeconds`, `Context`, `Features` y precios. No puede tener `Provider`, `Key`, `Weight`, `KeyPriority`, `Region`, `Version` ni `RetentionDays`. Un alias con `LocalOnly` no puede usar un grupo.
 
-Un alias puede contener grupos de varias personas. Cada persona accede solo a su propio grupo. Solo el propietario puede crear o cambiar un grupo. Un administrador puede eliminarlo.
+Un alias puede contener grupos de varias personas. Cada persona accede solo a su propio grupo. Solo el propietario puede crear o cambiar un grupo. Un administrador puede eliminarlo. Cuando [restauras una copia de seguridad](/es/guide/gateway/backup-upgrade#restore), los grupos de otras personas se quedan como están ahora.
 
 ## Ver el plan y el uso {#usage}
 
@@ -186,6 +190,21 @@ printf '%s\n' '{
 - `--key-expires` guarda la fecha de caducidad de la clave de proveedor para una alerta.
 
 El valor a precios de catálogo no es un cargo del proveedor. Un plan sin precio de catálogo, por ejemplo Kimi Code, no muestra ningún valor hasta que defines los precios con `model.set`.
+
+### Leer los datos con un programa {#data}
+
+`account.usage` devuelve los mismos datos en JSON. Para la cuenta o el grupo de otra persona, `Details` y `DepletedAt` son `null`.
+
+```bash
+delino-gateway rpc account.usage --json
+```
+
+| Campo                    | Significado                                                                                                                                                                                   |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Details.ListValueUSD`   | Valor de tu uso a precios de catálogo desde `Details.Since`. No incluye los cargos que comunica el proveedor. Es `null` si ninguna de las solicitudes tenía un precio de catálogo.            |
+| `Details.Ratio`          | `ListValueUSD` dividido entre la cuota del plan.                                                                                                                                              |
+| `Details.ModelListAt`    | Última vez que un proveedor devolvió su lista de modelos para la clave actual. Es `null` si todavía no hubo ninguna lista para esta clave.                                                    |
+| `DepletedAt` de un grupo | Momento en que ninguna cuenta tendrá cuota disponible si continúas al mismo ritmo. Es `null` si antes se restablece una ventana de uso o se recupera una cuenta bloqueada, o si faltan datos. |
 
 ## Recibir una alerta {#alerts}
 

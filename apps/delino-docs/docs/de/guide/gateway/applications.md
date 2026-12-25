@@ -114,15 +114,15 @@ print(response.text)
 
 Der Befehl ändert nur die Einstellungen Ihres Benutzers und behält Ihre übrigen Einstellungen sowie eine Sicherung. `--issue-key` stellt einen virtuellen Schlüssel mit dem Namen des Clients und des Computers aus und schreibt ihn in eine private Datei, die nur Sie lesen können. Um einen vorhandenen Schlüssel zu verwenden, setzen Sie `DELINO_GATEWAY_KEY` oder übergeben Sie den Schlüssel dem Befehl per Pipe.
 
-| Option               | Bedeutung                                                                                                                                                |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--model <alias>`    | Alias für die gesamte Arbeit des Clients, einschließlich der Hintergrundarbeit.                                                                          |
-| `--context <tokens>` | Kontextgröße des Alias. Ohne diese Option verwendet der Client seinen eigenen Wert für ein unbekanntes Modell. Claude Code verwendet eine Million Token. |
-| `--issue-key`        | Stellt mit Ihrer Anmeldung einen virtuellen Schlüssel aus. Bei einer Wiederholung des Befehls bleibt der ausgestellte Schlüssel erhalten.                |
-| `--cloud`            | Verwendet [Gateway Cloud](/de/guide/gateway/cloud) und die zugehörige Anmeldung.                                                                         |
-| `--url <url>`        | Adresse des Gateways. Mit `--issue-key` ist der Server Ihrer gespeicherten Anmeldung der Standardwert.                                                   |
-| `--dry-run`          | Zeigt die Änderungen an. Der Befehl schreibt keine Datei und stellt keinen Schlüssel aus.                                                                |
-| `--undo`             | Stellt die vorherigen Einstellungen wieder her. Eine Einstellung, die Sie danach geändert haben, bleibt erhalten.                                        |
+| Option               | Bedeutung                                                                                                                                                                                                |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--model <alias>`    | Alias für die gesamte Arbeit des Clients, einschließlich der Hintergrundarbeit.                                                                                                                          |
+| `--context <tokens>` | Kontextgröße des Alias. Ohne diese Option verwendet der Client seinen eigenen Wert für ein unbekanntes Modell. Claude Code verwendet eine Million Token.                                                 |
+| `--issue-key`        | Stellt mit Ihrer Anmeldung einen virtuellen Schlüssel aus. Bei einer Wiederholung des Befehls bleibt der ausgestellte Schlüssel erhalten. Dafür sind die Berechtigungen `manage` und `use` erforderlich. |
+| `--cloud`            | Verwendet [Gateway Cloud](/de/guide/gateway/cloud) und die zugehörige Anmeldung.                                                                                                                         |
+| `--url <url>`        | Adresse des Gateways. Mit `--issue-key` ist der Server Ihrer gespeicherten Anmeldung der Standardwert.                                                                                                   |
+| `--dry-run`          | Zeigt die Änderungen an. Der Befehl schreibt keine Datei und stellt keinen Schlüssel aus.                                                                                                                |
+| `--undo`             | Stellt die vorherigen Einstellungen wieder her. Eine Einstellung, die Sie danach geändert haben, bleibt erhalten.                                                                                        |
 
 So machen Sie die Änderungen rückgängig:
 

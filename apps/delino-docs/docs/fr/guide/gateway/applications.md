@@ -114,15 +114,15 @@ print(response.text)
 
 La commande ne modifie que les paramètres de votre utilisateur et conserve vos autres paramètres ainsi qu’une sauvegarde. `--issue-key` crée une clé virtuelle portant le nom du client et de l’ordinateur, et l’écrit dans un fichier privé que vous seul pouvez lire. Pour utiliser une clé que vous possédez déjà, définissez `DELINO_GATEWAY_KEY` ou transmettez la clé à la commande par un tube.
 
-| Option               | Signification                                                                                                                                          |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `--model <alias>`    | Alias pour tout le travail du client, y compris en arrière-plan.                                                                                       |
-| `--context <tokens>` | Taille du contexte de l’alias. Sans cette option, le client utilise sa propre valeur pour un modèle inconnu. Claude Code utilise un million de jetons. |
-| `--issue-key`        | Crée une clé virtuelle avec votre connexion. Si vous répétez la commande, elle conserve la clé déjà créée.                                             |
-| `--cloud`            | Utilise [Gateway Cloud](/fr/guide/gateway/cloud) et sa connexion.                                                                                      |
-| `--url <url>`        | Adresse de la passerelle. Avec `--issue-key`, la valeur par défaut est le serveur de votre connexion enregistrée.                                      |
-| `--dry-run`          | Affiche les modifications. La commande n’écrit aucun fichier et ne crée aucune clé.                                                                    |
-| `--undo`             | Rétablit les paramètres précédents. Un paramètre que vous avez modifié ensuite est conservé.                                                           |
+| Option               | Signification                                                                                                                                                          |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--model <alias>`    | Alias pour tout le travail du client, y compris en arrière-plan.                                                                                                       |
+| `--context <tokens>` | Taille du contexte de l’alias. Sans cette option, le client utilise sa propre valeur pour un modèle inconnu. Claude Code utilise un million de jetons.                 |
+| `--issue-key`        | Crée une clé virtuelle avec votre connexion. Si vous répétez la commande, elle conserve la clé déjà créée. Cette option nécessite les autorisations `manage` et `use`. |
+| `--cloud`            | Utilise [Gateway Cloud](/fr/guide/gateway/cloud) et sa connexion.                                                                                                      |
+| `--url <url>`        | Adresse de la passerelle. Avec `--issue-key`, la valeur par défaut est le serveur de votre connexion enregistrée.                                                      |
+| `--dry-run`          | Affiche les modifications. La commande n’écrit aucun fichier et ne crée aucune clé.                                                                                    |
+| `--undo`             | Rétablit les paramètres précédents. Un paramètre que vous avez modifié ensuite est conservé.                                                                           |
 
 Pour revenir en arrière :
 

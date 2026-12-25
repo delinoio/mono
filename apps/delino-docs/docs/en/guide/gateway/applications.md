@@ -114,15 +114,15 @@ print(response.text)
 
 The command changes only the settings of your user, and keeps your other settings and a backup. `--issue-key` issues a virtual key with the name of the client and the computer, and writes it to a private file that only you can read. To use a key that you already have, set `DELINO_GATEWAY_KEY`, or pipe the key to the command.
 
-| Option               | Meaning                                                                                                                         |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `--model <alias>`    | Alias for all work of the client, including background work.                                                                    |
-| `--context <tokens>` | Context size of the alias. Without it, the client uses its own value for an unknown model. Claude Code uses one million tokens. |
-| `--issue-key`        | Issue a virtual key with your login. If you repeat the command, it keeps the issued key.                                        |
-| `--cloud`            | Use [Gateway Cloud](/guide/gateway/cloud) and its login.                                                                        |
-| `--url <url>`        | Address of the gateway. With `--issue-key`, the default is the server of your saved login.                                      |
-| `--dry-run`          | Show the changes. The command writes no file and issues no key.                                                                 |
-| `--undo`             | Restore the previous settings. A setting that you changed afterward stays.                                                      |
+| Option               | Meaning                                                                                                                                 |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `--model <alias>`    | Alias for all work of the client, including background work.                                                                            |
+| `--context <tokens>` | Context size of the alias. Without it, the client uses its own value for an unknown model. Claude Code uses one million tokens.         |
+| `--issue-key`        | Issue a virtual key with your login. If you repeat the command, it keeps the issued key. This needs the `manage` and `use` permissions. |
+| `--cloud`            | Use [Gateway Cloud](/guide/gateway/cloud) and its login.                                                                                |
+| `--url <url>`        | Address of the gateway. With `--issue-key`, the default is the server of your saved login.                                              |
+| `--dry-run`          | Show the changes. The command writes no file and issues no key.                                                                         |
+| `--undo`             | Restore the previous settings. A setting that you changed afterward stays.                                                              |
 
 To go back:
 

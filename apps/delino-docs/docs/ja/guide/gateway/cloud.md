@@ -119,7 +119,7 @@ macOS では、最初の行で `date -u -v+30d +%Y-%m-%dT%H:%M:%SZ` を使用し
 
 - コンピューター上にプログラム専用のユーザーアカウントがある場合は、代わりに `delino-gateway cloud login --token --save` で[トークンを保存](/ja/guide/gateway/cli#saved-login)できます。
 - `Scope` はチームまたはワークスペースの ID です。`ExpiresAt` は省略可能で、最長で 365 日先まで指定できます。
-- `Permissions` には `view`、`use`、`manage`、`manage_keys` を指定できます。アカウントの接続やプールの変更を行うプログラムには `manage_keys` が必要です。
+- `Permissions` には `view`、`use`、`manage`、`manage_keys` を指定できます。アカウントの接続やプールの変更を行うプログラムには `manage_keys` が必要です。新しいアカウントの確認とステータスの表示には `view` も必要です。仮想キーの発行には `manage` と `use` が必要です。
 - トークンは `cloud rpc` のほか、`--cloud` オプションを指定した `account`、`setup`、`mcp` コマンドで使用できます。推論の実行、ハイブリッドのインストール環境の変更、チーム、ワークスペース、その他のサービストークンの作成はできません。
 - `identity.list` は有効なサービスアカウントを `Services` に表示します。アカウントを失効させるには、その `ID` を指定して `service.revoke` を使用します。そのアカウントが自身に発行した仮想キーも同時に無効になります。
 

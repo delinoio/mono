@@ -86,6 +86,8 @@ jq -er '.Token' service.json |
 
 如果客户端可以显示对话框，它会展示更改并征求你的意见。否则，智能体会收到一份预览和一个确认值。该值仅对这一项更改有效，只能使用一次，有效期为 10 分钟。智能体必须先向你展示预览。
 
+要更改策略，智能体需使用工具 `set_policy`，它会向你展示新策略和将被替换的策略。通用工具 `run_action` 会拒绝 `policy.set`。
+
 **警告：** 如果没有对话框，网关无法检查智能体是否征求过你的意见。对于会更改内容的工具，请使用客户端的权限提示功能。
 
 以下事项始终由你自己完成：
@@ -121,9 +123,11 @@ delino-gateway skill
 
 使用 `--undo` 可移除技能，使用 `--dry-run` 可先查看文件。该命令不会替换同名的其他技能。
 
+如果客户端的技能目录在安装后发生了变化，新的安装会停止并显示旧文件的位置。请先使用 `--undo` 运行 `skill install` 以移除旧文件，然后重新安装技能。
+
 ## 使用其他程序 {#api}
 
-- `delino-gateway actions --json` 返回所有管理操作及其权限、输入架构和示例。其他程序可以调用 [`action.describe`](/zh-Hans/guide/gateway/cli#actions)。`Destructive` 表示该操作需要由人批准。
+- `delino-gateway actions --json` 返回所有管理操作及其权限、输入架构和示例。其他程序可以调用 [`action.describe`](/zh-Hans/guide/gateway/cli#actions)。`Destructive` 表示该操作需要由人批准。该命令使用[已保存的登录信息](/zh-Hans/guide/gateway/cli#saved-login)或 `DELINO_GATEWAY_TOKEN`。
 - 网关上的 `GET /llms.txt` 是面向智能体的简短公开文本，不包含有关你的安装实例的数据。
 
 ## 后续步骤

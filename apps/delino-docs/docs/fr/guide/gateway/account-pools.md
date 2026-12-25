@@ -33,7 +33,7 @@ Un pool peut aussi contenir un compte facturé au jeton, par exemple `openai` ou
 
 ## Connecter un compte {#connect}
 
-Vous avez besoin de l’autorisation `manage_keys` pour connecter un compte, et des autorisations `manage` et `use` pour l’alias et la clé virtuelle. Commencez par [enregistrer une connexion](/fr/guide/gateway/cli#saved-login).
+Pour connecter un compte, vous n’avez besoin que de l’autorisation `manage_keys`. La recherche de l’étape 1, la vérification gratuite, l’état et les autres commandes `account` nécessitent aussi `view`. L’alias nécessite `manage`, et la clé virtuelle nécessite `manage` et `use`. Commencez par [enregistrer une connexion](/fr/guide/gateway/cli#saved-login).
 
 1. Recherchez le service et lisez la page indiquée dans `Policy` :
 
@@ -61,18 +61,20 @@ Vous avez besoin de l’autorisation `manage_keys` pour connecter un compte, et 
 
 5. [Connectez un agent de programmation](/fr/guide/gateway/applications#coding-agents) à l’alias, ou [créez une clé virtuelle](/fr/guide/gateway/virtual-keys). Créez la clé vous-même : une clé qu’une autre personne a créée pour vous ne peut pas utiliser vos comptes.
 
-Dans la console, ouvrez **Accounts** et sélectionnez **+ Connect account**. Le formulaire propose les abonnements. Pour les autres services et pour une route vers un pool, utilisez la CLI.
+Dans la console, ouvrez **Accounts** et sélectionnez **+ Connect account**. Le formulaire propose les abonnements. Pour les autres services, utilisez la CLI. Pour lier un alias au pool, sélectionnez **Account pool** dans **Route to** du [formulaire d’alias](/fr/guide/gateway/routing#bind).
 
 ### Résultat de la vérification {#result}
 
-| Résultat     | Signification                                                                                                          |
-| ------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| `connected`  | Le fournisseur a accepté la clé.                                                                                       |
-| `unverified` | La clé est enregistrée, mais rien n’indique encore que le fournisseur l’accepte. Consultez `account status` plus tard. |
-| `rejected`   | La clé est enregistrée, mais le fournisseur l’a refusée. [Remplacez la clé](#manage).                                  |
-| `failed`     | La passerelle n’a rien enregistré. La sortie en indique la raison.                                                     |
+| Résultat     | Signification                                                                                                                                                                                                      |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `connected`  | Le fournisseur a accepté la clé.                                                                                                                                                                                   |
+| `unverified` | La clé est enregistrée, mais rien n’indique encore que le fournisseur l’accepte. Consultez `account status` plus tard. Sans l’autorisation `view`, la commande ne peut pas vérifier la clé et affiche ce résultat. |
+| `rejected`   | La clé est enregistrée, mais le fournisseur l’a refusée. [Remplacez la clé](#manage).                                                                                                                              |
+| `failed`     | La passerelle n’a rien enregistré. La sortie en indique la raison.                                                                                                                                                 |
 
-`--test` envoie une courte requête réelle avec le compte. Cela peut entraîner des frais. Sélectionnez le modèle avec `--test-model`.
+`--test` envoie une courte requête réelle avec le compte. Cela peut entraîner des frais et nécessite les autorisations `view`, `manage` et `use`. Sélectionnez le modèle avec `--test-model`. Si le fournisseur refuse la clé, le résultat est `rejected` et l’étape suivante est `reconnect`.
+
+La sortie indique aussi les étapes suivantes. `add_models` signifie que la passerelle ne connaît aucun modèle du compte. Si le fournisseur autorise `/v1/models`, cette étape propose `model.sync`. Pour un autre fournisseur, ajoutez chaque modèle et son tarif avec [`model.set`](/fr/guide/gateway/providers#models).
 
 ### Façons de fournir la clé {#key-input}
 
@@ -141,9 +143,11 @@ printf '%s\n' '{
 
 Une [session](/fr/guide/gateway/routing#sessions) existante reste sur son compte tant que celui-ci peut répondre. Le [basculement](/fr/guide/gateway/routing#fallback) et les [clés bloquées](/fr/guide/gateway/routing#blocked-keys) fonctionnent comme pour les autres routes. Tous les formats d’API d’un compte partagent son quota et son blocage.
 
+Un compte peut avoir plusieurs fournisseurs, un pour chaque URL de base du service. La passerelle utilise le premier fournisseur qui propose le modèle, que la clé virtuelle et les limites autorisent et qui est en bon état. Après une défaillance de ce fournisseur, le fournisseur suivant du même compte peut répondre à la requête.
+
 Une route avec `Pool` peut aussi définir `Model`, `Priority`, `TimeoutSeconds`, `Context`, `Features` et des tarifs. Elle ne peut pas définir `Provider`, `Key`, `Weight`, `KeyPriority`, `Region`, `Version` ni `RetentionDays`. Un alias avec `LocalOnly` ne peut pas utiliser de pool.
 
-Un même alias peut contenir les pools de plusieurs personnes. Chacune n’accède qu’à son propre pool. Seul le propriétaire peut créer ou modifier un pool. Un administrateur peut le supprimer.
+Un même alias peut contenir les pools de plusieurs personnes. Chacune n’accède qu’à son propre pool. Seul le propriétaire peut créer ou modifier un pool. Un administrateur peut le supprimer. Lorsque vous [restaurez une sauvegarde](/fr/guide/gateway/backup-upgrade#restore), les pools des autres personnes restent dans leur état actuel.
 
 ## Consulter le forfait et l’utilisation {#usage}
 
@@ -186,6 +190,21 @@ printf '%s\n' '{
 - `--key-expires` enregistre la date d’expiration de la clé de fournisseur en vue d’une alerte.
 
 La valeur aux tarifs publics n’est pas un montant facturé par le fournisseur. Un forfait sans tarif public, par exemple Kimi Code, n’affiche aucune valeur tant que vous n’avez pas défini les tarifs avec `model.set`.
+
+### Lire les données avec un programme {#data}
+
+`account.usage` renvoie les mêmes données au format JSON. Pour le compte ou le pool d’une autre personne, `Details` et `DepletedAt` valent `null`.
+
+```bash
+delino-gateway rpc account.usage --json
+```
+
+| Champ                  | Signification                                                                                                                                                                                                                                |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Details.ListValueUSD` | Valeur de votre utilisation aux tarifs publics depuis `Details.Since`. Elle n’inclut pas les montants facturés que le fournisseur indique. Elle vaut `null` si aucune des requêtes n’avait de tarif public.                                  |
+| `Details.Ratio`        | `ListValueUSD` divisé par le prix du forfait.                                                                                                                                                                                                |
+| `Details.ModelListAt`  | Dernière fois qu’un fournisseur a renvoyé la liste de ses modèles pour la clé actuelle. Vaut `null` s’il n’y a pas encore eu de liste pour cette clé.                                                                                        |
+| `DepletedAt` d’un pool | Moment où plus aucun compte n’aura de quota disponible si vous continuez au même rythme. Vaut `null` si une fenêtre d’utilisation est réinitialisée ou si un compte bloqué redevient disponible avant ce moment, ou si des données manquent. |
 
 ## Recevoir une alerte {#alerts}
 

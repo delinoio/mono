@@ -86,6 +86,8 @@ L’agent a besoin de votre approbation avant d’effectuer l’une de ces opér
 
 Si le client peut afficher une boîte de dialogue, il vous montre la modification et vous interroge. Sinon, l’agent reçoit un aperçu et une valeur de confirmation. Cette valeur est utilisable une seule fois, pendant 10 minutes et uniquement pour cette modification précise. L’agent doit d’abord vous montrer l’aperçu.
 
+Pour modifier une politique, l’agent utilise l’outil `set_policy`, qui vous montre la nouvelle politique et celle qu’elle remplace. L’outil général `run_action` refuse `policy.set`.
+
 **Avertissement :** Sans boîte de dialogue, la passerelle ne peut pas vérifier que l’agent vous a interrogé. Utilisez les demandes d’autorisation de votre client pour les outils qui modifient quelque chose.
 
 Ces tâches vous reviennent toujours :
@@ -121,9 +123,11 @@ delino-gateway skill
 
 Utilisez `--undo` pour supprimer la compétence et `--dry-run` pour consulter d’abord le fichier. La commande ne remplace pas une autre compétence du même nom.
 
+Si le répertoire des compétences du client a changé après l’installation, une nouvelle installation s’arrête et indique l’ancien fichier. Exécutez d’abord `skill install` avec `--undo`, qui supprime l’ancien fichier. Installez ensuite de nouveau la compétence.
+
 ## Utiliser un autre programme {#api}
 
-- `delino-gateway actions --json` renvoie toutes les actions de gestion avec leur autorisation, leur schéma d’entrée et un exemple. Un autre programme peut appeler [`action.describe`](/fr/guide/gateway/cli#actions). `Destructive` signale une action qui nécessite l’approbation d’une personne.
+- `delino-gateway actions --json` renvoie toutes les actions de gestion avec leur autorisation, leur schéma d’entrée et un exemple. Un autre programme peut appeler [`action.describe`](/fr/guide/gateway/cli#actions). `Destructive` signale une action qui nécessite l’approbation d’une personne. La commande utilise votre [connexion enregistrée](/fr/guide/gateway/cli#saved-login) ou `DELINO_GATEWAY_TOKEN`.
 - `GET /llms.txt` sur la passerelle est un court texte public destiné aux agents. Il ne contient aucune donnée sur votre installation.
 
 ## Étapes suivantes
