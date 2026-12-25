@@ -3433,11 +3433,28 @@ func (l *virtualListener) Addr() net.Addr {
 
 // virtualClient is the client end of a connection that virtualObservedServer
 // accepted. A goroutine reads every response byte, because net.Pipe writes block
-// until the peer reads them.
+// until the peer reads them, and keeps the bytes and the error that ended the
+// read for received.
 type virtualClient struct {
 	conn net.Conn
-	// eof is closed when the server closed the connection.
-	eof chan struct{}
+	// eof is closed when the read goroutine returned, which is when the server
+	// closed the connection or the read failed. The fields below are valid
+	// after it.
+	eof      chan struct{}
+	response bytes.Buffer
+	readErr  error
+}
+
+// received waits for the end of the connection and returns every byte that the
+// server wrote. It fails the test when the read ended with an error and not with
+// EOF, so a reset is not mistaken for a clean close.
+func (c *virtualClient) received(t *testing.T) []byte {
+	t.Helper()
+	<-c.eof
+	if c.readErr != nil {
+		t.Fatalf("read until the server closed the connection: %v after %q", c.readErr, c.response.Bytes())
+	}
+	return c.response.Bytes()
 }
 
 func (c *virtualClient) write(t *testing.T, s string) {
@@ -3489,12 +3506,50 @@ func virtualObservedServer(t *testing.T, handler http.HandlerFunc, configure fun
 		c := &virtualClient{conn: client, eof: make(chan struct{})}
 		go func() {
 			defer close(c.eof)
-			_, _ = io.Copy(io.Discard, client)
+			_, c.readErr = io.Copy(&c.response, client)
 		}()
 		t.Cleanup(func() { _ = client.Close() })
 		return c
 	}
 	return dial, logs, closedHooks
+}
+
+// badRequestWire is the complete response that net/http writes for a malformed
+// request line: it has no Date header and no Content-Length, and it closes the
+// connection.
+const badRequestWire = "HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain; charset=utf-8\r\nConnection: close\r\n\r\n400 Bad Request"
+
+// requireWireResponses requires that stream, the bytes that a client received
+// until the server closed the connection, is the responses with the statuses
+// wantStatuses (each with a length-delimited body) in this order, followed by
+// exactly wantRest. The rejection log is written before the response, so a
+// logged 400 or timeout does not show what reached the client. An empty wantRest
+// requires that nothing follows the responses, which is how the silent close
+// after a header read timeout looks on the wire.
+func requireWireResponses(t *testing.T, stream []byte, wantStatuses []int, wantRest string) {
+	t.Helper()
+	reader := bufio.NewReader(bytes.NewReader(stream))
+	for i, want := range wantStatuses {
+		resp, err := http.ReadResponse(reader, nil)
+		if err != nil {
+			t.Fatalf("response %d: %v, want status %d; received %q", i+1, err, want, stream)
+		}
+		_, err = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		if err != nil {
+			t.Fatalf("response %d: read the body: %v; received %q", i+1, err, stream)
+		}
+		if resp.StatusCode != want {
+			t.Fatalf("response %d: status = %d, want %d; received %q", i+1, resp.StatusCode, want, stream)
+		}
+	}
+	rest, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatalf("read the rest of the received bytes: %v", err)
+	}
+	if string(rest) != wantRest {
+		t.Fatalf("bytes after the %d expected responses = %q, want %q; received %q", len(wantStatuses), rest, wantRest, stream)
+	}
 }
 
 // TestDrainedRequestBodyDoesNotMoveRejectionStart sends a request whose handler
@@ -3535,7 +3590,7 @@ func TestDrainedRequestBodyDoesNotMoveRejectionStart(t *testing.T) {
 			conn.write(t, "GARB")
 			time.Sleep(rejectedHeadGap)
 			conn.write(t, "AGE\r\n\r\n")
-			<-conn.eof
+			received := conn.received(t)
 			<-closedHooks
 			synctest.Wait()
 			want := time.Since(started)
@@ -3554,6 +3609,10 @@ func TestDrainedRequestBodyDoesNotMoveRejectionStart(t *testing.T) {
 			if got := countRecords(logs, "http_request"); got != 1 {
 				t.Errorf("http_request records = %d, want 1: %s", got, logs.String())
 			}
+			// The 400 is logged before it is written, so the log does not show
+			// that it reached the client: the POST is answered with an empty 200
+			// and the 400 follows it in full.
+			requireWireResponses(t, received, []int{http.StatusOK}, badRequestWire)
 		})
 	})
 
@@ -3570,7 +3629,7 @@ func TestDrainedRequestBodyDoesNotMoveRejectionStart(t *testing.T) {
 			// The valid incomplete head closes silently when the timeout expires.
 			started := time.Now()
 			conn.write(t, "GET /next HTTP/1.1\r\nHost: t\r\n")
-			<-conn.eof
+			received := conn.received(t)
 			<-closedHooks
 			synctest.Wait()
 			if got := time.Since(started); got != headerTimeout {
@@ -3589,6 +3648,10 @@ func TestDrainedRequestBodyDoesNotMoveRejectionStart(t *testing.T) {
 			if got := countRecords(logs, "http_request"); got != 1 {
 				t.Errorf("http_request records = %d, want 1: %s", got, logs.String())
 			}
+			// net/http closes the connection without a response when the
+			// timeout expires, so only the answer to the POST was written
+			// before EOF.
+			requireWireResponses(t, received, []int{http.StatusOK}, "")
 		})
 	})
 }
@@ -3776,7 +3839,9 @@ func TestKeepAliveHeadBeyondTheFirstHeadLimit(t *testing.T) {
 		if _, err := io.WriteString(conn, "GET /stall HTTP/1.1\r\nHost: t\r\n"); err != nil {
 			t.Fatalf("write: %v", err)
 		}
-		readUntilServerClose(t, reader)
+		// net/http closes the connection without a response, so nothing follows
+		// the answers that roundTrip already read.
+		requireWireResponses(t, readUntilServerClose(t, reader), nil, "")
 		// The close hook logs the timeout after the client saw EOF.
 		closed.wait(t)
 		records := rejectedRecords(t, logs)
@@ -3909,7 +3974,9 @@ func TestKeepAliveHeadBeyondTheFirstHeadLimit(t *testing.T) {
 		if _, err := io.WriteString(conn, "GET /stall HTTP/1.1\r\nHos"); err != nil {
 			t.Fatalf("write: %v", err)
 		}
-		_, _ = io.ReadAll(reader)
+		// The rejection is logged before the 400 is written, so require the
+		// complete 400 on the wire, followed by the end of the stream.
+		requireWireResponses(t, readUntilServerClose(t, reader), nil, badRequestWire)
 		// The close hook logs the rejection after the client saw EOF.
 		closed.wait(t)
 		records := rejectedRecords(t, logs)
