@@ -5,6 +5,7 @@ package guard
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -22,11 +23,11 @@ func TestValidation(t *testing.T) {
 		{Rules: []Rule{{"id", "word", Mask}, {"id", "id", Block}}},
 		{DenyNames: []string{"not an identifier"}},
 	} {
-		if p.Validate() != ErrInvalid {
+		if !errors.Is(p.Validate(), ErrInvalid) {
 			t.Fatal("accepted invalid policy")
 		}
 		got, _, err := Request([]byte("{}"), p)
-		if err != ErrInvalid || got != nil {
+		if !errors.Is(err, ErrInvalid) || got != nil {
 			t.Fatal("failed open")
 		}
 	}

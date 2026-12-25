@@ -53,7 +53,7 @@ func Import(source string) (ImportReport, error) {
 	}
 	models, ok := data["model_list"].([]any)
 	if !ok || len(models) == 0 {
-		return ImportReport{}, ErrInvalid
+		return ImportReport{}, yamlError("/model_list", "A LiteLLM configuration needs a model_list with at least one entry.")
 	}
 	report := ImportReport{Routes: []Route{}, Warnings: []Warning{}}
 	report.unsupported("/", data, "model_list", "router_settings", "litellm_settings", "fallbacks")

@@ -58,7 +58,7 @@ func TestRestoreNeverReactivatesCredentials(t *testing.T) {
 	if err != nil || len(result.ProviderKeys) != 0 || !slices.Contains(result.Revoked, "revoked-later") {
 		t.Fatal("fresh restore enabled credentials", err)
 	}
-	if _, result, err = Restore(key, archive, "team", current, preview.Confirmation, validate); err != ErrConfirmation || result != nil {
+	if _, result, err = Restore(key, archive, "team", current, preview.Confirmation, validate); !errors.Is(err, ErrConfirmation) || result != nil {
 		t.Fatal("stale preview")
 	}
 	if _, result, err = Restore(key, archive, "team", current, "", func(Snapshot) error { return errors.New("private") }); err != ErrBackup || result != nil {

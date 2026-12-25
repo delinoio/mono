@@ -170,12 +170,17 @@ type experimentStats struct {
 	SuccessRate, MeanDurationMS                      float64
 }
 
+type periodInput struct{ From, To time.Time }
+
 // Compare completed upstream calls in the retained trace window. Cache hits
 // have no provider latency. Pending work and Mock requests never enter totals.
 func (s *state) compareShadow(ws string, raw json.RawMessage) (any, error) {
-	var in struct{ From, To time.Time }
-	if decode(raw, &in) != nil || (!in.To.IsZero() && !in.From.Before(in.To)) {
-		return nil, errInvalid
+	var in periodInput
+	if err := decode(raw, &in); err != nil {
+		return nil, err
+	}
+	if !in.To.IsZero() && !in.From.Before(in.To) {
+		return nil, invalid("/To", "The end must be after the start.", "")
 	}
 	var out struct{ Primary, Shadow experimentStats }
 	for _, t := range s.Requests {

@@ -7,6 +7,8 @@ import (
 	"maps"
 	"slices"
 	"time"
+
+	"github.com/delinoio/mono/oss/gateway/schema"
 )
 
 type QueuePolicy struct {
@@ -16,11 +18,14 @@ type QueuePolicy struct {
 }
 
 func (q QueuePolicy) Validate() error {
-	if q.Depth < 0 || q.MaxWaitSeconds < 0 || int64(q.MaxWaitSeconds) > int64((1<<63-1)/time.Second) || q.Enabled && (q.Depth == 0 || q.MaxWaitSeconds == 0) {
-		return ErrInvalid
+	switch {
+	case q.Depth < 0 || q.Enabled && q.Depth == 0:
+		return schema.New(ErrInvalid, "/Depth", "An enabled queue needs a positive depth.", "")
+	case q.MaxWaitSeconds < 0 || int64(q.MaxWaitSeconds) > int64((1<<63-1)/time.Second) || q.Enabled && q.MaxWaitSeconds == 0:
+		return schema.New(ErrInvalid, "/MaxWaitSeconds", "An enabled queue needs a positive wait in seconds.", "")
 	}
 	if _, ok := q.Priorities[""]; ok {
-		return ErrInvalid
+		return schema.New(ErrInvalid, "/Priorities", "A priority name must not be empty.", "")
 	}
 	return nil
 }

@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -144,8 +145,40 @@ func TestHostedInference(t *testing.T) {
 		t.Fatal("concurrent first use did not return one workspace")
 	}
 	ws := directory.Workspaces[0].ID
+	failure := func(err error) *v1.Failure {
+		t.Helper()
+		var rpc *connect.Error
+		if !errors.As(err, &rpc) || len(rpc.Details()) != 1 {
+			t.Fatalf("no failure details: %v", err)
+		}
+		value, err := rpc.Details()[0].Value()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return value.(*v1.Failure)
+	}
+	if _, err := call(0, bob, "", "action.describe", "{}"); failure(err).Code != "permission_denied" || failure(err).Hint != "Call identity.list once to create it." {
+		t.Fatal("first use is not explained", err)
+	}
 	if _, err := call(0, bob, "", "identity.list", "{}"); err != nil {
 		t.Fatal(err)
+	}
+	for action, available := range map[string]bool{"alias.set": true, "backup.restore": false} {
+		var described struct {
+			Name        string
+			InputSchema map[string]any
+			Available   bool
+		}
+		result, err := call(1, bob, "", "action.describe", `{"Action":"`+action+`"}`)
+		if err != nil || json.Unmarshal([]byte(result), &described) != nil || described.Name != action || described.InputSchema["type"] != "object" || described.Available != available {
+			t.Fatalf("unexpected description %s, %v", result, err)
+		}
+	}
+	if _, err := call(0, alice, ws, "backup.restore", "{}"); failure(err).Message != "This action is not available on this deployment." {
+		t.Fatal("unsupported action is not explained", err)
+	}
+	if _, err := call(0, alice, ws, "alias.set", `{"Name":"a","Routes":[{"Provider":"absent","Model":"m"}]}`); failure(err).Code != "invalid_input" || failure(err).Field != "/Routes/0/Provider" {
+		t.Fatal("input problem is not located", err)
 	}
 	if _, err := call(1, bob, ws, "key.issue", "{}"); connect.CodeOf(err) != connect.CodePermissionDenied {
 		t.Fatal("cross-user grant")

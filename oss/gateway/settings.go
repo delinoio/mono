@@ -14,8 +14,10 @@ import (
 	"unicode"
 
 	"github.com/delinoio/mono/oss/gateway/config"
+	"github.com/delinoio/mono/oss/gateway/identity"
 	"github.com/delinoio/mono/oss/gateway/ledger"
 	"github.com/delinoio/mono/oss/gateway/routing"
+	"github.com/delinoio/mono/oss/gateway/schema"
 	"github.com/delinoio/mono/oss/gateway/secrets"
 )
 
@@ -25,108 +27,240 @@ func settingName(name string) bool {
 	return len(name) > 0 && len(name) <= 512 && strings.TrimSpace(name) == name && strings.IndexFunc(name, unicode.IsControl) < 0
 }
 
-func validProvider(p provider) bool {
-	if !settingName(p.Name) || strings.Contains(p.Name, "/") || p.Limits.Validate() != nil {
-		return false
+const invalidName = "Use 1 to 512 characters without surrounding spaces or control characters."
+
+func invalid(field, message, hint string) error { return schema.New(errInvalid, field, message, hint) }
+
+// validProvider locates a problem inside the provider settings.
+func validProvider(p provider) error {
+	if !settingName(p.Name) {
+		return invalid("/Name", invalidName, "")
 	}
-	for _, operation := range p.Operations {
+	if strings.Contains(p.Name, "/") {
+		return invalid("/Name", "A provider name must not contain a slash.", "")
+	}
+	if err := p.Limits.Validate(); err != nil {
+		return schema.At(errInvalid, "/Limits", err)
+	}
+	for i, operation := range p.Operations {
 		if !strings.HasPrefix(operation, "/") || strings.ContainsAny(operation, "?# \t\r\n") {
-			return false
+			return invalid(schema.Path("Operations", i), "An operation must be an absolute path without a query.", "Use a path such as /v1/chat/completions.")
 		}
 	}
 	if p.Mock {
-		for _, step := range p.Steps {
-			if step.Status != 0 && (step.Status < 200 || step.Status > 599) || step.Delay < 0 || strings.ContainsAny(step.ContentType, "\r\n") {
-				return false
+		for i, step := range p.Steps {
+			path := schema.Path("Steps", i)
+			switch {
+			case step.Status != 0 && (step.Status < 200 || step.Status > 599):
+				return invalid(path+"/Status", "The status must be from 200 to 599.", "")
+			case step.Delay < 0:
+				return invalid(path+"/Delay", "The delay must not be negative.", "")
+			case strings.ContainsAny(step.ContentType, "\r\n"):
+				return invalid(path+"/ContentType", "The content type must not contain a line break.", "")
 			}
 		}
-		return p.BaseURL == "" && !p.RequiresKey
+		if p.BaseURL != "" {
+			return invalid("/BaseURL", "A Mock provider has no base URL.", "")
+		}
+		if p.RequiresKey {
+			return invalid("/RequiresKey", "A Mock provider does not use credentials.", "")
+		}
+		return nil
+	}
+	if len(p.Steps) > 0 {
+		return invalid("/Steps", "Only a Mock provider has steps.", "Set Mock to true to script responses.")
 	}
 	u, err := url.Parse(p.BaseURL)
-	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery || len(p.Steps) > 0 {
-		return false
+	switch {
+	case p.BaseURL == "":
+		return invalid("/BaseURL", "A real provider needs a base URL.", "Call catalog.search for provider defaults, or set Mock to true.")
+	case err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery:
+		return invalid("/BaseURL", "The base URL must have a host and must not contain credentials, a query or a fragment.", "")
+	case u.Scheme != "https" && (u.Scheme != "http" || u.Hostname() != "localhost" && !net.ParseIP(u.Hostname()).IsLoopback()):
+		return invalid("/BaseURL", "The base URL must use HTTPS. Plain HTTP is valid only for localhost or a loopback address.", "")
 	}
-	return u.Scheme == "https" || u.Scheme == "http" && (u.Hostname() == "localhost" || net.ParseIP(u.Hostname()).IsLoopback())
+	return nil
 }
 
-func validPolicy(p policy, queue ledger.QueuePolicy) bool {
-	if _, err := routing.Intersect(p.Access); err != nil || p.Guard.Validate() != nil || p.Limits.Validate() != nil {
-		return false
+func validPolicy(p policy, queue ledger.QueuePolicy) error {
+	if _, err := routing.Intersect(p.Access); err != nil {
+		return schema.At(errInvalid, "/Access", err)
 	}
-	for _, name := range p.Priorities {
+	if err := p.Guard.Validate(); err != nil {
+		return schema.At(errInvalid, "/Guard", err)
+	}
+	if err := p.Limits.Validate(); err != nil {
+		return schema.At(errInvalid, "/Limits", err)
+	}
+	for i, name := range p.Priorities {
 		if _, ok := queue.Priorities[name]; !ok {
-			return false
+			return invalid(schema.Path("Priorities", i), "The workspace queue does not define this priority.", "Add the priority to Queue.Priorities with config.apply first.")
 		}
 	}
-	return true
+	return nil
 }
 
 func validSeconds(value int) bool { return value >= 0 && int64(value) <= int64((1<<63-1)/time.Second) }
 
 // Validate the complete configuration on every path, including Hybrid and rollback.
 // A provider name with attached credentials must keep its registered endpoint.
+// An error locates the first problem inside the settings document. It never
+// names a credential that the document does not name.
 func validateSettings(cfg settings, sp *space, ws string) error {
-	if ws == "" || cfg.Queue.Validate() != nil || !validPolicy(cfg.Policy, cfg.Queue) || cfg.Policy.Key != "" || cfg.Policy.Customer != "" {
+	if ws == "" {
 		return errInvalid
 	}
-	for _, n := range []int{cfg.TimeoutSeconds, cfg.FirstSeconds, cfg.IdleSeconds, cfg.CacheSeconds, cfg.ResourceSeconds} {
-		if !validSeconds(n) {
-			return errInvalid
+	if err := cfg.Queue.Validate(); err != nil {
+		return schema.At(errInvalid, "/Queue", err)
+	}
+	if err := validPolicy(cfg.Policy, cfg.Queue); err != nil {
+		return schema.At(errInvalid, "/Policy", err)
+	}
+	if cfg.Policy.Key != "" || cfg.Policy.Customer != "" {
+		return invalid("/Policy", "The workspace policy cannot select a key or a customer.", "Put this policy in Keys or Customers.")
+	}
+	for _, item := range []struct {
+		name  string
+		value int
+	}{{"TimeoutSeconds", cfg.TimeoutSeconds}, {"FirstSeconds", cfg.FirstSeconds}, {"IdleSeconds", cfg.IdleSeconds}, {"CacheSeconds", cfg.CacheSeconds}, {"ResourceSeconds", cfg.ResourceSeconds}} {
+		if !validSeconds(item.value) {
+			return invalid(schema.Path(item.name), "This value must be zero or a positive number of seconds.", "")
 		}
 	}
-	if cfg.StoreResults != (cfg.CacheSeconds > 0) || cfg.ShadowPercent < 0 || cfg.ShadowPercent > 100 || (cfg.ShadowPercent > 0) != (cfg.ShadowAlias != "") {
-		return errInvalid
+	switch {
+	case cfg.StoreResults != (cfg.CacheSeconds > 0):
+		return invalid("/StoreResults", "StoreResults and a positive CacheSeconds must be set together.", "")
+	case cfg.ShadowPercent < 0 || cfg.ShadowPercent > 100:
+		return invalid("/ShadowPercent", "This number must be from 0 to 100.", "")
+	case (cfg.ShadowPercent > 0) != (cfg.ShadowAlias != ""):
+		return invalid("/ShadowPercent", "ShadowAlias and a positive ShadowPercent must be set together.", "")
 	}
-	for _, name := range []string{cfg.DefaultAlias, cfg.ShadowAlias} {
-		if _, ok := cfg.Aliases[name]; name != "" && !ok {
-			return errInvalid
+	for _, item := range []struct{ field, alias string }{{"/DefaultAlias", cfg.DefaultAlias}, {"/ShadowAlias", cfg.ShadowAlias}} {
+		if _, ok := cfg.Aliases[item.alias]; item.alias != "" && !ok {
+			return invalid(item.field, "This alias does not exist in the settings.", "")
 		}
 	}
 	h := cfg.Health
-	if h.Failures < 0 || h.Recoveries < 0 || h.ProbeInterval < 0 || h.KeyCooldown < 0 {
-		return errInvalid
-	}
-	for k, p := range cfg.Providers {
-		if p.Name != k || !validProvider(p) {
-			return errInvalid
+	for _, item := range []struct {
+		name  string
+		value int64
+	}{{"Failures", int64(h.Failures)}, {"Recoveries", int64(h.Recoveries)}, {"ProbeInterval", int64(h.ProbeInterval)}, {"KeyCooldown", int64(h.KeyCooldown)}} {
+		if item.value < 0 {
+			return invalid("/Health"+schema.Path(item.name), "This number must not be negative.", "")
 		}
 	}
-	for _, c := range sp.Credentials {
+	for _, k := range slices.Sorted(maps.Keys(cfg.Providers)) {
+		p, path := cfg.Providers[k], schema.Path("Providers", k)
+		if err := validProvider(p); err != nil {
+			return schema.At(errInvalid, path, err)
+		}
+		if p.Name != k {
+			return invalid(path+"/Name", mismatchedName, "")
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(sp.Credentials)) {
+		c := sp.Credentials[name]
 		p, ok := cfg.Providers[c.Provider]
-		if !ok || p.Mock || sp.Config.Providers[c.Provider].BaseURL != p.BaseURL {
-			return errInvalid
+		if !ok || p.Mock {
+			return invalid("/Providers", "A saved credential needs a provider that these settings remove or change to Mock.", "Keep the provider, or revoke its credentials with credential.revoke first.")
+		}
+		if sp.Config.Providers[c.Provider].BaseURL != p.BaseURL {
+			return invalid(schema.Path("Providers", c.Provider, "BaseURL"), "The base URL cannot change while credentials use this provider.", "Revoke its credentials with credential.revoke first, or add a provider with a new name.")
 		}
 	}
-	for k, p := range cfg.Keys {
-		if !settingName(k) || p.Key != "" && p.Key != k || p.Customer != "" || !validPolicy(p, cfg.Queue) {
-			return errInvalid
+	for _, k := range slices.Sorted(maps.Keys(cfg.Keys)) {
+		p, path := cfg.Keys[k], schema.Path("Keys", k)
+		switch {
+		case !settingName(k):
+			return invalid(path, invalidName, "")
+		case p.Key != "" && p.Key != k:
+			return invalid(path+"/Key", mismatchedName, "")
+		case p.Customer != "":
+			return invalid(path+"/Customer", "A key policy cannot select a customer.", "")
+		}
+		if err := validPolicy(p, cfg.Queue); err != nil {
+			return schema.At(errInvalid, path, err)
 		}
 	}
-	for k, p := range cfg.Customers {
-		if !settingName(k) || p.Customer != "" && p.Customer != k || p.Key != "" || !validPolicy(p, cfg.Queue) {
-			return errInvalid
+	for _, k := range slices.Sorted(maps.Keys(cfg.Customers)) {
+		p, path := cfg.Customers[k], schema.Path("Customers", k)
+		switch {
+		case !settingName(k):
+			return invalid(path, invalidName, "")
+		case p.Customer != "" && p.Customer != k:
+			return invalid(path+"/Customer", mismatchedName, "")
+		case p.Key != "":
+			return invalid(path+"/Key", "A customer policy cannot select a key.", "")
+		}
+		if err := validPolicy(p, cfg.Queue); err != nil {
+			return schema.At(errInvalid, path, err)
 		}
 	}
-	for k, a := range cfg.Aliases {
-		if k != a.Name || !settingName(k) {
-			return errInvalid
-		}
-		check := routing.Alias{Workspace: ws, Name: k, Rules: a.Rules, Strategy: a.Strategy, LocalOnly: a.LocalOnly}
-		for _, r := range a.Routes {
-			p, ok := cfg.Providers[r.Provider]
-			if !ok || !settingName(r.Model) || !validSeconds(r.TimeoutSeconds) || r.Price.Validate() != nil || p.RequiresKey && r.Key == "" || a.LocalOnly && !p.Local && !p.Mock {
-				return errInvalid
-			}
-			if r.Key != "" && sp.Credentials[r.Key].Provider != p.Name {
-				return errInvalid
-			}
-			check.Candidates = append(check.Candidates, routing.Candidate{Provider: p.Name, Mock: p.Mock, Key: r.Key, Model: r.Model, Version: r.Version, Priority: r.Priority, KeyPriority: r.KeyPriority, Weight: r.Weight, Context: r.Context, RetentionDays: r.RetentionDays})
-		}
-		if check.Validate() != nil {
-			return errInvalid
+	for _, k := range slices.Sorted(maps.Keys(cfg.Aliases)) {
+		if err := validAlias(cfg, sp, ws, k); err != nil {
+			return schema.At(errInvalid, schema.Path("Aliases", k), err)
 		}
 	}
 	return nil
+}
+
+const mismatchedName = "This value must match the name of the entry that contains it."
+
+// validAlias locates a problem inside the alias settings.
+func validAlias(cfg settings, sp *space, ws, name string) error {
+	a := cfg.Aliases[name]
+	if !settingName(a.Name) {
+		return invalid("/Name", invalidName, "")
+	}
+	if name != a.Name {
+		return invalid("/Name", mismatchedName, "")
+	}
+	check := routing.Alias{Workspace: ws, Name: name, Rules: a.Rules, Strategy: a.Strategy, LocalOnly: a.LocalOnly}
+	for i, r := range a.Routes {
+		path := schema.Path("Routes", i)
+		p, ok := cfg.Providers[r.Provider]
+		switch {
+		case r.Provider == "":
+			return invalid(path+"/Provider", "A route needs a provider.", "Call provider.list to see the configured providers.")
+		case !ok:
+			return invalid(path+"/Provider", "This provider does not exist in the workspace.", "Call provider.list to see the configured providers, or add one with provider.set.")
+		case !settingName(r.Model):
+			return invalid(path+"/Model", invalidName, "Use the exact model ID of the provider.")
+		case !validSeconds(r.TimeoutSeconds):
+			return invalid(path+"/TimeoutSeconds", "This value must be zero or a positive number of seconds.", "")
+		case p.RequiresKey && r.Key == "":
+			return invalid(path+"/Key", "This provider needs a credential.", "Call credential.list to see the registered credentials, or add one with credential.set.")
+		case a.LocalOnly && !p.Local && !p.Mock:
+			return invalid(path+"/Provider", "A LocalOnly alias accepts only self-hosted (Local) or Mock providers.", "")
+		case r.Key != "" && sp.Credentials[r.Key].Provider != p.Name:
+			return invalid(path+"/Key", "This credential does not exist for the provider of the route.", "Call credential.list to see the registered credentials, or add one with credential.set.")
+		}
+		if err := r.Price.Validate(); err != nil {
+			return schema.At(errInvalid, path, err)
+		}
+		check.Candidates = append(check.Candidates, routing.Candidate{Provider: p.Name, Mock: p.Mock, Key: r.Key, Model: r.Model, Version: r.Version, Priority: r.Priority, KeyPriority: r.KeyPriority, Weight: r.Weight, Context: r.Context, RetentionDays: r.RetentionDays})
+	}
+	return check.Validate()
+}
+
+// settingsProblem translates a problem in the complete settings to the input
+// of an action that changes one entry. base is the path of that entry.
+func settingsProblem(action, base string, visible bool, err error) error {
+	var e *schema.Error
+	if !errors.As(err, &e) {
+		return err
+	}
+	if field, ok := strings.CutPrefix(e.Field, base); ok && base != "" && (field == "" || field[0] == '/') {
+		return invalid(field, e.Message, e.Hint)
+	}
+	if action == "provider.delete" {
+		return invalid("/Name", "A credential or an alias still uses this provider.", "Revoke its credentials with credential.revoke, and change or delete its aliases first.")
+	}
+	hint := "Check the credentials, aliases and policies that use this entry."
+	if visible {
+		hint = "Check " + e.Field + " in the result of config.get. " + e.Message
+	}
+	return invalid("", "This change conflicts with another setting of the workspace.", hint)
 }
 
 func namedSettings[T any](items map[string]T) []T {
@@ -155,29 +289,40 @@ func masked(c credential) credentialInfo {
 	return credentialInfo{c.Name, c.Provider, c.Account, c.QuotaGroup, c.Users, c.Keys, c.Models, c.Limits, c.Status}
 }
 
+type credentialInput struct {
+	Name, Provider, Secret, Ref string
+	Account, QuotaGroup         *string
+	Users, Keys, Models         *[]string
+	Limits                      *ledger.Limits
+}
+
 func (g *gateway) register(sp *space, ws string, raw json.RawMessage, now time.Time) (any, error) {
-	var in struct {
-		Name, Provider, Secret, Ref string
-		Account, QuotaGroup         *string
-		Users, Keys, Models         *[]string
-		Limits                      *ledger.Limits
+	var in credentialInput
+	if err := decode(raw, &in); err != nil {
+		return nil, err
 	}
-	if decode(raw, &in) != nil || !settingName(in.Name) {
-		return nil, errInvalid
+	if !settingName(in.Name) {
+		return nil, invalid("/Name", invalidName, "")
 	}
 	p, ok := sp.Config.Providers[in.Provider]
-	if !ok || p.Mock {
-		return nil, errInvalid
+	if !ok {
+		return nil, invalid("/Provider", "This provider does not exist in the workspace.", "Call provider.list to see the configured providers, or add one with provider.set.")
+	}
+	if p.Mock {
+		return nil, invalid("/Provider", "A Mock provider does not use credentials.", "")
 	}
 	c, exists := sp.Credentials[in.Name]
 	if exists && c.Provider != in.Provider {
-		return nil, errInvalid
+		return nil, invalid("/Provider", "This credential name belongs to a different provider.", "Use a new name, or the provider of the existing credential.")
 	}
 	c.Name, c.Provider = in.Name, in.Provider
 	// A rotation that supplies just a new secret retains all previous restrictions.
 	if in.Account != nil {
-		if !settingName(*in.Account) || exists && c.Account != *in.Account {
-			return nil, errInvalid
+		if !settingName(*in.Account) {
+			return nil, invalid("/Account", invalidName, "")
+		}
+		if exists && c.Account != *in.Account {
+			return nil, invalid("/Account", "The account of an existing credential cannot change.", "Omit Account, or use a new credential name.")
 		}
 		c.Account = *in.Account
 	}
@@ -196,12 +341,18 @@ func (g *gateway) register(sp *space, ws string, raw json.RawMessage, now time.T
 	if in.Limits != nil {
 		c.Limits = *in.Limits
 	}
-	if c.Limits.Validate() != nil {
-		return nil, errInvalid
+	if err := c.Limits.Validate(); err != nil {
+		return nil, schema.At(errInvalid, "/Limits", err)
 	}
 	value, err := secrets.Seal(g.key, ws, in.Name, in.Secret, in.Ref)
-	if err != nil {
-		return nil, err
+	switch {
+	case err == nil:
+	case (in.Secret == "") == (in.Ref == ""):
+		return nil, schema.New(err, "/Secret", "Set exactly one of Secret and Ref.", "Secret holds the provider key. Ref names an entry of SECRET_STORES on the gateway host.")
+	case in.Ref != "":
+		return nil, schema.New(err, "/Ref", "This secret reference is not configured for the workspace.", "Use the Ref of a SECRET_STORES entry for this workspace with the purpose provider.")
+	default:
+		return nil, schema.New(err, "/Secret", "The secret must be one line of 1 to 65536 bytes without surrounding spaces.", "")
 	}
 	c.Value, c.Revision, c.Status = value, newID(), secrets.Status{Mask: "********"}
 	if in.Secret != "" {
@@ -245,10 +396,12 @@ func revokeRoutes(cfg *settings, key string) {
 	}
 }
 
+type policyQuery struct{ Key, Customer string }
+
 func effectivePolicy(s *state, cfg settings, ws string, raw json.RawMessage) (any, error) {
-	var in struct{ Key, Customer string }
-	if decode(raw, &in) != nil {
-		return nil, errInvalid
+	var in policyQuery
+	if err := decode(raw, &in); err != nil {
+		return nil, err
 	}
 	inherited := []policy{cfg.Policy}
 	direct := policy{}
@@ -286,14 +439,23 @@ func effectivePolicy(s *state, cfg settings, ws string, raw json.RawMessage) (an
 	return map[string]any{"Inherited": inherited, "Direct": direct, "Effective": effective, "Limits": limits, "Queue": cfg.Queue}, nil
 }
 
+type nameInput struct{ Name string }
+
+type providerInput struct {
+	provider
+	CreateOnly bool
+}
+
 func (g *gateway) configure(s *state, actor, ws, action string, raw json.RawMessage, now time.Time) (any, error) {
 	if ws == "" || actor == "" {
 		return nil, errDenied
 	}
 	sp := s.space(ws)
 	cfg := sp.Config
-	var target struct{ Name string }
+	var target nameInput
 	var result any
+	// The path of the entry that the action changes, inside the settings.
+	var base string
 	switch action {
 	case "config.get":
 		return cfg, nil
@@ -322,50 +484,58 @@ func (g *gateway) configure(s *state, actor, ws, action string, raw json.RawMess
 		s.Privacy.Invalidate(ws)
 		return v, nil
 	case "credential.revoke":
-		if decode(raw, &target) != nil || sp.Credentials[target.Name].Name == "" {
-			return nil, errInvalid
+		if err := decode(raw, &target); err != nil {
+			return nil, err
+		}
+		if sp.Credentials[target.Name].Name == "" {
+			return nil, invalid("/Name", "This credential does not exist in the workspace.", "Call credential.list to see the registered credentials.")
 		}
 		cfg.Aliases = copySettings(cfg.Aliases)
 		revokeRoutes(&cfg, target.Name)
 	case "provider.set":
-		var input struct {
-			provider
-			CreateOnly bool
-		}
-		if decode(raw, &input) != nil {
-			return nil, errInvalid
+		var input providerInput
+		if err := decode(raw, &input); err != nil {
+			return nil, err
 		}
 		p := input.provider
 		if _, exists := cfg.Providers[p.Name]; exists && input.CreateOnly {
-			return nil, errProviderExists
+			return nil, schema.New(errProviderExists, "/Name", "A provider with this name already exists.", "Use a new name, or omit CreateOnly to replace the provider.")
 		}
+		base = schema.Path("Providers", p.Name)
 		cfg.Providers = copySettings(cfg.Providers)
 		cfg.Providers[p.Name] = p
 		result = p
 	case "provider.delete":
-		if decode(raw, &target) != nil || cfg.Providers[target.Name].Name == "" {
-			return nil, errInvalid
+		if err := decode(raw, &target); err != nil {
+			return nil, err
+		}
+		if cfg.Providers[target.Name].Name == "" {
+			return nil, invalid("/Name", "This provider does not exist in the workspace.", "Call provider.list to see the configured providers.")
 		}
 		cfg.Providers = maps.Clone(cfg.Providers)
 		delete(cfg.Providers, target.Name)
 	case "alias.set":
 		var a alias
-		if decode(raw, &a) != nil {
-			return nil, errInvalid
+		if err := decode(raw, &a); err != nil {
+			return nil, err
 		}
+		base = schema.Path("Aliases", a.Name)
 		cfg.Aliases = copySettings(cfg.Aliases)
 		cfg.Aliases[a.Name] = a
 		result = a
 	case "alias.delete":
-		if decode(raw, &target) != nil || cfg.Aliases[target.Name].Name == "" {
-			return nil, errInvalid
+		if err := decode(raw, &target); err != nil {
+			return nil, err
+		}
+		if cfg.Aliases[target.Name].Name == "" {
+			return nil, invalid("/Name", "This alias does not exist in the workspace.", "Call alias.list to see the configured aliases.")
 		}
 		cfg.Aliases = maps.Clone(cfg.Aliases)
 		disableAlias(&cfg, target.Name)
 	case "policy.set":
 		var p policy
-		if decode(raw, &p) != nil {
-			return nil, errInvalid
+		if err := decode(raw, &p); err != nil {
+			return nil, err
 		}
 		switch {
 		case p.Key != "":
@@ -374,11 +544,14 @@ func (g *gateway) configure(s *state, actor, ws, action string, raw json.RawMess
 			}
 			cfg.Keys = copySettings(cfg.Keys)
 			cfg.Keys[p.Key] = p
+			base = schema.Path("Keys", p.Key)
 		case p.Customer != "":
 			cfg.Customers = copySettings(cfg.Customers)
 			cfg.Customers[p.Customer] = p
+			base = schema.Path("Customers", p.Customer)
 		default:
 			cfg.Policy = p
+			base = "/Policy"
 		}
 		result = p
 	case "backup.create", "backup.restore":
@@ -390,8 +563,8 @@ func (g *gateway) configure(s *state, actor, ws, action string, raw json.RawMess
 		}
 		var next settings
 		check := func(doc json.RawMessage) error {
-			if decode(doc, &next) != nil {
-				return config.ErrInvalid
+			if err := decode(doc, &next); err != nil {
+				return schema.At(config.ErrInvalid, "", err)
 			}
 			return validateSettings(next, sp, ws)
 		}
@@ -402,7 +575,7 @@ func (g *gateway) configure(s *state, actor, ws, action string, raw json.RawMess
 		cfg, result = next, preview
 	}
 	if err := validateSettings(cfg, sp, ws); err != nil {
-		return nil, err
+		return nil, settingsProblem(action, base, s.Identity.Authorize(actor, ws, identity.View), err)
 	}
 	if action == "credential.revoke" {
 		delete(sp.Credentials, target.Name)

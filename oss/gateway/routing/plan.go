@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/delinoio/mono/oss/gateway/schema"
 )
 
 type Strategy string
@@ -22,6 +24,10 @@ const (
 	ByLatency      Strategy = "latency"
 	ByAvailability Strategy = "availability"
 )
+
+func (Strategy) EnumValues() []string {
+	return schema.Names(ByPriority, ByCost, ByLatency, ByAvailability)
+}
 
 // Candidate carries identifiers and verified metadata, never key material.
 // Namespace is the provider's owning scope. Shared provider quota uses the
@@ -83,38 +89,63 @@ var (
 	ErrInvalidAlias = errors.New("invalid alias configuration")
 )
 
+// Validate locates a problem under the management names of the alias fields,
+// where Candidates are the Routes in the same order.
 func (a Alias) Validate() error {
 	switch a.Strategy {
 	case "", ByPriority, ByCost, ByLatency, ByAvailability:
 	default:
-		return ErrInvalidAlias
+		return schema.OneOf(ErrInvalidAlias, "/Strategy", a.Strategy)
 	}
-	if a.Workspace == "" || a.Name == "" || len(a.Candidates) == 0 {
-		return ErrInvalidAlias
+	if a.Workspace == "" || a.Name == "" {
+		return schema.New(ErrInvalidAlias, "/Name", "An alias needs a name.", "")
+	}
+	if len(a.Candidates) == 0 {
+		return schema.New(ErrInvalidAlias, "/Routes", "An alias needs at least one route.", "")
 	}
 	seen := map[string]bool{}
-	for _, c := range a.Candidates {
-		if c.Provider == "" || c.Model == "" || c.Mock != a.Candidates[0].Mock ||
-			c.Priority < 0 || c.KeyPriority < 0 || c.Weight < 0 || c.Timeout < 0 ||
-			c.Context < 0 || c.Cost < 0 || (c.RetentionDays != nil && *c.RetentionDays < 0) {
-			return ErrInvalidAlias
+	for i, c := range a.Candidates {
+		path := schema.Path("Routes", i)
+		switch {
+		case c.Provider == "":
+			return schema.New(ErrInvalidAlias, path+"/Provider", "A route needs a provider.", "")
+		case c.Model == "":
+			return schema.New(ErrInvalidAlias, path+"/Model", "A route needs an upstream model.", "")
+		case c.Mock != a.Candidates[0].Mock:
+			return schema.New(ErrInvalidAlias, path+"/Provider", "An alias cannot mix Mock and real providers.", "Use a separate alias for the Mock provider.")
+		}
+		for _, limit := range []struct {
+			name  string
+			value int64
+		}{{"Priority", int64(c.Priority)}, {"KeyPriority", int64(c.KeyPriority)}, {"Weight", int64(c.Weight)}, {"TimeoutSeconds", int64(c.Timeout)}, {"Context", c.Context}, {"Cost", c.Cost}} {
+			if limit.value < 0 {
+				return schema.New(ErrInvalidAlias, path+schema.Path(limit.name), "This number must not be negative.", "")
+			}
+		}
+		if c.RetentionDays != nil && *c.RetentionDays < 0 {
+			return schema.New(ErrInvalidAlias, path+"/RetentionDays", "This number must not be negative.", "")
 		}
 		id := c.routeID()
 		if seen[id] {
-			return ErrInvalidAlias
+			return schema.New(ErrInvalidAlias, path, "Another route has the same provider, credential, model and version.", "Remove the repeated route.")
 		}
 		seen[id] = true
 	}
 	names := map[string]bool{}
-	for _, rule := range a.Rules {
-		if rule.Name == "" || names[rule.Name] || rule.MinComplexity < 0 ||
-			!slices.ContainsFunc(a.Candidates, func(c Candidate) bool { return c.Model == rule.Model }) {
-			return ErrInvalidAlias
+	for i, rule := range a.Rules {
+		path := schema.Path("Rules", i)
+		switch {
+		case rule.Name == "" || names[rule.Name]:
+			return schema.New(ErrInvalidAlias, path+"/Name", "Each rule needs a different name.", "")
+		case rule.MinComplexity < 0:
+			return schema.New(ErrInvalidAlias, path+"/MinComplexity", "This number must not be negative.", "")
+		case !slices.ContainsFunc(a.Candidates, func(c Candidate) bool { return c.Model == rule.Model }):
+			return schema.New(ErrInvalidAlias, path+"/Model", "No route of this alias uses this model.", "Use the Model of one of the routes.")
 		}
 		names[rule.Name] = true
-		for _, word := range rule.Keywords {
+		for j, word := range rule.Keywords {
 			if strings.TrimSpace(word) == "" {
-				return ErrInvalidAlias
+				return schema.New(ErrInvalidAlias, path+schema.Path("Keywords", j), "A keyword must not be blank.", "")
 			}
 		}
 	}

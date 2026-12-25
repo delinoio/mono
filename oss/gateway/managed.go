@@ -11,6 +11,7 @@ import (
 
 	"connectrpc.com/connect"
 	v1 "github.com/delinoio/mono/oss/gateway/proto/v1"
+	"github.com/delinoio/mono/oss/gateway/schema"
 )
 
 // Managed exposes inference and externally authenticated management without
@@ -30,6 +31,7 @@ func OpenManaged(ctx context.Context, databaseURL string, key []byte, approved f
 	if err != nil {
 		return nil, err
 	}
+	g.managed = true
 	return &Managed{g, approved}, nil
 }
 
@@ -53,8 +55,11 @@ func (c externalCaller) permits(action, ws string, raw json.RawMessage) bool {
 	if c.subject == "" {
 		return false
 	}
+	if !managedAction(action) {
+		return false
+	}
 	switch action {
-	case "identity.list", "team.create", "workspace.create":
+	case "action.describe", "identity.list", "team.create", "workspace.create":
 		return true
 	}
 	// Require a workspace even for actions with an installation-wide variant.
@@ -68,7 +73,16 @@ func (c externalCaller) permits(action, ws string, raw json.RawMessage) bool {
 	case "credential.set":
 		var input struct{ Ref string }
 		return json.Unmarshal(raw, &input) == nil && input.Ref == ""
-	case "provider.list", "provider.delete", "credential.list", "credential.revoke",
+	}
+	return true
+}
+
+// managedAction lists the actions that a managed installation supports.
+func managedAction(action string) bool {
+	switch action {
+	case "action.describe", "identity.list", "team.create", "workspace.create",
+		"provider.set", "credential.set",
+		"provider.list", "provider.delete", "credential.list", "credential.revoke",
 		"alias.set", "alias.list", "alias.delete", "policy.set", "policy.get", "config.get", "cache.invalidate",
 		"key.issue", "key.list", "key.rotate", "key.revoke", "key.derive", "key.update",
 		"catalog.search", "model.list", "model.status", "model.set", "model.sync", "model.compare", "model.retirements",
@@ -77,4 +91,28 @@ func (c externalCaller) permits(action, ws string, raw json.RawMessage) bool {
 		return true
 	}
 	return false
+}
+
+// managedDenial explains a refusal of permits. It describes the deployment and
+// never the state of the workspace.
+func managedDenial(action, ws string, raw json.RawMessage) error {
+	const describe = "Call action.describe and use an action with Available set to true."
+	switch {
+	case commands[action] == 0:
+		return unknownActionError(errDenied, action)
+	case !managedAction(action):
+		return schema.New(errDenied, "", "This action is not available on this deployment.", describe)
+	case ws == "":
+		return errNoWorkspace
+	}
+	if err := inputNotes.Check(raw, actionDocs[action].object(), errDenied); err != nil {
+		return err
+	}
+	switch action {
+	case "provider.set":
+		return schema.New(errDenied, "/BaseURL", "This deployment accepts a Mock provider, or a provider with RequiresKey set to true and an approved HTTPS base URL.", "")
+	case "credential.set":
+		return schema.New(errDenied, "/Ref", "This deployment does not support secret references.", "Send the provider key in Secret.")
+	}
+	return errDenied
 }

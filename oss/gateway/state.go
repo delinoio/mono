@@ -4,11 +4,9 @@
 package gateway
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"time"
 
 	"github.com/google/uuid"
@@ -26,6 +24,7 @@ import (
 	"github.com/delinoio/mono/oss/gateway/privacy"
 	"github.com/delinoio/mono/oss/gateway/resources"
 	"github.com/delinoio/mono/oss/gateway/routing"
+	"github.com/delinoio/mono/oss/gateway/schema"
 	"github.com/delinoio/mono/oss/gateway/secrets"
 	"github.com/delinoio/mono/oss/gateway/store"
 )
@@ -38,6 +37,7 @@ type gateway struct {
 	key                                            []byte
 	oidc                                           *identity.Verifier
 	cloud                                          *hybrid.Client
+	managed                                        bool // The embedding server authenticates callers.
 	stopAttempts                                   int
 	requestTTL, auditTTL, usageTTL, idempotencyTTL time.Duration
 }
@@ -151,10 +151,9 @@ var errInvalid = errors.New("invalid input")
 var errDenied = errors.New("access denied")
 
 func decode(input json.RawMessage, dst any) error {
-	d := json.NewDecoder(bytes.NewReader(input))
-	d.DisallowUnknownFields()
-	if !bytes.HasPrefix(bytes.TrimSpace(input), []byte("{")) || d.Decode(dst) != nil || d.Decode(new(any)) != io.EOF {
+	// Unlike an action without an input, an absent stored document is a fault.
+	if len(input) == 0 {
 		return errInvalid
 	}
-	return nil
+	return schema.Decode(input, dst, errInvalid)
 }

@@ -14,6 +14,7 @@ import (
 
 	"github.com/delinoio/mono/oss/gateway/catalog"
 	"github.com/delinoio/mono/oss/gateway/identity"
+	"github.com/delinoio/mono/oss/gateway/schema"
 	"github.com/delinoio/mono/oss/gateway/secrets"
 )
 
@@ -28,21 +29,29 @@ func withOperationPeer(ctx context.Context, addr string) context.Context {
 func (g *gateway) operation(ctx context.Context, actor, ws, action string, raw json.RawMessage) (any, error) {
 	switch action {
 	case "model.sync":
-		var in struct{ Provider, Key string }
-		if decode(raw, &in) != nil || in.Provider == "" {
-			return nil, errInvalid
+		var in syncInput
+		if err := decode(raw, &in); err != nil {
+			return nil, err
+		}
+		if in.Provider == "" {
+			return nil, invalid("/Provider", "Select the provider to sync.", "Call provider.list to see the configured providers.")
 		}
 		return g.syncModels(ctx, actor, ws, in.Provider, in.Key)
 	case "playground":
 		var in playgroundInput
-		if decode(raw, &in) != nil || !in.valid() {
-			return nil, errInvalid
+		if err := decode(raw, &in); err != nil {
+			return nil, err
+		}
+		if err := in.validate(); err != nil {
+			return nil, err
 		}
 		return g.playground(ctx, actor, ws, in, g.infer)
 	default:
 		return nil, errInvalid
 	}
 }
+
+type syncInput struct{ Provider, Key string }
 
 func (g *gateway) syncModels(ctx context.Context, actor, ws, name, key string) (any, error) {
 	var p provider
@@ -55,8 +64,11 @@ func (g *gateway) syncModels(ctx context.Context, actor, ws, name, key string) (
 		sp := s.space(ws)
 		var ok bool
 		p, ok = sp.Config.Providers[name]
-		if !ok || p.Mock || p.RequiresKey && key == "" {
-			return errInvalid
+		if !ok || p.Mock {
+			return invalid("/Provider", "This real provider does not exist in the workspace.", "Call provider.list to see the configured providers.")
+		}
+		if p.RequiresKey && key == "" {
+			return invalid("/Key", "This provider needs a credential.", "Call credential.list to see the registered credentials.")
 		}
 		epoch = sp.Epoch
 		if key != "" {
@@ -121,16 +133,23 @@ type playgroundInput struct {
 	Confirm     bool
 }
 
-func (in playgroundInput) valid() bool {
-	if !in.Confirm || strings.TrimSpace(in.Text) == "" || in.Token == "" || len(in.Models) == 0 || len(in.Models) > 16 {
-		return false
+func (in playgroundInput) validate() error {
+	switch {
+	case !in.Confirm:
+		return invalid("/Confirm", "Set Confirm to true.", "The call sends the text to each model and can cost money.")
+	case strings.TrimSpace(in.Text) == "":
+		return invalid("/Text", "The text must not be blank.", "")
+	case in.Token == "":
+		return invalid("/Token", "Send the token of a virtual key.", "")
+	case len(in.Models) == 0 || len(in.Models) > 16:
+		return invalid("/Models", "Select from 1 to 16 model aliases.", "")
 	}
 	for i, m := range in.Models {
 		if strings.TrimSpace(m) == "" || slices.Contains(in.Models[:i], m) {
-			return false
+			return invalid(schema.Path("Models", i), "Each alias must be different and must not be blank.", "")
 		}
 	}
-	return true
+	return nil
 }
 
 type playgroundResult struct {

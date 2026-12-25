@@ -200,16 +200,26 @@ func (g *gateway) debit(s *state, t *trace, r metering.Record, billable bool, no
 	return nil
 }
 
+type reconcileInput struct {
+	ID, ChargeUSD string
+	Input, Output *int64
+}
+
+const invalidCharge = "The charge must be a nonnegative decimal string in USD, such as 0.0125."
+
 // reconcile accepts a confirmed provider amount, including explicit zero.
 // A crash after dispatch can leave only a trace and reservation. Reconstruct
 // attribution from the trace without resending the original request.
 func (g *gateway) reconcile(s *state, ws string, raw json.RawMessage, now time.Time) (any, error) {
-	var in struct {
-		ID, ChargeUSD string
-		Input, Output *int64
+	var in reconcileInput
+	if err := decode(raw, &in); err != nil {
+		return nil, err
 	}
-	if decode(raw, &in) != nil || in.ID == "" || in.ChargeUSD == "" {
-		return nil, errInvalid
+	if in.ID == "" {
+		return nil, invalid("/ID", "Select the request to reconcile.", "Call request.list and use the ID of a request with Unsettled set to true.")
+	}
+	if in.ChargeUSD == "" {
+		return nil, invalid("/ChargeUSD", invalidCharge, "")
 	}
 	t := s.Requests[in.ID]
 	hold := s.Ledger.Active[in.ID]
@@ -237,8 +247,11 @@ func (g *gateway) reconcile(s *state, ws string, raw json.RawMessage, now time.T
 	}
 	r.Usage.ChargeUSD = in.ChargeUSD
 	cost, known := metering.Cost(r.Usage, r.Price)
-	if !known || (t.Mock || r.Price.Free) && cost != 0 {
-		return nil, errInvalid
+	if !known {
+		return nil, invalid("/ChargeUSD", invalidCharge, "Input and Output are token counts and must not be negative.")
+	}
+	if (t.Mock || r.Price.Free) && cost != 0 {
+		return nil, invalid("/ChargeUSD", "The charge of a Mock or free request must be 0.", "")
 	}
 	r.Basis, r.MicroUSD = metering.Reported, cost
 	if err := g.debit(s, t, r, !t.Mock, now); err != nil {

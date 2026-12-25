@@ -7,11 +7,27 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/delinoio/mono/oss/gateway/schema"
 )
 
 type Publication struct {
 	Provider, Model, Label string
-	Fields                 []string
+	Fields                 []PublicField
+}
+
+// PublicField selects one part of the public status page.
+type PublicField string
+
+const (
+	PublicHealth       PublicField = "health"
+	PublicAvailability PublicField = "availability"
+	PublicIncidents    PublicField = "incidents"
+	PublicUpdated      PublicField = "updated"
+)
+
+func (PublicField) EnumValues() []string {
+	return schema.Names(PublicHealth, PublicAvailability, PublicIncidents, PublicUpdated)
 }
 
 type Outage struct {
@@ -94,7 +110,7 @@ func (v Service) status(now time.Time) Status {
 	row := Status{Service: v, Health: h, Availability: map[string]float64{}}
 	for d, b := range v.Days {
 		if b.Count > 0 {
-			row.Availability[d] = 100 * (1 - b.value("error_rate"))
+			row.Availability[d] = 100 * (1 - b.value(ErrorRate))
 		}
 	}
 	return row
@@ -136,13 +152,13 @@ func (s *State) Public(now time.Time) []PublicStatus {
 			status := v.status(now)
 			for _, field := range p.Fields {
 				switch field {
-				case "health":
+				case PublicHealth:
 					row.Health = status.Health
-				case "availability":
+				case PublicAvailability:
 					row.Availability = status.Availability
-				case "incidents":
+				case PublicIncidents:
 					row.Incidents = status.Incidents
-				case "updated":
+				case PublicUpdated:
 					if !status.Updated.IsZero() {
 						row.Updated = &status.Updated
 					}

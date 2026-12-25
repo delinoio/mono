@@ -67,6 +67,25 @@ Direct clients use Connect JSON over `POST /delino.gateway.v1.ManagementService/
 
 Read `requestId` and decode `resultJson` once. On failure check the Connect code, `X-Request-ID` and the common error code and retry guidance in the error details. Check the audit outcome before retrying any mutation.
 
+### Discover actions and correct inputs
+
+Run `delino-gateway actions` to list all management actions with their minimum permission. Run `delino-gateway actions ACTION` to see the input schema and an example of one action. Add `--json` for the complete description. Other clients call `action.describe` with `{}` or `{"Action":"alias.set"}`. Any signed-in person or service account can call it.
+
+A description contains the input as a JSON Schema (draft 2020-12), an `Example`, the `SecretFields` that carry a secret and the `SecretResults` that show a secret once. Send and store these values privately. `ReadOnly` marks an action that changes nothing except the audit log. Ask a person before you run an action with `Destructive`, which removes access, settings or data, stops work or replaces the complete configuration. An action with `Available` set to false does not work on this deployment.
+
+If you can correct the input, the error details also contain a `message`, the `field` with the problem and a `hint`. The field is a JSON Pointer into the input. For `config.preview` and `config.apply` it continues into the YAML document, for example `/YAML/Aliases/coding/Routes/0/Provider`. The text never repeats an input value.
+
+```sh
+printf '%s\n' '{"Name":"coding","Routes":[{"Provider":"demo","Modle":"demo-v1"}]}' |
+  delino-gateway rpc alias.set --input -
+```
+
+The command prints the code, the Request ID and the problem to standard error:
+
+```text
+level=ERROR msg="command failed" reason="check the action name and input fields" code=invalid_argument request_id=... message="This field is unknown." field=/Routes/0/Modle hint="Did you mean Model?"
+```
+
 ### Console navigation
 
 After you sign in with your installation email and password, you can reload the same tab without signing in again. This requires cookies and tab storage. Reloading does not extend the 12-hour session. Use **Sign out** to revoke it.

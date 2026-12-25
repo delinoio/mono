@@ -216,12 +216,14 @@ test("the console reaches every v1 action with its required grant", () => {
       ([, action, grant]) => [action, grant.toLowerCase()],
     ),
   );
-  assert.ok(grants.size >= 79);
+  assert.ok(grants.size >= 80);
   const covered = new Set([
     "login",
     "oidc.login",
     "accept",
     "reset",
+    // Agents and the CLI use it. The console has its own form definitions.
+    "action.describe",
     confirmationAction("config.preview", {}),
   ]);
   for (const [page, [method, , , buttons = []]] of Object.entries(pages)) {

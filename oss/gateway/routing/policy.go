@@ -9,6 +9,8 @@ import (
 	"net/netip"
 	"slices"
 	"strings"
+
+	"github.com/delinoio/mono/oss/gateway/schema"
 )
 
 // A nil list imposes no constraint. An explicit empty list denies everything.
@@ -18,6 +20,8 @@ type Policy struct {
 	MaxRetentionDays                  *int
 	LocalOnly                         bool
 }
+
+var errPolicy = errors.New("invalid access policy")
 
 func allows(list []string, value string) bool {
 	return list == nil || (value != "" && slices.Contains(list, value))
@@ -58,10 +62,10 @@ func intersectNetworks(a, b []string) ([]string, error) {
 		return a, nil
 	}
 	result := []string{}
-	for _, raw := range b {
+	for i, raw := range b {
 		right, err := prefix(raw)
 		if err != nil {
-			return nil, err
+			return nil, schema.New(errPolicy, schema.Path("CIDRs", i), "This value must be an IP address or a CIDR network.", "Use a value such as 192.0.2.0/24.")
 		}
 		if a == nil {
 			result = append(result, right.String())
@@ -86,6 +90,8 @@ func intersectNetworks(a, b []string) ([]string, error) {
 
 // Intersect combines direct and inherited policies. Invalid input never
 // yields a permissive policy, even if the caller drops the error.
+//
+// An error locates the problem inside the policy that contains it.
 func Intersect(policies ...Policy) (Policy, error) {
 	var out Policy
 	deny := Policy{Providers: []string{}}
@@ -93,16 +99,19 @@ func Intersect(policies ...Policy) (Policy, error) {
 		if p.MaxRetentionDays != nil {
 			days := *p.MaxRetentionDays
 			if days < 0 {
-				return deny, errors.New("invalid retention limit")
+				return deny, schema.New(errPolicy, "/MaxRetentionDays", "The retention limit must not be negative.", "")
 			}
 			if out.MaxRetentionDays == nil || days < *out.MaxRetentionDays {
 				out.MaxRetentionDays = &days
 			}
 		}
-		for _, list := range [][]string{p.Providers, p.Models, p.Regions} {
-			for _, id := range list {
+		for _, list := range []struct {
+			name  string
+			items []string
+		}{{"Providers", p.Providers}, {"Models", p.Models}, {"Regions", p.Regions}} {
+			for i, id := range list.items {
 				if strings.TrimSpace(id) == "" {
-					return deny, errors.New("invalid policy identifier")
+					return deny, schema.New(errPolicy, schema.Path(list.name, i), "An identifier must not be blank.", "")
 				}
 			}
 		}

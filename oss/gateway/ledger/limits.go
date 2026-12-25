@@ -11,6 +11,8 @@ import (
 	"slices"
 	"time"
 	_ "time/tzdata" // Calendar budgets also run in minimal images without zoneinfo.
+
+	"github.com/delinoio/mono/oss/gateway/schema"
 )
 
 var (
@@ -45,6 +47,10 @@ const (
 	Warn  Action = "warn"
 )
 
+// EnumValues omits Lifetime, because Limits holds the lifetime caps.
+func (Period) EnumValues() []string { return schema.Names(Daily, Weekly, Monthly) }
+func (Action) EnumValues() []string { return schema.Names(Block, Warn) }
+
 // Window resets at HH:MM in an IANA time zone. Weeks start on Monday.
 // Amount is in micro-USD. A configured zero is an explicit zero balance.
 type Window struct {
@@ -64,22 +70,33 @@ type Limits struct {
 }
 
 func (l Limits) Validate() error {
-	if min(l.RPM, l.TPM, l.Concurrency, l.Requests, l.Tokens, l.Budget) < 0 {
-		return ErrInvalid
+	for _, limit := range []struct {
+		name  string
+		value int64
+	}{{"RPM", l.RPM}, {"TPM", l.TPM}, {"Concurrency", l.Concurrency}, {"Requests", l.Requests}, {"Tokens", l.Tokens}, {"Budget", l.Budget}} {
+		if limit.value < 0 {
+			return schema.New(ErrInvalid, schema.Path(limit.name), "A limit must not be negative.", "Use 0 for no limit.")
+		}
 	}
 	seen := make(map[Period]bool)
-	for _, w := range l.Windows {
-		if seen[w.Period] || w.Amount < 0 || w.Action != Block && w.Action != Warn {
-			return ErrInvalid
+	for i, w := range l.Windows {
+		path := schema.Path("Windows", i)
+		switch {
+		case seen[w.Period]:
+			return schema.New(ErrInvalid, path+"/Period", "Only one window can use this period.", "")
+		case w.Amount < 0:
+			return schema.New(ErrInvalid, path+"/Amount", "The amount must not be negative.", "Amount is in micro-USD.")
+		case w.Action != Block && w.Action != Warn:
+			return schema.OneOf(ErrInvalid, path+"/Action", w.Action)
 		}
 		seen[w.Period] = true
 		if _, _, err := w.bounds(time.Time{}); err != nil {
-			return err
+			return schema.At(ErrInvalid, path, err)
 		}
 		thresholds := make(map[int]bool)
-		for _, p := range w.Thresholds {
+		for j, p := range w.Thresholds {
 			if p < 1 || p > 100 || thresholds[p] {
-				return ErrInvalid
+				return schema.New(ErrInvalid, path+schema.Path("Thresholds", j), "Each threshold must be a different percentage from 1 to 100.", "")
 			}
 			thresholds[p] = true
 		}
@@ -89,16 +106,13 @@ func (l Limits) Validate() error {
 
 // Use calendar arithmetic so a 23 or 25 hour day is still a single window.
 func (w Window) bounds(now time.Time) (time.Time, time.Time, error) {
-	if w.TimeZone == "" || w.TimeZone == "Local" || len(w.Reset) != 5 {
-		return time.Time{}, time.Time{}, ErrInvalid
-	}
 	loc, err := time.LoadLocation(w.TimeZone)
-	if err != nil {
-		return time.Time{}, time.Time{}, ErrInvalid
+	if err != nil || w.TimeZone == "" || w.TimeZone == "Local" {
+		return time.Time{}, time.Time{}, schema.New(ErrInvalid, "/TimeZone", "The time zone must be an IANA name.", "Use a name such as UTC or Asia/Seoul.")
 	}
 	reset, err := time.Parse("15:04", w.Reset)
-	if err != nil {
-		return time.Time{}, time.Time{}, ErrInvalid
+	if err != nil || len(w.Reset) != 5 {
+		return time.Time{}, time.Time{}, schema.New(ErrInvalid, "/Reset", "The reset time must use the 24-hour format HH:MM.", "Use a value such as 00:00.")
 	}
 	local := now.In(loc)
 	year, month, day := local.Date()
@@ -113,7 +127,7 @@ func (w Window) bounds(now time.Time) (time.Time, time.Time, error) {
 		day = 1
 		months = 1
 	default:
-		return time.Time{}, time.Time{}, ErrInvalid
+		return time.Time{}, time.Time{}, schema.OneOf(ErrInvalid, "/Period", w.Period)
 	}
 	// Rebuild each boundary from the configured wall clock, even if a DST
 	// transition displaced the previous boundary into a different hour.

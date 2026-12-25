@@ -28,6 +28,8 @@ The standalone installation accepts a plain HTTP base URL for a real provider on
 
 Retirement reports join workspace-local catalog entries with primary and fallback routes, current key grants and the last 30 days of retained attempts and usage. Keep historical activity separate from potential impact. Only the planner can authorize a specific request.
 
+`action.describe` publishes the inputs of all management actions, and an input error locates its first problem. Follow the [API contract](protos-delino-gateway-contract.md#action-descriptions) for both. A validator returns a problem with its location and keeps its existing error, so the error code does not change.
+
 ### Embedding
 
 A server can open a separate managed installation with an explicit database URL and encryption key. The embedding server authenticates the subject before each management call. The first `identity.list` creates a private organization, team and workspace atomically. A subject has a stable local actor ID and no installation role, password or session. Subsequent workspace calls use the same grant checks and audit trail as the operator command.

@@ -8,6 +8,8 @@ import (
 	"math"
 	"math/big"
 	"regexp"
+
+	"github.com/delinoio/mono/oss/gateway/schema"
 )
 
 var ErrInvalid = errors.New("invalid metering parameters")
@@ -33,16 +35,25 @@ func amount(s string) (*big.Rat, bool) {
 }
 
 func (p Price) Validate() error {
-	if p.ExpectedOutput < 0 || p.BytesPerToken < 0 || p.BytesPerToken > 1024 {
-		return ErrInvalid
+	if p.ExpectedOutput < 0 {
+		return schema.New(ErrInvalid, "/ExpectedOutput", "This number must not be negative.", "")
 	}
-	for _, v := range []string{p.InputUSD, p.OutputUSD, p.CachedUSD, p.ReasoningUSD, p.ImageUSD, p.AudioSecondUSD, p.VideoSecondUSD} {
-		if v == "" {
+	if p.BytesPerToken < 0 || p.BytesPerToken > 1024 {
+		return schema.New(ErrInvalid, "/BytesPerToken", "This number must be from 0 to 1024.", "")
+	}
+	for _, rate := range []struct{ name, value string }{
+		{"InputUSD", p.InputUSD}, {"OutputUSD", p.OutputUSD}, {"CachedUSD", p.CachedUSD}, {"ReasoningUSD", p.ReasoningUSD},
+		{"ImageUSD", p.ImageUSD}, {"AudioSecondUSD", p.AudioSecondUSD}, {"VideoSecondUSD", p.VideoSecondUSD},
+	} {
+		if rate.value == "" {
 			continue
 		}
-		r, ok := amount(v)
-		if !ok || (p.Free && r.Sign() != 0) {
-			return ErrInvalid
+		r, ok := amount(rate.value)
+		if !ok {
+			return schema.New(ErrInvalid, schema.Path(rate.name), "A price must be a nonnegative decimal string in USD.", "Token prices are per token. For 2.50 USD per million tokens use 0.0000025.")
+		}
+		if p.Free && r.Sign() != 0 {
+			return schema.New(ErrInvalid, schema.Path(rate.name), "A free route cannot have a price.", "Remove the price or set Free to false.")
 		}
 	}
 	return nil

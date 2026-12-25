@@ -182,7 +182,7 @@ func TestLocalhostProviderSyncAndProbe(t *testing.T) {
 	}))
 	defer server.Close()
 	p := provider{Name: "peer", BaseURL: strings.Replace(server.URL, "127.0.0.1", "localhost", 1), Operations: []string{"/v1/models"}}
-	if !validProvider(p) {
+	if validProvider(p) != nil {
 		t.Fatal("registration rejected", p.BaseURL)
 	}
 	candidate := routing.Candidate{Namespace: ws, Provider: "peer", Model: "llama3", Account: "peer/"}
@@ -256,7 +256,7 @@ func TestRegistrationAndModelIndexAcceptSameHosts(t *testing.T) {
 		"http://example.com", "http://localhost.example.com", "http://LOCALHOST", "http://0.0.0.0", "http://10.0.0.1", "http://192.0.2.1", "http://[2001:db8::1]", "ftp://localhost",
 	} {
 		_, err := catalog.Fetch(t.Context(), client, baseURL, "")
-		registered := validProvider(provider{Name: "peer", BaseURL: baseURL})
+		registered := validProvider(provider{Name: "peer", BaseURL: baseURL}) == nil
 		if fetched := !errors.Is(err, catalog.ErrInvalid); fetched != registered {
 			t.Errorf("%s: registration accepts %v, model index accepts %v", baseURL, registered, fetched)
 		}

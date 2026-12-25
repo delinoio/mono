@@ -105,7 +105,7 @@ func parseModels(raw []byte) ([]Update, error) {
 			}
 			u.RetiresAt = &expiry
 		}
-		if !u.valid() {
+		if u.validate() != nil {
 			return nil, ErrUnavailable
 		}
 		out = append(out, u)

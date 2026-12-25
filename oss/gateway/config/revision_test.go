@@ -82,7 +82,7 @@ func TestConfirmedRevisions(t *testing.T) {
 		return state.Execute("a", "config."+action, b, now, live, validate)
 	}
 	req := request{YAML: "aliases: {a/b: new}\nprovider: cloud"}
-	if _, next, err := run("apply", req); err != ErrConfirmation || next != nil {
+	if _, next, err := run("apply", req); !errors.Is(err, ErrConfirmation) || next != nil {
 		t.Fatal("unconfirmed apply")
 	}
 	result, next, err := run("preview", req)
@@ -97,12 +97,12 @@ func TestConfirmedRevisions(t *testing.T) {
 	req.Confirmation = p.Confirmation
 	old := live
 	live = json.RawMessage(`{"limits":200}`)
-	if _, next, err := run("apply", req); err != ErrConfirmation || next != nil {
+	if _, next, err := run("apply", req); !errors.Is(err, ErrConfirmation) || next != nil {
 		t.Fatal("accepted stale confirmation")
 	}
 	live = old
 	registered = false
-	if _, next, err := run("apply", req); err != ErrInvalid || next != nil || len(state.Revisions) != 0 {
+	if _, next, err := run("apply", req); !errors.Is(err, ErrInvalid) || next != nil || len(state.Revisions) != 0 {
 		t.Fatal("accepted revoked credential", err)
 	}
 	registered = true

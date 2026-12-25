@@ -167,7 +167,7 @@ func Restore(key, archive []byte, workspace string, current Snapshot, confirmati
 		return preview, nil, nil
 	}
 	if confirmation != preview.Confirmation {
-		return Preview{}, nil, ErrConfirmation
+		return Preview{}, nil, errStale
 	}
 	return preview, &next, nil
 }

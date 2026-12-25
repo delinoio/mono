@@ -11,7 +11,10 @@ import (
 	"io"
 	"math"
 	"regexp"
+	"slices"
 	"time"
+
+	"github.com/delinoio/mono/oss/gateway/schema"
 )
 
 type Kind string
@@ -31,13 +34,43 @@ type Sample struct {
 	Latency                         time.Duration
 }
 
+// EnumValues omits RuntimeStop, because only the gateway creates that event.
+func (Kind) EnumValues() []string { return schema.Names(Anomaly, Budget, Incident, Retirement) }
+
+// Dimension groups the samples of an anomaly rule.
+type Dimension string
+
+const (
+	ByWorkspace Dimension = "workspace"
+	ByKey       Dimension = "key"
+	ByProvider  Dimension = "provider"
+	ByModel     Dimension = "model"
+)
+
+func (Dimension) EnumValues() []string {
+	return schema.Names(ByWorkspace, ByKey, ByProvider, ByModel)
+}
+
+// Metric is the value that an anomaly rule compares with its baseline.
+type Metric string
+
+const (
+	Requests  Metric = "requests"
+	Tokens    Metric = "tokens"
+	Cost      Metric = "cost"
+	ErrorRate Metric = "error_rate"
+)
+
+func (Metric) EnumValues() []string { return schema.Names(Requests, Tokens, Cost, ErrorRate) }
+
 type Rule struct {
-	Name              string
-	Kind              Kind
-	Dimension, Metric string
-	Threshold         float64
-	Destination       string
-	MaxAttempts       int
+	Name        string
+	Kind        Kind
+	Dimension   Dimension
+	Metric      Metric
+	Threshold   float64
+	Destination string
+	MaxAttempts int
 }
 
 type Config struct {
@@ -72,54 +105,73 @@ func (s *State) workspace(id string) *Workspace {
 }
 
 var errConfig = errors.New("invalid monitoring configuration or destination")
+
+const invalidName = "Use 1 to 64 letters, digits, spaces, underscores or hyphens. Start with a letter or digit."
+
 var name = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9 _-]{0,63}$`)
 
 func (cfg Config) Validate(workspace string) error {
 	seen := make(map[string]bool)
-	for _, r := range cfg.Rules {
-		if !name.MatchString(r.Name) || seen[r.Name] || r.Threshold <= 0 || math.IsNaN(r.Threshold) || math.IsInf(r.Threshold, 0) ||
-			!validTarget(workspace, r.Destination, r.MaxAttempts) {
-			return errConfig
+	for i, r := range cfg.Rules {
+		path := schema.Path("Rules", i)
+		invalid := func(field, message, hint string) error {
+			return schema.New(errConfig, path+schema.Path(field), message, hint)
+		}
+		switch {
+		case !name.MatchString(r.Name):
+			return invalid("Name", invalidName, "")
+		case seen[r.Name]:
+			return invalid("Name", "Each rule needs a different name.", "")
+		case r.Threshold <= 0 || math.IsNaN(r.Threshold) || math.IsInf(r.Threshold, 0):
+			return invalid("Threshold", "The threshold must be positive.", "")
+		case r.MaxAttempts < 1 || r.MaxAttempts > 20:
+			return invalid("MaxAttempts", "This number must be from 1 to 20.", "")
+		case !validTarget(workspace, r.Destination, r.MaxAttempts):
+			return invalid("Destination", "This webhook destination is not configured for the workspace.", "Use the Name of an entry for this workspace in the WEBHOOKS setting.")
 		}
 		seen[r.Name] = true
 		switch r.Kind {
 		case Anomaly:
 			if r.Threshold <= 1 {
-				return errConfig
+				return invalid("Threshold", "An anomaly threshold is a multiple of the baseline and must be greater than 1.", "")
 			}
-			switch r.Dimension {
-			case "workspace", "key", "provider", "model":
-			default:
-				return errConfig
+			if !slices.Contains(r.Dimension.EnumValues(), string(r.Dimension)) {
+				return schema.OneOf(errConfig, path+"/Dimension", r.Dimension)
 			}
-			switch r.Metric {
-			case "requests", "tokens", "cost", "error_rate":
-			default:
-				return errConfig
+			if !slices.Contains(r.Metric.EnumValues(), string(r.Metric)) {
+				return schema.OneOf(errConfig, path+"/Metric", r.Metric)
 			}
 		case Budget:
 			if r.Threshold > 100 {
-				return errConfig
+				return invalid("Threshold", "A budget threshold is a percentage and must be at most 100.", "")
 			}
 		case Incident, Retirement:
 			if math.Trunc(r.Threshold) != r.Threshold {
-				return errConfig
+				return invalid("Threshold", "This threshold must be a whole number.", "Incident rules count failures. Retirement rules count days.")
 			}
 		default:
-			return errConfig
+			return schema.OneOf(errConfig, path+"/Kind", r.Kind)
 		}
 	}
 	seen = make(map[string]bool)
-	for _, p := range cfg.Publish {
-		if !name.MatchString(p.Label) || seen[p.Label] || p.Provider == "" || p.Model == "" || len(p.Fields) == 0 {
-			return errConfig
+	for i, p := range cfg.Publish {
+		path := schema.Path("Publish", i)
+		switch {
+		case !name.MatchString(p.Label):
+			return schema.New(errConfig, path+"/Label", invalidName, "")
+		case seen[p.Label]:
+			return schema.New(errConfig, path+"/Label", "Each publication needs a different label.", "")
+		case p.Provider == "":
+			return schema.New(errConfig, path+"/Provider", "A publication needs a provider.", "")
+		case p.Model == "":
+			return schema.New(errConfig, path+"/Model", "A publication needs an upstream model.", "")
+		case len(p.Fields) == 0:
+			return schema.New(errConfig, path+"/Fields", "Select at least one field to publish.", "")
 		}
 		seen[p.Label] = true
-		for _, field := range p.Fields {
-			switch field {
-			case "health", "availability", "incidents", "updated":
-			default:
-				return errConfig
+		for j, field := range p.Fields {
+			if !slices.Contains(field.EnumValues(), string(field)) {
+				return schema.OneOf(errConfig, path+schema.Path("Fields", j), field)
 			}
 		}
 	}
@@ -134,6 +186,9 @@ func decode(raw json.RawMessage, out any) error {
 	}
 	return nil
 }
+
+// ReplayInput selects one held delivery by its event ID.
+type ReplayInput struct{ ID string }
 
 // Execute requires an authorized workspace. Only admins may configure or replay.
 func (s *State) Execute(workspace, action string, input json.RawMessage, now time.Time) (any, error) {
@@ -155,8 +210,11 @@ func (s *State) Execute(workspace, action string, input json.RawMessage, now tim
 		return s.workspace(workspace).status(now), nil
 	case "monitor.configure":
 		var cfg Config
-		if decode(input, &cfg) != nil || cfg.Validate(workspace) != nil {
-			return nil, errConfig
+		if err := schema.Decode(input, &cfg, errConfig); err != nil {
+			return nil, err
+		}
+		if err := cfg.Validate(workspace); err != nil {
+			return nil, err
 		}
 		w := s.workspace(workspace)
 		w.Config = cfg
@@ -164,9 +222,9 @@ func (s *State) Execute(workspace, action string, input json.RawMessage, now tim
 		w.Ends = nil
 		return cfg, nil
 	case "monitor.replay":
-		var req struct{ ID string }
-		if decode(input, &req) != nil {
-			return nil, errConfig
+		var req ReplayInput
+		if err := schema.Decode(input, &req, errConfig); err != nil {
+			return nil, err
 		}
 		for i := range s.workspace(workspace).Deliveries {
 			d := &s.Workspaces[workspace].Deliveries[i]
@@ -177,6 +235,7 @@ func (s *State) Execute(workspace, action string, input json.RawMessage, now tim
 				return d.Event, nil
 			}
 		}
+		return nil, schema.New(errConfig, "/ID", "No held delivery of this workspace has this event ID.", "Call monitor.get and use the Event.ID of a delivery with Held set to true.")
 	}
 	return nil, errors.New("unknown action or unavailable delivery")
 }
@@ -195,13 +254,13 @@ func (b *Stats) add(v Sample) {
 	b.MicroUSD += float64(v.MicroUSD)
 	b.LatencyMS += float64(v.Latency) / float64(time.Millisecond)
 }
-func (b Stats) value(metric string) float64 {
+func (b Stats) value(metric Metric) float64 {
 	switch metric {
-	case "tokens":
+	case Tokens:
 		return b.Tokens
-	case "cost":
+	case Cost:
 		return b.MicroUSD
-	case "error_rate":
+	case ErrorRate:
 		return float64(b.Errors) / float64(b.Count)
 	default:
 		return float64(b.Count)
@@ -221,11 +280,11 @@ func (s *State) Observe(v Sample, now time.Time) {
 		w.health(v, now)
 	}
 	start := now.UTC().Truncate(time.Hour)
-	for dim, scope := range map[string]string{"workspace": v.Workspace, "key": v.Key, "provider": v.Provider, "model": v.Model} {
+	for dim, scope := range map[Dimension]string{ByWorkspace: v.Workspace, ByKey: v.Key, ByProvider: v.Provider, ByModel: v.Model} {
 		if scope == "" {
 			continue
 		}
-		k := dim + ":" + scope
+		k := string(dim) + ":" + scope
 		if w.History[k] == nil {
 			w.History[k] = make(map[int64]*Stats)
 		}

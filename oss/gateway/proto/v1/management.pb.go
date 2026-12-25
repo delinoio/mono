@@ -174,6 +174,7 @@ const (
 	ManagementAction_MANAGEMENT_ACTION_RUN_STOP            ManagementAction = 77
 	ManagementAction_MANAGEMENT_ACTION_RUN_CONFIRM         ManagementAction = 78
 	ManagementAction_MANAGEMENT_ACTION_AUDIT_LIST          ManagementAction = 79
+	ManagementAction_MANAGEMENT_ACTION_ACTION_DESCRIBE     ManagementAction = 80
 )
 
 // Enum value maps for ManagementAction.
@@ -259,6 +260,7 @@ var (
 		77: "MANAGEMENT_ACTION_RUN_STOP",
 		78: "MANAGEMENT_ACTION_RUN_CONFIRM",
 		79: "MANAGEMENT_ACTION_AUDIT_LIST",
+		80: "MANAGEMENT_ACTION_ACTION_DESCRIBE",
 	}
 	ManagementAction_value = map[string]int32{
 		"MANAGEMENT_ACTION_UNSPECIFIED":         0,
@@ -341,6 +343,7 @@ var (
 		"MANAGEMENT_ACTION_RUN_STOP":            77,
 		"MANAGEMENT_ACTION_RUN_CONFIRM":         78,
 		"MANAGEMENT_ACTION_AUDIT_LIST":          79,
+		"MANAGEMENT_ACTION_ACTION_DESCRIBE":     80,
 	}
 )
 
@@ -548,10 +551,19 @@ func (x *ExecuteResponse) GetResultJson() string {
 
 // Failure carries the request ID and retry guidance in a Connect error.
 type Failure struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	RequestId     string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
-	Code          string                 `protobuf:"bytes,2,opt,name=code,proto3" json:"code,omitempty"`
-	Retryable     bool                   `protobuf:"varint,3,opt,name=retryable,proto3" json:"retryable,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	RequestId string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	Code      string                 `protobuf:"bytes,2,opt,name=code,proto3" json:"code,omitempty"`
+	Retryable bool                   `protobuf:"varint,3,opt,name=retryable,proto3" json:"retryable,omitempty"`
+	// A fixed English description of the input problem. It never repeats an input
+	// value. Empty when the server cannot explain the failure or must not.
+	Message string `protobuf:"bytes,4,opt,name=message,proto3" json:"message,omitempty"`
+	// An RFC 6901 JSON Pointer into input_json, such as /Routes/0/Provider. The
+	// pointer continues into a YAML document, such as /YAML/Aliases. Empty when
+	// the problem concerns the whole input.
+	Field string `protobuf:"bytes,5,opt,name=field,proto3" json:"field,omitempty"`
+	// The next step that can correct the problem.
+	Hint          string `protobuf:"bytes,6,opt,name=hint,proto3" json:"hint,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -607,6 +619,27 @@ func (x *Failure) GetRetryable() bool {
 	return false
 }
 
+func (x *Failure) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+func (x *Failure) GetField() string {
+	if x != nil {
+		return x.Field
+	}
+	return ""
+}
+
+func (x *Failure) GetHint() string {
+	if x != nil {
+		return x.Hint
+	}
+	return ""
+}
+
 var file_delino_gateway_v1_management_proto_extTypes = []protoimpl.ExtensionInfo{
 	{
 		ExtendedType:  (*descriptorpb.EnumValueOptions)(nil),
@@ -643,12 +676,15 @@ const file_delino_gateway_v1_management_proto_rawDesc = "" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x1f\n" +
 	"\vresult_json\x18\x02 \x01(\tR\n" +
-	"resultJson\"Z\n" +
+	"resultJson\"\x9e\x01\n" +
 	"\aFailure\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x12\n" +
 	"\x04code\x18\x02 \x01(\tR\x04code\x12\x1c\n" +
-	"\tretryable\x18\x03 \x01(\bR\tretryable*\xa4\x01\n" +
+	"\tretryable\x18\x03 \x01(\bR\tretryable\x12\x18\n" +
+	"\amessage\x18\x04 \x01(\tR\amessage\x12\x14\n" +
+	"\x05field\x18\x05 \x01(\tR\x05field\x12\x12\n" +
+	"\x04hint\x18\x06 \x01(\tR\x04hint*\xa4\x01\n" +
 	"\x05Grant\x12\x15\n" +
 	"\x11GRANT_UNSPECIFIED\x10\x00\x12\x10\n" +
 	"\fGRANT_PUBLIC\x10\x01\x12\x12\n" +
@@ -658,7 +694,7 @@ const file_delino_gateway_v1_management_proto_rawDesc = "" +
 	"GRANT_VIEW\x10\x04\x12\r\n" +
 	"\tGRANT_USE\x10\x05\x12\x10\n" +
 	"\fGRANT_MANAGE\x10\x06\x12\x15\n" +
-	"\x11GRANT_MANAGE_KEYS\x10\a*\xbf#\n" +
+	"\x11GRANT_MANAGE_KEYS\x10\a*\xff#\n" +
 	"\x10ManagementAction\x12!\n" +
 	"\x1dMANAGEMENT_ACTION_UNSPECIFIED\x10\x00\x12*\n" +
 	"\x17MANAGEMENT_ACTION_LOGIN\x10\x01\x1a\r\xc2\xf3\x18\t\n" +
@@ -837,7 +873,9 @@ const file_delino_gateway_v1_management_proto_rawDesc = "" +
 	"\vrun.confirm\x10\x06\x124\n" +
 	"\x1cMANAGEMENT_ACTION_AUDIT_LIST\x10O\x1a\x12\xc2\xf3\x18\x0e\n" +
 	"\n" +
-	"audit.list\x10\x062e\n" +
+	"audit.list\x10\x06\x12>\n" +
+	"!MANAGEMENT_ACTION_ACTION_DESCRIBE\x10P\x1a\x17\xc2\xf3\x18\x13\n" +
+	"\x0faction.describe\x10\x022e\n" +
 	"\x11ManagementService\x12P\n" +
 	"\aExecute\x12!.delino.gateway.v1.ExecuteRequest\x1a\".delino.gateway.v1.ExecuteResponse:c\n" +
 	"\vaction_spec\x12!.google.protobuf.EnumValueOptions\x18\xb8\x8e\x03 \x01(\v2\x1d.delino.gateway.v1.ActionSpecR\n" +
