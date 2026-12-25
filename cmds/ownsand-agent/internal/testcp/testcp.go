@@ -629,14 +629,16 @@ func (s *Server) Forget(deviceID string) {
 }
 
 // WaitFor waits until an envelope received after index from matches and
-// returns it with its index. A match recorded no later than timeout after the
-// call started is returned even when the timer fires before the waiter wakes.
+// returns it with its index. Only a match recorded no later than timeout after
+// the call started counts: it is returned even when the timer fires before the
+// waiter wakes, and a match recorded after that cutoff is a timeout whichever
+// event wakes the waiter.
 func (s *Server) WaitFor(timeout time.Duration, from int, match func(*ownsandv1.AgentEnvelope) bool) (*ownsandv1.AgentEnvelope, int) {
 	cutoff := time.Now().Add(timeout)
 	deadline := time.After(timeout)
 	for {
 		s.mu.Lock()
-		if env, i := s.findLocked(from, match, time.Time{}); i >= 0 {
+		if env, i := s.findLocked(from, match, cutoff); i >= 0 {
 			s.mu.Unlock()
 			return env, i
 		}
