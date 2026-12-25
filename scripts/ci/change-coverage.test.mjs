@@ -21,6 +21,7 @@ test("test and source paths are told apart", () => {
     "cmds/ownsand/internal/cli/sandbox_test.go",
     "apps/sandcrew/src/console.test.tsx",
     "apps/sandcrew/e2e/chat.e2e.ts",
+    "apps/sandcrew/e2e-api/session.ts",
     "cmds/ownsand/internal/cli/testdata/x.json",
   ]) {
     assert.ok(isTestPath(path), path);
