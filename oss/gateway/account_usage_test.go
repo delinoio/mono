@@ -405,6 +405,13 @@ func TestPoolReset(t *testing.T) {
 	if u := p.overview(p.alice).Pools[0]; u.Available != 1 || u.NextReset == nil || !u.NextReset.Equal(want) {
 		t.Fatalf("the reset of a blocked account's short window counts: %+v", u)
 	}
+	// An account without a block can serve beyond a used-up window.
+	p.edit("a2", func(c *credential) {
+		c.Usage.Reports = []plans.Reading{reading(plans.FiveHour, 100, want, p.now), reading(plans.Weekly, 10, want.Add(48*time.Hour), p.now)}
+	})
+	if u := p.overview(p.alice).Pools[0]; u.Available != 1 || u.NextReset == nil || !u.NextReset.Equal(want) {
+		t.Fatalf("the reset of a used-up window is missing: %+v", u)
+	}
 }
 
 // The usage record has the arrival of a request. A queue delays its admission.

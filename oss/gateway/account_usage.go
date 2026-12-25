@@ -194,8 +194,7 @@ func (s *state) poolUsage(ws string, p pool, now time.Time) poolUsage {
 			}
 			continue
 		}
-		at, _ := c.nextReset(now)
-		next = routing.Sooner(next, at)
+		next = routing.Sooner(next, c.firstReset(now))
 		accounts = append(accounts, c)
 	}
 	out.NextReset = timeOrNil(next.UTC())
@@ -222,9 +221,7 @@ func depletion(accounts []credential, now time.Time) time.Time {
 		soonest = routing.Sooner(soonest, depletionOf(kind, accounts, now))
 	}
 	for _, c := range accounts {
-		for _, r := range c.readings(now) {
-			reset = routing.Sooner(reset, *r.ResetsAt)
-		}
+		reset = routing.Sooner(reset, c.firstReset(now))
 	}
 	if !soonest.Before(reset) {
 		return time.Time{}

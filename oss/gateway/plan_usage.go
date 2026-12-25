@@ -215,6 +215,15 @@ func (c credential) nextReset(now time.Time) (at time.Time, spent bool) {
 	return at, spent
 }
 
+// firstReset returns the soonest reset of any window, also of a used-up one. The
+// account can still serve then, because only a refusal of the vendor blocks it.
+func (c credential) firstReset(now time.Time) (at time.Time) {
+	for _, r := range c.readings(now) {
+		at = routing.Sooner(at, *r.ResetsAt)
+	}
+	return at
+}
+
 // refreshEstimates keeps the estimates that the planner reads. It runs in the
 // maintenance transaction, so that a request does not scan the usage records.
 func (s *state) refreshEstimates(ws string, sp *space, now time.Time) {
