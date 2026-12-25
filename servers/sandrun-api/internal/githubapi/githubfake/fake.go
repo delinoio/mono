@@ -75,10 +75,12 @@ type Fake struct {
 	// JITGate, when set, runs before a generate-jitconfig call is served,
 	// without the fake lock, so a test can hold a runner start there.
 	JITGate func()
-	// JITResponseGate runs when a generate-jitconfig call has been served and
-	// before its response reaches the client, without the fake lock. The
-	// runner is already registered then, so a test can hold the response and
-	// observe a registration that the client has not recorded.
+	// JITResponseGate runs when a generate-jitconfig call has registered a
+	// runner and before its response reaches the client, without the fake lock.
+	// The runner is already registered then, so a test can hold the response
+	// and observe a registration that the client has not recorded. A rejected
+	// call, such as FailJIT, a validation failure, a name conflict or a denied
+	// installation, registers nothing and does not run the gate.
 	JITResponseGate func()
 	// DeleteGate runs before the fake serves a runner deletion, without the fake lock.
 	DeleteGate func(runnerID int64)
@@ -368,6 +370,9 @@ func (f *Fake) suspendedAt(inst *Installation) *string {
 func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 	p := r.URL.Path
 	parts := strings.Split(strings.Trim(p, "/"), "/")
+	// registered is set by serveOrg when a generate-jitconfig call has created
+	// a runner. It is only read on this goroutine, after serveOrg returns.
+	var registered bool
 	if r.Method == http.MethodPost && len(parts) == 5 && parts[0] == "orgs" && parts[2] == "actions" && parts[3] == "runners" && parts[4] == "generate-jitconfig" {
 		f.mu.Lock()
 		gate := f.JITGate
@@ -376,12 +381,18 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 			gate()
 		}
 		// The deferred gate runs after the fake lock below is released, and
-		// before the handler returns, which is when the response is sent.
+		// before the handler returns, which is when the response is sent. It
+		// runs only when the call registered a runner, so a rejected call
+		// returns its error without entering the gate.
 		f.mu.Lock()
 		responseGate := f.JITResponseGate
 		f.mu.Unlock()
 		if responseGate != nil {
-			defer responseGate()
+			defer func() {
+				if registered {
+					responseGate()
+				}
+			}()
 		}
 	}
 	if r.Method == http.MethodDelete && len(parts) == 5 && parts[0] == "orgs" && parts[2] == "actions" && parts[3] == "runners" {
@@ -458,7 +469,7 @@ func (f *Fake) serve(w http.ResponseWriter, r *http.Request) {
 		f.tokens[token] = installationToken{installationID: id, expiresAt: expiresAt}
 		writeJSON(w, http.StatusCreated, map[string]any{"token": token, "expires_at": expiresAt.Format(time.RFC3339)})
 	case len(parts) >= 4 && parts[0] == "orgs" && parts[2] == "actions":
-		f.serveOrg(w, r, parts[1], parts[3:])
+		f.serveOrg(w, r, parts[1], parts[3:], &registered)
 	case r.Method == http.MethodPost && p == "/login/oauth/access_token":
 		count("exchange_oauth_code")
 		_ = r.ParseForm()
@@ -536,7 +547,9 @@ func (f *Fake) installationOf(r *http.Request, org string) (*Installation, int) 
 	return inst, 0
 }
 
-func (f *Fake) serveOrg(w http.ResponseWriter, r *http.Request, org string, rest []string) {
+// serveOrg serves one organization route with f.mu held. It sets *registered
+// when a generate-jitconfig call has created a runner.
+func (f *Fake) serveOrg(w http.ResponseWriter, r *http.Request, org string, rest []string, registered *bool) {
 	// Only the documented routes match, by method and exact segment count.
 	// Anything else, such as another collection name or extra segments,
 	// gets the standard unknown-route answer before the call is counted or
@@ -603,6 +616,7 @@ func (f *Fake) serveOrg(w http.ResponseWriter, r *http.Request, org string, rest
 			accountID: inst.Account.ID,
 		}
 		f.runners[run.ID] = run
+		*registered = true
 		writeJSON(w, http.StatusCreated, map[string]any{"runner": run.Runner, "encoded_jit_config": run.JIT})
 	case "list_runners":
 		name := r.URL.Query().Get("name")
