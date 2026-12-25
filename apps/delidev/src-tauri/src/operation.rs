@@ -23,6 +23,10 @@ pub enum Operation {
     IssueLatestEventRead,
     IssueResolve,
     IssueIgnore,
+    GrafanaAlertsList,
+    GrafanaDashboardsList,
+    GrafanaDashboardRead,
+    GrafanaSilenceCreate,
 }
 
 /// Writes one event for a finished operation.

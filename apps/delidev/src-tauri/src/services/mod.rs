@@ -4,6 +4,7 @@
 //!
 //! Text in the results comes from a service and is untrusted data.
 
+pub mod grafana;
 pub mod issues;
 
 use serde::{Deserialize, Deserializer};

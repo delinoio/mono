@@ -351,9 +351,24 @@ pub mod testing {
 
     use super::*;
     use crate::{
-        http::Limits,
+        http::{Limits, testing::Fixture},
         vault::{Vault, key_store::testing::MemoryKeyStore, testing::TestDirectory},
     };
+
+    /// Runs one service function against a fixture.
+    pub fn run<T, F: Future<Output = Result<T, CommandError>>>(
+        service_id: ServiceId,
+        fixture: &Fixture,
+        work: impl FnOnce(Session) -> F,
+    ) -> Result<T, CommandError> {
+        let test = TestCore::new(service_id, &fixture.url);
+        let target = Target {
+            operation: Operation::ConnectionList,
+            connection_id: test.connection_id,
+            services: &ServiceId::ALL,
+        };
+        tauri::async_runtime::block_on(test.core.change(target, work))
+    }
 
     /// A core with one connection whose service is a fixture.
     pub struct TestCore {

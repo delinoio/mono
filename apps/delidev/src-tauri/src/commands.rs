@@ -3,6 +3,8 @@
 //! Tauri commands of the service connections feature. The service connections
 //! contract documents their names, arguments, results and errors.
 
+pub mod grafana;
+
 use serde_json::json;
 use tauri::State;
 use uuid::Uuid;

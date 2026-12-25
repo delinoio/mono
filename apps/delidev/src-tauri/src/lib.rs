@@ -91,6 +91,10 @@ pub fn run() {
             commands::issue_latest_event_read,
             commands::issue_resolve,
             commands::issue_ignore,
+            commands::grafana::grafana_alerts_list,
+            commands::grafana::grafana_dashboards_list,
+            commands::grafana::grafana_dashboard_read,
+            commands::grafana::grafana_silence_create,
         ])
         .build(tauri::generate_context!())
         .expect("error while building the delidev app");
