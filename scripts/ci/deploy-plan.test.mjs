@@ -3238,7 +3238,7 @@ const nativeAppManifest = (fields = {}) =>
   pkg("apps/delidev", {
     name: "@apps/delidev",
     private: true,
-    deploy: { target: DeployTarget.NativeApp },
+    deploy: { target: DeployTarget.NativeApp, googlePlay: true },
     ...fields,
   });
 
@@ -3251,6 +3251,7 @@ test("the native app is planned with its new version", () => {
       dir: "apps/delidev",
       kind: DeployKind.NativeApp,
       target: DeployTarget.NativeApp,
+      googlePlay: true,
       version: "0.1.0",
     },
   ]);
@@ -3266,6 +3267,16 @@ test("the native app is planned with its new version", () => {
     assert.throws(
       () => plan(status(), [nativeAppManifest(fields)]),
       /is allowed only for @apps\/delidev/,
+    );
+  for (const googlePlay of [undefined, "false"])
+    assert.throws(
+      () =>
+        plan(status(), [
+          nativeAppManifest({
+            deploy: { target: DeployTarget.NativeApp, googlePlay },
+          }),
+        ]),
+      /deploy\.googlePlay must be a boolean/,
     );
 });
 

@@ -47,6 +47,7 @@ jobs:
       has_binaries: ${{ steps.plan.outputs.has_binaries }}
       has_npm_packages: ${{ steps.plan.outputs.has_npm_packages }}
       delidev_version: ${{ steps.plan.outputs.delidev_version }}
+      delidev_google_play: ${{ steps.plan.outputs.delidev_google_play }}
       gateway_version: ${{ steps.plan.outputs.gateway_version }}
       has_cgo_binaries: ${{ steps.plan.outputs.has_cgo_binaries }}
       has_darwin_binaries: ${{ steps.plan.outputs.has_darwin_binaries }}
@@ -1113,6 +1114,7 @@ jobs:
   sign-delidev-android:
     name: Sign DeliDev for Android
     needs: [plan, build-delidev]
+    if: needs.plan.outputs.delidev_google_play == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: releases
@@ -1294,7 +1296,7 @@ jobs:
   upload-delidev-play:
     name: Release DeliDev for internal testing on Google Play
     needs: [plan, sign-delidev-android, release]
-    if: ${{ !cancelled() && !failure() && needs.release.result == 'success' && needs.plan.outputs.delidev_version != '' }}
+    if: ${{ !cancelled() && !failure() && needs.release.result == 'success' && needs.plan.outputs.delidev_google_play == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: releases
