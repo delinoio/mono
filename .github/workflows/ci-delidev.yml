@@ -1,15 +1,25 @@
 name: DeliDev
-# Builds the unsigned DeliDev app for every release target. The jobs have no
-# secrets and sign nothing. They compile the complete app without a build
-# cache, because a restored cache could change a release build.
+# Builds the unsigned DeliDev app for every release target. `CI.yml` calls it
+# to check a change, and `deploy.yml` calls it with a version to build a
+# release. The jobs have no secrets and sign nothing. They compile the complete
+# app without a build cache, because a restored cache could change a release
+# build.
 on:
   workflow_call:
     inputs:
+      # The comparison of a CI run, for the job summary.
       base:
-        required: true
+        default: ""
         type: string
       head:
-        required: true
+        default: ""
+        type: string
+      # The revision and the version of a release build.
+      ref:
+        default: ""
+        type: string
+      version:
+        default: ""
         type: string
     outputs:
       delidev-macos:
@@ -22,6 +32,18 @@ on:
         value: ${{ jobs.delidev-android.outputs.result || 'skipped' }}
       delidev-ios:
         value: ${{ jobs.delidev-ios.outputs.result || 'skipped' }}
+      # The artifact IDs of a release build. Uploads of earlier attempts stay
+      # in the run, so consumers must download by ID.
+      macos-artifact:
+        value: ${{ jobs.delidev-macos.outputs.artifact }}
+      windows-artifact:
+        value: ${{ jobs.delidev-windows.outputs.artifact }}
+      linux-artifact:
+        value: ${{ jobs.delidev-linux.outputs.artifact }}
+      android-artifact:
+        value: ${{ jobs.delidev-android.outputs.artifact }}
+      ios-artifact:
+        value: ${{ jobs.delidev-ios.outputs.artifact }}
 permissions:
   contents: read
 jobs:
@@ -32,9 +54,13 @@ jobs:
     timeout-minutes: 150
     outputs:
       result: ${{ job.status }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          ref: ${{ inputs.ref }}
+          # Production artifacts must contain Git LFS objects, not pointers.
+          lfs: ${{ inputs.version != '' }}
           persist-credentials: false
       # The desktop bundles contain the `byoa` command.
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -47,6 +73,14 @@ jobs:
           node-version-file: .nvmrc
           package-manager-cache: false
       - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Set the release version
+        if: inputs.version != ''
+        # The version commit comes after the builds.
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          node scripts/ci/native-version.mjs set @apps/delidev "$VERSION"
+          git add --update
       - name: Install Rust toolchain
         run: |
           set -euo pipefail
@@ -63,15 +97,30 @@ jobs:
             lipo -archs "$app/Contents/MacOS/delidev"
             test -f "$app/Contents/Resources/cef/LICENSE.txt"
           done
+      - name: Collect the build output
+        run: |
+          node scripts/ci/delidev-release.mjs stage macos "$RUNNER_TEMP/delidev"
+          ls -l "$RUNNER_TEMP/delidev"
+      - id: upload
+        if: inputs.version != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: delidev-unsigned-macos-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/delidev
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
       - name: Record validation result
         if: always()
         env:
           RESULT: ${{ job.status }}
           COMPARISON_BASE: ${{ inputs.base }}
           COMPARISON_HEAD: ${{ inputs.head }}
+          VERSION: ${{ inputs.version }}
         run: |
           {
             echo "Comparison: $COMPARISON_BASE..$COMPARISON_HEAD"
+            echo "Release version: ${VERSION:-none}"
             echo 'Command: pnpm --filter @apps/delidev tauri build --ci --no-sign --bundles app, for aarch64-apple-darwin and x86_64-apple-darwin'
             echo "Result: $RESULT"
             echo 'Scope: unsigned app bundles. Code signing, notarization and app launch: not performed.'
@@ -82,12 +131,16 @@ jobs:
     timeout-minutes: 150
     outputs:
       result: ${{ job.status }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - name: Keep the repository line endings in the Windows checkout
         # Tauri compiles the checked-out configuration into the binary.
         run: git config --global core.autocrlf false
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          ref: ${{ inputs.ref }}
+          # Production artifacts must contain Git LFS objects, not pointers.
+          lfs: ${{ inputs.version != '' }}
           persist-credentials: false
       # The desktop bundles contain the `byoa` command.
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -100,6 +153,15 @@ jobs:
           node-version-file: .nvmrc
           package-manager-cache: false
       - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Set the release version
+        if: inputs.version != ''
+        # The version commit comes after the builds.
+        shell: bash
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          node scripts/ci/native-version.mjs set @apps/delidev "$VERSION"
+          git add --update
       - name: Install Rust toolchain
         shell: bash
         run: |
@@ -112,6 +174,20 @@ jobs:
           set -euo pipefail
           pnpm --filter @apps/delidev tauri build --ci --bundles nsis
           ls -l target/release/bundle/nsis/*-setup.exe
+      - name: Collect the build output
+        shell: bash
+        run: |
+          node scripts/ci/delidev-release.mjs stage windows "$RUNNER_TEMP/delidev"
+          ls -l "$RUNNER_TEMP/delidev"
+      - id: upload
+        if: inputs.version != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: delidev-unsigned-windows-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/delidev
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
       - name: Record validation result
         if: always()
         shell: bash
@@ -119,9 +195,11 @@ jobs:
           RESULT: ${{ job.status }}
           COMPARISON_BASE: ${{ inputs.base }}
           COMPARISON_HEAD: ${{ inputs.head }}
+          VERSION: ${{ inputs.version }}
         run: |
           {
             echo "Comparison: $COMPARISON_BASE..$COMPARISON_HEAD"
+            echo "Release version: ${VERSION:-none}"
             echo 'Command: pnpm --filter @apps/delidev tauri build --ci --bundles nsis'
             echo "Result: $RESULT"
             echo 'Scope: unsigned x64 installer. Installation and app launch: not performed.'
@@ -135,9 +213,13 @@ jobs:
     timeout-minutes: 150
     outputs:
       result: ${{ job.status }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          ref: ${{ inputs.ref }}
+          # Production artifacts must contain Git LFS objects, not pointers.
+          lfs: ${{ inputs.version != '' }}
           persist-credentials: false
       # The desktop bundles contain the `byoa` command.
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -150,6 +232,14 @@ jobs:
           node-version-file: .nvmrc
           package-manager-cache: false
       - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Set the release version
+        if: inputs.version != ''
+        # The version commit comes after the builds.
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          node scripts/ci/native-version.mjs set @apps/delidev "$VERSION"
+          git add --update
       - name: Install Linux build packages
         # The AppImage tool starts the app on a virtual display to find the
         # libraries that the app loads at run time.
@@ -168,15 +258,30 @@ jobs:
           pnpm --filter @apps/delidev tauri build --ci --bundles appimage,deb,rpm
           ls -l target/release/bundle/appimage/*.AppImage \
             target/release/bundle/deb/*.deb target/release/bundle/rpm/*.rpm
+      - name: Collect the build output
+        run: |
+          node scripts/ci/delidev-release.mjs stage linux "$RUNNER_TEMP/delidev"
+          ls -l "$RUNNER_TEMP/delidev"
+      - id: upload
+        if: inputs.version != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: delidev-unsigned-linux-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/delidev
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
       - name: Record validation result
         if: always()
         env:
           RESULT: ${{ job.status }}
           COMPARISON_BASE: ${{ inputs.base }}
           COMPARISON_HEAD: ${{ inputs.head }}
+          VERSION: ${{ inputs.version }}
         run: |
           {
             echo "Comparison: $COMPARISON_BASE..$COMPARISON_HEAD"
+            echo "Release version: ${VERSION:-none}"
             echo 'Command: pnpm --filter @apps/delidev tauri build --ci --bundles appimage,deb,rpm'
             echo "Result: $RESULT"
             echo 'Scope: x64 packages. Installation and app launch: not performed.'
@@ -187,9 +292,13 @@ jobs:
     timeout-minutes: 90
     outputs:
       result: ${{ job.status }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          ref: ${{ inputs.ref }}
+          # Production artifacts must contain Git LFS objects, not pointers.
+          lfs: ${{ inputs.version != '' }}
           persist-credentials: false
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
@@ -197,6 +306,15 @@ jobs:
           node-version-file: .nvmrc
           package-manager-cache: false
       - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Set the release version
+        if: inputs.version != ''
+        # The version commit comes after the builds. The index gets the change,
+        # so that the check for changed project files ignores it.
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          node scripts/ci/native-version.mjs set @apps/delidev "$VERSION"
+          git add --update
       - name: Install the Android NDK
         # NDK 28 and newer align native libraries to 16 KiB pages, which
         # Google Play requires. The default NDK of the image is older.
@@ -221,15 +339,30 @@ jobs:
           ls -l apps/delidev/src-tauri/gen/android/app/build/outputs/bundle/universalRelease/app-universal-release.aab
       - name: Check that the build changed no committed project file
         run: git diff --exit-code
+      - name: Collect the build output
+        run: |
+          node scripts/ci/delidev-release.mjs stage android "$RUNNER_TEMP/delidev"
+          ls -l "$RUNNER_TEMP/delidev"
+      - id: upload
+        if: inputs.version != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: delidev-unsigned-android-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/delidev
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
       - name: Record validation result
         if: always()
         env:
           RESULT: ${{ job.status }}
           COMPARISON_BASE: ${{ inputs.base }}
           COMPARISON_HEAD: ${{ inputs.head }}
+          VERSION: ${{ inputs.version }}
         run: |
           {
             echo "Comparison: $COMPARISON_BASE..$COMPARISON_HEAD"
+            echo "Release version: ${VERSION:-none}"
             echo 'Command: pnpm --filter @apps/delidev tauri android build --ci --aab'
             echo "Result: $RESULT"
             echo 'Scope: unsigned app bundle. Signing, upload and app launch: not performed.'
@@ -242,9 +375,13 @@ jobs:
     timeout-minutes: 90
     outputs:
       result: ${{ job.status }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
+          ref: ${{ inputs.ref }}
+          # Production artifacts must contain Git LFS objects, not pointers.
+          lfs: ${{ inputs.version != '' }}
           persist-credentials: false
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
@@ -252,6 +389,15 @@ jobs:
           node-version-file: .nvmrc
           package-manager-cache: false
       - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Set the release version
+        if: inputs.version != ''
+        # The version commit comes after the builds. The index gets the change,
+        # so that the check for changed project files ignores it.
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          node scripts/ci/native-version.mjs set @apps/delidev "$VERSION"
+          git add --update
       - name: Install Rust toolchain
         run: |
           set -euo pipefail
@@ -265,15 +411,30 @@ jobs:
           ls -d apps/delidev/src-tauri/gen/apple/build/delidev_iOS.xcarchive/Products/Applications/DeliDev.app
       - name: Check that the build changed no committed project file
         run: git diff --exit-code
+      - name: Collect the build output
+        run: |
+          node scripts/ci/delidev-release.mjs stage ios "$RUNNER_TEMP/delidev"
+          ls -l "$RUNNER_TEMP/delidev"
+      - id: upload
+        if: inputs.version != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: delidev-unsigned-ios-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/delidev
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
       - name: Record validation result
         if: always()
         env:
           RESULT: ${{ job.status }}
           COMPARISON_BASE: ${{ inputs.base }}
           COMPARISON_HEAD: ${{ inputs.head }}
+          VERSION: ${{ inputs.version }}
         run: |
           {
             echo "Comparison: $COMPARISON_BASE..$COMPARISON_HEAD"
+            echo "Release version: ${VERSION:-none}"
             echo 'Command: pnpm --filter @apps/delidev tauri ios build --ci --archive-only --no-sign'
             echo "Result: $RESULT"
             echo 'Scope: unsigned arm64 archive. Signing, upload and app launch: not performed.'

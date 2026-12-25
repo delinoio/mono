@@ -1,6 +1,8 @@
 # SandRun
 
-SandRun runs GitHub Actions jobs, coding-agent sessions and dev sessions on the devices of an OwnSand organization. Each job or session gets a new sandbox. SandRun deletes the sandbox when the work ends.
+SandRun runs GitHub Actions jobs, coding-agent sessions and dev sessions on the devices of an OwnSand organization. Each job or session gets a new sandbox, and SandRun deletes the sandbox when the work ends.
+
+SandRun is for teams that already own a few machines and want to use all of them for all work. CI jobs, agents and builds wait in one queue, so no device stays idle for one type of work while another type waits.
 
 ## Types of work
 
@@ -10,91 +12,59 @@ SandRun runs GitHub Actions jobs, coding-agent sessions and dev sessions on the 
 | Agent sessions      | Claude Code, Cursor or Devin requests a runner for a session.                     |
 | Dev sessions        | A member or a coding agent creates a sandbox to build and test on another system. |
 
-All work waits in one queue. When a device has free capacity, SandRun starts the request with the highest priority first.
+## Concepts
 
-SandRun has these limits in this version:
+- An **organization** holds the members, the settings and the queue. It links to one OwnSand organization, which owns the devices.
+- An **integration** brings work to SandRun. It is a GitHub installation or an account of a coding-agent vendor. Dev sessions need no integration.
+- A **runner profile** describes one kind of runner: the type of work, the guest operating system, the image, the resources, the time limits and the priority.
+- A **request** is one unit of work: one job, one agent session or one dev session. It waits in the queue until a device has capacity.
+- A **runner** is one OwnSand sandbox that SandRun creates from a runner profile. It serves at most one request and is never used again.
 
-- Runners use Linux or macOS. Windows runners are not available.
-- GitHub Actions jobs need a GitHub organization on github.com. Repositories of personal accounts are not supported.
-- Agent sessions need a vendor plan that includes self-hosted runners. OpenAI Codex sessions are not available.
+This is the path of all work:
 
-## Prepare a sandbox image
+1. An event creates a request for a runner profile, and the request enters the queue.
+2. SandRun asks OwnSand for a sandbox. OwnSand selects a device that has enough free resources.
+3. SandRun prepares the sandbox and starts the work.
+4. The work ends, and SandRun deletes the sandbox with all its files.
 
-The Linux base image that you build for OwnSand is too small for SandRun work. Your runners need an image with more software:
+## Supported platforms
 
-- **GitHub Actions jobs and agent sessions:** Use a Linux distribution with a package manager, `curl` or `wget`, `tar` and `sha256sum`. SandRun installs the runner program when a runner starts.
-- **Dev sessions:** Install the tools that your project needs to build and test.
+| Item                     | Supported                                                                       |
+| ------------------------ | ------------------------------------------------------------------------------- |
+| Guest systems of runners | Linux and macOS                                                                 |
+| Devices                  | All [OwnSand devices](/guide/ownsand). macOS runners need an Apple silicon Mac. |
+| SandRun CLI              | Linux, macOS and Windows, on `amd64` and `arm64`                                |
+| Architecture of a runner | The same as the architecture of its device                                      |
 
-First, [supply a larger Linux image](/guide/ownsand). Then create a sandbox, install the tools in it, save a snapshot and make a template from the snapshot. When you create a runner profile, select **OwnSand template** as the source and enter the template ID.
+## Current limits
 
-## Set up SandRun
-
-1. [Add a device to OwnSand](/guide/ownsand). In the OwnSand console, create a key in **API keys**.
-2. Sign in to the [SandRun console](https://sandrun.delino.io) and create an organization.
-3. Open **Integrations** and select **Link OwnSand**. Enter the OwnSand organization ID and the API key.
-4. On the same page, select **Connect GitHub** for GitHub Actions jobs, or **Create agent integration** for agent sessions. Dev sessions need neither.
-5. Open **Runner profiles** and create a profile. It sets the type of work, the operating system, the resources and the priority.
-
-## Run a GitHub Actions job
-
-The label of a profile is `sandrun-` and the profile name. For a profile with the name `linux-build`, use this label in the workflow:
-
-```yaml
-jobs:
-  build:
-    runs-on: sandrun-linux-build
-    steps:
-      - uses: actions/checkout@v6
-      - run: make test
-```
-
-Use only one SandRun label for each job. You can add `self-hosted`, but SandRun ignores a job that has other labels.
-
-## Use a dev session
-
-1. Create a runner profile for dev sessions.
-2. In the SandRun console, create a personal key in **API keys**. The key works only for dev sessions.
-3. Install the [SandRun CLI](https://github.com/delinoio/mono/releases?q=sandrun-cli&expanded=true), and give it the key:
-
-   ```bash
-   read -rs -p 'API key: ' SANDRUN_API_KEY
-   export SANDRUN_API_KEY
-   export SANDRUN_ORG=<organization-id>
-   ```
-
-4. Create a session, copy the current directory into it and run a command:
-
-   ```sh
-   sandrun session profiles
-   sandrun session create --wait 10m <profile-name>
-   sandrun session sync <session-id>
-   sandrun session exec <session-id> -- make test
-   ```
-
-5. Download the results that you need, and delete the session:
-
-   ```sh
-   sandrun session download <session-id> <guest-path> <local-path>
-   sandrun session delete <session-id>
-   ```
-
-## Connect a coding agent
-
-The SandRun CLI includes an MCP server. With it, a coding agent on your computer can create dev sessions, copy files and run commands on another operating system. Start the agent from a shell that has `SANDRUN_API_KEY`, and add this server to the MCP configuration of the agent:
-
-```json
-{
-  "mcpServers": {
-    "sandrun": {
-      "command": "sandrun",
-      "args": ["mcp", "--org", "<organization-id>"]
-    }
-  }
-}
-```
-
-The file name and the format of the configuration depend on the agent.
+- Runners cannot use Windows. The console shows Windows as a guest system, but you cannot save such a profile.
+- GitHub Actions jobs need a GitHub organization on github.com. SandRun does not support repositories of personal accounts or GitHub Enterprise Server.
+- Agent sessions need a vendor plan that includes self-hosted runners. OpenAI Codex sessions are not available. The console lists OpenAI Codex as a vendor, but you cannot save a runner profile for it.
+- The CLI works with a personal API key, and such a key works only for dev sessions. Use the console for all other tasks. See [CLI reference](/guide/sandrun/cli).
+- Dev sessions have no interactive terminal and no standard input. You cannot pause them or forward a port.
+- SandRun does not stop running work to make room for work with a higher priority.
+- SandRun sends no notifications and has no public webhook.
 
 ## Costs
 
-SandRun does not charge you in this version. OwnSand charges its usual [usage prices](/guide/accounts-billing) for the sandboxes that SandRun creates.
+SandRun does not charge you in this version. OwnSand charges its usual [usage prices](/guide/accounts-billing/prices) for the sandboxes that SandRun creates. SandRun reaches the sandboxes through the Delino relay, so command output and file transfers of dev sessions count as relay data.
+
+## Find a page
+
+| Task                                                | Page                                              |
+| --------------------------------------------------- | ------------------------------------------------- |
+| Set up SandRun and run a first command              | [Quickstart](/guide/sandrun/quickstart)           |
+| Connect or change the OwnSand organization          | [OwnSand link](/guide/sandrun/ownsand-link)       |
+| Build an image with the tools that your work needs  | [Runner images](/guide/sandrun/images)            |
+| Set resources, time limits and priorities           | [Runner profiles](/guide/sandrun/profiles)        |
+| Run CI jobs                                         | [GitHub Actions](/guide/sandrun/github-actions)   |
+| Run Claude Code, Cursor or Devin                    | [Agent sessions](/guide/sandrun/agent-sessions)   |
+| Build and test on another system from your computer | [Dev sessions](/guide/sandrun/dev-sessions)       |
+| Let a coding agent use dev sessions                 | [MCP server](/guide/sandrun/mcp)                  |
+| Understand why work waits or ended                  | [Queue and runners](/guide/sandrun/queue)         |
+| Manage people, keys and settings                    | [Organization](/guide/sandrun/organization)       |
+| Look up commands and flags                          | [CLI reference](/guide/sandrun/cli)               |
+| Use dev sessions from a Go program                  | [Go SDK](/guide/sandrun/go-sdk)                   |
+| Review what SandRun stores and who can read it      | [Security and data](/guide/sandrun/security)      |
+| Fix a problem                                       | [Troubleshooting](/guide/sandrun/troubleshooting) |

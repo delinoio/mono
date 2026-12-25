@@ -1,0 +1,149 @@
+# Sandboxes
+
+A sandbox is a virtual machine on one of your devices. Each member and each API key of the organization can create, use and delete all sandboxes of the organization.
+
+## Create a sandbox {#create}
+
+You need a device that is online, has limits, and has the base image, snapshot or template that you want to use.
+
+### In the console
+
+1. Open **Sandboxes**, and select **Create sandbox**.
+2. Choose the **Source**: a base image, a template or a snapshot.
+3. Change the resources, the time limits, the network and the device as necessary. The form starts with 2 vCPUs, 4096 MiB of memory, 20 GiB of disk, an idle TTL of 60 minutes, a maximum TTL of 24 hours and outbound network access.
+4. Select **Create**. The new sandbox shows **Creating**, and then **Running**.
+
+### With the CLI
+
+```sh
+ownsand sandbox create \
+  --image linux \
+  --vcpu 2 --memory 4096 --disk 20 \
+  --idle-ttl 1h --max-ttl 24h \
+  --label project=website --label owner=ci
+```
+
+The command waits until the sandbox is running. If the sandbox fails, the command ends with status 1. To return immediately, use `--wait=false`.
+
+In a script, use the JSON output:
+
+```bash
+sandbox_id="$(ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 \
+  --idle-ttl 1h --max-ttl 24h --format json | jq -r .sandbox_id)"
+```
+
+## Create options {#options}
+
+| Option         | CLI flags                               | Required | Rules                                                                                               |
+| -------------- | --------------------------------------- | -------- | --------------------------------------------------------------------------------------------------- |
+| Source         | `--image`, `--template` or `--snapshot` | yes      | Exactly one. `--image` is `linux`, `macos` or `windows`                                             |
+| vCPUs          | `--vcpu`                                | yes      | At least 1, and at most the vCPU limit of the device                                                |
+| Memory         | `--memory`                              | yes      | In MiB                                                                                              |
+| Disk           | `--disk`                                | yes      | In GiB. At least the size of the base image or of the snapshot disk                                 |
+| Idle TTL       | `--idle-ttl`                            | yes      | Not longer than the maximum TTL. Without a maximum TTL, at most 7 days                              |
+| Maximum TTL    | `--max-ttl`                             | no       | At most 7 days (`7d` or `168h`). Without it, the sandbox has [no maximum lifetime](#no-maximum-ttl) |
+| Network        | `--network`                             | no       | `outbound` (default) or `none`. Windows sandboxes need `none`                                       |
+| Device         | `--device`                              | no       | ID of the device to use                                                                             |
+| Device filters | `--os`, `--arch`                        | no       | `linux`, `macos` or `windows`, and `amd64` or `arm64`                                               |
+| Labels         | `--label <key>=<value>`                 | no       | At most 32. A key has 1 to 63 bytes, a value has at most 255 bytes                                  |
+
+The CLI accepts durations such as `90s`, `30m`, `8h` and `7d`.
+
+**Warning:** Do not put secrets in labels. All members and API keys can read them.
+
+You cannot change the resources, the time limits, the network or the labels of a sandbox after you create it. The CLI has no filter for labels. In the console, the search on the page **Sandboxes** also looks in labels.
+
+## How OwnSand selects a device {#placement}
+
+Without `--device`, OwnSand considers each device that:
+
+- is online, and matches the filters,
+- can run the operating system of the sandbox, and has the source,
+- supports outbound access, if the sandbox needs it,
+- has sufficient free vCPUs, memory and disk in its limits, and sufficient free space on its disk.
+
+From these devices, OwnSand selects the one with the lowest use of its limits. With `--device`, OwnSand checks the same rules for that device only.
+
+If no device fits now, but a device can fit later, the error code is `unavailable`. If no device can ever fit, the code is `failed_precondition`. The message gives the reason. [Troubleshooting](/guide/ownsand/troubleshooting#placement-errors) lists the reasons. OwnSand does not keep a queue: try again later.
+
+## States {#states}
+
+| Console         | CLI                         | Meaning                                                                                   |
+| --------------- | --------------------------- | ----------------------------------------------------------------------------------------- |
+| **Creating**    | `SANDBOX_STATE_CREATING`    | The device prepares the disk and starts the virtual machine                               |
+| **Running**     | `SANDBOX_STATE_RUNNING`     | The sandbox accepts commands and file operations                                          |
+| **Paused**      | `SANDBOX_STATE_PAUSED`      | The virtual machine is stopped, and its memory is kept                                    |
+| **Deleting**    | `SANDBOX_STATE_DELETING`    | The device deletes the sandbox                                                            |
+| **Deleted**     | `SANDBOX_STATE_DELETED`     | The sandbox ended. Its disk is gone                                                       |
+| **Failed**      | `SANDBOX_STATE_FAILED`      | The sandbox did not start, or the device lost it. Its disk is gone                        |
+| **Unreachable** | `SANDBOX_STATE_UNREACHABLE` | The device is offline. OwnSand also shows the last known state. The sandbox can still run |
+
+The console and `ownsand sandbox list` hide deleted and failed sandboxes. Select **Show ended sandboxes**, or use `--include-ended`. OwnSand keeps the record of an ended sandbox for 30 days.
+
+A deleted or failed sandbox has one of these reasons:
+
+| Console                  | CLI                    | Cause                                                               |
+| ------------------------ | ---------------------- | ------------------------------------------------------------------- |
+| **Deleted by a caller**  | `deleted-by-caller`    | A person or a program deleted it                                    |
+| **Idle TTL ended**       | `idle-ttl-expired`     | There was no activity for the idle TTL                              |
+| **Maximum TTL ended**    | `max-ttl-expired`      | It reached its maximum age                                          |
+| **Device removed**       | `device-removed`       | The device was removed from the organization                        |
+| **Organization deleted** | `organization-deleted` | The organization was deleted                                        |
+| **Create failed**        | `create-failed`        | The device could not start it                                       |
+| **Lost on the device**   | `lost-on-device`       | The agent or the computer restarted, or the virtual machine stopped |
+
+`sandbox list` shows the short names of the table. `sandbox get` and the JSON output show the full names, such as `SANDBOX_END_REASON_IDLE_TTL_EXPIRED`.
+
+## Time limits {#time-limits}
+
+The **maximum TTL** counts from the creation, and it includes the time that the sandbox is paused.
+
+The **idle TTL** starts again at each of these events:
+
+- a command starts or ends,
+- a file is read or written,
+- the sandbox is resumed.
+
+While a command runs, the sandbox is not idle, also if the command prints nothing. A process that you left in the background does not count after its command ended. The idle time does not count while the sandbox is paused.
+
+### Sandboxes without a maximum TTL {#no-maximum-ttl}
+
+To create a sandbox without a maximum lifetime, omit `--max-ttl` in the CLI, or select **No maximum TTL** in the console. The sandbox ends when you delete it, when its idle TTL ends, when its device or its organization is removed, or when it fails. The console shows **No limit** for its maximum TTL.
+
+- The idle TTL is necessary, and it is at most 7 days.
+- The CLI refuses an empty or zero `--max-ttl`, so a missing shell variable does not remove the limit.
+- The agent of the device must support these sandboxes. OwnSand does not select a device with an older agent. If no device supports them, the command fails with `the device agent does not support sandboxes without max_ttl; update the agent`.
+- Such a sandbox can delay an [update of the agent](/guide/ownsand/manage-devices#updates), because the agent installs an update only when no sandbox exists.
+
+The device applies all limits, also when it has no connection to OwnSand. You cannot extend them. To keep work for longer, copy the files out or take a [snapshot](/guide/ownsand/snapshots-and-templates) before the sandbox ends.
+
+## Pause and resume {#pause}
+
+A pause stops the processors of the virtual machine. The memory and all processes stay, and they continue after the resume.
+
+```sh
+ownsand sandbox pause <sandbox-id>
+ownsand sandbox resume <sandbox-id>
+```
+
+In the console, open the sandbox and select **Pause** or **Resume**.
+
+- A paused sandbox keeps its vCPUs, memory and disk in the limits of the device. A pause does not make capacity free.
+- Commands and file operations fail while the sandbox is paused.
+- A paused sandbox does not survive a restart of the agent or of the device.
+- A pause or resume waits up to 60 seconds for the device. After an `unavailable` error, read the state of the sandbox before you try again, because the device can still finish the operation.
+
+## Delete a sandbox {#delete}
+
+```sh
+ownsand sandbox delete <sandbox-id>
+```
+
+In the console, open the sandbox, select **Delete**, and then **Delete sandbox**. The disk is deleted on the device. Snapshots of the sandbox stay.
+
+If the device is offline, OwnSand keeps the request and deletes the sandbox when the device connects again. Delete sandboxes that you do not need, because an idle sandbox uses capacity until its idle TTL ends.
+
+## Next steps
+
+- [Commands and files](/guide/ownsand/commands-and-files): work in the sandbox.
+- [Snapshots and templates](/guide/ownsand/snapshots-and-templates): start from a prepared disk.

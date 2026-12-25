@@ -35,7 +35,7 @@ function holdCapacity() {
  * is already aborted on arrival must be settled here, with the same canceled
  * result as a signal aborted later.
  */
-export function heldRead(signal: AbortSignal | undefined): Promise<never> {
+function heldRead(signal: AbortSignal | undefined): Promise<never> {
   const canceled = () =>
     new ConnectError("Held capacity read canceled", Code.Canceled);
   if (signal?.aborted) {

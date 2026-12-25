@@ -1,5 +1,18 @@
 # @servers/sandrun-api
 
+## 0.3.0
+
+### Minor Changes
+
+- 01d5dd4: Allow services with the Logto `sandrun:act-for-user` scope to call dev session RPCs and read organizations for the user in `Delino-Acting-User`. Audit events identify the calling service in `actor_client_id`.
+
+### Patch Changes
+
+- 695e302: Read the stored API key last-use time in a separate statement when another instance's overlapping write made the update skip, so the next write is due one minute after the stored write.
+- cb5602d: Write the `lease_lost` log of a lease release in the background after the component drain, so a blocked log sink cannot stall the lease worker shutdown or delay the public HTTP drain.
+- ae1f0b5: Mark a GitHub runner busy when its job start event arrives after the request ended, so the runner does not count as idle capacity for other queued jobs.
+- d69c8db: Stop telling the caller that a runner profile template is missing when OwnSand reports a `not_found` that does not prove absence. Profile create and update now return `internal` for that case and keep `invalid_argument` for a confirmed absence or a guest OS mismatch.
+
 ## 0.2.2
 
 ### Patch Changes

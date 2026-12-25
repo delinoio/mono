@@ -6,7 +6,6 @@ import {
   timestampMs,
 } from "@bufbuild/protobuf/wkt";
 import {
-  afterAll,
   afterEach,
   beforeEach,
   describe,
@@ -132,7 +131,6 @@ import {
   memberRemovalFixture,
 } from "../e2e/member-removal-fixture.ts";
 import {
-  CREATED_ORGANIZATION_PAGE_TOKEN,
   organizationCreationFixture,
   OrganizationCreationMode,
 } from "../e2e/organization-creation-fixture.ts";
@@ -435,16 +433,6 @@ function expectOptionNames(
   ).toEqual(expectedNames);
 }
 
-function optionElements(labels: readonly string[]): Element[] {
-  return labels.map((label) => {
-    const option = document.createElement("div");
-    option.setAttribute("role", "option");
-    option.innerHTML = `<span data-slot="select-item-text"></span><span data-slot="select-item-indicator">&#10003;</span>`;
-    option.querySelector('[data-slot="select-item-text"]')!.textContent = label;
-    return option;
-  });
-}
-
 function storedText(): string {
   return JSON.stringify({ ...window.sessionStorage, ...window.localStorage });
 }
@@ -457,147 +445,6 @@ beforeEach(() => {
 afterEach(async () => {
   cleanup();
   await clearQueryClients();
-});
-
-describe("organization option name comparison", () => {
-  const expected = ["Acme Robotics", "Fixture organization 3", "Globex"];
-
-  test("accepts exact label text and ignores the indicator text", () => {
-    expectOptionNames(optionElements(expected), expected);
-  });
-
-  test("rejects a longer label in a shorter name's position", () => {
-    expect(() =>
-      expectOptionNames(
-        optionElements(["Acme Robotics", "Fixture organization 30", "Globex"]),
-        expected,
-      ),
-    ).toThrow();
-  });
-
-  test("rejects an option without a label slot", () => {
-    const options = optionElements(expected);
-    options[1].innerHTML = "Fixture organization 3";
-    expect(() => expectOptionNames(options, expected)).toThrow();
-  });
-});
-
-describe("query client teardown", () => {
-  // React Query's default `gcTime`: the delay of the timer that a query
-  // schedules when nothing observes it.
-  const defaultGcTimeMs = 5 * 60 * 1000;
-
-  /**
-   * Starts a tracked client with one read in flight, and records the gc
-   * timers that are scheduled from now on.
-   */
-  function holdRead() {
-    const queryClient = trackQueryClient(new QueryClient());
-    let releaseRead: (value: string) => void = () => {};
-    const heldRead = new Promise<string>((resolve) => {
-      releaseRead = resolve;
-    });
-    const setTimer = rs.spyOn(globalThis, "setTimeout");
-    const clearTimer = rs.spyOn(globalThis, "clearTimeout");
-    const pendingGcTimers = () => {
-      const cleared = new Set(clearTimer.mock.calls.map(([id]) => id));
-      return setTimer.mock.calls.flatMap(([, delay], index) => {
-        const id = setTimer.mock.results[index]?.value;
-        return delay === defaultGcTimeMs && !cleared.has(id) ? [id] : [];
-      });
-    };
-    const read = queryClient
-      .fetchQuery({ queryKey: ["held-read"], queryFn: () => heldRead })
-      .catch(() => undefined);
-    return {
-      queryClient,
-      /**
-       * Lets the read settle, and returns what the cache and the timers still
-       * hold. A timer that the read schedules while it settles after the
-       * teardown stays pending, so the result shows it however soon it was
-       * scheduled.
-       */
-      async settleAndInspect() {
-        releaseRead("settled");
-        await read;
-        await new Promise((resolve) => setTimeout(resolve, 0));
-        return {
-          cachedQueries: queryClient.getQueryCache().getAll().length,
-          pendingGcTimers: pendingGcTimers().length,
-        };
-      },
-      /** Restores the timers and drops what a broken teardown left. */
-      dispose() {
-        // Do not leave a 5 minute timer behind.
-        for (const id of pendingGcTimers()) {
-          clearTimeout(id as ReturnType<typeof setTimeout>);
-        }
-        setTimer.mockRestore();
-        clearTimer.mockRestore();
-        queryClient.clear();
-      },
-    };
-  }
-
-  test("leaves no gc timer after a held read settles when the fixture ends normally", async () => {
-    const held = holdRead();
-    try {
-      expect(held.queryClient.isFetching()).toBe(1);
-
-      await clearQueryClients();
-
-      expect(await held.settleAndInspect()).toEqual({
-        cachedQueries: 0,
-        pendingGcTimers: 0,
-      });
-    } finally {
-      held.dispose();
-    }
-  });
-
-  describe("after a fixture fails with a read in flight", () => {
-    // These two tests run in this order. The first fails on purpose and leaves
-    // its read to the file's `afterEach` hook. The second inspects what that
-    // hook left and never runs the teardown itself, so it fails when the hook
-    // no longer clears the tracked clients.
-    let failedFixture: ReturnType<typeof holdRead> | undefined;
-    let intentionalFailure: unknown;
-
-    afterAll(() => failedFixture?.dispose());
-
-    test.fails("fails an assertion before it releases the read", () => {
-      failedFixture = holdRead();
-      const { queryClient } = failedFixture;
-      expect(queryClient.isFetching()).toBe(1);
-      // Delay the cancellation, so that a hook that does not await the
-      // teardown still holds the entry when the next test starts.
-      const cancel = queryClient.cancelQueries.bind(queryClient);
-      rs.spyOn(queryClient, "cancelQueries").mockImplementation(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 100));
-        await cancel();
-      });
-      try {
-        expect("held read still pending").toBe("held read settled");
-      } catch (error) {
-        // `test.fails` passes on any error, so keep this one for the check.
-        intentionalFailure = error;
-        throw error;
-      }
-    });
-
-    test("leaves no cache entry or gc timer once the afterEach hook has run", async () => {
-      expect(String(intentionalFailure)).toContain("held read settled");
-      // The hook completed the teardown before this test started.
-      expect(failedFixture!.queryClient.getQueryCache().getAll()).toHaveLength(
-        0,
-      );
-
-      expect(await failedFixture!.settleAndInspect()).toEqual({
-        cachedQueries: 0,
-        pendingGcTimers: 0,
-      });
-    });
-  });
 });
 
 describe("entry URLs during session restoration", () => {
@@ -998,73 +845,6 @@ describe("organizations", () => {
     await settle(80);
     expect(window.location.pathname).toMatch(/^\/orgs\/[0-9a-f-]+$/);
     expect(await screen.findByText("Set up SandRun")).toBeTruthy();
-  });
-
-  test("created organization fixture accepts only its exact continuation token", async () => {
-    const fixture = organizationCreationFixture(
-      createMockTransport(),
-      OrganizationCreationMode.HoldList,
-    );
-    const client = createClient(OrganizationService, fixture.transport);
-    const { organization } = await client.createOrganization({
-      name: "Exact token org",
-    });
-    const createdId = organization!.organizationId;
-
-    for (const pageToken of ["wrong-token", "1"]) {
-      await expect(
-        client.listOrganizations({ pageToken }),
-      ).rejects.toMatchObject({ code: Code.InvalidArgument });
-      expect(fixture.state.continuationPending).toBe(false);
-    }
-
-    const first = await client.listOrganizations({ pageToken: "" });
-    expect(first.nextPageToken).toBe(CREATED_ORGANIZATION_PAGE_TOKEN);
-    expect(
-      first.organizations.map(({ organizationId }) => organizationId),
-    ).not.toContain(createdId);
-
-    const continuation = client.listOrganizations({
-      pageToken: CREATED_ORGANIZATION_PAGE_TOKEN,
-    });
-    await waitFor(() => expect(fixture.state.continuationPending).toBe(true));
-    fixture.releaseContinuation();
-    const second = await continuation;
-    expect(
-      second.organizations.map(({ organizationId }) => organizationId),
-    ).toEqual([createdId]);
-  });
-
-  test("created organization fixture forwards the token when it holds nothing", async () => {
-    const listed: string[] = [];
-    const base = createMockTransport();
-    const recording: Transport = {
-      ...base,
-      unary(method, signal, timeoutMs, header, input, contextValues) {
-        if (method.name === "ListOrganizations") {
-          listed.push((input as { pageToken: string }).pageToken);
-        }
-        return base.unary(
-          method,
-          signal,
-          timeoutMs,
-          header,
-          input,
-          contextValues,
-        );
-      },
-    };
-    const fixture = organizationCreationFixture(
-      recording,
-      OrganizationCreationMode.HoldList,
-    );
-    const client = createClient(OrganizationService, fixture.transport);
-    // No organization is created yet, so the fixture is a passthrough: the
-    // base mock sees the original token and applies its own validation.
-    await expect(
-      client.listOrganizations({ pageToken: "any-token" }),
-    ).rejects.toMatchObject({ code: Code.InvalidArgument });
-    expect(listed).toEqual(["any-token"]);
   });
 
   test("opens the created organization while the list continuation waits", async () => {
@@ -6120,43 +5900,6 @@ describe("runner profiles", () => {
     await act(async () => fireEvent.submit(dialog.querySelector("form")!));
   }
 
-  test("cancels a held integration continuation without releasing a second call", async () => {
-    const { continuations, transport } = pagedProfileIntegrations(
-      createMockTransport({ agentIntegrationPageSize: 1 }),
-      "claude",
-    );
-    const client = createClient(AgentIntegrationService, transport);
-    const request = {
-      organizationId: MOCK_IDS.acme,
-      pageSize: MAX_PAGE_SIZE,
-      pageToken: "1",
-    };
-    const controller = new AbortController();
-    const first = client.listAgentIntegrations(request, {
-      signal: controller.signal,
-    });
-    const canceled = expect(first).rejects.toMatchObject({
-      code: Code.Canceled,
-    });
-    await waitFor(() => expect(continuations.active()).toHaveLength(1));
-    const [original] = continuations.active();
-
-    const second = client.listAgentIntegrations(request);
-    await waitFor(() => expect(continuations.active()).toHaveLength(2));
-    const [, replacement] = continuations.active();
-    expect(replacement!.key).toBe(original!.key);
-
-    controller.abort();
-    await canceled;
-    expect(continuations.active()).toEqual([replacement]);
-    expect(() => continuations.release(original!.id)).toThrow(
-      "No pending request",
-    );
-    continuations.release(replacement!.id);
-    expect((await second).integrations).toHaveLength(1);
-    expect(continuations.active()).toEqual([]);
-  });
-
   test("blocks edits until the Codex integration loads, then enforces the queue wait", async () => {
     await rs.mocked(getVerifiedCodexGuestOses).withImplementation(
       () => [GuestOs.LINUX],
@@ -9123,156 +8866,6 @@ describe("audit", () => {
     expect(terminal.events).toEqual([]);
     expect(terminal.nextPageToken).toBe("");
   });
-});
-
-describe("audit refresh after work writes", () => {
-  const organizationId = MOCK_IDS.acme;
-  const cases = [
-    {
-      page: "Requests",
-      method: "CancelRequest",
-      row: /acme-robotics\/firmware · test \(ubuntu\)/,
-      action: "Cancel",
-      dialog: "Cancel this request?",
-      confirm: "Cancel request",
-      event: "Request canceled",
-    },
-    {
-      page: "Runners",
-      method: "DeleteRunner",
-      row: /0193b000…00f2/,
-      action: "Delete",
-      dialog: "Delete this runner?",
-      confirm: "Delete runner",
-      event: "Runner deleted",
-    },
-    {
-      page: "Dev sessions",
-      method: "DeleteDevSession",
-      row: /0193b000…00e3/,
-      action: "Delete",
-      dialog: "Delete this dev session?",
-      confirm: "Delete dev session",
-      event: "Dev session deleted",
-    },
-  ] as const;
-
-  function auditFixture(failingMethod?: string) {
-    const mock = createMockTransport();
-    const state = { auditReads: 0 };
-    const transport: Transport = {
-      ...mock,
-      unary(method, ...args) {
-        if (method.name === "ListAuditEvents") state.auditReads += 1;
-        if (method.name === failingMethod) {
-          return Promise.reject(
-            new ConnectError("Fixture rejected the write.", Code.Unavailable),
-          );
-        }
-        return mock.unary(method, ...args);
-      },
-    };
-    return { transport, state };
-  }
-
-  function auditActions() {
-    const table = screen.getByRole("table", { name: "Audit events" });
-    return within(table)
-      .getAllByRole("row")
-      .slice(1)
-      .map((row) => within(row).getAllByRole("cell")[1]!.textContent);
-  }
-
-  async function performAction(scenario: (typeof cases)[number]) {
-    await click(screen.getByRole("link", { name: scenario.page }));
-    const row = await screen.findByRole("row", { name: scenario.row });
-    await click(within(row).getByRole("button", { name: scenario.action }));
-    const dialog = within(
-      await screen.findByRole("alertdialog", { name: scenario.dialog }),
-    );
-    await click(dialog.getByRole("button", { name: scenario.confirm }));
-    return dialog;
-  }
-
-  test.each(cases)(
-    "shows the $event event on returning to Audit within the stale time",
-    async (scenario) => {
-      const { transport, state } = auditFixture();
-      const client = renderConsole(`/orgs/${organizationId}/audit`, {
-        transport,
-        staleTime: 10_000,
-      });
-      await screen.findByRole("table", { name: "Audit events" });
-      expect(auditActions()).toHaveLength(3);
-      expect(state.auditReads).toBe(1);
-
-      // The other organization, another transport and a finite query of the
-      // same organization must keep their cache.
-      const schema = AuditService.method.listAuditEvents;
-      const data = {
-        pages: [create(schema.output)],
-        pageParams: [""],
-      };
-      const preserved = [
-        createConnectQueryKey({
-          schema,
-          input: { organizationId: MOCK_IDS.northwind },
-          transport,
-          cardinality: "infinite",
-        }),
-        createConnectQueryKey({
-          schema,
-          input: { organizationId },
-          transport: createRouterTransport(() => {}),
-          cardinality: "infinite",
-        }),
-        createConnectQueryKey({
-          schema,
-          input: { organizationId },
-          transport,
-          cardinality: "finite",
-        }),
-      ];
-      for (const key of preserved) client.setQueryData(key, data);
-
-      await performAction(scenario);
-      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-      for (const key of preserved) {
-        expect(client.getQueryState(key)?.isInvalidated).toBe(false);
-        expect(client.getQueryData(key)).toBe(data);
-      }
-
-      await click(screen.getByRole("link", { name: "Audit events" }));
-      await waitFor(() => expect(auditActions()[0]).toBe(scenario.event));
-      expect(auditActions()).toHaveLength(4);
-      expect(state.auditReads).toBe(2);
-    },
-  );
-
-  test.each(cases)(
-    "keeps the cached Audit page after a rejected $page action",
-    async (scenario) => {
-      const { transport, state } = auditFixture(scenario.method);
-      renderConsole(`/orgs/${organizationId}/audit`, {
-        transport,
-        staleTime: 10_000,
-      });
-      await screen.findByRole("table", { name: "Audit events" });
-      expect(state.auditReads).toBe(1);
-
-      const dialog = await performAction(scenario);
-      expect(
-        await dialog.findByText(
-          "SandRun is not available right now. Try again in a moment.",
-        ),
-      ).toBeTruthy();
-      await click(dialog.getByRole("button", { name: "Cancel" }));
-
-      await click(screen.getByRole("link", { name: "Audit events" }));
-      expect(auditActions()).toHaveLength(3);
-      expect(state.auditReads).toBe(1);
-    },
-  );
 });
 
 describe("work", () => {

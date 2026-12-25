@@ -1,0 +1,280 @@
+// SPDX-License-Identifier: Apache-2.0
+import { LogtoProvider } from "@logto/react";
+import { afterEach, beforeEach, expect, rs, test } from "@rstest/core";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { App, Console } from "./App.tsx";
+import { LogtoBridge } from "./auth.tsx";
+
+const CONFIG = {
+  apiOrigin: "https://api.example",
+  logto: { endpoint: "https://logto.test", appId: "app" },
+};
+const SESSION_KEY = "logto:app:signInSession";
+
+let authenticated: boolean;
+let token: () => Promise<string>;
+let failStart: boolean;
+let failCallback: boolean;
+let failSignOut: boolean;
+let signIns: string[];
+let requests: { url: string; authorization: string | null }[];
+
+/** The SDK binds every method, also those that the console never calls. */
+class FakeLogtoClient {
+  getRefreshToken = async () => undefined;
+  getAccessTokenClaims = async () => undefined;
+  getOrganizationToken = async () => undefined;
+  getOrganizationTokenClaims = async () => undefined;
+  getIdToken = async () => undefined;
+  getIdTokenClaims = async () => ({ sub: "alice" });
+  fetchUserInfo = async () => undefined;
+  clearAccessToken = async () => {};
+  clearAllTokens = async () => {};
+  isAuthenticated = async () => authenticated;
+  getAccessToken = async () => token();
+  signIn = async (redirectUri: string) => {
+    signIns.push(redirectUri);
+    if (failStart) throw new Error("fixture");
+  };
+  isSignInRedirected = async () =>
+    window.sessionStorage.getItem(SESSION_KEY) !== null;
+  handleSignInCallback = async () => {
+    if (failCallback) throw new Error("fixture");
+    window.sessionStorage.removeItem(SESSION_KEY);
+    authenticated = true;
+  };
+  signOut = async () => {
+    authenticated = false;
+    if (failSignOut) throw new Error("fixture");
+  };
+}
+
+beforeEach(() => {
+  authenticated = true;
+  token = async () => "access-token";
+  failStart = false;
+  failCallback = false;
+  failSignOut = false;
+  signIns = [];
+  requests = [];
+  rs.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+    requests.push({
+      url: String(url),
+      authorization: new Headers(init?.headers).get("Authorization"),
+    });
+    const { action } = JSON.parse(String(init?.body));
+    return Response.json({
+      resultJson: JSON.stringify(
+        action === "identity.list"
+          ? {
+              Actor: "alice",
+              Users: [{ ID: "alice" }],
+              Workspaces: [{ ID: "w", Name: "Default" }],
+              Permissions: { w: ["view", "use", "manage", "manage_keys"] },
+            }
+          : [],
+      ),
+    });
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  window.sessionStorage.clear();
+  window.history.replaceState(null, "", "/");
+  rs.restoreAllMocks();
+});
+
+function open(path = "/") {
+  window.history.replaceState(null, "", path);
+  render(
+    <LogtoProvider
+      config={{ endpoint: "https://logto.test", appId: "app" }}
+      LogtoClientClass={
+        FakeLogtoClient as unknown as NonNullable<
+          Parameters<typeof LogtoProvider>[0]["LogtoClientClass"]
+        >
+      }
+    >
+      <LogtoBridge>
+        <Console config={CONFIG} />
+      </LogtoBridge>
+    </LogtoProvider>,
+  );
+}
+
+function pendingRedirect() {
+  window.sessionStorage.setItem(
+    SESSION_KEY,
+    JSON.stringify({
+      redirectUri: window.location.origin + "/callback",
+      codeVerifier: "fixture",
+      state: "fixture",
+    }),
+  );
+}
+
+test("a signed-in user gets the console with an authorized request", async () => {
+  open();
+  await screen.findByText("https://api.example/v1");
+  expect(screen.getByText("Cloud")).toBeTruthy();
+  const nav = screen.getByRole("navigation", { name: "Workspace" });
+  expect(
+    within(nav)
+      .getAllByRole("button")
+      .map((item) => item.textContent),
+  ).toEqual([
+    "Overview",
+    "Providers",
+    "Provider keys",
+    "Models",
+    "Aliases",
+    "Virtual keys",
+    "Policies",
+    "Usage",
+    "Requests",
+    "Access",
+    "Installations",
+  ]);
+  expect(requests[0]).toEqual({
+    url: "https://api.example/delino.gateway.v1.ManagementService/Execute",
+    authorization: "Bearer access-token",
+  });
+});
+
+test("a signed-out visit starts sign-in and keeps the requested page", async () => {
+  authenticated = false;
+  open("/#!/usage/records");
+  await waitFor(() =>
+    expect(signIns).toEqual([window.location.origin + "/callback"]),
+  );
+  expect(requests).toEqual([]);
+  cleanup();
+
+  pendingRedirect();
+  open("/callback?code=fixture&state=fixture");
+  await screen.findByRole("heading", { name: "Usage" });
+  expect(window.location.pathname + window.location.hash).toBe(
+    "/#!/usage/records",
+  );
+  expect(window.location.search).toBe("");
+});
+
+test("a failed sign-in start offers a retry", async () => {
+  authenticated = false;
+  failStart = true;
+  open();
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "Could not start sign-in",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Sign in with Delino" }));
+  await waitFor(() => expect(signIns).toHaveLength(2));
+});
+
+test.each(["failed", "unreadable"])(
+  "a %s callback offers a new sign-in",
+  async (kind) => {
+    authenticated = false;
+    failCallback = true;
+    if (kind === "failed") pendingRedirect();
+    else window.sessionStorage.setItem(SESSION_KEY, "not json");
+    open("/callback?code=fixture&state=fixture");
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Could not complete sign-in",
+    );
+    expect(
+      screen.getByRole("button", { name: "Sign in with Delino" }),
+    ).toBeTruthy();
+  },
+);
+
+test("an ended session returns to sign-in, a refresh outage does not", async () => {
+  token = async () => {
+    throw new TypeError("offline");
+  };
+  open();
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "Check your connection",
+  );
+  expect(screen.getByRole("navigation", { name: "Workspace" })).toBeTruthy();
+
+  token = async () => {
+    throw new Error("invalid_grant");
+  };
+  fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+  await screen.findByRole("heading", {
+    name: "Sign in to Delino Gateway Cloud",
+  });
+  expect(screen.getByRole("alert").textContent).toContain("session ended");
+  expect(requests).toEqual([]);
+});
+
+test.each(["token", "server"])(
+  "an ended session on Installations opens sign-in (%s)",
+  async (source) => {
+    let ended = false;
+    const api = rs.mocked(globalThis.fetch).getMockImplementation()!;
+    rs.mocked(globalThis.fetch).mockImplementation(async (url, init) => {
+      if (!String(url).includes("CloudService")) return api(url, init);
+      return ended
+        ? Response.json({ code: "unauthenticated" }, { status: 401 })
+        : Response.json({});
+    });
+    open("/#!/installations");
+    await screen.findByText("No installations yet");
+    if (source === "token") {
+      token = async () => {
+        throw new Error("invalid_grant");
+      };
+    }
+    ended = true;
+    fireEvent.click(
+      screen.getByRole("button", { name: "Register installation" }),
+    );
+    fireEvent.change(screen.getByLabelText("Name"), {
+      target: { value: "edge" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Register" }));
+    await screen.findByRole("button", { name: "Sign in with Delino" });
+    expect(screen.getByRole("alert").textContent).toContain("session ended");
+  },
+);
+
+test("a failed shared sign-out stays visible and offers a retry", async () => {
+  failSignOut = true;
+  open();
+  await screen.findByText("https://api.example/v1");
+  fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  await screen.findByRole("button", { name: "Try signing out again" });
+  expect(screen.queryByRole("navigation")).toBeNull();
+});
+
+test("the history cache keeps no console content", async () => {
+  open();
+  await screen.findByText("https://api.example/v1");
+  act(() => void window.dispatchEvent(new Event("pagehide")));
+  expect(document.querySelector("#shell")).toBeNull();
+  act(
+    () =>
+      void window.dispatchEvent(
+        Object.assign(new Event("pageshow"), { persisted: true }),
+      ),
+  );
+  await screen.findByText("https://api.example/v1");
+});
+
+test("a build without a Logto registration explains itself", async () => {
+  render(<App config={{ ...CONFIG, logto: undefined }} />);
+  expect(screen.getByRole("alert").textContent).toContain("not configured");
+  expect(
+    screen.queryByRole("button", { name: "Sign in with Delino" }),
+  ).toBeNull();
+});

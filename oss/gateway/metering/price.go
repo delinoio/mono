@@ -13,12 +13,17 @@ import (
 var ErrInvalid = errors.New("invalid metering parameters")
 
 // Price contains decimal USD per token or media unit. Empty rates are unknown.
-// Without overrides, cached and reasoning tokens use the ordinary token rates.
+// Without overrides, cache reads, cache writes and reasoning tokens use the
+// ordinary token rates. CacheWriteUSD is one rate for all cache lifetimes.
 type Price struct {
 	Free                                         bool
 	InputUSD, OutputUSD, CachedUSD, ReasoningUSD string
 	ImageUSD, AudioSecondUSD, VideoSecondUSD     string
 	ExpectedOutput, BytesPerToken                int64
+	// Omit empty values so that a stored record or configuration without these
+	// rates keeps its previous JSON form.
+	CacheWriteUSD string      `json:",omitempty"`
+	Tiers         []PriceTier `json:",omitempty"`
 }
 
 // Allow scientific notation from provider APIs. Bound the exponent before
@@ -36,7 +41,7 @@ func (p Price) Validate() error {
 	if p.ExpectedOutput < 0 || p.BytesPerToken < 0 || p.BytesPerToken > 1024 {
 		return ErrInvalid
 	}
-	for _, v := range []string{p.InputUSD, p.OutputUSD, p.CachedUSD, p.ReasoningUSD, p.ImageUSD, p.AudioSecondUSD, p.VideoSecondUSD} {
+	for _, v := range []string{p.InputUSD, p.OutputUSD, p.CachedUSD, p.CacheWriteUSD, p.ReasoningUSD, p.ImageUSD, p.AudioSecondUSD, p.VideoSecondUSD} {
 		if v == "" {
 			continue
 		}
@@ -45,21 +50,29 @@ func (p Price) Validate() error {
 			return ErrInvalid
 		}
 	}
+	if !ValidTiers(p.Tiers, func(v string) bool {
+		r, ok := amount(v)
+		return ok && (!p.Free || r.Sign() == 0)
+	}) {
+		return ErrInvalid
+	}
 	return nil
 }
 
-// Input and Output include their Cached and Reasoning subsets. ChargeUSD is
-// optional. An explicit provider charge of "0" differs from an absent charge.
+// Input includes its disjoint Cached (cache read) and CacheWrite subsets.
+// Output includes its Reasoning subset. ChargeUSD is optional. An explicit
+// provider charge of "0" differs from an absent charge.
 type Usage struct {
 	Input, Output, Cached, Reasoning int64
+	CacheWrite                       int64 `json:",omitempty"`
 	Images, AudioMS, VideoMS         int64
 	ChargeUSD                        string
 	Incomplete                       bool
 }
 
 func (u Usage) valid() bool {
-	if u.Input < 0 || u.Output < 0 || u.Cached < 0 || u.Reasoning < 0 ||
-		u.Images < 0 || u.AudioMS < 0 || u.VideoMS < 0 || u.Cached > u.Input ||
+	if u.Input < 0 || u.Output < 0 || u.Cached < 0 || u.CacheWrite < 0 || u.Reasoning < 0 ||
+		u.Images < 0 || u.AudioMS < 0 || u.VideoMS < 0 || u.Cached > u.Input || u.CacheWrite > u.Input-u.Cached ||
 		u.Reasoning > u.Output || u.Input > math.MaxInt64-u.Output {
 		return false
 	}
@@ -91,14 +104,18 @@ func Cost(u Usage, p Price) (int64, bool) {
 	if u.Tokens() == 0 && u.Images == 0 && u.AudioMS == 0 && u.VideoMS == 0 && p.InputUSD == "" && p.OutputUSD == "" {
 		return 0, false
 	}
+	// Batch totals of independent inputs also select the tier here. That can
+	// only raise the recorded cost for the ascending tiers that providers use.
+	p = p.at(u.Input)
 	total := new(big.Rat)
 	for _, unit := range []struct {
 		rate         string
 		count, scale int64
 	}{
-		{p.InputUSD, u.Input - u.Cached, 1},
+		{p.InputUSD, u.Input - u.Cached - u.CacheWrite, 1},
 		{p.OutputUSD, u.Output - u.Reasoning, 1},
 		{fallback(p.CachedUSD, p.InputUSD), u.Cached, 1},
+		{fallback(p.CacheWriteUSD, p.InputUSD), u.CacheWrite, 1},
 		{fallback(p.ReasoningUSD, p.OutputUSD), u.Reasoning, 1},
 		{p.ImageUSD, u.Images, 1},
 		{p.AudioSecondUSD, u.AudioMS, 1000},

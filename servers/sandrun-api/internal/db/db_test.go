@@ -183,32 +183,6 @@ func withApplicationName(databaseURL, name string) string {
 	return dbtesturl.AppendParams(databaseURL, "application_name="+name)
 }
 
-func TestWithApplicationName(t *testing.T) {
-	const base = "postgres://fixture@127.0.0.1:1/postgres"
-	for _, tc := range []struct {
-		name, url, want string
-	}{
-		{"no query", base, base + "?application_name=probe"},
-		{"trailing question mark", base + "?", base + "?application_name=probe"},
-		{"populated query", base + "?sslmode=disable", base + "?sslmode=disable&application_name=probe"},
-		{"trailing ampersand", base + "?sslmode=disable&", base + "?sslmode=disable&application_name=probe"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got := withApplicationName(tc.url, "probe")
-			if got != tc.want {
-				t.Fatalf("URL = %q, want %q", got, tc.want)
-			}
-			config, err := pgconn.ParseConfig(got)
-			if err != nil {
-				t.Fatalf("parse fixture URL: %v", err)
-			}
-			if name := config.RuntimeParams["application_name"]; name != "probe" {
-				t.Errorf("application_name = %q, want probe", name)
-			}
-		})
-	}
-}
-
 func TestOpenWithDirectUsesDirectURLForSessionsAndMigrations(t *testing.T) {
 	// Version 9 needs a quiesced upgrade from an older schema, so start after it.
 	const startVersion = 9

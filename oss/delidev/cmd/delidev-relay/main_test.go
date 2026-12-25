@@ -107,8 +107,10 @@ func TestServeUntilTheSignal(t *testing.T) {
 	}()
 	decoder := json.NewDecoder(logs)
 	var started struct{ Msg, Address string }
-	if err := decoder.Decode(&started); err != nil || started.Msg != "relay_started" {
-		t.Fatalf("got %+v, %v", started, err)
+	for _, want := range []string{"relay_starting", "relay_started"} {
+		if err := decoder.Decode(&started); err != nil || started.Msg != want {
+			t.Fatalf("got %+v, %v, want %s", started, err, want)
+		}
 	}
 	go func() { _, _ = io.Copy(io.Discard, logs) }()
 	client := http.Client{Timeout: 10 * time.Second}

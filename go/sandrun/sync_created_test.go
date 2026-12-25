@@ -726,3 +726,73 @@ func TestSyncKeepsCreatedFileAtOrBelowSkippedRoot(t *testing.T) { //nolint:paral
 		})
 	}
 }
+
+// TestSyncAbandonedReplacementDirectoryKeepsGuestEdits covers a directory that
+// replaces a file which only a failed sync created. The manifest does not track
+// the file, so the child sits in the pending list and in the created-file
+// record. When the local tree drops the directory again, the digest decides
+// whether the sync owns the child: the pending list alone does not.
+func TestSyncAbandonedReplacementDirectoryKeepsGuestEdits(t *testing.T) {
+	const (
+		dir   = "made"
+		child = "made/child.txt"
+	)
+	setup := func(t *testing.T) *createdFixture {
+		t.Helper()
+		f := newCreatedFixture(t)
+		f.setLocal(t, dir, "file created by the first failed sync")
+		f.failManifestWrite()
+		f.requireFailedSync(t, f.c, connect.CodePermissionDenied)
+		if err := os.Remove(filepath.Join(f.dir, dir)); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(filepath.Join(f.dir, dir), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		f.setLocal(t, child, "created by the second failed sync")
+		f.failManifestWrite()
+		f.requireFailedSync(t, f.c, connect.CodePermissionDenied)
+		f.requireGuestFile(t, child, "created by the second failed sync")
+		if got := f.record(t); !got.owns(child, digestOf("created by the second failed sync")) {
+			t.Fatalf("record after the second failed sync = %v", got)
+		}
+		checkPendingUpdates(t, f.ws, dir, child)
+		if err := os.RemoveAll(filepath.Join(f.dir, dir)); err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+
+	t.Run("guest edited the child", func(t *testing.T) {
+		f := setup(t)
+		if err := os.WriteFile(filepath.Join(f.ws, filepath.FromSlash(child)), []byte("guest edit"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		res, err := f.freshClient(t).Sync(t.Context(), f.params)
+		if err != nil || res.Deleted != 0 || res.Uploaded != 0 {
+			t.Fatalf("retry = %+v, %v, want no deletion", res, err)
+		}
+		f.requireGuestFile(t, child, "guest edit")
+		f.requireGuestFile(t, createdLog, "guest output")
+		f.requireGuestFile(t, createdTracked, "alpha")
+		if got := guestManifest(t, f.ds); !maps.Equal(got.Files, f.before.Files) {
+			t.Fatalf("manifest after retry = %+v, want %+v", got.Files, f.before.Files)
+		}
+		f.requireNoRecoveryData(t)
+	})
+
+	t.Run("child is unmodified", func(t *testing.T) {
+		f := setup(t)
+		res, err := f.freshClient(t).Sync(t.Context(), f.params)
+		if err != nil || res.Uploaded != 0 || res.Deleted != 0 || len(res.Warnings) != 0 {
+			t.Fatalf("retry = %+v, %v", res, err)
+		}
+		f.requireGuestAbsent(t, child)
+		f.requireGuestAbsent(t, dir)
+		f.requireGuestFile(t, createdLog, "guest output")
+		if got := guestManifest(t, f.ds); !maps.Equal(got.Files, f.before.Files) {
+			t.Fatalf("manifest after retry = %+v, want %+v", got.Files, f.before.Files)
+		}
+		f.requireNoRecoveryData(t)
+	})
+}

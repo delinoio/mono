@@ -403,7 +403,7 @@ func (o options) setup(ctx context.Context, in io.Reader, out io.Writer) error {
 
 func (o options) runSetup(ctx context.Context, in io.Reader, spec clientSpec, files setupFiles, args setupOptions) (setupResult, error) {
 	var result setupResult
-	base, err := setupURL(o.url, args.cloud)
+	base, err := setupURL(o.flags.URL, args.cloud)
 	if err != nil {
 		return result, err
 	}
@@ -677,11 +677,11 @@ func (o options) setupKey(ctx context.Context, in io.Reader, files setupFiles, a
 }
 
 func (o options) issueSetupKey(ctx context.Context, args setupOptions, token, workspace string) (string, string, error) {
-	base, err := setupURL(o.url, args.cloud)
+	base, err := setupURL(o.flags.URL, args.cloud)
 	if err != nil {
 		return "", "", err
 	}
-	workspace = firstNonempty(o.workspace, workspace)
+	workspace = firstNonempty(o.flags.Workspace, workspace)
 	call := func(action string, input any, result any) error {
 		data, err := json.Marshal(input)
 		if err != nil {

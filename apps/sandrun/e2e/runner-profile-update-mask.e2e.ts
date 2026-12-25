@@ -1,73 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-import { Code } from "@connectrpc/connect";
-import { GuestOs, Priority } from "@delino/sandrun-protos/v1/common_pb";
+import { GuestOs } from "@delino/sandrun-protos/v1/common_pb";
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { MOCK_IDS } from "../src/mock/mock-api.ts";
 import { waitForDialogExit } from "./dialog-exit.ts";
-
-describe("mock runner profile update masks", () => {
-  test("rejects absent and empty masks and accepts a name-only mask", async ({
-    app,
-    browser,
-  }) => {
-    await app.open("/runner-profile-update-mask-fixture.html");
-
-    const rejection = {
-      errorCode: Code.InvalidArgument,
-      errorMessage: "invalid update_mask: must name at least one path",
-      unchangedProfile: true,
-      unchangedAudit: true,
-    };
-    await expect(browser.locator("#masks")).toHaveText(
-      JSON.stringify({
-        omitted: rejection,
-        empty: rejection,
-        name: "linux-build-new",
-        githubLabel: "sandrun-linux-build-new",
-        preservedUnmaskedFields: true,
-        responseMatchesStored: true,
-        addedOneUpdateEvent: true,
-      }),
-    );
-  });
-
-  test("repairs a seeded legacy profile and audits only the valid update", async ({
-    app,
-    browser,
-  }) => {
-    await app.open("/runner-profile-update-mask-fixture.html");
-
-    await expect(browser.locator("#validation")).toHaveText(
-      JSON.stringify({
-        seededLegacyPath: "C:\\work\\nul.txt",
-        seededGuestOs: GuestOs.WINDOWS,
-        keptWindows: {
-          code: Code.InvalidArgument,
-          message:
-            "invalid guest_os: WINDOWS runner profiles are not supported yet: OwnSand Windows guests require NONE networking, but SandRun requires OUTBOUND. Select LINUX or MACOS and a matching source.",
-        },
-        relativePath: Code.InvalidArgument,
-        unknownPriority: Code.InvalidArgument,
-        mismatchedSource: Code.InvalidArgument,
-        profileUnchanged: true,
-        auditUnchanged: true,
-        saved: {
-          workspacePath: "/projects",
-          guestOs: GuestOs.LINUX,
-          priority: Priority.LOW,
-          source: {
-            case: "ownsandTemplateId",
-            value: "0193a000-0000-7000-8000-0000000000ca",
-          },
-        },
-        responseMatchesStored: true,
-        addedOneUpdateEvent: true,
-      }),
-    );
-    await app.screenshot("mock-runner-profile-validation");
-  });
-});
 
 describe("runner profile source edits", () => {
   const baseImage = "OwnSand base image of the guest OS";

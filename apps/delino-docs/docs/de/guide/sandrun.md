@@ -1,100 +1,70 @@
 # SandRun
 
-SandRun führt GitHub-Actions-Jobs, Sitzungen von Coding-Agenten und Entwicklungssitzungen auf den Geräten einer OwnSand-Organisation aus. Jeder Job und jede Sitzung erhält eine neue Sandbox. SandRun löscht die Sandbox, wenn die Arbeit endet.
+SandRun führt GitHub Actions-Jobs, Sitzungen mit Coding-Agenten und Entwicklungssitzungen auf den Geräten einer OwnSand-Organisation aus. Jeder Job und jede Sitzung erhält eine neue Sandbox, die SandRun nach Abschluss der Arbeit löscht.
 
-## Arten von Arbeit
+SandRun richtet sich an Teams, die bereits einige Rechner besitzen und alle für sämtliche Aufgaben nutzen möchten. CI-Jobs, Agentensitzungen und Builds warten in einer gemeinsamen Warteschlange. So bleibt kein Gerät für eine bestimmte Art von Arbeit ungenutzt, während andere Aufgaben warten.
 
-| Arbeit                | Start                                                                                                         |
-| --------------------- | ------------------------------------------------------------------------------------------------------------- |
-| GitHub-Actions-Jobs   | Ein Workflow-Job verwendet das Label eines Runner-Profils.                                                    |
-| Agentensitzungen      | Claude Code, Cursor oder Devin fordert einen Runner für eine Sitzung an.                                      |
-| Entwicklungssitzungen | Ein Mitglied oder ein Coding-Agent erstellt eine Sandbox, um auf einem anderen System zu bauen und zu testen. |
+## Arten von Aufgaben
 
-Alle Arbeiten warten in einer einzigen Warteschlange. Wenn ein Gerät freie Kapazität hat, startet SandRun zuerst die Anfrage mit der höchsten Priorität.
+| Aufgabe               | So wird sie gestartet                                                                                               |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| GitHub Actions-Jobs   | Ein Workflow-Job verwendet das Label eines Runner-Profils.                                                          |
+| Agentensitzungen      | Claude Code, Cursor oder Devin fordert einen Runner für eine Sitzung an.                                            |
+| Entwicklungssitzungen | Ein Mitglied oder ein Coding-Agent erstellt eine Sandbox, um auf einem anderen System Builds und Tests auszuführen. |
 
-SandRun hat in dieser Version folgende Einschränkungen:
+## Konzepte
 
-- Runner verwenden Linux oder macOS. Windows-Runner sind nicht verfügbar.
-- GitHub-Actions-Jobs benötigen eine GitHub-Organisation auf github.com. Repositorys persönlicher Konten werden nicht unterstützt.
-- Agentensitzungen benötigen einen Anbietertarif, der selbst gehostete Runner umfasst. OpenAI-Codex-Sitzungen sind nicht verfügbar.
+- Eine **Organisation** umfasst die Mitglieder, die Einstellungen und die Warteschlange. Sie ist mit einer OwnSand-Organisation verknüpft, der die Geräte gehören.
+- Eine **Integration** bringt Aufgaben zu SandRun. Dabei handelt es sich um eine GitHub-Installation oder ein Konto bei einem Anbieter von Coding-Agenten. Entwicklungssitzungen benötigen keine Integration.
+- Ein **Runner-Profil** beschreibt eine Art von Runner: die Art der Aufgabe, das Gastbetriebssystem, das Image, die Ressourcen, die Zeitlimits und die Priorität.
+- Eine **Anfrage** steht für eine einzelne Aufgabe: einen Job, eine Agentensitzung oder eine Entwicklungssitzung. Sie bleibt in der Warteschlange, bis ein Gerät über freie Kapazitäten verfügt.
+- Ein **Runner** ist eine einzelne OwnSand-Sandbox, die SandRun anhand eines Runner-Profils erstellt. Er bearbeitet höchstens eine Anfrage und wird nie wiederverwendet.
 
-## Sandbox-Image vorbereiten
+Alle Aufgaben durchlaufen die folgenden Schritte:
 
-Das Linux-Basis-Image, das Sie für OwnSand erstellen, ist für die Arbeit mit SandRun zu klein. Ihre Runner benötigen ein Image mit mehr Software:
+1. Ein Ereignis erzeugt eine Anfrage für ein Runner-Profil, und die Anfrage wird in die Warteschlange aufgenommen.
+2. SandRun fordert bei OwnSand eine Sandbox an. OwnSand wählt ein Gerät mit ausreichend freien Ressourcen aus.
+3. SandRun bereitet die Sandbox vor und startet die Aufgabe.
+4. Die Aufgabe endet, und SandRun löscht die Sandbox samt allen Dateien.
 
-- **GitHub-Actions-Jobs und Agentensitzungen:** Verwenden Sie eine Linux-Distribution mit einem Paketmanager, `curl` oder `wget`, `tar` und `sha256sum`. SandRun installiert das Runner-Programm beim Start eines Runners.
-- **Entwicklungssitzungen:** Installieren Sie die Werkzeuge, die Ihr Projekt zum Bauen und Testen benötigt.
+## Unterstützte Plattformen
 
-[Stellen Sie zuerst ein größeres Linux-Image bereit](/de/guide/ownsand). Erstellen Sie dann eine Sandbox, installieren Sie darin die Werkzeuge, speichern Sie einen Snapshot und erstellen Sie daraus eine Vorlage. Wählen Sie beim Erstellen eines Runner-Profils **OwnSand-Vorlage** als Quelle und geben Sie die Vorlagen-ID ein.
+| Komponente                | Unterstützt                                                                                |
+| ------------------------- | ------------------------------------------------------------------------------------------ |
+| Gastsysteme der Runner    | Linux und macOS                                                                            |
+| Geräte                    | Alle [OwnSand-Geräte](/de/guide/ownsand). macOS-Runner benötigen einen Mac mit Apple-Chip. |
+| SandRun-CLI               | Linux, macOS und Windows auf `amd64` und `arm64`                                           |
+| Architektur eines Runners | Dieselbe Architektur wie die des jeweiligen Geräts                                         |
 
-## SandRun einrichten
+## Aktuelle Einschränkungen
 
-1. [Fügen Sie OwnSand ein Gerät hinzu](/de/guide/ownsand). Erstellen Sie in der OwnSand-Konsole unter **API-Schlüssel** einen Schlüssel.
-2. Melden Sie sich an der [SandRun-Konsole](https://sandrun.delino.io) an und erstellen Sie eine Organisation.
-3. Öffnen Sie **Integrationen** und wählen Sie **OwnSand verknüpfen**. Geben Sie die OwnSand-Organisations-ID und den API-Schlüssel ein.
-4. Wählen Sie auf derselben Seite **GitHub verbinden** für GitHub-Actions-Jobs oder **Agentenintegration erstellen** für Agentensitzungen. Entwicklungssitzungen benötigen beides nicht.
-5. Öffnen Sie **Runner-Profile** und erstellen Sie ein Profil. Es legt die Art der Arbeit, das Betriebssystem, die Ressourcen und die Priorität fest.
-
-## GitHub-Actions-Job ausführen
-
-Das Label eines Profils besteht aus `sandrun-` und dem Profilnamen. Verwenden Sie für ein Profil mit dem Namen `linux-build` dieses Label im Workflow:
-
-```yaml
-jobs:
-  build:
-    runs-on: sandrun-linux-build
-    steps:
-      - uses: actions/checkout@v6
-      - run: make test
-```
-
-Verwenden Sie pro Job nur ein SandRun-Label. Sie können `self-hosted` hinzufügen, aber SandRun ignoriert Jobs mit anderen Labels.
-
-## Entwicklungssitzung verwenden
-
-1. Erstellen Sie ein Runner-Profil für Entwicklungssitzungen.
-2. Erstellen Sie in der SandRun-Konsole unter **API-Schlüssel** einen persönlichen Schlüssel. Der Schlüssel funktioniert nur für Entwicklungssitzungen.
-3. Installieren Sie die [SandRun-CLI](https://github.com/delinoio/mono/releases?q=sandrun-cli&expanded=true) und übergeben Sie ihr den Schlüssel:
-
-   ```bash
-   read -rs -p 'API key: ' SANDRUN_API_KEY
-   export SANDRUN_API_KEY
-   export SANDRUN_ORG=<organization-id>
-   ```
-
-4. Erstellen Sie eine Sitzung, kopieren Sie das aktuelle Verzeichnis hinein und führen Sie einen Befehl aus:
-
-   ```sh
-   sandrun session profiles
-   sandrun session create --wait 10m <profile-name>
-   sandrun session sync <session-id>
-   sandrun session exec <session-id> -- make test
-   ```
-
-5. Laden Sie die benötigten Ergebnisse herunter und löschen Sie die Sitzung:
-
-   ```sh
-   sandrun session download <session-id> <guest-path> <local-path>
-   sandrun session delete <session-id>
-   ```
-
-## Coding-Agenten verbinden
-
-Die SandRun-CLI enthält einen MCP-Server. Damit kann ein Coding-Agent auf Ihrem Computer Entwicklungssitzungen erstellen, Dateien kopieren und Befehle auf einem anderen Betriebssystem ausführen. Starten Sie den Agenten aus einer Shell, in der `SANDRUN_API_KEY` gesetzt ist, und fügen Sie diesen Server zur MCP-Konfiguration des Agenten hinzu:
-
-```json
-{
-  "mcpServers": {
-    "sandrun": {
-      "command": "sandrun",
-      "args": ["mcp", "--org", "<organization-id>"]
-    }
-  }
-}
-```
-
-Der Name und das Format der Konfigurationsdatei hängen vom Agenten ab.
+- Runner können Windows nicht verwenden. Die Konsole zeigt Windows als Gastsystem an, Sie können ein solches Profil jedoch nicht speichern.
+- GitHub Actions-Jobs erfordern eine GitHub-Organisation auf github.com. SandRun unterstützt weder Repositorys persönlicher Konten noch GitHub Enterprise Server.
+- Agentensitzungen erfordern einen Tarif des Anbieters, der selbst gehostete Runner umfasst. OpenAI Codex-Sitzungen sind nicht verfügbar. Die Konsole führt OpenAI Codex als Anbieter auf, Sie können dafür jedoch kein Runner-Profil speichern.
+- Die CLI verwendet einen persönlichen API-Schlüssel, der nur für Entwicklungssitzungen funktioniert. Verwenden Sie für alle anderen Aufgaben die Konsole. Siehe [CLI-Referenz](/de/guide/sandrun/cli).
+- Entwicklungssitzungen bieten weder ein interaktives Terminal noch eine Standardeingabe. Sie können die Sitzungen nicht pausieren und keine Ports weiterleiten.
+- SandRun unterbricht keine laufenden Aufgaben, um Platz für Aufgaben mit höherer Priorität zu schaffen.
+- SandRun sendet keine Benachrichtigungen und bietet keinen öffentlichen Webhook.
 
 ## Kosten
 
-SandRun berechnet Ihnen in dieser Version nichts. OwnSand berechnet für die Sandboxes, die SandRun erstellt, die üblichen [Nutzungspreise](/de/guide/accounts-billing).
+SandRun ist in dieser Version kostenlos. OwnSand berechnet für die von SandRun erstellten Sandboxes die üblichen [Nutzungspreise](/de/guide/accounts-billing/prices). SandRun greift über das Delino-Relay auf die Sandboxes zu. Daher zählen Befehlsausgaben und Dateiübertragungen von Entwicklungssitzungen als Relay-Datenverkehr.
+
+## Die passende Seite finden
+
+| Aufgabe                                                                      | Seite                                                   |
+| ---------------------------------------------------------------------------- | ------------------------------------------------------- |
+| SandRun einrichten und einen ersten Befehl ausführen                         | [Schnellstart](/de/guide/sandrun/quickstart)            |
+| OwnSand-Organisation verknüpfen oder wechseln                                | [OwnSand-Verknüpfung](/de/guide/sandrun/ownsand-link)   |
+| Ein Image mit den für Ihre Aufgaben benötigten Tools erstellen               | [Runner-Images](/de/guide/sandrun/images)               |
+| Ressourcen, Zeitlimits und Prioritäten festlegen                             | [Runner-Profile](/de/guide/sandrun/profiles)            |
+| CI-Jobs ausführen                                                            | [GitHub Actions](/de/guide/sandrun/github-actions)      |
+| Claude Code, Cursor oder Devin ausführen                                     | [Agentensitzungen](/de/guide/sandrun/agent-sessions)    |
+| Vom eigenen Computer aus Builds und Tests auf einem anderen System ausführen | [Entwicklungssitzungen](/de/guide/sandrun/dev-sessions) |
+| Einem Coding-Agenten die Nutzung von Entwicklungssitzungen ermöglichen       | [MCP-Server](/de/guide/sandrun/mcp)                     |
+| Verstehen, warum eine Aufgabe wartet oder beendet wurde                      | [Warteschlange und Runner](/de/guide/sandrun/queue)     |
+| Mitglieder, Schlüssel und Einstellungen verwalten                            | [Organisation](/de/guide/sandrun/organization)          |
+| Befehle und Optionen nachschlagen                                            | [CLI-Referenz](/de/guide/sandrun/cli)                   |
+| Entwicklungssitzungen aus einem Go-Programm heraus nutzen                    | [Go-SDK](/de/guide/sandrun/go-sdk)                      |
+| Prüfen, welche Daten SandRun speichert und wer sie lesen kann                | [Sicherheit und Daten](/de/guide/sandrun/security)      |
+| Ein Problem beheben                                                          | [Fehlerbehebung](/de/guide/sandrun/troubleshooting)     |

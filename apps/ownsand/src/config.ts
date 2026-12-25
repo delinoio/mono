@@ -157,6 +157,37 @@ export function normalizeMockFlag(value: string | undefined): string {
 }
 
 /**
+ * One OAuth scope token, `1*( %x21 / %x23-5B / %x5D-7E )` in RFC 6749
+ * section 3.3: printable ASCII except space, double quote and backslash.
+ */
+const SCOPE_TOKEN = /^[\x21\x23-\x5B\x5D-\x7E]+$/;
+
+/**
+ * Splits the raw `PUBLIC_LOGTO_SCOPES` value into optional scopes in order
+ * and without the built-in scope. Only ASCII space, tab,
+ * CR and LF separate tokens, so a no-break space or another Unicode
+ * whitespace character fails the token check instead of splitting silently.
+ * The error names the variable and omits the value.
+ */
+function parseOptionalScopes(value: string | undefined): string[] {
+  const scopes: string[] = [];
+  for (const scope of (value ?? "").split(/[ \t\r\n]+/)) {
+    if (scope === "") {
+      continue;
+    }
+    if (!SCOPE_TOKEN.test(scope)) {
+      throw new Error(
+        "PUBLIC_LOGTO_SCOPES must contain only scope tokens of printable ASCII without spaces, double quotes or backslashes, separated by spaces",
+      );
+    }
+    if (scope !== REQUIRED_API_SCOPE) {
+      scopes.push(scope);
+    }
+  }
+  return scopes;
+}
+
+/**
  * Reads the console configuration. `production` is true for production
  * builds, which must not enable the mock API.
  */
@@ -189,18 +220,16 @@ export function readConsoleConfig(
     endpoint === ""
       ? undefined
       : resolveOrigin("PUBLIC_LOGTO_ENDPOINT", endpoint, endpoint);
+  // Validate supplied scopes even when the registration is incomplete, like
+  // the endpoint, so a typo fails the build instead of reaching the SDK.
+  const optionalScopes = parseOptionalScopes(env.PUBLIC_LOGTO_SCOPES);
   const logto =
     logtoOrigin === undefined || appId === ""
       ? undefined
       : {
           endpoint: logtoOrigin,
           appId,
-          scopes: [
-            REQUIRED_API_SCOPE,
-            ...(env.PUBLIC_LOGTO_SCOPES ?? "")
-              .split(/\s+/)
-              .filter((scope) => scope !== "" && scope !== REQUIRED_API_SCOPE),
-          ],
+          scopes: [REQUIRED_API_SCOPE, ...optionalScopes],
         };
   return { apiOrigin, authMode: AuthMode.Logto, logto };
 }

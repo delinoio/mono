@@ -250,22 +250,6 @@ func queryLockWaiter(ctx context.Context, observer lockWaitQuerier, wait lockWai
 	return pid, err
 }
 
-// requireNoLockWaiter runs one bounded observation and passes only when the
-// query completed with no matching waiter. A deadline or any other query error
-// is not proof that the matcher rejected the waiters, so it fails like a
-// returned PID does.
-func requireNoLockWaiter(ctx context.Context, observer lockWaitQuerier, wait lockWait) error {
-	pid, err := queryLockWaiter(ctx, observer, wait)
-	switch {
-	case err == nil:
-		return fmt.Errorf("observer matched PID %d, want no matching waiter", pid)
-	case errors.Is(err, pgx.ErrNoRows):
-		return nil
-	default:
-		return fmt.Errorf("observer did not complete a no-match query: %w", err)
-	}
-}
-
 // observeLockWaiter matches the fixture holder and the expected waiter.
 // The context bounds query execution and polling, including acquisition when using a pool.
 // A completed query outcome is never replaced by a deadline that became observable

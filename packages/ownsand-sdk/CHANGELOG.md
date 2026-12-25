@@ -1,5 +1,17 @@
 # ownsand-sdk
 
+## 0.1.0
+
+### Minor Changes
+
+- 2a3f37f: Create sandboxes without a maximum lifetime: omit `--max-ttl` in the CLI or `maxTtl` in the SDK. `--idle-ttl` and `idleTtl` stay required and are then at most 7 days. The CLI rejects an empty or zero `--max-ttl`.
+
+### Patch Changes
+
+- e6499ff: The Go SDK now removes a credential from the error text of a failed `TokenSource` call when the callback returns that credential together with its error. Unary and streaming calls both return the redacted text. `errors.Is` still reaches the original error, and the SDK still sends no request and starts no data path recovery for that failure.
+- Updated dependencies [2a3f37f]
+  - @delino/ownsand-protos@0.2.0
+
 ## 0.0.3
 
 ### Patch Changes

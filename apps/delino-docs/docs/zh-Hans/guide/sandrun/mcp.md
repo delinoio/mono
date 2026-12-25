@@ -1,0 +1,162 @@
+# MCP 服务器
+
+SandRun CLI 内置了一个模型上下文协议（MCP）服务器。借助它，你电脑上的编程智能体可以创建[开发会话](/zh-Hans/guide/sandrun/dev-sessions)、复制你的文件，并在另一个系统上构建和测试项目。例如，Linux 上的智能体可以运行 macOS 测试。
+
+`sandrun mcp` 作为智能体的本地进程运行，使用标准输入和输出。它不会打开任何网络端口。
+
+## 开始之前
+
+1. 按照[快速入门](/zh-Hans/guide/sandrun/quickstart)中的说明安装 CLI 并创建个人 API 密钥。
+2. 确保 `sandrun session profiles` 列出的配置中至少有一个包含项目所需的工具。
+3. 在用于启动智能体的终端中设置 `SANDRUN_API_KEY`。在 Bash 中执行以下命令：
+
+   ```bash
+   read -rs -p 'API key: ' SANDRUN_API_KEY
+   export SANDRUN_API_KEY
+   ```
+
+   [快速入门](/zh-Hans/guide/sandrun/quickstart)中提供了适用于 zsh 和 PowerShell 的命令。
+
+不要将密钥写入要提交到版本库的配置文件。
+
+## 配置 Claude Code
+
+在项目根目录中创建 `.mcp.json` 文件。Claude Code 会将 `${SANDRUN_API_KEY}` 替换为其环境中的变量值，因此你可以提交该文件。
+
+```json
+{
+  "mcpServers": {
+    "sandrun": {
+      "command": "sandrun",
+      "args": ["mcp", "--org", "<organization-id>"],
+      "env": { "SANDRUN_API_KEY": "${SANDRUN_API_KEY}" }
+    }
+  }
+}
+```
+
+启动 Claude Code 并批准使用该服务器。`/mcp` 会显示服务器的状态。
+
+## 配置 Codex
+
+将以下配置表添加到 `~/.codex/config.toml` 或项目中的 `.codex/config.toml`。`env_vars` 允许 Codex 将该变量传递给服务器。
+
+```toml
+[mcp_servers.sandrun]
+command = "sandrun"
+args = ["mcp", "--org", "<organization-id>"]
+env_vars = ["SANDRUN_API_KEY"]
+```
+
+默认情况下，Codex 会在 60 秒后停止工具调用。SandRun 工具最多在 50 秒后返回，因此无需更改 `tool_timeout_sec`。Codex 中的 `/mcp` 会显示服务器的状态。
+
+## 配置 Cursor
+
+在项目中创建 `.cursor/mcp.json`，或创建适用于所有项目的 `~/.cursor/mcp.json`：
+
+```json
+{
+  "mcpServers": {
+    "sandrun": {
+      "type": "stdio",
+      "command": "sandrun",
+      "args": ["mcp", "--org", "<organization-id>"],
+      "env": { "SANDRUN_API_KEY": "${env:SANDRUN_API_KEY}" }
+    }
+  }
+}
+```
+
+从已设置该变量的终端启动 Cursor，或为你的用户账户设置该变量。
+
+## 配置其他智能体
+
+任何能启动本地服务器的 MCP 客户端都可以使用 SandRun。启动命令为 `sandrun mcp`。如果你已使用 `sandrun org use` 保存了组织设置，则可以省略 `--org`。
+
+在 Windows 上，如果智能体找不到该命令，请使用 `sandrun.exe` 的完整路径。
+
+## 选项
+
+| 选项                | 作用                                                                        |
+| ------------------- | --------------------------------------------------------------------------- |
+| `--org <id>`        | 指定 SandRun 组织。默认先使用 `SANDRUN_ORG`，若未设置，则使用已保存的组织。 |
+| `--pass-env <name>` | 将服务器的一个环境变量传递给会话中的每条命令。可以多次使用此选项。          |
+| `--verbose`         | 向标准错误输出写入更多日志。                                                |
+
+对于构建所需的密钥等敏感信息，请使用 `--pass-env`，例如 `--pass-env NPM_TOKEN`。该变量也必须存在于服务器的环境中，因此请将其添加到配置中的 `env` 或 `env_vars`。智能体无法选择其他变量，工具结果中也不包含变量值。但命令可以打印变量值，这样智能体就能看到它。
+
+## 工具
+
+所有工具都使用服务器指定的组织。每次调用最多等待 50 秒。如果任务需要更长时间，它会继续执行，智能体会再次查询状态。
+
+| 工具              | 参数                                                                                        | 结果                                                   |
+| ----------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `list_profiles`   | —                                                                                           | 开发会话配置：名称、客户机系统、资源、工作区路径和时限 |
+| `create_session`  | `profile`、`label`（可选）                                                                  | 会话 ID 和状态。立即返回，不等待。                     |
+| `wait_session`    | `session_id`、`wait_seconds`（可选）                                                        | 会话开始运行、结束或等待时间耗尽时的状态               |
+| `list_sessions`   | `include_ended`（可选）                                                                     | 你自己的会话                                           |
+| `get_session`     | `session_id`                                                                                | 单个会话                                               |
+| `delete_session`  | `session_id`                                                                                | 最终状态                                               |
+| `sync`            | `session_id`、`local_path`、`force`、`wait_seconds`（后 3 个参数可选）                      | 已复制、删除和跳过的文件数，或 `transfer_id`           |
+| `exec`            | `session_id`、`command`、`cwd`、`env`、`timeout_seconds`、`wait_seconds`（后 4 个参数可选） | 退出码和输出，或 `running: true` 及 `exec_id`          |
+| `exec_output`     | `session_id`、`exec_id`、`stdout_offset`、`stderr_offset`、`wait_seconds`（可选）           | 从指定位置开始的输出，以及命令结束后的退出码           |
+| `download`        | `session_id`、`guest_path`、`local_path`、`wait_seconds`（可选）                            | 本地路径、文件数和字节数，或 `transfer_id`             |
+| `transfer_status` | `transfer_id`、`wait_seconds`（可选）                                                       | `sync` 或 `download` 的进度或结果                      |
+
+- `wait_seconds` 是 0 到 50 之间的整数。默认值为 50。
+- `command` 是包含程序及其参数的列表，例如 `["npm", "test"]`。如果需要使用管道或变量，智能体会启动一个 shell：`["sh", "-c", "npm test | tail"]`。
+- `timeout_seconds` 指定经过多长时间后停止命令。默认不设时限。
+- `local_path` 是相对于服务器运行目录的路径。该目录通常是项目根目录。省略此参数时，`sync` 使用该目录。
+- `exec` 返回新增输出的前 8 KiB 和后 24 KiB。`omitted` 字段给出其余输出的位置，`exec_output` 可以读取这些输出。
+
+文件和命令的规则及限制与[开发会话](/zh-Hans/guide/sandrun/dev-sessions)相同。
+
+## 示例：在 Linux 上修复 macOS 测试
+
+你向 Linux 电脑上的智能体提出以下要求：
+
+```text
+The test "keychain" fails on macOS. Use the sandrun tools with the profile macos-dev.
+Fix the test, run it there until it passes, and delete the session at the end.
+```
+
+智能体会执行以下步骤：
+
+1. 使用 `macos-dev` 配置调用 `create_session`，然后调用 `wait_session`，直到状态变为 `running`。
+2. 调用 `sync` 复制你的工作文件。你无需提交这些文件。
+3. 使用 `["make", "test-keychain"]` 调用 `exec`。结果显示测试失败：
+
+   ```json
+   {
+     "exec_id": "01a2ab47-c970-7ae1-8fbe-cc6c3912e87e",
+     "running": false,
+     "exit_code": 2,
+     "stdout": { "text": "FAIL keychain\n", "from": 0, "to": 14 },
+     "stderr": { "text": "", "from": 0, "to": 0 },
+     "next_stdout_offset": 14,
+     "next_stderr_offset": 0
+   }
+   ```
+
+4. 智能体在你的电脑上修改代码，再次调用 `sync`，然后重新运行测试。`sync` 仅发送发生变化的文件。
+5. 如果你需要测试结果文件，智能体会调用 `download` 将其复制到本地。
+6. 测试通过后，调用 `delete_session`。
+
+如果你经常使用此工作流程，请在项目的指令文件（例如 `CLAUDE.md` 或 `AGENTS.md`）中描述该流程。注明配置名称和命令，并要求智能体删除会话。
+
+## 智能体停止运行时
+
+开发会话不依赖于 MCP 服务器。如果智能体或其服务器停止运行，会话仍会继续，直到有人将其删除或达到时限。在新对话中，智能体可以使用 `list_sessions` 找到该会话。
+
+仍在进行的 `sync` 或 `download` 操作会随服务器一起停止。下次执行 `sync` 时会发送缺失的文件。
+
+## 安全性
+
+- 智能体在组织中以你的身份执行操作，但仅限于开发会话。它无法更改配置、成员或集成。
+- 智能体可以上传 `sync` 选中的所有文件，也可以将下载的文件写入你的用户账户有权写入的任意本地路径。
+- 为每台电脑或每个智能体创建单独的 API 密钥，并设置到期日期。这样你就可以撤销某个密钥，而不影响其他密钥。
+
+## 后续步骤
+
+- [开发会话](/zh-Hans/guide/sandrun/dev-sessions)
+- [故障排查](/zh-Hans/guide/sandrun/troubleshooting)

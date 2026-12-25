@@ -42,6 +42,7 @@ import {
   uniqueRows,
   useFollowAllPages,
 } from "../pagination.ts";
+import { useSecretMutation } from "../secret-mutation.ts";
 import { enumText, type MessageKey, type Text } from "../text.ts";
 
 enum KeyFilter {
@@ -100,8 +101,9 @@ export function ApiKeysPage() {
     }
     return { apiKeys, collidingIds };
   }, [list.data]);
-  const create = useMutation(ApiKeyService.method.createApiKey, {
-    onSuccess: (_, { organizationId: submittedOrganizationId }) => {
+  const create = useSecretMutation(ApiKeyService.method.createApiKey, {
+    secretOf: (res) => res.apiKeySecret,
+    onSuccess: ({ organizationId: submittedOrganizationId }) => {
       if (submittedOrganizationId === undefined) {
         void refresh();
         return;
@@ -265,7 +267,7 @@ export function ApiKeysPage() {
             });
             return;
           }
-          const res = await create.mutateAsync({
+          const issuedSecret = await create.mutateAsync({
             organizationId,
             name: trimmedName,
           });
@@ -275,7 +277,7 @@ export function ApiKeysPage() {
           if (!opening.isCurrent()) return;
           setCreating(false);
           setName("");
-          setSecret(res.apiKeySecret);
+          setSecret(issuedSecret);
         }}
       >
         <TextField

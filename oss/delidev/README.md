@@ -24,6 +24,10 @@ The relay applies its migrations when it starts. It listens on `127.0.0.1:8080` 
 
 Set `TRUSTED_PROXIES` when a reverse proxy is in front of the relay. Otherwise, all devices share the registration limit of the proxy address. The proxy must append the client address to `X-Forwarded-For`.
 
+## Firebase alerts
+
+Firebase has no webhooks. The [Firebase functions](firebase/README.md) forward the alerts of a project to an endpoint of a relay.
+
 ## Send pushes
 
 The relay needs keys of Apple and Google to send pushes. Both platforms bind the keys to an app, so you also need an app build that you signed for them. Without keys, the relay sends events only to the desktop app.
@@ -49,6 +53,6 @@ You can run more than one relay process with the same database. Each process cou
 
 ## Use the relay in a server
 
-Import `github.com/delinoio/mono/oss/delidev/relay`. `Open` connects to the database, `Handler` returns the HTTP handler and `Run` does the background work. Call `CloseStreams` when the HTTP server shuts down.
+Import `github.com/delinoio/mono/oss/delidev/relay`. `ConfigFromEnv` reads the settings and `Serve` runs the relay until its context is done. A server with an HTTP server of its own calls `Open`, serves `Handler`, calls `Run` for the background work and calls `CloseStreams` when it shuts down.
 
 The [relay contract](../../docs/servers-delidev-relay-contract.md) defines the behavior.

@@ -1,0 +1,164 @@
+# React components
+
+The package `@delino/byoa-react` has two complete components: `AgentSetup` lists the agents and guides the user to a ready agent, and `RunView` shows a run. Both need `ByoaProvider`.
+
+## Install
+
+```sh
+npm install @delino/byoa-react
+```
+
+The package needs React 19. It has no dependency on Tauri. You give it a connection, for example `createTauriTransport()` of `@delino/byoa-tauri`.
+
+Import the styles one time:
+
+```ts
+import "@delino/byoa-react/styles.css";
+```
+
+## ByoaProvider
+
+`ByoaProvider` opens one connection to `byoa` and shares it with all components and hooks below it.
+
+```tsx
+import { ByoaProvider } from "@delino/byoa-react";
+import { createTauriTransport } from "@delino/byoa-tauri";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import type { ReactNode } from "react";
+
+const transport = createTauriTransport();
+const client = { name: "my-app", version: "1.4.0" };
+const openPage = (url: string) => void openUrl(url);
+
+export function Agents({ children }: { children: ReactNode }) {
+  return (
+    <ByoaProvider transport={transport} client={client} openUrl={openPage}>
+      {children}
+    </ByoaProvider>
+  );
+}
+```
+
+| Property         | Type                    | Default         | Purpose                                                                                                               |
+| ---------------- | ----------------------- | --------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `transport`      | `Transport`             | Required        | The connection to `byoa`. A new object closes the connection and opens a new one, so create it outside the component. |
+| `client`         | `{ name?, version? }`   | Empty           | The name and the version of your application, for the log of `byoa`. A new value opens a new connection.              |
+| `openUrl`        | `(url: string) => void` | `window.open`   | Opens a login page. `window.open` does nothing in a Tauri window, so set this property there.                         |
+| `messages`       | `Partial<Messages>`     | English         | Replaces the [text](/guide/byoa/customization#text).                                                                  |
+| `platform`       | `Platform`              | The current one | Selects the installation commands: `Platform.MacOS`, `Platform.Linux` or `Platform.Windows`.                          |
+| `installCommand` | `string`                | None            | A command that installs `byoa`. The setup shows it when `byoa` is missing. You do not need it when you ship `byoa`.   |
+
+`openUrl` gets only `https` URLs, and only after the user selected a button.
+
+## AgentSetup
+
+`AgentSetup` lists all agents as radio buttons. The user can select only a ready agent. Each other agent shows its next step in its row, without a dialog.
+
+```tsx
+import { AgentId, AgentSetup } from "@delino/byoa-react";
+import { useState } from "react";
+
+function storedAgent(): AgentId | undefined {
+  const value = Number(localStorage.getItem("agent"));
+  return value in AgentId && value !== AgentId.UNSPECIFIED ? value : undefined;
+}
+
+export function AgentSettings() {
+  const [agent, setAgent] = useState(storedAgent);
+  return (
+    <AgentSetup
+      value={agent}
+      onValueChange={(next) => {
+        setAgent(next);
+        localStorage.setItem("agent", String(next));
+      }}
+    />
+  );
+}
+```
+
+| Property        | Type                       | Purpose                                                            |
+| --------------- | -------------------------- | ------------------------------------------------------------------ |
+| `value`         | `AgentId`                  | The selected agent. Without it, the component keeps the selection. |
+| `defaultValue`  | `AgentId`                  | The first selection, when you do not set `value`.                  |
+| `onValueChange` | `(agent: AgentId) => void` | The user selected an agent.                                        |
+| `className`     | `string`                   | An additional class for the root element.                          |
+
+`AgentId` is an enum with the values `CODEX`, `CLAUDE_CODE`, `GROK`, `ANTIGRAVITY` and `OPENCODE`. BYOA does not store the selection. When a selected agent is not ready anymore, `value` does not change, but the component shows no selected button.
+
+### What the user sees
+
+| State of the agent | Text                                                           | Controls                                                                                  |
+| ------------------ | -------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Ready              | The plan and the account, `Subscription`, `API key` or `Ready` | The radio button. **Log out** for Codex, Grok and Antigravity.                            |
+| Not installed      | Not installed                                                  | **Set up** shows the installation command, **Copy** and **Check again**.                  |
+| Too old            | Version 0.150.0 is too old. Update to 0.160.0 or later.        | **Update** shows the update command.                                                      |
+| Logged out         | Not logged in                                                  | **Log in** starts the login. For Claude Code, it shows the command `claude auth login`.   |
+| Login is active    | Waiting for your login                                         | **Open login page**, **Cancel** and, for a login with a code, the code and **Copy code**. |
+| Unknown            | The login state is unknown                                     | None. **Check again** at the top of the list reads the state again.                       |
+
+- **Log out** first explains that the logout also applies to the terminal and to other applications. The user must confirm it, or select **Keep me logged in**.
+- The component does not update on its own when the user installs an agent or logs in to it in a terminal. The user selects **Check again**.
+- When `byoa` itself has a problem, the component shows the problem in place of the list: **BYOA is not installed**, **BYOA needs an update** or **BYOA stopped**.
+
+## RunView
+
+`RunView` shows one run. It shows nothing before the first run. Your application has the prompt field and starts the run with the hook `useRun`.
+
+```tsx
+import { type AgentId, RunView, useRun } from "@delino/byoa-react";
+
+export function Explain({
+  agent,
+  directory,
+}: {
+  agent: AgentId;
+  directory: string;
+}) {
+  const run = useRun();
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() =>
+          run.start({
+            agent,
+            prompt: "Explain this project",
+            workingDirectory: directory,
+          })
+        }
+      >
+        Explain
+      </button>
+      <RunView run={run} />
+    </>
+  );
+}
+```
+
+| Property        | Type                          | Purpose                                                                                   |
+| --------------- | ----------------------------- | ----------------------------------------------------------------------------------------- |
+| `run`           | `RunResult`                   | The result of `useRun`.                                                                   |
+| `renderMessage` | `(text: string) => ReactNode` | Renders the text of the agent, for example as Markdown. The default shows the plain text. |
+| `className`     | `string`                      | An additional class for the root element.                                                 |
+
+It shows these parts:
+
+- The text of the agent, and its reasoning in a closed section **Reasoning**.
+- Each tool call with its status, its changes and its output. Paths in the working directory are relative.
+- Each open permission request, with the command or the files, the changes, the reason and the options of the agent. A request disappears after the answer.
+- The status of the run, an explanation when the run failed, and **Stop** while the run is active.
+
+**Warning:** The text of an agent is untrusted. It can contain content from files and web pages. If you use `renderMessage` with Markdown, do not permit raw HTML, or sanitize the result.
+
+## Accessibility
+
+- The arrow keys move between the agents, because they are native radio buttons.
+- A screen reader reports each change of a status.
+- A new permission request does not move the focus. When a control with the focus disappears, the focus moves to its row or to the run.
+- The default styles have a text contrast of at least 4.5:1 in light and dark mode.
+
+## Next steps
+
+- [React hooks](/guide/byoa/react-hooks) gives the same state without markup.
+- [Styles and text](/guide/byoa/customization) changes the appearance and the language.

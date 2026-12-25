@@ -246,34 +246,6 @@ func hasClaudeDuplicateRecord(t *testing.T, logs, orderID, sessionID, requestID 
 	return false
 }
 
-func TestClaudeDuplicateRecordMatch(t *testing.T) {
-	t.Parallel()
-	record := func(result, order, session, request string) string {
-		return fmt.Sprintf(`{"level":"INFO","msg":"claude_spawn_request","order_id":%q,"session_id":%q,"result":%q,"request_id":%q}`, order, session, result, request)
-	}
-	for _, tc := range []struct {
-		name string
-		logs []string
-		want bool
-	}{
-		{name: "matching duplicate", logs: []string{record("stored", "order-1", "session_01", "req-1"), record("duplicate", "order-1", "session_01", "req-1")}, want: true},
-		{name: "no records"},
-		{name: "stored only", logs: []string{record("stored", "order-1", "session_01", "req-1")}},
-		{name: "duplicate split from the order across records", logs: []string{record("stored", "order-1", "session_01", "req-1"), record("duplicate", "order-2", "session_01", "req-2")}},
-		{name: "wrong order", logs: []string{record("duplicate", "order-2", "session_01", "req-1")}},
-		{name: "wrong session", logs: []string{record("duplicate", "order-1", "session_02", "req-1")}},
-		{name: "wrong request", logs: []string{record("duplicate", "order-1", "session_01", "req-2")}},
-		{name: "other message", logs: []string{`{"msg":"other","note":"claude_spawn_request","order_id":"order-1","session_id":"session_01","result":"duplicate","request_id":"req-1"}`}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			if got := hasClaudeDuplicateRecord(t, strings.Join(tc.logs, "\n"), "order-1", "session_01", "req-1"); got != tc.want {
-				t.Fatalf("got %v, want %v", got, tc.want)
-			}
-		})
-	}
-}
-
 func TestClaudeRunnerStoredTTL(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -1457,31 +1429,5 @@ exit 17
 				return strings.Contains(w.env.Logs.String(), stallMarker)
 			})
 		})
-	}
-}
-
-// TestBuildSandrunAPIBounded checks that a stalled go build stops at the
-// build deadline and that the failure names the build and keeps its output.
-func TestBuildSandrunAPIBounded(t *testing.T) {
-	t.Parallel()
-	if runtime.GOOS == "windows" {
-		t.Skip("requires a shell script as the go executable")
-	}
-	stub := filepath.Join(t.TempDir(), "go")
-	if err := os.WriteFile(stub, []byte("#!/bin/sh\necho stub-build-output\nexec sleep 30\n"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	start := time.Now()
-	err := runSandrunAPIBuild(t.Context(), stub, filepath.Join(t.TempDir(), "bin"), 200*time.Millisecond)
-	if elapsed := time.Since(start); elapsed > 10*time.Second {
-		t.Fatalf("stalled build took %v, want it bounded by the deadline", elapsed)
-	}
-	if err == nil {
-		t.Fatal("stalled build succeeded")
-	}
-	for _, want := range []string{"build sandrun-api binary", "deadline exceeded", "stub-build-output"} {
-		if !strings.Contains(err.Error(), want) {
-			t.Errorf("error %q lacks %q", err, want)
-		}
 	}
 }

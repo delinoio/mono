@@ -67,6 +67,8 @@ Run `delino-gateway version` to identify the binary. Use `delino-gateway bootstr
 
 `DELINO_GATEWAY_URL` defaults to `http://127.0.0.1:8080`. Use an HTTPS URL for remote installations. `DELINO_GATEWAY_TOKEN` supplies the management bearer token. `DELINO_GATEWAY_WORKSPACE` selects the workspace for scoped actions. The flags `--url` and `--workspace` override the corresponding environment variables.
 
+Add `--save` to `login` to [keep the login](cmd/delino-gateway/README.md#sign-in) in the OS keychain or in a private file. Use `delino-gateway login --token --save` for a service token on standard input, `delino-gateway whoami` to check the login and `delino-gateway logout` to revoke and delete it. The environment variables win over a saved login.
+
 Direct clients use Connect JSON over `POST /delino.gateway.v1.ManagementService/Execute`. Set `Content-Type: application/json`, `Connect-Protocol-Version: 1` and `Authorization: Bearer <management token>` for authenticated calls. The request contains an action name, workspace ID and JSON object encoded as a string. Generated clients can set the `operation` enum in place of `action`. Set only one selector. Keep each Connect message within the 16 MiB gateway request limit.
 
 ```json
@@ -286,7 +288,7 @@ Use `config.history` for recorded revisions. Pass `Version` to `config.rollback`
 - `Providers` and `Aliases` use names as keys. Each `Name` must match its map key. For real providers, configure an HTTPS `BaseURL`, `RequiresKey` and explicit `Operations` using the path patterns in the matrix. Plain HTTP is accepted only for `localhost` or a loopback IP address, including for `model.sync` and health probes. Use `Local` only for verified local providers. A Mock provider has no URL or key. Optional ordered `Steps` take `Status` (200–599), `Body`, SSE `Chunks`, `ContentType`, nonnegative `Delay` in nanoseconds and `Ambiguous`. Use synthetic data only.
 - Each alias needs `Routes`. Keep Mock and real routes separate. Set `LocalOnly` to restrict routes to local models. Choose `Strategy` from `priority` (default), `cost`, `latency` or `availability`. Optional `Rules` select a `Model` by `Task`, `Keywords` or `MinComplexity`. Give each rule a unique `Name`.
 - Each route needs `Provider` and `Model`. Set `Key` to the credential name for authenticated providers. Supply `Version`, `Region`, `RetentionDays`, token `Context` and verified `Features` such as `tools`, `streaming`, `images`, `structured_outputs` and `reasoning`. Use nonnegative `Priority`, `KeyPriority` and `Weight`. Lower priority numbers run first. Specify fallback routes in the same array.
-- Supply nonnegative decimal strings for `InputUSD`, `OutputUSD`, `CachedUSD` and `ReasoningUSD` per token, plus `ImageUSD`, `AudioSecondUSD` and `VideoSecondUSD` when applicable. Mark verified free routes with `Free: true`. Missing rates can mean unknown cost. Text estimates default to 4 bytes per token (`BytesPerToken`, 1–1024) and up to 256 expected output tokens (`ExpectedOutput`), subject to the request cap. Estimates differ from native counts. Leave `AllowUnknownPrice` and `AllowUnverified` false unless an administrator accepts and reconciles the risk.
+- Supply nonnegative decimal strings for `InputUSD`, `OutputUSD`, `CachedUSD` (cache reads), `CacheWriteUSD` and `ReasoningUSD` per token, plus `ImageUSD`, `AudioSecondUSD` and `VideoSecondUSD` when applicable. Mark verified free routes with `Free: true`. Missing rates can mean unknown cost. Text estimates default to 4 bytes per token (`BytesPerToken`, 1–1024) and up to 256 expected output tokens (`ExpectedOutput`), subject to the request cap. Estimates differ from native counts. Leave `AllowUnknownPrice` and `AllowUnverified` false unless an administrator accepts and reconciles the risk. See [Token prices](#token-prices) for cache rates and price tiers.
 - `Policy` controls the workspace. Add policies under `Keys` and `Customers` by ID. `Access` includes `Providers`, resolved `Models`, `Regions`, `CIDRs`, `MaxRetentionDays` and `LocalOnly`. Omitted lists add no restriction. Empty lists deny all. Set `TrustedCustomer` only for an authorized calling key. Inspect the combined rules with `policy.get`. Use `policy.set` with a full policy, specifying `Key` or `Customer` when applicable.
 - `Limits` fields `RPM`, `TPM`, `Concurrency`, `Requests`, `Tokens` and `Budget` are nonnegative. Zero disables the scalar limit. A window with zero `Amount` explicitly sets a zero balance. Use one window each for `daily`, `weekly` and `monthly`, with a 24-hour reset time, IANA time zone, `warn` or `block` and optional integer percentage thresholds from 1 to 100. Weeks start Monday.
 - `Queue` is off by default. Enabling it requires positive depth and wait. Map class names to integer ranks in `Queue.Priorities` and grant names in the key policy's `Priorities` list. Higher ranks run first, equal ranks in arrival order. Unspecified priority has rank zero.
@@ -294,6 +296,33 @@ Use `config.history` for recorded revisions. Pass `Version` to `config.rollback`
 - `TimeoutSeconds` defaults to 120 for the request. A route can specify its own timeout within that deadline. `FirstSeconds` and `IdleSeconds` default to zero (disabled). Set positive `ResourceSeconds` to shorten resource access. Upstream expiry still applies.
 - Response caching is off by default. Enable `StoreResults` only with permission, positive `CacheSeconds` and an explicit model version. Limit retention to eligible non-streaming chat and embedding results. Use `cache.invalidate` to remove cached results.
 - Shadow is off by default. Authorize a specific `ShadowAlias` and `ShadowPercent` from 1 to 100 for eligible chat calls. These extra calls can incur charges. Use `shadow.compare` with optional RFC 3339 `From` and `To` values. For an intentional comparison, `playground` needs a virtual `Token`, `Models` (1–16 aliases), `Text` and `Confirm: true`. Each real call can cost money.
+
+### Token prices
+
+A route and a catalog model use the same token rates. The rates of the route win. A route that sets `InputUSD` also keeps its own cache rates and tiers, because the catalog cache rates belong to the catalog input rate. A route that sets `OutputUSD`, `CachedUSD` or `CacheWriteUSD` keeps that rate in every catalog tier.
+
+- **Cache reads and writes.** `CachedUSD` prices cache reads and `CacheWriteUSD` prices cache writes. Without a rate, these tokens use the input rate. The gateway reads cache writes from `cache_creation_input_tokens` (Anthropic) and from `cache_write_tokens` or `cache_creation_input_tokens` in the input token details (OpenAI, OpenRouter and compatible providers). `usage.get` and `usage.list` report them as `CacheWrite`. `CacheWriteUSD` is one rate for all cache lifetimes. If your clients request a longer lifetime at a higher price, such as the 1-hour cache of Anthropic, set the rate of that lifetime.
+- **Tiers.** `Tiers` lists objects with `AboveInput` and the `InputUSD`, `OutputUSD`, `CachedUSD` and `CacheWriteUSD` that apply above it. Use ascending positive thresholds, at most 16. When the input of a request, including cache reads and writes, exceeds `AboveInput`, the rates of the highest such tier apply to all tokens of that request. A tier with an input rate but no cache rate prices cache tokens at its input rate. A tier without `InputUSD` or `OutputUSD` keeps the ordinary rate for that side.
+- **Estimates.** An estimate selects the tier from its estimated input. When a cache write costs more than ordinary input, the estimate assumes that the provider writes all input to its cache. The reservation is released on settlement.
+
+In this example, a request with more than 200,000 input tokens uses the higher rates for all of its tokens.
+
+```yaml
+InputUSD: "0.000002"
+OutputUSD: "0.000012"
+CachedUSD: "0.0000002"
+Tiers:
+  - AboveInput: 200000
+    InputUSD: "0.000004"
+    OutputUSD: "0.000018"
+    CachedUSD: "0.0000004"
+```
+
+### Model catalog values
+
+`model.sync` reads rates, limits and features from the provider's model index. `model.set` with `Provider, ID` adds manual values for `InputUSD`, `OutputUSD`, `CachedUSD`, `CacheWriteUSD`, `Tiers`, `Context`, `Features`, `RetiresAt` and `Replacement`. A manual value stays in force when a later sync reports a different value. `Fields` in `model.list` names the source and the refresh time of each value. `Hidden` shows the provider values that a manual value replaces.
+
+To return to the provider's value, name the field in `Clear`. For example, `{"Provider":"primary","ID":"model","Clear":["InputUSD"]}` removes the manual input rate and restores the latest provider value at once. A field without a provider value becomes unknown. A manual `InputUSD` also replaces the provider's cache rates and the input side of its tiers. Any other manual rate also replaces the provider's rate of the same kind in its tiers. Set these rates together. The price history records every change of the rates in force.
 
 ## Model retirement
 

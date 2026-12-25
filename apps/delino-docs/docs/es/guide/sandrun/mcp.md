@@ -1,0 +1,162 @@
+# Servidor MCP
+
+La CLI de SandRun incluye un servidor para el protocolo de contexto de modelos (MCP). Con él, un agente de programación en tu equipo puede crear una [sesión de desarrollo](/es/guide/sandrun/dev-sessions), copiar tus archivos, compilar y ejecutar pruebas en otro sistema. Por ejemplo, un agente en Linux puede ejecutar las pruebas de macOS.
+
+`sandrun mcp` se ejecuta como un proceso local del agente y utiliza la entrada y la salida estándar. No abre ningún puerto de red.
+
+## Antes de empezar
+
+1. Instala la CLI y crea una clave de API personal, tal como se explica en la [Guía de inicio rápido](/es/guide/sandrun/quickstart).
+2. Comprueba que `sandrun session profiles` muestre un perfil con las herramientas de tu proyecto.
+3. Define `SANDRUN_API_KEY` en la terminal desde la que inicias el agente. En Bash:
+
+   ```bash
+   read -rs -p 'API key: ' SANDRUN_API_KEY
+   export SANDRUN_API_KEY
+   ```
+
+   La [Guía de inicio rápido](/es/guide/sandrun/quickstart) muestra los comandos para zsh y PowerShell.
+
+No escribas la clave en un archivo de configuración que vayas a incluir en un commit.
+
+## Configurar Claude Code
+
+Crea el archivo `.mcp.json` en la raíz del proyecto. Claude Code sustituye `${SANDRUN_API_KEY}` por el valor de su entorno, por lo que puedes incluir el archivo en un commit.
+
+```json
+{
+  "mcpServers": {
+    "sandrun": {
+      "command": "sandrun",
+      "args": ["mcp", "--org", "<organization-id>"],
+      "env": { "SANDRUN_API_KEY": "${SANDRUN_API_KEY}" }
+    }
+  }
+}
+```
+
+Inicia Claude Code y autoriza el servidor. `/mcp` muestra su estado.
+
+## Configurar Codex
+
+Añade esta tabla a `~/.codex/config.toml` o a `.codex/config.toml` en el proyecto. `env_vars` permite que Codex pase la variable al servidor.
+
+```toml
+[mcp_servers.sandrun]
+command = "sandrun"
+args = ["mcp", "--org", "<organization-id>"]
+env_vars = ["SANDRUN_API_KEY"]
+```
+
+De forma predeterminada, Codex interrumpe las llamadas a herramientas después de 60 segundos. Las herramientas de SandRun responden en un máximo de 50 segundos, por lo que no tienes que cambiar `tool_timeout_sec`. En Codex, `/mcp` muestra el estado del servidor.
+
+## Configurar Cursor
+
+Crea `.cursor/mcp.json` en el proyecto o `~/.cursor/mcp.json` para todos los proyectos:
+
+```json
+{
+  "mcpServers": {
+    "sandrun": {
+      "type": "stdio",
+      "command": "sandrun",
+      "args": ["mcp", "--org", "<organization-id>"],
+      "env": { "SANDRUN_API_KEY": "${env:SANDRUN_API_KEY}" }
+    }
+  }
+}
+```
+
+Inicia Cursor desde una terminal en la que esté definida la variable o define la variable para tu cuenta de usuario.
+
+## Configurar otro agente
+
+Cualquier cliente MCP que inicie servidores locales puede usar SandRun. El comando es `sandrun mcp`. Si guardaste la organización con `sandrun org use`, puedes omitir `--org`.
+
+En Windows, usa la ruta completa a `sandrun.exe` si el agente no encuentra el comando.
+
+## Opciones
+
+| Opción              | Efecto                                                                                                                |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `--org <id>`        | La organización de SandRun. De forma predeterminada, se usa `SANDRUN_ORG` y, en su defecto, la organización guardada. |
+| `--pass-env <name>` | Pasa una variable de entorno del servidor a cada comando de la sesión. Puedes usar la opción más de una vez.          |
+| `--verbose`         | Escribe más registros en la salida de error estándar.                                                                 |
+
+Usa `--pass-env` para los secretos que necesite una compilación, por ejemplo, `--pass-env NPM_TOKEN`. La variable también debe estar en el entorno del servidor, así que añádela a `env` o `env_vars` en la configuración. El agente no puede seleccionar otras variables y los resultados de las herramientas no incluyen el valor. Sin embargo, un comando puede imprimir el valor y, en ese caso, el agente lo verá.
+
+## Herramientas
+
+Todas las herramientas usan la organización del servidor. Cada llamada espera un máximo de 50 segundos. Si el trabajo tarda más, continúa y el agente vuelve a consultar el estado.
+
+| Herramienta       | Argumentos                                                                                                   | Resultado                                                                                                                 |
+| ----------------- | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
+| `list_profiles`   | —                                                                                                            | Los perfiles de sesión de desarrollo: nombre, sistema invitado, recursos, ruta del espacio de trabajo y límites de tiempo |
+| `create_session`  | `profile`, `label` (opcional)                                                                                | El ID de la sesión y su estado. No espera.                                                                                |
+| `wait_session`    | `session_id`, `wait_seconds` (opcional)                                                                      | El estado cuando la sesión empieza a ejecutarse o termina, o al finalizar la espera                                       |
+| `list_sessions`   | `include_ended` (opcional)                                                                                   | Tus propias sesiones                                                                                                      |
+| `get_session`     | `session_id`                                                                                                 | Una sesión                                                                                                                |
+| `delete_session`  | `session_id`                                                                                                 | El estado final                                                                                                           |
+| `sync`            | `session_id`, `local_path`, `force`, `wait_seconds` (los tres últimos son opcionales)                        | La cantidad de archivos copiados, eliminados y omitidos, o un `transfer_id`                                               |
+| `exec`            | `session_id`, `command`, `cwd`, `env`, `timeout_seconds`, `wait_seconds` (los cuatro últimos son opcionales) | El código de salida y la salida, o `running: true` con un `exec_id`                                                       |
+| `exec_output`     | `session_id`, `exec_id`, `stdout_offset`, `stderr_offset`, `wait_seconds` (opcional)                         | La salida a partir de las posiciones indicadas y el código de salida cuando termina el comando                            |
+| `download`        | `session_id`, `guest_path`, `local_path`, `wait_seconds` (opcional)                                          | La ruta local y la cantidad de archivos y bytes, o un `transfer_id`                                                       |
+| `transfer_status` | `transfer_id`, `wait_seconds` (opcional)                                                                     | El progreso o el resultado de una operación de `sync` o `download`                                                        |
+
+- `wait_seconds` es un número entero entre 0 y 50. El valor predeterminado es 50.
+- `command` es una lista con el programa y sus argumentos, por ejemplo, `["npm", "test"]`. Para usar tuberías o variables, el agente inicia un intérprete de comandos: `["sh", "-c", "npm test | tail"]`.
+- `timeout_seconds` detiene el comando una vez transcurrido este tiempo. De forma predeterminada, no hay límite.
+- `local_path` es una ruta relativa al directorio en el que se ejecuta el servidor. Normalmente, es la raíz del proyecto. `sync` usa este directorio si no se proporciona el argumento.
+- `exec` devuelve los primeros 8 KiB y los últimos 24 KiB de la salida nueva. El campo `omitted` indica las posiciones del resto de la salida, que se puede leer con `exec_output`.
+
+Las reglas y los límites para archivos y comandos son los mismos que para las [sesiones de desarrollo](/es/guide/sandrun/dev-sessions).
+
+## Ejemplo: corregir una prueba de macOS desde Linux
+
+Le pides lo siguiente al agente de tu equipo con Linux:
+
+```text
+The test "keychain" fails on macOS. Use the sandrun tools with the profile macos-dev.
+Fix the test, run it there until it passes, and delete the session at the end.
+```
+
+El agente sigue estos pasos:
+
+1. Llama a `create_session` con el perfil `macos-dev` y luego a `wait_session` hasta que el estado sea `running`.
+2. Usa `sync` para copiar tus archivos de trabajo. No tienes que incluirlos en un commit.
+3. Llama a `exec` con `["make", "test-keychain"]`. El resultado muestra el fallo:
+
+   ```json
+   {
+     "exec_id": "01a2ab47-c970-7ae1-8fbe-cc6c3912e87e",
+     "running": false,
+     "exit_code": 2,
+     "stdout": { "text": "FAIL keychain\n", "from": 0, "to": 14 },
+     "stderr": { "text": "", "from": 0, "to": 0 },
+     "next_stdout_offset": 14,
+     "next_stderr_offset": 0
+   }
+   ```
+
+4. Modifica el código en tu equipo, vuelve a llamar a `sync` y repite la prueba. `sync` solo envía los archivos modificados.
+5. Usa `download` para copiar un resultado si lo necesitas.
+6. Llama a `delete_session` cuando la prueba se supera.
+
+Si usas este flujo de trabajo con frecuencia, descríbelo en el archivo de instrucciones del proyecto, como `CLAUDE.md` o `AGENTS.md`. Indica el perfil y los comandos, y dile al agente que elimine la sesión.
+
+## Cuando el agente se detiene
+
+Las sesiones de desarrollo no dependen del servidor MCP. Si el agente o su servidor se detienen, la sesión continúa hasta que alguien la elimina o se alcanza un límite de tiempo. En una conversación nueva, el agente puede encontrarla con `list_sessions`.
+
+Si una operación de `sync` o `download` sigue activa, se detiene junto con el servidor. La siguiente llamada a `sync` envía los archivos que faltan.
+
+## Seguridad
+
+- El agente actúa en tu nombre en la organización, pero solo en lo que respecta a las sesiones de desarrollo. No puede modificar perfiles, miembros ni integraciones.
+- El agente puede subir todos los archivos que seleccione `sync` y guardar las descargas en cualquier ruta local en la que tu cuenta de usuario tenga permisos de escritura.
+- Crea una clave de API independiente para cada equipo o agente, con una fecha de caducidad. Así podrás revocar una clave sin afectar a las demás.
+
+## Próximos pasos
+
+- [Sesiones de desarrollo](/es/guide/sandrun/dev-sessions)
+- [Solución de problemas](/es/guide/sandrun/troubleshooting)

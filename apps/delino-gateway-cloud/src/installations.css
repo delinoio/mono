@@ -1,0 +1,20 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
+/* Keep a name readable when the table scrolls on a narrow screen. */
+.installation-name {
+  min-width: 8rem;
+  overflow-wrap: anywhere;
+}
+
+/* A token or JSON document wraps inside the dialog instead of widening it. */
+.installation-secret {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 8px;
+}
+
+.installation-secret .code-block {
+  margin: 0;
+  overflow-wrap: anywhere;
+}

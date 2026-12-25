@@ -1,43 +1,64 @@
 # Konten und Abrechnung
 
-Sie verwenden ein einziges Delino-Konto für alle gehosteten Delino-Dienste. Abrechnungskonten, Guthaben und Rechnungen verwalten Sie unter [Delino Accounts](https://accounts.delino.io).
+Sie verwenden ein einziges Delino-Konto für alle gehosteten Delino-Dienste. Abrechnungskonten, Guthaben und Rechnungen verwalten Sie in [Delino Accounts](https://accounts.delino.io). Derzeit ist OwnSand der einzige Dienst, für dessen Nutzung Gebühren anfallen.
 
-## Abrechnungskonten
+## Begriffe
 
-Ein Abrechnungskonto enthält vorausbezahltes Guthaben in US-Dollar. Es kann für mehrere Organisationen bezahlen, und jede Organisation hat höchstens ein Abrechnungskonto.
+- Ein **Delino-Konto** identifiziert eine Person. Damit melden Sie sich bei Delino Accounts, der OwnSand-Konsole und der SandRun-Konsole an.
+- Eine **Organisation** gehört zu einem Dienst. Eine OwnSand-Organisation umfasst Geräte und Sandboxes. Eine SandRun-Organisation umfasst Runner-Profile und Integrationen.
+- Ein **Abrechnungskonto** enthält im Voraus bezahltes Guthaben in US-Dollar und hat eigene Mitglieder. Es deckt die Kosten der damit verknüpften OwnSand-Organisationen.
+- **Guthaben** ist Geld, das Sie vor der Nutzung eingezahlt haben. Die Nutzung durch die verknüpften Organisationen verringert das Guthaben.
 
-- **Abonnement:** Die Dienste erfordern ein aktives Abonnement für $10 pro Monat. Jede Zahlung fügt bis zu $10 Guthaben hinzu.
-- **Aufladungen:** Sie können jeweils $25 bis $10,000 hinzufügen. Sie können auch die automatische Aufladung aktivieren.
-- **Ablauf:** Guthaben verfällt 12 Monate nach dem Kauf. Die OwnSand-Nutzung verbraucht zuerst das Guthaben, das am frühesten verfällt.
-- **Steuern:** Die Preise enthalten keine Steuern. Paddle verarbeitet die Zahlungen und berechnet die Steuern zusätzlich.
+Für diese drei Konten- und Organisationstypen gelten jeweils eigene Mitgliedschaften und Rollen. Ein Mitglied einer OwnSand-Organisation kann deren Abrechnungskonto nur sehen, wenn Sie die Person auch zum Abrechnungskonto einladen.
 
-Eigentümer und Admins des Abrechnungskontos können andere Personen per E-Mail einladen.
+Ein Abrechnungskonto kann die Kosten mehrerer Organisationen decken. Jede Organisation hat höchstens ein Abrechnungskonto.
 
-## Abrechnung einrichten
+## Welche Kosten fallen an?
 
-1. Melden Sie sich bei [Delino Accounts](https://accounts.delino.io) an und wählen Sie **Abrechnungskonto erstellen**.
-2. Öffnen Sie das Abrechnungskonto und starten Sie das Abonnement.
-3. Öffnen Sie in der [OwnSand-Konsole](https://ownsand.delino.io) **Einstellungen** und dann **Abrechnung & Nutzung**. Verknüpfen Sie das Abrechnungskonto. Sie müssen Eigentümer der Organisation sowie Eigentümer oder Admin des Abrechnungskontos sein.
+| Produkt                         | Gebühren von Delino                                                                                                                    |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| OwnSand                         | Relay-Datenverkehr, Speicherung exportierter Snapshots und API-Aufrufe. Siehe [Preise und Nutzung](/de/guide/accounts-billing/prices). |
+| SandRun                         | In dieser Version keine. OwnSand berechnet für die Sandboxes und API-Aufrufe von SandRun die üblichen Preise.                          |
+| Delino Gateway, selbst gehostet | Keine. Ein Abrechnungskonto ist nicht erforderlich.                                                                                    |
 
-## OwnSand-Preise
+Für das Abrechnungskonto ist ein Abonnement für 10 US-Dollar pro Monat erforderlich. Mit jeder Zahlung erhalten Sie bis zu 10 US-Dollar Guthaben, sodass Sie den Abonnementpreis für die Nutzung ausgeben können. Es gibt weder einen kostenlosen Tarif noch einen Testzeitraum.
 
-| Nutzung                                                                                                          | Preis                     |
-| ---------------------------------------------------------------------------------------------------------------- | ------------------------- |
-| Vom Delino-Relay gesendete Daten                                                                                 | $0.09 pro GiB             |
-| Speicher für exportierte Snapshots                                                                               | $0.03 pro GiB und Monat   |
-| API-Aufrufe, die einen Befehl starten, eine Datei lesen oder schreiben oder eine Ressource erstellen oder ändern | $4.50 pro Million Aufrufe |
-| API-Aufrufe, die Ressourcen wie Geräte und Sandboxes nur abrufen oder auflisten                                  | $0.36 pro Million Aufrufe |
+Die Preise verstehen sich zuzüglich Steuern. Paddle ist der rechtliche Verkäufer (Merchant of Record): Paddle wickelt die Zahlungen ab, schlägt die Steuern auf und stellt die Rechnungen aus.
 
-OwnSand berechnet nichts für Geräte, Mitglieder oder die Laufzeit von Sandboxes. Es gibt kein kostenloses Kontingent und keine Testphase. Daten, die direkt zwischen Ihrem Computer und einem Gerät übertragen werden, nutzen das Relay nicht.
+## Abrechnung einrichten {#set-up-billing}
 
-SandRun berechnet Ihnen in dieser Version nichts. Ein selbst gehostetes Delino Gateway benötigt kein Abrechnungskonto.
+Sie benötigen ein Delino-Konto. Um eine Organisation zu verknüpfen, müssen Sie Inhaber der OwnSand-Organisation und Inhaber oder Administrator des Abrechnungskontos sein.
 
-## Wenn das Guthaben aufgebraucht ist
+1. Melden Sie sich bei [Delino Accounts](https://accounts.delino.io) an und öffnen Sie **Abrechnung**.
+2. Wählen Sie **Abrechnungskonto erstellen**, geben Sie einen Namen ein und wählen Sie **Erstellen**. Die Seite des neuen Abrechnungskontos öffnet sich. Sie sind der Inhaber.
+3. Wählen Sie unter **Übersicht** die Option **Abonnement starten**. Schließen Sie die Zahlung im Checkout von Paddle ab.
+4. Warten Sie, bis das Abonnement den Status **Aktiv** anzeigt. Die Seite wird aktualisiert, sobald Paddle die Zahlung bestätigt. Das Guthaben erscheint unter **Kontostand**, manchmal erst kurz nach der Statusänderung.
+5. Öffnen Sie in der [OwnSand-Konsole](https://ownsand.delino.io) die Organisation, dann **Einstellungen** und anschließend **Abrechnung und Nutzung**.
+6. Wählen Sie **Abrechnungskonto verknüpfen**, wählen Sie das Abrechnungskonto aus und klicken Sie auf **Verknüpfen**.
 
-Eine Organisation benötigt ein verknüpftes Abrechnungskonto, ein aktives Abonnement und ein Guthaben über $0.
+Unter **Abrechnung und Nutzung** werden jetzt der Status **Aktiv**, der Name des Abrechnungskontos und der Kontostand angezeigt. In Delino Accounts erscheint die Organisation unter **Organisationen**.
 
-1. Fehlt eine dieser Voraussetzungen, lehnt OwnSand sofort neue Sandboxes, Snapshots, Vorlagen und Geräte ab. Ihre laufenden Sandboxes laufen weiter.
-2. Nach 3 Tagen pausiert OwnSand die laufenden Sandboxes. Außerdem lehnt es Befehle und Dateiübertragungen ab.
-3. Wenn Guthaben und Abonnement wieder in Ordnung sind, hebt OwnSand die Einschränkungen auf. Es setzt die Sandboxes fort, die es pausiert hat.
+Wenn bei der Organisation die Meldung **Diese Organisation ist gesperrt** angezeigt wird, hat das Abrechnungskonto kein aktives Abonnement oder kein Guthaben. Siehe [Wenn das Guthaben aufgebraucht ist](/de/guide/accounts-billing/non-payment).
 
-Um den Status zu prüfen, führen Sie `ownsand billing status` aus oder öffnen Sie **Abrechnung & Nutzung** in der Konsole.
+## Verknüpfung ändern oder entfernen
+
+Eine bereits verknüpfte Organisation kann nicht mit einem anderen Abrechnungskonto verknüpft werden. So wechseln Sie das Abrechnungskonto:
+
+1. Öffnen Sie in der OwnSand-Konsole **Einstellungen** und anschließend **Abrechnung und Nutzung**.
+2. Wählen Sie **Verknüpfung mit dem Abrechnungskonto aufheben** und bestätigen Sie den Vorgang. OwnSand sperrt die Organisation sofort.
+3. Wählen Sie **Abrechnungskonto verknüpfen** und wählen Sie das neue Abrechnungskonto aus. Wenn es über ein aktives Abonnement und Guthaben verfügt, hebt OwnSand die Sperre auf.
+
+Die Nutzung vor dem Wechsel wird weiterhin dem bisherigen Abrechnungskonto zugerechnet.
+
+Auch bei einer Übertragung der Inhaberschaft der Organisation wird die Verknüpfung aufgehoben. Der neue Inhaber muss ein eigenes Abrechnungskonto oder ein Abrechnungskonto verknüpfen, bei dem er Administrator ist.
+
+## Seiten in diesem Abschnitt
+
+| Aufgabe                                                                                      | Seite                                                                           |
+| -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| Anmelden, Sprache ändern                                                                     | [Delino-Konto](/de/guide/accounts-billing/account)                              |
+| Personen einladen, Rollen ändern, ein Abrechnungskonto übertragen oder löschen               | [Mitglieder und Rollen](/de/guide/accounts-billing/members)                     |
+| Abonnement starten oder kündigen, Guthaben aufladen, eine Rechnung öffnen                    | [Abonnement und Guthaben](/de/guide/accounts-billing/credit)                    |
+| Kosten schätzen, monatliche Nutzung einsehen                                                 | [Preise und Nutzung](/de/guide/accounts-billing/prices)                         |
+| Erfahren, was ohne Guthaben nicht mehr funktioniert und wie Sie die Nutzung wieder aufnehmen | [Wenn das Guthaben aufgebraucht ist](/de/guide/accounts-billing/non-payment)    |
+| Ursache einer Fehlermeldung ermitteln                                                        | [Fehlerbehebung bei der Abrechnung](/de/guide/accounts-billing/troubleshooting) |

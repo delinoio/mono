@@ -1,101 +1,69 @@
 # OwnSand
 
-OwnSand macht aus den Geräten Ihres Teams eine private Sandbox-Cloud. Personen und Programme erstellen, verwenden und löschen isolierte Sandboxes auf diesen Geräten.
+OwnSand macht aus den Geräten Ihres Teams eine private Sandbox-Cloud. Benutzer und Programme können auf diesen Geräten isolierte Sandboxes erstellen, nutzen und löschen.
+
+## Für wen sich OwnSand eignet
+
+Verwenden Sie OwnSand, wenn Sie kurzlebige, isolierte Maschinen benötigen und diese auf Ihrer eigenen Hardware betreiben möchten. Beispiele sind Testumgebungen, Programmieragenten und Jobs, die nicht vertrauenswürdigen Code ausführen. [SandRun](/de/guide/sandrun) nutzt OwnSand, um GitHub-Actions-Jobs und Agentensitzungen auszuführen.
+
+OwnSand stellt keine Rechner bereit. Sie müssen mindestens ein Linux-, macOS- oder Windows-Gerät hinzufügen, bevor Sie eine Sandbox erstellen können.
 
 ## So funktioniert OwnSand
 
-- Ein **Gerät** ist eine Maschine, auf der der OwnSand-Geräteagent läuft. Es gehört zu genau einer Organisation.
-- Eine **Sandbox** ist eine virtuelle Maschine auf einem Gerät. Sie bleibt bis zu ihrem Ende auf diesem Gerät.
-- Jede Sandbox hat ein Leerlauflimit und eine maximale Lebensdauer von bis zu 7 Tagen. OwnSand löscht die Sandbox, wenn sie eine dieser Grenzen erreicht.
-- Ein **Snapshot** speichert den Zustand einer Sandbox. Eine **Vorlage** gibt einem Snapshot einen Namen, damit Sie daraus Sandboxes erstellen können.
+- Eine **Organisation** umfasst Geräte, Sandboxes, Mitglieder und API-Schlüssel. Organisationen teilen keine Ressourcen miteinander.
+- Ein **Gerät** ist ein Rechner, auf dem der OwnSand-Geräteagent läuft. Es gehört zu genau einer Organisation.
+- Die **Steuerungsebene** ist der Dienst, den Delino hostet. Sie wählt für jede Sandbox ein Gerät aus und prüft die Zugriffsberechtigungen. Sie führt selbst keine Sandboxes aus.
+- Ein **Basis-Image** ist das Festplattenabbild, von dem eine neue Sandbox startet. Sie erstellen es selbst und es verbleibt auf dem Gerät.
+- Eine **Sandbox** ist eine virtuelle Maschine auf einem Gerät. Sie verbleibt auf diesem Gerät, bis sie beendet wird.
+- Ein **Snapshot** sichert den Inhalt der Festplatte einer Sandbox. Eine **Vorlage** gibt einem Snapshot einen Namen, damit Sie daraus Sandboxes erstellen können.
+
+Sie bedienen OwnSand über die [Konsole](https://ownsand.delino.io), das Befehlszeilentool `ownsand` oder das Go SDK. Über die Konsole können Sie weder Befehle in einer Sandbox ausführen noch Dateien anzeigen. Verwenden Sie dafür das Befehlszeilentool oder das SDK.
+
+## Lebensdauer einer Sandbox
+
+Beim Erstellen einer Sandbox legen Sie deren Zeitlimits fest. Die **Leerlauf-TTL** beendet eine Sandbox, die niemand nutzt. Die **maximale TTL** beendet sie zu einem festen Zeitpunkt, spätestens 7 Tage nach ihrer Erstellung. Sobald eines der Zeitlimits erreicht ist, löscht OwnSand die Sandbox und ihre Festplatte. Die maximale TTL ist optional. Ohne sie kann eine Sandbox so lange laufen, bis Sie sie löschen oder ihre Leerlauf-TTL abläuft.
 
 ## Unterstützte Geräte
 
-| Gerät   | Sandboxes      | Voraussetzungen                                                                       |
+| Gerät   | Sandboxes      | Anforderungen                                                                         |
 | ------- | -------------- | ------------------------------------------------------------------------------------- |
 | Linux   | Linux          | `amd64` oder `arm64` mit Zugriff auf `/dev/kvm`                                       |
-| macOS   | Linux, macOS   | Apple-Chip                                                                            |
+| macOS   | Linux, macOS   | Apple Silicon mit macOS 15 oder neuer                                                 |
 | Windows | Linux, Windows | Windows Server oder Windows 11 Pro, Enterprise oder Education mit aktiviertem Hyper-V |
 
-- Eine Sandbox hat dieselbe Prozessorarchitektur wie ihr Gerät.
-- Auf einem Mac laufen höchstens zwei macOS-Sandboxes gleichzeitig.
-- Windows-Sandboxes haben in dieser Version keinen Netzwerkzugriff.
+- Eine Sandbox hat dieselbe Prozessorarchitektur wie ihr Gerät. OwnSand emuliert keine andere Architektur.
+- Auf einem Mac können höchstens zwei macOS-Sandboxes gleichzeitig laufen.
+- Windows-Sandboxes benötigen ein x64-Gerät. In dieser Version haben sie keinen Netzwerkzugriff.
 
-## Organisation einrichten
+## Einschränkungen dieser Version
 
-1. Melden Sie sich an der [OwnSand-Konsole](https://ownsand.delino.io) an und erstellen Sie eine Organisation.
-2. Bereiten Sie ein [Abrechnungskonto](/de/guide/accounts-billing) mit aktivem Abonnement und Guthaben vor.
-3. Öffnen Sie in der Konsole **Einstellungen** und dann **Abrechnung & Nutzung**. Verknüpfen Sie das Abrechnungskonto. Nur der Eigentümer der Organisation kann es verknüpfen.
+- Delino stellt keine Basis-Images bereit. Sie erstellen diese selbst.
+- Eine Sandbox akzeptiert keine eingehenden Verbindungen aus dem Netzwerk. Sie können sie nur über Befehle und Dateien nutzen.
+- Befehle erhalten keine Standardeingabe, daher funktionieren interaktive Programme nicht.
+- Wenn Sie den Geräteagenten stoppen oder neu starten, werden alle Sandboxes auf dem Gerät beendet, auch pausierte Sandboxes.
+- Eine Sandbox kann nicht auf ein anderes Gerät verschoben werden.
+- Das TypeScript SDK ist noch nicht veröffentlicht.
 
-## Linux-Gerät hinzufügen
+## OwnSand einrichten
 
-1. Installieren Sie [Firecracker](https://github.com/firecracker-microvm/firecracker/releases) `v1.17.0` und stellen Sie sicher, dass `firecracker`, `ip` und `nft` im `PATH` des Systems liegen.
-2. Laden Sie den [Geräteagenten](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true) für Ihre Architektur herunter und installieren Sie ihn:
+- [Schnellstart](/de/guide/ownsand/quickstart): Mit einem Linux-Gerät vom leeren Konto bis zum ersten Befehl in einer Sandbox.
+- [Linux-Geräte](/de/guide/ownsand/linux-devices), [macOS-Geräte](/de/guide/ownsand/macos-devices) und [Windows-Geräte](/de/guide/ownsand/windows-devices): Anforderungen und Installation.
+- [Basis-Images](/de/guide/ownsand/base-images): Was die einzelnen Images enthalten und wie Sie sie erstellen oder ersetzen.
+- [Größere Linux-Images](/de/guide/ownsand/larger-linux-image): Eine Linux-Distribution mit Paketmanager verwenden.
+- [Geräte verwalten](/de/guide/ownsand/manage-devices): Limits, Leeren von Geräten, Updates und Entfernen von Geräten.
 
-   ```sh
-   sudo install -m 0755 ownsand-agent-linux-amd64 /usr/local/bin/ownsand-agent
-   ```
+## Sandboxes verwenden
 
-3. Erstellen Sie das Linux-Basis-Image. Dafür benötigen Sie Git, Go und Docker. Verwenden Sie für ein `arm64`-Gerät `arm64` im Build-Befehl.
+- [Sandboxes](/de/guide/ownsand/sandboxes): Optionen beim Erstellen, Zustände, Zeitlimits, Pausieren und Fortsetzen.
+- [Befehle und Dateien](/de/guide/ownsand/commands-and-files): Befehle ausführen und Dateien kopieren.
+- [Snapshots und Vorlagen](/de/guide/ownsand/snapshots-and-templates): Eine vorbereitete Sandbox speichern und neue Sandboxes daraus starten.
+- [Netzwerk](/de/guide/ownsand/networking): Netzwerkmodi, Verbindungen und Firewall-Regeln.
 
-   ```sh
-   git clone https://github.com/delinoio/mono.git
-   cd mono
-   cmds/ownsand-agent/images/linux/build-image.sh amd64 "$HOME/ownsand-image"
-   ```
+## Verwaltung und Referenz
 
-4. Öffnen Sie in der Konsole **Registrierungstokens** und wählen Sie **Token erstellen**. Ein Token fügt ein Gerät hinzu und läuft innerhalb von 24 Stunden ab.
-5. Registrieren Sie das Gerät. Fügen Sie das Token ein, wenn der Befehl auf eine Eingabe wartet, und drücken Sie dann die Eingabetaste.
+- [Organisationen und Zugriff](/de/guide/ownsand/organizations): Mitglieder, Rollen und API-Schlüssel.
+- [Befehlszeilentool](/de/guide/ownsand/cli), [Geräteagent](/de/guide/ownsand/agent) und [Go SDK](/de/guide/ownsand/go-sdk).
+- [Sicherheit und Daten](/de/guide/ownsand/security): Welche Daten wo gespeichert werden und wie Sie Zugangsdaten ersetzen.
+- [Fehlerbehebung](/de/guide/ownsand/troubleshooting): Meldungen, Ursachen und Lösungen.
 
-   ```sh
-   sudo ownsand-agent enroll
-   ```
-
-6. Installieren Sie das Basis-Image und starten Sie den Dienst:
-
-   ```sh
-   sudo install -d -m 0700 /var/lib/ownsand-agent/images/linux
-   sudo install -m 0600 "$HOME/ownsand-image/vmlinux" "$HOME/ownsand-image/rootfs.ext4" /var/lib/ownsand-agent/images/linux/
-   sudo ownsand-agent service install
-   sudo systemctl daemon-reload
-   sudo systemctl enable --now ownsand-agent
-   ```
-
-7. Öffnen Sie in der Konsole **Geräte**, wählen Sie das Gerät aus und legen Sie seine Limits fest. Ein neues Gerät führt keine Sandboxes aus, bis ein Admin die Limits festlegt.
-
-Um das Gerät zu prüfen, führen Sie `sudo ownsand-agent status` aus.
-
-Das Linux-Basis-Image aus Schritt 3 enthält nur eine Shell und die Grundbefehle von BusyBox. Es enthält weder Bash noch einen Paketmanager oder gemeinsam genutzte Bibliotheken. Um andere Software auszuführen, ersetzen Sie `rootfs.ext4` durch ein ext4-Image einer Linux-Distribution, in dem das Hilfsprogramm `ownsand-guest` als `/sbin/init` eingerichtet ist. Delino stellt kein solches Image bereit.
-
-Unter macOS und Windows erstellen Sie auf dem Gerät mit `ownsand-agent image build` auch das macOS- oder Windows-Basis-Image. Ihre Organisation ist für die Lizenzbedingungen dieser Betriebssysteme verantwortlich.
-
-## Sandbox erstellen
-
-Sie können eine Sandbox in der Konsole erstellen. Um die [OwnSand-CLI](https://github.com/delinoio/mono/releases?q=ownsand-cli&expanded=true) zu verwenden, erstellen Sie zuerst in der Konsole unter **API-Schlüssel** einen Schlüssel. Übergeben Sie den Schlüssel dann an die CLI:
-
-```bash
-read -rs -p 'API key: ' OWNSAND_API_KEY
-export OWNSAND_API_KEY
-export OWNSAND_ORG=<organization-id>
-```
-
-Erstellen Sie eine Sandbox. Der Arbeitsspeicher wird in MiB und der Datenträger in GiB angegeben.
-
-```sh
-ownsand sandbox create --image linux --vcpu 2 --memory 2048 --disk 10 --idle-ttl 30m --max-ttl 8h
-```
-
-Verwenden Sie die Sandbox-ID aus der Ausgabe, um eine Datei zu kopieren, einen Befehl auszuführen und die Sandbox zu löschen:
-
-```sh
-ownsand file write <sandbox-id> /tmp/notes.txt --from notes.txt
-ownsand sandbox exec <sandbox-id> -- cat /tmp/notes.txt
-ownsand sandbox delete <sandbox-id>
-```
-
-Eine Sandbox kann sich standardmäßig mit dem Internet verbinden, aber nicht mit dem Gerät oder dessen lokalem Netzwerk. Um jeden Netzwerkzugriff zu entfernen, fügen Sie `--network none` hinzu.
-
-## Nächste Schritte
-
-- [Konten und Abrechnung](/de/guide/accounts-billing) enthält die OwnSand-Preise.
-- [SandRun](/de/guide/sandrun) führt CI-Jobs und Coding-Agenten auf denselben Geräten aus.
+Unter [Konten und Abrechnung](/de/guide/accounts-billing) finden Sie die Preise für OwnSand.

@@ -1,0 +1,178 @@
+# CLI リファレンス
+
+`sandrun` コマンドを使うと、ターミナルやスクリプトから開発セッションを利用できます。コーディングエージェント向けの [MCP サーバー](/ja/guide/sandrun/mcp)も含まれています。
+
+このページではバージョン `0.0.3` について説明します。
+
+## インストールと更新
+
+[SandRun CLI のリリース](https://github.com/delinoio/mono/releases?q=sandrun-cli&expanded=true)から、お使いのシステムに対応するファイルをダウンロードしてください。
+
+| システム | ファイル                                                 |
+| -------- | -------------------------------------------------------- |
+| Linux    | `sandrun-linux-amd64`, `sandrun-linux-arm64`             |
+| macOS    | `sandrun-darwin-amd64`, `sandrun-darwin-arm64`           |
+| Windows  | `sandrun-windows-amd64.exe`, `sandrun-windows-arm64.exe` |
+
+各リリースには `SHA256SUMS` も含まれています。Linux では、同じディレクトリで次のコマンドを実行して、ダウンロードしたファイルを検証します。
+
+```sh
+sha256sum --ignore-missing -c SHA256SUMS
+```
+
+macOS では `shasum -a 256 --ignore-missing -c SHA256SUMS` を使用します。
+
+次に、ファイルをインストールします。Linux と macOS では、次のコマンドを実行します。
+
+```sh
+sudo install -m 0755 sandrun-<system>-<architecture> /usr/local/bin/sandrun
+```
+
+CLI は自動更新されません。更新するには、新しいリリースのファイルをインストールしてください。アンインストールするには、ファイルと設定ディレクトリを削除してください。
+
+## 認証
+
+CLI を使用するには、環境変数 `SANDRUN_API_KEY` に[個人 API キー](/ja/guide/sandrun/organization)を設定する必要があります。同じコンピューターのほかのユーザーがコマンドラインを読み取れるため、キーを指定するフラグはありません。
+
+個人 API キーを使用できるのは `sandrun session` と `sandrun mcp` のみです。データの読み取りや変更を行うほかのコマンドはすべて、`sandrun login` でサインインする必要があります。サインインにはアプリケーション ID が必要ですが、このバージョンでは Delino がその ID を公開していないため、`sandrun login` は次のエラーで停止します。
+
+```text
+error: logto: the tenant endpoint and the application ID are required (SANDRUN_LOGTO_ENDPOINT and SANDRUN_LOGTO_APP_ID)
+```
+
+次の操作には[コンソール](https://sandrun.delino.io)を使用してください。
+
+| コマンド                               | コンソールのページ                     |
+| -------------------------------------- | -------------------------------------- |
+| `org create`, `org list`, `org delete` | **組織**と**設定**                     |
+| `org-settings`                         | **設定**                               |
+| `member`                               | **メンバー**                           |
+| `ownsand`, `github`, `integration`     | **連携**                               |
+| `profile`                              | **ランナープロファイル**               |
+| `request`, `runner`, `status`          | **リクエスト**、**ランナー**、**概要** |
+| `api-key`                              | **API キー**                           |
+
+## 組織の選択
+
+CLI は、次のうち最初に見つかった値を使用します。
+
+1. フラグ `--org <organization-id>`
+2. 環境変数 `SANDRUN_ORG`
+3. `sandrun org use <organization-id>` で保存した ID
+
+API キーを使用する場合は、そのキーを作成した組織を指定してください。別の組織を指定すると、CLI に `not_found: organization not found` と表示されます。
+
+## グローバルフラグ
+
+| フラグ                | 効果                                                                               |
+| --------------------- | ---------------------------------------------------------------------------------- |
+| `--org <id>`          | 組織を選択します。                                                                 |
+| `--output text\|json` | 出力形式を選択します。デフォルトは `text` です。                                   |
+| `--no-color`          | 色付き表示を無効にします。                                                         |
+| `--verbose`           | デバッグログを標準エラー出力に書き込みます。                                       |
+| `--api-url <url>`     | 別の API アドレスを使用します。デフォルトは `https://sandrun.api.delino.io` です。 |
+
+グローバルフラグはコマンドの前後どちらにも指定できます。区切り文字 `--` を使用するコマンドでは、その前に指定してください。
+
+## セッションコマンド
+
+| コマンド                                                             | 機能                                                                                 |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `sandrun session profiles`                                           | 開発セッション用のランナープロファイルを一覧表示します。                             |
+| `sandrun session create [flags] <profile-name>`                      | セッションを作成し、その情報を表示します。                                           |
+| `sandrun session wait [flags] <session-id>`                          | セッションが実行中になるか、終了するまで待機します。                                 |
+| `sandrun session list [flags]`                                       | 自分のセッションのうち、終了していないものを一覧表示します。                         |
+| `sandrun session get <session-id>`                                   | 1 つのセッションの情報を表示します。                                                 |
+| `sandrun session sync [flags] <session-id> [<local-dir>]`            | Git の作業ツリーをワークスペースにコピーします。デフォルトは現在のディレクトリです。 |
+| `sandrun session exec [flags] <session-id> -- <command> [arguments]` | コマンドを実行します。                                                               |
+| `sandrun session attach [flags] <session-id> <exec-id>`              | `exec` で開始したコマンドの出力と実行結果を表示します。                              |
+| `sandrun session download <session-id> <guest-path> <local-path>`    | ファイルまたはディレクトリを自分のコンピューターにコピーします。                     |
+| `sandrun session delete <session-id>`                                | セッションを削除します。待機中の場合はキャンセルします。                             |
+
+| コマンド | フラグ                    | デフォルト     | 効果                                               |
+| -------- | ------------------------- | -------------- | -------------------------------------------------- |
+| `create` | `--label <text>`          | —              | 表示名（最大 100 文字）                            |
+| `create` | `--wait <duration>`       | 待機なし       | セッションが実行中になるか、終了するまで待機します |
+| `wait`   | `--timeout <duration>`    | 制限なし       | 指定した時間が経過すると待機を終了します           |
+| `list`   | `--all`                   | オフ           | ほかのメンバーのセッションも含めます               |
+| `list`   | `--include-ended`         | オフ           | 終了したセッションも含めます                       |
+| `sync`   | `--force`                 | オフ           | 途中で停止した `sync` のロックを解除します         |
+| `exec`   | `--cwd <directory>`       | ワークスペース | コマンドを実行するディレクトリ                     |
+| `exec`   | `--env KEY=VALUE`         | —              | 環境変数。このフラグは複数回指定できます。         |
+| `exec`   | `--timeout <duration>`    | 制限なし       | 指定した時間が経過するとコマンドを停止します       |
+| `attach` | `--stdout-offset <bytes>` | `0`            | 標準出力の表示を開始するバイト位置                 |
+| `attach` | `--stderr-offset <bytes>` | `0`            | 標準エラー出力の表示を開始するバイト位置           |
+
+時間は `30s`、`10m`、`2h`、`1h30m` のように、数値に単位を付けて指定します。日数は `2d` のように整数で指定してください。
+
+コマンドの使い方については、[開発セッション](/ja/guide/sandrun/dev-sessions)を参照してください。
+
+## その他のコマンド
+
+| コマンド                            | 機能                                                                                                                                   |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `sandrun mcp [--pass-env <name>]`   | [MCP サーバー](/ja/guide/sandrun/mcp)を起動します。                                                                                    |
+| `sandrun org use <organization-id>` | デフォルトの組織を保存します。API キーを使用する場合、CLI は ID を検証せずに保存します。                                               |
+| `sandrun version`                   | バージョンを表示します。                                                                                                               |
+| `sandrun help`                      | すべてのコマンドを一覧表示します。個別のコマンドのフラグを確認するには、`sandrun session exec --help` のように `--help` を使用します。 |
+
+## 環境変数
+
+| 変数                 | 用途                                 |
+| -------------------- | ------------------------------------ |
+| `SANDRUN_API_KEY`    | 個人 API キー                        |
+| `SANDRUN_ORG`        | 組織 ID                              |
+| `SANDRUN_API_URL`    | API アドレス。`--api-url` と同じです |
+| `SANDRUN_CONFIG_DIR` | 設定の保存先ディレクトリ             |
+| `NO_COLOR`           | 色付き表示を無効にします             |
+
+設定のデフォルトの保存先ディレクトリは、Linux では `~/.config/sandrun`、macOS では `~/Library/Application Support/sandrun`、Windows では `%AppData%\sandrun` です。このディレクトリには、選択した組織が保存されます。CLI は API キーを保存しません。
+
+## 終了コード
+
+| コード | 意味                                                         |
+| ------ | ------------------------------------------------------------ |
+| `0`    | 成功                                                         |
+| `1`    | 操作が失敗したか、待機終了時にセッションが実行中ではなかった |
+| `2`    | コマンドラインの指定が正しくない                             |
+| `130`  | ユーザーが `exec` または `attach` を中断した                 |
+
+テキスト形式では、`session exec` と `session attach` は、実行したコマンドの終了コードまたは次のいずれかのコードで終了します。
+
+| コード    | 意味                                                                 |
+| --------- | -------------------------------------------------------------------- |
+| `124`     | `--timeout` によりコマンドが停止しました。                           |
+| `125`     | コマンドが終了する前にセッションが終了しました。                     |
+| `127`     | プログラムが存在しないなどの理由で、コマンドを開始できませんでした。 |
+| `128` + n | シグナル n によりコマンドが終了しました。                            |
+| `255`     | 接続に失敗したか、出力の一部が失われました。                         |
+
+コマンド自体がこれらの番号を使用することもあります。スクリプトで正確な結果を確認するには、JSON 形式を使用してください。
+
+## JSON 出力
+
+`--output json` を指定すると、各コマンドは JSON を標準出力に書き込みます。エラーはテキスト形式で標準エラー出力に書き込まれます。
+
+一覧には、配列を格納するフィールドが 1 つあります。
+
+```sh
+sandrun session list --output json | jq -r '.dev_sessions[] | "\(.dev_session_id) \(.state)"'
+```
+
+`session exec` と `session attach` は、1 行に 1 つのオブジェクトを出力します。この形式では、コマンドが実行された場合、CLI は `0` で終了します。コマンドの実行結果は `exit_code` で確認してください。
+
+```text
+{"event":"started","exec_id":"01a2ab42-8636-76a3-a1bc-d0c2cd4e46b6"}
+{"data":"ok\n","event":"stdout","exec_id":"01a2ab42-8636-76a3-a1bc-d0c2cd4e46b6","offset":0}
+{"event":"exited","exec_id":"01a2ab42-8636-76a3-a1bc-d0c2cd4e46b6","exit_code":0,"incomplete":false,"stderr_offset":0,"stdout_offset":3,"timed_out":false}
+```
+
+| イベント           | 意味                                                                                                           |
+| ------------------ | -------------------------------------------------------------------------------------------------------------- |
+| `started`          | コマンドが開始されました。                                                                                     |
+| `stdout`, `stderr` | 出力の一部が `data` に、その位置が `offset` に格納されています。                                               |
+| `output_truncated` | 出力の一部が取得できなくなりました。                                                                           |
+| `exited`           | コマンドが終了しました。`exit_code` または `signal` と、`timed_out` が含まれます。                             |
+| `failed`           | コマンドを開始できませんでした。`reason` と `message` に原因が示されます。                                     |
+| `sandbox_ended`    | コマンドが終了する前にセッションが終了しました。                                                               |
+| `stream_error`     | 接続に失敗しました。コマンドはまだ実行中の可能性があります。オフセットを指定して `attach` を使用してください。 |

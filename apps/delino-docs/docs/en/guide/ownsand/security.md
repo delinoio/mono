@@ -1,0 +1,88 @@
+# Security and data
+
+This page explains how OwnSand isolates sandboxes, where it stores data, and how to replace credentials.
+
+## Isolation {#isolation}
+
+- Each sandbox is a separate virtual machine with its own kernel, disk and memory. The agent never runs a command of a sandbox directly on the device.
+- Commands run with full rights in the sandbox. They have no rights on the device.
+- A sandbox cannot reach the device, other sandboxes or your private networks. See [Networking](/guide/ownsand/networking#blocked).
+- A sandbox gets no credentials of the device or of OwnSand.
+
+These limits apply:
+
+- The agent runs with administrator rights, because it starts virtual machines and sets network rules. On Linux, the Firecracker processes also run as root in this version. If you run code that you do not trust, use devices that have no other task and no important data.
+- A sandbox with outbound access can send all data that it has to the internet. Give it only the data that it needs, or use the network mode `none`.
+- Each member and each API key can run commands in every sandbox of the organization. Use separate organizations for teams that must not see the work of each other.
+
+## Where data is stored {#data}
+
+| Data                                                          | Location                                                         |
+| ------------------------------------------------------------- | ---------------------------------------------------------------- |
+| Disks and memory of sandboxes                                 | On the device, until the sandbox ends                            |
+| Local snapshots and base images                               | On the device, until you delete them or remove the device        |
+| Exported snapshots                                            | In Delino's cloud storage (Cloudflare R2), until you delete them |
+| Command output                                                | In memory on the device, until 10 minutes after the command ends |
+| Private key of the device                                     | On the device only                                               |
+| Organization, members, roles, and names of devices and keys   | OwnSand control plane                                            |
+| State, resources, labels and times of sandboxes and snapshots | OwnSand control plane. Ended sandboxes stay for 30 days          |
+| Audit events                                                  | OwnSand control plane, for 90 days                               |
+| API keys, enrollment tokens and invitations                   | OwnSand control plane, only as hashes and short prefixes         |
+
+OwnSand does not encrypt the disks, snapshots and images on the device. Turn on the disk encryption of the operating system, such as LUKS, FileVault or BitLocker.
+
+## What leaves your devices {#transfer}
+
+- **Control data:** The agent sends the state of the device and its sandboxes to the control plane: the host name, the operating system, the capacity, the results of the checks and the states of the sandboxes. It does not send commands, output or files.
+- **Commands, output and files:** They go to the computer that uses the sandbox. On a direct connection, they are encrypted between this computer and the device, and Delino does not receive them.
+- **Relay:** If a direct connection is not possible, the relay forwards the data. The connections to the relay use TLS, but the relay can read the data that it forwards. It does not store the data or write it to logs. To prevent the use of the relay, set `OWNSAND_TRANSPORT=peer-to-peer`.
+- **Exported snapshots:** The device uploads the complete snapshot. OwnSand never exports a snapshot without a request.
+- **Network addresses:** For a direct connection, your computer and the device exchange their IP addresses through the control plane.
+
+The logs of the agent and the CLI do not contain commands, output, file contents or credentials.
+
+## Credentials {#credentials}
+
+| Credential       | Form               | Lifetime                             | Permission                                            |
+| ---------------- | ------------------ | ------------------------------------ | ----------------------------------------------------- |
+| API key          | Starts with `osk_` | Until you revoke it                  | Use sandboxes, snapshots and templates; read devices  |
+| Enrollment token | Starts with `ose_` | One use, at most 24 hours            | Add one device                                        |
+| Invitation link  | Link               | One use, 7 days                      | Join the organization with the role in the invitation |
+| Device key       | File on the device | Until the device is removed or reset | Connect as this device                                |
+
+The console shows an API key, a token or a link only once. If you lose it, create a new one.
+
+### Replace a credential {#rotate}
+
+- **API key:** Create a new key, change the programs, and revoke the old key. The [steps](/guide/ownsand/organizations#api-keys) are in Organizations and access.
+- **Enrollment token or invitation:** Select **Revoke** in the console. You cannot revoke a token that a device used. Remove the device instead.
+- **Device key:** You cannot replace only the key. [Remove the device](/guide/ownsand/manage-devices#remove), reset it if necessary, and enroll it again. It loses its sandboxes, local snapshots and base images.
+
+### If a credential is stolen
+
+1. Revoke the API key, or remove the device, in the console. OwnSand ends its open connections.
+2. Look at the list of sandboxes with **Show ended sandboxes** for sandboxes that you do not know, and delete them.
+3. Replace all secrets that were in the sandboxes and snapshots. A person with the key could read them.
+4. If a member left, revoke the API keys that this person knew.
+
+## Secrets in sandboxes {#secrets}
+
+- Do not put secrets in labels or in the names of templates and API keys.
+- Do not put a secret in the arguments of a command or in `--env`. Other users of the same computer can see the arguments of your processes.
+- Send a secret as a file: `ownsand file write <sandbox-id> /root/token --mode 0600 < token.txt`.
+- Delete secrets from the disk before you take a snapshot. A snapshot also contains files from the time before it.
+
+## Agent updates and licenses {#updates}
+
+The agent installs only releases with a valid signature and a correct hash. The public key is part of the agent. The executables for macOS are signed and notarized by Apple. Each release has a file `SHA256SUMS`.
+
+The CLI and the SDK use the Apache License 2.0. The device agent and the guest helper in the images use the Functional Source License (`FSL-1.1-ALv2`). Your organization is responsible for the licenses of the operating systems and programs in its images.
+
+## Report a security problem
+
+Do not open a public issue. [Send a private report on GitHub](https://github.com/delinoio/mono/security/advisories/new).
+
+## Next steps
+
+- [Organizations and access](/guide/ownsand/organizations): roles and API keys.
+- [Networking](/guide/ownsand/networking): blocked destinations and firewall rules.

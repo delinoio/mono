@@ -1,101 +1,69 @@
 # OwnSand
 
-OwnSand transforme les appareils de votre équipe en un cloud privé de sandboxes. Les personnes et les programmes créent, utilisent et suppriment des sandboxes isolées sur ces appareils.
+OwnSand transforme les appareils de votre équipe en un cloud privé de bacs à sable. Les utilisateurs et les programmes créent, utilisent et suppriment des bacs à sable isolés sur ces appareils.
+
+## À qui s’adresse OwnSand ?
+
+Utilisez OwnSand si vous avez besoin de machines isolées et éphémères et souhaitez les héberger sur votre propre matériel. Vous pouvez par exemple l’utiliser pour des environnements de test, des agents de programmation et des tâches qui exécutent du code auquel vous ne faites pas confiance. [SandRun](/fr/guide/sandrun) utilise OwnSand pour exécuter des tâches GitHub Actions et des sessions d’agents.
+
+OwnSand ne fournit pas de machines. Vous devez ajouter au moins un appareil Linux, macOS ou Windows avant de pouvoir créer un bac à sable.
 
 ## Fonctionnement d’OwnSand
 
-- Un **appareil** est une machine qui exécute l’agent d’appareil OwnSand. Il appartient à une seule organisation.
-- Une **sandbox** est une machine virtuelle sur un appareil. Elle reste sur cet appareil jusqu’à sa fin.
-- Chaque sandbox a une limite d’inactivité et une durée de vie maximale de 7 jours au plus. OwnSand supprime la sandbox lorsqu’elle atteint l’une de ces limites.
-- Un **snapshot** enregistre l’état d’une sandbox. Un **modèle** donne un nom à un snapshot, afin que vous puissiez créer des sandboxes à partir de celui-ci.
+- Une **organisation** regroupe des appareils, des bacs à sable, des membres et des clés API. Rien n’est partagé entre les organisations.
+- Un **appareil** est une machine qui exécute l’agent OwnSand. Il appartient à une seule organisation.
+- Le **plan de contrôle** est le service hébergé par Delino. Il sélectionne un appareil pour chaque bac à sable et contrôle les accès. Il n’exécute pas les bacs à sable.
+- Une **image de base** est le disque à partir duquel démarre un nouveau bac à sable. Vous la créez et elle reste sur l’appareil.
+- Un **bac à sable** est une machine virtuelle hébergée sur un appareil. Il reste sur cet appareil jusqu’à la fin de son cycle de vie.
+- Un **instantané** enregistre le disque d’un bac à sable. Un **modèle** donne un nom à un instantané pour que vous puissiez créer des bacs à sable à partir de celui-ci.
 
-## Appareils compatibles
+Vous pouvez utiliser OwnSand depuis la [console](https://ownsand.delino.io), l’outil en ligne de commande `ownsand` ou le SDK Go. La console ne permet ni d’exécuter des commandes dans un bac à sable ni d’afficher des fichiers. Pour cela, utilisez l’outil en ligne de commande ou le SDK.
 
-| Appareil | Sandboxes      | Prérequis                                                                                |
-| -------- | -------------- | ---------------------------------------------------------------------------------------- |
-| Linux    | Linux          | `amd64` ou `arm64` avec accès à `/dev/kvm`                                               |
-| macOS    | Linux, macOS   | Puce Apple                                                                               |
-| Windows  | Linux, Windows | Windows Server ou Windows 11 Professionnel, Entreprise ou Éducation, avec Hyper-V activé |
+## Durée de vie d’un bac à sable
 
-- Une sandbox a la même architecture de processeur que son appareil.
-- Un Mac exécute au maximum deux sandboxes macOS en même temps.
-- Les sandboxes Windows n’ont pas d’accès réseau dans cette version.
+Vous définissez les limites de durée d’un bac à sable lors de sa création. Le **délai d’inactivité (TTL)** met fin à un bac à sable que personne n’utilise. La **durée de vie maximale (TTL)** y met fin à une échéance fixe, au plus tard 7 jours après sa création. Dès que l’une de ces limites est atteinte, OwnSand supprime le bac à sable et son disque. La durée de vie maximale est facultative. Si vous ne la définissez pas, le bac à sable peut fonctionner jusqu’à ce que vous le supprimiez ou que son délai d’inactivité expire.
 
-## Configurer une organisation
+## Appareils pris en charge
 
-1. Connectez-vous à la [console OwnSand](https://ownsand.delino.io) et créez une organisation.
-2. Préparez un [compte de facturation](/fr/guide/accounts-billing) avec un abonnement actif et du crédit.
-3. Dans la console, ouvrez **Paramètres**, puis **Facturation et consommation**. Associez le compte de facturation. Seul le propriétaire de l’organisation peut l’associer.
+| Appareil | Bacs à sable   | Configuration requise                                                          |
+| -------- | -------------- | ------------------------------------------------------------------------------ |
+| Linux    | Linux          | `amd64` ou `arm64` avec accès à `/dev/kvm`                                     |
+| macOS    | Linux, macOS   | Puce Apple avec macOS 15 ou version ultérieure                                 |
+| Windows  | Linux, Windows | Windows Server ou Windows 11 Pro, Entreprise ou Éducation, avec Hyper-V activé |
 
-## Ajouter un appareil Linux
+- Un bac à sable utilise la même architecture de processeur que son appareil hôte. OwnSand n’émule pas d’autre architecture.
+- Un Mac peut exécuter au maximum deux bacs à sable macOS simultanément.
+- Les bacs à sable Windows nécessitent un appareil x64. Ils n’ont pas accès au réseau dans cette version.
 
-1. Installez [Firecracker](https://github.com/firecracker-microvm/firecracker/releases) `v1.17.0` et vérifiez que `firecracker`, `ip` et `nft` se trouvent dans le `PATH` du système.
-2. Téléchargez l’[agent d’appareil](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true) pour votre architecture et installez-le :
+## Limites de cette version
 
-   ```sh
-   sudo install -m 0755 ownsand-agent-linux-amd64 /usr/local/bin/ownsand-agent
-   ```
+- Delino ne fournit pas d’images de base. Vous les créez vous-même.
+- Un bac à sable n’accepte aucune connexion entrante depuis le réseau. Vous ne pouvez interagir avec lui qu’au moyen de commandes et de fichiers.
+- Les commandes ne reçoivent aucune donnée sur l’entrée standard. Les programmes interactifs ne fonctionnent donc pas.
+- L’arrêt ou le redémarrage de l’agent de l’appareil met fin à tous les bacs à sable de l’appareil, y compris ceux en pause.
+- Un bac à sable ne peut pas être déplacé vers un autre appareil.
+- Le SDK TypeScript n’est pas publié.
 
-3. Compilez l’image de base Linux. La compilation nécessite Git, Go et Docker. Pour un appareil `arm64`, utilisez `arm64` dans la commande de compilation.
+## Configurer OwnSand
 
-   ```sh
-   git clone https://github.com/delinoio/mono.git
-   cd mono
-   cmds/ownsand-agent/images/linux/build-image.sh amd64 "$HOME/ownsand-image"
-   ```
+- [Démarrage rapide](/fr/guide/ownsand/quickstart) : partez d’un compte vide et exécutez votre première commande dans un bac à sable sur un appareil Linux.
+- [Appareils Linux](/fr/guide/ownsand/linux-devices), [appareils macOS](/fr/guide/ownsand/macos-devices) et [appareils Windows](/fr/guide/ownsand/windows-devices) : configuration requise et installation.
+- [Images de base](/fr/guide/ownsand/base-images) : contenu de chaque image, création et remplacement.
+- [Images Linux plus volumineuses](/fr/guide/ownsand/larger-linux-image) : utilisez une distribution Linux dotée d’un gestionnaire de paquets.
+- [Gérer les appareils](/fr/guide/ownsand/manage-devices) : limites, mise en mode de drainage, mises à jour et suppression.
 
-4. Dans la console, ouvrez **Jetons d’inscription** et sélectionnez **Créer un jeton**. Un jeton ajoute un seul appareil et expire dans les 24 heures.
-5. Inscrivez l’appareil. Collez le jeton lorsque la commande attend une saisie, puis appuyez sur Entrée.
+## Utiliser les bacs à sable
 
-   ```sh
-   sudo ownsand-agent enroll
-   ```
+- [Bacs à sable](/fr/guide/ownsand/sandboxes) : options de création, états, limites de durée, mise en pause et reprise.
+- [Commandes et fichiers](/fr/guide/ownsand/commands-and-files) : exécutez des commandes et copiez des fichiers.
+- [Instantanés et modèles](/fr/guide/ownsand/snapshots-and-templates) : enregistrez un bac à sable préparé et démarrez de nouveaux bacs à sable à partir de celui-ci.
+- [Réseau](/fr/guide/ownsand/networking) : modes réseau, connexions et règles de pare-feu.
 
-6. Installez l’image de base et démarrez le service :
+## Administration et référence
 
-   ```sh
-   sudo install -d -m 0700 /var/lib/ownsand-agent/images/linux
-   sudo install -m 0600 "$HOME/ownsand-image/vmlinux" "$HOME/ownsand-image/rootfs.ext4" /var/lib/ownsand-agent/images/linux/
-   sudo ownsand-agent service install
-   sudo systemctl daemon-reload
-   sudo systemctl enable --now ownsand-agent
-   ```
+- [Organisations et accès](/fr/guide/ownsand/organizations) : membres, rôles et clés API.
+- [Outil en ligne de commande](/fr/guide/ownsand/cli), [agent de l’appareil](/fr/guide/ownsand/agent) et [SDK Go](/fr/guide/ownsand/go-sdk).
+- [Sécurité et données](/fr/guide/ownsand/security) : emplacement des données stockées et remplacement des identifiants d’accès.
+- [Dépannage](/fr/guide/ownsand/troubleshooting) : messages, causes et solutions.
 
-7. Dans la console, ouvrez **Appareils**, sélectionnez l’appareil et définissez ses limites. Un nouvel appareil n’exécute aucune sandbox tant qu’un administrateur n’a pas défini les limites.
-
-Pour vérifier l’appareil, exécutez `sudo ownsand-agent status`.
-
-L’image de base Linux de l’étape 3 ne contient qu’un shell et les commandes de base de BusyBox. Elle n’a ni Bash, ni gestionnaire de paquets, ni bibliothèques partagées. Pour exécuter d’autres logiciels, remplacez `rootfs.ext4` par une image ext4 d’une distribution Linux dans laquelle le programme auxiliaire `ownsand-guest` sert de `/sbin/init`. Delino ne fournit pas d’image de ce type.
-
-Sous macOS et Windows, vous compilez aussi l’image de base macOS ou Windows sur l’appareil, avec `ownsand-agent image build`. Votre organisation est responsable du respect des conditions de licence de ces systèmes d’exploitation.
-
-## Créer une sandbox
-
-Vous pouvez créer une sandbox dans la console. Pour utiliser la [CLI OwnSand](https://github.com/delinoio/mono/releases?q=ownsand-cli&expanded=true), créez d’abord une clé dans **Clés API** dans la console. Fournissez ensuite la clé à la CLI :
-
-```bash
-read -rs -p 'API key: ' OWNSAND_API_KEY
-export OWNSAND_API_KEY
-export OWNSAND_ORG=<organization-id>
-```
-
-Créez une sandbox. La mémoire est exprimée en Mio (MiB) et le disque en Gio (GiB).
-
-```sh
-ownsand sandbox create --image linux --vcpu 2 --memory 2048 --disk 10 --idle-ttl 30m --max-ttl 8h
-```
-
-Utilisez l’ID de sandbox affiché dans la sortie pour copier un fichier, exécuter une commande et supprimer la sandbox :
-
-```sh
-ownsand file write <sandbox-id> /tmp/notes.txt --from notes.txt
-ownsand sandbox exec <sandbox-id> -- cat /tmp/notes.txt
-ownsand sandbox delete <sandbox-id>
-```
-
-Par défaut, une sandbox peut se connecter à Internet, mais pas à l’appareil ni à son réseau local. Pour supprimer tout accès réseau, ajoutez `--network none`.
-
-## Étapes suivantes
-
-- [Comptes et facturation](/fr/guide/accounts-billing) indique les tarifs d’OwnSand.
-- [SandRun](/fr/guide/sandrun) exécute des tâches de CI et des agents de programmation sur les mêmes appareils.
+La page [Comptes et facturation](/fr/guide/accounts-billing) présente les tarifs d’OwnSand.

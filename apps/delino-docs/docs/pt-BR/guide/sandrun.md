@@ -1,100 +1,70 @@
 # SandRun
 
-O SandRun executa jobs do GitHub Actions, sessões de agentes de programação e sessões de desenvolvimento nos dispositivos de uma organização do OwnSand. Cada job ou sessão recebe um novo sandbox. O SandRun exclui o sandbox quando o trabalho termina.
+O SandRun executa jobs do GitHub Actions, sessões de agentes de programação e sessões de desenvolvimento nos dispositivos de uma organização do OwnSand. Cada job ou sessão recebe um novo sandbox, e o SandRun exclui o sandbox quando o trabalho termina.
+
+O SandRun é voltado para equipes que já têm algumas máquinas e querem usar todas elas para todos os tipos de trabalho. Jobs de CI, agentes e builds aguardam em uma única fila, para que nenhum dispositivo fique ocioso à espera de um tipo de trabalho enquanto outro tipo aguarda na fila.
 
 ## Tipos de trabalho
 
 | Trabalho                   | Como começa                                                                                    |
 | -------------------------- | ---------------------------------------------------------------------------------------------- |
-| Jobs do GitHub Actions     | Um job do workflow usa o rótulo de um perfil de executor.                                      |
-| Sessões de agente          | O Claude Code, o Cursor ou o Devin solicita um executor para uma sessão.                       |
+| Jobs do GitHub Actions     | Um job de um fluxo de trabalho usa o rótulo de um perfil de runner.                            |
+| Sessões de agentes         | O Claude Code, o Cursor ou o Devin solicita um runner para uma sessão.                         |
 | Sessões de desenvolvimento | Um membro ou um agente de programação cria um sandbox para compilar e testar em outro sistema. |
 
-Todo o trabalho aguarda em uma única fila. Quando um dispositivo tem capacidade livre, o SandRun inicia primeiro a solicitação com a prioridade mais alta.
+## Conceitos
 
-O SandRun tem estes limites nesta versão:
+- Uma **organização** reúne os membros, as configurações e a fila. Ela está vinculada a uma organização do OwnSand, que é proprietária dos dispositivos.
+- Uma **integração** encaminha trabalho para o SandRun. Pode ser uma instalação do GitHub ou uma conta de um fornecedor de agentes de programação. As sessões de desenvolvimento não precisam de integração.
+- Um **perfil de runner** descreve um tipo de runner: o tipo de trabalho, o sistema operacional convidado, a imagem, os recursos, os limites de tempo e a prioridade.
+- Uma **solicitação** é uma unidade de trabalho: um job, uma sessão de agente ou uma sessão de desenvolvimento. Ela aguarda na fila até que um dispositivo tenha capacidade disponível.
+- Um **runner** é um sandbox do OwnSand que o SandRun cria a partir de um perfil de runner. Ele atende a no máximo uma solicitação e nunca é reutilizado.
 
-- Os executores usam Linux ou macOS. Executores Windows não estão disponíveis.
-- Os jobs do GitHub Actions precisam de uma organização do GitHub em github.com. Não há suporte para repositórios de contas pessoais.
-- As sessões de agente precisam de um plano do fornecedor que inclua executores auto-hospedados. As sessões do OpenAI Codex não estão disponíveis.
+Todo trabalho segue estas etapas:
 
-## Preparar uma imagem de sandbox
+1. Um evento cria uma solicitação para um perfil de runner, e a solicitação entra na fila.
+2. O SandRun solicita um sandbox ao OwnSand. O OwnSand seleciona um dispositivo com recursos livres suficientes.
+3. O SandRun prepara o sandbox e inicia o trabalho.
+4. O trabalho termina, e o SandRun exclui o sandbox com todos os seus arquivos.
 
-A imagem base do Linux que você compila para o OwnSand é pequena demais para o trabalho do SandRun. Seus executores precisam de uma imagem com mais programas:
+## Plataformas compatíveis
 
-- **Jobs do GitHub Actions e sessões de agente:** Use uma distribuição Linux com um gerenciador de pacotes, `curl` ou `wget`, `tar` e `sha256sum`. O SandRun instala o programa do executor quando o executor inicia.
-- **Sessões de desenvolvimento:** Instale as ferramentas de que seu projeto precisa para compilar e testar.
+| Item                            | Compatibilidade                                                                                                      |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| Sistemas convidados dos runners | Linux e macOS                                                                                                        |
+| Dispositivos                    | Todos os [dispositivos do OwnSand](/pt-BR/guide/ownsand). Os runners com macOS precisam de um Mac com Apple silicon. |
+| CLI do SandRun                  | Linux, macOS e Windows, nas arquiteturas `amd64` e `arm64`                                                           |
+| Arquitetura de um runner        | A mesma arquitetura do dispositivo em que ele é executado                                                            |
 
-Primeiro, [forneça uma imagem Linux maior](/pt-BR/guide/ownsand). Depois, crie um sandbox, instale as ferramentas nele, salve um snapshot e crie um modelo a partir do snapshot. Ao criar um perfil de executor, selecione **Modelo do OwnSand** como origem e insira o ID do modelo.
+## Limitações atuais
 
-## Configurar o SandRun
-
-1. [Adicione um dispositivo ao OwnSand](/pt-BR/guide/ownsand). No console do OwnSand, crie uma chave em **Chaves de API**.
-2. Entre no [console do SandRun](https://sandrun.delino.io) e crie uma organização.
-3. Abra **Integrações** e selecione **Vincular OwnSand**. Insira o ID da organização do OwnSand e a chave de API.
-4. Na mesma página, selecione **Conectar GitHub** para jobs do GitHub Actions ou **Criar integração de agente** para sessões de agente. As sessões de desenvolvimento não precisam de nenhuma das duas.
-5. Abra **Perfis de executores** e crie um perfil. O perfil define o tipo de trabalho, o sistema operacional, os recursos e a prioridade.
-
-## Executar um job do GitHub Actions
-
-O rótulo de um perfil é `sandrun-` seguido do nome do perfil. Para um perfil com o nome `linux-build`, use este rótulo no workflow:
-
-```yaml
-jobs:
-  build:
-    runs-on: sandrun-linux-build
-    steps:
-      - uses: actions/checkout@v6
-      - run: make test
-```
-
-Use somente um rótulo do SandRun em cada job. Você pode adicionar `self-hosted`, mas o SandRun ignora um job que tenha outros rótulos.
-
-## Usar uma sessão de desenvolvimento
-
-1. Crie um perfil de executor para sessões de desenvolvimento.
-2. No console do SandRun, crie uma chave pessoal em **Chaves de API**. A chave funciona somente para sessões de desenvolvimento.
-3. Instale a [CLI do SandRun](https://github.com/delinoio/mono/releases?q=sandrun-cli&expanded=true) e forneça a chave a ela:
-
-   ```bash
-   read -rs -p 'API key: ' SANDRUN_API_KEY
-   export SANDRUN_API_KEY
-   export SANDRUN_ORG=<organization-id>
-   ```
-
-4. Crie uma sessão, copie o diretório atual para ela e execute um comando:
-
-   ```sh
-   sandrun session profiles
-   sandrun session create --wait 10m <profile-name>
-   sandrun session sync <session-id>
-   sandrun session exec <session-id> -- make test
-   ```
-
-5. Baixe os resultados de que você precisa e exclua a sessão:
-
-   ```sh
-   sandrun session download <session-id> <guest-path> <local-path>
-   sandrun session delete <session-id>
-   ```
-
-## Conectar um agente de programação
-
-A CLI do SandRun inclui um servidor MCP. Com ele, um agente de programação no seu computador pode criar sessões de desenvolvimento, copiar arquivos e executar comandos em outro sistema operacional. Inicie o agente em um shell que tenha `SANDRUN_API_KEY` e adicione este servidor à configuração MCP do agente:
-
-```json
-{
-  "mcpServers": {
-    "sandrun": {
-      "command": "sandrun",
-      "args": ["mcp", "--org", "<organization-id>"]
-    }
-  }
-}
-```
-
-O nome e o formato do arquivo de configuração dependem do agente.
+- Os runners não podem usar o Windows. O console exibe o Windows como sistema convidado, mas não é possível salvar um perfil com esse sistema.
+- Os jobs do GitHub Actions precisam de uma organização do GitHub no github.com. O SandRun não oferece suporte a repositórios de contas pessoais nem ao GitHub Enterprise Server.
+- As sessões de agentes exigem um plano do fornecedor que inclua runners auto-hospedados. As sessões do OpenAI Codex não estão disponíveis. O console lista o OpenAI Codex como fornecedor, mas não é possível salvar um perfil de runner para ele.
+- A CLI funciona com uma chave de API pessoal, e esse tipo de chave funciona apenas para sessões de desenvolvimento. Use o console para todas as outras tarefas. Consulte a [Referência da CLI](/pt-BR/guide/sandrun/cli).
+- As sessões de desenvolvimento não têm terminal interativo nem entrada padrão. Não é possível pausá-las nem encaminhar uma porta.
+- O SandRun não interrompe trabalhos em execução para dar lugar a trabalhos de prioridade mais alta.
+- O SandRun não envia notificações e não tem um webhook público.
 
 ## Custos
 
-O SandRun não cobra de você nesta versão. O OwnSand cobra seus [preços de uso](/pt-BR/guide/accounts-billing) habituais pelos sandboxes que o SandRun cria.
+O SandRun não cobra pelo uso nesta versão. O OwnSand cobra seus [preços de uso](/pt-BR/guide/accounts-billing/prices) habituais pelos sandboxes que o SandRun cria. O SandRun acessa os sandboxes por meio do relay do Delino. Por isso, a saída dos comandos e as transferências de arquivos das sessões de desenvolvimento são contabilizadas como dados do relay.
+
+## Encontre uma página
+
+| Tarefa                                                               | Página                                                          |
+| -------------------------------------------------------------------- | --------------------------------------------------------------- |
+| Configurar o SandRun e executar o primeiro comando                   | [Início rápido](/pt-BR/guide/sandrun/quickstart)                |
+| Vincular ou alterar a organização do OwnSand                         | [Vínculo com o OwnSand](/pt-BR/guide/sandrun/ownsand-link)      |
+| Criar uma imagem com as ferramentas necessárias para o trabalho      | [Imagens de runners](/pt-BR/guide/sandrun/images)               |
+| Definir recursos, limites de tempo e prioridades                     | [Perfis de runner](/pt-BR/guide/sandrun/profiles)               |
+| Executar jobs de CI                                                  | [GitHub Actions](/pt-BR/guide/sandrun/github-actions)           |
+| Executar o Claude Code, o Cursor ou o Devin                          | [Sessões de agentes](/pt-BR/guide/sandrun/agent-sessions)       |
+| Compilar e testar em outro sistema a partir do seu computador        | [Sessões de desenvolvimento](/pt-BR/guide/sandrun/dev-sessions) |
+| Permitir que um agente de programação use sessões de desenvolvimento | [Servidor MCP](/pt-BR/guide/sandrun/mcp)                        |
+| Entender por que um trabalho está aguardando ou terminou             | [Fila e runners](/pt-BR/guide/sandrun/queue)                    |
+| Gerenciar pessoas, chaves e configurações                            | [Organização](/pt-BR/guide/sandrun/organization)                |
+| Consultar comandos e opções                                          | [Referência da CLI](/pt-BR/guide/sandrun/cli)                   |
+| Usar sessões de desenvolvimento em um programa em Go                 | [SDK para Go](/pt-BR/guide/sandrun/go-sdk)                      |
+| Verificar o que o SandRun armazena e quem pode ler esses dados       | [Segurança e dados](/pt-BR/guide/sandrun/security)              |
+| Resolver um problema                                                 | [Solução de problemas](/pt-BR/guide/sandrun/troubleshooting)    |

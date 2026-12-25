@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"time"
 
 	"connectrpc.com/connect"
@@ -155,6 +156,13 @@ func (e *callbackError) Unwrap() error { return e.err }
 // errNotAccepted reports a relay stream that ended without an accepted
 // event and without a final event; it is not a rotation.
 var errNotAccepted = errors.New("ownsand: relay stream ended before the agent accepted it")
+
+// errInvalidOutputRange reports an output chunk whose byte range the wire
+// contract forbids: a negative offset, or an end (offset plus length) beyond
+// the signed 64-bit range. The SDK cannot place such a chunk in the stream,
+// so it ends the operation instead of treating the chunk as a duplicate. A
+// new attempt would receive the same chunk, so the error is terminal.
+var errInvalidOutputRange = errors.New("ownsand: exec output chunk has an invalid byte range")
 
 // Exec runs a command and streams its events to p.OnEvent. The SDK
 // generates the exec_id before it sends the request, never runs a command
@@ -770,6 +778,19 @@ func (op *execOp) handleEvent(ctx context.Context, ev *ownsandv1.ExecEvent, at *
 // gap after it is lost output.
 func (op *execOp) deliver(ctx context.Context, kind ExecEventKind, cur *int64, out *ownsandv1.ExecOutput, at *attempt, emit func(ExecEvent) bool) bool {
 	off, data := out.GetOffset(), out.GetData()
+	// Check the range before the duplicate test: off+len(data) wraps for an
+	// offset near the top of the int64 range and would then look like a
+	// duplicate, and a negative offset would shift the chunk. Dropping the
+	// chunk silently would let a later exited event report the output as
+	// complete.
+	if off < 0 || int64(len(data)) > math.MaxInt64-off {
+		op.incomplete = true
+		op.s.c.logger.Warn("ownsand exec output chunk with an invalid byte range",
+			"sandbox_id", op.s.id, "exec_id", op.execID, "stream", kind.String(),
+			"offset", off, "length", len(data))
+		at.err = fmt.Errorf("%w: %s chunk at offset %d with %d bytes", errInvalidOutputRange, kind, off, len(data))
+		return false
+	}
 	end := off + int64(len(data))
 	if end <= *cur {
 		return true

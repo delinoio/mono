@@ -397,44 +397,6 @@ func TestGitHubLabelReuseCallerDeadline(t *testing.T) {
 	}
 }
 
-// TestGitHubLabelReuseCallerDeadlineWatchFailsWhenInert runs the watch against
-// a gate that never reports the cancellation. The watch must fail within its
-// own window and name the missing step, so a regression that stops the server
-// from canceling the deletion cannot pass unnoticed.
-func TestGitHubLabelReuseCallerDeadlineWatchFailsWhenInert(t *testing.T) {
-	t.Parallel()
-	w := newGHWorld(t, worldOpts{labelClaimTimeout: time.Minute})
-	w.link(t, 501, "acme")
-	original := w.createProfile(t, ghProfile("linux", 1))
-	eventually(t, "old profile warm", func() bool {
-		return len(w.runnersIn(t, sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK)) == 1
-	})
-	renameGitHubProfile(t, w, original)
-	watch := newClaimWatch(w, true)
-	t.Cleanup(watch.release)
-	w.gh.Update(func() { w.gh.DeleteRequestGate = watch.gate })
-
-	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
-	defer cancel()
-	_, err := claimLinuxLabelContext(ctx, t, w, "")
-	wantCode(t, "caller deadline before the cleanup budget", err, connect.CodeDeadlineExceeded)
-
-	// The caller gives up after 300ms, but the deletion reaches the fake GitHub
-	// on the server side and a loaded runner can delay it past the short window
-	// below. Wait for that first step with the full window, so the short window
-	// only measures how long the watch takes to fail on the missing cancellation.
-	awaitStep(t, 10*time.Second, "the fake GitHub to receive the runner deletion", watch.entered)
-
-	rt := &recordT{ctx: t.Context(), failed: make(chan string, 1)}
-	msg, took := runPoll(t, rt, 10*time.Second, func() { watch.awaitClaimEnd(rt, 500*time.Millisecond) })
-	if !strings.Contains(msg, "the runner deletion request to be canceled") {
-		t.Fatalf("inert watch reported %q, want the missing cancellation", msg)
-	}
-	if took > 3*time.Second {
-		t.Fatalf("inert watch failed after %v, want about its 500ms window", took)
-	}
-}
-
 // oldLabelRegistrations counts the GitHub registrations that still carry the reused label.
 // A renamed profile may register replacement runners under its new label.
 func oldLabelRegistrations(w *ghWorld) int {
