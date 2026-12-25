@@ -348,7 +348,7 @@ The scheduled `model.sync` never uses a credential with `Users` or `Keys` restri
 
 #### Price reviews
 
-A sync applies a first price at once. It does not apply a change that sets a nonzero rate to zero or that raises or lowers a rate by more than a factor of 4. The current price stays in force, and the change waits for a decision. This rule covers the input, output, cache-read and cache-write rates, also above each tier threshold. The end of a zero price applies at once.
+A sync applies a first price at once. It does not apply a change that sets a nonzero rate to zero or that raises or lowers a rate by more than a factor of 4. The current price stays in force, and the change waits for a decision. This rule covers the input, output, cache-read and cache-write rates, also above each tier threshold. A missing cache rate counts as the input rate, because cache tokens then cost that rate. The end of a zero price applies at once.
 
 Call `model.review` with an optional `Provider` to list the changes with the current and proposed rates, the source and the time. Then call `model.resolve` with `Provider`, `ID`, the `Proposal` from the list and a `Decision`:
 

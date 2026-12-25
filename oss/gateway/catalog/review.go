@@ -3,6 +3,7 @@
 package catalog
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -166,6 +167,7 @@ func (m Model) changed(input bool) Source {
 
 // suspicious compares the rates in force for a request below, between and above
 // every tier threshold of the two prices. It reports each side of the price.
+// Compare what a cache token costs. Without its own rate that is the input rate.
 func suspicious(before, after Rates) (input, output bool) {
 	sizes := []int64{0}
 	for _, tiers := range [][]metering.PriceTier{before.Tiers, after.Tiers} {
@@ -175,7 +177,9 @@ func suspicious(before, after Rates) (input, output bool) {
 	}
 	for _, size := range sizes {
 		old, next := before.price().At(size), after.price().At(size)
-		input = input || jump(old.InputUSD, next.InputUSD) || jump(old.CachedUSD, next.CachedUSD) || jump(old.CacheWriteUSD, next.CacheWriteUSD)
+		input = input || jump(old.InputUSD, next.InputUSD) ||
+			jump(cmp.Or(old.CachedUSD, old.InputUSD), cmp.Or(next.CachedUSD, next.InputUSD)) ||
+			jump(cmp.Or(old.CacheWriteUSD, old.InputUSD), cmp.Or(next.CacheWriteUSD, next.InputUSD))
 		output = output || jump(old.OutputUSD, next.OutputUSD)
 	}
 	return input, output

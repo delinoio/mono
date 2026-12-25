@@ -153,3 +153,67 @@ func TestReconcileKeepsProviderReview(t *testing.T) {
 		t.Fatalf("%+v", m)
 	}
 }
+
+// Each rate needs a review for a large change in both directions, from each
+// synchronized source, in the ordinary price and in a tier.
+func TestReviewCombinations(t *testing.T) {
+	base := Rates{InputUSD: "4", OutputUSD: "4", CachedUSD: "4", CacheWriteUSD: "4", Tiers: []metering.PriceTier{
+		{AboveInput: 10, InputUSD: "4", OutputUSD: "4", CachedUSD: "4", CacheWriteUSD: "4"},
+	}}
+	fields := map[string]struct {
+		ordinary func(*Rates) *string
+		tier     func(*metering.PriceTier) *string
+	}{
+		"input":       {func(r *Rates) *string { return &r.InputUSD }, func(t *metering.PriceTier) *string { return &t.InputUSD }},
+		"output":      {func(r *Rates) *string { return &r.OutputUSD }, func(t *metering.PriceTier) *string { return &t.OutputUSD }},
+		"cache read":  {func(r *Rates) *string { return &r.CachedUSD }, func(t *metering.PriceTier) *string { return &t.CachedUSD }},
+		"cache write": {func(r *Rates) *string { return &r.CacheWriteUSD }, func(t *metering.PriceTier) *string { return &t.CacheWriteUSD }},
+	}
+	for name, field := range fields {
+		for _, inTier := range []bool{false, true} {
+			for value, waits := range map[string]bool{"0": true, "0.9": true, "1": false, "16": false, "17": true} {
+				eachSource(t, func(t *testing.T, p *priceSource) {
+					p.set(base)
+					next := base
+					next.Tiers = []metering.PriceTier{base.Tiers[0]}
+					if inTier {
+						*field.tier(&next.Tiers[0]) = value
+					} else {
+						*field.ordinary(&next) = value
+					}
+					m := p.set(next)
+					if (m.Review != nil) != waits {
+						t.Fatalf("%s=%s tier=%t: %+v", name, value, inTier, m)
+					}
+					if waits {
+						reload(t, p.s)
+						if m, _ = p.s.Lookup("w", "p", "m"); !m.Rates().equal(base) || m.Review.Source != p.by || !m.Review.Proposed.equal(next) {
+							t.Fatalf("%s=%s tier=%t: %+v", name, value, inTier, m)
+						}
+						m = p.accept(m)
+					}
+					if !m.Rates().equal(next) || m.Review != nil {
+						t.Fatalf("%s=%s tier=%t: %+v", name, value, inTier, m)
+					}
+				})
+			}
+		}
+	}
+}
+
+func TestReviewWithoutCacheRate(t *testing.T) {
+	eachSource(t, func(t *testing.T, p *priceSource) {
+		cached := Rates{InputUSD: "1", CachedUSD: "0.01"}
+		p.set(cached)
+		m := p.set(Rates{InputUSD: "1"})
+		if m.CachedUSD != "0.01" || m.Review == nil || m.Review.Source != p.by {
+			t.Fatalf("cache reads cost 100 times more at once: %+v", m)
+		}
+		if m = p.accept(m); m.CachedUSD != "" {
+			t.Fatalf("%+v", m)
+		}
+		if m = p.set(cached); m.CachedUSD != "" || m.Review == nil {
+			t.Fatalf("cache reads cost 100 times less at once: %+v", m)
+		}
+	})
+}

@@ -48,7 +48,7 @@ func pending(t *testing.T, s *State, input string) []PriceReview {
 
 func TestReferencePrecedence(t *testing.T) {
 	var s State
-	full := Update{ID: "m", InputUSD: "4", OutputUSD: "20", CachedUSD: "0.4", CacheWriteUSD: "5", Context: 1000, Features: []string{"tools"}, Deprecated: true}
+	full := Update{ID: "m", InputUSD: "4", OutputUSD: "20", CachedUSD: "1", CacheWriteUSD: "5", Context: 1000, Features: []string{"tools"}, Deprecated: true}
 	attach(&s, referenceOf(day, "vendor", full, Update{ID: "idle", InputUSD: "1"}), Metered)
 	if rows := listed(t, &s); len(rows) != 2 || rows["m"].Fields["ID"].Source != ModelsDev || rows["m"].Fields["CachedUSD"] != (Origin{ModelsDev, day}) || !rows["m"].Deprecated {
 		t.Fatalf("%+v", rows)
@@ -173,7 +173,13 @@ func TestSuspicious(t *testing.T) {
 		"down below factor": {with(func(r *Rates) { r.OutputUSD = "4.9" }), true},
 		"zero":              {with(func(r *Rates) { r.OutputUSD = "0.000" }), true},
 		"zero cache":        {with(func(r *Rates) { r.CachedUSD = "0" }), true},
-		"unknown":           {with(func(r *Rates) { r.CachedUSD = "" }), false},
+		"unknown output":    {with(func(r *Rates) { r.OutputUSD = "" }), false},
+		// A cache token without its own rate costs the input rate.
+		"no cache read rate":  {with(func(r *Rates) { r.CachedUSD = "" }), true},
+		"no cache write rate": {with(func(r *Rates) { r.CacheWriteUSD = "" }), false},
+		"tier without cache rate": {with(func(r *Rates) {
+			r.Tiers = []metering.PriceTier{{AboveInput: 100, InputUSD: "4"}}
+		}), true},
 		"ordinary tier": {with(func(r *Rates) {
 			r.Tiers = []metering.PriceTier{{AboveInput: 100, InputUSD: "8", CachedUSD: "0.8", CacheWriteUSD: "10"}}
 		}), false},
@@ -182,6 +188,9 @@ func TestSuspicious(t *testing.T) {
 		if input, output := suspicious(base, tc.next); (input || output) != tc.want {
 			t.Error(name)
 		}
+	}
+	if input, output := suspicious(with(func(r *Rates) { r.CachedUSD = "" }), base); !input || output {
+		t.Error("a new cache rate far below the input rate needs a review")
 	}
 	for _, before := range []Rates{{}, {InputUSD: "0", OutputUSD: "0"}} {
 		if input, output := suspicious(before, base); input || output {
