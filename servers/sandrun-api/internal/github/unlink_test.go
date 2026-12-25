@@ -633,13 +633,20 @@ const (
 // passWindow, so a blocked pass returns instead of holding the test goroutine.
 // The wait fails with a message that names the stalled phase: one dispatch
 // pass, or the final unlink result when passes keep returning but the unlink
-// does not finish within finalWindow.
+// does not finish within finalWindow. A result is accepted only when it is
+// read before finalWindow ends. A pass can run past that deadline, so the
+// helper checks the deadline again when it reads the result that arrived
+// during the pass, and a late result fails the wait like a missing one.
 func awaitUnlinkWithDispatch(t pollT, parent context.Context, finalWindow, passWindow time.Duration, done <-chan error, pass func(context.Context)) error {
 	t.Helper()
 	deadline := time.Now().Add(finalWindow)
 	for {
 		select {
 		case err := <-done:
+			if !time.Now().Before(deadline) {
+				t.Fatalf("timed out after %s waiting for the final unlink result: the result arrived after the deadline", finalWindow)
+				return nil
+			}
 			return err
 		default:
 		}
@@ -654,7 +661,9 @@ func awaitUnlinkWithDispatch(t pollT, parent context.Context, finalWindow, passW
 		if stalled {
 			select {
 			case err := <-done:
-				return err
+				if time.Now().Before(deadline) {
+					return err
+				}
 			default:
 			}
 			t.Fatalf("timed out after %s waiting for a dispatch pass during unlink to return", passWindow)

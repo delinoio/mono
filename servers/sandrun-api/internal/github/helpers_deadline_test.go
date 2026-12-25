@@ -225,6 +225,51 @@ func TestAwaitUnlinkWithDispatchNamesStalledPhase(t *testing.T) {
 			t.Fatalf("failure = %q, want the final unlink result phase", msg)
 		}
 	})
+	t.Run("rejects a result that arrives after the total deadline", func(t *testing.T) {
+		t.Parallel()
+		done := make(chan error, 1)
+		got, msg := run(t, 100*time.Millisecond, time.Second, done, func(context.Context) {
+			// The pass returns on its own, past the total window, with the
+			// result ready.
+			time.Sleep(200 * time.Millisecond)
+			done <- errors.New("late unlink result")
+		})
+		if got != nil || !strings.Contains(msg, "final unlink result") {
+			t.Fatalf("got %v, failure %q, want the final unlink result failure and no result", got, msg)
+		}
+	})
+	t.Run("rejects a late result when the pass also stalls", func(t *testing.T) {
+		t.Parallel()
+		done := make(chan error, 1)
+		got, msg := run(t, 100*time.Millisecond, 200*time.Millisecond, done, func(ctx context.Context) {
+			<-ctx.Done()
+			done <- errors.New("late unlink result")
+		})
+		if got != nil || msg == "" {
+			t.Fatalf("got %v, failure %q, want a failure and no result", got, msg)
+		}
+	})
+	t.Run("accepts a result that a pass delivers within the total deadline", func(t *testing.T) {
+		t.Parallel()
+		done := make(chan error, 1)
+		want := errors.New("on-time unlink result")
+		got, msg := run(t, time.Second, time.Second, done, func(context.Context) {
+			time.Sleep(10 * time.Millisecond)
+			done <- want
+		})
+		if msg != "" || !errors.Is(got, want) {
+			t.Fatalf("got %v, failure %q, want the on-time result", got, msg)
+		}
+	})
+	t.Run("keeps the dispatch pass phase for a stall within the total window", func(t *testing.T) {
+		t.Parallel()
+		_, msg := run(t, time.Second, 100*time.Millisecond, make(chan error), func(ctx context.Context) {
+			<-ctx.Done()
+		})
+		if !strings.Contains(msg, "dispatch pass") || strings.Contains(msg, "final unlink result") {
+			t.Fatalf("failure = %q, want only the dispatch pass phase", msg)
+		}
+	})
 	t.Run("names the dispatch pass when a pass blocks until its context ends", func(t *testing.T) {
 		t.Parallel()
 		_, msg := run(t, time.Minute, 100*time.Millisecond, make(chan error), func(ctx context.Context) {
