@@ -567,6 +567,11 @@ func (s *Sandbox) WriteFile(ctx context.Context, path string, r io.Reader, opts 
 		if res.GetOffset() != offset || res.GetLength() != int64(n) {
 			return offset, op.dpErr(fmt.Errorf("ownsand: write result for offset %d length %d, sent offset %d length %d", res.GetOffset(), res.GetLength(), offset, n))
 		}
+		if !last {
+			if err := op.checkNotFinished(res); err != nil {
+				return offset, err
+			}
+		}
 		offset += int64(n)
 		isFirst = false
 		if opts.OnProgress != nil {
@@ -695,6 +700,8 @@ func (fw *FileWrite) send(ctx context.Context, offset int64, data []byte, finish
 		if err := fw.op.checkFinish(res, finish.GetSizeBytes()); err != nil {
 			return nil, err
 		}
+	} else if err := fw.op.checkNotFinished(res); err != nil {
+		return nil, err
 	}
 	// Only a validated acknowledgement proves the guest has the path and the
 	// salt; a rejected first reply keeps them for an explicit retry.
@@ -758,6 +765,16 @@ func (op *writeOp) checkFinish(res *ownsandv1.WriteFileResponse, sizeBytes int64
 	}
 	if res.GetSizeBytes() != sizeBytes {
 		return op.dpErr(fmt.Errorf("ownsand: the agent reported a final size of %d bytes, requested %d", res.GetSizeBytes(), sizeBytes))
+	}
+	return nil
+}
+
+// checkNotFinished rejects an acknowledgement that reports the file as
+// finished for a request without finish. Only the last request can complete
+// and rename the file, so such a reply contradicts the request.
+func (op *writeOp) checkNotFinished(res *ownsandv1.WriteFileResponse) error {
+	if res.GetFinished() {
+		return op.dpErr(errors.New("ownsand: a chunk without finish was acknowledged as finished"))
 	}
 	return nil
 }
