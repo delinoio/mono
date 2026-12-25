@@ -11064,6 +11064,25 @@ test(
       assert.equal(fixture.helperRan(), false);
     }
 
+    // A directory at the destination makes `mv` succeed by moving the staged
+    // file into it, so provisioning must reject it before it stages anything.
+    const blocked = provisionFixture(t);
+    mkdirSync(blocked.caddyfile, { recursive: true });
+    const rejected = blocked.run();
+    assert.equal(rejected.status, 1, rejected.stderr);
+    assert.match(
+      rejected.stderr,
+      /error: could not install the Caddyfile; .*Caddyfile is a directory\./,
+    );
+    assert.deepEqual(readdirSync(blocked.caddyfile), []);
+    assert.deepEqual(stagedNames(blocked), []);
+    assert.deepEqual(
+      rejected.dockerCalls.filter((call) => call.includes("network")),
+      [],
+    );
+    assert.equal(blocked.helperRan(), false);
+    assert.ok(!rejected.calls.includes("start-caddy.sh"));
+
     const fixture = provisionFixture(t);
     mkdirSync(dirname(fixture.caddyfile), { recursive: true });
     writeFileSync(fixture.caddyfile, previous);

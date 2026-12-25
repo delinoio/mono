@@ -169,6 +169,14 @@ import sites/*.caddy"
 # rename stays on one filesystem and is atomic.
 caddyfile_staged=""
 trap '[[ -z "$caddyfile_staged" ]] || rm -f -- "$caddyfile_staged"' EXIT
+# `mv` moves the staged file into an existing directory and exits with status
+# 0. Reject a directory (or a symlink to one) before staging, so no staged file
+# reaches the directory or its parent. Other publishers of this path hold the
+# proxy lock, so the check cannot race with them.
+if [[ -d "$root/caddy/Caddyfile" ]]; then
+  echo "error: could not install the Caddyfile; $root/caddy/Caddyfile is a directory." >&2
+  exit 1
+fi
 if ! caddyfile_staged="$(mktemp "$root/caddy/.Caddyfile.XXXXXX")"; then
   caddyfile_staged=""
   echo "error: could not create a staging file for the Caddyfile in $root/caddy." >&2
