@@ -249,7 +249,7 @@ To replace the key of an account, call `account.connect` again with the same `Na
 
 #### Pool settings
 
-- `pool.set` replaces the complete pool. `Members` lists the credential names in `Key`, each with an optional `Tier`. A higher tier serves only when no account of a lower tier can. A session also returns from a higher tier when a lower tier recovers.
+- `pool.set` replaces the complete pool. `Members` lists the credential names in `Key`, each with an optional `Tier`. A higher tier serves only when no account of a lower tier can. A session also returns from a higher tier with the first request that a lower tier can take. While a limit, a budget or a full execution slot keeps the lower tier from it, the session stays on its account.
 - `Strategy` orders the accounts of a tier for a new session. `balanced` starts with the account that was used least recently. `ordered` uses the listed order. `reset_soonest` is the default. It prefers the plan whose window resets first. Without data about the windows, it works like `balanced`.
 - `Models` maps a model name to the upstream IDs of different vendors, for example `{"glm":["glm-5.3","hf:zai-org/GLM-5.3"]}`. An account serves the first ID that its provider offers and did not retire. Without an entry, the model name of the route is the upstream ID. If several providers of the account offer the model, the first one that the key may use, that is healthy and that is within its limits serves the request.
 - A provider offers the models in its own index. Before the first `model.sync`, it offers the models that models.dev lists for it and the models that you add with `model.set`.

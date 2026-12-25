@@ -388,15 +388,18 @@ func (s *state) planPool(ws string, sp *space, r route, access keys.Access, op s
 	return out, explained, denied
 }
 
-// nameServing names the provider of each account that the plan uses first. An
-// account that cannot serve keeps its first provider.
+// nameServing names the provider of each account that serves first. An account
+// that cannot serve now keeps its first provider in the plan or in the pool.
 func nameServing(choices []choice, routes []routing.Candidate) {
 	for _, c := range choices {
 		for i := range c.Accounts {
 			a := &c.Accounts[i]
-			if at := slices.IndexFunc(routes, func(r routing.Candidate) bool {
-				return r.Pool == c.Pool && r.Requested == c.Model && r.Key == a.Key
-			}); at >= 0 {
+			of := func(r routing.Candidate) bool { return r.Pool == c.Pool && r.Requested == c.Model && r.Key == a.Key }
+			at := slices.IndexFunc(routes, func(r routing.Candidate) bool { return of(r) && !r.Refused })
+			if at < 0 {
+				at = slices.IndexFunc(routes, of)
+			}
+			if at >= 0 {
 				a.Provider, a.Model = routes[at].Provider, routes[at].Model
 			}
 		}

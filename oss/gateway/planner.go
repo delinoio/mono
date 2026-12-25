@@ -309,6 +309,12 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 		}
 		return ledger.Candidate{Account: c.Account, Scopes: limits, Cost: quote.Expected, Tokens: quote.Tokens(), UnknownPrice: !quote.Known}
 	}
+	// refusals asks the ledger with the same limits as the admission.
+	refusals := func(candidates ...ledger.Candidate) []error {
+		preview := d.Admission
+		preview.Candidates = candidates
+		return s.Ledger.Preview(preview, now)
+	}
 	var mock bool
 	for i, planned := range routes {
 		r := planned.route
@@ -359,7 +365,10 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 		if same >= 0 {
 			prior := &alias.Candidates[same]
 			denial := s.Routing.Refusal(d.Request, *prior, permitted, now)
-			if denial == nil && (!s.Ledger.Refuses(d.Admission, admission(*prior, quotes[indexOfRoute(c)]), now) || s.Ledger.Refuses(d.Admission, admission(c, quote), now)) {
+			// Both routes wait for the same slot, so only a price or a budget counts.
+			refused := func(err error) bool { return err != nil && err != ledger.ErrCapacity }
+			reasons := refusals(admission(*prior, quotes[indexOfRoute(c)]), admission(c, quote))
+			if denial == nil && (!refused(reasons[0]) || refused(reasons[1])) {
 				// A rule and a session can name the model as the pool does.
 				prior.Requested = cmp.Or(prior.Requested, c.Requested)
 				continue
@@ -377,6 +386,15 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 	if len(alias.Candidates) == 0 {
 		d.Plan.Denied, d.Plan.Policy = denied, permitted
 		return d, routing.ErrNoRoute
+	}
+	if len(choices) > 0 {
+		var candidates []ledger.Candidate
+		for _, c := range alias.Candidates {
+			candidates = append(candidates, admission(c, quotes[indexOfRoute(c)]))
+		}
+		for i, err := range refusals(candidates...) {
+			alias.Candidates[i].Refused = err != nil
+		}
 	}
 	for _, rule := range a.Rules {
 		if slices.ContainsFunc(alias.Candidates, func(c routing.Candidate) bool { return c.Model == rule.Model || c.Requested == rule.Model }) {

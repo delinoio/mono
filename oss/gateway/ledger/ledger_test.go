@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -213,6 +214,54 @@ func TestReroute(t *testing.T) {
 	a := s.Accounts["workspace"]
 	if a.Used != 3 || a.Reserved != 0 || a.Requests != 1 || a.Tokens != 2 {
 		t.Fatal(a)
+	}
+}
+
+func TestPreviewMatchesTheAdmission(t *testing.T) {
+	shared := Scope{"workspace", Limits{Budget: 10, Concurrency: 1, RPM: 1, Windows: []Window{{Period: Daily, Amount: 10, Reset: "00:00", TimeZone: "UTC", Action: Block}}}}
+	var s State
+	r := request("try", 9, shared, Scope{"provider1", Limits{Concurrency: 1}})
+	r.Candidates = append(r.Candidates, Candidate{Cost: 11, Scopes: []Scope{shared}}, Candidate{UnknownPrice: true, Scopes: []Scope{shared}})
+	want := []error{nil, ErrBudget, ErrUnknownPrice}
+	preview := func(r Request, want ...error) {
+		t.Helper()
+		before, _ := json.Marshal(s)
+		got := s.Preview(r, now)
+		if after, _ := json.Marshal(s); string(after) != string(before) {
+			t.Fatal("the preview changed the state")
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("%v, want %v", got, want)
+		}
+	}
+	preview(r, want...)
+	admit(t, &s, r, now, nil)
+	// The hold of the failed attempt does not refuse its own fallback.
+	preview(r, want...)
+	other := r
+	other.ID = "other"
+	preview(other, ErrBudget, ErrBudget, ErrUnknownPrice)
+}
+
+func TestPreviewCountsTheQueue(t *testing.T) {
+	var s State
+	key := Scope{"key", Limits{Concurrency: 1}}
+	admit(t, &s, job("running", "", key), now, nil)
+	admit(t, &s, job("early", "", key), now, ErrQueued)
+	settle(t, &s, "running", 1, 1)
+	late := job("late", "", key)
+	if got := s.Preview(late, now); got[0] != ErrCapacity {
+		t.Fatal("took the slot of a waiting request", got)
+	}
+	if got := s.Preview(job("early", "", key), now); got[0] != nil {
+		t.Fatal(got)
+	}
+	if got := s.Preview(job("urgent", "urgent", key), now); got[0] != nil {
+		t.Fatal(got)
+	}
+	// The admission first removes an expired request.
+	if got := s.Preview(late, now.Add(time.Minute)); got[0] != nil {
+		t.Fatal(got)
 	}
 }
 

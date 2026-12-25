@@ -3,6 +3,7 @@
 package ledger
 
 import (
+	"maps"
 	"math"
 	"slices"
 	"time"
@@ -75,11 +76,50 @@ func (s *State) check(r Request, c Candidate, now time.Time, ahead map[string]in
 	return blocked
 }
 
-// Refuses reports whether the price or a limit excludes a candidate now. A wait
-// for an execution slot is not a refusal. It changes nothing.
-func (s *State) Refuses(r Request, c Candidate, now time.Time) bool {
-	err := s.check(r, c, now, nil)
-	return err != nil && err != ErrCapacity
+// Preview returns the error with which Admit or Reroute would refuse each
+// candidate now, if it were the only one. ErrCapacity means only a wait for an
+// execution slot. It changes nothing.
+func (s *State) Preview(r Request, now time.Time) []error {
+	view := State{Accounts: s.Accounts}
+	view.Queue = slices.DeleteFunc(slices.Clone(s.Queue), func(t Ticket) bool { return !now.Before(t.Until) })
+	var ahead map[string]int64
+	if old, active := s.Active[r.ID]; active {
+		// Reroute first releases the hold of the failed attempt.
+		view.Accounts = maps.Clone(s.Accounts)
+		for _, scope := range old.Candidate.Scopes {
+			a := *s.Accounts[scope.ID]
+			a.Windows, a.Rates = maps.Clone(a.Windows), maps.Clone(a.Rates)
+			a.release(r.ID, old, scope.Limits)
+			view.Accounts[scope.ID] = &a
+		}
+	} else if priority, err := r.priority(r.Queue); err == nil && r.Queue.Enabled {
+		position := slices.IndexFunc(view.Queue, func(t Ticket) bool { return t.Request.ID == r.ID })
+		if position < 0 {
+			position = len(view.Queue)
+		}
+		ahead = view.ahead(r, position, priority, now)
+	}
+	out := make([]error, len(r.Candidates))
+	for i, c := range r.Candidates {
+		out[i] = view.check(r, c, now, ahead)
+	}
+	return out
+}
+
+// release ends the hold of a request on one account.
+func (a *Account) release(id string, old Reservation, limits Limits) {
+	a.Requests--
+	a.Running--
+	a.PendingTokens -= old.Candidate.Tokens
+	a.Reserved -= old.Candidate.Cost
+	delete(a.Rates, id)
+	for _, w := range limits.Windows {
+		key, _, _ := w.bucket(old.At)
+		b := a.Windows[key]
+		b.Reserved -= old.Candidate.Cost
+		b.Pending--
+		a.Windows[key] = b
+	}
 }
 
 func (s *State) choose(r Request, now time.Time, ahead map[string]int64) (int, error) {
@@ -173,19 +213,7 @@ func (s *State) Reroute(r Request, now time.Time) (int, error) {
 		return -1, err
 	}
 	for _, scope := range old.Candidate.Scopes {
-		a := s.Accounts[scope.ID]
-		a.Requests--
-		a.Running--
-		a.PendingTokens -= old.Candidate.Tokens
-		a.Reserved -= old.Candidate.Cost
-		delete(a.Rates, r.ID)
-		for _, w := range scope.Limits.Windows {
-			key, _, _ := w.bucket(old.At)
-			b := a.Windows[key]
-			b.Reserved -= old.Candidate.Cost
-			b.Pending--
-			a.Windows[key] = b
-		}
+		s.Accounts[scope.ID].release(r.ID, old, scope.Limits)
 	}
 	i, err := s.choose(r, now, nil)
 	if err != nil {

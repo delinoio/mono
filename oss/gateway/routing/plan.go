@@ -46,6 +46,10 @@ type Candidate struct {
 	// Home replaces Provider in the identity of the credential's quota, cooldown
 	// and session affinity. It is empty for a credential with one provider.
 	Home string `json:"-"`
+	// Refused means that a limit, a budget or a full execution slot of the gateway
+	// excludes the candidate now. It stays in the plan, because the admission
+	// decides again and can let the request wait.
+	Refused bool `json:"-"`
 	// Binding replaces Account for upstream resources, such as files. It is empty
 	// when the credential has one provider.
 	Binding string `json:"-"`

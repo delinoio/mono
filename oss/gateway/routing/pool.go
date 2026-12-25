@@ -41,15 +41,20 @@ func (p Pooled) compare(other Pooled) int {
 // releaseHigherTiers ends the affinity of a session to an account while an
 // account of a lower tier in the same pool can serve it. Otherwise a session
 // that moved to a metered account would stay there after a plan recovers.
+//
+// An account that the admission refuses now cannot serve, also when it only has
+// no free execution slot. A higher tier then serves this request in any case, so
+// the session keeps the account with its cache. Each request decides again, so
+// the first one that a lower tier can take ends the affinity.
 func releaseHigherTiers(options []rank) {
 	lowest := map[int]int{}
 	for _, o := range options {
-		if tier, seen := lowest[o.c.Slot]; o.c.Pool != "" && (!seen || o.c.Tier < tier) {
+		if tier, seen := lowest[o.c.Slot]; o.c.Pool != "" && !o.c.Refused && (!seen || o.c.Tier < tier) {
 			lowest[o.c.Slot] = o.c.Tier
 		}
 	}
 	for i, o := range options {
-		if o.c.Pool != "" && o.c.Tier > lowest[o.c.Slot] {
+		if tier, seen := lowest[o.c.Slot]; seen && o.c.Pool != "" && o.c.Tier > tier {
 			options[i].affinity = noAffinity
 		}
 	}

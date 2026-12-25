@@ -761,6 +761,9 @@ func TestPoolAdmitsAnotherProviderOfAnAccount(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s: the first provider hid the second one: %v", name, err)
 			}
+			if d.Plan.Routes[i].Provider != d.Choices[0].Accounts[0].Provider {
+				t.Fatalf("%s: the choice names a provider that cannot serve: %+v", name, d.Choices)
+			}
 			return d.Plan.Routes[i].Provider + "/" + d.Plan.Routes[i].Key
 		}
 		if limits.Budget == 0 && limits.Windows == nil {
@@ -854,7 +857,7 @@ func TestPoolAndOrdinaryRoutesKeepTheirOrder(t *testing.T) {
 			t.Fatal(name, err, reasons(d))
 		}
 		i := slices.Index(names(d), "a")
-		if n := len(d.Plan.Routes); n != 2 || p.s.Ledger.Refuses(d.Admission, d.Admission.Candidates[i], p.now) {
+		if n := len(d.Plan.Routes); n != 2 || p.s.Ledger.Preview(d.Admission, p.now)[i] != nil {
 			t.Errorf("%s: the refused route hid the other one: %+v", name, d.Admission.Candidates)
 		}
 	}
@@ -872,6 +875,64 @@ func TestPoolAndOrdinaryRoutesKeepTheirOrder(t *testing.T) {
 	d, err := p.planToken(p.issue(p.alice, p.carol).Token, chatOp, nil)
 	if err != nil || !slices.Equal(names(d), []string{"shared"}) || !slices.Equal(reasons(d), []string{":" + reasonPoolOwner}) {
 		t.Fatal(err, names(d), reasons(d))
+	}
+}
+
+// A lower tier ends the affinity to a higher one only if it can take the
+// request.
+func TestSessionKeepsAHigherTierBehindALimit(t *testing.T) {
+	for name, tc := range map[string]struct {
+		limits  ledger.Limits
+		running bool
+		later   time.Duration
+		returns bool
+	}{
+		"no limit":    {limits: ledger.Limits{}, returns: true},
+		"budget":      {limits: ledger.Limits{Budget: 1}},
+		"RPM":         {limits: ledger.Limits{RPM: 1}, running: true},
+		"next minute": {limits: ledger.Limits{RPM: 1}, running: true, later: time.Minute, returns: true},
+		"full slots":  {limits: ledger.Limits{Concurrency: 1}, running: true},
+		"free slot":   {limits: ledger.Limits{Concurrency: 1}, returns: true},
+	} {
+		p := newPeople(t)
+		p.must(p.alice, "provider.set", provider{Name: "plan", BaseURL: planBase, RequiresKey: true, Operations: []string{chatOp}, Limits: tc.limits})
+		p.account(p.alice, "a")
+		p.paid(p.alice, "paid-1")
+		p.paid(p.alice, "paid-2")
+		p.must(p.alice, "pool.set", pool{Name: "mine", Strategy: ordered, Members: []poolMember{{Key: "a"}, {Key: "paid-1", Tier: 1}, {Key: "paid-2", Tier: 1}}, Models: map[string][]string{"m": {"m", "vendor/m"}}})
+		p.alias(route{Pool: "mine", Model: "m"})
+		key := p.issue(p.alice, "")
+		admit := func(session string) string {
+			t.Helper()
+			d, err := p.planToken(key.Token, chatOp, http.Header{"X-Delino-Gateway-Session": {session}})
+			if err != nil {
+				t.Fatal(name, err, reasons(d))
+			}
+			i, err := p.s.Ledger.Admit(d.Admission, p.now)
+			if err != nil {
+				t.Fatal(name, err)
+			}
+			return d.Plan.Routes[i].Key
+		}
+		d, err := p.planToken(key.Token, chatOp, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request := routing.Request{Workspace: p.ws, Key: key.KeyID, Session: "s", Model: "coding"}
+		p.s.Routing.Success(request, d.Plan.Routes[slices.Index(names(d), "paid-2")], p.now)
+		if tc.running {
+			if got := admit("other"); got != "a" {
+				t.Fatal(name, got)
+			}
+		}
+		p.now = p.now.Add(tc.later)
+		want := "paid-2"
+		if tc.returns {
+			want = "a"
+		}
+		if got := admit("s"); got != want {
+			t.Errorf("%s: the session moved to %s, want %s", name, got, want)
+		}
 	}
 }
 
