@@ -7,9 +7,20 @@
 pub mod cloudflare;
 pub mod grafana;
 pub mod issues;
+pub mod posthog;
+pub mod supabase;
 
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 use url::Url;
+
+/// One page of a list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Page<T> {
+    pub items: Vec<T>,
+    /// `null` on the last page.
+    pub next_page: Option<u32>,
+}
 
 /// Accepts a number, or a string that contains one. Some services send counts
 /// as strings.

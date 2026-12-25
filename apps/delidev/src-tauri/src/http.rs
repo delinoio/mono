@@ -21,6 +21,7 @@ use crate::{
 
 const USER_AGENT: &str = concat!("DeliDev/", env!("CARGO_PKG_VERSION"));
 const MAX_REDIRECTS: usize = 5;
+const MAX_RELATIVE_RESET_SECONDS: u64 = 24 * 60 * 60;
 
 /// Bounds of one request.
 #[derive(Debug, Clone, Copy)]
@@ -229,8 +230,9 @@ fn check_status(status: StatusCode, headers: &HeaderMap) -> Result<(), CommandEr
     Err(code.into())
 }
 
-/// Reads the wait time from `Retry-After` in seconds, or from the reset time
-/// that Sentry sends in seconds since the Unix epoch.
+/// Reads the wait time from `Retry-After` in seconds, from the reset time that
+/// Sentry sends in seconds since the Unix epoch, or from the wait time that
+/// Supabase sends in seconds.
 fn retry_after_ms(headers: &HeaderMap, now_ms: u64) -> Option<u64> {
     let seconds = |value: &HeaderValue| value.to_str().ok()?.trim().parse::<u64>().ok();
 
@@ -243,6 +245,14 @@ fn retry_after_ms(headers: &HeaderMap, now_ms: u64) -> Option<u64> {
                 .get("x-sentry-rate-limit-reset")
                 .and_then(seconds)
                 .map(|reset| reset.saturating_mul(1000).saturating_sub(now_ms))
+        })
+        .or_else(|| {
+            headers
+                .get("x-ratelimit-reset")
+                .and_then(seconds)
+                // Other services use this name for a time since the epoch.
+                .filter(|wait| *wait <= MAX_RELATIVE_RESET_SECONDS)
+                .map(|wait| wait * 1000)
         })
 }
 

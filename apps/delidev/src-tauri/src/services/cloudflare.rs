@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use url::Url;
 
-use super::web_url;
+use super::{Page, web_url};
 use crate::{
     core::Session,
     error::{CommandError, ErrorCode, Field},
@@ -61,15 +61,6 @@ fn unwrap<T: DeserializeOwned>(response: &Response) -> Result<(T, Option<u32>), 
     }
     let result = envelope.result.ok_or(ErrorCode::UnreadableResponse)?;
     Ok((result, envelope.result_info.next_page()))
-}
-
-/// One page of a list.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Page<T> {
-    pub items: Vec<T>,
-    /// `null` on the last page.
-    pub next_page: Option<u32>,
 }
 
 /// Reads the result of one page and the number of the next one.
