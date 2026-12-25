@@ -32,6 +32,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useAnswerRetryStore } from "../answer-retry.tsx";
 import { invalidateServices, uuidV7 } from "../api.ts";
 import { ChatItemView } from "../components/chat-items.tsx";
 import {
@@ -192,8 +193,28 @@ function OwnerChat({ session }: { session: Session }) {
   const answer = useMutation(SessionService.method.answerPermission);
   // The retry identity of the answers that no reply confirmed yet, keyed by
   // request and option. A retry of the same choice reuses the ID, so the
-  // server returns the first result; another choice starts a new answer.
-  const unconfirmedAnswers = useRef(new Map<string, string>());
+  // server returns the first result; another choice starts a new answer. The
+  // store outlives this page, so leaving and re-entering the chat keeps it.
+  const answerRetry = useAnswerRetryStore();
+  const { loaded: historyLoaded } = transcriptState;
+  const { pendingPermissionIds } = transcript;
+  useEffect(() => {
+    // Wait for the whole stored history: an unloaded page may hide the
+    // request that an unconfirmed answer belongs to.
+    if (historyLoaded) {
+      answerRetry.retainPending(
+        organizationId,
+        sessionId,
+        pendingPermissionIds,
+      );
+    }
+  }, [
+    answerRetry,
+    historyLoaded,
+    organizationId,
+    sessionId,
+    pendingPermissionIds,
+  ]);
   const resume = useMutation(SessionService.method.resumeSession);
   const remove = useMutation(SessionService.method.deleteSession, {
     onSuccess: () => invalidateServices(queryClient, SessionService),
@@ -260,10 +281,12 @@ function OwnerChat({ session }: { session: Session }) {
           ended
             ? undefined
             : (permissionRequestId, optionId) => {
-                const key = JSON.stringify([permissionRequestId, optionId]);
-                const clientMessageId =
-                  unconfirmedAnswers.current.get(key) ?? uuidV7();
-                unconfirmedAnswers.current.set(key, clientMessageId);
+                const clientMessageId = answerRetry.idFor(
+                  organizationId,
+                  sessionId,
+                  permissionRequestId,
+                  optionId,
+                );
                 return runDirectAction(async () => {
                   const reply = await answer.mutateAsync({
                     organizationId,
@@ -272,7 +295,12 @@ function OwnerChat({ session }: { session: Session }) {
                     optionId,
                     clientMessageId,
                   });
-                  unconfirmedAnswers.current.delete(key);
+                  answerRetry.confirm(
+                    organizationId,
+                    sessionId,
+                    permissionRequestId,
+                    optionId,
+                  );
                   return reply;
                 });
               }
