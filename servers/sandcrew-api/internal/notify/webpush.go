@@ -10,13 +10,13 @@ import (
 	"crypto/cipher"
 	"crypto/ecdh"
 	"crypto/ecdsa"
+	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
-	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -27,7 +27,6 @@ import (
 
 	"github.com/delinoio/mono/servers/internal/weborigin"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/config"
-	"golang.org/x/crypto/hkdf"
 )
 
 var encoding = base64.RawURLEncoding
@@ -43,18 +42,17 @@ var errKeys = errors.New("invalid subscription keys")
 // RFC 8291 section 3.4. The receiver public key precedes the ephemeral
 // sender public key in the key derivation context.
 func derive(shared, auth, salt, receiver, sender []byte) (cipher.AEAD, []byte, error) {
-	info := append([]byte("WebPush: info\x00"), receiver...)
-	info = append(info, sender...)
-	ikm := make([]byte, 32)
-	if _, err := io.ReadFull(hkdf.New(sha256.New, shared, auth, info), ikm); err != nil {
+	info := "WebPush: info\x00" + string(receiver) + string(sender)
+	ikm, err := hkdf.Key(sha256.New, shared, auth, info, 32)
+	if err != nil {
 		return nil, nil, err
 	}
-	key := make([]byte, 16)
-	nonce := make([]byte, 12)
-	if _, err := io.ReadFull(hkdf.New(sha256.New, ikm, salt, []byte("Content-Encoding: aes128gcm\x00")), key); err != nil {
+	key, err := hkdf.Key(sha256.New, ikm, salt, "Content-Encoding: aes128gcm\x00", 16)
+	if err != nil {
 		return nil, nil, err
 	}
-	if _, err := io.ReadFull(hkdf.New(sha256.New, ikm, salt, []byte("Content-Encoding: nonce\x00")), nonce); err != nil {
+	nonce, err := hkdf.Key(sha256.New, ikm, salt, "Content-Encoding: nonce\x00", 12)
+	if err != nil {
 		return nil, nil, err
 	}
 	block, err := aes.NewCipher(key)
