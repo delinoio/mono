@@ -199,12 +199,12 @@ El valor a precios de catálogo no es un cargo del proveedor. Un plan sin precio
 delino-gateway rpc account.usage --json
 ```
 
-| Campo                    | Significado                                                                                                                                                                                   |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Details.ListValueUSD`   | Valor de tu uso a precios de catálogo desde `Details.Since`. No incluye los cargos que comunica el proveedor. Es `null` si ninguna de las solicitudes tenía un precio de catálogo.            |
-| `Details.Ratio`          | `ListValueUSD` dividido entre la cuota del plan.                                                                                                                                              |
-| `Details.ModelListAt`    | Última vez que un proveedor devolvió su lista de modelos para la clave actual. Es `null` si todavía no hubo ninguna lista para esta clave.                                                    |
-| `DepletedAt` de un grupo | Momento en que ninguna cuenta tendrá cuota disponible si continúas al mismo ritmo. Es `null` si antes se restablece una ventana de uso o se recupera una cuenta bloqueada, o si faltan datos. |
+| Campo                    | Significado                                                                                                                                                                                                                                                     |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Details.ListValueUSD`   | Valor de tu uso a precios de catálogo desde `Details.Since`. No incluye los cargos que comunica el proveedor. Es `null` si ninguna de las solicitudes tenía un precio de catálogo.                                                                              |
+| `Details.Ratio`          | `ListValueUSD` dividido entre la cuota del plan.                                                                                                                                                                                                                |
+| `Details.ModelListAt`    | Última vez que un proveedor devolvió su lista de modelos para la clave actual. Es `null` si todavía no hubo ninguna lista para esta clave.                                                                                                                      |
+| `DepletedAt` de un grupo | Momento en que ninguna cuenta tendrá cuota disponible si continúas al mismo ritmo. Es `null` si antes se restablece una ventana de uso o se recupera una cuenta bloqueada, o si faltan datos. Una hora pasada significa que la cuota probablemente ya se agotó. |
 
 ## Recibir una alerta {#alerts}
 

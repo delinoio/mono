@@ -199,12 +199,12 @@ O valor a preços de tabela não é uma cobrança do provedor. Um plano sem pre�
 delino-gateway rpc account.usage --json
 ```
 
-| Campo                   | Significado                                                                                                                                                                                               |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Details.ListValueUSD`  | Valor do seu uso a preços de tabela desde `Details.Since`. Não inclui as cobranças que o provedor informa. É `null` se nenhuma das solicitações tinha um preço de tabela.                                 |
-| `Details.Ratio`         | `ListValueUSD` dividido pela mensalidade.                                                                                                                                                                 |
-| `Details.ModelListAt`   | Última vez que um provedor retornou a lista de modelos dele para a chave atual. É `null` se ainda não houve nenhuma lista para essa chave.                                                                |
-| `DepletedAt` de um pool | Momento em que nenhuma conta terá cota disponível se você continuar no mesmo ritmo. É `null` se, antes disso, uma janela de uso for redefinida ou uma conta bloqueada se recuperar, ou se faltarem dados. |
+| Campo                   | Significado                                                                                                                                                                                                                                                                   |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Details.ListValueUSD`  | Valor do seu uso a preços de tabela desde `Details.Since`. Não inclui as cobranças que o provedor informa. É `null` se nenhuma das solicitações tinha um preço de tabela.                                                                                                     |
+| `Details.Ratio`         | `ListValueUSD` dividido pela mensalidade.                                                                                                                                                                                                                                     |
+| `Details.ModelListAt`   | Última vez que um provedor retornou a lista de modelos dele para a chave atual. É `null` se ainda não houve nenhuma lista para essa chave.                                                                                                                                    |
+| `DepletedAt` de um pool | Momento em que nenhuma conta terá cota disponível se você continuar no mesmo ritmo. É `null` se, antes disso, uma janela de uso for redefinida ou uma conta bloqueada se recuperar, ou se faltarem dados. Um horário no passado significa que a cota provavelmente já acabou. |
 
 ## Receber um alerta {#alerts}
 

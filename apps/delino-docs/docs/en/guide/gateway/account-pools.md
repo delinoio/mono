@@ -199,12 +199,12 @@ The value at list prices is not a charge of the provider. A plan without a list 
 delino-gateway rpc account.usage --json
 ```
 
-| Field                  | Meaning                                                                                                                                                                            |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Details.ListValueUSD` | Value of your use at list prices since `Details.Since`. It does not include charges that the provider reports. It is `null` if none of the requests had a list price.              |
-| `Details.Ratio`        | `ListValueUSD` divided by the fee.                                                                                                                                                 |
-| `Details.ModelListAt`  | Last time that a provider listed its models for the current key. It is `null` if there was no list for this key yet.                                                               |
-| `DepletedAt` of a pool | Time when no account has allowance, if you continue at the same rate. It is `null` if a usage window resets or a blocked account recovers before this time, or if data is missing. |
+| Field                  | Meaning                                                                                                                                                                                                                                                    |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Details.ListValueUSD` | Value of your use at list prices since `Details.Since`. It does not include charges that the provider reports. It is `null` if none of the requests had a list price.                                                                                      |
+| `Details.Ratio`        | `ListValueUSD` divided by the fee.                                                                                                                                                                                                                         |
+| `Details.ModelListAt`  | Last time that a provider listed its models for the current key. It is `null` if there was no list for this key yet.                                                                                                                                       |
+| `DepletedAt` of a pool | Time when no account has allowance, if you continue at the same rate. It is `null` if a usage window resets or a blocked account recovers before this time, or if data is missing. A time in the past means that the allowance has probably ended already. |
 
 ## Get an alert {#alerts}
 
