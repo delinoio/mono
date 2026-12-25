@@ -55,7 +55,15 @@ func scanInvitation(row pgx.Row, now func() time.Time) (*sandrunv1.Invitation, e
 func (h MemberHandler) CreateInvitation(ctx context.Context, req *connect.Request[sandrunv1.CreateInvitationRequest]) (*connect.Response[sandrunv1.CreateInvitationResponse], error) {
 	role := req.Msg.GetRole()
 	var resp *sandrunv1.CreateInvitationResponse
+	// settled is the status that PostgreSQL reports for the transaction after
+	// an uncertain COMMIT. It stays unknown when COMMIT succeeds or fails
+	// without such a status.
+	var settled db.CommitOutcome
 	err := h.DB.InTx(ctx, func(tx pgx.Tx) error {
+		resp = nil
+		// The callback makes InTx ask PostgreSQL for the final status of an
+		// uncertain COMMIT before it returns.
+		db.OnCommitSettled(tx, func(outcome db.CommitOutcome) { settled = outcome })
 		c, err := h.Authorize(ctx, tx, req.Msg.GetOrganizationId(), authz.ActionManageMembers)
 		if err != nil {
 			return err
@@ -94,6 +102,30 @@ func (h MemberHandler) CreateInvitation(ctx context.Context, req *connect.Reques
 		return nil
 	})
 	if err != nil {
+		// COMMIT can fail after PostgreSQL committed, for example when the
+		// connection drops before the reply. The secret exists only in this
+		// response, so dropping it would leave an invitation that nobody can
+		// use. Return the response only when PostgreSQL reports this
+		// transaction as committed; resp is set only after the body finished.
+		if resp != nil && !db.CommitRejected(err) {
+			attrs := []any{slog.String("organization_id", req.Msg.GetOrganizationId()),
+				slog.String("invitation_id", resp.GetInvitation().GetInvitationId()), slog.Any("commit_error", err)}
+			switch settled {
+			case db.CommitOutcomeCommitted:
+				h.Logger.WarnContext(ctx, "invitation_create_commit_recovered", attrs...)
+				return connect.NewResponse(resp), nil
+			case db.CommitOutcomeAborted:
+				// PostgreSQL reported the transaction as aborted, so nothing
+				// was or will be created and a retry is safe.
+				h.Logger.WarnContext(ctx, "invitation_create_commit_aborted", attrs...)
+				return nil, ErrUnavailable("invitation was not created; retry the request")
+			default:
+				// The transaction may still commit later. The secret is not
+				// confirmed, so it is not returned, and the error is not
+				// retryable because a retry could create a second invitation.
+				h.Logger.ErrorContext(ctx, "invitation_create_commit_unknown", attrs...)
+			}
+		}
 		return nil, h.Internal(ctx, "create invitation", err)
 	}
 	return connect.NewResponse(resp), nil
