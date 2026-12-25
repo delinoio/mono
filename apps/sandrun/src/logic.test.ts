@@ -1492,7 +1492,7 @@ describe("runner profile form", () => {
     },
   );
 
-  test("checks the OpenAI queue wait and Claude Code guest OS", () => {
+  test("checks the OpenAI queue wait", () => {
     const codex = {
       ...emptyProfileForm(),
       name: "codex",
@@ -1503,12 +1503,38 @@ describe("runner profile form", () => {
     expect(
       profileErrors(codex, AgentVendor.OPENAI_CODEX).maxQueueWaitMinutes,
     ).toContain("5 minutes");
-    expect(
-      profileErrors(
-        { ...codex, maxQueueWaitMinutes: 5, guestOs: GuestOs.WINDOWS },
-        AgentVendor.CLAUDE_CODE,
-      ).guestOs,
-    ).toBeDefined();
+  });
+
+  test.each([GuestOs.LINUX, GuestOs.MACOS])(
+    "accepts guest OS %s for Claude Code",
+    (guestOs) => {
+      const claude = {
+        ...emptyProfileForm(),
+        name: "claude",
+        workloadKind: WorkloadKind.AGENT_SESSION,
+        agentIntegrationId: "i1",
+        guestOs,
+      };
+      expect(
+        profileErrors(claude, AgentVendor.CLAUDE_CODE).guestOs,
+      ).toBeUndefined();
+    },
+  );
+
+  // The generic Windows rule runs before the vendor allowlist, so Windows is
+  // asserted by its own message and not as a Claude Code vendor error.
+  test("rejects Windows for Claude Code with the generic Windows error", () => {
+    const claude = {
+      ...emptyProfileForm(),
+      name: "claude",
+      workloadKind: WorkloadKind.AGENT_SESSION,
+      agentIntegrationId: "i1",
+      guestOs: GuestOs.WINDOWS,
+    };
+    expect(profileErrors(claude, AgentVendor.CLAUDE_CODE)).toEqual({
+      guestOs:
+        "Windows runner profiles are not supported yet. Select Linux or macOS.",
+    });
   });
 
   test("masks only the changed mutable fields", () => {
