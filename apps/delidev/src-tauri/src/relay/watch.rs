@@ -68,7 +68,12 @@ impl Relay {
                 self.watch().await
             } else {
                 // Pushes need no connection, only a registered device.
-                self.sync().await.map(|_| End::Idle)
+                // A failed endpoint needs another attempt soon.
+                self.sync().await.and_then(|session| {
+                    session
+                        .and_then(|session| session.failure)
+                        .map_or(Ok(End::Idle), Err)
+                })
             };
             if started.elapsed() >= self.0.timing.stable {
                 backoff.reset();
@@ -101,6 +106,7 @@ impl Relay {
 
     /// Opens one stream and handles its messages until it ends.
     async fn watch(&self) -> Result<End, CommandError> {
+        // The next stream tries the failed endpoints again.
         let Some(session) = self.sync().await? else {
             return Ok(End::Idle);
         };

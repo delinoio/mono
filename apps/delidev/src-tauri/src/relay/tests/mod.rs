@@ -150,6 +150,38 @@ fn an_unreachable_relay_blocks_only_new_endpoints() {
 }
 
 #[test]
+fn one_failed_subscription_does_not_stop_the_other_ones() {
+    let relay = RelayFixture::new();
+    let first = sentry(&relay);
+    first.enable(EventSource::Webhook).unwrap();
+    let other = json!({
+        "serviceId": "sentry",
+        "displayName": "Other",
+        "server": { "type": "region", "region": "us" },
+        "credential": { "type": "token", "token": "t" },
+    });
+    let other = first
+        .test
+        .core
+        .connections()
+        .create(serde_json::from_value(other).unwrap())
+        .unwrap();
+    run(first.relay.enable(other.id, EventSource::Webhook)).unwrap();
+    let second = sentry(&relay);
+    second.change(|contents| contents.merge(first.records()));
+
+    relay.fail("SubscribeEndpoint", 429, "resource_exhausted");
+    let session = run(second.relay.sync()).unwrap().unwrap();
+
+    assert_eq!(session.failure, Some(ErrorCode::RelayLimited.into()));
+    assert_eq!(relay.subscription_count(), 3);
+    // The next attempt repeats only the failed one.
+    let session = run(second.relay.sync()).unwrap().unwrap();
+    assert_eq!(session.failure, None);
+    assert_eq!(relay.subscription_count(), 4);
+}
+
+#[test]
 fn another_device_subscribes_to_the_same_endpoint() {
     let relay = RelayFixture::new();
     let first = sentry(&relay);

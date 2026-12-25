@@ -344,6 +344,8 @@ fn find_connection(contents: &Contents, id: Uuid) -> Result<&ConnectionBody, Com
 struct Session {
     client: RelayClient,
     device: RelayDeviceBody,
+    /// Why some endpoints do not agree with the vault yet. The other ones work.
+    failure: Option<CommandError>,
 }
 
 struct Inner {
@@ -517,6 +519,7 @@ impl Relay {
             return Ok(Session {
                 client,
                 device: device.clone(),
+                failure: None,
             });
         }
         let push_token = self.0.tokens.current();
@@ -533,7 +536,11 @@ impl Relay {
             missing: BTreeSet::new(),
         };
         self.save_device(&device).await?;
-        Ok(Session { client, device })
+        Ok(Session {
+            client,
+            device,
+            failure: None,
+        })
     }
 
     /// Runs `work` with the device. When the relay does not know the device any
@@ -603,17 +610,31 @@ impl Relay {
                         .await
                         .map_err(|_| RelayError::Failed)?;
                 }
-                result.map(|()| session)
+                match result {
+                    Ok(()) => {}
+                    Err(error @ (RelayError::Unauthenticated | RelayError::Unreachable)) => {
+                        return Err(error);
+                    }
+                    Err(error) => session.failure = Some(error.into()),
+                }
+                Ok(session)
             })
             .await;
-        log_result(Operation::RelaySync, None, None, started, &result);
+        let logged = match &result {
+            Ok(session) => session.failure.map_or(Ok(()), Err),
+            Err(error) => Err(*error),
+        };
+        log_result(Operation::RelaySync, None, None, started, &logged);
         let session = result?;
         let snapshot = self.snapshot().await?;
         let has_active = snapshot
             .endpoints
             .iter()
             .any(|endpoint| snapshot.state(endpoint) == NotificationState::Active);
-        Ok(has_active.then_some(session))
+        match session.failure {
+            Some(failure) if !has_active => Err(failure),
+            _ => Ok(has_active.then_some(session)),
+        }
     }
 
     /// Changes the device at the relay and in `session`. A failure of one
@@ -621,7 +642,7 @@ impl Relay {
     async fn sync_device(
         &self,
         snapshot: &Snapshot,
-        Session { client, device }: &mut Session,
+        Session { client, device, .. }: &mut Session,
     ) -> Result<(), RelayError> {
         let credential = device.credential.clone();
         let mut failure = None;
@@ -1132,23 +1153,10 @@ impl Relay {
         let _one_at_a_time = self.0.checks.lock().await;
         let started = Instant::now();
         // The relay must not choose what the app reads.
-        let connection = self
-            .read(move |contents, default| {
-                let snapshot = Snapshot::new(contents, default);
-                let is_wanted = snapshot.of_connection(connection_id).any(|endpoint| {
-                    endpoint.event_source == EventSource::CheckRequest
-                        && snapshot.is_wanted(endpoint)
-                });
-                if !is_wanted {
-                    return Err(ErrorCode::NotificationsNotFound.into());
-                }
-                let connection = find_connection(contents, connection_id)?;
-                Ok((connection.service_id, connection.display_name.clone()))
-            })
-            .await;
+        let connection = self.checked_connection(connection_id).await;
         let service_id = connection.as_ref().ok().map(|(service_id, _)| *service_id);
         let result = match connection {
-            Ok((service_id, name)) => self.check_service(connection_id, service_id, name).await,
+            Ok((service_id, _)) => self.check_service(connection_id, service_id).await,
             Err(error) => Err(error),
         };
         log_result(
@@ -1160,13 +1168,33 @@ impl Relay {
         );
     }
 
+    /// Returns the service and the name of a connection that has check requests
+    /// on this device.
+    async fn checked_connection(
+        &self,
+        connection_id: Uuid,
+    ) -> Result<(ServiceId, String), CommandError> {
+        self.read(move |contents, default| {
+            let snapshot = Snapshot::new(contents, default);
+            let is_wanted = snapshot.of_connection(connection_id).any(|endpoint| {
+                endpoint.event_source == EventSource::CheckRequest && snapshot.is_wanted(endpoint)
+            });
+            if !is_wanted {
+                return Err(ErrorCode::NotificationsNotFound.into());
+            }
+            let connection = find_connection(contents, connection_id)?;
+            Ok((connection.service_id, connection.display_name.clone()))
+        })
+        .await
+    }
+
     async fn check_service(
         &self,
         connection_id: Uuid,
         service_id: ServiceId,
-        name: String,
     ) -> Result<(), CommandError> {
         let last = self.0.state.baseline(connection_id);
+        let (_, name) = self.checked_connection(connection_id).await?;
         let checked = check::check(&self.0.core, connection_id, service_id, last).await?;
         let texts = self.0.state.texts();
         let hidden = checked.problems.len().saturating_sub(MAX_PROBLEMS);
