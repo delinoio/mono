@@ -1226,7 +1226,13 @@ describe("createSandbox", () => {
 
   test.each([
     ["a missing idle TTL", { idleTtl: undefined }, "idle_ttl"],
-    ["a missing max TTL", { maxTtl: undefined }, "max_ttl"],
+    ["a null max TTL", { maxTtl: null }, "max_ttl"],
+    ["a zero max TTL", { maxTtl: 0 }, "max_ttl"],
+    [
+      "an idle TTL above 7 days without a max TTL",
+      { idleTtl: 7 * 24 * HOUR + 1, maxTtl: undefined },
+      "idle_ttl",
+    ],
     ["a zero idle TTL", { idleTtl: 0 }, "idle_ttl"],
     ["an idle TTL below one nanosecond", { idleTtl: 1e-7 }, "idle_ttl"],
     [
@@ -1509,6 +1515,18 @@ describe("createSandbox", () => {
     expect(sandbox.sandboxId).toBe(SANDBOX);
     const req = h.api.callsOf("CreateSandbox")[0]!.request as any;
     expect(req.maxTtl.seconds).toBe(604800n);
+  });
+
+  test("sends no max TTL for a sandbox without a maximum lifetime", async () => {
+    const h = setup();
+    h.api.unary(SandboxService, "CreateSandbox", () => ({
+      sandbox: { sandboxId: SANDBOX, state: SandboxState.CREATING },
+    }));
+    const { maxTtl: _maxTtl, ...input } = validCreate;
+    await h.client.createSandbox({ ...input, idleTtl: 7 * 24 * HOUR });
+    const req = h.api.callsOf("CreateSandbox")[0]!.request as any;
+    expect(req.maxTtl).toBeUndefined();
+    expect(req.idleTtl.seconds).toBe(604800n);
   });
 
   test.each([

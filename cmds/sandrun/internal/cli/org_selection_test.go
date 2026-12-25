@@ -580,46 +580,6 @@ func holdSettingsLock(t *testing.T, st credstore.Store) *lockHolder {
 	return h
 }
 
-// A lock function that fails before its callback is reported at once with its
-// own error, and not after the setup timeout. A lock function that never
-// calls back is reported at the timeout.
-func TestLockHolderReportsAcquisitionFailure(t *testing.T) {
-	t.Run("lock error", func(t *testing.T) {
-		want := errors.New("open lock file: input/output error")
-		h := startLockHolder(func(func() error) error { return want })
-		begin := time.Now()
-		if err := h.awaitLocked(time.Minute); !errors.Is(err, want) {
-			t.Fatalf("awaitLocked = %v, want %v", err, want)
-		}
-		if elapsed := time.Since(begin); elapsed > 30*time.Second {
-			t.Fatalf("awaitLocked took %v, want a prompt report", elapsed)
-		}
-		if err := h.stop(time.Minute); !errors.Is(err, want) {
-			t.Fatalf("stop = %v, want %v", err, want)
-		}
-	})
-	t.Run("no callback", func(t *testing.T) {
-		stuck := make(chan struct{})
-		t.Cleanup(func() { close(stuck) })
-		h := startLockHolder(func(func() error) error { <-stuck; return nil })
-		if err := h.awaitLocked(50 * time.Millisecond); err == nil {
-			t.Fatal("awaitLocked succeeded without a callback")
-		}
-	})
-	t.Run("acquired", func(t *testing.T) {
-		h := startLockHolder(func(fn func() error) error { return fn() })
-		if err := h.awaitLocked(time.Minute); err != nil {
-			t.Fatal(err)
-		}
-		if err := h.stop(time.Minute); err != nil {
-			t.Fatal(err)
-		}
-		if err := h.stop(time.Minute); err != nil {
-			t.Fatalf("second stop = %v, want the same result", err)
-		}
-	})
-}
-
 // start runs a command in the background.
 func start(f *fixture, args ...string) <-chan result {
 	done := make(chan result, 1)

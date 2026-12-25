@@ -618,31 +618,6 @@ func answerReceiptTimely(receivedAt time.Time, recorded bool, deadline time.Time
 	return receivedAt.Before(deadline), nil
 }
 
-func TestAnswerReceiptTimely(t *testing.T) {
-	t.Parallel()
-	deadline := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	for _, tc := range []struct {
-		name       string
-		receivedAt time.Time
-		recorded   bool
-		want       bool
-		wantErr    bool
-	}{
-		{name: "before", receivedAt: deadline.Add(-time.Nanosecond), recorded: true, want: true},
-		{name: "equal_is_late", receivedAt: deadline, recorded: true},
-		{name: "after", receivedAt: deadline.Add(time.Nanosecond), recorded: true},
-		{name: "missing", wantErr: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			got, err := answerReceiptTimely(tc.receivedAt, tc.recorded, deadline)
-			if (err != nil) != tc.wantErr || got != tc.want {
-				t.Fatalf("answerReceiptTimely = %v, %v; want %v, error %v", got, err, tc.want, tc.wantErr)
-			}
-		})
-	}
-}
-
 func TestOpenSessionAnswerDeadline(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

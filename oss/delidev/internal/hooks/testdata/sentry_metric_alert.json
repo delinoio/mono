@@ -1,0 +1,26 @@
+{
+  "action": "resolved",
+  "actor": {
+    "id": "sentry",
+    "name": "Sentry",
+    "type": "application"
+  },
+  "data": {
+    "description_text": "1000 events in the last 10 minutes\nFilter: level:error",
+    "description_title": "Resolved: Too many errors",
+    "metric_alert": {
+      "alert_rule": {
+        "id": "7",
+        "name": "Too many errors"
+      },
+      "id": "4",
+      "identifier": "1",
+      "organization_id": "5",
+      "title": "Sacred Marmot"
+    },
+    "web_url": "https://sentry.io/organizations/baz/alerts/1/"
+  },
+  "installation": {
+    "uuid": "a8e5d37a-696c-4c54-adb5-b3f28d64c7de"
+  }
+}

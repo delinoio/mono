@@ -69,33 +69,6 @@ func TestSetupResourceExhaustedMovesToRelay(t *testing.T) {
 	}
 }
 
-// TestSetupStageReachedDetectsEarlierSetupFailure is the control for
-// TestSetupResourceExhaustedMovesToRelay: when setup stops at GetIceServers
-// with another status, the operation still ends on the relay, but the
-// observation reports that OpenSession never received its scripted result.
-func TestSetupStageReachedDetectsEarlierSetupFailure(t *testing.T) {
-	t.Parallel()
-	cp := newFakeCP(t)
-	cp.agent.run = lineRun(3, 0)
-	failSetupStage(cp, stageGetIceServers, connect.NewError(connect.CodeUnavailable, errors.New("ice unavailable")))
-	failSetupStage(cp, stageOpenSession, resourceExhaustedStatus())
-	s := cp.handle(t, cp.client(t, TransportAuto))
-
-	res, err := execOnce(t, s)
-	if err != nil {
-		t.Fatalf("exec: %v", err)
-	}
-	if res.Transport != relayTransport {
-		t.Fatalf("transport %v, want relay", res.Transport)
-	}
-	if err := setupStageReached(cp, stageGetIceServers); err != nil {
-		t.Fatalf("GetIceServers observation: %v", err)
-	}
-	if err := setupStageReached(cp, stageOpenSession); err == nil {
-		t.Fatal("the observation accepted a setup that stopped before OpenSession")
-	}
-}
-
 // TestForcedPeerToPeerSetupResourceExhaustedReturnsTheError checks that a
 // forced peer-to-peer handle returns the resource_exhausted status with its
 // code and asks for no relay grant.

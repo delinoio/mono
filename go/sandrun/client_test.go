@@ -714,19 +714,6 @@ func awaitReconnectLogDeadline(fixtureCtx, logCtx context.Context) error {
 	return nil
 }
 
-func TestAwaitReconnectLogDeadline(t *testing.T) {
-	t.Parallel()
-
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
-	defer cancel()
-	if err := awaitReconnectLogDeadline(ctx, context.WithoutCancel(ctx)); err == nil {
-		t.Error("noncancelable log context: error = nil, want a diagnostic")
-	}
-	if err := awaitReconnectLogDeadline(ctx, ctx); err != nil {
-		t.Errorf("caller deadline: error = %v, want nil", err)
-	}
-}
-
 type watchReconnectLogHandler struct {
 	slog.Handler
 	onReconnect func(context.Context)

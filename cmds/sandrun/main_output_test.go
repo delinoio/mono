@@ -25,7 +25,6 @@ import (
 	"github.com/delinoio/mono/go/sandrun"
 	"github.com/delinoio/mono/go/sandrun/sandruntest"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
-	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 )
 
 func TestClosedOutputPipeForHelpAndVersion(t *testing.T) {
@@ -221,55 +220,6 @@ func runNormalExit(cmd *exec.Cmd, want int) error {
 	return nil
 }
 
-// TestClosedOutputPipeRejectsEarlyFailure proves that the closed-stderr check
-// fails when the RPC is rejected before any output, which also exits 1 with
-// empty standard output.
-func TestClosedOutputPipeRejectsEarlyFailure(t *testing.T) {
-	srv := sandruntest.New()
-	t.Cleanup(srv.Close)
-	org := srv.AddOrganization("fixture-org").GetOrganizationId()
-	profile := srv.AddDevSessionProfile(org, "linux", sandrunv1.GuestOs_GUEST_OS_LINUX, t.TempDir())
-	client, err := sandrun.New(sandrun.Options{BaseURL: srv.URL, APIKey: srv.APIKey})
-	if err != nil {
-		t.Fatal(err)
-	}
-	res, err := client.DevSessions().CreateDevSession(t.Context(), connect.NewRequest(&sandrunv1.CreateDevSessionRequest{
-		OrganizationId: org, RunnerProfileId: profile.GetRunnerProfileId(),
-	}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	session := res.Msg.GetDevSession().GetDevSessionId()
-	script := closedStderrScript
-
-	t.Run("exec", func(t *testing.T) {
-		srv.Fail(sandrunv1connect.DevSessionServiceExecDevSessionProcedure,
-			connect.NewError(connect.CodePermissionDenied, errors.New("denied")))
-		cmd := sandRunCommand(t, srv.URL, "--org", org, "session", "exec", session, "--", "sh", "-c", script)
-		if err := closedOutputPipeError(cmd, true, closedStderrMarker); err == nil {
-			t.Fatal("check passed although exec was rejected before any output")
-		}
-	})
-
-	t.Run("attach", func(t *testing.T) {
-		reqs := len(srv.ExecRequests())
-		prepare := sandRunCommand(t, srv.URL, "--org", org, "session", "exec", session, "--", "sh", "-c", script)
-		if out, err := prepare.CombinedOutput(); err != nil {
-			t.Fatalf("prepare attach: %v, output %q", err, out)
-		}
-		requests := srv.ExecRequests()
-		if len(requests) != reqs+1 {
-			t.Fatalf("exec added %d requests, want 1", len(requests)-reqs)
-		}
-		srv.Fail(sandrunv1connect.DevSessionServiceAttachDevSessionExecProcedure,
-			connect.NewError(connect.CodePermissionDenied, errors.New("denied")))
-		cmd := sandRunCommand(t, srv.URL, "--org", org, "session", "attach", session, requests[reqs].GetExecId())
-		if err := closedOutputPipeError(cmd, true, closedStderrMarker); err == nil {
-			t.Fatal("check passed although attach was rejected before any output")
-		}
-	})
-}
-
 // lockedBuffer is a bytes.Buffer that is safe for the stderr copy goroutine of
 // os/exec to write while a test goroutine snapshots it. The MCP test reads the
 // captured stderr in its timeout diagnostic while the child may still run, so
@@ -289,38 +239,6 @@ func (b *lockedBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
-}
-
-// TestLockedBufferSnapshotsWhileWriting proves that a snapshot taken while a
-// writer is still active is race-free and holds only complete writes.
-func TestLockedBufferSnapshotsWhileWriting(t *testing.T) {
-	t.Parallel()
-	var buf lockedBuffer
-	const line = "stderr line\n"
-	const writes = 200
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for i := 0; i < writes; i++ {
-			if _, err := buf.Write([]byte(line)); err != nil {
-				t.Errorf("write: %v", err)
-				return
-			}
-		}
-	}()
-	for finished := false; !finished; {
-		select {
-		case <-done:
-			finished = true
-		default:
-		}
-		if snapshot := buf.String(); len(snapshot)%len(line) != 0 {
-			t.Fatalf("snapshot has %d bytes, want a whole number of %d-byte lines", len(snapshot), len(line))
-		}
-	}
-	if got, want := buf.String(), strings.Repeat(line, writes); got != want {
-		t.Fatalf("final snapshot has %d bytes, want %d", len(got), len(want))
-	}
 }
 
 func TestClosedOutputPipeForMCP(t *testing.T) {

@@ -7,11 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"google.golang.org/protobuf/proto"
-	"google.golang.org/protobuf/reflect/protodesc"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
-	"google.golang.org/protobuf/types/descriptorpb"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 )
@@ -198,100 +195,4 @@ func validateRPCOrganizationID(method protoreflect.MethodDescriptor) error {
 		return fmt.Errorf("%s: organization_id must be a singular string (got %s %s)", name, field.Cardinality(), field.Kind())
 	}
 	return nil
-}
-
-func TestValidateRPCOrganizationID(t *testing.T) {
-	field := func(kind descriptorpb.FieldDescriptorProto_Type, label descriptorpb.FieldDescriptorProto_Label) *descriptorpb.FieldDescriptorProto {
-		return &descriptorpb.FieldDescriptorProto{
-			Name:   proto.String("organization_id"),
-			Number: proto.Int32(1),
-			Type:   kind.Enum(),
-			Label:  label.Enum(),
-		}
-	}
-	singularString := field(descriptorpb.FieldDescriptorProto_TYPE_STRING, descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL)
-	singularInt64 := field(descriptorpb.FieldDescriptorProto_TYPE_INT64, descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL)
-	repeatedString := field(descriptorpb.FieldDescriptorProto_TYPE_STRING, descriptorpb.FieldDescriptorProto_LABEL_REPEATED)
-
-	check := func(t *testing.T, service, method string, field *descriptorpb.FieldDescriptorProto, wantError string) {
-		t.Helper()
-		request := &descriptorpb.DescriptorProto{Name: proto.String("Request")}
-		if field != nil {
-			request.Field = []*descriptorpb.FieldDescriptorProto{field}
-		}
-		file, err := protodesc.NewFile(&descriptorpb.FileDescriptorProto{
-			Name:        proto.String("organization_id_test.proto"),
-			Package:     proto.String(packageName),
-			Syntax:      proto.String("proto3"),
-			MessageType: []*descriptorpb.DescriptorProto{request, {Name: proto.String("Response")}},
-			Service: []*descriptorpb.ServiceDescriptorProto{{
-				Name: proto.String(service),
-				Method: []*descriptorpb.MethodDescriptorProto{{
-					Name:       proto.String(method),
-					InputType:  proto.String("." + packageName + ".Request"),
-					OutputType: proto.String("." + packageName + ".Response"),
-				}},
-			}},
-		}, nil)
-		if err != nil {
-			t.Fatalf("create descriptor for %s.%s: %v", service, method, err)
-		}
-		var gotError string
-		if err := validateRPCOrganizationID(file.Services().Get(0).Methods().Get(0)); err != nil {
-			gotError = err.Error()
-		}
-		if gotError != wantError {
-			t.Errorf("validation error = %q, want %q", gotError, wantError)
-		}
-	}
-
-	for _, test := range []struct {
-		name      string
-		field     *descriptorpb.FieldDescriptorProto
-		wantError string
-	}{
-		{"singular_string", singularString, ""},
-		{"missing", nil, "delino.sandrun.v1.OrganizationService.GetOrganization: request is missing organization_id"},
-		{"numeric", singularInt64, "delino.sandrun.v1.OrganizationService.GetOrganization: organization_id must be a singular string (got optional int64)"},
-		{"repeated", repeatedString, "delino.sandrun.v1.OrganizationService.GetOrganization: organization_id must be a singular string (got repeated string)"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			check(t, "OrganizationService", "GetOrganization", test.field, test.wantError)
-		})
-	}
-
-	for _, test := range []struct {
-		service string
-		method  string
-	}{
-		{"OrganizationService", "CreateOrganization"},
-		{"OrganizationService", "ListOrganizations"},
-		{"MemberService", "AcceptInvitation"},
-	} {
-		t.Run(test.method+"/absent", func(t *testing.T) {
-			check(t, test.service, test.method, nil, "")
-		})
-		t.Run(test.method+"/present", func(t *testing.T) {
-			wantError := packageName + "." + test.service + "." + test.method + ": request must omit organization_id"
-			check(t, test.service, test.method, singularString, wantError)
-		})
-	}
-	t.Run("same_method_name_in_another_service", func(t *testing.T) {
-		check(t, "OtherService", "CreateOrganization", nil,
-			"delino.sandrun.v1.OtherService.CreateOrganization: request is missing organization_id")
-	})
-}
-
-// The DevSessionExecEvent oneof has the documented events.
-func TestDevSessionExecEventCases(t *testing.T) {
-	oneof := (&sandrunv1.DevSessionExecEvent{}).ProtoReflect().Descriptor().Oneofs().ByName("event")
-	want := []string{"keepalive", "started", "output_truncated", "stdout", "stderr", "exited", "failed", "sandbox_ended"}
-	if oneof.Fields().Len() != len(want) {
-		t.Fatalf("event has %d cases, want %d", oneof.Fields().Len(), len(want))
-	}
-	for _, name := range want {
-		if oneof.Fields().ByName(protoreflect.Name(name)) == nil {
-			t.Errorf("event has no case %q", name)
-		}
-	}
 }

@@ -14,7 +14,7 @@ import (
 // the output pipe cannot block the listing past psWaitDelay, and that the
 // incomplete listing is an error.
 func TestListProcessesBoundsOutputWait(t *testing.T) { //nolint:paralleltest // Not parallel: t.Setenv changes PATH.
-	installPSFixture(t, pipeHoldingPSScript)
+	installPSFixture(t, pipeHoldingPSScript(t))
 	t.Setenv("PSFIXTURE_OUTPUT", "1 0 1")
 	start := time.Now()
 	procs, err := listProcesses(context.Background())

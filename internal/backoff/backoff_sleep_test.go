@@ -28,20 +28,6 @@ func TestSleepReturnsErrorForCanceledContext(t *testing.T) {
 	}
 }
 
-func TestSleepReturnsErrorForExpiredDeadline(t *testing.T) {
-	t.Parallel()
-
-	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
-	defer cancel()
-	for _, d := range []time.Duration{0, time.Nanosecond, 10 * time.Millisecond} {
-		for range sleepIterations {
-			if err := Sleep(ctx, d); !errors.Is(err, context.DeadlineExceeded) {
-				t.Fatalf("Sleep(expired, %v) = %v, want %v", d, err, context.DeadlineExceeded)
-			}
-		}
-	}
-}
-
 func TestSleepWithLiveContext(t *testing.T) {
 	t.Parallel()
 

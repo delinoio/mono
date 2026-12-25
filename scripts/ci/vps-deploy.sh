@@ -491,7 +491,7 @@ main() {
     # restore that container, because it is the one the route still serves.
     local routed_stopped=""
     if (( ${#old[@]} > ${#running[@]} )); then
-      if routed_stopped="$(resolve_routed_container "$proxy" "$network" "$service" "${hostnames%%,*}" "${old[@]}")"; then
+      if routed_stopped="$(resolve_routed_container "$proxy" "$network" "$service" "$hostnames" "${old[@]}")"; then
         for running_id in "${running[@]}"; do
           if [[ "$running_id" == "$routed_stopped" ]]; then routed_stopped=""; fi
         done
@@ -913,11 +913,15 @@ ownsand_unlink_preflight() {
 }
 
 # Prints the ID, from the listed IDs, of the container that the live Caddy
-# route of `hostname` names. It prints nothing when no route serves the
-# hostname. It fails when the route, the container or its service label cannot
-# be verified. Arguments: proxy, network, service, hostname, IDs.
+# route of the deployment names. The route is the one site whose host matcher
+# lists any of the comma-separated host names, so a retry that changes the
+# primary host name and keeps the old one as an alias still finds the route
+# that the earlier deployment installed. It prints nothing when no route serves
+# any of the host names. It fails when more than one route serves them, or when
+# the route, the container or its service label cannot be verified. Arguments:
+# proxy, network, service, host names, IDs.
 resolve_routed_container() {
-  local proxy="$1" network="$2" service="$3" hostname="$4"
+  local proxy="$1" network="$2" service="$3" hostnames="$4"
   shift 4
   local live
   live="$(proxy_admin "$proxy" no --fail)" || return 1
@@ -927,13 +931,14 @@ resolve_routed_container() {
 import json
 import sys
 
-network, service, hostname, *ids = sys.argv[1:]
+network, service, hostnames, *ids = sys.argv[1:]
 live, inspected = sys.stdin.read().split("\0")
 try:
     routes = []
     for server in json.loads(live)["apps"]["http"]["servers"].values():
         routes.extend(server.get("routes", []))
-    sites = [route for route in routes if hostname in route["match"][0]["host"]]
+    wanted = set(hostnames.split(","))
+    sites = [route for route in routes if wanted & set(route["match"][0]["host"])]
     if not sites:
         sys.exit(0)
     [site] = sites
@@ -955,7 +960,7 @@ try:
 except (KeyError, TypeError, ValueError, AttributeError, IndexError):
     sys.exit(1)
 print(selected)
-' "$network" "$service" "$hostname" "$@"
+' "$network" "$service" "$hostnames" "$@"
 }
 
 # Starts the previous containers again after a failed replacement of a

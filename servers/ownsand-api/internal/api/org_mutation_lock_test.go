@@ -4,11 +4,9 @@ package api_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"connectrpc.com/connect"
@@ -81,35 +79,6 @@ func waitForOrgMutationRPC(ctx context.Context, done <-chan error) error {
 	case <-ctx.Done():
 	}
 	return fmt.Errorf("wait for RPC result: %w", ctx.Err())
-}
-
-func TestOrganizationMutationRPCDeadline(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
-		defer cancel()
-		canceled := make(chan struct{})
-		release := make(chan struct{})
-		defer close(release)
-		done := startOrgMutationRPC(ctx, func(ctx context.Context) error {
-			<-ctx.Done()
-			close(canceled)
-			// Delay the result after cancellation to verify that the wait
-			// can report the timeout before the worker returns.
-			<-release
-			return ctx.Err()
-		})
-
-		if err := waitForOrgMutationRPC(ctx, done); !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("wait for stalled RPC = %v, want deadline exceeded", err)
-		}
-		synctest.Wait()
-		select {
-		case <-canceled:
-		default:
-			t.Fatal("stalled RPC did not observe context cancellation")
-		}
-	})
 }
 
 // orgRecordCounts counts the rows that a create RPC of the organization

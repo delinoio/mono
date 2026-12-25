@@ -77,10 +77,11 @@ message Sandbox {
   // Labels never contain secrets. Components never log them.
   map<string, string> labels = 14;
   google.protobuf.Duration idle_ttl = 15;
+  // Absent when the sandbox has no maximum lifetime.
   google.protobuf.Duration max_ttl = 16;
   // The idle deadline that the agent last reported.
   google.protobuf.Timestamp idle_deadline = 17;
-  // create_time plus max_ttl.
+  // create_time plus max_ttl. Absent when max_ttl is absent.
   google.protobuf.Timestamp max_deadline = 18;
   SandboxRestorePath restore_path = 19;
   Principal created_by = 20;
@@ -95,9 +96,11 @@ message CreateSandboxRequest {
   string idempotency_key = 2;
   SandboxSource source = 3;
   Resources resources = 4;
-  // Required. Greater than zero and not greater than max_ttl.
+  // Required. Greater than zero and not greater than max_ttl, or at most 7
+  // days when max_ttl is absent.
   google.protobuf.Duration idle_ttl = 5;
-  // Required. Greater than zero and at most 7 days.
+  // Optional. Greater than zero and at most 7 days when present. Absent means
+  // that the sandbox has no maximum lifetime.
   google.protobuf.Duration max_ttl = 6;
   Placement placement = 7;
   // Absent means NETWORK_MODE_OUTBOUND.

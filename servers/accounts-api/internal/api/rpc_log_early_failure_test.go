@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
-	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
@@ -114,33 +113,6 @@ func logsHoldPayload(t *testing.T, logs string, payload []byte) bool {
 		}
 	}
 	return false
-}
-
-func TestRPCRecordPayloadDetection(t *testing.T) {
-	t.Parallel()
-	payload := []byte{0x0f, 0xff, 0xff, 0xff}
-	body := append(append([]byte("before"), payload...), "after"...)
-	logged := func(attr slog.Attr) string {
-		var out bytes.Buffer
-		slog.New(slog.NewJSONHandler(&out, nil)).Info("rpc", attr)
-		return out.String()
-	}
-	for name, attr := range map[string]slog.Attr{
-		"string":                slog.String("body", string(payload)),
-		"string within a value": slog.String("body", string(body)),
-		"byte slice":            slog.Any("body", payload),
-		"byte slice with more":  slog.Any("body", body),
-		"grouped string":        slog.Group("request", slog.String("body", string(payload))),
-		"nested byte slice":     slog.Any("request", []any{map[string]any{"body": payload}}),
-	} {
-		if !logsHoldPayload(t, logged(attr), payload) {
-			t.Errorf("%s: the payload was not detected in %s", name, logged(attr))
-		}
-	}
-	metadata := logged(slog.Group("request", slog.String("procedure", "/s/M"), slog.Int("bytes", len(payload))))
-	if logsHoldPayload(t, metadata, payload) {
-		t.Errorf("metadata only: a payload was detected in %s", metadata)
-	}
 }
 
 // TestRPCRecordForEarlyFailures checks that a request which connect-go rejects

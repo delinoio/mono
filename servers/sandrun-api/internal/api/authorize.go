@@ -38,9 +38,7 @@ func principal(ctx context.Context) (auth.Principal, error) {
 	return p, nil
 }
 
-// RequireUser returns the principal of an RPC without organization_id
-// (CreateOrganization, ListOrganizations, AcceptInvitation), which accepts
-// only Logto users.
+// RequireUser restricts CreateOrganization and AcceptInvitation to direct users.
 func (s *Service) RequireUser(ctx context.Context) (auth.Principal, error) {
 	p, err := principal(ctx)
 	if err != nil {
@@ -79,7 +77,7 @@ func (s *Service) Authorize(ctx context.Context, q db.Querier, orgID string, act
 	SetRPCOrganization(ctx, orgID)
 	c := Caller{Principal: p, UserID: p.UserID, OrganizationID: orgID}
 	switch p.Kind {
-	case auth.PrincipalUser:
+	case auth.PrincipalUser, auth.PrincipalDelegated:
 	case auth.PrincipalAPIKey:
 		if p.OrganizationID != orgID {
 			return c, ErrNotFound("organization")

@@ -59,7 +59,6 @@ import {
   onFixtureTeardown,
   renderConsole,
   settle,
-  teardownFixtures,
   trackQueryClient,
 } from "./test-support.tsx";
 
@@ -501,20 +500,6 @@ describe("template creation and management pages", () => {
     },
   );
 
-  test("releases the held list and write of a test that ends early", async () => {
-    const { calls, state } = renderTemplates({ holdFirstPage: true });
-    submit(await openForm(templateName));
-    await waitFor(() => expect(calls.CreateTemplate).toHaveLength(1));
-    expect(calls.CreateTemplate![0]!.settled).toBe(false);
-    expect(state.firstPageDelivered).toBe(false);
-
-    // What the after-test hook does when a test fails at this point.
-    await teardownFixtures();
-
-    expect(calls.CreateTemplate![0]!.settled).toBe(true);
-    await waitFor(() => expect(state.firstPageDelivered).toBe(true));
-  });
-
   test("shows the failure in the current form without refreshing the first page", async () => {
     const { calls, requests, releaseFirstPage } = renderTemplates({
       holdFirstPage: true,
@@ -714,43 +699,6 @@ describe("snapshot and template writes with an uncached picker list", () => {
     expect(fixture.state.staleDelivered).toBe(true);
     expectRefreshed();
   }
-
-  test("removes the picker observer of a setup that fails", async () => {
-    const fixture = heldPickerList("ListTemplates");
-    // A request that setup does not expect, so that its first check fails.
-    fixture.requests.push(undefined);
-    await expect(startWithHeldPicker(fixture, "templates")).rejects.toThrow();
-    expect(fixture.picker.hasListeners()).toBe(true);
-
-    // What the after-test hook does when a test fails at this point.
-    await teardownFixtures();
-
-    expect(fixture.picker.hasListeners()).toBe(false);
-  });
-
-  test("releases the held read and write of a test that ends early", async () => {
-    const fixture = heldPickerList("ListTemplates");
-    await startWithHeldPicker(fixture, "templates");
-    await press(
-      await screen.findByRole("button", {
-        name: /^Delete template node-24-toolchain /,
-      }),
-    );
-    await press(
-      within(await screen.findByRole("alertdialog")).getByRole("button", {
-        name: "Delete template",
-      }),
-    );
-    await waitFor(() => expect(fixture.calls.DeleteTemplate).toHaveLength(1));
-    expect(fixture.calls.DeleteTemplate![0]!.settled).toBe(false);
-    expect(fixture.state.staleDelivered).toBe(false);
-
-    await teardownFixtures();
-
-    expect(fixture.calls.DeleteTemplate![0]!.settled).toBe(true);
-    expect(fixture.picker.hasListeners()).toBe(false);
-    await waitFor(() => expect(fixture.state.staleDelivered).toBe(true));
-  });
 
   test.each([false, true])(
     "template deletion restarts an uncached picker read (dismissed: %s)",

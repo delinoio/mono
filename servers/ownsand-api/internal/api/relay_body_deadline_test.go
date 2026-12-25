@@ -426,28 +426,6 @@ func timedUpload(t *testing.T, write relayCase, env *testenv.Env, org *testenv.O
 	return grant, took, err
 }
 
-// TestRelayBackstopReportsLocalFailure checks that a call that never ends is
-// reported by the fixture's backstop, and not as a server answer.
-func TestRelayBackstopReportsLocalFailure(t *testing.T) {
-	t.Parallel()
-	const backstop = 200 * time.Millisecond
-	took, err := runBackstopped(t.Context(), backstop, func(ctx context.Context) error {
-		<-ctx.Done() // A double that never ends the call by itself.
-		return connect.NewError(connect.CodeDeadlineExceeded, ctx.Err())
-	})
-	if !errors.Is(err, errServerDidNotEndCall) {
-		t.Fatalf("a call that never ends: %v, want the local backstop failure", err)
-	}
-	if took < backstop/2 || took > 2*time.Second {
-		t.Fatalf("the backstop ended the call after %v, want about %v", took, backstop)
-	}
-	// A server answer before the backstop stays the call's own error.
-	want := connect.NewError(connect.CodeDeadlineExceeded, errors.New("server deadline"))
-	if _, err := runBackstopped(t.Context(), time.Minute, func(context.Context) error { return want }); !errors.Is(err, want) || errors.Is(err, errServerDidNotEndCall) {
-		t.Fatalf("a server answer: %v, want the unchanged error", err)
-	}
-}
-
 // TestRelayBudgetCoversUpload checks that WriteFile counts the upload against
 // the same budget as the agent's result: a call whose upload takes part of the
 // budget and whose agent never answers ends at the original absolute

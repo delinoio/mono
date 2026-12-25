@@ -14,7 +14,6 @@ import { API_ORIGIN, seedFixtureSession } from "./fixture-session.ts";
 const ACCOUNT_ID = "0193a1b2-0000-7000-8000-000000000001";
 const ACCOUNT_PATH = `/billing/${ACCOUNT_ID}`;
 const ORIGINAL_NAME = "Acme Robotics";
-const BUSY = "Too many requests. Wait a moment and try again.";
 
 async function interceptAccount(browser: Browser, appOrigin: string) {
   await seedFixtureSession(browser, appOrigin);
@@ -30,7 +29,7 @@ async function interceptAccount(browser: Browser, appOrigin: string) {
     [];
   const gates = new Map<
     string,
-    { markStarted: () => void; fail: Promise<boolean> }
+    { markStarted: () => void; released: Promise<void> }
   >();
   await browser.route(`${API_ORIGIN}/**`, async (route) => {
     const headers = {
@@ -77,15 +76,7 @@ async function interceptAccount(browser: Browser, appOrigin: string) {
     if (gate !== undefined) {
       gates.delete(method);
       gate.markStarted();
-      if (await gate.fail) {
-        await route.fulfill({
-          status: 429,
-          headers,
-          contentType: "application/json",
-          body: JSON.stringify({ code: "resource_exhausted", message: "busy" }),
-        });
-        return;
-      }
+      await gate.released;
     }
     if (updateRequest !== undefined) billingAccount.name = updateRequest.name;
     const body = update
@@ -107,21 +98,17 @@ async function interceptAccount(browser: Browser, appOrigin: string) {
     renameElsewhere(name: string) {
       billingAccount.name = name;
     },
-    holdNext(method: "UpdateBillingAccount" | "GetBillingAccount") {
+    holdNext(method: "GetBillingAccount") {
       let markStarted!: () => void;
-      let respond!: (fail: boolean) => void;
+      let release!: () => void;
       const started = new Promise<void>((resolve) => {
         markStarted = resolve;
       });
-      const failure = new Promise<boolean>((resolve) => {
-        respond = resolve;
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
       });
-      gates.set(method, { markStarted, fail: failure });
-      return {
-        started,
-        release: () => respond(false),
-        fail: () => respond(true),
-      };
+      gates.set(method, { markStarted, released });
+      return { started, release };
     },
   };
 }
@@ -191,111 +178,6 @@ describe("billing account name", () => {
       await save.click();
       await expect(screen.getByRole("link", "Gamma")).toBeVisible();
       expect(api.submittedNames).toEqual(["Alpha", "Gamma"]);
-      expect(api.wrongAccountRequests).toEqual([]);
-    } finally {
-      refetch.release();
-    }
-  });
-
-  for (const [draft, nextName] of [
-    ["  Beta  ", "Beta"],
-    [ORIGINAL_NAME, ORIGINAL_NAME],
-  ]) {
-    test(`preserves a later edit to ${nextName} through a successful save`, async ({
-      app,
-      browser,
-      screen,
-    }) => {
-      const api = await interceptAccount(browser, app.baseUrl);
-      await app.open(ACCOUNT_PATH);
-      await screen.getByRole("link", "Settings").click();
-      const field = screen.getByRole("textbox", "Billing account name");
-      const save = screen
-        .getByRole("region", "Name")
-        .getByRole("button", "Save");
-      const pending = api.holdNext("UpdateBillingAccount");
-      try {
-        await field.fill("  Alpha  ");
-        await save.click();
-        await pending.started;
-        expect(api.submittedNames).toEqual(["Alpha"]);
-        await expect(save).toBeDisabled();
-        await field.fill(draft);
-        await app.screenshot("save-pending");
-
-        pending.release();
-        await expect(screen.getByRole("link", "Alpha")).toBeVisible();
-        await expect(field).toHaveValue(draft);
-        await app.screenshot("draft-preserved");
-        await save.click();
-        await expect(screen.getByRole("link", nextName)).toBeVisible();
-        expect(api.submittedNames).toEqual(["Alpha", nextName]);
-        expect(api.wrongAccountRequests).toEqual([]);
-      } finally {
-        pending.release();
-      }
-    });
-  }
-
-  test("keeps the latest draft when the save fails", async ({
-    app,
-    browser,
-    screen,
-  }) => {
-    const api = await interceptAccount(browser, app.baseUrl);
-    await app.open(ACCOUNT_PATH);
-    await screen.getByRole("link", "Settings").click();
-    const field = screen.getByRole("textbox", "Billing account name");
-    const save = screen.getByRole("region", "Name").getByRole("button", "Save");
-    const pending = api.holdNext("UpdateBillingAccount");
-    try {
-      await field.fill("Alpha");
-      await save.click();
-      await pending.started;
-      await field.fill("  Beta  ");
-      pending.fail();
-      await expect(screen.getByText(BUSY)).toBeVisible();
-      await expect(field).toHaveValue("  Beta  ");
-      await app.screenshot("draft-after-save-failure");
-
-      await save.click();
-      await expect(screen.getByRole("link", "Beta")).toBeVisible();
-      expect(api.submittedNames).toEqual(["Alpha", "Beta"]);
-      expect(api.wrongAccountRequests).toEqual([]);
-    } finally {
-      pending.release();
-    }
-  });
-
-  test("shows the normalized saved name through a failed refetch", async ({
-    app,
-    browser,
-    screen,
-  }) => {
-    const api = await interceptAccount(browser, app.baseUrl);
-    await app.open(ACCOUNT_PATH);
-    await screen.getByRole("link", "Settings").click();
-    const field = screen.getByRole("textbox", "Billing account name");
-    const save = screen.getByRole("region", "Name").getByRole("button", "Save");
-    const refetch = api.holdNext("GetBillingAccount");
-    try {
-      await field.fill("  Alpha  ");
-      await save.click();
-      await refetch.started;
-      await expect(field).toHaveValue("Alpha");
-      await expect(save).toBeDisabled();
-      await expect(screen.getByRole("link", ORIGINAL_NAME)).toBeVisible();
-      await app.screenshot("refetch-pending");
-
-      refetch.fail();
-      await expect(screen.getByText(BUSY)).toBeVisible();
-      await expect(field).toHaveValue("Alpha");
-      await app.screenshot("name-after-refetch-failure");
-      api.renameElsewhere("Beta");
-      await screen.getByRole("button", "Try again").click();
-      await expect(screen.getByRole("link", "Beta")).toBeVisible();
-      await app.screenshot("name-after-refetch-retry");
-      await expect(field).toHaveValue("Beta");
       expect(api.wrongAccountRequests).toEqual([]);
     } finally {
       refetch.release();

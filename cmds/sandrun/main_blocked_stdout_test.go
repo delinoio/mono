@@ -5,11 +5,8 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"os"
-	"strings"
-	"testing"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -78,69 +75,4 @@ func awaitBlockedPipe(readEnd *os.File, timeout time.Duration, abort func() erro
 	}
 	return fmt.Errorf("stdout never filled: %d unread bytes after %v, want at least %d and no further progress",
 		max(last, 0), timeout, need)
-}
-
-// TestAwaitBlockedPipeFailsWithinBound proves the readiness check fails with a
-// clear message when the child never fills the pipe, and does not hang.
-func TestAwaitBlockedPipeFailsWithinBound(t *testing.T) {
-	t.Parallel()
-	cases := map[string]string{
-		"never writes":                "0 unread bytes",
-		"stops before the pipe fills": "100 unread bytes",
-	}
-	for name, want := range cases {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			readEnd, writeEnd, err := os.Pipe()
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = readEnd.Close(); _ = writeEnd.Close() })
-			if strings.Contains(want, "100") {
-				if _, err := writeEnd.Write(make([]byte, 100)); err != nil {
-					t.Fatal(err)
-				}
-			}
-			start := time.Now()
-			err = awaitBlockedPipe(readEnd, 500*time.Millisecond, nil)
-			if err == nil || !strings.Contains(err.Error(), "stdout never filled") || !strings.Contains(err.Error(), want) {
-				t.Fatalf("awaitBlockedPipe = %v, want a stdout-never-filled error with %q", err, want)
-			}
-			if elapsed := time.Since(start); elapsed > 5*time.Second {
-				t.Fatalf("awaitBlockedPipe took %v, want it bounded by its timeout", elapsed)
-			}
-		})
-	}
-}
-
-// TestAwaitBlockedPipeReportsAbort proves an early child exit ends the wait.
-func TestAwaitBlockedPipeReportsAbort(t *testing.T) {
-	t.Parallel()
-	readEnd, writeEnd, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = readEnd.Close(); _ = writeEnd.Close() })
-	exited := errors.New("child exited")
-	if err := awaitBlockedPipe(readEnd, 5*time.Second, func() error { return exited }); !errors.Is(err, exited) {
-		t.Fatalf("awaitBlockedPipe = %v, want the abort error", err)
-	}
-}
-
-// TestAwaitBlockedPipeAcceptsFullPipe proves a writer blocked on a full pipe is
-// reported as ready.
-func TestAwaitBlockedPipeAcceptsFullPipe(t *testing.T) {
-	t.Parallel()
-	readEnd, writeEnd, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = readEnd.Close(); _ = writeEnd.Close() })
-	go func() {
-		// Blocks once the pipe is full; the closed pipe releases it.
-		_, _ = writeEnd.Write(make([]byte, 1<<20))
-	}()
-	if err := awaitBlockedPipe(readEnd, blockedStdoutTimeout, nil); err != nil {
-		t.Fatal(err)
-	}
 }

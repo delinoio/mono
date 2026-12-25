@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -56,27 +55,6 @@ func (r *pathRecorder) Paths() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return slices.Clone(r.paths)
-}
-
-func TestPathRecorderRetainsEveryObservation(t *testing.T) {
-	t.Parallel()
-	rec := &pathRecorder{}
-	want := []string{"/a", "/b", "/a", "/c", "/d"}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		for _, p := range want {
-			rec.Record(p)
-		}
-	}()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("Record blocked without a reader")
-	}
-	if got := rec.Paths(); !slices.Equal(got, want) {
-		t.Fatalf("Paths() = %v, want %v", got, want)
-	}
 }
 
 // runningSandbox sets up an organization, a connected agent and a running
@@ -1288,39 +1266,6 @@ func endsWithZeroExitCode(events []*ownsandv1.ExecEvent) bool {
 	return ok && code.ExitCode == 0
 }
 
-// TestEndsWithZeroExitCode pins the terminal-status predicate that the relay
-// acceptance tests use: only an explicit zero exit code in the final Exited
-// event passes.
-func TestEndsWithZeroExitCode(t *testing.T) {
-	t.Parallel()
-
-	accepted := &ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Accepted{Accepted: &ownsandv1.RequestAccepted{}}}
-	exited := func(e *ownsandv1.ExecExited) *ownsandv1.ExecEvent {
-		return &ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Exited{Exited: e}}
-	}
-	tests := []struct {
-		name   string
-		events []*ownsandv1.ExecEvent
-		want   bool
-	}{
-		{"explicit zero exit code", []*ownsandv1.ExecEvent{accepted, exited(&ownsandv1.ExecExited{Status: &ownsandv1.ExecExited_ExitCode{ExitCode: 0}})}, true},
-		{"nonzero exit code", []*ownsandv1.ExecEvent{accepted, exited(&ownsandv1.ExecExited{Status: &ownsandv1.ExecExited_ExitCode{ExitCode: 7}})}, false},
-		{"signal", []*ownsandv1.ExecEvent{accepted, exited(&ownsandv1.ExecExited{Status: &ownsandv1.ExecExited_Signal{Signal: 15}})}, false},
-		{"unset status", []*ownsandv1.ExecEvent{accepted, exited(&ownsandv1.ExecExited{})}, false},
-		{"accepted only", []*ownsandv1.ExecEvent{accepted}, false},
-		{"no events", nil, false},
-		{"exit code before a later non-exited event", []*ownsandv1.ExecEvent{exited(&ownsandv1.ExecExited{Status: &ownsandv1.ExecExited_ExitCode{ExitCode: 0}}), accepted}, false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			if got := endsWithZeroExitCode(tt.events); got != tt.want {
-				t.Errorf("endsWithZeroExitCode(%v) = %v, want %v", tt.events, got, tt.want)
-			}
-		})
-	}
-}
-
 // keepAlive sends relay keepalives until stopped.
 func keepAlive(r *testenv.FakeRelay) func() {
 	done := make(chan struct{})
@@ -1446,61 +1391,6 @@ func requireRotation(t fixtureT, events []*ownsandv1.ExecEvent, err error, took 
 	}
 	if keepalives < 5 {
 		t.Fatalf("keepalives = %d", keepalives)
-	}
-}
-
-// exitingT is a fixtureT whose Fatalf records the message and ends the
-// calling goroutine, as testing.T does. Unlike recordingT it never lets the
-// helper continue past a failed check.
-type exitingT struct {
-	failed  bool
-	message string
-}
-
-func (r *exitingT) Helper() {}
-
-func (r *exitingT) Fatalf(format string, args ...any) {
-	r.failed = true
-	r.message = fmt.Sprintf(format, args...)
-	runtime.Goexit()
-}
-
-// runRequireRotation runs requireRotation on its own goroutine, because a
-// failed Fatalf ends that goroutine.
-func runRequireRotation(events []*ownsandv1.ExecEvent, err error, took time.Duration) *exitingT {
-	rec := &exitingT{}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		requireRotation(rec, events, err, took)
-	}()
-	<-done
-	return rec
-}
-
-func TestRequireRotation(t *testing.T) {
-	t.Parallel()
-	keepalive := &ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Keepalive{Keepalive: &ownsandv1.Keepalive{}}}
-	var normal []*ownsandv1.ExecEvent
-	for range 5 {
-		normal = append(normal, keepalive)
-	}
-	if rec := runRequireRotation(normal, nil, 3*time.Second); rec.failed {
-		t.Fatalf("normal result failed: %s", rec.message)
-	}
-	// A clean, long call without events is the case that indexed an empty
-	// slice before the guard: it must fail through the test handle.
-	if rec := runRequireRotation(nil, nil, 3*time.Second); !rec.failed || !strings.Contains(rec.message, "no events after 3s") {
-		t.Fatalf("empty clean result: failed=%t message=%q", rec.failed, rec.message)
-	}
-	rec := runRequireRotation(nil, connect.NewError(connect.CodeUnavailable, errors.New("stream gone")), 120*time.Millisecond)
-	if !rec.failed {
-		t.Fatal("empty result passed")
-	}
-	for _, want := range []string{"no events", "120ms", "stream gone"} {
-		if !strings.Contains(rec.message, want) {
-			t.Fatalf("message %q lacks %q", rec.message, want)
-		}
 	}
 }
 

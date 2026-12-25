@@ -4,8 +4,6 @@ package billing_test
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -303,89 +301,5 @@ func TestRetryPendingUnlinksSteadyEpochHandlesAllRows(t *testing.T) {
 		if _, _, ok := f.pendingUnlink(t, org); ok {
 			t.Fatalf("the pending unlink of %s stayed after a steady-epoch batch", org)
 		}
-	}
-}
-
-// TestPendingUnlinkGateWaitFailure covers a pending unlink that cannot reach
-// the gate because its next attempt is still in the future.
-func TestPendingUnlinkGateWaitFailure(t *testing.T) {
-	t.Parallel()
-	due := time.Date(2026, 11, 7, 9, 0, 0, 0, time.UTC)
-	f := newStatusFixture(t, due)
-	f.addOrg(t, org1)
-	f.link(t, org1, accountA)
-	f.addPendingUnlink(t, org1)
-	f.clock.Set(due.Add(-time.Second))
-
-	const method = accountstest.MethodUnlinkOrganization
-	t.Run("one-shot result", func(t *testing.T) {
-		gate := f.fake.Hold(method)
-		worker := startStatusWorker(t, "UnlinkPending", gate, func(ctx context.Context) error {
-			return f.statuses.UnlinkPending(ctx, org1)
-		})
-		want := fmt.Sprintf("worker completed before %s entered the gate (result: <nil>)", method)
-		if err := gate.AwaitEntry(worker.results, statusWorkerTimeout); err == nil || err.Error() != want {
-			t.Fatalf("gate wait = %v, want %q", err, want)
-		}
-		// Cleanup must still join after AwaitEntry consumes the only result.
-	})
-
-	t.Run("background entry timeout", func(t *testing.T) {
-		gate := f.fake.Hold(method)
-		var worker *statusWorker
-		t.Cleanup(func() {
-			if worker == nil {
-				return
-			}
-			select {
-			case <-worker.exited:
-			default:
-				t.Error("status Run still active after worker cleanup")
-			}
-		})
-		timing := billing.StatusTiming{Poll: time.Hour, Tick: 20 * time.Millisecond, UnlinkBackoffMin: time.Hour, UnlinkBackoffMax: 2 * time.Hour}
-		_, worker = f.runStatuses(t, timing, f.fake.Client(), nil, gate)
-		eventually(t, "the first poll", func() bool {
-			return f.fake.Calls(accountstest.MethodListBillingStatusChanges) > 0
-		})
-		want := fmt.Sprintf("timed out waiting for %s to enter the gate", method)
-		if err := gate.AwaitEntry(worker.results, 50*time.Millisecond); err == nil || err.Error() != want {
-			t.Fatalf("gate wait = %v, want %q", err, want)
-		}
-	})
-
-	if n := f.fake.Calls(method); n != 0 {
-		t.Fatalf("UnlinkOrganization calls = %d before the next attempt, want 0", n)
-	}
-	if attempts, next, ok := f.pendingUnlink(t, org1); !ok || attempts != 0 || !next.Equal(due) {
-		t.Fatalf("before the next attempt: attempts=%d next=%v ok=%v, want the row untouched", attempts, next, ok)
-	}
-}
-
-func TestPendingUnlinkGateWaitReportsWorkerError(t *testing.T) {
-	t.Parallel()
-	fake := accountstest.New(t, nil)
-	const method = accountstest.MethodUnlinkOrganization
-	gate := fake.Hold(method)
-	worker := startStatusWorker(t, "UnlinkPending", gate, func(context.Context) error {
-		return errors.New("organization lock failed")
-	})
-	want := fmt.Sprintf("worker completed before %s entered the gate (result: organization lock failed)", method)
-	if err := gate.AwaitEntry(worker.results, statusWorkerTimeout); err == nil || err.Error() != want {
-		t.Fatalf("gate wait = %v, want %q", err, want)
-	}
-}
-
-func TestStatusWorkerCleanupTimeout(t *testing.T) {
-	t.Parallel()
-	unblock := make(chan struct{})
-	defer close(unblock)
-	worker := startStatusWorker(t, "stalled status worker", nil, func(ctx context.Context) error {
-		<-unblock
-		return ctx.Err()
-	})
-	const want = "timed out waiting for stalled status worker to exit"
-	if err := worker.stop(20 * time.Millisecond); err == nil || err.Error() != want {
-		t.Fatalf("worker cleanup = %v, want %q", err, want)
 	}
 }

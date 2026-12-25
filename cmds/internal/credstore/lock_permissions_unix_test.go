@@ -77,7 +77,7 @@ func TestRepairLockPreservesInodeAndExclusion(t *testing.T) {
 	}
 	path := filepath.Join(s.Dir, LockFileName)
 	original := requireFileMode(t, path, 0o600)
-	release := startLockHelper(t, s.Dir, false)
+	release := startLockHelper(t, s.Dir)
 	for _, mode := range []os.FileMode{0o000, 0o400} {
 		if err := os.Chmod(path, mode); err != nil {
 			t.Fatal(err)

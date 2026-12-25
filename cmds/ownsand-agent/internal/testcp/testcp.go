@@ -80,7 +80,8 @@ type Server struct {
 
 	mu         sync.Mutex
 	devices    map[string]*device
-	nonces     map[string]bool
+	nonces     map[string]time.Time // nonce -> advertised expiry; see challengeLifetime.
+	now        func() time.Time     // test clock for challenge expiry; nil means time.Now.
 	sessions   map[string]string
 	channel    *Channel
 	channels   int
@@ -263,7 +264,7 @@ func New(t testing.TB) *Server {
 }
 
 func newServer(t testing.TB, wrap func(http.Handler) http.Handler) *Server {
-	s := &Server{t: t, devices: map[string]*device{}, nonces: map[string]bool{}, sessions: map[string]string{}, notify: make(chan struct{}), AckHB: true, AckState: true}
+	s := &Server{t: t, devices: map[string]*device{}, nonces: map[string]time.Time{}, sessions: map[string]string{}, notify: make(chan struct{}), AckHB: true, AckState: true}
 	mux := http.NewServeMux()
 	agentPath, agentHandler := ownsandv1connect.NewAgentServiceHandler(s)
 	mux.Handle(agentPath, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -375,8 +376,31 @@ func (s *Server) CreateChallenge(ctx context.Context, req *connect.Request[ownsa
 	}
 	nonce := make([]byte, 32)
 	rand.Read(nonce)
-	s.nonces[string(nonce)] = true
-	return connect.NewResponse(&ownsandv1.CreateChallengeResponse{Nonce: nonce, ExpireTime: timestamppb.New(time.Now().Add(time.Minute))}), nil
+	expiry := s.clock().Add(challengeLifetime)
+	s.nonces[string(nonce)] = expiry
+	return connect.NewResponse(&ownsandv1.CreateChallengeResponse{Nonce: nonce, ExpireTime: timestamppb.New(expiry)}), nil
+}
+
+// challengeLifetime is the lifetime of a challenge nonce. It matches the
+// production contract in docs/servers-ownsand-api-foundation.md.
+const challengeLifetime = time.Minute
+
+// SetNow replaces the clock that decides whether a challenge nonce has
+// expired. A test uses it to cross the advertised deadline without waiting.
+// A nil function restores time.Now.
+func (s *Server) SetNow(now func() time.Time) {
+	s.mu.Lock()
+	s.now = now
+	s.mu.Unlock()
+}
+
+// clock returns the current time of the challenge expiry check. The caller
+// holds s.mu.
+func (s *Server) clock() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
 }
 
 func (s *Server) checkSignature(deviceID string, nonce, sig []byte, purpose string) (*device, error) {
@@ -384,8 +408,14 @@ func (s *Server) checkSignature(deviceID string, nonce, sig []byte, purpose stri
 	if !ok {
 		return nil, connect.NewError(connect.CodeNotFound, errors.New("unknown device"))
 	}
-	if !s.nonces[string(nonce)] {
+	expiry, ok := s.nonces[string(nonce)]
+	if !ok {
 		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("unknown nonce"))
+	}
+	// Like production, a nonce at or after its advertised deadline fails with
+	// unauthenticated and stays unconsumed.
+	if !s.clock().Before(expiry) {
+		return nil, connect.NewError(connect.CodeUnauthenticated, errors.New("invalid or expired nonce"))
 	}
 	delete(s.nonces, string(nonce))
 	if !ed25519.Verify(d.pub, identity.Message(purpose, nonce), sig) {

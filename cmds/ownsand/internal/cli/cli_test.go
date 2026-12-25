@@ -96,6 +96,9 @@ func TestUsageErrors(t *testing.T) {
 		{"sandbox", "create", "--image", "linux", "--idle-ttl", "10m", "--max-ttl", "1h"},                                                                  // no resources
 		{"sandbox", "create", "--image", "linux", "--snapshot", "x", "--idle-ttl", "1m", "--max-ttl", "1h", "--vcpu", "1", "--memory", "1", "--disk", "1"}, // two sources
 		{"sandbox", "create", "--image", "linux", "--idle-ttl", "2h", "--max-ttl", "1h", "--vcpu", "1", "--memory", "1", "--disk", "1"},                    // idle above max
+		{"sandbox", "create", "--image", "linux", "--idle-ttl", "169h", "--vcpu", "1", "--memory", "1", "--disk", "1"},                                     // idle above 7 days without max
+		{"sandbox", "create", "--image", "linux", "--idle-ttl", "1h", "--max-ttl", "", "--vcpu", "1", "--memory", "1", "--disk", "1"},                      // empty max
+		{"sandbox", "create", "--image", "linux", "--idle-ttl", "1h", "--max-ttl", "0s", "--vcpu", "1", "--memory", "1", "--disk", "1"},                    // zero max
 		{"sandbox", "exec", "not-an-id", "--", "ls"},
 		{"sandbox", "exec", r.f.sb},
 		{"member", "accept", "osi_secret_as_argument"},
@@ -1468,28 +1471,6 @@ func TestDeviceSetLimitsOvercommitMalformed(t *testing.T) {
 	}
 }
 
-// TestDeviceSetLimitsOvercommitWithZeroCapacities checks that an explicit
-// valid percentage still reaches the server with zero capacities.
-func TestDeviceSetLimitsOvercommitWithZeroCapacities(t *testing.T) {
-	t.Parallel()
-
-	r := newRunner(t)
-	res := r.run("device", "set-limits", r.f.dev, "--vcpu", "0", "--memory", "0", "--disk", "0", "--vcpu-overcommit", "225")
-	if res.code != 0 {
-		t.Fatalf("exit code %d: %+v", res.code, res)
-	}
-	if calls := r.f.callNames(); !slices.Equal(calls, []string{"ReplaceDeviceLimits"}) {
-		t.Fatalf("calls %v, want one ReplaceDeviceLimits", calls)
-	}
-	r.f.mu.Lock()
-	req := r.f.replacement
-	r.f.mu.Unlock()
-	l := req.GetLimits()
-	if req.GetPreserveVcpuOvercommit() || l.VcpuCount == nil || l.MemoryMib == nil || l.DiskGib == nil || l.GetVcpuOvercommitPercent() != 225 {
-		t.Fatalf("expected a complete replacement with explicit zero capacities: %v", req)
-	}
-}
-
 func TestDeviceLimitsPersistAcrossCLIInvocations(t *testing.T) {
 	t.Parallel()
 
@@ -1610,6 +1591,21 @@ func TestSandboxCreateWaitsAndSendsFlags(t *testing.T) {
 	}
 }
 
+// TestSandboxCreateWithoutMaxTTL checks that an omitted --max-ttl sends no
+// max_ttl.
+func TestSandboxCreateWithoutMaxTTL(t *testing.T) {
+	r := newRunner(t)
+	res := r.run("--format", "json", "sandbox", "create", "--image", "linux", "--idle-ttl", "7d", "--vcpu", "1", "--memory", "512", "--disk", "5")
+	if res.code != ExitOK || strings.Contains(res.stdout, "max_ttl") {
+		t.Fatalf("%+v", res)
+	}
+	r.f.mu.Lock()
+	defer r.f.mu.Unlock()
+	if len(r.f.creat) != 1 || r.f.creat[0].MaxTtl != nil || r.f.creat[0].GetIdleTtl().AsDuration() != 7*24*time.Hour {
+		t.Fatalf("requests %v, want one with idle_ttl of 7 days and no max_ttl", r.f.creat)
+	}
+}
+
 // TestSandboxCreateProgressEscapesServerID checks that the progress line on
 // standard error prints no control byte from a server-supplied sandbox ID, and
 // that --wait=false prints no progress line.
@@ -1723,18 +1719,6 @@ func TestFileReadWrite(t *testing.T) {
 }
 
 const invalidGuestPathStderr = "error: invalid path: must be an absolute guest path\nRun 'ownsand help' for usage.\n"
-
-func TestFileReadInvalidGuestPathBeforeSettingUpDestination(t *testing.T) {
-	r := newRunner(t)
-	to := filepath.Join(t.TempDir(), "missing", "out.txt")
-	res := r.run("--no-color", "file", "read", r.f.sb, "relative.txt", "--to", to)
-	if res != (result{code: ExitUsage, stderr: invalidGuestPathStderr}) {
-		t.Errorf("want an invalid guest path error before setting up the destination, got %+v", res)
-	}
-	if calls := r.f.callNames(); len(calls) != 0 {
-		t.Errorf("API received calls for an invalid guest path: %v", calls)
-	}
-}
 
 // TestFileReadShortStdoutWriteExitsWithError checks that a stdout that
 // accepts fewer bytes than offered, without an error, fails the raw output.

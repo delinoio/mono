@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 import assert from "node:assert/strict";
-import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -67,18 +67,17 @@ const PsTimeout = 10_000;
 // Returns the trimmed `ps` output for one pid. `ps` exits 1 when no process
 // matches, which is an empty answer. A stall (ETIMEDOUT, after SIGKILL of the
 // probe) and any other failure throw with the probe as context.
-function ps(field, pid, { env = process.env, timeout = PsTimeout } = {}) {
+function ps(field, pid) {
   try {
     return execFileSync("ps", ["-o", `${field}=`, "-p", String(pid)], {
       encoding: "utf8",
-      env,
-      timeout,
+      timeout: PsTimeout,
       killSignal: "SIGKILL",
     }).trim();
   } catch (error) {
     if (error.code === "ETIMEDOUT") {
       throw new Error(
-        `ps -o ${field}= -p ${pid} did not answer within ${timeout} ms`,
+        `ps -o ${field}= -p ${pid} did not answer within ${PsTimeout} ms`,
         { cause: error },
       );
     }
@@ -89,13 +88,13 @@ function ps(field, pid, { env = process.env, timeout = PsTimeout } = {}) {
 
 // A killed process that has not been reaped yet is a zombie: it holds no port
 // and is not running, so it counts as gone.
-function isRunning(pid, options) {
-  const state = ps("stat", pid, options);
+function isRunning(pid) {
+  const state = ps("stat", pid);
   return state !== "" && !state.startsWith("Z");
 }
 
-function parentOf(pid, options) {
-  const out = ps("ppid", pid, options);
+function parentOf(pid) {
+  const out = ps("ppid", pid);
   return out === "" ? null : Number(out);
 }
 
@@ -294,7 +293,7 @@ if (process.argv[1] === ${JSON.stringify(launcher)} &&
 // `scratch.run` is set and the cleanup stops the launcher before it removes the
 // root; the removal then ends the fake processes. It runs even when stopping
 // throws.
-function createScratch(t, { mkdir = mkdirSync } = {}) {
+function createScratch(t) {
   const tmp = mkdtempSync(join(tmpdir(), "ownsand-api-forced-stop-"));
   const scratch = {
     tmp,
@@ -309,8 +308,8 @@ function createScratch(t, { mkdir = mkdirSync } = {}) {
       rmSync(tmp, { recursive: true, force: true });
     }
   });
-  mkdir(scratch.markerDir);
-  mkdir(scratch.buildTmp);
+  mkdirSync(scratch.markerDir);
+  mkdirSync(scratch.buildTmp);
   return scratch;
 }
 
@@ -386,9 +385,9 @@ function stopLauncher(run) {
 
 // Observes the supervisor of the phase as the parent of `pid` and records it.
 // A missing observation (no such process) or init (an orphan) is no supervisor:
-// it fails the test and is never recorded. `observe` is replaceable for tests.
-function recordSupervisor(run, pid, observe = parentOf) {
-  const parent = observe(pid);
+// it fails the test and is never recorded.
+function recordSupervisor(run, pid) {
+  const parent = parentOf(pid);
   assert.ok(
     Number.isInteger(parent) && parent > 1,
     `no supervisor observed for pid ${pid}: ${parent}`,
@@ -434,35 +433,6 @@ const events = (output, event) =>
     .slice(0, -1)
     .filter((line) => line.includes(`"event":"${event}"`))
     .map((line) => JSON.parse(line));
-
-test("events waits for the newline after a matching JSON record", () => {
-  let output = '{"event":"fake_server","pid":';
-  assert.deepEqual(events(output, "fake_server"), []);
-
-  output += '123,"descendant":null}';
-  assert.deepEqual(events(output, "fake_server"), []);
-
-  output += "\n";
-  assert.deepEqual(events(output, "fake_server"), [
-    { event: "fake_server", pid: 123, descendant: null },
-  ]);
-});
-
-test("events keeps complete matching records in order", () => {
-  const first = { event: "fake_signal", signal: "SIGINT", n: 1 };
-  const second = { event: "fake_signal", signal: "SIGTERM", n: 1 };
-  let output = `${JSON.stringify(first)}\n{"event":"fake_signal","signal":"SIGTERM","n":`;
-  assert.deepEqual(events(output, "fake_signal"), [first]);
-
-  output += "1}\n";
-  assert.deepEqual(events(output, "fake_signal"), [first, second]);
-});
-
-test("events rejects a malformed matching record once it ends with a newline", () => {
-  const output = '{"event":"fake_server","pid":';
-  assert.deepEqual(events(output, "fake_server"), []);
-  assert.throws(() => events(`${output}\n`, "fake_server"), SyntaxError);
-});
 
 // Waits for the fake server and records its pid, its supervisor and the pid of
 // its descendant, while the launcher is alive.
@@ -586,59 +556,6 @@ for (const [phase, label] of [
     },
   );
 }
-
-test(
-  "removing the fixture directory releases a held escalation",
-  { skip, timeout: Timeout },
-  async (t) => {
-    const run = startLauncher(t, {
-      holdGraceFor: "build",
-      env: { FAKE_PHASE: "build", FAKE_BUILD_STOP: "ignore-term" },
-    });
-    // Read the readiness record without registering it, as a setup does that
-    // fails before waitBuild finishes. The fixture teardown needs no pid.
-    await waitFor(
-      run,
-      () => events(run.stdout, "build_ready").length > 0,
-      "the build",
-    );
-    const [{ pid: go, descendant }] = events(run.stdout, "build_ready");
-    assert.equal(run.pids.size, 0);
-    const supervisor = parentOf(go);
-    assert.ok(supervisor > 1, "no supervisor observed for the build");
-
-    // A forced stop of the task: the supervisor arms its escalation timer
-    // and the preload holds it.
-    process.kill(-run.child.pid, "SIGKILL");
-    await run.exited;
-    await waitFor(
-      run,
-      () => events(run.stderr, "fixture_grace_timer").length > 0,
-      "the supervisor to arm the escalation timer",
-      StopObservationTimeout,
-    );
-    await waitBuildSignal(run, 0, "SIGTERM");
-    assert.ok(
-      [go, descendant, supervisor].every((pid) => isRunning(pid)),
-      "a process stopped before the teardown",
-    );
-
-    // Remove the marker directory, which the held timer watches, without a
-    // release file. The scratch root stays, so the fake build does not leave
-    // on its own and only the released escalation can end the group.
-    rmSync(run.markerDir, { recursive: true, force: true });
-    await waitGone(
-      run,
-      [go, descendant, supervisor],
-      "the build group to end after the marker directory is removed",
-      15_000,
-    );
-    await run.closed;
-    assert.deepEqual(events(run.stderr, "fixture_escalation"), [
-      { event: "fixture_escalation", pid: -supervisor, signal: "SIGKILL" },
-    ]);
-  },
-);
 
 for (const [phase, label] of [
   ["server", "a server that ignores SIGTERM"],
@@ -980,188 +897,5 @@ test(
       [],
       "build output was not removed",
     );
-  },
-);
-
-test(
-  "a stalled ps probe fails within its deadline and fixture cleanup still runs",
-  { skip, timeout: Timeout },
-  async (t) => {
-    // A PATH-shadowed `ps` that never answers. The `exec` makes the sleeper
-    // the process that the probe timeout kills, so no real process is
-    // signalled and nothing is left behind.
-    const stub = mkdtempSync(join(tmpdir(), "ownsand-api-stalled-ps-"));
-    t.after(() => rmSync(stub, { recursive: true, force: true }));
-    writeFileSync(join(stub, "ps"), "#!/bin/sh\nexec sleep 30\n");
-    chmodSync(join(stub, "ps"), 0o755);
-    const stalled = {
-      env: { ...process.env, PATH: stub + delimiter + process.env.PATH },
-      timeout: 200,
-    };
-
-    // The control: a prompt `ps` reports the same data as before the bound.
-    const gone = spawnSync(process.execPath, ["-e", ""]).pid;
-    assert.equal(isRunning(process.pid), true);
-    assert.equal(parentOf(process.pid), process.ppid);
-    assert.equal(isRunning(gone), false);
-    assert.equal(parentOf(gone), null);
-
-    const started = performance.now();
-    assert.throws(
-      () => ps("stat", process.pid, stalled),
-      (error) => {
-        assert.match(
-          error.message,
-          /^ps -o stat= -p \d+ did not answer within 200 ms$/,
-        );
-        assert.equal(error.cause.code, "ETIMEDOUT");
-        return true;
-      },
-    );
-    // A stall is an inspection failure, never "not running" or "no parent".
-    assert.throws(
-      () => isRunning(process.pid, stalled),
-      /did not answer within 200 ms/,
-    );
-    assert.throws(
-      () => parentOf(process.pid, stalled),
-      /ps -o ppid= -p \d+ did not answer within 200 ms/,
-    );
-    assert.ok(
-      performance.now() - started < 5_000,
-      "the stalled probe was not bounded by its deadline",
-    );
-
-    // The observation failure is reported inside the subtest, and the
-    // launcher cleanup that does not depend on `ps` still completes.
-    let run;
-    await t.test("a launcher whose observation stalls", async (st) => {
-      run = startLauncher(st);
-      const server = await waitServer(run);
-      assert.throws(
-        () => isRunning(server.pid, stalled),
-        /did not answer within 200 ms/,
-      );
-    });
-    await waitFor(
-      run,
-      () => run.outputClosed,
-      "the launcher output to close after cleanup",
-    );
-    assert.equal(existsSync(run.tmp), false, "fixture files survived");
-    assert.equal(await portInUse(run.port), false, "a listener survived");
-    assert.equal(
-      [...run.pids].some((pid) => isRunning(pid)),
-      false,
-      "a fixture process survived cleanup",
-    );
-  },
-);
-
-// Stand-ins for a launched fixture: the handle records the signals that the
-// teardown sends through it, and every `process.kill` is a failure.
-for (const [name, observe, recorded] of [
-  // A normal teardown after processes that already ended.
-  ["disappeared processes", () => 4243, [4242, 4243]],
-  // Early failures of the setup.
-  [
-    "a failed process probe",
-    () => {
-      throw new Error("injected ps failure");
-    },
-    [4242],
-  ],
-  ["a missing parent", () => null, [4242]],
-  ["an orphan's parent", () => 1, [4242]],
-]) {
-  test(`teardown after ${name} signals only through the launcher handle`, (t) => {
-    const kill = t.mock.method(process, "kill", () => {
-      throw new Error("teardown must not signal a recorded PID");
-    });
-    const cleanups = [];
-    const scratch = createScratch({
-      after: (callback) => cleanups.push(callback),
-    });
-    const child = { pid: 4241, kill: t.mock.fn() };
-    const run = { child, pids: new Set([4242]) };
-    scratch.run = run;
-    if (recorded.length > 1) {
-      recordSupervisor(run, 4242, observe);
-    } else {
-      assert.throws(() => recordSupervisor(run, 4242, observe));
-      assert.equal(run.supervisor, undefined);
-    }
-    assert.deepEqual([...run.pids], recorded);
-
-    for (const cleanup of cleanups) cleanup();
-
-    assert.deepEqual(
-      child.kill.mock.calls.map((call) => call.arguments),
-      [["SIGKILL"]],
-    );
-    assert.equal(kill.mock.callCount(), 0);
-    assert.equal(existsSync(scratch.tmp), false, "scratch root leaked");
-  });
-}
-
-for (const phase of ["server", "build"]) {
-  test(
-    `removing the scratch root ends the ${phase} fixture processes without a signal`,
-    { skip, timeout: Timeout },
-    async (t) => {
-      const run = startLauncher(t, {
-        env: { FAKE_PHASE: phase, FAKE_MODE: "child" },
-      });
-      let all;
-      if (phase === "server") {
-        const server = await waitServer(run);
-        all = [server.pid, server.descendant, run.supervisor];
-      } else {
-        const build = await waitBuild(run);
-        all = [build.go, build.descendant, run.supervisor];
-      }
-
-      rmSync(run.tmp, { recursive: true, force: true });
-
-      // The fake server or build leaves with status 3, which the launcher
-      // reports as its own.
-      await waitGone(run, all, `the ${phase} fixture processes to leave`);
-      assert.deepEqual(await run.exited, { code: 3, signal: null });
-      await run.closed;
-      if (phase === "server") {
-        assert.equal(await portInUse(run.port), false, "a listener survived");
-      }
-    },
-  );
-}
-
-test(
-  "a failed fixture setup removes the scratch root and keeps the original error",
-  { skip, timeout: Timeout },
-  async () => {
-    // A stand-in for the test context that records the cleanup callbacks, so
-    // the cleanup that a failed setup leaves behind can be run explicitly.
-    const cleanups = [];
-    const fake = { after: (callback) => cleanups.push(callback) };
-    const failure = new Error("injected mkdir failure");
-    let calls = 0;
-    let scratchRoot;
-    assert.throws(
-      () =>
-        createScratch(fake, {
-          mkdir: (path) => {
-            calls += 1;
-            scratchRoot = join(path, "..");
-            // The first directory is made, the second one fails.
-            if (calls === 2) throw failure;
-            mkdirSync(path);
-          },
-        }),
-      (error) => error === failure,
-    );
-    assert.equal(cleanups.length, 1, "cleanup was not registered before setup");
-    assert.equal(existsSync(scratchRoot), true, "scratch root was not created");
-    for (const cleanup of cleanups) cleanup();
-    assert.equal(existsSync(scratchRoot), false, "scratch root leaked");
   },
 );

@@ -333,6 +333,33 @@ func (w *agentWorld) request(t *testing.T, id string) *sandrunv1.Request {
 	return r
 }
 
+// requestCtx reads a request under ctx so a stalled GetRequest returns the RPC
+// error when the observation window ends.
+func (w *agentWorld) requestCtx(ctx context.Context, id string) (*sandrunv1.Request, error) {
+	return getRequest(ctx, w.env.User(w.org.Owner).Work, w.org.ID, id)
+}
+
+// eventuallyBoundRunner waits until the request is bound to a runner for which
+// cond holds and returns that runner. Every read of the request and the runner
+// runs under the deadline of the wait.
+func (w *agentWorld) eventuallyBoundRunner(t *testing.T, what, requestID string, cond func(*sandrunv1.Runner) bool) *sandrunv1.Runner {
+	t.Helper()
+	var runner *sandrunv1.Runner
+	eventuallyCtx(t, what, func(ctx context.Context) (bool, error) {
+		request, err := w.requestCtx(ctx, requestID)
+		if err != nil || request.GetRunnerId() == "" {
+			return false, err
+		}
+		got, err := w.runnerCtx(ctx, request.GetRunnerId())
+		if err != nil {
+			return false, err
+		}
+		runner = got
+		return cond(runner), nil
+	})
+	return runner
+}
+
 // getRequest reads one request. The caller context bounds the RPC, so a stalled
 // server cannot outlive the deadline of a wait.
 func getRequest(ctx context.Context, work sandrunv1connect.WorkServiceClient, organizationID, id string) (*sandrunv1.Request, error) {
