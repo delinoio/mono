@@ -28,6 +28,7 @@ var fields = []field{
 	{"Context", func(u Update) bool { return u.Context > 0 }, func(d *Update, s Update) { d.Context = s.Context }},
 	{"Features", func(u Update) bool { return u.Features != nil }, func(d *Update, s Update) { d.Features = slices.Clone(s.Features) }},
 	{"RetiresAt", func(u Update) bool { return u.RetiresAt != nil }, func(d *Update, s Update) { d.RetiresAt = s.RetiresAt }},
+	{"Deprecated", func(u Update) bool { return u.Deprecated }, func(d *Update, s Update) { d.Deprecated = s.Deprecated }},
 	{"Replacement", func(u Update) bool { return u.Replacement != "" }, func(d *Update, s Update) { d.Replacement = s.Replacement }},
 }
 
@@ -72,7 +73,7 @@ func (m Model) layer(source Source) Layer {
 }
 
 // precedence lists the sources from the highest to the lowest.
-var precedence = []Source{Manual, Provider}
+var precedence = []Source{Manual, Provider, ModelsDev}
 
 // resolve takes each fact from the highest source that knows it.
 //
@@ -81,7 +82,7 @@ var precedence = []Source{Manual, Provider}
 // source. Otherwise a contract or zero rate that an operator supplied would
 // gain cache charges from the list price. For the same reason a known output
 // rate from a higher source also replaces the output rates of the tiers.
-func (m Model) resolve(layers map[Source]Layer, now time.Time) Model {
+func (m Model) resolve(layers map[Source]Layer) Model {
 	next := m
 	next.Update, next.Fields, next.Hidden = Update{ID: m.ID}, map[string]Origin{}, nil
 	if id, ok := m.Fields["ID"]; ok {
@@ -121,18 +122,33 @@ func (m Model) resolve(layers map[Source]Layer, now time.Time) Model {
 			}
 		}
 		// Keep the replaced facts so that model.set can clear the value above
-		// them without waiting for the next synchronization.
-		if hidden {
-			if next.Hidden == nil {
-				next.Hidden = map[Source]Layer{}
-			}
-			next.Hidden[source] = l
+		// them without waiting for the next synchronization. The shared
+		// reference retains the facts of models.dev.
+		if hidden && source != ModelsDev {
+			next.hide(source, l)
 		}
 	}
-	if !m.Rates().equal(next.Rates()) {
-		next.History = append(slices.Clone(m.History), Price{At: now, Rates: next.Rates()})
-	}
 	return next
+}
+
+func (m *Model) hide(source Source, l Layer) {
+	if m.Hidden == nil {
+		m.Hidden = map[Source]Layer{}
+	}
+	m.Hidden[source] = l
+}
+
+// Bound the history that a daily synchronization can add to the state.
+const maxHistory = 100
+
+func (m *Model) record(previous Rates, now time.Time) {
+	if previous.equal(m.Rates()) {
+		return
+	}
+	m.History = append(slices.Clone(m.History), Price{At: now, Rates: m.Rates()})
+	if extra := len(m.History) - maxHistory; extra > 0 {
+		m.History = m.History[extra:]
+	}
 }
 
 func keepTiers(tiers []metering.PriceTier, input, output bool) []metering.PriceTier {

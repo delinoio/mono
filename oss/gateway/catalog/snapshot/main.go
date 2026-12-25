@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Command snapshot refreshes provider discovery metadata at release candidate time.
-// Inspect the CSV diff before committing changes to names and aliases.
+// It also refreshes the models.dev prices and capabilities of curated presets.
+// Inspect the CSV and JSONL diffs before committing changes to names, aliases
+// and prices.
 package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
@@ -19,6 +22,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/delinoio/mono/oss/gateway/catalog"
 )
 
 const (
@@ -95,7 +100,32 @@ func compile(date string, providers, page []byte) ([][]string, error) {
 	return append([][]string{header}, rows...), nil
 }
 
+// modelsDev replaces the embedded price reference. It starts without the last
+// snapshot, so that a provider that models.dev renamed is visible in the diff.
+func modelsDev(now time.Time) error {
+	raw, _, err := catalog.DownloadReference(context.Background(), nil, catalog.ModelsDevURL, "")
+	if err != nil {
+		return err
+	}
+	reference, err := catalog.ParseReference(raw, nil, now)
+	if err != nil {
+		return err
+	}
+	encoded, err := reference.Encode()
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile("modelsdev.jsonl", encoded, 0644); err != nil {
+		return err
+	}
+	fmt.Printf("Captured models.dev data of %d providers\n", len(reference.Providers))
+	return nil
+}
+
 func main() {
+	if err := modelsDev(time.Now().Truncate(time.Second)); err != nil {
+		log.Fatal(err)
+	}
 	rows, err := compile(time.Now().UTC().Format(time.DateOnly), fetch(router), fetch(lite))
 	if err != nil {
 		log.Fatal(err)

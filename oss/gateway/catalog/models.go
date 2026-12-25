@@ -25,15 +25,20 @@ type Update struct {
 	CachedUSD     string               `json:",omitempty"`
 	CacheWriteUSD string               `json:",omitempty"`
 	Tiers         []metering.PriceTier `json:",omitempty"`
+	// Deprecated reports that the provider's public API no longer serves the
+	// model. It does not stop a route.
+	Deprecated bool `json:",omitempty"`
 }
 
 // Source names who supplied a fact. A manual value always wins over a value
-// from the provider, until model.set clears it.
+// from the provider or models.dev, until model.set clears it. A provider value
+// wins over a value from models.dev.
 type Source string
 
 const (
-	Manual   Source = "manual"
-	Provider Source = "provider"
+	Manual    Source = "manual"
+	Provider  Source = "provider"
+	ModelsDev Source = "models.dev"
 )
 
 type Origin struct {
@@ -54,6 +59,12 @@ type Model struct {
 	Stale    bool
 	// Hidden holds a source whose values a higher source partly replaces.
 	Hidden map[Source]Layer `json:",omitempty"`
+	// Review holds a price change that waits for a decision.
+	Review *Review `json:",omitempty"`
+	// ReferenceID and ReferenceAt name the models.dev provider and the time of
+	// the data that this model reflects.
+	ReferenceID string    `json:",omitempty"`
+	ReferenceAt time.Time `json:",omitzero"`
 }
 
 type SyncStatus struct {
@@ -69,12 +80,20 @@ type Inventory struct {
 // State is serialized by the enclosing installation transaction.
 type State struct {
 	Workspaces map[string]map[string]*Inventory
+	Download   Download
+	// Schedules holds the automatic model.sync of each provider.
+	Schedules map[string]map[string]Schedule `json:",omitempty"`
+
+	reference *Reference
+	mappings  func(workspace string) map[string]Mapping
 }
 
 var (
-	ErrInvalid     = errors.New("invalid model metadata")
-	ErrUnavailable = errors.New("model inventory unavailable")
-	decimal        = regexp.MustCompile(`^[0-9]{1,12}(\.[0-9]{1,24})?$`)
+	ErrInvalid = errors.New("invalid model metadata")
+	// ErrReviewChanged reports a decision on a proposal that no longer applies.
+	ErrReviewChanged = errors.New("price proposal changed")
+	ErrUnavailable   = errors.New("model inventory unavailable")
+	decimal          = regexp.MustCompile(`^[0-9]{1,12}(\.[0-9]{1,24})?$`)
 )
 
 func validID(s string) bool {
@@ -126,30 +145,47 @@ func (s *State) Lookup(workspace, provider, id string) (Model, bool) {
 
 // A fresh provider snapshot replaces all previous provider facts. A manual
 // value stays in force until the operator clears it.
-func (inv *Inventory) refresh(provider string, u Update, now time.Time) {
+func (s *State) refresh(workspace, provider string, u Update, now time.Time) {
+	inv := s.inventory(workspace, provider)
 	m := inv.Models[u.ID]
 	m.ID, m.Provider, m.Stale = u.ID, provider, false
 	fresh := Layer{Update{ID: u.ID}, map[string]time.Time{}}
 	fresh.set(u, now)
-	m = m.resolve(map[Source]Layer{Manual: m.layer(Manual), Provider: fresh}, now)
+	m = m.settle(s.layers(workspace, m, map[Source]Layer{Provider: fresh}), now)
 	m.Fields["ID"] = Origin{Provider, now}
 	inv.Models[u.ID] = m
 }
 
 // A manual edit never makes a missing upstream model available.
-func (inv *Inventory) edit(provider string, u Update, clear []string, now time.Time) {
-	m := inv.Models[u.ID]
-	m.ID, m.Provider = u.ID, provider
+func (s *State) edit(workspace, provider string, u Update, clear []string, now time.Time) {
+	inv := s.inventory(workspace, provider)
+	m, known := s.view(workspace, provider, u.ID)
+	if !known {
+		m.ID, m.Provider = u.ID, provider
+	}
 	manual := m.layer(Manual)
 	for _, name := range clear {
 		manual.clear(name)
 	}
 	manual.set(u, now)
-	m = m.resolve(map[Source]Layer{Manual: manual, Provider: m.layer(Provider)}, now)
+	m = m.settle(s.layers(workspace, m, map[Source]Layer{Manual: manual}), now)
 	if m.Fields["ID"].Source == "" {
 		m.Fields["ID"] = Origin{Manual, now}
 	}
 	inv.Models[u.ID] = m
+}
+
+// ValidIndex checks a complete provider response. One invalid or repeated model
+// rejects all of it.
+func ValidIndex(updates []Update) bool {
+	seen := map[string]bool{}
+	for _, u := range updates {
+		if seen[u.ID] || !u.valid() {
+			return false
+		}
+		seen[u.ID] = true
+	}
+	return true
 }
 
 // Sync applies a complete provider response. Record nil after a failed fetch.
@@ -167,21 +203,28 @@ func (s *State) Sync(workspace, provider string, updates []Update, now time.Time
 	if updates == nil {
 		return ErrUnavailable
 	}
+	if !ValidIndex(updates) {
+		return ErrInvalid
+	}
 	seen := map[string]bool{}
 	for _, u := range updates {
-		if seen[u.ID] || !u.valid() {
-			return ErrInvalid
-		}
 		seen[u.ID] = true
 	}
 	for id, m := range inv.Models {
-		if !seen[id] && m.Fields["ID"].Source == Provider {
+		if seen[id] {
+			continue
+		}
+		switch m.Fields["ID"].Source {
+		case Provider:
 			m.Stale = true
 			inv.Models[id] = m
+		case ModelsDev:
+			// The provider's own index decides which models exist.
+			inv.withdraw(id)
 		}
 	}
 	for _, u := range updates {
-		inv.refresh(provider, u, now)
+		s.refresh(workspace, provider, u, now)
 	}
 	inv.Status.LastSuccess = now
 	inv.Status.Failed = false
@@ -197,9 +240,14 @@ func (s *State) Execute(workspace, action string, input json.RawMessage, now tim
 		Provider, Query string
 		Update
 		// Clear names manual values that model.set removes.
-		Clear  []string
-		Models []Selection
-		Days   int
+		Clear []string
+		// Proposal and Decision answer one entry of model.review. All includes
+		// the entries whose current price was kept.
+		Proposal string
+		Decision Decision
+		All      bool
+		Models   []Selection
+		Days     int
 	}
 	if !validID(workspace) || len(input) > 0 && json.Unmarshal(input, &args) != nil {
 		return nil, ErrInvalid
@@ -217,9 +265,13 @@ func (s *State) Execute(workspace, action string, input json.RawMessage, now tim
 				return nil, ErrInvalid
 			}
 		}
-		s.inventory(workspace, args.Provider).edit(args.Provider, args.Update, args.Clear, now)
+		s.edit(workspace, args.Provider, args.Update, args.Clear, now)
 		m, _ := s.Lookup(workspace, args.Provider, args.ID)
 		return m, nil
+	case "model.review":
+		return s.reviews(workspace, args.Provider, args.All), nil
+	case "model.resolve":
+		return s.decide(workspace, args.Provider, args.ID, args.Proposal, args.Decision, now)
 	case "model.status":
 		if inv := s.Workspaces[workspace][args.Provider]; inv != nil {
 			return inv.Status, nil
@@ -231,7 +283,7 @@ func (s *State) Execute(workspace, action string, input json.RawMessage, now tim
 		}
 		result := make([]Model, 0, len(args.Models))
 		for _, ref := range args.Models {
-			m, ok := s.Lookup(workspace, ref.Provider, ref.ID)
+			m, ok := s.view(workspace, ref.Provider, ref.ID)
 			if !ok {
 				return nil, ErrUnavailable
 			}
@@ -244,12 +296,12 @@ func (s *State) Execute(workspace, action string, input json.RawMessage, now tim
 		}
 		until := now.AddDate(0, 0, args.Days)
 		result := []Model{}
-		for provider, inv := range s.Workspaces[workspace] {
+		for provider, ids := range s.known(workspace) {
 			if args.Provider != "" && provider != args.Provider {
 				continue
 			}
-			for id := range inv.Models {
-				m, _ := s.Lookup(workspace, provider, id)
+			for id := range ids {
+				m, _ := s.view(workspace, provider, id)
 				if action == "model.retirements" && (m.RetiresAt == nil || m.RetiresAt.After(until)) {
 					continue
 				}
