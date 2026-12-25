@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   createRsbuild,
   type InitConfigsOptions,
+  loadEnv,
   type RsbuildMode,
 } from "@rsbuild/core";
-import { describe, expect, test } from "@rstest/core";
+import { afterEach, describe, expect, test } from "@rstest/core";
 import { pluginConsoleConfig } from "./config-plugin.ts";
 import type { ConsoleBuildEnv } from "./config.ts";
 
@@ -47,7 +51,111 @@ async function readDefines(
   return rsbuild.getNormalizedConfig().environments.web.source.define;
 }
 
+const scratchDirs: string[] = [];
+
+afterEach(() => {
+  for (const dir of scratchDirs.splice(0)) {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function writeDotenv(contents: string) {
+  const dir = mkdtempSync(join(tmpdir(), "sandrun-config-plugin-"));
+  scratchDirs.push(dir);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, ".env"), contents);
+  return dir;
+}
+
+/**
+ * Runs one Rsbuild start the way the CLI does: it loads the `.env` files into
+ * the environment, defines the public values, then evaluates the config.
+ * Returns the cleanup that a restart runs before the next start.
+ */
+async function startWithDotenv(
+  cwd: string,
+  env: Record<string, string | undefined>,
+) {
+  const envs = loadEnv({
+    cwd,
+    mode: "development",
+    processEnv: env as Record<string, string>,
+  });
+  const rsbuild = await createRsbuild({
+    cwd,
+    rsbuildConfig: {
+      mode: "development",
+      plugins: [pluginConsoleConfig(env)],
+      source: { define: envs.publicVars },
+    },
+  });
+  await rsbuild.initConfigs({});
+  return {
+    cleanup: envs.cleanup,
+    define: rsbuild.getNormalizedConfig().environments.web.source.define,
+  };
+}
+
 describe("console configuration plugin", () => {
+  describe("restart of a watched dev server", () => {
+    const API = "import.meta.env.PUBLIC_API_ORIGIN";
+
+    test("keeps an inherited value that the dotenv file also declares", async () => {
+      const cwd = writeDotenv("PUBLIC_API_ORIGIN=https://file.example.test\n");
+      const env: Record<string, string | undefined> = {
+        PUBLIC_API_ORIGIN: "https://inherited.example.test",
+      };
+      for (let start = 0; start < 3; start += 1) {
+        const { cleanup, define } = await startWithDotenv(cwd, env);
+        expect(define[API]).toBe('"https://inherited.example.test"');
+        expect(define["process.env.PUBLIC_API_ORIGIN"]).toBe(
+          '"https://inherited.example.test"',
+        );
+        expect(env.PUBLIC_API_ORIGIN).toBe("https://inherited.example.test");
+        cleanup();
+      }
+    });
+
+    test("keeps following the file for a value that the file supplies", async () => {
+      const cwd = writeDotenv("PUBLIC_API_ORIGIN=https://file.example.test\n");
+      const env: Record<string, string | undefined> = {};
+      const first = await startWithDotenv(cwd, env);
+      expect(first.define[API]).toBe('"https://file.example.test"');
+      first.cleanup();
+      writeFileSync(
+        join(cwd, ".env"),
+        "PUBLIC_API_ORIGIN=https://edited.example.test\n",
+      );
+      const second = await startWithDotenv(cwd, env);
+      expect(second.define[API]).toBe('"https://edited.example.test"');
+    });
+
+    test("keeps an inherited value after a file edit and ignores an empty one", async () => {
+      const cwd = writeDotenv(
+        "PUBLIC_API_ORIGIN=https://file.example.test\nPUBLIC_LOGTO_APP_ID=file-app\n",
+      );
+      const env: Record<string, string | undefined> = {
+        PUBLIC_API_ORIGIN: "https://inherited.example.test",
+        PUBLIC_LOGTO_APP_ID: "",
+      };
+      const first = await startWithDotenv(cwd, env);
+      expect(first.define[API]).toBe('"https://inherited.example.test"');
+      expect(first.define["import.meta.env.PUBLIC_LOGTO_APP_ID"]).toBe(
+        '"file-app"',
+      );
+      first.cleanup();
+      writeFileSync(
+        join(cwd, ".env"),
+        "PUBLIC_API_ORIGIN=https://edited.example.test\nPUBLIC_LOGTO_APP_ID=edited-app\n",
+      );
+      const second = await startWithDotenv(cwd, env);
+      expect(second.define[API]).toBe('"https://inherited.example.test"');
+      expect(second.define["import.meta.env.PUBLIC_LOGTO_APP_ID"]).toBe(
+        '"edited-app"',
+      );
+    });
+  });
+
   test("inlines the explicit public settings when Rsbuild defines none", async () => {
     const define = await readDefines({
       PUBLIC_API_ORIGIN: " https://api.example.test ",
