@@ -581,6 +581,23 @@ export function billingAccountsPageToken(api: FakeApi, count: number): string {
   return tupleCursorAfter(last, method, api.userId);
 }
 
+/**
+ * Mirrors accounts-api: cancelling or resuming a subscription is allowed only
+ * while it is ACTIVE or PAST_DUE. The role check runs first, like the server.
+ */
+function requireChangeableSubscription(account: FakeAccount): void {
+  const { status } = account.subscription;
+  if (
+    status !== SubscriptionStatus.ACTIVE &&
+    status !== SubscriptionStatus.PAST_DUE
+  ) {
+    throw new ConnectError(
+      "the subscription is not active",
+      Code.FailedPrecondition,
+    );
+  }
+}
+
 const PAYMENT_ROLES = new Set([
   BillingAccountRole.OWNER,
   BillingAccountRole.ADMIN,
@@ -1096,6 +1113,7 @@ export function createFakeApi({
       cancelSubscription(req) {
         record("CancelSubscription", req);
         const { account } = load(req.billingAccountId, PAYMENT_ROLES);
+        requireChangeableSubscription(account);
         account.subscription.cancelAtPeriodEnd = true;
         return { subscription: subscription(account) };
       },
@@ -1103,6 +1121,7 @@ export function createFakeApi({
         record("ResumeSubscription", req);
         await awaitDeferredCall(api, "ResumeSubscription");
         const { account } = load(req.billingAccountId, PAYMENT_ROLES);
+        requireChangeableSubscription(account);
         account.subscription.cancelAtPeriodEnd = false;
         return { subscription: subscription(account) };
       },
