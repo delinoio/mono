@@ -623,6 +623,50 @@ func TestSetupSelectsFile(t *testing.T) {
 	}
 }
 
+func TestSetupFollowsDirectoryLinks(t *testing.T) {
+	for _, tt := range setupFixtures {
+		// The link is the configuration directory or a parent of it.
+		for _, link := range slices.Compact([]string{filepath.Dir(tt.path), strings.Split(tt.path, "/")[0]}) {
+			t.Run(string(tt.client)+" "+link, func(t *testing.T) {
+				home := setupHome(t)
+				target := filepath.Join(home, "dotfiles", "client")
+				link := filepath.Join(home, link)
+				for _, directory := range []string{target, filepath.Dir(link)} {
+					if err := os.MkdirAll(directory, 0o700); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := os.Symlink(target, link); err != nil {
+					t.Fatal(err)
+				}
+				client := string(tt.client)
+				config := setupRun(t, setupTestKey, client, "--model", "coding").Config
+				if !strings.HasPrefix(config, target) {
+					t.Errorf("unexpected configuration %s", config)
+				}
+				if result := setupRun(t, "", client, "--model", "other"); result.Config != config || len(result.Changes) == 0 {
+					t.Errorf("unexpected result %+v", result)
+				}
+				setupRun(t, "", client, "--undo")
+				if _, err := os.Lstat(filepath.Join(home, tt.path)); !os.IsNotExist(err) {
+					t.Error("undo kept the new file")
+				}
+				if got, err := os.Readlink(link); err != nil || got != target {
+					t.Error("replaced the link")
+				}
+
+				// A link without a target fails before a write.
+				if err := os.RemoveAll(target); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := command(t, setupTestKey, nil, "setup", client, "--model", "coding"); err == nil || !strings.Contains(err.Error(), "could not read "+link) {
+					t.Errorf("error %v", err)
+				}
+			})
+		}
+	}
+}
+
 func TestSetupArguments(t *testing.T) {
 	for _, args := range [][]string{
 		{}, {"cursor", "--model", "coding"}, {"codex"}, {"codex", "opencode", "--model", "a"}, {"codex", "--model"}, {"codex", "--model", "--undo"},

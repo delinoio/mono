@@ -162,7 +162,24 @@ func (c clientSpec) config() (string, error) {
 			return "", errors.New("could not read " + path)
 		}
 	}
-	return filepath.Join(dir, c.files[0]), nil
+	// Name a new file as the next run finds it, when the directory is a link.
+	dir, err = resolveDirectory(dir)
+	return filepath.Join(dir, c.files[0]), err
+}
+
+// resolveDirectory follows links also when the end of the path does not exist
+// yet.
+func resolveDirectory(dir string) (string, error) {
+	target, err := filepath.EvalSymlinks(dir)
+	if err == nil {
+		return target, nil
+	}
+	parent := filepath.Dir(dir)
+	if _, e := os.Lstat(dir); e == nil || !errors.Is(err, fs.ErrNotExist) || parent == dir {
+		return "", errors.New("could not read " + dir)
+	}
+	parent, err = resolveDirectory(parent)
+	return filepath.Join(parent, filepath.Base(dir)), err
 }
 
 // insideRepository reports whether a parent of dir is a Git work tree. A home
