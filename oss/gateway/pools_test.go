@@ -19,6 +19,7 @@ import (
 	"github.com/delinoio/mono/oss/gateway/identity"
 	"github.com/delinoio/mono/oss/gateway/keys"
 	"github.com/delinoio/mono/oss/gateway/ledger"
+	"github.com/delinoio/mono/oss/gateway/metering"
 	"github.com/delinoio/mono/oss/gateway/native"
 	"github.com/delinoio/mono/oss/gateway/routing"
 	"github.com/delinoio/mono/oss/gateway/schema"
@@ -828,6 +829,44 @@ func TestPoolAndOrdinaryRoutesKeepTheirOrder(t *testing.T) {
 			t.Errorf("%v: %v %v, want %s", err, names(d), reasons(d), tc.denied)
 		}
 	}
+	// A route without a price, or above a budget, leaves the account to the other
+	// route.
+	if err := p.s.Catalog.Sync(p.ws, "plan", []catalog.Update{{ID: "m", Context: 100000}}, p.now); err != nil {
+		t.Fatal(err)
+	}
+	p.must(p.alice, "policy.set", policy{Limits: ledger.Limits{Budget: 1000}})
+	bare := route{Provider: "plan", Key: "a", Model: "m"}
+	direct := func(usd string) route {
+		r := bare
+		r.Price = metering.Price{InputUSD: usd, OutputUSD: usd}
+		return r
+	}
+	priced := pooled
+	priced.Price = metering.Price{InputUSD: "0.000001", OutputUSD: "0.000001"}
+	for name, routes := range map[string][]route{
+		"pool without a price":  {pooled, direct("0.000001")},
+		"route without a price": {bare, priced},
+		"route above a budget":  {direct("0.1"), priced},
+	} {
+		p.alias(routes...)
+		d, err := p.planToken(key, chatOp, nil)
+		if err != nil {
+			t.Fatal(name, err, reasons(d))
+		}
+		i := slices.Index(names(d), "a")
+		if n := len(d.Plan.Routes); n != 2 || p.s.Ledger.Refuses(d.Admission, d.Admission.Candidates[i], p.now) {
+			t.Errorf("%s: the refused route hid the other one: %+v", name, d.Admission.Candidates)
+		}
+	}
+	p.sync("plan", "m")
+	// A rule names the model as the route to the pool does, also for an account
+	// that a direct route supplies.
+	p.must(p.alice, "pool.set", pool{Name: "mine", Strategy: ordered, Members: members("a2", "a"), Models: map[string][]string{"logical": {"m"}}})
+	p.must(p.alice, "alias.set", alias{Name: "coding", Routes: []route{bare, {Pool: "mine", Model: "logical"}, shared}, Rules: []routing.Rule{{Name: "r", Task: "t", Model: "logical"}}})
+	if d, err := p.planToken(key, chatOp, http.Header{"X-Delino-Gateway-Task": {"t"}}); err != nil || !slices.Equal(names(d), []string{"a", "a2", "shared"}) {
+		t.Fatal(err, names(d))
+	}
+	p.must(p.alice, "pool.set", pool{Name: "mine", Strategy: ordered, Members: members("a2", "a")})
 	// Another member uses the ordinary route of the same alias.
 	p.alias(pooled, shared)
 	d, err := p.planToken(p.issue(p.alice, p.carol).Token, chatOp, nil)

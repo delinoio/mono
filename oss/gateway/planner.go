@@ -293,6 +293,13 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 	}
 	routes, choices, denied := s.planRoutes(ws, sp, a, access, q.Operation)
 	d.Choices = choices
+	admission := func(c routing.Candidate, quote metering.Quote) ledger.Candidate {
+		limits := append(slices.Clone(scopes), ledger.Scope{ID: ws + "/provider/" + c.Provider, Limits: cfg.Providers[c.Provider].Limits})
+		if c.Key != "" {
+			limits = append(limits, ledger.Scope{ID: ws + "/credential/" + c.Key, Limits: sp.Credentials[c.Key].Limits})
+		}
+		return ledger.Candidate{Account: c.Account, Scopes: limits, Cost: quote.Expected, Tokens: quote.Tokens(), UnknownPrice: !quote.Known}
+	}
 	var mock bool
 	for i, planned := range routes {
 		r := planned.route
@@ -338,13 +345,20 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 		c.Cost, c.UnknownCost = quote.Expected, !quote.Known
 		// An alias can name an account directly and also through a pool. Only one
 		// of these routes takes part: the first one that can serve the request.
+		// The routes can have different limits and prices.
 		same := slices.IndexFunc(alias.Candidates, func(prior routing.Candidate) bool { return indexOfRoute(prior) == indexOfRoute(c) })
 		if same >= 0 {
-			denial := s.Routing.Refusal(d.Request, alias.Candidates[same], permitted, now)
-			if denial == nil {
+			prior := &alias.Candidates[same]
+			denial := s.Routing.Refusal(d.Request, *prior, permitted, now)
+			if denial == nil && (!s.Ledger.Refuses(d.Admission, admission(*prior, quotes[indexOfRoute(c)]), now) || s.Ledger.Refuses(d.Admission, admission(c, quote), now)) {
+				// A rule and a session can name the model as the pool does.
+				prior.Requested = cmp.Or(prior.Requested, c.Requested)
 				continue
 			}
-			denied = append(denied, *denial)
+			if denial != nil {
+				denied = append(denied, *denial)
+			}
+			c.Requested = cmp.Or(c.Requested, prior.Requested)
 			alias.Candidates = slices.Delete(alias.Candidates, same, same+1)
 		}
 		prices[indexOfRoute(c)] = price
@@ -369,11 +383,7 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 	for _, c := range d.Plan.Routes {
 		qi := indexOfRoute(c)
 		quote := quotes[qi]
-		limits := append(slices.Clone(scopes), ledger.Scope{ID: ws + "/provider/" + c.Provider, Limits: cfg.Providers[c.Provider].Limits})
-		if c.Key != "" {
-			limits = append(limits, ledger.Scope{ID: ws + "/credential/" + c.Key, Limits: sp.Credentials[c.Key].Limits})
-		}
-		d.Admission.Candidates = append(d.Admission.Candidates, ledger.Candidate{Account: c.Account, Scopes: limits, Cost: quote.Expected, Tokens: quote.Tokens(), UnknownPrice: !quote.Known})
+		d.Admission.Candidates = append(d.Admission.Candidates, admission(c, quote))
 		d.Prices = append(d.Prices, prices[qi])
 		d.Quotes = append(d.Quotes, quote)
 	}

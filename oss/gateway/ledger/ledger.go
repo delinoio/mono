@@ -75,6 +75,13 @@ func (s *State) check(r Request, c Candidate, now time.Time, ahead map[string]in
 	return blocked
 }
 
+// Refuses reports whether the price or a limit excludes a candidate now. A wait
+// for an execution slot is not a refusal. It changes nothing.
+func (s *State) Refuses(r Request, c Candidate, now time.Time) bool {
+	err := s.check(r, c, now, nil)
+	return err != nil && err != ErrCapacity
+}
+
 func (s *State) choose(r Request, now time.Time, ahead map[string]int64) (int, error) {
 	var reason error
 	for i, c := range r.Candidates {
