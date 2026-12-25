@@ -5,6 +5,7 @@ package connect
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"net/url"
 	"slices"
@@ -76,17 +77,30 @@ func (p preset) service() Service {
 	}
 }
 
-func search(ctx context.Context, c Caller, query string) ([]preset, error) {
-	var found []preset
-	if err := c.Call(ctx, "catalog.search", map[string]string{"Query": query}, &found); err != nil {
-		return nil, err
+// search returns the services of the gateway. It reads the catalog of this
+// program when the caller cannot view the workspace, because a person who
+// manages keys can connect an account without that permission. local reports
+// this, since the two catalogs can differ.
+func search(ctx context.Context, c Caller, query string) (found []preset, local bool, err error) {
+	known, err := optional(c.Call(ctx, "catalog.search", map[string]string{"Query": query}, &found))
+	if err != nil {
+		return nil, false, err
 	}
-	return slices.DeleteFunc(found, func(p preset) bool { return p.BaseURL == "" || !p.RequiresKey }), nil
+	if !known {
+		raw, err := json.Marshal(catalog.Search(query))
+		if err != nil {
+			return nil, true, err
+		}
+		if err := json.Unmarshal(raw, &found); err != nil {
+			return nil, true, err
+		}
+	}
+	return slices.DeleteFunc(found, func(p preset) bool { return p.BaseURL == "" || !p.RequiresKey }), !known, nil
 }
 
 // Services lists the services that Lookup accepts.
 func Services(ctx context.Context, c Caller, query string) ([]Service, error) {
-	found, err := search(ctx, c, query)
+	found, _, err := search(ctx, c, query)
 	if err != nil {
 		return nil, err
 	}
@@ -103,7 +117,7 @@ func Services(ctx context.Context, c Caller, query string) ([]Service, error) {
 
 // Lookup finds a service by its name or by the ID of one of its presets.
 func Lookup(ctx context.Context, c Caller, name string) (Service, error) {
-	found, err := search(ctx, c, name)
+	found, local, err := search(ctx, c, name)
 	if err != nil {
 		return Service{}, err
 	}
@@ -114,6 +128,9 @@ func Lookup(ctx context.Context, c Caller, name string) (Service, error) {
 		if i := slices.IndexFunc(found, match); i >= 0 {
 			return found[i].service(), nil
 		}
+	}
+	if local {
+		return Service{ID: name, Name: name}, nil // The gateway decides.
 	}
 	hint := "Search with catalog.search. For a provider without a preset, use provider.set, credential.set and pool.set."
 	var names []string
@@ -230,7 +247,7 @@ func (k *Connector) Find(ctx context.Context, name string) (Existing, error) {
 		return Existing{}, &Problem{Code: "not_found", Message: "You have no account with this name.", Hint: "List your accounts to see their names."}
 	}
 	out := Existing{Name: name, Providers: rows[i].Providers, Pools: rows[i].Pools}
-	var providers []struct{ Name, BaseURL string }
+	var providers []providerRow
 	if err := k.Caller.Call(ctx, "provider.list", struct{}{}, &providers); err != nil {
 		return Existing{}, err
 	}
@@ -240,7 +257,7 @@ func (k *Connector) Find(ctx context.Context, name string) (Existing, error) {
 			base = p.BaseURL
 		}
 	}
-	presets, err := search(ctx, k.Caller, "")
+	presets, _, err := search(ctx, k.Caller, "")
 	if err != nil {
 		return Existing{}, err
 	}

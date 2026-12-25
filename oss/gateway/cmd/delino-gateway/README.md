@@ -98,7 +98,7 @@ The command keeps other settings, comments and formatting. It refuses a configur
 
 ## Connect your own AI accounts
 
-`delino-gateway account connect SERVICE` adds one of your own subscriptions or API accounts to your pool in one step. You need a [login](#sign-in) with the `manage_keys` permission. Add `--cloud` for Gateway Cloud.
+`delino-gateway account connect SERVICE` adds one of your own subscriptions or API accounts to your pool in one step. You need a [login](#sign-in) with the `manage_keys` permission. The free check, the status and the other `account` commands also need `view`. Add `--cloud` for Gateway Cloud.
 
 ```sh
 delino-gateway account connect opencode-go --name go-1 --pool plans

@@ -115,6 +115,31 @@ func TestLookup(t *testing.T) {
 	}
 }
 
+// A login can manage keys without the permission to view the workspace.
+func TestLookupWithoutViewPermission(t *testing.T) {
+	g, k := newFake(t)
+	for _, action := range []string{"catalog.search", "account.usage", "provider.list", "model.list", "alias.list"} {
+		g.answers[action] = refuse("permission_denied")
+	}
+	s, err := Lookup(t.Context(), g, "opencode-go")
+	if err != nil || s.ID != "opencode-go" || !s.Subscription || s.KeyURL == "" || s.PolicyURL == "" {
+		t.Fatalf("%+v %v", s, err)
+	}
+	// The gateway can know a service that this program does not.
+	if s, err := Lookup(t.Context(), g, "newer-service"); err != nil || s.ID != "newer-service" || s.KeyURL != "" {
+		t.Fatalf("%+v %v", s, err)
+	}
+	results := []Result{k.Connect(t.Context(), s, "p", account(g, "a"))}
+	k.Check(t.Context(), results, true)
+	if results[0].Status != Unverified || g.count("account.connect") != 1 {
+		t.Fatalf("%+v", results[0])
+	}
+	g.answers["catalog.search"] = refuse("unavailable")
+	if _, err := Lookup(t.Context(), g, "opencode-go"); err == nil {
+		t.Fatal("hid a failure of the gateway")
+	}
+}
+
 func account(g *fakeGateway, name string) Account {
 	key, err := NewSecret(testKey + name)
 	if err != nil {
