@@ -3654,6 +3654,143 @@ test("keeps a legacy Windows profile visible, repairable and deletable", async (
   });
 });
 
+test("deleting a runner profile completes its already-deleting runners and keeps the rest", async () => {
+  const organizationId = MOCK_IDS.acme;
+  const target = MOCK_IDS.codexProfile;
+  const other = MOCK_IDS.linuxProfile;
+  const boundRequestId = "request-on-deleting-runner";
+  const transport = createMockTransport({
+    watchQueueEndsAfterMs: 500,
+    workFixtures: [
+      {
+        organizationId,
+        requests: [
+          {
+            requestId: boundRequestId,
+            kind: WorkloadKind.AGENT_SESSION,
+            state: RequestState.RUNNING,
+            runnerId: "deleting-bound",
+          },
+        ],
+        runners: [
+          {
+            runnerId: "deleting-bound",
+            runnerProfileId: target,
+            requestId: boundRequestId,
+            state: RunnerState.DELETING,
+            endReason: RunnerEndReason.DELETED_BY_USER,
+          },
+          {
+            runnerId: "deleting-unbound",
+            runnerProfileId: target,
+            state: RunnerState.DELETING,
+            endReason: RunnerEndReason.DELETED_BY_USER,
+          },
+          {
+            runnerId: "warm",
+            runnerProfileId: target,
+            state: RunnerState.WARM,
+          },
+          {
+            runnerId: "busy",
+            runnerProfileId: target,
+            requestId: "request-on-busy-runner",
+            state: RunnerState.BUSY,
+          },
+          {
+            runnerId: "other-deleting",
+            runnerProfileId: other,
+            state: RunnerState.DELETING,
+          },
+        ],
+      },
+    ],
+  });
+  const profiles = createClient(RunnerProfileService, transport);
+  const work = createClient(WorkService, transport);
+  const stateOf = async (runnerId: string) =>
+    (
+      await work.listRunners({ organizationId, includeEnded: true })
+    ).runners.find((runner) => runner.runnerId === runnerId);
+  const request = (
+    await work.getRequest({ organizationId, requestId: boundRequestId })
+  ).request;
+
+  const live = new AbortController();
+  try {
+    const watch = work
+      .watchQueue({ organizationId }, { signal: live.signal, timeoutMs: 5_000 })
+      [Symbol.asyncIterator]();
+    for (;;) {
+      const next = await watch.next();
+      if (next.done) throw new Error("Expected a complete queue snapshot");
+      if (next.value.event.case === "snapshotComplete") break;
+    }
+
+    await profiles.deleteRunnerProfile({
+      organizationId,
+      runnerProfileId: target,
+    });
+
+    const updates = new Map<string, Runner>();
+    for (let next = await watch.next(); !next.done; next = await watch.next()) {
+      if (next.value.event.case === "runner")
+        updates.set(next.value.event.value.runnerId, next.value.event.value);
+      if (
+        next.value.event.case === "request" &&
+        next.value.event.value.requestId === boundRequestId
+      )
+        throw new Error("Expected no update for the bound request");
+    }
+    for (const runnerId of ["deleting-bound", "deleting-unbound", "warm"]) {
+      expect(updates.get(runnerId)).toMatchObject({
+        state: RunnerState.DELETED,
+      });
+    }
+    expect(updates.get("deleting-bound")?.endReason).toBe(
+      RunnerEndReason.DELETED_BY_USER,
+    );
+    expect(updates.get("deleting-unbound")?.endReason).toBe(
+      RunnerEndReason.DELETED_BY_USER,
+    );
+    expect(updates.get("warm")?.endReason).toBe(RunnerEndReason.CLEAN_UP);
+    expect([...updates.keys()].sort()).toEqual([
+      "deleting-bound",
+      "deleting-unbound",
+      "warm",
+    ]);
+  } finally {
+    live.abort();
+  }
+
+  await expect(
+    profiles.getRunnerProfile({ organizationId, runnerProfileId: target }),
+  ).rejects.toMatchObject({ code: Code.NotFound });
+  for (const runnerId of ["deleting-bound", "deleting-unbound", "warm"]) {
+    expect(await stateOf(runnerId)).toMatchObject({
+      state: RunnerState.DELETED,
+      endedAt: expect.anything(),
+    });
+  }
+  expect((await stateOf("deleting-bound"))?.endReason).toBe(
+    RunnerEndReason.DELETED_BY_USER,
+  );
+  expect((await stateOf("busy"))?.state).toBe(RunnerState.BUSY);
+  expect((await stateOf("other-deleting"))?.state).toBe(RunnerState.DELETING);
+  const defaults = (await work.listRunners({ organizationId })).runners.map(
+    (runner) => runner.runnerId,
+  );
+  expect(defaults).toEqual(expect.arrayContaining(["busy", "other-deleting"]));
+  expect(defaults).not.toEqual(expect.arrayContaining(["deleting-bound"]));
+  expect(defaults).not.toContain("deleting-unbound");
+  expect(defaults).not.toContain("warm");
+  // A request bound to an already-deleting runner is not changed.
+  expect(
+    (await work.getRequest({ organizationId, requestId: boundRequestId }))
+      .request,
+  ).toEqual(request);
+});
+
 test.each([
   { workloadKind: WorkloadKind.GITHUB_JOB, expected: Priority.HIGH },
   { workloadKind: WorkloadKind.DEV_SESSION, expected: Priority.NORMAL },
