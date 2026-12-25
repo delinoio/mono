@@ -2339,6 +2339,9 @@ func TestLeadingCRLFAfterAPostKeepsTheConnectionObserved(t *testing.T) {
 		// writes are sent one by one over one connection. The last write
 		// completes the request that net/http answers with a closing response.
 		writes []string
+		// keepAlive marks the case that no response closes: the client verifies
+		// every response and then ends the connection itself.
+		keepAlive bool
 		// statuses are the response statuses the client must read, in order.
 		statuses []string
 		// records are the substrings that the http_request records contain in
@@ -2357,10 +2360,11 @@ func TestLeadingCRLFAfterAPostKeepsTheConnectionObserved(t *testing.T) {
 			records:  []string{`"path":"/post","status":200`, `"path":"/missing","status":417`},
 		},
 		{
-			name:     "POST, CRLF, normal request",
-			writes:   []string{post, "\r\n", get, get},
-			statuses: []string{"200", "200", "200"},
-			records:  []string{`"path":"/post"`, `"path":"/get"`, `"path":"/get"`},
+			name:      "POST, CRLF, normal request",
+			writes:    []string{post, "\r\n", get, get},
+			keepAlive: true,
+			statuses:  []string{"200", "200", "200"},
+			records:   []string{`"path":"/post"`, `"path":"/get"`, `"path":"/get"`},
 		},
 		{
 			name:     "POST, four bytes, unsupported expectation",
@@ -2406,35 +2410,46 @@ func TestLeadingCRLFAfterAPostKeepsTheConnectionObserved(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			addr, logs, closed := serveObserved(t, func(w http.ResponseWriter, r *http.Request) {
+			// The counter makes every write wait until the server connection has
+			// read the previous one, so the parsing cannot depend on the writes
+			// arriving together.
+			counter := newReadCounter()
+			addr, logs, closed := serveObservedClosing(t, func(w http.ResponseWriter, r *http.Request) {
 				_, _ = io.WriteString(w, "ok")
-			})
+			}, nil, counter.wrap)
 			conn, err := net.Dial("tcp", addr)
 			if err != nil {
 				t.Fatalf("dial: %v", err)
 			}
 			defer conn.Close()
 			_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
-			for _, w := range tc.writes {
-				if _, err := io.WriteString(conn, w); err != nil {
-					t.Fatalf("write: %v", err)
-				}
-				// Separate reads, so the parsing cannot depend on the writes
-				// arriving together.
-				time.Sleep(30 * time.Millisecond)
-			}
+			counter.writeInSeparateReads(t, conn, tc.writes)
+			reader := bufio.NewReader(conn)
+			var got []string
 			// Every case ends with a response that closes the connection, except
-			// the keep-alive one, which the client ends itself.
-			if tc.name == "POST, CRLF, normal request" {
-				time.Sleep(100 * time.Millisecond)
-				_ = conn.(*net.TCPConn).CloseWrite()
+			// the keep-alive one. There the client reads every response before it
+			// half-closes the connection, so the half-close cannot cut off a
+			// request that the server has not answered yet.
+			if tc.keepAlive {
+				for i := range tc.statuses {
+					response, err := http.ReadResponse(reader, nil)
+					if err != nil {
+						t.Fatalf("read response %d of %d: %v", i+1, len(tc.statuses), err)
+					}
+					_, _ = io.Copy(io.Discard, response.Body)
+					_ = response.Body.Close()
+					got = append(got, strconv.Itoa(response.StatusCode))
+				}
+				if err := conn.(*net.TCPConn).CloseWrite(); err != nil {
+					t.Fatalf("half-close: %v", err)
+				}
 			}
-			response, err := io.ReadAll(conn)
+			response, err := io.ReadAll(reader)
 			if err != nil {
 				t.Errorf("read: %v after %q", err, response)
 			}
 			// A handler body has no line end, so find the status lines anywhere.
-			var got []string
+			// After the keep-alive responses, any status here is an extra one.
 			for _, m := range regexp.MustCompile(`HTTP/1\.1 (\d{3}) `).FindAllStringSubmatch(string(response), -1) {
 				got = append(got, m[1])
 			}
@@ -2508,26 +2523,23 @@ func TestLeadingCRLFAfterAPostThenStallIsAHeaderReadTimeout(t *testing.T) {
 		{"POST, stall", 3 * headerTimeout, []string{post}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			// The counter makes every write wait until the server connection has
+			// read the previous one, so the parsing cannot depend on the writes
+			// arriving together.
+			counter := newReadCounter()
 			addr, logs, closed := serveObservedClosing(t, func(w http.ResponseWriter, r *http.Request) {
 				_, _ = io.WriteString(w, "ok")
 			}, func(srv *http.Server) {
 				srv.ReadHeaderTimeout = headerTimeout
 				srv.IdleTimeout = tc.idleTimeout
-			}, nil)
+			}, counter.wrap)
 			conn, err := net.Dial("tcp", addr)
 			if err != nil {
 				t.Fatalf("dial: %v", err)
 			}
 			defer conn.Close()
 			_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
-			for _, w := range tc.writes {
-				if _, err := io.WriteString(conn, w); err != nil {
-					t.Fatalf("write: %v", err)
-				}
-				// Separate reads, so the parsing cannot depend on the writes
-				// arriving together.
-				time.Sleep(30 * time.Millisecond)
-			}
+			counter.writeInSeparateReads(t, conn, tc.writes)
 			// net/http closes the connection without a response once the timeout
 			// expires, which the client sees as the end of the stream after the
 			// response to the POST.
