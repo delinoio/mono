@@ -11,6 +11,11 @@ export interface OpenChatCommit {
   commit: true;
 }
 
+/** Message that the worker posts to a tab that answered `claimed`. */
+export interface OpenChatGo {
+  go: true;
+}
+
 export interface OpenChatMessage {
   type: typeof OPEN_CHAT_MESSAGE_TYPE;
   url: string;
@@ -103,23 +108,52 @@ function probeTab(
 }
 
 /**
- * Sends `{ commit: true }` and waits for the tab's `{ committed: true }`
- * acknowledgement, which the tab posts after it navigated. Resolves with
- * `false` when no acknowledgement arrives within `timeoutMs`, for example
- * because the tab closed after it answered ready, so the caller can continue
- * with another tab. Closes the port in every case.
+ * Claims one tab for the chat in two steps, so that the worker never moves on
+ * to another tab after the first one may have navigated.
+ *
+ * 1. The worker sends `{ commit: true }` and waits up to `timeoutMs` for the
+ *    tab's `{ claimed: true }`. The tab answers without navigating, so a tab
+ *    that never claims (it closed after it answered ready) has not navigated
+ *    either and `false` lets the caller continue with another tab.
+ * 2. After the claim, the worker sends `{ go: true }`. The tab navigates only
+ *    on `go`, and the worker never treats this tab as failed again: it waits up
+ *    to `timeoutMs` for the `{ committed: true }` acknowledgement only to keep
+ *    the channel open until the tab received `go`, and resolves with `true`
+ *    when the acknowledgement is late. A late acknowledgement means a slow tab
+ *    that may already show the chat, and a second destination would break the
+ *    click.
+ *
+ * A tab that claims after the timeout finds a closed port and never receives
+ * `go`, so it keeps its route and history. Closes the port in every case.
  */
 function commitToTab(port: MessagePort, timeoutMs: number): Promise<boolean> {
   return new Promise((resolve) => {
-    const timer = setTimeout(() => finish(false), timeoutMs);
-    function finish(committed: boolean) {
+    let claimed = false;
+    let timer = setTimeout(() => finish(false), timeoutMs);
+    function finish(success: boolean) {
       clearTimeout(timer);
       port.onmessage = null;
       port.close();
-      resolve(committed);
+      resolve(success);
     }
     port.onmessage = (event) => {
-      if ((event.data as { committed?: unknown } | null)?.committed === true) {
+      const data = event.data as {
+        claimed?: unknown;
+        committed?: unknown;
+      } | null;
+      if (!claimed && data?.claimed === true) {
+        claimed = true;
+        clearTimeout(timer);
+        // The tab is the destination from here on: neither a lost nor a late
+        // acknowledgement may send the worker to another tab.
+        timer = setTimeout(() => finish(true), timeoutMs);
+        try {
+          const go: OpenChatGo = { go: true };
+          port.postMessage(go);
+        } catch {
+          finish(true);
+        }
+      } else if (claimed && data?.committed === true) {
         finish(true);
       }
     };
@@ -141,11 +175,14 @@ function commitToTab(port: MessagePort, timeoutMs: number): Promise<boolean> {
  *    budget, however many tabs there are.
  * 2. Selection: the worker takes the ready tabs in the order they answered. It
  *    focuses the tab; a `focus()` call that rejects is a failed attempt. Then it
- *    sends `commit`, and the tab navigates only after that message.
- * 3. Acknowledgement: the tab confirms with `committed` after it navigated. A
- *    tab that does not confirm within `timeoutMs` (it closed after it answered
- *    ready) is a failed attempt, and the worker continues with the next ready
- *    tab.
+ *    sends `commit`, and the tab answers `claimed` without navigating. A tab
+ *    that does not claim within `timeoutMs` (it closed after it answered ready)
+ *    has not navigated, so it is a failed attempt and the worker continues with
+ *    the next ready tab.
+ * 3. Go: the worker answers a claim with `go` and the tab navigates only after
+ *    that message and then confirms with `committed`. Once a tab claimed, the
+ *    worker never continues with another tab or opens a window, also when the
+ *    confirmation is late, because that tab may already show the chat.
  *
  * The worker closes the channel of every tab that it did not choose, so those
  * tabs never receive `commit`. When no tab succeeds, one new window opens at

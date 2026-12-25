@@ -14,16 +14,24 @@ type Reaction = "ready" | "refuse" | "silent" | "hold";
 
 interface FakeOptions {
   focusFails?: boolean;
-  /** The tab closes after it answered ready: it never acknowledges a commit. */
+  /** The tab closes after it answered ready: it never claims a commit. */
   dropsCommit?: boolean;
+  /**
+   * The tab navigates on `go` but sends its `committed` acknowledgement only
+   * after this many milliseconds, like a throttled or busy tab.
+   */
+  ackDelayMs?: number;
+  /** The tab claims a commit only when the test calls `claim()`. */
+  holdsClaim?: boolean;
   /** Replaces the outcome of `focus()`, to hold or reject it from the test. */
   focusResult?: () => Promise<unknown>;
 }
 
 /**
- * A tab that follows the protocol: it answers ready, navigates only on a commit
- * message, acknowledges the commit and records what it received. "hold" delays the ready
- * answer until `release()`, like a throttled background tab.
+ * A tab that follows the protocol: it answers ready, claims a commit without
+ * navigating, navigates only on `go`, acknowledges it and records what it
+ * received. "hold" delays the ready answer until `release()`, like a throttled
+ * background tab.
  */
 function fakeClient(
   url: string,
@@ -34,15 +42,38 @@ function fakeClient(
     messages: [] as unknown[],
     focused: 0,
     commits: 0,
+    navigations: 0,
     log: [] as string[],
   };
   let held: MessagePort | undefined;
+  let claim: () => void = () => {};
   const answer = (port: MessagePort) => {
     port.onmessage = (event) => {
-      if ((event.data as { commit?: unknown } | null)?.commit === true) {
+      const data = event.data as { commit?: unknown; go?: unknown } | null;
+      if (data?.commit === true) {
         calls.commits += 1;
         calls.log.push(`commit:${url}`);
-        if (options.dropsCommit !== true) port.postMessage({ committed: true });
+        const claimed = () => {
+          try {
+            port.postMessage({ claimed: true });
+          } catch {
+            // The worker closed the port: the tab never gets `go`.
+          }
+        };
+        if (options.holdsClaim === true) claim = claimed;
+        else if (options.dropsCommit !== true) claimed();
+      } else if (data?.go === true) {
+        calls.navigations += 1;
+        calls.log.push(`go:${url}`);
+        const ack = () => {
+          try {
+            port.postMessage({ committed: true });
+          } catch {
+            // The worker closed the port: nothing is left to acknowledge.
+          }
+        };
+        if (options.ackDelayMs === undefined) ack();
+        else setTimeout(ack, options.ackDelayMs);
       }
     };
     port.postMessage({ ready: true });
@@ -73,6 +104,7 @@ function fakeClient(
   return {
     client,
     calls,
+    claim: () => claim(),
     release: () => {
       if (held !== undefined) answer(held);
     },
@@ -104,6 +136,7 @@ describe("openNotifiedChat", () => {
     expect(stale.calls.log).toEqual([
       `focus:${origin}${chatA}`,
       `commit:${origin}${chatA}`,
+      `go:${origin}${chatA}`,
     ]);
     expect(opened).toEqual([]);
   });
@@ -186,6 +219,7 @@ describe("openNotifiedChat", () => {
     expect(healthy.calls.log).toEqual([
       `focus:${origin}/b`,
       `commit:${origin}/b`,
+      `go:${origin}/b`,
     ]);
     expect(opened).toEqual([]);
   });
@@ -223,31 +257,88 @@ describe("openNotifiedChat", () => {
 });
 
 describe("openNotifiedChat with a tab that closes or stalls", () => {
-  it("continues with the next tab when a ready tab never acknowledges the commit", async () => {
+  it("continues with the next tab when a ready tab never claims the commit", async () => {
     const dying = fakeClient(`${origin}/a`, "ready", { dropsCommit: true });
     const healthy = fakeClient(`${origin}/b`, "ready");
     const { clients, opened } = fakeClients([dying.client, healthy.client]);
     await openNotifiedChat(clients, origin, chatA, 100);
     await settle();
     expect(dying.calls.commits).toBe(1);
+    expect(dying.calls.navigations).toBe(0);
     expect(healthy.calls.commits).toBe(1);
+    expect(healthy.calls.navigations).toBe(1);
     expect(opened).toEqual([]);
   });
 
-  it("opens exactly one window when the only ready tab never acknowledges the commit", async () => {
+  it("opens exactly one window when the only ready tab never claims the commit", async () => {
     const dying = fakeClient(`${origin}/a`, "ready", { dropsCommit: true });
     const { clients, opened } = fakeClients([dying.client]);
     await openNotifiedChat(clients, origin, chatA, 50);
     await settle();
     expect(dying.calls.commits).toBe(1);
+    expect(dying.calls.navigations).toBe(0);
     expect(opened).toEqual([`${origin}${chatA}`]);
   });
 
-  it("does not open a window after the tab acknowledged the commit", async () => {
+  it("does not open a window after the tab claimed and acknowledged the commit", async () => {
     const healthy = fakeClient(`${origin}/a`, "ready");
     const { clients, opened } = fakeClients([healthy.client]);
     await openNotifiedChat(clients, origin, chatA, 50);
     expect(healthy.calls.commits).toBe(1);
+    expect(opened).toEqual([]);
+  });
+
+  it("does not move on when the selected tab navigated but its acknowledgement is late", async () => {
+    const slow = fakeClient(`${origin}/a`, "ready", { ackDelayMs: 200 });
+    const second = fakeClient(`${origin}/b`, "ready");
+    const { clients, opened } = fakeClients([slow.client, second.client]);
+    await openNotifiedChat(clients, origin, chatA, 50);
+    await settle();
+    expect(slow.calls.navigations).toBe(1);
+    // The second tab keeps its route and history: it never even gets focus.
+    expect(second.calls.focused).toBe(0);
+    expect(second.calls.commits).toBe(0);
+    expect(second.calls.navigations).toBe(0);
+    expect(opened).toEqual([]);
+  });
+
+  it("opens no extra window when the only ready tab navigated with a late acknowledgement", async () => {
+    const slow = fakeClient(`${origin}/a`, "ready", { ackDelayMs: 200 });
+    const { clients, opened } = fakeClients([slow.client]);
+    await openNotifiedChat(clients, origin, chatA, 50);
+    await settle();
+    expect(slow.calls.navigations).toBe(1);
+    expect(opened).toEqual([]);
+  });
+
+  it("reaches another tab when the selected tab closes before it navigates, but not twice", async () => {
+    const dying = fakeClient(`${origin}/a`, "ready", { dropsCommit: true });
+    const second = fakeClient(`${origin}/b`, "ready", { ackDelayMs: 200 });
+    const third = fakeClient(`${origin}/c`, "ready");
+    const { clients, opened } = fakeClients([
+      dying.client,
+      second.client,
+      third.client,
+    ]);
+    await openNotifiedChat(clients, origin, chatA, 50);
+    await settle();
+    expect(dying.calls.navigations).toBe(0);
+    expect(second.calls.navigations).toBe(1);
+    expect(third.calls.commits).toBe(0);
+    expect(third.calls.navigations).toBe(0);
+    expect(opened).toEqual([]);
+  });
+
+  it("does not navigate a tab that claims after the worker gave up on it", async () => {
+    const laggard = fakeClient(`${origin}/a`, "ready", { holdsClaim: true });
+    const healthy = fakeClient(`${origin}/b`, "ready");
+    const { clients, opened } = fakeClients([laggard.client, healthy.client]);
+    await openNotifiedChat(clients, origin, chatA, 50);
+    laggard.claim();
+    await settle();
+    expect(laggard.calls.commits).toBe(1);
+    expect(laggard.calls.navigations).toBe(0);
+    expect(healthy.calls.navigations).toBe(1);
     expect(opened).toEqual([]);
   });
 
@@ -310,7 +401,7 @@ describe("openNotifiedChat with a tab that closes or stalls", () => {
     expect(opened).toEqual([]);
   });
 
-  it("tries the earlier responder first after a missing commit acknowledgement", async () => {
+  it("tries the earlier responder first after a missing commit claim", async () => {
     const first = fakeClient(`${origin}/first`, "hold", { dropsCommit: true });
     const later = fakeClient(`${origin}/later`, "hold");
     const earlier = fakeClient(`${origin}/earlier`, "hold");

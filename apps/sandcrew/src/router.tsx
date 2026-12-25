@@ -191,16 +191,25 @@ export function RouterProvider({ children }: { children: ReactNode }) {
       }
       // Answer ready without navigating. The worker commits only the tab that
       // it selects in time; a stale tab never gets the commit and stays put.
-      // After the commit, this tab navigates and answers `committed`.
+      // After the commit, this tab claims the click without navigating. The
+      // worker answers a claim with `go` only while the claim is current, and
+      // this tab navigates only then. This way a tab that navigated can never
+      // look like a tab that closed, so the worker never opens a second
+      // destination when the confirmation is late.
       port.onmessage = (commitEvent) => {
         if ((commitEvent.data as { commit?: unknown } | null)?.commit !== true)
           return;
-        port.onmessage = null;
-        if (path !== current()) navigate(path);
-        // Confirm the navigation. The worker falls back to another tab or a
-        // new window when it receives no confirmation.
-        port.postMessage({ committed: true });
-        port.close();
+        port.onmessage = (goEvent) => {
+          if ((goEvent.data as { go?: unknown } | null)?.go !== true) return;
+          port.onmessage = null;
+          if (path !== current()) navigate(path);
+          // Confirm the navigation. The worker has already stopped looking for
+          // another destination; the confirmation only lets it release the
+          // channel.
+          port.postMessage({ committed: true });
+          port.close();
+        };
+        port.postMessage({ claimed: true });
       };
       port.postMessage({ ready: true });
     };
