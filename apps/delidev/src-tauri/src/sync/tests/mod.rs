@@ -611,6 +611,42 @@ fn an_expired_access_token_is_refreshed() {
 }
 
 #[test]
+fn a_refresh_keeps_a_newer_sign_in_to_another_account() {
+    let drive = DriveFixture::new();
+    let (first, _) = pair(&drive);
+    first.change(|contents| {
+        let mut settings = contents.settings_sync().cloned().unwrap();
+        settings.grant.expires_at_ms = Some(1);
+        contents.set_settings_sync(Some(settings), 1);
+    });
+    let other: SettingsSyncBody = serde_json::from_value(json!({
+        "grant": {
+            "id": Uuid::now_v7(),
+            "access": "read",
+            "accessToken": "other-access",
+        },
+        "account": "b@example.test",
+    }))
+    .unwrap();
+    // Another app process signs in during the refresh.
+    let core = first.device.test.core.clone();
+    let stored = other.clone();
+    drive.before("POST /token", move |_| {
+        core.connections()
+            .vault()
+            .update(|contents| {
+                contents.set_settings_sync(Some(stored), now_ms());
+                Ok::<_, CommandError>(())
+            })
+            .unwrap();
+    });
+
+    assert_eq!(code(first.sync()), ErrorCode::ResourceChanged);
+
+    assert_eq!(first.contents().settings_sync(), Some(&other));
+}
+
+#[test]
 fn the_background_task_sends_a_change() {
     let drive = DriveFixture::new();
     let (first, second) = pair(&drive);

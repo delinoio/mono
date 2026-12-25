@@ -170,9 +170,12 @@ impl SettingsSync {
             .await
     }
 
-    /// Changes the settings when sync is still on.
+    /// Changes the settings when sync is still on with the same sign-in.
+    /// Another app process can sign in to another account at any time, and the
+    /// key and the file ID belong to one account.
     async fn change_settings(
         &self,
+        grant_id: Uuid,
         change: impl FnOnce(&mut SettingsSyncBody) + Send + 'static,
     ) -> Result<(), CommandError> {
         self.update(move |contents| {
@@ -180,6 +183,9 @@ impl SettingsSync {
                 .settings_sync()
                 .cloned()
                 .ok_or(ErrorCode::SyncNotSetUp)?;
+            if settings.grant.id != grant_id {
+                return Err(ErrorCode::ResourceChanged.into());
+            }
             change(&mut settings);
             contents.set_settings_sync(Some(settings), now_ms());
             Ok(())
@@ -312,7 +318,7 @@ impl SettingsSync {
                 .await?
                 .ok_or(ErrorCode::CredentialExpired)?;
             settings.grant = grant.clone();
-            self.change_settings(move |settings| settings.grant = grant)
+            self.change_settings(grant.id, move |settings| settings.grant = grant)
                 .await?;
         }
         let drive = self.drive_with(settings.grant.access_token.clone())?;
@@ -334,7 +340,7 @@ impl SettingsSync {
     pub async fn set_up(&self, passphrase: Secret) -> Result<SyncStatus, CommandError> {
         let work = async {
             validate_passphrase(&passphrase)?;
-            let (_, drive) = self.drive().await?;
+            let (settings, drive) = self.drive().await?;
             if !drive.list().await?.is_empty() {
                 self.remember(|last| last.copy_exists = Some(true));
                 return Err(ErrorCode::SyncCopyExists.into());
@@ -360,18 +366,20 @@ impl SettingsSync {
                 let _ = drive.delete(&created.id).await;
                 return Err(ErrorCode::SyncCopyExists.into());
             }
-            self.store_key(key, vec![wrap], created.id).await
+            self.store_key(settings.grant.id, key, vec![wrap], created.id)
+                .await
         };
         self.command(Operation::SyncSetUp, work).await
     }
 
     async fn store_key(
         &self,
+        grant_id: Uuid,
         key: VaultKey,
         key_wraps: Vec<Value>,
         file_id: String,
     ) -> Result<(), CommandError> {
-        self.change_settings(move |settings| {
+        self.change_settings(grant_id, move |settings| {
             settings.copy = Some(SyncKeyBody {
                 file_id,
                 key: key.to_secret(),
@@ -385,7 +393,7 @@ impl SettingsSync {
     /// Opens an existing copy with its passphrase and merges it.
     pub async fn unlock(&self, passphrase: Secret) -> Result<SyncStatus, CommandError> {
         let work = async {
-            let (_, drive) = self.drive().await?;
+            let (settings, drive) = self.drive().await?;
             let copy = self
                 .read_copy(&drive)
                 .await?
@@ -409,7 +417,8 @@ impl SettingsSync {
                     Ok((key, wraps))
                 })
                 .await?;
-            self.store_key(key, key_wraps, file_id).await?;
+            self.store_key(settings.grant.id, key, key_wraps, file_id)
+                .await?;
             self.sync_locked().await
         };
         self.command(Operation::SyncUnlock, work).await
@@ -467,7 +476,7 @@ impl SettingsSync {
                 drive.replace(&file.id, content).await?;
             }
             return self
-                .change_settings(move |settings| {
+                .change_settings(settings.grant.id, move |settings| {
                     settings.synced_at_ms = Some(now_ms());
                     if let Some(copy) = &mut settings.copy {
                         copy.file_id = file.id;
@@ -502,7 +511,7 @@ impl SettingsSync {
                 }
             }
             self.remember(|last| last.copy_exists = Some(false));
-            self.change_settings(|settings| {
+            self.change_settings(settings.grant.id, |settings| {
                 settings.copy = None;
                 settings.synced_at_ms = None;
             })
