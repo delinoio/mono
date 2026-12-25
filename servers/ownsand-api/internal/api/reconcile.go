@@ -157,13 +157,17 @@ func (s *Service) applySandboxEntry(ctx context.Context, tx pgx.Tx, deviceID str
 			}
 			return res, s.endSandboxTx(ctx, tx, r, e.GetState(), reason, r.deleteActor())
 		}
-		// A newer revision is the outcome of a resume in flight or follows it, so
-		// the reservation of the resume ends with it: a RUNNING sandbox counts
-		// its vCPUs and memory by its state.
+		// A newer revision without a saved pause ends the reservation of every
+		// resume: the sandbox counts its vCPUs and memory by its state. A revision
+		// that still describes a saved pause, such as a report of the idle
+		// deadline, can arrive while the agent restores the sandbox. It is not the
+		// outcome of a resume, so each command keeps its reservation until its own
+		// result or fence answer.
 		if _, err := tx.Exec(ctx, `UPDATE sandboxes SET agent_state = $2, revision_epoch = $3, revision_counter = $4,
 			idle_deadline = COALESCE($5, idle_deadline), idle_deadline_ns_remainder = COALESCE($6, idle_deadline_ns_remainder),
 			idle_deadline_precision_write = NOT idle_deadline_precision_write, restore_path = COALESCE($7, restore_path),
-			memory_state_saved = $8, resume_reservation_command_ids = '{}' WHERE sandbox_id = $1`,
+			memory_state_saved = $8,
+			resume_reservation_command_ids = CASE WHEN $8 THEN resume_reservation_command_ids ELSE '{}' END WHERE sandbox_id = $1`,
 			r.ID, int16(e.GetState()), epoch, int64(rev.GetCounter()), idle, idleRemainder, restore, memoryStateSaved); err != nil {
 			return res, err
 		}

@@ -26,7 +26,9 @@ import (
 // outcomes can arrive in any order. These events end the reservation of every
 // command:
 //
-//   - a newer revision of the sandbox (applySandboxEntry), normally RUNNING;
+//   - a newer revision of the sandbox without a saved pause (applySandboxEntry),
+//     normally RUNNING. A newer revision that still describes a saved pause is
+//     not the outcome of a resume and keeps the reservation;
 //   - the end of the sandbox (endSandboxTx).
 //
 // These events end the reservation of one command:

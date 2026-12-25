@@ -336,6 +336,58 @@ func TestOverlappingResumeResultsSettleTheirOwnReservation(t *testing.T) {
 	f.requireAllocation(t, 0, 0, 11)
 }
 
+// A newer revision that still describes the saved pause, such as a delayed report
+// of the idle deadline, arrives while the agent restores the sandbox. It is not
+// the outcome of the resume, so the reservation stays until the outcome arrives.
+func TestPausedRevisionKeepsTheResumeReservation(t *testing.T) {
+	t.Parallel()
+	for name, resumed := range map[string]bool{"the resume succeeds": true, "the resume fails": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newPauseFixture(t, true)
+			id := f.mustCreate(t, 4, 1024)
+			f.mustPause(t, id)
+			f.agent.SetOnCommand(onResume(func(a *testenv.FakeAgent, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult {
+				e := a.SetSandbox(id, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED)
+				if !e.GetMemoryStateSaved() {
+					t.Error("the update does not describe a saved pause")
+				}
+				a.SendUpdate(e)
+				a.Eventually("the applied paused revision", func() bool {
+					var counter uint64
+					err := f.env.DB.Pool.QueryRow(t.Context(), "SELECT revision_counter FROM sandboxes WHERE sandbox_id = $1", id).Scan(&counter)
+					return err == nil && counter == e.GetRevision().GetCounter()
+				})
+				if r := f.reservation(t, id); r != cmd.GetCommandId() {
+					t.Errorf("reservation = %q, want the resume command %q", r, cmd.GetCommandId())
+				}
+				_, err := f.create(t.Context(), 1, 512)
+				if got := testenv.Code(err); got != connect.CodeUnavailable {
+					t.Errorf("create during the resume = %v (%v), want unavailable", got, err)
+				}
+				if resumed {
+					return a.DefaultAnswer(cmd)
+				}
+				return &ownsandv1.AgentCommandResult{Error: &ownsandv1.ErrorDetail{Code: ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE, Message: "an update installs"},
+					Result: &ownsandv1.AgentCommandResult_Sandbox{Sandbox: &ownsandv1.SandboxCommandResult{Sandbox: e}}}
+			}))
+			err := f.resume(t.Context(), id)
+			if r := f.reservation(t, id); r != "" {
+				t.Fatalf("the settled resume keeps the reservation %q", r)
+			}
+			if resumed {
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.requireAllocation(t, 4, 1024, 10)
+				return
+			}
+			requireConnectCode(t, err, connect.CodeUnavailable)
+			f.requireAllocation(t, 0, 0, 11)
+		})
+	}
+}
+
 // A resume whose result is lost keeps its reservation. The report of the next
 // channel fences the command, and the answer settles the reservation.
 func TestLostResumeResultIsFenced(t *testing.T) {
