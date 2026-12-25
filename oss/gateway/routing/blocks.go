@@ -48,6 +48,9 @@ type block struct {
 	// that the vendor's usage report set the block.
 	Guessed  bool `json:",omitempty"`
 	Reported bool `json:",omitempty"`
+	// Held is a refusal beneath a longer block that a usage report can end. No
+	// report ends the refusal, so it applies again after such a report.
+	Held *held `json:",omitempty"`
 }
 
 // Block is the active exclusion of one credential.
@@ -110,7 +113,17 @@ func (s *State) refuse(c Candidate, reason BlockReason, header http.Header, star
 	until := now.Add(cooldown(reason, next.Strikes, header, now, cfg))
 	if !fresh {
 		if !until.After(s.KeyBlockedUntil[key]) {
+			if b.replaceable() && !next.replaceable() {
+				b.hold(next, until)
+				s.KeyBlocks[key] = b
+			}
 			return
+		}
+		if next.replaceable() {
+			next.Held = b.Held
+			if !b.replaceable() {
+				next.hold(b, s.KeyBlockedUntil[key])
+			}
 		}
 		next.At = b.At
 	}

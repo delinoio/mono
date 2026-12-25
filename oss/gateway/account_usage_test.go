@@ -337,6 +337,49 @@ func TestVendorReportBlocks(t *testing.T) {
 			t.Errorf("%s: %+v", tc.name, b)
 		}
 	}
+	// A report never ends a refusal beneath its block, in either order.
+	hour := http.Header{"Retry-After": {"3600"}}
+	for name, establish := range map[string]func(*routing.State){
+		"throttle before the report": func(s *routing.State) {
+			s.ObserveResponse(c, routing.Throttled, hour, 0, now, routing.HealthConfig{})
+			s.ApplyReport(c, now.Add(2*time.Hour), now.Add(time.Second), now.Add(time.Second))
+		},
+		"exhausted until a named time": func(s *routing.State) {
+			s.ObserveResponse(c, routing.Exhausted, hour, 0, now, routing.HealthConfig{})
+			s.ApplyReport(c, now.Add(2*time.Hour), now.Add(time.Second), now.Add(time.Second))
+		},
+		"response that started before the report": func(s *routing.State) {
+			s.ApplyReport(c, now.Add(2*time.Hour), now.Add(-time.Second), now.Add(-time.Second))
+			s.ObserveResponse(c, routing.Throttled, hour, 10*time.Second, now, routing.HealthConfig{})
+		},
+		"two reports": func(s *routing.State) {
+			s.ObserveResponse(c, routing.Throttled, hour, 0, now, routing.HealthConfig{})
+			s.ApplyReport(c, now.Add(2*time.Hour), now.Add(time.Second), now.Add(time.Second))
+			s.ApplyReport(c, now.Add(3*time.Hour), now.Add(2*time.Second), now.Add(2*time.Second))
+		},
+		"guess after a throttle": func(s *routing.State) {
+			s.ObserveResponse(c, routing.Throttled, http.Header{"Retry-After": {"3600"}}, 0, now, routing.HealthConfig{})
+			s.ObserveResponse(c, routing.Exhausted, nil, 10*time.Second, now, routing.HealthConfig{KeyCooldown: 2 * time.Hour})
+		},
+	} {
+		for _, until := range []time.Time{{}, now.Add(10 * time.Minute)} {
+			var s routing.State
+			establish(&s)
+			if b := s.Block(c, now.Add(2*time.Second)); b == nil || !b.Until.After(now.Add(90*time.Minute)) {
+				t.Fatalf("%s: %+v", name, b)
+			}
+			at := now.Add(5 * time.Minute)
+			s.ApplyReport(c, until, at, at)
+			if b := s.Block(c, at); b == nil || !b.Until.Equal(now.Add(time.Hour)) {
+				t.Errorf("%s: a report ended the refusal: %+v", name, b)
+			}
+			at = now.Add(time.Hour)
+			s.ApplyReport(c, time.Time{}, at, at)
+			if b := s.Block(c, at); b != nil {
+				t.Errorf("%s: the refusal outlived its time: %+v", name, b)
+			}
+		}
+	}
 	// A later report ends the block of an earlier one before its time.
 	var s routing.State
 	s.ApplyReport(c, end, now, now)
