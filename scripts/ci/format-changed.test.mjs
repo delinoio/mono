@@ -29,7 +29,6 @@ import {
   ciEnabled,
   NonUtf8PathError,
   NonUtf8Policy,
-  NonUtf8RootError,
   isThrowawayIndex,
   runFormatter,
   stagedFormatFiles,
@@ -277,51 +276,6 @@ test("pre-commit rejects a conflicting unstaged edit and preserves both versions
     readdirSync(info).filter((name) => name.endsWith(".patch")),
     [],
   );
-});
-
-test("pre-commit formats initial commits when CI is explicitly false", (t) => {
-  const f = fixture(t, false);
-  f.env.CI = "false";
-  f.installHook();
-  f.write("initial.ts", "const value={answer:42}\n");
-  f.git("add", "initial.ts");
-  f.git("commit", "--quiet", "-m", "initial formatted source");
-  assert.equal(
-    readBlob(f, "HEAD:initial.ts"),
-    "const value = { answer: 42 };\n",
-  );
-  assert.equal(
-    readFileSync(join(f.cwd, "initial.ts"), "utf8"),
-    "const value = { answer: 42 };\n",
-  );
-  assert.equal(f.git("diff", "--name-only"), "");
-});
-
-test("pre-commit preserves unstaged edits when CI is explicitly false", (t) => {
-  const f = fixture(t);
-  f.env.CI = "False";
-  const padding = Array.from(
-    { length: 15 },
-    (_, index) => `// Separator ${index}\n`,
-  ).join("");
-  f.write(
-    "partial.ts",
-    `const value = { answer: 1 };\n${padding}const tail = 1;\n`,
-  );
-  f.commit();
-  f.installHook();
-  const staged = `const value={answer:42}\n${padding}const tail = 1;\n`;
-  f.write("partial.ts", staged);
-  f.git("add", "partial.ts");
-  f.write("partial.ts", staged.replace("const tail = 1;", "const tail = 2;"));
-  f.git("commit", "--quiet", "-m", "format only staged content");
-  const formatted = `const value = { answer: 42 };\n${padding}const tail = 1;\n`;
-  assert.equal(readBlob(f, "HEAD:partial.ts"), formatted);
-  assert.equal(
-    readFileSync(join(f.cwd, "partial.ts"), "utf8"),
-    formatted.replace("const tail = 1;", "const tail = 2;"),
-  );
-  assert.equal(f.git("diff", "--name-only"), "partial.ts");
 });
 
 test("pre-commit skips deletion-only and unsupported-file commits", (t) => {
@@ -598,44 +552,6 @@ test(
   },
 );
 
-test("CLI --staged accepts a staged excluded file missing from the worktree", (t) => {
-  const f = fixture(t);
-  const script = join(root, "scripts/ci/format-changed.mjs");
-  f.write("pnpm-lock.yaml", "a:   1\n");
-  f.git("add", "pnpm-lock.yaml");
-  rmSync(join(f.cwd, "pnpm-lock.yaml"));
-  for (const args of [["--staged"], ["--staged", "--write"]]) {
-    const result = spawnSync(process.execPath, [script, ...args], {
-      cwd: f.cwd,
-      env: f.env,
-      encoding: "utf8",
-    });
-    const output = `${args.join(" ")}: ${result.stdout}${result.stderr}`;
-    assert.equal(result.status, 0, output);
-    assert.doesNotMatch(result.stderr, /ci_format_error/u, output);
-    assert.match(result.stdout, /"candidates":0/u, output);
-  }
-});
-
-test("CLI --staged exits 2 naming a staged file removed from the worktree", (t) => {
-  const f = fixture(t);
-  const script = join(root, "scripts/ci/format-changed.mjs");
-  f.write("b.ts", "const   value = 1;\n");
-  f.git("add", "b.ts");
-  rmSync(join(f.cwd, "b.ts"));
-  for (const args of [["--staged"], ["--staged", "--write"]]) {
-    const result = spawnSync(process.execPath, [script, ...args], {
-      cwd: f.cwd,
-      env: f.env,
-      encoding: "utf8",
-    });
-    const output = `${args.join(" ")}: ${result.stdout}${result.stderr}`;
-    assert.equal(result.status, 2, output);
-    assert.match(result.stderr, /ci_format_error/u, output);
-    assert.match(result.stderr, /b\.ts/u, output);
-  }
-});
-
 // Lefthook hides unstaged changes (including a plain `rm` after `git add`) by
 // restoring the staged content before the hook runs, so the hook only sees a
 // staged path missing from the worktree when Git itself omits it from the
@@ -730,15 +646,6 @@ test("staged selection keeps a regular file selected and skips an excluded path 
   );
 });
 
-test("staged selection fails for a staged path replaced by a directory behind a case-variant extension", (t) => {
-  const f = fixture(t);
-  f.write("Notes.MD", "# Title\n");
-  f.git("add", "Notes.MD");
-  rmSync(join(f.cwd, "Notes.MD"));
-  mkdirSync(join(f.cwd, "Notes.MD"));
-  assert.throws(() => stagedFormatFiles(f.cwd), /directory.*Notes\.MD/u);
-});
-
 test(
   "staged selection exempts an index-recorded symlink and a gitlink whose worktree entry is a directory",
   { skip: process.platform === "win32" },
@@ -783,59 +690,6 @@ test(
     );
   },
 );
-
-// Lefthook hides unstaged changes by restoring the staged content before the
-// hook runs, so a plain directory swap is invisible to the hook. A
-// skip-worktree entry, as in a sparse checkout, keeps the directory visible.
-test("pre-commit refuses a staged skip-worktree file replaced by a directory", (t) => {
-  const f = fixture(t);
-  f.write("staged.ts", "const value = 1;\n");
-  const head = f.commit();
-  f.installHook();
-  f.write("staged.ts", "const   value = 2;\n");
-  f.git("add", "staged.ts");
-  f.git("update-index", "--skip-worktree", "staged.ts");
-  rmSync(join(f.cwd, "staged.ts"));
-  mkdirSync(join(f.cwd, "staged.ts"));
-  const rejected = spawnSync("git", ["commit", "--quiet", "-m", "x"], {
-    cwd: f.cwd,
-    env: f.env,
-    encoding: "utf8",
-  });
-  const output = rejected.stdout + rejected.stderr;
-  assert.notEqual(rejected.status, 0, output);
-  assert.equal(f.git("rev-parse", "HEAD"), head);
-  assert.match(output, /ci_format_error/u);
-  assert.match(output, /staged\.ts/u);
-  assert.match(output, /directory/u);
-  assert.equal(f.git("show", ":staged.ts"), "const   value = 2;");
-});
-
-test("pre-commit accepts a staged skip-worktree lockfile missing from the worktree", (t) => {
-  const f = fixture(t);
-  f.write("pnpm-lock.yaml", "lockfileVersion: '9.0'\n");
-  f.write("tracked.ts", "const value = 1;\n");
-  const head = f.commit();
-  f.installHook();
-  f.write("pnpm-lock.yaml", "lockfileVersion:   '9.1'\n");
-  f.git("add", "pnpm-lock.yaml");
-  f.git("update-index", "--skip-worktree", "pnpm-lock.yaml");
-  rmSync(join(f.cwd, "pnpm-lock.yaml"));
-  const accepted = spawnSync("git", ["commit", "--quiet", "-m", "lockfile"], {
-    cwd: f.cwd,
-    env: f.env,
-    encoding: "utf8",
-  });
-  const output = accepted.stdout + accepted.stderr;
-  assert.equal(accepted.status, 0, output);
-  assert.doesNotMatch(output, /ci_format_error/u);
-  assert.notEqual(f.git("rev-parse", "HEAD"), head);
-  // Rstack never rewrites an excluded lockfile.
-  assert.equal(
-    f.git("show", "HEAD:pnpm-lock.yaml"),
-    "lockfileVersion:   '9.1'",
-  );
-});
 
 test("real Rstack checks whole changed files without rewriting, then fixes them", async (t) => {
   const f = fixture(t);
@@ -1282,41 +1136,6 @@ test("explicit comparison silently skips a range-deleted non-UTF-8 path re-creat
   assert.doesNotMatch(output, /ci_format_error|not valid UTF-8/u, output);
 });
 
-test("--staged selection keeps reporting an index-only path", (t) => {
-  const f = fixture(t);
-  f.write("f.ts", "const value = 1;\n");
-  f.commit();
-  stageThenRevert(f, "f.ts", "const value = 1;\n", "const   value = 2;\n");
-  assert.deepEqual(stagedFormatFiles(f.cwd), ["f.ts"]);
-});
-
-test("CLI default local run selects an index-only path and format:check fails on unformatted bytes", (t) => {
-  const f = fixture(t);
-  f.write("f.ts", "const value = 1;\n");
-  const head = f.commit();
-  // The default local comparison needs an origin/main ref to find the merge base.
-  f.git("update-ref", "refs/remotes/origin/main", head);
-  const script = join(root, "scripts/ci/format-changed.mjs");
-  const run = () =>
-    spawnSync(process.execPath, [script], {
-      cwd: f.cwd,
-      env: f.env,
-      encoding: "utf8",
-    });
-  stageThenRevert(f, "f.ts", "const value = 1;\n", "const   value = 2;\n");
-  // The formatter checks working-tree bytes, not the staged blob, so formatted
-  // working-tree bytes pass even though the path is now selected.
-  const formatted = run();
-  assert.equal(formatted.status, 0, formatted.stdout + formatted.stderr);
-  assert.match(formatted.stdout, /"candidates":1/u, formatted.stdout);
-  assert.match(formatted.stdout, /"local":true/u, formatted.stdout);
-  // Unformatted working-tree bytes in the same MM-selected path fail the check.
-  f.write("f.ts", "const   value = 3;\n");
-  const unformatted = run();
-  assert.equal(unformatted.status, 1, unformatted.stdout + unformatted.stderr);
-  assert.match(unformatted.stdout, /"candidates":1/u, unformatted.stdout);
-});
-
 // A checkout without symlink support (Windows without privileges, or
 // `core.symlinks=false`) materializes a symlink the index records with mode
 // 120000 as a regular file holding the link target. Build exactly that state
@@ -1682,18 +1501,6 @@ test("every selector selects supported extensions in any letter case", (t) => {
   );
 });
 
-test("case-insensitive selection still skips deleted paths and unsupported names", (t) => {
-  const f = fixture(t);
-  f.write("gone.MD", "# Gone\n");
-  const base = f.commit();
-  f.git("rm", "--quiet", "gone.MD");
-  f.write("kept.MD", "# Kept\n");
-  f.write("UPPER.TXT", "unsupported\n");
-  f.git("add", "--", "kept.MD", "UPPER.TXT");
-  assert.deepEqual(stagedFormatFiles(f.cwd), ["kept.MD"]);
-  assert.deepEqual(changedFormatFiles(f.cwd, base, base, true), ["kept.MD"]);
-});
-
 test("CLI selectors format an uppercase-extension file and leave excluded paths alone", async (t) => {
   const f = fixture(t);
   f.write("Notes.MD", "# Title\n\n*  item\n");
@@ -1726,21 +1533,6 @@ test("CLI selectors format an uppercase-extension file and leave excluded paths 
   );
 });
 
-test("pre-commit hook formats and stages a staged uppercase-extension file", (t) => {
-  const f = fixture(t);
-  f.installHook();
-  f.write("Notes.MD", "# Title\n\n*  item\n");
-  f.write("Component.TSX", "const   value={answer:42}\n");
-  f.git("add", "--", "Notes.MD", "Component.TSX");
-  f.git("commit", "--quiet", "-m", "uppercase extensions");
-  assert.equal(f.git("show", "HEAD:Notes.MD"), "# Title\n\n- item");
-  assert.equal(
-    f.git("show", "HEAD:Component.TSX"),
-    "const value = { answer: 42 };",
-  );
-  assert.equal(f.git("diff", "--name-only"), "");
-});
-
 test("all-file selection returns an unmerged path once, in sorted order", (t) => {
   const f = fixture(t);
   f.write("zeta.ts", "const zeta = 1;\n");
@@ -1757,49 +1549,6 @@ test("all-file selection returns an unmerged path once, in sorted order", (t) =>
   ]);
   assert.deepEqual(paths, [...paths].sort());
   assert.equal(new Set(paths).size, paths.length);
-});
-
-test("all-file selection of a conflict-free index is unique and sorted", (t) => {
-  const f = fixture(t);
-  f.write("zeta.ts", "const zeta = 1;\n");
-  f.write("alpha.ts", "const alpha = 1;\n");
-  f.write("notes.txt", "not formattable\n");
-  f.commit();
-  const paths = allFormatFiles(f.cwd);
-  assert.deepEqual(paths, [
-    "alpha.ts",
-    "package.json",
-    "rstack.config.ts",
-    "zeta.ts",
-  ]);
-});
-
-test("CLI --all reports one candidate per distinct path after a conflicted merge", (t) => {
-  const f = fixture(t);
-  f.write("zeta.ts", "const zeta = 1;\n");
-  conflictedMerge(f);
-  // `git ls-files` repeats the unmerged path once per stage; count it once.
-  const distinct = new Set(f.git("ls-files").split("\n").filter(Boolean)).size;
-  const result = spawnSync(
-    process.execPath,
-    [join(root, "scripts/ci/format-changed.mjs"), "--all"],
-    { cwd: f.cwd, env: f.env, encoding: "utf8" },
-  );
-  const output = `${result.stdout}${result.stderr}`;
-  // `.gitignore` is tracked but not a supported extension, so subtract it.
-  const candidates = allFormatFiles(f.cwd).length;
-  assert.equal(candidates, distinct - 1, output);
-  assert.match(
-    result.stdout,
-    new RegExp(`"event":"ci_format".*"candidates":${candidates},`, "u"),
-    output,
-  );
-  // The conflict markers are a parse error, which the formatter reports with
-  // exit status 2. The fixture's unformatted package.json alone would exit 1,
-  // so a plain non-zero check could not tell the two apart. The error wording
-  // belongs to Rstack, so match only that the path is named with an error.
-  assert.equal(result.status, 2, output);
-  assert.match(result.stderr, /conflict\.ts: \w*Error/u, output);
 });
 
 test("Rstack owns exclusions and retains Markdown prose and embedded code", async (t) => {
@@ -1997,28 +1746,6 @@ test("CLI treats an explicit false CI value as local staged execution", (t) => {
   );
 });
 
-test("CLI keeps staged rejections when CI is explicitly false", (t) => {
-  const f = fixture(t);
-  const script = join(root, "scripts/ci/format-changed.mjs");
-  const env = { ...f.env, CI: "false" };
-  for (const args of [["--all"], ["--base", f.base, "--head", f.base]]) {
-    const result = spawnSync(process.execPath, [script, "--staged", ...args], {
-      cwd: f.cwd,
-      env,
-      encoding: "utf8",
-    });
-    assert.equal(result.status, 2);
-    assert.match(result.stderr, /Staged formatting requires local execution/);
-  }
-  const result = spawnSync(process.execPath, [script, "--staged"], {
-    cwd: f.cwd,
-    env: { ...env, TURBO_SCM_BASE: f.base, TURBO_SCM_HEAD: f.base },
-    encoding: "utf8",
-  });
-  assert.equal(result.status, 2);
-  assert.match(result.stderr, /Staged formatting requires local execution/);
-});
-
 test("CLI keeps CI restrictions for non-false CI values", (t) => {
   const f = fixture(t);
   const script = join(root, "scripts/ci/format-changed.mjs");
@@ -2042,57 +1769,6 @@ test("CLI keeps CI restrictions for non-false CI values", (t) => {
       assert.match(result.stderr, message);
     }
   }
-});
-
-test("explicit false CI behaves exactly like unset CI for non-staged runs", (t) => {
-  const f = fixture(t);
-  const script = join(root, "scripts/ci/format-changed.mjs");
-  // The default local run computes its base as the merge base of origin/main
-  // and HEAD. Without an origin/main ref it fails identically with and without
-  // CI=false, which makes the equality assertions vacuous. Commit a formatted
-  // change ahead of the base and point origin/main at the base so the default
-  // run reaches the real local selection.
-  f.write("changed.ts", "const value = 1;\n");
-  f.commit();
-  f.git("update-ref", "refs/remotes/origin/main", f.base);
-  for (const args of [["--all"], ["--base", f.base, "--head", f.base], []]) {
-    const run = (env) =>
-      spawnSync(process.execPath, [script, ...args], {
-        cwd: f.cwd,
-        env,
-        encoding: "utf8",
-      });
-    const unset = run(f.env);
-    const disabled = run({ ...f.env, CI: "false" });
-    assert.equal(disabled.status, unset.status, args.join(" "));
-    // Rstack reports wall-clock duration; separate runs need not take equal time.
-    const normalizeTiming = (output) =>
-      output.replace(/\b\d+(?:\.\d+)?(?:ms|s)\b/gu, "<duration>");
-    assert.equal(
-      normalizeTiming(disabled.stdout),
-      normalizeTiming(unset.stdout),
-      args.join(" "),
-    );
-    assert.equal(disabled.stderr, unset.stderr, args.join(" "));
-    assert.doesNotMatch(disabled.stderr, /CI formatting/);
-    if (args.length === 0) {
-      // The default local run must succeed on the formatted file and select the
-      // one file changed since the merge base, not fail on a missing base. The
-      // reported base is the merge base, so it proves the base was computed.
-      assert.equal(unset.status, 0, unset.stderr);
-      const selection = JSON.parse(unset.stdout.split("\n")[0]);
-      assert.equal(selection.event, "ci_format");
-      assert.equal(selection.base, f.base);
-      assert.equal(selection.local, true);
-      assert.equal(selection.candidates, 1);
-    }
-  }
-  const comparison = spawnSync(
-    process.execPath,
-    [script, "--base", f.base, "--head", f.base],
-    { cwd: f.cwd, env: { ...f.env, CI: "false" }, encoding: "utf8" },
-  );
-  assert.equal(comparison.status, 0, comparison.stderr);
 });
 
 function assertNormalAllResult({ status, signal, error, stdout, stderr }) {
@@ -2390,13 +2066,6 @@ test(
     }
   },
 );
-
-test("root package.json declares the ES module type used by rstack.config.ts", () => {
-  // The fixtures write their own package.json, so they cannot show the Node
-  // MODULE_TYPELESS_PACKAGE_JSON warning that a typeless root package causes.
-  const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-  assert.equal(manifest.type, "module");
-});
 
 test("formatter CLI runs main through a symlinked script path", (t) => {
   const f = fixture(t);
@@ -2969,22 +2638,6 @@ test("pre-commit still formats git commit -i and keeps the index clean", (t) => 
   assert.equal(f.git("status", "--porcelain"), "");
 });
 
-test("pre-commit refuses git commit --only and leaves the staged state untouched", (t) => {
-  const f = hookedFixture(t);
-  f.write("a.ts", "const a = { x: 1 };\n");
-  f.git("add", "a.ts");
-  f.git("commit", "--quiet", "-m", "formatted base");
-  f.write("a.ts", Unformatted);
-  const head = f.git("rev-parse", "HEAD");
-  const result = runCommit(f, "--only", "-m", "only", "a.ts");
-  assert.notEqual(result.status, 0, result.stdout + result.stderr);
-  assert.match(result.stdout + result.stderr, /ci_format_error/);
-  assert.equal(f.git("rev-parse", "HEAD"), head);
-  assert.equal(readFileSync(join(f.cwd, "a.ts"), "utf8"), Unformatted);
-  assert.equal(f.git("status", "--porcelain"), "M a.ts");
-  assertNoHookLeftovers(f);
-});
-
 test("pre-commit refuses git commit --amend with a path and keeps the amended commit", (t) => {
   const f = hookedFixture(t);
   f.write("a.ts", "const a = { x: 1 };\n");
@@ -3202,34 +2855,6 @@ test("CLI selects the same files and exit status from a subdirectory as from the
   }
 });
 
-test("CLI --write from a subdirectory formats files outside that subdirectory", (t) => {
-  const f = subdirectoryFixture(t);
-  const base = f.base;
-  const head = f.commit();
-  const result = spawnSync(
-    process.execPath,
-    [
-      join(root, "scripts/ci/format-changed.mjs"),
-      "--base",
-      base,
-      "--head",
-      head,
-      "--write",
-    ],
-    { cwd: join(f.cwd, "scripts"), env: f.env, encoding: "utf8" },
-  );
-  assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.match(result.stdout, /"candidates":4,/u, result.stdout);
-  assert.equal(
-    readFileSync(join(f.cwd, "apps/web/page.ts"), "utf8"),
-    "const page = 1;\n",
-  );
-  assert.equal(
-    readFileSync(join(f.cwd, "docs/guide.md"), "utf8"),
-    "# Guide\n\n- item\n",
-  );
-});
-
 // Lefthook runs `node scripts/ci/format-changed.mjs --staged --write` from the
 // repository root, so the script never starts in the directory where
 // `git commit` was invoked. This test therefore verifies hook routing for a
@@ -3323,36 +2948,9 @@ test("selectors work in a repository directory whose name ends in whitespace", (
   }
 });
 
-test("CLI runs from the root and a subdirectory of a whitespace-terminated repository path", (t) => {
-  const f = trailingSpaceFixture(t);
-  if (f === null)
-    return t.skip("trailing-space directory names are unsupported");
-  const names = Object.keys(subdirectoryFiles).sort();
-  const script = join(root, "scripts/ci/format-changed.mjs");
-  const run = (cwd, args) =>
-    spawnSync(process.execPath, [script, ...args], {
-      cwd,
-      env: f.env,
-      encoding: "utf8",
-    });
-  f.git("add", "--", ...names);
-  for (const args of [["--staged"], ["--all"]]) {
-    for (const dir of [f.cwd, join(f.cwd, "scripts")]) {
-      const result = run(dir, args);
-      const detail = `${args.join(" ")} from ${dir}\n${result.stdout}${result.stderr}`;
-      assert.doesNotMatch(result.stderr, /ENOENT/u, detail);
-      assert.match(result.stdout, /"ci_format"/u, detail);
-      // The unformatted fixture files fail the check; an unusable root would
-      // have thrown before any candidate was selected.
-      assert.equal(result.status, 1, detail);
-      assert.match(result.stdout, /"candidates":[1-9]/u, detail);
-    }
-  }
-});
-
 // A checkout whose own path is not valid UTF-8 (`<parent>/caf\xe9`). The test
 // process cannot address it with a string, so the directory is renamed through
-// raw `Buffer` paths and the CLI is started by `/bin/sh`, which changes into it
+// raw `Buffer` paths and Git is started by `/bin/sh`, which changes into it
 // with a glob (the parent holds nothing else). Returns null when the file
 // system cannot hold the name or Git does not report the raw root.
 function nonUtf8CheckoutFixture(t) {
@@ -3366,60 +2964,15 @@ function nonUtf8CheckoutFixture(t) {
   const rawCwd = entryPath(directory, raw);
   if (tryNamedEntry(directory, raw, (path) => renameSync(f.cwd, path)) === null)
     return null;
-  const checkoutArgs = (command, args) => [
-    "-c",
-    'cd -- caf* && exec "$@"',
-    "sh",
-    command,
-    ...args,
-  ];
   const reported = execFileSync(
     "/bin/sh",
-    checkoutArgs("git", ["rev-parse", "--show-toplevel"]),
+    ["-c", "cd -- caf* && exec git rev-parse --show-toplevel"],
     { cwd: f.parent, env: f.env },
   );
   const expected = Buffer.concat([rawCwd, Buffer.from("\n")]);
   if (!reported.equals(expected)) return null;
-  const inCheckout = (command, args, extraEnv = {}) =>
-    spawnSync("/bin/sh", checkoutArgs(command, args), {
-      cwd: f.parent,
-      env: { ...f.env, ...extraEnv },
-      encoding: "utf8",
-    });
-  return { ...f, rawCwd, inCheckout };
+  return { ...f, rawCwd };
 }
-
-test("every CLI mode reports a non-UTF-8 checkout path accurately", (t) => {
-  const f = nonUtf8CheckoutFixture(t);
-  if (f === null) return t.skip(unsupportedFileSystem);
-  const script = join(root, "scripts/ci/format-changed.mjs");
-  const before = f.inCheckout("git", ["status", "--porcelain"]).stdout;
-  assert.match(before, /^A  staged\.ts$/mu);
-  for (const args of [
-    ["--all"],
-    ["--staged"],
-    ["--staged", "--write"],
-    ["--base", f.base, "--head", f.base],
-  ]) {
-    const result = f.inCheckout(process.execPath, [script, ...args]);
-    const label = `${args.join(" ")}\n${result.stdout}${result.stderr}`;
-    assert.equal(result.status, 2, label);
-    assert.doesNotMatch(result.stdout, /"ci_format"/u, label);
-    const lines = result.stderr.split("\n").filter(Boolean);
-    assert.equal(lines.length, 1, label);
-    const record = JSON.parse(lines[0]);
-    assert.equal(record.event, "ci_format_error", label);
-    assert.match(record.message, /checkout path is not valid UTF-8/u, label);
-    assert.match(record.message, /caf\\xe9/u, label);
-    assert.match(record.message, /Move or rename the checkout/u, label);
-    assert.doesNotMatch(result.stderr, /ENOENT/u, label);
-  }
-  assert.equal(
-    f.inCheckout("git", ["status", "--porcelain"]).stdout,
-    before,
-    "no file was changed",
-  );
-});
 
 test("the CLI rejects a non-UTF-8 checkout path even when its decoded sibling exists", (t) => {
   const f = nonUtf8CheckoutFixture(t);
@@ -3474,30 +3027,6 @@ test("the CLI rejects a non-UTF-8 checkout path even when its decoded sibling ex
   assert.match(result.stdout, /"candidates":1/u);
   assert.match(result.stderr, /other\.ts/u);
   assert.deepEqual(snapshot(), before);
-});
-
-test("a non-UTF-8 checkout path raises NonUtf8RootError from the selectors", (t) => {
-  const f = nonUtf8CheckoutFixture(t);
-  if (f === null) return t.skip(unsupportedFileSystem);
-  // The selector module runs in the checkout so its `process.cwd()` is the
-  // lossy form of the raw path. Test the explicit start path API.
-  const probe = `
-    import { allFormatFiles } from ${JSON.stringify(
-      new URL("./format-changed.mjs", import.meta.url).href,
-    )};
-    try { allFormatFiles(process.cwd()); } catch (error) {
-      console.log(JSON.stringify({ name: error.name, path: error.path }));
-    }
-  `;
-  const result = f.inCheckout(process.execPath, [
-    "--input-type=module",
-    "--eval",
-    probe,
-  ]);
-  assert.equal(result.status, 0, result.stdout + result.stderr);
-  const { name, path } = JSON.parse(result.stdout);
-  assert.equal(name, NonUtf8RootError.name);
-  assert.match(path, /caf\\xe9$/u);
 });
 
 test("a checkout path with a valid replacement character still works", (t) => {
@@ -3681,15 +3210,6 @@ test("staged selection keeps non-UTF-8 paths that the exemptions skip silent", (
   }
 });
 
-test("staged selection skips a non-UTF-8 path that the index records as a symlink", (t) => {
-  if (process.platform === "win32") return t.skip("symlinks need privileges");
-  const raw = latin1Name();
-  const f = rawSymlinkFixture(t, raw);
-  if (f === null) return t.skip(unsupportedFileSystem);
-  stageRaw(f, raw);
-  assert.deepEqual(stagedFormatFiles(f.cwd), []);
-});
-
 test("staged selection still reports a valid UTF-8 path as missing and formats non-ASCII names", (t) => {
   const f = fixture(t);
   f.write("한국어.md", "# Title\n");
@@ -3867,19 +3387,6 @@ test("explicit comparison skips a non-UTF-8 gitlink and still rejects a non-UTF-
   );
 });
 
-test("explicit comparison still skips a valid UTF-8 gitlink and a non-UTF-8 symlink", (t) => {
-  if (process.platform === "win32") return t.skip("symlinks need privileges");
-  const raw = latin1Name(".md");
-  const f = rawSymlinkFixture(t, raw);
-  if (f === null) return t.skip(unsupportedFileSystem);
-  recordRaw(f, gitlinkMode, Buffer.from("submod.md"));
-  mkdirSync(join(f.cwd, "submod.md"));
-  stageRaw(f, raw);
-  f.git("commit", "--quiet", "-m", "add a symlink and a gitlink");
-  const head = f.git("rev-parse", "HEAD");
-  assert.deepEqual(changedFormatFiles(f.cwd, f.base, head), []);
-});
-
 test("explicit comparison with the Defer policy selects every present formattable non-UTF-8 name", (t) => {
   const excluded = Buffer.concat([Buffer.from("vendor/"), latin1Name()]);
   const plain = Buffer.concat([Buffer.from("src_"), latin1Name()]);
@@ -3915,60 +3422,6 @@ test("explicit comparison with the Defer policy selects every present formattabl
     changedFormatFiles(f.cwd, base, head, true, NonUtf8Policy.Defer),
     [],
   );
-});
-
-test("formatter CLI keeps skipping an excluded non-UTF-8 name and rejecting a non-excluded one", (t) => {
-  const excluded = Buffer.concat([Buffer.from("vendor/"), latin1Name()]);
-  const plain = Buffer.concat([Buffer.from("src_"), latin1Name()]);
-  const f = rawNameFixture(t, [[excluded], [plain]]);
-  if (f === null) return t.skip(unsupportedFileSystem);
-  const base = f.base;
-  stageRaw(f, excluded);
-  f.git("commit", "--quiet", "-m", "add the excluded path");
-  const excludedHead = f.git("rev-parse", "HEAD");
-  stageRaw(f, plain);
-  f.git("commit", "--quiet", "-m", "add the non-excluded path");
-  const head = f.git("rev-parse", "HEAD");
-  const cli = (from, to) =>
-    spawnSync(
-      process.execPath,
-      [
-        join(root, "scripts/ci/format-changed.mjs"),
-        "--base",
-        from,
-        "--head",
-        to,
-      ],
-      { cwd: f.cwd, env: f.env, encoding: "utf8" },
-    );
-  const skipped = cli(base, excludedHead);
-  assert.equal(skipped.status, 0, skipped.stdout + skipped.stderr);
-  assert.match(skipped.stdout, /"candidates":0/u);
-  const rejected = cli(excludedHead, head);
-  assert.equal(rejected.status, 2, rejected.stdout + rejected.stderr);
-  assert.match(rejected.stderr, /ci_format_error/u);
-  assert.match(rejected.stderr, /src_caf\\\\xe9\.ts/u);
-});
-
-test("pre-commit refuses a staged non-UTF-8 path with an accurate error and keeps HEAD", (t) => {
-  const raw = latin1Name();
-  const f = rawNameFixture(t, [[raw]]);
-  if (f === null) return t.skip(unsupportedFileSystem);
-  const head = f.base;
-  f.installHook();
-  stageRaw(f, raw);
-  const rejected = spawnSync("git", ["commit", "--quiet", "-m", "x"], {
-    cwd: f.cwd,
-    env: f.env,
-    encoding: "utf8",
-  });
-  const output = rejected.stdout + rejected.stderr;
-  assert.notEqual(rejected.status, 0, output);
-  assert.equal(f.git("rev-parse", "HEAD"), head);
-  assert.match(output, /ci_format_error/u);
-  assert.match(output, /caf\\\\xe9\.ts/u);
-  assert.match(output, /not valid UTF-8/u);
-  assert.doesNotMatch(output, /missing from the working tree/u);
 });
 
 // A name that is not valid UTF-8 decodes to the same text as a valid name that

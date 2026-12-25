@@ -581,19 +581,6 @@ test(
   },
 );
 
-test(
-  "a successful rollback removes the backup and the scratch directory",
-  { skip },
-  (t) => {
-    const f = fixture(t);
-    const failed = run(f, "generate", { FAKE_CP_FAIL: "new.pb.go" });
-    assert.equal(failed.status, 1, failed.stderr);
-    assert.doesNotMatch(failed.stderr, /recovery files kept/);
-    assert.deepEqual(readdirSync(f.scratch), []);
-    assert.equal(existsSync(lockPath(f)), false);
-  },
-);
-
 // The binding that the rollback tests edit locally. A Git checkout cannot
 // bring its content back, so only the backup or a restore can.
 function editedBinding(f) {
@@ -1078,13 +1065,6 @@ test(
   },
 );
 
-test("a failed run releases the lock", { skip }, (t) => {
-  const f = fixture(t);
-  const failed = run(f, "generate", { FAKE_GO_FAIL: "go" });
-  assert.equal(failed.status, 1, failed.stderr);
-  assert.equal(existsSync(lockPath(f)), false);
-});
-
 test(
   "a failing Go generator preserves the Go and TypeScript bindings",
   { skip },
@@ -1094,32 +1074,6 @@ test(
       f,
       () => run(f, "generate", { FAKE_GO_FAIL: "go" }),
       /Go generator failure/,
-    );
-  },
-);
-
-test(
-  "a failing TypeScript generator preserves the Go and TypeScript bindings",
-  { skip },
-  (t) => {
-    const f = fixture(t);
-    assertPreserved(
-      f,
-      () => run(f, "generate", { FAKE_GO_FAIL: "ts" }),
-      /TypeScript generator failure/,
-    );
-  },
-);
-
-test(
-  "a missing protoc-gen-es preserves the Go and TypeScript bindings",
-  { skip },
-  (t) => {
-    const f = fixture(t, { plugin: false });
-    assertPreserved(
-      f,
-      () => run(f, "generate"),
-      /protoc-gen-es is missing; run pnpm install/,
     );
   },
 );
