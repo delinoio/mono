@@ -710,7 +710,10 @@ export function AccessPage({
                 })}
               </div>
             ) : (
-              !sessionsBusy && (
+              // Only a successful load can report that no sessions exist.
+              !sessionsBusy &&
+              sessions &&
+              !sessionsError && (
                 <p className="caption">No active sessions returned.</p>
               )
             )}
@@ -1106,10 +1109,14 @@ export function ConfigurationPage({
               </table>
             </div>
           ) : (
-            <EmptyState
-              title="No revisions recorded yet"
-              description="Preview and apply a YAML configuration to create your first revision."
-            />
+            // Only a successful load can report that no revisions exist.
+            history &&
+            !historyError && (
+              <EmptyState
+                title="No revisions recorded yet"
+                description="Preview and apply a YAML configuration to create your first revision."
+              />
+            )
           )}
         </article>
       )}
