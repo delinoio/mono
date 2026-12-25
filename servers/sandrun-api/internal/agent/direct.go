@@ -75,7 +75,12 @@ type DirectDemand struct {
 	// RequiredLinkID is the OwnSand link that must remain dispatchable
 	// through the creation of new demand.
 	RequiredLinkID string
-	// MaxQueueWait caps the profile's maximum queue wait (zero: no cap).
+	// QueueTime is when the vendor demand reached SandRun, when that is
+	// earlier than the creation of the request (zero: the creation). It is
+	// the queue time of the request, and MaxQueueWait runs from it.
+	QueueTime time.Time
+	// MaxQueueWait caps the queue wait from QueueTime (zero: no cap). The
+	// profile's maximum queue wait still runs from the creation.
 	MaxQueueWait time.Duration
 	// CheckAdmission runs under the demand lock before reading or creating a claim.
 	CheckAdmission func(ctx context.Context, tx pgx.Tx) error
@@ -135,7 +140,7 @@ func (h *Hub) CreateDirectTx(ctx context.Context, tx pgx.Tx, v Vendor, in integr
 		return nil, false, err
 	}
 	requestID := api.NewID()
-	r, created, err := h.engine.CreateRequest(ctx, tx, work.NewRequest{Profile: p, Source: v.Source(), SourceKey: key, RequestID: requestID, MaxQueueWait: d.MaxQueueWait})
+	r, created, err := h.engine.CreateRequest(ctx, tx, work.NewRequest{Profile: p, Source: v.Source(), SourceKey: key, RequestID: requestID, QueueTime: d.QueueTime, MaxQueueWait: d.MaxQueueWait})
 	if err != nil || !created {
 		return r, false, err
 	}

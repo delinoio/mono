@@ -442,6 +442,15 @@ func (v *Vendor) spawn(ctx context.Context, w *agent.Watch, req *hookRequest) ho
 		return reply(HookRetry, "", "the spawn request has no usable work order")
 	}
 	svc := v.hub.Service()
+	// The work order expires with the lease of the spawn request, which the
+	// orchestrator started before it ran the hook. The lease starts at the
+	// start of the hook at the latest, so the queue time is that start: the
+	// time that the request already spent in the hook and in admission
+	// (the transaction below can wait for the admission lock) does not
+	// extend the work order. This is the first read of the clock after
+	// the hook message arrived.
+	queueTime := v.leaseStart(req, svc.NowUTC())
+	attrs = append(attrs, slog.Int64("hook_elapsed_ms", min(max(req.HookElapsedMillis, 0), v.opts.ExpectedSpawn.Milliseconds())))
 	var r *work.Request
 	var created bool
 	err := svc.DB.InTx(ctx, func(tx pgx.Tx) error {
@@ -450,7 +459,9 @@ func (v *Vendor) spawn(ctx context.Context, w *agent.Watch, req *hookRequest) ho
 			VendorRequestID: req.OrderID, Scope: req.SessionID, Marker: clean(reasonPattern, req.SpawnReason),
 			RequiredLinkID: w.OwnSandLinkID,
 			// The work order expires with the spawn request's lease, so
-			// the request cannot wait longer in the queue.
+			// the request cannot wait longer in the queue. A lease that
+			// already ended ends the request with EXPIRED and MAX_QUEUE_WAIT.
+			QueueTime:    queueTime,
 			MaxQueueWait: v.opts.ExpectedSpawn,
 			Store: func(ctx context.Context, tx pgx.Tx, r *work.Request) error {
 				sealed, err := svc.Secrets.Seal([]byte(req.WorkOrder), workOrderAD(r.ID))
@@ -476,6 +487,15 @@ func (v *Vendor) spawn(ctx context.Context, w *agent.Watch, req *hookRequest) ho
 	}
 	svc.WorkChanged(w.In.OrganizationID)
 	return reply(HookStored, r.ID, "SandRun queued the spawn request")
+}
+
+// leaseStart returns the start of the lease of a spawn request: when the hook
+// started, as far as the hook reported it (at most ExpectedSpawn before
+// arrived, the time that sandrun-api read the request, and not after it), or
+// arrived.
+func (v *Vendor) leaseStart(req *hookRequest, arrived time.Time) time.Time {
+	millis := min(max(req.HookElapsedMillis, 0), v.opts.ExpectedSpawn.Milliseconds())
+	return arrived.Add(-time.Duration(millis) * time.Millisecond)
 }
 
 // workOrderAD binds a stored work order to its request.

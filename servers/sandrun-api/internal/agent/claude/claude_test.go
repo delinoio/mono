@@ -3,6 +3,7 @@
 package claude
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -553,5 +554,77 @@ func TestProgramRetireAt(t *testing.T) {
 				t.Fatalf("want --retire-at %s in %q", tc.want, p.Args)
 			}
 		})
+	}
+}
+
+// TestLeaseStart: the lease of a spawn request starts when the hook started,
+// at most ExpectedSpawn before sandrun-api read the request and never after.
+func TestLeaseStart(t *testing.T) {
+	t.Parallel()
+	v := &Vendor{opts: Options{ExpectedSpawn: 15 * time.Minute}}
+	arrived := time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name   string
+		millis int64
+		want   time.Duration
+	}{
+		{"no report", 0, 0},
+		{"timely", 1500, 1500 * time.Millisecond},
+		{"negative", -5000, 0},
+		{"at the lease", 15 * 60 * 1000, 15 * time.Minute},
+		{"beyond the lease", 15*60*1000 + 1, 15 * time.Minute},
+		{"overflow", 1 << 62, 15 * time.Minute},
+	} {
+		got := v.leaseStart(&hookRequest{HookElapsedMillis: tc.millis}, arrived)
+		if want := arrived.Add(-tc.want); !got.Equal(want) {
+			t.Errorf("%s: lease start %v, want %v", tc.name, got, want)
+		}
+	}
+}
+
+// TestHookSendsElapsedTime: the hook reports how long it ran before it sent
+// the request, and sends no clock time.
+func TestHookSendsElapsedTime(t *testing.T) {
+	t.Parallel()
+	dir, err := os.MkdirTemp("", "hk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "s")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	got := make(chan map[string]any, 1)
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		line, _ := bufio.NewReader(conn).ReadBytes('\n')
+		var m map[string]any
+		_ = json.Unmarshal(line, &m)
+		got <- m
+		_, _ = conn.Write([]byte(`{"result":"stored"}` + "\n"))
+	}()
+	orderFile := filepath.Join(dir, "order")
+	if err := os.WriteFile(orderFile, []byte("work.order.jwt\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := map[string]string{
+		"CLAUDE_RUNNER_ORDER_ID": "order_01", "CLAUDE_RUNNER_SESSION_ID": "session_01",
+		"CLAUDE_RUNNER_WORK_ORDER_FILE": orderFile, SocketEnv: socket,
+	}
+	var stderr bytes.Buffer
+	code := RunHookElapsed(func() time.Duration { return 10*time.Second + 250*time.Millisecond }, func(k string) string { return env[k] }, HookName, &stderr)
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, stderr.String())
+	}
+	m := <-got
+	if m["hook_elapsed_ms"] != float64(10250) {
+		t.Fatalf("hook_elapsed_ms = %v, want 10250 (message %v)", m["hook_elapsed_ms"], m)
 	}
 }
