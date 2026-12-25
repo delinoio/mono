@@ -1053,16 +1053,41 @@ interrupted() {
 # Publish the former live deployment before any container or snapshot cleanup.
 # With no live predecessor, or when retrying the live image and snapshot, keep
 # a distinct recorded current deployment as the rollback target.
+#
+# The sidecar `<state>.transition` closes one gap of that rule. The predecessor
+# is published before the new current deployment, so a failed current write
+# leaves `<state>.previous` naming the real predecessor (B) while
+# `<state>.current` still names an older deployment (A). The retry then finds
+# the route serving the deployed image, so its live predecessor is the
+# deployment itself, and the fallback would replace B with A. Before it writes
+# either state file, an attempt with a live predecessor records the deployment
+# and that predecessor in the sidecar. A retry of the same deployment takes the
+# predecessor from the sidecar, and a completed write removes it. A retry
+# without a sidecar (the route switch happened but this function never ran)
+# still falls back to the recorded current deployment. The sidecar is never
+# read for another deployment, and the next attempt with a live predecessor
+# replaces it.
 record_state() {
   local state="$1" image="$2" env_ref="$3" predecessor="$4" deployed="$2"
+  local transition="$state.transition" recorded prefix
   if [[ -n "$env_ref" ]]; then
     deployed+=$'\n'"$env_ref"
   fi
+  prefix="deployed"$'\n'"$deployed"$'\n'"predecessor"$'\n'
   if [[ -z "$predecessor" || "$predecessor" == "$deployed" ]]; then
     predecessor=""
-    if [[ -f "$state.current" ]]; then
+    if [[ -f "$transition" ]]; then
+      recorded="$(< "$transition")" || return 1
+      if [[ "$recorded" == "$prefix"* ]]; then
+        predecessor="${recorded#"$prefix"}"
+      fi
+    fi
+    if [[ -z "$predecessor" && -f "$state.current" ]]; then
       predecessor="$(< "$state.current")" || return 1
     fi
+  else
+    printf '%s%s\n' "$prefix" "$predecessor" > "$transition.new" || return 1
+    mv -fT -- "$transition.new" "$transition" || return 1
   fi
   if [[ -n "$predecessor" && "$predecessor" != "$deployed" ]]; then
     printf '%s\n' "$predecessor" > "$state.previous.new" || return 1
@@ -1070,6 +1095,8 @@ record_state() {
   fi
   printf '%s\n' "$deployed" > "$state.current.new" || return 1
   mv -fT -- "$state.current.new" "$state.current" || return 1
+  rm -f -- "$transition" ||
+    echo "Could not remove $transition; the next deployment replaces it." >&2
 }
 
 # Stores the env snapshot `<dir>/<hex>.env` of a deployment and checks it, or
