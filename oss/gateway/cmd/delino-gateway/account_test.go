@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -133,7 +134,7 @@ func TestCancelOpenInput(t *testing.T) {
 
 func TestReadBatch(t *testing.T) {
 	batch := func(text string, own bool) ([]connect.Account, error) {
-		return keyInput{args: accountOptions{own: own}, in: strings.NewReader(text)}.batch(t.Context())
+		return keyInput{args: accountOptions{own: own}, pool: "plans", in: strings.NewReader(text)}.batch(t.Context())
 	}
 	got, err := batch("# mine\n\ngo-1=sk=1\n{\"Name\":\"go-2\",\"Secret\":\"sk-2\",\"Tier\":3,\"Plan\":{\"Name\":\"Go\"}}\n", true)
 	first, _ := connect.NewSecret("sk=1")
@@ -143,10 +144,36 @@ func TestReadBatch(t *testing.T) {
 	if _, err := batch("a=sk-1", false); err == nil || !strings.Contains(err.Error(), "--own-account") {
 		t.Fatal(err)
 	}
-	for _, text := range []string{"", "a", "=" + vendorKey, "a=", "a=" + vendorKey + "\na=" + vendorKey, "a=" + vendorKey + "\n" + vendorKey, `{"Name":"a","Key":"` + vendorKey + `"}`, `{"Name":"a","Secret":"` + vendorKey + `"} x`, "x=y\nz"} {
+	for _, text := range []string{"", "a", "=" + vendorKey, "a=", "a=" + vendorKey + "\na=" + vendorKey, "a=" + vendorKey + "\n" + vendorKey, `{"Name":"a","Key":"` + vendorKey + `"}`, `{"Name":"a","Secret":"` + vendorKey + `"} x`, "x=y\nz",
+		"a\xff=" + vendorKey, "{\"Name\":\"a\",\"Secret\":\"" + vendorKey + "\xff\"}", strings.Repeat("x", 65537) + "=" + vendorKey, "a=" + strings.Repeat("k", 65537)} {
 		if _, err := batch(text, true); err == nil || strings.Contains(err.Error(), vendorKey) {
 			t.Errorf("%q: %v", text, err)
 		}
+	}
+	// The error names the line and the field, but not the value.
+	for field, value := range map[string]string{
+		"/Name":                    `"Name":" b"`,
+		"/Tier":                    `"Name":"b","Tier":101`,
+		"/Plan/Name":               `"Name":"b","Plan":{"Name":"` + vendorKey + `\n"}`,
+		"/Plan/FeeUSD":             `"Name":"b","Plan":{"FeeUSD":"-1"}`,
+		"/Plan/CycleMonths":        `"Name":"b","Plan":{"CycleMonths":37}`,
+		"/Plan/Windows/0/Kind":     `"Name":"b","Plan":{"Windows":[{"Kind":"` + vendorKey + `","Anchor":"rolling"}]}`,
+		"/Plan/Windows/0/TimeZone": `"Name":"b","Plan":{"Windows":[{"Kind":"daily","Anchor":"calendar","TimeZone":"` + vendorKey + `"}]}`,
+	} {
+		_, err := batch("a="+vendorKey+"\n\n{"+value+`,"Secret":"`+vendorKey+`"}`, true)
+		if err == nil || !strings.Contains(err.Error(), "line 3 ") || !strings.Contains(err.Error(), field+": ") || strings.Contains(err.Error(), vendorKey) {
+			t.Errorf("%s: %v", field, err)
+		}
+	}
+	lines := make([]string, maxBatch)
+	for i := range lines {
+		lines[i] = fmt.Sprintf("a-%d=%s", i, vendorKey)
+	}
+	if got, err := batch(strings.Join(lines, "\n"), true); err != nil || len(got) != maxBatch {
+		t.Fatal(len(got), err)
+	}
+	if _, err := batch(strings.Join(append(lines, "b="+vendorKey), "\n"), true); err == nil {
+		t.Fatal("accepted more accounts than a pool can have")
 	}
 }
 
@@ -191,8 +218,29 @@ func TestAccountOnInstallation(t *testing.T) {
 	if err != nil || r.Status != connect.Unverified || r.Replaced || len(r.Providers) != 2 || r.Overview == nil || r.Overview.Plan != "Go" || *r.Overview.FeeUSD != "10" {
 		t.Fatal(out, notice, err)
 	}
-	// One bad account of a batch does not stop the others.
-	out, _, err = accountRun(t, "go-1="+vendorKey+"\n{\"Name\":\" bad\",\"Secret\":\""+vendorKey+"\"}\n{\"Name\":\"go-2\",\"Secret\":\""+vendorKey+"\",\"Tier\":2}\n", "connect", "opencode-go", "--pool", "plans", "--batch", "--own-account", "--no-check", "--json")
+	batch := []string{"connect", "opencode-go", "--pool", "plans", "--batch", "--own-account", "--no-check", "--json"}
+	attempt := func() (at time.Time) {
+		var rows []struct {
+			Name   string
+			Status struct{ LastAttempt time.Time }
+		}
+		must(t, m, "credential.list", struct{}{}, &rows)
+		for _, r := range rows {
+			if r.Name == "go-1" {
+				at = r.Status.LastAttempt
+			}
+		}
+		return at
+	}
+	// A wrong line stops the batch before the key of an earlier line changes.
+	before := attempt()
+	out, notice, err = accountRun(t, "go-1="+vendorKey+"\n{\"Name\":\"go-2\",\"Secret\":\""+vendorKey+"\",\"Plan\":{\"FeeUSD\":\"-1\"}}\n", batch...)
+	if err == nil || out != "" || !strings.Contains(notice, "line 2 of the accounts is not valid. /Plan/FeeUSD") || before.IsZero() || !attempt().Equal(before) {
+		t.Fatal(out, notice, err)
+	}
+	// An account that only the gateway can refuse does not stop the others.
+	must(t, m, "credential.set", map[string]any{"Name": "shared", "Provider": "opencode-go", "Secret": "sk-shared"}, nil)
+	out, _, err = accountRun(t, "go-1="+vendorKey+"\n{\"Name\":\"shared\",\"Secret\":\""+vendorKey+"\"}\n{\"Name\":\"go-2\",\"Secret\":\""+vendorKey+"\",\"Tier\":2}\n", batch...)
 	var results []connect.Result
 	if json.Unmarshal([]byte(out), &results) != nil || err == nil || len(results) != 3 || !results[0].Replaced || results[1].Status != connect.Failed || results[1].Error.Field != "/Name" || results[2].Status != connect.Unverified {
 		t.Fatal(out, err)

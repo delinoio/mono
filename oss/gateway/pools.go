@@ -47,7 +47,8 @@ type poolMember struct {
 }
 
 const (
-	maxPoolMembers = 64
+	// MaxPoolMembers is the largest number of accounts in a pool.
+	MaxPoolMembers = 64
 	maxPoolModels  = 256
 	maxModelIDs    = 16
 	maxPoolTier    = 100
@@ -66,6 +67,13 @@ func (p pool) ids(model string) []string {
 	return []string{model}
 }
 
+func validTier(path string, tier int) error {
+	if tier < 0 || tier > maxPoolTier {
+		return invalid(path, "The tier must be from 0 to 100.", "")
+	}
+	return nil
+}
+
 // validPool locates a problem inside the pool settings. The same check runs for
 // pool.set, a complete document, a restore and a Hybrid publication.
 func validPool(sp *space, p pool) error {
@@ -76,7 +84,7 @@ func validPool(sp *space, p pool) error {
 		return invalid("/Owner", "A pool needs the ID of the person who owns its accounts.", "Create the pool with pool.set. The owner is then the caller.")
 	case p.Strategy != "" && !slices.Contains(p.Strategy.EnumValues(), string(p.Strategy)):
 		return schema.OneOf(errInvalid, "/Strategy", p.Strategy)
-	case len(p.Members) > maxPoolMembers:
+	case len(p.Members) > MaxPoolMembers:
 		return invalid("/Members", "A pool can have at most 64 accounts.", "")
 	case len(p.Models) > maxPoolModels:
 		return invalid("/Models", "A pool can map at most 256 models.", "")
@@ -90,8 +98,9 @@ func validPool(sp *space, p pool) error {
 			return invalid(path+"/Key", "This is not an account of the pool's owner.", "Register your own account with account.connect, or with credential.set and OwnAccount set to true.")
 		case slices.ContainsFunc(p.Members[:i], func(other poolMember) bool { return other.Key == m.Key }):
 			return invalid(path+"/Key", "A pool can contain an account only once.", "")
-		case m.Tier < 0 || m.Tier > maxPoolTier:
-			return invalid(path+"/Tier", "The tier must be from 0 to 100.", "")
+		}
+		if err := validTier(path+"/Tier", m.Tier); err != nil {
+			return err
 		}
 	}
 	for _, model := range slices.Sorted(maps.Keys(p.Models)) {

@@ -17,9 +17,12 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode/utf8"
 
+	gateway "github.com/delinoio/mono/oss/gateway"
 	"github.com/delinoio/mono/oss/gateway/internal/connect"
 	"github.com/delinoio/mono/oss/gateway/plans"
+	"github.com/delinoio/mono/oss/gateway/schema"
 	"golang.org/x/term"
 )
 
@@ -742,10 +745,12 @@ func (i keyInput) form(ctx context.Context, a *connect.Authorization) (keyEntry,
 	return keyEntry{key: entry.Key, own: i.args.own || entry.OwnAccount, issued: a != nil, form: form, entry: entry}, nil
 }
 
-const maxBatch = 64
+// maxBatch is the size of a pool, because all accounts of a batch join one.
+const maxBatch = gateway.MaxPoolMembers
 
 // batch reads all accounts before the first call, so that a mistake in a line
-// stops the command before it changes anything.
+// stops the command before it changes anything. Only a reason that the gateway
+// alone knows, such as a full pool, can still refuse a single account.
 func (i keyInput) batch(ctx context.Context) ([]connect.Account, error) {
 	if !i.args.own {
 		return nil, errors.New(ownStatement)
@@ -770,6 +775,9 @@ func (i keyInput) batch(ctx context.Context) ([]connect.Account, error) {
 		wrong := fmt.Errorf("line %d of the accounts is not valid. Use NAME=KEY, or a JSON object with Name, Secret and the optional Tier, Plan and ExpiresAt. Nothing was saved", number+1)
 		a := connect.Account{Tier: i.args.tier, Plan: i.args.plan, ExpiresAt: i.args.expires}
 		var key string
+		if !utf8.Valid(line) {
+			return nil, wrong // JSON would silently change the name or the key.
+		}
 		if line[0] == '{' {
 			var row struct {
 				Name, Secret string
@@ -799,8 +807,11 @@ func (i keyInput) batch(ctx context.Context) ([]connect.Account, error) {
 			}
 			a.Name, key = strings.TrimSpace(name), value
 		}
-		if a.Key, err = connect.NewSecret(key); err != nil || a.Name == "" || slices.ContainsFunc(out, func(other connect.Account) bool { return other.Name == a.Name }) {
+		if a.Key, err = connect.NewSecret(key); err != nil || slices.ContainsFunc(out, func(other connect.Account) bool { return other.Name == a.Name }) {
 			return nil, wrong
+		}
+		if err := gateway.ValidateAccount(a.Name, i.pool, a.Tier, a.Plan); err != nil {
+			return nil, fmt.Errorf("line %d of the accounts is not valid. %s Nothing was saved", number+1, inputProblem(err))
 		}
 		out = append(out, a)
 	}
@@ -808,6 +819,16 @@ func (i keyInput) batch(ctx context.Context) ([]connect.Account, error) {
 		return nil, fmt.Errorf("supply 1 to %d accounts, one per line", maxBatch)
 	}
 	return out, nil
+}
+
+// inputProblem describes a schema.Error. It has only field names and fixed text,
+// so it cannot disclose a key.
+func inputProblem(err error) string {
+	var p *schema.Error
+	if !errors.As(err, &p) {
+		return "The input is not valid."
+	}
+	return strings.TrimSpace(p.Field + ": " + p.Message + " " + p.Hint)
 }
 
 func printAccounts(out io.Writer, reports []connect.Report) error {
