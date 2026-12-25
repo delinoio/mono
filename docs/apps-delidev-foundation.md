@@ -72,12 +72,26 @@ Desktop bundles contain the [`byoa` command](cmds-byoa-foundation.md) as a Tauri
 
 ### Product analytics and error reports
 
-Product analytics and error reports are planned. They use the [repository defaults](repository-defaults.md#default-technology-choices): PostHog Cloud for analytics and GlitchTip for error reports. They cover every feature of the app, including the [service connections](apps-delidev-services-contract.md).
+Product analytics and error reports use the [repository defaults](repository-defaults.md#default-technology-choices): PostHog Cloud for analytics and GlitchTip for error reports. They cover every feature of the app, including the [service connections](apps-delidev-services-contract.md). `src-tauri/src/telemetry.rs` sends both.
 
 - When the app starts for the first time after installation, it asks the user about both. The screen has one checkbox for product analytics and one for error reports. The two choices are independent, and both checkboxes start cleared.
 - The app sends no analytics events and no error reports before the user answers. After the answer, it sends only what the user selected. The user can use the app without selecting either.
 - The user can change each choice later in the app settings, with or without a Delino account. After the user turns one off, the app stops sending it. The app keeps the choices on the device.
 - Analytics events and error reports never contain credentials, tokens, endpoint URLs, server URLs or data that the app reads from a third-party service. They can contain a service ID.
+- The build receives the destinations in the environment variables `DELIDEV_POSTHOG_PROJECT_TOKEN`, `DELIDEV_POSTHOG_HOST` (optional, the default is `https://us.i.posthog.com`) and `DELIDEV_SENTRY_DSN`. These values are public. A build without one sends nothing to that destination, but still asks the user. The repository records no value.
+
+| Command            | Arguments                                  | Result            | Purpose                                               |
+| ------------------ | ------------------------------------------ | ----------------- | ----------------------------------------------------- |
+| `telemetry_read`   | none                                       | `TelemetryStatus` | Read the choices                                      |
+| `telemetry_update` | `changes`: `{ analytics?, errorReports? }` | `TelemetryStatus` | Change the choices                                    |
+| `telemetry_record` | `event`: `{ name, serviceId? }`            | none              | Send an analytics event when the user allows it       |
+| `telemetry_report` | `error`: `{ name, frames }`                | none              | Send a defect of the frontend when the user allows it |
+
+- `TelemetryStatus`: `answered`, `analytics` and `errorReports`. The app asks again when it cannot read the stored answer. When it cannot store the answer, it shows the failure, continues without sending anything and asks again at the next start. A choice applies to every app process of the device, which reads the stored choices before it sends something. A choice to stop applies to the current process also when the app cannot store it.
+- Analytics events: `app-started`, `connection-added`, `connection-opened`, `notifications-enabled` and `sync-enabled`. An event contains the app version, the operating system, the platform, a random installation ID and, for the events of a connection, the service ID. It asks PostHog to create no person profile and to derive no place from the IP address. The installation ID exists only while the user allows analytics.
+- An error report contains the class of the error, the stack frames (file name, function, line and column), the app version, the operating system and the platform. It never contains the message, because a message can contain data of a service. A panic of the Rust code sends the place in the source instead of frames. The Rust shell rejects a report with other text.
+- One process sends each defect one time and at most 10 reports. A failed delivery is not repeated, and nothing is stored for later.
+- The app sends the reports with its own HTTP client, not with the Sentry SDK. This is a deviation from the repository defaults: the SDK collects more data by default, and it has an HTTP client of its own without the certificate, proxy and redirect rules of the app.
 
 ### Localization
 
@@ -85,7 +99,7 @@ The frontend follows the React app rules of the [localization contract](reposito
 
 ## Storage
 
-The app stores the selected language tag in the webview's `localStorage` (`delino.language`) and the [encrypted vault](apps-delidev-services-contract.md#vault) in the Tauri application data directory. Data of the connected services is in the Tauri application cache directory. CEF keeps its Chromium profile (cookies, cache and persisted permission decisions) in the runtime's default cache directory under the user cache directory. The desktop app keeps a downloaded update in `updates/` in its cache directory until it is installed. The CEF binary distribution is cached per machine outside the repository: `~/.cache/tauri-cef` on Linux, `~/Library/Caches/tauri-cef` on macOS and `%LOCALAPPDATA%\tauri-cef` on Windows, or `CEF_PATH` when it is set. App icons are below the Git LFS threshold of 512 KiB.
+The app stores the selected language tag in the webview's `localStorage` (`delino.language`), the choices for analytics and error reports in `telemetry.json` in the Tauri application data directory and the [encrypted vault](apps-delidev-services-contract.md#vault) in the Tauri application data directory. Data of the connected services is in the Tauri application cache directory. CEF keeps its Chromium profile (cookies, cache and persisted permission decisions) in the runtime's default cache directory under the user cache directory. The desktop app keeps a downloaded update in `updates/` in its cache directory until it is installed. The CEF binary distribution is cached per machine outside the repository: `~/.cache/tauri-cef` on Linux, `~/Library/Caches/tauri-cef` on macOS and `%LOCALAPPDATA%\tauri-cef` on Windows, or `CEF_PATH` when it is set. App icons are below the Git LFS threshold of 512 KiB.
 
 ## Security
 
@@ -122,7 +136,7 @@ Prerequisites:
 - macOS and Windows: CMake and Ninja, for the CEF C++ wrapper.
 - Go, for the [`byoa` sidecar](#byoa-sidecar) of `tauri dev`, `tauri build` and `tauri bundle` on desktop. See the [Go version](repository-workflow-contract.md#installation).
 - macOS 13.0 or newer to run the app. The pinned CEF runtime (`tauri-runtime-cef`, CEF 154) embeds a framework whose Mach-O minimum is macOS 13.0 on Apple Silicon and Intel, so `bundle.macOS.minimumSystemVersion` in `apps/delidev/src-tauri/tauri.conf.json` is `13.0`. Tauri otherwise defaults to `10.13`. The bundler writes the value as `LSMinimumSystemVersion` in the app's `Info.plist`, also for the app inside the disk image. When the CEF pin changes, check the `minos` of `Contents/Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework` with `xcrun vtool -show-build` and raise the declared minimum if the framework requires a newer version.
-- Optional: the [OAuth client IDs](apps-delidev-services-contract.md#oauth) in the environment of the build. A build without them has no OAuth sign-in.
+- Optional: the [OAuth client IDs](apps-delidev-services-contract.md#oauth) and the [destinations](#product-analytics-and-error-reports) of analytics and error reports in the environment of the build. A build without them has no OAuth sign-in and sends no events.
 - About 1 GB of disk space for the CEF distribution, which the first build downloads.
 - Android: Android SDK, NDK and the Rust Android targets. iOS: macOS with Xcode and the Rust iOS targets.
 

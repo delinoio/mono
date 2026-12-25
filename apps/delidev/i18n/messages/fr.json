@@ -475,5 +475,17 @@
   "sync.unlock": "Ouvrir la copie",
   "status.problems.one": "{count} problème",
   "status.problems.other": "{count} problèmes",
-  "status.problems.more": "Plus de {count} problèmes"
+  "status.problems.more": "Plus de {count} problèmes",
+  "settings.privacy": "Confidentialité",
+  "consent.title": "Aider à améliorer DeliDev ?",
+  "consent.text": "Sélectionnez ce que DeliDev peut envoyer. Vous pouvez continuer sans rien envoyer et modifier ce choix dans les réglages.",
+  "consent.analytics": "Statistiques d’utilisation",
+  "consent.analyticsText": "Les fonctionnalités que vous utilisez.",
+  "consent.errors": "Rapports d’erreurs",
+  "consent.errorsText": "Détails techniques lorsque l’application échoue.",
+  "consent.privacy": "Aucun ne contient vos jetons, les adresses de vos serveurs ni les données de vos services.",
+  "consent.continue": "Continuer",
+  "app.crashed": "DeliDev ne peut pas afficher cet écran.",
+  "app.crashedText": "Retournez à l’écran d’accueil ou relancez l’application.",
+  "app.reload": "Recommencer"
 }

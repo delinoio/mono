@@ -84,6 +84,13 @@ export class FakeBackend implements Backend {
       },
       sign_in_cancel: () => null,
       link_open: () => null,
+      telemetry_read: () => ({
+        answered: true,
+        analytics: false,
+        errorReports: false,
+      }),
+      telemetry_record: () => null,
+      telemetry_report: () => null,
       notifications_list: () => [],
       notification_texts_set: () => null,
       relay_read: () => ({

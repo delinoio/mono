@@ -26,6 +26,7 @@ mod service;
 mod services;
 mod sign_in;
 mod sync;
+mod telemetry;
 #[cfg(desktop)]
 mod updater;
 mod vault;
@@ -40,6 +41,7 @@ use notifier::SystemNotifier;
 use relay::{NoPushTokens, Platform, Relay, Timing};
 use sync::{SettingsSync, SyncTiming};
 use tauri::Manager;
+use telemetry::{Destinations, Telemetry};
 use vault::{Vault, key_store::SystemKeyStore, passphrase::Cost};
 
 /// Returns the build and runtime details that the frontend shows.
@@ -80,6 +82,14 @@ pub fn run() {
         // A second `setup` replaces the first one, so this is the only one.
         .setup(|app| {
             let data = app.path().app_data_dir()?;
+            let http = HttpClient::new(Limits::default());
+            let telemetry = Telemetry::new(
+                data.clone(),
+                http.as_ref().ok().cloned(),
+                Destinations::from_build(),
+            );
+            telemetry.install_panic_hook();
+            app.manage(telemetry);
             let vault = Vault::new(data.clone(), Arc::new(SystemKeyStore));
             // The system can delete the cache directory, which is fine: the app
             // reads the data again.
@@ -87,7 +97,7 @@ pub fn run() {
             let core = crate::core::Core::new(
                 Connections::new(Arc::new(vault)),
                 cache,
-                HttpClient::new(Limits::default()),
+                http,
                 crate::core::Endpoints::default(),
                 oauth::OAuthConfig::from_build(),
             );
@@ -183,6 +193,10 @@ pub fn run() {
             commands::firebase::firebase_projects_list,
             commands::firebase::firebase_apps_list,
             commands::link::link_open,
+            commands::telemetry::telemetry_read,
+            commands::telemetry::telemetry_update,
+            commands::telemetry::telemetry_record,
+            commands::telemetry::telemetry_report,
         ])
         .build(tauri::generate_context!())
         .expect("error while building the delidev app");

@@ -2,7 +2,7 @@
 import { useIsFetching } from "@tanstack/react-query";
 import { Button, ButtonVariant } from "delino-ui/button";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "delino-ui/menu";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useI18n } from "../i18n.ts";
 import { call } from "../ipc.ts";
 import {
@@ -14,6 +14,7 @@ import { useNotifications } from "../notifications/model.ts";
 import { hrefOf, Link, navigate } from "../router.tsx";
 import { serviceName } from "../services/catalog.ts";
 import { serviceScreens } from "../services/screens.ts";
+import { record } from "../telemetry.ts";
 import type { Connection } from "../types.ts";
 import { ConfirmDialog } from "../ui/actions.tsx";
 import { forgetChoices } from "../ui/choice.ts";
@@ -63,6 +64,10 @@ function ServiceScreen({
   const refreshing = useIsFetching({ queryKey: serviceKey(connection.id) }) > 0;
   const changed = useConnectionsChanged();
   const [deleting, setDeleting] = useState(false);
+  const { serviceId } = connection;
+  useEffect(() => {
+    record({ name: "connection-opened", serviceId });
+  }, [serviceId]);
   const service = serviceScreens[connection.serviceId];
   const Content = service?.content;
   const list = service?.listOf(route) ?? null;

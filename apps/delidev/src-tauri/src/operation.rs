@@ -83,6 +83,8 @@ pub enum Operation {
     SyncTurnOff,
     SyncCopyDelete,
     LinkOpen,
+    /// One usage event or error report.
+    TelemetrySend,
 }
 
 /// Writes one event for a finished operation.

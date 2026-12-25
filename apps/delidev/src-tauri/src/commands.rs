@@ -13,6 +13,7 @@ pub mod search_console;
 pub mod sign_in;
 pub mod supabase;
 pub mod sync;
+pub mod telemetry;
 
 use serde_json::json;
 use tauri::State;

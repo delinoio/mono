@@ -12,6 +12,7 @@ import { call, ErrorCode, failureOf } from "../ipc.ts";
 import { useConnectionsChanged, useServices } from "../queries.ts";
 import { hrefOf, navigate } from "../router.tsx";
 import { serviceName, serviceText } from "../services/catalog.ts";
+import { record } from "../telemetry.ts";
 import {
   Access,
   type Connection,
@@ -205,6 +206,9 @@ function ConnectionForm({
       : null;
 
   const done = async (result: Connection) => {
+    if (!connection) {
+      record({ name: "connection-added", serviceId: result.serviceId });
+    }
     await changed(result.id);
     navigate(hrefOf("c", result.id), { replace: true });
   };
