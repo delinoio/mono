@@ -1140,9 +1140,10 @@ func (r *Runtime) Delete(_ context.Context, sandboxID string) error {
 			return err
 		}
 	}
-	procs, verr := r.ownedProcesses(sandboxID)
+	procs, verr := r.ownedProcesses(sandboxID, true)
 	if verr != nil {
-		// A process that could not be inspected may still run: keep the
+		// A process that could not be inspected, or whose launch record
+		// cannot be interpreted, may still run: keep the
 		// registration, the directory and the launch record, which is the
 		// proof a retry needs.
 		for _, p := range procs {
@@ -1215,9 +1216,14 @@ func stopOwnedProcess(p *ownedProcess, timeout time.Duration, logger *slog.Logge
 // --id argument of a sandbox but fails the proof is not returned and is
 // logged with the reason. A failure to inspect a process or its record is
 // not such a reason: it is returned as an error, together with the processes
-// that were verified, because the VM may still run. The caller closes the
-// handles.
-func (r *Runtime) ownedProcesses(sandboxID string) ([]*ownedProcess, error) {
+// that were verified, because the VM may still run. With strict set, an
+// existing launch record that cannot be decoded or has an unsupported shape
+// is such a failure too: it proves neither ownership nor that the process
+// ended. The inventory (Running) is not strict, so that one damaged record
+// does not stop the restart reconciliation of the other sandboxes; the Delete
+// that reconciliation runs for each saved sandbox is strict. The caller
+// closes the handles.
+func (r *Runtime) ownedProcesses(sandboxID string, strict bool) ([]*ownedProcess, error) {
 	ids := []string{sandboxID}
 	var listErr error
 	if sandboxID == "" {
@@ -1246,9 +1252,11 @@ func (r *Runtime) ownedProcesses(sandboxID string) ([]*ownedProcess, error) {
 	}
 	for _, id := range ids {
 		p, reason, err := verifyLaunch(r.host, r.vmDir(id), id)
-		if errors.Is(err, errVerifyIO) {
+		if errors.Is(err, errVerifyIO) || (strict && errors.Is(err, errRecordUninterpretable)) {
 			r.logger.Error("cannot verify the launch record of a VM", "sandbox_id", id, "reason", string(reason), "error", err)
 			errs = append(errs, fmt.Errorf("fcrt: verify sandbox %s: %w", id, err))
+			// Name the real reason in the diagnostic of logUnverified.
+			reasons[id] = reason
 			continue
 		}
 		if p != nil {
@@ -1312,7 +1320,7 @@ func (r *Runtime) Running(context.Context) ([]string, error) {
 		}
 	}
 	r.mu.Unlock()
-	procs, err := r.ownedProcesses("")
+	procs, err := r.ownedProcesses("", false)
 	for _, p := range procs {
 		seen[p.sandboxID] = true
 		p.handle.close()
