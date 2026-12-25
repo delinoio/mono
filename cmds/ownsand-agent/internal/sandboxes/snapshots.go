@@ -612,9 +612,9 @@ func (m *Manager) canceledSnapshotError(id string, cause error) error {
 }
 
 // pastMaxDeadlineLocked reports whether sb reached its maximum expiry. The
-// caller holds m.mu. A zero deadline never expires.
+// caller holds m.mu.
 func (m *Manager) pastMaxDeadlineLocked(sb *sandbox) bool {
-	return !sb.rec.MaxDeadline.IsZero() && !m.now().Before(sb.rec.MaxDeadline)
+	return deadlinePassed(sb.rec.MaxDeadline, m.now())
 }
 
 func (m *Manager) maxTTLSnapshotError(id string) error {

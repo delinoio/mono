@@ -855,20 +855,32 @@ func TestLifecycleCLI(t *testing.T) {
 // cliLifecycle drives the sandbox lifecycle through the CLI binary on one
 // forced transport.
 func cliLifecycle(t *testing.T, s *stack, tr ownsand.Transport) {
-	r := s.cli(t, tr, nil, "sandbox", "create", "--image", "linux", "--idle-ttl", "30m", "--max-ttl", "2h",
-		"--vcpu", "1", "--memory", "512", "--disk", "1", "--network", "none", "--format", "json")
+	args := []string{"sandbox", "create", "--image", "linux", "--idle-ttl", "30m",
+		"--vcpu", "1", "--memory", "512", "--disk", "1", "--network", "none", "--format", "json"}
+	// The relay run has no maximum lifetime, so that the whole lifecycle also
+	// covers a sandbox without max_ttl.
+	hasMax := tr != ownsand.TransportRelay
+	if hasMax {
+		args = append(args, "--max-ttl", "2h")
+	}
+	r := s.cli(t, tr, nil, args...)
 	if r.code != 0 {
 		t.Fatalf("sandbox create exit %d: %s", r.code, r.stderr)
 	}
 	var created struct {
 		SandboxID string `json:"sandbox_id"`
 		State     string `json:"state"`
+		MaxTTL    string `json:"max_ttl"`
+		Deadline  string `json:"max_deadline"`
 	}
 	if err := json.Unmarshal(r.stdout, &created); err != nil {
 		t.Fatalf("sandbox create output %q: %v", r.stdout, err)
 	}
 	if created.State != "SANDBOX_STATE_RUNNING" {
 		t.Fatalf("created state %q", created.State)
+	}
+	if (created.MaxTTL != "") != hasMax || (created.Deadline != "") != hasMax {
+		t.Fatalf("created max_ttl %q and max_deadline %q, want present = %v", created.MaxTTL, created.Deadline, hasMax)
 	}
 	id := created.SandboxID
 	r = s.cli(t, tr, nil, "sandbox", "exec", id, "--", "/bin/pwd")

@@ -233,7 +233,7 @@ func TestChannelLifecycleCommandsAndRemoval(t *testing.T) {
 
 	capEnv, _ := h.wait(0, "capability report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetCapabilityReport() != nil })
 	caps := capEnv.GetCapabilityReport()
-	if caps.GetHostOs() == 0 || caps.GetCapabilities().GetLogicalCpuCount() < 1 || len(caps.GetCapabilities().GetGuestOses()) == 0 {
+	if caps.GetHostOs() == 0 || caps.GetCapabilities().GetLogicalCpuCount() < 1 || len(caps.GetCapabilities().GetGuestOses()) == 0 || !caps.GetCapabilities().GetOptionalMaxTtlSupported() {
 		t.Fatalf("capability report %v", caps)
 	}
 	report, _ := h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil })

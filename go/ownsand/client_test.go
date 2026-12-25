@@ -183,13 +183,31 @@ func validParams() CreateSandboxParams {
 	}
 }
 
+// TestCreateSandboxRequestWithoutMaxTTL checks that a zero MaxTTL sends no
+// max_ttl and passes the validation.
+func TestCreateSandboxRequestWithoutMaxTTL(t *testing.T) {
+	t.Parallel()
+	p := validParams()
+	p.IdleTTL, p.MaxTTL = 7*24*time.Hour, 0
+	req := p.request(mustID(t), mustID(t))
+	if req.MaxTtl != nil || req.GetIdleTtl().AsDuration() != p.IdleTTL {
+		t.Fatalf("request = %v, want idle_ttl %v and no max_ttl", req, p.IdleTTL)
+	}
+	if err := validate.CreateSandboxRequest(req); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+}
+
 func TestCreateSandboxValidatesBeforeRequest(t *testing.T) {
 	t.Parallel()
 	cp := newFakeCP(t)
 	c := cp.client(t, TransportRelay)
 	cases := map[string]func(*CreateSandboxParams){
 		"missing idle ttl": func(p *CreateSandboxParams) { p.IdleTTL = 0 },
-		"missing max ttl":  func(p *CreateSandboxParams) { p.MaxTTL = 0 },
+		"negative max ttl": func(p *CreateSandboxParams) { p.MaxTTL = -time.Hour },
+		"idle above 7 days without max": func(p *CreateSandboxParams) {
+			p.IdleTTL, p.MaxTTL = 7*24*time.Hour+time.Nanosecond, 0
+		},
 		"idle above max":   func(p *CreateSandboxParams) { p.IdleTTL = 2 * time.Hour },
 		"max above 7 days": func(p *CreateSandboxParams) { p.MaxTTL = 8 * 24 * time.Hour },
 		"missing vcpu":     func(p *CreateSandboxParams) { p.Resources.VCPUCount = 0 },

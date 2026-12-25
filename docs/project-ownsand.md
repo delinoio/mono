@@ -79,11 +79,11 @@ The project has one hosted server deployable (the control plane on the shared VP
 
 ### Long-lived sandboxes (planned)
 
-Status: planned. These general capabilities are needed by long-lived sandboxes, such as the agent sessions of [SandCrew](project-sandcrew.md) that run in SandRun dev sessions. The current implementation keeps the existing rules until the changes that implement them.
+Status: planned, except for the optional `max_ttl`, which is implemented. These general capabilities are needed by long-lived sandboxes, such as the agent sessions of [SandCrew](project-sandcrew.md) that run in SandRun dev sessions. The current implementation keeps the existing rules until the changes that implement them.
 
 - Memory-state pause: a pause saves the VM memory state to the device disk and stops the VM, so a `PAUSED` sandbox holds only disk capacity (its disk and its memory state) and no vCPU or memory. A resume reserves vCPU and memory again on the same device, or fails with `unavailable`. A restore that fails ends the sandbox with `RESTORE_FAILED`. The [control plane contract](servers-ownsand-api-foundation.md#memory-state-pause) and the [agent contract](cmds-ownsand-agent-foundation.md#memory-state-pause) own the rules.
 - Paused sandboxes survive an agent restart, an agent update and a host reboot: the agent registers them again from their saved state.
-- Optional `max_ttl`: a sandbox without `max_ttl` has no maximum lifetime ([control plane contract](servers-ownsand-api-foundation.md#ttl)).
+- Optional `max_ttl` (implemented): a sandbox without `max_ttl` has no maximum lifetime ([control plane contract](servers-ownsand-api-foundation.md#ttl)).
 - Windows guests need the `OUTBOUND` network mode for these sessions; it remains an open decision of the [agent contract](cmds-ownsand-agent-foundation.md#network-policy).
 
 ### Licensing and code sharing

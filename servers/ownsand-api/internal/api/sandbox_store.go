@@ -39,25 +39,38 @@ type sandboxRow struct {
 	Arch                ownsandv1.Arch
 	NetworkMode         ownsandv1.NetworkMode
 	Labels              map[string]string
-	IdleTTL, MaxTTL     time.Duration
+	IdleTTL             time.Duration
 	IdleDeadline        *time.Time
-	MaxDeadline         time.Time
-	RestorePath         ownsandv1.SandboxRestorePath
-	MachineLineage      string
-	CreatedBy           auth.Principal
-	CreateTime          time.Time
-	EndTime             *time.Time
-	DeviceState         ownsandv1.DeviceState
+	// MaxTTL and MaxDeadline are nil for a sandbox without a maximum lifetime.
+	MaxTTL         *time.Duration
+	MaxDeadline    *time.Time
+	RestorePath    ownsandv1.SandboxRestorePath
+	MachineLineage string
+	CreatedBy      auth.Principal
+	CreateTime     time.Time
+	EndTime        *time.Time
+	DeviceState    ownsandv1.DeviceState
 }
 
+// sandboxSelect reads the columns of scanSandbox. Keep it short: with the
+// default track_activity_query_size, pg_stat_activity shows only the first
+// 1023 bytes of a statement, and operators and lock tests identify a blocked
+// statement by the condition that follows this text.
 const sandboxSelect = `SELECT s.sandbox_id::text, s.organization_id::text, s.device_id::text, s.agent_state, COALESCE(s.end_reason, 0),
 	s.revision_epoch, s.revision_counter, s.delete_pending, COALESCE(s.delete_end_reason, 0), COALESCE(s.delete_actor_kind, 0), COALESCE(s.delete_actor_id, ''),
 	COALESCE(s.source_base_image, 0), COALESCE(s.source_snapshot_id::text, ''), COALESCE(s.source_template_id::text, ''), COALESCE(s.resolved_snapshot_id::text, ''),
 	s.vcpu_count, s.memory_mib, s.disk_gib, s.guest_os, s.host_os, s.arch, s.network_mode, s.labels,
 	COALESCE(s.idle_ttl_ns, s.idle_ttl_ms * 1000000), COALESCE(s.max_ttl_ns, s.max_ttl_ms * 1000000), s.idle_deadline, s.idle_deadline_ns_remainder,
-	s.max_deadline, s.max_deadline_ns_remainder, s.restore_path, COALESCE(s.machine_lineage::text, ''),
-	s.created_by_kind, s.created_by_id, s.create_time, s.create_time_ns_remainder, s.end_time, COALESCE(d.state, 3)
-	FROM sandboxes s LEFT JOIN devices d ON d.device_id = s.device_id`
+	s.no_max_ttl, s.max_deadline, s.max_deadline_ns_remainder, s.restore_path, COALESCE(s.machine_lineage::text, ''),
+	s.created_by_kind, s.created_by_id, s.create_time, s.create_time_ns_remainder, s.end_time, COALESCE(d.state, 3) FROM sandboxes s LEFT JOIN devices d USING (device_id)`
+
+// noMaxTTLPlaceholder is the maximum TTL that the NOT NULL columns max_ttl_ms
+// and max_deadline of a sandbox without a maximum lifetime describe: 100 years
+// of 365 days. This server never reads it. It is a workaround for the previous
+// release, which cannot read NULL in these columns and can run on the same
+// database after a rollback. Remove it together with the NOT NULL constraints
+// when no release that ignores no_max_ttl can run (migration 0031).
+const noMaxTTLPlaceholder = 100 * 365 * 24 * time.Hour
 
 const sandboxPointLookup = sandboxSelect + " WHERE s.organization_id = $1 AND s.sandbox_id = $2"
 
@@ -68,9 +81,11 @@ func scanSandbox(row pgx.Row) (*sandboxRow, error) {
 	var labels []byte
 	var idleNs, maxNs int64
 	var idleRemainder, maxRemainder, createdRemainder int16
+	var noMaxTTL bool
+	var maxDeadline time.Time
 	if err := row.Scan(&r.ID, &r.OrgID, &r.DeviceID, &agentState, &endReason, &r.Epoch, &counter, &r.DeletePending, &delReason, &delKind, &r.DeleteActor.ID,
 		&base, &r.SourceSnapshotID, &r.SourceTemplateID, &r.ResolvedSnapshotID, &r.VCPUCount, &r.MemoryMiB, &r.DiskGiB, &guest, &host, &arch, &network, &labels,
-		&idleNs, &maxNs, &r.IdleDeadline, &idleRemainder, &r.MaxDeadline, &maxRemainder, &restore, &r.MachineLineage,
+		&idleNs, &maxNs, &r.IdleDeadline, &idleRemainder, &noMaxTTL, &maxDeadline, &maxRemainder, &restore, &r.MachineLineage,
 		&createdKind, &r.CreatedBy.ID, &r.CreateTime, &createdRemainder, &r.EndTime, &devState); err != nil {
 		return nil, err
 	}
@@ -85,11 +100,16 @@ func scanSandbox(row pgx.Row) (*sandboxRow, error) {
 	r.Arch = ownsandv1.Arch(arch)
 	r.NetworkMode = ownsandv1.NetworkMode(network)
 	r.IdleTTL = time.Duration(idleNs)
-	r.MaxTTL = time.Duration(maxNs)
 	if r.IdleDeadline != nil {
 		*r.IdleDeadline = r.IdleDeadline.Add(time.Duration(idleRemainder))
 	}
-	r.MaxDeadline = r.MaxDeadline.Add(time.Duration(maxRemainder))
+	// The maximum columns of a row without a maximum lifetime hold
+	// placeholders for the previous release (see noMaxTTLPlaceholder).
+	if !noMaxTTL {
+		maxTTL := time.Duration(maxNs)
+		maxDeadline = maxDeadline.Add(time.Duration(maxRemainder))
+		r.MaxTTL, r.MaxDeadline = &maxTTL, &maxDeadline
+	}
 	r.CreateTime = r.CreateTime.Add(time.Duration(createdRemainder))
 	r.RestorePath = ownsandv1.SandboxRestorePath(restore)
 	r.CreatedBy.Kind = ownsandv1.PrincipalKind(createdKind)
@@ -153,13 +173,15 @@ func (r *sandboxRow) proto() *ownsandv1.Sandbox {
 		Network:          &ownsandv1.Network{Mode: r.NetworkMode},
 		Labels:           r.Labels,
 		IdleTtl:          durationpb.New(r.IdleTTL),
-		MaxTtl:           durationpb.New(r.MaxTTL),
 		IdleDeadline:     tsPtr(r.IdleDeadline),
-		MaxDeadline:      ts(r.MaxDeadline),
+		MaxDeadline:      tsPtr(r.MaxDeadline),
 		RestorePath:      r.RestorePath,
 		CreatedBy:        r.CreatedBy.Proto(),
 		CreateTime:       ts(r.CreateTime),
 		EndTime:          tsPtr(r.EndTime),
+	}
+	if r.MaxTTL != nil {
+		sb.MaxTtl = durationpb.New(*r.MaxTTL)
 	}
 	if last != 0 {
 		sb.LastKnownState = &last
