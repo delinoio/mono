@@ -866,9 +866,10 @@ export function checkMarkdownLinks(repo) {
                 : posix.join(posix.dirname(path), decodedFile),
             );
       // The repository root is not a prefix of any listed path, so `/` needs
-      // its own existence case.
+      // its own existence case, as does a relative path that ends at the root.
       const exists =
-        (rootRelative && resolved === "./") ||
+        resolved === "./" ||
+        resolved === "." ||
         repo.tracked.has(resolved) ||
         repo.files.some((candidate) =>
           candidate.startsWith(`${resolved.replace(/\/$/, "")}/`),

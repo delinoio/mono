@@ -552,6 +552,32 @@ test("root-relative Markdown links resolve from the repository root", (t) => {
   );
 });
 
+test("relative Markdown links can end at the repository root", (t) => {
+  const links = [
+    "../",
+    "..",
+    "../docs/..",
+    "../docs/",
+    "../missing-directory/",
+    "../../",
+  ]
+    .map((target) => `[link](${target})`)
+    .join(" ");
+  const root = fixture(t, {
+    "README.md": "# Demo\n",
+    "docs/project-demo.md": `${baseFiles["docs/project-demo.md"]}\n${links}\n`,
+    // From a document at the root, `.` and `./` end there.
+    "AGENTS.md": "[a](.) [b](./)\n",
+  });
+  assert.deepEqual(
+    verifyRepositoryRules(root).map((problem) => problem.message),
+    [
+      "link target ../missing-directory/ does not exist",
+      "link target ../../ does not exist",
+    ],
+  );
+});
+
 test("colliding Markdown headings keep unique anchors", (t) => {
   const orders = [
     [
