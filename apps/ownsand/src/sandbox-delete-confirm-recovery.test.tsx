@@ -2,7 +2,11 @@
 import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
 import { Code, ConnectError, type Transport } from "@connectrpc/connect";
 import { SandboxState } from "@delino/ownsand-protos/v1/common_pb";
-import type { GetSandboxResponse } from "@delino/ownsand-protos/v1/sandbox_pb";
+import type {
+  DeleteSandboxRequest,
+  DeleteSandboxResponse,
+  GetSandboxResponse,
+} from "@delino/ownsand-protos/v1/sandbox_pb";
 import { QueryClient } from "@tanstack/react-query";
 import {
   act,
@@ -31,20 +35,55 @@ afterEach(() => {
 
 /**
  * A control plane where only `GetSandbox` can fail, with the code in
- * `state.failWith`. `deletes` counts the `DeleteSandbox` requests.
+ * `state.failWith`. `deletes` counts the `DeleteSandbox` requests;
+ * `deleteRequests` keeps each request message, and `deleteResponses` and
+ * `deleteErrors` keep what the mock control plane answered, so a test can check
+ * which sandbox was deleted and that the call succeeded.
  */
 function controlPlane() {
   const mock = createMockTransport();
-  const state = { failWith: null as Code | null, deletes: 0, failed: 0 };
+  const state = {
+    failWith: null as Code | null,
+    deletes: 0,
+    failed: 0,
+    deleteRequests: [] as DeleteSandboxRequest[],
+    deleteResponses: [] as DeleteSandboxResponse[],
+    deleteErrors: [] as unknown[],
+  };
   const transport: Transport = {
     ...mock,
-    async unary(method, ...rest) {
+    async unary(method, signal, timeout, header, input, contextValues) {
       if (method.name === "GetSandbox" && state.failWith !== null) {
         state.failed += 1;
         throw new ConnectError("the sandbox read failed", state.failWith);
       }
-      if (method.name === "DeleteSandbox") state.deletes += 1;
-      return mock.unary(method, ...rest);
+      if (method.name !== "DeleteSandbox") {
+        return mock.unary(
+          method,
+          signal,
+          timeout,
+          header,
+          input,
+          contextValues,
+        );
+      }
+      state.deletes += 1;
+      state.deleteRequests.push(input as DeleteSandboxRequest);
+      try {
+        const response = await mock.unary(
+          method,
+          signal,
+          timeout,
+          header,
+          input,
+          contextValues,
+        );
+        state.deleteResponses.push(response.message as DeleteSandboxResponse);
+        return response;
+      } catch (error) {
+        state.deleteErrors.push(error);
+        throw error;
+      }
     },
   };
   return { transport, state };
@@ -101,7 +140,16 @@ describe("sandbox Delete confirmation across a read failure", () => {
           within(dialog).getByRole("button", { name: "Delete sandbox" }),
         );
       });
-      await waitFor(() => expect(state.deletes).toBe(1), WAIT);
+      await waitFor(() => expect(state.deleteResponses).toHaveLength(1), WAIT);
+      expect(state.deletes).toBe(1);
+      expect(state.deleteErrors).toEqual([]);
+      // The request names the route organization and the selected running
+      // sandbox, not only that some deletion happened.
+      expect(state.deleteRequests).toHaveLength(1);
+      expect(state.deleteRequests[0]).toMatchObject({
+        organizationId: MOCK_IDS.acme,
+        sandboxId: MOCK_IDS.runningSandbox,
+      });
     },
     3 * WAIT.timeout + TEST_SETUP_MS,
   );
