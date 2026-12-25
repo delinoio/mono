@@ -2480,6 +2480,33 @@ test("a bare reference destination with an unmatched parenthesis is prose", () =
   }
 });
 
+test("a reference-like line with an unclosed angle destination is prose", () => {
+  // CommonMark: a bare destination cannot start with `<`, so `</guide` is no
+  // destination and the line is paragraph text, not a protected link.
+  for (const line of [
+    "[guide]: </guide",
+    "[guide]: </guide(",
+    "[guide]: <a<b>",
+  ]) {
+    const source = `${line}\n\n[guide]\n`;
+    assert.equal(localizeLinks(source, "ko", "en"), source);
+    validateTranslation(source, source, true);
+    // Translating the token is allowed because no link is involved.
+    validateTranslation(source, source.replace("guide\n", "chemin\n"), true);
+  }
+  validateTranslation("[guide]: </guide\n", "[guide]: </chemin\n", true);
+  // Closed angle destinations keep their localization and protection.
+  assert.equal(
+    localizeLinks("[guide]: </guide>\n", "ko", "en"),
+    "[guide]: </ko/guide>\n",
+  );
+  assert.throws(
+    () =>
+      validateTranslation("[guide]: </guide>\n", "[guide]: </chemin>\n", true),
+    /Translation changed protected links/u,
+  );
+});
+
 test("a reference definition title never pairs with a code span delimiter after it", () => {
   // The title backtick is literal text, so the span in the next line stays
   // protected: changing its code fails and translating the prose passes.

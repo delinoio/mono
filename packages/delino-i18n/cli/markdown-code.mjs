@@ -165,9 +165,14 @@ export function readReferenceDefinition(text, prefix) {
   const enclosed = rest.match(ANGLE_DESTINATION);
   const bare = enclosed ?? rest.match(/^\S+/u);
   if (!bare) return;
-  // CommonMark: unescaped parentheses in a bare destination must balance, or
-  // the line is paragraph prose and no definition.
-  if (!enclosed && !hasBalancedParentheses(bare[0])) return;
+  // CommonMark: a bare destination cannot start with `<` (an unclosed angle
+  // destination is no destination at all), and its unescaped parentheses must
+  // balance. Otherwise the line is paragraph prose and no definition.
+  if (
+    !enclosed &&
+    (bare[0].startsWith("<") || !hasBalancedParentheses(bare[0]))
+  )
+    return;
   const destinationStart = bodyStart + (enclosed ? 1 : 0);
   const destinationEnd = bodyStart + bare[0].length - (enclosed ? 1 : 0);
   let end = destinationEnd + (enclosed ? 1 : 0);
