@@ -445,15 +445,27 @@ func requireWatchQueueLimitWarnings(t *testing.T, env *testenv.Env, userID, orga
 // TestWatchQueueRotationAndReconnect checks that a watch rotates with OK after
 // it sent keepalives, and that a reconnect starts with a fresh snapshot.
 //
-// The keepalive interval is longer than the time left after the first
-// keepalive: the delta resets the idle timer, so the next keepalive would fall
-// after the rotation. The first stream therefore sends its only keepalive
-// before the delta, and the test counts keepalives over the whole stream.
+// The first stream sends a keepalive, then the test inserts a row and expects
+// its change from the same stream. The lifetime leaves several seconds after
+// the first keepalive for that insert, the next poll and the send. The
+// lifetime runs from the handler's entry, so a slow database round trip or a
+// late scheduled poll can still use up that time. The change is required only
+// when the insert returned with enough lifetime left for a poll and a send.
+// After a later insert, rotation is correct behavior, and the test requires
+// only its OK end.
 func TestWatchQueueRotationAndReconnect(t *testing.T) {
 	t.Parallel()
+	const (
+		lifetime = 3 * time.Second
+		// deltaBudget is the lifetime that must remain after the insert returns
+		// for the change to be required: the poll interval plus time for the
+		// poll's database read and the send, with a wide margin for a loaded
+		// runner.
+		deltaBudget = 500 * time.Millisecond
+	)
 	timing := work.WatchQueueTiming{
 		StreamsPerUser: 1,
-		Lifetime:       time.Second, WriteGrace: 250 * time.Millisecond,
+		Lifetime:       lifetime, WriteGrace: 250 * time.Millisecond,
 		Poll: 20 * time.Millisecond, Keepalive: 600 * time.Millisecond,
 	}
 	env := testenv.New(t, testenv.WithLayerOptions(layers.Options{
@@ -462,7 +474,9 @@ func TestWatchQueueRotationAndReconnect(t *testing.T) {
 	org := env.NewOrg("alice")
 	requestID := seedQueueWatchRow(t, env, org.ID, false)
 	runnerID := seedQueueWatchRow(t, env, org.ID, true)
-	ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
+	// The context covers two streams that each run to their rotation, with a
+	// wide margin for a loaded runner.
+	ctx, cancel := context.WithTimeout(t.Context(), 6*lifetime+10*time.Second)
 	defer cancel()
 
 	readSnapshot := func(ids ...string) *connect.ServerStreamForClient[sandrunv1.WatchQueueResponse] {
@@ -494,24 +508,49 @@ func TestWatchQueueRotationAndReconnect(t *testing.T) {
 		t.Logf("Connect received %d keepalives and rotated with OK", keepalives)
 	}
 
+	// The server measures the lifetime from the handler's entry, which is
+	// after this instant, so the rotation is not earlier than startedAt plus
+	// the lifetime.
+	startedAt := time.Now()
 	watch := readSnapshot(requestID, runnerID)
 	requireWatchQueueRejected(t, startQueueWatch(t, ctx, env, org), connect.CodeResourceExhausted)
-	// Read the keepalive before the delta. The delta then restarts the idle
-	// timer, and the next keepalive is due only after the rotation.
 	keepalives := 0
 	if event := nextQueueWatchEvent(t, watch); event.GetKeepalive() == nil {
 		t.Fatalf("expected a keepalive before the delta, got %v", event)
 	}
 	keepalives++
 	deltaID := seedQueueWatchRow(t, env, org.ID, false)
-	delta := nextQueueWatchEvent(t, watch)
-	for delta.GetKeepalive() != nil {
-		keepalives++
-		delta = nextQueueWatchEvent(t, watch)
+	remaining := lifetime - time.Since(startedAt)
+	// Read to the end of the stream. The delta restarts the idle timer, so
+	// more keepalives can come before or after it, and the stream can still
+	// rotate before the delta when the insert was late.
+	delivered := false
+	for watch.Receive() {
+		event := watch.Msg()
+		if event.GetKeepalive() != nil {
+			keepalives++
+			continue
+		}
+		if delivered {
+			t.Fatalf("expected the end of the stream after the delta, got %v", event)
+		}
+		expectQueueWatchState(t, event, deltaID, watchRequestOpen, watchRunnerOpen)
+		delivered = true
 	}
-	expectQueueWatchState(t, delta, deltaID, watchRequestOpen, watchRunnerOpen)
-	readToRotation(watch, keepalives)
+	if err := watch.Err(); err != nil {
+		t.Fatalf("rotation = %v, want OK", err)
+	}
+	switch {
+	case delivered:
+		t.Logf("Connect received the delta and %d keepalives, and rotated with OK", keepalives)
+	case remaining > deltaBudget:
+		t.Fatalf("stream rotated with OK without the delta, although the insert returned with at least %v of the %v lifetime left", remaining, lifetime)
+	default:
+		t.Logf("insert returned with %v of the lifetime left, so the stream rotated before the delta, as allowed", remaining)
+	}
 	// The reconnect stream has its own snapshot and needs its own keepalive.
+	// Its snapshot must hold the delta row whether or not the first stream
+	// delivered it.
 	readToRotation(readSnapshot(requestID, runnerID, deltaID), 0)
 }
 
