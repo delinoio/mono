@@ -816,7 +816,7 @@ test(
   },
 );
 
-test("root dev keeps the pinned startup path for unrelated listeners and default-state overrides", async (t) => {
+test("root dev keeps the pinned startup path for unrelated listeners and ignores port 443 in plain HTTP modes", async (t) => {
   for (const [name, config] of [
     ["unrelated listener", { probe: "unrelated" }],
     ["plain HTTP", { mode: { PORTLESS_HTTPS: "0" }, probe: "portless" }],
@@ -837,6 +837,256 @@ test("root dev keeps the pinned startup path for unrelated listeners and default
     });
   }
 });
+
+// Default state directory in plain HTTP mode: Portless 0.18.1 starts at port 80
+// and treats any Portless listener there as the running proxy, even one that
+// uses another state directory. The preflight guards port 80 like port 443.
+// `writeUnprivilegedMarker` is a function declaration, so these tests can use
+// it before its definition.
+const defaultHttpModes = [
+  { name: "PORTLESS_UNPRIVILEGED=1", mode: { PORTLESS_UNPRIVILEGED: "1" } },
+  {
+    name: "PORTLESS_UNPRIVILEGED=true",
+    mode: { PORTLESS_UNPRIVILEGED: "true" },
+  },
+  { name: "PORTLESS_HTTPS=0", mode: { PORTLESS_HTTPS: "0" } },
+  { name: "PORTLESS_HTTPS=false", mode: { PORTLESS_HTTPS: "false" } },
+  { name: "non-empty saved marker", marker: "1" },
+  { name: "empty saved marker", marker: "" },
+];
+
+function prepareDefaultHttp(dir, { marker }) {
+  const stateDir = join(dir, ".portless");
+  if (marker !== undefined) writeUnprivilegedMarker(stateDir, marker);
+  return stateDir;
+}
+
+test("root dev rejects a Portless listener on port 80 with no matching default state", async (t) => {
+  for (const { name, mode, marker } of defaultHttpModes) {
+    for (const stateDir of [undefined, ""]) {
+      await t.test(
+        `${name}, ${stateDir === undefined ? "unset" : "empty"} override`,
+        (t) => {
+          const { dir } = fixture(t);
+          const expected = prepareDefaultHttp(dir, { marker });
+          const result = run(dir, {
+            stateDir,
+            script: launcher,
+            mode,
+            // Port 443 stays unused in plain HTTP mode.
+            probe: { 80: "portless", 443: "refused" },
+          });
+          assert.equal(result.status, 1, result.stderr);
+          // Neither the proxy command nor a Turbo task runs.
+          assert.deepEqual(result.calls, []);
+          assert.deepEqual(JSON.parse(result.stderr), {
+            event: "portless_proxy_state_mismatch",
+            address: "127.0.0.1",
+            port: 80,
+            expectedStateDir: expected,
+            hint: "Stop the proxy with `portless proxy stop` from the Portless installation that started it, then rerun `pnpm dev`.",
+          });
+        },
+      );
+    }
+  }
+});
+
+test("root dev rejects a port 80 listener whose record names another port", async (t) => {
+  for (const { name, mode, marker } of defaultHttpModes) {
+    await t.test(name, (t) => {
+      const { dir } = fixture(t);
+      const stateDir = prepareDefaultHttp(dir, { marker });
+      // The state records a live proxy on port 1355, which nothing serves.
+      recordLiveProxy(t, stateDir, 1355);
+      const result = run(dir, {
+        script: launcher,
+        mode,
+        probe: { 80: "portless" },
+      });
+      assert.equal(result.status, 1, result.stderr);
+      assert.deepEqual(result.calls, []);
+      const error = JSON.parse(result.stderr);
+      assert.equal(error.event, "portless_proxy_state_mismatch");
+      assert.equal(error.port, 80);
+      assert.equal(error.expectedStateDir, stateDir);
+    });
+  }
+});
+
+test("root dev rejects a port 80 listener when the recorded process start time is stale", async (t) => {
+  for (const { name, mode, marker } of defaultHttpModes) {
+    await t.test(name, (t) => {
+      const { dir } = fixture(t);
+      const stateDir = prepareDefaultHttp(dir, { marker });
+      const { pid } = recordLiveProxy(t, stateDir, 80, "stale");
+      const result = run(dir, {
+        script: launcher,
+        mode,
+        probe: { 80: "portless" },
+        psOptions: { pid, startTime: "other" },
+      });
+      assert.equal(result.status, 1, result.stderr);
+      assert.deepEqual(result.calls, []);
+      assert.equal(
+        JSON.parse(result.stderr).event,
+        "portless_proxy_state_mismatch",
+      );
+    });
+  }
+});
+
+test("root dev reuses a Portless listener on port 80 that the default state records", async (t) => {
+  for (const { name, mode, marker } of defaultHttpModes) {
+    await t.test(name, (t) => {
+      const { dir, appDir, siblingDir } = fixture(t);
+      const stateDir = prepareDefaultHttp(dir, { marker });
+      const { pid, start } = recordLiveProxy(t, stateDir, 80);
+      const result = run(dir, {
+        script: launcher,
+        mode,
+        probe: { 80: "portless" },
+        psOptions: { pid, startTime: start },
+      });
+      assert.equal(result.status, 0, result.stderr);
+      assert.doesNotMatch(result.stderr, /portless_proxy_state_mismatch/);
+      // The pinned start command reuses the proxy, and the app tasks follow.
+      assert.deepEqual(result.calls, [
+        ...startOnly(appDir),
+        ...appCalls(appDir, siblingDir, null),
+      ]);
+    });
+  }
+});
+
+test("root dev follows the normal startup path when port 80 is free or unrelated", async (t) => {
+  for (const { name, mode, marker } of defaultHttpModes) {
+    for (const listener of ["refused", "unrelated"]) {
+      await t.test(`${name}, port 80 ${listener}`, (t) => {
+        const { dir, appDir, siblingDir } = fixture(t);
+        prepareDefaultHttp(dir, { marker });
+        const result = run(dir, {
+          script: launcher,
+          mode,
+          // A Portless proxy on the unused HTTPS port does not matter.
+          probe: { 80: listener, 443: "portless" },
+        });
+        assert.equal(result.status, 0, result.stderr);
+        assert.doesNotMatch(result.stderr, /portless_proxy_state_mismatch/);
+        assert.deepEqual(result.calls, [
+          ...startOnly(appDir),
+          ...appCalls(appDir, siblingDir, null),
+        ]);
+      });
+    }
+  }
+});
+
+test("root dev keeps the bypass, port and state overrides ahead of the port 80 guard", async (t) => {
+  const mode = { PORTLESS_UNPRIVILEGED: "1" };
+  await t.test("PORTLESS=0 bypasses Portless", (t) => {
+    const { dir, appDir, siblingDir } = fixture(t);
+    const result = run(dir, {
+      script: launcher,
+      portless: "0",
+      mode,
+      probe: { 80: "portless" },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.calls, appCalls(appDir, siblingDir, null));
+    assert.match(result.stderr, /portless_proxy_preflight_disabled/);
+  });
+  await t.test("a valid PORTLESS_PORT replaces port 80", (t) => {
+    const { dir, appDir, siblingDir } = fixture(t);
+    const result = run(dir, {
+      script: launcher,
+      mode: { ...mode, PORTLESS_PORT: "15443" },
+      probe: { 80: "portless", 15443: "refused" },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.calls, [
+      {
+        args: ["proxy", "start", "--port", "15443"],
+        cwd: appDir,
+        stateDir: null,
+      },
+      ...appCalls(appDir, siblingDir, null),
+    ]);
+  });
+  await t.test("a custom state directory keeps its own check", (t) => {
+    const { dir, appDir, siblingDir } = fixture(t);
+    const stateDir = join(dir, "state");
+    // Fresh custom state with free discovery and mode ports starts normally,
+    // although a Portless proxy answers on the unrelated default port 443.
+    const result = run(dir, {
+      script: launcher,
+      stateDir,
+      mode,
+      probe: { 443: "portless" },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.calls, [
+      ...startOnly(appDir, stateDir),
+      ...appCalls(appDir, siblingDir, stateDir),
+    ]);
+  });
+});
+
+test("root dev keeps port 443 when an explicit mode overrides the saved unprivileged marker", async (t) => {
+  for (const mode of [
+    { PORTLESS_UNPRIVILEGED: "0" },
+    { PORTLESS_HTTPS: "1" },
+  ]) {
+    await t.test(JSON.stringify(mode), (t) => {
+      const { dir, appDir, siblingDir } = fixture(t);
+      prepareDefaultHttp(dir, { marker: "" });
+      // Port 80 does not matter in HTTPS mode, but port 443 is guarded.
+      const free = run(dir, {
+        script: launcher,
+        mode,
+        probe: { 80: "portless" },
+      });
+      assert.equal(free.status, 0, free.stderr);
+      assert.deepEqual(free.calls, [
+        ...startOnly(appDir),
+        ...appCalls(appDir, siblingDir, null),
+      ]);
+      const { dir: other } = fixture(t);
+      prepareDefaultHttp(other, { marker: "" });
+      const rejected = run(other, {
+        script: launcher,
+        mode,
+        probe: { 443: "portless" },
+      });
+      assert.equal(rejected.status, 1, rejected.stderr);
+      assert.deepEqual(rejected.calls, []);
+      const error = JSON.parse(rejected.stderr);
+      assert.equal(error.port, 443);
+      assert.equal(error.expectedStateDir, join(other, ".portless"));
+    });
+  }
+});
+
+test(
+  "root dev ignores an unprivileged marker in an untrusted default state directory",
+  { skip: process.platform === "win32" },
+  (t) => {
+    const { dir, appDir, siblingDir } = fixture(t);
+    const stateDir = prepareDefaultHttp(dir, { marker: "1" });
+    // Portless refuses a state directory that other users can write to, so the
+    // marker is no evidence and the default HTTPS port stays the one to guard.
+    chmodSync(stateDir, 0o777);
+    const result = run(dir, {
+      script: launcher,
+      probe: { 80: "portless" },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.calls, [
+      ...startOnly(appDir),
+      ...appCalls(appDir, siblingDir, null),
+    ]);
+  },
+);
 
 // A custom state directory without PORTLESS_PORT: Portless 0.18.1 checks the
 // recorded `proxy.port` (1355 without a record) and then the mode default
