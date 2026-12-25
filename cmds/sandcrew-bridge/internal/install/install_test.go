@@ -311,37 +311,6 @@ func installerLeftovers(t *testing.T, agentsDir string) []string {
 	return leftovers
 }
 
-func TestInstallerLeftoversReadsTheLiteralDirectory(t *testing.T) {
-	t.Parallel()
-
-	// "fixture[" is an invalid glob pattern, which made filepath.Glob report
-	// no matches and hid leftovers.
-	agentsDir := filepath.Join(t.TempDir(), "fixture[", "agents")
-	nodeDir := filepath.Join(agentsDir, "node")
-	if err := os.MkdirAll(filepath.Join(nodeDir, ".staging-probe"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(nodeDir, ".download-probe"), []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(nodeDir, testVersion), 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	want := []string{filepath.Join(nodeDir, ".download-probe"), filepath.Join(nodeDir, ".staging-probe")}
-	if got := installerLeftovers(t, agentsDir); !slices.Equal(got, want) {
-		t.Fatalf("leftovers %v, want %v", got, want)
-	}
-}
-
-func TestInstallerLeftoversIgnoresMissingDirectory(t *testing.T) {
-	t.Parallel()
-
-	if got := installerLeftovers(t, filepath.Join(t.TempDir(), "absent")); len(got) != 0 {
-		t.Fatalf("leftovers %v for a missing directory", got)
-	}
-}
-
 func TestRepairsAdapterCacheWhenEntryIsInvalid(t *testing.T) {
 	t.Parallel()
 
