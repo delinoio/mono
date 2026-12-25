@@ -5,6 +5,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -84,6 +85,60 @@ func TestOrgListMarksSelectedUUIDRegardlessOfCase(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// U+2801 has no emoji variation sequence, so U+FE0F does not widen it and the
+// role column starts at the same display cell in every row. JSON keeps the
+// original names.
+func TestOrgListAlignsNonEmojiBaseWithPresentationSelector(t *testing.T) {
+	names := []string{"AAAAAA", "\u2801", "\u2801\ufe0f", "\u2708\ufe0f"}
+	orgs := make([]*sandrunv1.Organization, len(names))
+	for i, name := range names {
+		orgs[i] = &sandrunv1.Organization{
+			OrganizationId: "019abcde-1234-7abc-8def-012345abcde" + string(rune('0'+i)),
+			Name:           name,
+			CallerRole:     sandrunv1.Role_ROLE_OWNER,
+		}
+	}
+	f := newFixture(t)
+	_, handler := sandrunv1connect.NewOrganizationServiceHandler(organizationListFixture{organizations: orgs})
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+	f.env[EnvAPIURL] = srv.URL
+	f.httpClient = srv.Client()
+
+	// Cells that a terminal draws for each name: it ignores U+FE0F after
+	// U+2801 and draws U+2708 with U+FE0F as a wide emoji.
+	cells := []int{6, 1, 1, 2}
+	rows := strings.Split(strings.TrimSuffix(f.ok("", "org", "list").stdout, "\n"), "\n")[1:]
+	if len(rows) != len(names) {
+		t.Fatalf("got %d rows, want %d", len(rows), len(names))
+	}
+	for i, row := range rows {
+		_, after, ok := strings.Cut(row, names[i])
+		if !ok {
+			t.Fatalf("row %d = %q does not contain the name %q", i, row, names[i])
+		}
+		// The name column is 6 cells wide and the gap is 2 spaces.
+		if want := 6 - cells[i] + 2; len(after)-len(strings.TrimLeft(after, " ")) != want {
+			t.Fatalf("row %d = %q: %d spaces after the name, want %d", i, row, len(after)-len(strings.TrimLeft(after, " ")), want)
+		}
+	}
+	var decoded struct {
+		Organizations []struct {
+			Name string `json:"name"`
+		} `json:"organizations"`
+	}
+	if err := json.Unmarshal([]byte(f.ok("", "--output", "json", "org", "list").stdout), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, o := range decoded.Organizations {
+		got = append(got, o.Name)
+	}
+	if !slices.Equal(got, names) {
+		t.Fatalf("JSON names = %q, want %q", got, names)
 	}
 }
 
