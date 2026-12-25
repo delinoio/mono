@@ -1,0 +1,76 @@
+# Wenn das Guthaben aufgebraucht ist
+
+Eine OwnSand-Organisation benötigt ein verknüpftes Abrechnungskonto mit einem aktiven Abonnement und einem Guthaben von mehr als 0 $. Wenn eine dieser Voraussetzungen nicht erfüllt ist, schränkt OwnSand die Nutzung der Organisation in zwei Phasen ein und hebt die Einschränkungen wieder auf, sobald alle Abrechnungsvoraussetzungen erfüllt sind.
+
+## Phasen
+
+| Phase         | Beginn                             | Auswirkung                                                                                         |
+| ------------- | ---------------------------------- | -------------------------------------------------------------------------------------------------- |
+| **Blockiert** | Sofort                             | OwnSand lehnt neue Sandboxes, Snapshots, Vorlagen und Geräte ab. Laufende Sandboxes laufen weiter. |
+| **Gesperrt**  | 3 Tage nach Beginn der Blockierung | OwnSand pausiert zusätzlich die laufenden Sandboxes und lehnt Befehle und Dateiübertragungen ab.   |
+
+Diese Tabelle zeigt, welche Aktionen in den einzelnen Phasen möglich sind:
+
+| Aktion                                                                                    | Blockiert | Gesperrt |
+| ----------------------------------------------------------------------------------------- | --------- | -------- |
+| Eine Sandbox erstellen oder fortsetzen                                                    | Nein      | Nein     |
+| Einen Snapshot erstellen oder exportieren, eine Vorlage erstellen                         | Nein      | Nein     |
+| Ein Registrierungstoken erstellen, ein Gerät registrieren                                 | Nein      | Nein     |
+| Einen Befehl ausführen, eine Datei lesen oder schreiben                                   | Ja        | Nein     |
+| Eine Sandbox pausieren                                                                    | Ja        | Ja       |
+| Ressourcen auflisten und abrufen                                                          | Ja        | Ja       |
+| Sandboxes, Snapshots und Vorlagen löschen, Geräte entfernen                               | Ja        | Ja       |
+| Die Verknüpfung mit dem Abrechnungskonto ändern, die Organisation übertragen oder löschen | Ja        | Ja       |
+
+- Eine neue Organisation ohne Abrechnungskonto wird bei ihrer Erstellung blockiert und 3 Tage später gesperrt.
+- Wenn Sie die Verknüpfung mit dem Abrechnungskonto aufheben oder ein anderes Konto verknüpfen, das ebenfalls kein Guthaben hat, beginnt die Frist von 3 Tagen nicht von vorn.
+- Eine pausierte Sandbox behält ihren Datenträger. Wenn sie eine maximale Lebensdauer hat, läuft diese weiter. OwnSand löscht die Sandbox, sobald die maximale Lebensdauer erreicht ist.
+- OwnSand löscht exportierte Snapshots nicht wegen ausbleibender Zahlungen. Für ihre Speicherung fallen weiterhin Kosten an, die den ausstehenden Betrag erhöhen. Löschen Sie die Snapshots, die Sie nicht benötigen.
+- Ein Gerät, das offline ist, pausiert seine Sandboxes, sobald es wieder eine Verbindung herstellt.
+
+SandRun kann in diesen Phasen keine Runner starten. Neue Anfragen bleiben in der Warteschlange und werden ausgeführt, sobald Sie das Abrechnungsproblem behoben haben, sofern ihre maximale Wartezeit nicht vorher abläuft.
+
+## Status prüfen
+
+- **OwnSand-Konsole:** Alle Mitglieder sehen ein Banner mit dem Grund und dem Zeitpunkt der Sperrung.
+- **Delino Accounts:** Unter **Organisationen** wird für jede Organisation der Status **Aktiv**, **Blockiert** oder **Gesperrt** angezeigt, mit dem Grund **Kein aktives Abonnement** oder **Kein Guthaben mehr**.
+- **E-Mail:** Der Inhaber und die Administratoren des Abrechnungskontos erhalten jeweils eine E-Mail, wenn eine Organisation blockiert und wenn sie gesperrt wird. Bei einer Organisation ohne Abrechnungskonto wird keine E-Mail versendet.
+- **Befehlszeile:** Führen Sie `ownsand billing status` aus. Der Befehl benötigt `OWNSAND_API_KEY` und die Organisations-ID in `OWNSAND_ORG` oder `--org`.
+
+Für eine blockierte Organisation gibt der Befehl beispielsweise Folgendes aus:
+
+```text
+organization: 0190a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b
+status: blocked
+reason: blocked
+billing account: linked
+```
+
+Außerdem gibt er den Beginn der Blockierung und den Zeitpunkt der Sperrung aus. Wenn kein Abrechnungskonto verknüpft ist, lautet der Grund `account-required`.
+
+## Zugriff wiederherstellen {#recover}
+
+1. Prüfen Sie den Grund im Banner der OwnSand-Konsole.
+2. Beheben Sie das Problem:
+
+   | Grund                                   | Lösung                                                                                                                                                                                                                        |
+   | --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | Kein Abrechnungskonto verknüpft         | Der Inhaber der Organisation [verknüpft ein Abrechnungskonto](/de/guide/accounts-billing#set-up-billing).                                                                                                                     |
+   | Kein Abonnement oder **Gekündigt**      | Ein Inhaber oder Administrator des Abrechnungskontos [schließt das Abonnement ab](/de/guide/accounts-billing/credit#start).                                                                                                   |
+   | **Abonnement inaktiv**                  | Eine Zahlung zur Verlängerung ist fehlgeschlagen. [Korrigieren Sie die Zahlungsmethode](/de/guide/accounts-billing/credit#payment-method) und warten Sie, bis Paddle die Zahlung einzieht.                                    |
+   | Der Kontostand beträgt 0 $ oder weniger | [Laden Sie Guthaben auf](/de/guide/accounts-billing/credit#top-up), bis der Kontostand über 0 $ liegt. Das Guthaben wird zuerst mit dem ausstehenden Betrag verrechnet. Laden Sie daher mehr als den ausstehenden Betrag auf. |
+
+3. Warten Sie einige Minuten. OwnSand prüft den Abrechnungsstatus jede Minute.
+
+OwnSand hebt dann die Einschränkungen auf und setzt die Sandboxes fort, die es wegen ausbleibender Zahlungen pausiert hat. Eine Sandbox, die Sie selbst pausiert haben, wird nicht fortgesetzt. Sandboxes, die in der Zwischenzeit ihre maximale Lebensdauer erreicht haben, werden gelöscht.
+
+## Unterbrechungen vermeiden
+
+- Aktivieren Sie die [automatische Aufladung](/de/guide/accounts-billing/credit#automatic-top-up) mit einem monatlichen Limit, das über Ihrem üblichen Verbrauch liegt.
+- Wenn Sie die automatische Aufladung nicht nutzen, legen Sie als Schwellenwert für die Guthabenwarnung die Kosten für einige Nutzungstage fest.
+- Fügen Sie eine zweite Person als Administrator des Abrechnungskontos hinzu, damit mehr als eine Person die E-Mails erhält und Zahlungen vornehmen kann.
+- Bevor Sie die Inhaberschaft einer Organisation übertragen, richten Sie ein Abrechnungskonto für den neuen Inhaber ein. Bei der Übertragung wird die Verknüpfung aufgehoben.
+
+## Nächste Schritte
+
+- Unter [Fehlerbehebung bei der Abrechnung](/de/guide/accounts-billing/troubleshooting) finden Sie eine Liste der Fehlermeldungen.
