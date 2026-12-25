@@ -44,6 +44,10 @@ type block struct {
 	At time.Time
 	// Strikes counts consecutive episodes for the same reason.
 	Strikes int `json:",omitempty"`
+	// Guessed means that the provider named no recovery time. Reported means
+	// that the vendor's usage report set the block.
+	Guessed  bool `json:",omitempty"`
+	Reported bool `json:",omitempty"`
 }
 
 // Block is the active exclusion of one credential.
@@ -94,7 +98,7 @@ func (s *State) refuse(c Candidate, reason BlockReason, header http.Header, star
 	if known && !fresh && b.Reason == "" {
 		return // The operator replaced the credential after this attempt started.
 	}
-	next := block{Reason: reason, At: now, Strikes: 1}
+	next := block{Reason: reason, At: now, Strikes: 1, Guessed: providerWait(reason, header, now) == 0}
 	if b.Reason == reason {
 		next.Strikes = b.Strikes
 		// Concurrent attempts that started before the block belong to the same
@@ -138,21 +142,29 @@ func (s *State) recover(c Candidate, probe bool, started, now time.Time) {
 	}
 }
 
+// providerWait returns the wait that the provider named, or zero.
+func providerWait(reason BlockReason, header http.Header, now time.Time) time.Duration {
+	switch reason {
+	case BlockThrottled:
+		return throttleWait(header, now)
+	case BlockExhausted:
+		return retryAfter(header, now)
+	}
+	return 0
+}
+
 func cooldown(reason BlockReason, strikes int, header http.Header, now time.Time, cfg HealthConfig) time.Duration {
 	base := cfg.KeyCooldown
 	if base <= 0 {
 		base = defaultCooldown
 	}
+	if wait := providerWait(reason, header, now); wait > 0 {
+		return wait
+	}
 	switch reason {
 	case BlockThrottled:
-		if wait := throttleWait(header, now); wait > 0 {
-			return wait
-		}
 		return backoff(base, max(base, maxThrottleBackoff), strikes)
 	case BlockExhausted:
-		if wait := retryAfter(header, now); wait > 0 {
-			return wait
-		}
 		limit := max(base, maxExhaustedBackoff)
 		if base < limit {
 			base *= exhaustedFactor

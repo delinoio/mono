@@ -8,6 +8,7 @@ import (
 	"slices"
 
 	"github.com/delinoio/mono/oss/gateway/native"
+	"github.com/delinoio/mono/oss/gateway/plans"
 )
 
 // ProviderDefaults are editable suggestions for provider.set. Local is a
@@ -63,6 +64,13 @@ type setup struct {
 	auth             native.AuthScheme
 	session          native.SessionHeader
 	forwardUserAgent bool
+	// plans lists the documented tiers of a subscription. windows lists the
+	// usage windows that all tiers have.
+	plans   []plans.Plan
+	windows []plans.Window
+	// usage reads the vendor's documented usage API, which usageGuide describes.
+	usage      *plans.Reporter
+	usageGuide string
 }
 
 // Native dispatch appends the complete operation path to the base URL.
@@ -307,6 +315,8 @@ var setups = map[string]setup{
 		modelsDev: "opencode-go", keyURL: "https://opencode.ai/console",
 		requiresKey: true, session: native.OpenCodeSession, forwardUserAgent: true,
 		operations: []string{chat, responses, embeddings, models},
+		plans:      openCodeGoPlans, windows: openCodeGoWindows,
+		usage: &plans.OpenCodeGo, usageGuide: "https://opencode.ai/docs/console/go#usage",
 	},
 	"opencode-go-anthropic": {
 		kind: Subscription, baseURL: "https://opencode.ai/inference/go/anthropic",
@@ -316,6 +326,8 @@ var setups = map[string]setup{
 		modelsDev: "opencode-go", keyURL: "https://opencode.ai/console",
 		requiresKey: true, auth: native.BearerAuth, session: native.OpenCodeSession, forwardUserAgent: true,
 		operations: []string{messages},
+		plans:      openCodeGoPlans, windows: openCodeGoWindows,
+		usage: &plans.OpenCodeGo, usageGuide: "https://opencode.ai/docs/console/go#usage",
 	},
 	// The M Plan key and the pay-as-you-go key use the same base URL. The plan
 	// deducts the pay-as-you-go price, so both use the list prices.
@@ -326,6 +338,8 @@ var setups = map[string]setup{
 		policy:    "https://platform.minimax.io/docs/m-plan/faq",
 		modelsDev: "minimax", keyURL: "https://platform.minimax.io/console/plan",
 		requiresKey: true, operations: []string{chat, responses, models},
+		plans: miniMaxPlans, windows: []plans.Window{miniMaxWeekly},
+		usage: &plans.MiniMaxPlan, usageGuide: "https://platform.minimax.io/docs/m-plan/usage-rules",
 	},
 	"minimax-m-plan-anthropic": {
 		kind: Subscription, baseURL: "https://api.minimax.io/anthropic",
@@ -334,6 +348,8 @@ var setups = map[string]setup{
 		policy:    "https://platform.minimax.io/docs/m-plan/faq",
 		modelsDev: "minimax", keyURL: "https://platform.minimax.io/console/plan",
 		requiresKey: true, operations: []string{messages, countInput},
+		plans: miniMaxPlans, windows: []plans.Window{miniMaxWeekly},
+		usage: &plans.MiniMaxPlan, usageGuide: "https://platform.minimax.io/docs/m-plan/usage-rules",
 	},
 	// Kimi requires the real client identity in the User-Agent.
 	"kimi-code": {
@@ -344,6 +360,7 @@ var setups = map[string]setup{
 		modelsDev: "kimi-code-plan-global", keyURL: "https://www.kimi.ai/code/console",
 		requiresKey: true, forwardUserAgent: true,
 		operations: []string{chat, responses, messages, models},
+		windows:    []plans.Window{{Kind: plans.FiveHour, Anchor: plans.Rolling}},
 	},
 	"kimi-code-cn": {
 		kind: Subscription, baseURL: "https://api.kimi.com/coding",
@@ -353,6 +370,7 @@ var setups = map[string]setup{
 		modelsDev: "kimi-code-plan-cn", keyURL: "https://www.kimi.com/code/console",
 		requiresKey: true, forwardUserAgent: true,
 		operations: []string{chat, responses, messages, models},
+		windows:    []plans.Window{{Kind: plans.FiveHour, Anchor: plans.Rolling}},
 	},
 	"synthetic": {
 		kind: Subscription, baseURL: "https://api.synthetic.new/openai",
@@ -361,6 +379,7 @@ var setups = map[string]setup{
 		policy:    "https://synthetic.new/policies/terms-of-service",
 		modelsDev: "synthetic", keyURL: "https://dev.synthetic.new/docs/api/getting-started",
 		requiresKey: true, operations: []string{chat, embeddings, models},
+		plans: syntheticPlans,
 	},
 	"synthetic-anthropic": {
 		kind: Subscription, baseURL: "https://api.synthetic.new/anthropic",
@@ -369,6 +388,7 @@ var setups = map[string]setup{
 		policy:    "https://synthetic.new/policies/terms-of-service",
 		modelsDev: "synthetic", keyURL: "https://dev.synthetic.new/docs/api/getting-started",
 		requiresKey: true, auth: native.BearerAuth, operations: []string{messages, countInput},
+		plans: syntheticPlans,
 	},
 	// The plan converts its use from the prices of the open platform.
 	"stepfun-step-plan": {
@@ -378,6 +398,7 @@ var setups = map[string]setup{
 		policy:    "https://platform.stepfun.ai/docs/en/step-plan/overview",
 		modelsDev: "stepfun-ai", keyURL: "https://platform.stepfun.ai/interface-key",
 		requiresKey: true, auth: native.BearerAuth, operations: []string{chat, messages},
+		plans: stepFunPlans, windows: monthlyCycle,
 	},
 	"ollama-cloud": {
 		kind: Subscription, baseURL: "https://ollama.com",

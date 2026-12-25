@@ -25,6 +25,10 @@ const (
 	Budget      Kind = "budget"
 	Retirement  Kind = "retirement"
 	RuntimeStop Kind = "run.stop"
+	// PoolCapacity, CredentialState and Renewal watch the accounts of people.
+	PoolCapacity    Kind = "pool"
+	CredentialState Kind = "credential"
+	Renewal         Kind = "renewal"
 )
 
 type Sample struct {
@@ -35,7 +39,9 @@ type Sample struct {
 }
 
 // EnumValues omits RuntimeStop, because only the gateway creates that event.
-func (Kind) EnumValues() []string { return schema.Names(Anomaly, Budget, Incident, Retirement) }
+func (Kind) EnumValues() []string {
+	return schema.Names(Anomaly, Budget, Incident, Retirement, PoolCapacity, CredentialState, Renewal)
+}
 
 // Dimension groups the samples of an anomaly rule.
 type Dimension string
@@ -61,7 +67,22 @@ const (
 	ErrorRate Metric = "error_rate"
 )
 
-func (Metric) EnumValues() []string { return schema.Names(Requests, Tokens, Cost, ErrorRate) }
+// A pool rule uses one of these metrics instead.
+const (
+	// Unavailable is the percentage of the accounts that cannot serve now. It is
+	// the default.
+	Unavailable Metric = "unavailable"
+	// Depletion is the number of hours until no account is expected to have
+	// allowance.
+	Depletion Metric = "depletion"
+)
+
+var (
+	anomalyMetrics = schema.Names(Requests, Tokens, Cost, ErrorRate)
+	poolMetrics    = schema.Names(Unavailable, Depletion)
+)
+
+func (Metric) EnumValues() []string { return slices.Concat(anomalyMetrics, poolMetrics) }
 
 type Rule struct {
 	Name        string
@@ -142,16 +163,23 @@ func (cfg Config) Validate(workspace string) error {
 			if !slices.Contains(r.Dimension.EnumValues(), string(r.Dimension)) {
 				return schema.OneOf(errConfig, path+"/Dimension", r.Dimension)
 			}
-			if !slices.Contains(r.Metric.EnumValues(), string(r.Metric)) {
-				return schema.OneOf(errConfig, path+"/Metric", r.Metric)
+			if !slices.Contains(anomalyMetrics, string(r.Metric)) {
+				return invalid("Metric", "The metric of an anomaly rule must be requests, tokens, cost or error_rate.", "")
 			}
 		case Budget:
 			if r.Threshold > 100 {
 				return invalid("Threshold", "A budget threshold is a percentage and must be at most 100.", "")
 			}
-		case Incident, Retirement:
+		case PoolCapacity:
+			if r.Metric != "" && !slices.Contains(poolMetrics, string(r.Metric)) {
+				return invalid("Metric", "The metric of a pool rule must be unavailable or depletion.", "")
+			}
+			if r.Metric != Depletion && r.Threshold > 100 {
+				return invalid("Threshold", "This threshold is a percentage of the accounts and must be at most 100.", "")
+			}
+		case Incident, Retirement, CredentialState, Renewal:
 			if math.Trunc(r.Threshold) != r.Threshold {
-				return invalid("Threshold", "This threshold must be a whole number.", "Incident rules count failures. Retirement rules count days.")
+				return invalid("Threshold", "This threshold must be a whole number.", "Incident rules count failures. Retirement, credential and renewal rules count days.")
 			}
 		default:
 			return schema.OneOf(errConfig, path+"/Kind", r.Kind)
@@ -339,13 +367,19 @@ func (s *State) NotifyUntil(workspace string, kind Kind, scope string, value flo
 	if workspace == "" || scope == "" || math.IsNaN(value) || math.IsInf(value, 0) {
 		return
 	}
+	s.notify(workspace, kind, scope, func(r Rule) (float64, bool) {
+		return value, kind == Budget && value >= r.Threshold || kind == Retirement && value <= r.Threshold
+	}, end, now)
+}
+
+func (s *State) notify(workspace string, kind Kind, scope string, evaluate func(Rule) (value float64, active bool), end, now time.Time) {
 	w := s.workspace(workspace)
 	for _, r := range w.Config.Rules {
 		if r.Kind != kind {
 			continue
 		}
 		k := r.Name + ":" + scope
-		active := kind == Budget && value >= r.Threshold || kind == Retirement && value <= r.Threshold
+		value, active := evaluate(r)
 		if !active {
 			// An absent latch is inactive. Deleting it keeps the per-window
 			// latches bounded.
