@@ -64,15 +64,22 @@ export function coverageProblems({
   changesets,
   allowUntested = false,
 }) {
-  // The Gateway command releases the entire self-hosted project.
-  const roots = packages.map((pkg) =>
-    pkg.dir === "oss/gateway/cmd/delino-gateway"
-      ? { ...pkg, dir: "oss/gateway" }
-      : pkg,
-  );
+  const roots = packages.flatMap((pkg) => {
+    // The Gateway command releases the entire self-hosted project.
+    if (pkg.dir === "oss/gateway/cmd/delino-gateway")
+      return [{ ...pkg, dir: "oss/gateway" }];
+    // The BYOA command releases the Go code of its project. The npm packages
+    // and the Rust crate in the same directory are not part of it.
+    if (pkg.dir === "oss/byoa/cmd/byoa")
+      return [pkg, { ...pkg, dir: "oss/byoa", extension: ".go" }];
+    return [pkg];
+  });
   const owner = (path) =>
     roots
-      .filter((pkg) => path.startsWith(`${pkg.dir}/`))
+      .filter(
+        (pkg) =>
+          path.startsWith(`${pkg.dir}/`) && path.endsWith(pkg.extension ?? ""),
+      )
       .sort((a, b) => b.dir.length - a.dir.length)[0];
   const named = new Set();
   let empty = false;

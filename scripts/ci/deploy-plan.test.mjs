@@ -1756,6 +1756,23 @@ test("repository deployables use the documented targets", () => {
     ]),
     [
       [
+        "byoa",
+        "oss/byoa/cmd/byoa",
+        "byoa",
+        [
+          "linux-amd64",
+          "linux-arm64",
+          "darwin-amd64",
+          "darwin-arm64",
+          "windows-amd64",
+          "windows-arm64",
+        ],
+        [],
+        "",
+        ["oss/byoa/LICENSE", "oss/byoa/NOTICE"],
+        "",
+      ],
+      [
         "delino-gateway",
         "oss/gateway/cmd/delino-gateway",
         "delino-gateway",
@@ -2025,14 +2042,16 @@ test("invalid github-release fields fail", async (t) => {
   }
 });
 
-test("a github-release deployable must be under cmds/", () => {
-  assert.throws(
-    () =>
-      plan(status(["tool", "1.0.0"]), [
-        pkg("apps/tool", { name: "tool", deploy: githubRelease("tool") }),
-      ]),
-    /deploy\.target github-release is allowed only under cmds\//,
-  );
+test("a github-release deployable must be under cmds/ or a listed oss command", () => {
+  for (const dir of ["apps/tool", "oss/byoa/cmd/other"]) {
+    assert.throws(
+      () =>
+        plan(status(["tool", "1.0.0"]), [
+          pkg(dir, { name: "tool", deploy: githubRelease("tool") }),
+        ]),
+      /deploy\.target github-release is allowed only under cmds\/ or in oss\/gateway\/cmd\/delino-gateway or oss\/byoa\/cmd\/byoa/,
+    );
+  }
 });
 
 test("two binaries with the same executable or manifest fail", () => {

@@ -21,7 +21,7 @@ In public text, use the name "BYOA by Delino". Another open source project also 
 A `planned` path changes to an actual path in the change that creates it.
 
 - `protos/delino/byoa/`: the protocol schemas in `v1/`, the committed Go bindings and the npm package `@delino/byoa-protocol`.
-- `oss/byoa/`: the Go command, the public Go packages, the Rust crate `tauri-plugin-byoa` and the npm packages `@delino/byoa-tauri` and `@delino/byoa-react`. The distribution tools are `planned` here.
+- `oss/byoa/`: the Go command, the public Go packages, the Rust crate `tauri-plugin-byoa` and the npm packages `@delino/byoa-tauri` and `@delino/byoa-react`.
 
 | Component ID    | Artifact                | Kind        | Responsibility                                                                         | Status |
 | --------------- | ----------------------- | ----------- | -------------------------------------------------------------------------------------- | ------ |
@@ -58,6 +58,7 @@ All components use Apache-2.0.
 
 - The application developer, who uses BYOA as a library, installs `byoa` and the agents. The developer selects the method, for example a `byoa` executable in the application bundle and an installation of the agent from the application. The user of the application does not have to install them or know about `byoa`.
 - The application gives the installed executables to the plugin with [`command_path` and `agent_path`](crates-tauri-plugin-byoa-foundation.md#rust).
+- GitHub Releases is the distribution channel of the `byoa` command. See [Release](cmds-byoa-foundation.md#release).
 - The BYOA packages contain no installer. When a program is missing, `@delino/byoa-react` shows its installation command, a copy control and a control to check again.
 - A desktop application on macOS does not get the `PATH` of the user's shell. The plugin searches in this order: the path that the application sets, `PATH`, and the known installation directories. `byoa` uses the same order for the agents.
 - The UI separates these states, because each needs a different user action: `byoa` is missing, `byoa` is incompatible, the agent is missing, the agent is incompatible, the user is logged out, a login is in progress, and the agent is ready. The first two come from the plugin. The others come from the protocol.
@@ -109,7 +110,6 @@ This project does not change SandCrew. The [SandCrew contracts](project-sandcrew
 ### Open decisions
 
 - Support for Tauri 2. `tauri-plugin-byoa` supports the Tauri 3 alpha version that `delidev` uses. If another application uses Tauri 2, a shared Rust crate and one plugin for each major version are necessary.
-- The distribution channels of the `byoa` command.
 - The npm release workflow. The repository does not publish npm packages yet, so `@delino/byoa-protocol` stays private until that workflow exists.
 
 ## Change Policy

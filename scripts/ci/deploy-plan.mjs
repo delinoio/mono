@@ -83,6 +83,11 @@ const cgoPlatforms = new Set([ReleasePlatform.DarwinArm64]);
 // The executable name, which also names the release assets.
 const binaryName = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
 
+// Commands of independent open source projects, which stay in their project
+// directory instead of `cmds/`. `require_binaries` in release-binaries.sh has
+// the same list.
+const ossReleaseDirs = ["oss/gateway/cmd/delino-gateway", "oss/byoa/cmd/byoa"];
+
 // GitHub must preserve license asset names so they match SHA256SUMS.
 const licenseAssetName = /^[A-Za-z0-9_+@-]+(?:\.[A-Za-z0-9_+@-]+)*$/;
 
@@ -414,12 +419,11 @@ function deployable(pkg) {
           : ` or use the matching @${rule.root}/ scope and directory name`),
     );
   }
-  const gatewayRelease =
-    rule.kind === DeployKind.Binary &&
-    pkg.dir === "oss/gateway/cmd/delino-gateway";
-  if (!gatewayRelease && !pkg.dir.startsWith(`${rule.root}/`)) {
+  const ossRelease =
+    rule.kind === DeployKind.Binary && ossReleaseDirs.includes(pkg.dir);
+  if (!ossRelease && !pkg.dir.startsWith(`${rule.root}/`)) {
     throw new DeployPlanError(
-      `${name}: deploy.target ${deploy.target} is allowed only under ${rule.root}/${rule.kind === DeployKind.Binary ? " or in oss/gateway/cmd/delino-gateway" : ""}`,
+      `${name}: deploy.target ${deploy.target} is allowed only under ${rule.root}/${rule.kind === DeployKind.Binary ? ` or in ${ossReleaseDirs.join(" or ")}` : ""}`,
     );
   }
   const needs = deploy.needs ?? [];

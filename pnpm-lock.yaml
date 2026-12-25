@@ -512,6 +512,8 @@ importers:
 
   cmds/sandrun: {}
 
+  oss/byoa/cmd/byoa: {}
+
   oss/byoa/react:
     dependencies:
       '@bufbuild/protobuf':
