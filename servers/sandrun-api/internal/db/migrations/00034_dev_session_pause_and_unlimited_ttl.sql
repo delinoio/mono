@@ -21,12 +21,15 @@ ALTER TABLE runner_profiles
 -- pause. The two resume columns are set while a resume is in the queue or in
 -- progress (RESUME_QUEUED = 10 and RESUMING = 11): the time that orders the
 -- resume in the queue, and the time at which its maximum queue wait ends.
--- queue_time and queue_deadline keep the values of the creation. Existing rows
--- and rows of the previous release hold NULL.
+-- queue_time and queue_deadline keep the values of the creation. A resume
+-- replaces priority, so the first one stores the priority of the creation in
+-- creation_priority. NULL means that priority still holds it. Existing rows and
+-- rows of the previous release hold NULL.
 ALTER TABLE requests
     ADD COLUMN pause_time timestamptz,
     ADD COLUMN resume_queue_time timestamptz,
-    ADD COLUMN resume_queue_deadline timestamptz;
+    ADD COLUMN resume_queue_deadline timestamptz,
+    ADD COLUMN creation_priority smallint;
 
 -- sandrunv1.DeviceState of the device that serves a dev session, as of the last
 -- sandbox check of the runner driver. NULL means that no check found the device

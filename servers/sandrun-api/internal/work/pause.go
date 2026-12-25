@@ -81,6 +81,12 @@ func (e *Engine) PauseRequestTx(ctx context.Context, tx pgx.Tx, id string) (*Req
 	return nil, false, api.ErrPrecondition("only a RUNNING dev session can be paused")
 }
 
+// resumeAssignments are the assignments that start a resume. The right sides
+// read the row before the update, so creation_priority gets the priority of the
+// creation at the first resume and keeps it at the later ones.
+const resumeAssignments = `creation_priority = COALESCE(creation_priority, priority),
+	priority = COALESCE($4::smallint, creation_priority, priority), resume_queue_time = $5, resume_queue_deadline = $6`
+
 // ResumeRequestTx puts a PAUSED dev session into the queue in the caller's
 // transaction, with the current priority and maximum queue wait of its runner
 // profile. It reports whether the state changed: a RESUME_QUEUED, RESUMING or
@@ -102,17 +108,21 @@ func (e *Engine) ResumeRequestTx(ctx context.Context, tx pgx.Tx, id string) (*Re
 		return nil, false, api.ErrPrecondition("only a PAUSED dev session can be resumed")
 	}
 	// A dev session outlives its runner profile. Without the profile, the
-	// resume uses the values that the request got at its creation.
-	priority, wait := r.Priority, r.QueueDeadline.Sub(r.QueueTime)
+	// resume uses the values that the request got at its creation: a nil
+	// priority selects the stored one, because an earlier resume can have
+	// replaced r.Priority.
+	var priority *int16
+	wait := r.QueueDeadline.Sub(r.QueueTime)
 	p, err := e.profiles.Get(ctx, tx, r.OrganizationID, r.ProfileID)
 	switch {
 	case err == nil:
-		priority, wait = p.Priority, p.MaxQueueWait
+		current := int16(p.Priority)
+		priority, wait = &current, p.MaxQueueWait
 	case !isCode(err, connect.CodeNotFound):
 		return nil, false, err
 	}
 	now := e.svc.NowUTC()
-	r, err = e.transitionPauseTx(ctx, tx, r, reqResumeQueued, "priority = $4, resume_queue_time = $5, resume_queue_deadline = $6", int16(priority), now, now.Add(wait))
+	r, err = e.transitionPauseTx(ctx, tx, r, reqResumeQueued, resumeAssignments, priority, now, now.Add(wait))
 	return r, err == nil, err
 }
 

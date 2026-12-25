@@ -136,6 +136,50 @@ func TestPauseAndResumeDevSession(t *testing.T) {
 	reject("pause of an ended session", pause, connect.CodeFailedPrecondition)
 }
 
+// TestResumePriority gives a resume the current priority of its runner profile,
+// and the priority of the creation after the profile was deleted.
+func TestResumePriority(t *testing.T) {
+	t.Parallel()
+	const (
+		high = sandrunv1.Priority_PRIORITY_HIGH
+		low  = sandrunv1.Priority_PRIORITY_LOW
+	)
+	s := New()
+	t.Cleanup(s.Close)
+	org := s.AddOrganization("org").GetOrganizationId()
+	s.AddDevSessionProfile(org, "linux", sandrunv1.GuestOs_GUEST_OS_LINUX, t.TempDir())
+	setPriority := func(p sandrunv1.Priority) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.profiles[0].Priority = p
+	}
+	setPriority(high)
+	client := sandrunv1connect.NewDevSessionServiceClient(http.DefaultClient, s.URL)
+	created, err := client.CreateDevSession(t.Context(), listTestRequest(&sandrunv1.CreateDevSessionRequest{OrganizationId: org, RunnerProfileId: s.profiles[0].GetRunnerProfileId()}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.Msg.GetDevSession().GetDevSessionId()
+	work := sandrunv1connect.NewWorkServiceClient(http.DefaultClient, s.URL)
+	resume := func(what string, want sandrunv1.Priority) {
+		t.Helper()
+		s.SetSessionState(id, sandrunv1.RequestState_REQUEST_STATE_PAUSED)
+		if _, err := client.ResumeDevSession(t.Context(), listTestRequest(&sandrunv1.ResumeDevSessionRequest{OrganizationId: org, DevSessionId: id})); err != nil {
+			t.Fatal(err)
+		}
+		got, err := work.GetRequest(t.Context(), listTestRequest(&sandrunv1.GetRequestRequest{OrganizationId: org, RequestId: id}))
+		if err != nil || got.Msg.GetRequest().GetPriority() != want {
+			t.Fatalf("%s: %v (%v), want %v", what, got, err, want)
+		}
+	}
+	setPriority(low)
+	resume("resume with the profile", low)
+	s.mu.Lock()
+	s.profiles = nil
+	s.mu.Unlock()
+	resume("resume without the profile", high)
+}
+
 // TestDevSessionProfileWithoutMaxTTL keeps an absent max_ttl absent.
 func TestDevSessionProfileWithoutMaxTTL(t *testing.T) {
 	t.Parallel()

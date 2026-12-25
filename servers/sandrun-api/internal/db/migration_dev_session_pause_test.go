@@ -50,9 +50,9 @@ func TestDevSessionPauseUpgrade(t *testing.T) {
 	// A 7-day maximum lifetime that an admin chose stays one: only the mark makes
 	// the same stored value a placeholder.
 	for query, want := range map[string]int{
-		"SELECT count(*) FROM runner_profiles WHERE NOT no_max_ttl AND max_ttl_ms = 604800000":                                   2,
-		"SELECT count(*) FROM requests WHERE pause_time IS NULL AND resume_queue_time IS NULL AND resume_queue_deadline IS NULL": 2,
-		"SELECT count(*) FROM runners WHERE device_state IS NULL":                                                                2,
+		"SELECT count(*) FROM runner_profiles WHERE NOT no_max_ttl AND max_ttl_ms = 604800000":                                                                 2,
+		"SELECT count(*) FROM requests WHERE pause_time IS NULL AND resume_queue_time IS NULL AND resume_queue_deadline IS NULL AND creation_priority IS NULL": 2,
+		"SELECT count(*) FROM runners WHERE device_state IS NULL":                                                                                              2,
 	} {
 		var got int
 		if err := d.Pool.QueryRow(ctx, query).Scan(&got); err != nil || got != want {

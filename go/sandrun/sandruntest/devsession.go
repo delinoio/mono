@@ -32,8 +32,11 @@ import (
 )
 
 type devSessionRecord struct {
-	session  *sandrunv1.DevSession
-	priority sandrunv1.Priority
+	session *sandrunv1.DevSession
+	// priority is the current priority of the request. A resume replaces it, and
+	// creationPriority keeps the one of the creation.
+	priority         sandrunv1.Priority
+	creationPriority sandrunv1.Priority
 	// pauseGets counts the GetDevSession calls since the last pause or resume.
 	pauseGets int
 }
@@ -229,7 +232,7 @@ func (d *devSessionService) CreateDevSession(_ context.Context, req *connect.Req
 		ds.RunnerId = s.newID()
 		ds.DeviceState = sandrunv1.DeviceState_DEVICE_STATE_ONLINE
 	}
-	s.sessions = append(s.sessions, &devSessionRecord{session: ds, priority: prof.GetPriority()})
+	s.sessions = append(s.sessions, &devSessionRecord{session: ds, priority: prof.GetPriority(), creationPriority: prof.GetPriority()})
 	return connect.NewResponse(&sandrunv1.CreateDevSessionResponse{DevSession: proto.CloneOf(ds)}), nil
 }
 
@@ -477,7 +480,8 @@ func (d *devSessionService) PauseDevSession(_ context.Context, req *connect.Requ
 }
 
 // ResumeDevSession follows the state rules of sandrun-api. The resume has the
-// current priority of the runner profile while the profile exists.
+// current priority of the runner profile while the profile exists, and the
+// priority of the creation otherwise.
 func (d *devSessionService) ResumeDevSession(_ context.Context, req *connect.Request[sandrunv1.ResumeDevSessionRequest]) (*connect.Response[sandrunv1.ResumeDevSessionResponse], error) {
 	s := d.s
 	s.mu.Lock()
@@ -489,6 +493,7 @@ func (d *devSessionService) ResumeDevSession(_ context.Context, req *connect.Req
 	switch record.session.GetState() {
 	case sandrunv1.RequestState_REQUEST_STATE_RESUME_QUEUED, sandrunv1.RequestState_REQUEST_STATE_RESUMING, sandrunv1.RequestState_REQUEST_STATE_RUNNING:
 	case sandrunv1.RequestState_REQUEST_STATE_PAUSED:
+		record.priority = record.creationPriority
 		for _, p := range s.profiles {
 			if p.GetOrganizationId() == record.session.GetOrganizationId() && p.GetRunnerProfileId() == record.session.GetRunnerProfileId() {
 				record.priority = p.GetPriority()

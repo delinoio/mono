@@ -1172,7 +1172,7 @@ func TestCursorRetiresUnrecoverableStartBeforeRetry(t *testing.T) {
 				if _, err := w.env.DB.Pool.Exec(t.Context(), `
 					ALTER TABLE runner_profiles DROP COLUMN no_max_ttl;
 					DROP INDEX requests_non_terminal_idx;
-					ALTER TABLE requests DROP COLUMN pause_time, DROP COLUMN resume_queue_time, DROP COLUMN resume_queue_deadline;
+					ALTER TABLE requests DROP COLUMN pause_time, DROP COLUMN resume_queue_time, DROP COLUMN resume_queue_deadline, DROP COLUMN creation_priority;
 					ALTER TABLE runners DROP COLUMN device_state;
 					ALTER TABLE audit_events DROP COLUMN actor_client_id;
 					DROP TABLE pending_agent_claims;

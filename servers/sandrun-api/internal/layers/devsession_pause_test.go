@@ -627,6 +627,45 @@ func TestDevSessionResumeWithoutProfile(t *testing.T) {
 	w.waitState(t, id, stateRunning)
 }
 
+// TestDevSessionResumeWithoutProfileAfterResume resumes a session without its
+// runner profile after an earlier resume took another priority from the profile.
+// The resume then has the priority of the creation.
+func TestDevSessionResumeWithoutProfileAfterResume(t *testing.T) {
+	t.Parallel()
+	w := newWorkWorld(t, devsession.Timing{})
+	ctx := t.Context()
+	owner, admin := w.env.User(w.org.Member), w.env.User(w.org.Admin)
+	profileID := w.createProfile(t, devProfileProto("linux-dev", 0, sandrunv1.Priority_PRIORITY_HIGH))
+	id := w.sessionIn(t, owner, profileID, statePaused).GetDevSessionId()
+	resume := func(what string, want sandrunv1.Priority) {
+		t.Helper()
+		if _, err := w.resume(t, owner, id); err != nil {
+			t.Fatal(err)
+		}
+		if got := workRequest(t, w, id).GetPriority(); got != want {
+			t.Fatalf("priority of the %s = %v, want %v", what, got, want)
+		}
+		w.waitState(t, id, stateRunning)
+		if _, err := w.pause(t, owner, id); err != nil {
+			t.Fatal(err)
+		}
+		w.waitState(t, id, statePaused)
+	}
+	for _, priority := range []sandrunv1.Priority{sandrunv1.Priority_PRIORITY_LOW, sandrunv1.Priority_PRIORITY_NORMAL} {
+		if _, err := admin.Profile.UpdateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.UpdateRunnerProfileRequest{
+			OrganizationId: w.org.ID, RunnerProfileId: profileID, Profile: &sandrunv1.RunnerProfile{Priority: priority},
+			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"priority"}}})); err != nil {
+			t.Fatal(err)
+		}
+		resume("resume with the profile", priority)
+	}
+	if _, err := admin.Profile.DeleteRunnerProfile(ctx, connect.NewRequest(&sandrunv1.DeleteRunnerProfileRequest{
+		OrganizationId: w.org.ID, RunnerProfileId: profileID})); err != nil {
+		t.Fatal(err)
+	}
+	resume("resume without the profile", sandrunv1.Priority_PRIORITY_HIGH)
+}
+
 // TestDevSessionResumeReclaimsWarmRunner frees capacity for a resume from the
 // warm runners of the same device only.
 func TestDevSessionResumeReclaimsWarmRunner(t *testing.T) {
