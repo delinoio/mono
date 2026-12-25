@@ -272,13 +272,18 @@ func TestConnectFailures(t *testing.T) {
 	service, _ := Lookup(t.Context(), g, "plain")
 	g.answers["account.connect"] = refuse("invalid_argument")
 	r := k.Connect(t.Context(), service, "p", account(g, "a"))
-	if r.Status != Failed || r.Error.Code != "invalid_argument" || len(r.NextSteps) != 0 {
+	if r.Status != Failed || r.Error.Code != "invalid_argument" || len(r.NextSteps) != 0 || !strings.HasPrefix(r.Failure(), "The gateway saved nothing.") {
 		t.Fatalf("%+v", r)
 	}
 	// The outcome of a lost answer is not known.
 	g.answers["account.connect"] = func(object) (any, error) { return nil, errors.New("connection lost") }
 	r = k.Connect(t.Context(), service, "p", account(g, "a"))
 	if r.Status != Failed || !slices.Equal(codes(r.NextSteps), []StepCode{StepRetry}) {
+		t.Fatalf("%+v", r)
+	}
+	// Such a code also stands for an answer that was cut off after the commit.
+	g.answers["account.connect"] = refuse("unknown")
+	if r := k.Connect(t.Context(), service, "p", account(g, "a")); !slices.Equal(codes(r.NextSteps), []StepCode{StepRetry}) || !strings.HasPrefix(r.Failure(), "It is not known") {
 		t.Fatalf("%+v", r)
 	}
 	before := len(g.calls)
@@ -359,6 +364,37 @@ func TestProbeOfARejectedKey(t *testing.T) {
 	answer = 200
 	if r, err := k.TestAccount(t.Context(), "a", ""); err != nil || r.Status != Connected || r.Overview.Status != "active" || slices.Contains(codes(r.NextSteps), StepReconnect) {
 		t.Fatalf("%+v %v", r, err)
+	}
+}
+
+func TestProbeReportsALeftAlias(t *testing.T) {
+	missing := func(object) (any, error) {
+		return nil, &Problem{Code: "invalid_argument", Field: "/Name", Message: "This alias does not exist in the workspace."}
+	}
+	for _, tc := range []struct {
+		name        string
+		set, remove func(object) (any, error)
+		deletes     int
+		reported    bool
+	}{
+		{"deleted", always(true), always(true), 1, false},
+		{"unavailable", always(true), refuse("unavailable"), 1, true},
+		{"signed out", always(true), refuse("unauthenticated"), 1, true},
+		{"another refusal", always(true), refuse("invalid_argument"), 1, true},
+		{"no connection", always(true), func(object) (any, error) { return nil, errors.New("no connection") }, 1, true},
+		{"unknown creation", refuse("unavailable"), missing, 1, false},
+		{"unknown creation and deletion", refuse("internal"), refuse("internal"), 1, true},
+		{"never created", refuse("permission_denied"), nil, 0, false},
+	} {
+		g, k := newFake(t)
+		g.answers["provider.list"] = always([]object{{"Name": "plain"}})
+		g.answers["alias.set"], g.answers["alias.delete"] = tc.set, tc.remove
+		g.answers["key.issue"] = refuse("permission_denied")
+		r := Result{Name: "a", Providers: []string{"plain"}, Status: Unverified, CheckedBy: Unchecked}
+		k.Test(t.Context(), &r, "m")
+		if got := slices.Contains(codes(r.NextSteps), StepCleanUp); got != tc.reported || g.count("alias.delete") != tc.deletes || r.Status != Unverified {
+			t.Errorf("%s: %+v", tc.name, r)
+		}
 	}
 }
 

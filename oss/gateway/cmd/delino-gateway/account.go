@@ -535,7 +535,7 @@ func (e keyEntry) reply(ok bool, text string) {
 
 func (e keyEntry) answer(r connect.Result) {
 	if r.Status == connect.Failed {
-		e.reply(false, "The gateway saved nothing. "+r.Error.Error())
+		e.reply(false, r.Failure())
 		return
 	}
 	e.reply(true, "The gateway saved the key encrypted. The command checks it now and shows the result.")

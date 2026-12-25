@@ -35,6 +35,16 @@ func (p *Problem) Error() string {
 	return strings.TrimSpace(cmp.Or(p.Message, "the gateway refused the request ("+p.Code+")") + " " + p.Hint)
 }
 
+// Refused reports that the gateway did not run the action. After any other
+// failure, for example a lost or incomplete answer, the outcome is unknown.
+func (p *Problem) Refused() bool {
+	switch p.Code {
+	case "unauthenticated", "permission_denied", "invalid_argument", "already_exists", "failed_precondition", "resource_exhausted", "not_found":
+		return true
+	}
+	return false
+}
+
 func problem(err error) *Problem {
 	var p *Problem
 	if errors.As(err, &p) {
@@ -195,7 +205,7 @@ func (r *Result) settle(k *Connector, service Service, a Account, answer saved, 
 	r.NextSteps = []Step{}
 	if err != nil {
 		r.Status, r.Error = Failed, problem(err)
-		if r.Error.Code == "unavailable" {
+		if !r.Error.Refused() {
 			r.NextSteps = append(r.NextSteps, Step{StepRetry, "The outcome is not known. List the accounts before you try again. To repeat the command with the same name is safe, because it replaces the key of the same account.", k.Commands.account("list")})
 		}
 		return

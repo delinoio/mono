@@ -101,16 +101,20 @@ func (k *Connector) probe(ctx context.Context, r *Result, model string) (sent bo
 		}
 		return c
 	}, randomText(9)))
-	// Undo also what a failed call left, because its outcome can be unknown.
+	err = k.Caller.Call(ctx, "alias.set", map[string]any{"Name": name, "Routes": []map[string]string{{"Provider": provider, "Key": r.Name, "Model": model}}}, nil)
+	if err != nil && problem(err).Refused() {
+		return false, err // The gateway created nothing.
+	}
+	// After any other failure the outcome is unknown, so delete the alias also
+	// then.
 	defer func() {
 		undo, cancel := context.WithTimeout(context.WithoutCancel(ctx), probeTimeout)
 		defer cancel()
-		var refused *Problem
-		if err := k.Caller.Call(undo, "alias.delete", map[string]string{"Name": name}, nil); err != nil && !(errors.As(err, &refused) && refused.Code != "permission_denied") {
+		if err := k.Caller.Call(undo, "alias.delete", map[string]string{"Name": name}, nil); err != nil && !missingName(err) {
 			r.step(StepCleanUp, "The temporary alias "+name+" can still exist. Delete it.", k.Commands.rpc("alias.delete", map[string]string{"Name": name}))
 		}
 	}()
-	if err := k.Caller.Call(ctx, "alias.set", map[string]any{"Name": name, "Routes": []map[string]string{{"Provider": provider, "Key": r.Name, "Model": model}}}, nil); err != nil {
+	if err != nil {
 		return false, err
 	}
 	var key struct{ KeyID, Token string }
@@ -138,6 +142,13 @@ func (k *Connector) probe(ctx context.Context, r *Result, model string) (sent bo
 		return true, errors.New("the gateway answered HTTP " + strconv.Itoa(answers[0].Status) + " (" + cmp.Or(clean(answers[0].Code), "no code") + ") for the model " + clean(model) + ". Select another model with --test-model")
 	}
 	return false, errors.New("the gateway returned no answer")
+}
+
+// missingName reports the one refusal of a delete action that proves that there
+// is nothing to delete.
+func missingName(err error) bool {
+	var p *Problem
+	return errors.As(err, &p) && p.Code == "invalid_argument" && p.Field == "/Name"
 }
 
 // clean limits text of a provider to one short printable line.

@@ -19,7 +19,8 @@ const (
 	Unverified Status = "unverified"
 	// Rejected means that the gateway saved the key and the provider refused it.
 	Rejected Status = "rejected"
-	// Failed means that the gateway saved nothing.
+	// Failed means that the gateway saved nothing, or that the outcome is unknown.
+	// Only an unknown outcome has the step StepRetry.
 	Failed Status = "failed"
 )
 
@@ -88,6 +89,14 @@ type Result struct {
 
 	at      time.Time
 	service Service
+}
+
+// Failure describes a failed account to the person.
+func (r Result) Failure() string {
+	if r.Error.Refused() {
+		return "The gateway saved nothing. " + r.Error.Error()
+	}
+	return "It is not known whether the gateway saved the key. List the accounts before you try again. " + r.Error.Error()
 }
 
 func (r *Result) step(code StepCode, text, command string) {
