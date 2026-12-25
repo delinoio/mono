@@ -120,11 +120,19 @@ func (b *Bridge) cancelAfterPrompt(a agent.Agent, turn uint64, sent <-chan struc
 // written. It sends nothing when turn already ended: a cancel for it must not
 // reach a later turn, for example one that started from a prompt that was
 // queued after the cancel.
+//
+// The turn check and the hand-off of session/cancel to the connection writer
+// run under b.mu. finishTurn and startTurnLocked need b.mu too, so no later
+// turn can admit its session/prompt between the check and the cancel: the
+// connection writes messages in the order that it admits them, and the cancel
+// is admitted first. The cancel carries only the session ID, so one that
+// follows the prompt of a later turn would cancel that turn. The call is
+// bounded by callTimeout; the prompt of this turn was written already, so the
+// writer is not held up by it.
 func (b *Bridge) deliverCancel(a agent.Agent, turn uint64) {
 	b.mu.Lock()
-	active := b.turnActive && b.turnSeq == turn
-	b.mu.Unlock()
-	if !active {
+	defer b.mu.Unlock()
+	if !(b.turnActive && b.turnSeq == turn) {
 		b.logger.Info("the turn ended before its session/cancel; no cancel is sent", "turn", turn)
 		return
 	}
