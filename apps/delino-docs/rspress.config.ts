@@ -2,6 +2,8 @@
 import { readFileSync } from "node:fs";
 import * as path from "node:path";
 import { defineConfig, type LlmsTxtRenderer } from "@rspress/core";
+import sections from "./guide-sections.json" with { type: "json" };
+import { guideSidebars } from "./guide-sidebar";
 import registry from "./i18n/locales.json" with { type: "json" };
 import { localizeCrossSiteHref } from "./theme/cross-site-link";
 
@@ -198,27 +200,13 @@ export default defineConfig({
             link: localizeCrossSiteHref("https://delino.io", lang),
           },
         ],
-        sidebar: {
-          [`${prefix}/guide/`]: [
-            {
-              text: messages["sidebar.introduction"],
-              link: `${prefix}/guide/introduction`,
-            },
-            {
-              text: messages["sidebar.gettingStarted"],
-              link: `${prefix}/guide/getting-started`,
-            },
-            // Product names are not catalog entries: they stay unchanged in
-            // every language.
-            { text: "Delino Gateway", link: `${prefix}/guide/gateway` },
-            { text: "OwnSand", link: `${prefix}/guide/ownsand` },
-            { text: "SandRun", link: `${prefix}/guide/sandrun` },
-            {
-              text: messages["sidebar.accountsBilling"],
-              link: `${prefix}/guide/accounts-billing`,
-            },
-          ],
-        },
+        sidebar: guideSidebars({
+          docsRoot: path.join(__dirname, "docs"),
+          lang,
+          sourceLang: registry.sourceLang,
+          messages,
+          sections,
+        }),
       };
     }),
     socialLinks: [
