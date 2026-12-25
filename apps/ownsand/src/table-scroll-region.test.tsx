@@ -7,7 +7,7 @@ import {
   TEST_SETUP_MS,
   holdingTransport,
   renderConsole,
-  usageTableName,
+  USAGE_TABLE_NAME,
 } from "./test-support.tsx";
 
 /** The longest wait for one condition; a loaded CI runner needs more than one second. */
@@ -103,7 +103,7 @@ describe("the billing usage table", () => {
       renderConsole(`/orgs/${MOCK_IDS.acme}/settings?tab=billing`);
       const table = await screen.findByRole(
         "table",
-        { name: usageTableName() },
+        { name: USAGE_TABLE_NAME },
         WAIT,
       );
       const wrapper = table.closest(".table-wrap");

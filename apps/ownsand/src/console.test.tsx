@@ -82,7 +82,7 @@ import {
   fullListRefresh,
   type HeldCall,
   holdingTransport as holdMockTransport,
-  usageTableName,
+  USAGE_TABLE_NAME,
 } from "./test-support.tsx";
 import {
   FIRST_KEY_ID,
@@ -3730,7 +3730,7 @@ describe("billing settings", () => {
         }
         await within(section!).findByRole(
           "table",
-          { name: usageTableName() },
+          { name: USAGE_TABLE_NAME },
           { timeout: 5_000 },
         );
         // Read the text only now: the values render with the loaded usage.
