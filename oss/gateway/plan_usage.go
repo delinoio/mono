@@ -32,7 +32,8 @@ type usagePoll struct {
 	Revision    string    `json:",omitempty"`
 	LastAttempt time.Time `json:",omitzero"`
 	Failures    int       `json:",omitempty"`
-	// Rejected and NotCovered are the last answer to the key.
+	// Rejected and NotCovered are the last answer to the key. A failure without
+	// an answer keeps them.
 	Rejected   bool `json:",omitempty"`
 	NotCovered bool `json:",omitempty"`
 }
@@ -304,7 +305,9 @@ func (g *gateway) syncPlanUsage(ctx context.Context) (bool, error) {
 		finished := time.Now().UTC()
 		c.Status.Record(resolved, refresh)
 		poll := &c.Usage.Poll
-		poll.Rejected, poll.NotCovered = errors.Is(err, plans.ErrRejected), errors.Is(err, plans.ErrNotCovered)
+		if !errors.Is(err, plans.ErrUnavailable) {
+			poll.Rejected, poll.NotCovered = errors.Is(err, plans.ErrRejected), errors.Is(err, plans.ErrNotCovered)
+		}
 		if err == nil {
 			poll.Failures = 0
 			c.Usage.Reports = readings

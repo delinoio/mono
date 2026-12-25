@@ -601,6 +601,18 @@ func TestPlanUsageReplicas(t *testing.T) {
 	if c, _ = read(); !c.Usage.Poll.Rejected {
 		t.Fatalf("%+v", c.Usage)
 	}
+	// A failure without an answer keeps the last answer to the key.
+	for _, tc := range []struct {
+		status               int
+		rejected, notCovered bool
+	}{{503, true, false}, {403, false, true}, {500, false, true}, {401, true, false}} {
+		vendor.set(tc.status, "{}")
+		rewind(48 * time.Hour)
+		poll()
+		if c, _ = read(); c.Usage.Poll.Rejected != tc.rejected || c.Usage.Poll.NotCovered != tc.notCovered {
+			t.Fatalf("%d: %+v", tc.status, c.Usage.Poll)
+		}
+	}
 	// The owner replaces the key during the request. Its answer has no effect.
 	vendor.set(200, goUsage("rate-limited", resets))
 	vendor.mu.Lock()
