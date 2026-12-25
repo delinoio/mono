@@ -22,11 +22,48 @@ import (
 // TestNewHandlerServesTheBillingServices checks the production wiring
 // without a database: the services are mounted behind authentication and
 // CORS, the Paddle webhook checks signatures, /metrics is not public and
-// /healthz still answers.
+// /healthz still answers. It runs with an empty PostgreSQL environment and
+// with a caller whose PGSSLROOTCERT names a missing CA file.
 func TestNewHandlerServesTheBillingServices(t *testing.T) {
-	// Prevent pgx from loading a service file from the caller's environment.
-	t.Setenv("PGSERVICE", "")
+	for _, tc := range []struct {
+		name string
+		// callerRootCert is the PGSSLROOTCERT of the calling environment. An
+		// empty value leaves the variable unset.
+		callerRootCert string
+	}{
+		{name: "empty PostgreSQL environment"},
+		{name: "missing CA file in the caller environment", callerRootCert: "/nonexistent/accounts-api-handler-test/ca.pem"},
+	} {
+		// Not parallel: t.Setenv changes the environment of the whole process,
+		// and Go rejects it in a parallel test or subtest.
+		t.Run(tc.name, func(t *testing.T) { //nolint:paralleltest // Not parallel: t.Setenv.
+			if tc.callerRootCert != "" {
+				t.Setenv(envPGSSLRootCert, tc.callerRootCert)
+			}
+			isolatePGEnv(t)
+			testNewHandlerServesTheBillingServices(t)
+		})
+	}
+}
 
+// Environment variables that make pgx read a connection service profile or a
+// TLS root certificate while it parses even a literal fixture URL.
+const envPGSSLRootCert = "PGSSLROOTCERT"
+
+// isolatePGEnv hides the caller's PostgreSQL service profile and TLS root
+// certificate from pgx. A stale service name or a missing CA file would make
+// db.Open fail before the handler is built, which hides what the test checks.
+// pgx treats an empty value as unset, and t.Setenv restores the variables when
+// the test ends. envPGService and envPGServiceFile come from main_run_test.go.
+func isolatePGEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv(envPGService, "")
+	t.Setenv(envPGServiceFile, "")
+	t.Setenv(envPGSSLRootCert, "")
+}
+
+func testNewHandlerServesTheBillingServices(t *testing.T) {
+	t.Helper()
 	cfg, err := config.Load(func(name string) (string, bool) {
 		value, ok := map[string]string{
 			config.EnvDatabaseURL:             "postgres://user@127.0.0.1:1/none",
