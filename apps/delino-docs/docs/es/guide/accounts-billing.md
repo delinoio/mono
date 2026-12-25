@@ -1,43 +1,64 @@
 # Cuentas y facturación
 
-Usas una sola cuenta de Delino para todos los servicios alojados de Delino. Gestionas las cuentas de facturación, el crédito y las facturas en [Delino Accounts](https://accounts.delino.io).
+Utilizas una sola cuenta de Delino para todos los servicios alojados de Delino. Gestionas las cuentas de facturación, el crédito y las facturas en [Delino Accounts](https://accounts.delino.io). Actualmente, OwnSand es el único servicio que cobra por el uso.
 
-## Cuentas de facturación
+## Conceptos
 
-Una cuenta de facturación contiene crédito prepago en dólares estadounidenses. Puede pagar más de una organización, y cada organización tiene como máximo una cuenta de facturación.
+- Una **cuenta de Delino** identifica a una persona. Con ella inicias sesión en Delino Accounts, en la consola de OwnSand y en la consola de SandRun.
+- Una **organización** pertenece a un solo servicio. Una organización de OwnSand contiene dispositivos y entornos aislados. Una organización de SandRun contiene perfiles de ejecutores e integraciones.
+- Una **cuenta de facturación** contiene crédito prepago en dólares estadounidenses y tiene sus propios miembros. Cubre los costes de las organizaciones de OwnSand vinculadas a ella.
+- El **crédito** es el dinero que has pagado por adelantado. El uso de las organizaciones vinculadas reduce el crédito disponible.
 
-- **Suscripción:** Los servicios necesitan una suscripción activa de $10 al mes. Cada pago añade hasta $10 de crédito.
-- **Recargas:** Puedes añadir entre $25 y $10,000 cada vez. También puedes activar la recarga automática.
-- **Caducidad:** El crédito caduca 12 meses después de la compra. El uso de OwnSand consume primero el crédito que caduca antes.
-- **Impuestos:** Los precios no incluyen impuestos. Paddle procesa los pagos y añade los impuestos.
+Estos tres tipos de cuenta y organización tienen miembros y roles independientes. Un miembro de una organización de OwnSand no puede ver la cuenta de facturación de la organización a menos que también lo invites a la cuenta de facturación.
 
-Un propietario o administrador de la cuenta de facturación puede invitar a otras personas por correo electrónico.
+Una cuenta de facturación puede cubrir los costes de varias organizaciones. Cada organización puede tener como máximo una cuenta de facturación.
 
-## Configurar la facturación
+## Qué tiene coste
 
-1. Inicia sesión en [Delino Accounts](https://accounts.delino.io) y selecciona **Crear cuenta de facturación**.
-2. Abre la cuenta de facturación e inicia la suscripción.
-3. En la [consola de OwnSand](https://ownsand.delino.io), abre **Configuración** y después **Facturación y uso**. Vincula la cuenta de facturación. Debes ser el propietario de la organización y propietario o administrador de la cuenta de facturación.
+| Producto                    | Cargos de Delino                                                                                                                                      |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| OwnSand                     | Tráfico de retransmisión, almacenamiento de instantáneas exportadas y llamadas a la API. Consulta [Precios y uso](/es/guide/accounts-billing/prices). |
+| SandRun                     | Ninguno en esta versión. OwnSand aplica sus tarifas habituales a los entornos aislados y las llamadas a la API de SandRun.                            |
+| Delino Gateway, autoalojado | Ninguno. No necesita una cuenta de facturación.                                                                                                       |
 
-## Precios de OwnSand
+La cuenta de facturación requiere una suscripción de 10 USD al mes. Cada pago añade hasta 10 USD de crédito, por lo que puedes destinar el importe de la suscripción al uso de los servicios. No hay ningún plan gratuito ni periodo de prueba.
 
-| Uso                                                                                                  | Precio                       |
-| ---------------------------------------------------------------------------------------------------- | ---------------------------- |
-| Datos que envía el relay de Delino                                                                   | $0.09 por GiB                |
-| Almacenamiento de snapshots exportados                                                               | $0.03 por GiB al mes         |
-| Llamadas a la API que inician un comando, leen o escriben un archivo, o crean o modifican un recurso | $4.50 por millón de llamadas |
-| Llamadas a la API que solo obtienen o enumeran recursos, como dispositivos y sandboxes               | $0.36 por millón de llamadas |
+Los precios no incluyen impuestos. Paddle es el vendedor oficial: procesa los pagos, añade los impuestos y emite las facturas.
 
-OwnSand no cobra por los dispositivos, los miembros ni el tiempo de ejecución de los sandboxes. No hay nivel gratuito ni periodo de prueba. Los datos que van directamente entre tu ordenador y un dispositivo no usan el relay.
+## Configurar la facturación {#set-up-billing}
 
-SandRun no te cobra en esta versión. Un Delino Gateway autoalojado no necesita una cuenta de facturación.
+Necesitas una cuenta de Delino. Para vincular una organización, debes ser el propietario de la organización de OwnSand y propietario o administrador de la cuenta de facturación.
 
-## Cuando se agota el crédito
+1. Inicia sesión en [Delino Accounts](https://accounts.delino.io) y abre **Facturación**.
+2. Selecciona **Crear cuenta de facturación**, introduce un nombre y selecciona **Crear**. Se abre la página de la nueva cuenta de facturación. Eres su propietario.
+3. En **Resumen**, selecciona **Iniciar suscripción**. Completa el pago en la página de pago de Paddle.
+4. Espera hasta que la suscripción muestre el estado **Activa**. La página se actualiza cuando Paddle confirma el pago. El crédito aparece en **Saldo**, a veces poco después de que se actualice el estado.
+5. En la [consola de OwnSand](https://ownsand.delino.io), abre la organización, luego **Configuración** y, a continuación, **Facturación y uso**.
+6. Selecciona **Vincular una cuenta de facturación**, elige la cuenta de facturación y selecciona **Vincular**.
 
-Una organización necesita una cuenta de facturación vinculada, una suscripción activa y un saldo superior a $0.
+Ahora **Facturación y uso** muestra el estado **Activa**, el nombre de la cuenta de facturación y el saldo. En Delino Accounts, la organización aparece en **Organizaciones**.
 
-1. Si falta alguno de estos elementos, OwnSand rechaza de inmediato los nuevos sandboxes, snapshots, plantillas y dispositivos. Los sandboxes en ejecución continúan.
-2. Después de 3 días, OwnSand pausa los sandboxes en ejecución. También rechaza los comandos y las transferencias de archivos.
-3. Cuando el saldo y la suscripción vuelven a ser correctos, OwnSand elimina las restricciones. Reanuda los sandboxes que había pausado.
+Si la organización muestra el mensaje **Esta organización está bloqueada**, la cuenta de facturación no tiene una suscripción activa o no tiene crédito. Consulta [Cuando se agota el crédito](/es/guide/accounts-billing/non-payment).
 
-Para comprobar el estado, ejecuta `ownsand billing status` o abre **Facturación y uso** en la consola.
+## Cambiar o eliminar la vinculación
+
+Una organización que ya está vinculada a una cuenta de facturación no puede vincularse a otra. Para cambiar de cuenta de facturación:
+
+1. En la consola de OwnSand, abre **Configuración** y, a continuación, **Facturación y uso**.
+2. Selecciona **Desvincular cuenta de facturación** y confirma la acción. OwnSand bloquea la organización de inmediato.
+3. Selecciona **Vincular una cuenta de facturación** y elige la nueva cuenta de facturación. Si tiene una suscripción activa y crédito, OwnSand desbloquea la organización.
+
+El uso anterior al cambio sigue asociado a la cuenta de facturación anterior.
+
+La transferencia de la propiedad de la organización también elimina la vinculación. El nuevo propietario debe vincular una cuenta de facturación de la que sea propietario o administrador.
+
+## Páginas de esta sección
+
+| Tarea                                                                              | Página                                                                             |
+| ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Iniciar sesión, cambiar el idioma                                                  | [Cuenta de Delino](/es/guide/accounts-billing/account)                             |
+| Invitar a personas, cambiar roles, transferir o eliminar una cuenta de facturación | [Miembros y roles](/es/guide/accounts-billing/members)                             |
+| Iniciar o cancelar la suscripción, añadir crédito, abrir una factura               | [Suscripción y crédito](/es/guide/accounts-billing/credit)                         |
+| Calcular un coste estimado, consultar el uso mensual                               | [Precios y uso](/es/guide/accounts-billing/prices)                                 |
+| Saber qué deja de funcionar cuando se agota el crédito y cómo restablecerlo        | [Cuando se agota el crédito](/es/guide/accounts-billing/non-payment)               |
+| Identificar la causa de un mensaje de error                                        | [Solución de problemas de facturación](/es/guide/accounts-billing/troubleshooting) |

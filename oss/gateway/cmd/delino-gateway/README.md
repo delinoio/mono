@@ -28,6 +28,31 @@ The first command creates the owner and prints the session. Protect this output 
 
 ## Sign in
 
+Add `--save` to keep the login for later commands. The CLI asks the server for your account and default workspace and stores the login in the OS keychain.
+
+```bash
+read -rs -p 'Password: ' password
+printf '\n'
+printf '%s\n' "$password" | delino-gateway login owner@example.org --save --url https://gateway.example.org
+unset password
+delino-gateway whoami
+delino-gateway rpc policy.get
+```
+
+A personal session ends after 12 hours. For an AI agent or another program, save a service token instead. Pipe it from your secret manager. The example reads a file that only you can read.
+
+```sh
+delino-gateway login --token --save --url https://gateway.example.org < service-token
+```
+
+- The saved server and workspace are the defaults of later commands. The token goes only to the exact URL that you saved it for. Pass `--url` and `--workspace` to select others. Sign in again with `--workspace ID` to change the saved workspace.
+- `DELINO_GATEWAY_TOKEN` wins over a saved login. The CLI then ignores the saved server and workspace.
+- Without a usable keychain, the CLI stores the token without encryption in `delino-gateway/logins.json` in your user configuration directory (for example `~/.config`) and tells you. Only your user can read the file. Set `DELINO_GATEWAY_LOGIN_STORE=file` when you sign in on a host where the keychain is locked, such as for a scheduled job.
+- `delino-gateway whoami` checks the login with the server and shows the server, account, workspace and expiry. It never shows a token.
+- `delino-gateway logout` ends the session on the server and deletes the saved login. A service token stays valid until a person calls `service.revoke`.
+
+### Keep the session in memory
+
 For a remote gateway, set `DELINO_GATEWAY_URL` to the HTTPS base URL. The following Bash example reads a password without echo and keeps the session in memory. It uses `jq` and assumes shell tracing is off.
 
 ```bash
@@ -42,7 +67,7 @@ unset session
 export DELINO_GATEWAY_TOKEN DELINO_GATEWAY_WORKSPACE
 ```
 
-With a service account, supply its scoped token and workspace directly through the same environment variables. Inference keys do not grant management access. The CLI never saves a session to disk. Clear the variables when finished. Revoke the session on the gateway to invalidate it immediately.
+With a service account, supply its scoped token and workspace directly through the same environment variables. Inference keys do not grant management access. Without `--save`, the CLI never saves a session to disk. Clear the variables when finished. Revoke the session on the gateway to invalidate it immediately.
 
 ## Run a management operation
 
@@ -64,7 +89,9 @@ Issuing a key changes the workspace. Store the returned token securely at issuan
 | `--workspace ID`, `DELINO_GATEWAY_WORKSPACE` | Current workspace. Defaults to empty for actions outside a workspace.                                                                                                                  |
 | `DELINO_GATEWAY_TOKEN`                       | Session or service account bearer token for protected RPCs.                                                                                                                            |
 | `DELINO_GATEWAY_PASSWORD`                    | Password for bootstrap and login. If empty, pipe one line of at most 4096 bytes including its optional trailing newline. The CLI refuses interactive input with echo.                  |
+| `--save`, `--token`                          | Save a login, and read a service token from standard input in place of a sign-in. Only for `login` and `cloud login`.                                                                  |
+| `DELINO_GATEWAY_LOGIN_STORE`                 | `keychain` (default, with the file as a fallback) or `file`. Selects where `--save` keeps the token.                                                                                   |
 | `--json`                                     | Print the action result as JSON. The default text view includes the Request ID when supplied.                                                                                          |
 | `NO_COLOR`                                   | Set a nonempty value to disable color on terminal errors.                                                                                                                              |
 
-Options override environment variables. The client accepts up to 32 MiB of action input and a 64 MiB Connect response, subject to gateway limits. Each call times out after two minutes. The CLI does not retry mutations automatically. If the outcome is unclear, check current state and the audit log before resubmitting. Use the Request ID from the diagnostic to investigate a denial. Exclude credentials and private inputs from support requests.
+Options override environment variables, and those override a saved login. The client accepts up to 32 MiB of action input and a 64 MiB Connect response, subject to gateway limits. Each call times out after two minutes. The CLI does not retry mutations automatically. If the outcome is unclear, check current state and the audit log before resubmitting. Use the Request ID from the diagnostic to investigate a denial. Exclude credentials and private inputs from support requests.

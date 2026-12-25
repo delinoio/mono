@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns the service connections feature of [`delidev`](project-delidev.md): the screens and the Rust code in `apps/delidev/` that let people check and manage third-party cloud services, the encrypted vault and the settings sync. The vault, the connections and their [commands](#commands) are implemented. The rest of the feature is planned. The [app foundation contract](apps-delidev-foundation.md) owns the app itself: its runtime, build, packaging and process logs.
+This contract owns the service connections feature of [`delidev`](project-delidev.md): the screens and the Rust code in `apps/delidev/` that let people check and manage third-party cloud services, the encrypted vault and the settings sync. The vault, the connections, the shared HTTP client, the cached data and the services `sentry` (auth token), `glitchtip`, `grafana`, `cloudflare` (API token), `posthog` and `supabase` are implemented. The rest of the feature is planned. The [app foundation contract](apps-delidev-foundation.md) owns the app itself: its runtime, build, packaging and process logs.
 
 ## Runtime and Language
 
@@ -21,16 +21,16 @@ This contract owns the service connections feature of [`delidev`](project-delide
 
 A user can add more than one connection for each service. A connection has a UUID v7 ID, a service ID, a display name and a credential.
 
-| Service ID       | Connection                               | First scope                                                          |
-| ---------------- | ---------------------------------------- | -------------------------------------------------------------------- |
-| `sentry`         | OAuth device authorization or auth token | List and read issues; resolve and ignore them                        |
-| `glitchtip`      | Server URL and auth token                | List and read issues; resolve and ignore them                        |
-| `grafana`        | Server URL and service account token     | List firing alerts; read dashboards; create silences                 |
-| `cloudflare`     | OAuth with PKCE or API token             | List zones and deployments; edit DNS records; purge the cache        |
-| `posthog`        | Region or server URL and API key         | Read saved insights and dashboards                                   |
-| `supabase`       | Personal access token                    | List projects and their health                                       |
-| `search_console` | Google sign-in                           | Read search performance and sitemaps                                 |
-| `firebase`       | Google sign-in                           | List projects and apps; confirm other features against official APIs |
+| Service ID       | Connection                                           | First scope                                                          |
+| ---------------- | ---------------------------------------------------- | -------------------------------------------------------------------- |
+| `sentry`         | Region, and OAuth device authorization or auth token | List and read issues; resolve and ignore them                        |
+| `glitchtip`      | Server URL and auth token                            | List and read issues; resolve and ignore them                        |
+| `grafana`        | Server URL and service account token                 | List firing alerts; read dashboards; create silences                 |
+| `cloudflare`     | OAuth with PKCE or API token                         | List zones and deployments; edit DNS records; purge the cache        |
+| `posthog`        | Region or server URL and API key                     | Read saved insights and dashboards                                   |
+| `supabase`       | Personal access token                                | List projects and their health                                       |
+| `search_console` | Google sign-in                                       | Read search performance and sitemaps                                 |
+| `firebase`       | Google sign-in                                       | List projects and apps; confirm other features against official APIs |
 
 - Implement the services in this order: services that accept a token, then the Google services, because publication of the Google services depends on Google's verification of the app.
 - Use documented public APIs only. Do not use browser cookies, private endpoints or credentials of another client.
@@ -59,7 +59,7 @@ The frontend uses the feature only through Tauri commands. Names, fields, enum v
 | `connection_update` | `connectionId`, `changes`: `ConnectionChanges` | `Connection`    | Change a connection. An absent field stays unchanged      |
 | `connection_delete` | `connectionId`                                 | `Connection`    | Delete a connection and return what was deleted           |
 
-- `ServiceInfo`: `serviceId`, `server` (`none`, `url` or `region-or-url`) and `signInMethods`, a list of `{ method, available }` in the order in which the frontend offers them. `method` is `token`, `browser` or `device-authorization`. The frontend hides a method when `available` is `false`, because this build has no OAuth client for it.
+- `ServiceInfo`: `serviceId`, `server` (`none`, `region`, `url` or `region-or-url`) and `signInMethods`, a list of `{ method, available }` in the order in which the frontend offers them. `method` is `token`, `browser` or `device-authorization`. The frontend hides a method when `available` is `false`, because this build has no OAuth client for it.
 - `VaultState`: `ready`, `damaged`, `key-missing`, `unsupported-version`, `secure-storage-unavailable` or `storage-failed`.
 - `Connection`: `id`, `serviceId`, `displayName`, `server` (or `null`), `credentialState` (`stored` or `missing`), `signInMethod` (or `null`), `createdAtMs` and `updatedAtMs`. A new credential does not change `updatedAtMs`. When the credential is `missing`, the user must sign in on this device.
 - `NewConnection`: `serviceId`, `displayName`, `server` and `credential`. `ConnectionChanges`: optional `displayName`, `server` and `credential`.
@@ -68,21 +68,145 @@ The frontend uses the feature only through Tauri commands. Names, fields, enum v
 - A display name has 1 to 80 characters without control characters.
 - A changed `server` needs a `credential` in the same request, so that no request can send the stored credential to another server.
 
-`CommandError` contains `code` and the optional `field`:
+#### Service data
 
-| `code`                       | Meaning                                                                                |
-| ---------------------------- | -------------------------------------------------------------------------------------- |
-| `invalid-argument`           | An argument is not valid. `field` is `displayName`, `server` or `credential`           |
-| `insecure-http-not-accepted` | The server URL uses HTTP and `acceptInsecureHttp` is not `true`                        |
-| `credential-required`        | The server changed and the request has no credential                                   |
-| `connection-not-found`       | No connection has the ID                                                               |
-| `vault-damaged`              | The vault file cannot be decrypted or parsed                                           |
-| `vault-key-missing`          | A vault file exists, but secure storage has no key for it                              |
-| `vault-unsupported-version`  | A newer app version wrote the vault file                                               |
-| `vault-not-damaged`          | `vault_reset` found a readable vault and did nothing                                   |
-| `secure-storage-unavailable` | The operating system's secure storage does not exist, is locked or refused the request |
-| `storage-failed`             | A local file cannot be read or written                                                 |
-| `internal`                   | A defect in the app                                                                    |
+- A command that reads from a service returns `ServiceData<T>`: `data` (or `null`), `fetchedAtMs` (or `null`) and `failure` (a `CommandError` or `null`). After a failed request, `data` contains the last successful data of the same arguments with its time, or `null` when there is none. The command itself rejects only when the vault, the connection or an argument is not usable.
+- A command that changes a service returns its result directly and rejects on every failure. It does not change cached data, so the frontend reads the data again. Before the change, the app reads the resource and compares its name with the argument. When the names differ, it changes nothing and rejects with `resource-changed`.
+- After a change, `timed-out`, `unreachable`, `response-too-large` and `unreadable-response` do not say whether the service made the change. The frontend reads the data again and does not repeat the change by itself.
+- Strings in the results come from the service without changes. The app removes only links that do not use HTTP or HTTPS.
+- Every command in the following tables also takes `connectionId`.
+
+#### Issues
+
+`sentry` and `glitchtip` support these commands:
+
+| Command                    | Arguments                              | Result                          | Purpose                                                    |
+| -------------------------- | -------------------------------------- | ------------------------------- | ---------------------------------------------------------- |
+| `issue_organizations_list` | `cursor?`                              | `ServiceData<OrganizationPage>` | List a page of the credential's organizations              |
+| `issues_list`              | `organization`, `query?`, `cursor?`    | `ServiceData<IssuePage>`        | List up to 50 issues. The default query is `is:unresolved` |
+| `issue_read`               | `organization`, `issueId`              | `ServiceData<Issue>`            | Read one issue                                             |
+| `issue_latest_event_read`  | `organization`, `issueId`              | `ServiceData<IssueEvent>`       | Read the exceptions of the latest event                    |
+| `issue_resolve`            | `organization`, `issueId`, `issueName` | `Issue`                         | Resolve an issue                                           |
+| `issue_ignore`             | `organization`, `issueId`, `issueName` | `Issue`                         | Ignore an issue                                            |
+
+- `OrganizationPage`: `organizations` and `nextCursor` (or `null` on the last page). `Organization`: `slug` and `name`. The argument `organization` is the slug.
+- `IssuePage`: `issues` and `nextCursor` (or `null` on the last page).
+- `Issue`: `id`, `name`, `title`, `culprit`, `level` (`sample`, `debug`, `info`, `warning`, `error`, `fatal` or `unknown`), `status` (`unresolved`, `resolved`, `ignored` or `other`), `project` (`id`, `slug`, `name`), `eventCount`, `userCount`, `firstSeen`, `lastSeen` and `webUrl`. `name` is the short ID, or the title of an issue without one. The argument `issueName` is this value.
+- `IssueEvent`: `id`, `title`, `message`, `platform`, `receivedAt` and `exceptions`. An exception has `type`, `value` and `frames`, and a frame has `file`, `function`, `line` and `inApp`. The last frame is the newest one.
+- Dates are strings in the format of the service.
+- The region of a `sentry` connection is the data storage location of its organizations. The app calls `us.sentry.io` for `us` and `de.sentry.io` for `eu`, because `sentry.io` does not return the data of an organization in the EU. A user with organizations in both regions adds one connection for each region.
+- Reading needs the token scopes `org:read` and `event:read`. Resolving and ignoring need `event:write`.
+
+#### Grafana
+
+| Command                   | Arguments                           | Result                       | Purpose                                      |
+| ------------------------- | ----------------------------------- | ---------------------------- | -------------------------------------------- |
+| `grafana_alerts_list`     | none                                | `ServiceData<Alert[]>`       | List the firing alerts that nothing silences |
+| `grafana_dashboards_list` | `query?`, `page?`                   | `ServiceData<DashboardPage>` | List up to 100 dashboards                    |
+| `grafana_dashboard_read`  | `uid`                               | `ServiceData<Dashboard>`     | Read a dashboard and its list of panels      |
+| `grafana_silence_create`  | `matchers`, `durationMs`, `comment` | `Silence`                    | Create a silence that starts now             |
+
+- `Alert`: `fingerprint`, `name`, `labels`, `annotations`, `startedAt`, `updatedAt` and `webUrl`.
+- `DashboardPage`: `dashboards` and `nextPage` (or `null`). An entry has `uid`, `title`, `folder`, `tags` and `webUrl`. When the last page is full, `nextPage` names an empty page, because Grafana does not report the number of pages.
+- `Dashboard`: `uid`, `title`, `description`, `folder`, `tags`, `updatedAt`, `webUrl` and `panels`. A panel has `id`, `title`, `description` and `kind`. The app does not read the data of the panels.
+- `matchers` is a list of `{ name, value, isRegex?, isEqual? }` with the defaults `false` and `true`. The list defines everything that the silence affects, so the confirmation shows it completely. At least one matcher must select a value that is not empty. To silence one alert, use all of its labels.
+- `durationMs` is from one minute to one year. `comment` has 1 to 1000 characters.
+- `Silence`: `id`, `matchers`, `startsAtMs` and `endsAtMs`.
+- The role Viewer can read. Creating a silence needs the role Editor, or the permission `alert.instances:create`.
+- The app uses the Alertmanager API of Grafana (`/api/alertmanager/grafana/api/v2`) for alerts and silences. Grafana defines it in its source, but not in its stable API reference.
+
+#### Cloudflare
+
+| Command                              | Arguments                           | Result                                | Purpose                                                 |
+| ------------------------------------ | ----------------------------------- | ------------------------------------- | ------------------------------------------------------- |
+| `cloudflare_accounts_list`           | `page?`                             | `ServiceData<Page<Account>>`          | List the accounts of the credential                     |
+| `cloudflare_zones_list`              | `page?`                             | `ServiceData<Page<Zone>>`             | List the zones                                          |
+| `cloudflare_pages_projects_list`     | `accountId`, `page?`                | `ServiceData<Page<PagesProject>>`     | List the Pages projects with their latest deployment    |
+| `cloudflare_pages_deployments_list`  | `accountId`, `projectName`, `page?` | `ServiceData<Page<PagesDeployment>>`  | List the deployments of a Pages project                 |
+| `cloudflare_workers_list`            | `accountId`, `page?`                | `ServiceData<Page<Worker>>`           | List the Workers with the time of their last deployment |
+| `cloudflare_worker_deployments_list` | `accountId`, `workerName`, `page?`  | `ServiceData<Page<WorkerDeployment>>` | List the deployments of a Worker, the active one first  |
+| `cloudflare_dns_records_list`        | `zoneId`, `search?`, `page?`        | `ServiceData<Page<DnsRecord>>`        | List the DNS records of a zone                          |
+| `cloudflare_dns_record_create`       | `zoneId`, `zoneName`, `record`      | `DnsRecord`                           | Create a record                                         |
+| `cloudflare_dns_record_update`       | `zoneId`, `expected`, `record`      | `DnsRecord`                           | Replace the editable content of a record                |
+| `cloudflare_dns_record_delete`       | `zoneId`, `expected`                | none                                  | Delete a record                                         |
+| `cloudflare_cache_purge`             | `zoneId`, `zoneName`, `scope`       | none                                  | Delete content from the cache of a zone                 |
+
+- `Page<T>`: `items` and `nextPage` (or `null` on the last page). Pages start at 1.
+- `Account`: `id` and `name`. `Zone`: `id`, `name`, `status` (`initializing`, `pending`, `active`, `moved` or `unknown`), `paused` and `account`.
+- `PagesProject`: `name`, `productionBranch` and `latestDeployment` (or `null`). `PagesDeployment`: `id`, `shortId`, `environment` (`production`, `preview` or `unknown`), `status` (`queued`, `running`, `succeeded`, `failed`, `canceled`, `skipped` or `unknown`), `stage`, `branch`, `commitHash`, `commitMessage`, `createdAt` and `webUrl`.
+- `Worker`: `id`, `name`, `updatedAt` and `deployedAt`. `WorkerDeployment`: `id`, `source`, `message`, `author`, `createdAt` and `versions`, a list of `{ id, percentage }`.
+- `DnsRecord`: `id`, `name`, `type`, `content`, `ttl` (`1` means automatic), `proxied`, `proxiable`, `priority`, `comment` and `editable`.
+- `record` is `{ type, name, content, ttl?, proxied?, priority?, comment? }`. `type` is `A`, `AAAA`, `CNAME`, `MX`, `NS`, `PTR` or `TXT`. The app can only list and delete records of other types, because they have structured data. `ttl` is `1` or from 30 to 86400. `priority` is required for `MX` and not allowed for other types. Only `A`, `AAAA` and `CNAME` can use `proxied: true`. An update sends the complete content, so an absent optional field gets its default value. Tags and settings that the app does not show stay unchanged.
+- `expected` is `{ id, name, type, content }` of the record that the user confirmed. When one of these values changed at the service, the app changes nothing.
+- `scope` is `{ type: "everything" }` or `{ type: "urls", urls }` with 1 to 100 URLs.
+- Token permissions: Zone Read, DNS Read, Pages Read and Workers Scripts Read for reading. DNS Write for changes of records and Cache Purge for a purge. A new record and a purge also need Zone Read, because the app checks the name of the zone.
+
+#### PostHog
+
+| Command                      | Arguments                       | Result                                | Purpose                                             |
+| ---------------------------- | ------------------------------- | ------------------------------------- | --------------------------------------------------- |
+| `posthog_organizations_list` | `page?`                         | `ServiceData<Page<Organization>>`     | List the organizations of the credential            |
+| `posthog_projects_list`      | `organizationId`, `page?`       | `ServiceData<Page<Project>>`          | List the projects of an organization                |
+| `posthog_insights_list`      | `projectId`, `search?`, `page?` | `ServiceData<Page<InsightSummary>>`   | List the saved insights, the last changed one first |
+| `posthog_insight_read`       | `projectId`, `insightId`        | `ServiceData<Insight>`                | Read an insight with its result                     |
+| `posthog_dashboards_list`    | `projectId`, `search?`, `page?` | `ServiceData<Page<DashboardSummary>>` | List the dashboards                                 |
+| `posthog_dashboard_read`     | `projectId`, `dashboardId`      | `ServiceData<Dashboard>`              | Read a dashboard and its tiles without results      |
+
+- `Page<T>` is the type of the [Cloudflare commands](#cloudflare). `Organization` and `Project`: `id` and `name`.
+- `InsightSummary`: `id` (the short ID), `name`, `description`, `kind` (the PostHog query kind, for example `TrendsQuery`), `updatedAt` and `webUrl`.
+- `Insight` has the fields of `InsightSummary`, `calculatedAt` and `result`. PostHog calculates a result when it has no recent one. `result` is one of these objects:
+  - `{ type: "series", series }`. A series has `label`, `points` (`{ label, value }`) and `total`.
+  - `{ type: "funnel", groups }`. A group has `breakdown` and `steps` (`{ name, count }`).
+  - `{ type: "table", columns, rows }` with the first 1000 rows. A cell is any JSON value.
+  - `{ type: "unsupported" }`, when there is no result or the app does not know its form, for example retention and paths. The frontend shows `webUrl` then.
+- The PostHog API reference does not define the form of a result. The app follows the types of the PostHog web app and returns `unsupported` for everything else.
+- `DashboardSummary`: `id`, `name`, `description`, `pinned` and `webUrl`. `Dashboard` has these fields and `tiles`: `{ type: "insight", insight }` with an `InsightSummary`, `{ type: "text", text }` or `{ type: "unsupported" }`. The frontend reads each insight with `posthog_insight_read`.
+- The app asks PostHog to omit the results of the tiles. PostHog honors this only for its new dashboards, so a large dashboard can fail with `response-too-large`.
+- API key scopes: `organization:read`, `project:read`, `insight:read` and `dashboard:read`. A key that is limited to one project possibly cannot list organizations. The frontend must also accept a project ID that the user enters.
+
+#### Supabase
+
+| Command                        | Arguments   | Result                     | Purpose                                 |
+| ------------------------------ | ----------- | -------------------------- | --------------------------------------- |
+| `supabase_projects_list`       | none        | `ServiceData<Project[]>`   | List the projects of the credential     |
+| `supabase_project_health_read` | `projectId` | `ServiceData<Component[]>` | Read the health of a project's services |
+
+- `Project`: `id` (the project ref), `name`, `organization` (its slug), `region`, `status`, `createdAt` and `webUrl`. `status` is `healthy`, `unhealthy`, `inactive` (paused), `changing`, `failed`, `removed` or `unknown`.
+- `Component`: `name` (`auth`, `db`, `pooler`, `realtime`, `rest` or `storage`), `status` (`healthy`, `starting`, `unhealthy` or `unknown`) and `error`.
+- A scoped access token needs read access to Projects (account-wide), or to Organization projects, and to Project settings.
+
+#### Errors
+
+`CommandError` contains `code` and the optional `field` and `retryAfterMs`:
+
+| `code`                       | Meaning                                                                                                                                                |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `invalid-argument`           | An argument is not valid. `field` is `displayName`, `server`, `credential`, `resource`, `query`, `matchers`, `duration`, `comment`, `record` or `urls` |
+| `insecure-http-not-accepted` | The server URL uses HTTP and `acceptInsecureHttp` is not `true`                                                                                        |
+| `credential-required`        | The server changed and the request has no credential                                                                                                   |
+| `connection-not-found`       | No connection has the ID                                                                                                                               |
+| `vault-damaged`              | The vault file cannot be decrypted or parsed                                                                                                           |
+| `vault-key-missing`          | A vault file exists, but secure storage has no key for it                                                                                              |
+| `vault-unsupported-version`  | A newer app version wrote the vault file                                                                                                               |
+| `vault-not-damaged`          | `vault_reset` found a readable vault and did nothing                                                                                                   |
+| `secure-storage-unavailable` | The operating system's secure storage does not exist, is locked or refused the request                                                                 |
+| `storage-failed`             | A local file cannot be read or written                                                                                                                 |
+| `wrong-service`              | The command does not support the service of the connection                                                                                             |
+| `credential-missing`         | This device has no credential for the connection                                                                                                       |
+| `credential-expired`         | The service rejected the credential (HTTP 401)                                                                                                         |
+| `permission-denied`          | The credential does not give this access (HTTP 403)                                                                                                    |
+| `resource-not-found`         | The service has no such resource, or hides it (HTTP 404 or 410)                                                                                        |
+| `resource-changed`           | The resource does not have the confirmed name                                                                                                          |
+| `rate-limited`               | Too many requests (HTTP 429). `retryAfterMs` is set when the service names a wait time                                                                 |
+| `request-rejected`           | The service rejected the content of the request (another HTTP 4xx)                                                                                     |
+| `service-failed`             | The service failed (HTTP 5xx)                                                                                                                          |
+| `unreachable`                | No connection to the server                                                                                                                            |
+| `tls-failed`                 | The server has no trusted certificate or does not use TLS, or this device has no trusted certificates                                                  |
+| `timed-out`                  | The server did not finish its response in time                                                                                                         |
+| `redirect-refused`           | The server sent a redirect that the app does not follow                                                                                                |
+| `response-too-large`         | The response is larger than 8 MiB                                                                                                                      |
+| `unreadable-response`        | The response does not have the documented format                                                                                                       |
+| `internal`                   | A defect in the app                                                                                                                                    |
 
 ### OAuth
 
@@ -113,6 +237,7 @@ Use the system browser and PKCE where the service supports it. Do not embed a cl
 - A connection and its credential are separate records, so that a new token does not overwrite a new name from another device. A change of the credential alone therefore does not write the connection record.
 - The app never overwrites a vault that it cannot read. `vault_reset` renames a damaged file, or a file without a key, to `vault.unreadable-<uuid>.json` in the same directory. It does not change a vault of a newer version.
 - Cached service data stays on the device, is not synced and is deleted with its connection.
+- The cached data is in the cache directory of the app, in `service-data/<connection ID>/`. Only the current user can read the files. They are not encrypted and contain no credential. The app keeps the 64 newest files of each connection. A new credential and `vault_reset` also delete the data. The data belongs to the credential that fetched it, so a late response to a request with an old credential does not change the data of the new one.
 
 ### Settings sync
 
@@ -127,13 +252,15 @@ Use the system browser and PKCE where the service supports it. Do not embed a cl
 
 - Credentials stay in the Rust shell and the vault. Commands return data without credentials, and the content security policy blocks remote scripts.
 - Requests that carry a credential use HTTPS. A self-hosted server on a private network can use HTTP only after the user accepts a warning for that connection.
-- Do not follow a redirect to another origin with a credential.
+- Do not follow a redirect to another origin with a credential. A request that reads data follows at most five redirects inside one origin. A request that changes data follows none.
+- A request ends after 30 seconds, and after 10 seconds without a connection. The app reads at most 8 MiB of a response.
+- The app uses the trusted certificates and the proxy settings of the operating system. On Android, it trusts only the bundled Mozilla root certificates, because the system verifier needs a Kotlin component in the Android host project. A server with a private certificate authority therefore does not work on Android yet.
 - Treat all text from a service as untrusted. Do not render it as HTML.
 - Users can require the device's biometric or passcode check to open the app.
 
 ## Logging
 
-Use `tracing`. Log the service ID, connection ID, operation, duration and failure class. Never log credentials, passphrases, endpoint URLs or response bodies. Logs stay on the device. Product analytics and error reports follow the [app foundation contract](apps-delidev-foundation.md#product-analytics-and-error-reports).
+Use `tracing`. Log the service ID, connection ID, operation, duration and failure class. Never log credentials, passphrases, endpoint URLs or response bodies. The subscriber drops all events of the network crates, whatever `DELIDEV_LOG` contains, because they can contain URLs. Logs stay on the device. Product analytics and error reports follow the [app foundation contract](apps-delidev-foundation.md#product-analytics-and-error-reports).
 
 ## Build and Test
 
@@ -147,6 +274,7 @@ Use `tracing`. Log the service ID, connection ID, operation, duration and failur
 - The frontend uses [`@delino/ui`](packages-delino-ui-foundation.md) and [`delino-i18n`](packages-delino-i18n-foundation.md), and follows the React app rules and languages of the [localization contract](repository-localization-contract.md).
 - Before this feature depends on a Tauri plugin, confirm that the plugin supports the pinned Tauri 3 version on iOS and Android. Write a small native plugin in the app when no maintained plugin does.
 - New dependencies follow the [dependency security contract](repository-dependency-security-contract.md).
+- Requests use `reqwest` with `rustls` and `ring`. Tauri and the CEF download already use these crates. `sha2` makes the file names of the cached data, and `time` formats the times of a request.
 - The vault uses `chacha20poly1305` for encryption and `keyring-core` with one store crate for each operating system. These crates are pinned to exact versions. The Linux store is written in Rust, so the app needs no `libdbus`. On Android, the store uses the application context that Tauri registers when the activity starts; a check request that starts the process without the activity must supply this context itself.
 - Store publication needs an Apple Developer Program membership, a Google Play developer account, a privacy policy and Google's OAuth verification.
 
@@ -162,5 +290,16 @@ Use `tracing`. Log the service ID, connection ID, operation, duration and failur
 - [repository-defaults.md](repository-defaults.md)
 - [Google Drive application data folder](https://developers.google.com/workspace/drive/api/guides/appdata)
 - [Google Drive scopes](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)
+- [Cloudflare API](https://developers.cloudflare.com/api/)
+- [PostHog API](https://posthog.com/docs/api)
+- [PostHog result types](https://github.com/PostHog/posthog/blob/master/frontend/src/types.ts)
+- [Supabase Management API](https://supabase.com/docs/reference/api/introduction)
+- [Supabase access tokens](https://supabase.com/docs/guides/platform/access-tokens)
 - [Cloudflare OAuth clients](https://developers.cloudflare.com/fundamentals/oauth/create-an-oauth-client/)
 - [Sentry API authentication](https://docs.sentry.io/api/auth/)
+- [Sentry data storage locations](https://docs.sentry.io/organization/data-storage-location/)
+- [Sentry issue API](https://docs.sentry.io/api/events/)
+- [GlitchTip API](https://app.glitchtip.com/api/docs)
+- [Grafana HTTP API](https://grafana.com/docs/grafana/latest/developers/http_api/)
+- [Grafana alerting API definition](https://github.com/grafana/grafana/blob/main/pkg/services/ngalert/api/tooling/post.json)
+- [Grafana silence permissions](https://grafana.com/docs/grafana/latest/alerting/set-up/configure-rbac/silence-access/)

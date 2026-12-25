@@ -6,10 +6,14 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/delinoio/mono/servers/accounts-api/internal/email"
 )
 
 // expiryNoticeState returns the number of credit expiry notifications of a
@@ -255,5 +259,146 @@ func TestQueueExpiryNoticesKeepsConsumedGrantEligibleForRestoredCredit(t *testin
 		if got, want := f.expiryNoticeAmount(grantID), fmt.Sprint(4*usd); got != want {
 			t.Fatalf("%s: notice amount %s, want %s", run, got, want)
 		}
+	}
+}
+
+// expiryEmails returns the credit expiry emails sent so far. Other billing
+// events of a test, such as a low balance, send their own emails.
+func (f *fixture) expiryEmails() []email.Message {
+	f.t.Helper()
+	var msgs []email.Message
+	for _, msg := range f.email.Messages() {
+		if msg.Kind == email.Kind(NotifyCreditExpiry) {
+			msgs = append(msgs, msg)
+		}
+	}
+	return msgs
+}
+
+// restoreGrantCredit applies a chargeback reversal of amount to a grant.
+func (f *fixture) restoreGrantCredit(acct, grantID string, amount int64) {
+	f.t.Helper()
+	err := f.s.InObservedTx(ctx(), func(tx pgx.Tx, observations *TxObservations) error {
+		a, err := lockAccount(ctx(), tx, acct)
+		if err != nil {
+			return err
+		}
+		_, err = f.s.restoreCredit(ctx(), tx, observations, a, grantID, "txn_restore", amount, f.s.timestamp())
+		return err
+	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// abandonedExpiryNotice queues the notice of a grant with $10 of credit that
+// expires in 6 days, lets usage spend spent of it and runs the worker, which
+// abandons the notice.
+func abandonedExpiryNotice(t *testing.T, spent int64) (f *fixture, acct, grant, id string, expire time.Time) {
+	t.Helper()
+	f = newFixture(t)
+	acct = f.account()
+	expire = f.clock.Now().Add(6 * 24 * time.Hour)
+	grant, id = f.queueExpiryNotice(acct, 10*usd, expire)
+	f.deduct(acct, spent)
+	if err := f.s.DeliverNotifications(ctx()); err != nil {
+		t.Fatal(err)
+	}
+	if st := f.noticeState(id); !st.Abandoned || st.Sent || len(st.Recipients) != 0 || len(f.expiryEmails()) != 0 {
+		t.Fatalf("after the spend: state %+v, %d sends; want an abandoned notice with no delivery", st, len(f.expiryEmails()))
+	}
+	return f, acct, grant, id, expire
+}
+
+// TestCreditExpiryNoticeResumesAfterReversalRestoresCredit checks that a
+// notice that the worker abandoned for a spent grant, before any recipient
+// got it, reaches the owner and the admin after a reversal restores credit
+// before the expiry. The grant keeps its expiry and the notice, its key and
+// the Resend idempotency keys stay the same.
+func TestCreditExpiryNoticeResumesAfterReversalRestoresCredit(t *testing.T) {
+	t.Parallel()
+	f, acct, grant, id, expire := abandonedExpiryNotice(t, 10*usd)
+	f.clock.Advance(time.Hour)
+	f.restoreGrantCredit(acct, grant, 4*usd)
+
+	if st := f.noticeState(id); st.Abandoned || st.Sent || st.Attempts != 0 {
+		t.Fatalf("after the reversal: state %+v, want a pending notice", st)
+	}
+	for range 2 {
+		if err := f.s.QueueExpiryNotices(ctx()); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.s.DeliverNotifications(ctx()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	first, second := f.resendRecipients(acct)
+	st, msgs := f.noticeState(id), f.expiryEmails()
+	if !st.Sent || st.Abandoned || !slices.Equal(st.Recipients, []string{first, second}) || len(msgs) != 2 {
+		t.Fatalf("after delivery: state %+v, %d sends; want a sent notice for the owner and the admin", st, len(msgs))
+	}
+	for _, msg := range msgs {
+		if !strings.Contains(msg.Text, "$4.00 of credit expires") || strings.HasPrefix(msg.To, "viewer-") {
+			t.Fatalf("unexpected expiry email to %q: %s", msg.To, msg.Text)
+		}
+		wantKey := creditExpiryNotificationPrefix + grant + "/"
+		if !strings.HasPrefix(msg.IdempotencyKey, wantKey) {
+			t.Fatalf("idempotency key %q, want prefix %q", msg.IdempotencyKey, wantKey)
+		}
+	}
+	var gotExpire time.Time
+	if err := f.db.Pool.QueryRow(ctx(), `SELECT expire_time FROM credit_grants WHERE credit_grant_id = $1`, grant).Scan(&gotExpire); err != nil {
+		t.Fatal(err)
+	}
+	if !gotExpire.Equal(expire) {
+		t.Fatalf("grant expiry %v, want %v", gotExpire, expire)
+	}
+	if notices, marked := f.expiryNoticeState(grant); notices != 1 || !marked {
+		t.Fatalf("got %d notices and marked=%v, want 1 notice and marked=true", notices, marked)
+	}
+}
+
+// TestCreditExpiryNoticeStaysAbandonedWithoutUsableCredit checks that a
+// reversal that only repays debt, or that comes after the grant expired,
+// sends no reminder.
+func TestCreditExpiryNoticeStaysAbandonedWithoutUsableCredit(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		spent   int64
+		restore int64
+		after   time.Duration
+	}{
+		{name: "debt repayment only", spent: 15 * usd, restore: 4 * usd, after: time.Hour},
+		{name: "after the expiry", spent: 10 * usd, restore: 4 * usd, after: 7 * 24 * time.Hour},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, acct, grant, id, _ := abandonedExpiryNotice(t, tc.spent)
+			f.clock.Advance(tc.after)
+			f.restoreGrantCredit(acct, grant, tc.restore)
+			if err := f.s.DeliverNotifications(ctx()); err != nil {
+				t.Fatal(err)
+			}
+			if st := f.noticeState(id); !st.Abandoned || st.Sent || len(st.Recipients) != 0 || len(f.expiryEmails()) != 0 {
+				t.Fatalf("state %+v, %d sends; want an abandoned notice and no email", st, len(f.expiryEmails()))
+			}
+		})
+	}
+}
+
+// TestCreditExpiryNoticeDeliveredToSomeRecipientsIsNotResumed checks that a
+// notice that already reached a recipient stays final after a reversal.
+func TestCreditExpiryNoticeDeliveredToSomeRecipientsIsNotResumed(t *testing.T) {
+	t.Parallel()
+	f, acct, grant, id, _ := abandonedExpiryNotice(t, 10*usd)
+	first, _ := f.resendRecipients(acct)
+	f.execResendSQL(`INSERT INTO billing_notification_deliveries (notification_id, user_id, send_time) VALUES ($1, $2, $3)`,
+		id, first, f.clock.Now())
+	f.restoreGrantCredit(acct, grant, 4*usd)
+	if err := f.s.DeliverNotifications(ctx()); err != nil {
+		t.Fatal(err)
+	}
+	if st := f.noticeState(id); !st.Abandoned || st.Sent || !slices.Equal(st.Recipients, []string{first}) || len(f.expiryEmails()) != 0 {
+		t.Fatalf("state %+v, %d sends; want an abandoned notice and no email", st, len(f.expiryEmails()))
 	}
 }

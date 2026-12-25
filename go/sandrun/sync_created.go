@@ -286,7 +286,10 @@ type createdPlan struct {
 //
 // A recorded path is dropped when the manifest tracks it (publication
 // happened) or when the guest no longer holds the recorded content. It is
-// recovered when the local tree does not select it. The incoming regular
+// recovered when the local tree does not select it. A recorded path that the
+// pending list also names as stale leaves the stale list unless the guest
+// content has a recorded digest, because the pending list alone is no proof
+// of ownership. The incoming regular
 // files that the manifest lacks become candidates; journalCreated adds those
 // that the guest also lacks to the record.
 //
@@ -371,6 +374,10 @@ func (c *Client) reconcileCreated(ctx context.Context, s *sandrunv1.DevSession, 
 	if err != nil {
 		return nil, err
 	}
+	// kept holds the retained paths that the sync must not remove although the
+	// pending list names them as stale: the guest holds content that the
+	// record does not own, or the sync cannot verify it.
+	kept := map[string]bool{}
 	for _, rel := range slices.Sorted(maps.Keys(retained)) {
 		got := results[rel]
 		f, isSelected := selected[rel]
@@ -404,6 +411,7 @@ func (c *Client) reconcileCreated(ctx context.Context, s *sandrunv1.DevSession, 
 			}
 			out.record[rel] = retained[rel]
 			out.unresolved[rel] = retained[rel]
+			kept[rel] = true
 		case got.state == inspectAbsent:
 			// The failed sync never created the file, or the guest removed it.
 			// If the local tree still selects it, apply creates it now.
@@ -412,7 +420,15 @@ func (c *Client) reconcileCreated(ctx context.Context, s *sandrunv1.DevSession, 
 			}
 		case got.state != inspectFile || !retained.owns(rel, got.digest):
 			// The guest holds content that the failed sync did not upload.
-			// The sync has no claim on it.
+			// The sync has no claim on it. The pending list is path-only
+			// evidence, so a stale pending path with a record must not
+			// override the digest mismatch: for example, a guest edit of a
+			// child below a directory that a failed sync created. A stale
+			// directory stays in the list: the guest removes it only when it
+			// is empty and reports the retained data otherwise.
+			if got.state == inspectFile {
+				kept[rel] = true
+			}
 		case isSelected:
 			// Apply overwrites the owned file with the current content.
 			out.record[rel] = retained[rel]
@@ -431,6 +447,18 @@ func (c *Client) reconcileCreated(ctx context.Context, s *sandrunv1.DevSession, 
 		}
 	}
 	sort.Strings(out.recovered)
+	if len(kept) > 0 && len(plan.stale) > 0 {
+		// A stale directory above a kept path is not empty, so the guest could
+		// neither remove nor prune it. Leave it with the kept data.
+		keep := make(map[string]bool, len(kept))
+		for rel := range kept {
+			keep[key(rel)] = true
+			for dir := pathDir(rel); dir != ""; dir = pathDir(dir) {
+				keep[key(dir)] = true
+			}
+		}
+		plan.stale = slices.DeleteFunc(plan.stale, func(rel string) bool { return keep[key(rel)] })
+	}
 	out.recordReplacedAliases(key, results)
 	return out, nil
 }

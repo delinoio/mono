@@ -23,11 +23,14 @@ class UnacceptedStreamEnd extends OwnSandError {
 }
 
 /**
- * Reads a guest file in chunks. It generates the `read_id` and salt right
- * before the first call, continues every interrupted or rotated stream from
- * the next undelivered offset with the same `read_id`, and never delivers a
- * byte twice. A `read_id` that expired and a path that does not exist are
- * visible `not_found` errors with their own messages.
+ * Reads a guest file in chunks. It generates the `read_id` and salt after
+ * transport selection succeeds, right before the first request is sent: the
+ * agent admits an operation ID only while its UUID v7 timestamp is less than
+ * 15 minutes old, and peer setup can take longer. Once a request is sent, it
+ * continues every interrupted or rotated stream from the next undelivered
+ * offset with the same `read_id`, and never delivers a byte twice. A `read_id`
+ * that expired and a path that does not exist are visible `not_found` errors
+ * with their own messages.
  */
 export async function* runReadFile(
   ctx: OperationContext,
@@ -36,8 +39,13 @@ export async function* runReadFile(
   startOffset: bigint,
   signal: AbortSignal | undefined,
 ): AsyncGenerator<Uint8Array, bigint> {
-  const readId = ctx.ids.next();
-  const salt = newBindingSalt();
+  let next = startOffset;
+  // The identity of the read. It is minted again after each transport
+  // selection until the first request is sent, and it never changes after.
+  let readId = "";
+  let salt = newBindingSalt();
+  let grants: GrantKeeper | undefined;
+  let requestSent = false;
   const base = (): ReadFileRequest =>
     create(ReadFileRequestSchema, {
       organizationId: ctx.organizationId,
@@ -47,18 +55,25 @@ export async function* runReadFile(
       bindingSalt: salt,
       offset: next,
     });
-  let next = startOffset;
-  const grants = new GrantKeeper(
-    ctx,
-    RelayOperationKind.READ_FILE,
-    readId,
-    requestDigest(readFileBinding(base())),
-  );
+  const mintIdentity = (): GrantKeeper => {
+    readId = ctx.ids.next();
+    salt = newBindingSalt();
+    return new GrantKeeper(
+      ctx,
+      RelayOperationKind.READ_FILE,
+      readId,
+      requestDigest(readFileBinding(base())),
+    );
+  };
   const window = new RecoveryWindow(ctx.clock);
 
   for (;;) {
     signal?.throwIfAborted();
     const session = await selector.select(signal);
+    // Peer setup can outlast the agent's 15-minute admission window for an
+    // operation ID, so a read that has sent no request takes a fresh identity
+    // now that the transport is ready.
+    if (grants === undefined || !requestSent) grants = mintIdentity();
     const onRelay = session === undefined;
     const peerClose = onRelay ? undefined : selector.peerCloseSignal;
     const attemptSignal = onRelay ? signal : selector.peerAttemptSignal(signal);
@@ -76,6 +91,7 @@ export async function* runReadFile(
       );
       const relay = ctx.relayFor(grant.origin);
       grants.streamStarted();
+      requestSent = true;
       const request = base();
       events = (async function* () {
         for await (const response of watchedRelayStream(
@@ -95,6 +111,7 @@ export async function* runReadFile(
         }
       })();
     } else {
+      requestSent = true;
       events = session.readFile(base(), attemptSignal);
     }
 

@@ -18,7 +18,14 @@
     "noUnusedLocals": true,
     "noUnusedParameters": true
   },
-  "include": ["docs", "theme", "e2e", "rspress.config.ts", "e2e.config.ts"],
+  "include": [
+    "docs",
+    "theme",
+    "e2e",
+    "guide-sidebar.ts",
+    "rspress.config.ts",
+    "e2e.config.ts"
+  ],
   "mdx": {
     "checkMdx": true
   }

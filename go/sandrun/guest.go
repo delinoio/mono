@@ -99,6 +99,18 @@ const pruneDoneLine = "SANDRUN-PRUNE-DONE"
 // a line break.
 const deleteSkippedPrefix = "SANDRUN-DELETE-SKIPPED "
 
+// downloadArchiveExclude is the tar exclusion pattern of the probe command.
+// It matches the name of the temporary guest archive of a download,
+// `<workspace name>.sandrun-download-<uuid>.tar`, at any depth, so that a
+// download of the workspace parent or a higher directory does not pack the
+// archive of a download that still reads it. The pattern spells out the
+// shape of a UUID, so that an ordinary file does not match it. It uses only
+// the `*` and `?` wildcards that GNU tar and bsdtar (macOS and the tar.exe of
+// Windows) share. It does not contain a quote, so that the POSIX and
+// PowerShell scripts embed it in single quotes. Keep it in line with the
+// name that download.go gives the archive.
+const downloadArchiveExclude = "*.sandrun-download-????????-????-????-????-????????????.tar"
+
 // posixLinked is the sh function linked of the POSIX scripts. It succeeds when
 // a parent of a workspace-relative path is a symbolic link, so that the path
 // can name an entry outside the workspace. Its variable must not be a name
@@ -243,7 +255,7 @@ if [ -n "$SANDRUN_SYNC_LOCK" ]; then rm -rf "$SANDRUN_SYNC_LOCK" || status=$((st
 exit "$status"`,
 	opProbe: `p="$SANDRUN_DOWNLOAD_PATH"
 if [ -d "$p" ]; then
-  tar -c -f "$SANDRUN_DOWNLOAD_ARCHIVE" -C "$p" . || exit 1
+  tar -c -f "$SANDRUN_DOWNLOAD_ARCHIVE" --exclude '` + downloadArchiveExclude + `' -C "$p" . || exit 1
   kind=dir
   p="$SANDRUN_DOWNLOAD_ARCHIVE"
 elif [ -f "$p" ]; then
@@ -642,7 +654,7 @@ exit $status`,
 $ProgressPreference = 'SilentlyContinue'
 $p = $env:SANDRUN_DOWNLOAD_PATH
 if (Test-Path -LiteralPath $p -PathType Container) {
-  & "$env:SystemRoot\System32\tar.exe" -c -f $env:SANDRUN_DOWNLOAD_ARCHIVE -C $p .
+  & "$env:SystemRoot\System32\tar.exe" -c -f $env:SANDRUN_DOWNLOAD_ARCHIVE --exclude '` + downloadArchiveExclude + `' -C $p .
   if ($LASTEXITCODE -ne 0) { exit 1 }
   [Console]::Out.WriteLine('dir ' + (Get-Item -LiteralPath $env:SANDRUN_DOWNLOAD_ARCHIVE -Force).Length)
 } elseif (Test-Path -LiteralPath $p -PathType Leaf) {

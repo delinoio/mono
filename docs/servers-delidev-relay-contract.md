@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns two components of [`delidev`](project-delidev.md): `delidev-relay`, the relay source in `oss/delidev/`, and `delidev-api`, the planned server in `servers/delidev-api/` that Delino hosts. `delidev-api` will run the relay and has no other feature now. The relay is implemented, and people can [host it](../oss/delidev/packaging/README.md) from source. No release of it exists yet. The relay changes an event from a service into a notification on the user's devices. It starts every notification of the [service connections](apps-delidev-services-contract.md) and supports every service ID of the [project index](project-delidev.md#service-connections).
+This contract owns two components of [`delidev`](project-delidev.md): `delidev-relay`, the relay source in `oss/delidev/`, and `delidev-api`, the server in `servers/delidev-api/` that Delino hosts. `delidev-api` runs the relay and has no other feature now. It is not deployed yet. The relay is implemented, and people can [host it](../oss/delidev/packaging/README.md) from source. No release of it exists yet. The relay changes an event from a service into a notification on the user's devices. It starts every notification of the [service connections](apps-delidev-services-contract.md) and supports every service ID of the [project index](project-delidev.md#service-connections).
 
 ## Runtime and Language
 
@@ -67,7 +67,8 @@ Only callers that cannot use Connect RPC use plain HTTP:
 - The relay never registers itself with a service, because it has no credential of the service. The [service connections contract](apps-delidev-services-contract.md#notifications) owns the registration rules.
 - For Grafana, use the Alert notifications API, because the older contact point endpoints are deprecated. The app does not write the notification policies, because a write replaces the policies of the user.
 - Supabase gives platform webhooks only to organizations on its early access list and answers other organizations with the error code `access_disabled`. Remove the check requests for `supabase` when Supabase gives the webhooks to every organization.
-- Firebase sends alerts only to its console, email and functions. `oss/delidev/` contains the source of the function and defines the body that it sends. The function forwards Crashlytics, Performance Monitoring and App Distribution alerts.
+- Firebase sends alerts only to its console, email and functions. `oss/delidev/firebase/` contains the source of the function and defines the body that it sends. The function forwards Crashlytics, Performance Monitoring and App Distribution alerts.
+- The body for `firebase` is a JSON object with `version` (1), `id` (the ID of the Firebase event), `alertType` (the Firebase alert type), `title` and the optional `appId` and `resourceId`. The function sends no name, email address, device identifier or feedback text of a tester. It keeps the endpoint URL in Secret Manager and accepts only an HTTPS URL. Cloud Functions repeats an alert after a network failure, HTTP 429 or a 5XX response, and the function drops an alert that is older than one hour.
 - The relay reads three Sentry formats: service hooks, the webhooks integration of a project and an internal integration. A Sentry service hook for `event.created` sends a webhook for each event of an issue, so the app does not select it.
 - The relay reads only the fields that an event needs and ignores unknown fields. It rejects a body in another format with HTTP 400. A type that it does not know becomes an event with a general event type.
 - The Search Console API has no push and does not contain the issue messages that Search Console sends by email. The app reports new sitemap errors and warnings.
@@ -121,19 +122,33 @@ iOS shows the title of an event as the notification. The app reads the other val
 - An unknown or deleted endpoint returns the same HTTP 404 response.
 - Push platform keys are secrets and follow the [environment contract](repository-environment-contract.md). The command reads them from the variables in the [relay guide](../oss/delidev/README.md#send-pushes). A relay without the keys of a platform drops the pushes for that platform. A self-hosted relay needs its own platform keys and an app build signed for them, because the push platforms bind keys to an app.
 
+## Hosted server
+
+`delidev-api` runs one container on the shared VPS behind Caddy.
+
+- Its production settings are in the Infisical folder `/servers/delidev-api`. `DATABASE_URL` is required. `APNS_KEY`, `APNS_KEY_ID`, `APNS_TEAM_ID`, `APNS_TOPIC` and `APNS_ENVIRONMENT` configure iOS pushes, and `FCM_SERVICE_ACCOUNT` configures Android pushes. `LOG_LEVEL` is optional. The deployment sets `ADDR`. The [standard server settings](repository-defaults.md) turn on OTLP export, error reports and profiles.
+- `TRUSTED_PROXIES` is not a setting of this server. It trusts only peers in private networks, because Caddy reaches the container on a Docker network and the container publishes no port.
+- The registration limit counts the caller. Caddy trusts no proxy, so the last `X-Forwarded-For` entry is the peer of Caddy. When this peer is in the [Cloudflare networks](https://www.cloudflare.com/ips/), the server uses `CF-Connecting-IP`, which Cloudflare sets. It ignores this header from every other peer, because a caller could forge it. The DNS record can therefore be proxied or DNS-only.
+- `servers/delidev-api/cmd/delidev-api/address.go` contains the Cloudflare networks. Update it when Cloudflare changes the list. Callers behind a missing network share one limit.
+- Before the first deployment, create the PlanetScale database, the Infisical folder, the push keys and the DNS record of `delidev.api.delino.io`. Do not select `@servers/delidev-api` in a changeset before this setup is complete, because the failed deployment would stop the whole `deploy.yml` run.
+
 ## Logging
 
-Use `log/slog`. Log the device ID, endpoint ID, event ID, service ID, result and duration, and the error code of a push platform. Never log credentials, endpoint URLs, push tokens, event bodies or titles. The HTTP access log replaces the endpoint secret in the path with a fixed value.
+Use `log/slog`. Log the device ID, endpoint ID, event ID, service ID, result and duration, and the error code of a push platform. Never log credentials, endpoint URLs, push tokens, event bodies or titles. The hosted server sends the log records to the OpenTelemetry SDK through the shared telemetry package. The HTTP access log replaces the endpoint secret in the path with a fixed value.
 
 ## Build and Test
 
 - Tests cover each event source, authorization between devices, shared endpoints, duplicates, limits, expired push tokens, stream reconnection, check schedules and log redaction, with local fixtures for both push platforms.
 - Run the tests with `go test -race -count=1 ./oss/delidev/...`. `DELIDEV_RELAY_TEST_DATABASE_URL` is the URL of a disposable PostgreSQL server where the tests can create databases. Without it, the database tests are skipped.
+- Run the tests of the hosted server with `go test -race -count=1 ./servers/delidev-api/...` and the same variable.
+- `pnpm --filter @servers/delidev-api dev` runs the hosted server at `http://127.0.0.1:18900`. It skips the start when `DATABASE_URL` is missing.
 - `oss/delidev/packaging/Dockerfile` builds the container image of a self-hosted relay from the repository root. The image runs the static command as a user without privileges and carries the license, the notice, `GO-LICENSE` and `THIRD-PARTY-LICENSES.txt` in `/usr/share/licenses/delidev-relay/`. Run `oss/delidev/packaging/check-image.sh` after a change to the packaging. It needs Docker with Compose, and CI does not run it. No workflow publishes the image.
+- The tests of `@delino/delidev-firebase` compare its body with the fixture that the relay tests read. Run them with `pnpm --filter @delino/delidev-firebase test`.
 - Run `pnpm check:changed` before each commit.
 
 ## Dependencies and Integrations
 
+- The hosted server imports the relay from `oss/delidev/`. The relay never imports `servers/`.
 - The hosted deployment follows the [deployment workflow](repository-workflow-contract.md#deployment-workflow).
 - The relay does not call or import another Delino service.
 

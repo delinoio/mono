@@ -1,8 +1,6 @@
 {
   "description": "Delino のドキュメント",
   "nav.guide": "ガイド",
-  "sidebar.introduction": "はじめに",
-  "sidebar.gettingStarted": "使い始める",
   "nav.menuLabel": "ナビゲーションメニュー",
   "search.clearLabel": "検索語を消去",
   "llms.hintText": "AI エージェント向け: ドキュメント全体のインデックス: {{llmsTxtUrl}}, ドキュメント全体のバンドル: {{llmsFullTxtUrl}}.",
@@ -41,5 +39,5 @@
   "theme.promptCopiedText": "コピーしました",
   "theme.promptExpandText": "展開",
   "theme.promptCollapseText": "折りたたむ",
-  "sidebar.accountsBilling": "アカウントと請求"
+  "sidebar.overview": "概要"
 }

@@ -1,8 +1,6 @@
 {
   "description": "Documentación de Delino",
   "nav.guide": "Guía",
-  "sidebar.introduction": "Introducción",
-  "sidebar.gettingStarted": "Primeros pasos",
   "nav.menuLabel": "Menú de navegación",
   "search.clearLabel": "Borrar búsqueda",
   "llms.hintText": "Para agentes de IA: el índice completo de la documentación está disponible en {{llmsTxtUrl}}, y el paquete completo de la documentación está disponible en {{llmsFullTxtUrl}}.",
@@ -41,5 +39,5 @@
   "theme.promptCopiedText": "Copiado",
   "theme.promptExpandText": "Expandir",
   "theme.promptCollapseText": "Contraer",
-  "sidebar.accountsBilling": "Cuentas y facturación"
+  "sidebar.overview": "Descripción general"
 }

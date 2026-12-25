@@ -8,7 +8,11 @@ use std::{
 };
 
 use tracing_subscriber::{
-    EnvFilter, filter::LevelFilter, fmt::MakeWriter, layer::SubscriberExt, util::SubscriberInitExt,
+    EnvFilter,
+    filter::{LevelFilter, filter_fn},
+    fmt::MakeWriter,
+    layer::SubscriberExt,
+    util::SubscriberInitExt,
 };
 
 /// Environment variable that holds the `tracing` filter directives.
@@ -57,6 +61,25 @@ const MAX_LOG_FILE_BYTES: u64 = 1024 * 1024;
 /// opened and writes are never size-checked, so a file can exceed
 /// `MAX_LOG_FILE_BYTES` and the files have no total size bound.
 const ROTATED_LOG_FILES: u32 = 2;
+
+/// Crates whose events can contain request URLs, headers or host names.
+const NETWORK_TARGETS: [&str; 7] = [
+    "h2",
+    "hyper",
+    "hyper_util",
+    "reqwest",
+    "rustls",
+    "rustls_platform_verifier",
+    "tower",
+];
+
+/// Drops the events of the network crates. The privacy rules of the service
+/// connections apply with every value of `DELIDEV_LOG`, so this check is
+/// separate from the filter that the user controls.
+fn is_loggable(target: &str) -> bool {
+    let crate_name = target.split("::").next().unwrap_or(target);
+    !NETWORK_TARGETS.contains(&crate_name)
+}
 
 /// Where the file sink writes, derived from `%LOCALAPPDATA%`.
 ///
@@ -346,6 +369,7 @@ pub fn init() {
     // harmless: the earlier subscriber keeps receiving the events.
     let _ = tracing_subscriber::registry()
         .with(filter)
+        .with(filter_fn(|metadata| is_loggable(metadata.target())))
         .with(
             tracing_subscriber::fmt::layer()
                 .with_ansi(ansi)
@@ -365,6 +389,15 @@ mod tests {
 
     fn level_hint(value: Option<&str>) -> Option<LevelFilter> {
         log_filter(value).max_level_hint()
+    }
+
+    #[test]
+    fn network_crates_never_log() {
+        assert!(is_loggable("delidev_lib::operation"));
+        assert!(is_loggable("tauri::app"));
+        assert!(!is_loggable("hyper_util::client::legacy::connect::http"));
+        assert!(!is_loggable("reqwest::connect"));
+        assert!(!is_loggable("h2"));
     }
 
     #[test]

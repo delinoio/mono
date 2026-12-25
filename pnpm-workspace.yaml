@@ -17,6 +17,7 @@ packages:
   - oss/gateway/proto
   - oss/byoa/tauri
   - oss/byoa/react
+  - oss/delidev/firebase
 
 patchedDependencies:
   "@logto/browser@3.1.2": patches/@logto__browser@3.1.2.patch

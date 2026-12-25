@@ -1,101 +1,69 @@
 # OwnSand
 
-OwnSand 将您团队拥有的设备变成私有沙箱云。人员和程序可以在这些设备上创建、使用和删除隔离的沙箱。
+OwnSand 将团队自有的设备组成一个私有沙箱云。用户和程序可以在这些设备上创建、使用和删除相互隔离的沙箱。
+
+## 适用对象
+
+如果你需要在自有硬件上运行短期使用且相互隔离的虚拟机，可以使用 OwnSand。典型用途包括搭建测试环境、运行编程智能体，以及执行包含不受信任代码的任务。[SandRun](/zh-Hans/guide/sandrun) 使用 OwnSand 运行 GitHub Actions 任务和智能体会话。
+
+OwnSand 不提供计算机。你必须先添加至少一台 Linux、macOS 或 Windows 设备，才能创建沙箱。
 
 ## OwnSand 的工作原理
 
-- **设备**是运行 OwnSand 设备代理的计算机。它属于一个组织。
-- **沙箱**是一台设备上的虚拟机。在结束之前，它始终留在该设备上。
-- 每个沙箱都有空闲时间限制和最长 7 天的最大生存时间。达到其中任何一个限制时，OwnSand 会删除该沙箱。
-- **快照**保存沙箱的状态。**模板**为快照命名，以便您从中创建沙箱。
+- **组织**包含设备、沙箱、成员和 API 密钥。不同组织之间不共享任何内容。
+- **设备**是运行 OwnSand 设备代理的计算机。每台设备仅属于一个组织。
+- **控制平面**是由 Delino 托管的服务。它为每个沙箱选择设备并检查访问权限，但不运行沙箱。
+- **基础镜像**是新沙箱启动时使用的磁盘镜像。它由你构建，并保存在设备上。
+- **沙箱**是在一台设备上运行的虚拟机。在沙箱结束之前，它始终位于该设备上。
+- **快照**保存沙箱的磁盘内容。**模板**为快照命名，方便你基于该快照创建沙箱。
+
+你可以通过[控制台](https://ownsand.delino.io)、`ownsand` 命令行工具或 Go SDK 使用 OwnSand。控制台不支持在沙箱中运行命令或查看文件。请使用命令行工具或 SDK 执行这些操作。
+
+## 沙箱的生命周期
+
+创建沙箱时，你可以设置其时间限制。**空闲 TTL** 规定沙箱在无人使用多长时间后结束。**最大 TTL** 规定沙箱在固定时间结束，最晚为创建后 7 天。达到任一时间限制时，OwnSand 会删除沙箱及其磁盘。最大 TTL 为可选项。如果未设置最大 TTL，沙箱可以一直运行，直到你将其删除或空闲 TTL 到期。
 
 ## 支持的设备
 
-| 设备    | 沙箱           | 要求                                                                   |
-| ------- | -------------- | ---------------------------------------------------------------------- |
-| Linux   | Linux          | `amd64` 或 `arm64`，并可访问 `/dev/kvm`                                |
-| macOS   | Linux、macOS   | Apple 芯片                                                             |
-| Windows | Linux、Windows | 已启用 Hyper-V 的 Windows Server，或 Windows 11 专业版、企业版或教育版 |
+| 设备    | 沙箱           | 要求                                                                  |
+| ------- | -------------- | --------------------------------------------------------------------- |
+| Linux   | Linux          | `amd64` 或 `arm64` 架构，且可访问 `/dev/kvm`                          |
+| macOS   | Linux、macOS   | 搭载 Apple 芯片，运行 macOS 15 或更高版本                             |
+| Windows | Linux、Windows | Windows Server 或 Windows 11 专业版、企业版或教育版，且已启用 Hyper-V |
 
-- 沙箱的处理器架构与其设备相同。
-- 一台 Mac 最多同时运行两个 macOS 沙箱。
-- 在此版本中，Windows 沙箱无法访问网络。
+- 沙箱的处理器架构与其所在设备相同。OwnSand 不模拟其他架构。
+- 每台 Mac 最多可同时运行两个 macOS 沙箱。
+- Windows 沙箱需要 x64 设备。当前版本的 Windows 沙箱无法访问网络。
 
-## 设置组织
+## 当前版本的限制
 
-1. 登录 [OwnSand 控制台](https://ownsand.delino.io)并创建组织。
-2. 准备一个具有有效订阅和额度的[账单账户](/zh-Hans/guide/accounts-billing)。
-3. 在控制台中，打开**设置**，然后打开**计费与用量**。关联账单账户。只有组织所有者可以关联。
+- Delino 不提供基础镜像。你需要自行构建。
+- 沙箱不接受任何来自网络的连接。你只能通过命令和文件使用沙箱。
+- 命令不接收标准输入，因此无法运行交互式程序。
+- 停止或重启设备代理会导致设备上的所有沙箱结束，包括已暂停的沙箱。
+- 沙箱不会迁移到其他设备。
+- TypeScript SDK 尚未发布。
 
-## 添加 Linux 设备
+## 设置 OwnSand
 
-1. 安装 [Firecracker](https://github.com/firecracker-microvm/firecracker/releases) `v1.17.0`，并确保 `firecracker`、`ip` 和 `nft` 位于系统 `PATH` 中。
-2. 下载适用于您的架构的[设备代理](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)并安装：
+- [快速入门](/zh-Hans/guide/ownsand/quickstart)：使用 Linux 设备，从空白账号开始，直至在沙箱中运行命令。
+- [Linux 设备](/zh-Hans/guide/ownsand/linux-devices)、[macOS 设备](/zh-Hans/guide/ownsand/macos-devices)和 [Windows 设备](/zh-Hans/guide/ownsand/windows-devices)：系统要求和安装方法。
+- [基础镜像](/zh-Hans/guide/ownsand/base-images)：各类镜像包含的内容，以及如何构建或替换镜像。
+- [更大的 Linux 镜像](/zh-Hans/guide/ownsand/larger-linux-image)：使用带有软件包管理器的 Linux 发行版。
+- [管理设备](/zh-Hans/guide/ownsand/manage-devices)：设置限制、排空设备、更新和移除设备。
 
-   ```sh
-   sudo install -m 0755 ownsand-agent-linux-amd64 /usr/local/bin/ownsand-agent
-   ```
+## 使用沙箱
 
-3. 构建 Linux 基础镜像。构建需要 Git、Go 和 Docker。对于 `arm64` 设备，请在构建命令中使用 `arm64`。
+- [沙箱](/zh-Hans/guide/ownsand/sandboxes)：创建选项、状态、时间限制、暂停和恢复。
+- [命令和文件](/zh-Hans/guide/ownsand/commands-and-files)：运行命令和复制文件。
+- [快照和模板](/zh-Hans/guide/ownsand/snapshots-and-templates)：保存已配置好的沙箱，并基于它启动新沙箱。
+- [网络](/zh-Hans/guide/ownsand/networking)：网络模式、连接和防火墙规则。
 
-   ```sh
-   git clone https://github.com/delinoio/mono.git
-   cd mono
-   cmds/ownsand-agent/images/linux/build-image.sh amd64 "$HOME/ownsand-image"
-   ```
+## 管理和参考
 
-4. 在控制台中，打开**注册令牌**并选择**创建令牌**。一个令牌可添加一台设备，并在 24 小时内过期。
-5. 注册设备。当命令等待输入时，粘贴令牌，然后按 Enter 键。
+- [组织和访问权限](/zh-Hans/guide/ownsand/organizations)：成员、角色和 API 密钥。
+- [命令行工具](/zh-Hans/guide/ownsand/cli)、[设备代理](/zh-Hans/guide/ownsand/agent)和 [Go SDK](/zh-Hans/guide/ownsand/go-sdk)。
+- [安全和数据](/zh-Hans/guide/ownsand/security)：各类数据的存储位置，以及如何替换凭据。
+- [故障排查](/zh-Hans/guide/ownsand/troubleshooting)：提示信息、原因和解决方法。
 
-   ```sh
-   sudo ownsand-agent enroll
-   ```
-
-6. 安装基础镜像并启动服务：
-
-   ```sh
-   sudo install -d -m 0700 /var/lib/ownsand-agent/images/linux
-   sudo install -m 0600 "$HOME/ownsand-image/vmlinux" "$HOME/ownsand-image/rootfs.ext4" /var/lib/ownsand-agent/images/linux/
-   sudo ownsand-agent service install
-   sudo systemctl daemon-reload
-   sudo systemctl enable --now ownsand-agent
-   ```
-
-7. 在控制台中，打开**设备**，选择该设备并设置其限额。在管理员设置限额之前，新设备不会运行任何沙箱。
-
-要检查设备，请运行 `sudo ownsand-agent status`。
-
-第 3 步构建的 Linux 基础镜像仅包含一个 shell 和 BusyBox 的基本命令。它没有 Bash、软件包管理器或共享库。要运行其他软件，请将 `rootfs.ext4` 替换为某个 Linux 发行版的 ext4 镜像，并在其中将 `ownsand-guest` 辅助程序作为 `/sbin/init`。Delino 不提供此类镜像。
-
-在 macOS 和 Windows 上，您还需要在设备上使用 `ownsand-agent image build` 构建 macOS 或 Windows 基础镜像。您的组织负责遵守这些操作系统的许可条款。
-
-## 创建沙箱
-
-您可以在控制台中创建沙箱。要使用 [OwnSand CLI](https://github.com/delinoio/mono/releases?q=ownsand-cli&expanded=true)，请先在控制台的 **API 密钥**中创建密钥。然后将密钥提供给 CLI：
-
-```bash
-read -rs -p 'API key: ' OWNSAND_API_KEY
-export OWNSAND_API_KEY
-export OWNSAND_ORG=<organization-id>
-```
-
-创建沙箱。内存单位为 MiB，磁盘单位为 GiB。
-
-```sh
-ownsand sandbox create --image linux --vcpu 2 --memory 2048 --disk 10 --idle-ttl 30m --max-ttl 8h
-```
-
-使用输出中的沙箱 ID 复制文件、运行命令并删除沙箱：
-
-```sh
-ownsand file write <sandbox-id> /tmp/notes.txt --from notes.txt
-ownsand sandbox exec <sandbox-id> -- cat /tmp/notes.txt
-ownsand sandbox delete <sandbox-id>
-```
-
-默认情况下，沙箱可以连接互联网，但不能连接设备本身或其本地网络。要禁止所有网络访问，请添加 `--network none`。
-
-## 后续步骤
-
-- [账户与计费](/zh-Hans/guide/accounts-billing)列出了 OwnSand 的价格。
-- [SandRun](/zh-Hans/guide/sandrun) 可在相同的设备上运行 CI 作业和编码智能体。
+[账号和计费](/zh-Hans/guide/accounts-billing)列出了 OwnSand 的价格。

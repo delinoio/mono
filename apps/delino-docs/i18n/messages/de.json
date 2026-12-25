@@ -1,8 +1,6 @@
 {
   "description": "Delino-Dokumentation",
   "nav.guide": "Leitfaden",
-  "sidebar.introduction": "Einführung",
-  "sidebar.gettingStarted": "Erste Schritte",
   "nav.menuLabel": "Navigationsmenü",
   "search.clearLabel": "Suche leeren",
   "llms.hintText": "Für KI-Agenten: Der vollständige Dokumentationsindex ist unter {{llmsTxtUrl}} verfügbar, das vollständige Dokumentationspaket unter {{llmsFullTxtUrl}}.",
@@ -41,5 +39,5 @@
   "theme.promptCopiedText": "Kopiert",
   "theme.promptExpandText": "Aufklappen",
   "theme.promptCollapseText": "Zuklappen",
-  "sidebar.accountsBilling": "Konten und Abrechnung"
+  "sidebar.overview": "Übersicht"
 }

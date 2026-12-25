@@ -172,7 +172,8 @@ func (e *readLimitError) Error() string {
 // the same read_id, because the guest serves every call of a read_id from
 // one snapshot of the file: a new read_id would join the start of one
 // version of the file to the rest of a later version. progress receives the
-// bytes read so far.
+// bytes received so far. A chunk whose local write fails while the transfer
+// is live counts as received; a chunk that exceeds limit does not.
 func (c *Client) readGuestFile(ctx context.Context, s *sandrunv1.DevSession, path string, limit int64, w io.Writer, progress func(int64)) (int64, error) {
 	var offset int64
 	bo := backoff{min: c.timing.backoffMin, max: c.timing.backoffMax}
@@ -236,6 +237,14 @@ func (c *Client) readGuestFile(ctx context.Context, s *sandrunv1.DevSession, pat
 					// error; report the context error in that case.
 					if ctxErr := idle.check(false); ctxErr != nil {
 						return offset, ctxErr
+					}
+					// The chunk passed validation and the read limit, and the
+					// transfer is live, so the SDK received it even though the
+					// local write failed. Count it in the progress, as
+					// TransferProgress documents, but leave the returned offset
+					// at the last byte that the writer confirmed.
+					if progress != nil {
+						progress(offset + int64(len(data)))
 					}
 					return offset, err
 				}

@@ -1,5 +1,13 @@
 # @apps/sandcrew
 
+## 0.1.2
+
+### Patch Changes
+
+- Updated dependencies [340de9e]
+- Updated dependencies [a1e9348]
+  - delino-i18n@0.1.3
+
 ## 0.1.1
 
 ### Patch Changes

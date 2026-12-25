@@ -312,6 +312,79 @@ describe("Guide sidebar keyboard navigation", () => {
     await expect(browser.locator(openSidebar)).not.toBeVisible();
   });
 
+  for (const width of [375, 768]) {
+    test(`keeps search and the drawer open on a composing Escape at ${width}px`, async ({
+      app,
+      browser,
+      screen,
+    }) => {
+      await browser.setViewport({ width, height: 800 });
+      await app.open("/guide/introduction");
+      await browser.locator(".rp-sidebar-menu__left").click();
+      await expect(browser.locator(openSidebar)).toBeVisible();
+      await browser.keyboard.press("ControlOrMeta+k");
+      const dialog = screen.getByRole("dialog", "Search", { exact: true });
+      const search = screen.getByRole("combobox", "Search", { exact: true });
+      await expect(search).toBeFocused();
+      await search.fill("hardware");
+      await expect(
+        browser.locator(".rp-suggest-item--current a"),
+      ).toBeVisible();
+
+      // Dispatch each composing Escape on the input, then a native dialog
+      // cancel event in the same task, as a browser does after an Escape
+      // keydown. The keydown bubbles on to the window listener of the drawer.
+      const outcome = await browser.evaluate(() => {
+        const input = document.querySelector<HTMLInputElement>("dialog input");
+        const modal = document.querySelector<HTMLDialogElement>("dialog");
+        if (!input || !modal) throw new Error("Missing search dialog");
+        const results: Record<string, string> = {};
+        for (const [name, init] of [
+          ["isComposing", { isComposing: true }],
+          ["keyCode229", { keyCode: 229 }],
+        ] as const) {
+          const keydown = new KeyboardEvent("keydown", {
+            key: "Escape",
+            bubbles: true,
+            cancelable: true,
+            ...init,
+          });
+          input.dispatchEvent(keydown);
+          const cancel = new Event("cancel", { cancelable: true });
+          modal.dispatchEvent(cancel);
+          results[name] = JSON.stringify({
+            keydownPrevented: keydown.defaultPrevented,
+            cancelPrevented: cancel.defaultPrevented,
+            open: modal.open,
+            value: input.value,
+            focusInInput: document.activeElement === input,
+          });
+        }
+        return results;
+      });
+      const expected = JSON.stringify({
+        keydownPrevented: false,
+        cancelPrevented: true,
+        open: true,
+        value: "hardware",
+        focusInInput: true,
+      });
+      expect(outcome).toEqual({ isComposing: expected, keyCode229: expected });
+      await expect(dialog).toBeVisible();
+      await expect(search).toBeFocused();
+      await expect(browser.locator(openSidebar)).toBeVisible();
+
+      // Once composition ends, an ordinary Escape dismisses search only, and
+      // a second one dismisses the drawer.
+      await browser.keyboard.press("Escape");
+      await expect(dialog).not.toBeVisible();
+      await expect(browser.locator(openSidebar)).toBeVisible();
+
+      await browser.keyboard.press("Escape");
+      await expect(browser.locator(openSidebar)).not.toBeVisible();
+    });
+  }
+
   test("keeps wide sidebar links in keyboard order after resizing", async ({
     app,
     browser,

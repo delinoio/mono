@@ -989,32 +989,3 @@ func (fw *fakeWrite) stage(offset int64, data []byte) error {
 	fw.ranges = slices.Replace(fw.ranges, first, last, merged)
 	return nil
 }
-
-// SlowExec returns an ExecFunc that sends one stdout chunk every interval
-// until ctx ends, for stream rotation tests. Each call starts at the given
-// offset of a counter per exec ID.
-func SlowExec(interval time.Duration) ExecFunc {
-	return func(ctx context.Context, sandboxID string, p ownsand.ExecParams) (*ownsand.ExecResult, error) {
-		t := time.NewTicker(interval)
-		defer t.Stop()
-		var off int64
-		if p.OnEvent != nil {
-			if err := p.OnEvent(ownsand.ExecEvent{Kind: ownsand.ExecEventStarted, ExecID: p.ExecID}); err != nil {
-				return nil, err
-			}
-		}
-		for {
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-t.C:
-				if p.OnEvent != nil {
-					if err := p.OnEvent(ownsand.ExecEvent{Kind: ownsand.ExecEventStdout, ExecID: p.ExecID, Offset: off, Data: []byte("x")}); err != nil {
-						return nil, err
-					}
-				}
-				off++
-			}
-		}
-	}
-}

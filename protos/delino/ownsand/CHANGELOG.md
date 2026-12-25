@@ -1,5 +1,11 @@
 # @delino/ownsand-protos
 
+## 0.2.0
+
+### Minor Changes
+
+- 2a3f37f: Accept a sandbox create without `max_ttl`. The sandbox then has no maximum lifetime and ends only by a delete, its `idle_ttl`, a device removal, an organization deletion or a failure. `idle_ttl` stays required and is at most 7 days without `max_ttl`. The control plane places such a sandbox only on a device whose agent supports it. A sandbox without `max_ttl` can hold a pending agent update until it ends.
+
 ## 0.1.0
 
 ### Minor Changes
@@ -12,8 +18,9 @@
 
 - 44d03d9: Show the exact allocated vCPUs of a device, including totals above 2147483647, from the new 64-bit allocation field, and fall back to the 32-bit count when the server does not send it.
 - 75c3fbb: The OwnSand API adds the strict `ReplaceDeviceLimits` RPC. It replaces all four limits together, requires all four fields, and preserves an explicit zero for vCPU, memory, or disk.
-  
+
   The `ownsand device set-limits` command and the console's device settings use this RPC to save limits. The console reports missing limits before sending a request. The generated TypeScript bindings expose `ReplaceDeviceLimits` on `DeviceService`.
+
 - 07abef3: Keep an OwnSand billing unlink confirmation tied to the linked account selected when the dialog opens. The OwnSand protocol bindings add the optional expected billing account ID on the unlink request and the billing account ID on the owner view.
 - 142a930: Serve the relay host `ownsand-relay.api.delino.io` next to `ownsand.api.delino.io` from the same deployment. `AuthorizeRelay` returns the new `relay_origin` field from the `RELAY_ORIGIN` setting, so that callers send their relay streams to the relay host, which has no HTTP proxy. The default STUN URL is now `stun:ownsand-relay.api.delino.io:3478`.
 - c42fe18: Keep the billing pause mark while an automatic resume may still finish. Return a retryable error for a caller pause until the control plane receives and reconciles completion from the device.

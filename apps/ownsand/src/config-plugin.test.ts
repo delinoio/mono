@@ -96,4 +96,24 @@ describe("console configuration plugin", () => {
       );
     },
   );
+
+  test.each(["production", "development"])(
+    "rejects a malformed Logto scope in the %s mode and names the variable",
+    (mode) => {
+      const hook = environmentConfigHook(
+        pluginConsoleConfig({ PUBLIC_LOGTO_SCOPES: 'read "write"' }),
+      );
+      expect(() => hook({ mode })).toThrow("PUBLIC_LOGTO_SCOPES");
+    },
+  );
+
+  test.each(["production", "development"])(
+    "accepts valid Logto scopes in the %s mode",
+    (mode) => {
+      const hook = environmentConfigHook(
+        pluginConsoleConfig({ PUBLIC_LOGTO_SCOPES: "read:sandboxes openid" }),
+      );
+      expect(() => hook({ mode })).not.toThrow();
+    },
+  );
 });

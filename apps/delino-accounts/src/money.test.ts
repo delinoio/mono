@@ -118,6 +118,36 @@ describe("parseUsdCents", () => {
       error: AmountError.NotWholeCents,
     });
   });
+
+  test("gives amounts with more than six decimals the whole-cent error", () => {
+    expect(parseUsdCents("25.0000001")).toEqual({
+      ok: false,
+      error: AmountError.NotWholeCents,
+    });
+    expect(parseUsdCents("25.000001")).toEqual({
+      ok: false,
+      error: AmountError.NotWholeCents,
+    });
+    expect(parseUsdCents("25.000000")).toEqual({
+      ok: true,
+      micros: 25_000_000n,
+    });
+  });
+
+  test("keeps the other parse errors", () => {
+    expect(parseUsdCents("")).toEqual({ ok: false, error: AmountError.Empty });
+    expect(parseUsdCents("1e3")).toEqual({
+      ok: false,
+      error: AmountError.Invalid,
+    });
+  });
+
+  test("leaves the generic parser's precision error unchanged", () => {
+    expect(parseUsd("25.0000001")).toEqual({
+      ok: false,
+      error: AmountError.TooPrecise,
+    });
+  });
 });
 
 describe("toAmountInput", () => {

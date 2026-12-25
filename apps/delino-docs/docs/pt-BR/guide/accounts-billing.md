@@ -1,43 +1,64 @@
 # Contas e faturamento
 
-Você usa uma única conta Delino para todos os serviços hospedados do Delino. Você gerencia contas de faturamento, crédito e faturas no [Delino Accounts](https://accounts.delino.io).
+Você usa uma única conta Delino para todos os serviços hospedados da Delino. Você gerencia contas de faturamento, créditos e faturas no [Delino Accounts](https://accounts.delino.io). Atualmente, o OwnSand é o único serviço que cobra pelo uso.
 
-## Contas de faturamento
+## Conceitos
 
-Uma conta de faturamento guarda crédito pré-pago em dólares americanos. Ela pode pagar por mais de uma organização, e cada organização tem no máximo uma conta de faturamento.
+- Uma **conta Delino** identifica uma pessoa. Você a usa para entrar no Delino Accounts, no console do OwnSand e no console do SandRun.
+- Uma **organização** pertence a um serviço. Uma organização do OwnSand contém dispositivos e sandboxes. Uma organização do SandRun contém perfis de runners e integrações.
+- Uma **conta de faturamento** mantém créditos pré-pagos em dólares americanos e tem seus próprios membros. Ela paga pelo uso das organizações do OwnSand vinculadas a ela.
+- **Crédito** é o valor que você pagou antes do uso. O uso das organizações vinculadas reduz esse valor.
 
-- **Assinatura:** Os serviços precisam de uma assinatura ativa de $10 por mês. Cada pagamento adiciona até $10 de crédito.
-- **Recargas:** Você pode adicionar de $25 a $10,000 por vez. Também pode ativar a recarga automática.
-- **Validade:** O crédito expira 12 meses após a compra. O uso do OwnSand consome primeiro o crédito que expira antes.
-- **Impostos:** Os preços não incluem impostos. O Paddle processa os pagamentos e adiciona os impostos.
+Cada um desses três tipos de conta ou organização tem seus próprios membros e funções. Um membro de uma organização do OwnSand não pode ver a conta de faturamento da organização, a menos que você também o convide para a conta de faturamento.
 
-Um proprietário ou administrador da conta de faturamento pode convidar outras pessoas por e-mail.
+Uma conta de faturamento pode pagar pelo uso de mais de uma organização. Cada organização pode ter no máximo uma conta de faturamento.
 
-## Configurar o faturamento
+## O que é cobrado
 
-1. Entre no [Delino Accounts](https://accounts.delino.io) e selecione **Criar conta de faturamento**.
-2. Abra a conta de faturamento e inicie a assinatura.
-3. No [console do OwnSand](https://ownsand.delino.io), abra **Configurações** e depois **Faturamento e uso**. Vincule a conta de faturamento. Você precisa ser o proprietário da organização e proprietário ou administrador da conta de faturamento.
+| Produto                        | Cobrança da Delino                                                                                                                                |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| OwnSand                        | Tráfego de retransmissão, armazenamento de snapshots exportados e chamadas de API. Consulte [Preços e uso](/pt-BR/guide/accounts-billing/prices). |
+| SandRun                        | Nenhuma nesta versão. O OwnSand cobra os preços habituais pelos sandboxes e pelas chamadas de API do SandRun.                                     |
+| Delino Gateway, auto-hospedado | Nenhuma. Não precisa de uma conta de faturamento.                                                                                                 |
 
-## Preços do OwnSand
+A conta de faturamento exige uma assinatura de US$ 10 por mês. Cada pagamento adiciona até US$ 10 em créditos, de modo que você pode gastar o valor da assinatura com o uso dos serviços. Não há plano gratuito nem período de avaliação.
 
-| Uso                                                                                               | Preço                        |
-| ------------------------------------------------------------------------------------------------- | ---------------------------- |
-| Dados que o relay do Delino envia                                                                 | $0.09 por GiB                |
-| Armazenamento de snapshots exportados                                                             | $0.03 por GiB ao mês         |
-| Chamadas de API que iniciam um comando, leem ou gravam um arquivo, ou criam ou alteram um recurso | $4.50 por milhão de chamadas |
-| Chamadas de API que apenas obtêm ou listam recursos, como dispositivos e sandboxes                | $0.36 por milhão de chamadas |
+Os preços não incluem impostos. A Paddle é a responsável legal pelas vendas: processa os pagamentos, acrescenta os impostos e emite as faturas.
 
-O OwnSand não cobra por dispositivos, membros nem pelo tempo de execução dos sandboxes. Não há nível gratuito nem período de teste. Os dados que vão diretamente entre seu computador e um dispositivo não usam o relay.
+## Configurar o faturamento {#set-up-billing}
 
-O SandRun não cobra de você nesta versão. Um Delino Gateway auto-hospedado não precisa de uma conta de faturamento.
+Você precisa de uma conta Delino. Para vincular uma organização, você deve ser o proprietário da organização do OwnSand e proprietário ou administrador da conta de faturamento.
 
-## Quando o crédito acaba
+1. Entre no [Delino Accounts](https://accounts.delino.io) e abra **Faturamento**.
+2. Selecione **Criar conta de faturamento**, insira um nome e selecione **Criar**. A página da nova conta de faturamento será aberta. Você é o proprietário da conta.
+3. Em **Visão geral**, selecione **Iniciar assinatura**. Conclua o pagamento na página de pagamento da Paddle.
+4. Aguarde até que o status da assinatura seja **Ativa**. A página é atualizada quando a Paddle confirma o pagamento. Os créditos aparecem em **Saldo**, às vezes pouco depois da atualização do status.
+5. No [console do OwnSand](https://ownsand.delino.io), abra a organização, depois **Configurações** e, em seguida, **Faturamento e uso**.
+6. Selecione **Vincular uma conta de faturamento**, escolha a conta de faturamento e selecione **Vincular**.
 
-Uma organização precisa de uma conta de faturamento vinculada, uma assinatura ativa e um saldo acima de $0.
+A página **Faturamento e uso** agora mostra o status **Ativa**, o nome da conta de faturamento e o saldo. No Delino Accounts, a organização aparece em **Organizações**.
 
-1. Se faltar um desses itens, o OwnSand rejeita imediatamente novos sandboxes, snapshots, modelos e dispositivos. Os sandboxes em execução continuam.
-2. Após 3 dias, o OwnSand pausa os sandboxes em execução. Ele também rejeita comandos e transferências de arquivos.
-3. Quando o saldo e a assinatura voltam a ficar corretos, o OwnSand remove as restrições. Ele retoma os sandboxes que pausou.
+Se a organização exibir a mensagem **Esta organização está bloqueada**, a conta de faturamento não tem uma assinatura ativa ou não tem créditos. Consulte [Quando os créditos acabam](/pt-BR/guide/accounts-billing/non-payment).
 
-Para verificar o status, execute `ownsand billing status` ou abra **Faturamento e uso** no console.
+## Alterar ou remover o vínculo
+
+Uma organização que já tem um vínculo não pode ser vinculada a outra conta de faturamento. Para mudar a conta de faturamento:
+
+1. No console do OwnSand, abra **Configurações** e, em seguida, **Faturamento e uso**.
+2. Selecione **Desvincular conta de faturamento** e confirme. O OwnSand bloqueia a organização imediatamente.
+3. Selecione **Vincular uma conta de faturamento** e escolha a nova conta de faturamento. Se ela tiver uma assinatura ativa e créditos, o OwnSand desbloqueará a organização.
+
+O uso anterior à alteração permanece registrado na conta de faturamento anterior.
+
+A transferência de propriedade da organização também remove o vínculo. O novo proprietário deve vincular uma conta de faturamento da qual seja proprietário ou administrador.
+
+## Páginas desta seção
+
+| Tarefa                                                                                 | Página                                                                               |
+| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Entrar, alterar o idioma                                                               | [Conta Delino](/pt-BR/guide/accounts-billing/account)                                |
+| Convidar pessoas, alterar funções, transferir ou excluir uma conta de faturamento      | [Membros e funções](/pt-BR/guide/accounts-billing/members)                           |
+| Iniciar ou cancelar a assinatura, adicionar créditos, abrir uma fatura                 | [Assinatura e créditos](/pt-BR/guide/accounts-billing/credit)                        |
+| Estimar um custo, consultar o uso mensal                                               | [Preços e uso](/pt-BR/guide/accounts-billing/prices)                                 |
+| Saiba o que deixa de funcionar quando os créditos acabam e como restabelecer o serviço | [Quando os créditos acabam](/pt-BR/guide/accounts-billing/non-payment)               |
+| Identificar a causa de uma mensagem de erro                                            | [Solução de problemas de faturamento](/pt-BR/guide/accounts-billing/troubleshooting) |

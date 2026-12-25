@@ -63,6 +63,17 @@ test("sign-macos-binaries budgets a serial notarization wait per darwin asset", 
   assert.ok(limit < 360, `${JOB} timeout-minutes ${limit} reaches six hours`);
 });
 
+test("sign-delidev-macos budgets the waits for two apps and two disk images", () => {
+  const workflow = read(".github/workflows/deploy.yml").replaceAll(
+    "\r\n",
+    "\n",
+  );
+  const job = workflowJob(workflow, "sign-delidev-macos");
+  const limit = Number(job.match(/^ {4}timeout-minutes: (\d+)$/m)?.[1]);
+  assert.ok(limit >= 4 * 45 + OVERHEAD_MINUTES, `timeout-minutes is ${limit}`);
+  assert.match(read("scripts/ci/delidev-release.mjs"), /"--timeout",\s*"45m"/);
+});
+
 test("the workflow contract lists the sign-macos-binaries limit", () => {
   const limit = jobBlock().match(/^ {4}timeout-minutes: (\d+)$/m)?.[1];
   const contract = read("docs/repository-workflow-contract.md");

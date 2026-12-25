@@ -1,8 +1,6 @@
 {
   "description": "Delino 문서",
   "nav.guide": "가이드",
-  "sidebar.introduction": "소개",
-  "sidebar.gettingStarted": "시작하기",
   "nav.menuLabel": "탐색 메뉴",
   "search.clearLabel": "검색어 지우기",
   "llms.hintText": "AI 에이전트용 안내: 전체 문서 색인: {{llmsTxtUrl}}, 전체 문서 번들: {{llmsFullTxtUrl}}.",
@@ -41,5 +39,5 @@
   "theme.promptCopiedText": "복사됨",
   "theme.promptExpandText": "펼치기",
   "theme.promptCollapseText": "접기",
-  "sidebar.accountsBilling": "계정 및 결제"
+  "sidebar.overview": "개요"
 }

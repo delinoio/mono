@@ -478,6 +478,49 @@ func (s *Service) abandonCreditExpiryNotice(ctx context.Context, n notification,
 	})
 }
 
+// resumeCreditExpiryNotice makes the abandoned expiry notice of a grant due
+// again after a chargeback reversal restored credit to the unexpired grant.
+// The worker abandons a notice whose grant has no remaining credit, but the
+// grant keeps its expiry notice time, so neither the expiry scanner nor the
+// enqueue deduplication would queue the notice again.
+//
+// The notice keeps its row, deduplication key, recipient delivery records and
+// saved amounts, so the Resend idempotency keys stay the same. A notice that
+// reached any recipient is final and stays abandoned. A notice abandoned for
+// an expired grant or a deleted account stays abandoned too, because the
+// caller restores credit only to an unexpired grant of an active account. The
+// caller holds the lock of the billing account and the grant.
+func (s *Service) resumeCreditExpiryNotice(ctx context.Context, tx pgx.Tx, observations *TxObservations, accountID, grantID string, now time.Time) error {
+	var id string
+	err := tx.QueryRow(ctx, `UPDATE billing_notifications n
+		SET abandon_time = NULL, attempts = 0, resume_after_user_id = NULL,
+			details = n.details || jsonb_build_object($4::text, g.remaining_usd_micros::text),
+			next_attempt_time = CASE WHEN n.expiry_next_attempt_time IS NULL THEN $3::timestamptz ELSE n.next_attempt_time END,
+			expiry_next_attempt_time = CASE WHEN n.expiry_next_attempt_time IS NOT NULL THEN $3::timestamptz END
+		FROM credit_grants g
+		WHERE n.dedup_key = $1 AND n.billing_account_id = $2 AND n.kind = $5
+			AND n.abandon_time IS NOT NULL AND n.send_time IS NULL
+			AND g.credit_grant_id = $6::uuid AND g.billing_account_id = n.billing_account_id
+			AND g.remaining_usd_micros > 0 AND g.expire_time > $3::timestamptz
+			AND NOT EXISTS (SELECT 1 FROM billing_notification_deliveries d WHERE d.notification_id = n.notification_id)
+		RETURNING n.notification_id::text`,
+		creditExpiryNotificationPrefix+grantID, accountID, now, notifyDetailAmount, string(NotifyCreditExpiry), grantID).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("resume credit expiry notice: %w", err)
+	}
+	observations.pending = append(observations.pending, func() {
+		s.logger.InfoContext(ctx, "billing_notification_resumed",
+			slog.String("billing_account_id", accountID),
+			slog.String("kind", string(NotifyCreditExpiry)),
+			slog.String("notification_id", id),
+			slog.String("credit_grant_id", grantID))
+	})
+	return nil
+}
+
 // topUpNotificationPrefix is the deduplication key prefix of a top-up failure
 // notification; the top-up ID follows it.
 const topUpNotificationPrefix = "payment_failed/top_up/"
