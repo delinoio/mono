@@ -21,7 +21,7 @@ This contract owns the `delidev-frontend` and `delidev-shell` components of [`de
   - `icons/`: app icons for every bundle format, generated with `pnpm --filter @apps/delidev tauri icon public/icon.svg -o src-tauri/icons`. `icons/android/` and `icons/ios/` hold the launcher and App Store artwork that the wrapper applies to the generated mobile projects. `icons/ios/AppIcon-512@2x.png` is the 1024x1024 iOS marketing icon and has no alpha channel.
   - `src/`: app shell source and unit tests.
 - `apps/delidev/src-tauri/gen/schemas/`: ignored output that `tauri-build` writes on every build.
-- `apps/delidev/src-tauri/gen/android/` and `apps/delidev/src-tauri/gen/apple/` (planned): the committed Android and iOS host projects. See [Mobile projects](#mobile-projects).
+- `apps/delidev/src-tauri/gen/android/` and `apps/delidev/src-tauri/gen/apple/`: the committed Android and iOS host projects. See [Mobile projects](#mobile-projects).
 
 ## Runtime and Language
 
@@ -146,15 +146,17 @@ The wrapper uses the explicit bundle list when present, including an empty list.
 
 On Windows, the published bundler requires `libEGL.dll` and `libGLESv2.dll` for both installers, and the CEF 154 distribution does not contain them. When the effective configuration embeds CEF and selects MSI or NSIS, the wrapper therefore builds the CLI with the Windows portion of the same ANGLE fix, which removes the two files from the MSI and NSIS copy lists. The other CEF files in these lists stay mandatory. This path uses Cargo and the `tar.exe` (bsdtar) of Windows and caches the CLI under `%LOCALAPPDATA%\delidev\tauri-cli`. Its directory names are short because the Microsoft C++ tools fail on paths longer than 260 characters. The first such build compiles the CLI, which takes several minutes.
 
+The pinned bundler creates an AppImage with a script from the `main` branch of `FabianLars/Anylinux-AppImages`. The script compiles two files from the `main` branch of `pkgforge-dev/Anylinux-AppImages`, which moved them, so the published CLI cannot build an AppImage. The patched Linux CLI therefore takes the script, its hooks and both files from one commit of `FabianLars/Anylinux-AppImages`, and `appimagetool` from a fixed release. The downloads have no checksum. The script can use other tools of its authors that are not fixed. Remove the patch when the published CLI pin uses fixed versions.
+
 The wrapper verifies both published source archives and builds with the CLI's published Cargo lockfile. The stock CLI handles other selections, including shared AppImage, MSI and NSIS with a shared CEF, and all macOS bundles. Remove each patch when the published CLI pin includes its fix. [Upstream ANGLE fix](https://github.com/tauri-apps/tauri/commit/6620118f0fe85472abfdccea8d99fd0ec9447c3f)
 
 The CEF notice hook reads the CEF version from `Cargo.lock` with LF or CRLF line endings.
 
-CI runs the Rust checks in the `rust-fmt`, `rust-clippy` and `rust-test` jobs of the [workflow contract](repository-workflow-contract.md#validation) on Ubuntu, and clippy and the tests on the macOS and Windows desktop targets in the `rust-platforms` job. CI type-checks and builds the frontend in the `workspace-packages` job of the [workflow contract](repository-workflow-contract.md#validation). CI does not run `tauri build`, mobile init or builds, or the app; the wrapper tests cover the icon step with a fake CLI. The project has no e2e suite yet. The Android and iOS host projects are not generated in the repository yet.
+CI runs the Rust checks in the `rust-fmt`, `rust-clippy` and `rust-test` jobs of the [workflow contract](repository-workflow-contract.md#validation) on Ubuntu, and clippy and the tests on the macOS and Windows desktop targets in the `rust-platforms` job. CI type-checks and builds the frontend in the `workspace-packages` job of the [workflow contract](repository-workflow-contract.md#validation). The `delidev-*` jobs of the [workflow contract](repository-workflow-contract.md#validation) build the unsigned app for every release target. CI does not run mobile init or the app; the wrapper tests cover the icon step with a fake CLI. The project has no e2e suite yet.
 
 ## Release and Distribution
 
-This section records the decisions for the first release. The version step and the automatic updates of the app are implemented. The other parts are not implemented yet. The [deployment workflow](repository-workflow-contract.md#delidev-releases) owns the shared release steps.
+This section records the decisions for the first release. The version step, the automatic updates of the app, the mobile projects and the unsigned CI builds are implemented. The other parts are not implemented yet. The [deployment workflow](repository-workflow-contract.md#delidev-releases) owns the shared release steps.
 
 ### Channels
 
@@ -174,7 +176,7 @@ This section records the decisions for the first release. The version step and t
 ### Versions and workflow
 
 - A changeset for `@apps/delidev` selects the app, and `.github/workflows/deploy.yml` builds and releases it together with the other packages. DeliDev has no separate release workflow.
-- One version applies to every target. The [native version step](repository-workflow-contract.md#native-app-versions) updates `apps/delidev/package.json`, `apps/delidev/src-tauri/Cargo.toml`, the root `Cargo.lock` and `apps/delidev/src-tauri/tauri.conf.json` together.
+- One version applies to every target. The [native version step](repository-workflow-contract.md#native-app-versions) updates `apps/delidev/package.json`, `apps/delidev/src-tauri/Cargo.toml`, the root `Cargo.lock`, `apps/delidev/src-tauri/tauri.conf.json` and the iOS host project together.
 - Tauri derives the iOS bundle version and the Android version code from the version in `tauri.conf.json`. Do not set them separately.
 - When a DeliDev build fails, the run creates no version commit and no tag for any package. Servers and static sites that the run already deployed stay deployed.
 - Store uploads and the GitHub Release start after the version commit and the tags exist. Each store upload can be retried separately. A retry must succeed when the store already has the build of that version.
@@ -182,7 +184,10 @@ This section records the decisions for the first release. The version step and t
 ### Mobile projects
 
 - Commit the generated Android and iOS host projects, `src-tauri/gen/android/` and `src-tauri/gen/apple/`, so that signing settings and native changes are reviewed. `src-tauri/gen/schemas/` stays ignored.
-- CI must build both mobile targets without store credentials before the first store upload.
+- CI builds both mobile targets without store credentials and fails when a build changes a committed project file.
+- `pnpm --filter @apps/delidev tauri ios build --archive-only --no-sign` writes the unsigned archive to `src-tauri/gen/apple/build/`. `pnpm --filter @apps/delidev tauri android build --aab` writes the unsigned app bundle to `src-tauri/gen/android/app/build/outputs/bundle/universalRelease/`. Git ignores both directories.
+- The Android build needs Android NDK 28 or newer in `NDK_HOME`, because Google Play requires native libraries that are aligned to 16 KiB pages. CI uses NDK 29.0.14206865.
+- To update a host project for a new Tauri version, delete it, run the `init` command, and then restore the changes of this repository from the diff. `bindings.h` in the iOS project has an added license header.
 
 ### Automatic updates
 

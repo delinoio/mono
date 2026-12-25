@@ -418,6 +418,13 @@ const expectedJobOutputs = {
   },
   "flaky-test": { "flaky-test": "flakyTest" },
   workflows: { workflows: "workflows" },
+  delidev: {
+    "delidev-macos": "delidev",
+    "delidev-windows": "delidev",
+    "delidev-linux": "delidev",
+    "delidev-android": "delidev",
+    "delidev-ios": "delidev",
+  },
 };
 
 function reusableWorkflow(id) {
