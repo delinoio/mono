@@ -53,12 +53,14 @@ fn scopes(service_id: ServiceId, access: Access) -> Option<&'static str> {
     match (service_id, access) {
         (ServiceId::Sentry, Access::Read) => Some("org:read event:read"),
         (ServiceId::Sentry, Access::ReadWrite) => Some("org:read event:read event:write"),
+        // Without `account-settings.read`, the list of accounts can be empty.
         // `offline_access` gives a refresh token.
         (ServiceId::Cloudflare, Access::Read) => Some(
-            "zone.read dns.read pages.metadata_read workers-scripts.metadata_read offline_access",
+            "account-settings.read zone.read dns.read pages.metadata_read \
+             workers-scripts.metadata_read offline_access",
         ),
         (ServiceId::Cloudflare, Access::ReadWrite) => Some(
-            "zone.read dns.read dns.write cache.purge pages.metadata_read \
+            "account-settings.read zone.read dns.read dns.write cache.purge pages.metadata_read \
              workers-scripts.metadata_read offline_access",
         ),
         (ServiceId::SearchConsole, Access::Read) => {
@@ -785,6 +787,38 @@ mod tests {
             URL_SAFE_NO_PAD.encode(Sha256::digest(&request[4].1)),
             field("code_challenge")
         );
+    }
+
+    #[test]
+    fn cloudflare_sign_in_requests_the_scopes_of_its_commands() {
+        let fixture = Fixture::new(vec![]);
+        for (access, expected) in [
+            (
+                Access::Read,
+                "account-settings.read zone.read dns.read pages.metadata_read \
+                 workers-scripts.metadata_read offline_access",
+            ),
+            (
+                Access::ReadWrite,
+                "account-settings.read zone.read dns.read dns.write cache.purge \
+                 pages.metadata_read workers-scripts.metadata_read offline_access",
+            ),
+        ] {
+            let provider = Provider {
+                // Other tests can use the registered ports at the same time.
+                ports: ANY_PORT,
+                ..provider(ServiceId::Cloudflare, &fixture)
+            };
+
+            let flow = block_on(provider.start(&http(), access)).unwrap();
+
+            let (_, scope) = flow
+                .page
+                .query_pairs()
+                .find(|(name, _)| name == "scope")
+                .unwrap();
+            assert_eq!(scope, expected);
+        }
     }
 
     #[test]

@@ -251,16 +251,18 @@ The frontend uses the feature only through Tauri commands. Names, fields, enum v
 
 Use the system browser and PKCE where the service supports it. Do not embed a client secret and depend on its secrecy. A service whose OAuth flow needs a confidential client uses a user-supplied token instead.
 
-| Service ID                   | Flow                                       | Platforms                | Scopes for `read`                                                                                          | More scopes for `read-write` |
-| ---------------------------- | ------------------------------------------ | ------------------------ | ---------------------------------------------------------------------------------------------------------- | ---------------------------- |
-| `sentry`                     | Device authorization                       | All                      | `org:read event:read`                                                                                      | `event:write`                |
-| `cloudflare`                 | Authorization code with PKCE, loopback URL | Linux, macOS and Windows | `zone.read dns.read pages.metadata_read workers-scripts.metadata_read offline_access`                      | `dns.write cache.purge`      |
-| `search_console`, `firebase` | Authorization code with PKCE, loopback URL | Linux, macOS and Windows | `https://www.googleapis.com/auth/webmasters.readonly`, `https://www.googleapis.com/auth/firebase.readonly` | Not available                |
+| Service ID                   | Flow                                       | Platforms                | Scopes for `read`                                                                                           | More scopes for `read-write` |
+| ---------------------------- | ------------------------------------------ | ------------------------ | ----------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| `sentry`                     | Device authorization                       | All                      | `org:read event:read`                                                                                       | `event:write`                |
+| `cloudflare`                 | Authorization code with PKCE, loopback URL | Linux, macOS and Windows | `account-settings.read zone.read dns.read pages.metadata_read workers-scripts.metadata_read offline_access` | `dns.write cache.purge`      |
+| `search_console`, `firebase` | Authorization code with PKCE, loopback URL | Linux, macOS and Windows | `https://www.googleapis.com/auth/webmasters.readonly`, `https://www.googleapis.com/auth/firebase.readonly`  | Not available                |
 
 - The build receives the public client IDs in the environment variables `DELIDEV_SENTRY_OAUTH_CLIENT_ID`, `DELIDEV_CLOUDFLARE_OAUTH_CLIENT_ID` and `DELIDEV_GOOGLE_OAUTH_CLIENT_ID`. Without one, `services_list` reports the method as not available. These values are not secrets. Never add a client secret.
 - Client registrations:
   - Sentry: an OAuth application of the type Public.
   - Cloudflare: an OAuth client with the token authentication method `none`, the grant types `authorization_code` and `refresh_token`, every scope of the table and the redirect URLs `http://127.0.0.1:28417`, `http://127.0.0.1:28418` and `http://127.0.0.1:28419`. Cloudflare does not document rules for loopback redirect URLs, so the app uses only these ports.
+    - The app needs `account-settings.read` to list the accounts. Without it, Cloudflare can return an empty list.
+    - The names come from the scope catalog of Cloudflare, `GET /oauth/scopes`. One scope that the client does not have ends every sign-in with `invalid_scope`.
   - Google: a client of the type Desktop app, in a project with the Search Console API and the Firebase Management API.
 - Browser sign-in is not available on Android and iOS. Google does not support loopback and custom scheme redirects there and requires its platform libraries, which need a native plugin in the mobile host projects. Users of `cloudflare` can use a token on these platforms. Until the plugin exists, `search_console` and `firebase` work only on desktop.
 - The loopback server accepts only a request with the random `state` of the current sign-in. It answers with plain text and stops after the sign-in.
