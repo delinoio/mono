@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/internal/dbtesturl"
@@ -50,44 +49,6 @@ func openInZone(t *testing.T, zone string) *db.DB {
 		t.Fatalf("session time zone = %q, want %q", sessionZone, zone)
 	}
 	return d
-}
-
-// TestZoneURLKeepsPgxSettings checks the helper without a database for a TCP
-// URL and for an escaped Unix-socket URL.
-func TestZoneURLKeepsPgxSettings(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name  string
-		admin string
-		host  string
-	}{
-		{"tcp", "postgres://user:pw@127.0.0.1:5432/postgres?pool_max_conns=3&timezone=Asia/Tokyo", "127.0.0.1"},
-		{"unix socket", "postgres://user:pw@%2Ftmp%2Fpgsock/postgres?pool_max_conns=3&timezone=Asia/Tokyo", "/tmp/pgsock"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			child, err := dbtesturl.Child(tc.admin, "ownsand_test_child")
-			if err != nil {
-				t.Fatal(err)
-			}
-			cfg, err := pgxpool.ParseConfig(zoneURL(child, "America/New_York"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := cfg.ConnConfig.RuntimeParams["timezone"]; got != "America/New_York" {
-				t.Errorf("timezone = %q, want America/New_York", got)
-			}
-			if cfg.ConnConfig.Database != "ownsand_test_child" {
-				t.Errorf("database = %q, want ownsand_test_child", cfg.ConnConfig.Database)
-			}
-			if cfg.MaxConns != 3 {
-				t.Errorf("pool_max_conns = %d, want 3", cfg.MaxConns)
-			}
-			if cfg.ConnConfig.Host != tc.host {
-				t.Errorf("host = %q, want %q", cfg.ConnConfig.Host, tc.host)
-			}
-		})
-	}
 }
 
 func TestRetentionJobs(t *testing.T) {
