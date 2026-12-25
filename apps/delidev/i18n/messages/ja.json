@@ -475,5 +475,17 @@
   "sync.unlock": "コピーを開く",
   "status.problems.one": "問題 {count}件",
   "status.problems.other": "問題 {count}件",
-  "status.problems.more": "問題 {count}件以上"
+  "status.problems.more": "問題 {count}件以上",
+  "settings.privacy": "プライバシー",
+  "consent.title": "DeliDevの改善にご協力いただけますか?",
+  "consent.text": "DeliDevが送信できる内容を選択してください。どちらも選択せずに続行でき、設定でいつでも変更できます。",
+  "consent.analytics": "製品分析",
+  "consent.analyticsText": "どの機能を使用したかを送信します。",
+  "consent.errors": "エラーレポート",
+  "consent.errorsText": "アプリで問題が発生したときの技術的な詳細を送信します。",
+  "consent.privacy": "どちらにも、トークン、サーバーのアドレス、サービスのデータは含まれません。",
+  "consent.continue": "続行",
+  "app.crashed": "DeliDevはこの画面を表示できません。",
+  "app.crashedText": "ホーム画面に戻るか、アプリを再起動してください。",
+  "app.reload": "再起動"
 }

@@ -475,5 +475,17 @@
   "sync.unlock": "Kopie öffnen",
   "status.problems.one": "{count} Problem",
   "status.problems.other": "{count} Probleme",
-  "status.problems.more": "Mehr als {count} Probleme"
+  "status.problems.more": "Mehr als {count} Probleme",
+  "settings.privacy": "Datenschutz",
+  "consent.title": "DeliDev verbessern helfen?",
+  "consent.text": "Wählen Sie aus, was DeliDev senden darf. Sie können auch ohne beides fortfahren und dies in den Einstellungen ändern.",
+  "consent.analytics": "Produktanalyse",
+  "consent.analyticsText": "Welche Funktionen Sie verwenden.",
+  "consent.errors": "Fehlerberichte",
+  "consent.errorsText": "Technische Details, wenn die App fehlschlägt.",
+  "consent.privacy": "Beides enthält weder Ihre Tokens noch Serveradressen oder Daten aus Ihren Diensten.",
+  "consent.continue": "Weiter",
+  "app.crashed": "DeliDev kann diesen Bildschirm nicht anzeigen.",
+  "app.crashedText": "Kehren Sie zum Startbildschirm zurück oder starten Sie die App neu.",
+  "app.reload": "Neu starten"
 }

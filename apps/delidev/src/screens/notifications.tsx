@@ -20,6 +20,7 @@ import {
 import { AutomaticSetup } from "../notifications/setup.tsx";
 import { hrefOf, Link, navigate } from "../router.tsx";
 import { serviceName } from "../services/catalog.ts";
+import { record } from "../telemetry.ts";
 import type { Connection } from "../types.ts";
 import { ConfirmButton, OpenLink } from "../ui/actions.tsx";
 import { FailureNotice, Loading } from "../ui/data.tsx";
@@ -114,6 +115,10 @@ function Choices({ connection }: { connection: Connection }) {
     try {
       // The setup needs the endpoint.
       await enable(connection, source);
+      record({
+        name: "notifications-enabled",
+        serviceId: connection.serviceId,
+      });
       if (setup) {
         navigate(hrefOf("c", connection.id, "notifications", setup));
       }

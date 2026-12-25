@@ -13,6 +13,7 @@ import {
   failedWith,
   failureOf,
 } from "../ipc.ts";
+import { record } from "../telemetry.ts";
 import type { SignIn } from "../types.ts";
 import { ConfirmButton } from "../ui/actions.tsx";
 import { FailureNotice, Loading } from "../ui/data.tsx";
@@ -104,7 +105,10 @@ export function SyncSettings() {
         <PassphraseForm
           key={String(copyExists)}
           unlock={copyExists === true}
-          onDone={update}
+          onDone={(next) => {
+            record({ name: "sync-enabled" });
+            update(next);
+          }}
           onCopyExists={() => void status.refetch()}
         />
       ) : null}

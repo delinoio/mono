@@ -475,5 +475,17 @@
   "sync.unlock": "打开副本",
   "status.problems.one": "{count} 个问题",
   "status.problems.other": "{count} 个问题",
-  "status.problems.more": "超过 {count} 个问题"
+  "status.problems.more": "超过 {count} 个问题",
+  "settings.privacy": "隐私",
+  "consent.title": "帮助改进 DeliDev？",
+  "consent.text": "选择 DeliDev 可以发送的内容。你可以两项都不选并继续，也可以稍后在设置中更改。",
+  "consent.analytics": "产品分析",
+  "consent.analyticsText": "你使用了哪些功能。",
+  "consent.errors": "错误报告",
+  "consent.errorsText": "应用出错时的技术详情。",
+  "consent.privacy": "两者都不包含你的令牌、服务器地址或服务中的数据。",
+  "consent.continue": "继续",
+  "app.crashed": "DeliDev 无法显示此屏幕。",
+  "app.crashedText": "请返回首页，或重新启动应用。",
+  "app.reload": "重新开始"
 }

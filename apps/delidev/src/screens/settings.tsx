@@ -6,6 +6,7 @@ import { loadAppInfo, PlatformFamily, WebviewRuntime } from "../app-info.ts";
 import { useI18n } from "../i18n.ts";
 import { createLatestSelection } from "../latest-selection.ts";
 import { Facts, Screen, Section } from "../ui/screen.tsx";
+import { TelemetrySettings } from "./consent.tsx";
 import { RelaySettings } from "./relay-settings.tsx";
 import { SyncSettings } from "./sync-settings.tsx";
 
@@ -21,6 +22,9 @@ export function SettingsScreen() {
       </Section>
       <Section title={t("notify.title")}>
         <RelaySettings />
+      </Section>
+      <Section title={t("settings.privacy")}>
+        <TelemetrySettings />
       </Section>
       <Section title={t("settings.about")}>
         <About />

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useQuery } from "@tanstack/react-query";
 import { ToastRegion } from "delino-ui/toast";
+import { type ReactNode, useEffect, useRef } from "react";
 import { useI18n } from "./i18n.ts";
 import { call, failureOf, hasBackend } from "./ipc.ts";
 import { useCheckTexts } from "./notifications/model.ts";
@@ -18,12 +19,15 @@ import {
   ConnectScreen,
 } from "./screens/connection-form.tsx";
 import { HomeScreen } from "./screens/home.tsx";
+import { ConsentScreen } from "./screens/consent.tsx";
 import { SettingsScreen } from "./screens/settings.tsx";
 import { useSyncedChanges } from "./screens/sync-settings.tsx";
 import { VaultScreen } from "./screens/vault.tsx";
 import { useSummaries } from "./services/summaries.ts";
+import { record, useTelemetry } from "./telemetry.ts";
 import { type Connection, VaultState } from "./types.ts";
 import { FailureNotice, Loading } from "./ui/data.tsx";
+import { ErrorBoundary } from "./ui/error-boundary.tsx";
 import { Screen, SettingsLink } from "./ui/screen.tsx";
 import { useConnectionStatus } from "./ui/status.tsx";
 
@@ -51,10 +55,35 @@ export function App() {
   }
   return (
     <>
-      <Shell route={route} />
+      <FirstStart>
+        <Shell route={route} />
+      </FirstStart>
       <ToastRegion aria-label={t("app.messages")} />
     </>
   );
+}
+
+/** Asks for the permissions to send data before it shows the app. */
+function FirstStart({ children }: { children: ReactNode }) {
+  const telemetry = useTelemetry();
+  const started = useRef(false);
+  const answered = telemetry.data?.answered === true;
+  useEffect(() => {
+    // The first event follows the answer, and a render is not another start.
+    if (!answered || started.current) return;
+    started.current = true;
+    record({ name: "app-started" });
+  }, [answered]);
+  if (telemetry.isLoading) return null;
+  // Without an answer from the Rust shell, the app sends nothing.
+  if (telemetry.data && !answered) {
+    return (
+      <main className="app-main">
+        <ConsentScreen />
+      </main>
+    );
+  }
+  return children;
 }
 
 function Shell({ route }: { route: string[] }) {
@@ -93,7 +122,9 @@ function Shell({ route }: { route: string[] }) {
   return (
     <div className="app">
       <Sidebar route={route} connections={connections.data ?? []} />
-      <main className="app-main">{content}</main>
+      <main className="app-main">
+        <ErrorBoundary route={route.join("/")}>{content}</ErrorBoundary>
+      </main>
     </div>
   );
 }
