@@ -137,9 +137,11 @@ func waitExecutable(t *testing.T, path string) {
 
 func TestBuildGuestHelperTimeout(t *testing.T) {
 	t.Parallel()
-	// The sleep child inherits the output pipes, so the build only returns in
-	// time when the wait delay stops waiting for them.
-	fakeGo := writeFakeGo(t, "echo stalled-build-output\nsleep 30")
+	// The holder child inherits the output pipes, so the build only returns in
+	// time when the wait delay stops waiting for them. The shell waits for the
+	// holder and is killed at the deadline. The test cleanup kills the holder.
+	holder := newPipeHolder(t)
+	fakeGo := writeFakeGo(t, "echo stalled-build-output\n"+holder.startScript()+"wait")
 	start := time.Now()
 	err := buildGuestHelper(t.Context(), fakeGo, filepath.Join(t.TempDir(), "out"), 200*time.Millisecond)
 	if err == nil {
@@ -959,15 +961,19 @@ func TestPSStoppedDeadlineRetainsCompletedFailure(t *testing.T) {
 	}
 }
 
-// pipeHoldingPSScript prints a plausible result and exits successfully while a
-// background child keeps the inherited stdout pipe open for 4s.
-const pipeHoldingPSScript = "printf '%s\\n' \"$PSFIXTURE_OUTPUT\"; sleep 4 &"
+// pipeHoldingPSScript returns a fake ps script that prints a plausible result
+// and exits successfully while a background child keeps the inherited stdout
+// pipe open until the test cleanup kills it.
+func pipeHoldingPSScript(t *testing.T) string {
+	t.Helper()
+	return "printf '%s\\n' \"$PSFIXTURE_OUTPUT\"\n" + newPipeHolder(t).startScript()
+}
 
 // TestPSStoppedBoundsOutputWait checks that a descendant of ps that holds the
 // output pipe cannot block the probe past psWaitDelay, and that the incomplete
 // probe is an error, never a stopped observation.
 func TestPSStoppedBoundsOutputWait(t *testing.T) { //nolint:paralleltest // Not parallel: t.Setenv changes PATH.
-	installPSFixture(t, pipeHoldingPSScript)
+	installPSFixture(t, pipeHoldingPSScript(t))
 	t.Setenv("PSFIXTURE_OUTPUT", "T")
 	start := time.Now()
 	stopped, err := psStopped(context.Background(), os.Getpid())
