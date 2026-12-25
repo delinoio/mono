@@ -10,11 +10,9 @@ import (
 	"maps"
 	"math"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/delinoio/mono/oss/gateway/catalog"
-	"github.com/delinoio/mono/oss/gateway/metering"
 	"github.com/delinoio/mono/oss/gateway/plans"
 	"github.com/delinoio/mono/oss/gateway/routing"
 	"github.com/delinoio/mono/oss/gateway/schema"
@@ -88,9 +86,9 @@ func (c credential) since() time.Time {
 	return c.Registered
 }
 
-// spent totals the use of an owned account at list prices since a time. The
-// price of a plan can be a known zero, which is not its list price, so count
-// these requests separately. oldest is the first request of the total.
+// spent totals the use of an owned account at list prices since a time. It
+// counts the requests without a list price separately. oldest is the first
+// request of the total.
 func (s *state) spent(ws string, c credential, from, now time.Time) (micros int64, unpriced int, oldest time.Time) {
 	from = laterOf(from, c.since())
 	for _, r := range s.Usage.Records[ws] {
@@ -100,15 +98,16 @@ func (s *state) spent(ws string, c credential, from, now time.Time) (micros int6
 		if oldest.IsZero() || r.At.Before(oldest) {
 			oldest = r.At
 		}
-		if r.Basis == metering.Unknown || r.MicroUSD == 0 && strings.Trim(r.Price.InputUSD+r.Price.OutputUSD, "0.") == "" {
+		value, priced := r.ListValue()
+		if !priced {
 			unpriced++
 			continue
 		}
-		if r.MicroUSD > math.MaxInt64-micros {
+		if value > math.MaxInt64-micros {
 			micros = math.MaxInt64
 			continue
 		}
-		micros += r.MicroUSD
+		micros += value
 	}
 	return micros, unpriced, oldest
 }
