@@ -77,9 +77,12 @@ type Agent interface {
 	Start(ctx context.Context, cwd string) (Info, error)
 	// Prompt starts one turn. It calls sent once the session/prompt request
 	// is written (or cannot be), so a later Cancel follows the prompt.
-	// It then calls complete with the stop reason or error. The callbacks
-	// must return promptly.
-	Prompt(ctx context.Context, text string, sent func(), complete func(stopReason string, err error))
+	// written is true only when the request is known to have reached the
+	// agent. It is false when the write failed or never started, and also
+	// when a closure of the connection hides whether the write finished: the
+	// agent may have received the prompt then. It then calls complete with the
+	// stop reason or error. The callbacks must return promptly.
+	Prompt(ctx context.Context, text string, sent func(written bool), complete func(stopReason string, err error))
 	// Cancel asks the agent to end the current turn. It returns the
 	// context error when ctx ends before the request is sent.
 	Cancel(ctx context.Context) error
@@ -407,7 +410,7 @@ func (a *ACPAgent) Start(ctx context.Context, cwd string) (Info, error) {
 }
 
 // Prompt implements Agent.
-func (a *ACPAgent) Prompt(ctx context.Context, text string, sent func(), complete func(string, error)) {
+func (a *ACPAgent) Prompt(ctx context.Context, text string, sent func(written bool), complete func(string, error)) {
 	done := make(chan struct{})
 	a.mu.Lock()
 	a.promptDone = done

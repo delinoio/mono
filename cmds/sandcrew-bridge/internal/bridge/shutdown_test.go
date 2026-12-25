@@ -121,8 +121,10 @@ func TestClosedAgentStdinStopsPromptAdmission(t *testing.T) {
 	if failures != 1 || exits != 1 || turnEnds != 1 || events[len(events)-1].GetAgentExited().GetSignal() != "killed" {
 		t.Fatalf("expected one protocol error, one ended turn, and one terminal exit: %v", kinds(events))
 	}
-	if files := inboxFiles(t, h.stateDir); !slices.Equal(files, []string{laterID + ".json"}) {
-		t.Fatalf("inbox files = %v, want only the unaccepted prompt", files)
+	// The queued prompt was accepted but never written to the agent, so its
+	// file stays for the next bridge process, like the unaccepted prompt.
+	if files := inboxFiles(t, h.stateDir); !slices.Equal(files, []string{queued + ".json", laterID + ".json"}) {
+		t.Fatalf("inbox files = %v, want the queued prompt and the unaccepted prompt", files)
 	}
 	h.checkLog()
 }
@@ -230,7 +232,7 @@ type heldPromptResult struct {
 	onStop  func()
 }
 
-func (a heldPromptResult) Prompt(ctx context.Context, text string, sent func(), complete func(string, error)) {
+func (a heldPromptResult) Prompt(ctx context.Context, text string, sent func(bool), complete func(string, error)) {
 	a.Agent.Prompt(ctx, text, sent, func(reason string, err error) {
 		close(a.ready)
 		<-a.release

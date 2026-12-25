@@ -150,6 +150,7 @@ type Log struct {
 	sequence uint64
 	offset   uint64
 	inputs   map[string]struct{}
+	accepted map[string]struct{}
 	dirty    bool
 	failed   bool
 	sealed   bool // local to this bridge process
@@ -192,7 +193,7 @@ func Open(path string, opts Options) (*Log, error) {
 	if opts.RetryDelay == 0 {
 		opts.RetryDelay = 100 * time.Millisecond
 	}
-	l := &Log{opts: opts, inputs: make(map[string]struct{})}
+	l := &Log{opts: opts, inputs: make(map[string]struct{}), accepted: make(map[string]struct{})}
 	terminated, err := l.recover(path)
 	if err != nil {
 		return nil, err
@@ -266,6 +267,7 @@ func (l *Log) rememberInput(event *sandcrewv1.BridgeEvent) {
 	switch e := event.GetEvent().(type) {
 	case *sandcrewv1.BridgeEvent_InputAccepted:
 		l.inputs[e.InputAccepted.GetInputId()] = struct{}{}
+		l.accepted[e.InputAccepted.GetInputId()] = struct{}{}
 	case *sandcrewv1.BridgeEvent_InputRejected:
 		l.inputs[e.InputRejected.GetInputId()] = struct{}{}
 	}
@@ -277,6 +279,15 @@ func (l *Log) HasInput(id string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	_, ok := l.inputs[id]
+	return ok
+}
+
+// HasAcceptedInput reports whether the log holds an input_accepted event of
+// id. A rejected input is not accepted.
+func (l *Log) HasAcceptedInput(id string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	_, ok := l.accepted[id]
 	return ok
 }
 

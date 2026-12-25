@@ -255,7 +255,7 @@ func TestDuplicateCancelTurnEndsOnlyTheActivePrompt(t *testing.T) {
 // scheduler runs late.
 type slowPrompt struct{ agent.Agent }
 
-func (s slowPrompt) Prompt(ctx context.Context, text string, sent func(), complete func(string, error)) {
+func (s slowPrompt) Prompt(ctx context.Context, text string, sent func(bool), complete func(string, error)) {
 	go func() {
 		time.Sleep(50 * time.Millisecond)
 		s.Agent.Prompt(ctx, text, sent, complete)
