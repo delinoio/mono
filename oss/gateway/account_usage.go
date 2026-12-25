@@ -75,8 +75,8 @@ type poolUsage struct {
 	// window of an available account.
 	NextReset *time.Time
 	// DepletedAt is when the present rate of use ends the allowance of all
-	// accounts. It is null when a window resets or a blocked account recovers
-	// first, when data is missing, or when the allowances of several accounts
+	// accounts. It is null when any window of an available account resets or a
+	// blocked account recovers first, when data is missing, or when the allowances of several accounts
 	// cannot be compared.
 	DepletedAt *time.Time
 }
@@ -214,18 +214,26 @@ const minBurnTime = 30 * time.Minute
 // mean rate of the present windows. The accounts share the work, so add their
 // rates and what remains. Percentages of different allowances cannot be added,
 // so several accounts need a known allowance in USD. Each kind of window can end
-// first. The result is zero when a window resets before that or data is missing.
+// first. The result is zero when data is missing, or when any window resets
+// before that, because the rate and the allowance after a reset are not known.
 func depletion(accounts []credential, now time.Time) time.Time {
-	var soonest time.Time
+	var soonest, reset time.Time
 	for _, kind := range []plans.Kind{plans.FiveHour, plans.Daily, plans.Weekly, plans.Monthly} {
 		soonest = routing.Sooner(soonest, depletionOf(kind, accounts, now))
+	}
+	for _, c := range accounts {
+		for _, r := range c.readings(now) {
+			reset = routing.Sooner(reset, *r.ResetsAt)
+		}
+	}
+	if !soonest.Before(reset) {
+		return time.Time{}
 	}
 	return soonest
 }
 
 func depletionOf(kind plans.Kind, accounts []credential, now time.Time) time.Time {
 	var remaining, rate float64
-	var reset time.Time
 	for _, c := range accounts {
 		list := c.readings(now)
 		i := slices.IndexFunc(list, func(r plans.Reading) bool { return r.Kind == kind && r.PercentUsed != nil })
@@ -244,15 +252,12 @@ func depletionOf(kind plans.Kind, accounts []credential, now time.Time) time.Tim
 		}
 		remaining += allowance * (100 - *list[i].PercentUsed)
 		rate += allowance * *list[i].PercentUsed / elapsed.Hours()
-		reset = routing.Sooner(reset, *list[i].ResetsAt)
 	}
 	if rate <= 0 {
 		return time.Time{}
 	}
-	hours := remaining / rate
-	if hours >= reset.Sub(now).Hours() {
-		return time.Time{}
-	}
+	// A window of 32 days is the longest one. Larger values can overflow.
+	hours := min(remaining/rate, 1000)
 	return now.Add(time.Duration(hours * float64(time.Hour))).UTC().Truncate(time.Second)
 }
 

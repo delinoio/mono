@@ -537,6 +537,14 @@ func TestDepletion(t *testing.T) {
 		{"no use", []credential{account(weekly(0, 5*day))}, 0},
 		{"first minutes", []credential{account(weekly(50, 7*day-time.Minute))}, 0},
 		{"no accounts", nil, 0},
+		{"another window resets first", []credential{account(weekly(80, 5*day), reading(plans.FiveHour, 0, now.Add(5*time.Minute), now))}, 0},
+		{"an unmeasured window resets first", []credential{account(weekly(80, 5*day), plans.Reading{Kind: plans.FiveHour, ResetsAt: new(now.Add(time.Hour))})}, 0},
+		{"another window ended", []credential{account(weekly(80, 5*day), reading(plans.Daily, 100, now.Add(-time.Minute), now))}, 12 * time.Hour},
+		{"another window resets later", []credential{account(weekly(80, 5*day), reading(plans.Daily, 0, now.Add(13*time.Hour), now))}, 12 * time.Hour},
+		{"another account resets first", []credential{
+			{Plan: limited("10", weekly(80, 5*day)).Plan, Usage: planUsage{Reports: []plans.Reading{weekly(80, 5*day)}}},
+			{Plan: limited("10", weekly(80, 5*day)).Plan, Usage: planUsage{Reports: []plans.Reading{weekly(80, 5*day), reading(plans.FiveHour, 0, now.Add(time.Hour), now)}}},
+		}, 0},
 		{"the shorter window ends first", []credential{account(weekly(80, 5*day), reading(plans.FiveHour, 90, now.Add(2*time.Hour), now))}, 20 * time.Minute},
 	} {
 		got := depletion(tc.accounts, now)
@@ -599,7 +607,20 @@ func TestAccountAlerts(t *testing.T) {
 	p.edit("a2", func(c *credential) {
 		c.Usage.Reports = []plans.Reading{reading(plans.Weekly, 90, p.now.AddDate(0, 0, 5), p.now)}
 	})
-	want = append(want, "runout mine", "key a2/"+expires.Format(time.DateOnly), "bill a2/"+renews.Format(time.DateOnly))
+	// Another window that resets first ends the projection.
+	quiet := p.s.space(p.ws).Credentials["a2"].Usage.Reports
+	p.edit("a2", func(c *credential) {
+		c.Usage.Reports = append(slices.Clone(quiet), reading(plans.FiveHour, 0, p.now.Add(time.Hour), p.now))
+	})
+	if u := p.overview(p.alice).Pools[0]; u.DepletedAt != nil {
+		t.Fatalf("%+v", u)
+	}
+	want = append(want, "key a2/"+expires.Format(time.DateOnly), "bill a2/"+renews.Format(time.DateOnly))
+	if got := alerts(); !slices.Equal(got, want) {
+		t.Fatal(got)
+	}
+	p.edit("a2", func(c *credential) { c.Usage.Reports = quiet })
+	want = append(want, "runout mine")
 	if got := alerts(); !slices.Equal(got, want) {
 		t.Fatal(got)
 	}
