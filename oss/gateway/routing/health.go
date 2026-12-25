@@ -55,11 +55,11 @@ func (h Health) SuccessRate() float64 {
 	return float64(h.Successes) / float64(h.Attempts)
 }
 
-func (c Candidate) keyID() string      { return id(c.Namespace, c.Provider, c.Account, c.Key) }
+func (c Candidate) keyID() string      { return id(c.Namespace, c.home(), c.Account, c.Key) }
 func (c Candidate) providerID() string { return id(c.Namespace, c.Provider, c.Model) }
 func (c Candidate) quotaID() string {
 	if c.QuotaGroup != "" {
-		return id(c.Namespace, c.Provider, c.QuotaGroup)
+		return id(c.Namespace, c.home(), c.QuotaGroup)
 	}
 	return c.keyID()
 }

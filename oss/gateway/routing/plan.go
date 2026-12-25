@@ -43,6 +43,10 @@ type Candidate struct {
 	RetentionDays                      *int
 	Local, Mock, Disabled, Unverified  bool
 	Users, Keys, Models                []string // credential grants
+	// Home replaces Provider in the identity of the credential's quota, cooldown
+	// and session affinity. It is empty for a credential with one provider.
+	Home string `json:"-"`
+	Pooled
 }
 
 type Alias struct {
@@ -77,6 +81,7 @@ type Denial struct {
 	// RetryAt is set when only a cooldown or an empty quota counter excludes
 	// the candidate.
 	RetryAt time.Time `json:",omitzero"`
+	Pool    string    `json:",omitempty"`
 }
 
 const (
@@ -147,7 +152,7 @@ func (a Alias) Validate() error {
 			return schema.New(ErrInvalidAlias, path+"/Name", "Each rule needs a different name.", "")
 		case rule.MinComplexity < 0:
 			return schema.New(ErrInvalidAlias, path+"/MinComplexity", "This number must not be negative.", "")
-		case !slices.ContainsFunc(a.Candidates, func(c Candidate) bool { return c.Model == rule.Model }):
+		case !slices.ContainsFunc(a.Candidates, func(c Candidate) bool { return c.named(rule.Model) }):
 			return schema.New(ErrInvalidAlias, path+"/Model", "No route of this alias uses this model.", "Use the Model of one of the routes.")
 		}
 		names[rule.Name] = true
@@ -328,7 +333,7 @@ func (s *State) Plan(req Request, a Alias, policies []Policy, now time.Time) (Pl
 	weighted := map[tier]bool{}
 	for _, c := range a.Candidates {
 		if reasons := s.reasons(req, c, p, now); len(reasons) > 0 {
-			plan.Denied = append(plan.Denied, Denial{c.Provider, c.Key, c.Model, reasons, s.RetryAt(req, c, p, now)})
+			plan.Denied = append(plan.Denied, Denial{c.Provider, c.Key, c.Model, reasons, s.RetryAt(req, c, p, now), c.Pool})
 			continue
 		}
 		if c.Weight > 0 {
@@ -347,7 +352,7 @@ func (s *State) Plan(req Request, a Alias, policies []Policy, now time.Time) (Pl
 	}
 	var model string
 	for _, rule := range a.Rules {
-		if rule.matches(req) && slices.ContainsFunc(options, func(r rank) bool { return r.c.Model == rule.Model }) {
+		if rule.matches(req) && slices.ContainsFunc(options, func(r rank) bool { return r.c.named(rule.Model) }) {
 			plan.Rule = rule.Name
 			model = rule.Model
 			break
@@ -356,6 +361,7 @@ func (s *State) Plan(req Request, a Alias, policies []Policy, now time.Time) (Pl
 	for i := range options {
 		options[i].affinity = preferred.affinity(options[i].c, model)
 	}
+	releaseHigherTiers(options)
 	slices.SortStableFunc(options, func(l, r rank) int { return compare(l, r, a.Strategy, model) })
 	for _, option := range options {
 		plan.Routes = append(plan.Routes, option.c)
@@ -385,8 +391,8 @@ func prefer(a, b bool) int {
 // Explicit candidate order breaks ties. A positive weight opts the priority tier into
 // weighted selection, with unspecified candidates receiving unit weight.
 func compare(l, r rank, strategy Strategy, model string) int {
-	if v := cmp.Or(prefer(l.c.Model == model, r.c.Model == model), cmp.Compare(r.affinity, l.affinity),
-		cmp.Compare(l.c.Priority, r.c.Priority), cmp.Compare(l.c.KeyPriority, r.c.KeyPriority)); v != 0 {
+	if v := cmp.Or(prefer(l.c.named(model), r.c.named(model)), cmp.Compare(r.affinity, l.affinity),
+		cmp.Compare(l.c.Priority, r.c.Priority), cmp.Compare(l.c.KeyPriority, r.c.KeyPriority), l.c.Pooled.compare(r.c.Pooled)); v != 0 {
 		return v
 	}
 	var metric int

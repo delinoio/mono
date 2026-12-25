@@ -17,7 +17,7 @@ const (
 	routeAffinity
 )
 
-func (c Candidate) accountID() string { return id(c.Namespace, c.Provider, c.Account) }
+func (c Candidate) accountID() string { return id(c.Namespace, c.home(), c.Account) }
 
 func (s *State) session(req Request, now time.Time) preference {
 	p := s.Sessions[req.sessionID()]
@@ -37,7 +37,7 @@ func (p preference) affinity(c Candidate, ruleModel string) affinity {
 		return noAffinity
 	case c.routeID() == p.Route:
 		return routeAffinity
-	case c.accountID() == p.Account && (c.Model == p.Model || ruleModel != "" && c.Model == ruleModel):
+	case c.accountID() == p.Account && (c.Model == p.Model || ruleModel != "" && c.named(ruleModel)):
 		return accountAffinity
 	}
 	return noAffinity

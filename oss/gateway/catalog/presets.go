@@ -148,11 +148,8 @@ func Search(query string) []Preset {
 			continue
 		}
 		if setup, ok := setups[p.ID]; ok {
-			p.ProviderDefaults = &ProviderDefaults{
-				BaseURL: setup.baseURL, RequiresKey: setup.requiresKey,
-				Operations: slices.Clone(setup.operations),
-				Auth:       setup.auth, SessionHeader: setup.session, ForwardUserAgent: setup.forwardUserAgent,
-			}
+			defaults := setup.defaults()
+			p.ProviderDefaults = &defaults
 			p.Kind, p.ModelsDevID, p.KeyURL, p.Service = setup.kind, setup.modelsDev, setup.keyURL, setup.service
 			if p.References == nil {
 				p.References = make(map[string]string)
