@@ -455,10 +455,35 @@ func (s *Service) organizationNoticeSuppressionReason(ctx context.Context, n not
 	if err != nil {
 		return "", fmt.Errorf("read organization block period: %w", err)
 	}
+	if blockedSince.UnixMicro() != blockStart {
+		return "organization_block_not_current", nil
+	}
 	// A block that follows a recovery of the link at a lower clock sample can
 	// have the same block start as the earlier block, so the recovery sequence
 	// identifies the block period together with the block start.
-	if blockedSince.UnixMicro() != blockStart || lastAllowed != recovery {
+	if lastAllowed == recovery {
+		return "", nil
+	}
+	if recovery != 0 {
+		return "organization_block_not_current", nil
+	}
+	// A key without a sequence on a link that has recovered is either a notice
+	// that an older version queued for this block (it wrote no sequence), or the
+	// notice of an earlier block with the same block start. Only the second
+	// kind has a successor: the notice of the current block exists under the key
+	// with the sequence. Without that successor the notice is the current one.
+	//
+	// Workaround for pending notices that were queued before the recovery
+	// sequence joined the key. Remove it once no deployment can still hold such
+	// a pending notice, that is when every notice without a sequence on a
+	// recovered link was sent or abandoned.
+	successor := organizationNoticeKey(n.Kind, linkID, blockedSince, lastAllowed)
+	var successorQueued bool
+	if err := s.db.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM billing_notifications
+		WHERE dedup_key = $1 AND billing_account_id = $2)`, successor, n.BillingAccountID).Scan(&successorQueued); err != nil {
+		return "", fmt.Errorf("read organization notice of the current block: %w", err)
+	}
+	if successorQueued {
 		return "organization_block_not_current", nil
 	}
 	return "", nil

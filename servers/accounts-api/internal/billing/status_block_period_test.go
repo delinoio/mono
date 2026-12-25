@@ -221,3 +221,94 @@ func TestParseOrganizationNoticeKey(t *testing.T) {
 		})
 	}
 }
+
+// TestLegacyNoticeOfLaterBlockIsDelivered checks that a notice that an older
+// version queued for a block after a recovery (its key has no recovery
+// sequence) is still delivered while the block is current, including the
+// recipients that earlier attempts did not reach, and that it is suppressed
+// once the block is over.
+func TestLegacyNoticeOfLaterBlockIsDelivered(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	acct := f.account()
+	f.activate(acct)
+	f.credit(acct, 1000)
+	org := f.link(acct, "Acme")
+
+	f.clock.Advance(time.Hour)
+	f.deduct(acct, 10*usd)
+	f.wantStatus(org, StatusBlocked, ReasonNonPositiveBalance)
+	f.credit(acct, 2500)
+	recovered := f.wantStatus(org, StatusAllowed, ReasonNone)
+	f.clock.Advance(time.Hour)
+	f.deduct(acct, 25*usd)
+	second := f.wantStatus(org, StatusBlocked, ReasonNonPositiveBalance)
+	if second.LastAllowedSequence != recovered.Sequence || second.LastAllowedSequence == 0 {
+		t.Fatalf("second block = %+v, want a recovery sequence %d", second, recovered.Sequence)
+	}
+	ids, keys := f.noticeKeys(acct, NotifyOrganizationBlocked)
+	if len(ids) != 2 {
+		t.Fatalf("blocked notices = %v, want one per block", keys)
+	}
+	// An older version queued the notice of the second block without the
+	// recovery sequence. The first notice is of the ended block and stays out.
+	legacyID := ids[1]
+	legacyKey := string(NotifyOrganizationBlocked) + "/" + second.LinkID + "/" + microsText(*second.BlockedSince)
+	if _, err := f.db.Pool.Exec(ctx(), `UPDATE billing_notifications SET dedup_key = $1 WHERE notification_id = $2`, legacyKey, legacyID); err != nil {
+		t.Fatal(err)
+	}
+
+	f.clock.Advance(time.Minute)
+	logs := f.captureLogs()
+	if err := f.s.DeliverNotifications(ctx()); err != nil {
+		t.Fatal(err)
+	}
+	if st := f.noticeState(ids[0]); !st.Abandoned || st.Sent {
+		t.Fatalf("notice of the ended block = %+v, want abandoned without a send", st)
+	}
+	if st := f.noticeState(legacyID); st.Abandoned || !st.Sent || len(st.Recipients) != 2 {
+		t.Fatalf("notice without a sequence = %+v, want sent to the owner and the admin", st)
+	}
+	if n := strings.Count(logs.String(), `"reason":"organization_block_not_current"`); n != 1 {
+		t.Fatalf("%d suppressions, want only the ended block:\n%s", n, logs)
+	}
+}
+
+// TestLegacyNoticeOfEndedBlockIsSuppressed checks that a notice without a
+// recovery sequence whose block ended is not delivered. The same-start case is
+// covered by TestStatusNoticesDistinguishBlocksWithSameStart.
+func TestLegacyNoticeOfEndedBlockIsSuppressed(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	acct := f.account()
+	f.activate(acct)
+	f.credit(acct, 1000)
+	org := f.link(acct, "Acme")
+
+	f.clock.Advance(time.Hour)
+	f.deduct(acct, 10*usd)
+	f.wantStatus(org, StatusBlocked, ReasonNonPositiveBalance)
+	f.credit(acct, 2500)
+	f.wantStatus(org, StatusAllowed, ReasonNone)
+	f.clock.Advance(time.Hour)
+	f.deduct(acct, 25*usd)
+	second := f.wantStatus(org, StatusBlocked, ReasonNonPositiveBalance)
+	ids, _ := f.noticeKeys(acct, NotifyOrganizationBlocked)
+	legacyKey := string(NotifyOrganizationBlocked) + "/" + second.LinkID + "/" + microsText(*second.BlockedSince)
+	if _, err := f.db.Pool.Exec(ctx(), `UPDATE billing_notifications SET dedup_key = $1 WHERE notification_id = $2`, legacyKey, ids[1]); err != nil {
+		t.Fatal(err)
+	}
+	// The link recovers again before the worker runs: the block of the notice
+	// is over.
+	f.credit(acct, 2500)
+	f.wantStatus(org, StatusAllowed, ReasonNone)
+
+	if err := f.s.DeliverNotifications(ctx()); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range ids {
+		if st := f.noticeState(id); !st.Abandoned || st.Sent {
+			t.Fatalf("notice %s = %+v, want abandoned without a send", id, st)
+		}
+	}
+}
