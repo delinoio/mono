@@ -642,6 +642,29 @@ test("setext headings define anchors", () => {
   }
 });
 
+test("ATX headings indented by up to three spaces define anchors", () => {
+  for (const [markdown, expected] of [
+    [" ## Operating Limits\n", ["operating-limits"]],
+    ["  ## Operating Limits\n", ["operating-limits"]],
+    ["   ## Operating Limits ##\r\n", ["operating-limits"]],
+    ["text\n   # A\n", ["a"]],
+    ["## A\n   ## A\n", ["a", "a-1"]],
+    // Four spaces make indented code or continue a paragraph.
+    ["    ## A\n", []],
+    ["text\n    ## A\n", []],
+    // The content of a list item or blockquote is not a heading here.
+    ["- item\n\n  ## A\n", []],
+    ["1. item\n   ## A\n", []],
+    ["> q\n  > ## A\n", []],
+    // Neither is a comment in front matter.
+    ["---\ntitle: a\n  # A\n---\n", []],
+    ["<div>\n  ## A\n</div>\n", []],
+    ["~~~\n  ## A\n~~~\n", []],
+  ]) {
+    assert.deepEqual([...markdownAnchors(markdown)], expected, markdown);
+  }
+});
+
 test("malformed percent escapes in Markdown links are reported", (t) => {
   const root = fixture(t, {
     "CLAUDE.md": "x\n",

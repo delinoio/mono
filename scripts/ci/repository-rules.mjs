@@ -764,7 +764,14 @@ function stripLiteralBlocks(text) {
       !underline &&
       !atxHeading.test(rest) &&
       !thematicBreak.test(rest);
-    kept.push(line);
+    // Up to three spaces can precede an ATX heading. Remove them here, where
+    // the containers are known, so that a heading that is indented only as the
+    // content of a list item still does not count.
+    const indentedHeading =
+      containers.length === 0 &&
+      index > frontMatterEnd &&
+      atxHeading.test(rest);
+    kept.push(indentedHeading ? line.replace(/^ +/, "") : line);
   }
   return kept.join("\n");
 }
