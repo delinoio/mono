@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -490,6 +492,72 @@ func TestDevSessionResumeMaxQueueWait(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.waitState(t, id, stateRunning)
+}
+
+// TestDevSessionResumeExpiresDuringPass ends the maximum queue wait of two
+// resumes while the dispatcher pass that read both waits for the first one. The
+// first call is in progress, so its result decides. The second resume expired
+// before its call, so its sandbox stays paused.
+func TestDevSessionResumeExpiresDuringPass(t *testing.T) {
+	t.Parallel()
+	timing := testenv.FastWorkTiming()
+	timing.CreateTimeout = time.Minute
+	w := newWorkWorldWithTiming(t, devsession.Timing{}, &timing)
+	profileID := w.createProfile(t, devProfileProto("linux-dev", 0, 0))
+	owner := w.env.User(w.org.Member)
+	first, second := w.sessionIn(t, owner, profileID, statePaused), w.sessionIn(t, owner, profileID, statePaused)
+	firstSandbox, secondSandbox := w.sandboxOf(t, first), w.sandboxOf(t, second)
+
+	// Both resumes are in the queue before a call can succeed. Then the first
+	// call waits, and the calls for the second sandbox are counted.
+	w.setResumeError(errNoCapacity)
+	for _, s := range []*sandrunv1.DevSession{first, second} {
+		if _, err := w.resume(t, owner, s.GetDevSessionId()); err != nil {
+			t.Fatal(err)
+		}
+		w.env.Clock.Advance(time.Second)
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	var enter sync.Once
+	var secondCalls atomic.Int32
+	w.fake.SetResumeHook(func(ctx context.Context, sandboxID string) error {
+		if sandboxID != firstSandbox {
+			secondCalls.Add(1)
+			return nil
+		}
+		enter.Do(func() { close(entered) })
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	})
+	select {
+	case <-entered:
+	case <-time.After(observeBudget):
+		t.Fatal("the first resume was not sent")
+	}
+	// A pass that began before the hook can have sent the second resume.
+	before := secondCalls.Load()
+	w.env.Clock.Advance(time.Hour)
+	w.waitState(t, second.GetDevSessionId(), statePaused)
+	stays(t, "the resume with a call in progress", func() bool { return w.session(t, first.GetDevSessionId()).GetState() == stateResumeQueued })
+	w.setResumeError(nil)
+	close(release)
+	w.waitState(t, first.GetDevSessionId(), stateRunning)
+	stays(t, "the expired resume", func() bool { return w.session(t, second.GetDevSessionId()).GetState() == statePaused })
+	if got := secondCalls.Load(); got != before {
+		t.Fatalf("%d calls resumed the sandbox of an expired resume", got-before)
+	}
+	if state := w.sandboxState(t, secondSandbox); state != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
+		t.Fatalf("sandbox of the expired resume: %v", state)
+	}
+	// The owner can ask again.
+	if _, err := w.resume(t, owner, second.GetDevSessionId()); err != nil {
+		t.Fatal(err)
+	}
+	w.waitState(t, second.GetDevSessionId(), stateRunning)
 }
 
 // TestDevSessionResumeUnconfirmed returns a resume that OwnSand accepted and the

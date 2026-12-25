@@ -147,6 +147,9 @@ type Engine struct {
 	expiryLine []string
 	// initialCreates holds runner IDs while the dispatcher calls CreateSandbox.
 	initialCreates sync.Map
+	// resumeCalls holds the IDs of the dev session requests whose resume the
+	// dispatcher sends to OwnSand (see reserveResume).
+	resumeCalls sync.Map
 	// runCtx and runWG belong to the running reconciler component.
 	runCtx context.Context
 	runWG  *sync.WaitGroup

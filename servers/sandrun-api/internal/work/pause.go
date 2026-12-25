@@ -275,6 +275,42 @@ func requestRunner(runners []*Runner, req *Request) *Runner {
 	return nil
 }
 
+// reserveResume checks under the request lock that the resume of req can still
+// start, and reserves it for one OwnSand call. A pass reads its queue once and
+// can reach a resume much later, after its maximum queue wait ended or the dev
+// session was deleted. While the reservation is held, expireResume leaves the
+// resume in the queue, because a pause in the database cannot take back a
+// ResumeSandbox call that is in progress.
+//
+// The dispatcher and the queue expiry run on the lease holder, so the reservation
+// is in memory: both sides read or write it only under the request lock. release
+// is nil when the resume must not start.
+func (e *Engine) reserveResume(ctx context.Context, req *Request, r *Runner) (release func(), err error) {
+	reserved := false
+	err = e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
+		reserved = false
+		cur, err := e.LockRequest(ctx, tx, req.ID)
+		if err != nil {
+			return err
+		}
+		if cur.State != reqResumeQueued || cur.RunnerID != r.ID || !e.svc.NowUTC().Before(cur.queueDeadline()) {
+			return nil
+		}
+		e.resumeCalls.Store(req.ID, struct{}{})
+		reserved = true
+		return nil
+	})
+	if !reserved {
+		return nil, err
+	}
+	release = func() { e.resumeCalls.Delete(req.ID) }
+	if err != nil {
+		release()
+		return nil, err
+	}
+	return release, nil
+}
+
 // dispatchResume asks OwnSand to resume the sandbox of a RESUME_QUEUED dev
 // session. OwnSand answers at once when the device has no free capacity or is
 // offline (createUnavailable): the dev session then stays in the queue. It
@@ -285,6 +321,17 @@ func (e *Engine) dispatchResume(ctx context.Context, client ownsandclient.Client
 	if r == nil || r.State != runBusy || r.SandboxID == "" {
 		return createSkipped
 	}
+	release, err := e.reserveResume(ctx, req, r)
+	if err != nil {
+		if ctx.Err() == nil {
+			e.svc.Logger.WarnContext(ctx, "dev_session_resume_reserve_failed", slog.String("request_id", req.ID), slog.String("runner_id", r.ID), slog.Any("error", err))
+		}
+		return createSkipped
+	}
+	if release == nil {
+		return createSkipped
+	}
+	defer release()
 	callCtx, cancel := context.WithTimeout(ctx, e.timing.createTimeout())
 	sb, err := client.ResumeSandbox(callCtx, r.SandboxID)
 	cancel()
@@ -328,12 +375,17 @@ func (e *Engine) reclaimWarmForResume(ctx context.Context, orgID string, req *Re
 
 // expireResume returns a RESUME_QUEUED dev session whose maximum queue wait
 // ended to PAUSED. The dev session does not end, and its owner can ask for the
-// resume again.
+// resume again. A resume whose OwnSand call is in progress (reserveResume) stays:
+// the result of the call decides, and the next expiry round returns a resume that
+// OwnSand could not place.
 func (e *Engine) expireResume(ctx context.Context, id string) error {
 	return e.svc.DB.InTx(ctx, func(tx pgx.Tx) error {
 		r, err := e.LockRequest(ctx, tx, id)
 		if err != nil || r.State != reqResumeQueued || e.svc.NowUTC().Before(r.queueDeadline()) {
 			return err
+		}
+		if _, calling := e.resumeCalls.Load(id); calling {
+			return nil
 		}
 		_, err = e.transitionPauseTx(ctx, tx, r, reqPaused, clearResume)
 		return err
