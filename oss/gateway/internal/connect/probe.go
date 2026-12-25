@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -168,7 +169,9 @@ func clean(s string) string {
 func (k *Connector) cheapest(ctx context.Context, provider string) (string, error) {
 	var models []struct {
 		ID, InputUSD, OutputUSD string
-		Stale                   bool
+		Features                []string
+		Stale, Deprecated       bool
+		RetiresAt               *time.Time
 	}
 	if err := k.Caller.Call(ctx, "model.list", map[string]string{"Provider": provider}, &models); err != nil {
 		return "", err
@@ -177,16 +180,26 @@ func (k *Connector) cheapest(ctx context.Context, provider string) (string, erro
 	for _, m := range models {
 		in, err := strconv.ParseFloat(m.InputUSD, 64)
 		out, err2 := strconv.ParseFloat(m.OutputUSD, 64)
-		// A model without an output price does not generate text.
-		if m.Stale || err != nil || err2 != nil || out == 0 {
+		if m.Stale || m.Deprecated || m.RetiresAt != nil && !time.Now().Before(*m.RetiresAt) || err != nil || err2 != nil {
 			continue
 		}
-		if best == "" || in+out < lowest {
-			best, lowest = m.ID, in+out
+		// A model that generates text has an output price or, with the known zero
+		// rates of a plan, the feature streaming. An embedding model has neither.
+		if out == 0 && !slices.Contains(m.Features, "streaming") {
+			continue
+		}
+		// A free model of a metered service often has a low limit, so use a model
+		// with a price first.
+		cost := in + out
+		if cost == 0 {
+			cost = math.MaxFloat64
+		}
+		if best == "" || cost < lowest {
+			best, lowest = m.ID, cost
 		}
 	}
 	if best == "" {
-		return "", errors.New("no model of this service has a price. Select a model with --test-model")
+		return "", errors.New("no text model of this service has a known price. Select a model with --test-model")
 	}
 	return best, nil
 }

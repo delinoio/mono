@@ -367,6 +367,32 @@ func TestProbeOfARejectedKey(t *testing.T) {
 	}
 }
 
+func TestCheapestModel(t *testing.T) {
+	text := []string{"streaming", "tools"}
+	past := time.Now().Add(-time.Hour)
+	embed := object{"ID": "embed", "InputUSD": "0", "OutputUSD": "0"}
+	free := object{"ID": "free", "InputUSD": "0", "OutputUSD": "0", "Features": text}
+	for _, tc := range []struct {
+		name, want string
+		models     []object
+	}{
+		{"zero rates of a plan", "free", []object{embed, free}},
+		{"a price before zero rates", "paid", []object{free, {"ID": "paid", "InputUSD": "1", "OutputUSD": "1"}, {"ID": "more", "InputUSD": "2", "OutputUSD": "1"}}},
+		{"an unknown price", "", []object{embed, {"ID": "unknown", "Features": text}}},
+		{"models that no request can use", "", []object{
+			{"ID": "stale", "InputUSD": "1", "OutputUSD": "1", "Stale": true},
+			{"ID": "old", "InputUSD": "1", "OutputUSD": "1", "Deprecated": true},
+			{"ID": "gone", "InputUSD": "1", "OutputUSD": "1", "RetiresAt": past},
+		}},
+	} {
+		g, k := newFake(t)
+		g.answers["model.list"] = always(tc.models)
+		if got, err := k.cheapest(t.Context(), "plain"); got != tc.want || (err != nil) != (tc.want == "") {
+			t.Errorf("%s: %q %v", tc.name, got, err)
+		}
+	}
+}
+
 func TestProbeReportsALeftAlias(t *testing.T) {
 	missing := func(object) (any, error) {
 		return nil, &Problem{Code: "invalid_argument", Field: "/Name", Message: "This alias does not exist in the workspace."}
