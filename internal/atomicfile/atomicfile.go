@@ -47,6 +47,10 @@ type tempOwner struct {
 	// file is the identity of the open staging file, set by the owner after it
 	// created the file and guarded by tempOwnersMu.
 	file os.FileInfo
+	// dest is the cleaned absolute path that the call publishes to. After the
+	// final rename the staging file lives there, so a claim keeps its file
+	// through the publication (see holds).
+	dest string
 }
 
 // tempOwners holds the fixed staging files that a running WriteFile owns. It
@@ -79,12 +83,15 @@ func (o *tempOwner) sameStage(other *tempOwner, staged os.FileInfo) bool {
 // fails at once, without opening or altering the file, when another WriteFile
 // owns the same staging file. The inspection of the directory and of an
 // existing file only reads metadata.
-func acquireTempPath(tempPath string) (*tempOwner, error) {
+func acquireTempPath(tempPath, dest string) (*tempOwner, error) {
 	spelling := filepath.Clean(tempPath)
 	if abs, absErr := filepath.Abs(spelling); absErr == nil {
 		spelling = abs
 	}
-	me := &tempOwner{spelling: spelling, base: filepath.Base(spelling)}
+	me := &tempOwner{spelling: spelling, base: filepath.Base(spelling), dest: filepath.Clean(dest)}
+	if abs, absErr := filepath.Abs(me.dest); absErr == nil {
+		me.dest = abs
+	}
 	if info, err := os.Stat(filepath.Dir(spelling)); err == nil && info.IsDir() {
 		me.dir = info
 	}
@@ -117,9 +124,20 @@ func (o *tempOwner) release() {
 // system can then give the same identity to an unrelated new file, and a
 // contender that opened that file must not fail with ErrTempPathBusy. A claim
 // whose staging name no longer reaches the recorded file protects nothing, so
-// it does not count. The caller holds tempOwnersMu.
+// it does not count, with one exception: once the final rename has moved the
+// staging file to the destination, the claim still protects it until the call
+// returns (an ObserveReplace or Replace hook may still be running, and another
+// name of the file, such as a hard link, would otherwise reach the published
+// file). The destination counts only while it is the recorded file. The caller
+// holds tempOwnersMu.
 func (o *tempOwner) holds(info os.FileInfo) bool {
-	st, err := os.Stat(o.spelling)
+	if st, err := os.Stat(o.spelling); err == nil && os.SameFile(st, info) {
+		return true
+	}
+	if o.dest == "" {
+		return false
+	}
+	st, err := os.Stat(o.dest)
 	return err == nil && os.SameFile(st, info)
 }
 
@@ -239,7 +257,7 @@ func WriteFile(path string, data []byte, opts Options) (err error) {
 		// owner renames it over path, a shared descriptor would write into
 		// the published file. A contender fails here and touches nothing.
 		var err error
-		owner, err = acquireTempPath(opts.TempPath)
+		owner, err = acquireTempPath(opts.TempPath, path)
 		if err != nil {
 			return err
 		}

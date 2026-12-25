@@ -1242,3 +1242,79 @@ func TestReplaceWithRetryFirstAttemptRunsAfterLateContextCheck(t *testing.T) {
 		t.Fatalf("err = %v attempts = %d, want the transient error after 1 attempt", err, attempts)
 	}
 }
+
+// TestWriteFileTempPathRejectsAliasWhileOwnerObservesPublication checks that
+// the claim on a fixed staging file lasts through the publication. The owner
+// renames its stage to the destination and still runs in ObserveReplace; a
+// second name of the same file (a hard link) must not let a contender open
+// and truncate the file that the owner has published.
+func TestWriteFileTempPathRejectsAliasWhileOwnerObservesPublication(t *testing.T) {
+	dir := t.TempDir()
+	pathA := filepath.Join(dir, "a")
+	pathB := filepath.Join(dir, "b")
+	tmpA := pathA + ".tmp"
+	tmpB := pathB + ".tmp"
+	for path, content := range map[string]string{pathA: "oldA", pathB: "oldB"} {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A stage that an interrupted call left, and a second name for its file.
+	if err := os.WriteFile(tmpA, []byte("stale-leftover-content"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(tmpA, tmpB); err != nil {
+		t.Skipf("cannot create a hard link: %v", err)
+	}
+
+	published := make(chan struct{})
+	resume := make(chan struct{})
+	var resumeOnce sync.Once
+	resumeA := func() { resumeOnce.Do(func() { close(resume) }) }
+	t.Cleanup(resumeA)
+	aErr := make(chan error, 1)
+	go func() {
+		aErr <- WriteFile(pathA, []byte("AAAA"), Options{Perm: 0o600, TempPath: tmpA, ObserveReplace: func(attempt int, err error) {
+			if err == nil {
+				close(published)
+				<-resume
+			}
+		}})
+	}()
+	select {
+	case <-published:
+	case err := <-aErr:
+		t.Fatalf("first call ended before its publication was observed: %v", err)
+	case <-time.After(stagingOwnerTimeout):
+		t.Fatal("first call did not publish")
+	}
+
+	// The staging name of the owner is gone, and the alias reaches the file
+	// that now is the destination of the owner.
+	if _, err := os.Stat(tmpA); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("staging name after the rename: %v", err)
+	}
+	err := WriteFile(pathB, []byte("BB"), Options{Perm: 0o600, TempPath: tmpB})
+	if !errors.Is(err, ErrTempPathBusy) {
+		t.Fatalf("contender through the alias = %v, want ErrTempPathBusy", err)
+	}
+	if got, readErr := os.ReadFile(pathA); readErr != nil || string(got) != "AAAA" {
+		t.Fatalf("destination of the owner = %q, %v; want AAAA", got, readErr)
+	}
+	if got, readErr := os.ReadFile(pathB); readErr != nil || string(got) != "oldB" {
+		t.Fatalf("destination of the contender = %q, %v; want oldB", got, readErr)
+	}
+
+	resumeA()
+	select {
+	case err := <-aErr:
+		if err != nil {
+			t.Fatalf("first call: %v", err)
+		}
+	case <-time.After(stagingOwnerTimeout):
+		t.Fatal("first call did not finish")
+	}
+	if got, readErr := os.ReadFile(pathA); readErr != nil || string(got) != "AAAA" {
+		t.Fatalf("destination of the owner after it finished = %q, %v; want AAAA", got, readErr)
+	}
+}
