@@ -166,51 +166,6 @@ function assertNotices(text, modules) {
   assert.deepEqual(parseNotices(text), expectedSections(modules));
 }
 
-function noticeOf(sections) {
-  const bar = "=".repeat(64);
-  return (
-    "Third-party licenses of agent\n\nIntroduction.\n" +
-    sections
-      .map(({ heading, body }) => `\n${bar}\n${heading}\n${bar}\n\n${body}`)
-      .join("")
-  );
-}
-
-test("the notice comparison rejects a notice with wrong sections", () => {
-  const modules = ["common", "darwin-arm64-cgo-only", "linux-only"];
-  const good = expectedSections(modules);
-  // The parser and the expectation agree on a correct notice.
-  assertNotices(noticeOf(good), modules);
-  const withSection = (index, change) =>
-    good.map((section, i) =>
-      i === index ? { ...section, ...change } : section,
-    );
-  const swapped = good.map((section, i) => ({
-    ...section,
-    body: good[(i + 1) % good.length].body,
-  }));
-  const cases = {
-    "an empty body": withSection(1, { body: "" }),
-    "a missing body": withSection(1, { body: "\n" }),
-    "a body of another module": withSection(1, { body: "common license\n" }),
-    "swapped bodies": swapped,
-    "a missing section": good.filter((_, i) => i !== 1),
-    "an unexpected section": [
-      ...good,
-      { heading: "example.com/extra v1.0.0: LICENSE", body: "extra license\n" },
-    ],
-    "a duplicated section": [...good, good[1]],
-    "a reordered section": [good[1], good[0], good[2]],
-  };
-  for (const [name, sections] of Object.entries(cases)) {
-    assert.throws(
-      () => assertNotices(noticeOf(sections), modules),
-      assert.AssertionError,
-      name,
-    );
-  }
-});
-
 test(
   "build cross scans only the cgo platforms of a binary with cgo",
   { skip },

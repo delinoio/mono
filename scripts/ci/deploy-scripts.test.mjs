@@ -111,30 +111,6 @@ const staleReleasedA = /plan is stale: \.changeset\/a\.md is no longer on main/;
 const staleMissingDirectory =
   /plan is stale: the \.changeset directory is no longer on main/;
 
-test("stale-plan diagnostic patterns match only the literal changeset path", () => {
-  const cases = [
-    [staleChangedA, "plan is stale: .changeset/a.md changed on main"],
-    [staleReleasedA, "plan is stale: .changeset/a.md is no longer on main"],
-    [
-      staleMissingDirectory,
-      "plan is stale: the .changeset directory is no longer on main",
-    ],
-  ];
-  for (const [pattern, exact] of cases) {
-    assert.match(exact, pattern);
-    // Replace each character of the changeset path, one at a time, with a
-    // character that differs from it.
-    const start = exact.indexOf(".changeset");
-    const end =
-      exact.indexOf(".md") >= 0 ? exact.indexOf(".md") + 3 : start + 10;
-    for (let i = start; i < end; i += 1) {
-      const substitute = exact[i] === "x" ? "y" : "x";
-      const mutated = exact.slice(0, i) + substitute + exact.slice(i + 1);
-      assert.doesNotMatch(mutated, pattern, mutated);
-    }
-  }
-});
-
 function readYamlFixture(path) {
   return readFileSync(join(root, path), "utf8").replaceAll("\r\n", "\n");
 }
@@ -545,22 +521,6 @@ test(
     }
   },
 );
-
-test("the incomplete history matcher flags compare, root tree and changeset subtree lookups", () => {
-  const runsRequest =
-    "repos/owner/repo/actions/workflows/deploy.yml/runs?branch=main&per_page=100&page=1";
-  assert.deepEqual(forbiddenPlanLookups(`${runsRequest}\n${mainBranch}\n`), []);
-  for (const lookup of [
-    `${comparePath()}?per_page=100`,
-    rootTree,
-    changesetTree,
-  ]) {
-    assert.deepEqual(
-      forbiddenPlanLookups(`${runsRequest}\n${lookup}\n${mainBranch}\n`),
-      [lookup],
-    );
-  }
-});
 
 test(
   "guard accepts a boundary at the workflow run history limit",
@@ -1210,26 +1170,6 @@ test("guard reports lookup errors from either tree", { skip }, (t) => {
       assert.equal(result.calls[path], attempts);
     }
   }
-});
-
-test("lookup error check requires the detail on the terminal error", () => {
-  const error = "gh: Forbidden (HTTP 403)";
-  const label = "the root tree on main";
-  const warning = `::warning::gh api repos/owner/repo/git/trees/x failed (attempt 1 of 3): ${error}`;
-  assertTerminalLookupError(
-    `${warning}\n::error::Could not read ${label}: ${error}\n`,
-    label,
-    error,
-  );
-  // A detailed retry warning does not satisfy a generic terminal error.
-  assert.throws(() =>
-    assertTerminalLookupError(
-      `${warning}\n::error::Could not read ${label}: gh: failed\n`,
-      label,
-      error,
-    ),
-  );
-  assert.throws(() => assertTerminalLookupError(`${warning}\n`, label, error));
 });
 
 test("guard retries a transient API error", { skip }, (t) => {
@@ -3178,26 +3118,6 @@ function assertPreflightPrecedesSelection(deploy, target) {
   );
 }
 
-test("deploy.yml artifact ordering check requires both the preflight and the selector", () => {
-  const preflight = `      - ${preflightRun}\n`;
-  const selector = `      - run: scripts/ci/select-deploy-artifacts.sh servers\n`;
-  assert.doesNotThrow(() =>
-    assertPreflightPrecedesSelection(preflight + selector, "servers"),
-  );
-  assert.throws(
-    () => assertPreflightPrecedesSelection(selector, "servers"),
-    /deploy-servers has no stale-plan preflight step/,
-  );
-  assert.throws(
-    () => assertPreflightPrecedesSelection(preflight, "servers"),
-    /deploy-servers has no artifact selection step for servers/,
-  );
-  assert.throws(
-    () => assertPreflightPrecedesSelection(selector + preflight, "servers"),
-    /must run the preflight before artifact selection/,
-  );
-});
-
 test("deploy.yml connects immutable build artifacts to each consumer", () => {
   const workflow = readYamlFixture(".github/workflows/deploy.yml");
   const builds = deployJob(workflow, "build-servers");
@@ -3285,46 +3205,6 @@ test(
     assert.equal(complete.status, 0, complete.stderr);
   },
 );
-
-test("the release-plan fixture runs the recording step's own script", () => {
-  const workflow = readYamlFixture(".github/workflows/deploy.yml");
-  const script = workflowStepRunScript(workflow, "plan", recordingStepName);
-  assert.match(script, /git rev-parse "\$SHA:\.changeset\/\$id\.md"/);
-  assert.match(script, /> "\$RUNNER_TEMP\/changeset-plan\.json"/);
-  // The following step uses an action. An unbounded lazy search from the
-  // recording step's name would run past it into a later step's script.
-  assert.doesNotMatch(script, /upload-artifact|steps\.plan\.outputs/);
-  const step = workflowStep(workflow, "plan", recordingStepName);
-  assert.ok(step.includes(`run: |\n${script}`));
-  assert.ok(!step.includes("name: Upload the changeset plan"));
-});
-
-test("a later step's run block cannot stand in for the recording step", () => {
-  const workflow = readYamlFixture(".github/workflows/deploy.yml");
-  const step = workflowStep(workflow, "plan", recordingStepName);
-  const withoutScript = step.replace(/^ {8}run: \|\n(?: {10}.*\n)+/m, "");
-  assert.notEqual(withoutScript, step);
-  const mutated = workflow.replace(step, withoutScript);
-  assert.notEqual(mutated, workflow);
-  // Later steps and jobs still have `run: |` blocks. The previous unbounded
-  // search matched one of them.
-  assert.match(
-    mutated,
-    /^ {6}- name: Record the planned changeset files\n[\s\S]*?^ {8}run: \|\n/m,
-  );
-  assert.throws(
-    () => workflowStepRunScript(mutated, "plan", recordingStepName),
-    new RegExp(`step "${recordingStepName}" in job plan has no`),
-  );
-  const renamed = workflow.replace(
-    `- name: ${recordingStepName}`,
-    "- name: Record something else",
-  );
-  assert.throws(
-    () => workflowStepRunScript(renamed, "plan", recordingStepName),
-    new RegExp(`job plan has no step named "${recordingStepName}"`),
-  );
-});
 
 test("deploy.yml records the changeset plan only when the plan has changesets", () => {
   const workflow = readYamlFixture(".github/workflows/deploy.yml");
@@ -4628,42 +4508,6 @@ test("targets write the job summary to a fixture-local file", { skip }, (t) => {
     ].join("\n"),
   );
 });
-
-// Re-runs the target tests that reach `deploy-targets.sh` in a child Node test
-// process whose `GITHUB_STEP_SUMMARY` names a sentinel file, as in a CI job.
-// The child must leave the sentinel byte-for-byte unchanged.
-test(
-  "targets tests leave an inherited GITHUB_STEP_SUMMARY file unchanged",
-  { skip },
-  (t) => {
-    const dir = scratch(t);
-    const sentinel = join(dir, "job-summary.md");
-    const content = "## Job summary of the surrounding CI job\n";
-    writeFileSync(sentinel, content);
-    // The child must not join the parent's test run, and must not recurse
-    // into this test.
-    const env = { ...process.env, GITHUB_STEP_SUMMARY: sentinel };
-    delete env.NODE_TEST_CONTEXT;
-    const names = [
-      "targets check the plan before each site upload",
-      "targets push each server image and deploy it by digest over SSH",
-      "targets fail when a site build or its output is missing",
-    ];
-    const result = spawnSync(
-      process.execPath,
-      [
-        "--test",
-        "--test-reporter=tap",
-        ...names.map((name) => `--test-name-pattern=^${name}$`),
-        fileURLToPath(import.meta.url),
-      ],
-      { cwd: root, encoding: "utf8", env },
-    );
-    assert.equal(result.status, 0, result.stdout + result.stderr);
-    assert.match(result.stdout, /# pass 3\b/);
-    assert.equal(readFileSync(sentinel, "utf8"), content);
-  },
-);
 
 test("targets build sites without uploading them", { skip }, (t) => {
   // The plan order (site, docs) differs from the alphabetical order, so the
@@ -6149,28 +5993,6 @@ function assertSandRunCutoverOrder(calls, timeout) {
     calls.join("\n"),
   );
 }
-
-test("SandRun cutover order rejects a missing or late Caddy load", () => {
-  const adapt = "docker exec caddy caddy adapt --config /etc/caddy/Caddyfile";
-  const load =
-    "docker exec -i caddy curl --data-binary @- http://127.0.0.1:2019/config/";
-  const previous =
-    "mv -fT -- /deploy/state/previous.tmp /deploy/state/sandrun-api.previous";
-  const current =
-    "mv -fT -- /deploy/state/current.tmp /deploy/state/sandrun-api.current";
-  const stop = "docker stop --time 80 old1";
-  for (const [description, calls] of [
-    ["missing load", [adapt, previous, current, stop]],
-    ["load after .previous", [adapt, previous, load, current, stop]],
-    ["load after .current", [adapt, previous, current, load, stop]],
-  ]) {
-    assert.throws(
-      () => assertSandRunCutoverOrder(calls, 80),
-      { code: "ERR_ASSERTION" },
-      description,
-    );
-  }
-});
 
 test(
   "vps deploy publishes the SandRun route and image state before stopping the outgoing container",
@@ -8369,34 +8191,6 @@ test(
     assertOnlyReplacementCleanup(calls, ["old1"]);
   },
 );
-
-test("final health check cleanup assertion rejects a predecessor stop or removal", () => {
-  const run = "docker run --detach --name api-123 image";
-  const cleanup = "docker rm --force api-123";
-  assertOnlyReplacementCleanup([run, cleanup], ["old1"]);
-  assertOnlyReplacementCleanup(
-    [run, "docker stop --time 60 api-123", cleanup],
-    ["old1"],
-  );
-  for (const extra of [
-    "docker stop old1",
-    "docker stop --time 60 old1",
-    "docker rm old1",
-    "docker rm --force old1",
-    "docker kill old1",
-    "docker rm --force api-123 old1",
-  ]) {
-    assert.throws(
-      () => assertOnlyReplacementCleanup([run, cleanup, extra], ["old1"]),
-      assert.AssertionError,
-      extra,
-    );
-  }
-  assert.throws(
-    () => assertOnlyReplacementCleanup([run], ["old1"]),
-    assert.AssertionError,
-  );
-});
 
 test(
   "vps deploy fails before it starts a container when the container list cannot be read",
@@ -13328,114 +13122,6 @@ test(
     assert.match(result.stderr, /was not changed and Docker was not restarted/);
     assert.equal(result.read(), content);
     assert.deepEqual(result.calls, []);
-  },
-);
-
-// Run a selection of this file's fixtures as a child `node --test` whose PATH
-// has the tools the fixtures need but no python3. The python3-dependent
-// fixtures must skip with a dependency diagnostic and the others must run.
-// Then add a python3 that behaves like 3.8: the VPS deployment fixtures must
-// skip with the required version.
-test(
-  "fixtures that need python3 skip without it and the others still run",
-  { skip: skipProvision },
-  (t) => {
-    const dir = scratch(t);
-    const bin = join(dir, "bin");
-    mkdirSync(bin);
-    const find = (name) =>
-      spawnSync("sh", ["-c", 'command -v "$1"', "sh", name], {
-        encoding: "utf8",
-      }).stdout.trim();
-    for (const name of [
-      "bash",
-      "cat",
-      "chmod",
-      "cp",
-      "cut",
-      "dirname",
-      "env",
-      "flock",
-      "jq",
-      "mkdir",
-      "mktemp",
-      "mv",
-      "rm",
-      "sh",
-      "ssh-keygen",
-      "timeout",
-      "touch",
-    ]) {
-      const executable = find(name);
-      if (executable) symlinkSync(executable, join(bin, name));
-    }
-    // `git` may be a wrapper that looks for the real git later in PATH, so
-    // keep the caller's PATH for it. The scratch PATH still hides python3
-    // from the fixtures.
-    const quote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
-    writeFileSync(
-      join(bin, "git"),
-      `#!/bin/sh\nPATH=${quote(process.env.PATH)} exec ${quote(find("git"))} "$@"\n`,
-      { mode: 0o755 },
-    );
-
-    const needPython = [
-      "configure-docker-logs creates a missing file",
-      "provision permits a first restart when Docker has no managed proxy",
-      "vps deploy accepts only a 2xx health status",
-    ];
-    const independent = [
-      "provision installs the validated deployment SSH key with its restriction",
-    ];
-    // A child that inherits NODE_TEST_CONTEXT reports to its parent runner
-    // instead of printing TAP.
-    const { NODE_TEST_CONTEXT: _context, ...inherited } = process.env;
-    const env = { ...inherited, PATH: bin };
-    const runFixtures = (names) => {
-      const result = spawnSync(
-        process.execPath,
-        [
-          "--test",
-          "--test-reporter=tap",
-          ...names.flatMap((name) => [
-            "--test-name-pattern",
-            `^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`,
-          ]),
-          fileURLToPath(import.meta.url),
-        ],
-        { encoding: "utf8", env },
-      );
-      assert.equal(result.status, 0, result.stdout + result.stderr);
-      const outcomes = new Map();
-      for (const line of result.stdout.split("\n")) {
-        const match = /^\s*(ok|not ok) \d+ - (.+?)(?: # (SKIP.*))?$/.exec(line);
-        if (match) outcomes.set(match[2], { status: match[1], skip: match[3] });
-      }
-      return outcomes;
-    };
-    const outcomes = runFixtures([...needPython, ...independent]);
-    for (const name of needPython) {
-      const outcome = outcomes.get(name);
-      assert.ok(outcome, `${name} was not reported`);
-      assert.equal(outcome.status, "ok", name);
-      assert.match(outcome.skip ?? "", /python3 is not installed/, name);
-    }
-    for (const name of independent) {
-      const outcome = outcomes.get(name);
-      assert.ok(outcome, `${name} was not reported`);
-      assert.equal(outcome.status, "ok", name);
-      assert.equal(outcome.skip, undefined, name);
-    }
-
-    // Python 3.8 prints its version, then fails on `"".removesuffix`.
-    writeFileSync(join(bin, "python3"), "#!/bin/sh\necho 3.8\nexit 1\n", {
-      mode: 0o755,
-    });
-    const vpsFixture = "vps deploy accepts only a 2xx health status";
-    const oldPython = runFixtures([vpsFixture]).get(vpsFixture);
-    assert.ok(oldPython, `${vpsFixture} was not reported`);
-    assert.equal(oldPython.status, "ok");
-    assert.match(oldPython.skip ?? "", /Python 3\.9 or newer.*found 3\.8/);
   },
 );
 

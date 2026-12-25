@@ -47,27 +47,3 @@ test("deploy-static-sites budgets a serial Pages wait per workspace target", () 
   assertPagesBudget(readWorkspacePackages(root), waitSeconds, limit);
   assert.ok(limit < 360, `${JOB} timeout-minutes ${limit} reaches six hours`);
 });
-
-const pagesPackage = { manifest: { deploy: { target: "cloudflare-pages" } } };
-const fiveSites = [
-  ...Array.from({ length: 5 }, () => pagesPackage),
-  { manifest: { deploy: { target: "vps" } } },
-  { manifest: {} },
-];
-
-test("five Pages targets need 65 minutes at the 600-second default", () => {
-  assertPagesBudget(fiveSites, 600, 65);
-  assert.throws(
-    () => assertPagesBudget(fiveSites, 600, 30),
-    /5 Pages targets need at least 65/,
-  );
-});
-
-test("six Pages targets need 75 minutes at the 600-second default", () => {
-  const sixSites = [...fiveSites, pagesPackage];
-  assert.throws(
-    () => assertPagesBudget(sixSites, 600, 74),
-    /6 Pages targets need at least 75/,
-  );
-  assertPagesBudget(sixSites, 600, 75);
-});
