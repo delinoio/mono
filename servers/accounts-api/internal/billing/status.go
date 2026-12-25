@@ -911,10 +911,23 @@ func LockAccount(ctx context.Context, tx pgx.Tx, accountID string) error {
 	return err
 }
 
+// SnapshotCheck runs inside the read-only snapshot transaction that reads a
+// page, before the page statement, and fails the read with its error.
+type SnapshotCheck func(ctx context.Context, tx pgx.Tx) error
+
 // LinkedOrganizations records standing changes and due suspensions for the billing
 // account and returns up to limit current links in link order (link time, then link ID).
 // When after is true, the page starts after (afterTime, afterID).
-func (s *Service) LinkedOrganizations(ctx context.Context, accountID string, afterTime time.Time, afterID string, after bool, limit int) ([]OrganizationStatus, error) {
+//
+// The page that is returned is read in one read-only Repeatable Read
+// snapshot (see db.DB.InReadSnapshot). When check is not nil, it runs first in
+// that same snapshot, so a caller can decide access and read the page from one
+// database state: a commit between the two cannot pair the access of one state
+// with the rows of another. A check error is returned unchanged. The status
+// refresh before the read and the comparison after it (see pageDue) stay
+// outside the snapshot, as they write or must see the latest commits; a page
+// that they find stale is read again, with the check, in a new snapshot.
+func (s *Service) LinkedOrganizations(ctx context.Context, accountID string, afterTime time.Time, afterID string, after bool, limit int, check SnapshotCheck) ([]OrganizationStatus, error) {
 	if err := s.SuspendDue(ctx, SuspendFilter{BillingAccountIDs: []string{accountID}}); err != nil {
 		return nil, err
 	}
@@ -925,14 +938,23 @@ func (s *Service) LinkedOrganizations(ctx context.Context, accountID string, aft
 		if err := s.refreshStanding(ctx, "", nil, &accountID); err != nil {
 			return nil, err
 		}
-		rows, err := s.db.Pool.Query(ctx, `SELECT `+statusColumns+` FROM organization_links l
-			WHERE l.billing_account_id = $1 AND l.unlink_time IS NULL
-				AND ($2 = false OR (l.link_time, l.organization_link_id) > ($3, $4::uuid))
-			ORDER BY l.link_time, l.organization_link_id LIMIT $5`, accountID, after, afterTime, afterID, limit)
-		if err != nil {
-			return nil, err
-		}
-		statuses, err := collectStatuses(rows)
+		var statuses []OrganizationStatus
+		err := s.db.InReadSnapshot(ctx, func(tx pgx.Tx) error {
+			if check != nil {
+				if err := check(ctx, tx); err != nil {
+					return err
+				}
+			}
+			rows, err := tx.Query(ctx, `SELECT `+statusColumns+` FROM organization_links l
+				WHERE l.billing_account_id = $1 AND l.unlink_time IS NULL
+					AND ($2 = false OR (l.link_time, l.organization_link_id) > ($3, $4::uuid))
+				ORDER BY l.link_time, l.organization_link_id LIMIT $5`, accountID, after, afterTime, afterID, limit)
+			if err != nil {
+				return err
+			}
+			statuses, err = collectStatuses(rows)
+			return err
+		})
 		if err != nil {
 			return nil, err
 		}
