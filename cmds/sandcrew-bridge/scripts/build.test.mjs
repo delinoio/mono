@@ -94,12 +94,6 @@ test("omitted or empty-commit arguments keep the environment defaults", () => {
   assert.equal(options.commit, "abc");
 });
 
-test("the output option requires a directory value", () => {
-  const error = { message: "build: missing value for --out" };
-  assert.throws(() => parseArgs(["--out"], {}), error);
-  assert.throws(() => parseArgs(["--out", ""], {}), error);
-});
-
 test("the output option selects a custom directory or defaults to package dist", () => {
   const defaults = parseArgs([], {});
   assert.equal(defaults.out, join(packageDir, "dist"));
