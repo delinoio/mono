@@ -7,7 +7,7 @@
 //! - <https://app.glitchtip.com/api/docs>
 
 use reqwest::{Method, header::LINK};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use url::Url;
 
@@ -24,6 +24,8 @@ pub const SERVICES: &[ServiceId] = &[ServiceId::Sentry, ServiceId::Glitchtip];
 const PAGE_SIZE: &str = "50";
 const DEFAULT_QUERY: &str = "is:unresolved";
 const MAX_QUERY_CHARS: usize = 1000;
+/// Pages that the app reads to find one item.
+const MAX_PAGES: usize = 20;
 /// Frames that a latest event returns for each exception.
 const MAX_FRAMES: usize = 100;
 
@@ -224,6 +226,94 @@ fn exceptions(entries: &[ApiEntry]) -> Vec<IssueException> {
             }
         })
         .collect()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Project {
+    pub id: String,
+    /// The other commands take this value.
+    pub slug: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectPage {
+    pub projects: Vec<Project>,
+    /// `null` on the last page.
+    pub next_cursor: Option<String>,
+}
+
+/// Needs the scope `org:read`.
+pub async fn projects(
+    session: Session,
+    organization: String,
+    cursor: Option<String>,
+) -> Result<ProjectPage, CommandError> {
+    let mut url = url(&session, &["organizations", &organization, "projects"])?;
+    if let Some(cursor) = cursor {
+        url.query_pairs_mut().append_pair("cursor", &cursor);
+    }
+    let response = session.get(url).await?;
+    Ok(ProjectPage {
+        projects: response.json()?,
+        next_cursor: next_cursor(&response),
+    })
+}
+
+/// Needs the scope `project:read`. `project` is a slug.
+pub async fn project(
+    session: &Session,
+    organization: &str,
+    project: &str,
+) -> Result<Project, CommandError> {
+    let url = url(session, &["projects", organization, project])?;
+    session.get(url).await?.json()
+}
+
+/// Reads all projects of an organization. A missing organization is
+/// `resource-changed`, because it can have another slug now.
+pub async fn all_projects(
+    session: &Session,
+    organization: &str,
+) -> Result<Vec<Project>, CommandError> {
+    let url = url(session, &["organizations", organization, "projects"])?;
+    all_pages(session, &url).await.map_err(renamed)
+}
+
+/// Rejects with `resource-changed` when the organization has another slug now.
+pub async fn check_organization(session: &Session, organization: &str) -> Result<(), CommandError> {
+    let url = url(session, &["organizations", organization])?;
+    session.get(url).await.map(drop).map_err(renamed)
+}
+
+fn renamed(error: CommandError) -> CommandError {
+    match error.code {
+        ErrorCode::ResourceNotFound => ErrorCode::ResourceChanged.into(),
+        _ => error,
+    }
+}
+
+/// Reads a list completely.
+pub async fn all_pages<T: DeserializeOwned>(
+    session: &Session,
+    url: &Url,
+) -> Result<Vec<T>, CommandError> {
+    let mut items = Vec::new();
+    let mut cursor: Option<String> = None;
+    for _ in 0..MAX_PAGES {
+        let mut page = url.clone();
+        if let Some(cursor) = &cursor {
+            page.query_pairs_mut().append_pair("cursor", cursor);
+        }
+        let response = session.get(page).await?;
+        items.extend(response.json::<Vec<T>>()?);
+        cursor = next_cursor(&response);
+        if cursor.is_none() {
+            return Ok(items);
+        }
+    }
+    Err(ErrorCode::ResponseTooLarge.into())
 }
 
 /// Reads the cursor of the next page from a `Link` header such as

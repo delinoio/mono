@@ -326,7 +326,7 @@ fn same_origin_policy() -> redirect::Policy {
     })
 }
 
-fn check_status(status: StatusCode, headers: &HeaderMap) -> Result<(), CommandError> {
+pub fn check_status(status: StatusCode, headers: &HeaderMap) -> Result<(), CommandError> {
     let code = match status.as_u16() {
         200..=299 => return Ok(()),
         300..=399 => ErrorCode::RedirectRefused,

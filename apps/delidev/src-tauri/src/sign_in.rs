@@ -12,7 +12,7 @@ use uuid::Uuid;
 use crate::{
     connections::SignInConnection,
     error::{CommandError, ErrorCode, Field},
-    oauth::{Access, Flow},
+    oauth::{Access, Flow, Permissions},
     service::{ServiceId, SignInMethod},
 };
 
@@ -25,6 +25,18 @@ pub struct SignInInput {
     #[serde(flatten)]
     pub connection: SignInConnection,
     pub access: Access,
+    /// Also ask for the access that registers notifications.
+    #[serde(default)]
+    pub notifications: bool,
+}
+
+impl SignInInput {
+    pub const fn permissions(&self) -> Permissions {
+        Permissions {
+            access: self.access,
+            notifications: self.notifications,
+        }
+    }
 }
 
 /// Result of `sign_in_start`.

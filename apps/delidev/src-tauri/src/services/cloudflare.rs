@@ -4,6 +4,8 @@
 //!
 //! <https://developers.cloudflare.com/api/>
 
+use std::collections::BTreeMap;
+
 use reqwest::Method;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -105,6 +107,115 @@ pub async fn accounts(
 ) -> Result<Page<Account>, CommandError> {
     let url = session.endpoint.path(&["accounts"])?;
     page::<Account, _>(&session, url, number, PAGE_SIZE).await
+}
+
+/// Reads a result that is not a page.
+pub async fn read<T: DeserializeOwned>(session: &Session, url: Url) -> Result<T, CommandError> {
+    Ok(unwrap(&session.get(url).await?)?.0)
+}
+
+/// Sends a change and returns its result.
+pub async fn change<T: DeserializeOwned>(
+    session: &Session,
+    method: Method,
+    url: Url,
+    body: Value,
+) -> Result<T, CommandError> {
+    Ok(unwrap(&session.send(method, url, Some(body)).await?)?.0)
+}
+
+pub async fn account(session: &Session, id: &str) -> Result<Account, CommandError> {
+    read(session, session.endpoint.path(&["accounts", id])?).await
+}
+
+/// A kind of alert that Cloudflare can send for an account.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlertType {
+    /// The value that a registration takes.
+    pub id: String,
+    pub name: String,
+    pub description: Option<String>,
+    /// The product, for example `Pages`.
+    pub category: String,
+    pub filters: Vec<AlertFilter>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlertFilter {
+    pub key: String,
+    pub is_required: bool,
+    pub accepts_many: bool,
+    /// The values that Cloudflare accepts. Empty when it does not list them,
+    /// for example for the IDs of zones.
+    pub values: Vec<AlertFilterValue>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AlertFilterValue {
+    #[serde(alias = "ID")]
+    pub id: String,
+    #[serde(alias = "Description", default)]
+    pub description: String,
+}
+
+#[derive(Deserialize)]
+struct ApiAlertType {
+    r#type: String,
+    display_name: Option<String>,
+    description: Option<String>,
+    #[serde(default)]
+    filter_options: Option<Vec<ApiAlertFilter>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct ApiAlertFilter {
+    key: String,
+    /// How many values a filter takes, for example `1-n` or `0-1`.
+    #[serde(default)]
+    range: String,
+    #[serde(default)]
+    available_values: Option<Vec<AlertFilterValue>>,
+}
+
+/// Lists the alert types that the account can use. Needs the token permission
+/// `Notifications Read`.
+pub async fn alert_types(
+    session: Session,
+    account_id: String,
+) -> Result<Vec<AlertType>, CommandError> {
+    let url = session.endpoint.path(&[
+        "accounts",
+        &account_id,
+        "alerting",
+        "v3",
+        "available_alerts",
+    ])?;
+    let categories: BTreeMap<String, Vec<ApiAlertType>> = read(&session, url).await?;
+    Ok(categories
+        .into_iter()
+        .flat_map(|(category, types)| {
+            types.into_iter().map(move |api| AlertType {
+                name: api.display_name.unwrap_or_else(|| api.r#type.clone()),
+                id: api.r#type,
+                description: api.description,
+                category: category.clone(),
+                filters: api
+                    .filter_options
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|filter| AlertFilter {
+                        key: filter.key,
+                        is_required: !filter.range.is_empty() && !filter.range.starts_with('0'),
+                        accepts_many: filter.range.ends_with('n'),
+                        values: filter.available_values.unwrap_or_default(),
+                    })
+                    .collect(),
+            })
+        })
+        .collect())
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -695,6 +806,46 @@ mod tests {
 
     fn input(value: Value) -> DnsRecordInput {
         serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn lists_alert_types_with_their_filters() {
+        let fixture = Fixture::new(vec![ok(json!({ "success": true, "result": {
+            "SSL": [{ "type": "universal_ssl_event_type", "display_name": "Universal SSL" }],
+            "Pages": [{
+                "type": "pages_event_alert",
+                "display_name": "Project updates",
+                "description": "Deployments",
+                "filter_options": [
+                    {
+                        "Key": "environment",
+                        "Range": "1-n",
+                        "ComparisonOperator": "==",
+                        "AvailableValues": [{ "ID": "production", "Description": "Production" }],
+                    },
+                    { "Key": "project_id", "Range": "0-1", "AvailableValues": null },
+                ],
+            }],
+        } }))]);
+
+        let types = run(ServiceId::Cloudflare, &fixture, |session| {
+            alert_types(session, "a1".into())
+        })
+        .unwrap();
+
+        assert_eq!(
+            fixture.lines(),
+            ["GET /accounts/a1/alerting/v3/available_alerts"]
+        );
+        assert_eq!(types[0].id, "pages_event_alert");
+        assert_eq!(types[0].category, "Pages");
+        let [environment, project] = &types[0].filters[..] else {
+            panic!("{types:?}");
+        };
+        assert!(environment.is_required && environment.accepts_many);
+        assert_eq!(environment.values[0].id, "production");
+        assert!(!project.is_required && !project.accepts_many);
+        assert!(types[1].filters.is_empty());
     }
 
     #[test]

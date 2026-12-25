@@ -9,6 +9,7 @@
 mod check;
 mod client;
 mod message;
+mod registrations;
 mod state;
 #[cfg(test)]
 pub mod testing;
@@ -30,7 +31,11 @@ use serde_json::Map;
 use tokio::sync::Notify;
 use uuid::Uuid;
 
-pub use self::{client::RelayAddress, state::NotificationTexts};
+pub use self::{
+    client::RelayAddress,
+    registrations::{DeletedNotifications, Registration, RegistrationRecord, WebhookUrl},
+    state::NotificationTexts,
+};
 use self::{
     client::{CreatedEndpoint, RelayClient, RelayError},
     message::{CheckRequest, Event, Message},
@@ -212,6 +217,9 @@ pub struct ConnectionNotifications {
     pub service_id: ServiceId,
     pub event_source: EventSource,
     pub state: NotificationState,
+    /// What the app registered with the service. Empty when the user added the
+    /// endpoint URL without the app.
+    pub registrations: Vec<Registration>,
     pub created_at_ms: u64,
 }
 
@@ -315,6 +323,11 @@ fn views(contents: &Contents, default: &RelayAddress) -> Vec<ConnectionNotificat
                 service_id: connection.service_id,
                 event_source: endpoint.event_source,
                 state: snapshot.state(endpoint),
+                registrations: snapshot
+                    .of_connection(endpoint.connection_id)
+                    .flat_map(|endpoint| &endpoint.registrations)
+                    .map(Registration::from)
+                    .collect(),
                 created_at_ms: endpoint.created_at_ms,
             });
     }
@@ -362,6 +375,8 @@ struct Inner {
     gate: tokio::sync::Mutex<()>,
     /// One check at a time.
     checks: tokio::sync::Mutex<()>,
+    /// One change of the registrations at a time.
+    registrations: tokio::sync::Mutex<()>,
     changed: Notify,
     connection: Mutex<(RelayConnection, Option<CommandError>)>,
 }
@@ -390,6 +405,7 @@ impl Relay {
             lock_file: directory.join("relay.lock"),
             gate: tokio::sync::Mutex::default(),
             checks: tokio::sync::Mutex::default(),
+            registrations: tokio::sync::Mutex::default(),
             changed: Notify::new(),
             connection: Mutex::new((RelayConnection::Idle, None)),
         }))
@@ -889,6 +905,7 @@ impl Relay {
                     event_source,
                     endpoint_secret,
                     subscription_secret,
+                    registrations: Vec::new(),
                     created_at_ms: now,
                     extra: Map::new(),
                 }));
@@ -944,15 +961,25 @@ impl Relay {
         result
     }
 
-    /// Deletes the notifications of a connection for all devices. The user
-    /// confirmed `connection_name`.
+    /// Deletes the notifications of a connection for all devices, together with
+    /// the registrations of the app at the service. The user confirmed
+    /// `connection_name`.
     pub async fn delete(
         &self,
         connection_id: Uuid,
         connection_name: String,
-    ) -> Result<(), CommandError> {
+    ) -> Result<DeletedNotifications, CommandError> {
+        let _one_at_a_time = self.0.registrations.lock().await;
+        self.delete_all(connection_id, connection_name).await
+    }
+
+    /// The caller holds the lock of the registrations.
+    async fn delete_all(
+        &self,
+        connection_id: Uuid,
+        connection_name: String,
+    ) -> Result<DeletedNotifications, CommandError> {
         let work = async {
-            let _one_at_a_time = self.0.gate.lock().await;
             let snapshot = self
                 .read(move |contents, default| {
                     let connection = find_connection(contents, connection_id)?;
@@ -966,6 +993,9 @@ impl Relay {
                     Ok(snapshot)
                 })
                 .await?;
+            // The service calls the endpoint until the registration is gone.
+            let remaining = self.unregister_all(connection_id).await?;
+            let _one_at_a_time = self.0.gate.lock().await;
             // Without the relay, the endpoint stays there until every device
             // ended its subscription. This device does that later.
             let deleted = self.delete_endpoints(&snapshot, connection_id).await;
@@ -985,7 +1015,7 @@ impl Relay {
                     device.subscriptions.retain(|id| !deleted.contains(id));
                     contents.set_relay_device(Some(device), now);
                 }
-                Ok(())
+                Ok(DeletedNotifications { remaining })
             })
             .await
         };

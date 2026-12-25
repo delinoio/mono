@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns the service connections feature of [`delidev`](project-delidev.md): the screens and the Rust code in `apps/delidev/` that let people check and manage third-party cloud services, the encrypted vault and the settings sync. The vault, the connections, the shared HTTP client, the cached data and the sign-in with OAuth, the first scope of every service and the relay client are implemented. The rest of the feature is planned: the registration of endpoints with the services, settings sync and the reception of pushes in the native host projects of iOS and Android. The [app foundation contract](apps-delidev-foundation.md) owns the app itself: its runtime, build, packaging and process logs.
+This contract owns the service connections feature of [`delidev`](project-delidev.md): the screens and the Rust code in `apps/delidev/` that let people check and manage third-party cloud services, the encrypted vault and the settings sync. The vault, the connections, the shared HTTP client, the cached data and the sign-in with OAuth, the first scope of every service, the relay client and the registration of endpoints with the services are implemented. The rest of the feature is planned: settings sync and the reception of pushes in the native host projects of iOS and Android. The [app foundation contract](apps-delidev-foundation.md) owns the app itself: its runtime, build, packaging and process logs.
 
 ## Runtime and Language
 
@@ -64,12 +64,12 @@ The frontend uses the feature only through Tauri commands. Names, fields, enum v
 | `sign_in_cancel`    | `signInId`                                     | none            | End a sign-in. An unknown ID is not an error              |
 
 - `sign_in_start` prepares a sign-in and opens nothing. The frontend then calls `sign_in_open` when the user continues, and `sign_in_wait` to get the result. A new sign-in cancels the previous one.
-- The `input` of `sign_in_start` is `{ serviceId, displayName, server?, access }` for a new connection or `{ connectionId, access }` for a new sign-in of an existing one. `sentry` needs a `server` with a region, and the other services with a sign-in accept none. `access` is `read` or `read-write`. The app requests write access only when the frontend asks for it, so the first sign-in uses `read`.
+- The `input` of `sign_in_start` is `{ serviceId, displayName, server?, access, notifications? }` for a new connection or `{ connectionId, access, notifications? }` for a new sign-in of an existing one. `sentry` needs a `server` with a region, and the other services with a sign-in accept none. `access` is `read` or `read-write`. The app requests write access only when the frontend asks for it, so the first sign-in uses `read`. `notifications: true` also asks for the access that registers notifications, and only `sentry` supports it. The default is `false`. A new sign-in replaces the access of the old one, so the frontend repeats the values that the connection has.
 - `SignIn`: `id`, `method`, `userCode` (or `null`) and `expiresAtMs`. When `userCode` is set, the frontend shows it, and the user compares it with the page of the service.
 - `completedText` is the translated text that the browser shows after the sign-in, with at most 200 characters. The Rust shell has no text of its own.
 - `ServiceInfo`: `serviceId`, `server` (`none`, `region`, `url` or `region-or-url`) and `signInMethods`, a list of `{ method, available }` in the order in which the frontend offers them. `method` is `token`, `browser` or `device-authorization`. The frontend hides a method when `available` is `false`, because this build has no OAuth client for it or the platform does not support it.
 - `VaultState`: `ready`, `damaged`, `key-missing`, `unsupported-version`, `secure-storage-unavailable` or `storage-failed`.
-- `Connection`: `id`, `serviceId`, `displayName`, `server` (or `null`), `credentialState` (`stored` or `missing`), `signInMethod` (or `null`), `access` (`read`, `read-write` or `null` for a token), `createdAtMs` and `updatedAtMs`. A new credential does not change `updatedAtMs`. When the credential is `missing`, the user must sign in on this device.
+- `Connection`: `id`, `serviceId`, `displayName`, `server` (or `null`), `credentialState` (`stored` or `missing`), `signInMethod` (or `null`), `access` (`read`, `read-write` or `null` for a token), `notificationAccess` (`true`, `false` or `null` for a token), `createdAtMs` and `updatedAtMs`. A new credential does not change `updatedAtMs`. When the credential is `missing`, the user must sign in on this device.
 - `NewConnection`: `serviceId`, `displayName`, `server` and `credential`. `ConnectionChanges`: optional `displayName`, `server` and `credential`.
 - `server` is `{ type: "region", region: "us" | "eu" }` or `{ type: "url", url, acceptInsecureHttp }`. The app rejects a URL with user information, a query or a fragment, and stores it with one trailing slash. An HTTP URL needs `acceptInsecureHttp: true`, which the frontend sends only after the user accepts the warning. The stored value is always `false` for an HTTPS URL.
 - `credential` is `{ type: "token", token }`. The app removes surrounding white space. A token has at most 8 KiB of visible ASCII characters.
@@ -91,6 +91,7 @@ The frontend uses the feature only through Tauri commands. Names, fields, enum v
 | Command                    | Arguments                              | Result                          | Purpose                                                    |
 | -------------------------- | -------------------------------------- | ------------------------------- | ---------------------------------------------------------- |
 | `issue_organizations_list` | `cursor?`                              | `ServiceData<OrganizationPage>` | List a page of the credential's organizations              |
+| `issue_projects_list`      | `organization`, `cursor?`              | `ServiceData<ProjectPage>`      | List a page of the projects of an organization             |
 | `issues_list`              | `organization`, `query?`, `cursor?`    | `ServiceData<IssuePage>`        | List up to 50 issues. The default query is `is:unresolved` |
 | `issue_read`               | `organization`, `issueId`              | `ServiceData<Issue>`            | Read one issue                                             |
 | `issue_latest_event_read`  | `organization`, `issueId`              | `ServiceData<IssueEvent>`       | Read the exceptions of the latest event                    |
@@ -98,6 +99,7 @@ The frontend uses the feature only through Tauri commands. Names, fields, enum v
 | `issue_ignore`             | `organization`, `issueId`, `issueName` | `Issue`                         | Ignore an issue                                            |
 
 - `OrganizationPage`: `organizations` and `nextCursor` (or `null` on the last page). `Organization`: `slug` and `name`. The argument `organization` is the slug.
+- `ProjectPage`: `projects` (`id`, `slug` and `name`) and `nextCursor`.
 - `IssuePage`: `issues` and `nextCursor` (or `null` on the last page).
 - `Issue`: `id`, `name`, `title`, `culprit`, `level` (`sample`, `debug`, `info`, `warning`, `error`, `fatal` or `unknown`), `status` (`unresolved`, `resolved`, `ignored` or `other`), `project` (`id`, `slug`, `name`), `eventCount`, `userCount`, `firstSeen`, `lastSeen` and `webUrl`. `name` is the short ID, or the title of an issue without one. The argument `issueName` is this value.
 - `IssueEvent`: `id`, `title`, `message`, `platform`, `receivedAt` and `exceptions`. An exception has `type`, `value` and `frames`, and a frame has `file`, `function`, `line` and `inApp`. The last frame is the newest one.
@@ -121,6 +123,7 @@ The frontend uses the feature only through Tauri commands. Names, fields, enum v
 - `durationMs` is from one minute to one year. `comment` has 1 to 1000 characters.
 - `Silence`: `id`, `matchers`, `startsAtMs` and `endsAtMs`.
 - The role Viewer can read. Creating a silence needs the role Editor, or the permission `alert.instances:create`.
+- The app reads the namespace of the organization from `GET /api/frontend/settings`. Grafana documents this endpoint, but defines the field `namespace` only in its source.
 - The app uses the Alertmanager API of Grafana (`/api/alertmanager/grafana/api/v2`) for alerts and silences. Grafana defines it in its source, but not in its stable API reference.
 
 #### Cloudflare
@@ -138,6 +141,7 @@ The frontend uses the feature only through Tauri commands. Names, fields, enum v
 | `cloudflare_dns_record_update`       | `zoneId`, `expected`, `record`      | `DnsRecord`                           | Replace the editable content of a record                |
 | `cloudflare_dns_record_delete`       | `zoneId`, `expected`                | none                                  | Delete a record                                         |
 | `cloudflare_cache_purge`             | `zoneId`, `zoneName`, `scope`       | none                                  | Delete content from the cache of a zone                 |
+| `cloudflare_alert_types_list`        | `accountId`                         | `ServiceData<AlertType[]>`            | List the alert types that the account can use           |
 
 - `Page<T>`: `items` and `nextPage` (or `null` on the last page). Pages start at 1.
 - `Account`: `id` and `name`. `Zone`: `id`, `name`, `status` (`initializing`, `pending`, `active`, `moved` or `unknown`), `paused` and `account`.
@@ -147,6 +151,7 @@ The frontend uses the feature only through Tauri commands. Names, fields, enum v
 - `record` is `{ type, name, content, ttl?, proxied?, priority?, comment? }`. `type` is `A`, `AAAA`, `CNAME`, `MX`, `NS`, `PTR` or `TXT`. The app can only list and delete records of other types, because they have structured data. `ttl` is `1` or from 30 to 86400. `priority` is required for `MX` and not allowed for other types. Only `A`, `AAAA` and `CNAME` can use `proxied: true`. An update sends the complete content, so an absent optional field gets its default value. Tags and settings that the app does not show stay unchanged.
 - `expected` is `{ id, name, type, content }` of the record that the user confirmed. When one of these values changed at the service, the app changes nothing.
 - `scope` is `{ type: "everything" }` or `{ type: "urls", urls }` with 1 to 100 URLs.
+- `AlertType`: `id`, `name`, `description`, `category` and `filters`. A filter has `key`, `isRequired`, `acceptsMany` and `values` (`{ id, description }`). `values` is empty when Cloudflare does not list them, for example for zone IDs. The list needs the token permission Notifications Read.
 - Token permissions: Zone Read, DNS Read, Pages Read and Workers Scripts Read for reading. DNS Write for changes of records and Cache Purge for a purge. A new record and a purge also need Zone Read, because the app checks the name of the zone.
 
 #### PostHog
@@ -159,6 +164,7 @@ The frontend uses the feature only through Tauri commands. Names, fields, enum v
 | `posthog_insight_read`       | `projectId`, `insightId`        | `ServiceData<Insight>`                | Read an insight with its result                     |
 | `posthog_dashboards_list`    | `projectId`, `search?`, `page?` | `ServiceData<Page<DashboardSummary>>` | List the dashboards                                 |
 | `posthog_dashboard_read`     | `projectId`, `dashboardId`      | `ServiceData<Dashboard>`              | Read a dashboard and its tiles without results      |
+| `posthog_alerts_list`        | `projectId`, `page?`            | `ServiceData<Page<Alert>>`            | List the insight alerts                             |
 
 - `Page<T>` is the type of the [Cloudflare commands](#cloudflare). `Organization` and `Project`: `id` and `name`.
 - `InsightSummary`: `id` (the short ID), `name`, `description`, `kind` (the PostHog query kind, for example `TrendsQuery`), `updatedAt` and `webUrl`.
@@ -169,6 +175,7 @@ The frontend uses the feature only through Tauri commands. Names, fields, enum v
   - `{ type: "unsupported" }`, when there is no result or the app does not know its form, for example retention and paths. The frontend shows `webUrl` then.
 - The PostHog API reference does not define the form of a result. The app follows the types of the PostHog web app and returns `unsupported` for everything else.
 - `DashboardSummary`: `id`, `name`, `description`, `pinned` and `webUrl`. `Dashboard` has these fields and `tiles`: `{ type: "insight", insight }` with an `InsightSummary`, `{ type: "text", text }` or `{ type: "unsupported" }`. The frontend reads each insight with `posthog_insight_read`.
+- `Alert`: `id`, `name`, `insightName` (or `null`) and `enabled`. The list needs the scope `alert:read`.
 - The app asks PostHog to omit the results of the tiles. PostHog honors this only for its new dashboards, so a large dashboard can fail with `response-too-large`.
 - API key scopes: `organization:read`, `project:read`, `insight:read` and `dashboard:read`. A key that is limited to one project possibly cannot list organizations. The frontend must also accept a project ID that the user enters.
 
@@ -209,20 +216,23 @@ The frontend uses the feature only through Tauri commands. Names, fields, enum v
 
 #### Notifications of a connection
 
-| Command                  | Arguments                        | Result                      | Purpose                                                     |
-| ------------------------ | -------------------------------- | --------------------------- | ----------------------------------------------------------- |
-| `relay_read`             | none                             | `RelayInfo`                 | Read the relay and the state of the connection to it        |
-| `relay_update`           | `server` or `null`               | `RelayInfo`                 | Select a relay. `null` selects the default one              |
-| `notifications_list`     | none                             | `ConnectionNotifications[]` | List the connections that have notifications                |
-| `notifications_enable`   | `connectionId`, `eventSource`    | `ConnectionNotifications`   | Turn notifications on for this device                       |
-| `notifications_disable`  | `connectionId`                   | `ConnectionNotifications`   | Turn notifications off for this device only                 |
-| `notifications_delete`   | `connectionId`, `connectionName` | none                        | Delete the notifications of a connection for all devices    |
-| `notification_texts_set` | `texts`                          | none                        | Store the translated texts for the notifications of a check |
+| Command                   | Arguments                                            | Result                      | Purpose                                                           |
+| ------------------------- | ---------------------------------------------------- | --------------------------- | ----------------------------------------------------------------- |
+| `relay_read`              | none                                                 | `RelayInfo`                 | Read the relay and the state of the connection to it              |
+| `relay_update`            | `server` or `null`                                   | `RelayInfo`                 | Select a relay. `null` selects the default one                    |
+| `notifications_list`      | none                                                 | `ConnectionNotifications[]` | List the connections that have notifications                      |
+| `notifications_enable`    | `connectionId`, `eventSource`                        | `ConnectionNotifications`   | Turn notifications on for this device                             |
+| `notifications_disable`   | `connectionId`                                       | `ConnectionNotifications`   | Turn notifications off for this device only                       |
+| `notifications_delete`    | `connectionId`, `connectionName`                     | `DeletedNotifications`      | Delete the notifications of a connection for all devices          |
+| `notification_register`   | `connectionId`, `target`, `resourceName`             | `ConnectionNotifications`   | Register the endpoint with the service                            |
+| `notification_unregister` | `connectionId`, `registrationId`, `registrationName` | `ConnectionNotifications`   | Remove one registration at the service                            |
+| `notification_url_read`   | `connectionId`                                       | `{ url }`                   | Read the endpoint URL for a user who registers it without the app |
+| `notification_texts_set`  | `texts`                                              | none                        | Store the translated texts for the notifications of a check       |
 
 - `RelayInfo`: `url`, `acceptInsecureHttp`, `isDefault`, `connection` and `failure` (a `CommandError` or `null`). `connection` is `idle` (no stream is necessary), `connecting`, `connected` or `failed`. The app connects again by itself. iOS and Android have no stream, so the value there is `idle` or `failed`.
 - `server` is `{ type: "url", url, acceptInsecureHttp }` with the rules of a connection. All devices of the user share the selected relay.
 - A new relay does not have the endpoints of the old one. The app deletes its device at the old relay, and the state of the existing notifications becomes `other-relay`.
-- `ConnectionNotifications`: `connectionId`, `serviceId`, `eventSource`, `state` and `createdAtMs`. `eventSource` is `webhook` or `check-request`. The [event sources](servers-delidev-relay-contract.md#event-sources) list what each service supports. `state` has one of these values:
+- `ConnectionNotifications`: `connectionId`, `serviceId`, `eventSource`, `state`, `registrations` and `createdAtMs`. `eventSource` is `webhook` or `check-request`. The [event sources](servers-delidev-relay-contract.md#event-sources) list what each service supports. `state` has one of these values:
   - `active`: the relay sends the events to this device.
   - `pending`: the app did not reach the relay yet. It tries again by itself.
   - `off`: the user turned the notifications off on this device.
@@ -230,54 +240,83 @@ The frontend uses the feature only through Tauri commands. Names, fields, enum v
   - `other-relay`: the endpoint belongs to a relay that the user does not use any more.
 - `notifications_enable` creates an endpoint when the connection has none, which needs the relay. When the connection has one, for example from another device, the command turns it on for this device. It rejects with `notifications-exist` when the existing endpoint has another event source or the state `missing` or `other-relay`. The frontend then offers to delete the notifications and to set them up again.
 - After `notifications_disable`, the device keeps its subscription and ignores the events, because the relay deletes an endpoint without a subscription. iOS shows the events itself, so the app ends the subscription there. When no other device subscribes, the endpoint is then lost, and `notifications_enable` returns the state `missing`.
-- `notifications_delete` also works without the relay. The endpoint then stays there until every device ended its subscription.
-- After `connection_delete`, the app ends its subscription.
+- `notifications_delete` first removes the registrations of the app at the service. `DeletedNotifications` contains `remaining`, the registrations that the app could not remove, each with a `failure`. The app forgets them, so the frontend shows the steps to remove them. A registration at a server that the connection does not use any more fails with `resource-changed`, because the app no longer has the credential for that server. The command also works without the relay. The endpoint then stays there until every device ended its subscription.
+- After `connection_delete`, the app ends its subscription. It does not change the service, because the user confirmed only the deletion of the connection. When the connection has registrations, the frontend first offers `notifications_delete`.
+
+##### Registrations
+
+The frontend first calls `notifications_enable` with `webhook`. Then the user selects `notification_register`, or adds the URL of `notification_url_read` at the service.
+
+| `target`                                                   | Service      | `resourceName`                 | What the app creates                                                      | Access                                                                     |
+| ---------------------------------------------------------- | ------------ | ------------------------------ | ------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| `{ type: "issue-project", organization, project }` (slugs) | `sentry`     | Name of the project            | `service-hook` for `event.alert`                                          | `project:read` and `project:write`. The removal needs `project:admin`      |
+| `{ type: "issue-project", organization, project }` (slugs) | `glitchtip`  | Name of the project            | `project-alert` for each issue and for uptime monitors                    | `project:read` and `project:write`. The removal needs `project:admin`      |
+| `{ type: "grafana-contact-point" }`                        | `grafana`    | Title of the new contact point | `contact-point`                                                           | Role Editor, Grafana 13 or later                                           |
+| `{ type: "cloudflare-account", accountId, alertTypes }`    | `cloudflare` | Name of the account            | `notification-policies`: one destination and a policy for each alert type | A token with Account Settings Read and Notifications Write                 |
+| `{ type: "posthog-alert", projectId, alertId }`            | `posthog`    | Name of the alert              | `alert-destination`                                                       | `alert:read`, `alert:write` and `hog_function:write`                       |
+| `{ type: "supabase-project", projectId }`                  | `supabase`   | Name of the project            | `platform-webhook`                                                        | Platform webhooks (read and write), and the access that lists the projects |
+
+- The third column is the text that the confirmation shows. The app reads the resource and rejects with `resource-changed` when its name differs. The title of a contact point is new, so the frontend proposes a unique one with at most 100 characters.
+- `alertTypes` is a list of `{ type, filters? }` with 1 to 50 values of `cloudflare_alert_types_list`. `filters` maps each key to a list of values. When one policy fails, the app removes what it created before.
+- A registration has `id`, `kind` (the value in the fourth column), `name` (the `resourceName`) and `createdAtMs`. The vault contains the IDs of the created resources.
+- `notification_register` rejects with `registration-unavailable` when the service does not offer the registration: a Sentry project without the feature `servicehooks` or a Grafana version without the API. The user can still add the URL.
+- Supabase answers an organization without webhooks with HTTP 403 and the code `access_disabled` (its guide) or `webhooks_access_disabled` (its API schema). When the connection has no other registration, the app then deletes the webhook endpoint, creates one for check requests and returns it. The frontend sees the change in `eventSource` and shows the limits of check requests.
+- For `supabase`, the app selects the events `v1.project.paused`, `v1.project.restored`, `v1.project.removed`, `v1.project.transferred`, `v1.project.status.changed` and `v1.project.secrets.leaked`. The API requires a signing secret. The app sends a random one and does not store it, because the secret in the URL identifies the sender.
+- The removal changes nothing and rejects with `resource-in-use` when the user added something of their own: another recipient in the GlitchTip alert, another integration in the contact point, another destination in a policy, or a policy that uses the destination of the app. Grafana also refuses to delete a contact point that an alert rule or a notification policy uses. A resource that does not exist any more is not an error. The app finds a renamed project of Sentry or GlitchTip by its ID. When the organization has another slug, the removal rejects with `resource-changed`, because the resource can still exist.
+- Firebase and Search Console have no registration. A Firebase user deploys the function of the [relay](servers-delidev-relay-contract.md#event-sources) with the URL of `notification_url_read`.
+- `notification_url_read` is the only command whose result contains a secret. The frontend shows the URL only after the user asks for it, does not store it and does not log it.
+
+##### Texts of a check
+
 - `texts` has the fields `sitemapErrors`, `sitemapWarnings`, `projectHealthy`, `projectUnhealthy`, `projectInactive`, `projectFailed` and `projectRemoved`. Each one has 1 to 200 characters on one line. The frontend sends them when the app starts and when the language changes. A notification of a check has the sitemap URL or the project name as its title and this text as its body. Without the texts, the body is the name of the connection.
 
 #### Errors
 
 `CommandError` contains `code` and the optional `field` and `retryAfterMs`:
 
-| `code`                       | Meaning                                                                                                                                                                                         |
-| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `invalid-argument`           | An argument is not valid. `field` is `displayName`, `server`, `credential`, `resource`, `query`, `matchers`, `duration`, `comment`, `record`, `urls`, `completedText`, `eventSource` or `texts` |
-| `insecure-http-not-accepted` | The server URL uses HTTP and `acceptInsecureHttp` is not `true`                                                                                                                                 |
-| `credential-required`        | The server changed and the request has no credential                                                                                                                                            |
-| `connection-not-found`       | No connection has the ID                                                                                                                                                                        |
-| `vault-damaged`              | The vault file cannot be decrypted or parsed                                                                                                                                                    |
-| `vault-key-missing`          | A vault file exists, but secure storage has no key for it                                                                                                                                       |
-| `vault-unsupported-version`  | A newer app version wrote the vault file                                                                                                                                                        |
-| `vault-not-damaged`          | `vault_reset` found a readable vault and did nothing                                                                                                                                            |
-| `secure-storage-unavailable` | The operating system's secure storage does not exist, is locked or refused the request                                                                                                          |
-| `storage-failed`             | A local file cannot be read or written                                                                                                                                                          |
-| `wrong-service`              | The command does not support the service of the connection                                                                                                                                      |
-| `credential-missing`         | This device has no credential for the connection                                                                                                                                                |
-| `credential-expired`         | The service rejected the credential (HTTP 401) or the refresh of a sign-in                                                                                                                      |
-| `sign-in-unavailable`        | This build or platform has no sign-in with the service or access                                                                                                                                |
-| `sign-in-not-found`          | The sign-in ended, or another command already waits for it                                                                                                                                      |
-| `sign-in-denied`             | The user or the service refused the access                                                                                                                                                      |
-| `sign-in-expired`            | The user did not finish the sign-in in time                                                                                                                                                     |
-| `sign-in-canceled`           | `sign_in_cancel` or a new sign-in ended this one                                                                                                                                                |
-| `sign-in-failed`             | The service rejected the sign-in, or the app cannot receive its answer                                                                                                                          |
-| `browser-unavailable`        | The operating system did not open a browser                                                                                                                                                     |
-| `permission-denied`          | The credential does not give this access (HTTP 403)                                                                                                                                             |
-| `resource-not-found`         | The service has no such resource, or hides it (HTTP 404 or 410)                                                                                                                                 |
-| `resource-changed`           | The resource does not have the confirmed name                                                                                                                                                   |
-| `rate-limited`               | Too many requests (HTTP 429). `retryAfterMs` is set when the service names a wait time                                                                                                          |
-| `request-rejected`           | The service rejected the content of the request (another HTTP 4xx)                                                                                                                              |
-| `service-failed`             | The service failed (HTTP 5xx)                                                                                                                                                                   |
-| `unreachable`                | No connection to the server                                                                                                                                                                     |
-| `tls-failed`                 | The server has no trusted certificate or does not use TLS, or this device has no trusted certificates                                                                                           |
-| `timed-out`                  | The server did not finish its response in time                                                                                                                                                  |
-| `redirect-refused`           | The server sent a redirect that the app does not follow                                                                                                                                         |
-| `response-too-large`         | The response is larger than 8 MiB                                                                                                                                                               |
-| `unreadable-response`        | The response does not have the documented format                                                                                                                                                |
-| `relay-unreachable`          | No connection to the relay, or the relay is not available now                                                                                                                                   |
-| `relay-limited`              | This device reached a limit of the relay                                                                                                                                                        |
-| `relay-failed`               | The relay rejected the request, or its answer does not have the documented format                                                                                                               |
-| `notifications-exist`        | The connection already has notifications that do not fit the request                                                                                                                            |
-| `notifications-not-found`    | The connection has no notifications                                                                                                                                                             |
-| `internal`                   | A defect in the app                                                                                                                                                                             |
+| `code`                       | Meaning                                                                                                                                                                                                       |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `invalid-argument`           | An argument is not valid. `field` is `displayName`, `server`, `credential`, `resource`, `query`, `matchers`, `duration`, `comment`, `record`, `urls`, `completedText`, `eventSource`, `alertTypes` or `texts` |
+| `insecure-http-not-accepted` | The server URL uses HTTP and `acceptInsecureHttp` is not `true`                                                                                                                                               |
+| `credential-required`        | The server changed and the request has no credential                                                                                                                                                          |
+| `connection-not-found`       | No connection has the ID                                                                                                                                                                                      |
+| `vault-damaged`              | The vault file cannot be decrypted or parsed                                                                                                                                                                  |
+| `vault-key-missing`          | A vault file exists, but secure storage has no key for it                                                                                                                                                     |
+| `vault-unsupported-version`  | A newer app version wrote the vault file                                                                                                                                                                      |
+| `vault-not-damaged`          | `vault_reset` found a readable vault and did nothing                                                                                                                                                          |
+| `secure-storage-unavailable` | The operating system's secure storage does not exist, is locked or refused the request                                                                                                                        |
+| `storage-failed`             | A local file cannot be read or written                                                                                                                                                                        |
+| `wrong-service`              | The command does not support the service of the connection                                                                                                                                                    |
+| `credential-missing`         | This device has no credential for the connection                                                                                                                                                              |
+| `credential-expired`         | The service rejected the credential (HTTP 401) or the refresh of a sign-in                                                                                                                                    |
+| `sign-in-unavailable`        | This build or platform has no sign-in with the service or access                                                                                                                                              |
+| `sign-in-not-found`          | The sign-in ended, or another command already waits for it                                                                                                                                                    |
+| `sign-in-denied`             | The user or the service refused the access                                                                                                                                                                    |
+| `sign-in-expired`            | The user did not finish the sign-in in time                                                                                                                                                                   |
+| `sign-in-canceled`           | `sign_in_cancel` or a new sign-in ended this one                                                                                                                                                              |
+| `sign-in-failed`             | The service rejected the sign-in, or the app cannot receive its answer                                                                                                                                        |
+| `browser-unavailable`        | The operating system did not open a browser                                                                                                                                                                   |
+| `permission-denied`          | The credential does not give this access (HTTP 403)                                                                                                                                                           |
+| `resource-not-found`         | The service has no such resource, or hides it (HTTP 404 or 410)                                                                                                                                               |
+| `resource-changed`           | The resource does not have the confirmed name                                                                                                                                                                 |
+| `rate-limited`               | Too many requests (HTTP 429). `retryAfterMs` is set when the service names a wait time                                                                                                                        |
+| `request-rejected`           | The service rejected the content of the request (another HTTP 4xx)                                                                                                                                            |
+| `service-failed`             | The service failed (HTTP 5xx)                                                                                                                                                                                 |
+| `unreachable`                | No connection to the server                                                                                                                                                                                   |
+| `tls-failed`                 | The server has no trusted certificate or does not use TLS, or this device has no trusted certificates                                                                                                         |
+| `timed-out`                  | The server did not finish its response in time                                                                                                                                                                |
+| `redirect-refused`           | The server sent a redirect that the app does not follow                                                                                                                                                       |
+| `response-too-large`         | The response is larger than 8 MiB                                                                                                                                                                             |
+| `unreadable-response`        | The response does not have the documented format                                                                                                                                                              |
+| `relay-unreachable`          | No connection to the relay, or the relay is not available now                                                                                                                                                 |
+| `relay-limited`              | This device reached a limit of the relay                                                                                                                                                                      |
+| `relay-failed`               | The relay rejected the request, or its answer does not have the documented format                                                                                                                             |
+| `notifications-exist`        | The connection already has notifications that do not fit the request                                                                                                                                          |
+| `notifications-not-found`    | The connection has no notifications                                                                                                                                                                           |
+| `registration-unavailable`   | The service does not offer the registration for this resource                                                                                                                                                 |
+| `registration-not-found`     | The connection has no registration with the ID                                                                                                                                                                |
+| `resource-in-use`            | Something that the user made at the service uses the resource                                                                                                                                                 |
+| `internal`                   | A defect in the app                                                                                                                                                                                           |
 
 ### OAuth
 
@@ -290,6 +329,8 @@ Use the system browser and PKCE where the service supports it. Do not embed a cl
 | `search_console`, `firebase` | Authorization code with PKCE, loopback URL | Linux, macOS and Windows | `https://www.googleapis.com/auth/webmasters.readonly`, `https://www.googleapis.com/auth/firebase.readonly` | Not available                |
 
 - The build receives the public client IDs in the environment variables `DELIDEV_SENTRY_OAUTH_CLIENT_ID`, `DELIDEV_CLOUDFLARE_OAUTH_CLIENT_ID` and `DELIDEV_GOOGLE_OAUTH_CLIENT_ID`. Without one, `services_list` reports the method as not available. These values are not secrets. Never add a client secret.
+- With `notifications: true`, the sign-in to `sentry` also asks for `project:read project:write`. The app does not ask for `project:admin`, which the deletion of a service hook needs, because this scope can also delete projects. The user deletes the hook in Sentry.
+- The app has no sign-in scope for the notifications of `cloudflare`. Cloudflare returns its scope catalog only to a signed-in account, and its documentation does not name the scope. Users of the automatic registration need a token. Confirm the name when you register the client.
 - Client registrations:
   - Sentry: an OAuth application of the type Public.
   - Cloudflare: an OAuth client with the token authentication method `none`, the grant types `authorization_code` and `refresh_token`, every scope of the table and the redirect URLs `http://127.0.0.1:28417`, `http://127.0.0.1:28418` and `http://127.0.0.1:28419`. Cloudflare does not document rules for loopback redirect URLs, so the app uses only these ports.
@@ -408,6 +449,12 @@ Use `tracing`. Log the service ID, connection ID, operation, duration and failur
 - [Sentry data storage locations](https://docs.sentry.io/organization/data-storage-location/)
 - [Connect protocol](https://connectrpc.com/docs/protocol/)
 - [Desktop notification markup](https://specifications.freedesktop.org/notification/latest/markup.html)
+- [Sentry service hooks](https://docs.sentry.io/api/projects/register-a-new-service-hook/)
+- [Grafana Alert notifications API](https://grafana.com/docs/grafana/latest/developer-resources/api-reference/http-api/alert-notifications/)
+- [Grafana API namespaces](https://grafana.com/docs/grafana/latest/developer-resources/api-reference/http-api/apis/)
+- [Cloudflare alerting API](https://developers.cloudflare.com/api/resources/alerting/)
+- [PostHog alerts](https://posthog.com/docs/alerts)
+- [Supabase platform webhooks](https://supabase.com/docs/guides/platform/webhooks)
 - [OAuth for native apps](https://www.rfc-editor.org/rfc/rfc8252)
 - [Google OAuth for desktop apps](https://developers.google.com/identity/protocols/oauth2/native-app)
 - [Sentry issue API](https://docs.sentry.io/api/events/)

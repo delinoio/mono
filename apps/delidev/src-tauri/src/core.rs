@@ -14,7 +14,7 @@ use crate::{
     cache::{Cache, Cached},
     connections::{Connection, ConnectionChanges, Connections, Region, Server},
     error::{CommandError, ErrorCode, Field},
-    http::{Body, Endpoint, HttpClient, Request, Response},
+    http::{AnyResponse, Body, Endpoint, HttpClient, Request, Response},
     oauth::{Grant, OAuthConfig},
     operation::{Operation, log_result},
     secret::Secret,
@@ -90,21 +90,34 @@ pub struct Session {
 }
 
 impl Session {
+    fn request(&self, method: Method, url: Url, body: Option<Value>) -> Request<'_> {
+        Request {
+            method,
+            url,
+            allow_http: self.endpoint.allow_http,
+            credential: Some(&self.credential),
+            body: body.map(Body::Json),
+        }
+    }
+
     pub async fn send(
         &self,
         method: Method,
         url: Url,
         body: Option<Value>,
     ) -> Result<Response, CommandError> {
-        self.http
-            .send(Request {
-                method,
-                url,
-                allow_http: self.endpoint.allow_http,
-                credential: Some(&self.credential),
-                body: body.map(Body::Json),
-            })
-            .await
+        self.http.send(self.request(method, url, body)).await
+    }
+
+    /// Returns the response also when the service rejected the request, because
+    /// some services explain a rejection in the body.
+    pub async fn send_any(
+        &self,
+        method: Method,
+        url: Url,
+        body: Option<Value>,
+    ) -> Result<AnyResponse, CommandError> {
+        self.http.send_any(self.request(method, url, body)).await
     }
 
     pub async fn get(&self, url: Url) -> Result<Response, CommandError> {
@@ -394,11 +407,13 @@ impl Core {
             .oauth
             .provider(service_id)
             .filter(|provider| self.oauth.supports(service_id, provider.method()))
-            .filter(|provider| provider.has_access(input.access))
+            .filter(|provider| provider.has_access(input.permissions()))
             .ok_or(ErrorCode::SignInUnavailable)?;
         // The previous sign-in can hold the loopback port that this one needs.
         self.sign_ins.cancel_current();
-        let flow = provider.start(&self.http.clone()?, input.access).await?;
+        let flow = provider
+            .start(&self.http.clone()?, input.permissions())
+            .await?;
         Ok(self
             .sign_ins
             .insert(service_id, provider.method(), input.connection, flow))
