@@ -7,6 +7,7 @@ package processrt
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -80,11 +81,29 @@ func (h *pipeHolder) stop(wait time.Duration) error {
 		return err
 	}
 	deadline := time.Now().Add(wait)
-	for !errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
+	for !holderGone(pid) {
 		if time.Now().After(deadline) {
 			return errors.New("the pipe holder " + strconv.Itoa(pid) + " is still alive after " + wait.String())
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	return nil
+}
+
+// holderGone reports whether the killed holder no longer runs. A zombie counts
+// as gone: when the shell that started the holder has already exited and the
+// init process of a container does not reap orphans, the killed holder stays a
+// zombie, and kill(pid, 0) keeps succeeding for it although it holds no pipe
+// or other resource. The process state comes from ps, which exists on Linux
+// and macOS; a failing ps (no such process) also counts as gone.
+func holderGone(pid int) bool {
+	if errors.Is(syscall.Kill(pid, 0), syscall.ESRCH) {
+		return true
+	}
+	out, err := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
+	if err != nil {
+		return true
+	}
+	state := strings.TrimSpace(string(out))
+	return state == "" || strings.HasPrefix(state, "Z")
 }
