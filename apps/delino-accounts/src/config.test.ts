@@ -259,7 +259,7 @@ describe("resolveAccountsApiOrigin", () => {
 
   test("rejects a path that normalizes to the root through the build reader", () => {
     expect(() =>
-      readAccountsApiOrigin({
+      readAccountsConfig({
         PUBLIC_API_ORIGIN: "https://accounts.api.delino.io/..",
       }),
     ).toThrow("PUBLIC_API_ORIGIN must be an origin without a path");
