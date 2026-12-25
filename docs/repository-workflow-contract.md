@@ -404,16 +404,20 @@ These jobs run before the version commit. `deploy-servers` and `release` wait fo
 1. `build-delidev` calls `ci-delidev.yml`, the workflow that also checks pull requests. The jobs write the planned version with `native-version.mjs set`, build the unsigned app for every target and upload the output. They have no deployment environment, no secrets and no build cache.
 2. `sign-delidev-macos` signs the code in both apps from the inside out with the Developer ID and the hardened runtime, notarizes and staples each app, creates the update archive, and then creates, signs, notarizes and staples the disk image. Only the CEF helper processes have an entitlement, `com.apple.security.cs.allow-jit`. Without it, the app starts but shows no page.
 3. `sign-delidev-ios` exports the archive with the Apple Distribution certificate and the provisioning profile, and validates the result with App Store Connect. It runs on the macOS image of the iOS build, because both must use the same Xcode version.
-4. `sign-delidev-android` signs the app bundle with the upload key. It also opens and deletes a Google Play edit, which proves that the app exists and that the service account can change it.
+4. `sign-delidev-android` runs only when the [Google Play switch](#google-play-switch) is on. It signs the app bundle with the upload key. It also opens and deletes a Google Play edit, which proves that the app exists and that the service account can change it.
 5. `sign-delidev-updates` signs the update packages with the update key, checks each signature with the public key in the app, writes the update manifest and assembles the release assets with the licenses and `SHA256SUMS`.
 
 These jobs run after the version commit and the tag. They do not wait for each other:
 
 - `publish-delidev` checks that the tag belongs to the deployed revision, creates the GitHub Release and then uploads the update manifest. It never replaces an asset with other content, and an older run never replaces a newer manifest.
 - `upload-delidev-testflight` uploads the app to App Store Connect. It succeeds when App Store Connect already has the build of this version.
-- `upload-delidev-play` releases the app bundle to the internal testing track. It succeeds when the track already has this version. Google Play accepts only a draft release until the setup of a new app is complete. In that case, the job creates a draft and warns.
+- `upload-delidev-play` runs only when the [Google Play switch](#google-play-switch) is on. It releases the app bundle to the internal testing track. It succeeds when the track already has this version. Google Play accepts only a draft release until the setup of a new app is complete. In that case, the job creates a draft and warns.
 
 If one of these jobs fails, rerun the failed jobs of the same run. The artifacts stay available for 30 days. Every job with secrets receives only built files and scripts of the deployed revision, and it builds nothing. Each secret reaches only the step that needs it.
+
+#### Google Play switch
+
+`deploy.googlePlay` in `apps/delidev/package.json` is a required boolean. The planner writes it to the output `delidev_google_play`. While it is `false`, a release needs no Android credentials and does not sign or upload the Android app. `build-delidev` still builds the Android app, so a broken Android build still stops the release.
 
 `scripts/ci/delidev-release.test.mjs` covers the script and the job order. It uses the pinned Tauri CLI for the update signatures and local answers for Google Play, GitHub and R2. The tests do not cover the calls to Apple.
 

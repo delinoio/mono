@@ -447,20 +447,27 @@ function npmPackage({ dir, manifest }) {
 }
 
 // The jobs of `deploy.yml` and `delidev-release.mjs` build, sign and publish
-// exactly this app, so the manifest has no other `deploy` field.
+// exactly this app. `deploy.googlePlay` tells whether a release also signs the
+// Android app and uploads it to Google Play.
 const nativeAppName = "@apps/delidev";
 
 function nativeApp({ dir, manifest }) {
   const { name, deploy } = manifest;
-  if (name !== nativeAppName || Object.keys(deploy).length !== 1)
+  if (
+    name !== nativeAppName ||
+    Object.keys(deploy).some((key) => !["target", "googlePlay"].includes(key))
+  )
     throw new DeployPlanError(
-      `${name}: deploy.target ${DeployTarget.NativeApp} is allowed only for ${nativeAppName} and allows no other deploy field`,
+      `${name}: deploy.target ${DeployTarget.NativeApp} is allowed only for ${nativeAppName} and allows no other deploy field than googlePlay`,
     );
+  if (typeof deploy.googlePlay !== "boolean")
+    throw new DeployPlanError(`${name}: deploy.googlePlay must be a boolean`);
   return {
     name,
     dir,
     kind: DeployKind.NativeApp,
     target: deploy.target,
+    googlePlay: deploy.googlePlay,
     // The destination, which `rejectSharedDestinations` compares.
     project: name,
   };
@@ -1214,6 +1221,7 @@ export function main({
         `has_binaries=${result.binaries.length > 0}`,
         `has_npm_packages=${result.npmPackages.length > 0}`,
         `delidev_version=${result.nativeApps[0]?.version ?? ""}`,
+        `delidev_google_play=${result.nativeApps[0]?.googlePlay ?? false}`,
         `gateway_version=${result.binaries.find((d) => d.dir === "oss/gateway/cmd/delino-gateway")?.version ?? ""}`,
         // The macOS build job runs only for a cgo platform, and the macOS
         // signing job only for a darwin platform.
