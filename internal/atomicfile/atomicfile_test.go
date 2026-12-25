@@ -869,21 +869,51 @@ func TestWriteFileTempPathReusesStagedFileOfInterruptedProcess(t *testing.T) {
 	}
 }
 
+// expiringContext is a context that is live until end is called and then
+// reports context.DeadlineExceeded, as a context does after its deadline. The
+// test decides when the deadline passes, so no wall-clock timer can race the
+// first rename attempt: a scheduler pause cannot end the context early.
+type expiringContext struct {
+	context.Context
+	expired atomic.Bool
+	cancel  context.CancelFunc
+}
+
+func newExpiringContext() *expiringContext {
+	inner, cancel := context.WithCancel(context.Background())
+	return &expiringContext{Context: inner, cancel: cancel}
+}
+
+// end makes the deadline pass: Err reports DeadlineExceeded and Done closes.
+func (c *expiringContext) end() {
+	c.expired.Store(true)
+	c.cancel()
+}
+
+func (c *expiringContext) Err() error {
+	if c.expired.Load() {
+		return context.DeadlineExceeded
+	}
+	return c.Context.Err()
+}
+
 func TestReplaceWithRetryReturnsContextErrorWhenBudgetEndsWithContext(t *testing.T) {
 	t.Parallel()
 	const budget = 20 * time.Millisecond
 	cases := []struct {
 		name string
-		// ctxFor returns a context that has ended by the time the first
-		// rename returns, and the cancel function to release it.
-		ctxFor func() (context.Context, context.CancelFunc)
+		// ctxFor returns a live context, the function that ends it (called
+		// during the first rename), and the function that releases it.
+		ctxFor func() (ctx context.Context, end, release func())
 		want   error
 	}{
-		{"canceled", func() (context.Context, context.CancelFunc) {
-			return context.WithCancel(context.Background())
+		{"canceled", func() (context.Context, func(), func()) {
+			ctx, cancel := context.WithCancel(context.Background())
+			return ctx, cancel, cancel
 		}, context.Canceled},
-		{"deadline", func() (context.Context, context.CancelFunc) {
-			return context.WithTimeout(context.Background(), budget/2)
+		{"deadline", func() (context.Context, func(), func()) {
+			ctx := newExpiringContext()
+			return ctx, ctx.end, ctx.cancel
 		}, context.DeadlineExceeded},
 	}
 	for _, tc := range cases {
@@ -891,26 +921,19 @@ func TestReplaceWithRetryReturnsContextErrorWhenBudgetEndsWithContext(t *testing
 			t.Parallel()
 			// Repeat so both select orders (timer first, ctx first) occur.
 			for i := range 20 {
-				ctx, cancel := tc.ctxFor()
+				ctx, end, release := tc.ctxFor()
 				attempts := 0
 				err := replaceWithRetry(ctx, "a", "b", budget, func(string, string) error {
 					attempts++
-					// The rename outlasts the budget and the context ends.
-					if tc.want == context.Canceled {
-						cancel()
-					}
-					// Wait until the context has really ended. A context
-					// reports its deadline through a runtime timer callback,
-					// so on a loaded machine ctx.Err() can still be nil
-					// after the deadline has passed, and the code under
-					// test then correctly returns the transient error.
-					// Sleeping alone does not guarantee that the callback
-					// has run; Done does.
+					// The context is live when the rename starts, because
+					// the check before the first attempt passed. The rename
+					// outlasts the budget and the context ends during it.
+					end()
 					<-ctx.Done()
 					time.Sleep(2 * budget)
 					return errTestSharing
 				}, isTestSharing, time.Millisecond)
-				cancel()
+				release()
 				if !errors.Is(err, tc.want) || errors.Is(err, errTestSharing) {
 					t.Fatalf("run %d: err = %v, want %v", i, err, tc.want)
 				}
@@ -919,6 +942,27 @@ func TestReplaceWithRetryReturnsContextErrorWhenBudgetEndsWithContext(t *testing
 				}
 			}
 		})
+	}
+}
+
+// TestReplaceWithRetryReturnsDeadlineErrorWithoutRenameWhenDeadlineAlreadyPassed
+// covers a context whose deadline passed before the first rename starts, for
+// example because the caller was paused. The check before the first attempt
+// reports the context error, and no rename runs.
+func TestReplaceWithRetryReturnsDeadlineErrorWithoutRenameWhenDeadlineAlreadyPassed(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Hour))
+	defer cancel()
+	attempts := 0
+	err := replaceWithRetry(ctx, "a", "b", 20*time.Millisecond, func(string, string) error {
+		attempts++
+		return errTestSharing
+	}, isTestSharing, time.Millisecond)
+	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errTestSharing) {
+		t.Fatalf("err = %v, want %v", err, context.DeadlineExceeded)
+	}
+	if attempts != 0 {
+		t.Fatalf("attempts = %d, want 0", attempts)
 	}
 }
 
