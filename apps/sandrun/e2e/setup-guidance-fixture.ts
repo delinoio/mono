@@ -180,7 +180,7 @@ declare global {
 // The opaque continuation token that the first installation page issues. The
 // fixture accepts only this exact value, like a server that rejects tokens it
 // did not issue.
-export const GITHUB_INSTALLATIONS_CONTINUATION_TOKEN = "next";
+const GITHUB_INSTALLATIONS_CONTINUATION_TOKEN = "next";
 
 export function setupWithGitHubInstallations(
   mock: Transport,
