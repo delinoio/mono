@@ -23,9 +23,14 @@ import { createQueryClient } from "./api.ts";
 import { LogtoBridge } from "./auth.tsx";
 import { AuthMode } from "./config.ts";
 import { FakeLogtoClient } from "./logto-client.fixture.ts";
+import { QueryClientTracker } from "./query-client-teardown.ts";
 
 const ORIGIN = "https://api.test";
 const originalFetch = globalThis.fetch;
+// Every client of a test, including those that the fixtures create inline.
+const queryClients = new QueryClientTracker();
+// The clients of the running test, kept after disposal to verify it.
+let usedClients: QueryClient[] = [];
 
 const config = {
   apiOrigin: ORIGIN,
@@ -39,9 +44,19 @@ beforeEach(() => {
   window.history.replaceState(null, "", "/");
 });
 
-afterEach(() => {
+afterEach(async () => {
   cleanup();
   globalThis.fetch = originalFetch;
+  // Dispose of the clients after the unmount, so that no observer starts a new
+  // fetch. This drops their caches and pending garbage-collection timers
+  // instead of keeping them for the rest of the worker.
+  const clients = usedClients;
+  usedClients = [];
+  await queryClients.dispose();
+  for (const client of clients) {
+    expect(client.getQueryCache().getAll()).toHaveLength(0);
+    expect(client.getMutationCache().getAll()).toHaveLength(0);
+  }
 });
 
 /** Serves `ListOrganizations` with one organization and fails anything else. */
@@ -72,14 +87,18 @@ function serveOrganizations() {
   return requests;
 }
 
-/** A query client like the console's, without the retry delay. */
+/**
+ * A query client like the console's, without the retry delay. The `afterEach`
+ * hook disposes of it.
+ */
 function testQueryClient(): QueryClient {
   const client = createQueryClient();
   client.setDefaultOptions({
     ...client.getDefaultOptions(),
     queries: { ...client.getDefaultOptions().queries, retryDelay: 0 },
   });
-  return client;
+  usedClients.push(client);
+  return queryClients.track(client);
 }
 
 /** The error of the organization list query, as the console's cache holds it. */
