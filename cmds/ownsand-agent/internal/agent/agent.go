@@ -231,6 +231,15 @@ func (g updateGate) BeginCreate() (func(), error) {
 	return release, nil
 }
 
+func (g updateGate) BeginResume() (func(), error) {
+	// Like a snapshot transfer, a restore only has to exclude the installation.
+	release, err := g.u.BeginTransfer()
+	if err != nil {
+		return nil, &sandboxes.CommandError{Code: ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE, Message: err.Error()}
+	}
+	return release, nil
+}
+
 // Identity returns the device ID.
 func (a *Agent) DeviceID() string { return a.opts.Identity.DeviceID }
 

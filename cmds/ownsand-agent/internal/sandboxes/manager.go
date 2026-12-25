@@ -58,9 +58,13 @@ type ExecTracker interface {
 }
 
 // CreateGate admits creates; the update flow closes it while an update
-// installs or while the running version is revoked.
+// installs or while the running version is revoked. BeginResume admits the
+// restore of a saved memory state: a paused sandbox with a saved state does not
+// block an installation, so the installation must not start during the restore.
+// A revoked version still resumes its sandboxes.
 type CreateGate interface {
 	BeginCreate() (release func(), err error)
+	BeginResume() (release func(), err error)
 }
 
 // CommandError is a command failure that becomes the ErrorDetail of a
@@ -88,10 +92,25 @@ type sandbox struct {
 	vm           vmruntime.VM
 	guest        *guestclient.Client
 	createCancel context.CancelFunc
-	// captureCancel cancels the snapshot capture in progress. It is set
-	// under Manager.mu while the capture holds cmdMu, and cleared when the
-	// capture ends. Tick calls it when the maximum TTL expires.
+	// captureCancel cancels the snapshot capture, the memory-state save or the
+	// restore in progress. It is set under Manager.mu while the operation holds
+	// cmdMu, and cleared when it ends. Tick calls it when the maximum TTL
+	// expires.
 	captureCancel context.CancelFunc
+	// savingState is true while a pause saves the memory state. The idle TTL
+	// is suspended and no exec starts then.
+	savingState bool
+	// savePending is set when a memory-state pause ended without a definite
+	// result: the VM can be paused, or stopped with its state saved. Only a
+	// repeated PauseToMemoryState settles it, so the recovery repeats the pause
+	// and does not resume the VM.
+	savePending bool
+	// restoring is true while a resume restores the saved memory state, so the
+	// sandbox counts its vCPUs and memory again.
+	restoring bool
+	// restoreFailed is set when the saved memory state could not be restored.
+	// Tick retries the end of the sandbox until its terminal record is saved.
+	restoreFailed bool
 	// ending is true while the agent itself stops the VM.
 	ending bool
 	// createExpiryClaimed records that Tick owns the expiry of a create.
@@ -198,16 +217,23 @@ type Options struct {
 // Manager owns the sandboxes and snapshots of the device. It is safe for
 // concurrent use.
 type Manager struct {
-	st       *store.Store
-	rt       vmruntime.Runtime
+	st *store.Store
+	rt vmruntime.Runtime
+	// pauser is rt when it implements the memory-state pause, or nil. Use it
+	// for a new pause only while memoryPauseOffered is true; a saved state can
+	// always be restored.
+	pauser   vmruntime.MemoryStatePauser
 	logger   *slog.Logger
 	now      func() time.Time
 	freeDisk func() (int64, error)
 
-	mu        sync.Mutex
-	epoch     string
-	sandboxes map[string]*sandbox
-	snapshots map[string]*snapshot
+	mu sync.Mutex
+	// memoryPauseOffered is the last result of the memory-state-pause check of
+	// the runtime; see SetHypervisorChecks.
+	memoryPauseOffered bool
+	epoch              string
+	sandboxes          map[string]*sandbox
+	snapshots          map[string]*snapshot
 	// pendingCreates holds validated create commands received before the
 	// manager records their sandbox or rejects the commands.
 	pendingCreates map[string]*pendingSandboxCreate
@@ -326,6 +352,10 @@ func New(ctx context.Context, opts Options) (*Manager, error) {
 		recordRemovals: make(map[string]struct{}),
 		removalStarted: make(chan struct{}),
 	}
+	if pauser, ok := opts.Runtime.(vmruntime.MemoryStatePauser); ok {
+		m.pauser = pauser
+		m.memoryPauseOffered = vmruntime.OffersMemoryStatePause(opts.Runtime.Capabilities(ctx).Checks)
+	}
 	agentState, err := m.st.UpdateAgent(func(a *store.AgentState) error {
 		if a.StateEpoch == "" {
 			epoch, err := uuidv7.NewString()
@@ -376,6 +406,7 @@ func New(ctx context.Context, opts Options) (*Manager, error) {
 	if err := m.reconcile(ctx); err != nil {
 		return nil, err
 	}
+	m.removeStaleSandboxFiles()
 	return m, nil
 }
 
@@ -410,7 +441,7 @@ func (m *Manager) State(id string) (ownsandv1.SandboxState, bool) {
 }
 
 // WithRunning calls fn under m.mu when the sandbox is RUNNING, has a VM,
-// and is not ending. It reports whether it called fn. Every end path sets
+// and is neither being paused to disk nor ending. It reports whether it called fn. Every end path sets
 // sb.ending under m.mu before it notifies the exec tracker, so an exec that
 // registers in fn is visible to that notification, and an exec that comes
 // later sees the end and is refused. fn must not call the Manager. It may take
@@ -420,7 +451,7 @@ func (m *Manager) WithRunning(id string, fn func()) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	sb, ok := m.sandboxes[id]
-	if !ok || sb.ending || sb.vm == nil || sb.snapshotPausedVM != nil || sb.rec.State != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+	if !ok || sb.ending || sb.vm == nil || sb.savingState || sb.snapshotPausedVM != nil || sb.rec.State != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
 		return false
 	}
 	fn()
@@ -514,9 +545,11 @@ func (m *Manager) SetLimits(l *ownsandv1.DeviceLimits) {
 	}
 }
 
-// Busy reports whether a sandbox is creating, running or paused, or is
+// Busy reports whether a sandbox is creating, running or paused in memory, or is
 // deleting with a VM stop that has not been confirmed; an update installs
-// only when not busy. A DELETING record whose runtime Delete is still running
+// only when not busy. A paused sandbox with a saved memory state is idle: it has no
+// VM and the next agent process registers it again. CreateGate.BeginResume keeps
+// an installation from starting during its restore. A DELETING record whose runtime Delete is still running
 // or failed (sb.stopped is false) may still have a live VM, so it keeps the
 // agent busy until a Delete returns nil or startup reconciliation ends the
 // record. Pending runtime cleanup also keeps the agent busy, even after
@@ -530,8 +563,12 @@ func (m *Manager) Busy() bool {
 	}
 	for _, sb := range m.sandboxes {
 		switch sb.rec.State {
-		case ownsandv1.SandboxState_SANDBOX_STATE_CREATING, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED:
+		case ownsandv1.SandboxState_SANDBOX_STATE_CREATING, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING:
 			return true
+		case ownsandv1.SandboxState_SANDBOX_STATE_PAUSED:
+			if !sb.rec.MemoryStateSaved || sb.vm != nil || sb.restoring || sb.pauseResumeSavePending {
+				return true
+			}
 		case ownsandv1.SandboxState_SANDBOX_STATE_DELETING:
 			if !sb.stopped {
 				return true

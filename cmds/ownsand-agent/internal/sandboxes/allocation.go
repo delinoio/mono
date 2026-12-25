@@ -3,6 +3,8 @@
 package sandboxes
 
 import (
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/config"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
@@ -20,6 +22,30 @@ func allocationOf(r *Record) allocation {
 	return allocation{VCPUCount: r.VCPUCount, MemoryMiB: r.MemoryMiB, DiskGiB: r.DiskGiB, GuestOS: r.GuestOS}
 }
 
+// memoryStateGiB is the disk that the saved memory state of a sandbox takes: its
+// effective memory rounded up to whole GiB. Keep it in step with
+// memoryStateGiBSQL of the control plane.
+func memoryStateGiB(kind config.RuntimeKind, memoryMiB int64) int64 {
+	mem := vmruntime.EffectiveMemoryMiB(kind, memoryMiB)
+	return int64(mem/1024 + min(mem%1024, 1))
+}
+
+// allocationLocked returns what the live sandbox uses now. A sandbox with a
+// saved memory state has no VM: it uses no vCPU and no memory unless a restore
+// is in progress, and its disk includes the memory state. The caller holds
+// m.mu.
+func (m *Manager) allocationLocked(sb *sandbox) allocation {
+	a := allocationOf(&sb.rec)
+	if !sb.rec.SavedPause() {
+		return a
+	}
+	a.DiskGiB += memoryStateGiB(m.rt.Kind(), a.MemoryMiB)
+	if sb.vm == nil && !sb.restoring {
+		a.VCPUCount, a.MemoryMiB = 0, 0
+	}
+	return a
+}
+
 // allocationsLocked returns the allocations that count against the device
 // limits: those of the live sandboxes, and those of the failed creates whose
 // runtime cleanup is not confirmed. The caller holds m.mu.
@@ -27,7 +53,7 @@ func (m *Manager) allocationsLocked() []allocation {
 	out := make([]allocation, 0, len(m.sandboxes)+len(m.retained))
 	for _, sb := range m.sandboxes {
 		if sb.rec.Live() {
-			out = append(out, allocationOf(&sb.rec))
+			out = append(out, m.allocationLocked(sb))
 		}
 	}
 	for id, a := range m.retained {

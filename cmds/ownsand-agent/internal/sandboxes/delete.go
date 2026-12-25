@@ -32,8 +32,19 @@ func (m *Manager) watchVM(sb *sandbox, vm vmruntime.VM) {
 	}
 	sb.cmdMu.Lock()
 	defer sb.cmdMu.Unlock()
+	owned := func() bool {
+		return !m.closed && !m.removing && !sb.ending && sb.vm == vm && sb.rec.Live()
+	}
 	m.mu.Lock()
-	if m.closed || m.removing || sb.ending || sb.vm != vm || !sb.rec.Live() {
+	finishSave := owned() && sb.savePending
+	m.mu.Unlock()
+	if finishSave {
+		// The pause to disk that had no definite result can have stopped the
+		// VM. When its state is saved, the sandbox is paused and not lost.
+		_, _ = m.saveMemoryState(context.Background(), sb, vm)
+	}
+	m.mu.Lock()
+	if !owned() {
 		m.mu.Unlock()
 		return
 	}

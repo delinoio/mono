@@ -12,10 +12,10 @@ import (
 )
 
 // endReasonAt applies paused TTL rules even while the confirmed pause waits
-// for storage. The caller holds m.mu.
+// for storage and while a pause saves the memory state. The caller holds m.mu.
 func (sb *sandbox) endReasonAt(now time.Time) ownsandv1.SandboxEndReason {
 	rec := sb.rec
-	if sb.snapshotPausedVM != nil {
+	if sb.snapshotPausedVM != nil || (sb.savingState && rec.State == ownsandv1.SandboxState_SANDBOX_STATE_RUNNING) {
 		rec.State = ownsandv1.SandboxState_SANDBOX_STATE_PAUSED
 	}
 	return rec.endReasonAt(now)
@@ -35,6 +35,9 @@ func (sb *sandbox) retryReasonBeforeDeadline() ownsandv1.SandboxEndReason {
 			return sb.rec.EndReason
 		}
 		return ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE
+	}
+	if sb.restoreFailed {
+		return ownsandv1.SandboxEndReason_SANDBOX_END_REASON_RESTORE_FAILED
 	}
 	if sb.rec.State != ownsandv1.SandboxState_SANDBOX_STATE_DELETING {
 		return ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED
@@ -134,9 +137,9 @@ func (m *Manager) Tick(ctx context.Context, resend bool) {
 				if sb.createCancel != nil {
 					sb.createCancel()
 				}
-				// The maximum TTL is a hard limit: an unpublished capture
-				// must not delay the end or publish after the deadline. An
-				// idle-TTL expiry leaves the capture running.
+				// The maximum TTL is a hard limit: an unpublished capture, a
+				// save or a restore must not delay the end or publish after
+				// the deadline. An idle-TTL expiry leaves the capture running.
 				if reason == ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED && sb.captureCancel != nil {
 					sb.captureCancel()
 				}
@@ -297,7 +300,7 @@ func (m *Manager) startCleanupLocked(ctx context.Context, id string) *cleanupAtt
 	m.bg.Add(1)
 	go func() {
 		defer m.bg.Done()
-		err := m.rt.Delete(ctx, id)
+		err := m.deleteRuntimeFiles(ctx, id)
 		m.mu.Lock()
 		if err == nil {
 			err = m.finishCleanupLocked(id)
@@ -342,7 +345,7 @@ func (m *Manager) deleteVM(ctx context.Context, id string, cleanupTracked bool) 
 		if cleanupTracked {
 			return ctx.Err()
 		}
-		return m.rt.Delete(ctx, id)
+		return m.deleteRuntimeFiles(ctx, id)
 	}
 	if err := ctx.Err(); err != nil {
 		m.mu.Unlock()

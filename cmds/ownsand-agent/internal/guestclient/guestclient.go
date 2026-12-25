@@ -43,6 +43,56 @@ type Client struct {
 	dial      Dialer
 	transport *http.Transport
 	svc       ownsandv1connect.GuestServiceClient
+
+	mu sync.Mutex
+	// conns are the open connections, and disconnected is set by Disconnect.
+	conns        map[*clientConn]struct{}
+	disconnected bool
+}
+
+// clientConn leaves the connection list of its client when it closes.
+type clientConn struct {
+	net.Conn
+	client *Client
+}
+
+func (c *clientConn) Close() error {
+	c.client.mu.Lock()
+	delete(c.client.conns, c)
+	c.client.mu.Unlock()
+	return c.Conn.Close()
+}
+
+// errDisconnected is the dial error of a client after Disconnect.
+var errDisconnected = errors.New("guestclient: the VM of the client is gone")
+
+// track registers conn, or closes it when the client is disconnected.
+func (c *Client) track(conn net.Conn) (net.Conn, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.disconnected {
+		_ = conn.Close()
+		return nil, errDisconnected
+	}
+	tracked := &clientConn{Conn: conn, client: c}
+	c.conns[tracked] = struct{}{}
+	return tracked, nil
+}
+
+// Disconnect closes every connection of the client, also those with an open
+// call, and fails every later dial. The manager calls it when a pause stopped
+// the VM: a call must not wait for an answer of a guest that is gone, and the
+// restored VM gets a new client.
+func (c *Client) Disconnect() {
+	c.mu.Lock()
+	c.disconnected = true
+	conns := c.conns
+	c.conns = map[*clientConn]struct{}{}
+	c.mu.Unlock()
+	for conn := range conns {
+		_ = conn.Conn.Close()
+	}
+	c.transport.CloseIdleConnections()
 }
 
 // New returns a client that dials with dial. A failure of dial reaches the
@@ -50,10 +100,14 @@ type Client struct {
 func New(dial Dialer) *Client {
 	var protocols http.Protocols
 	protocols.SetUnencryptedHTTP2(true)
+	c := &Client{dial: dial, conns: map[*clientConn]struct{}{}}
 	transport := &http.Transport{
 		Protocols: &protocols,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			conn, err := dial(ctx)
+			if err == nil {
+				conn, err = c.track(conn)
+			}
 			if err != nil {
 				return nil, &DialError{Err: err}
 			}
@@ -62,14 +116,12 @@ func New(dial Dialer) *Client {
 		IdleConnTimeout: 5 * time.Minute,
 	}
 	hc := &http.Client{Transport: transport}
-	return &Client{
-		dial:      dial,
-		transport: transport,
-		svc: ownsandv1connect.NewGuestServiceClient(hc, "http://ownsand-guest",
-			connect.WithReadMaxBytes(datapath.MaxFrameSize+(64<<10)),
-			connect.WithAcceptCompression("gzip", nil, nil),
-		),
-	}
+	c.transport = transport
+	c.svc = ownsandv1connect.NewGuestServiceClient(hc, "http://ownsand-guest",
+		connect.WithReadMaxBytes(datapath.MaxFrameSize+(64<<10)),
+		connect.WithAcceptCompression("gzip", nil, nil),
+	)
+	return c
 }
 
 // WithDialer returns a new client, without shared connections, that dials

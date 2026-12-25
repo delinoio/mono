@@ -14,6 +14,7 @@
 //	status.json               last status of the running agent (for `status`)
 //	sandboxes/<id>.json       sandbox records with TTL deadlines
 //	sandboxes/<id>.cleanup     pending failed-create cleanup markers
+//	sandboxes/<id>/memory-state saved VM memory of a paused sandbox
 //	snapshots/<id>/           snapshot record and content
 //	execs.json                exec_id records for at-most-once execution
 //	vms/<sandbox-id>/         runtime-owned VM files (disks, memory state)
@@ -417,6 +418,41 @@ func (s *Store) DeleteSandbox(id string) error {
 		return nil
 	}
 	return err
+}
+
+// MemoryStateDir returns the directory for the saved memory state of a paused
+// sandbox. The runtime creates it.
+func (s *Store) MemoryStateDir(id string) (string, error) {
+	if err := validID(id); err != nil {
+		return "", err
+	}
+	return s.Path(SandboxesDir, id, "memory-state"), nil
+}
+
+// SandboxFileDirs lists the sandbox IDs with a directory next to the sandbox
+// records (see MemoryStateDir).
+func (s *Store) SandboxFileDirs() ([]string, error) {
+	entries, err := os.ReadDir(s.Path(SandboxesDir))
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, e := range entries {
+		if e.IsDir() && validID(e.Name()) == nil {
+			ids = append(ids, e.Name())
+		}
+	}
+	return ids, nil
+}
+
+// DeleteSandboxFiles removes the files that the state directory keeps for a
+// sandbox next to its record. Removing absent files succeeds.
+func (s *Store) DeleteSandboxFiles(id string) error {
+	if validID(id) != nil {
+		// No file can exist for an ID that names no record.
+		return nil
+	}
+	return removeAll(s.Path(SandboxesDir, id))
 }
 
 // LoadSandboxes decodes every sandbox record with decode.
