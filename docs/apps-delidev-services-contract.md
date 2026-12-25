@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns the service connections feature of [`delidev`](project-delidev.md): the screens and the Rust code in `apps/delidev/` that let people check and manage third-party cloud services, the encrypted vault and the settings sync. The vault, the connections, the shared HTTP client, the cached data and the sign-in with OAuth and the first scope of every service are implemented. The rest of the feature is planned. The [app foundation contract](apps-delidev-foundation.md) owns the app itself: its runtime, build, packaging and process logs.
+This contract owns the service connections feature of [`delidev`](project-delidev.md): the screens and the Rust code in `apps/delidev/` that let people check and manage third-party cloud services, the encrypted vault and the settings sync. The vault, the connections, the shared HTTP client, the cached data and the sign-in with OAuth, the first scope of every service and the relay client are implemented. The rest of the feature is planned: the registration of endpoints with the services, settings sync and the reception of pushes in the native host projects of iOS and Android. The [app foundation contract](apps-delidev-foundation.md) owns the app itself: its runtime, build, packaging and process logs.
 
 ## Runtime and Language
 
@@ -207,45 +207,77 @@ The frontend uses the feature only through Tauri commands. Names, fields, enum v
 - `Project`: `id`, `name` and `webUrl`.
 - `App`: `id`, `name`, `platform` (`ios`, `android`, `web` or `unknown`) and `namespace`, which is the bundle ID or the package name.
 
+#### Notifications of a connection
+
+| Command                  | Arguments                        | Result                      | Purpose                                                     |
+| ------------------------ | -------------------------------- | --------------------------- | ----------------------------------------------------------- |
+| `relay_read`             | none                             | `RelayInfo`                 | Read the relay and the state of the connection to it        |
+| `relay_update`           | `server` or `null`               | `RelayInfo`                 | Select a relay. `null` selects the default one              |
+| `notifications_list`     | none                             | `ConnectionNotifications[]` | List the connections that have notifications                |
+| `notifications_enable`   | `connectionId`, `eventSource`    | `ConnectionNotifications`   | Turn notifications on for this device                       |
+| `notifications_disable`  | `connectionId`                   | `ConnectionNotifications`   | Turn notifications off for this device only                 |
+| `notifications_delete`   | `connectionId`, `connectionName` | none                        | Delete the notifications of a connection for all devices    |
+| `notification_texts_set` | `texts`                          | none                        | Store the translated texts for the notifications of a check |
+
+- `RelayInfo`: `url`, `acceptInsecureHttp`, `isDefault`, `connection` and `failure` (a `CommandError` or `null`). `connection` is `idle` (no stream is necessary), `connecting`, `connected` or `failed`. The app connects again by itself. iOS and Android have no stream, so the value there is `idle` or `failed`.
+- `server` is `{ type: "url", url, acceptInsecureHttp }` with the rules of a connection. All devices of the user share the selected relay.
+- A new relay does not have the endpoints of the old one. The app deletes its device at the old relay, and the state of the existing notifications becomes `other-relay`.
+- `ConnectionNotifications`: `connectionId`, `serviceId`, `eventSource`, `state` and `createdAtMs`. `eventSource` is `webhook` or `check-request`. The [event sources](servers-delidev-relay-contract.md#event-sources) list what each service supports. `state` has one of these values:
+  - `active`: the relay sends the events to this device.
+  - `pending`: the app did not reach the relay yet. It tries again by itself.
+  - `off`: the user turned the notifications off on this device.
+  - `missing`: the relay does not have the endpoint any more.
+  - `other-relay`: the endpoint belongs to a relay that the user does not use any more.
+- `notifications_enable` creates an endpoint when the connection has none, which needs the relay. When the connection has one, for example from another device, the command turns it on for this device. It rejects with `notifications-exist` when the existing endpoint has another event source or the state `missing` or `other-relay`. The frontend then offers to delete the notifications and to set them up again.
+- After `notifications_disable`, the device keeps its subscription and ignores the events, because the relay deletes an endpoint without a subscription. iOS shows the events itself, so the app ends the subscription there. When no other device subscribes, the endpoint is then lost, and `notifications_enable` returns the state `missing`.
+- `notifications_delete` also works without the relay. The endpoint then stays there until every device ended its subscription.
+- After `connection_delete`, the app ends its subscription.
+- `texts` has the fields `sitemapErrors`, `sitemapWarnings`, `projectHealthy`, `projectUnhealthy`, `projectInactive`, `projectFailed` and `projectRemoved`. Each one has 1 to 200 characters on one line. The frontend sends them when the app starts and when the language changes. A notification of a check has the sitemap URL or the project name as its title and this text as its body. Without the texts, the body is the name of the connection.
+
 #### Errors
 
 `CommandError` contains `code` and the optional `field` and `retryAfterMs`:
 
-| `code`                       | Meaning                                                                                                                                                                 |
-| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `invalid-argument`           | An argument is not valid. `field` is `displayName`, `server`, `credential`, `resource`, `query`, `matchers`, `duration`, `comment`, `record`, `urls` or `completedText` |
-| `insecure-http-not-accepted` | The server URL uses HTTP and `acceptInsecureHttp` is not `true`                                                                                                         |
-| `credential-required`        | The server changed and the request has no credential                                                                                                                    |
-| `connection-not-found`       | No connection has the ID                                                                                                                                                |
-| `vault-damaged`              | The vault file cannot be decrypted or parsed                                                                                                                            |
-| `vault-key-missing`          | A vault file exists, but secure storage has no key for it                                                                                                               |
-| `vault-unsupported-version`  | A newer app version wrote the vault file                                                                                                                                |
-| `vault-not-damaged`          | `vault_reset` found a readable vault and did nothing                                                                                                                    |
-| `secure-storage-unavailable` | The operating system's secure storage does not exist, is locked or refused the request                                                                                  |
-| `storage-failed`             | A local file cannot be read or written                                                                                                                                  |
-| `wrong-service`              | The command does not support the service of the connection                                                                                                              |
-| `credential-missing`         | This device has no credential for the connection                                                                                                                        |
-| `credential-expired`         | The service rejected the credential (HTTP 401) or the refresh of a sign-in                                                                                              |
-| `sign-in-unavailable`        | This build or platform has no sign-in with the service or access                                                                                                        |
-| `sign-in-not-found`          | The sign-in ended, or another command already waits for it                                                                                                              |
-| `sign-in-denied`             | The user or the service refused the access                                                                                                                              |
-| `sign-in-expired`            | The user did not finish the sign-in in time                                                                                                                             |
-| `sign-in-canceled`           | `sign_in_cancel` or a new sign-in ended this one                                                                                                                        |
-| `sign-in-failed`             | The service rejected the sign-in, or the app cannot receive its answer                                                                                                  |
-| `browser-unavailable`        | The operating system did not open a browser                                                                                                                             |
-| `permission-denied`          | The credential does not give this access (HTTP 403)                                                                                                                     |
-| `resource-not-found`         | The service has no such resource, or hides it (HTTP 404 or 410)                                                                                                         |
-| `resource-changed`           | The resource does not have the confirmed name                                                                                                                           |
-| `rate-limited`               | Too many requests (HTTP 429). `retryAfterMs` is set when the service names a wait time                                                                                  |
-| `request-rejected`           | The service rejected the content of the request (another HTTP 4xx)                                                                                                      |
-| `service-failed`             | The service failed (HTTP 5xx)                                                                                                                                           |
-| `unreachable`                | No connection to the server                                                                                                                                             |
-| `tls-failed`                 | The server has no trusted certificate or does not use TLS, or this device has no trusted certificates                                                                   |
-| `timed-out`                  | The server did not finish its response in time                                                                                                                          |
-| `redirect-refused`           | The server sent a redirect that the app does not follow                                                                                                                 |
-| `response-too-large`         | The response is larger than 8 MiB                                                                                                                                       |
-| `unreadable-response`        | The response does not have the documented format                                                                                                                        |
-| `internal`                   | A defect in the app                                                                                                                                                     |
+| `code`                       | Meaning                                                                                                                                                                                         |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `invalid-argument`           | An argument is not valid. `field` is `displayName`, `server`, `credential`, `resource`, `query`, `matchers`, `duration`, `comment`, `record`, `urls`, `completedText`, `eventSource` or `texts` |
+| `insecure-http-not-accepted` | The server URL uses HTTP and `acceptInsecureHttp` is not `true`                                                                                                                                 |
+| `credential-required`        | The server changed and the request has no credential                                                                                                                                            |
+| `connection-not-found`       | No connection has the ID                                                                                                                                                                        |
+| `vault-damaged`              | The vault file cannot be decrypted or parsed                                                                                                                                                    |
+| `vault-key-missing`          | A vault file exists, but secure storage has no key for it                                                                                                                                       |
+| `vault-unsupported-version`  | A newer app version wrote the vault file                                                                                                                                                        |
+| `vault-not-damaged`          | `vault_reset` found a readable vault and did nothing                                                                                                                                            |
+| `secure-storage-unavailable` | The operating system's secure storage does not exist, is locked or refused the request                                                                                                          |
+| `storage-failed`             | A local file cannot be read or written                                                                                                                                                          |
+| `wrong-service`              | The command does not support the service of the connection                                                                                                                                      |
+| `credential-missing`         | This device has no credential for the connection                                                                                                                                                |
+| `credential-expired`         | The service rejected the credential (HTTP 401) or the refresh of a sign-in                                                                                                                      |
+| `sign-in-unavailable`        | This build or platform has no sign-in with the service or access                                                                                                                                |
+| `sign-in-not-found`          | The sign-in ended, or another command already waits for it                                                                                                                                      |
+| `sign-in-denied`             | The user or the service refused the access                                                                                                                                                      |
+| `sign-in-expired`            | The user did not finish the sign-in in time                                                                                                                                                     |
+| `sign-in-canceled`           | `sign_in_cancel` or a new sign-in ended this one                                                                                                                                                |
+| `sign-in-failed`             | The service rejected the sign-in, or the app cannot receive its answer                                                                                                                          |
+| `browser-unavailable`        | The operating system did not open a browser                                                                                                                                                     |
+| `permission-denied`          | The credential does not give this access (HTTP 403)                                                                                                                                             |
+| `resource-not-found`         | The service has no such resource, or hides it (HTTP 404 or 410)                                                                                                                                 |
+| `resource-changed`           | The resource does not have the confirmed name                                                                                                                                                   |
+| `rate-limited`               | Too many requests (HTTP 429). `retryAfterMs` is set when the service names a wait time                                                                                                          |
+| `request-rejected`           | The service rejected the content of the request (another HTTP 4xx)                                                                                                                              |
+| `service-failed`             | The service failed (HTTP 5xx)                                                                                                                                                                   |
+| `unreachable`                | No connection to the server                                                                                                                                                                     |
+| `tls-failed`                 | The server has no trusted certificate or does not use TLS, or this device has no trusted certificates                                                                                           |
+| `timed-out`                  | The server did not finish its response in time                                                                                                                                                  |
+| `redirect-refused`           | The server sent a redirect that the app does not follow                                                                                                                                         |
+| `response-too-large`         | The response is larger than 8 MiB                                                                                                                                                               |
+| `unreadable-response`        | The response does not have the documented format                                                                                                                                                |
+| `relay-unreachable`          | No connection to the relay, or the relay is not available now                                                                                                                                   |
+| `relay-limited`              | This device reached a limit of the relay                                                                                                                                                        |
+| `relay-failed`               | The relay rejected the request, or its answer does not have the documented format                                                                                                               |
+| `notifications-exist`        | The connection already has notifications that do not fit the request                                                                                                                            |
+| `notifications-not-found`    | The connection has no notifications                                                                                                                                                             |
+| `internal`                   | A defect in the app                                                                                                                                                                             |
 
 ### OAuth
 
@@ -275,14 +307,22 @@ Use the system browser and PKCE where the service supports it. Do not embed a cl
 
 - The [relay](servers-delidev-relay-contract.md) starts every notification of this feature. iOS and Android receive push notifications. The desktop app keeps an event stream to the relay open while it runs and shows local notifications. It receives nothing when it is closed.
 - The app does not schedule its own background checks on any platform.
+- The app contacts the relay only when a connection has notifications. It then registers itself as a device and subscribes to the endpoints of the vault. When the relay does not know the device any more, the app registers a new one and subscribes again. It contacts the relay at least once each week while it runs, also when it has no stream.
+- After a failure, the app connects again with a delay that grows from one second to five minutes. A stream without a message for 75 seconds has failed. Only one process of the app opens the stream, because a new stream of a device ends the older one.
+- The app remembers the last 512 event and check IDs on the device and handles each one time. It ignores an event of a connection without notifications on this device. The title of a notification is the title of the event, and the body is the name of the connection.
 - When the user enables notifications for a connection, the app creates a relay endpoint and, after the user confirms, registers it with the service. The [event sources](servers-delidev-relay-contract.md#event-sources) define what the app registers and what the user does.
 - Automatic registration needs write access. The first connection asks only for the access that its other features need. The app asks for the write access when the user selects automatic registration.
 - For every service that sends webhooks, the user can add the endpoint URL without the app. The app then shows the URL and the steps, and needs no write access.
 - The app stores the ID of each registration that it creates in the vault. It changes or deletes only these registrations and does not change other alert settings of the user. When it deletes an endpoint, it also deletes the registration, or shows the steps when it has no write access.
 - The endpoint secret and the subscription secret are part of the connection in the vault. Another device that receives the connection through settings sync or a QR transfer subscribes to the same endpoint, so the user sets up each service one time.
 - A check request from the relay starts the app in the background. The app reads the connection from the vault, asks the service for changes since the last check and shows a local notification for each new problem. This work runs without the frontend and without the Tauri setup.
+- A check reads only a connection that has check requests on this device, whatever the relay asks for. The first check runs when the user enables the notifications. It shows nothing and remembers the current state. A failed request keeps the remembered state. When the system does not show a notification, the app also keeps the old state for it, so that the next check reports the problem again. After a rate limit, a check sends no other request.
+  - For `search_console`, a problem is new when the number of errors or warnings of a sitemap is higher than at the last check. A sitemap that the app sees for the first time counts from zero, but only in a site that the app knows. The app skips sites that the user did not verify.
+  - For `supabase`, the app reports a project whose status changed to `healthy`, `unhealthy`, `inactive`, `failed` or `removed`. It ignores the status `changing` and a status that it does not know.
+  - One check of a connection shows at most 10 notifications.
 - iOS and Android can delay or discard a check request, and iOS discards it when the user force quits the app. The app states this limit where the user enables notifications for a source that uses check requests.
-- Users can change the relay URL to a relay that they host.
+- Users can change the relay URL to a relay that they host. The default is `https://delidev.api.delino.io`.
+- The shared Rust code handles the messages of a push and a changed push token. The [native host projects](apps-delidev-foundation.md#mobile-projects) of iOS and Android must give the token to the app, call the code for each message and ask for the permission to show notifications. They do not do this yet, so the mobile app receives no notification.
 
 ## Storage
 
@@ -294,9 +334,12 @@ Use the system browser and PKCE where the service supports it. Do not embed a cl
 - `keyWraps` holds copies of the vault key that are encrypted with another key. Version 1 writes an empty list and keeps entries that it does not know. Settings sync will add an entry for the passphrase, so sync needs no new version.
 - The encrypted content has the device ID of the installation and a list of records. A record has a UUID v7 ID, a scope (`synced` or `device`), an update time, the device ID of the last change and a state: live with a typed body, or a tombstone without content. The app keeps record types and connection fields of a newer version unchanged.
 - A connection and its credential are separate records, so that a new token does not overwrite a new name from another device. A change of the credential alone therefore does not write the connection record.
+- A notification endpoint is a separate `synced` record with the relay URL, the event source and both secrets. It is deleted with its connection. The selected relay is a `synced` record with a fixed ID, so that all devices change the same one. The relay device with its credential, and the endpoints that the user turned off on this device, are `device` records.
 - The app never overwrites a vault that it cannot read. `vault_reset` renames a damaged file, or a file without a key, to `vault.unreadable-<uuid>.json` in the same directory. It does not change a vault of a newer version.
 - Cached service data stays on the device, is not synced and is deleted with its connection.
 - The cached data is in the cache directory of the app, in `service-data/<connection ID>/`. Only the current user can read the files. They are not encrypted and contain no credential. The app keeps the 64 newest files of each connection. A new credential and `vault_reset` also delete the data. The data belongs to the credential that fetched it, so a late response to a request with an old credential does not change the data of the new one.
+
+- The directory `notifications/` in the data directory of the app contains the IDs of the handled messages, the state of the last checks and the translated texts. Only the current user can read the files. They are not encrypted, contain no credential and are not synced. The file `relay.lock` in the data directory selects the process that opens the stream.
 
 ### Settings sync
 
@@ -319,11 +362,12 @@ Use the system browser and PKCE where the service supports it. Do not embed a cl
 
 ## Logging
 
-Use `tracing`. Log the service ID, connection ID, operation, duration and failure class. Never log credentials, passphrases, endpoint URLs or response bodies. The subscriber drops all events of the network crates, whatever `DELIDEV_LOG` contains, because they can contain URLs. Logs stay on the device. Product analytics and error reports follow the [app foundation contract](apps-delidev-foundation.md#product-analytics-and-error-reports).
+Use `tracing`. Log the service ID, connection ID, operation, duration and failure class. Never log credentials, passphrases, endpoint URLs or response bodies. The subscriber drops all events of the network crates, whatever `DELIDEV_LOG` contains, because they can contain URLs. It also drops the events of the crates that show notifications, because they can contain titles. Logs stay on the device. Product analytics and error reports follow the [app foundation contract](apps-delidev-foundation.md#product-analytics-and-error-reports).
 
 ## Build and Test
 
 - Unit tests cover vault encryption, a wrong passphrase, damaged data, merge conflicts, tombstones and redirects to another origin.
+- The relay client runs against a local fixture of the relay, including a lost device, a lost endpoint, a broken stream and duplicate events.
 - Service clients run against local HTTP fixtures, including expired credentials, rate limits and unreadable responses. Tests never call a real service.
 - Before a store release, check every service with a real account and check notifications on real iOS and Android devices.
 - Run `pnpm check:changed` before each commit.
@@ -334,6 +378,8 @@ Use `tracing`. Log the service ID, connection ID, operation, duration and failur
 - Before this feature depends on a Tauri plugin, confirm that the plugin supports the pinned Tauri 3 version on iOS and Android. Write a small native plugin in the app when no maintained plugin does.
 - New dependencies follow the [dependency security contract](repository-dependency-security-contract.md).
 - Requests use `reqwest` with `rustls` and `ring`. Tauri and the CEF download already use these crates. `sha2` makes the file names of the cached data, and `time` formats the times of a request.
+- The relay client is a small module on top of the shared HTTP client. It uses the JSON codec of the [Connect protocol](https://connectrpc.com/docs/protocol/) for the unary RPCs and `WatchEvents`. The official Rust library `connectrpc` is maintained, but its client has an HTTP stack of its own. The app would then need a second implementation of the trusted certificates, the proxy settings, the redirect rules and the limits. The library also needs generated code and has no stable release yet. Compare again when the app needs more than these eight RPCs.
+- `tauri-plugin-notification` 3 alpha shows the local notifications. It supports all target platforms. The frontend has no permission for its commands. `Cargo.lock` keeps `notify-rust` at a version that shares `zbus` 5 with the other crates.
 - `tauri-plugin-opener` 3 alpha opens the sign-in page. It supports all target platforms. The frontend has no permission for its commands.
 - The vault uses `chacha20poly1305` for encryption and `keyring-core` with one store crate for each operating system. These crates are pinned to exact versions. The Linux store is written in Rust, so the app needs no `libdbus`. On Android, the store uses the application context that Tauri registers when the activity starts; a check request that starts the process without the activity must supply this context itself.
 - Store publication needs an Apple Developer Program membership, a Google Play developer account, a privacy policy and Google's OAuth verification.
@@ -360,6 +406,8 @@ Use `tracing`. Log the service ID, connection ID, operation, duration and failur
 - [Cloudflare OAuth clients](https://developers.cloudflare.com/fundamentals/oauth/create-an-oauth-client/)
 - [Sentry API authentication](https://docs.sentry.io/api/auth/)
 - [Sentry data storage locations](https://docs.sentry.io/organization/data-storage-location/)
+- [Connect protocol](https://connectrpc.com/docs/protocol/)
+- [Desktop notification markup](https://specifications.freedesktop.org/notification/latest/markup.html)
 - [OAuth for native apps](https://www.rfc-editor.org/rfc/rfc8252)
 - [Google OAuth for desktop apps](https://developers.google.com/identity/protocols/oauth2/native-app)
 - [Sentry issue API](https://docs.sentry.io/api/events/)

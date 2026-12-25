@@ -37,6 +37,8 @@ pub struct Endpoints {
     pub supabase: Endpoint,
     pub search_console: Endpoint,
     pub firebase: Endpoint,
+    /// The relay that Delino hosts.
+    pub relay: Endpoint,
 }
 
 impl Default for Endpoints {
@@ -52,6 +54,7 @@ impl Default for Endpoints {
             supabase: Endpoint::https("https://api.supabase.com/"),
             search_console: Endpoint::https("https://searchconsole.googleapis.com/"),
             firebase: Endpoint::https("https://firebase.googleapis.com/"),
+            relay: Endpoint::https("https://delidev.api.delino.io/"),
         }
     }
 }
@@ -159,6 +162,14 @@ impl Core {
 
     pub fn oauth(&self) -> &OAuthConfig {
         &self.oauth
+    }
+
+    pub fn http(&self) -> Result<&HttpClient, CommandError> {
+        self.http.as_ref().map_err(|error| *error)
+    }
+
+    pub fn endpoints(&self) -> &Endpoints {
+        &self.endpoints
     }
 
     pub fn sign_ins(&self) -> &SignIns {
@@ -590,6 +601,10 @@ pub mod testing {
     impl TestCore {
         /// Uses `url` for services with a fixed address and for `server`.
         pub fn new(service_id: ServiceId, url: &Url) -> Self {
+            Self::with_relay(service_id, url, url)
+        }
+
+        pub fn with_relay(service_id: ServiceId, url: &Url, relay: &Url) -> Self {
             let directory = TestDirectory::new();
             let vault = Vault::new(directory.0.clone(), Arc::new(MemoryKeyStore::default()));
             let connections = Connections::new(Arc::new(vault));
@@ -614,7 +629,11 @@ pub mod testing {
                     posthog_eu: endpoint.clone(),
                     supabase: endpoint.clone(),
                     search_console: endpoint.clone(),
-                    firebase: endpoint,
+                    firebase: endpoint.clone(),
+                    relay: Endpoint {
+                        url: relay.clone(),
+                        ..endpoint
+                    },
                 },
                 OAuthConfig::fixture(url),
             );
