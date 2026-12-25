@@ -63,7 +63,7 @@ func newSocket(string) (address, dir string, err error) {
 		return "", "", fmt.Errorf("processrt: resolve guest helper socket directory: %w", err)
 	}
 	dir = resolved
-	address = filepath.Join(dir, "g.sock")
+	address = filepath.Join(dir, guestSocketName)
 	if len(address) > maxSocketPath {
 		_ = os.Remove(dir)
 		return "", "", fmt.Errorf("processrt: guest helper socket path has %d bytes, more than the %d-byte unix socket path limit; set TMPDIR to a shorter directory", len(address), maxSocketPath)
