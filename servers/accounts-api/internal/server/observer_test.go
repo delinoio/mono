@@ -14,6 +14,7 @@ import (
 	"math/rand"
 	"net"
 	"net/http"
+	"os"
 	"reflect"
 	"regexp"
 	"runtime"
@@ -22,6 +23,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -3524,6 +3526,88 @@ func TestDrainedRequestBodyDoesNotMoveRejectionStart(t *testing.T) {
 	})
 }
 
+// exchangeRequest writes request in a single write, reads the response head
+// and drains the response body. It returns the status once the head is read,
+// together with the first error. A body without Content-Length, like the one
+// of a net/http 431, is drained to the end of the stream, so the drain also
+// observes a reset or a stream that stays open instead of hiding it from the
+// caller's later reads.
+func exchangeRequest(w io.Writer, reader *bufio.Reader, request string) (int, error) {
+	if _, err := io.WriteString(w, request); err != nil {
+		return 0, fmt.Errorf("write: %w", err)
+	}
+	resp, err := http.ReadResponse(reader, nil)
+	if err != nil {
+		return 0, fmt.Errorf("read response: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if _, err := io.Copy(io.Discard, resp.Body); err != nil {
+		return resp.StatusCode, fmt.Errorf("drain the response body: %s", describeStreamEnd(err))
+	}
+	return resp.StatusCode, nil
+}
+
+// describeStreamEnd names how a read ended when it did not end with EOF.
+func describeStreamEnd(err error) string {
+	var netErr net.Error
+	switch {
+	case errors.Is(err, syscall.ECONNRESET):
+		return fmt.Sprintf("the connection was reset: %v", err)
+	case errors.As(err, &netErr) && netErr.Timeout():
+		return fmt.Sprintf("the connection stayed open: %v", err)
+	default:
+		return fmt.Sprintf("unexpected read error: %v", err)
+	}
+}
+
+// errorAfterReader serves data and then fails every read with err.
+type errorAfterReader struct {
+	data io.Reader
+	err  error
+}
+
+func (r errorAfterReader) Read(p []byte) (int, error) {
+	if n, err := r.data.Read(p); n > 0 || err == nil {
+		return n, nil
+	}
+	return 0, r.err
+}
+
+// TestExchangeRequestReportsBodyDrainFailures is the control for the 431
+// fixtures of TestKeepAliveHeadBeyondTheFirstHeadLimit: the response helper
+// must not hide how a close-delimited body ended. A reset or a stream that
+// stays open after the 431 head would otherwise be consumed by the drain, and
+// the fixture's later read would see a clean EOF.
+func TestExchangeRequestReportsBodyDrainFailures(t *testing.T) {
+	const response = "HTTP/1.1 431 Request Header Fields Too Large\r\nConnection: close\r\n\r\n431 Request Header Fields Too Large"
+	for _, tc := range []struct {
+		name    string
+		end     error
+		wantErr string
+	}{
+		{name: "clean end of stream", end: io.EOF},
+		{name: "reset", end: &net.OpError{Op: "read", Net: "tcp", Err: os.NewSyscallError("read", syscall.ECONNRESET)}, wantErr: "the connection was reset"},
+		{name: "stream stays open", end: os.ErrDeadlineExceeded, wantErr: "the connection stayed open"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reader := bufio.NewReader(errorAfterReader{data: strings.NewReader(response), err: tc.end})
+			status, err := exchangeRequest(io.Discard, reader, "GET / HTTP/1.1\r\nHost: t\r\n\r\n")
+			if status != http.StatusRequestHeaderFieldsTooLarge {
+				t.Errorf("status = %d, want 431", status)
+			}
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("err = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "drain the response body") || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("err = %v, want a body drain failure containing %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
 // TestKeepAliveHeadBeyondTheFirstHeadLimit sends, on a kept-alive connection to
 // a real net/http server, a head that is up to 4096 bytes larger than the
 // limit for the first head of a connection. net/http does not charge the bytes
@@ -3545,19 +3629,17 @@ func TestKeepAliveHeadBeyondTheFirstHeadLimit(t *testing.T) {
 		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
 		return conn, bufio.NewReader(conn)
 	}
-	// roundTrip writes one request in a single write and reads its response.
+	// roundTrip writes one request in a single write and reads its response. A
+	// failure to drain the response body fails the test: net/http's 431 is
+	// close-delimited, so the drain reads to the end of the stream and is the
+	// first place that a reset or a stream that stays open shows.
 	roundTrip := func(t *testing.T, conn net.Conn, reader *bufio.Reader, request string) int {
 		t.Helper()
-		if _, err := io.WriteString(conn, request); err != nil {
-			t.Fatalf("write: %v", err)
-		}
-		resp, err := http.ReadResponse(reader, nil)
+		status, err := exchangeRequest(conn, reader, request)
 		if err != nil {
-			t.Fatalf("read response: %v", err)
+			t.Fatalf("exchange with status %d: %v", status, err)
 		}
-		_, _ = io.Copy(io.Discard, resp.Body)
-		_ = resp.Body.Close()
-		return resp.StatusCode
+		return status
 	}
 	waitFor := func(logs *lockedBuffer, msg string, want int) {
 		deadline := time.Now().Add(3 * time.Second)
@@ -3690,16 +3772,16 @@ func TestKeepAliveHeadBeyondTheFirstHeadLimit(t *testing.T) {
 		if got := roundTrip(t, conn, reader, request); got != http.StatusRequestHeaderFieldsTooLarge {
 			t.Fatalf("status = %d, want 431", got)
 		}
-		// The server closes the connection after the 431: reading to the end
-		// returns EOF before the deadline. A timeout means the connection
-		// stayed open and a reset means the server closed it without the
-		// half-close; both fail.
-		if _, err := io.ReadAll(reader); err != nil {
-			var netErr net.Error
-			if errors.As(err, &netErr) && netErr.Timeout() {
-				t.Fatalf("the connection stayed open after the 431")
-			}
-			t.Fatalf("read to the end after the 431: %v, want EOF", err)
+		// The server closes the connection after the 431. The close-delimited
+		// body already ended at the end of the stream, which roundTrip checked
+		// (a timeout means the connection stayed open and a reset means the
+		// server closed it without the half-close). Reading to the end again
+		// is a separate check that the stream has no bytes after that body and
+		// is still at EOF; it fails on the same two causes.
+		if rest, err := io.ReadAll(reader); err != nil {
+			t.Fatalf("read to the end after the 431: %s, want EOF", describeStreamEnd(err))
+		} else if len(rest) != 0 {
+			t.Fatalf("read %q after the 431 body, want the end of the stream", rest)
 		}
 		// The close hook logs the rejection after the client saw EOF.
 		closed.wait(t)
