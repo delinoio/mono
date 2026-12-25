@@ -81,7 +81,7 @@ test("the language menu of the top bar switches the language and keeps it", asyn
   expect(document.documentElement.lang).toBe("ko");
 });
 
-test("a language whose catalog cannot load keeps the current language", async () => {
+test("a language whose catalog cannot load keeps the current language and says so", async () => {
   const errors: unknown[][] = [];
   const spy = rs
     .spyOn(console, "error")
@@ -90,6 +90,7 @@ test("a language whose catalog cannot load keeps the current language", async ()
     });
   try {
     renderTopBar();
+    expect(screen.queryByRole("alert")).toBeNull();
     await click(screen.getByRole("combobox", { name: "Language" }));
     await click(await screen.findByRole("option", { name: "日本語" }));
 
@@ -98,8 +99,33 @@ test("a language whose catalog cannot load keeps the current language", async ()
         errors.some(([event]) => event === "language_selection_failed"),
       ).toBe(true),
     );
+    // The notice is in the working language and names the failed language.
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("Could not load 日本語.");
     expect(screen.getByRole("link", { name: "Billing" })).toBeTruthy();
     expect(window.localStorage.getItem("delino.language")).toBeNull();
+    expect(document.documentElement.lang).toBe("en");
+
+    // The menu still accepts a selection, including the same language again.
+    await click(screen.getByRole("combobox", { name: "Language" }));
+    await click(await screen.findByRole("option", { name: "日本語" }));
+    await waitFor(() =>
+      expect(
+        errors.filter(([event]) => event === "language_selection_failed"),
+      ).toHaveLength(2),
+    );
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Could not load 日本語.",
+    );
+
+    // A later successful selection clears the notice.
+    await click(screen.getByRole("combobox", { name: "Language" }));
+    await click(await screen.findByRole("option", { name: "한국어" }));
+    await waitFor(() =>
+      expect(screen.getByRole("link", { name: "결제" })).toBeTruthy(),
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(window.localStorage.getItem("delino.language")).toBe("ko");
   } finally {
     spy.mockRestore();
   }

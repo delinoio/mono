@@ -96,4 +96,32 @@ test("keeps the latest language choice during a catalog load", async ({
   await expect(koreanMenu).toHaveText("한국어");
   await expect(html).toHaveAttribute("lang", "ko");
   expect(await storedLanguage()).toBe("ko");
+  // The failure is announced in the working language (Korean).
+  const failure = browser.locator('[role="alert"].topbar-language-error');
+  await expect(failure).toHaveText("日本語을(를) 불러오지 못했습니다.");
+  await app.screenshot("japanese-catalog-failed");
+
+  // On a narrow viewport the notice stays inside the window.
+  await browser.setViewport({ width: 320, height: 700 });
+  const bounds = await browser.evaluate(() => {
+    const rect = document
+      .querySelector(".topbar-language-error")
+      ?.getBoundingClientRect();
+    return rect
+      ? { left: rect.left, right: rect.right, width: window.innerWidth }
+      : null;
+  });
+  expect(bounds).not.toBeNull();
+  expect(bounds!.left).toBeGreaterThanOrEqual(0);
+  expect(bounds!.right).toBeLessThanOrEqual(bounds!.width);
+  await app.screenshot("japanese-catalog-failed-narrow");
+  await browser.setViewport({ width: 1280, height: 720 });
+
+  // A later successful selection clears the notice.
+  await koreanMenu.click();
+  await screen.getByRole("option", "English").click();
+  await expect(screen.getByRole("combobox", "Language")).toHaveText("English");
+  await expect(html).toHaveAttribute("lang", "en");
+  await expect(failure).toHaveCount(0);
+  expect(await storedLanguage()).toBe("en");
 });

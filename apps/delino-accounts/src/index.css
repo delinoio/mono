@@ -134,6 +134,16 @@ h2 {
   min-width: 8.5rem;
 }
 
+/* The failure notice sits under the trigger in the flow of the top bar, so
+   it never covers the navigation, and it wraps inside narrow viewports. */
+.topbar-language-error {
+  max-width: 18rem;
+  margin: 4px 0 0;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  color: var(--dui-color-danger-text);
+}
+
 .topbar-language .dui-text-field {
   gap: 0;
 }

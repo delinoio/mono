@@ -1,5 +1,6 @@
 {
   "common.language": "言語",
+  "common.languageLoadFailed": "{language}を読み込めませんでした。",
   "common.notifications": "通知",
   "common.cancel": "キャンセル",
   "common.save": "保存",

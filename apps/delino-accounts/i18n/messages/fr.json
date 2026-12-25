@@ -1,5 +1,6 @@
 {
   "common.language": "Langue",
+  "common.languageLoadFailed": "Impossible de charger {language}.",
   "common.notifications": "Notifications",
   "common.cancel": "Annuler",
   "common.save": "Enregistrer",
