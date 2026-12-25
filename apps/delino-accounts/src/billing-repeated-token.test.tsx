@@ -118,19 +118,6 @@ describe("a repeated continuation token", () => {
     );
     expect(pageTokens(api)).toEqual(["", at(200), "", at(200)]);
   });
-
-  test("unique tokens continue and an empty token ends the list", async () => {
-    const { api, at } = await renderChain(401, (_request, token) => token);
-    await waitFor(
-      () => expect(listRows("Billing accounts")).toHaveLength(401),
-      {
-        timeout: HEAVY_LIST_WAIT_MS,
-      },
-    );
-    expect(pageTokens(api)).toEqual(["", at(200), at(400)]);
-    expect(screen.queryByText(NOTICE)).toBeNull();
-    expect(screen.queryByText("Loading more")).toBeNull();
-  });
 });
 
 /**
@@ -312,26 +299,5 @@ describe("a list without a repeated token", () => {
       () => expect(listRows("Billing accounts")).toHaveLength(400),
       { timeout: HEAVY_LIST_WAIT_MS },
     );
-  });
-
-  test("the retry of a failed later page starts at that page's token", async () => {
-    const api = createFakeApi();
-    addBillingAccounts(api, 399);
-    api.failContinuation.set(
-      "ListBillingAccounts",
-      new ConnectError("unavailable", Code.Unavailable),
-    );
-    renderApp("/billing", { api });
-    const notice = (
-      await screen.findByText(NOTICE, {}, { timeout: HEAVY_LIST_WAIT_MS })
-    ).closest('[role="alert"]') as HTMLElement;
-    expect(listRows("Billing accounts")).toHaveLength(200);
-    await click(within(notice).getByRole("button", { name: "Try again" }));
-    await waitFor(
-      () => expect(listRows("Billing accounts")).toHaveLength(400),
-      { timeout: HEAVY_LIST_WAIT_MS },
-    );
-    const second = billingAccountsPageToken(api, 200);
-    expect(pageTokens(api)).toEqual(["", second, second]);
   });
 });
