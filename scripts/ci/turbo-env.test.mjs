@@ -72,6 +72,17 @@ const expectedPassThroughEnv = {
     "SENTRY_*",
     "TMPDIR",
   ],
+  "@servers/delidev-api#dev": [
+    "ADDR",
+    "APNS_*",
+    "DATABASE_URL",
+    "FCM_*",
+    "LOG_LEVEL",
+    "OTEL_*",
+    "PYROSCOPE_*",
+    "SENTRY_*",
+    "TMPDIR",
+  ],
   "@servers/accounts-api#dev": [
     "ADDR",
     "CORS_ORIGINS",

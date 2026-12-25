@@ -386,6 +386,7 @@ test("each launcher uses its documented Infisical folder", () => {
     "oss/gateway/dev#dev",
     "oss/gateway/dev#dev:gateway",
     "servers/accounts-api#dev",
+    "servers/delidev-api#dev",
     "servers/gateway-api#dev",
     "servers/ownsand-api#dev",
     "servers/sandrun-api#dev",
