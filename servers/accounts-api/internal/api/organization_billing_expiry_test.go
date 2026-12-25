@@ -339,7 +339,7 @@ func TestStatusReadersApplyDeadlineAfterLastSweep(t *testing.T) {
 			return statuses
 		}},
 		{name: "member list", reads: 2, read: func(t *testing.T, env *testenv.Env, accountID, _ string, _ int64) []billing.OrganizationStatus {
-			statuses, err := env.Billing.LinkedOrganizations(ctx(), accountID, time.Time{}, "00000000-0000-0000-0000-000000000000", false, 10)
+			statuses, err := env.Billing.LinkedOrganizations(ctx(), accountID, time.Time{}, "00000000-0000-0000-0000-000000000000", false, 10, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

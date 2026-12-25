@@ -282,7 +282,7 @@ func TestPageDeadlineCheckKeepsTheObservedDeadlineWhenTheClockMovesBack(t *testi
 			return got
 		}},
 		{"linked organizations", 3, func(t *testing.T, f *fixture, acct, _ string) []OrganizationStatus {
-			got, err := f.s.LinkedOrganizations(ctx(), acct, time.Time{}, "00000000-0000-0000-0000-000000000000", false, 10)
+			got, err := f.s.LinkedOrganizations(ctx(), acct, time.Time{}, "00000000-0000-0000-0000-000000000000", false, 10, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

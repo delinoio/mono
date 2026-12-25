@@ -102,7 +102,7 @@ func TestStatusPageRereadsAfterConcurrentDeadlineRefresh(t *testing.T) {
 		{
 			name: "linked organizations", reads: 3,
 			read: func(t *testing.T, sc scene) []OrganizationStatus {
-				got, err := sc.f.s.LinkedOrganizations(ctx(), sc.accountA, time.Time{}, "00000000-0000-0000-0000-000000000000", false, 1)
+				got, err := sc.f.s.LinkedOrganizations(ctx(), sc.accountA, time.Time{}, "00000000-0000-0000-0000-000000000000", false, 1, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
