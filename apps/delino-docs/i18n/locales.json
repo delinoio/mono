@@ -1,6 +1,6 @@
 {
   "sourceLang": "en",
-  "context": "Public user documentation website of Delino, built with Rspress. Keep the product names Delino and Delino Docs unchanged.",
+  "context": "Public user documentation website of Delino, built with Rspress. Keep the product names Delino, Delino Docs, Delino Gateway, Gateway Cloud, OwnSand, SandRun and Delino Accounts unchanged.",
   "locales": [
     { "lang": "en", "label": "English" },
     { "lang": "ko", "label": "한국어" },

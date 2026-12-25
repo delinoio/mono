@@ -40,5 +40,6 @@
   "theme.promptCopyText": "Copiar prompt",
   "theme.promptCopiedText": "Copiado",
   "theme.promptExpandText": "Expandir",
-  "theme.promptCollapseText": "Recolher"
+  "theme.promptCollapseText": "Recolher",
+  "sidebar.accountsBilling": "Contas e faturamento"
 }

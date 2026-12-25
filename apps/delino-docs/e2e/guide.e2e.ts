@@ -58,6 +58,9 @@ describe("Guide sidebar keyboard navigation", () => {
   const openSidebar = ".rp-doc-layout__sidebar--open";
   const introduction = `${sidebar} a[href="/guide/introduction"]`;
   const backdrop = ".rp-sidebar-menu__mask";
+  // The introduction has headings, so the outline button of the compact page
+  // bar follows Menu in the keyboard order and comes before the drawer.
+  const outline = ".rp-sidebar-menu__right";
 
   const focusMenu = (browser: WebFixtures["browser"]) =>
     browser.evaluate(() => {
@@ -83,12 +86,19 @@ describe("Guide sidebar keyboard navigation", () => {
       await focusMenu(browser);
       await expect(menu).toBeFocused();
       await browser.keyboard.press("Tab");
+      await expect(browser.locator(outline)).toBeFocused();
+      await browser.keyboard.press("Tab");
+      await expect(browser.locator(outline)).not.toBeFocused();
       await expect(firstLink).not.toBeFocused();
 
+      await browser.keyboard.press("Shift+Tab");
+      await expect(browser.locator(outline)).toBeFocused();
       await browser.keyboard.press("Shift+Tab");
       await expect(menu).toBeFocused();
       await browser.keyboard.press("Enter");
       await expect(browser.locator(openSidebar)).toBeVisible();
+      await browser.keyboard.press("Tab");
+      await expect(browser.locator(outline)).toBeFocused();
       await browser.keyboard.press("Tab");
       await expect(firstLink).toBeFocused();
     });
@@ -239,6 +249,8 @@ describe("Guide sidebar keyboard navigation", () => {
       await menu.click();
       await expect(browser.locator(openSidebar)).toBeVisible();
       await browser.keyboard.press("Tab");
+      await expect(browser.locator(outline)).toBeFocused();
+      await browser.keyboard.press("Tab");
       await expect(browser.locator(`${sidebar} a:focus`)).toBeVisible();
       const bodyOverflow = () =>
         browser.evaluate(() => document.body.style.overflow);
@@ -333,10 +345,10 @@ describe("search", () => {
     {
       route: "/",
       label: "Search",
-      query: "placeholder",
+      query: "hardware",
       title: "Introduction",
     },
-    { route: "/ko/", label: "검색", query: "임시", title: "소개" },
+    { route: "/ko/", label: "검색", query: "하드웨어", title: "소개" },
   ]) {
     test(`focuses the localized search textbox on ${route}`, async ({
       app,
@@ -2531,7 +2543,7 @@ describe("brand colors", () => {
       await screen.getByRole("button", /^Search/).tap();
       await screen
         .getByRole("combobox", "Search", { exact: true })
-        .fill("placeholder");
+        .fill("hardware");
       const readResults = () => browser.evaluate(readSearchResults());
       await expect
         .poll(async () => {

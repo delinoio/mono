@@ -3,6 +3,7 @@
   "nav.guide": "Guide",
   "sidebar.introduction": "Introduction",
   "sidebar.gettingStarted": "Getting started",
+  "sidebar.accountsBilling": "Accounts and billing",
   "nav.menuLabel": "Navigation menu",
   "search.clearLabel": "Clear search",
   "llms.hintText": "For AI agents: the complete documentation index is available at {{llmsTxtUrl}}, the full documentation bundle is available at {{llmsFullTxtUrl}}.",

@@ -40,5 +40,6 @@
   "theme.promptCopyText": "Prompt kopieren",
   "theme.promptCopiedText": "Kopiert",
   "theme.promptExpandText": "Aufklappen",
-  "theme.promptCollapseText": "Zuklappen"
+  "theme.promptCollapseText": "Zuklappen",
+  "sidebar.accountsBilling": "Konten und Abrechnung"
 }
