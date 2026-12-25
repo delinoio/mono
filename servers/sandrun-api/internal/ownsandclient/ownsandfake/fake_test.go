@@ -145,6 +145,46 @@ func TestCreateRequestOrganizationForms(t *testing.T) {
 		})
 	}
 
+	t.Run("another organization is rejected without side effects", func(t *testing.T) {
+		t.Parallel()
+
+		const other = "other"
+		fake := ownsandfake.New()
+		fake.AddOrg(org, key)
+		fake.AddOrg(other, "other-key")
+		client, err := fake.New(org, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx := t.Context()
+		inconsistent := newRequest("sandbox", other)
+		if _, err := client.CreateSandbox(ctx, inconsistent); connect.CodeOf(err) != connect.CodeNotFound {
+			t.Fatalf("create with another organization returned %v, want not_found", err)
+		}
+		for _, orgID := range []string{org, other} {
+			if got := fake.Sandboxes(orgID); len(got) != 0 {
+				t.Errorf("organization %q has %d sandboxes after the rejected create, want 0", orgID, len(got))
+			}
+		}
+		valid := newRequest("sandbox", org)
+		if _, err := client.GetSandboxByCreateRequest(ctx, valid); connect.CodeOf(err) != connect.CodeNotFound {
+			t.Errorf("get by create request after the rejected create returned %v, want not_found (the key was consumed)", err)
+		}
+		// A request with different parameters under the same key would conflict
+		// if the rejected request had consumed the key.
+		valid.Labels = map[string]string{"runner": "valid"}
+		created, err := client.CreateSandbox(ctx, valid)
+		if err != nil {
+			t.Fatalf("create with the same key and the client organization: %v", err)
+		}
+		if got := created.GetOrganizationId(); got != org {
+			t.Errorf("sandbox organization = %q, want %q", got, org)
+		}
+		if got := fake.Sandboxes(org); len(got) != 1 {
+			t.Errorf("organization %q has %d sandboxes, want 1", org, len(got))
+		}
+	})
+
 	t.Run("distinct parameters conflict", func(t *testing.T) {
 		t.Parallel()
 
