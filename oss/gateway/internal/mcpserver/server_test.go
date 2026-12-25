@@ -519,6 +519,14 @@ func TestReplacementsKeepOtherSettings(t *testing.T) {
 	if text, failed := f.call("set_alias", args); failed || len(f.g.called("alias.set")) != 1 || !strings.Contains(text, `"Previous":{"LocalOnly":false`) {
 		t.Fatal(text)
 	}
+	// An agent sends the listed routes back, so the list has every field of them.
+	full := object{"Pool": "plans", "Provider": "p", "Key": "k", "Model": "m", "Priority": 1, "Context": 5, "Features": []string{"tools"}}
+	f.g.set("alias.list", []object{{"Name": "coding", "Routes": []object{full}}})
+	var listed struct{ Aliases []struct{ Routes []object } }
+	f.decode("list_aliases", object{}, &listed)
+	if route := listed.Aliases[0].Routes[0]; len(full) != len(routeFields) || len(route) != len(routeFields) || !reflect.DeepEqual(route["Features"], []any{"tools"}) {
+		t.Fatalf("%+v", route)
+	}
 	f.g.set("pool.list", []object{{"Name": "plans", "Models": object{"m": []string{"vendor/m"}}}})
 	pool := object{"name": "plans", "members": []object{{"Key": "go-1"}}}
 	for _, models := range []any{nil, object{}} {

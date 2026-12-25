@@ -57,8 +57,9 @@ type aliasRoute struct {
 	Provider string `json:",omitempty"`
 	Key      string `json:",omitempty"`
 	Model    string
-	Priority int   `json:",omitempty"`
-	Context  int64 `json:",omitempty"`
+	Priority int      `json:",omitempty"`
+	Context  int64    `json:",omitempty"`
+	Features []string `json:",omitempty"`
 }
 
 type aliasesOutput struct {
