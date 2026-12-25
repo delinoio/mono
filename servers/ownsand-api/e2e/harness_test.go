@@ -801,6 +801,8 @@ type stackOptions struct {
 	// directories with files in the sandbox: an unprivileged process cannot
 	// remove such a file, so the tree outlives an early failure.
 	removeReadOnlyState bool
+	// apiEnv adds settings to the environment of the control plane.
+	apiEnv []string
 }
 
 // agentProc is one enrolled agent process.
@@ -882,6 +884,7 @@ func newStack(t *testing.T, opts ...stackOptions) *stack {
 	// runs as an organization in good standing.
 	s.accounts = accountstest.New(t, nil)
 	apiEnv = append(apiEnv, s.accounts.Env()...)
+	apiEnv = append(apiEnv, o.apiEnv...)
 	s.work = work
 	s.startAPI(apiEnv)
 
@@ -1360,29 +1363,36 @@ func (s *stack) fixtureLogtoEnv(work string) []string {
 	}
 }
 
-// userToken signs an RFC 9068 access token for the test issuer.
+// userToken signs an RFC 9068 access token of the stack's user for the test
+// issuer.
 func (s *stack) userToken() string {
 	s.t.Helper()
+	tok, err := s.signUserToken(s.userSub)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return tok
+}
+
+// signUserToken signs an access token of sub that is valid for an hour. It
+// does not fail the test, so a handler goroutine can call it.
+func (s *stack) signUserToken(sub string) (string, error) {
 	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: s.key},
 		(&jose.SignerOptions{}).WithType("at+jwt").WithHeader("kid", testKeyID))
 	if err != nil {
-		s.t.Fatal(err)
+		return "", err
 	}
 	now := time.Now()
 	claims := map[string]any{
 		"iss":       testIssuer,
 		"aud":       testAudience,
-		"sub":       s.userSub,
+		"sub":       sub,
 		"client_id": "e2e-console",
 		"iat":       now.Unix(),
 		"exp":       now.Add(time.Hour).Unix(),
 		"scope":     "openid ownsand:use",
 	}
-	tok, err := jwt.Signed(signer).Claims(claims).Serialize()
-	if err != nil {
-		s.t.Fatal(err)
-	}
-	return tok
+	return jwt.Signed(signer).Claims(claims).Serialize()
 }
 
 func (s *stack) userClient(transport ownsand.Transport) *ownsand.Client {

@@ -21,6 +21,8 @@ Each app that has e2e tests owns these paths:
 | `apps/<app>/e2e/`          | Test files named `*.e2e.ts`.                                    |
 | `apps/<app>/.e2e/`         | Ignored run output: report, results, logs and the replay cache. |
 
+An app with a [real API suite](#real-api-suites) also owns `apps/<app>/e2e-api.config.ts` and `apps/<app>/e2e-api/`.
+
 - `projectId` is the app's package name, `@apps/<app>`.
 - The config and the tests are part of the app's TypeScript project. Include `e2e` and `e2e.config.ts` in the app `tsconfig.json`, so `typecheck` covers them.
 - Every app exposes the suite as the `test:e2e` package script (`e2e run`). Root `pnpm test:e2e` runs `turbo run test:e2e` for every app.
@@ -46,6 +48,18 @@ Each app that has e2e tests owns these paths:
 - End every `agent.act` with a locator or engine assertion, so the replay cache can record it.
 - Pass `vision: "only"` to an agent judgment (`agent.assert`, `agent.waitFor` or `agent.extract`) about how the page looks, such as prominence, color or layout. The default judge sees only the semantic tree, which has no styles, and returns an inconclusive result for such a judgment.
 - Do not put secrets in test code. Declare them under `credentials` or `secrets` in the config.
+
+## Real API suites
+
+A suite against a fake API cannot find a difference between the fake and the server. A real API suite covers the main flows of a console against its real API server and a real Postgres database. `ownsand-console` has one.
+
+- Put the config in `apps/<app>/e2e-api.config.ts` and the tests in `apps/<app>/e2e-api/`. The output goes to `.e2e/api/`. `pnpm test:e2e`, the `e2e` MCP sessions of the app config and the `flaky-test` job do not run these tests.
+- A test harness of the server starts the API server and the services that it needs, and then runs the suite. For `ownsand-console`, the Go test `TestConsole` does this ([OwnSand end-to-end test](project-ownsand.md#end-to-end-test)). The config fails without the variables of the harness.
+- The harness selects the console port and gives the origin to the server as its allowed CORS origin.
+- Fakes replace only services outside the API server under test, for example Logto, `delino-accounts` and object storage. The suite needs no secret, so it can also run for pull requests from forks.
+- The harness signs access tokens with a test key that the server trusts. The tests store them as a Logto SDK session. The suite does not cover the sign-in redirect.
+- All tests share one database. Each test creates its own user and organization. Only a test that needs an enrolled device uses the shared organization of the harness.
+- Keep these suites small. Cover a flow that depends on the server. Test failures, delays, layouts and empty states in the suite with the fake API.
 
 ## MCP server
 
