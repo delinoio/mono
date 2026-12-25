@@ -374,9 +374,8 @@ pub async fn change(
 mod tests {
     use super::*;
     use crate::{
-        core::{Target, testing::TestCore},
+        core::testing::run,
         http::testing::{Fixture, ok, respond},
-        operation::Operation,
     };
 
     fn issue(short_id: Value) -> Value {
@@ -394,20 +393,6 @@ mod tests {
             "permalink": "https://sentry.io/organizations/acme/issues/42/",
             "project": { "id": "1", "name": "Web", "slug": "web", "platform": "rust" },
         })
-    }
-
-    fn run<T, F: Future<Output = Result<T, CommandError>>>(
-        service: ServiceId,
-        fixture: &Fixture,
-        work: impl FnOnce(Session) -> F,
-    ) -> Result<T, CommandError> {
-        let test = TestCore::new(service, &fixture.url);
-        let target = Target {
-            operation: Operation::IssuesList,
-            connection_id: test.connection_id,
-            services: SERVICES,
-        };
-        tauri::async_runtime::block_on(test.core.change(target, work))
     }
 
     #[test]

@@ -23,6 +23,21 @@ pub enum Operation {
     IssueLatestEventRead,
     IssueResolve,
     IssueIgnore,
+    GrafanaAlertsList,
+    GrafanaDashboardsList,
+    GrafanaDashboardRead,
+    GrafanaSilenceCreate,
+    CloudflareAccountsList,
+    CloudflareZonesList,
+    CloudflarePagesProjectsList,
+    CloudflarePagesDeploymentsList,
+    CloudflareWorkersList,
+    CloudflareWorkerDeploymentsList,
+    CloudflareDnsRecordsList,
+    CloudflareDnsRecordCreate,
+    CloudflareDnsRecordUpdate,
+    CloudflareDnsRecordDelete,
+    CloudflareCachePurge,
 }
 
 /// Writes one event for a finished operation.

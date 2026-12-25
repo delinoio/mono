@@ -96,6 +96,11 @@ pub enum Field {
     /// An ID that names a resource of the service.
     Resource,
     Query,
+    Matchers,
+    Duration,
+    Comment,
+    Record,
+    Urls,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, thiserror::Error)]

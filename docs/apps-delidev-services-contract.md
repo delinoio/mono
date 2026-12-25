@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns the service connections feature of [`delidev`](project-delidev.md): the screens and the Rust code in `apps/delidev/` that let people check and manage third-party cloud services, the encrypted vault and the settings sync. The vault, the connections, the shared HTTP client, the cached data and the services `sentry` (auth token) and `glitchtip` are implemented. The rest of the feature is planned. The [app foundation contract](apps-delidev-foundation.md) owns the app itself: its runtime, build, packaging and process logs.
+This contract owns the service connections feature of [`delidev`](project-delidev.md): the screens and the Rust code in `apps/delidev/` that let people check and manage third-party cloud services, the encrypted vault and the settings sync. The vault, the connections, the shared HTTP client, the cached data and the services `sentry` (auth token), `glitchtip`, `grafana` and `cloudflare` (API token) are implemented. The rest of the feature is planned. The [app foundation contract](apps-delidev-foundation.md) owns the app itself: its runtime, build, packaging and process logs.
 
 ## Runtime and Language
 
@@ -72,6 +72,7 @@ The frontend uses the feature only through Tauri commands. Names, fields, enum v
 
 - A command that reads from a service returns `ServiceData<T>`: `data` (or `null`), `fetchedAtMs` (or `null`) and `failure` (a `CommandError` or `null`). After a failed request, `data` contains the last successful data of the same arguments with its time, or `null` when there is none. The command itself rejects only when the vault, the connection or an argument is not usable.
 - A command that changes a service returns its result directly and rejects on every failure. It does not change cached data, so the frontend reads the data again. Before the change, the app reads the resource and compares its name with the argument. When the names differ, it changes nothing and rejects with `resource-changed`.
+- After a change, `timed-out`, `unreachable`, `response-too-large` and `unreadable-response` do not say whether the service made the change. The frontend reads the data again and does not repeat the change by itself.
 - Strings in the results come from the service without changes. The app removes only links that do not use HTTP or HTTPS.
 - Every command in the following tables also takes `connectionId`.
 
@@ -96,38 +97,82 @@ The frontend uses the feature only through Tauri commands. Names, fields, enum v
 - The region of a `sentry` connection is the data storage location of its organizations. The app calls `us.sentry.io` for `us` and `de.sentry.io` for `eu`, because `sentry.io` does not return the data of an organization in the EU. A user with organizations in both regions adds one connection for each region.
 - Reading needs the token scopes `org:read` and `event:read`. Resolving and ignoring need `event:write`.
 
+#### Grafana
+
+| Command                   | Arguments                           | Result                       | Purpose                                      |
+| ------------------------- | ----------------------------------- | ---------------------------- | -------------------------------------------- |
+| `grafana_alerts_list`     | none                                | `ServiceData<Alert[]>`       | List the firing alerts that nothing silences |
+| `grafana_dashboards_list` | `query?`, `page?`                   | `ServiceData<DashboardPage>` | List up to 100 dashboards                    |
+| `grafana_dashboard_read`  | `uid`                               | `ServiceData<Dashboard>`     | Read a dashboard and its list of panels      |
+| `grafana_silence_create`  | `matchers`, `durationMs`, `comment` | `Silence`                    | Create a silence that starts now             |
+
+- `Alert`: `fingerprint`, `name`, `labels`, `annotations`, `startedAt`, `updatedAt` and `webUrl`.
+- `DashboardPage`: `dashboards` and `nextPage` (or `null`). An entry has `uid`, `title`, `folder`, `tags` and `webUrl`. When the last page is full, `nextPage` names an empty page, because Grafana does not report the number of pages.
+- `Dashboard`: `uid`, `title`, `description`, `folder`, `tags`, `updatedAt`, `webUrl` and `panels`. A panel has `id`, `title`, `description` and `kind`. The app does not read the data of the panels.
+- `matchers` is a list of `{ name, value, isRegex?, isEqual? }` with the defaults `false` and `true`. The list defines everything that the silence affects, so the confirmation shows it completely. At least one matcher must select a value that is not empty. To silence one alert, use all of its labels.
+- `durationMs` is from one minute to one year. `comment` has 1 to 1000 characters.
+- `Silence`: `id`, `matchers`, `startsAtMs` and `endsAtMs`.
+- The role Viewer can read. Creating a silence needs the role Editor, or the permission `alert.instances:create`.
+- The app uses the Alertmanager API of Grafana (`/api/alertmanager/grafana/api/v2`) for alerts and silences. Grafana defines it in its source, but not in its stable API reference.
+
+#### Cloudflare
+
+| Command                              | Arguments                           | Result                                | Purpose                                                 |
+| ------------------------------------ | ----------------------------------- | ------------------------------------- | ------------------------------------------------------- |
+| `cloudflare_accounts_list`           | `page?`                             | `ServiceData<Page<Account>>`          | List the accounts of the credential                     |
+| `cloudflare_zones_list`              | `page?`                             | `ServiceData<Page<Zone>>`             | List the zones                                          |
+| `cloudflare_pages_projects_list`     | `accountId`, `page?`                | `ServiceData<Page<PagesProject>>`     | List the Pages projects with their latest deployment    |
+| `cloudflare_pages_deployments_list`  | `accountId`, `projectName`, `page?` | `ServiceData<Page<PagesDeployment>>`  | List the deployments of a Pages project                 |
+| `cloudflare_workers_list`            | `accountId`, `page?`                | `ServiceData<Page<Worker>>`           | List the Workers with the time of their last deployment |
+| `cloudflare_worker_deployments_list` | `accountId`, `workerName`, `page?`  | `ServiceData<Page<WorkerDeployment>>` | List the deployments of a Worker, the active one first  |
+| `cloudflare_dns_records_list`        | `zoneId`, `search?`, `page?`        | `ServiceData<Page<DnsRecord>>`        | List the DNS records of a zone                          |
+| `cloudflare_dns_record_create`       | `zoneId`, `zoneName`, `record`      | `DnsRecord`                           | Create a record                                         |
+| `cloudflare_dns_record_update`       | `zoneId`, `expected`, `record`      | `DnsRecord`                           | Replace the editable content of a record                |
+| `cloudflare_dns_record_delete`       | `zoneId`, `expected`                | none                                  | Delete a record                                         |
+| `cloudflare_cache_purge`             | `zoneId`, `zoneName`, `scope`       | none                                  | Delete content from the cache of a zone                 |
+
+- `Page<T>`: `items` and `nextPage` (or `null` on the last page). Pages start at 1.
+- `Account`: `id` and `name`. `Zone`: `id`, `name`, `status` (`initializing`, `pending`, `active`, `moved` or `unknown`), `paused` and `account`.
+- `PagesProject`: `name`, `productionBranch` and `latestDeployment` (or `null`). `PagesDeployment`: `id`, `shortId`, `environment` (`production`, `preview` or `unknown`), `status` (`queued`, `running`, `succeeded`, `failed`, `canceled`, `skipped` or `unknown`), `stage`, `branch`, `commitHash`, `commitMessage`, `createdAt` and `webUrl`.
+- `Worker`: `id`, `name`, `updatedAt` and `deployedAt`. `WorkerDeployment`: `id`, `source`, `message`, `author`, `createdAt` and `versions`, a list of `{ id, percentage }`.
+- `DnsRecord`: `id`, `name`, `type`, `content`, `ttl` (`1` means automatic), `proxied`, `proxiable`, `priority`, `comment` and `editable`.
+- `record` is `{ type, name, content, ttl?, proxied?, priority?, comment? }`. `type` is `A`, `AAAA`, `CNAME`, `MX`, `NS`, `PTR` or `TXT`. The app can only list and delete records of other types, because they have structured data. `ttl` is `1` or from 30 to 86400. `priority` is required for `MX` and not allowed for other types. Only `A`, `AAAA` and `CNAME` can use `proxied: true`. An update sends the complete content, so an absent optional field gets its default value. Tags and settings that the app does not show stay unchanged.
+- `expected` is `{ id, name, type, content }` of the record that the user confirmed. When one of these values changed at the service, the app changes nothing.
+- `scope` is `{ type: "everything" }` or `{ type: "urls", urls }` with 1 to 100 URLs.
+- Token permissions: Zone Read, DNS Read, Pages Read and Workers Scripts Read for reading. DNS Write for changes of records and Cache Purge for a purge. A new record and a purge also need Zone Read, because the app checks the name of the zone.
+
 #### Errors
 
 `CommandError` contains `code` and the optional `field` and `retryAfterMs`:
 
-| `code`                       | Meaning                                                                                               |
-| ---------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `invalid-argument`           | An argument is not valid. `field` is `displayName`, `server`, `credential`, `resource` or `query`     |
-| `insecure-http-not-accepted` | The server URL uses HTTP and `acceptInsecureHttp` is not `true`                                       |
-| `credential-required`        | The server changed and the request has no credential                                                  |
-| `connection-not-found`       | No connection has the ID                                                                              |
-| `vault-damaged`              | The vault file cannot be decrypted or parsed                                                          |
-| `vault-key-missing`          | A vault file exists, but secure storage has no key for it                                             |
-| `vault-unsupported-version`  | A newer app version wrote the vault file                                                              |
-| `vault-not-damaged`          | `vault_reset` found a readable vault and did nothing                                                  |
-| `secure-storage-unavailable` | The operating system's secure storage does not exist, is locked or refused the request                |
-| `storage-failed`             | A local file cannot be read or written                                                                |
-| `wrong-service`              | The command does not support the service of the connection                                            |
-| `credential-missing`         | This device has no credential for the connection                                                      |
-| `credential-expired`         | The service rejected the credential (HTTP 401)                                                        |
-| `permission-denied`          | The credential does not give this access (HTTP 403)                                                   |
-| `resource-not-found`         | The service has no such resource, or hides it (HTTP 404 or 410)                                       |
-| `resource-changed`           | The resource does not have the confirmed name                                                         |
-| `rate-limited`               | Too many requests (HTTP 429). `retryAfterMs` is set when the service names a wait time                |
-| `request-rejected`           | The service rejected the content of the request (another HTTP 4xx)                                    |
-| `service-failed`             | The service failed (HTTP 5xx)                                                                         |
-| `unreachable`                | No connection to the server                                                                           |
-| `tls-failed`                 | The server has no trusted certificate or does not use TLS, or this device has no trusted certificates |
-| `timed-out`                  | The server did not finish its response in time                                                        |
-| `redirect-refused`           | The server sent a redirect that the app does not follow                                               |
-| `response-too-large`         | The response is larger than 8 MiB                                                                     |
-| `unreadable-response`        | The response does not have the documented format                                                      |
-| `internal`                   | A defect in the app                                                                                   |
+| `code`                       | Meaning                                                                                                                                                |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `invalid-argument`           | An argument is not valid. `field` is `displayName`, `server`, `credential`, `resource`, `query`, `matchers`, `duration`, `comment`, `record` or `urls` |
+| `insecure-http-not-accepted` | The server URL uses HTTP and `acceptInsecureHttp` is not `true`                                                                                        |
+| `credential-required`        | The server changed and the request has no credential                                                                                                   |
+| `connection-not-found`       | No connection has the ID                                                                                                                               |
+| `vault-damaged`              | The vault file cannot be decrypted or parsed                                                                                                           |
+| `vault-key-missing`          | A vault file exists, but secure storage has no key for it                                                                                              |
+| `vault-unsupported-version`  | A newer app version wrote the vault file                                                                                                               |
+| `vault-not-damaged`          | `vault_reset` found a readable vault and did nothing                                                                                                   |
+| `secure-storage-unavailable` | The operating system's secure storage does not exist, is locked or refused the request                                                                 |
+| `storage-failed`             | A local file cannot be read or written                                                                                                                 |
+| `wrong-service`              | The command does not support the service of the connection                                                                                             |
+| `credential-missing`         | This device has no credential for the connection                                                                                                       |
+| `credential-expired`         | The service rejected the credential (HTTP 401)                                                                                                         |
+| `permission-denied`          | The credential does not give this access (HTTP 403)                                                                                                    |
+| `resource-not-found`         | The service has no such resource, or hides it (HTTP 404 or 410)                                                                                        |
+| `resource-changed`           | The resource does not have the confirmed name                                                                                                          |
+| `rate-limited`               | Too many requests (HTTP 429). `retryAfterMs` is set when the service names a wait time                                                                 |
+| `request-rejected`           | The service rejected the content of the request (another HTTP 4xx)                                                                                     |
+| `service-failed`             | The service failed (HTTP 5xx)                                                                                                                          |
+| `unreachable`                | No connection to the server                                                                                                                            |
+| `tls-failed`                 | The server has no trusted certificate or does not use TLS, or this device has no trusted certificates                                                  |
+| `timed-out`                  | The server did not finish its response in time                                                                                                         |
+| `redirect-refused`           | The server sent a redirect that the app does not follow                                                                                                |
+| `response-too-large`         | The response is larger than 8 MiB                                                                                                                      |
+| `unreadable-response`        | The response does not have the documented format                                                                                                       |
+| `internal`                   | A defect in the app                                                                                                                                    |
 
 ### OAuth
 
@@ -195,7 +240,7 @@ Use `tracing`. Log the service ID, connection ID, operation, duration and failur
 - The frontend uses [`@delino/ui`](packages-delino-ui-foundation.md) and [`delino-i18n`](packages-delino-i18n-foundation.md), and follows the React app rules and languages of the [localization contract](repository-localization-contract.md).
 - Before this feature depends on a Tauri plugin, confirm that the plugin supports the pinned Tauri 3 version on iOS and Android. Write a small native plugin in the app when no maintained plugin does.
 - New dependencies follow the [dependency security contract](repository-dependency-security-contract.md).
-- Requests use `reqwest` with `rustls` and `ring`. Tauri and the CEF download already use these crates. `sha2` makes the file names of the cached data.
+- Requests use `reqwest` with `rustls` and `ring`. Tauri and the CEF download already use these crates. `sha2` makes the file names of the cached data, and `time` formats the times of a request.
 - The vault uses `chacha20poly1305` for encryption and `keyring-core` with one store crate for each operating system. These crates are pinned to exact versions. The Linux store is written in Rust, so the app needs no `libdbus`. On Android, the store uses the application context that Tauri registers when the activity starts; a check request that starts the process without the activity must supply this context itself.
 - Store publication needs an Apple Developer Program membership, a Google Play developer account, a privacy policy and Google's OAuth verification.
 
@@ -211,8 +256,12 @@ Use `tracing`. Log the service ID, connection ID, operation, duration and failur
 - [repository-defaults.md](repository-defaults.md)
 - [Google Drive application data folder](https://developers.google.com/workspace/drive/api/guides/appdata)
 - [Google Drive scopes](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)
+- [Cloudflare API](https://developers.cloudflare.com/api/)
 - [Cloudflare OAuth clients](https://developers.cloudflare.com/fundamentals/oauth/create-an-oauth-client/)
 - [Sentry API authentication](https://docs.sentry.io/api/auth/)
 - [Sentry data storage locations](https://docs.sentry.io/organization/data-storage-location/)
 - [Sentry issue API](https://docs.sentry.io/api/events/)
 - [GlitchTip API](https://app.glitchtip.com/api/docs)
+- [Grafana HTTP API](https://grafana.com/docs/grafana/latest/developers/http_api/)
+- [Grafana alerting API definition](https://github.com/grafana/grafana/blob/main/pkg/services/ngalert/api/tooling/post.json)
+- [Grafana silence permissions](https://grafana.com/docs/grafana/latest/alerting/set-up/configure-rbac/silence-access/)
