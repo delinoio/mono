@@ -366,6 +366,74 @@ func TestWaitSessionDiscardsLookupFinishedAfterContextEnds(t *testing.T) {
 	}
 }
 
+// TestWaitSessionSendsNoLookupAfterSetupDeadline covers client setup that
+// returns a usable client at or after the effective deadline while the context
+// timer has not run yet, so ctx.Err() is still nil. The caller's
+// lateClockContext deadline is the effective deadline, so no local timer
+// exists for it. The expired call must send no lookup.
+func TestWaitSessionSendsNoLookupAfterSetupDeadline(t *testing.T) {
+	t.Parallel()
+	const (
+		toolCap     = 5 * time.Second
+		callerLimit = time.Second
+	)
+	for _, tc := range []struct {
+		name        string
+		waitSeconds *int
+		setupAfter  time.Duration // time the client factory takes to return
+		cancel      bool          // the caller cancels before setup returns
+		wantCode    connect.Code  // zero value means the live session is expected
+	}{
+		{name: "zero wait setup at the deadline", waitSeconds: new(0), setupAfter: callerLimit, wantCode: connect.CodeDeadlineExceeded},
+		{name: "zero wait setup after the deadline", waitSeconds: new(0), setupAfter: callerLimit + time.Nanosecond, wantCode: connect.CodeDeadlineExceeded},
+		{name: "positive wait setup at the deadline", waitSeconds: new(2), setupAfter: callerLimit, wantCode: connect.CodeDeadlineExceeded},
+		{name: "positive wait setup after the deadline", waitSeconds: new(2), setupAfter: callerLimit + time.Nanosecond, wantCode: connect.CodeDeadlineExceeded},
+		{name: "default wait setup at the deadline", setupAfter: callerLimit, wantCode: connect.CodeDeadlineExceeded},
+		{name: "zero wait setup before the deadline", waitSeconds: new(0), setupAfter: callerLimit - time.Nanosecond},
+		{name: "positive wait setup before the deadline", waitSeconds: new(2), setupAfter: callerLimit - time.Nanosecond},
+		{name: "zero wait caller cancellation", waitSeconds: new(0), setupAfter: callerLimit - time.Nanosecond, cancel: true, wantCode: connect.CodeCanceled},
+		{name: "positive wait caller cancellation", waitSeconds: new(2), setupAfter: callerLimit - time.Nanosecond, cancel: true, wantCode: connect.CodeCanceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				cancelCtx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				ctx := lateClockContext{Context: cancelCtx, deadline: time.Now().Add(callerLimit)}
+				lookups := 0
+				c := waitSessionTestClient(t, func(*http.Request) (*http.Response, error) {
+					lookups++
+					return waitSessionResponse("late", sandrunv1.RequestState_REQUEST_STATE_RUNNING)
+				})
+				s := New(Config{maxWait: toolCap, Client: func(context.Context) (*sandrun.Client, error) {
+					if tc.cancel {
+						cancel()
+					}
+					time.Sleep(tc.setupAfter)
+					return c, nil
+				}})
+				defer s.Close()
+
+				_, got, err := s.waitSession(ctx, nil, waitSessionArgs{SessionID: "late", WaitSeconds: tc.waitSeconds})
+				// Let a setup that outlives the call finish before counting lookups.
+				time.Sleep(tc.setupAfter)
+				synctest.Wait()
+				if tc.wantCode == 0 {
+					if err != nil || got.Session.SessionID != "late" || lookups != 1 {
+						t.Errorf("wait_session = %+v, %v, with %d lookups, want the live session and one lookup", got, err, lookups)
+					}
+					return
+				}
+				if err == nil || !strings.HasPrefix(err.Error(), tc.wantCode.String()+":") || got.Session.SessionID != "" {
+					t.Errorf("wait_session = %+v, %v, want a %s error and no session", got, err, tc.wantCode)
+				}
+				if lookups != 0 {
+					t.Errorf("expired wait sent %d lookups, want none", lookups)
+				}
+			})
+		})
+	}
+}
+
 // TestWaitSessionRejectsLookupHandledAtDeadline covers a lookup that is
 // handled at or after the effective deadline while the context timer has not
 // run yet, so ctx.Err() is still nil. The caller's lateClockContext deadline
