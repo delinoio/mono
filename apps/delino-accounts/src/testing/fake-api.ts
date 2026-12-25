@@ -971,8 +971,11 @@ export function createFakeApi({
       async updateMemberRole(req) {
         record("UpdateMemberRole", req);
         await awaitDeferredCall(api, "UpdateMemberRole");
-        const { account } = load(req.billingAccountId, PAYMENT_ROLES);
+        // The production handler validates the request fields before any
+        // membership or role check, so a viewer or a nonmember sending an
+        // ungrantable role gets InvalidArgument.
         const role = grantableRole(req.role);
+        const { account } = load(req.billingAccountId, PAYMENT_ROLES);
         const target = account.members.find((m) => m.userId === req.userId);
         if (target === undefined) {
           throw new ConnectError("member not found", Code.NotFound);
