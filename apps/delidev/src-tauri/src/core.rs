@@ -11,7 +11,7 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::{
-    cache::Cache,
+    cache::{Cache, Cached},
     connections::{Connection, ConnectionChanges, Connections, Region, Server},
     error::{CommandError, ErrorCode, Field},
     http::{Endpoint, HttpClient, Request, Response},
@@ -220,21 +220,44 @@ impl Core {
         })
     }
 
-    /// Stores data unless the connection changed during the request. The check
-    /// runs after the write, so either this call or the change deletes data
-    /// that does not belong to the connection any more.
+    /// The key of cached data. It names the credential, so that requests with
+    /// different credentials never replace the data of each other.
+    fn cache_key(revision: Option<(Uuid, u64)>, key: &Value) -> Value {
+        json!([revision, key])
+    }
+
+    /// Stores data unless the credential changed during the request. The second
+    /// check runs after the write, so either this call or the change deletes
+    /// data that does not belong to the connection any more.
     fn store<T: Serialize>(&self, session: &Session, key: &Value, data: &T, fetched_at_ms: u64) {
         let id = session.connection_id;
-        // Without cached data the command still has its result, so a full disk
-        // is not a failure here.
-        let _ = self.cache.store(id, key, data, fetched_at_ms);
-        let current =
+        let is_current = || {
             self.connections.vault().read().is_ok_and(|contents| {
                 contents.credential_revision(id) == session.credential_revision
-            });
-        if !current {
-            let _ = self.cache.remove_connection(id);
+            })
+        };
+        // A write can delete the oldest data, which belongs to the current
+        // credential.
+        if !is_current() {
+            return;
         }
+        let key = Self::cache_key(session.credential_revision, key);
+        // Without cached data the command still has its result, so a full disk
+        // is not a failure here.
+        let _ = self.cache.store(id, &key, data, fetched_at_ms);
+        if !is_current() {
+            self.cache.remove(id, &key);
+        }
+    }
+
+    /// Loads the last data of the current credential.
+    fn load<T: DeserializeOwned>(
+        &self,
+        id: Uuid,
+        key: &Value,
+    ) -> Result<Option<Cached<T>>, CommandError> {
+        let revision = self.connections.vault().read()?.credential_revision(id);
+        Ok(self.cache.load(id, &Self::cache_key(revision, key)))
     }
 
     /// Reads from a service and keeps the data for a later failure. `arguments`
@@ -284,9 +307,7 @@ impl Core {
                 failure: None,
             }),
             Err(failure) if failure.code.is_connection_failure() => {
-                let cached = self
-                    .blocking(move |core| Ok(core.cache.load::<T>(id, &key)))
-                    .await?;
+                let cached = self.blocking(move |core| core.load::<T>(id, &key)).await?;
                 Ok(ServiceData {
                     fetched_at_ms: cached.as_ref().map(|cached| cached.fetched_at_ms),
                     data: cached.map(|cached| cached.data),
@@ -537,6 +558,44 @@ mod tests {
 
         assert_eq!(result.unwrap().data, Some(7));
         assert_eq!(cached_files(&test), 0);
+    }
+
+    #[test]
+    fn a_late_response_keeps_the_data_of_the_new_credential() {
+        // The old request succeeds in one round and fails in the other one.
+        for (late, expected) in [(ok(json!(1)), Some(1)), (respond(500, &[], ""), Some(7))] {
+            let fixture = Fixture::new(vec![ok(json!(7)), late, respond(500, &[], "")]);
+            let test = TestCore::new(ServiceId::Sentry, &fixture.url);
+            let core = test.core.clone();
+            let target = target(&test);
+            let credential =
+                serde_json::from_value(json!({ "credential": { "type": "token", "token": "b" } }))
+                    .unwrap();
+            let fetch = |session: Session| async move {
+                let url = session.endpoint.path(&["number"])?;
+                session.get(url).await?.json::<u32>()
+            };
+
+            let old = tauri::async_runtime::block_on(test.core.read(
+                target,
+                json!(["same"]),
+                |session| async move {
+                    core.update_connection(target.connection_id, credential)?;
+                    core.read(target, json!(["same"]), fetch).await?;
+                    fetch(session).await
+                },
+            ));
+
+            assert_eq!(old.unwrap().data, expected);
+            assert_eq!(cached_files(&test), 1);
+            let failed = read(&test).unwrap();
+            assert_eq!(failed.data, Some(7));
+            assert_eq!(failed.failure.unwrap().code, ErrorCode::ServiceFailed);
+            assert_eq!(
+                fixture.received()[1].authorization.as_deref(),
+                Some("Bearer secret-token")
+            );
+        }
     }
 
     #[test]

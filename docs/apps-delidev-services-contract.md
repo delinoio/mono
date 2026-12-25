@@ -158,7 +158,7 @@ Use the system browser and PKCE where the service supports it. Do not embed a cl
 - A connection and its credential are separate records, so that a new token does not overwrite a new name from another device. A change of the credential alone therefore does not write the connection record.
 - The app never overwrites a vault that it cannot read. `vault_reset` renames a damaged file, or a file without a key, to `vault.unreadable-<uuid>.json` in the same directory. It does not change a vault of a newer version.
 - Cached service data stays on the device, is not synced and is deleted with its connection.
-- The cached data is in the cache directory of the app, in `service-data/<connection ID>/`. Only the current user can read the files. They are not encrypted and contain no credential. The app keeps the 64 newest files of each connection. A new credential and `vault_reset` also delete the data.
+- The cached data is in the cache directory of the app, in `service-data/<connection ID>/`. Only the current user can read the files. They are not encrypted and contain no credential. The app keeps the 64 newest files of each connection. A new credential and `vault_reset` also delete the data. The data belongs to the credential that fetched it, so a late response to a request with an old credential does not change the data of the new one.
 
 ### Settings sync
 

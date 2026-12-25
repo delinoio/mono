@@ -98,6 +98,12 @@ impl Cache {
         })
     }
 
+    /// Removes the data of one key, and the directory when it is empty then.
+    pub fn remove(&self, connection_id: Uuid, key: &Value) {
+        let _ = fs::remove_file(self.file(connection_id, key));
+        let _ = fs::remove_dir(self.directory(connection_id));
+    }
+
     pub fn remove_connection(&self, connection_id: Uuid) -> io::Result<()> {
         remove_directory(&self.directory(connection_id))
     }
@@ -163,6 +169,10 @@ mod tests {
         );
         assert_eq!(load(one, json!(["b"])), Some(2));
         assert_eq!(load(one, json!(["c"])), None);
+
+        cache.remove(one, &json!(["b"]));
+        assert_eq!(load(one, json!(["b"])), None);
+        assert_eq!(load(one, json!(["a"])), Some(4));
 
         cache.remove_connection(one).unwrap();
         cache.remove_connection(one).unwrap();
