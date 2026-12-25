@@ -15,7 +15,13 @@ import {
   redactValue,
   statusTone,
 } from "../format";
-import { canOperate, execute, friendly, type Values } from "../operations";
+import {
+  canOperate,
+  execute,
+  friendly,
+  getHost,
+  type Values,
+} from "../operations";
 import { ResultContent } from "../result";
 import {
   Badge,
@@ -507,7 +513,7 @@ export function ProviderKeysPage({ permissions, data, open }: PageContext) {
           title="No records yet"
           description={
             canManageKeys
-              ? "Select “Save provider key” above to register an upstream secret or secret reference."
+              ? `Select “Save provider key” above to register an upstream secret${getHost() ? "" : " or secret reference"}.`
               : "Refresh after a workspace administrator adds provider keys."
           }
         />

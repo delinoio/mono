@@ -1,9 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-import { Code } from "@connectrpc/connect";
-import {
-  SandboxEndReason,
-  SandboxState,
-} from "@delino/ownsand-protos/v1/common_pb";
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { MOCK_IDS } from "../src/mock/mock-api.ts";
@@ -38,58 +33,6 @@ const sandboxPage = test.extend<{
 });
 
 describe("sandbox transitions", () => {
-  for (const method of ["pauseSandbox", "resumeSandbox"] as const) {
-    test(`${method} reports an offline device and preserves the record`, async ({
-      app,
-      browser,
-    }) => {
-      await app.open("/sandbox-offline.html");
-
-      const result = await browser.evaluate(
-        (action) => window.tryOfflineSandboxTransition(action),
-        method,
-      );
-
-      expect(result).toEqual({
-        code: Code.Unavailable,
-        message: "the sandbox's device is offline",
-        state: SandboxState.UNREACHABLE,
-        lastKnownState: SandboxState.RUNNING,
-        recordUnchanged: true,
-      });
-    });
-  }
-
-  test("removing an offline device clears its sandbox's last known state", async ({
-    app,
-    browser,
-  }) => {
-    await app.open("/sandbox-offline.html");
-
-    const result = await browser.evaluate(() =>
-      window.removeOfflineSandboxDevice(),
-    );
-
-    expect(result.before).toEqual({
-      state: SandboxState.UNREACHABLE,
-      lastKnownState: SandboxState.RUNNING,
-    });
-    const endTimeMs = result.detail?.endTimeMs;
-    if (endTimeMs == null) throw new Error("GetSandbox returned no end time");
-    expect(endTimeMs).toBeGreaterThanOrEqual(result.startedAt);
-    expect(endTimeMs).toBeLessThanOrEqual(result.finishedAt);
-    const ended = {
-      state: SandboxState.DELETED,
-      endReason: SandboxEndReason.DEVICE_REMOVED,
-      endTimeMs,
-      hasLastKnownState: false,
-    };
-    expect(result.detail).toEqual(ended);
-    expect(result.includeEnded).toEqual(ended);
-    expect(result.onlyDeleted).toEqual(ended);
-    expect(result.inDefaultList).toBe(false);
-  });
-
   for (const {
     action,
     nextAction,

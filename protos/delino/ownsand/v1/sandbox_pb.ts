@@ -196,6 +196,8 @@ export type Sandbox = Message<"delino.ownsand.v1.Sandbox"> & {
   idleTtl?: Duration | undefined;
 
   /**
+   * Absent when the sandbox has no maximum lifetime.
+   *
    * @generated from field: google.protobuf.Duration max_ttl = 16;
    */
   maxTtl?: Duration | undefined;
@@ -208,7 +210,7 @@ export type Sandbox = Message<"delino.ownsand.v1.Sandbox"> & {
   idleDeadline?: Timestamp | undefined;
 
   /**
-   * create_time plus max_ttl.
+   * create_time plus max_ttl. Absent when max_ttl is absent.
    *
    * @generated from field: google.protobuf.Timestamp max_deadline = 18;
    */
@@ -270,14 +272,16 @@ export type CreateSandboxRequest = Message<"delino.ownsand.v1.CreateSandboxReque
   resources?: Resources | undefined;
 
   /**
-   * Required. Greater than zero and not greater than max_ttl.
+   * Required. Greater than zero and not greater than max_ttl, or at most 7
+   * days when max_ttl is absent.
    *
    * @generated from field: google.protobuf.Duration idle_ttl = 5;
    */
   idleTtl?: Duration | undefined;
 
   /**
-   * Required. Greater than zero and at most 7 days.
+   * Optional. Greater than zero and at most 7 days when present. Absent means
+   * that the sandbox has no maximum lifetime.
    *
    * @generated from field: google.protobuf.Duration max_ttl = 6;
    */

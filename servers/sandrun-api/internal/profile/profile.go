@@ -28,6 +28,7 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/integration"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/link"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
 )
 
 // Resources are the sandbox resources of a profile.
@@ -397,9 +398,14 @@ func (ps *Profiles) checkTemplate(ctx context.Context, p *Profile) error {
 		if errors.Is(err, context.Canceled) || !errors.As(err, &ce) {
 			return fmt.Errorf("check template: %w", err)
 		}
-		switch ce.Code() {
-		case connect.CodeNotFound:
+		// Only a confirmed absence proves that the template does not exist.
+		// A not_found that the client made from the plain HTTP 404 of an
+		// intermediary leaves the template state unknown, so it takes the
+		// default branch below, like the dispatcher treats it.
+		if ownsandclient.TemplateConfirmedMissing(err) {
 			return api.ErrInvalidf("invalid source.ownsand_template_id: the linked OwnSand organization has no such template")
+		}
+		switch ce.Code() {
 		case connect.CodeUnavailable, connect.CodeDeadlineExceeded:
 			return api.ErrUnavailable("OwnSand is unavailable; try again")
 		case connect.CodeUnauthenticated, connect.CodePermissionDenied:

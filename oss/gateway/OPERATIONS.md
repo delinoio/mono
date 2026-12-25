@@ -48,6 +48,18 @@ For development with `pnpm dev` or `pnpm exec turbo run dev:gateway`, supply ins
 
 The development API and console share <https://gateway.oss.localhost> with the default Portless proxy. Set `PORTLESS=0` to listen on <http://127.0.0.1:13800> or your own `ADDR`. Set `DELINO_GATEWAY_URL` to the development URL when you use the CLI.
 
+### Docker Compose installation
+
+`delino-gateway init` writes a single-host installation. Follow the [quickstart](README.md#install-with-docker-compose) to start it. Run the following procedures in the directory that contains `compose.yaml`.
+
+- **Settings.** `.env` supplies `MASTER_KEY` to the gateway and the database password to both services. Add other [settings](#installation-and-environment), such as `REQUEST_TTL`, to the `environment` map of the `gateway` service. Do not change `MASTER_KEY`, the database password or the `name` of the project after the first start.
+- **Backup.** Run `docker compose exec -T postgres pg_dump -U delino_gateway -Fc delino_gateway > gateway.dump`. Keep `.env` in a different protected location. You need both to recover. If you lose `.env`, nobody can read the database or its backups.
+- **Upgrade.** Read [Backup, upgrade and rollback](#backup-upgrade-and-rollback) and back up the database. Change the image tag of the `gateway` service and run `docker compose up -d --wait`. Keep the major version of PostgreSQL.
+- **Remote access.** The gateway port accepts connections only from the host. Put a TLS endpoint in front of it. PostgreSQL publishes no port.
+- **Removal.** `docker compose down` keeps the data. `docker compose down --volumes` deletes the database permanently.
+
+### Health endpoints
+
 Use `GET /livez` for process health and `GET /readyz` before routing traffic. Both return HTTP 204 on success. HTTP 503 on readiness indicates a database or Hybrid policy problem. Scrape `GET /metrics` privately on each replica. Counters distinguish real and Mock traffic. `GET /status` exposes only the status fields selected for publication.
 
 ## CLI and management API
@@ -81,7 +93,7 @@ Under **Configuration**, review LiteLLM import warnings and preview the correcte
 - Use `identity.list` for visible organizations, teams, workspaces and permissions. Use `organization.create` with `Name`, `team.create` with `Organization, Name` and `workspace.create` with `Team, Name`. A new team includes a workspace. In the console, open Access to manage personal sessions and authorized scopes even without a workspace. The directory reports `InstallationOwner` for the caller and indexes `Permissions` by organization, team and workspace ID.
 - Use `invite` with `Email, Scope, Role`. Send the ticket privately to the person who will call `accept` with `Token, Password` within 24 hours. Roles are `owner`, `admin`, `member` and `viewer`. Use `role.bind` with `User, Scope, Role` or `role.remove` with `User, Scope`. For `team.transfer`, specify `User`, the old team in `Scope`, the destination in `Team` and the new `Role`. Check organization grants separately.
 - Personal sessions last 12 hours. Use `session.list` and `session.revoke` with `ID`. For password recovery the installation owner calls `recover` with `User`. The user calls `reset` with the one-time `Token` and a new `Password` within 15 minutes. Link OIDC again after reset. Use `oidc.link` while signed in, then `oidc.login`, each with a verified ID token in `Token`.
-- Use `service.create` with `Name, Scope, Role, Permissions`. Assign only required rights from `view`, `use`, `manage` and `manage_keys`. The creator owns the service account. Use `service.revoke` with `ID`. Keep the management token separate from virtual and ephemeral keys.
+- Use `service.create` with `Name, Scope, Role, Permissions` and optional `ExpiresAt` to give a program or an AI agent its own management token. Set `Scope` to a team, an organization or a single workspace ID. Assign only required rights from `view`, `use`, `manage` and `manage_keys`. `ExpiresAt` is a future RFC 3339 time at most 365 days away. Without it, the token lasts until you revoke it. The creator owns the service account, and the token stops when the creator loses access. A service account cannot manage people, roles, teams, workspaces, sessions or other service accounts. Virtual keys that it issued for itself stop with it. Set `Owner` in `key.issue` to a person for keys that must last longer. Check `identity.list` for the expiry. Use `service.revoke` with `ID`. Keep the management token separate from virtual and ephemeral keys.
 - Issuance, rotation and delegation require both `manage` and `use`. Use `key.issue` with `Name`, optional `Owner`, `Models`, `Providers`, `ExpiresAt` and nonnegative `Requests`, `Tokens` and `MicroUSD`. Capture the returned token once. Use `key.update` with `KeyID` to narrow access. For `key.derive`, specify the parent `KeyID`, a future RFC 3339 `ExpiresAt` and optional `RunID`. Child activity counts toward ancestor limits.
 - Rotate with `key.rotate` using `KeyID` and optional nonnegative `OverlapSeconds` (default zero). Both versions use the same limits. Inspect `key.list` for last use. Call `key.revoke` with `KeyID, VersionID` to end overlap early, or with only `KeyID` to disable the logical key and its descendants.
 - Use `key.schedule` with `KeyID`, future RFC 3339 `At`, `Destination` and optional `OverlapSeconds`. If delivery fails or remains unconfirmed, check the destination independently. The previous key keeps its original conditions. Cancel a pending schedule with `key.cancel` and provision a fresh replacement. Never resend an unconfirmed token.
@@ -92,6 +104,22 @@ Under **Configuration**, review LiteLLM import warnings and preview the correcte
 Inspect a provider under **Providers** or call `provider.list`. Each configured real model reports attempts, successes, errors, timeouts, mean latency in milliseconds and success rate from 0 to 1. Samples include completed probes and inference attempts. Key authentication and quota errors do not count as provider outages. A model with no observations has unknown status and null measurements. Observations older than one hour are stale. Check incident and recovery times before changing a route.
 
 Inspect **Provider keys** or call `credential.list` to see the active cooldown and remaining requests and tokens. Credentials in a shared quota group report the same counters. Zero means exhausted. A null counter means that no current value is available. Check the observation and reset times before you retry.
+
+Some providers report a remaining count without a reset time that the gateway can read. The gateway accepts a duration such as `20s`, an RFC 3339 time and a bare number of seconds. For any other value, the counter limits dispatch for one minute after the first observation and then becomes unknown. The route recovers without a new request or an operator action. `RequestsResetAssumed` or `TokensResetAssumed` is true while `RequestsReset` or `TokensReset` shows this assumed end.
+
+#### Blocked credentials
+
+`CooldownUntil` shows when a blocked credential returns to selection. `Block` gives the same time in `Until` and the cause in `Reason`. It is null for an available credential.
+
+| `Reason`       | Provider response                                                                                                                                                            | Time out of selection                                                                                                                                            |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `throttled`    | 429                                                                                                                                                                          | `Retry-After`, or the reset header of an empty counter or `X-RateLimit-Reset`. Without these, `KeyCooldown`, doubled for each consecutive throttle up to 1 hour. |
+| `unauthorized` | 401                                                                                                                                                                          | `KeyCooldown`                                                                                                                                                    |
+| `exhausted`    | 402, or a 403 or 429 with a documented error code for an empty balance, a used quota or spending limit, an expired subscription or a subscription that the key does not have | `Retry-After`. Without it, 10 times `KeyCooldown`, doubled for each consecutive refusal up to 6 hours.                                                           |
+
+The gateway uses at most 24 hours from a provider time. A `KeyCooldown` above a limit in the table replaces that limit. When an `exhausted` block ends, one request tries the credential while others wait for up to 2 minutes. A successful request ends the block and resets the backoff. To end a block after you add balance or renew a subscription, call `credential.set` for the same name. A successful model listing does not end a `throttled` or `exhausted` block.
+
+Any other 403, and a 429 for a model outside the subscription, denies one request. It does not block the credential.
 
 ### Secret references
 
@@ -136,7 +164,7 @@ Each preset with setup defaults also has these fields. Do not copy them into `pr
 - `ModelsDevID` is the provider's ID at [models.dev](https://models.dev).
 - `Service` joins presets that accept the same key. Register one provider for each of them and save the same key under each provider.
 
-`Auth: bearer` sends the key as a bearer token for every operation instead of the native header, for example for an Anthropic-compatible endpoint that documents only `Authorization`. `SessionHeader: x-opencode-session` sends a stable opaque ID for each conversation. The gateway derives it from `X-Delino-Gateway-Session` or, without that header, from the first user message. The ID discloses neither value. `ForwardUserAgent` sends the client's own `User-Agent` to the provider, or `delino-gateway` when the client sends none. By default, the gateway does not disclose the client's `User-Agent`.
+`Auth: bearer` sends the key as a bearer token for every operation instead of the native header, for example for an Anthropic-compatible endpoint that documents only `Authorization`. `SessionHeader: x-opencode-session` sends a stable opaque ID for each conversation, because OpenCode Go rejects inference requests without it. The gateway derives the ID from the [session of the request](#session-affinity) or, without a session, from the first user message. The ID discloses neither value and does not affect routing. A provider with a base URL at `opencode.ai` uses this header also without the setting. `ForwardUserAgent` sends the client's own `User-Agent` to the provider, or `delino-gateway` when the client sends none. By default, the gateway does not disclose the client's `User-Agent`.
 
 ### Subscription plans
 
@@ -181,9 +209,31 @@ Files and video bytes stay with the provider. Keep the authorized workspace, key
 
 Use `X-Delino-Gateway-Session` for provider affinity, `X-Delino-Gateway-Task` for selection rules, `X-Delino-Gateway-Run` for a run and `X-Delino-Gateway-Priority` for a granted class. Only trusted callers may send `X-Delino-Gateway-Customer`. Use `X-Delino-Gateway-Tags` for a JSON object of string cost labels. Keep personal and secret data out of these fields.
 
+#### Session affinity
+
+A session stays on the provider account that served it last, so that the provider can reuse its prompt cache. If that account cannot serve a request, the gateway uses another permitted route and the session moves to the account that succeeds. A routing rule that selects another model keeps the account when it has a route for that model. An affinity ends after 24 hours without a successful request. Affinity never bypasses a grant, limit or cooldown.
+
+Without `X-Delino-Gateway-Session`, the gateway uses the first of these identifiers:
+
+| Client                | Identifier                                                                     |
+| --------------------- | ------------------------------------------------------------------------------ |
+| Claude Code           | `X-Claude-Code-Session-Id` header                                              |
+| OpenCode              | `X-OpenCode-Session` header                                                    |
+| Codex                 | `Session-Id` or `Session_id` header                                            |
+| Claude Code           | `session_id` in the JSON string of `metadata.user_id` in a `/v1/messages` body |
+| Codex, OpenAI clients | `prompt_cache_key` in a `/v1/responses` or `/v1/chat/completions` body         |
+
+A plain `metadata.user_id` names a person and does not select a session. The gateway ignores an identifier longer than 512 bytes and a client header with more than one value. Sessions are separate for each workspace, virtual key and alias. The gateway stores only a hash of the identifier and does not log it.
+
+The gateway does not forward these headers. A provider with a `SessionHeader`, or at `opencode.ai`, gets a pseudonym of the session instead, which is different for each account. No other provider receives a session header. Identifiers in the request body stay in the forwarded body.
+
 Use a unique `Idempotency-Key` for a logical request. Reusing it for a different payload causes a conflict. The default retention after completion is 24 hours across APIs. Pending or uncertain work can outlive that period. A repeated request can report status or an unavailable result if no permitted copy exists. Do not replay a disconnected stream or an ambiguous submission. Check the original Request ID before deciding whether a new request is safe.
 
 Read `X-Request-ID`, `X-Delino-Gateway-Code`, `X-Delino-Gateway-Retryable` and any `Retry-After` on native errors. Automatic fallback stops after downstream commitment, including a stream comment. A keepalive does not restart the first-output timer.
+
+The gateway tries the other permitted routes of the alias in the same request after a connection failure, 401, 402, 403, 429 or 5xx from the provider. After 401, 402, 403 or an exhausted 429, it never uses the same credential again for that request. After another 429 or a 5xx, it can use a different model on the same credential. It does not retry other 4xx errors. A request that refers to a stored response, file, batch or video stays on the account that owns it.
+
+If every permitted route fails, the response has the status that helps the client most: a rate limit, then an outage, then an exhausted account, then a denial, then a rejected credential. For a rate limit or an exhausted account, `Retry-After` gives the seconds until the first route recovers. A request also answers 429 `rate_limit` with `Retry-After`, without a provider call, while every route that permits it waits for such a limit. The code `credential_exhausted` means that the provider account has no balance, quota or subscription. `budget_exhausted` is a limit that you set in the gateway.
 
 ## Workspace configuration and migration
 
@@ -257,7 +307,7 @@ Use `config.history` for recorded revisions. Pass `Version` to `config.rollback`
 
 ### Token prices
 
-A route and a catalog model use the same token rates. The rates of the route win. A route that sets `InputUSD` also keeps its own cache rates and tiers, because the catalog cache rates belong to the catalog input rate. A route that sets `OutputUSD` keeps that rate in every catalog tier.
+A route and a catalog model use the same token rates. The rates of the route win. A route that sets `InputUSD` also keeps its own cache rates and tiers, because the catalog cache rates belong to the catalog input rate. A route that sets `OutputUSD`, `CachedUSD` or `CacheWriteUSD` keeps that rate in every catalog tier.
 
 - **Cache reads and writes.** `CachedUSD` prices cache reads and `CacheWriteUSD` prices cache writes. Without a rate, these tokens use the input rate. The gateway reads cache writes from `cache_creation_input_tokens` (Anthropic) and from `cache_write_tokens` or `cache_creation_input_tokens` in the input token details (OpenAI, OpenRouter and compatible providers). `usage.get` and `usage.list` report them as `CacheWrite`. `CacheWriteUSD` is one rate for all cache lifetimes. If your clients request a longer lifetime at a higher price, such as the 1-hour cache of Anthropic, set the rate of that lifetime.
 - **Tiers.** `Tiers` lists objects with `AboveInput` and the `InputUSD`, `OutputUSD`, `CachedUSD` and `CacheWriteUSD` that apply above it. Use ascending positive thresholds, at most 16. When the input of a request, including cache reads and writes, exceeds `AboveInput`, the rates of the highest such tier apply to all tokens of that request. A tier with an input rate but no cache rate prices cache tokens at its input rate. A tier without `InputUSD` or `OutputUSD` keeps the ordinary rate for that side.
@@ -286,7 +336,7 @@ The catalog combines three sources. For each field, a `manual` value wins over a
 
 `Fields` in `model.list` names the source and the refresh time of each value. `Hidden` shows the provider values that a manual value replaces.
 
-To return to the value of the next source, name the field in `Clear`. For example, `{"Provider":"primary","ID":"model","Clear":["InputUSD"]}` removes the manual input rate and restores the latest provider value at once. A field without another source becomes unknown. Cache rates and tiers always come from the source of the input rate or from a higher one. A manual `InputUSD` therefore also replaces the provider's cache rates and the input side of its tiers. Set these rates together. The price history keeps the last 100 changes of the rates in force.
+To return to the value of the next source, name the field in `Clear`. For example, `{"Provider":"primary","ID":"model","Clear":["InputUSD"]}` removes the manual input rate and restores the latest provider value at once. A field without another source becomes unknown. Cache rates and tiers always come from the source of the input rate or from a higher one. A manual `InputUSD` therefore also replaces the provider's cache rates and the input side of its tiers. Any other manual rate also replaces the rate of the same kind in the tiers. Set these rates together. The price history keeps the last 100 changes of the rates in force.
 
 A provider's index decides which models exist. Without an index, `model.list` shows the models that models.dev lists for the provider. After a successful `model.sync`, models.dev adds facts only to models in the index. A deprecated model is one that the provider's public API no longer serves, according to models.dev. The status does not stop a route.
 
@@ -321,7 +371,7 @@ Run `model.retirements` with `Days` from 0 to 3650 (default 0) and an optional `
 
 1. **Find the decision.** Use `request.get` with `ID` to inspect attempts, selected credentials, outcomes, timing and estimates. Check `audit.list` for recent management changes. Verify membership, key expiry, parent grants and CIDRs before changing a policy.
 2. **Investigate saturation.** Compare per-minute limits, active streams, key quotas and queue deadlines. Check `credential.list` and `model.status` before changing a route. For a stale catalog, verify upstream access and repeat `model.sync`. Check `model.review` for price changes that wait for a decision. Review `model.list`, `model.compare` and `model.retirements` before reassigning aliases. Unknown quota does not imply zero capacity.
-3. **Check outages.** `Health.Failures` and `Health.Recoveries` default to 3 and 1. `KeyCooldown` defaults to one minute. Set a positive `ProbeInterval` and explicitly allow `/v1/models` for compatible background probes. Both duration fields use nanoseconds. Keep user-restricted credentials out of probes.
+3. **Check outages.** `Health.Failures` and `Health.Recoveries` default to 3 and 1. `KeyCooldown` defaults to one minute and is the base for [blocked credentials](#blocked-credentials). Set a positive `ProbeInterval` and explicitly allow `/v1/models` for compatible background probes. Both duration fields use nanoseconds. Keep user-restricted credentials out of probes.
 4. **Reconcile charges.** Check `budget.alerts`, `usage.list` and `usage.get`. Group by `GroupBy` such as `provider`, `model`, `alias`, `customer`, `key`, `run` or `tag:project`. Reservations use expected cost. An overage can block later calls. Verify unsettled requests against provider records before calling `usage.reconcile` with `ID`, decimal string `ChargeUSD` and optional token counts `Input, Output`. Never infer zero charge from a disconnect. Supply `billing.set` with `Account, From, To, Currency, MicroUSD` and optional `Provider`. Use USD and RFC 3339 times. Compare via `billing.get` for the same period. Investigate off-proxy traffic, missing rates and price changes. For automatic OpenAI statements, see [daily billing](#daily-billing). Enter other statements manually.
 5. **Contain credential exposure.** Revoke the affected key, session, service token or role immediately. Rotate exposed upstream credentials at the provider. Inspect audit entries and outstanding calls. Reissue only the necessary grants. A blocked run can still incur charges until its runtime stops.
 
@@ -352,6 +402,13 @@ The gateway queries the [Costs API](https://platform.openai.com/docs/api-referen
 ### Alerts and delivery
 
 Register `WEBHOOKS` as an array of objects with `Workspace, Name, URL, Secret`. Use an HTTPS URL and at least 32 bytes of secret material. In `monitor.configure`, supply `Rules` with a unique `Name`, `Kind`, `Destination`, `Threshold` and `MaxAttempts` (1–20). Use `budget` for a positive percentage up to 100, `retirement` for days remaining or `incident` for consecutive failures. Days and failure counts must be positive integers.
+
+To record alerts without a webhook, omit `Destination` and `MaxAttempts`. The gateway makes no outbound call for such a rule. Read its alerts with `monitor.get` in `Alerts`, each with the `Event` and the `Recorded` time. The gateway keeps an alert for 30 days and at most the 1,000 newest alerts of a workspace.
+
+```sh
+printf '%s\n' '{"Rules":[{"Name":"budget","Kind":"budget","Threshold":80}]}' |
+  delino-gateway rpc monitor.configure --input -
+```
 
 For `anomaly`, set a multiplier greater than 1, `Dimension` (`workspace`, `key`, `provider` or `model`) and `Metric` (`requests`, `tokens`, `cost` or `error_rate`). Compare the current UTC hour with populated matching hours in the previous four weeks. Inspect `monitor.get` before replaying held deliveries with `monitor.replay` and `ID`. Verify `X-Delino-Gateway-Signature` against the HMAC-SHA256 of the raw body and deduplicate by `X-Delino-Gateway-Event-ID`. A replay keeps the original ID.
 

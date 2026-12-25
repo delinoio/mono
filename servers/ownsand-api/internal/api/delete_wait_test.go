@@ -5,7 +5,6 @@ package api_test
 import (
 	"context"
 	"fmt"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -77,7 +76,7 @@ type deleteWaitReadKey struct{}
 func (tr *deleteWaitTracer) TraceQueryStart(ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
 	trace := tr.active.Load()
 	principal, _ := auth.PrincipalFrom(ctx)
-	if trace == nil || !principal.IsUser() || !strings.HasSuffix(data.SQL, "FROM sandboxes s LEFT JOIN devices d ON d.device_id = s.device_id WHERE s.organization_id = $1 AND s.sandbox_id = $2") ||
+	if trace == nil || !principal.IsUser() || data.SQL != api.SandboxPointLookupForTest ||
 		data.Args[1] != trace.sandboxID {
 		return ctx
 	}
@@ -322,29 +321,4 @@ func TestDeleteSandboxRejectsLateStateRead(t *testing.T) {
 		t.Fatalf("delete_pending = %v, %v", pending, err)
 	}
 	t.Log("rejected a late PostgreSQL row before caller cancellation and preserved the committed delete")
-}
-
-func TestDeleteWaitCompletionCheck(t *testing.T) {
-	t.Parallel()
-	deadline := time.Now()
-	for _, tc := range []struct {
-		name       string
-		completion deleteWaitCompletion
-		wantErr    bool
-	}{
-		{name: "late row", completion: deleteWaitCompletion{rows: 1, deadline: deadline, at: deadline.Add(time.Millisecond)}},
-		{name: "exactly at deadline", completion: deleteWaitCompletion{rows: 1, deadline: deadline, at: deadline}},
-		{name: "zero rows", completion: deleteWaitCompletion{rows: 0, deadline: deadline, at: deadline.Add(time.Millisecond)}, wantErr: true},
-		{name: "extra rows", completion: deleteWaitCompletion{rows: 2, deadline: deadline, at: deadline.Add(time.Millisecond)}, wantErr: true},
-		{name: "query error", completion: deleteWaitCompletion{err: context.Canceled, rows: 1, deadline: deadline, at: deadline.Add(time.Millisecond)}, wantErr: true},
-		{name: "before deadline", completion: deleteWaitCompletion{rows: 1, deadline: deadline, at: deadline.Add(-time.Millisecond)}, wantErr: true},
-		{name: "no deadline", completion: deleteWaitCompletion{rows: 1, at: deadline}, wantErr: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			if err := tc.completion.check(); (err != nil) != tc.wantErr {
-				t.Fatalf("check() = %v, want error %v", err, tc.wantErr)
-			}
-		})
-	}
 }

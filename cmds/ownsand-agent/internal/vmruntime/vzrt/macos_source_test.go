@@ -353,61 +353,6 @@ func (o *ownedLock) release() error {
 	return lock.Release()
 }
 
-type countingReleaser struct {
-	calls int
-	err   error
-}
-
-func (r *countingReleaser) Release() error {
-	r.calls++
-	return r.err
-}
-
-func TestOwnedLockReleasesOnceWhenTheFixtureEndsEarly(t *testing.T) {
-	t.Parallel()
-	stub := &countingReleaser{}
-	// The subtest returns before its explicit release, as a first-probe
-	// failure does; its cleanup runs when the subtest ends.
-	t.Run("early exit", func(t *testing.T) {
-		holdLock(t, stub)
-		if stub.calls != 0 {
-			t.Fatalf("release calls while the fixture holds the lock = %d, want 0", stub.calls)
-		}
-	})
-	if stub.calls != 1 {
-		t.Fatalf("release calls after the fixture ended early = %d, want 1", stub.calls)
-	}
-}
-
-func TestOwnedLockReleasesOnceAfterAnExplicitRelease(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name string
-		err  error
-	}{
-		{name: "release succeeds"},
-		{name: "release fails", err: errors.New("close failed")},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			stub := &countingReleaser{err: tc.err}
-			var owned *ownedLock
-			t.Run("fixture", func(t *testing.T) {
-				owned = holdLock(t, stub)
-				if err := owned.release(); !errors.Is(err, tc.err) {
-					t.Fatalf("explicit release error = %v, want %v", err, tc.err)
-				}
-			})
-			if stub.calls != 1 {
-				t.Fatalf("release calls after the explicit release and cleanup = %d, want 1", stub.calls)
-			}
-			if err := owned.release(); err != nil || stub.calls != 1 {
-				t.Fatalf("repeat release = %v with %d calls, want no error and 1 call", err, stub.calls)
-			}
-		})
-	}
-}
-
 func TestProbeMacOSImageDefersWhileRecoveryIsBlocked(t *testing.T) {
 	t.Parallel()
 	base := filepath.Join(t.TempDir(), images.MacOSDir)

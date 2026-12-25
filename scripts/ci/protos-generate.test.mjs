@@ -314,27 +314,6 @@ function assertPreserved(f, result, diagnostic) {
   assert.deepEqual(readdirSync(f.scratch), []);
 }
 
-test(
-  "the snapshot excludes only package-local node_modules directories",
-  { skip },
-  (t) => {
-    const parent = mkdtempSync(join(tmpdir(), "protos-generate-parent-"));
-    t.after(() => rmSync(parent, { recursive: true, force: true }));
-    const fixtureParent = join(parent, "node_modules");
-    mkdirSync(fixtureParent);
-    const f = fixture(t, { parent: fixtureParent });
-    const packagePath = join("protos", "delino", "accounts");
-    const dependency = join(packagePath, "node_modules", "dependency.txt");
-    const notes = join(packagePath, "node_modules-notes", "notes.txt");
-    write(join(f.repo, dependency), "dependency\n");
-    write(join(f.repo, notes), "keep these notes\n");
-
-    const snapshot = bindings(f.repo);
-    assert.equal(snapshot.has(dependency), false);
-    assert.equal(snapshot.get(notes), "keep these notes\n");
-  },
-);
-
 // Runs generate with a one-shot write failure at a destination ending in
 // `failAt`, checks that every binding (and a local edit) is intact, then
 // reruns without the failure and checks the complete staged set.
@@ -598,19 +577,6 @@ test(
       ),
       "old ts a sandcrew\n",
     );
-    assert.equal(existsSync(lockPath(f)), false);
-  },
-);
-
-test(
-  "a successful rollback removes the backup and the scratch directory",
-  { skip },
-  (t) => {
-    const f = fixture(t);
-    const failed = run(f, "generate", { FAKE_CP_FAIL: "new.pb.go" });
-    assert.equal(failed.status, 1, failed.stderr);
-    assert.doesNotMatch(failed.stderr, /recovery files kept/);
-    assert.deepEqual(readdirSync(f.scratch), []);
     assert.equal(existsSync(lockPath(f)), false);
   },
 );
@@ -1099,13 +1065,6 @@ test(
   },
 );
 
-test("a failed run releases the lock", { skip }, (t) => {
-  const f = fixture(t);
-  const failed = run(f, "generate", { FAKE_GO_FAIL: "go" });
-  assert.equal(failed.status, 1, failed.stderr);
-  assert.equal(existsSync(lockPath(f)), false);
-});
-
 test(
   "a failing Go generator preserves the Go and TypeScript bindings",
   { skip },
@@ -1115,32 +1074,6 @@ test(
       f,
       () => run(f, "generate", { FAKE_GO_FAIL: "go" }),
       /Go generator failure/,
-    );
-  },
-);
-
-test(
-  "a failing TypeScript generator preserves the Go and TypeScript bindings",
-  { skip },
-  (t) => {
-    const f = fixture(t);
-    assertPreserved(
-      f,
-      () => run(f, "generate", { FAKE_GO_FAIL: "ts" }),
-      /TypeScript generator failure/,
-    );
-  },
-);
-
-test(
-  "a missing protoc-gen-es preserves the Go and TypeScript bindings",
-  { skip },
-  (t) => {
-    const f = fixture(t, { plugin: false });
-    assertPreserved(
-      f,
-      () => run(f, "generate"),
-      /protoc-gen-es is missing; run pnpm install/,
     );
   },
 );

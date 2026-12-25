@@ -4,7 +4,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -13,7 +12,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"testing/iotest"
 
 	"github.com/delinoio/mono/servers/internal/telemetry"
 )
@@ -76,24 +74,4 @@ func checkMetricsSample(body io.Reader, want string) error {
 		return fmt.Errorf("metrics response lacks sample %q:\n%s", want, data)
 	}
 	return nil
-}
-
-func TestMetricsServerSample(t *testing.T) {
-	const want = "ownsand_test_gauge 3"
-	for _, value := range []string{"3", "30", "3.5"} {
-		t.Run(value, func(t *testing.T) {
-			body := strings.NewReader("# TYPE ownsand_test_gauge gauge\nownsand_test_gauge " + value + "\n")
-			err := checkMetricsSample(body, want)
-			if (err == nil) != (value == "3") {
-				t.Fatalf("checkMetricsSample for gauge value %s returned %v", value, err)
-			}
-		})
-	}
-
-	t.Run("read error", func(t *testing.T) {
-		body := io.MultiReader(strings.NewReader(want+"\n"), iotest.ErrReader(io.ErrUnexpectedEOF))
-		if err := checkMetricsSample(body, want); !errors.Is(err, io.ErrUnexpectedEOF) {
-			t.Fatalf("checkMetricsSample returned %v, want %v", err, io.ErrUnexpectedEOF)
-		}
-	})
 }

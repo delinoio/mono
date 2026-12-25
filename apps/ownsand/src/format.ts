@@ -5,7 +5,7 @@ import {
   timestampDate,
 } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
-import { billingReasonOf } from "./api.ts";
+import { billingReasonOf, sandboxEnded } from "./api.ts";
 import {
   BillingAccountRole,
   BillingMeter,
@@ -366,6 +366,30 @@ export function formatTime(
     dateStyle: "medium",
     timeStyle: "short",
   });
+}
+
+/** The maximum TTL of a sandbox. It is absent without a maximum lifetime. */
+export function maxTtlText(
+  sandbox: { maxTtl?: Duration | undefined },
+  text: Text = sourceText,
+): string {
+  return sandbox.maxTtl === undefined
+    ? text.t("format.noLimit")
+    : formatDuration(sandbox.maxTtl, text);
+}
+
+/**
+ * The maximum deadline of a sandbox. An ended sandbox shows no deadline, and a
+ * running one without a maximum lifetime has no limit.
+ */
+export function maxDeadlineText(
+  sandbox: { state: SandboxState; maxDeadline?: Timestamp | undefined },
+  text: Text = sourceText,
+): string {
+  if (sandboxEnded(sandbox)) return "—";
+  return sandbox.maxDeadline === undefined
+    ? text.t("format.noLimit")
+    : formatTime(sandbox.maxDeadline, text.lang);
 }
 
 /**

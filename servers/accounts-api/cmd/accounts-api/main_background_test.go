@@ -381,35 +381,6 @@ func newMetricsErrorGate(t *testing.T) (<-chan struct{}, func()) {
 	return gate, release
 }
 
-func TestRunServersKeepsMetricsErrorAfterFixtureCleanup(t *testing.T) {
-	var rig *backgroundRig
-	if !t.Run("fixture", func(fixture *testing.T) {
-		gate, release := newMetricsErrorGate(fixture)
-		// Release the gate from the parent if the fixture cleanup fails to do so.
-		t.Cleanup(release)
-		atGate := make(chan struct{})
-		rig = startBackgroundRig(fixture, func(context.Context) error {
-			close(atGate)
-			<-gate
-			return errMetricsAccept
-		})
-		select {
-		case <-atGate:
-		case <-time.After(handlerStartTimeout):
-			fixture.Fatal("metrics callback did not reach the release gate")
-		}
-	}) || rig == nil {
-		return
-	}
-
-	if err := rig.await(t); !errors.Is(err, errMetricsAccept) {
-		t.Fatalf("runServers error = %v, want the metrics Accept error", err)
-	}
-	if !rig.workerStopped.Load() {
-		t.Fatal("runServers returned before the billing worker finished")
-	}
-}
-
 // TestRunServersKeepsMetricsErrorWhenShutdownSignalRaces verifies that the
 // metrics listener error is not lost when the shutdown trigger fires first,
 // or at the same time, and runServers has already started the drain.

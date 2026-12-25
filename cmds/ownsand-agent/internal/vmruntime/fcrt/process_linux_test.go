@@ -67,59 +67,6 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func TestIsFirecrackerHelperInvocation(t *testing.T) {
-	tests := []struct {
-		name   string
-		marker string
-		args   []string
-		want   bool
-	}{
-		{"fixture arguments", "1", []string{"--api-sock", apiSocket, "--id", idPrefix + "sb1"}, true},
-		{"runtime arguments after a prefix", "1", []string{"--x", "--api-sock", apiSocket, "--id", idPrefix + "sb1"}, true},
-		{"go test flags", "1", []string{"-test.run=TestX", "-test.timeout=10m0s"}, false},
-		{"no arguments", "1", nil, false},
-		{"socket without id", "1", []string{"--api-sock", apiSocket}, false},
-		{"id without socket", "1", []string{"--id", idPrefix + "sb1"}, false},
-		{"other socket path", "1", []string{"--api-sock", "other.sock", "--id", idPrefix + "sb1"}, false},
-		{"id without prefix", "1", []string{"--api-sock", apiSocket, "--id", "sb1"}, false},
-		{"flag name as last argument", "1", []string{"--id", idPrefix + "sb1", "--api-sock"}, false},
-		{"marker unset", "", []string{"--api-sock", apiSocket, "--id", idPrefix + "sb1"}, false},
-		{"marker not one", "0", []string{"--api-sock", apiSocket, "--id", idPrefix + "sb1"}, false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := isFirecrackerHelperInvocation(tt.marker, tt.args); got != tt.want {
-				t.Fatalf("isFirecrackerHelperInvocation(%q, %q) = %v, want %v", tt.marker, tt.args, got, tt.want)
-			}
-		})
-	}
-}
-
-// A test binary that inherits the blocking marker and runs with ordinary go
-// test flags must run the selected test. The subprocess has its own
-// deadline, so a regression fails here instead of hanging the package.
-func TestInheritedHelperMarkerRunsSelectedTest(t *testing.T) {
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	// TestParseStartTime is pure and fast, and cannot re-enter this test.
-	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestParseStartTime$", "-test.v")
-	cmd.Env = append(os.Environ(), helperEnv+"=1")
-	out, err := cmd.CombinedOutput()
-	if ctx.Err() != nil {
-		t.Fatalf("test binary with the inherited marker did not finish: %v\n%s", ctx.Err(), out)
-	}
-	if err != nil {
-		t.Fatalf("test binary with the inherited marker failed: %v\n%s", err, out)
-	}
-	if !bytes.Contains(out, []byte("--- PASS: TestParseStartTime")) {
-		t.Fatalf("selected test did not run:\n%s", out)
-	}
-}
-
 // bareRuntime returns a runtime without a network manager and with a quiet
 // logger, for tests that start fake firecracker processes.
 func bareRuntime(opts Options) *Runtime {
@@ -470,10 +417,6 @@ func TestDeleteSkipsUnverifiedProcess(t *testing.T) {
 			f.orphan("sb1", 10)
 			f.host.procs[10].start = 5 // PID reused
 		}, skipProcessChanged},
-		"unreadable record": {func(f *fixture) {
-			dir, _ := f.orphan("sb1", 10)
-			os.WriteFile(filepath.Join(dir, launchRecordFile), []byte("garbage"), 0o600)
-		}, skipRecordUnreadable},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -612,6 +555,83 @@ func TestVerificationErrorsKeepVMState(t *testing.T) {
 	}
 }
 
+// A launch record that exists but cannot be decoded, or has an unsupported
+// shape, proves neither ownership nor that the process ended. Delete returns
+// an error, signals nothing and keeps the VM directory and the record, so that
+// the sandbox manager keeps the sandbox for a retry. Running does not fail
+// for it, so that one damaged record does not stop the restart reconciliation
+// of the other sandboxes. Once the record is valid again, a retry succeeds.
+func TestDeleteKeepsStateForUninterpretableRecord(t *testing.T) {
+	cases := map[string]string{
+		"malformed JSON":       "garbage",
+		"unknown version":      `{"version":99,"sandbox_id":"sb1","pid":10,"boot_id":"boot-a","start_time":4242}`,
+		"missing PID":          `{"version":1,"sandbox_id":"sb1","boot_id":"boot-a","start_time":4242}`,
+		"missing boot ID":      `{"version":1,"sandbox_id":"sb1","pid":10,"start_time":4242}`,
+		"empty record":         "",
+		"JSON of another type": `[1,2,3]`,
+	}
+	for name, content := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			dir, p := f.orphan("sb1", 10)
+			record := filepath.Join(dir, launchRecordFile)
+			valid, err := os.ReadFile(record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(record, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < 2; i++ {
+				err := f.r.Delete(context.Background(), "sb1")
+				if !errors.Is(err, errRecordUninterpretable) {
+					t.Fatalf("Delete %d: %v, want an error that wraps errRecordUninterpretable", i, err)
+				}
+				if got := f.host.signalled(); len(got) != 0 || !p.alive {
+					t.Fatalf("signalled %v (process alive: %t) without proof of ownership", got, p.alive)
+				}
+				if !f.exists(dir) || !f.exists(record) {
+					t.Fatal("VM directory or launch record removed")
+				}
+			}
+			if out := f.logs.String(); !strings.Contains(out, `"reason":"`+string(skipRecordUnreadable)+`"`) || !strings.Contains(out, `"sandbox_id":"sb1"`) {
+				t.Fatalf("no diagnostic with reason %q in logs: %s", skipRecordUnreadable, out)
+			}
+			ids, err := f.r.Running(context.Background())
+			if err != nil || len(ids) != 0 {
+				t.Fatalf("Running %v, %v: a damaged record must be neither reported nor an inventory failure", ids, err)
+			}
+			// The operator repairs the record: the retry proves ownership.
+			if err := os.WriteFile(record, valid, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.r.Delete(context.Background(), "sb1"); err != nil {
+				t.Fatalf("retry with a valid record: %v", err)
+			}
+			if p.alive || f.exists(dir) {
+				t.Fatalf("process alive: %t, VM directory kept: %t", p.alive, f.exists(dir))
+			}
+		})
+	}
+}
+
+// A valid record of a process that ended is cleaned up as before, and an
+// repeated Delete of the then absent sandbox succeeds.
+func TestDeleteCleansUpRecordOfEndedProcess(t *testing.T) {
+	f := newFixture(t)
+	dir, p := f.orphan("sb1", 10)
+	p.alive = false
+	if err := f.r.Delete(context.Background(), "sb1"); err != nil {
+		t.Fatal(err)
+	}
+	if f.exists(dir) {
+		t.Fatal("VM directory kept")
+	}
+	if err := f.r.Delete(context.Background(), "sb1"); err != nil {
+		t.Fatalf("repeated Delete: %v", err)
+	}
+}
+
 func TestDeleteAbsentVMIsIdempotent(t *testing.T) {
 	f := newFixture(t)
 	for i := 0; i < 2; i++ {
@@ -656,28 +676,6 @@ func (f *fixture) trackedVM(id string, pid int) (*vm, chan struct{}) {
 	f.r.vms[id] = v
 	f.r.mu.Unlock()
 	return v, exited
-}
-
-func TestTrackedVMClosesDirectoryOnCleanup(t *testing.T) {
-	var dirFile *os.File
-	if !t.Run("stop without delete", func(t *testing.T) {
-		f := newFixture(t)
-		v, exited := f.trackedVM("sb1", 321)
-		dirFile = v.dirFile
-		f.r.signalGroup = func(int) error { return nil }
-		close(exited)
-		if err := f.r.stop(v); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := dirFile.Stat(); err != nil {
-			t.Fatalf("directory handle after stop: %v", err)
-		}
-	}) {
-		return
-	}
-	if _, err := dirFile.Stat(); !errors.Is(err, os.ErrClosed) {
-		t.Fatalf("directory handle after cleanup: got %v, want %v", err, os.ErrClosed)
-	}
 }
 
 func TestDeleteTrackedWaitsForExit(t *testing.T) {
@@ -931,10 +929,6 @@ func processAliveWith(read procStatReader, pid int) (bool, error) {
 	return true, nil
 }
 
-func processAlive(pid int) (bool, error) {
-	return processAliveWith(readProcStat, pid)
-}
-
 // errProcessEnded returns nil when pid ended after operation. It returns an
 // error that names the PID and the operation when the process still runs or
 // when the probe cannot tell.
@@ -1002,39 +996,6 @@ func TestProcessAliveWith(t *testing.T) {
 				t.Fatalf("processAliveWith = (%v, %v), want alive %v, error %v", alive, err, tc.wantAlive, tc.wantErr)
 			}
 		})
-	}
-}
-
-func TestProcessLifecycleAssertions(t *testing.T) {
-	t.Parallel()
-	denied := func(int) ([]byte, error) { return nil, fmt.Errorf("read: %w", os.ErrPermission) }
-	live := func(int) ([]byte, error) { return []byte("42 (helper) S 1"), nil }
-	gone := func(int) ([]byte, error) { return nil, os.ErrNotExist }
-
-	if err := errProcessEnded(gone, 42, "Delete"); err != nil {
-		t.Fatalf("ended process rejected: %v", err)
-	}
-	if err := errProcessSurvived(live, 42, "Delete"); err != nil {
-		t.Fatalf("surviving process rejected: %v", err)
-	}
-	for _, tc := range []struct {
-		name string
-		err  error
-		want []string
-	}{
-		{"exit probe error", errProcessEnded(denied, 42, "StopForReset"), []string{"cannot observe", "42", "StopForReset", os.ErrPermission.Error()}},
-		{"exit but alive", errProcessEnded(live, 42, "Delete"), []string{"still alive", "42", "Delete"}},
-		{"survival probe error", errProcessSurvived(denied, 43, "Delete"), []string{"cannot observe", "43", "Delete", os.ErrPermission.Error()}},
-		{"survival but ended", errProcessSurvived(gone, 43, "StopForReset"), []string{"did not survive", "43", "StopForReset"}},
-	} {
-		if tc.err == nil {
-			t.Fatalf("%s: no error", tc.name)
-		}
-		for _, want := range tc.want {
-			if !strings.Contains(tc.err.Error(), want) {
-				t.Fatalf("%s: error %q lacks %q", tc.name, tc.err, want)
-			}
-		}
 	}
 }
 

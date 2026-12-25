@@ -14,6 +14,7 @@ import {
   ProviderKeysPage,
   ProvidersPage,
 } from "./pages/routing";
+import { getHost } from "./operations";
 import type { PageContext } from "./pages/types";
 
 export function PageContent(ctx: PageContext) {
@@ -44,5 +45,7 @@ export function PageContent(ctx: PageContext) {
       return <AccessPage {...ctx} />;
     case "Configuration":
       return <ConfigurationPage {...ctx} />;
+    case "Installations":
+      return getHost()?.installations(ctx.data);
   }
 }

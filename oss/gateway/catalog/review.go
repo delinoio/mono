@@ -131,7 +131,14 @@ func (m Model) settle(layers map[Source]Layer, now time.Time) Model {
 	}
 	if m.Fields["Tiers"].Source != Manual && next.Fields["Tiers"].Source != Manual {
 		restore("Tiers")
-		next.Tiers = keepTiers(m.Tiers, input, output)
+		var higher Rates
+		if !input {
+			higher.InputUSD = next.InputUSD
+		}
+		if !output {
+			higher.OutputUSD = next.OutputUSD
+		}
+		next.Tiers = higher.cover(m.Tiers, next.Rates())
 		if len(next.Tiers) == 0 {
 			delete(next.Fields, "Tiers")
 		}

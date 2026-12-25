@@ -411,13 +411,20 @@ const expectedJobOutputs = {
     "rust-test": "rust",
     "rust-platforms": "rustPlatforms",
   },
-  e2e: { e2e: "e2e" },
+  e2e: { e2e: "e2e", "e2e-api": "e2eApi" },
   workspace: {
     "workspace-packages": "workspace",
     "workspace-servers": "workspace",
   },
   "flaky-test": { "flaky-test": "flakyTest" },
   workflows: { workflows: "workflows" },
+  delidev: {
+    "delidev-macos": "delidev",
+    "delidev-windows": "delidev",
+    "delidev-linux": "delidev",
+    "delidev-android": "delidev",
+    "delidev-ios": "delidev",
+  },
 };
 
 function reusableWorkflow(id) {

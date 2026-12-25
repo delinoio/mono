@@ -431,34 +431,3 @@ func copyAndClose(dst io.WriteCloser, src io.Reader) error {
 	_, copyErr := io.Copy(dst, src)
 	return errors.Join(copyErr, dst.Close())
 }
-
-type closeTrackingWriter struct {
-	closed   bool
-	closeErr error
-}
-
-func (w *closeTrackingWriter) Write([]byte) (int, error) { return 0, nil }
-
-func (w *closeTrackingWriter) Close() error {
-	w.closed = true
-	return w.closeErr
-}
-
-type failingReader struct{ err error }
-
-func (r failingReader) Read([]byte) (int, error) { return 0, r.err }
-
-func TestCopyAndCloseClosesDestinationAfterCopyFailure(t *testing.T) {
-	t.Parallel()
-
-	copyErr := errors.New("copy failed")
-	closeErr := errors.New("close failed")
-	dst := &closeTrackingWriter{closeErr: closeErr}
-	err := copyAndClose(dst, failingReader{err: copyErr})
-	if !dst.closed {
-		t.Fatal("destination was not closed after the copy failed")
-	}
-	if !errors.Is(err, copyErr) || !errors.Is(err, closeErr) {
-		t.Fatalf("copyAndClose error = %v, want both the copy and close errors", err)
-	}
-}

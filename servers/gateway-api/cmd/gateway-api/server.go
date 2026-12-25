@@ -12,6 +12,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/delinoio/mono/oss/gateway"
+	"github.com/delinoio/mono/oss/gateway/identity"
 	v1 "github.com/delinoio/mono/oss/gateway/proto/v1"
 	"github.com/delinoio/mono/oss/gateway/proto/v1/gatewayv1connect"
 	"github.com/delinoio/mono/servers/internal/logtojwt"
@@ -80,7 +81,12 @@ func (s *server) authenticate(ctx context.Context, h http.Header) (string, error
 	return user.Subject, nil
 }
 
+// Execute is the only interface that also accepts a gateway-issued service
+// token. CloudService and all other callers of authenticate need a Logto user.
 func (s *server) Execute(ctx context.Context, req *connect.Request[v1.ExecuteRequest]) (*connect.Response[v1.ExecuteResponse], error) {
+	if token := bearer(req.Header()); strings.HasPrefix(token, identity.ServiceTokenPrefix) {
+		return s.engine.ExecuteService(ctx, token, req)
+	}
 	subject, err := s.authenticate(ctx, req.Header())
 	if err != nil {
 		return nil, err

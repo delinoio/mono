@@ -4,6 +4,10 @@
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
+  "exports": {
+    "./embed": "./src/embed.ts",
+    "./console.css": "./src/console.css"
+  },
   "scripts": {
     "build": "rsbuild build",
     "dev": "rsbuild dev",

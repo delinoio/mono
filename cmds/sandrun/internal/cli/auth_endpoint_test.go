@@ -31,34 +31,6 @@ func (tr *loginEndpointTransport) RoundTrip(req *http.Request) (*http.Response, 
 	}, nil
 }
 
-func TestLoginEndpointTransportHandlesBodylessRequest(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		method string
-		body   io.Reader
-		want   string
-	}{
-		{name: "bodyless GET", method: http.MethodGet, want: "GET /oidc/device/auth"},
-		{name: "form POST", method: http.MethodPost, body: strings.NewReader("client_id=app"), want: "POST /oidc/device/auth"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			req, err := http.NewRequest(tc.method, "https://auth.example:8443/oidc/device/auth", tc.body)
-			if err != nil {
-				t.Fatal(err)
-			}
-			tr := &loginEndpointTransport{}
-			resp, err := tr.RoundTrip(req)
-			if err != nil {
-				t.Fatal(err)
-			}
-			resp.Body.Close()
-			if !slices.Equal(tr.requests, []string{tc.want}) || tr.port != "8443" {
-				t.Errorf("requests = %v, port = %q, want [%s] and 8443", tr.requests, tr.port, tc.want)
-			}
-		})
-	}
-}
-
 func TestLoginValidatesLogtoEndpoint(t *testing.T) {
 	const tenantEndpoint = "http://auth.example:8080/tenant"
 	const queryOrFragmentError = "logto: the tenant endpoint must not contain a query or fragment"

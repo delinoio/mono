@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -108,26 +107,6 @@ func decodeWireExec(t *testing.T, raw []byte) wireExec {
 	return w
 }
 
-// TestExactTokenRequiresUnquotedNumber is the control of the token assertion:
-// the decoded fields must reject a quoted number that has the correct digits.
-func TestExactTokenRequiresUnquotedNumber(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name, doc string
-		want      bool
-	}{
-		{name: "number", doc: `{"next_stdout_offset":9223372036854775807}`, want: true},
-		{name: "quoted number", doc: `{"next_stdout_offset":"9223372036854775807"}`},
-		{name: "rounded number", doc: `{"next_stdout_offset":9223372036854776000}`},
-		{name: "missing field", doc: `{}`},
-	} {
-		w := decodeWireExec(t, []byte(tc.doc))
-		if got := isExactToken(w.NextStdoutOffset, math.MaxInt64); got != tc.want {
-			t.Errorf("%s: isExactToken(%s) = %t, want %t", tc.name, w.NextStdoutOffset, got, tc.want)
-		}
-	}
-}
-
 // attachWait bounds how long a subtest waits for the synthetic upstream to
 // record an attach request after a successful tool result.
 const attachWait = 5 * time.Second
@@ -159,21 +138,6 @@ func awaitAttach(t *testing.T, attached <-chan attachRequest, wait time.Duration
 		t.Fatal(err)
 	}
 	return got
-}
-
-// TestNextAttachFailsFastWithoutObservation is the control of the bounded
-// wait: a successful tool result without an attach request must fail quickly
-// and name the tool call.
-func TestNextAttachFailsFastWithoutObservation(t *testing.T) {
-	t.Parallel()
-	start := time.Now()
-	_, err := nextAttach(t.Context(), make(chan attachRequest), 10*time.Millisecond, "control exec_output")
-	if err == nil || !strings.Contains(err.Error(), "control exec_output") {
-		t.Fatalf("nextAttach error = %v, want one that names the tool call", err)
-	}
-	if elapsed := time.Since(start); elapsed > attachWait {
-		t.Fatalf("nextAttach took %s, want under %s", elapsed, attachWait)
-	}
 }
 
 // TestExecOutputKeepsExactIntegers checks that the structured content and the

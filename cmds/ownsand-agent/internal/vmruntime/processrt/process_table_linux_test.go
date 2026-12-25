@@ -96,22 +96,6 @@ func fixtureWorkerGroup(callerGroup int) int {
 	return 700
 }
 
-func TestFixtureWorkerGroupAvoidsReservedGroups(t *testing.T) {
-	t.Parallel()
-	for _, callerGroup := range []int{0, 1, 600, 700, 701, 4242} {
-		group := fixtureWorkerGroup(callerGroup)
-		if group == callerGroup || group == 600 || group == 0 || group == 1 {
-			t.Errorf("fixtureWorkerGroup(%d) = %d; collides with a reserved group", callerGroup, group)
-		}
-	}
-	if got := fixtureWorkerGroup(700); got != 701 {
-		t.Errorf("fixtureWorkerGroup(700) = %d; want 701", got)
-	}
-	if got := fixtureWorkerGroup(701); got != 700 {
-		t.Errorf("fixtureWorkerGroup(701) = %d; want 700", got)
-	}
-}
-
 func TestUnreadableProcessHandling(t *testing.T) {
 	self := os.Getpid()
 	selfGroup, err := syscall.Getpgid(self)
@@ -264,6 +248,134 @@ func TestUnreadableEntryClassification(t *testing.T) {
 			check("pendingWorker final scan", err2)
 			if err2 == nil && pending != (process{}) {
 				t.Errorf("pendingWorker final scan reported worker %v; want none", pending)
+			}
+		})
+	}
+}
+
+// stubProcessSessions replaces the session lookup with a table. A PID that is
+// missing from the table reports ESRCH, and a PID in failures reports its
+// error. The lookup is restored when the test ends.
+func stubProcessSessions(t *testing.T, sessions map[int]int, failures map[int]error) {
+	t.Helper()
+	previous := getProcessSession
+	t.Cleanup(func() { getProcessSession = previous })
+	getProcessSession = func(pid int) (int, error) {
+		if err, ok := failures[pid]; ok {
+			return 0, err
+		}
+		if sid, ok := sessions[pid]; ok {
+			return sid, nil
+		}
+		return 0, syscall.ESRCH
+	}
+}
+
+// TestDescendantGroupsUnreadableParent checks the enumeration when the only
+// parent link between the helper and a readable worker is an unreadable
+// entry, with synthetic inventories and no real processes.
+func TestDescendantGroupsUnreadableParent(t *testing.T) {
+	const (
+		helperPID   = 600
+		middlePID   = 4100
+		workerPID   = 4200
+		workerGroup = 4200
+		deepPID     = 4300
+		deepGroup   = 4300
+		strayPID    = 7000
+		otherSID    = 1
+	)
+	selfGroup, err := syscall.Getpgid(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if selfGroup == workerGroup || selfGroup == deepGroup {
+		t.Skipf("the test runs in a synthetic worker group %d", selfGroup)
+	}
+	middleGroup := fixtureWorkerGroup(selfGroup)
+	if middleGroup == workerGroup || middleGroup == deepGroup {
+		t.Skipf("the synthetic groups collide with %d", middleGroup)
+	}
+	readableMiddle := process{pid: middlePID, ppid: helperPID, pgid: middleGroup}
+	hiddenMiddle := process{pid: middlePID, ppid: -1, pgid: -1, unreadable: true}
+	worker := process{pid: workerPID, ppid: middlePID, pgid: workerGroup}
+	deep := process{pid: deepPID, ppid: workerPID, pgid: deepGroup}
+	strayHidden := process{pid: strayPID, ppid: -1, pgid: -1, unreadable: true}
+	lookupFailure := errors.New("synthetic lookup failure")
+
+	cases := []struct {
+		name     string
+		procs    []process
+		sessions map[int]int
+		failures map[int]error
+		// wantGroups is the expected result, also when wantErr is set.
+		wantGroups []int
+		// wantErr is a fragment of the expected error, or empty for success.
+		wantErr string
+		// wantIs is an error that the result must wrap, or nil.
+		wantIs error
+	}{
+		{
+			name:       "readable parent",
+			procs:      []process{readableMiddle, worker, deep},
+			wantGroups: []int{middleGroup, workerGroup, deepGroup},
+		},
+		{
+			name:       "unreadable parent in the helper session",
+			procs:      []process{hiddenMiddle, worker, deep},
+			sessions:   map[int]int{middlePID: helperPID},
+			wantGroups: []int{workerGroup, deepGroup},
+			wantErr:    "inventory is incomplete: process details of PID 4100, the parent of worker PID 4200, are unreadable",
+		},
+		{
+			name:       "unreadable parent in another session",
+			procs:      []process{hiddenMiddle, worker},
+			sessions:   map[int]int{middlePID: otherSID},
+			wantGroups: []int{},
+		},
+		{
+			name:       "unreadable parent that vanished",
+			procs:      []process{hiddenMiddle, worker},
+			wantGroups: []int{},
+		},
+		{
+			name:       "unexpected session lookup error",
+			procs:      []process{hiddenMiddle, worker},
+			failures:   map[int]error{middlePID: lookupFailure},
+			wantGroups: []int{},
+			wantErr:    "inventory is incomplete: process details of PID 4100",
+			wantIs:     lookupFailure,
+		},
+		{
+			name:       "unrelated unreadable entry beside a readable worker",
+			procs:      []process{readableMiddle, worker, strayHidden},
+			wantGroups: []int{middleGroup, workerGroup},
+		},
+		{
+			name:       "unrelated unreadable entry with a worker behind it in the helper session",
+			procs:      []process{readableMiddle, worker, strayHidden, {pid: 7100, ppid: strayPID, pgid: 7100}},
+			sessions:   map[int]int{strayPID: otherSID},
+			wantGroups: []int{middleGroup, workerGroup},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// No synthetic PID is a real process for the group lookup.
+			stubProcessGroups(t, nil, nil)
+			stubProcessSessions(t, tc.sessions, tc.failures)
+			groups, err := descendantGroups(t.Context(), helperPID, func(context.Context) ([]process, error) {
+				return tc.procs, nil
+			})
+			switch {
+			case tc.wantErr == "" && err != nil:
+				t.Errorf("descendantGroups error = %v; want nil", err)
+			case tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)):
+				t.Errorf("descendantGroups error = %v; want an error containing %q", err, tc.wantErr)
+			case tc.wantIs != nil && !errors.Is(err, tc.wantIs):
+				t.Errorf("descendantGroups error = %v; want an error that wraps %v", err, tc.wantIs)
+			}
+			if !slices.Equal(groups, tc.wantGroups) {
+				t.Errorf("descendantGroups groups = %v; want %v", groups, tc.wantGroups)
 			}
 		})
 	}

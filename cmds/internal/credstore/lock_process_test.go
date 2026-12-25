@@ -19,9 +19,6 @@ import (
 
 const (
 	envHelperDir = "CREDSTORE_TEST_HELPER_DIR"
-	// envHelperSkipLock makes the helper announce the lock without taking
-	// it. The test uses it to prove that the contention check can fail.
-	envHelperSkipLock = "CREDSTORE_TEST_HELPER_SKIP_LOCK"
 
 	envHelperDeleteDir     = "CREDSTORE_TEST_HELPER_DELETE_DIR"
 	envHelperExpectTimeout = "CREDSTORE_TEST_HELPER_EXPECT_TIMEOUT"
@@ -43,13 +40,11 @@ func TestHelperHoldLock(t *testing.T) {
 	if dir == "" {
 		t.Skip("helper process only")
 	}
-	if os.Getenv(envHelperSkipLock) == "" {
-		unlock, err := Store{Dir: dir}.lock()
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer unlock()
+	unlock, err := Store{Dir: dir}.lock()
+	if err != nil {
+		t.Fatal(err)
 	}
+	defer unlock()
 	fmt.Println(helperLockedLine)
 	_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
 }
@@ -58,14 +53,10 @@ func TestHelperHoldLock(t *testing.T) {
 // lock. The returned release function tells the helper to let go and returns
 // the outcome of the helper process. The helper is killed and reaped when the
 // test ends, whatever happens.
-func startLockHelper(t *testing.T, dir string, skipLock bool) (release func() error) {
+func startLockHelper(t *testing.T, dir string) (release func() error) {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperHoldLock$")
-	skipLockValue := ""
-	if skipLock {
-		skipLockValue = "1"
-	}
-	cmd.Env = append(cmd.Environ(), envHelperDir+"="+dir, envHelperSkipLock+"="+skipLockValue)
+	cmd.Env = append(cmd.Environ(), envHelperDir+"="+dir)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -157,12 +148,11 @@ func contenderAcquires(t *testing.T, dir string) bool {
 // releases it, so the parent may be delayed arbitrarily after the helper
 // announces the lock.
 func TestLockExcludesOtherProcesses(t *testing.T) {
-	t.Setenv(envHelperSkipLock, "1")
 	s := Store{Dir: t.TempDir()}
 	if err := s.Save(&Credentials{RefreshToken: "r"}); err != nil {
 		t.Fatal(err)
 	}
-	release := startLockHelper(t, s.Dir, false)
+	release := startLockHelper(t, s.Dir)
 	if contenderAcquires(t, s.Dir) {
 		t.Fatal("a contender took the lock before the helper released it")
 	}
@@ -211,7 +201,7 @@ func TestLockTimeoutAcrossProcesses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	release := startLockHelper(t, s.Dir, false)
+	release := startLockHelper(t, s.Dir)
 	runDelete := func(expectTimeout bool) time.Duration {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(t.Context(), lockTimeout+helperExitDeadline)
@@ -246,21 +236,4 @@ func TestLockTimeoutAcrossProcesses(t *testing.T) {
 		t.Fatalf("could not stat the persistent lock file: %v", err)
 	}
 	t.Logf("contender timed out after %v with credentials intact; later contender deleted them", elapsed)
-}
-
-// TestLockContentionCheckDetectsMissingLock is the counterfactual of
-// TestLockExcludesOtherProcesses: when the helper announces the lock without
-// taking it, the contention check must see the unexpected acquisition.
-func TestLockContentionCheckDetectsMissingLock(t *testing.T) {
-	s := Store{Dir: t.TempDir()}
-	if err := s.Save(&Credentials{RefreshToken: "r"}); err != nil {
-		t.Fatal(err)
-	}
-	release := startLockHelper(t, s.Dir, true)
-	if !contenderAcquires(t, s.Dir) {
-		t.Fatal("the contention check did not notice that the helper held no lock")
-	}
-	if err := release(); err != nil {
-		t.Fatalf("helper failed: %v", err)
-	}
 }

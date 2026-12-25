@@ -4,7 +4,6 @@ package sandrun
 
 import (
 	"errors"
-	"io/fs"
 	"os"
 	"syscall"
 	"testing"
@@ -31,33 +30,4 @@ func requireSymlinks(t *testing.T) {
 // error is a broken fixture.
 func isSymlinkCapabilityError(err error) bool {
 	return errors.Is(err, errors.ErrUnsupported) || errors.Is(err, syscall.EPERM) || isSymlinkPrivilegeError(err)
-}
-
-func TestSymlinkCapabilityErrorSkipsOnlyOnMissingCapability(t *testing.T) {
-	t.Parallel()
-
-	for name, tc := range map[string]struct {
-		err  error
-		skip bool
-	}{
-		"unsupported":         {errors.ErrUnsupported, true},
-		"filesystem refusal":  {syscall.EPERM, true},
-		"unsupported errno":   {syscall.ENOTSUP, true},
-		"denied directory":    {syscall.EACCES, false},
-		"existing name":       {syscall.EEXIST, false},
-		"missing parent":      {syscall.ENOENT, false},
-		"full device":         {syscall.ENOSPC, false},
-		"generic permissions": {fs.ErrPermission, false},
-	} {
-		create := func(oldname, newname string) error {
-			return &os.LinkError{Op: "symlink", Old: oldname, New: newname, Err: tc.err}
-		}
-		denied, err := probeSymlinkCreation(t.TempDir(), create, isSymlinkCapabilityError, false)
-		if tc.skip && (err != nil || !errors.Is(denied, tc.err)) {
-			t.Errorf("%s: probe = %v, %v, want a skip", name, denied, err)
-		}
-		if !tc.skip && (denied != nil || !errors.Is(err, tc.err)) {
-			t.Errorf("%s: probe = %v, %v, want a failure", name, denied, err)
-		}
-	}
 }

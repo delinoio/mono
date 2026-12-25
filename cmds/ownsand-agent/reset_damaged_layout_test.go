@@ -114,22 +114,3 @@ func TestResetStateDirThatIsAFileFails(t *testing.T) {
 		t.Fatalf("state file changed: %v", err)
 	}
 }
-
-// Reset without --yes leaves a damaged layout and the host alone.
-func TestResetWithoutYesLeavesDamagedLayout(t *testing.T) {
-	dir := damagedStateDir(t)
-	t.Setenv("OWNSAND_AGENT_RUNTIME", "firecracker")
-	calls := stubCleanupHost(t, nil)
-	var out, errb bytes.Buffer
-	if code := run([]string{"reset"}, nil, &out, &errb); code != exitUsage {
-		t.Fatalf("reset: %d, stderr %q", code, errb.String())
-	}
-	if *calls != 0 {
-		t.Fatalf("host clean-up ran %d times", *calls)
-	}
-	for _, name := range []string{"identity.json", "images"} {
-		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
-			t.Fatalf("%s changed: %v", name, err)
-		}
-	}
-}

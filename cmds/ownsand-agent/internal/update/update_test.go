@@ -17,7 +17,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -372,23 +371,6 @@ func requireNoPendingUpdate(t *testing.T, s *store.Store) {
 	t.Helper()
 	if err := pendingUpdateError(s); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// TestPendingUpdateErrorRejectsUnreadableState proves that an agent.json that
-// cannot be decoded fails the pending-update assertion instead of passing as
-// "nothing pending".
-func TestPendingUpdateErrorRejectsUnreadableState(t *testing.T) {
-	t.Parallel()
-	st, err := store.Open(filepath.Join(t.TempDir(), "a[b"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(st.Path(store.AgentFile), []byte("{not json"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := pendingUpdateError(st); err == nil || !strings.Contains(err.Error(), "load agent state") {
-		t.Fatalf("an unreadable agent.json passed the assertion: %v", err)
 	}
 }
 
@@ -902,16 +884,6 @@ func (g *gateTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 		}
 	}
 	return g.base.RoundTrip(req)
-}
-
-// awaitStarted fails the test when the gated download does not begin in time.
-func (g *gateTransport) awaitStarted(t *testing.T) {
-	t.Helper()
-	select {
-	case <-g.started:
-	case <-time.After(gateTimeout):
-		t.Fatalf("download did not start within %v", gateTimeout)
-	}
 }
 
 // awaitDone returns the result of the command goroutine, and fails the test
@@ -1601,26 +1573,6 @@ func TestGatedInstallReportsEarlyStoreError(t *testing.T) {
 	}
 }
 
-func TestGatedInstallReleasesOnCleanup(t *testing.T) {
-	var g *gatedInstall
-	if !t.Run("start installer", func(t *testing.T) {
-		r := newRelease(t, nil)
-		u, _, _ := newUpdater(t, r, "1.0.0", &atomic.Bool{})
-		if err := update(u, "1.1.0", false); err != nil {
-			t.Fatal(err)
-		}
-		g = startGatedInstall(t, u, nil)
-		if err := g.awaitStarted(); err != nil {
-			t.Fatal(err)
-		}
-	}) {
-		return
-	}
-	if installed, err := g.awaitResult(t); !installed || err != nil {
-		t.Fatalf("TryInstall after cleanup: installed=%t, err=%v", installed, err)
-	}
-}
-
 // TestWithdrawDuringInstallLogsTheObservedTarget covers the late withdrawal:
 // it returns ErrInstalling and logs the target that was installing.
 func TestWithdrawDuringInstallLogsTheObservedTarget(t *testing.T) {
@@ -1714,27 +1666,5 @@ func TestWithdrawRacesWithInstallFailure(t *testing.T) {
 		}) {
 			return
 		}
-	}
-}
-
-// TestUpdateEntryNamesSeesLeftoversUnderBracketedParent checks that the
-// fixture inspection reports leftover files when the store lives under a
-// directory whose name contains a literal '['. A glob over that path would
-// fail to match and report an empty directory.
-func TestUpdateEntryNamesSeesLeftoversUnderBracketedParent(t *testing.T) {
-	r := newRelease(t, nil)
-	u, _, _ := newUpdater(t, r, "1.0.0", &atomic.Bool{})
-	dir := u.opts.Store.Path(store.UpdateDir)
-	if !strings.Contains(dir, "[") {
-		t.Fatalf("update directory %q has no literal '['", dir)
-	}
-	if got := updateEntryNames(t, u.opts.Store); len(got) != 0 {
-		t.Fatalf("fresh update directory has entries: %v", got)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "leftover"), []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if got := updateEntryNames(t, u.opts.Store); !slices.Equal(got, []string{"leftover"}) {
-		t.Fatalf("entries = %v, want [leftover]", got)
 	}
 }

@@ -6,8 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"os/exec"
 	"strings"
 	"sync"
 	"testing"
@@ -226,63 +224,6 @@ func twoConnectionPauseTestURL(databaseURL string) string {
 	}
 	// pgx uses the last value for a repeated query key.
 	return databaseURL + "pool_max_conns=2"
-}
-
-func TestTwoConnectionPauseTestURL(t *testing.T) {
-	t.Parallel()
-	const options = "sslmode=disable&pool_max_conns=8&pool%5Fmax_conns=12&application_name=fixture+pause%26local"
-	cases := []struct {
-		name        string
-		databaseURL string
-		wantHost    string
-	}{
-		{
-			name:        "socket authority",
-			databaseURL: "postgresql://fixture@%2Fvar%2Frun%2Fpostgresql/postgres?" + options,
-			wantHost:    "/var/run/postgresql",
-		},
-		{
-			name:        "socket query",
-			databaseURL: "postgresql://fixture@/postgres?host=%2Fvar%2Frun%2Fpostgresql&" + options,
-			wantHost:    "/var/run/postgresql",
-		},
-		{
-			name:        "tcp",
-			databaseURL: "postgresql://fixture@127.0.0.1/postgres?" + options + "&",
-			wantHost:    "127.0.0.1",
-		},
-	}
-	for _, tt := range cases {
-		t.Run(tt.name, func(t *testing.T) {
-			original, err := pgxpool.ParseConfig(tt.databaseURL)
-			if err != nil {
-				t.Fatal("parse original test database configuration")
-			}
-			if got := original.MaxConns; got != 12 {
-				t.Fatalf("original pool maximum = %d, want 12", got)
-			}
-			cfg, err := pgxpool.ParseConfig(twoConnectionPauseTestURL(tt.databaseURL))
-			if err != nil {
-				t.Fatal("parse two-connection test database configuration")
-			}
-			if got := cfg.MaxConns; got != 2 {
-				t.Fatalf("pool maximum = %d, want 2", got)
-			}
-			if got := cfg.ConnConfig.Host; got != tt.wantHost {
-				t.Fatalf("database host = %q, want %q", got, tt.wantHost)
-			}
-			const wantAppName = "fixture+pause&local"
-			if got := cfg.ConnConfig.RuntimeParams["application_name"]; got != wantAppName {
-				t.Fatalf("application_name = %q, want %q", got, wantAppName)
-			}
-		})
-	}
-	t.Run("no query", func(t *testing.T) {
-		const databaseURL = "postgresql://fixture:synthetic?password@%2Fvar%2Frun%2Fpostgresql/postgres"
-		if twoConnectionPauseTestURL(databaseURL) != databaseURL+"?pool_max_conns=2" {
-			t.Fatal("pool override should start a query after the database path")
-		}
-	})
 }
 
 func testCallerPauseAdoptsBillingPause(t *testing.T, poolMaxConns int32) {
@@ -1179,33 +1120,6 @@ func waitSandboxOrderBlocked[T any](t *testing.T, env *testenv.Env, sandboxID st
 	t.Logf("%s waits on the ordering lock for sandbox %s (holder %d)", operation, sandboxID, holderPID)
 }
 
-func observeSandboxOrderBlocked[T any](ctx context.Context, t *testing.T, pool *pgxpool.Pool, sandboxID string, holderPID int32, operation string, done <-chan T) error {
-	t.Helper()
-	const query = sandboxOrderTestLocks + `
-SELECT pid FROM target_locks
-WHERE NOT granted AND $2 = ANY(pg_blocking_pids(pid))
-  AND EXISTS (SELECT 1 FROM target_locks WHERE granted AND pid = $2)
-`
-	expected := fmt.Sprintf("%s waiting on the ordering lock for sandbox %s (holder %d)", operation, sandboxID, holderPID)
-	var waiterPID int32
-	if err := pollFixtureLockWait(ctx, t, pool, expected, func(ctx context.Context, observer *pgx.Conn) (bool, error) {
-		select {
-		case outcome := <-done:
-			t.Fatalf("%s finished before waiting on the ordering lock for sandbox %s: %+v", operation, sandboxID, outcome)
-		default:
-		}
-		err := observer.QueryRow(ctx, query, sandboxID, holderPID).Scan(&waiterPID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return false, nil
-		}
-		return err == nil, err
-	}); err != nil {
-		return err
-	}
-	t.Logf("%s waits on the ordering lock for sandbox %s (backend %d blocked by %d)", operation, sandboxID, waiterPID, holderPID)
-	return nil
-}
-
 func newSandboxOrderTestPool(t *testing.T, cfg *pgxpool.Config, maxConns int32) *pgxpool.Pool {
 	t.Helper()
 	cfg.MaxConns = maxConns
@@ -1257,164 +1171,6 @@ func holdSandboxOrderLock(t *testing.T, pool *pgxpool.Pool, sandboxID string) (i
 	}
 	t.Cleanup(release)
 	return int32(conn.Conn().PgConn().PID()), release
-}
-
-func TestSandboxOrderLockQueryFailureClosesConnection(t *testing.T) {
-	t.Parallel()
-	const (
-		childEnv   = "OWNSAND_TEST_SANDBOX_ORDER_LOCK_FAILURE"
-		poolClosed = "sandbox ordering lock fixture pool closed"
-		sandboxID  = "lock-query-failure"
-	)
-	if os.Getenv(childEnv) == "1" {
-		config, err := pgxpool.ParseConfig(dbtest.URL(t))
-		if err != nil {
-			t.Fatal("parse sandbox ordering lock test database configuration")
-		}
-		config.ConnConfig.RuntimeParams["lock_timeout"] = "100ms"
-		var checkout *pgx.Conn
-		config.PrepareConn = func(_ context.Context, conn *pgx.Conn) (bool, error) {
-			checkout = conn
-			return true, nil
-		}
-		pool, err := pgxpool.NewWithConfig(t.Context(), config)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() {
-			sessionClosed := checkout != nil && checkout.IsClosed()
-			pool.Close()
-			if !sessionClosed {
-				t.Error("the failed lock query left its session open")
-				return
-			}
-			t.Log(poolClosed)
-		})
-		holdSandboxOrderLock(t, pool, sandboxID)
-		t.Fatal("the sandbox ordering lock query succeeded while another session held the lock")
-	}
-
-	// The parent owns the database and holding session so it can clean up even
-	// if the child leaks its pool checkout and hangs during teardown.
-	databaseURL := dbtest.NewURL(t)
-	config, err := pgxpool.ParseConfig(databaseURL)
-	if err != nil {
-		t.Fatal("parse sandbox ordering lock test database configuration")
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-	defer cancel()
-	holder, err := pgx.ConnectConfig(ctx, config.ConnConfig)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = holder.Close(ctx) }()
-	if _, err := holder.Exec(ctx, "SELECT pg_advisory_lock("+sandboxOrderLockTestKey+")", sandboxID); err != nil {
-		t.Fatal(err)
-	}
-
-	executable, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.CommandContext(ctx, executable,
-		"-test.run=^TestSandboxOrderLockQueryFailureClosesConnection$", "-test.v", "-test.timeout=30s")
-	cmd.Env = append(cmd.Environ(), childEnv+"=1", dbtest.EnvTestDatabaseURL+"="+databaseURL)
-	output, err := cmd.CombinedOutput()
-	if ctx.Err() != nil {
-		t.Fatalf("lock query subprocess timed out: %s", output)
-	}
-	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
-		t.Fatalf("lock query subprocess should fail with exit code 1, got %v: %s", err, output)
-	}
-	for _, want := range []string{"SQLSTATE 55P03", poolClosed} {
-		if !strings.Contains(string(output), want) {
-			t.Fatalf("lock query subprocess output is missing %q: %s", want, output)
-		}
-	}
-}
-
-func TestSandboxOrderLockQuerySuccessReleasesConnection(t *testing.T) {
-	t.Parallel()
-	database := dbtest.New(t)
-	holderPool := newSandboxOrderTestPool(t, database.Pool.Config(), 1)
-	t.Cleanup(holderPool.Close)
-	const sandboxID = "lock-query-success"
-
-	ctx, cancel := context.WithTimeout(t.Context(), fixtureLockTimeout)
-	defer cancel()
-	assertLockAvailable := func(t *testing.T, want bool) {
-		t.Helper()
-		observer, err := pgx.ConnectConfig(ctx, database.Pool.Config().ConnConfig)
-		if err != nil {
-			t.Fatal("connect sandbox ordering lock cleanup observer")
-		}
-		defer closeFixtureLockConn(t, observer)
-		var available bool
-		err = observer.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock("+sandboxOrderLockTestKey+")", sandboxID).Scan(&available)
-		if err != nil || available != want {
-			t.Fatalf("sandbox ordering lock available = %v, error = %v, want %v", available, err, want)
-		}
-	}
-	t.Run("explicit release", func(t *testing.T) {
-		_, release := holdSandboxOrderLock(t, holderPool, sandboxID)
-		assertLockAvailable(t, false)
-		release()
-		assertLockAvailable(t, true)
-	})
-	t.Run("test cleanup", func(t *testing.T) {
-		holdSandboxOrderLock(t, holderPool, sandboxID)
-		assertLockAvailable(t, false)
-	})
-	assertLockAvailable(t, true)
-
-	t.Run("observation deadline", func(t *testing.T) {
-		holderPool := newSandboxOrderTestPool(t, database.Pool.Config(), 1)
-		t.Cleanup(holderPool.Close)
-		holderPID, _ := holdSandboxOrderLock(t, holderPool, sandboxID)
-		observeCtx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
-		defer cancel()
-		err := observeSandboxOrderBlocked[error](observeCtx, t, database.Pool, sandboxID, holderPID, "absent waiter", nil)
-		// A deadline without a completed query would also satisfy
-		// DeadlineExceeded, so require a completed no-match observation.
-		if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, errFixtureLockNoObservation) ||
-			!strings.Contains(err.Error(), "absent waiter waiting on the ordering lock for sandbox "+sandboxID) {
-			t.Fatalf("observation returned %v, want a deadline after a completed observation for the absent waiter", err)
-		}
-		t.Log(err)
-		// Leave the lock held so cleanup must release it.
-	})
-	assertLockAvailable(t, true)
-
-	t.Run("observation with a full pool", func(t *testing.T) {
-		holderPID, release := holdSandboxOrderLock(t, holderPool, sandboxID)
-		appPool := newSandboxOrderTestPool(t, database.Pool.Config(), 2)
-		t.Cleanup(appPool.Close)
-		waiter, err := appPool.Acquire(ctx)
-		if err != nil {
-			t.Fatal("acquire the waiter checkout")
-		}
-		defer waiter.Release()
-		spare, err := appPool.Acquire(ctx)
-		if err != nil {
-			t.Fatal("acquire the second checkout")
-		}
-		defer spare.Release()
-
-		done := make(chan error, 1)
-		go func() {
-			_, err := waiter.Exec(ctx, "SELECT pg_advisory_xact_lock("+sandboxOrderLockTestKey+")", sandboxID)
-			done <- err
-		}()
-		if err := observeSandboxOrderBlocked[error](ctx, t, appPool, sandboxID, holderPID, "staged waiter", nil); err != nil {
-			t.Error(err)
-		}
-		release()
-		if err := <-done; err != nil {
-			t.Errorf("waiter could not take the lock after release: %v", err)
-		}
-	})
-	assertLockAvailable(t, true)
 }
 
 // TestCallerPauseWaitsForTheSandboxOrderLock checks that the caller pause

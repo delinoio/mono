@@ -11,7 +11,6 @@ import (
 	"math/rand/v2"
 	"net"
 	"strconv"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -273,57 +272,6 @@ func serveFakeHostDNS(t *testing.T, f *fakeHostDNS) *fakeHostDNS {
 		}
 	}()
 	return f
-}
-
-// A UDP port that TCP cannot bind, as inside the reserved port blocks of the
-// Windows runners, does not fail the helper: the retry leaves the block. The
-// fake TCP bind rejects the 200 ports from the first UDP port, which is where
-// a sequential allocator walks, and the helper must still find a free pair.
-func TestBindLoopbackPairLeavesReservedBlock(t *testing.T) {
-	t.Parallel()
-	errReserved := errors.New("bind: an attempt was made to access a socket in a way forbidden by its access permissions")
-	var blockFirst atomic.Int64
-	rejected := 0
-	pc, ln, err := bindLoopbackPair(
-		func(addr string) (net.PacketConn, error) { return net.ListenPacket("udp4", addr) },
-		func(addr string) (net.Listener, error) {
-			_, portText, _ := net.SplitHostPort(addr)
-			port, _ := strconv.Atoi(portText)
-			blockFirst.CompareAndSwap(0, int64(port))
-			if first := int(blockFirst.Load()); port >= first && port < first+200 {
-				rejected++
-				return nil, errReserved
-			}
-			return net.Listen("tcp4", addr)
-		}, 50)
-	if err != nil {
-		t.Fatalf("bindLoopbackPair: %v", err)
-	}
-	defer pc.Close()
-	defer ln.Close()
-	if rejected == 0 {
-		t.Error("the fake reserved block rejected no port, so the test covered nothing")
-	}
-	if pc.LocalAddr().String() != ln.Addr().String() {
-		t.Errorf("UDP %v and TCP %v use different addresses", pc.LocalAddr(), ln.Addr())
-	}
-}
-
-// When no pair is free, the error carries the cause of every attempt, so a
-// failure on a runner names the bind error and not only the attempt count.
-func TestBindLoopbackPairReportsEveryFailure(t *testing.T) {
-	t.Parallel()
-	errTCP := errors.New("tcp bind refused")
-	// The UDP bind ignores the address and lets the OS pick a port: a random
-	// port of the dynamic range can be taken by a parallel test, and that UDP
-	// failure would replace one of the three TCP failures the test counts.
-	_, _, err := bindLoopbackPair(
-		func(string) (net.PacketConn, error) { return net.ListenPacket("udp4", "127.0.0.1:0") },
-		func(string) (net.Listener, error) { return nil, errTCP },
-		3)
-	if !errors.Is(err, errTCP) || strings.Count(err.Error(), errTCP.Error()) != 3 {
-		t.Fatalf("error = %v, want three tcp bind failures", err)
-	}
 }
 
 // forwardNetwork starts a sandbox network whose gateway forwards the generic

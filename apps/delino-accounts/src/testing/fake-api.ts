@@ -50,12 +50,9 @@ export const OWNER = "user-owner";
 export const ADMIN = "user-admin";
 export const VIEWER = "user-viewer";
 export const OUTSIDER = "user-outsider";
-/** A second signed-in user who is not a member of the seeded account. */
-export const OTHER_OUTSIDER = "user-other-outsider";
 
 /** The address of the seeded pending invitation, which `OUTSIDER` owns. */
 export const OUTSIDER_EMAIL = "pending@example.com";
-export const OTHER_OUTSIDER_EMAIL = "other-outsider@example.com";
 
 /** Folds ASCII letters only, like the server's invitation address match. */
 const emailKey = (email: string) =>
@@ -622,12 +619,9 @@ function grantableRole(role: BillingAccountRole): BillingAccountRole {
 export function createFakeApi({
   subscriptionResponse,
   usageMonth,
-  invitationNowMs = () => T0.getTime(),
 }: {
   subscriptionResponse?: MessageInitShape<typeof GetSubscriptionResponseSchema>;
   usageMonth?: UtcMonth;
-  /** Returns the invitation clock in Unix milliseconds. Defaults to the seed time. */
-  invitationNowMs?: () => number;
 } = {}): FakeApi {
   const fixedUsageMonth =
     usageMonth === undefined ? undefined : { ...usageMonth };
@@ -641,7 +635,6 @@ export function createFakeApi({
       [ADMIN, "admin@example.com"],
       [VIEWER, "viewer@example.com"],
       [OUTSIDER, OUTSIDER_EMAIL],
-      [OTHER_OUTSIDER, OTHER_OUTSIDER_EMAIL],
     ]),
     accounts: new Map([[ACCOUNT_ID, seedAccount()]]),
     calls: [] as Call[],
@@ -661,7 +654,7 @@ export function createFakeApi({
     role: BillingAccountRole,
     inviterUserId = api.userId,
   ): Init<BillingAccountInvitation> => {
-    const nowMs = invitationNowMs();
+    const nowMs = T0.getTime();
     return {
       invitationId: newId(),
       billingAccountId,
@@ -857,7 +850,7 @@ export function createFakeApi({
         const { account } = load(req.billingAccountId, PAYMENT_ROLES);
         // Like the server, reject a repeat address while an earlier invitation
         // to it is pending, before an ID is allocated or a row inserted.
-        const now = timestampFromMs(invitationNowMs());
+        const now = timestampFromMs(T0.getTime());
         const key = emailKey(req.email);
         if (
           account.invitations.some(
@@ -878,7 +871,7 @@ export function createFakeApi({
       listInvitations(req) {
         record("ListInvitations", req);
         const { account } = load(req.billingAccountId, PAYMENT_ROLES);
-        const now = timestampFromMs(invitationNowMs());
+        const now = timestampFromMs(T0.getTime());
         const pending = account.invitations.filter((invitation) =>
           isPendingInvitation(invitation, now),
         );
@@ -905,9 +898,7 @@ export function createFakeApi({
         if (invitation === undefined) {
           throw new ConnectError("invitation not found", Code.NotFound);
         }
-        if (
-          !isPendingInvitation(invitation, timestampFromMs(invitationNowMs()))
-        ) {
+        if (!isPendingInvitation(invitation, timestampFromMs(T0.getTime()))) {
           throw new ConnectError(
             "invitation is no longer pending",
             Code.FailedPrecondition,
@@ -937,9 +928,7 @@ export function createFakeApi({
         if (invitation === undefined) {
           throw new ConnectError("invitation not found", Code.NotFound);
         }
-        if (
-          !isPendingInvitation(invitation, timestampFromMs(invitationNowMs()))
-        ) {
+        if (!isPendingInvitation(invitation, timestampFromMs(T0.getTime()))) {
           throw new ConnectError(
             "invitation is no longer pending",
             Code.FailedPrecondition,

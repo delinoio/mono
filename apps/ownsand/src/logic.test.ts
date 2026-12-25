@@ -544,6 +544,25 @@ describe("formatting and form rules", () => {
     expect(ttlErrors({ idleMinutes: 60, maxHours: 168 })).toEqual({});
   });
 
+  test("limits only the idle TTL without a maximum TTL", () => {
+    const noMax = { maxHours: null, noMaxTtl: true };
+    expect(ttlErrors({ ...noMax, idleMinutes: 10_080 })).toEqual({});
+    for (const idleMinutes of [10_081, Infinity]) {
+      expect(ttlErrors({ ...noMax, idleMinutes })).toEqual({
+        idle: "Without a maximum TTL, the idle TTL is at most 7 days (10,080 minutes).",
+      });
+    }
+    for (const idleMinutes of [null, 0]) {
+      expect(ttlErrors({ ...noMax, idleMinutes }).idle).toContain(
+        "greater than zero",
+      );
+    }
+    // The disabled maximum field is not checked.
+    expect(
+      ttlErrors({ idleMinutes: 120, maxHours: 1, noMaxTtl: true }),
+    ).toEqual({});
+  });
+
   test("reports an infinite TTL, which stands for a typed integer too large to parse", () => {
     expect(ttlErrors({ idleMinutes: Infinity, maxHours: 24 }).idle).toContain(
       "longer",

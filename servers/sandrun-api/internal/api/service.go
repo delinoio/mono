@@ -75,7 +75,7 @@ type Limits struct {
 	// are namespaced ("accept-invitation:", "ownsand-link:").
 	PerUser *ratelimit.Limiter
 	// PerClient is the one bucket per client address (120 per minute, burst
-	// 60) that the limits above share when the request has a client
+	// 60) that delegated calls and the limits above share when there is a client
 	// address. API key validation reserves a token and returns it after a
 	// valid key or a storage error.
 	PerClient *ratelimit.Limiter

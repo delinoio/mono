@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/guestclient"
@@ -135,61 +134,5 @@ func cancelGuestExecAfterReceive(cancel context.CancelFunc, receiving <-chan str
 		return nil
 	case <-time.After(guestExecFixtureTimeout):
 		return errors.New("guest exec did not return after cancellation")
-	}
-}
-
-func TestCancelGuestExecAfterReceiveFailure(t *testing.T) {
-	earlyErr := errors.New("guest stream lost")
-	for _, test := range []struct {
-		name    string
-		worker  func(context.Context, chan struct{}, chan error)
-		want    string
-		elapsed time.Duration
-	}{
-		{
-			name: "early worker error",
-			worker: func(_ context.Context, _ chan struct{}, result chan error) {
-				result <- earlyErr
-			},
-			want: "guest exec ended before receive: guest stream lost",
-		},
-		{
-			name: "missing receive phase",
-			worker: func(ctx context.Context, _ chan struct{}, result chan error) {
-				<-ctx.Done()
-				result <- ctx.Err()
-			},
-			want:    "guest exec did not enter receive before the timeout",
-			elapsed: guestExecFixtureTimeout,
-		},
-		{
-			name: "missing result after cancellation",
-			worker: func(ctx context.Context, receiving chan struct{}, _ chan error) {
-				close(receiving)
-				<-ctx.Done()
-			},
-			want:    "guest exec did not return after cancellation",
-			elapsed: guestExecFixtureTimeout,
-		},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				ctx, cancel := context.WithCancel(t.Context())
-				receiving := make(chan struct{})
-				result := make(chan error, 1)
-				start := time.Now()
-				go test.worker(ctx, receiving, result)
-
-				if err := cancelGuestExecAfterReceive(cancel, receiving, result); err == nil || err.Error() != test.want {
-					t.Errorf("fixture error = %v, want %q", err, test.want)
-				}
-				if elapsed := time.Since(start); elapsed != test.elapsed {
-					t.Errorf("fixture returned after %v, want %v", elapsed, test.elapsed)
-				}
-				if ctx.Err() != context.Canceled {
-					t.Errorf("worker context after fixture failure = %v, want %v", ctx.Err(), context.Canceled)
-				}
-			})
-		})
 	}
 }

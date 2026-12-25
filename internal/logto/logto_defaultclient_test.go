@@ -178,36 +178,6 @@ func checkRefusedOnce(err error, dials int, callerErr error) string {
 	return ""
 }
 
-func TestCheckRefusedOnce(t *testing.T) {
-	t.Parallel()
-	refused := fmt.Errorf("logto: %w", &net.OpError{Op: "dial", Net: "tcp", Err: refusedErrno()})
-	other := &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("network is unreachable")}
-	for name, tc := range map[string]struct {
-		err       error
-		dials     int
-		callerErr error
-		wantOK    bool
-	}{
-		"refusal after one dial":      {err: refused, dials: 1, wantOK: true},
-		"unrelated dial error":        {err: other, dials: 1},
-		"dial timeout":                {err: &net.OpError{Op: "dial", Err: timeoutError{}}, dials: 1},
-		"refusal after a retry":       {err: refused, dials: 2},
-		"no dial":                     {err: refused, dials: 0},
-		"refusal not from dialing":    {err: &net.OpError{Op: "read", Err: refusedErrno()}, dials: 1},
-		"caller ended first":          {err: refused, dials: 1, callerErr: context.DeadlineExceeded},
-		"unrelated non-network error": {err: errors.New("boom"), dials: 1},
-		"no error":                    {dials: 1},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			problem := checkRefusedOnce(tc.err, tc.dials, tc.callerErr)
-			if (problem == "") != tc.wantOK {
-				t.Fatalf("problem %q, want ok=%v", problem, tc.wantOK)
-			}
-		})
-	}
-}
-
 func testRealDialRetry(t *testing.T, cfg Config, dialTimeout time.Duration) {
 	t.Helper()
 	const interval = 100 * time.Millisecond

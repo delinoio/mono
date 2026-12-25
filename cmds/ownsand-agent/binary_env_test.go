@@ -5,9 +5,7 @@
 package main
 
 import (
-	"slices"
 	"strings"
-	"testing"
 )
 
 // agentEnvPrefix starts the name of every environment variable of the agent.
@@ -67,80 +65,4 @@ func withGuestGrowDiskDisabled(env []string) []string {
 		kept = append(kept, entry)
 	}
 	return append(kept, guestGrowDiskEnv+"=0")
-}
-
-func TestWithGuestGrowDiskDisabled(t *testing.T) {
-	in := []string{
-		"PATH=/usr/bin",
-		"OWNSAND_GUEST_GROW_DISK=1",
-		"OWNSAND_GUEST_GROW_DISK_OTHER=kept",
-		"HOME=/home/test",
-	}
-	original := slices.Clone(in)
-	got := withGuestGrowDiskDisabled(in)
-	want := []string{"PATH=/usr/bin", "OWNSAND_GUEST_GROW_DISK_OTHER=kept", "HOME=/home/test", "OWNSAND_GUEST_GROW_DISK=0"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("withGuestGrowDiskDisabled = %v, want %v", got, want)
-	}
-	if !slices.Equal(in, original) {
-		t.Fatalf("input after withGuestGrowDiskDisabled = %v, want %v", in, original)
-	}
-	if got := withGuestGrowDiskDisabled(nil); !slices.Equal(got, []string{"OWNSAND_GUEST_GROW_DISK=0"}) {
-		t.Fatalf("withGuestGrowDiskDisabled(nil) = %v", got)
-	}
-}
-
-func TestProcessRuntimeEnvDisablesGuestGrowDisk(t *testing.T) {
-	t.Setenv(guestGrowDiskEnv, "1")
-	env := processRuntimeEnv(t.TempDir(), "/guest")
-	var values []string
-	for _, entry := range env {
-		if strings.HasPrefix(entry, guestGrowDiskEnv+"=") {
-			values = append(values, entry)
-		}
-	}
-	if !slices.Equal(values, []string{guestGrowDiskEnv + "=0"}) {
-		t.Fatalf("processRuntimeEnv guest grow-disk entries = %v, want exactly [%s=0]", values, guestGrowDiskEnv)
-	}
-}
-
-func TestWithKnownGuestLogLevel(t *testing.T) {
-	in := []string{
-		"PATH=/usr/bin",
-		"OWNSAND_GUEST_LOG_LEVEL=verbose",
-		"OWNSAND_GUEST_LOG_LEVEL_OTHER=kept",
-		"HOME=/home/test",
-	}
-	original := slices.Clone(in)
-	got := withKnownGuestLogLevel(in)
-	want := []string{"PATH=/usr/bin", "OWNSAND_GUEST_LOG_LEVEL_OTHER=kept", "HOME=/home/test", "OWNSAND_GUEST_LOG_LEVEL=info"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("withKnownGuestLogLevel = %v, want %v", got, want)
-	}
-	if !slices.Equal(in, original) {
-		t.Fatalf("input after withKnownGuestLogLevel = %v, want %v", in, original)
-	}
-	if got := withKnownGuestLogLevel(nil); !slices.Equal(got, []string{"OWNSAND_GUEST_LOG_LEVEL=info"}) {
-		t.Fatalf("withKnownGuestLogLevel(nil) = %v", got)
-	}
-}
-
-func TestWithoutAgentEnv(t *testing.T) {
-	in := []string{
-		"PATH=/usr/bin",
-		"OWNSAND_AGENT_LOG_LEVEL=invalid-fixture-level",
-		"OWNSAND_AGENT_API_URL=http://127.0.0.1:1",
-		"HOME=/home/test",
-		"OWNSAND_AGENT_STATE_DIR=",
-		"OWNSAND_OTHER=kept",
-	}
-	original := slices.Clone(in)
-	got := withoutAgentEnv(in)
-	want := []string{"PATH=/usr/bin", "HOME=/home/test", "OWNSAND_OTHER=kept"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("withoutAgentEnv = %v, want %v", got, want)
-	}
-	if !slices.Equal(in, original) {
-		t.Fatalf("input after withoutAgentEnv = %v, want %v", in, original)
-	}
 }

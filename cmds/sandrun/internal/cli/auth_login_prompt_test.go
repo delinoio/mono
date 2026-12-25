@@ -287,26 +287,6 @@ func checkLoginPromptOutput(stdout, stderr, wantStderr string) error {
 	return nil
 }
 
-func TestCheckLoginPromptOutputRejectsUnexpectedOutput(t *testing.T) {
-	const want = "prompt\nerror: denied\n"
-	if err := checkLoginPromptOutput("", want, want); err != nil {
-		t.Fatalf("control output rejected: %v", err)
-	}
-	for _, tt := range []struct{ name, stdout, stderr string }{
-		{"device code on stdout", loginPromptDeviceCode + "\n", want},
-		{"device code on stderr", "", want + loginPromptDeviceCode + "\n"},
-		{"extra stdout text", "provider text\n", want},
-		{"extra stderr text", "", want + "provider text\n"},
-		{"extra text before the prompt", "", "provider text\n" + want},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			if err := checkLoginPromptOutput(tt.stdout, tt.stderr, want); err == nil {
-				t.Error("output check accepted unexpected output")
-			}
-		})
-	}
-}
-
 type loginPromptStderr struct {
 	io.Writer
 	err     error

@@ -54,6 +54,7 @@ type Workspace struct {
 	History    map[string]map[int64]*Stats
 	Services   map[string]*Service
 	Deliveries []Delivery
+	Alerts     []Alert `json:",omitempty"`
 	Active     map[string]bool
 	// Ends records the end of the bounded window that an active latch belongs
 	// to. Purge drops such a latch after the window leaves history retention.
@@ -78,7 +79,7 @@ func (cfg Config) Validate(workspace string) error {
 	seen := make(map[string]bool)
 	for _, r := range cfg.Rules {
 		if !name.MatchString(r.Name) || seen[r.Name] || r.Threshold <= 0 || math.IsNaN(r.Threshold) || math.IsInf(r.Threshold, 0) ||
-			!validTarget(workspace, r.Destination, r.MaxAttempts) {
+			!(r.recordOnly() || validTarget(workspace, r.Destination, r.MaxAttempts)) {
 			return errConfig
 		}
 		seen[r.Name] = true
@@ -150,7 +151,8 @@ func (s *State) Execute(workspace, action string, input json.RawMessage, now tim
 		return struct {
 			Config     Config
 			Deliveries []Delivery
-		}{w.Config, deliveries}, nil
+			Alerts     []Alert
+		}{w.Config, deliveries, append([]Alert{}, w.Alerts...)}, nil
 	case "status.get":
 		return s.workspace(workspace).status(now), nil
 	case "monitor.configure":
@@ -340,4 +342,5 @@ func (w *Workspace) purge(now time.Time) {
 		}
 	}
 	w.Deliveries = kept
+	w.purgeAlerts(cutoff)
 }

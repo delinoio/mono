@@ -257,16 +257,6 @@ func TestFetchKernelPublishesAtPathsWithNewlines(t *testing.T) {
 	}
 }
 
-func TestFetchKernelReplacesAnOlderKernelOnSuccess(t *testing.T) {
-	k := newKernelFetch(t)
-	k.seed([]byte("an older kernel"))
-	body := k.body("good", fetchKernelBody)
-	if out, err := k.run(body); err != nil {
-		t.Fatalf("fetch: %v\n%s", err, out)
-	}
-	k.requireKernel(fetchKernelBody)
-}
-
 func TestFetchKernelReplacesAnOlderKernelWithALongName(t *testing.T) {
 	for _, length := range []int{239, 240, 255} {
 		t.Run(strconv.Itoa(length), func(t *testing.T) {

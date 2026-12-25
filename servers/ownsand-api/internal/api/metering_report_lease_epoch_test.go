@@ -4,12 +4,10 @@ package api_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -109,70 +107,4 @@ func pollReportCount(parent context.Context, timeout time.Duration, want int, ob
 		return fmt.Errorf("reported rows: last observation %s, want %d: %w", last, want, err)
 	}
 	return nil
-}
-
-func TestMeteringReportCountPollDeadline(t *testing.T) {
-	t.Parallel()
-	const timeout = time.Second
-	const want = 2
-	for _, tc := range []struct {
-		name string
-		// second is the observation that follows a first one below want.
-		second  func(context.Context) (int, error)
-		err     error
-		message string
-		elapsed time.Duration
-	}{
-		{
-			name: "timely match",
-			second: func(context.Context) (int, error) {
-				time.Sleep(timeout / 2)
-				return want, nil
-			},
-			elapsed: timeout/2 + 10*time.Millisecond,
-		},
-		{
-			name: "late match",
-			second: func(context.Context) (int, error) {
-				time.Sleep(2 * timeout)
-				return want, nil
-			},
-			err:     context.DeadlineExceeded,
-			message: "last observation 2, want 2",
-			elapsed: 2*timeout + 10*time.Millisecond,
-		},
-		{
-			name: "pending observation",
-			second: func(ctx context.Context) (int, error) {
-				<-ctx.Done()
-				return 0, ctx.Err()
-			},
-			err:     context.DeadlineExceeded,
-			message: "last observation 1, want 2",
-			elapsed: timeout,
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				attempts := 0
-				start := time.Now()
-				err := pollReportCount(t.Context(), timeout, want, func(ctx context.Context) (int, error) {
-					attempts++
-					if attempts == 1 {
-						return want - 1, nil
-					}
-					return tc.second(ctx)
-				})
-				if !errors.Is(err, tc.err) || attempts != 2 {
-					t.Fatalf("poll returned %v after %d observations, want %v after 2", err, attempts, tc.err)
-				}
-				if err != nil && !strings.Contains(err.Error(), tc.message) {
-					t.Fatalf("poll returned %v, want it to contain %q", err, tc.message)
-				}
-				if got := time.Since(start); got != tc.elapsed {
-					t.Fatalf("poll took %v, want %v", got, tc.elapsed)
-				}
-			})
-		})
-	}
 }

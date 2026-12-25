@@ -1,0 +1,15 @@
+{
+  "account_id": "9035f53656c247e895c5a6939ae8a0e0",
+  "alert_correlation_id": "000eaa907ed24e78946d3a93adb2ae57",
+  "alert_event": "ALERT_STATE_EVENT_START",
+  "alert_type": "health_check_status_notification",
+  "data": {
+    "name": "string",
+    "status": "string"
+  },
+  "name": "Example Cloudflare Notification",
+  "policy_id": "749b911ea5d04344a58e45edd099b328",
+  "policy_name": "Example Cloudflare Notification",
+  "text": "The description of my Cloudflare notification.",
+  "ts": 1136214245
+}

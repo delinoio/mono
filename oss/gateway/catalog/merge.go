@@ -80,52 +80,53 @@ var precedence = []Source{Manual, Provider, ModelsDev}
 // The rates of one source belong together: its cache rates and tiers describe
 // its own input rate. Do not combine them with an input rate from a higher
 // source. Otherwise a contract or zero rate that an operator supplied would
-// gain cache charges from the list price. For the same reason a known output
-// rate from a higher source also replaces the output rates of the tiers.
+// gain cache charges from the list price. See Rates.cover for the tiers.
 func (m Model) resolve(layers map[Source]Layer) Model {
 	next := m
 	next.Update, next.Fields, next.Hidden = Update{ID: m.ID}, map[string]Origin{}, nil
 	if id, ok := m.Fields["ID"]; ok {
 		next.Fields["ID"] = id
 	}
-	replaced := func(name string, by Source) bool {
-		origin, known := next.Fields[name]
-		return known && origin.Source != by
-	}
+	hidden := map[Source]bool{}
+	above := map[Source]Rates{}
 	for _, source := range precedence {
-		l, ok := layers[source]
-		if !ok {
-			continue
-		}
-		hidden := false
-		inputReplaced, outputReplaced := replaced("InputUSD", source), replaced("OutputUSD", source)
+		l := layers[source]
+		above[source] = next.Rates()
 		for _, f := range fields {
-			if !f.present(l.Update) {
+			if f.name == "Tiers" || !f.present(l.Update) {
 				continue
 			}
-			value := l.Update
-			switch f.name {
-			case "CachedUSD", "CacheWriteUSD":
-				if inputReplaced {
-					hidden = true
-					continue
-				}
-			case "Tiers":
-				value.Tiers = keepTiers(value.Tiers, !inputReplaced, !outputReplaced)
-				hidden = hidden || !slices.Equal(value.Tiers, l.Tiers)
+			_, replaced := next.Fields[f.name]
+			if f.name == "CachedUSD" || f.name == "CacheWriteUSD" {
+				replaced = replaced || above[source].InputUSD != ""
 			}
-			if replaced(f.name, source) {
-				hidden = true
-			} else if f.present(value) {
-				f.copy(&next.Update, value)
-				next.Fields[f.name] = Origin{source, l.At[f.name]}
+			if replaced {
+				hidden[source] = true
+				continue
 			}
+			f.copy(&next.Update, l.Update)
+			next.Fields[f.name] = Origin{source, l.At[f.name]}
 		}
-		// Keep the replaced facts so that model.set can clear the value above
-		// them without waiting for the next synchronization. The shared
-		// reference retains the facts of models.dev.
-		if hidden && source != ModelsDev {
-			next.hide(source, l)
+	}
+	ordinary := next.Rates()
+	for _, source := range precedence {
+		l := layers[source]
+		tiers := above[source].cover(l.Tiers, ordinary)
+		_, replaced := next.Fields["Tiers"]
+		if replaced && len(l.Tiers) > 0 || !slices.Equal(tiers, l.Tiers) {
+			hidden[source] = true
+		}
+		if !replaced && len(tiers) > 0 {
+			next.Tiers = tiers
+			next.Fields["Tiers"] = Origin{source, l.At["Tiers"]}
+		}
+	}
+	// Keep the replaced facts so that model.set can clear the value above
+	// them without waiting for the next synchronization. The shared reference
+	// retains the facts of models.dev.
+	for source := range hidden {
+		if source != ModelsDev {
+			next.hide(source, layers[source])
 		}
 	}
 	return next
@@ -151,18 +152,44 @@ func (m *Model) record(previous Rates, now time.Time) {
 	}
 }
 
-func keepTiers(tiers []metering.PriceTier, input, output bool) []metering.PriceTier {
+// cover returns the tiers of a lower source under the ordinary rates that a
+// higher source or a route supplies. A higher rate also replaces the rates of
+// the same kind in the tiers. A higher input rate replaces the complete input
+// side, for the reason that resolve describes.
+//
+// Only the highest tier that a request exceeds applies. A tier that loses all
+// of its rates therefore still ends the tier below it. Such a tier restates the
+// ordinary rates of the combined price.
+func (higher Rates) cover(tiers []metering.PriceTier, ordinary Rates) []metering.PriceTier {
 	var out []metering.PriceTier
 	for _, t := range tiers {
-		if !input {
+		if higher.InputUSD != "" {
 			t.InputUSD, t.CachedUSD, t.CacheWriteUSD = "", "", ""
+		} else {
+			// A tier without an input rate or this cache rate already keeps the
+			// ordinary cache rate.
+			if t.InputUSD+t.CachedUSD != "" {
+				t.CachedUSD = cmp.Or(higher.CachedUSD, t.CachedUSD)
+			}
+			if t.InputUSD+t.CacheWriteUSD != "" {
+				t.CacheWriteUSD = cmp.Or(higher.CacheWriteUSD, t.CacheWriteUSD)
+			}
 		}
-		if !output {
+		if higher.OutputUSD != "" {
 			t.OutputUSD = ""
 		}
-		if t.InputUSD+t.OutputUSD+t.CachedUSD+t.CacheWriteUSD != "" {
-			out = append(out, t)
+		if t == (metering.PriceTier{AboveInput: t.AboveInput}) {
+			if len(out) == 0 {
+				continue
+			}
+			t.InputUSD, t.CachedUSD, t.CacheWriteUSD = ordinary.InputUSD, ordinary.CachedUSD, ordinary.CacheWriteUSD
+			if t.InputUSD+t.CachedUSD+t.CacheWriteUSD == "" {
+				// Restate the output rate only when no input rate is known,
+				// because it also replaces a separate reasoning rate.
+				t.OutputUSD = ordinary.OutputUSD
+			}
 		}
+		out = append(out, t)
 	}
 	return out
 }
@@ -191,20 +218,15 @@ func (r Rates) Fill(p metering.Price) metering.Price {
 	if p.Free {
 		return p
 	}
-	if len(p.Tiers) == 0 {
-		p.Tiers = keepTiers(r.Tiers, p.InputUSD == "", p.OutputUSD == "")
-		for i := range p.Tiers {
-			if t := &p.Tiers[i]; t.InputUSD != "" {
-				t.CachedUSD = cmp.Or(p.CachedUSD, t.CachedUSD)
-				t.CacheWriteUSD = cmp.Or(p.CacheWriteUSD, t.CacheWriteUSD)
-			}
-		}
-	}
+	higher := Rates{InputUSD: p.InputUSD, OutputUSD: p.OutputUSD, CachedUSD: p.CachedUSD, CacheWriteUSD: p.CacheWriteUSD}
 	if p.InputUSD == "" {
 		p.InputUSD = r.InputUSD
 		p.CachedUSD = cmp.Or(p.CachedUSD, r.CachedUSD)
 		p.CacheWriteUSD = cmp.Or(p.CacheWriteUSD, r.CacheWriteUSD)
 	}
 	p.OutputUSD = cmp.Or(p.OutputUSD, r.OutputUSD)
+	if len(p.Tiers) == 0 {
+		p.Tiers = higher.cover(r.Tiers, Rates{InputUSD: p.InputUSD, OutputUSD: p.OutputUSD, CachedUSD: p.CachedUSD, CacheWriteUSD: p.CacheWriteUSD})
+	}
 	return p
 }

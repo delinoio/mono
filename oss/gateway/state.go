@@ -46,6 +46,10 @@ type gateway struct {
 	modelsDev                                      string
 	client                                         *http.Client
 	requestTTL, auditTTL, usageTTL, idempotencyTTL time.Duration
+
+	// approved is the provider approval policy of a managed installation. It is
+	// nil for a standalone installation.
+	approved func(string) bool
 }
 
 type state struct {

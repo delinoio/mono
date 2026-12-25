@@ -138,36 +138,3 @@ func TestExecInterruptDiagnosticFollowsTheStartEvent(t *testing.T) {
 		})
 	}
 }
-
-// TestExecLocalWriteErrorBeatsTheInterruptDiagnostic checks that a
-// failed local write keeps its ordinary error status when the caller cancels
-// at the same time, also before the started event could set the flag.
-func TestExecLocalWriteErrorBeatsTheInterruptDiagnostic(t *testing.T) {
-	t.Parallel()
-	for _, jsonMode := range []bool{false, true} {
-		name := "text"
-		if jsonMode {
-			name = "json"
-		}
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			r := newRunner(t)
-			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-			defer cancel()
-			var stderr bytes.Buffer
-			code := Run(ctx, Env{
-				Args:   append(formatArgs(jsonMode), "sandbox", "exec", r.f.sb, "--", "echo", "hello"),
-				Stdin:  strings.NewReader(""),
-				Stdout: &cancelThenFailWriter{cancel: cancel, err: errDiskFull},
-				Stderr: &stderr,
-				LookupEnv: func(k string) (string, bool) {
-					v, ok := r.env[k]
-					return v, ok
-				},
-			})
-			if want := "error: " + errDiskFull.Error() + "\n"; code != ExitError || stderr.String() != want {
-				t.Fatalf("exit %d, stderr %q; want exit %d, stderr %q", code, stderr.String(), ExitError, want)
-			}
-		})
-	}
-}

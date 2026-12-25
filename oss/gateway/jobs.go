@@ -107,6 +107,7 @@ func (g *gateway) sweep(s *state, now time.Time) error {
 	}
 	s.Keys.PurgeBefore(before, protected)
 	s.Routing.Prune(before)
+	s.Routing.PruneSessions(now)
 	s.Identity.Purge(now)
 	s.Privacy.Purge(now)
 	s.Resources.Purge(now)

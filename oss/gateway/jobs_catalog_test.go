@@ -452,7 +452,7 @@ func TestManagedInstallationHasReference(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer g.db.Close()
-	m := Managed{g, func(string) bool { return false }}
+	m := Managed{g}
 	if err := m.UseModelsDev("off"); err != nil || g.modelsDev != "" || m.UseModelsDev("http://example.org") == nil {
 		t.Fatal("unexpected source", g.modelsDev, err)
 	}
@@ -475,7 +475,7 @@ func TestManagedInstallationHasReference(t *testing.T) {
 		t.Error(err)
 	}
 	for _, action := range []string{"model.review", "model.resolve"} {
-		if !(externalCaller{"subject", m.approved}).permits(action, "w", []byte("{}")) {
+		if !(externalCaller{subject: "subject"}).permits(action, "w", []byte("{}")) {
 			t.Error("a hosted workspace cannot use", action)
 		}
 	}

@@ -232,7 +232,7 @@ func (g *gateway) execute(ctx context.Context, req *connect.Request[v1.ExecuteRe
 		}
 		if scope != publicAction {
 			if caller != nil {
-				entry.Actor, rejected = s.Identity.ExternalActor(caller.subject, action == "identity.list", now)
+				entry.Actor, rejected = caller.actor(s, action, raw, now)
 			} else {
 				entry.Actor, rejected = managementActor(s, req.Header(), now)
 			}

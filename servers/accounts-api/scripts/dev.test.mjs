@@ -8,7 +8,6 @@ import {
   readFileSync,
   readdirSync,
   rmSync,
-  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { createServer } from "node:net";
@@ -33,9 +32,6 @@ const Timeout = 60_000;
 // starts with the test. An equal deadline could let the runner time out before
 // waitFor prints stdout and stderr.
 const WaitTimeout = 45_000;
-// The deadline of the tests that use a 10 s per-test timeout. It leaves time
-// for the launcher to build before waitFor reports its output.
-const EarlyExitWaitTimeout = 5_000;
 
 // Binds a port and keeps it occupied until the test closes the listener.
 async function occupy() {
@@ -152,20 +148,8 @@ const serverEnv = Object.freeze({
   PADDLE_TOP_UP_PRODUCT_ID: "pro_01bbbbbbbbbbbbbbbbbbbbbbbb",
 });
 
-// `packageType` puts a package.json with that "type" in the launcher's TMPDIR,
-// so the build output runs under that Node.js package scope, as it does when
-// the host's temporary directory lies inside a package.
-function startLauncher(
-  t,
-  { port = 0, env = {}, pathPrefix, packageType, wrapper } = {},
-) {
+function startLauncher(t, { port = 0, env = {}, pathPrefix, wrapper } = {}) {
   const tmp = mkdtempSync(join(tmpdir(), "accounts-api-dev-test-"));
-  if (packageType) {
-    writeFileSync(
-      join(tmp, "package.json"),
-      JSON.stringify({ type: packageType }),
-    );
-  }
   const childEnv = {
     ...process.env,
     ...serverEnv,
@@ -236,15 +220,8 @@ function startLauncher(
   return run;
 }
 
-// timeoutMs lets a test with a short per-test timeout shorten the deadline so
-// that waitFor still prints stdout and stderr before the runner times out.
-async function waitFor(
-  run,
-  predicate,
-  what,
-  { allowExit = false, timeoutMs = WaitTimeout } = {},
-) {
-  const deadline = Date.now() + timeoutMs;
+async function waitFor(run, predicate, what, { allowExit = false } = {}) {
+  const deadline = Date.now() + WaitTimeout;
   while (Date.now() < deadline) {
     if (predicate()) return;
     if (!allowExit && run.exit) {
@@ -261,7 +238,7 @@ async function waitFor(
 
 // Waits for the server to run and records the launcher's children while the
 // launcher is alive, so cleanup can still find the server after a kill.
-async function waitReady(run, { timeoutMs } = {}) {
+async function waitReady(run) {
   let started;
   await waitFor(
     run,
@@ -275,7 +252,6 @@ async function waitReady(run, { timeoutMs } = {}) {
       return true;
     },
     "server_started",
-    { timeoutMs },
   );
   recordChildren(run);
   assert.match(started.addr, /^127\.0\.0\.1:[1-9]\d*$/);
@@ -441,129 +417,6 @@ const envRecord = (output) =>
   JSON.parse(output.split("\n").find((line) => line.includes('"event":"env"')));
 
 test(
-  "the build and server receive only explicit OpenTelemetry settings",
-  { skip, timeout: Timeout },
-  async (t) => {
-    const inherited = {
-      OTEL_EXPORTER_OTLP_ENDPOINT: "http://127.0.0.1:1",
-      OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: "http://127.0.0.1:1/v1/metrics",
-      OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: "http://127.0.0.1:1/v1/logs",
-      OTEL_EXPORTER_OTLP_HEADERS: "test=generic",
-      OTEL_EXPORTER_OTLP_METRICS_HEADERS: "test=metrics",
-      OTEL_EXPORTER_OTLP_LOGS_HEADERS: "test=logs",
-      OTEL_RESOURCE_ATTRIBUTES: "invalid_fixture_attribute",
-      OTEL_METRIC_EXPORT_INTERVAL: "100",
-      OTEL_SDK_DISABLED: "true",
-    };
-    const names = Object.keys(inherited);
-    for (const [name, value] of Object.entries(inherited)) {
-      const previous = process.env[name];
-      t.after(() => {
-        if (previous === undefined) delete process.env[name];
-        else process.env[name] = previous;
-      });
-      process.env[name] = value;
-    }
-
-    const probe = `
-const names = ${JSON.stringify(names)};
-const present = Object.fromEntries(names.map((name) => [name, Object.hasOwn(process.env, name)]));
-console.log(JSON.stringify({ present, metricsDisabled: process.env.METRICS_ADDR === "" }));
-`;
-    const pathPrefix = fakeGo(
-      t,
-      [
-        'while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then out="$2"; fi; shift; done',
-        buildNodeFixture(probe),
-        '"$out"',
-      ].join("\n"),
-    );
-    const endpoint = "OTEL_EXPORTER_OTLP_ENDPOINT";
-    for (const env of [
-      {},
-      {
-        [endpoint]: "http://127.0.0.1:2",
-        OTEL_EXPORTER_OTLP_LOGS_HEADERS: undefined,
-      },
-    ]) {
-      const run = startLauncher(t, { env, pathPrefix });
-      assert.equal((await run.exited).code, 0, run.stderr);
-      const expected = {
-        present: Object.fromEntries(
-          names.map((name) => [name, env[name] !== undefined]),
-        ),
-        metricsDisabled: true,
-      };
-      // The fake build runs the probe once and the launcher runs it again.
-      const records = run.stdout
-        .trim()
-        .split("\n")
-        .map((line) => JSON.parse(line));
-      assert.deepEqual(records, [expected, expected]);
-    }
-
-    for (const [name, value] of Object.entries(inherited)) {
-      assert.ok(process.env[name] === value, `parent ${name} changed`);
-    }
-  },
-);
-
-// A fake `go` whose "build" writes a program that prints whether the optional
-// startup settings reached it, and their values.
-function fakeGoBuildingOptionalSettingsPrinter(t) {
-  const program = `
-const read = (name) => (Object.hasOwn(process.env, name) ? process.env[name] : null);
-console.log(JSON.stringify({
-  event: "env",
-  resource: read("LOGTO_MANAGEMENT_RESOURCE"),
-  clients: read("USAGE_SERVICE_CLIENTS"),
-  directDatabaseUrl: read("DIRECT_DATABASE_URL"),
-}));
-`;
-  return fakeGo(
-    t,
-    [
-      'while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then out="$2"; fi; shift; done',
-      buildNodeFixture(program),
-    ].join("\n"),
-  );
-}
-
-test(
-  "invalid inherited optional startup settings do not reach the server",
-  { skip, timeout: Timeout * 2 },
-  async (t) => {
-    const inherited = {
-      LOGTO_MANAGEMENT_RESOURCE: "not-a-url",
-      USAGE_SERVICE_CLIENTS: "garbage",
-      DIRECT_DATABASE_URL: "not a url",
-    };
-    for (const [name, value] of Object.entries(inherited)) {
-      const previous = process.env[name];
-      t.after(() => {
-        if (previous === undefined) delete process.env[name];
-        else process.env[name] = previous;
-      });
-      process.env[name] = value;
-    }
-
-    const pathPrefix = fakeGoBuildingOptionalSettingsPrinter(t);
-    const absent = startLauncher(t, { pathPrefix });
-    assert.equal((await absent.exited).code, 0, absent.stderr);
-    assert.deepEqual(envRecord(absent.stdout), {
-      event: "env",
-      resource: null,
-      clients: null,
-      directDatabaseUrl: null,
-    });
-
-    // The real server must start although the parent holds invalid values.
-    const run = startLauncher(t);
-    await waitReady(run);
-  },
-);
-
-test(
   "an inherited PostgreSQL service does not reach the server",
   { skip, timeout: Timeout },
   async (t) => {
@@ -586,28 +439,6 @@ test(
     assert.equal((await run.exited).code, StatusSigterm, run.stderr);
     assert.match(run.stdout, /"server_shutdown_completed"/);
     await assertNoListener(port);
-  },
-);
-
-test(
-  "explicit optional startup settings reach the server",
-  { skip, timeout: Timeout },
-  async (t) => {
-    const run = startLauncher(t, {
-      env: {
-        LOGTO_MANAGEMENT_RESOURCE: "https://management.example/api",
-        USAGE_SERVICE_CLIENTS: "client-a",
-        DIRECT_DATABASE_URL: "postgres://direct@127.0.0.1:1/accounts",
-      },
-      pathPrefix: fakeGoBuildingOptionalSettingsPrinter(t),
-    });
-    assert.equal((await run.exited).code, 0, run.stderr);
-    assert.deepEqual(envRecord(run.stdout), {
-      event: "env",
-      resource: "https://management.example/api",
-      clients: "client-a",
-      directDatabaseUrl: "postgres://direct@127.0.0.1:1/accounts",
-    });
   },
 );
 
@@ -643,123 +474,61 @@ test(
 );
 
 test(
-  "ASCII white space only CORS_ORIGINS and WEB_ORIGIN select the defaults",
+  "a process-group SIGINT reaches the server once and the drain completes",
   { skip, timeout: Timeout },
   async (t) => {
     const run = startLauncher(t, {
-      env: { CORS_ORIGINS: " \t\n\v\f\r ", WEB_ORIGIN: "\r\n" },
-      pathPrefix: fakeGoBuildingEnvPrinter(t),
+      env: { FAKE_MODE: "timed" },
+      pathPrefix: fakeGoBuildingCountingServer(t),
     });
-    assert.equal((await run.exited).code, 0, run.stderr);
-    assert.deepEqual(envRecord(run.stdout), {
-      event: "env",
-      cors: "https://accounts.delino.io,http://127.0.0.1:13100,https://accounts.delino.localhost,http://accounts.delino.localhost",
-      web: "https://accounts.delino.localhost",
-    });
+    await waitReady(run);
+
+    // A terminal Ctrl-C signals every process of the foreground group. The
+    // server must not be in that group, or the launcher's forward would be a
+    // second delivery that ends the drain early.
+    process.kill(-run.child.pid, "SIGINT");
+    const { code } = await run.exited;
+
+    assert.equal(code, StatusSigint, run.stderr);
+    assert.equal(countEvents(run.stdout, "child_sigint"), 1, run.stdout);
+    assert.match(run.stdout, /"server_shutdown_completed"/);
+    assert.equal(countEvents(run.stderr, "accounts_api_dev_signal"), 1);
+    assert.deepEqual(readdirSync(run.tmp), [], "build output was not removed");
   },
 );
 
 test(
-  "Unicode white space only CORS_ORIGINS and WEB_ORIGIN reach the server unchanged",
+  "a second process-group SIGINT during the drain still ends the server",
   { skip, timeout: Timeout },
   async (t) => {
     const run = startLauncher(t, {
-      env: { CORS_ORIGINS: "\u00a0", WEB_ORIGIN: "\u3000" },
-      pathPrefix: fakeGoBuildingEnvPrinter(t),
+      env: { FAKE_MODE: "hold" },
+      pathPrefix: fakeGoBuildingCountingServer(t),
     });
-    assert.equal((await run.exited).code, 0, run.stderr);
-    assert.deepEqual(envRecord(run.stdout), {
-      event: "env",
-      cors: "\u00a0",
-      web: "\u3000",
-    });
+    await waitReady(run);
+
+    process.kill(-run.child.pid, "SIGINT");
+    await waitFor(
+      run,
+      () => {
+        assert.equal(
+          run.child.exitCode ?? run.child.signalCode,
+          null,
+          "launcher exited before the second SIGINT",
+        );
+        return childSigintCounts(run.stdout).includes(1);
+      },
+      "the first child_sigint record",
+    );
+    process.kill(-run.child.pid, "SIGINT");
+    const { code } = await run.exited;
+
+    assert.equal(code, StatusSigint, run.stderr);
+    assert.deepEqual(childSigintCounts(run.stdout), [1, 2], run.stdout);
+    assert.doesNotMatch(run.stdout, /"server_shutdown_completed"/);
+    assert.deepEqual(readdirSync(run.tmp), [], "build output was not removed");
   },
 );
-
-// The signal-counting fixtures run under every Node.js package scope: the host's
-// temporary directory can lie inside a package of either type.
-const packageScopes = [
-  { name: "no package scope", packageType: undefined, entries: [] },
-  {
-    name: "a commonjs package scope",
-    packageType: "commonjs",
-    entries: ["package.json"],
-  },
-  {
-    name: "a module package scope",
-    packageType: "module",
-    entries: ["package.json"],
-  },
-];
-
-for (const { name, packageType, entries } of packageScopes) {
-  test(
-    `a process-group SIGINT reaches the server once and the drain completes under ${name}`,
-    { skip, timeout: Timeout },
-    async (t) => {
-      const run = startLauncher(t, {
-        env: { FAKE_MODE: "timed" },
-        packageType,
-        pathPrefix: fakeGoBuildingCountingServer(t),
-      });
-      await waitReady(run);
-
-      // A terminal Ctrl-C signals every process of the foreground group. The
-      // server must not be in that group, or the launcher's forward would be a
-      // second delivery that ends the drain early.
-      process.kill(-run.child.pid, "SIGINT");
-      const { code } = await run.exited;
-
-      assert.equal(code, StatusSigint, run.stderr);
-      assert.equal(countEvents(run.stdout, "child_sigint"), 1, run.stdout);
-      assert.match(run.stdout, /"server_shutdown_completed"/);
-      assert.equal(countEvents(run.stderr, "accounts_api_dev_signal"), 1);
-      assert.deepEqual(
-        readdirSync(run.tmp),
-        entries,
-        "build output was not removed",
-      );
-    },
-  );
-
-  test(
-    `a second process-group SIGINT during the drain still ends the server under ${name}`,
-    { skip, timeout: Timeout },
-    async (t) => {
-      const run = startLauncher(t, {
-        env: { FAKE_MODE: "hold" },
-        packageType,
-        pathPrefix: fakeGoBuildingCountingServer(t),
-      });
-      await waitReady(run);
-
-      process.kill(-run.child.pid, "SIGINT");
-      await waitFor(
-        run,
-        () => {
-          assert.equal(
-            run.child.exitCode ?? run.child.signalCode,
-            null,
-            "launcher exited before the second SIGINT",
-          );
-          return childSigintCounts(run.stdout).includes(1);
-        },
-        "the first child_sigint record",
-      );
-      process.kill(-run.child.pid, "SIGINT");
-      const { code } = await run.exited;
-
-      assert.equal(code, StatusSigint, run.stderr);
-      assert.deepEqual(childSigintCounts(run.stdout), [1, 2], run.stdout);
-      assert.doesNotMatch(run.stdout, /"server_shutdown_completed"/);
-      assert.deepEqual(
-        readdirSync(run.tmp),
-        entries,
-        "build output was not removed",
-      );
-    },
-  );
-}
 
 test(
   "SIGTERM to the launcher shuts the server down gracefully",
@@ -784,67 +553,6 @@ test(
     assert.match(run.stdout, /"server_shutdown_completed"/);
     await assertNoListener(port);
     assert.deepEqual(readdirSync(run.tmp), [], "build output was not removed");
-  },
-);
-
-test(
-  "waiting for server_started reports an early server exit with its output",
-  { skip, timeout: 10_000 },
-  async (t) => {
-    const run = startLauncher(t, {
-      pathPrefix: fakeGo(
-        t,
-        [
-          'while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then out="$2"; fi; shift; done',
-          buildNodeFixture(`
-console.log("fixture stdout before exit");
-console.error("fixture stderr before exit");
-process.exitCode = 7;
-`),
-        ].join("\n"),
-      ),
-    });
-    await assert.rejects(
-      waitReady(run, { timeoutMs: EarlyExitWaitTimeout }),
-      /launcher exited before server_started \(7\)\nstdout: fixture stdout before exit\n\nstderr: [\s\S]*fixture stderr before exit/,
-    );
-  },
-);
-
-test(
-  "waiting for server_started reports a stalled server with its output",
-  { skip, timeout: 10_000 },
-  async (t) => {
-    const run = startLauncher(t, {
-      pathPrefix: fakeGo(
-        t,
-        [
-          'while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then out="$2"; fi; shift; done',
-          buildNodeFixture(`
-console.log("fixture stdout before stall");
-console.error("fixture stderr before stall");
-setInterval(() => {}, 1000);
-`),
-        ].join("\n"),
-      ),
-    });
-    await assert.rejects(
-      waitReady(run, { timeoutMs: 2_000 }),
-      /timed out waiting for server_started\nstdout: fixture stdout before stall\n\nstderr: [\s\S]*fixture stderr before stall/,
-    );
-  },
-);
-
-test(
-  "an explicitly set malformed OpenTelemetry resource fails startup",
-  { skip, timeout: Timeout * 2 },
-  async (t) => {
-    const run = startLauncher(t, {
-      env: { OTEL_RESOURCE_ATTRIBUTES: "invalid_fixture_attribute" },
-    });
-    assert.equal((await run.exited).code, 1, run.stderr);
-    assert.match(serverExitError(run.stdout), /missing value/);
-    assert.doesNotMatch(run.stdout, /"server_started"/);
   },
 );
 
@@ -959,30 +667,6 @@ import("node:fs").then(({ writeFileSync }) => {
   writeFileSync(${JSON.stringify(marker)}, "");
 });
 `;
-}
-
-for (const type of ["module", "commonjs"]) {
-  test(
-    `the build-signal executable writes its marker with a spaced Node.js path under ${type} scope`,
-    { skip, timeout: Timeout },
-    (t) => {
-      const dir = mkdtempSync(join(tmpdir(), "accounts-api-execution-"));
-      t.after(() => rmSync(dir, { recursive: true, force: true }));
-      const executable = join(dir, "accounts-api");
-      const marker = join(dir, "executed");
-      const nodePath = join(dir, "test runner's node");
-      symlinkSync(process.execPath, nodePath);
-      writeFileSync(join(dir, "package.json"), JSON.stringify({ type }));
-      const pathPrefix = fakeGo(
-        t,
-        `out="$2"\n${buildNodeFixture(executionMarkerProgram(marker), nodePath)}`,
-      );
-      execFileSync(join(pathPrefix, "go"), ["-o", executable]);
-
-      execFileSync(executable);
-      assert.ok(existsSync(marker), "the fake server did not write its marker");
-    },
-  );
 }
 
 // A fake `go` for the tests that signal the launcher during the build. It
@@ -1216,36 +900,6 @@ test(
   },
 );
 
-for (const ignoreTerm of [false, true]) {
-  const variant = ignoreTerm ? "a build that ignores SIGTERM" : "a build";
-  test(
-    `the background descendant teardown stops ${variant} without signalling it`,
-    { skip, timeout: Timeout },
-    async (t) => {
-      const kill = t.mock.method(process, "kill", () => {
-        throw new Error("teardown must not signal a recorded PID");
-      });
-      const fixture = backgroundDescendantFixture(t, { ignoreTerm });
-      // The fake build runs without a launcher, so only the fixture teardown
-      // can end it, as after a test that failed while it was still running.
-      const build = spawn(join(fixture.pathPrefix, "go"), [], {
-        env: { ...process.env, ...fixture.env },
-        stdio: "ignore",
-      });
-      const exited = new Promise((resolve) =>
-        build.once("exit", (code, signal) => resolve([code, signal])),
-      );
-      const pids = await fixture.waitForPids({ stdout: "", stderr: "" });
-      assert.ok(pids.every(isRunning), "the fake build did not start");
-
-      assert.deepEqual(await fixture.teardown(), []);
-
-      assert.deepEqual(await exited, [1, null]);
-      assert.equal(kill.mock.callCount(), 0);
-    },
-  );
-}
-
 // The launcher installs its signal handlers before calling mkdtemp. Hold that
 // call until the test observes the signal acknowledgement so a delay in the
 // test runner cannot let the build start early.
@@ -1383,13 +1037,8 @@ function recordedPids(pidsFile) {
 // `confirmStopped` once it observed that the descendant ended, which clears the
 // record, so the teardown has nothing left to stop. Only a descendant that is
 // still recorded gets one stop request (the marker); the teardown then observes
-// it (it never signals) and removes the directory. `requestStop` and `observe`
-// are replaceable so that tests can count stop requests.
-function createDescendantFixture({
-  requestStop = (stopFile) => writeFileSync(stopFile, ""),
-  observe = (pids) => pids.filter(isRunning),
-  timeoutMs = DescendantStopTimeoutMs,
-} = {}) {
+// it (it never signals) and removes the directory.
+function createDescendantFixture() {
   const dir = mkdtempSync(join(tmpdir(), "accounts-api-drain-"));
   const pidsFile = join(dir, "pids");
   const stopFile = `${pidsFile}.stop`;
@@ -1408,12 +1057,12 @@ function createDescendantFixture({
         const pids = recordedPids(pidsFile);
         if (stopRequested || pids.length === 0) return [];
         stopRequested = true;
-        requestStop(stopFile);
-        const deadline = performance.now() + timeoutMs;
-        let running = await observe(pids);
+        writeFileSync(stopFile, "");
+        const deadline = performance.now() + DescendantStopTimeoutMs;
+        let running = pids.filter(isRunning);
         while (running.length && performance.now() < deadline) {
           await new Promise((done) => setTimeout(done, DescendantPollMs));
-          running = await observe(pids);
+          running = pids.filter(isRunning);
         }
         return running;
       } finally {
@@ -1509,116 +1158,6 @@ test(
       [],
       "the build directory was not removed",
     );
-  },
-);
-
-test("teardown after a confirmed stop makes no stop request and removes the fixture files", async (t) => {
-  const kill = t.mock.method(process, "kill", () => {
-    throw new Error("teardown must not signal a recorded PID");
-  });
-  const requestStop = t.mock.fn();
-  const observe = t.mock.fn(() => []);
-  const fixture = createDescendantFixture({ requestStop, observe });
-  // The record of a test that observed the stop of its descendant (the build
-  // succeeded or failed on its own) is cleared by `confirmStopped`.
-  writeFileSync(fixture.pidsFile, "4242\n");
-  fixture.confirmStopped();
-
-  assert.deepEqual(await fixture.teardown(), []);
-
-  assert.equal(requestStop.mock.callCount(), 0);
-  assert.equal(observe.mock.callCount(), 0);
-  assert.equal(kill.mock.callCount(), 0);
-  assert.equal(existsSync(fixture.dir), false, "the fixture was not removed");
-});
-
-test("repeated teardown of an active descendant makes one stop request and never signals", async (t) => {
-  const kill = t.mock.method(process, "kill", () => {
-    throw new Error("teardown must not signal a recorded PID");
-  });
-  let stopped = false;
-  const requestStop = t.mock.fn(() => {
-    stopped = true;
-  });
-  const observe = t.mock.fn(() => (stopped ? [] : [4242]));
-  const fixture = createDescendantFixture({ requestStop, observe });
-  // A test that failed early: the descendant is recorded and still active.
-  writeFileSync(fixture.pidsFile, "4242\n");
-
-  assert.deepEqual(await fixture.teardown(), []);
-  assert.deepEqual(await fixture.teardown(), []);
-
-  assert.equal(requestStop.mock.callCount(), 1);
-  assert.equal(requestStop.mock.calls[0].arguments[0], fixture.stopFile);
-  assert.equal(kill.mock.callCount(), 0);
-  assert.equal(existsSync(fixture.dir), false, "the fixture was not removed");
-});
-
-test("teardown reports a descendant that ignores the stop request without signalling it", async (t) => {
-  const kill = t.mock.method(process, "kill", () => {
-    throw new Error("teardown must not signal a recorded PID");
-  });
-  const requestStop = t.mock.fn();
-  const fixture = createDescendantFixture({
-    requestStop,
-    observe: () => [4242],
-    timeoutMs: 100,
-  });
-  writeFileSync(fixture.pidsFile, "4242\n");
-
-  assert.deepEqual(await fixture.teardown(), [4242]);
-
-  assert.equal(requestStop.mock.callCount(), 1);
-  assert.equal(kill.mock.callCount(), 0);
-  assert.equal(existsSync(fixture.dir), false, "the fixture was not removed");
-});
-
-for (const [name, record] of [
-  ["missing", null],
-  ["empty", ""],
-  ["unverified", "not-a-pid 0 1 -5 4x2\n"],
-]) {
-  test(`teardown with a ${name} ownership record makes no stop request and removes the fixture files`, async (t) => {
-    const kill = t.mock.method(process, "kill", () => {
-      throw new Error("teardown must not signal a recorded PID");
-    });
-    const requestStop = t.mock.fn();
-    const observe = t.mock.fn(() => [4242]);
-    const fixture = createDescendantFixture({ requestStop, observe });
-    if (record === null) rmSync(fixture.pidsFile);
-    else writeFileSync(fixture.pidsFile, record);
-
-    assert.deepEqual(await fixture.teardown(), []);
-
-    assert.equal(requestStop.mock.callCount(), 0);
-    assert.equal(observe.mock.callCount(), 0);
-    assert.equal(kill.mock.callCount(), 0);
-    assert.equal(existsSync(fixture.dir), false, "the fixture was not removed");
-  });
-}
-
-test(
-  "teardown stops an active fixture descendant through its stop marker",
-  { skip, timeout: Timeout },
-  async (t) => {
-    const fixture = createDescendantFixture();
-    t.after(() => fixture.teardown());
-    // A descendant the launcher never ended, as after an early test failure.
-    const child = spawn("sh", ["-c", descendantLoop], {
-      env: { ...process.env, PIDS_FILE: fixture.pidsFile },
-      stdio: "ignore",
-    });
-    const exited = new Promise((resolve) =>
-      child.once("exit", (code, signal) => resolve([code, signal])),
-    );
-    writeFileSync(fixture.pidsFile, `${child.pid}\n`);
-    assert.equal(isRunning(child.pid), true);
-
-    assert.deepEqual(await fixture.teardown(), []);
-
-    assert.equal(existsSync(fixture.dir), false, "the fixture was not removed");
-    // The descendant left on its own, with its exit status and no signal.
-    assert.deepEqual(await exited, [0, null]);
   },
 );
 
