@@ -315,7 +315,7 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 	routes, choices, denied := s.planRoutes(ws, sp, a, access, q.Operation, func(r route) bool {
 		c, _, _, reason := assess(r)
 		// Another provider of the account can serve after a failure of the first.
-		return reason == "" && !excluded(skip, c) && s.Routing.Eligible(d.Request, c, permitted, now)
+		return reason == "" && !excluded(skip, c) && s.Routing.Refusal(d.Request, c, permitted, now) == nil
 	})
 	d.Choices = choices
 	var mock bool
@@ -344,6 +344,17 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 			continue
 		}
 		c.Cost, c.UnknownCost = quote.Expected, !quote.Known
+		// An alias can name an account directly and also through a pool. Only one
+		// of these routes takes part: the first one that can serve the request.
+		same := slices.IndexFunc(alias.Candidates, func(prior routing.Candidate) bool { return indexOfRoute(prior) == indexOfRoute(c) })
+		if same >= 0 {
+			denial := s.Routing.Refusal(d.Request, alias.Candidates[same], permitted, now)
+			if denial == nil {
+				continue
+			}
+			denied = append(denied, *denial)
+			alias.Candidates = slices.Delete(alias.Candidates, same, same+1)
+		}
 		prices[indexOfRoute(c)] = price
 		quotes[indexOfRoute(c)] = quote
 		alias.Candidates = append(alias.Candidates, c)

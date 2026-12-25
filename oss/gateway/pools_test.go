@@ -715,6 +715,32 @@ func TestPoolAndOrdinaryRoutesKeepTheirOrder(t *testing.T) {
 			t.Errorf("%v: %v, want %v", err, names(d), tc.want)
 		}
 	}
+	// A direct route that cannot serve the request leaves the account to the
+	// pool.
+	small := route{Provider: "plan", Key: "a", Model: "m", Context: 5}
+	plain := small // Its features are known and incomplete.
+	plain.Context, plain.Features = 0, []string{"reasoning"}
+	streaming := pooled
+	streaming.Features = []string{"streaming"}
+	for _, tc := range []struct {
+		routes []route
+		denied string
+	}{
+		{[]route{small, pooled}, "a:context_limit"},
+		{[]route{pooled, small}, "a:context_limit"},
+		{[]route{plain, streaming}, "a:unsupported:streaming"},
+	} {
+		p.alias(tc.routes...)
+		a, err := p.s.Keys.Authenticate(key, "", p.now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		q := native.Request{Model: "coding", Operation: chatOp, Stream: tc.routes[1].Features != nil, Body: []byte(`{"messages":[]}`), MaxTokens: 10}
+		d, err := plan(p.s, a, q, nil, "192.0.2.1", newID(), "", nil, p.now)
+		if err != nil || !slices.Equal(names(d), []string{"a2", "a"}) || strings.Join(reasons(d), " ") != tc.denied {
+			t.Errorf("%v: %v %v, want %s", err, names(d), reasons(d), tc.denied)
+		}
+	}
 	// Another member uses the ordinary route of the same alias.
 	p.alias(pooled, shared)
 	d, err := p.planToken(p.issue(p.alice, p.carol).Token, chatOp, nil)

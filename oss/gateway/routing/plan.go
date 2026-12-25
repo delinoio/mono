@@ -271,9 +271,14 @@ func (c Candidate) grantDenials(key, user string, p Policy) []string {
 	return reasons
 }
 
-// Eligible reports whether Plan would keep the candidate for the request.
-func (s *State) Eligible(req Request, c Candidate, p Policy, now time.Time) bool {
-	return len(s.reasons(req, c, p, now)) == 0
+// Refusal explains why Plan would not keep the candidate for the request. It is
+// nil for an eligible candidate.
+func (s *State) Refusal(req Request, c Candidate, p Policy, now time.Time) *Denial {
+	reasons := s.reasons(req, c, p, now)
+	if len(reasons) == 0 {
+		return nil
+	}
+	return &Denial{c.Provider, c.Key, c.Model, reasons, s.RetryAt(req, c, p, now), c.Pool}
 }
 
 func (s *State) reasons(req Request, c Candidate, p Policy, now time.Time) []string {
@@ -337,8 +342,8 @@ func (s *State) Plan(req Request, a Alias, policies []Policy, now time.Time) (Pl
 	type tier struct{ provider, key int }
 	weighted := map[tier]bool{}
 	for _, c := range a.Candidates {
-		if reasons := s.reasons(req, c, p, now); len(reasons) > 0 {
-			plan.Denied = append(plan.Denied, Denial{c.Provider, c.Key, c.Model, reasons, s.RetryAt(req, c, p, now), c.Pool})
+		if denial := s.Refusal(req, c, p, now); denial != nil {
+			plan.Denied = append(plan.Denied, *denial)
 			continue
 		}
 		if c.Weight > 0 {

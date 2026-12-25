@@ -337,16 +337,6 @@ func (s *state) planRoutes(ws string, sp *space, a alias, access keys.Access, op
 		}
 		slot++
 	}
-	if slot > 0 {
-		out = slices.DeleteFunc(slices.Clone(out), func(p planned) bool {
-			// An alias can also name an account of the pool directly. The first of
-			// the two routes serves the request.
-			first := slices.IndexFunc(out, func(q planned) bool {
-				return q.Provider == p.Provider && q.Key == p.Key && q.route.Model == p.route.Model && q.Version == p.Version
-			})
-			return out[first].Slot != p.Slot
-		})
-	}
 	return out, choices, denied
 }
 
