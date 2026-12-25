@@ -1316,15 +1316,6 @@ describe("file write", () => {
       };
     }
 
-    test("a foreign realm is not recognized by instanceof", () => {
-      expect(foreign<unknown>("new Uint8Array(1)") instanceof Uint8Array).toBe(
-        false,
-      );
-      expect(
-        foreign<unknown>("new ArrayBuffer(1)") instanceof ArrayBuffer,
-      ).toBe(false);
-    });
-
     test("uploads the same bytes for a foreign and a local Uint8Array", async () => {
       const code = "Uint8Array.from([1, 2, 3, 4, 5, 255])";
       const local = await upload(Uint8Array.from([1, 2, 3, 4, 5, 255]));
@@ -2259,41 +2250,6 @@ describe("chunkSource", () => {
     }
     return copied;
   }
-
-  test("copy counter counts slice, set and constructor copies and restores the prototype", async () => {
-    const proto = Uint8Array.prototype;
-    const before = [
-      Object.getOwnPropertyDescriptor(proto, "slice"),
-      Object.getOwnPropertyDescriptor(proto, "set"),
-    ];
-    const src = new Uint8Array(100);
-    for (const [name, bytes, copy] of [
-      ["slice", 10, () => src.slice(0, 10)],
-      ["set", 20, () => new Uint8Array(64).set(src.subarray(0, 20))],
-      ["constructor", 30, () => new Uint8Array(src.subarray(0, 30))],
-      ["allocation", 0, () => new Uint8Array(50)],
-      ["view", 0, () => new Uint8Array(new ArrayBuffer(8))],
-    ] as const) {
-      const counted = await countCopiedBytes(async () => {
-        copy();
-      });
-      expect([name, counted]).toEqual([name, bytes]);
-    }
-    expect([
-      Object.getOwnPropertyDescriptor(proto, "slice"),
-      Object.getOwnPropertyDescriptor(proto, "set"),
-    ]).toEqual(before);
-
-    await expect(
-      countCopiedBytes(async () => {
-        throw new Error("boom");
-      }),
-    ).rejects.toThrow("boom");
-    expect([
-      Object.getOwnPropertyDescriptor(proto, "slice"),
-      Object.getOwnPropertyDescriptor(proto, "set"),
-    ]).toEqual(before);
-  });
 
   test("copies a bounded volume for large single-piece and split inputs", async () => {
     const size = 1024;

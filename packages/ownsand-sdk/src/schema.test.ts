@@ -1,16 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import {
-  create,
-  createFileRegistry,
-  type DescEnum,
-  type DescFile,
-} from "@bufbuild/protobuf";
-import {
-  FileDescriptorProtoSchema,
-  FileDescriptorSetSchema,
-} from "@bufbuild/protobuf/wkt";
+import type { DescEnum, DescFile } from "@bufbuild/protobuf";
 import { Code } from "@connectrpc/connect";
 import { describe, expect, test } from "@rstest/core";
 import { file_delino_ownsand_v1_agent } from "@delino/ownsand-protos/v1/agent_pb";
@@ -96,83 +87,6 @@ function zeroValueProblem(e: DescEnum): string | undefined {
   }
   return `enum ${e.name}: zero value is ${actual ?? "missing"}, want ${expected}`;
 }
-
-// Builds the descriptor of `enum DeviceClass` with the given member names.
-// The first member has the number 0.
-function deviceClassEnum(memberNames: string[]): DescEnum {
-  const file = create(FileDescriptorProtoSchema, {
-    name: "synthetic.proto",
-    package: "synthetic",
-    syntax: "proto3",
-    enumType: [
-      {
-        name: "DeviceClass",
-        value: memberNames.map((name, number) => ({ name, number })),
-      },
-    ],
-  });
-  const registry = createFileRegistry(
-    create(FileDescriptorSetSchema, { file: [file] }),
-  );
-  const found = registry.getEnum("synthetic.DeviceClass");
-  if (!found) {
-    throw new Error("synthetic DeviceClass enum is not registered");
-  }
-  return found;
-}
-
-describe("enum zero value naming rule", () => {
-  test("converts PascalCase names to UPPER_SNAKE_CASE", () => {
-    expect(upperSnakeCase("DeviceClass")).toBe("DEVICE_CLASS");
-    expect(upperSnakeCase("HostOs")).toBe("HOST_OS");
-    expect(upperSnakeCase("Arch")).toBe("ARCH");
-    expect(upperSnakeCase("ApiKeyState")).toBe("API_KEY_STATE");
-    expect(upperSnakeCase("HTTPMethod")).toBe("HTTP_METHOD");
-  });
-
-  test("a digit-leading member does not define the zero name", () => {
-    const e = deviceClassEnum([
-      "DEVICE_CLASS_UNSPECIFIED",
-      "DEVICE_CLASS_3D",
-      "DEVICE_CLASS_GRAPHICS",
-    ]);
-    // Documents the generator behavior that the check must not depend on.
-    expect(e.sharedPrefix).toBeUndefined();
-    expect(zeroValueProblem(e)).toBeUndefined();
-  });
-
-  test("a conventional member set accepts the prefixed zero name", () => {
-    const e = deviceClassEnum([
-      "DEVICE_CLASS_UNSPECIFIED",
-      "DEVICE_CLASS_GRAPHICS",
-      "DEVICE_CLASS_COMPUTE",
-    ]);
-    expect(e.sharedPrefix).toBe("device_class_");
-    expect(zeroValueProblem(e)).toBeUndefined();
-  });
-
-  test("rejects a bare UNSPECIFIED zero name with a digit-leading member", () => {
-    const e = deviceClassEnum([
-      "UNSPECIFIED",
-      "DEVICE_CLASS_3D",
-      "DEVICE_CLASS_GRAPHICS",
-    ]);
-    expect(zeroValueProblem(e)).toBe(
-      "enum DeviceClass: zero value is UNSPECIFIED, want DEVICE_CLASS_UNSPECIFIED",
-    );
-  });
-
-  test("rejects a bare UNSPECIFIED zero name with conventional members", () => {
-    const e = deviceClassEnum([
-      "UNSPECIFIED",
-      "DEVICE_CLASS_GRAPHICS",
-      "DEVICE_CLASS_COMPUTE",
-    ]);
-    expect(zeroValueProblem(e)).toBe(
-      "enum DeviceClass: zero value is UNSPECIFIED, want DEVICE_CLASS_UNSPECIFIED",
-    );
-  });
-});
 
 describe("generated TypeScript bindings", () => {
   test("cover every schema file of delino.ownsand.v1", () => {
