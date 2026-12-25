@@ -97,11 +97,20 @@ function calls(api: ReturnType<typeof createFakeApi>, method: string) {
   return api.calls.filter((c) => c.method === method).map((c) => c.request);
 }
 
+// Releases of the gates that tests hold with holdAcceptance. The file-level
+// afterEach settles every gate that is still held, so a fake RPC that already
+// reached its gate does not stay pending when a test exits early.
+const heldGateReleases = new Set<() => void>();
+
+// Creates a gate that a fake RPC awaits. resolve is idempotent: a test can
+// release the gate at the moment that fixes its response order, and the
+// teardown releases it again without effect.
 function holdAcceptance() {
   let resolve!: () => void;
   const promise = new Promise<void>((release) => {
     resolve = release;
   });
+  heldGateReleases.add(resolve);
   return { promise, resolve };
 }
 
@@ -141,6 +150,8 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   rs.useRealTimers();
+  for (const release of heldGateReleases) release();
+  heldGateReleases.clear();
 });
 
 describe("sign-in", () => {
@@ -2044,13 +2055,8 @@ describe("members", () => {
       // Hold the account request that a refresh would send. The page must not
       // wait for it: the user cannot read the account any more, so the request
       // can only fail with the not-found notice.
-      let release!: () => void;
-      api.gates.set(
-        "GetBillingAccount",
-        new Promise<void>((resolve) => {
-          release = resolve;
-        }),
-      );
+      const held = holdAcceptance();
+      api.gates.set("GetBillingAccount", held.promise);
       try {
         await click(
           screen.getByRole("button", { name: "Leave billing account" }),
@@ -2062,7 +2068,7 @@ describe("members", () => {
         await settle(100);
         expect(calls(api, "RemoveMember")).toHaveLength(1);
         expect(window.location.pathname).toBe("/billing");
-        release();
+        held.resolve();
         await settle(100);
         expect(await screen.findByText("No billing accounts yet")).toBeTruthy();
         expect(
@@ -2388,13 +2394,8 @@ describe("invitation acceptance", () => {
       OUTSIDER_EMAIL,
     );
     // Hold the request of the earlier link so that it stays pending.
-    let release!: () => void;
-    api.gates.set(
-      `AcceptInvitation:${EARLIER_INVITATION_TOKEN}`,
-      new Promise<void>((resolve) => {
-        release = resolve;
-      }),
-    );
+    const held = holdAcceptance();
+    api.gates.set(`AcceptInvitation:${EARLIER_INVITATION_TOKEN}`, held.promise);
     renderApp(`/billing/invitations/accept#token=${EARLIER_INVITATION_TOKEN}`, {
       api,
     });
@@ -2426,7 +2427,7 @@ describe("invitation acceptance", () => {
     ]);
     expect(window.location.pathname).toBe(ACCOUNT_PATH);
     // The late result of the earlier request changes nothing on screen.
-    release();
+    held.resolve();
     await settle(60);
     expect(window.location.pathname).toBe(ACCOUNT_PATH);
     expect(calls(api, "AcceptInvitation")).toHaveLength(2);
@@ -2706,12 +2707,10 @@ describe("invitation acceptance", () => {
       api.userId = OUTSIDER;
       // Hold the request of the earlier link so that it settles after the
       // replacement link started its sign-in redirect.
-      let release!: () => void;
+      const held = holdAcceptance();
       api.gates.set(
         `AcceptInvitation:${EARLIER_INVITATION_TOKEN}`,
-        new Promise<void>((resolve) => {
-          release = resolve;
-        }),
+        held.promise,
       );
       const { signIns } = renderApp(
         `/billing/invitations/accept#token=${EARLIER_INVITATION_TOKEN}`,
@@ -2739,7 +2738,7 @@ describe("invitation acceptance", () => {
       expect(pendingInvitation.read()).toBe(INVITATION_TOKEN);
 
       // The earlier request settles during the sign-in redirect.
-      release();
+      held.resolve();
       await settle(60);
       const earlierAccount = api.accounts.get(earlierAccountId)!;
       expect(
