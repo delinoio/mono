@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>{{if .Title}}{{.Title}}{{else}}Connect {{.Service}}{{end}} - Delino Gateway</title>
+<style nonce="{{.Nonce}}">
+:root { color-scheme: light dark; --page: #fff; --text: #1b1b1f; --muted: #5c5c66; --line: #8a8a94; --accent: #1b1b1f; --on-accent: #fff; --error: #b3261e; }
+@media (prefers-color-scheme: dark) { :root { --page: #17171a; --text: #f2f2f5; --muted: #b0b0ba; --line: #80808a; --accent: #f2f2f5; --on-accent: #17171a; --error: #ffb4ab; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--text); font: 16px/1.5 system-ui, sans-serif; }
+main { max-width: 34rem; margin: 0 auto; padding: 3rem 1rem; }
+h1 { margin: 0 0 1rem; font-size: 1.5rem; line-height: 1.25; }
+p { margin: 0 0 1rem; }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: .25rem 1rem; margin: 0 0 1.5rem; }
+dt { color: var(--muted); }
+dd { margin: 0; overflow-wrap: anywhere; }
+a { color: inherit; }
+label { display: block; font-weight: 600; }
+label.check { display: flex; gap: .625rem; margin: 1.25rem 0; font-weight: 400; }
+label.check input { flex: none; width: 1.125rem; height: 1.125rem; margin: .1875rem 0 0; }
+input[type=password] { width: 100%; min-height: 2.75rem; margin-top: .375rem; padding: .5rem .75rem; border: 1px solid var(--line); border-radius: .375rem; background: transparent; color: inherit; font: inherit; }
+form { margin: 0 0 1.5rem; }
+button { min-height: 2.75rem; margin-top: 1.25rem; padding: .5rem 1.25rem; border: 0; border-radius: .375rem; background: var(--accent); color: var(--on-accent); font: inherit; font-weight: 600; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.note { color: var(--muted); font-size: .875rem; }
+.error { color: var(--error); font-weight: 600; }
+</style>
+</head>
+<body>
+<main>
+{{if .Title}}
+<h1>{{.Title}}</h1>
+<p role="status">{{.Text}}</p>
+<p class="note">You can close this page.</p>
+{{else}}
+<h1>{{if .Replace}}Replace the key of your {{.Service}} account{{else}}Connect your {{.Service}} account{{end}}</h1>
+<dl>
+<dt>Account name</dt><dd>{{.Account}}</dd>
+{{with .Pool}}<dt>Pool</dt><dd>{{.}}</dd>{{end}}
+<dt>Gateway</dt><dd>{{.Server}}</dd>
+</dl>
+{{with .Error}}<p class="error" role="alert">{{.}}</p>{{end}}
+<form method="post" autocomplete="off">
+<input type="hidden" name="token" value="{{.CSRF}}">
+{{if .OAuth}}
+<p>You approve the new key at OpenRouter. The gateway then stores it encrypted.</p>
+{{else}}
+{{with .KeyURL}}<p>Create an API key on <a href="{{.}}" target="_blank" rel="noopener noreferrer">the key page of the provider</a>, then paste it here.</p>{{end}}
+<label for="key">API key</label>
+<input id="key" name="key" type="password" required autofocus autocomplete="off" autocapitalize="off" spellcheck="false">
+{{end}}
+{{if not .Confirmed}}
+<label class="check"><input type="checkbox" name="own" value="yes" required{{if .Own}} checked{{end}}>
+<span>This account belongs to me, and the provider's terms allow me to use it through a gateway.</span></label>
+{{with .PolicyURL}}<p class="note"><a href="{{.}}" target="_blank" rel="noopener noreferrer">Read the provider's policy</a></p>{{end}}
+{{end}}
+<button type="submit">{{if .OAuth}}Continue to OpenRouter{{else if .Replace}}Replace key{{else}}Connect account{{end}}</button>
+</form>
+<p class="note">This page runs on your computer and accepts one submission. The key goes only to the gateway above.</p>
+{{end}}
+</main>
+</body>
+</html>

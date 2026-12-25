@@ -1,0 +1,326 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package connect
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+type fakeCall struct {
+	action, input string
+}
+
+// fakeGateway answers actions from a table and records the calls.
+type fakeGateway struct {
+	t       *testing.T
+	answers map[string]func(input map[string]any) (any, error)
+	calls   []fakeCall
+}
+
+func (g *fakeGateway) Call(_ context.Context, action string, input, result any) error {
+	raw, err := json.Marshal(input)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	g.calls = append(g.calls, fakeCall{action, string(raw)})
+	answer := g.answers[action]
+	if answer == nil {
+		g.t.Fatalf("unexpected action %s", action)
+	}
+	var fields map[string]any
+	_ = json.Unmarshal(raw, &fields)
+	value, err := answer(fields)
+	if err != nil || result == nil {
+		return err
+	}
+	raw, err = json.Marshal(value)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	return json.Unmarshal(raw, result)
+}
+
+func (g *fakeGateway) count(action string) int {
+	n := 0
+	for _, c := range g.calls {
+		if c.action == action {
+			n++
+		}
+	}
+	return n
+}
+
+func always(value any) func(map[string]any) (any, error) {
+	return func(map[string]any) (any, error) { return value, nil }
+}
+
+func refuse(code string) func(map[string]any) (any, error) {
+	return func(map[string]any) (any, error) { return nil, &Problem{Code: code, Message: "No."} }
+}
+
+var at = time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
+
+type object = map[string]any
+
+func newFake(t *testing.T) (*fakeGateway, *Connector) {
+	g := &fakeGateway{t: t}
+	g.answers = map[string]func(object) (any, error){
+		"catalog.search": always([]object{
+			{"ID": "opencode-go", "Name": "OpenCode Go", "BaseURL": "https://a.example/go", "RequiresKey": true, "Kind": "subscription", "Service": "opencode-go", "KeyURL": "https://a.example/keys", "References": object{"Usage": "https://a.example/usage", "Policy": "javascript:alert(1)"}},
+			{"ID": "opencode-go-anthropic", "Name": "OpenCode Go", "BaseURL": "https://a.example/go2", "RequiresKey": true, "Service": "opencode-go"},
+			{"ID": "plain", "Name": "Plain", "BaseURL": "https://b.example", "RequiresKey": true},
+			{"ID": "openrouter", "Name": "OpenRouter", "BaseURL": "https://openrouter.ai/api", "RequiresKey": true},
+			{"ID": "local", "Name": "Local", "BaseURL": "http://localhost"},
+			{"ID": "listed", "Name": "Listed"},
+		}),
+		"account.connect": func(in object) (any, error) {
+			return object{"Account": object{"Provider": in["Service"], "Status": object{"LastAttempt": at}}, "Pool": object{}}, nil
+		},
+		"account.usage": always(object{"Accounts": []object{}}),
+		"model.list":    always([]object{}),
+		"alias.list":    always([]object{}),
+	}
+	return g, &Connector{Caller: g, pause: func(context.Context, time.Duration) error { return nil }}
+}
+
+func codes(steps []Step) []StepCode {
+	out := []StepCode{}
+	for _, s := range steps {
+		out = append(out, s.Code)
+	}
+	return out
+}
+
+func TestLookup(t *testing.T) {
+	g, _ := newFake(t)
+	s, err := Lookup(t.Context(), g, "opencode-go")
+	if err != nil || !s.Subscription || !s.Reports || s.KeyURL != "https://a.example/keys" || s.PolicyURL != "" {
+		t.Fatalf("%+v %v", s, err)
+	}
+	if list, err := Services(t.Context(), g, ""); err != nil || len(list) != 3 {
+		t.Fatal(list, err)
+	}
+	for _, name := range []string{"listed", "local", "open"} {
+		var p *Problem
+		if _, err := Lookup(t.Context(), g, name); !errors.As(err, &p) || p.Code != "not_found" || !strings.Contains(p.Hint, "opencode-go") {
+			t.Fatal(name, err)
+		}
+	}
+}
+
+func account(g *fakeGateway, name string) Account {
+	key, err := NewSecret(testKey + name)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	return Account{Name: name, Key: key}
+}
+
+func TestConnectSendsTheKeyOnce(t *testing.T) {
+	g, k := newFake(t)
+	service, _ := Lookup(t.Context(), g, "opencode-go")
+	r := k.Connect(t.Context(), service, "plans", account(g, "go-1"))
+	if r.Status != Unverified || !slices.Equal(r.Providers, []string{"opencode-go"}) {
+		t.Fatalf("%+v", r)
+	}
+	polls := 0
+	g.answers["account.usage"] = func(object) (any, error) {
+		polls++
+		row := object{"Key": "go-1", "Providers": []string{"opencode-go"}, "Pools": []string{"plans"}, "Status": "unknown", "Details": object{}}
+		if polls > 1 {
+			row["Status"] = "active"
+			row["Details"] = object{"Windows": []object{{"Kind": "monthly", "Source": "official", "ObservedAt": at.Add(time.Second)}}}
+		}
+		return object{"Accounts": []object{row}}, nil
+	}
+	// The report of a plan is better evidence than its model list.
+	g.answers["model.status"] = always(object{"LastSuccess": at.Add(time.Second)})
+	g.answers["model.list"] = always([]object{
+		{"ID": "it's", "Provider": "opencode-go", "InputUSD": "1"}, {"ID": "a", "Provider": "opencode-go"},
+		{"ID": "old", "Provider": "opencode-go", "Stale": true}, {"ID": "b", "Provider": "other", "Review": object{"Kept": false}},
+	})
+	results := []Result{r}
+	k.Commands = Commands{Cloud: true, Workspace: "w"}
+	k.Check(t.Context(), results, true)
+	r = results[0]
+	if r.Status != Connected || r.CheckedBy != ByUsageReport || *r.Overview.Models != 2 || r.Overview.UnpricedModels != 1 || !slices.Equal(r.Overview.ModelNames, []string{"it's", "a"}) {
+		t.Fatalf("%+v %+v", r, r.Overview)
+	}
+	if want := []StepCode{StepRoute, StepPrices, StepPlan}; !slices.Equal(codes(r.NextSteps), want) {
+		t.Fatal(codes(r.NextSteps))
+	}
+	// A provider chooses the model name, so the command must quote it.
+	if want := `printf '%s\n' '{"Name":"coding","Routes":[{"Model":"it'\''s","Pool":"plans"}]}' | delino-gateway cloud rpc alias.set --input - --workspace 'w'`; r.NextSteps[0].Command != want {
+		t.Fatal(r.NextSteps[0].Command)
+	}
+	raw, _ := json.Marshal(r)
+	if strings.Contains(string(raw), testKey) || g.count("account.connect") != 1 {
+		t.Fatal(string(raw))
+	}
+	for _, c := range g.calls {
+		if strings.Contains(c.input, testKey) != (c.action == "account.connect") {
+			t.Fatal(c.action)
+		}
+	}
+}
+
+func TestCheckOutcomes(t *testing.T) {
+	row := func(name, provider, status string) object {
+		return object{"Key": name, "Providers": []string{provider}, "Pools": []string{}, "Status": status, "Details": object{}}
+	}
+	for _, tc := range []struct {
+		name, service, status string
+		index                 func(object) (any, error)
+		want                  Status
+		by                    Evidence
+	}{
+		{"model list", "plain", "unknown", always(object{"LastSuccess": at.Add(time.Second)}), Connected, ByModelList},
+		{"old model list", "plain", "unknown", always(object{"LastSuccess": at}), Unverified, Unchecked},
+		{"failed model list", "plain", "unknown", always(object{"LastSuccess": at.Add(time.Second), "Failed": true}), Unverified, Unchecked},
+		{"no index", "plain", "unknown", refuse("unavailable"), Unverified, Unchecked},
+		{"public index", "openrouter", "unknown", always(object{"LastSuccess": at.Add(time.Second)}), Unverified, Unchecked},
+		{"plan without a report", "opencode-go", "unknown", always(object{"LastSuccess": at.Add(time.Second)}), Connected, ByModelList},
+		{"rejected", "opencode-go", "reconnect_needed", refuse("unavailable"), Rejected, ByUsageReport},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g, k := newFake(t)
+			g.answers["account.usage"] = always(object{"Accounts": []object{row("a", tc.service, tc.status)}})
+			g.answers["model.status"] = tc.index
+			service, _ := Lookup(t.Context(), g, tc.service)
+			results := []Result{k.Connect(t.Context(), service, "p", account(g, "a"))}
+			k.Check(t.Context(), results, true)
+			if results[0].Status != tc.want || results[0].CheckedBy != tc.by {
+				t.Fatalf("%+v", results[0])
+			}
+			if slices.Contains(codes(results[0].NextSteps), StepVerify) != (tc.want == Unverified) || slices.Contains(codes(results[0].NextSteps), StepReconnect) != (tc.want == Rejected) {
+				t.Fatal(results[0].NextSteps)
+			}
+			if g.count("account.usage") > len(checkPauses)+1 {
+				t.Fatal("too many audited calls")
+			}
+		})
+	}
+	// The index of a provider proves only the newest key.
+	g, k := newFake(t)
+	g.answers["account.usage"] = always(object{"Accounts": []object{row("a", "plain", "unknown"), row("b", "plain", "unknown")}})
+	g.answers["model.status"] = always(object{"LastSuccess": at.Add(time.Second)})
+	service, _ := Lookup(t.Context(), g, "plain")
+	results := []Result{k.Connect(t.Context(), service, "p", account(g, "a")), k.Connect(t.Context(), service, "p", account(g, "b"))}
+	k.Check(t.Context(), results, true)
+	if results[0].Status != Unverified || results[1].Status != Connected {
+		t.Fatalf("%+v", results)
+	}
+}
+
+func TestConnectFailures(t *testing.T) {
+	g, k := newFake(t)
+	service, _ := Lookup(t.Context(), g, "plain")
+	g.answers["account.connect"] = refuse("invalid_argument")
+	r := k.Connect(t.Context(), service, "p", account(g, "a"))
+	if r.Status != Failed || r.Error.Code != "invalid_argument" || len(r.NextSteps) != 0 {
+		t.Fatalf("%+v", r)
+	}
+	// The outcome of a lost answer is not known.
+	g.answers["account.connect"] = func(object) (any, error) { return nil, errors.New("connection lost") }
+	r = k.Connect(t.Context(), service, "p", account(g, "a"))
+	if r.Status != Failed || !slices.Equal(codes(r.NextSteps), []StepCode{StepRetry}) {
+		t.Fatalf("%+v", r)
+	}
+	before := len(g.calls)
+	k.Check(t.Context(), []Result{r}, true)
+	if len(g.calls) != before {
+		t.Fatal("checked an account that does not exist")
+	}
+	// The account stays saved when its status is not readable.
+	g.answers["account.connect"] = always(object{"Account": object{"Provider": "plain"}})
+	g.answers["account.usage"] = refuse("permission_denied")
+	results := []Result{k.Connect(t.Context(), service, "p", account(g, "a"))}
+	k.Check(t.Context(), results, true)
+	if results[0].Status != Unverified || !slices.Equal(codes(results[0].NextSteps), []StepCode{StepRetry}) {
+		t.Fatalf("%+v", results[0])
+	}
+}
+
+func TestReconnect(t *testing.T) {
+	g, k := newFake(t)
+	g.answers["account.usage"] = always(object{"Accounts": []object{
+		{"Key": "go-1", "Providers": []string{"mine", "mine-2"}, "Pools": []string{"plans"}, "Status": "reconnect_needed", "Details": object{}},
+		{"Key": "strange", "Providers": []string{"mine"}, "Status": "active"},
+	}})
+	g.answers["provider.list"] = always([]object{{"Name": "mine", "BaseURL": "https://a.example/go/"}})
+	g.answers["credential.set"] = always(object{"Provider": "mine", "Endpoints": []string{"mine-2"}})
+	target, err := k.Find(t.Context(), "go-1")
+	if err != nil || target.Service.ID != "opencode-go" {
+		t.Fatalf("%+v %v", target, err)
+	}
+	if _, err := k.Find(t.Context(), "strange"); err == nil {
+		t.Fatal("found the account of another person")
+	}
+	r := k.Reconnect(t.Context(), target, account(g, "x"), false)
+	if r.Status != Unverified || !r.Replaced || r.Name != "go-1" || !slices.Equal(r.Providers, []string{"mine", "mine-2"}) {
+		t.Fatalf("%+v", r)
+	}
+	// The command must never add the statement of the person by itself.
+	if last := g.calls[len(g.calls)-1]; last.action != "credential.set" || strings.Contains(last.input, "OwnAccount") {
+		t.Fatal(last.action)
+	}
+	k.Reconnect(t.Context(), target, account(g, "x"), true)
+	if last := g.calls[len(g.calls)-1]; !strings.Contains(last.input, `"OwnAccount":true`) {
+		t.Fatal("lost the statement")
+	}
+}
+
+func TestProbeCleansUp(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		issue func(object) (any, error)
+		play  func(object) (any, error)
+		want  Status
+		undo  []string
+	}{
+		{"success", always(object{"KeyID": "k", "Token": "dgv_t"}), always([]object{{"Status": 200}}), Connected, []string{"key.revoke", "alias.delete"}},
+		{"no answer", always(object{"KeyID": "k", "Token": "dgv_t"}), always([]object{{"Status": 502, "Code": "provider\nfailed"}}), Unverified, []string{"key.revoke", "alias.delete"}},
+		{"no key", refuse("permission_denied"), nil, Unverified, []string{"alias.delete"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g, k := newFake(t)
+			g.answers["provider.list"] = always([]object{{"Name": "other"}, {"Name": "plain", "Operations": []string{chatOperation}}})
+			g.answers["model.list"] = always([]object{{"ID": "big", "InputUSD": "2", "OutputUSD": "2"}, {"ID": "small", "InputUSD": "1", "OutputUSD": "1"}, {"ID": "embed", "InputUSD": "0.1", "OutputUSD": "0"}})
+			alias := ""
+			g.answers["alias.set"] = func(in object) (any, error) {
+				alias = in["Name"].(string)
+				if route := in["Routes"].([]any)[0].(object); route["Key"] != "a" || route["Provider"] != "plain" || route["Model"] != "small" {
+					t.Errorf("%+v", route)
+				}
+				return in, nil
+			}
+			g.answers["key.issue"], g.answers["playground"] = tc.issue, tc.play
+			g.answers["key.revoke"], g.answers["alias.delete"] = always(true), func(in object) (any, error) {
+				if in["Name"] != alias {
+					t.Error("deleted another alias")
+				}
+				return true, nil
+			}
+			r := Result{Name: "a", Providers: []string{"plain"}, Status: Unverified, CheckedBy: Unchecked}
+			k.Test(t.Context(), &r, "")
+			var undone []string
+			for _, c := range g.calls {
+				if c.action == "key.revoke" || c.action == "alias.delete" {
+					undone = append(undone, c.action)
+				}
+			}
+			if r.Status != tc.want || !slices.Equal(undone, tc.undo) {
+				t.Fatalf("%+v %v", r, undone)
+			}
+			if raw, _ := json.Marshal(r); strings.Contains(string(raw), "dgv_t") || strings.Contains(string(raw), `\n`) {
+				t.Fatal(string(raw))
+			}
+		})
+	}
+}
