@@ -407,43 +407,54 @@ describe("readAccountsConfig", () => {
     expect(message).not.toContain("auth.delino.io");
   });
 
+  // A Paddle client-side token suffix: exactly 27 ASCII letters or digits.
+  const suffix = "AbC123xyZ789AbC123xyZ789012";
+  const sandboxToken = `test_${suffix}`;
+  const liveToken = `live_${suffix}`;
+
   test("reads the Paddle checkout settings", () => {
     expect(
       readAccountsConfig({
-        PUBLIC_PADDLE_CLIENT_TOKEN: "test_abc123",
+        PUBLIC_PADDLE_CLIENT_TOKEN: sandboxToken,
         PUBLIC_PADDLE_ENVIRONMENT: "sandbox",
       }).paddle,
     ).toEqual({
-      clientToken: "test_abc123",
+      clientToken: sandboxToken,
       environment: PaddleEnvironment.Sandbox,
     });
     expect(
       readAccountsConfig({
-        PUBLIC_PADDLE_CLIENT_TOKEN: "live_abc123",
+        PUBLIC_PADDLE_CLIENT_TOKEN: ` ${liveToken}\n`,
         PUBLIC_PADDLE_ENVIRONMENT: "production",
       }).paddle,
     ).toEqual({
-      clientToken: "live_abc123",
+      clientToken: liveToken,
       environment: PaddleEnvironment.Production,
     });
     expect(
       readAccountsConfig({ PUBLIC_PADDLE_ENVIRONMENT: "sandbox" }).paddle,
     ).toBeUndefined();
+    expect(
+      readAccountsConfig({
+        PUBLIC_PADDLE_CLIENT_TOKEN: "  ",
+        PUBLIC_PADDLE_ENVIRONMENT: "sandbox",
+      }).paddle,
+    ).toBeUndefined();
   });
 
   test.each([
     [{ PUBLIC_PADDLE_ENVIRONMENT: "live" }, "must be sandbox or production"],
-    [{ PUBLIC_PADDLE_CLIENT_TOKEN: "test_abc" }, "must be set with"],
+    [{ PUBLIC_PADDLE_CLIENT_TOKEN: sandboxToken }, "must be set with"],
     [
       {
-        PUBLIC_PADDLE_CLIENT_TOKEN: "live_abc",
+        PUBLIC_PADDLE_CLIENT_TOKEN: liveToken,
         PUBLIC_PADDLE_ENVIRONMENT: "sandbox",
       },
       "sandbox client-side token",
     ],
     [
       {
-        PUBLIC_PADDLE_CLIENT_TOKEN: "test_abc",
+        PUBLIC_PADDLE_CLIENT_TOKEN: sandboxToken,
         PUBLIC_PADDLE_ENVIRONMENT: "production",
       },
       "production client-side token",
@@ -451,6 +462,71 @@ describe("readAccountsConfig", () => {
     [
       {
         PUBLIC_PADDLE_CLIENT_TOKEN: "pdl_secret_key",
+        PUBLIC_PADDLE_ENVIRONMENT: "sandbox",
+      },
+      "sandbox client-side token",
+    ],
+    [
+      {
+        PUBLIC_PADDLE_CLIENT_TOKEN: "test_abc",
+        PUBLIC_PADDLE_ENVIRONMENT: "sandbox",
+      },
+      "sandbox client-side token",
+    ],
+    [
+      {
+        PUBLIC_PADDLE_CLIENT_TOKEN: "live_abc",
+        PUBLIC_PADDLE_ENVIRONMENT: "production",
+      },
+      "production client-side token",
+    ],
+    [
+      {
+        // 26 characters after the prefix.
+        PUBLIC_PADDLE_CLIENT_TOKEN: `test_${suffix.slice(0, 26)}`,
+        PUBLIC_PADDLE_ENVIRONMENT: "sandbox",
+      },
+      "sandbox client-side token",
+    ],
+    [
+      {
+        // 28 characters after the prefix.
+        PUBLIC_PADDLE_CLIENT_TOKEN: `live_${suffix}3`,
+        PUBLIC_PADDLE_ENVIRONMENT: "production",
+      },
+      "production client-side token",
+    ],
+    [
+      {
+        PUBLIC_PADDLE_CLIENT_TOKEN: `test_${suffix.slice(0, 12)}-${suffix.slice(13)}`,
+        PUBLIC_PADDLE_ENVIRONMENT: "sandbox",
+      },
+      "sandbox client-side token",
+    ],
+    [
+      {
+        PUBLIC_PADDLE_CLIENT_TOKEN: `test_${suffix.slice(0, 12)}_${suffix.slice(13)}`,
+        PUBLIC_PADDLE_ENVIRONMENT: "sandbox",
+      },
+      "sandbox client-side token",
+    ],
+    [
+      {
+        PUBLIC_PADDLE_CLIENT_TOKEN: `test_${suffix.slice(0, 12)} ${suffix.slice(13)}`,
+        PUBLIC_PADDLE_ENVIRONMENT: "sandbox",
+      },
+      "sandbox client-side token",
+    ],
+    [
+      {
+        PUBLIC_PADDLE_CLIENT_TOKEN: `TEST_${suffix}`,
+        PUBLIC_PADDLE_ENVIRONMENT: "sandbox",
+      },
+      "sandbox client-side token",
+    ],
+    [
+      {
+        PUBLIC_PADDLE_CLIENT_TOKEN: `test_${suffix.slice(0, 25)}é1`,
         PUBLIC_PADDLE_ENVIRONMENT: "sandbox",
       },
       "sandbox client-side token",
@@ -463,8 +539,9 @@ describe("readAccountsConfig", () => {
       error = (e as Error).message;
     }
     expect(error).toContain(message);
-    // The message never echoes the token.
+    // The message never echoes the token or fragments of it.
     expect(error).not.toContain("abc");
+    expect(error).not.toContain("AbC123");
     expect(error).not.toContain("secret");
   });
 });

@@ -94,8 +94,8 @@ export interface AccountsConfig {
  *   is not configured and the billing pages show a notice.
  * - Without `PUBLIC_PADDLE_CLIENT_TOKEN`, the subscription checkout is not
  *   configured. With a token, `PUBLIC_PADDLE_ENVIRONMENT` is required and
- *   must match the token: Paddle sandbox tokens start with `test_` and live
- *   tokens with `live_`.
+ *   must match the token: a Paddle sandbox token is `test_` followed by 27
+ *   ASCII letters or digits, and a live token is `live_` followed by 27.
  *
  * Error messages never echo the raw values.
  */
@@ -203,9 +203,12 @@ function readPaddleSettings(
     );
   }
   const prefix = environment === PaddleEnvironment.Sandbox ? "test_" : "live_";
-  if (!clientToken.startsWith(prefix) || /\s/.test(clientToken)) {
+  // Paddle documents a client-side token as the `test_` or `live_` prefix and
+  // exactly 27 ASCII letters or digits. The prefix must match the environment.
+  const tokenPattern = new RegExp(`^${prefix}[a-zA-Z0-9]{27}$`);
+  if (!tokenPattern.test(clientToken)) {
     throw new Error(
-      `PUBLIC_PADDLE_CLIENT_TOKEN must be a Paddle ${environment} client-side token (${prefix}...)`,
+      `PUBLIC_PADDLE_CLIENT_TOKEN must be a Paddle ${environment} client-side token (${prefix} followed by 27 letters or digits)`,
     );
   }
   return { clientToken, environment };
