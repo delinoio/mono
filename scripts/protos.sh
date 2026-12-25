@@ -183,8 +183,10 @@ process_start_token() {
     fi
     return 0
   fi
-  # macOS, BSD and other systems without /proc.
-  out="$(LC_ALL=C ps -o lstart= -p "$pid" 2>/dev/null || true)"
+  # macOS, BSD and other systems without /proc. ps prints lstart in the time
+  # zone of the caller, so the zone is pinned: two runs with different TZ
+  # values must produce the same token for one process.
+  out="$(TZ=UTC LC_ALL=C ps -o lstart= -p "$pid" 2>/dev/null || true)"
   out="${out#"${out%%[![:space:]]*}"}"
   out="${out%"${out##*[![:space:]]}"}"
   if [[ -n "$out" ]]; then
