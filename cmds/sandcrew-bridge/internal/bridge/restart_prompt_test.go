@@ -1,0 +1,265 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package bridge
+
+import (
+	"context"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/agent"
+	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/eventlog"
+	sandcrewv1 "github.com/delinoio/mono/protos/delino/sandcrew/v1"
+)
+
+// restart returns a harness for a new bridge process on the state directory
+// of h, with a new fake agent. Every bridge start creates a new agent session.
+func (h *harness) restart() *harness {
+	h.t.Helper()
+	h2 := &harness{t: h.t, stateDir: h.stateDir, stdout: &syncBuffer{}, cfg: h.cfg}
+	h2.agent = newFakeAgent(h.t)
+	h2.cfg.Stdout = h2.stdout
+	h2.cfg.StartAgent = func(_ context.Context, launch Launch) (agent.Agent, error) {
+		return agent.NewACPAgent(h2.agent, agent.ACPOptions{Handler: launch.Handler}), nil
+	}
+	return h2
+}
+
+// seedEvent appends event to the event log of the state directory before the
+// bridge starts, as an earlier bridge process that ended right after it.
+func seedEvent(t *testing.T, stateDir string, event *sandcrewv1.BridgeEvent) {
+	t.Helper()
+	log, err := eventlog.Open(filepath.Join(stateDir, EventsFileName), eventlog.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := log.Append(event); err != nil {
+		t.Fatal(err)
+	}
+	if err := log.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func acceptedEvent(id string) *sandcrewv1.BridgeEvent {
+	return &sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_InputAccepted{InputAccepted: &sandcrewv1.InputAccepted{InputId: id}}}
+}
+
+func (h *harness) waitInboxFile(id string, present bool) {
+	h.t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for slices.Contains(inboxFiles(h.t, h.stateDir), id+".json") != present {
+		if time.Now().After(deadline) {
+			h.t.Fatalf("inbox file of %s present = %v, want %v", id, !present, present)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+func (h *harness) waitReceived(want ...string) {
+	h.t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !slices.Equal(h.agent.promptOrderSnapshot(), want) {
+		if time.Now().After(deadline) {
+			h.t.Fatalf("agent prompts = %v, want %v", h.agent.promptOrderSnapshot(), want)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+func countAccepted(events []*sandcrewv1.BridgeEvent, id string) int {
+	n := 0
+	for _, e := range events {
+		if e.GetInputAccepted().GetInputId() == id {
+			n++
+		}
+	}
+	return n
+}
+
+func consumedIDs(t *testing.T, stateDir string) []string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(stateDir, ConsumedFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Fields(string(data))
+}
+
+// TestRestartDeliversPromptAcceptedBeforeItsEffect covers the bridge ending
+// between the input_accepted event of an idle prompt and its session/prompt:
+// the next bridge process delivers the prompt once and without a second
+// input_accepted, and a repeated write of it afterwards delivers nothing.
+func TestRestartDeliversPromptAcceptedBeforeItsEffect(t *testing.T) {
+	h := newHarness(t)
+	input := prompt("lost between acceptance and delivery")
+	input.InputId = "01950000-0000-7000-8000-000000000001"
+	h.write(input)
+	seedEvent(t, h.stateDir, acceptedEvent(input.InputId))
+
+	h.run()
+	h.waitIdle()
+	h.waitReceived("received lost between acceptance and delivery")
+	h.waitInboxFile(input.InputId, false)
+	h.waitFor(0, "user_message_chunk", func(e *sandcrewv1.BridgeEvent) bool {
+		return e.GetUserMessageChunk().GetContent().GetText() == "lost between acceptance and delivery"
+	})
+	if n := countAccepted(h.events(), input.InputId); n != 0 {
+		t.Fatalf("the restarted bridge wrote %d input_accepted events for a recovered prompt", n)
+	}
+	h.waitKind(0, "turn_ended")
+	if got := consumedIDs(t, h.stateDir); !slices.Equal(got, []string{input.InputId}) {
+		t.Fatalf("consumed prompts = %v", got)
+	}
+	if code := h.stop(); code != ExitAgentExited {
+		t.Fatalf("exit code %d", code)
+	}
+
+	// The effect occurred: a repeated write of the input delivers nothing.
+	h3 := h.restart()
+	h3.write(input)
+	h3.run()
+	h3.waitIdle()
+	h3.waitInboxFile(input.InputId, false)
+	time.Sleep(50 * time.Millisecond)
+	if got := h3.agent.promptOrderSnapshot(); len(got) != 0 {
+		t.Fatalf("the repeated input reached the agent again: %v", got)
+	}
+	for _, e := range h3.events() {
+		if e.GetInputAccepted() != nil || e.GetUserMessageChunk() != nil {
+			t.Fatalf("the repeated input had an effect: %v", e)
+		}
+	}
+}
+
+// TestRestartDeliversQueuedPrompt covers the bridge stopping while a prompt
+// waits for the active turn. The prompt written to the agent is not delivered
+// again; the queued one is.
+func TestRestartDeliversQueuedPrompt(t *testing.T) {
+	h := newHarness(t)
+	h.run()
+	idle := h.waitIdle()
+	first := h.write(prompt("wait"))
+	h.waitState(idle, sandcrewv1.AgentActivity_AGENT_ACTIVITY_WORKING)
+	h.waitReceived("received wait")
+	h.waitInboxFile(first, false)
+	queued := h.write(prompt("queued across the restart"))
+	h.waitAccepted(idle, queued)
+	// The queued prompt is accepted, but not written to the agent.
+	time.Sleep(30 * time.Millisecond)
+	if !slices.Contains(inboxFiles(t, h.stateDir), queued+".json") {
+		t.Fatal("the bridge removed the file of a queued prompt")
+	}
+	if code := h.stop(); code != ExitAgentExited {
+		t.Fatalf("exit code %d", code)
+	}
+	if !slices.Contains(inboxFiles(t, h.stateDir), queued+".json") {
+		t.Fatal("the bridge removed the file of a queued prompt at shutdown")
+	}
+	h.checkLog()
+
+	h2 := h.restart()
+	h2.run()
+	h2.waitIdle()
+	h2.waitReceived("received queued across the restart")
+	h2.waitInboxFile(queued, false)
+	h2.waitKind(0, "turn_ended")
+	if got := h2.agent.promptOrderSnapshot(); !slices.Equal(got, []string{"received queued across the restart"}) {
+		t.Fatalf("prompts of the restarted agent = %v", got)
+	}
+	events := h2.events()
+	if n := countAccepted(events, queued) + countAccepted(events, first); n != 0 {
+		t.Fatalf("the restarted bridge wrote %d input_accepted events again", n)
+	}
+	if got := consumedIDs(t, h.stateDir); !slices.Equal(got, []string{first, queued}) {
+		t.Fatalf("consumed prompts = %v, want %v", got, []string{first, queued})
+	}
+	if code := h2.stop(); code != ExitAgentExited {
+		t.Fatalf("exit code %d", code)
+	}
+}
+
+// TestCancelTurnDropsQueuedPromptForGood checks that a prompt that
+// cancel_turn dropped is not delivered after a restart.
+func TestCancelTurnDropsQueuedPromptForGood(t *testing.T) {
+	h := newHarness(t)
+	h.run()
+	idle := h.waitIdle()
+	h.write(prompt("block"))
+	working := h.waitState(idle, sandcrewv1.AgentActivity_AGENT_ACTIVITY_WORKING)
+	queued := h.write(prompt("dropped"))
+	h.waitAccepted(working, queued)
+	cancel := h.write(&sandcrewv1.BridgeInput{Input: &sandcrewv1.BridgeInput_CancelTurn{CancelTurn: &sandcrewv1.CancelTurnInput{}}})
+	accepted := h.waitAccepted(working, cancel)
+	h.waitKind(accepted, "turn_ended")
+	h.waitInboxFile(queued, false)
+	if code := h.stop(); code != ExitAgentExited {
+		t.Fatalf("exit code %d", code)
+	}
+
+	h2 := h.restart()
+	h2.run()
+	h2.waitIdle()
+	time.Sleep(50 * time.Millisecond)
+	if got := h2.agent.promptOrderSnapshot(); len(got) != 0 {
+		t.Fatalf("a prompt that cancel_turn dropped reached the agent after a restart: %v", got)
+	}
+}
+
+// TestRestartKeepsRejectedInputsRejected checks that a logged rejection is not
+// treated as an acceptance: the repeated file is deleted without an effect.
+func TestRestartKeepsRejectedInputsRejected(t *testing.T) {
+	h := newHarness(t)
+	input := prompt("rejected earlier")
+	input.InputId = "01950000-0000-7000-8000-000000000002"
+	h.write(input)
+	seedEvent(t, h.stateDir, &sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_InputRejected{InputRejected: &sandcrewv1.InputRejected{
+		InputId: input.InputId,
+		Reason:  sandcrewv1.InputRejectionReason_INPUT_REJECTION_REASON_MALFORMED,
+	}}})
+
+	h.run()
+	h.waitIdle()
+	h.waitInboxFile(input.InputId, false)
+	time.Sleep(50 * time.Millisecond)
+	if got := h.agent.promptOrderSnapshot(); len(got) != 0 {
+		t.Fatalf("a rejected input reached the agent: %v", got)
+	}
+	for _, e := range h.events() {
+		if e.GetInputAccepted() != nil || e.GetInputRejected() != nil || e.GetUserMessageChunk() != nil {
+			t.Fatalf("the rejected input had an effect: %v", e)
+		}
+	}
+}
+
+// TestPromptLedgerIgnoresPartialLines checks the crash recovery of
+// consumed.log: a last line without its newline is ignored and ended before
+// the next ID.
+func TestPromptLedgerIgnoresPartialLines(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ConsumedFileName)
+	const first = "01950000-0000-7000-8000-000000000003"
+	const second = "01950000-0000-7000-8000-000000000004"
+	const third = "01950000-0000-7000-8000-000000000005"
+	if err := os.WriteFile(path, []byte(first+"\n01950000-0000-7000"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	l := openPromptLedger(path, slog.New(slog.DiscardHandler))
+	if !l.Consumed(first) || l.Consumed(second) {
+		t.Fatal("the ledger did not read the complete line only")
+	}
+	l.Consume(second)
+	l.Consume(third)
+	l.Close()
+	reread := openPromptLedger(path, slog.New(slog.DiscardHandler))
+	defer reread.Close()
+	for _, id := range []string{first, second, third} {
+		if !reread.Consumed(id) {
+			t.Fatalf("%s is not consumed after a reopen", id)
+		}
+	}
+}

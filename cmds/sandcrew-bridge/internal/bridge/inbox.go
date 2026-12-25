@@ -4,6 +4,7 @@ package bridge
 
 import (
 	"errors"
+	"os"
 
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/inbox"
 	sandcrewv1 "github.com/delinoio/mono/protos/delino/sandcrew/v1"
@@ -27,37 +28,91 @@ func (b *Bridge) processInbox() {
 		if b.inputAdmissionClosed() {
 			return
 		}
-		if b.log.HasInput(item.InputID) {
-			// A repeated write of an input that the log already holds.
-			b.logger.Info("deleting a repeated input", "input_id", item.InputID)
-			b.remove(item)
+		id := item.InputID
+		if b.prompts.Inflight(id) {
+			// An accepted prompt that waits in the queue or for its write.
+			// Its file stays until the prompt is consumed.
 			continue
 		}
-		input, err := inbox.Read(item)
-		switch {
-		case err == nil:
-			b.apply(input)
-		case errors.Is(err, inbox.ErrMalformed):
-			b.logger.Warn("malformed input", "input_id", item.InputID, "error", err)
-			b.reject(item.InputID, sandcrewv1.InputRejectionReason_INPUT_REJECTION_REASON_MALFORMED)
-		default:
-			b.logger.Warn("inbox read failed; will retry", "input_id", item.InputID, "error", err)
-			// Keep later files pending to preserve input_id order.
-			return
+		recovered := false
+		if b.log.HasInput(id) {
+			input, retry := b.recoverablePrompt(item)
+			if retry {
+				// Keep later files pending to preserve input_id order.
+				return
+			}
+			if input == nil {
+				// A repeated write of an input that the log already holds.
+				b.logger.Info("deleting a repeated input", "input_id", id)
+				b.remove(item)
+				continue
+			}
+			// The log holds the acceptance, but the prompt was neither
+			// written to the agent nor dropped: the previous bridge process
+			// ended in between. Deliver it without a second acceptance.
+			b.logger.Info("delivering an accepted prompt again", "input_id", id)
+			recovered = true
+			b.applyPrompt(id, input.GetPrompt().GetText(), true)
+		} else {
+			input, err := inbox.Read(item)
+			switch {
+			case err == nil:
+				b.apply(input)
+			case errors.Is(err, inbox.ErrMalformed):
+				b.logger.Warn("malformed input", "input_id", id, "error", err)
+				b.reject(id, sandcrewv1.InputRejectionReason_INPUT_REJECTION_REASON_MALFORMED)
+			default:
+				b.logger.Warn("inbox read failed; will retry", "input_id", id, "error", err)
+				// Keep later files pending to preserve input_id order.
+				return
+			}
 		}
 		if b.failed() {
 			// The acceptance or rejection may be missing from the log. The
 			// file stays, so the next bridge process handles the input; one
-			// that the log holds is deleted there without a new effect.
-			b.logger.Warn("keeping the inbox file after an event log failure", "input_id", item.InputID)
+			// that the log holds is deleted there without a new effect, or
+			// delivered when it is a prompt that was not consumed.
+			b.logger.Warn("keeping the inbox file after an event log failure", "input_id", id)
 			return
 		}
 		// Shutdown or transport failure can prevent admission after the read.
-		if !b.log.HasInput(item.InputID) {
+		if !b.log.HasInput(id) {
+			return
+		}
+		if b.prompts.Inflight(id) {
+			continue
+		}
+		if recovered && !b.prompts.Consumed(id) {
+			// The delivery did not start, for example because the bridge
+			// is stopping.
 			return
 		}
 		b.remove(item)
 	}
+}
+
+// recoverablePrompt returns the prompt of item when the log holds its
+// acceptance and the prompt is not consumed. It returns nil when item is a
+// repeated write of any other input. retry is true when the file cannot be
+// read for now.
+func (b *Bridge) recoverablePrompt(item inbox.Item) (input *sandcrewv1.BridgeInput, retry bool) {
+	id := item.InputID
+	if !b.log.HasAcceptedInput(id) || b.prompts.Consumed(id) {
+		return nil, false
+	}
+	input, err := inbox.Read(item)
+	switch {
+	case err == nil:
+	case errors.Is(err, inbox.ErrMalformed), errors.Is(err, os.ErrNotExist):
+		return nil, false
+	default:
+		b.logger.Warn("inbox read failed; will retry", "input_id", id, "error", err)
+		return nil, true
+	}
+	if input.GetPrompt().GetText() == "" {
+		return nil, false
+	}
+	return input, false
 }
 
 func (b *Bridge) remove(item inbox.Item) {
@@ -90,9 +145,34 @@ func (b *Bridge) reject(id string, reason sandcrewv1.InputRejectionReason) {
 	}
 }
 
+// applyPrompt accepts the prompt id and starts its turn, or queues it while a
+// turn runs. A recovered prompt was accepted by an earlier bridge process, so
+// it gets no second input_accepted. The inbox file of the prompt stays until
+// its session/prompt is written or cancel_turn drops it, so a restart between
+// the acceptance and the delivery does not lose it.
+func (b *Bridge) applyPrompt(id, text string, recovered bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if recovered {
+		if b.inputAdmissionClosed() {
+			return
+		}
+	} else if !b.accept(id) {
+		return
+	}
+	b.prompts.Track(id)
+	if b.turnActive {
+		b.queue = append(b.queue, queuedPrompt{id: id, text: text})
+		return
+	}
+	b.startTurnLocked(id, text)
+}
+
 // apply validates one input, writes input_accepted or input_rejected and
 // then applies the accepted input. The acceptance is logged before the
-// effect, so a restarted bridge never applies an input twice.
+// effect. A restarted bridge applies a permission answer, cancel, mode change
+// or configuration option at most once, and delivers a prompt that it did not
+// consume again (see applyPrompt).
 func (b *Bridge) apply(input *sandcrewv1.BridgeInput) {
 	id := input.GetInputId()
 	malformed := sandcrewv1.InputRejectionReason_INPUT_REJECTION_REASON_MALFORMED
@@ -102,16 +182,7 @@ func (b *Bridge) apply(input *sandcrewv1.BridgeInput) {
 			b.reject(id, malformed)
 			return
 		}
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		if !b.accept(id) {
-			return
-		}
-		if b.turnActive {
-			b.queue = append(b.queue, in.Prompt.GetText())
-			return
-		}
-		b.startTurnLocked(in.Prompt.GetText())
+		b.applyPrompt(id, in.Prompt.GetText(), false)
 	case *sandcrewv1.BridgeInput_PermissionAnswer:
 		answer := in.PermissionAnswer
 		if answer.GetPermissionRequestId() == "" || answer.GetOptionId() == "" {

@@ -18,7 +18,15 @@ type turnResult struct {
 	err        error
 }
 
-func (b *Bridge) startTurnLocked(text string) {
+// queuedPrompt is an accepted prompt that waits for the active turn.
+type queuedPrompt struct {
+	id   string
+	text string
+}
+
+// startTurnLocked starts the turn of the accepted prompt id. The inbox file
+// of the prompt stays until the session/prompt is written.
+func (b *Bridge) startTurnLocked(id, text string) {
 	b.emit(&sandcrewv1.BridgeEvent{Event: &sandcrewv1.BridgeEvent_UserMessageChunk{UserMessageChunk: &sandcrewv1.ContentChunk{
 		Content: &sandcrewv1.ContentBlock{Block: &sandcrewv1.ContentBlock_Text{Text: text}},
 	}}})
@@ -29,7 +37,11 @@ func (b *Bridge) startTurnLocked(text string) {
 	b.setActivityLocked(sandcrewv1.AgentActivity_AGENT_ACTIVITY_WORKING)
 	// Stopping the agent closes the ACP connection after it drains stdout.
 	// Keep the prompt alive through that drain when the bridge is canceled.
-	b.currentAgent().Prompt(context.WithoutCancel(b.ctx), text, func() { close(sent) }, func(stopReason string, err error) {
+	a := b.currentAgent()
+	a.Prompt(context.WithoutCancel(b.ctx), text, func() {
+		close(sent)
+		b.promptWritten(a, id)
+	}, func(stopReason string, err error) {
 		b.turnDone <- turnResult{stopReason: stopReason, err: err}
 	})
 }
@@ -57,7 +69,7 @@ func (b *Bridge) finishTurn(result turnResult, allowFollowUp bool) {
 	if len(b.queue) > 0 {
 		next := b.queue[0]
 		b.queue = b.queue[1:]
-		b.startTurnLocked(next)
+		b.startTurnLocked(next.id, next.text)
 		return
 	}
 	b.setActivityLocked(sandcrewv1.AgentActivity_AGENT_ACTIVITY_IDLE)
@@ -74,12 +86,19 @@ func (b *Bridge) cancelTurn(id string) {
 		b.mu.Unlock()
 		return
 	}
+	dropped := b.queue
 	b.queue = nil
 	turn := b.turnSeq
 	b.canceledTurn = turn
 	b.cancelPendingLocked()
 	sent := b.promptSent
 	b.mu.Unlock()
+	// The cancel is accepted, so the dropped prompts must not return after a
+	// restart of the bridge.
+	for _, prompt := range dropped {
+		b.logger.Info("queued prompt dropped by cancel_turn", "input_id", prompt.id)
+		b.finishPrompt(prompt.id)
+	}
 	a := b.currentAgent()
 	timer := time.NewTimer(b.cfg.PromptSentTimeout)
 	defer timer.Stop()
@@ -141,4 +160,25 @@ func (b *Bridge) deliverCancel(a agent.Agent, turn uint64) {
 	if err := a.Cancel(ctx); err != nil {
 		b.logger.Warn("session/cancel failed", "error", err, "turn", turn)
 	}
+}
+
+// promptWritten runs after the session/prompt of the prompt id was written to
+// a, or could not be. A prompt that the agent received is consumed: a restart
+// of the bridge never delivers it again, also when its turn did not finish,
+// because the new agent session cannot continue the old turn. When the
+// agent is already gone, the write may have failed, so the prompt stays in
+// the inbox and the next bridge process delivers it.
+func (b *Bridge) promptWritten(a agent.Agent, id string) {
+	if a.InputClosed() {
+		b.logger.Warn("session/prompt may not have been written; the prompt stays in the inbox", "input_id", id)
+		return
+	}
+	b.finishPrompt(id)
+}
+
+// finishPrompt records that the accepted prompt id needs no delivery and
+// deletes its inbox file.
+func (b *Bridge) finishPrompt(id string) {
+	b.prompts.Consume(id)
+	b.remove(b.inbox.Item(id))
 }

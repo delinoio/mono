@@ -210,6 +210,11 @@ func (i *Inbox) List() ([]Item, error) {
 	return items, nil
 }
 
+// Item returns the inbox file of inputID, which can be missing.
+func (i *Inbox) Item(inputID string) Item {
+	return Item{InputID: inputID, Path: filepath.Join(i.dir, inputID+fileSuffix)}
+}
+
 // Read parses the file of item. Validation errors wrap ErrMalformed.
 func Read(item Item) (*sandcrewv1.BridgeInput, error) {
 	f, err := os.Open(item.Path)

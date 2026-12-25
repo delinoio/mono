@@ -52,7 +52,10 @@ const (
 	StartFileName  = "start.json"
 	InboxDirName   = "inbox"
 	EventsFileName = "events.jsonl"
-	AgentsDirName  = "agents"
+	// ConsumedFileName lists the IDs of the accepted prompts that no longer
+	// need delivery.
+	ConsumedFileName = "consumed.log"
+	AgentsDirName    = "agents"
 )
 
 // Timeouts of agent calls.
@@ -71,8 +74,10 @@ type Bridge struct {
 	logger *slog.Logger
 	log    *eventlog.Log
 	inbox  *inbox.Inbox
-	spec   vendor.Spec
-	start  *sandcrewv1.BridgeStartConfig
+	// prompts tracks the accepted prompts that were not delivered yet.
+	prompts *promptLedger
+	spec    vendor.Spec
+	start   *sandcrewv1.BridgeStartConfig
 	// agent is published once by startAgent. agentMu guards it together with
 	// the fatal-close snapshot in emit, so a stop request is never lost
 	// between adapter construction and publication. Adapter calls stay
@@ -115,7 +120,7 @@ type Bridge struct {
 	// promptSent is closed when the session/prompt of the active turn is
 	// written, so cancel_turn sends session/cancel after it.
 	promptSent        chan struct{}
-	queue             []string
+	queue             []queuedPrompt
 	pending           map[string]*pendingPermission
 	permissionMode    sandcrewv1.PermissionMode
 	currentModeID     string
@@ -162,6 +167,8 @@ func (b *Bridge) run(ctx context.Context) ExitCode {
 	}
 	b.log = log
 	defer log.Close()
+	b.prompts = openPromptLedger(filepath.Join(b.cfg.StateDir, ConsumedFileName), b.logger)
+	defer b.prompts.Close()
 	go log.RunSyncer(ctx)
 
 	start, startErr := b.readStart()
