@@ -1,9 +1,42 @@
 [
-  { "page": "introduction", "pages": [] },
-  { "page": "getting-started", "pages": ["downloads"] },
-  { "page": "gateway", "pages": [] },
-  { "page": "ownsand", "pages": [] },
-  { "page": "sandrun", "pages": [] },
+  {
+    "page": "introduction",
+    "pages": []
+  },
+  {
+    "page": "getting-started",
+    "pages": ["downloads"]
+  },
+  {
+    "page": "gateway",
+    "pages": []
+  },
+  {
+    "page": "ownsand",
+    "pages": [
+      "quickstart",
+      "linux-devices",
+      "macos-devices",
+      "windows-devices",
+      "base-images",
+      "larger-linux-image",
+      "manage-devices",
+      "sandboxes",
+      "commands-and-files",
+      "snapshots-and-templates",
+      "networking",
+      "organizations",
+      "cli",
+      "agent",
+      "go-sdk",
+      "security",
+      "troubleshooting"
+    ]
+  },
+  {
+    "page": "sandrun",
+    "pages": []
+  },
   {
     "page": "accounts-billing",
     "pages": [
