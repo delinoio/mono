@@ -1,5 +1,15 @@
 # ownsand-cli
 
+## 0.2.0
+
+### Minor Changes
+
+- 2a3f37f: Create sandboxes without a maximum lifetime: omit `--max-ttl` in the CLI or `maxTtl` in the SDK. `--idle-ttl` and `idleTtl` stay required and are then at most 7 days. The CLI rejects an empty or zero `--max-ttl`.
+
+### Patch Changes
+
+- 131ff91: Fail a file write with a data path error when the agent acknowledges a chunk without `finish` as finished. The Go SDK `WriteFile` and `FileWrite.WriteChunk` no longer return success for such an acknowledgement, and `FileWrite` keeps the path and the salt for a retry after a rejected first acknowledgement.
+
 ## 0.1.2
 
 ### Patch Changes

@@ -1,5 +1,11 @@
 # @delino/sandrun-protos
 
+## 0.1.0
+
+### Minor Changes
+
+- 01d5dd4: Allow services with the Logto `sandrun:act-for-user` scope to call dev session RPCs and read organizations for the user in `Delino-Acting-User`. Audit events identify the calling service in `actor_client_id`.
+
 ## 0.0.3
 
 ### Patch Changes

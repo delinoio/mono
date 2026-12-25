@@ -1,5 +1,19 @@
 # @apps/ownsand
 
+## 0.3.0
+
+### Minor Changes
+
+- 2a3f37f: Add a **No maximum TTL** option to the Create sandbox dialog, and show "No limit" for the maximum TTL and the maximum deadline of a sandbox without one.
+
+### Patch Changes
+
+- Updated dependencies [340de9e]
+- Updated dependencies [a1e9348]
+- Updated dependencies [2a3f37f]
+  - delino-i18n@0.1.3
+  - @delino/ownsand-protos@0.2.0
+
 ## 0.2.2
 
 ### Patch Changes

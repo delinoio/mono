@@ -1,5 +1,11 @@
 # sandrun-cli
 
+## 0.0.4
+
+### Patch Changes
+
+- 447d450: Count a received download chunk in the progress even when its local write fails, so `BytesDone` reports the bytes received as documented.
+
 ## 0.0.3
 
 ### Patch Changes

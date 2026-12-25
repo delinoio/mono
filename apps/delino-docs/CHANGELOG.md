@@ -1,5 +1,16 @@
 # @apps/delino-docs
 
+## 0.3.0
+
+### Minor Changes
+
+- 8668caf: Document OwnSand completely. New pages describe the quickstart, Linux, macOS and Windows devices, base images, larger Linux images, device management, sandboxes, commands and files, snapshots and templates, networking, organizations, the CLI, the agent command, the Go SDK, security and troubleshooting.
+- c2be19e: Group the guide pages of Delino Docs into sections, and expand the shared guides. The sidebar shows the pages of the open section. New pages describe the downloads, the Delino account, billing accounts and their members, credit, prices, non-payment and billing problems.
+
+### Patch Changes
+
+- 098bcfd: Keep the Guide drawer open when an Escape that belongs to an IME composition reaches it from the Docs search dialog. An ordinary Escape still closes search first and the drawer second.
+
 ## 0.2.0
 
 ### Minor Changes
