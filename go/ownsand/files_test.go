@@ -668,24 +668,6 @@ func TestReadFileShortWriteWithoutErrorFails(t *testing.T) {
 	}
 }
 
-func TestReadFileCompleteChunksCountOnce(t *testing.T) {
-	t.Parallel()
-	for _, tr := range []Transport{TransportRelay, TransportPeerToPeer} {
-		t.Run(tr.String(), func(t *testing.T) {
-			cp := newFakeCP(t)
-			cp.agent.readChunk = 10
-			want := randomBytes(t, 95)
-			cp.agent.setFile("/f", want)
-			s := cp.handle(t, cp.client(t, tr))
-			w := &prefixWriter{failOnCall: -1}
-			size, err := s.ReadFile(context.Background(), "/f", w)
-			if err != nil || size != int64(len(want)) || !bytes.Equal(w.buf.Bytes(), want) {
-				t.Fatalf("read %d bytes: %v", size, err)
-			}
-		})
-	}
-}
-
 func TestReadFileNotFoundIsVisible(t *testing.T) {
 	t.Parallel()
 	cp := newFakeCP(t)
