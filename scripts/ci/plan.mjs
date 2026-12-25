@@ -310,6 +310,7 @@ const goWorkspaceInputs = new Set([
 // each service and applied by the Postgres-backed tests (and the OwnSand
 // end-to-end suite) that the go-test job runs.
 const goMigrations = [
+  "oss/delidev/internal/store/migrations/",
   "servers/accounts-api/internal/db/migrations/",
   "servers/gateway-api/internal/db/migrations/",
   "servers/ownsand-api/internal/db/migrations/",
@@ -325,7 +326,8 @@ const relayDigestVectors =
 // Fixture data under a `testdata` directory of a Go tree is read by Go tests
 // (the Go tool ignores such directories as packages, so it holds no `.go`
 // package sources that the `.go` selector would catch).
-const goTestdata = /^(?:go|cmds|internal|servers)\/(?:.+\/)?testdata\//;
+const goTestdata =
+  /^(?:go|cmds|internal|oss\/delidev|servers)\/(?:.+\/)?testdata\//;
 
 // The golangci-lint configuration that the go-vet job runs.
 const golangciConfig = ".golangci.yml";
