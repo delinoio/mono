@@ -291,8 +291,13 @@ impl Connections {
                 body.server = server;
             }
 
+            let changed = body != *existing;
             let now = now_ms();
-            contents.put(id, RecordScope::Synced, KnownBody::Connection(body), now);
+            // A new version of an unchanged record would win over a rename on
+            // another device when the devices merge their vaults.
+            if changed {
+                contents.put(id, RecordScope::Synced, KnownBody::Connection(body), now);
+            }
             if let Some(credential) = credential {
                 contents.set_credential(id, RecordScope::Synced, credential, now);
             }
@@ -482,6 +487,47 @@ mod tests {
             serde_json::to_value(updated.server).unwrap()["url"],
             "https://two.test/"
         );
+        assert_eq!(stored_token(&connections, created.id), "new");
+    }
+
+    #[test]
+    fn a_new_credential_keeps_a_rename_of_another_device() {
+        let (_directory, connections) = setup();
+        let created = connections
+            .create(grafana("https://one.test", false))
+            .unwrap();
+        // The other device has a copy of the vault and renames the connection.
+        let mut other = connections.vault.read().unwrap();
+        other.device_id = Uuid::now_v7();
+        let mut body = other.connection(created.id).unwrap().1.clone();
+        body.display_name = "Renamed".to_owned();
+        other.put(
+            created.id,
+            RecordScope::Synced,
+            KnownBody::Connection(body),
+            created.updated_at_ms + 1,
+        );
+
+        // The frontend sends the complete form, also with the values that the
+        // user did not change.
+        let changes = serde_json::from_value(json!({
+            "displayName": "Home",
+            "server": { "type": "url", "url": "https://one.test" },
+            "credential": { "type": "token", "token": "new" },
+        }))
+        .unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let updated = connections.update(created.id, changes).unwrap();
+        assert_eq!(updated.updated_at_ms, created.updated_at_ms);
+        connections
+            .vault
+            .update(|contents| {
+                contents.merge(other.records.into_values());
+                Ok::<_, CommandError>(())
+            })
+            .unwrap();
+
+        assert_eq!(connections.list().unwrap()[0].display_name, "Renamed");
         assert_eq!(stored_token(&connections, created.id), "new");
     }
 

@@ -61,7 +61,7 @@ The frontend uses the feature only through Tauri commands. Names, fields, enum v
 
 - `ServiceInfo`: `serviceId`, `server` (`none`, `url` or `region-or-url`) and `signInMethods`, a list of `{ method, available }` in the order in which the frontend offers them. `method` is `token`, `browser` or `device-authorization`. The frontend hides a method when `available` is `false`, because this build has no OAuth client for it.
 - `VaultState`: `ready`, `damaged`, `key-missing`, `unsupported-version`, `secure-storage-unavailable` or `storage-failed`.
-- `Connection`: `id`, `serviceId`, `displayName`, `server` (or `null`), `credentialState` (`stored` or `missing`), `signInMethod` (or `null`), `createdAtMs` and `updatedAtMs`. When the credential is `missing`, the user must sign in on this device.
+- `Connection`: `id`, `serviceId`, `displayName`, `server` (or `null`), `credentialState` (`stored` or `missing`), `signInMethod` (or `null`), `createdAtMs` and `updatedAtMs`. A new credential does not change `updatedAtMs`. When the credential is `missing`, the user must sign in on this device.
 - `NewConnection`: `serviceId`, `displayName`, `server` and `credential`. `ConnectionChanges`: optional `displayName`, `server` and `credential`.
 - `server` is `{ type: "region", region: "us" | "eu" }` or `{ type: "url", url, acceptInsecureHttp }`. The app rejects a URL with user information, a query or a fragment, and stores it with one trailing slash. An HTTP URL needs `acceptInsecureHttp: true`, which the frontend sends only after the user accepts the warning. The stored value is always `false` for an HTTPS URL.
 - `credential` is `{ type: "token", token }`. The app removes surrounding white space. A token has at most 8 KiB of visible ASCII characters.
@@ -110,7 +110,7 @@ Use the system browser and PKCE where the service supports it. Do not embed a cl
 - The vault file is `vault.json` in the data directory of the app. It is a JSON envelope: `format` (`delidev-vault`), `version` (`1`), `keyWraps`, `nonce` and `ciphertext` (both Base64). The cipher authenticates the format and the version. Every write uses a new random nonce, writes a temporary file and renames it. A file lock serializes the app processes.
 - `keyWraps` holds copies of the vault key that are encrypted with another key. Version 1 writes an empty list and keeps entries that it does not know. Settings sync will add an entry for the passphrase, so sync needs no new version.
 - The encrypted content has the device ID of the installation and a list of records. A record has a UUID v7 ID, a scope (`synced` or `device`), an update time, the device ID of the last change and a state: live with a typed body, or a tombstone without content. The app keeps record types and connection fields of a newer version unchanged.
-- A connection and its credential are separate records, so that a new token does not overwrite a new name from another device.
+- A connection and its credential are separate records, so that a new token does not overwrite a new name from another device. A change of the credential alone therefore does not write the connection record.
 - The app never overwrites a vault that it cannot read. `vault_reset` renames a damaged file, or a file without a key, to `vault.unreadable-<uuid>.json` in the same directory. It does not change a vault of a newer version.
 - Cached service data stays on the device, is not synced and is deleted with its connection.
 
