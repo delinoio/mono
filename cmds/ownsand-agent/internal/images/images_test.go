@@ -703,6 +703,23 @@ func TestResolveRecoversAndReadsTheMetadata(t *testing.T) {
 	}
 }
 
+// generationKind selects what a fixture generation holds in the guest OS
+// selection tests.
+type generationKind int
+
+const (
+	// generationMissing leaves the directory absent.
+	generationMissing generationKind = iota
+	// generationSlot holds the selected slot's files and metadata.
+	generationSlot
+	// generationForeign holds another guest OS's files and metadata.
+	generationForeign
+	// generationMislabeled holds all of the selected slot's required files but
+	// its metadata declares another guest OS. Only the metadata check can reject
+	// it, so removing that check makes the generation complete.
+	generationMislabeled
+)
+
 func TestImageSelectionRequiresTheSlotGuestOS(t *testing.T) {
 	for _, slot := range []struct {
 		name                string
@@ -713,15 +730,33 @@ func TestImageSelectionRequiresTheSlotGuestOS(t *testing.T) {
 		{"Windows", windows, macOS, []string{images.WindowsDisk}, macOSFiles},
 	} {
 		t.Run(slot.name, func(t *testing.T) {
+			// declared is the guest OS in the metadata of a generation, and files
+			// are the files it holds.
+			declared := func(kind generationKind) ownsandv1.GuestOs {
+				if kind == generationSlot {
+					return slot.guest
+				}
+				return slot.foreign
+			}
+			files := func(kind generationKind) []string {
+				if kind == generationForeign {
+					return slot.foreignFiles
+				}
+				return slot.files
+			}
 			for _, tc := range []struct {
-				name                  string
-				canonicalOS, backupOS ownsandv1.GuestOs
-				want                  images.RecoverResult
+				name              string
+				canonical, backup generationKind
+				want              images.RecoverResult
 			}{
-				{"foreign canonical and valid backup", slot.foreign, slot.guest, images.RecoverRestored},
-				{"valid canonical and foreign backup", slot.guest, slot.foreign, images.RecoverNone},
-				{"foreign canonical and foreign backup", slot.foreign, slot.foreign, images.RecoverNoBackup},
-				{"missing canonical and foreign backup", ownsandv1.GuestOs_GUEST_OS_UNSPECIFIED, slot.foreign, images.RecoverNoBackup},
+				{"foreign canonical and valid backup", generationForeign, generationSlot, images.RecoverRestored},
+				{"valid canonical and foreign backup", generationSlot, generationForeign, images.RecoverNone},
+				{"foreign canonical and foreign backup", generationForeign, generationForeign, images.RecoverNoBackup},
+				{"missing canonical and foreign backup", generationMissing, generationForeign, images.RecoverNoBackup},
+				{"mislabeled canonical and valid backup", generationMislabeled, generationSlot, images.RecoverRestored},
+				{"valid canonical and mislabeled backup", generationSlot, generationMislabeled, images.RecoverNone},
+				{"mislabeled canonical and mislabeled backup", generationMislabeled, generationMislabeled, images.RecoverNoBackup},
+				{"missing canonical and mislabeled backup", generationMissing, generationMislabeled, images.RecoverNoBackup},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					for _, operation := range []string{"Recover", "Resolve", "WithBaseImage"} {
@@ -729,16 +764,14 @@ func TestImageSelectionRequiresTheSlotGuestOS(t *testing.T) {
 							// A caller may select an image directory with a custom name.
 							dir := filepath.Join(t.TempDir(), "custom-base")
 							backup := images.OldDir(dir)
-							write := func(path, marker string, guestOS ownsandv1.GuestOs) {
-								switch guestOS {
-								case slot.guest:
-									writeImageFiles(t, path, marker, guestOS, slot.files)
-								case slot.foreign:
-									writeImageFiles(t, path, marker, guestOS, slot.foreignFiles)
+							write := func(path, marker string, kind generationKind) {
+								if kind == generationMissing {
+									return
 								}
+								writeImageFiles(t, path, marker, declared(kind), files(kind))
 							}
-							write(dir, "canonical", tc.canonicalOS)
-							write(backup, "backup", tc.backupOS)
+							write(dir, "canonical", tc.canonical)
+							write(backup, "backup", tc.backup)
 							wantMarker := "canonical"
 							if tc.want == images.RecoverRestored {
 								wantMarker = "backup"
@@ -772,21 +805,24 @@ func TestImageSelectionRequiresTheSlotGuestOS(t *testing.T) {
 									t.Fatalf("WithBaseImage = %v, read = %t, want a successful read", err, read)
 								}
 							}
+							assertGeneration := func(path, marker string, kind generationKind) {
+								if kind == generationMissing {
+									assertAbsent(t, path)
+									return
+								}
+								assertImageFiles(t, path, marker, declared(kind), files(kind))
+							}
 							switch tc.want {
 							case images.RecoverRestored:
 								assertImageFiles(t, dir, "backup", slot.guest, slot.files)
-								assertImageFiles(t, dir+".invalid", "canonical", slot.foreign, slot.foreignFiles)
+								assertGeneration(dir+".invalid", "canonical", tc.canonical)
 								assertAbsent(t, backup)
 							case images.RecoverNone:
 								assertImageFiles(t, dir, "canonical", slot.guest, slot.files)
-								assertImageFiles(t, backup, "backup", slot.foreign, slot.foreignFiles)
+								assertGeneration(backup, "backup", tc.backup)
 							case images.RecoverNoBackup:
-								assertImageFiles(t, backup, "backup", slot.foreign, slot.foreignFiles)
-								if tc.canonicalOS == slot.foreign {
-									assertImageFiles(t, dir, "canonical", slot.foreign, slot.foreignFiles)
-								} else {
-									assertAbsent(t, dir)
-								}
+								assertGeneration(backup, "backup", tc.backup)
+								assertGeneration(dir, "canonical", tc.canonical)
 							}
 						})
 					}
