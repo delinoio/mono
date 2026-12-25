@@ -6150,6 +6150,9 @@ describe("settings", () => {
     expect(
       screen.getByText(/SandCrew does not support this guest OS yet/),
     ).toBeTruthy();
+    // SandRun gives every DEV_SESSION profile outbound networking, so the
+    // Windows fixture states only its guest OS restriction.
+    expect(screen.queryByText(/network mode is not outbound/i)).toBeNull();
     expect(
       screen.getByRole("checkbox", {
         name: `Missing profile ${MOCK_IDS.deletedProfile}`,
