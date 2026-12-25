@@ -40,11 +40,17 @@ The standalone installation accepts a plain HTTP base URL for a real provider on
 
 Retirement reports join workspace-local catalog entries with primary and fallback routes, current key grants and the last 30 days of retained attempts and usage. Keep historical activity separate from potential impact. Only the planner can authorize a specific request.
 
+### Service accounts
+
+A service account is a management identity for a program. A person who can manage roles creates it with `service.create` in a team, an organization or one workspace. For a workspace ID in `Scope`, the service reports the team in `Scope` and the workspace in `Workspace`, and it has no access to other workspaces of the team. Its authority is the intersection of its own permissions, its role and the current role of its owner. It cannot manage identities: services, roles, teams, workspaces, invitations and sessions always need a person.
+
+`ExpiresAt` is optional. It must be in the future and at most 365 days away. Without it, the service lasts until someone revokes it or its owner loses access. Authentication rejects the token from that instant. The purge that removes expired sessions also removes the expired service, its role and its token digest, and virtual keys that the service owns then stop. `identity.list` reports the expiry to people who can manage roles in the scope and to the service itself.
+
 ### Embedding
 
 A server can open a separate managed installation with an explicit database URL and encryption key. The embedding server authenticates the subject before each management call. The first `identity.list` creates a private organization, team and workspace atomically. A subject has a stable local actor ID and no installation role, password or session. Subsequent workspace calls use the same grant checks and audit trail as the operator command.
 
-The managed interface exposes native inference, maintenance and an explicit subset of management actions. It excludes local authentication, installation management, secret references, webhooks, backup restore and bulk configuration replacement. A real provider requires a credential and an exact HTTPS endpoint approved by the embedding server. The standalone command does not select this mode or accept external subjects.
+The managed interface exposes native inference, maintenance and an explicit subset of management actions. It excludes local authentication, installation management, secret references, webhooks, public status labels and workspace archives. A real provider requires a credential and an exact HTTPS endpoint approved by the embedding server. Apply this approval to `provider.set` and to every provider of a document that `config.preview`, `config.apply` or `config.rollback` would activate. Remove unapproved endpoints from a `config.import` proposal. `ExecuteAs` takes a subject that the embedding server verified. `ExecuteService` takes the bearer of a [service account](#service-accounts) and no other credential. Both use the same grant checks, restrictions and audit trail, and only a subject can create teams, workspaces and services. The standalone command does not select this mode or accept external subjects.
 
 For a Hybrid publisher, validate the structure of the complete settings map before publication. Credential names can refer only to one provider per workspace. The installation remains authoritative for the actual bindings, workspace membership and exact provider registry.
 
@@ -91,6 +97,8 @@ Run `pnpm build`, `pnpm lint`, `pnpm typecheck` and `pnpm test` for the workspac
 ## Operator diagnostics
 
 Project credential quota, cooldown and block reason from the routing state under the same workspace, provider, account and quota group as dispatch. Show provider and model observations separately from key failures. Keep these diagnostics on authenticated management calls. Public status uses only the configured publication fields.
+
+A monitoring rule without a `Destination` records its alerts in the workspace and never makes an outbound call. It cannot set `MaxAttempts`. Keep each alert for 30 days and at most the 1,000 newest alerts per workspace. Return them in `Alerts` of `monitor.get`, apart from webhook `Deliveries`. A destination always names an endpoint that the installation operator registered, never a URL.
 
 ## Dependencies and Integrations
 

@@ -391,13 +391,25 @@ func (g *gateway) configure(s *state, actor, ws, action string, raw json.RawMess
 			return nil, errInvalid
 		}
 		var next settings
+		denied := false
 		check := func(doc json.RawMessage) error {
 			if decode(doc, &next) != nil {
+				return config.ErrInvalid
+			}
+			if !g.approvedSettings(next) {
+				denied = true
 				return config.ErrInvalid
 			}
 			return validateSettings(next, sp, ws)
 		}
 		preview, doc, err := sp.Revisions.Execute(ws, action, raw, now, current, check)
+		if denied {
+			return nil, errDenied
+		}
+		if report, ok := preview.(config.ImportReport); ok && g.approved != nil {
+			report.Restrict(g.approved)
+			preview = report
+		}
 		if err != nil || doc == nil {
 			return preview, err
 		}
