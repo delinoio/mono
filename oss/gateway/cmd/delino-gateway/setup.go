@@ -699,14 +699,11 @@ func issueSetupKey(ctx context.Context, client setupClient, connection login.Con
 		return nil
 	}
 	if request.workspace == "" {
-		var directory struct{ Workspaces []struct{ ID string } }
-		if err := call("identity.list", struct{}{}, &directory); err != nil {
+		workspace, err := onlyWorkspace(ctx, connection)
+		if err != nil {
 			return "", "", err
 		}
-		if len(directory.Workspaces) != 1 {
-			return "", "", errors.New("select the workspace of the key with --workspace")
-		}
-		request.workspace = directory.Workspaces[0].ID
+		request.workspace = workspace
 	}
 	name := string(client)
 	if host, err := os.Hostname(); err == nil && host != "" {
