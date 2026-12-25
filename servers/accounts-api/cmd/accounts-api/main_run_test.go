@@ -154,17 +154,28 @@ func writeChildDatabaseService(t *testing.T, url string) (databaseURL string, en
 }
 
 // serviceSSLMode returns the sslmode that makes pgx rebuild the TLS settings
-// of a parsed connection configuration.
+// of a parsed connection configuration. pgx expresses "prefer" as a TLS
+// attempt followed by a plaintext fallback and "allow" as the reverse, so the
+// mode comes from the primary configuration and every fallback. Inspecting
+// only the primary configuration turns "allow" into "disable", which drops the
+// TLS attempt that a server requiring TLS needs.
 func serviceSSLMode(cfg *pgconn.Config) string {
+	attempts := []bool{cfg.TLSConfig != nil}
+	for _, fallback := range cfg.Fallbacks {
+		attempts = append(attempts, fallback.TLSConfig != nil)
+	}
 	switch {
-	case cfg.TLSConfig == nil:
+	case !slices.Contains(attempts, true):
 		return "disable"
-	case slices.ContainsFunc(cfg.Fallbacks, func(f *pgconn.FallbackConfig) bool { return f.TLSConfig == nil }):
-		return "prefer"
-	case cfg.TLSConfig.InsecureSkipVerify:
-		return "require"
-	default:
+	case !slices.Contains(attempts, false):
+		if cfg.TLSConfig.InsecureSkipVerify {
+			return "require"
+		}
 		return "verify-full"
+	case attempts[0]:
+		return "prefer"
+	default:
+		return "allow"
 	}
 }
 
@@ -205,6 +216,53 @@ func TestWriteChildDatabaseServiceResolvesParentProfile(t *testing.T) {
 	}
 	if got.TLSConfig != nil {
 		t.Error("child resolved a TLS configuration; want sslmode=disable like the parent")
+	}
+}
+
+// TestWriteChildDatabaseServiceKeepsConnectionAttempts verifies that the child
+// configuration tries the same transports in the same order as the parent for
+// every sslmode that selects an attempt sequence.
+func TestWriteChildDatabaseServiceKeepsConnectionAttempts(t *testing.T) {
+	attempts := func(cfg *pgconn.Config) []bool {
+		tls := []bool{cfg.TLSConfig != nil}
+		for _, fallback := range cfg.Fallbacks {
+			tls = append(tls, fallback.TLSConfig != nil)
+		}
+		return tls
+	}
+	tests := []struct {
+		sslmode string
+		want    []bool
+	}{
+		{sslmode: "disable", want: []bool{false}},
+		{sslmode: "allow", want: []bool{false, true}},
+		{sslmode: "prefer", want: []bool{true, false}},
+		{sslmode: "require", want: []bool{true}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.sslmode, func(t *testing.T) {
+			t.Setenv(envPGService, "")
+			t.Setenv(envPGServiceFile, "")
+			parentURL := "postgres://parent_user:parent_password@127.0.0.1:54329/parent_database?sslmode=" + tt.sslmode
+			parent, err := pgconn.ParseConfig(parentURL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := attempts(parent); !slices.Equal(got, tt.want) {
+				t.Fatalf("parent TLS attempts = %v; want %v", got, tt.want)
+			}
+
+			childURL, childEnv := writeChildDatabaseService(t, parentURL)
+			// Parse as the child does: no parent profile selectors, only childEnv.
+			t.Setenv(envPGServiceFile, childEnv[envPGServiceFile])
+			child, err := pgconn.ParseConfig(childURL)
+			if err != nil {
+				t.Fatalf("parse child URL: %v", err)
+			}
+			if got := attempts(child); !slices.Equal(got, attempts(parent)) {
+				t.Errorf("child TLS attempts = %v; want %v like the parent", got, attempts(parent))
+			}
+		})
 	}
 }
 
