@@ -148,11 +148,11 @@ func TestJSON(t *testing.T) {
 	}
 	got, err := json.Marshal(notes.JSON(Object{Type: reflect.TypeFor[fixture](), Fields: []string{"Items", "Ranks", "At", "Wait", "Raw", "Archive", "Count"}, Required: []string{"Items"}}))
 	want := `{"additionalProperties":false,"properties":{` +
-		`"Archive":{"contentEncoding":"base64","type":"string"},` +
+		`"Archive":{"contentEncoding":"base64","type":["string","null"]},` +
 		`"At":{"format":"date-time","type":"string"},` +
-		`"Count":{"minimum":0,"type":"integer"},` +
-		`"Items":{"items":{"additionalProperties":false,"properties":{"Budget":{"description":"Specific.","minimum":0,"type":"integer"},"Color":{"enum":["red","blue"],"type":"string"},"Name":{"description":"A name.","minLength":1,"type":"string"}},"required":["Name"],"type":"object"},"minItems":1,"type":"array"},` +
-		`"Ranks":{"additionalProperties":{"type":"integer"},"type":"object"},` +
+		`"Count":{"minimum":0,"type":["integer","null"]},` +
+		`"Items":{"items":{"additionalProperties":false,"properties":{"Budget":{"description":"Specific.","minimum":0,"type":"integer"},"Color":{"enum":["","red","blue"],"type":"string"},"Name":{"description":"A name.","minLength":1,"type":"string"}},"required":["Name"],"type":"object"},"minItems":1,"type":"array"},` +
+		`"Ranks":{"additionalProperties":{"type":"integer"},"type":["object","null"]},` +
 		`"Raw":{},` +
 		`"Wait":{"description":"Duration in nanoseconds.","minimum":0,"type":"integer"}},"required":["Items"],"type":"object"}`
 	if err != nil || string(got) != want {

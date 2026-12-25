@@ -90,13 +90,20 @@ func isInteger(k reflect.Kind) bool { return k >= reflect.Int && k <= reflect.Ui
 func (n Notes) JSON(o Object) map[string]any {
 	properties := map[string]any{}
 	for _, f := range o.fields() {
-		s := n.property(f.typ)
+		var s map[string]any
 		if slices.Contains(o.Required, f.name) {
+			s = n.property(f.typ)
 			switch s["type"] {
 			case "string":
 				s["minLength"] = 1
 			case "array":
 				s["minItems"] = 1
+			}
+		} else {
+			s = n.value(f.typ)
+			// An empty string is the same as an omitted field.
+			if values, ok := s["enum"].([]string); ok {
+				s["enum"] = append([]string{""}, values...)
 			}
 		}
 		if help := n.Help[f.owner.String()+"."+f.name]; help != "" {
@@ -113,6 +120,20 @@ func (n Notes) JSON(o Object) map[string]any {
 	return out
 }
 
+// value also accepts null for a type with a nil value. A nil collection can
+// differ from an empty one: a policy list without a value restricts nothing.
+func (n Notes) value(t reflect.Type) map[string]any {
+	s := n.property(t)
+	switch t.Kind() {
+	case reflect.Pointer, reflect.Slice, reflect.Map:
+		if kind, ok := s["type"].(string); ok {
+			s["type"] = []string{kind, "null"}
+		}
+	}
+	return s
+}
+
+// property returns the schema of a value that is not null.
 func (n Notes) property(t reflect.Type) map[string]any {
 	for t.Kind() == reflect.Pointer {
 		t = t.Elem()
@@ -131,12 +152,12 @@ func (n Notes) property(t reflect.Type) map[string]any {
 	case kind == reflect.Struct:
 		return n.JSON(Object{Type: t, Required: n.Required[t]})
 	case kind == reflect.Map:
-		values := n.property(t.Elem())
+		values := n.value(t.Elem())
 		// A named entry, such as a queue priority, can be negative.
 		delete(values, "minimum")
 		return map[string]any{"type": "object", "additionalProperties": values}
 	case kind == reflect.Slice:
-		return map[string]any{"type": "array", "items": n.property(t.Elem())}
+		return map[string]any{"type": "array", "items": n.value(t.Elem())}
 	case kind == reflect.Bool:
 		return map[string]any{"type": "boolean"}
 	case isInteger(kind):

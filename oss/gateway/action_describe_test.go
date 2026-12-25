@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -168,7 +169,8 @@ func TestHandlersDecodePublishedFields(t *testing.T) {
 	f := newDescribeState(t)
 	wrong := func(property any) string {
 		p := property.(map[string]any)
-		if p["type"] == "array" || p["contentEncoding"] != nil {
+		kinds, nullable := p["type"].([]string)
+		if p["type"] == "array" || nullable && kinds[0] == "array" || p["contentEncoding"] != nil {
 			return "{}"
 		}
 		return "[]"
@@ -235,6 +237,57 @@ func TestDescribe(t *testing.T) {
 	if schemaOf("config.preview").Validate(map[string]any{"Provider": map[string]any{}}) == nil {
 		t.Error("accepted an unknown setting")
 	}
+}
+
+// A Go collection without a value is null in JSON. A policy uses null for no
+// restriction and an empty list to deny everything, so clients must be able to
+// send null and to send the settings that config.get returned.
+func TestSchemasAcceptNullCollections(t *testing.T) {
+	f := newDescribeState(t)
+	input := func(action string) *jsonschema.Resolved { return resolveSchema(t, actionDocs[action].schema()) }
+	validate := func(s *jsonschema.Resolved, raw string) error {
+		var value any
+		if err := json.Unmarshal([]byte(raw), &value); err != nil {
+			t.Fatal(err)
+		}
+		return s.Validate(value)
+	}
+	for _, tc := range []struct{ action, input string }{
+		{"policy.set", `{"Access":{"Models":null,"MaxRetentionDays":null}}`},
+		{"alias.set", `{"Name":"nullable","Strategy":"","Rules":null,"Routes":[{"Provider":"mock","Model":"m","Features":null}]}`},
+		{"key.update", `{"KeyID":"` + f.keyID + `","MicroUSD":null,"Models":null}`},
+		{"credential.set", `{"Name":"cred","Provider":"real","Secret":"fixture","Users":null}`},
+	} {
+		if err := validate(input(tc.action), tc.input); err != nil {
+			t.Errorf("%s: %v", tc.action, err)
+		}
+		f.must(t, tc.action, tc.input)
+	}
+	for _, tc := range []struct{ action, input string }{
+		{"alias.set", `{"Name":"a","Routes":null}`},
+		{"key.derive", `{"KeyID":"` + f.keyID + `","ExpiresAt":null}`},
+	} {
+		if validate(input(tc.action), tc.input) == nil {
+			t.Errorf("%s: the schema accepted null for a required field", tc.action)
+		}
+		if _, err := f.call(t, tc.action, tc.input); err == nil {
+			t.Errorf("%s accepted null for a required field", tc.action)
+		}
+	}
+
+	f.must(t, "policy.set", `{"Limits":{"Windows":[{"Period":"daily","Amount":1,"Reset":"00:00","TimeZone":"UTC","Action":"block"}]},"Guard":{"Rules":[{"ID":"r","Pattern":"x","Action":"mask"}]}}`)
+	document, err := json.Marshal(f.must(t, "config.get", `{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(document), "null") {
+		t.Fatal("the settings contain no null")
+	}
+	if err := validate(resolveSchema(t, inputNotes.JSON(schema.Object{Type: reflect.TypeFor[settings]()})), string(document)); err != nil {
+		t.Errorf("config.get: %v", err)
+	}
+	yaml, _ := json.Marshal(map[string]string{"YAML": string(document)})
+	f.must(t, "config.preview", string(yaml))
 }
 
 func TestDescribeAvailability(t *testing.T) {

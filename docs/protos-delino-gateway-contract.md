@@ -32,7 +32,7 @@ The management service exposes `Execute` at `/delino.gateway.v1.ManagementServic
 - `SecretFields`, the inputs that carry a secret, and `SecretResults`, the result fields that disclose a secret once.
 - `Available`, whether this deployment supports the action. It does not describe the rights of the caller.
 
-Derive each schema from the type that the handler decodes. Add an action with one entry in `actionDocs`. Tests fail for a missing entry, a field that the handler does not decode or an example that is not valid.
+Derive each schema from the type that the handler decodes. An optional list, map or pointer also accepts `null`, which means that it has no value. For a policy list, `null` sets no restriction and an empty list denies everything. A required field does not accept `null`. The settings that `config.get` returns are valid for the document schema. Add an action with one entry in `actionDocs`. Tests fail for a missing entry, a field that the handler does not decode or an example that is not valid.
 
 ### Input problems
 
