@@ -74,7 +74,13 @@ func validateCreate(cmd *ownsandv1.CreateSandboxCommand) error {
 	if err := validate.TTL(cmd.GetIdleTtl(), cmd.GetMaxTtl()); err != nil {
 		return cmdErr(ownsandv1.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, "%v", err)
 	}
-	if cmd.GetMaxDeadline() == nil || cmd.GetMaxDeadline().CheckValid() != nil {
+	if cmd.GetMaxTtl() == nil {
+		// Without a maximum lifetime there is no deadline to enforce. Reject a
+		// command that names one instead of guessing which field is right.
+		if cmd.GetMaxDeadline() != nil {
+			return cmdErr(ownsandv1.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, "max_deadline requires max_ttl")
+		}
+	} else if cmd.GetMaxDeadline() == nil || cmd.GetMaxDeadline().CheckValid() != nil {
 		return cmdErr(ownsandv1.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, "max_deadline is required")
 	}
 	switch cmd.GetNetworkMode() {
@@ -164,7 +170,11 @@ func (m *Manager) releaseCreateReceipt(id string, pending *pendingSandboxCreate)
 
 func (m *Manager) create(ctx context.Context, cmd *ownsandv1.CreateSandboxCommand) (*ownsandv1.SandboxStateEntry, error) {
 	id := cmd.GetSandboxId()
-	deadline := cmd.GetMaxDeadline().AsTime()
+	// The zero time means that the sandbox has no maximum lifetime.
+	var deadline time.Time
+	if d := cmd.GetMaxDeadline(); d != nil {
+		deadline = d.AsTime()
+	}
 	m.mu.Lock()
 	if entry, err, found := m.existingCreateLocked(id); found {
 		m.mu.Unlock()
@@ -173,7 +183,7 @@ func (m *Manager) create(ctx context.Context, cmd *ownsandv1.CreateSandboxComman
 	gate := m.gate
 	m.mu.Unlock()
 	release := func() {}
-	expired := !m.now().Before(deadline)
+	expired := deadlinePassed(deadline, m.now())
 	if gate != nil && !expired {
 		r, err := gate.BeginCreate()
 		if err != nil {
@@ -198,7 +208,7 @@ func (m *Manager) create(ctx context.Context, cmd *ownsandv1.CreateSandboxComman
 		m.mu.Unlock()
 		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "device removal is in progress")
 	}
-	expired = expired || !m.now().Before(deadline)
+	expired = expired || deadlinePassed(deadline, m.now())
 	if !expired {
 		if err := m.checkLimitsLocked(cmd); err != nil {
 			m.mu.Unlock()
@@ -255,7 +265,7 @@ func (m *Manager) create(ctx context.Context, cmd *ownsandv1.CreateSandboxComman
 		sb.rec.InitialIdleDeadline = ct.AsTime().Add(sb.rec.IdleTTL)
 	}
 	sb.rec.SnapshotID = snapshotID
-	if expired || !now.Before(deadline) {
+	if expired || deadlinePassed(deadline, now) {
 		sb.rec.State = ownsandv1.SandboxState_SANDBOX_STATE_DELETED
 		sb.rec.EndReason = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED
 	}
@@ -288,7 +298,7 @@ func (m *Manager) create(ctx context.Context, cmd *ownsandv1.CreateSandboxComman
 	}
 	m.logger.Info("sandbox creating", "sandbox_id", id, "vcpu_count", sb.rec.VCPUCount, "memory_mib", sb.rec.MemoryMiB, "disk_gib", sb.rec.DiskGiB, "network_mode", sb.rec.NetworkMode.String())
 
-	if !m.now().Before(deadline) {
+	if deadlinePassed(deadline, m.now()) {
 		return m.endExpiredCreate(sb, false)
 	}
 	vm, err := m.rt.Create(cctx, spec)
@@ -301,7 +311,7 @@ func (m *Manager) create(ctx context.Context, cmd *ownsandv1.CreateSandboxComman
 			m.mu.Unlock()
 			return entry, err
 		}
-		if !m.now().Before(deadline) {
+		if deadlinePassed(deadline, m.now()) {
 			m.mu.Unlock()
 			return m.endExpiredCreate(sb, false)
 		}
@@ -458,7 +468,7 @@ publish:
 			lastErr = errSandboxGone
 			break
 		}
-		if !m.now().Before(sb.rec.MaxDeadline) {
+		if deadlinePassed(sb.rec.MaxDeadline, m.now()) {
 			m.mu.Unlock()
 			return m.endExpiredCreate(sb, false)
 		}
@@ -496,7 +506,7 @@ publish:
 			// until the deadline check allows publication. The saved RUNNING
 			// record is not published, so a failed expiry commit restores the
 			// published CREATING record.
-			if !m.now().Before(sb.rec.MaxDeadline) {
+			if deadlinePassed(sb.rec.MaxDeadline, m.now()) {
 				m.mu.Unlock()
 				return m.endExpiredCreate(sb, true)
 			}
@@ -547,7 +557,7 @@ publish:
 		m.logger.Warn("sandbox ended during its create; the end stops the VM", "sandbox_id", id)
 		return entry, err
 	}
-	if !m.now().Before(sb.rec.MaxDeadline) {
+	if deadlinePassed(sb.rec.MaxDeadline, m.now()) {
 		m.mu.Unlock()
 		return m.endExpiredCreate(sb, false)
 	}

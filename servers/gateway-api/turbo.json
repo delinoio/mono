@@ -11,6 +11,7 @@
         "MASTER_KEY",
         "LOGTO_ISSUER",
         "PROVIDER_ORIGINS",
+        "CORS_ORIGINS",
         "OTEL_*",
         "SENTRY_*",
         "PYROSCOPE_*"

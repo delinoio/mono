@@ -1017,6 +1017,8 @@ func TestStatusControlPlaneURL(t *testing.T) {
 	const runtimeURL = "https://effective.example.test"
 	const runtimeSnapshot = `{"api_url":"https://effective.example.test","connected":true,"updated_at":"2026-01-01T00:00:00Z"}`
 	const connected = "connected (status of 2026-01-01 00:00:00)"
+	// The sentinel stands for stored user information. It must never print.
+	const userinfoSnapshot = `{"api_url":"https://user:sentinel-secret@effective.example.test:8443/prefix","connected":true,"updated_at":"2026-01-01T00:00:00Z"}`
 	tests := []struct {
 		name          string
 		snapshot      string
@@ -1033,6 +1035,10 @@ func TestStatusControlPlaneURL(t *testing.T) {
 		{"legacy snapshot", `{"connected":true,"updated_at":"2026-01-01T00:00:00Z"}`, enrollmentURL, true, enrollmentURL, connected},
 		{"absent snapshot", "", enrollmentURL, true, enrollmentURL, "unknown (the agent has not run)"},
 		{"empty snapshot URL falls back to the saved URL", `{"api_url":"","connected":true,"updated_at":"2026-01-01T00:00:00Z"}`, enrollmentURL, true, enrollmentURL, connected},
+		{"runtime URL with user information", userinfoSnapshot, enrollmentURL, false, "https://effective.example.test:8443/prefix", connected},
+		{"saved URL with user information as fallback", `{"api_url":"","connected":true,"updated_at":"2026-01-01T00:00:00Z"}`, "https://user:sentinel-secret@enrollment.example.test:8443/prefix", false, "https://enrollment.example.test:8443/prefix", connected},
+		{"absent snapshot with saved URL with user information", "", "https://sentinel-secret@enrollment.example.test", false, "https://enrollment.example.test", "unknown (the agent has not run)"},
+		{"runtime URL with port and path prefix", `{"api_url":"https://effective.example.test:8443/prefix","connected":true,"updated_at":"2026-01-01T00:00:00Z"}`, enrollmentURL, false, "https://effective.example.test:8443/prefix", connected},
 		{"no URL in either file", `{"connected":true,"updated_at":"2026-01-01T00:00:00Z"}`, "", false, "", connected},
 		{"no URL in either file with a removal notice", `{"connected":true,"updated_at":"2026-01-01T00:00:00Z"}`, "", true, "", connected},
 		{"no URL, absent snapshot and absent agent record", "", "", false, "", "unknown (the agent has not run)"},
@@ -1061,6 +1067,9 @@ func TestStatusControlPlaneURL(t *testing.T) {
 				t.Fatalf("status: %d %q / %q", code, out.String(), errb.String())
 			}
 			got := out.String()
+			if strings.Contains(got, "sentinel-secret") || strings.Contains(got, "@") {
+				t.Fatalf("stdout = %q, must not contain user information", got)
+			}
 			wantLines := 1
 			if tt.wantURL == "" {
 				wantLines = 0
@@ -1072,6 +1081,28 @@ func TestStatusControlPlaneURL(t *testing.T) {
 				t.Fatalf("stdout = %q, removal line present = %v, want %v", got, hasRemoval, tt.removal)
 			}
 		})
+	}
+}
+
+// A stored control plane URL that does not parse prints no Control plane line
+// and never reaches the output, including the diagnostic on standard error.
+func TestStatusControlPlaneURLUnparsable(t *testing.T) {
+	st := statusFixture(t)
+	if _, err := st.UpdateAgent(func(a *store.AgentState) error {
+		a.APIURL = "https://user:sentinel-secret@bad host.example.test"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	if code := run([]string{"status", "--no-color"}, nil, &out, &errb); code != exitOK {
+		t.Fatalf("status: %d %q / %q", code, out.String(), errb.String())
+	}
+	if strings.Contains(out.String(), "Control plane:") || strings.Contains(out.String()+errb.String(), "sentinel-secret") {
+		t.Fatalf("stdout = %q, stderr = %q", out.String(), errb.String())
+	}
+	if !strings.Contains(errb.String(), "not displayed") {
+		t.Fatalf("stderr = %q, want a warning without the value", errb.String())
 	}
 }
 

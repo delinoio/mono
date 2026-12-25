@@ -162,7 +162,11 @@ export function validatePollMs(pollMs: number): void {
   }
 }
 
-/** Checks `idle_ttl` and `max_ttl` in milliseconds. Both are required. */
+/**
+ * Checks `idle_ttl` and `max_ttl` in milliseconds. `idle_ttl` is required.
+ * An absent `max_ttl` means no maximum lifetime, and `idle_ttl` is then at most
+ * 7 days.
+ */
 export function validateTtl(
   idleTtlMs: number | undefined,
   maxTtlMs: number | undefined,
@@ -170,32 +174,39 @@ export function validateTtl(
   if (idleTtlMs === undefined || idleTtlMs === null) {
     throw new OwnSandValidationError("idle_ttl", "is required");
   }
-  if (maxTtlMs === undefined || maxTtlMs === null) {
-    throw new OwnSandValidationError("max_ttl", "is required");
-  }
   if (!Number.isFinite(idleTtlMs) || idleTtlMs <= 0) {
     throw new OwnSandValidationError("idle_ttl", "must be greater than zero");
   }
-  if (!Number.isFinite(maxTtlMs) || maxTtlMs <= 0) {
+  if (maxTtlMs !== undefined && (!Number.isFinite(maxTtlMs) || maxTtlMs <= 0)) {
     throw new OwnSandValidationError("max_ttl", "must be greater than zero");
   }
   // Compare the values that go on the wire, so that a positive TTL that rounds
   // to zero nanoseconds is rejected and the checks match the sent durations.
   const idleNanos = nanosFromMs(idleTtlMs);
-  const maxNanos = nanosFromMs(maxTtlMs);
   if (idleNanos <= 0n) {
     throw new OwnSandValidationError(
       "idle_ttl",
       "must be at least one nanosecond",
     );
   }
+  const limitNanos = BigInt(MAX_TTL_MS) * 1_000_000n;
+  if (maxTtlMs === undefined) {
+    if (idleNanos > limitNanos) {
+      throw new OwnSandValidationError(
+        "idle_ttl",
+        "must be at most 7 days without max_ttl",
+      );
+    }
+    return;
+  }
+  const maxNanos = nanosFromMs(maxTtlMs);
   if (maxNanos <= 0n) {
     throw new OwnSandValidationError(
       "max_ttl",
       "must be at least one nanosecond",
     );
   }
-  if (maxNanos > BigInt(MAX_TTL_MS) * 1_000_000n) {
+  if (maxNanos > limitNanos) {
     throw new OwnSandValidationError("max_ttl", "must be at most 7 days");
   }
   if (idleNanos > maxNanos) {

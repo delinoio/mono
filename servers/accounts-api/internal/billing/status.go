@@ -399,12 +399,29 @@ func (s *Service) queueStatusNotification(ctx context.Context, tx pgx.Tx, observ
 // SyncAccount recomputes the statuses of one billing account in its own
 // transaction.
 func (s *Service) SyncAccount(ctx context.Context, accountID string) error {
+	return s.syncAccountAt(ctx, accountID, time.Time{})
+}
+
+// syncAccountAt is SyncAccount for a caller that selected the account because
+// a deadline was due at the time observed, a clock sample that the caller took
+// before it waited for the account lock. The decision time is the later of the
+// observed time and a new clock sample, so a clock that moved backward between
+// the selection and this transaction (a slower instance or a wall-clock step)
+// cannot discard the deadline that the caller already saw. The standing is
+// still evaluated under the account lock at that time, so an account that
+// recovered before the lock is allowed. A zero observed time takes the new
+// sample only.
+func (s *Service) syncAccountAt(ctx context.Context, accountID string, observed time.Time) error {
 	return s.InObservedTx(ctx, func(tx pgx.Tx, observations *TxObservations) error {
 		acct, err := lockAccount(ctx, tx, accountID)
 		if err != nil {
 			return err
 		}
-		return s.syncStatuses(ctx, tx, observations, acct.ID, s.timestamp())
+		now := s.timestamp()
+		if observed.After(now) {
+			now = observed
+		}
+		return s.syncStatuses(ctx, tx, observations, acct.ID, now)
 	})
 }
 
@@ -450,7 +467,9 @@ func (s *Service) SuspendDue(ctx context.Context, f SuspendFilter) error {
 		}
 		batches++
 		for _, id := range accounts {
-			if err := s.SyncAccount(ctx, id); err != nil {
+			// The deadline was due at now, the sample that selected the
+			// account, whatever the clock reads once the account is locked.
+			if err := s.syncAccountAt(ctx, id, now); err != nil {
 				return err
 			}
 			processed++
@@ -476,12 +495,15 @@ func (s *Service) SuspendDue(ctx context.Context, f SuspendFilter) error {
 func (s *Service) refreshStanding(ctx context.Context, service string, organizationIDs []string, accountID *string) error {
 	var after *string
 	for {
-		accounts, err := s.standingCandidates(ctx, s.timestamp(), service, organizationIDs, accountID, nil, after, statusRefreshBatchSize)
+		at := s.timestamp()
+		accounts, err := s.standingCandidates(ctx, at, service, organizationIDs, accountID, nil, after, statusRefreshBatchSize)
 		if err != nil {
 			return err
 		}
 		for _, id := range accounts {
-			if err := s.SyncAccount(ctx, id); err != nil {
+			// The expiry or cancellation was due at at, the sample that
+			// selected the account.
+			if err := s.syncAccountAt(ctx, id, at); err != nil {
 				return err
 			}
 		}
@@ -540,10 +562,19 @@ func (s *Service) standingCandidates(ctx context.Context, at time.Time, service 
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
+// dueAccount is a billing account that needs a recomputation because a
+// deadline was due at the time At, the clock sample of the check that found it.
+type dueAccount struct {
+	ID string
+	At time.Time
+}
+
 // pageDue reports what must happen before a page of statuses is final at one
 // decision time after the page was selected. It returns the billing accounts
 // that need a recomputation: suspensions of the page past their deadline,
 // plus expired credit or confirmed cancellations that no sweep recorded yet.
+// Every returned account carries the one clock sample of the check, which the
+// recomputation takes as its lower bound (see syncAccountAt).
 // The standing check covers the accounts of the page, or every link of the
 // service when wholeService is set, because a link behind a cursor can move
 // into the page with a new sequence.
@@ -555,7 +586,7 @@ func (s *Service) standingCandidates(ctx context.Context, at time.Time, service 
 // concurrent refresh already corrected looks current. The caller must read
 // the same page again, with the same cursor and limit, so that it never
 // returns the copy captured before the deadline.
-func (s *Service) pageDue(ctx context.Context, service string, statuses []OrganizationStatus, wholeService bool) (due []string, reread bool, err error) {
+func (s *Service) pageDue(ctx context.Context, service string, statuses []OrganizationStatus, wholeService bool) (due []dueAccount, reread bool, err error) {
 	now := s.timestamp()
 	due = s.dueAccounts(statuses, now)
 	var ids []string
@@ -580,12 +611,12 @@ func (s *Service) pageDue(ctx context.Context, service string, statuses []Organi
 		return nil, false, err
 	}
 	have := map[string]bool{}
-	for _, id := range due {
-		have[id] = true
+	for _, d := range due {
+		have[d.ID] = true
 	}
 	for _, id := range standing {
 		if !have[id] {
-			due = append(due, id)
+			due = append(due, dueAccount{ID: id, At: now})
 		}
 	}
 	// The statement above and this one each take their own snapshot, so the
@@ -667,8 +698,8 @@ func (s *Service) CurrentStatuses(ctx context.Context, service string, organizat
 		if len(due) == 0 && !reread {
 			return statuses, nil
 		}
-		for _, accountID := range due {
-			if err := s.SyncAccount(ctx, accountID); err != nil {
+		for _, d := range due {
+			if err := s.syncAccountAt(ctx, d.ID, d.At); err != nil {
 				return nil, err
 			}
 		}
@@ -676,14 +707,14 @@ func (s *Service) CurrentStatuses(ctx context.Context, service string, organizat
 }
 
 // dueAccounts returns the billing accounts of statuses that are BLOCKED past
-// their suspension time.
-func (s *Service) dueAccounts(statuses []OrganizationStatus, now time.Time) []string {
+// their suspension time at now.
+func (s *Service) dueAccounts(statuses []OrganizationStatus, now time.Time) []dueAccount {
 	seen := map[string]bool{}
-	var out []string
+	var out []dueAccount
 	for _, o := range statuses {
 		if o.Status == StatusBlocked && o.SuspendTime != nil && !now.Before(*o.SuspendTime) && !seen[o.BillingAccountID] {
 			seen[o.BillingAccountID] = true
-			out = append(out, o.BillingAccountID)
+			out = append(out, dueAccount{ID: o.BillingAccountID, At: now})
 		}
 	}
 	return out
@@ -821,8 +852,8 @@ func (s *Service) ListStatusChanges(ctx context.Context, service string, after i
 		if len(due) == 0 && !reread {
 			return statuses, nil
 		}
-		for _, accountID := range due {
-			if err := s.SyncAccount(ctx, accountID); err != nil {
+		for _, d := range due {
+			if err := s.syncAccountAt(ctx, d.ID, d.At); err != nil {
 				return nil, err
 			}
 		}
@@ -900,8 +931,8 @@ func (s *Service) LinkedOrganizations(ctx context.Context, accountID string, aft
 		if len(due) == 0 && !reread {
 			return statuses, nil
 		}
-		if len(due) > 0 {
-			if err := s.SyncAccount(ctx, accountID); err != nil {
+		for _, d := range due {
+			if err := s.syncAccountAt(ctx, d.ID, d.At); err != nil {
 				return nil, err
 			}
 		}

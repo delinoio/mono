@@ -14,17 +14,44 @@ export const requiredEntitlement = "com.apple.security.virtualization";
 
 const entities = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
 
+// Whether `code` is a character that XML 1.0 allows in a document.
+function isXmlChar(code) {
+  return (
+    code === 0x9 ||
+    code === 0xa ||
+    code === 0xd ||
+    (code >= 0x20 && code <= 0xd7ff) ||
+    (code >= 0xe000 && code <= 0xfffd) ||
+    (code >= 0x10000 && code <= 0x10ffff)
+  );
+}
+
+// Decodes the five predefined entities and numeric character references.
+// Throws on every other `&`: a bare ampersand, an undeclared entity (the
+// doctype internal subset that could declare one is rejected) and a numeric
+// reference to a character that XML forbids, such as `&#0;` or a surrogate.
+// `plutil` and `plistlib` reject the same text.
 function decodeText(text) {
-  return text.replace(/&(#x[0-9a-fA-F]+|#[0-9]+|[a-z]+);/g, (match, body) => {
-    if (body[0] !== "#") return entities[body] ?? match;
-    const code =
-      body[1] === "x"
-        ? Number.parseInt(body.slice(2), 16)
-        : Number(body.slice(1));
-    return Number.isInteger(code) && code >= 0 && code <= 0x10ffff
-      ? String.fromCodePoint(code)
-      : match;
-  });
+  return text.replace(
+    /&(?:(#x[0-9a-fA-F]+|#[0-9]+|[A-Za-z_][\w.-]*);)?/g,
+    (match, body) => {
+      if (body === undefined) {
+        throw new Error("bare ampersand; write &amp;");
+      }
+      if (body[0] !== "#") {
+        if (Object.hasOwn(entities, body)) return entities[body];
+        throw new Error(`undeclared entity &${body};`);
+      }
+      const code =
+        body[1] === "x"
+          ? Number.parseInt(body.slice(2), 16)
+          : Number(body.slice(1));
+      if (!isXmlChar(code)) {
+        throw new Error(`character reference ${match} is not an XML character`);
+      }
+      return String.fromCodePoint(code);
+    },
+  );
 }
 
 // Accepts the attributes of an opening tag only as `name="value"` or

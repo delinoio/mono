@@ -1,5 +1,11 @@
 # @apps/delino-docs
 
+## 0.2.0
+
+### Minor Changes
+
+- a1e6201: Replace the placeholder pages with an introduction and a getting started guide, and add guides for Delino Gateway, OwnSand, SandRun, and accounts and billing in every language.
+
 ## 0.1.2
 
 ### Patch Changes

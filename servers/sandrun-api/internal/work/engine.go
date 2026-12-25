@@ -349,9 +349,16 @@ type NewRequest struct {
 	PoolKey string
 	// RequestID is the ID of the new request; empty selects a new UUID v7.
 	RequestID string
-	// MaxQueueWait, when greater than zero, caps the profile's maximum
-	// queue wait for this request (for example, the lifetime of a Claude
-	// Code work order).
+	// QueueTime is when the demand reached SandRun, when that is earlier
+	// than the insert of the request (for example, the Claude Code spawn
+	// request that waited in intake). Zero, or a time after the insert,
+	// selects the insert time. It becomes the queue time of the request.
+	QueueTime time.Time
+	// MaxQueueWait, when greater than zero, caps the queue wait of this
+	// request (for example, the lifetime of a Claude Code work order). The
+	// cap runs from QueueTime, so time that the demand already spent before
+	// the insert counts. The profile's maximum queue wait still runs from the
+	// insert; the earlier deadline of the two applies.
 	MaxQueueWait time.Duration
 }
 
@@ -371,9 +378,15 @@ func (e *Engine) CreateRequest(ctx context.Context, tx pgx.Tx, n NewRequest) (*R
 		key = id
 	}
 	now := e.svc.NowUTC()
-	wait := p.MaxQueueWait
-	if n.MaxQueueWait > 0 && n.MaxQueueWait < wait {
-		wait = n.MaxQueueWait
+	queueTime := now
+	if !n.QueueTime.IsZero() && n.QueueTime.Before(now) {
+		queueTime = n.QueueTime.UTC()
+	}
+	deadline := now.Add(p.MaxQueueWait)
+	if n.MaxQueueWait > 0 {
+		if capped := queueTime.Add(n.MaxQueueWait); capped.Before(deadline) {
+			deadline = capped
+		}
 	}
 	var pool any
 	if n.PoolKey != "" {
@@ -387,10 +400,10 @@ func (e *Engine) CreateRequest(ctx context.Context, tx pgx.Tx, n NewRequest) (*R
 	}
 	r, err := scanRequest(tx.QueryRow(ctx, `INSERT INTO requests (request_id, organization_id, runner_profile_id, kind, source, source_key, state, priority,
 		queue_time, queue_deadline, owner_user_id, label, pool_key, dev_profile_name, dev_guest_os, dev_workspace_path, create_time, update_time)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $9, $9)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $17, $10, $11, $12, $13, $14, $15, $16, $9, $9)
 		ON CONFLICT (organization_id, source, source_key) DO NOTHING RETURNING `+requestColumns,
 		id, p.OrganizationID, p.ID, int16(p.Kind), int16(n.Source), key, int16(reqQueued), int16(p.Priority),
-		now, now.Add(wait), n.OwnerUserID, n.Label, pool, devName, devGuest, devWorkspace))
+		now, deadline, n.OwnerUserID, n.Label, pool, devName, devGuest, devWorkspace, queueTime))
 	if errors.Is(err, pgx.ErrNoRows) {
 		existing, err := scanRequest(tx.QueryRow(ctx, "SELECT "+requestColumns+" FROM requests WHERE organization_id = $1 AND source = $2 AND source_key = $3",
 			p.OrganizationID, int16(n.Source), key))
@@ -591,6 +604,51 @@ func (e *Engine) MarkBusyStartedTx(ctx context.Context, tx pgx.Tx, orgID, runner
 		}
 	}
 	return false, e.startRequestTx(ctx, tx, requestID, r.ID, []sandrunv1.RequestState{reqQueued, reqStarting}, reqRunning)
+}
+
+// MarkBusyForEndedRequestTx changes a runner that waits for work to BUSY for
+// a request that already ended, because the source reports that the runner
+// took the work after the request ended (for example, a GitHub job whose
+// queue wait the expiry sweep ended before the start event arrived). The
+// source runs the work on the runner, so the dispatcher must not count it as
+// idle capacity for other requests; the runner's normal cleanup follows the
+// work, as when the start event gets the request first (MarkBusyStartedTx).
+// The request keeps its terminal state and times. It records the runner ID
+// when the request has none. The caller already holds the request lock; the
+// runner is idle and holds no request, so no path that locks a runner and then
+// this request can wait for it. A runner that does not wait for work fails
+// with failed_precondition. After the commit, call RunnerChanged.
+//
+// The runner is checked without a lock first. A runner that already holds a
+// request (the program-exit cleanup locks such a runner and then its request,
+// terminal or not) is never locked here: locking it under the caller's
+// request lock would reverse that order and could deadlock. A runner without
+// a request cannot become bound to this ended request, so no other path
+// holds its lock while it waits for the request lock.
+func (e *Engine) MarkBusyForEndedRequestTx(ctx context.Context, tx pgx.Tx, orgID, runnerID, requestID string) error {
+	seen, err := e.GetRunner(ctx, tx, orgID, runnerID)
+	if err != nil {
+		return err
+	}
+	if seen.RequestID != "" {
+		return api.ErrPrecondition("the runner already has a request")
+	}
+	cur, err := e.lockRunner(ctx, tx, runnerID)
+	if err != nil {
+		return err
+	}
+	if cur.RequestID != "" {
+		return api.ErrPrecondition("the runner already has a request")
+	}
+	r, err := e.setRunnerTx(ctx, tx, cur.ID, []sandrunv1.RunnerState{runWaiting, runPrep, runWarm}, runBusy, "request_id = $4", requestID)
+	if err != nil {
+		return err
+	}
+	if r == nil {
+		return api.ErrPrecondition("the runner does not wait for work")
+	}
+	_, err = tx.Exec(ctx, "UPDATE requests SET runner_id = $2 WHERE request_id = $1 AND runner_id IS NULL", requestID, r.ID)
+	return err
 }
 
 // RunnerChanged wakes the driver of a runner on this instance after a

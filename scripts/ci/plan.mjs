@@ -158,6 +158,37 @@ export function isE2eInput(path) {
   );
 }
 
+// The real API suite of the OwnSand console (`TestConsole` of
+// servers/ownsand-api/e2e) runs the console, the control plane, the device
+// agent, the guest helper and the CLI from source. These directories hold
+// their sources and the repository packages that they import.
+const e2eApiDirectories = [
+  "apps/ownsand/",
+  "cmds/internal/",
+  "cmds/ownsand/",
+  "cmds/ownsand-agent/",
+  "cmds/ownsand-guest/",
+  "go/",
+  "internal/",
+  "packages/delino-auth/",
+  "packages/delino-i18n/",
+  "packages/delino-ui/",
+  "protos/delino/accounts/",
+  "protos/delino/ownsand/",
+  "servers/internal/",
+  "servers/ownsand-api/",
+];
+
+export function isE2eApiInput(path) {
+  return (
+    e2eInputs.has(path) ||
+    isPnpmPatchInput(path) ||
+    path === "go.mod" ||
+    path === "go.sum" ||
+    e2eApiDirectories.some((directory) => path.startsWith(directory))
+  );
+}
+
 function isWorkspacePackageFile(path, file) {
   return workspacePackageDirs.some((dir) => path === `${dir}/${file}`);
 }
@@ -279,6 +310,7 @@ const goWorkspaceInputs = new Set([
 // each service and applied by the Postgres-backed tests (and the OwnSand
 // end-to-end suite) that the go-test job runs.
 const goMigrations = [
+  "oss/delidev/internal/store/migrations/",
   "servers/accounts-api/internal/db/migrations/",
   "servers/gateway-api/internal/db/migrations/",
   "servers/ownsand-api/internal/db/migrations/",
@@ -294,7 +326,8 @@ const relayDigestVectors =
 // Fixture data under a `testdata` directory of a Go tree is read by Go tests
 // (the Go tool ignores such directories as packages, so it holds no `.go`
 // package sources that the `.go` selector would catch).
-const goTestdata = /^(?:go|cmds|internal|servers)\/(?:.+\/)?testdata\//;
+const goTestdata =
+  /^(?:go|cmds|internal|oss\/delidev|servers)\/(?:.+\/)?testdata\//;
 
 // The golangci-lint configuration that the go-vet job runs.
 const golangciConfig = ".golangci.yml";
@@ -495,6 +528,7 @@ export function plan(cwd, base, head) {
   const go = paths.some(isGoInput);
   const rust = paths.some(isRustInput);
   const e2e = paths.some(isE2eInput);
+  const e2eApi = paths.some(isE2eApiInput);
   const workspace = paths.some(isWorkspaceInput);
   const workflows = paths.some(isWorkflowInput);
   return {
@@ -504,6 +538,7 @@ export function plan(cwd, base, head) {
     go,
     rust,
     e2e,
+    e2eApi,
     workspace,
     workflows,
   };
@@ -586,6 +621,7 @@ export function main(env = process.env, cwd) {
     go: diffPlan.go || mainPush,
     rust: diffPlan.rust || mainPush,
     e2e: diffPlan.e2e || mainPush,
+    e2eApi: diffPlan.e2eApi || mainPush,
     workspace: diffPlan.workspace || mainPush,
     workflows: diffPlan.workflows || mainPush,
     goPlatforms: scheduled || (diffPlan.go && !mainPush),
@@ -616,6 +652,7 @@ export function main(env = process.env, cwd) {
     fixturesReason: reasonOf(diffPlan.fixtures),
     changesetsReason: reasonOf(diffPlan.changesets),
     e2eReason: reasonOf(diffPlan.e2e),
+    e2eApiReason: reasonOf(diffPlan.e2eApi),
     workspaceReason: reasonOf(diffPlan.workspace),
     workflowsReason: reasonOf(diffPlan.workflows),
     goPlatformsReason: platformReasonOf(diffPlan.go),

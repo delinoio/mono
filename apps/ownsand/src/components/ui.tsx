@@ -35,7 +35,7 @@ import {
   focusPageHeadingAfterClose,
   focusPendingPageHeading,
 } from "./focus.ts";
-import { ACCOUNTS_URL } from "../config.ts";
+import { ACCOUNTS_URL, PRODUCTION_ACCOUNTS_URL } from "../config.ts";
 import { errorMessage, labels } from "../format.ts";
 import { useI18n, useLatestTranslate } from "../i18n.ts";
 import type { FollowedPages } from "../pagination.ts";
@@ -178,10 +178,13 @@ export function Loading({ label }: { label?: string }) {
 
 /**
  * Text in which every occurrence of the billing site address is a link,
- * for server messages such as billing errors.
+ * for server messages such as billing errors. The control plane always names
+ * the production address, so a local console replaces it with its own.
  */
 export function TextWithAccountsLink({ text }: { text: string }) {
-  const parts = text.split(ACCOUNTS_URL);
+  const parts = text
+    .replaceAll(PRODUCTION_ACCOUNTS_URL, ACCOUNTS_URL)
+    .split(ACCOUNTS_URL);
   return (
     <>
       {parts.map((part, i) => (
@@ -252,8 +255,8 @@ export function SignInFailureNotice() {
 }
 
 /**
- * A failed request, with a retry button. A billing error shows the server
- * message with its link and never offers a retry, because it is terminal.
+ * A failed request, with a retry button. A billing error shows its reason
+ * with the billing link and never offers a retry, because it is terminal.
  * An `unauthenticated` error, from the server or from a token request that
  * failed, cannot succeed on a retry: the notice offers the sign-in instead.
  * The Logto SDK keeps reporting the user as signed in after a failed token

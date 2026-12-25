@@ -38,13 +38,19 @@
 // the reviewed local corrections. A deliberate correction of an imported skill
 // file updates the manifest in the same commit with `--write-manifest`; the
 // check never writes it otherwise and never writes `skills-lock.json`.
+// `--write-manifest` also refuses to write through a symbolic link or into a
+// non-regular entry at the manifest path (or through a linked parent
+// directory), so that the write cannot change a file outside that path.
 import { createHash } from "node:crypto";
 import {
+  closeSync,
+  constants as fsConstants,
   existsSync,
   lstatSync,
+  openSync,
   readdirSync,
   readFileSync,
-  writeFileSync,
+  writeSync,
 } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -224,6 +230,49 @@ function entryStats(path) {
       return undefined;
     }
     throw error;
+  }
+}
+
+// Returns the diagnostic when `--write-manifest` must not write the manifest
+// path, or undefined when the path is absent or a regular file below real
+// directories. An existing symbolic link at the path or at one of its parent
+// directories below `root` would redirect the write, and a directory or other
+// special entry cannot hold the manifest.
+function manifestDestinationProblem(root) {
+  const parts = ManifestFile.split("/");
+  for (let count = 1; count <= parts.length; count += 1) {
+    const path = parts.slice(0, count).join("/");
+    const last = count === parts.length;
+    const stats = entryStats(join(root, path));
+    if (stats === undefined) {
+      return undefined;
+    }
+    if (stats.isSymbolicLink()) {
+      return `${path} is a symbolic link, so --write-manifest would write outside ${ManifestFile}; replace it with ${last ? "a regular file" : "a directory"} or remove it`;
+    }
+    if (last ? !stats.isFile() : !stats.isDirectory()) {
+      return `${path} is not ${last ? "a regular file" : "a directory"}, so --write-manifest cannot write ${ManifestFile}; remove it`;
+    }
+  }
+  return undefined;
+}
+
+// Writes `content` to `path` without following a symbolic link at `path`
+// where the platform supports it (`O_NOFOLLOW`), as defence in depth behind
+// `manifestDestinationProblem`, which also covers platforms without the flag.
+// Remove the fallback when the Node.js baseline defines `O_NOFOLLOW` on every
+// supported platform.
+function writeFileWithoutFollowing(path, content) {
+  const flags =
+    fsConstants.O_WRONLY |
+    fsConstants.O_CREAT |
+    fsConstants.O_TRUNC |
+    (fsConstants.O_NOFOLLOW ?? 0);
+  const descriptor = openSync(path, flags, 0o666);
+  try {
+    writeSync(descriptor, content);
+  } finally {
+    closeSync(descriptor);
   }
 }
 
@@ -657,6 +706,11 @@ export function main(
     options.root ?? resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
   if (options.writeManifest) {
+    const destinationProblem = manifestDestinationProblem(root);
+    if (destinationProblem !== undefined) {
+      stderr.write(`imported_skills_error ${destinationProblem}\n`);
+      return 2;
+    }
     let manifest;
     try {
       manifest = buildManifest(root);
@@ -664,10 +718,17 @@ export function main(
       stderr.write(`imported_skills_error ${error.message}\n`);
       return 2;
     }
-    writeFileSync(
-      join(root, ManifestFile),
-      `${JSON.stringify(manifest, null, 2)}\n`,
-    );
+    try {
+      writeFileWithoutFollowing(
+        join(root, ManifestFile),
+        `${JSON.stringify(manifest, null, 2)}\n`,
+      );
+    } catch (error) {
+      stderr.write(
+        `imported_skills_error cannot write ${ManifestFile}: ${error.message.replace(/\r\n|[\r\n\u2028\u2029]/gu, " ")}\n`,
+      );
+      return 2;
+    }
     stdout.write(
       `imported_skills_manifest_written skills=${Object.keys(manifest.skills).length} path=${ManifestFile}\n`,
     );

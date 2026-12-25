@@ -3236,109 +3236,107 @@ func TestStallWithFewerThanFourHeadBytesIsNotAHeaderReadTimeout(t *testing.T) {
 	}
 }
 
-// TestLeadingCRLFDuringTheHandlerKeepsTheRejectedRequestStart sends raw bytes to
-// a real net/http server. A leading CR arrives while the POST handler still
-// runs, so net/http skips it as the start of the next request. The request that
-// follows 700 ms after the handler ended is rejected with a 400. Its logged
-// duration starts when the handler ended, not at the late bytes that net/http
-// does not skip.
+// TestLeadingCRLFDuringTheHandlerKeepsTheRejectedRequestStart sends a leading
+// CR while a POST handler still runs, so net/http skips it as the start of the
+// next request. After the handler ended, an LF and then a malformed request
+// line arrive, and net/http rejects the request with a 400. The logged duration
+// starts when the handler ended: the documented anchor is the later of the
+// first byte of the request and the end of the last handler.
+//
+// The test runs on the real http.Server, handler and observer inside a
+// testing/synctest bubble over a net.Pipe connection, so the connection
+// accept, the CR, the end of the handler, the LF and the rejection are at
+// distinct virtual times and the assertion is exact. A duration measured from
+// any other of these instants differs from the expected one.
 func TestLeadingCRLFDuringTheHandlerKeepsTheRejectedRequestStart(t *testing.T) {
-	const post = "POST /slow HTTP/1.1\r\nHost: t\r\nContent-Length: 0\r\n\r\n"
-	const syncTimeout = 2 * time.Second
-	handlerEntered := make(chan *connObserver, 1)
-	handlerRelease := make(chan struct{})
-	releaseHandler := sync.OnceFunc(func() { close(handlerRelease) })
-	addr, logs, closed := serveObserved(t, func(w http.ResponseWriter, r *http.Request) {
-		handlerEntered <- observerFrom(r.Context())
-		<-handlerRelease
-		_, _ = io.WriteString(w, "ok")
-	})
-	t.Cleanup(releaseHandler)
-	conn, err := net.Dial("tcp", addr)
-	if err != nil {
-		t.Fatalf("dial: %v", err)
-	}
-	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
-	write := func(s string) {
-		t.Helper()
-		if _, err := io.WriteString(conn, s); err != nil {
-			t.Fatalf("write: %v", err)
+	const (
+		post = "POST /slow HTTP/1.1\r\nHost: t\r\nContent-Length: 0\r\n\r\n"
+		// Virtual gaps between the instants of the connection. They are all
+		// different, so each possible start of the duration gives its own value.
+		acceptToPost    = 50 * time.Millisecond
+		postToCR        = 200 * time.Millisecond
+		crToHandlerDone = 250 * time.Millisecond
+		doneToLF        = 300 * time.Millisecond
+		lfToRejection   = 400 * time.Millisecond
+		// wantDuration is the time from the end of the handler to the rejection.
+		wantDuration = doneToLF + lfToRejection
+	)
+	synctest.Test(t, func(t *testing.T) {
+		handlerEntered := make(chan *connObserver, 1)
+		handlerRelease := make(chan struct{})
+		dial, logs, closedHooks := virtualObservedServer(t, func(w http.ResponseWriter, r *http.Request) {
+			handlerEntered <- observerFrom(r.Context())
+			<-handlerRelease
+			_, _ = io.WriteString(w, "ok")
+		}, nil)
+		accepted := time.Now()
+		conn := dial()
+		time.Sleep(acceptToPost)
+		conn.write(t, post)
+		synctest.Wait()
+		var obs *connObserver
+		select {
+		case obs = <-handlerEntered:
+			if obs == nil {
+				t.Fatal("request context has no connection observer")
+			}
+		default:
+			t.Fatal("the POST handler did not start")
 		}
-	}
-	write(post)
-	var obs *connObserver
-	select {
-	case obs = <-handlerEntered:
-		if obs == nil {
-			t.Fatal("request context has no connection observer")
-		}
-	case <-time.After(syncTimeout):
-		t.Fatal("timed out waiting for the POST handler to start")
-	}
-	// One byte per write: net/http reads a single byte in the background while
-	// the handler runs.
-	write("\r")
-	ackDeadline := time.Now().Add(syncTimeout)
-	for {
+		time.Sleep(postToCR)
+		// One byte per write: net/http reads a single byte in the background
+		// while the handler runs.
+		leadingCR := time.Now()
+		conn.write(t, "\r")
+		synctest.Wait()
 		obs.mu.Lock()
 		skipped := obs.leadingSkipped
 		obs.mu.Unlock()
-		if skipped == 1 {
-			break
+		if skipped != 1 {
+			t.Fatalf("leadingSkipped = %d, want 1: the observer must skip the leading CR while the handler runs", skipped)
 		}
-		if !time.Now().Before(ackDeadline) {
-			t.Fatalf("timed out waiting for the observer to skip the leading CR: leadingSkipped = %d", skipped)
+		time.Sleep(crToHandlerDone)
+		close(handlerRelease)
+		// The handler returns without virtual time passing, and net/http then
+		// waits for the next request, so the end of the handler is now.
+		synctest.Wait()
+		handlerDone := time.Now()
+		time.Sleep(doneToLF)
+		leadingLF := time.Now()
+		conn.write(t, "\n")
+		time.Sleep(lfToRejection)
+		conn.write(t, "GARBAGE\r\n\r\n")
+		rejected := time.Now()
+		received := conn.received(t)
+		<-closedHooks
+		synctest.Wait()
+
+		// Check the fixture's own timeline before the logged value is compared
+		// with it, so a change to the sequence cannot weaken the assertion.
+		want := rejected.Sub(handlerDone)
+		if want != wantDuration {
+			t.Fatalf("virtual time from the end of the handler to the rejection = %v, want %v", want, wantDuration)
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	releaseHandler()
-	// Wait for the response, so the handler has ended when the next bytes go.
-	var response []byte
-	buf := make([]byte, 512)
-	for !strings.HasSuffix(string(response), "ok") {
-		n, err := conn.Read(buf)
-		response = append(response, buf[:n]...)
-		if err != nil {
-			t.Fatalf("read the first response: %v (%q)", err, response)
-		}
-	}
-	time.Sleep(300 * time.Millisecond)
-	write("\n")
-	time.Sleep(400 * time.Millisecond)
-	write("GARBAGE\r\n\r\n")
-	rest := readUntilServerClose(t, conn)
-	response = append(response, rest...)
-	if !strings.Contains(string(response), "HTTP/1.1 200 ") || !strings.Contains(string(response), "HTTP/1.1 400 ") {
-		t.Fatalf("responses = %q, want a 200 and then a 400", response)
-	}
-	// The close hook runs after the client saw EOF and logs the rejection; the
-	// count is exact, so wait for the hook to return.
-	closed.wait(t)
-	if got := countRecords(logs, "http_request_rejected"); got != 1 {
-		t.Fatalf("http_request_rejected records = %d, want 1: %s", got, logs.String())
-	}
-	var record struct {
-		Reason     string  `json:"reason"`
-		Status     int     `json:"status"`
-		DurationMS float64 `json:"duration_ms"`
-	}
-	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
-		if strings.Contains(line, `"msg":"http_request_rejected"`) {
-			if err := json.Unmarshal([]byte(line), &record); err != nil {
-				t.Fatalf("decode %s: %v", line, err)
+		fromCR := rejected.Sub(leadingCR)
+		fromLF := rejected.Sub(leadingLF)
+		fromAccept := rejected.Sub(accepted)
+		for name, other := range map[string]time.Duration{"the leading CR": fromCR, "the leading LF": fromLF, "the accepted connection": fromAccept} {
+			if other == want {
+				t.Fatalf("a duration measured from %s equals the expected %v, so the fixture could not tell the anchors apart", name, want)
 			}
 		}
-	}
-	if record.Reason != string(RejectionMalformedRequest) || record.Status != http.StatusBadRequest {
-		t.Errorf("record = %+v, want a malformed_request 400", record)
-	}
-	// The rejection comes about 700 ms after the handler ends. If the observer
-	// starts at the "\n" byte sent 300 ms after the response, the logged
-	// duration is about 400 ms.
-	if record.DurationMS < 600 {
-		t.Errorf("duration_ms = %v, want at least 600 from the end of the handler: %s", record.DurationMS, logs.String())
-	}
+
+		records := rejectedRecords(t, logs)
+		if len(records) != 1 || records[0].Status != http.StatusBadRequest || records[0].Reason != string(RejectionMalformedRequest) {
+			t.Fatalf("rejected records = %+v, want one malformed_request 400: %s", records, logs.String())
+		}
+		if got := time.Duration(records[0].DurationMS) * time.Millisecond; got != want {
+			t.Errorf("duration_ms = %d, want exactly %d from the end of the handler; the start was not the handler end (from the leading CR %d, from the leading LF %d, from the accepted connection %d): %s",
+				records[0].DurationMS, want.Milliseconds(), fromCR.Milliseconds(), fromLF.Milliseconds(), fromAccept.Milliseconds(), logs.String())
+		}
+		// The POST is answered with a 200 and the rejected request with a 400.
+		requireWireResponses(t, received, []int{http.StatusOK}, badRequestWire)
+	})
 }
 
 func TestConnStateMarksOnlyObservedHijackedConnections(t *testing.T) {

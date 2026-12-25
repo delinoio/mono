@@ -11,6 +11,8 @@ mod app_info;
 #[cfg(desktop)]
 mod byoa;
 mod logging;
+#[cfg(desktop)]
+mod updater;
 
 use app_info::AppInfo;
 
@@ -39,19 +41,26 @@ pub fn run() {
         "starting delidev"
     );
 
-    runtime_builder()
+    let app = runtime_builder()
         .invoke_handler(tauri::generate_handler![app_info])
-        .run(tauri::generate_context!())
-        .expect("error while running the delidev app");
+        .build(tauri::generate_context!())
+        .expect("error while building the delidev app");
+    app.run(|_app, _event| {
+        #[cfg(desktop)]
+        if matches!(_event, tauri::RunEvent::Exit) {
+            updater::install_on_exit(_app);
+        }
+    });
 }
 
-/// Selects the CEF runtime on desktop targets and adds the plugin for `byoa`,
-/// which mobile targets cannot start.
+/// Selects the CEF runtime on desktop targets, adds the plugin for `byoa`,
+/// which mobile targets cannot start, and starts the automatic updates.
 #[cfg(desktop)]
 fn runtime_builder() -> tauri::Builder<tauri::DynRuntime> {
     tauri::Builder::default()
         .runtime(tauri_runtime_cef::Cef::default())
         .plugin(byoa::plugin())
+        .setup(|app| Ok(updater::start(app.handle())?))
 }
 
 /// Selects the system webview runtime on mobile targets.

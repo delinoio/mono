@@ -40,7 +40,13 @@ import {
   ShortId,
   useActionSignInNotice,
 } from "../components/ui.tsx";
-import { formatDuration, formatTime, labels } from "../format.ts";
+import {
+  formatDuration,
+  formatTime,
+  labels,
+  maxDeadlineText,
+  maxTtlText,
+} from "../format.ts";
 import { useI18n, useLatestTranslate } from "../i18n.ts";
 import { Link, RouteId, routePath } from "../router.tsx";
 import { enumText } from "../text.ts";
@@ -174,9 +180,43 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
   // so fall back to the device id for any blank name.
   const deviceName = device.data?.device?.name;
   const ended = sandboxEnded(s);
+  // Reads this sandbox once, without reusing a request that started before
+  // the call. A failed read resolves to `undefined`.
+  async function readSandboxFresh(): Promise<Sandbox | undefined> {
+    const options = createQueryOptions(SandboxService.method.getSandbox, ids, {
+      transport,
+    });
+    await queryClient.cancelQueries({
+      queryKey: options.queryKey,
+      exact: true,
+    });
+    return queryClient
+      .fetchQuery({ ...options, staleTime: 0, retry: false })
+      .then(
+        (result) => result.sandbox,
+        () => undefined,
+      );
+  }
+  // Pause and Resume return `unavailable` when the agent confirmation is not
+  // delivered in time, but the dispatched command can still finish. Read the
+  // sandbox once to show a state change that has already been stored. The
+  // original error stays reported, and no polling starts.
+  async function reconcileUnconfirmed() {
+    const current = await readSandboxFresh();
+    if (current !== undefined && current.state !== s.state) {
+      // The sandbox lists show the stale state until they are read again.
+      void queryClient.invalidateQueries({
+        queryKey: createConnectQueryKey({
+          schema: SandboxService.method.listSandboxes,
+          cardinality: undefined,
+        }),
+      });
+    }
+  }
   const act = async <T,>(
     run: () => Promise<T>,
     notify: (response: T) => void,
+    onUnavailable?: () => Promise<void>,
   ) => {
     const action = startAction();
     try {
@@ -185,6 +225,12 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
       notify(response);
     } catch (error) {
       action.reportActionError(error);
+      if (
+        onUnavailable !== undefined &&
+        ConnectError.from(error).code === Code.Unavailable
+      ) {
+        await onUnavailable();
+      }
     }
   };
   async function confirmDeleteSandbox() {
@@ -195,23 +241,7 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
 
       // The server can commit the delete before its wait reaches the deadline.
       // Read this sandbox without reusing a request started before the deadline.
-      const options = createQueryOptions(
-        SandboxService.method.getSandbox,
-        ids,
-        {
-          transport,
-        },
-      );
-      await queryClient.cancelQueries({
-        queryKey: options.queryKey,
-        exact: true,
-      });
-      const current = await queryClient
-        .fetchQuery({ ...options, staleTime: 0, retry: false })
-        .then(
-          (result) => result.sandbox,
-          () => undefined,
-        );
+      const current = await readSandboxFresh();
       // An offline device reports a pending delete as `UNREACHABLE`, with
       // `DELETING` as the last known state.
       const pending =
@@ -302,6 +332,7 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
                         toast.info(latestT("sandbox.pauseRequested"));
                       }
                     },
+                    reconcileUnconfirmed,
                   )
                 }
               >
@@ -321,6 +352,7 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
                         toast.info(latestT("sandbox.resumeRequested"));
                       }
                     },
+                    reconcileUnconfirmed,
                   )
                 }
               >
@@ -435,7 +467,7 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
             </div>
             <div className="detail-kv-row">
               <dt>{t("sandbox.details.maxTtl")}</dt>
-              <dd>{formatDuration(s.maxTtl, i18n)}</dd>
+              <dd>{maxTtlText(s, i18n)}</dd>
             </div>
             <div className="detail-kv-row">
               <dt>{t("sandbox.details.idleDeadline")}</dt>
@@ -443,7 +475,7 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
             </div>
             <div className="detail-kv-row">
               <dt>{t("sandbox.details.maxDeadline")}</dt>
-              <dd>{ended ? "—" : formatTime(s.maxDeadline, lang)}</dd>
+              <dd>{maxDeadlineText(s, i18n)}</dd>
             </div>
           </dl>
         </section>

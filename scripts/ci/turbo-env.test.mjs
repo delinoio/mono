@@ -60,6 +60,7 @@ const expectedPassThroughEnv = {
     "WEBHOOKS",
   ],
   "@servers/gateway-api#dev": [
+    "CORS_ORIGINS",
     "DATABASE_URL",
     "LOGTO_ISSUER",
     "MASTER_KEY",

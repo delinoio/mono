@@ -2201,7 +2201,14 @@ const recoveryRunId = "555";
 // that the release pushes a cherry-picked copy of the tagged commit.
 function landedRelease(
   t,
-  { moved = false, land = true, mixed = false, emptyChangelog = false } = {},
+  {
+    moved = false,
+    land = true,
+    mixed = false,
+    emptyChangelog = false,
+    multi = false,
+    noRelease = false,
+  } = {},
 ) {
   const fixture = releaseFixture(t, { sandrun: mixed });
   const { dir, remote, work } = fixture;
@@ -2211,12 +2218,27 @@ function landedRelease(
     addChangeset(work, "empty", {});
     addChangeset(work, "none", { a: "none" });
   }
-  const sha = addChangeset(work, "one", { [name]: "patch" });
+  const sha = addChangeset(
+    work,
+    "one",
+    noRelease
+      ? { a: "none" }
+      : multi
+        ? { a: "patch", b: "patch" }
+        : { [name]: "patch" },
+  );
   const blobs = changesetBlobs(work, sha);
   const plan = mixed
     ? planRelease(work)
     : {
-        releases: [{ name, version: "0.0.1" }],
+        releases: noRelease
+          ? []
+          : multi
+            ? [
+                { name: "a", version: "0.0.1" },
+                { name: "b", version: "0.0.1" },
+              ]
+            : [{ name, version: "0.0.1" }],
         blobs,
         consumedBlobs: blobs,
         file: writeChangesetPlan(dir, sha, blobs),
@@ -2224,8 +2246,8 @@ function landedRelease(
   // The real SandRun version moves with every release, so derive the tag from
   // the planned release instead of hardcoding a version.
   const release = plan.releases.find((candidate) => candidate.name === name);
-  assert.ok(release, `the plan releases ${name}`);
-  const tag = `${name}@${release.version}`;
+  assert.ok(noRelease || release, `the plan releases ${name}`);
+  const tag = noRelease ? null : `${name}@${release.version}`;
   if (moved) moveMain(dir, remote, "moved.txt", "moved\n");
   // `main` adds an empty changelog of the released package during the
   // deployment. The version commit adds the same path, so the tagged commit
@@ -2239,7 +2261,7 @@ function landedRelease(
     assert.equal(result.status, 0, result.stdout + result.stderr);
     // The rerun starts from a fresh checkout of the planned revision.
     git(work, "reset", "--quiet", "--hard", sha);
-    git(work, "tag", "--delete", tag);
+    if (tag) git(work, "tag", "--delete", tag);
   }
   return { ...fixture, ...plan, sha, tag };
 }
@@ -2529,6 +2551,101 @@ test("recovery rejects a missing tag", { skip }, (t) => {
   const result = runRecovery(t, state);
   assert.equal(result.recovered, "recovered=false");
   assert.match(result.stdout, /tag a@0\.0\.1 is missing/);
+});
+
+// The `jq` stub fails only one listing of the planned releases; every other
+// call reaches the real `jq`. The tag listing prints `name@version` and the
+// version listing prints tab-separated rows. A failed listing must never count as a
+// proof, even when it printed some of the rows before it failed.
+for (const [name, listing, extraction, error] of [
+  [
+    "fails before the first tag",
+    "@\\(.version)",
+    "exit 17",
+    /could not list the planned tags and versions/,
+  ],
+  [
+    "fails after one of two tags",
+    "@\\(.version)",
+    "echo a@0.0.1; exit 17",
+    /could not list the planned tags and versions/,
+  ],
+  [
+    "omits a tag without failing",
+    "@\\(.version)",
+    "echo a@0.0.1; exit 0",
+    /listed 1 tags and 2 versions from RELEASES, expected 2/,
+  ],
+  [
+    "fails before the first version",
+    "[.name, .version] | @tsv",
+    "exit 17",
+    /could not list the planned tags and versions/,
+  ],
+  [
+    "fails after one of two versions",
+    "[.name, .version] | @tsv",
+    "printf 'a\\t0.0.1\\n'; exit 17",
+    /could not list the planned tags and versions/,
+  ],
+  [
+    "omits a version without failing",
+    "[.name, .version] | @tsv",
+    "printf 'a\\t0.0.1\\n'; exit 0",
+    /listed 2 tags and 1 versions from RELEASES, expected 2/,
+  ],
+]) {
+  test(
+    `recovery rejects a plan when the ${listing === "[.name, .version] | @tsv" ? "version" : "tag"} listing ${name}`,
+    { skip },
+    (t) => {
+      const state = landedRelease(t, { multi: true });
+      const dir = scratch(t);
+      const realJq = execFileSync("sh", ["-c", "command -v jq"], {
+        encoding: "utf8",
+      }).trim();
+      const bin = join(dir, "bin");
+      mkdirSync(bin);
+      writeFileSync(
+        join(bin, "jq"),
+        `#!/bin/sh
+case "$*" in
+  *'${listing}'*) ${extraction} ;;
+esac
+exec '${realJq}' "$@"
+`,
+        { mode: 0o755 },
+      );
+      const result = runRecovery(t, state, {
+        env: { PATH: `${bin}${delimiter}${baseEnv.PATH}` },
+      });
+      assert.equal(result.recovered, "recovered=false", result.stdout);
+      assert.match(result.stdout, error);
+      assert.ok(result.refsUnchanged);
+    },
+  );
+}
+
+test(
+  "recovery keeps accepting a landed plan that advances no version",
+  { skip },
+  (t) => {
+    const state = landedRelease(t, { noRelease: true });
+    assert.deepEqual(state.releases, []);
+    const result = runRecovery(t, state);
+    assert.equal(result.recovered, "recovered=true", result.stdout);
+    assert.match(result.summary, /No tags/);
+    assert.ok(result.refsUnchanged);
+  },
+);
+
+test("recovery accepts a landed release with several tags", { skip }, (t) => {
+  const state = landedRelease(t, { multi: true });
+  const result = runRecovery(t, state);
+  assert.equal(result.recovered, "recovered=true", result.stdout);
+  assert.match(result.summary, /`a@0.0.1`/);
+  assert.match(result.summary, /`b@0.0.1`/);
+  assert.ok(result.refsUnchanged);
 });
 
 test("recovery rejects a tag on the wrong commit", { skip }, (t) => {

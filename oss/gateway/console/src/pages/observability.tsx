@@ -13,7 +13,14 @@ import {
   redactValue,
   statusTone,
 } from "../format";
-import { canOperate, execute, friendly, type Values } from "../operations";
+import {
+  canOperate,
+  execute,
+  friendly,
+  pageDefinition,
+  supports,
+  type Values,
+} from "../operations";
 import {
   ResultContent,
   runState,
@@ -129,7 +136,9 @@ export function UsagePage({
   const { tabs, active: tab } = pageTabs(requestedTab, [
     { id: "breakdown", label: "Breakdown" },
     { id: "records", label: `Usage records (${records.length})` },
-    { id: "billing", label: "Billing reconciliation" },
+    ...(supports("billing.get")
+      ? [{ id: "billing" as const, label: "Billing reconciliation" }]
+      : []),
   ]);
 
   useEffect(() => {
@@ -260,8 +269,10 @@ export function UsagePage({
             Usage
           </h1>
           <p id="description">
-            Review charges across dimensions, inspect records, and reconcile
-            provider statements. Times use your local time zone.
+            {supports("billing.get")
+              ? "Review charges across dimensions, inspect records, and reconcile provider statements."
+              : "Review charges across dimensions and inspect records."}{" "}
+            Times use your local time zone.
           </p>
         </div>
         {canReconcile && (
@@ -1242,6 +1253,22 @@ export function RequestsPage({
    Agent Runs Page (Redesigned Master-Detail)
    ========================================================================== */
 
+function RequestLink({
+  id,
+  navigate,
+}: { id: string } & Pick<PageContext, "navigate">) {
+  if (!pageDefinition("Requests")) return <span className="mono">{id}</span>;
+  return (
+    <button
+      type="button"
+      className="text-link mono"
+      onClick={() => navigate("Requests", { tab: "log", requestId: id })}
+    >
+      {id} →
+    </button>
+  );
+}
+
 export function AgentRunsPage({
   session,
   permissions,
@@ -1529,18 +1556,10 @@ export function AgentRunsPage({
                               </div>
                               {item.RequestID && (
                                 <div>
-                                  <button
-                                    type="button"
-                                    className="text-link mono"
-                                    onClick={() =>
-                                      navigate("Requests", {
-                                        tab: "log",
-                                        requestId: item.RequestID,
-                                      })
-                                    }
-                                  >
-                                    {item.RequestID} →
-                                  </button>
+                                  <RequestLink
+                                    id={item.RequestID}
+                                    navigate={navigate}
+                                  />
                                 </div>
                               )}
                             </div>
@@ -1591,18 +1610,10 @@ export function AgentRunsPage({
                                 Run {tool.RunID}
                               </span>
                               <div>
-                                <button
-                                  type="button"
-                                  className="text-link mono"
-                                  onClick={() =>
-                                    navigate("Requests", {
-                                      tab: "log",
-                                      requestId: tool.RequestID,
-                                    })
-                                  }
-                                >
-                                  {tool.RequestID} →
-                                </button>
+                                <RequestLink
+                                  id={tool.RequestID}
+                                  navigate={navigate}
+                                />
                               </div>
                             </div>
                           ))}

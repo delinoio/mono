@@ -18,6 +18,7 @@ import (
 	"sync"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/claude"
 )
@@ -175,6 +176,10 @@ type Spawn struct {
 	WorkOrder                  string
 	// NoWorkOrderFile leaves CLAUDE_RUNNER_WORK_ORDER_FILE unset.
 	NoWorkOrderFile bool
+	// HookDelay models a hook that ran for this long before it sent the
+	// request to sandrun-api, that is, a spawn request that waited before
+	// SandRun saw it. Zero runs the hook without a modeled delay.
+	HookDelay time.Duration
 }
 
 // Spawn runs SpawnErr and fails the test with the setup error, so only the
@@ -223,7 +228,13 @@ func (p *Proc) SpawnErr(s Spawn) (int, string, error) {
 		env["CLAUDE_RUNNER_WORK_ORDER_FILE"] = path
 	}
 	var stderr bytes.Buffer
-	code := p.f.runHook(func(k string) string { return env[k] }, filepath.Join(p.Arg("--hooks-dir"), claude.HookName), &stderr)
+	getenv, arg0 := func(k string) string { return env[k] }, filepath.Join(p.Arg("--hooks-dir"), claude.HookName)
+	var code int
+	if s.HookDelay > 0 {
+		code = claude.RunHookElapsed(func() time.Duration { return s.HookDelay }, getenv, arg0, &stderr)
+	} else {
+		code = p.f.runHook(getenv, arg0, &stderr)
+	}
 	return code, stderr.String(), nil
 }
 

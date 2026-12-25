@@ -470,10 +470,6 @@ func TestDeleteSkipsUnverifiedProcess(t *testing.T) {
 			f.orphan("sb1", 10)
 			f.host.procs[10].start = 5 // PID reused
 		}, skipProcessChanged},
-		"unreadable record": {func(f *fixture) {
-			dir, _ := f.orphan("sb1", 10)
-			os.WriteFile(filepath.Join(dir, launchRecordFile), []byte("garbage"), 0o600)
-		}, skipRecordUnreadable},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -609,6 +605,83 @@ func TestVerificationErrorsKeepVMState(t *testing.T) {
 				t.Fatal("VM directory kept after the retry")
 			}
 		})
+	}
+}
+
+// A launch record that exists but cannot be decoded, or has an unsupported
+// shape, proves neither ownership nor that the process ended. Delete returns
+// an error, signals nothing and keeps the VM directory and the record, so that
+// the sandbox manager keeps the sandbox for a retry. Running does not fail
+// for it, so that one damaged record does not stop the restart reconciliation
+// of the other sandboxes. Once the record is valid again, a retry succeeds.
+func TestDeleteKeepsStateForUninterpretableRecord(t *testing.T) {
+	cases := map[string]string{
+		"malformed JSON":       "garbage",
+		"unknown version":      `{"version":99,"sandbox_id":"sb1","pid":10,"boot_id":"boot-a","start_time":4242}`,
+		"missing PID":          `{"version":1,"sandbox_id":"sb1","boot_id":"boot-a","start_time":4242}`,
+		"missing boot ID":      `{"version":1,"sandbox_id":"sb1","pid":10,"start_time":4242}`,
+		"empty record":         "",
+		"JSON of another type": `[1,2,3]`,
+	}
+	for name, content := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			dir, p := f.orphan("sb1", 10)
+			record := filepath.Join(dir, launchRecordFile)
+			valid, err := os.ReadFile(record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(record, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < 2; i++ {
+				err := f.r.Delete(context.Background(), "sb1")
+				if !errors.Is(err, errRecordUninterpretable) {
+					t.Fatalf("Delete %d: %v, want an error that wraps errRecordUninterpretable", i, err)
+				}
+				if got := f.host.signalled(); len(got) != 0 || !p.alive {
+					t.Fatalf("signalled %v (process alive: %t) without proof of ownership", got, p.alive)
+				}
+				if !f.exists(dir) || !f.exists(record) {
+					t.Fatal("VM directory or launch record removed")
+				}
+			}
+			if out := f.logs.String(); !strings.Contains(out, `"reason":"`+string(skipRecordUnreadable)+`"`) || !strings.Contains(out, `"sandbox_id":"sb1"`) {
+				t.Fatalf("no diagnostic with reason %q in logs: %s", skipRecordUnreadable, out)
+			}
+			ids, err := f.r.Running(context.Background())
+			if err != nil || len(ids) != 0 {
+				t.Fatalf("Running %v, %v: a damaged record must be neither reported nor an inventory failure", ids, err)
+			}
+			// The operator repairs the record: the retry proves ownership.
+			if err := os.WriteFile(record, valid, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.r.Delete(context.Background(), "sb1"); err != nil {
+				t.Fatalf("retry with a valid record: %v", err)
+			}
+			if p.alive || f.exists(dir) {
+				t.Fatalf("process alive: %t, VM directory kept: %t", p.alive, f.exists(dir))
+			}
+		})
+	}
+}
+
+// A valid record of a process that ended is cleaned up as before, and an
+// repeated Delete of the then absent sandbox succeeds.
+func TestDeleteCleansUpRecordOfEndedProcess(t *testing.T) {
+	f := newFixture(t)
+	dir, p := f.orphan("sb1", 10)
+	p.alive = false
+	if err := f.r.Delete(context.Background(), "sb1"); err != nil {
+		t.Fatal(err)
+	}
+	if f.exists(dir) {
+		t.Fatal("VM directory kept")
+	}
+	if err := f.r.Delete(context.Background(), "sb1"); err != nil {
+		t.Fatalf("repeated Delete: %v", err)
 	}
 }
 

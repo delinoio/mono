@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -329,5 +330,112 @@ func TestSendContextUncanceledMatchesSend(t *testing.T) {
 	fake.Target, fake.TargetClient = receiver.URL, receiver.Client()
 	if _, status := fake.SendContext(t.Context(), "ok_fixture", nil); status != http.StatusNoContent {
 		t.Fatalf("SendContext status = %d, want 204", status)
+	}
+}
+
+// TestJITResponseGateRunsOnlyForRegisteredRunners checks that the response gate
+// is a checkpoint after registration: a rejected generate-jitconfig call
+// returns its own status without entering the gate, and a successful call
+// enters the gate with the runner present before the client gets the response.
+func TestJITResponseGateRunsOnlyForRegisteredRunners(t *testing.T) {
+	t.Parallel()
+	fake := githubfake.New(nil)
+	t.Cleanup(fake.Server.Close)
+	const installationID = 501
+	fake.AddInstallation(installationID, "acme", "Organization")
+	client := githubapi.New(fake.Config(), fake.Server.Client(), slog.New(slog.DiscardHandler), nil)
+	token, err := client.InstallationToken(t.Context(), installationID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var gateRuns atomic.Int32
+	fake.JITResponseGate = func() { gateRuns.Add(1) }
+	generate := func(body string) int {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, fake.Server.URL+"/orgs/acme/actions/runners/generate-jitconfig", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := fake.Server.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		_, _ = io.Copy(io.Discard, resp.Body)
+		return resp.StatusCode
+	}
+	const valid = `{"name":"runner-a","runner_group_id":1,"labels":["sandrun"]}`
+
+	// FailJIT answers once, so the next valid call registers a runner.
+	fake.Update(func() { fake.FailJIT = http.StatusServiceUnavailable })
+	rejections := []struct {
+		name string
+		body string
+		want int
+	}{
+		{"configured failure", valid, http.StatusServiceUnavailable},
+		{"invalid body", `{"name":""}`, http.StatusUnprocessableEntity},
+		{"unknown runner group", `{"name":"runner-a","runner_group_id":999,"labels":["sandrun"]}`, http.StatusUnprocessableEntity},
+	}
+	for _, rejection := range rejections {
+		if got := generate(rejection.body); got != rejection.want {
+			t.Fatalf("%s: status = %d, want %d", rejection.name, got, rejection.want)
+		}
+		if got := gateRuns.Load(); got != 0 {
+			t.Fatalf("%s: the response gate ran %d times for a rejected call, want 0", rejection.name, got)
+		}
+	}
+	if _, ok := fake.RunnerByName("runner-a"); ok {
+		t.Fatal("a rejected call registered a runner")
+	}
+
+	// A held gate shows that the registration exists before the response.
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	fake.JITResponseGate = func() {
+		gateRuns.Add(1)
+		if _, ok := fake.RunnerByName("runner-a"); !ok {
+			t.Error("the response gate ran before the runner was registered")
+		}
+		close(entered)
+		<-release
+	}
+	status := make(chan int, 1)
+	go func() { status <- generate(valid) }()
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the response gate did not run for a registered runner")
+	}
+	select {
+	case got := <-status:
+		t.Fatalf("the client got status %d while the response gate was held", got)
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(release)
+	select {
+	case got := <-status:
+		if got != http.StatusCreated {
+			t.Fatalf("status = %d, want 201", got)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the client did not get the response after the gate was released")
+	}
+	if got := gateRuns.Load(); got != 1 {
+		t.Fatalf("the response gate ran %d times in total, want once for the registration", got)
+	}
+
+	// A name conflict is rejected after the runner exists, without the gate.
+	fake.JITResponseGate = func() { t.Error("the response gate ran for a name conflict") }
+	if got := generate(valid); got != http.StatusConflict {
+		t.Fatalf("duplicate name: status = %d, want 409", got)
+	}
+
+	// A denied installation is rejected before any registration.
+	fake.SetSuspended(installationID, true)
+	if got := generate(valid); got != http.StatusForbidden {
+		t.Fatalf("suspended installation: status = %d, want 403", got)
 	}
 }

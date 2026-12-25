@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+import { getHost } from "./operations";
+
 export function Brand({ compact = false }: { compact?: boolean }) {
   return (
     <div className="brand">
@@ -16,7 +18,9 @@ export function Brand({ compact = false }: { compact?: boolean }) {
         /
       </span>
       <span className="brand-product">Gateway</span>
-      {!compact && <span className="brand-tag">Self-hosted</span>}
+      {!compact && (
+        <span className="brand-tag">{getHost() ? "Cloud" : "Self-hosted"}</span>
+      )}
     </div>
   );
 }
@@ -28,7 +32,7 @@ export function SignInTopBar() {
         <Brand />
       </div>
       <div className="topbar-controls">
-        <span className="topbar-meta">Apache-2.0</span>
+        {!getHost() && <span className="topbar-meta">Apache-2.0</span>}
       </div>
     </header>
   );

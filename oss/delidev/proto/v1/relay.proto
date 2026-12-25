@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: Apache-2.0
+
+syntax = "proto3";
+
+package delino.delidev.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/delinoio/mono/oss/delidev/proto/v1;delidevv1";
+
+// RelayService changes an event of a third-party service into a notification on
+// the devices of a user. Every RPC except RegisterDevice needs the device
+// credential as a bearer token in the Authorization header.
+//
+// Installed app versions keep calling the hosted relay. After the first
+// release, preserve field numbers, enum values and RPC names.
+service RelayService {
+  // Register an installation and return its device credential. The relay limits
+  // the registrations of each source address.
+  rpc RegisterDevice(RegisterDeviceRequest) returns (RegisterDeviceResponse);
+  // Replace the push token of an iOS or Android device. The platform can change
+  // the token at any time.
+  rpc UpdatePushToken(UpdatePushTokenRequest) returns (UpdatePushTokenResponse);
+  // Delete the installation, its subscriptions and the endpoints that no other
+  // device subscribes to.
+  rpc DeleteDevice(DeleteDeviceRequest) returns (DeleteDeviceResponse);
+  // Create an endpoint for one connection and subscribe the calling device.
+  rpc CreateEndpoint(CreateEndpointRequest) returns (CreateEndpointResponse);
+  // Subscribe the calling device to an endpoint of another device. The
+  // subscription secret selects the endpoint. A repeated call has no effect.
+  rpc SubscribeEndpoint(SubscribeEndpointRequest) returns (SubscribeEndpointResponse);
+  // Stop the events of an endpoint for the calling device. The relay deletes an
+  // endpoint that has no subscription.
+  rpc UnsubscribeEndpoint(UnsubscribeEndpointRequest) returns (UnsubscribeEndpointResponse);
+  // Delete an endpoint for all its devices. The calling device must subscribe
+  // to it.
+  rpc DeleteEndpoint(DeleteEndpointRequest) returns (DeleteEndpointResponse);
+  // Stream the events of a desktop device. The relay sends a keepalive at least
+  // every 30 seconds and ends the stream before 14 minutes. Connect again when
+  // the stream ends.
+  rpc WatchEvents(WatchEventsRequest) returns (stream WatchEventsResponse);
+}
+
+enum Platform {
+  PLATFORM_UNSPECIFIED = 0;
+  // Receives pushes through Apple Push Notification service.
+  PLATFORM_IOS = 1;
+  // Receives pushes through Firebase Cloud Messaging.
+  PLATFORM_ANDROID = 2;
+  // The desktop platforms receive events through WatchEvents.
+  PLATFORM_MACOS = 3;
+  PLATFORM_WINDOWS = 4;
+  PLATFORM_LINUX = 5;
+}
+
+// The services of the service connections. The comments give the service ID that
+// stored connections and push messages use.
+enum Service {
+  SERVICE_UNSPECIFIED = 0;
+  // `sentry`
+  SERVICE_SENTRY = 1;
+  // `glitchtip`
+  SERVICE_GLITCHTIP = 2;
+  // `grafana`
+  SERVICE_GRAFANA = 3;
+  // `cloudflare`
+  SERVICE_CLOUDFLARE = 4;
+  // `posthog`
+  SERVICE_POSTHOG = 5;
+  // `search_console`
+  SERVICE_SEARCH_CONSOLE = 6;
+  // `supabase`
+  SERVICE_SUPABASE = 7;
+  // `firebase`
+  SERVICE_FIREBASE = 8;
+}
+
+// How the events of an endpoint start.
+enum EventSource {
+  EVENT_SOURCE_UNSPECIFIED = 0;
+  // The service sends webhooks to the endpoint URL. Every service except
+  // SERVICE_SEARCH_CONSOLE supports this source.
+  EVENT_SOURCE_WEBHOOK = 1;
+  // The relay asks the app to read the service. Only SERVICE_SEARCH_CONSOLE and
+  // SERVICE_SUPABASE support this source.
+  EVENT_SOURCE_CHECK_REQUEST = 2;
+}
+
+enum EventType {
+  EVENT_TYPE_UNSPECIFIED = 0;
+  // An alert rule matched an issue. The service does not say if the issue is new.
+  EVENT_TYPE_ISSUE_ALERT = 1;
+  EVENT_TYPE_ISSUE_CREATED = 2;
+  EVENT_TYPE_ISSUE_REOPENED = 3;
+  // The rate of an issue increased.
+  EVENT_TYPE_ISSUE_SPIKING = 4;
+  EVENT_TYPE_ISSUE_RESOLVED = 5;
+  EVENT_TYPE_ALERT_FIRING = 6;
+  EVENT_TYPE_ALERT_RESOLVED = 7;
+  // The service could not evaluate an alert.
+  EVENT_TYPE_ALERT_ERRORED = 8;
+  // New information about an alert that fired before.
+  EVENT_TYPE_ALERT_UPDATED = 9;
+  // An uptime monitor changed its state.
+  EVENT_TYPE_MONITOR_CHANGED = 10;
+  EVENT_TYPE_PROJECT_CHANGED = 11;
+  EVENT_TYPE_ORGANIZATION_CHANGED = 12;
+  EVENT_TYPE_SECRET_LEAKED = 13;
+  // A periodic summary.
+  EVENT_TYPE_DIGEST = 14;
+  EVENT_TYPE_TESTER_DEVICE_ADDED = 15;
+  EVENT_TYPE_TESTER_FEEDBACK = 16;
+  // A notification without a state.
+  EVENT_TYPE_NOTICE = 17;
+  // A test message that the user or the service sent.
+  EVENT_TYPE_TEST = 18;
+}
+
+message RegisterDeviceRequest {
+  Platform platform = 1;
+  // The APNs device token in hexadecimal or the FCM registration token. An iOS
+  // or Android device can register without a token and set it later. Desktop
+  // devices have no token. The last device that sends a token owns it.
+  string push_token = 2;
+}
+
+message RegisterDeviceResponse {
+  // UUID v7.
+  string device_id = 1;
+  // Returned one time. The relay stores only its hash.
+  string device_credential = 2;
+}
+
+message UpdatePushTokenRequest {
+  string push_token = 1;
+}
+
+message UpdatePushTokenResponse {}
+
+message DeleteDeviceRequest {}
+
+message DeleteDeviceResponse {}
+
+message CreateEndpointRequest {
+  Service service = 1;
+  // The UUID v7 of the connection in the vault of the user.
+  string connection_id = 2;
+  EventSource event_source = 3;
+}
+
+message CreateEndpointResponse {
+  // UUID v7.
+  string endpoint_id = 1;
+  // The last path segment of the webhook URL `/v1/hooks/{endpoint_secret}`.
+  // Returned one time. An endpoint with EVENT_SOURCE_CHECK_REQUEST accepts no
+  // webhook.
+  string endpoint_secret = 2;
+  // Lets another device subscribe. Returned one time.
+  string subscription_secret = 3;
+}
+
+message SubscribeEndpointRequest {
+  string subscription_secret = 1;
+}
+
+message SubscribeEndpointResponse {
+  string endpoint_id = 1;
+  Service service = 2;
+  string connection_id = 3;
+  EventSource event_source = 4;
+}
+
+message UnsubscribeEndpointRequest {
+  string endpoint_id = 1;
+}
+
+message UnsubscribeEndpointResponse {}
+
+message DeleteEndpointRequest {
+  string endpoint_id = 1;
+}
+
+message DeleteEndpointResponse {}
+
+message WatchEventsRequest {}
+
+message WatchEventsResponse {
+  oneof message {
+    Keepalive keepalive = 1;
+    Event event = 2;
+    CheckRequest check_request = 3;
+  }
+}
+
+// Sent when the stream starts and then at least every 30 seconds.
+message Keepalive {}
+
+message Event {
+  // UUID v7. A device can receive an event more than one time, for example when a
+  // stream breaks. Ignore an ID that the device already handled.
+  string event_id = 1;
+  Service service = 2;
+  string connection_id = 3;
+  EventType event_type = 4;
+  // At most 120 characters. The text comes from the service and is not trusted.
+  string title = 5;
+  // The identifier of the affected resource at the service.
+  optional string resource_id = 6;
+  google.protobuf.Timestamp received_at = 7;
+}
+
+// Asks the app to read these connections from their services. Show no
+// notification for the request itself.
+message CheckRequest {
+  // UUID v7.
+  string check_id = 1;
+  repeated string connection_ids = 2;
+}
