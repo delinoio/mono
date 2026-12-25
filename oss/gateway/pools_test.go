@@ -1032,6 +1032,27 @@ func TestOwnedAccountsInBackgroundWork(t *testing.T) {
 	}
 }
 
+// A retired ID must not hide the ID that replaces it at the same provider.
+func TestPoolSkipsARetiredModelID(t *testing.T) {
+	p := newPeople(t)
+	p.sync("plan", "m-1", "m-2")
+	p.account(p.alice, "a")
+	p.must(p.alice, "pool.set", pool{Name: "mine", Members: members("a"), Models: map[string][]string{"m": {"m-1", "m-2"}}})
+	p.alias(route{Pool: "mine", Model: "m"})
+	p.must(p.alice, "model.set", map[string]any{"Provider": "plan", "ID": "m-1", "RetiresAt": p.now.Add(time.Hour)})
+	key := p.issue(p.alice, "").Token
+	for _, want := range []string{"m-1", "m-2"} {
+		if d, err := p.planToken(key, chatOp, nil); err != nil || len(d.Plan.Routes) != 1 || d.Plan.Routes[0].Model != want {
+			t.Fatal(want, err, reasons(d), d.Plan.Routes)
+		}
+		p.now = p.now.Add(2 * time.Hour)
+	}
+	p.must(p.alice, "pool.set", pool{Name: "mine", Members: members("a"), Models: map[string][]string{"m": {"m-1"}}})
+	if d, err := p.planToken(key, chatOp, nil); err == nil || !slices.Equal(reasons(d), []string{"a:retired_model"}) {
+		t.Fatal(err, reasons(d))
+	}
+}
+
 func TestRetirementImpactOfPools(t *testing.T) {
 	p := newPeople(t)
 	p.account(p.alice, "a")

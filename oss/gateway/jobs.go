@@ -120,7 +120,7 @@ func (g *gateway) sweep(s *state, now time.Time) error {
 	for ws, sp := range s.Spaces {
 		g.adoptModels(s, ws)
 		for _, a := range sp.Config.Aliases {
-			for _, r := range s.resolvedRoutes(ws, sp, a.Routes) {
+			for _, r := range s.resolvedRoutes(ws, sp, a.Routes, now) {
 				m, ok := s.Catalog.Lookup(ws, r.Provider, r.Model)
 				if !ok || m.Stale || m.RetiresAt == nil {
 					continue

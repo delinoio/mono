@@ -35,7 +35,7 @@ func (g *gateway) claimProbe(s *state, now time.Time) (healthProbe, bool) {
 			continue
 		}
 		for _, a := range cfg.Aliases {
-			for _, r := range s.resolvedRoutes(ws, sp, a.Routes) {
+			for _, r := range s.resolvedRoutes(ws, sp, a.Routes, now) {
 				p := cfg.Providers[r.Provider]
 				k, found := sp.Credentials[r.Key]
 				if p.Mock || !slices.Contains(p.Operations, "/v1/models") ||

@@ -83,7 +83,7 @@ func (s *state) retirementImpact(ws string, models []catalog.Model, now time.Tim
 			}
 		}
 		for _, a := range sp.Config.Aliases {
-			for _, r := range s.resolvedRoutes(ws, sp, a.Routes) {
+			for _, r := range s.resolvedRoutes(ws, sp, a.Routes, now) {
 				row := byModel[catalog.Selection{Provider: r.Provider, ID: r.Model}]
 				if row == nil || sp.Config.Providers[r.Provider].Mock {
 					continue

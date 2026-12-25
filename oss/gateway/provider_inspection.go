@@ -45,7 +45,7 @@ func (s *state) providerInfo(ws string, cfg settings, now time.Time) []providerI
 		out = append(out, providerInfo{provider: p, Models: index[p.Name]})
 	}
 	for _, a := range cfg.Aliases {
-		for _, r := range s.resolvedRoutes(ws, s.space(ws), a.Routes) {
+		for _, r := range s.resolvedRoutes(ws, s.space(ws), a.Routes, now) {
 			models := index[r.Provider]
 			if _, seen := models[r.Model]; seen || models == nil || cfg.Providers[r.Provider].Mock {
 				continue

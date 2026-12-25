@@ -291,7 +291,7 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 	if len(body) == 0 {
 		body = []byte("{}")
 	}
-	routes, choices, denied := s.planRoutes(ws, sp, a, access, q.Operation)
+	routes, choices, denied := s.planRoutes(ws, sp, a, access, q.Operation, now)
 	d.Choices = choices
 	admission := func(c routing.Candidate, quote metering.Quote) ledger.Candidate {
 		limits := append(slices.Clone(scopes), ledger.Scope{ID: ws + "/provider/" + c.Provider, Limits: cfg.Providers[c.Provider].Limits})

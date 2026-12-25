@@ -215,7 +215,7 @@ type target struct {
 // targets resolves a pool route from the current accounts and model catalog.
 // Each account appears once for each of its providers that offers the model.
 // It does not check who can use the accounts.
-func (s *state) targets(ws string, sp *space, r route) []target {
+func (s *state) targets(ws string, sp *space, r route, now time.Time) []target {
 	p := sp.Config.Pools[r.Pool]
 	var out []target
 	for _, m := range p.Members {
@@ -224,7 +224,7 @@ func (s *state) targets(ws string, sp *space, r route) []target {
 			continue
 		}
 		for _, name := range c.providers() {
-			if id := s.offered(ws, name, p.ids(r.Model)); id != "" {
+			if id := s.offered(ws, name, p.ids(r.Model), now); id != "" {
 				resolved := r
 				resolved.Provider, resolved.Key, resolved.Model = name, m.Key, id
 				out = append(out, target{m, resolved})
@@ -251,24 +251,24 @@ func (s *state) adoptPoolModel(ws string, sp *space, r route) bool {
 }
 
 // offered returns the first ID that the provider's catalog lists. A current
-// entry wins over one that disappeared from the provider's index.
-func (s *state) offered(ws, provider string, ids []string) string {
-	stale := ""
+// entry wins over one that the provider retired or removed from its index.
+func (s *state) offered(ws, provider string, ids []string, now time.Time) string {
+	gone := ""
 	for _, id := range ids {
 		if !s.Catalog.Offers(ws, provider, id) {
 			continue
 		}
-		if m, _ := s.Catalog.Lookup(ws, provider, id); !m.Stale {
+		if m, _ := s.Catalog.Lookup(ws, provider, id); !m.Stale && (m.RetiresAt == nil || now.Before(*m.RetiresAt)) {
 			return id
 		}
-		stale = cmp.Or(stale, id)
+		gone = cmp.Or(gone, id)
 	}
-	return stale
+	return gone
 }
 
 // resolvedRoutes replaces each pool route with the routes to its accounts, for
 // health probes and reports. Only plan authorizes a request.
-func (s *state) resolvedRoutes(ws string, sp *space, routes []route) []route {
+func (s *state) resolvedRoutes(ws string, sp *space, routes []route, now time.Time) []route {
 	if !slices.ContainsFunc(routes, func(r route) bool { return r.Pool != "" }) {
 		return routes
 	}
@@ -278,7 +278,7 @@ func (s *state) resolvedRoutes(ws string, sp *space, routes []route) []route {
 			out = append(out, r)
 			continue
 		}
-		for _, t := range s.targets(ws, sp, r) {
+		for _, t := range s.targets(ws, sp, r, now) {
 			out = append(out, t.route)
 		}
 	}
@@ -315,7 +315,7 @@ type planned struct {
 
 // planRoutes resolves the routes of an alias for one request. Each pool route
 // has its own slot, so routes before and after it keep their listed order.
-func (s *state) planRoutes(ws string, sp *space, a alias, access keys.Access, op string) ([]planned, []choice, []routing.Denial) {
+func (s *state) planRoutes(ws string, sp *space, a alias, access keys.Access, op string, now time.Time) ([]planned, []choice, []routing.Denial) {
 	var out []planned
 	var choices []choice
 	var denied []routing.Denial
@@ -326,7 +326,7 @@ func (s *state) planRoutes(ws string, sp *space, a alias, access keys.Access, op
 			continue
 		}
 		slot++
-		routes, c, d := s.planPool(ws, sp, r, access, op)
+		routes, c, d := s.planPool(ws, sp, r, access, op, now)
 		for i := range routes {
 			routes[i].Slot = slot
 		}
@@ -343,7 +343,7 @@ func (s *state) planRoutes(ws string, sp *space, a alias, access keys.Access, op
 // strategy. Each account has one route for each of its providers, next to each
 // other. A grant, a limit, the health or the admission can exclude one provider
 // and permit another, and only the later steps know all of these.
-func (s *state) planPool(ws string, sp *space, r route, access keys.Access, op string) ([]planned, choice, []routing.Denial) {
+func (s *state) planPool(ws string, sp *space, r route, access keys.Access, op string, now time.Time) ([]planned, choice, []routing.Denial) {
 	p := sp.Config.Pools[r.Pool]
 	refuse := func(key, reason string) routing.Denial {
 		return routing.Denial{Pool: r.Pool, Key: key, Model: r.Model, Reasons: []string{reason}}
@@ -358,7 +358,7 @@ func (s *state) planPool(ws string, sp *space, r route, access keys.Access, op s
 	var denied []routing.Denial
 	var usable []target
 	endpoints := map[string][]target{}
-	all := s.targets(ws, sp, r)
+	all := s.targets(ws, sp, r, now)
 	for _, m := range p.Members {
 		reason := reasonNotOffered
 		for _, t := range all {
