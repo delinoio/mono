@@ -52,18 +52,20 @@ Only callers that cannot use Connect RPC use plain HTTP:
 
 ### Event sources
 
-| Service ID       | Source                                                                                   | Setup by the user or the app                                           |
-| ---------------- | ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| `sentry`         | Webhook                                                                                  | Add the endpoint URL to the service                                    |
-| `glitchtip`      | Webhook                                                                                  | Add the endpoint URL to the service                                    |
-| `grafana`        | Webhook                                                                                  | Add the endpoint URL to the service                                    |
-| `cloudflare`     | Webhook                                                                                  | Add the endpoint URL to the service                                    |
-| `posthog`        | Webhook of insight alerts and error tracking alerts                                      | Add the endpoint URL as the webhook destination of each alert          |
-| `supabase`       | Platform webhook of project events; check request when the organization has no access    | Create the platform webhook with the Management API                    |
-| `firebase`       | Webhook from a function that receives Firebase alerts in the user's own Firebase project | Deploy the function, which needs the Blaze plan, with the endpoint URL |
-| `google_forms`   | Forms API watch through Pub/Sub                                                          | Create one watch for each form                                         |
-| `search_console` | Check request                                                                            | None                                                                   |
+| Service ID       | Source                                                                                   | Registration with the service                                                                                                            |
+| ---------------- | ---------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `sentry`         | Webhook                                                                                  | The app creates a service hook when the project has the `servicehooks` feature. Otherwise, the user adds the endpoint URL.               |
+| `glitchtip`      | Webhook                                                                                  | The app creates a project alert with the endpoint URL.                                                                                   |
+| `grafana`        | Webhook                                                                                  | The app creates a contact point. The user selects it in alert rules or notification policies.                                            |
+| `cloudflare`     | Webhook                                                                                  | The app creates a webhook destination and a notification policy for the alert types that the user selects.                               |
+| `posthog`        | Webhook of insight alerts and error tracking alerts                                      | The app adds a webhook destination to the insight alerts that the user selects. The user adds the endpoint URL to error tracking alerts. |
+| `supabase`       | Platform webhook of project events; check request when the organization has no access    | The app creates the platform webhook with the Management API.                                                                            |
+| `firebase`       | Webhook from a function that receives Firebase alerts in the user's own Firebase project | The user deploys the function, which needs the Blaze plan, with the endpoint URL.                                                        |
+| `google_forms`   | Forms API watch through Pub/Sub                                                          | The app creates one watch for each form.                                                                                                 |
+| `search_console` | Check request                                                                            | None                                                                                                                                     |
 
+- The relay never registers itself with a service, because it has no credential of the service. The [app contract](apps-anydash-foundation.md#notifications) owns the registration rules.
+- For Grafana, use the Alert notifications API, because the older contact point endpoints are deprecated. The app does not write the notification policies, because a write replaces the policies of the user.
 - Supabase gives platform webhooks only to organizations on its early access list and answers other organizations with the error code `access_disabled`. Remove the check requests for `supabase` when Supabase gives the webhooks to every organization.
 - Firebase sends alerts only to its console, email and functions. `oss/anydash/` contains the source of the function and defines the body that it sends. The function forwards Crashlytics, Performance Monitoring and App Distribution alerts.
 - The Search Console API has no push and does not contain the issue messages that Search Console sends by email. The app reports new sitemap errors and warnings.
@@ -133,5 +135,9 @@ Use `log/slog`. Log the device ID, endpoint ID, service ID, result and duration.
 - [PostHog alerts](https://posthog.com/docs/alerts)
 - [Supabase platform webhooks](https://supabase.com/docs/guides/platform/webhooks)
 - [Firebase alert events](https://firebase.google.com/docs/functions/alert-events)
+- [Sentry service hooks](https://docs.sentry.io/api/projects/register-a-new-service-hook/)
+- [GlitchTip API](https://app.glitchtip.com/api/openapi.json)
+- [Grafana Alert notifications API](https://grafana.com/docs/grafana-cloud/learn-and-build/developer-resources/api-reference/http-api/alert-notifications/)
+- [Cloudflare notification webhooks](https://developers.cloudflare.com/api/resources/alerting/subresources/destinations/subresources/webhooks/methods/create/)
 - [Search Console API](https://developers.google.com/webmaster-tools/v1/api_reference_index)
 - [Apple background pushes](https://developer.apple.com/documentation/usernotifications/pushing-background-updates-to-your-app)
