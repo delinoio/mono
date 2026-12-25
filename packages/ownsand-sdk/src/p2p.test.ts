@@ -5,10 +5,9 @@ import { runInNewContext } from "node:vm";
 import { create, type MessageInitShape } from "@bufbuild/protobuf";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { describe, expect, rs, test } from "@rstest/core";
-import { requestDigest, writeFileBinding } from "./digest.ts";
 import { encodeMessages, FrameCodecError, FrameDecoder } from "./codec.ts";
 import { ActivityRegistry } from "./connection.ts";
-import { readFileBinding, requestDigest } from "./digest.ts";
+import { readFileBinding, requestDigest, writeFileBinding } from "./digest.ts";
 import {
   billingReasonOf,
   classifyFailure,
@@ -5845,6 +5844,34 @@ describe("peer-to-peer data path", () => {
         Buffer.from(requestDigest(writeFileBinding(writes[0]))),
       );
       expect(result.writeId).toBe(writes[0].writeId);
+    });
+
+    test("reuses the relay selection of a sandbox that is not running for the first write", async () => {
+      // `failed_precondition` is not cached as a relay selection, so a second
+      // selection before the first send would call OpenSession again.
+      const { h } = p2pSetup(() => {});
+      h.api.unary(DataPathService, "OpenSession", () => {
+        throw new ConnectError(
+          "sandbox is not running",
+          Code.FailedPrecondition,
+        );
+      });
+      h.api.unary(RelayService, "WriteFile", (req) => ({
+        writeId: req.writeId,
+        offset: req.offset,
+        length: BigInt(req.data.length),
+        finished: req.finish !== undefined,
+        sizeBytes: req.finish?.sizeBytes ?? 0n,
+      }));
+      const sandbox = h.client.sandbox(SANDBOX);
+      const result = await h.clock.run(sandbox.writeFile("/f", "hello"));
+      expect(h.api.callsOf("OpenSession")).toHaveLength(1);
+      const writes = h.api.callsOf("WriteFile").map((c) => c.request as any);
+      expect(writes).toHaveLength(1);
+      expect(result.writeId).toBe(writes[0].writeId);
+      expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(1);
+      // The handle stays on peer-to-peer: the next operation opens a session.
+      expect(sandbox.transport).toBe(DataPathTransport.PEER_TO_PEER);
     });
 
     test("keeps the write_id and the binding of the first request across a retry and later chunks", async () => {

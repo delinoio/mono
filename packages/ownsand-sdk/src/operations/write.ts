@@ -42,6 +42,9 @@ export type WriteSource =
 /** Default mode of a written file. */
 export const DEFAULT_FILE_MODE = 0o644;
 
+/** Marks a transport selection that ended on the relay, to reuse it once. */
+const RELAY_SELECTION = "relay" as const;
+
 /** The result of a finished write. */
 export interface WriteFileResult {
   writeId: string;
@@ -271,6 +274,7 @@ export async function runWriteFile(
     // (`GetIceServers`, `OpenSession`) that needs that long before it succeeds
     // or falls back to the relay, must not use up the admission window.
     let writeId: string | undefined;
+    let firstSelection: typeof RELAY_SELECTION | undefined;
     let grants: GrantKeeper | undefined;
     let offset = 0n;
     let first = true;
@@ -288,10 +292,15 @@ export async function runWriteFile(
         // handle-closure behavior of the first selection in `sendChunk`, and
         // no request or relay authorization exists yet when it ends early.
         signal?.throwIfAborted();
-        await selector.select(signal);
+        const selected = await selector.select(signal);
         signal?.throwIfAborted();
         controller.signal.throwIfAborted();
         writeId = ctx.ids.next();
+        // A relay result is not cached for a `failed_precondition` setup (a
+        // PAUSED sandbox): selecting again would call `OpenSession` once more
+        // and could wait out the admission window of the ID that exists now.
+        // The first send reuses this result instead.
+        firstSelection = selected === undefined ? RELAY_SELECTION : undefined;
       }
       const request = create(WriteFileRequestSchema, {
         organizationId: ctx.organizationId,
@@ -317,7 +326,9 @@ export async function runWriteFile(
         grants,
         request,
         signal,
+        firstSelection,
       );
+      firstSelection = undefined;
       // A caller abort that arrives before the acknowledgement is validated
       // rejects the write, for the relay path and the peer path alike.
       signal?.throwIfAborted();
@@ -372,8 +383,12 @@ async function sendChunk(
   grants: GrantKeeper,
   request: WriteFileRequest,
   signal: AbortSignal | undefined,
+  firstSelection?: typeof RELAY_SELECTION,
 ): Promise<{ response: WriteFileResponse; peerClose?: AbortSignal }> {
   const window = new RecoveryWindow(ctx.clock);
+  // The relay result of the selection that preceded the ID, used for the
+  // first attempt only. A retry selects again.
+  let preselected = firstSelection;
   // The failure that started or last extended the recovery window. A retry
   // that finds the window used up after the back-off sleep, during or after
   // the transport selection, or after the grant acquisition ends with it
@@ -386,13 +401,11 @@ async function sendChunk(
   };
   for (;;) {
     signal?.throwIfAborted();
-    const session = await selectWithinWindow(
-      ctx,
-      selector,
-      window,
-      signal,
-      lastFailure,
-    );
+    const session =
+      preselected === RELAY_SELECTION
+        ? undefined
+        : await selectWithinWindow(ctx, selector, window, signal, lastFailure);
+    preselected = undefined;
     let failure: unknown;
     if (session !== undefined) {
       const peerClose = selector.peerCloseSignal;
