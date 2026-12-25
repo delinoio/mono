@@ -91,6 +91,10 @@ func (g *gateway) adoptModels(s *state, ws string) {
 	changed = s.Catalog.AdoptStored(ws) || changed
 	for _, a := range sp.Config.Aliases {
 		for _, r := range a.Routes {
+			if r.Pool != "" {
+				changed = s.adoptPoolModel(ws, sp, r) || changed
+				continue
+			}
 			if !sp.Config.Providers[r.Provider].Mock {
 				changed = s.Catalog.Adopt(ws, r.Provider, r.Model) || changed
 			}
@@ -192,12 +196,6 @@ type modelSync struct {
 	attempt                  time.Time
 }
 
-// backgroundCredential reports whether a scheduled request can use a key. Never
-// use a key that its owner restricted to people or virtual keys.
-func backgroundCredential(c credential) bool {
-	return c.Users == nil && c.Keys == nil && len(c.Value.Ciphertext) > 0
-}
-
 // dueModelSync finds a provider whose own model index needs a refresh. Only a
 // provider that explicitly allows /v1/models takes part.
 func (g *gateway) dueModelSync(s *state, now time.Time) (modelSync, bool) {
@@ -218,7 +216,7 @@ func (g *gateway) dueModelSync(s *state, now time.Time) (modelSync, bool) {
 			// Prefer the most recent key. A new key can repair a failed index.
 			for _, key := range slices.Sorted(maps.Keys(sp.Credentials)) {
 				c := sp.Credentials[key]
-				if c.Provider == name && backgroundCredential(c) && c.Revision > job.credential.Revision {
+				if c.serves(name) && s.backgroundCredential(ws, c) && c.Revision > job.credential.Revision {
 					job.key, job.credential = key, c
 				}
 			}
@@ -337,7 +335,7 @@ func (j modelSync) current(s *state) bool {
 		return false
 	}
 	c, ok := sp.Credentials[j.key]
-	return j.key == "" && !p.RequiresKey || ok && backgroundCredential(c) && c.Revision == j.credential.Revision
+	return j.key == "" && !p.RequiresKey || ok && s.backgroundCredential(j.workspace, c) && c.Revision == j.credential.Revision
 }
 
 // pruneSchedules forgets the providers that a workspace removed.

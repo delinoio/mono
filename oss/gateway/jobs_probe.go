@@ -3,7 +3,6 @@
 package gateway
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -24,7 +23,8 @@ type healthProbe struct {
 
 // Only explicitly enabled OpenAI-compatible model indexes are probed.
 // Use an empty health history for policy checks so an unhealthy model can
-// recover. Never repurpose a user-restricted key for a background request.
+// recover. Never repurpose a user-restricted key for a background request. An
+// owned account can be probed, because no other person's request is involved.
 func (g *gateway) claimProbe(s *state, now time.Time) (healthProbe, bool) {
 	if g.cloud != nil && !g.cloud.Allowed(&s.Hybrid, now) {
 		return healthProbe{}, false
@@ -35,17 +35,15 @@ func (g *gateway) claimProbe(s *state, now time.Time) (healthProbe, bool) {
 			continue
 		}
 		for _, a := range cfg.Aliases {
-			for _, r := range a.Routes {
+			for _, r := range s.resolvedRoutes(ws, sp, a.Routes) {
 				p := cfg.Providers[r.Provider]
 				k, found := sp.Credentials[r.Key]
-				if p.Mock || !slices.Contains(p.Operations, "/v1/models") || k.Users != nil || k.Keys != nil ||
-					(p.RequiresKey || r.Key != "") && (!found || k.Provider != p.Name) {
+				if p.Mock || !slices.Contains(p.Operations, "/v1/models") ||
+					(p.RequiresKey || r.Key != "") && (!found || !k.serves(p.Name) || !s.backgroundUse(ws, k)) {
 					continue
 				}
-				c := routing.Candidate{
-					Namespace: ws, Provider: r.Provider, Model: r.Model, Key: r.Key, QuotaGroup: k.QuotaGroup,
-					Account: r.Provider + "/" + cmp.Or(k.Account, r.Key), Local: p.Local, Region: r.Region, RetentionDays: r.RetentionDays, Models: k.Models,
-				}
+				c := configuredCandidate(ws, sp, r)
+				c.Users, c.Keys = nil, nil
 				req := routing.Request{Workspace: ws, Key: "probe", IP: "127.0.0.1", Model: a.Name}
 				route := routing.Alias{Workspace: ws, Name: a.Name, LocalOnly: a.LocalOnly, Candidates: []routing.Candidate{c}}
 				var policy routing.State
@@ -157,5 +155,5 @@ func (p healthProbe) current(s *state) bool {
 		return false
 	}
 	k, ok := sp.Credentials[c.Key]
-	return c.Key == "" || ok && k.Revision == p.key.Revision
+	return c.Key == "" || ok && k.Revision == p.key.Revision && s.backgroundUse(c.Namespace, k)
 }

@@ -138,6 +138,9 @@ func (g *gateway) prepare(ctx context.Context, r *http.Request, op *call, d *dis
 			if cred.Revision != d.credential.Revision {
 				return errDenied
 			}
+			if s.ownerDenial(a.Workspace, cred, a) != "" {
+				return errDenied
+			}
 			cred.Status.Record(now, refresh)
 			sp.Credentials[c.Key] = cred
 			if refresh != nil {

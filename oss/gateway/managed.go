@@ -138,6 +138,7 @@ func managedAction(action string) bool {
 	switch action {
 	case "action.describe", "identity.list", "team.create", "workspace.create", "service.create", "service.revoke",
 		"provider.set", "provider.list", "provider.delete", "credential.set", "credential.list", "credential.revoke",
+		"account.connect", "pool.set", "pool.list", "pool.delete",
 		"alias.set", "alias.list", "alias.delete", "policy.set", "policy.get", "config.get", "cache.invalidate",
 		// These replace or propose a whole document. The transaction checks every
 		// provider in it, including the document that a rollback restores.
@@ -170,7 +171,7 @@ func (c externalCaller) permits(action, ws string, raw json.RawMessage) bool {
 	case "provider.set":
 		var p provider
 		return json.Unmarshal(raw, &p) == nil && approvedProvider(p, c.approved)
-	case "credential.set":
+	case "credential.set", "account.connect":
 		var input struct{ Ref string }
 		return json.Unmarshal(raw, &input) == nil && input.Ref == ""
 	case "monitor.configure":
@@ -216,7 +217,7 @@ func (c externalCaller) denial(action, ws string, raw json.RawMessage) error {
 	switch action {
 	case "provider.set":
 		return unapprovedProvider("")
-	case "credential.set":
+	case "credential.set", "account.connect":
 		return schema.New(errDenied, "/Ref", "This deployment does not support secret references.", "Send the provider key in Secret.")
 	}
 	return errDenied

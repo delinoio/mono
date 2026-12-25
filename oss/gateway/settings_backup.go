@@ -232,6 +232,9 @@ func restoreSettings(s *state, actor, ws, action string, raw json.RawMessage, no
 				revokeRoutes(&cfg, name)
 			}
 		}
+		if source != ws {
+			s.dropStrangePools(&cfg, ws)
+		}
 		for id, r := range records {
 			if r.Workspace != source || r.ID != id || source != ws && r.Basis == metering.Unknown {
 				return config.ErrBackup

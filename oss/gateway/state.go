@@ -81,6 +81,7 @@ type trace struct {
 }
 type attempt struct {
 	Provider, Key, Model, Reason, Code, Next string
+	Pool                                     string `json:",omitempty"`
 	Status                                   int
 	At                                       time.Time
 	DurationMS                               int64
@@ -105,6 +106,7 @@ type settings struct {
 	StoreResults, AllowUnknownPrice, AllowUnverified bool
 	ShadowAlias                                      string
 	ShadowPercent                                    int
+	Pools                                            map[string]pool `json:",omitempty"`
 }
 type policy struct {
 	Key, Customer   string
@@ -131,6 +133,14 @@ type credential struct {
 	Status                              secrets.Status
 	Revision                            string
 	Value                               secrets.Credential
+	// Endpoints names further providers that accept the same key, such as the
+	// Anthropic format of the same plan.
+	Endpoints []string `json:",omitempty"`
+	// Owner is the person whose upstream account this is. Only the virtual keys
+	// of this person can use it. It is empty for a shared credential.
+	Owner       string       `json:",omitempty"`
+	Attestation *attestation `json:",omitempty"`
+	LastUsed    time.Time    `json:",omitzero"`
 }
 type alias struct {
 	Name      string
@@ -141,6 +151,7 @@ type alias struct {
 }
 type route struct {
 	Provider, Key, Model, Version, Region         string
+	Pool                                          string `json:",omitempty"`
 	Features                                      []string
 	Context                                       int64
 	Priority, KeyPriority, Weight, TimeoutSeconds int

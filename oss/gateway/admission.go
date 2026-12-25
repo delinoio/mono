@@ -235,7 +235,11 @@ func (g *gateway) admit(ctx context.Context, r *http.Request, op *call) (dispatc
 		setRoute(c)
 		s.Routing.BeginTrial(c, now)
 		d.candidate = c
-		d.credential = sp.Credentials[c.Key]
+		if used, ok := sp.Credentials[c.Key]; ok {
+			used.LastUsed = now
+			sp.Credentials[c.Key] = used
+			d.credential = used
+		}
 		p := cfg.Providers[c.Provider]
 		d.target = native.Target{Model: c.Model, BaseURL: p.BaseURL, Total: c.Timeout, First: time.Duration(cfg.FirstSeconds) * time.Second, Idle: time.Duration(cfg.IdleSeconds) * time.Second}
 		d.target.Auth, d.target.SessionHeader, d.target.ForwardUserAgent = p.Auth, sessionHeader(p), p.ForwardUserAgent
@@ -256,7 +260,7 @@ func (g *gateway) admit(ctx context.Context, r *http.Request, op *call) (dispatc
 		if dec.Plan.Affinity {
 			reason = "session"
 		}
-		t.Attempts = append(t.Attempts, attempt{Provider: c.Provider, Key: c.Key, Model: c.Model, At: now, Reason: reason})
+		t.Attempts = append(t.Attempts, attempt{Provider: c.Provider, Key: c.Key, Model: c.Model, At: now, Reason: reason, Pool: c.Pool})
 		return nil
 	})
 	return d, err

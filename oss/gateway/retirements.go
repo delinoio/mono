@@ -83,7 +83,7 @@ func (s *state) retirementImpact(ws string, models []catalog.Model, now time.Tim
 			}
 		}
 		for _, a := range sp.Config.Aliases {
-			for _, r := range a.Routes {
+			for _, r := range s.resolvedRoutes(ws, sp, a.Routes) {
 				row := byModel[catalog.Selection{Provider: r.Provider, ID: r.Model}]
 				if row == nil || sp.Config.Providers[r.Provider].Mock {
 					continue
@@ -92,7 +92,8 @@ func (s *state) retirementImpact(ws string, models []catalog.Model, now time.Tim
 				c := configuredCandidate(ws, sp, r)
 				for id, policy := range grants {
 					policy.LocalOnly = policy.LocalOnly || a.LocalOnly
-					if c.WithinGrants(id, s.Keys.Keys[id].Owner, policy) {
+					k := s.Keys.Keys[id]
+					if c.WithinGrants(id, k.Owner, policy) && s.ownerCanUse(sp.Credentials[r.Key], k.Owner) {
 						row.PotentialKeys = append(row.PotentialKeys, id)
 					}
 				}

@@ -134,6 +134,8 @@ Look for the Request ID, resolved model and attempts in the console. Mock reques
 4. Configure limits before changing `coding`. Replace the Mock route with a route that names `Provider`, `Key`, the upstream `Model` and verified capabilities. Use `simulate` with `Key` set to the virtual key ID and `Model` set to `coding`. Check the planned provider and fallback order. Run `estimate` with the same fields and `Text` for a preflight estimate.
 5. A live SDK call or Playground comparison can incur charges. Check the Request ID and usage after the first call. Revoke the test credential with `key.revoke` using its `KeyID`. Sign out or use `session.revoke`, then clear the management environment variables.
 
+To use several of your own subscriptions through one alias, follow [Pools of your own accounts](OPERATIONS.md#pools-of-your-own-accounts).
+
 ## Connect a coding agent
 
 `delino-gateway setup` points Claude Code, Codex or OpenCode 2 at an alias. The following command uses your saved login or the management session of the current shell to issue a virtual key for this client and computer. Use `codex` or `opencode` in place of `claude-code` for the other clients.

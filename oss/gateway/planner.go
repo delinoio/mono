@@ -30,6 +30,7 @@ type decision struct {
 	Prices    []metering.Price
 	Quotes    []metering.Quote
 	Guards    []guard.Policy
+	Choices   []choice
 }
 
 func featureNames(names []string) []string {
@@ -169,29 +170,39 @@ func configuredCandidate(ws string, sp *space, r route) routing.Candidate {
 	p := sp.Config.Providers[r.Provider]
 	k := sp.Credentials[r.Key]
 	return routing.Candidate{
-		Namespace: ws, Provider: r.Provider, Key: r.Key, Account: r.Provider + "/" + cmp.Or(k.Account, r.Key), QuotaGroup: k.QuotaGroup,
+		Namespace: ws, Provider: r.Provider, Key: r.Key, Account: routeAccount(r, k), QuotaGroup: k.QuotaGroup, Home: k.home(),
 		Model: r.Model, Region: r.Region, Version: r.Version, Features: r.Features, Context: r.Context,
 		Priority: r.Priority, KeyPriority: r.KeyPriority, Weight: r.Weight, Timeout: time.Duration(r.TimeoutSeconds) * time.Second,
 		RetentionDays: r.RetentionDays, Local: p.Local || p.Mock, Mock: p.Mock, Users: k.Users, Keys: k.Keys, Models: k.Models,
 	}
 }
 
-func routeCandidate(s *state, ws string, sp *space, r route, op string, now time.Time) (routing.Candidate, metering.Price, string) {
+func routeAccount(r route, k credential) string {
+	if k.serves(r.Provider) {
+		return k.account()
+	}
+	return r.Provider + "/" + cmp.Or(k.Account, r.Key)
+}
+
+func routeCandidate(s *state, ws string, sp *space, r route, access keys.Access, op string, now time.Time) (routing.Candidate, metering.Price, string) {
 	p, ok := sp.Config.Providers[r.Provider]
 	k := sp.Credentials[r.Key]
 	c := configuredCandidate(ws, sp, r)
 	if !ok {
 		return c, r.Price, "provider_unavailable"
 	}
-	if p.Operations == nil && !p.Mock && op != "/v1/chat/completions" || p.Operations != nil && !slices.Contains(p.Operations, op) {
-		return c, r.Price, "unsupported:" + op
+	if reason := operationDenial(p, op); reason != "" {
+		return c, r.Price, reason
 	}
-	if p.RequiresKey && r.Key == "" || r.Key != "" && (k.Provider != r.Provider || len(k.Value.Ciphertext) == 0) {
+	if p.RequiresKey && r.Key == "" || r.Key != "" && (!k.serves(r.Provider) || len(k.Value.Ciphertext) == 0) {
 		return c, r.Price, "credential_unavailable"
 	}
-	// An external rotation may recover. Re-admit the candidate for a fresh
-	// resolution after the cooldown, never for reuse of stale plaintext.
-	if !k.Status.Verified && !k.Status.LastAttempt.IsZero() && now.Before(k.Status.LastAttempt.Add(30*time.Second)) {
+	if reason := s.ownerDenial(ws, k, access); reason != "" {
+		return c, r.Price, reason
+	}
+	// Re-admit the candidate for a fresh resolution after the wait, never for
+	// reuse of stale plaintext.
+	if k.unresolved(now) {
 		return c, r.Price, "credential_unavailable"
 	}
 	price := r.Price
@@ -271,14 +282,17 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 	alias := routing.Alias{Workspace: ws, Name: name, Strategy: a.Strategy, LocalOnly: a.LocalOnly}
 	prices := map[routeIndex]metering.Price{}
 	quotes := map[routeIndex]metering.Quote{}
-	var denied []routing.Denial
+	routes, choices, denied := s.planRoutes(ws, sp, a, access, q.Operation)
+	d.Choices = choices
 	body := q.Body
 	if len(body) == 0 {
 		body = []byte("{}")
 	}
 	var mock bool
-	for i, r := range a.Routes {
-		c, price, reason := routeCandidate(s, ws, sp, r, q.Operation, now)
+	for i, planned := range routes {
+		r := planned.route
+		c, price, reason := routeCandidate(s, ws, sp, r, access, q.Operation, now)
+		c.Pooled = planned.Pooled
 		if i == 0 {
 			mock = c.Mock
 		}
@@ -306,7 +320,7 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 			}
 		}
 		if reason != "" {
-			denial := routing.Denial{Provider: r.Provider, Key: r.Key, Model: r.Model, Reasons: []string{reason}}
+			denial := routing.Denial{Provider: r.Provider, Key: r.Key, Model: r.Model, Reasons: []string{reason}, Pool: c.Pool}
 			if reason == "quota_exhausted" {
 				// The policy check runs later only for the remaining routes.
 				p, err := routing.Intersect(policies...)
@@ -336,7 +350,7 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 		return d, routing.ErrNoRoute
 	}
 	for _, rule := range a.Rules {
-		if slices.ContainsFunc(alias.Candidates, func(c routing.Candidate) bool { return c.Model == rule.Model }) {
+		if slices.ContainsFunc(alias.Candidates, func(c routing.Candidate) bool { return c.Model == rule.Model || c.Requested == rule.Model }) {
 			alias.Rules = append(alias.Rules, rule)
 		}
 	}
@@ -366,6 +380,8 @@ type routePreview struct {
 	Prices   []metering.Price
 	Denial   string
 	Selected int
+	// Choices explains the order of the accounts of each pool.
+	Choices []choice `json:",omitempty"`
 }
 
 type simulateInput struct {
@@ -414,7 +430,7 @@ func (g *gateway) simulate(s *state, ws, action string, raw json.RawMessage, now
 		return nil, invalid("/Model", "The model does not match the model of the request.", "")
 	}
 	d, err := plan(s, a, q, r.Header, in.IP, newID(), "", nil, now)
-	result := routePreview{Plan: d.Plan, Quotes: d.Quotes, Prices: d.Prices, Selected: -1}
+	result := routePreview{Plan: d.Plan, Quotes: d.Quotes, Prices: d.Prices, Selected: -1, Choices: d.Choices}
 	if errors.Is(err, routing.ErrNoRoute) {
 		result.Denial = "no_eligible_route"
 		return result, nil

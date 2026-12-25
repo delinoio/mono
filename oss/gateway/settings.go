@@ -166,13 +166,21 @@ func validateSettings(cfg settings, sp *space, ws string) error {
 	}
 	for _, name := range slices.Sorted(maps.Keys(sp.Credentials)) {
 		c := sp.Credentials[name]
-		p, ok := cfg.Providers[c.Provider]
-		if !ok || p.Mock {
-			return invalid("/Providers", "A saved credential needs a provider that these settings remove or change to Mock.", "Keep the provider, or revoke its credentials with credential.revoke first.")
+		for _, provider := range c.providers() {
+			if provider == "" {
+				continue // Hybrid validation infers an account without its provider.
+			}
+			p, ok := cfg.Providers[provider]
+			if !ok || p.Mock {
+				return invalid("/Providers", "A saved credential needs a provider that these settings remove or change to Mock.", "Keep the provider, or revoke its credentials with credential.revoke first.")
+			}
+			if sp.Config.Providers[provider].BaseURL != p.BaseURL {
+				return invalid(schema.Path("Providers", provider, "BaseURL"), "The base URL cannot change while credentials use this provider.", "Revoke its credentials with credential.revoke first, or add a provider with a new name.")
+			}
 		}
-		if sp.Config.Providers[c.Provider].BaseURL != p.BaseURL {
-			return invalid(schema.Path("Providers", c.Provider, "BaseURL"), "The base URL cannot change while credentials use this provider.", "Revoke its credentials with credential.revoke first, or add a provider with a new name.")
-		}
+	}
+	if err := validPools(cfg, sp); err != nil {
+		return err
 	}
 	for _, k := range slices.Sorted(maps.Keys(cfg.Keys)) {
 		p, path := cfg.Keys[k], schema.Path("Keys", k)
@@ -224,11 +232,16 @@ func validAlias(cfg settings, sp *space, ws, name string) error {
 	check := routing.Alias{Workspace: ws, Name: name, Rules: a.Rules, Strategy: a.Strategy, LocalOnly: a.LocalOnly}
 	for i, r := range a.Routes {
 		path := schema.Path("Routes", i)
+		if r.Pool != "" {
+			if err := validPoolRoute(cfg, a, r); err != nil {
+				return schema.At(errInvalid, path, err)
+			}
+		}
 		p, ok := cfg.Providers[r.Provider]
 		switch {
-		case r.Provider == "":
+		case r.Pool == "" && r.Provider == "":
 			return invalid(path+"/Provider", "A route needs a provider.", "Call provider.list to see the configured providers.")
-		case !ok:
+		case r.Pool == "" && !ok:
 			return invalid(path+"/Provider", "This provider does not exist in the workspace.", "Call provider.list to see the configured providers, or add one with provider.set.")
 		case !settingName(r.Model):
 			return invalid(path+"/Model", invalidName, "Use the exact model ID of the provider.")
@@ -238,11 +251,15 @@ func validAlias(cfg settings, sp *space, ws, name string) error {
 			return invalid(path+"/Key", "This provider needs a credential.", "Call credential.list to see the registered credentials, or add one with credential.set.")
 		case a.LocalOnly && !p.Local && !p.Mock:
 			return invalid(path+"/Provider", "A LocalOnly alias accepts only self-hosted (Local) or Mock providers.", "")
-		case r.Key != "" && sp.Credentials[r.Key].Provider != p.Name:
+		case r.Key != "" && !sp.Credentials[r.Key].serves(p.Name):
 			return invalid(path+"/Key", "This credential does not exist for the provider of the route.", "Call credential.list to see the registered credentials, or add one with credential.set.")
 		}
 		if err := r.Price.Validate(); err != nil {
 			return schema.At(errInvalid, path, err)
+		}
+		if r.Pool != "" {
+			check.Candidates = append(check.Candidates, r.placeholder())
+			continue
 		}
 		check.Candidates = append(check.Candidates, routing.Candidate{Provider: p.Name, Mock: p.Mock, Key: r.Key, Model: r.Model, Version: r.Version, Priority: r.Priority, KeyPriority: r.KeyPriority, Weight: r.Weight, Context: r.Context, RetentionDays: r.RetentionDays})
 	}
@@ -261,6 +278,9 @@ func settingsProblem(action, base string, visible bool, err error) error {
 	}
 	if action == "provider.delete" {
 		return invalid("/Name", "A credential or an alias still uses this provider.", "Revoke its credentials with credential.revoke, and change or delete its aliases first.")
+	}
+	if action == "pool.delete" {
+		return invalid("/Name", "An alias still uses this pool.", "Change or delete the aliases with a route to it first.")
 	}
 	hint := "Check the credentials, aliases and policies that use this entry."
 	if visible {
@@ -289,10 +309,18 @@ type credentialInfo struct {
 	Users, Keys, Models                 []string
 	Limits                              ledger.Limits
 	Status                              secrets.Status
+	Endpoints                           []string `json:",omitempty"`
+	// Owner is the person whose account this is. Only their keys can use it.
+	Owner      string     `json:",omitempty"`
+	AttestedAt *time.Time `json:",omitempty"`
 }
 
 func masked(c credential) credentialInfo {
-	return credentialInfo{c.Name, c.Provider, c.Account, c.QuotaGroup, c.Users, c.Keys, c.Models, c.Limits, c.Status}
+	info := credentialInfo{Name: c.Name, Provider: c.Provider, Account: c.Account, QuotaGroup: c.QuotaGroup, Users: c.Users, Keys: c.Keys, Models: c.Models, Limits: c.Limits, Status: c.Status, Endpoints: c.Endpoints, Owner: c.Owner}
+	if c.Attestation != nil {
+		info.AttestedAt = &c.Attestation.At
+	}
+	return info
 }
 
 type credentialInput struct {
@@ -300,9 +328,12 @@ type credentialInput struct {
 	Account, QuotaGroup         *string
 	Users, Keys, Models         *[]string
 	Limits                      *ledger.Limits
+	Endpoints                   *[]string
+	Owner                       string
+	OwnAccount                  *bool
 }
 
-func (g *gateway) register(sp *space, ws string, raw json.RawMessage, now time.Time) (*credentialInfo, error) {
+func (g *gateway) register(s *state, sp *space, actor, ws string, raw json.RawMessage, now time.Time) (*credentialInfo, error) {
 	var in credentialInput
 	if err := decode(raw, &in); err != nil {
 		return nil, err
@@ -318,6 +349,10 @@ func (g *gateway) register(sp *space, ws string, raw json.RawMessage, now time.T
 		return nil, invalid("/Provider", "A Mock provider does not use credentials.", "")
 	}
 	c, exists := sp.Credentials[in.Name]
+	previous := c.candidate(ws)
+	if err := s.claimOwner(&c, exists, actor, in.Owner, in.OwnAccount, now); err != nil {
+		return nil, err
+	}
 	if exists && c.Provider != in.Provider {
 		return nil, invalid("/Provider", "This credential name belongs to a different provider.", "Use a new name, or the provider of the existing credential.")
 	}
@@ -350,6 +385,12 @@ func (g *gateway) register(sp *space, ws string, raw json.RawMessage, now time.T
 	if err := c.Limits.Validate(); err != nil {
 		return nil, schema.At(errInvalid, "/Limits", err)
 	}
+	if in.Endpoints != nil {
+		c.Endpoints = *in.Endpoints
+	}
+	if err := validEndpoints(sp.Config, c); err != nil {
+		return nil, err
+	}
 	value, err := secrets.Seal(g.key, ws, in.Name, in.Secret, in.Ref)
 	switch {
 	case err == nil:
@@ -368,6 +409,13 @@ func (g *gateway) register(sp *space, ws string, raw json.RawMessage, now time.T
 		sp.Credentials = map[string]credential{}
 	}
 	sp.Credentials[in.Name] = c
+	if !usesFit(sp.Config, c) {
+		return nil, invalid("/Name", "A route or a pool uses this credential, and the new settings do not permit that.", "Keep OwnAccount and Endpoints, or change the pool and the aliases first.")
+	}
+	if exists {
+		s.Routing.ReplaceCredential(previous, now)
+	}
+	s.Routing.ReplaceCredential(c.candidate(ws), now)
 	info := masked(c)
 	return &info, nil
 }
@@ -385,9 +433,15 @@ func disableAlias(cfg *settings, name string) {
 
 // Revoke immediately even when the credential backs an active alias. Remove
 // dependent routes so later reuse of the name cannot re-enable those routes.
+// A pool keeps its other accounts and its routes, also when it becomes empty.
 func revokeRoutes(cfg *settings, key string) {
+	removeRoutes(cfg, func(r route) bool { return r.Key == key })
+	removePoolMember(cfg, key)
+}
+
+func removeRoutes(cfg *settings, remove func(route) bool) {
 	for name, a := range cfg.Aliases {
-		routes := slices.DeleteFunc(slices.Clone(a.Routes), func(r route) bool { return r.Key == key })
+		routes := slices.DeleteFunc(slices.Clone(a.Routes), remove)
 		if len(routes) == len(a.Routes) {
 			continue
 		}
@@ -483,11 +537,10 @@ func (g *gateway) configure(s *state, actor, ws, action string, raw json.RawMess
 		sp.Epoch++
 		return true, nil
 	case "credential.set":
-		v, err := g.register(sp, ws, raw, now)
+		v, err := g.register(s, sp, actor, ws, raw, now)
 		if err != nil {
 			return nil, err
 		}
-		s.Routing.ReplaceCredential(sp.Credentials[v.Name].candidate(ws), now)
 		sp.Epoch++
 		s.Privacy.Invalidate(ws)
 		return *v, nil
@@ -498,7 +551,7 @@ func (g *gateway) configure(s *state, actor, ws, action string, raw json.RawMess
 		if sp.Credentials[target.Name].Name == "" {
 			return nil, invalid("/Name", "This credential does not exist in the workspace.", "Call credential.list to see the registered credentials.")
 		}
-		cfg.Aliases = copySettings(cfg.Aliases)
+		cfg.Aliases, cfg.Pools = copySettings(cfg.Aliases), maps.Clone(cfg.Pools)
 		revokeRoutes(&cfg, target.Name)
 	case "provider.set":
 		var input providerInput
@@ -540,6 +593,29 @@ func (g *gateway) configure(s *state, actor, ws, action string, raw json.RawMess
 		}
 		cfg.Aliases = maps.Clone(cfg.Aliases)
 		disableAlias(&cfg, target.Name)
+	case "pool.list":
+		return s.poolList(ws, now), nil
+	case "pool.set":
+		next, p, err := s.setPool(cfg, actor, raw)
+		if err != nil {
+			return nil, err
+		}
+		cfg, result, base = next, p, schema.Path("Pools", p.Name)
+	case "pool.delete":
+		if err := decode(raw, &target); err != nil {
+			return nil, err
+		}
+		if _, exists := cfg.Pools[target.Name]; !exists {
+			return nil, invalid("/Name", "This pool does not exist in the workspace.", "Call pool.list to see the pools.")
+		}
+		cfg.Pools = maps.Clone(cfg.Pools)
+		delete(cfg.Pools, target.Name)
+	case "account.connect":
+		next, connected, err := g.connectAccount(s, actor, ws, raw, now)
+		if err != nil {
+			return nil, err
+		}
+		cfg, result = next, connected
 	case "policy.set":
 		var p policy
 		if err := decode(raw, &p); err != nil {
@@ -577,6 +653,9 @@ func (g *gateway) configure(s *state, actor, ws, action string, raw json.RawMess
 			}
 			if denied = g.approvedSettings(next); denied != nil {
 				return denied
+			}
+			if err := foreignPool(cfg, next, s.Identity.Person(actor)); err != nil {
+				return err
 			}
 			return validateSettings(next, sp, ws)
 		}

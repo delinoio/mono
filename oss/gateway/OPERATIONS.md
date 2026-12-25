@@ -204,7 +204,74 @@ The catalog has no presets for the GLM Coding Plan of [Z.AI](https://docs.z.ai/d
 
 The console adds providers under new names only. The `provider.set` operation replaces the full provider configuration by default. Include all operations, key requirements and limits when replacing it. Set `CreateOnly` to `true` to reject an existing name.
 
-Call `credential.set` with `Name, Provider` and either `Ref` or a secret supplied privately in `Secret`. Optional `Users, Keys, Models, Limits` restrict use. Use `Account` to identify an upstream account and `QuotaGroup` for shared capacity. Inspect `credential.list` for refresh status. The gateway checks references at dispatch. A failed refresh removes the credential from consideration. Rotate by setting the same name on the same provider. `credential.revoke` removes dependent routes. Rebind them explicitly after replacement.
+Call `credential.set` with `Name, Provider` and either `Ref` or a secret supplied privately in `Secret`. Optional `Users, Keys, Models, Limits` restrict use. Use `Account` to identify an upstream account and `QuotaGroup` for shared capacity. Set `OwnAccount` to `true` only for [your own account](#pools-of-your-own-accounts). Without it, every permitted key of the workspace can use the credential. Inspect `credential.list` for refresh status. The gateway checks references at dispatch. A failed refresh removes the credential from consideration. Rotate by setting the same name on the same provider. `credential.revoke` removes dependent routes. Rebind them explicitly after replacement.
+
+### Pools of your own accounts
+
+A pool joins several upstream accounts that belong to you, for example two subscriptions. An alias route names the pool, and the gateway selects an account for each session. When you add an account to the pool, it serves every alias that uses the pool. You do not add a route for the account.
+
+An account in a pool must be your own. Set `OwnAccount` to `true` only if both statements are correct:
+
+- The upstream account belongs to you.
+- The provider's terms allow you to use the account through a gateway.
+
+The gateway records the time and the caller of this statement. An owned account serves only your virtual keys and the virtual keys of service accounts that you created. No other person can use it, and that includes administrators and the installation owner. They can see its status and revoke it.
+
+#### Connect accounts
+
+You need the `manage_keys` permission for `account.connect` and `pool.set`, `manage` for `alias.set`, and `use` for `key.issue`.
+
+1. Find the service with `catalog.search`, for example `{"Query":"opencode"}`. Read the page in `References.Policy`. Create a key on the page in `KeyURL`.
+2. Connect the account. The command reads the key without showing it.
+
+   ```bash
+   read -rs provider_key
+   printf '%s' "$provider_key" |
+     jq -Rs '{Service:"opencode-go",Name:"go-1",Pool:"plans",OwnAccount:true,Secret:.}' |
+     delino-gateway rpc account.connect --input -
+   unset provider_key
+   ```
+
+   The call creates the missing providers of the service, saves the key once for all its API formats and adds the account to the pool. If any part fails, nothing changes.
+
+3. Repeat step 2 with a different `Name` for each account. A `metered` service gets tier 1, so it serves only when no subscription can. Set `Tier` to select a different tier.
+4. Route an alias to the pool and issue a key.
+
+   ```bash
+   printf '%s\n' '{"Name":"coding","Routes":[{"Pool":"plans","Model":"glm-5.3"}]}' |
+     delino-gateway rpc alias.set --input -
+   delino-gateway rpc key.issue --json
+   ```
+
+5. Check the accounts with `pool.list`. Check the selected account of a request with `simulate`. `Choices` lists the accounts in order, with the reason.
+
+To replace the key of an account, call `account.connect` again with the same `Name`. For a provider without a preset, use `provider.set`, then `credential.set` with `OwnAccount: true`, then `pool.set`. If one key works at several API bases of the vendor, name the further providers in `Endpoints` of `credential.set`. They must have the same host.
+
+#### Pool settings
+
+- `pool.set` replaces the complete pool. `Members` lists the credential names in `Key`, each with an optional `Tier`. A higher tier serves only when no account of a lower tier can. A session also returns from a higher tier when a lower tier recovers.
+- `Strategy` orders the accounts of a tier for a new session. `balanced` starts with the account that was used least recently. `ordered` uses the listed order. `reset_soonest` is the default. It prefers the plan whose window resets first. Without data about the windows, it works like `balanced`.
+- `Models` maps a model name to the upstream IDs of different vendors, for example `{"glm":["glm-5.3","hf:zai-org/GLM-5.3"]}`. An account serves the first ID that its provider offers. Without an entry, the model name of the route is the upstream ID.
+- A provider offers the models in its own index. Before the first `model.sync`, it offers the models that models.dev lists for it and the models that you add with `model.set`.
+- A route with `Pool` accepts `Model`, `Priority`, `TimeoutSeconds`, `Context`, `Features` and prices. It has no `Provider`, `Key`, `Weight`, `KeyPriority`, `Region`, `Version` or `RetentionDays`. Routes before and after it keep their listed order. An alias with `LocalOnly` cannot use a pool.
+- Sessions, blocks, `Retry-After`, grants and limits apply as for other routes. All API formats of one account share its quota and its block.
+
+An alias can contain the pools of several people. Each person reaches only their own pool, and the routes without a pool serve the others.
+
+`credential.revoke` removes the account from its pools. A pool without accounts stays, and its routes serve no requests. Only the owner can create or change a pool, also with `config.apply` and `config.rollback`. An administrator can remove a pool.
+
+#### Denials
+
+`simulate` and `request.get` show why an account or a pool did not serve a request.
+
+| Reason                      | Cause and correction                                                                                                                                                                                                                                                                                    |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pool_owner_denied`         | The virtual key belongs to a different person than the pool.                                                                                                                                                                                                                                            |
+| `account_owner_denied`      | The virtual key belongs to a different person than the account.                                                                                                                                                                                                                                         |
+| `key_holder_denied`         | Another person received the token of the virtual key, or an older release issued it. An administrator can issue, rotate or derive a key for you, but its token cannot use your accounts. Call `key.rotate` yourself.                                                                                    |
+| `account_owner_unavailable` | The owner has no `use` permission in the workspace, or the owner's password was reset with a recovery ticket. After a reset, call `account.connect` or `credential.set` with `OwnAccount: true` again. The installation owner starts a recovery, so the gateway asks the person to confirm the account. |
+| `model_not_offered`         | The provider does not list the model. Check `model.list`, run `model.sync` or add the upstream ID to `Models`.                                                                                                                                                                                          |
+| `pool_without_accounts`     | The pool is empty.                                                                                                                                                                                                                                                                                      |
 
 ## Inference compatibility matrix
 
@@ -331,8 +398,9 @@ Use `config.history` for recorded revisions. Pass `Version` to `config.rollback`
 
 - `Providers` and `Aliases` use names as keys. Each `Name` must match its map key. For real providers, configure an HTTPS `BaseURL`, `RequiresKey` and explicit `Operations` using the path patterns in the matrix. Plain HTTP is accepted only for `localhost` or a loopback IP address, including for `model.sync` and health probes. Use `Local` only for verified local providers. A Mock provider has no URL or key. Optional ordered `Steps` take `Status` (200–599), `Body`, SSE `Chunks`, `ContentType`, nonnegative `Delay` in nanoseconds and `Ambiguous`. Use synthetic data only.
 - Each alias needs `Routes`. Keep Mock and real routes separate. Set `LocalOnly` to restrict routes to local models. Choose `Strategy` from `priority` (default), `cost`, `latency` or `availability`. Optional `Rules` select a `Model` by `Task`, `Keywords` or `MinComplexity`. Give each rule a unique `Name`.
-- Each route needs `Provider` and `Model`. Set `Key` to the credential name for authenticated providers. Supply `Version`, `Region`, `RetentionDays`, token `Context` and verified `Features` such as `tools`, `streaming`, `images`, `structured_outputs` and `reasoning`. Use nonnegative `Priority`, `KeyPriority` and `Weight`. Lower priority numbers run first. Specify fallback routes in the same array.
+- Each route needs `Model` and either `Provider` or the name of an [account pool](#pools-of-your-own-accounts) in `Pool`. Set `Key` to the credential name for authenticated providers. Supply `Version`, `Region`, `RetentionDays`, token `Context` and verified `Features` such as `tools`, `streaming`, `images`, `structured_outputs` and `reasoning`. Use nonnegative `Priority`, `KeyPriority` and `Weight`. Lower priority numbers run first. Specify fallback routes in the same array.
 - Supply nonnegative decimal strings for `InputUSD`, `OutputUSD`, `CachedUSD` (cache reads), `CacheWriteUSD` and `ReasoningUSD` per token, plus `ImageUSD`, `AudioSecondUSD` and `VideoSecondUSD` when applicable. Mark verified free routes with `Free: true`. Missing rates can mean unknown cost. Text estimates default to 4 bytes per token (`BytesPerToken`, 1–1024) and up to 256 expected output tokens (`ExpectedOutput`), subject to the request cap. Estimates differ from native counts. Leave `AllowUnknownPrice` and `AllowUnverified` false unless an administrator accepts and reconciles the risk. See [Token prices](#token-prices) for cache rates and price tiers.
+- `Pools` uses names as keys. A document cannot add or change the pool of another person. See [pool settings](#pool-settings).
 - `Policy` controls the workspace. Add policies under `Keys` and `Customers` by ID. `Access` includes `Providers`, resolved `Models`, `Regions`, `CIDRs`, `MaxRetentionDays` and `LocalOnly`. Omitted lists add no restriction. Empty lists deny all. Set `TrustedCustomer` only for an authorized calling key. Inspect the combined rules with `policy.get`. Use `policy.set` with a full policy, specifying `Key` or `Customer` when applicable.
 - `Limits` fields `RPM`, `TPM`, `Concurrency`, `Requests`, `Tokens` and `Budget` are nonnegative. Zero disables the scalar limit. A window with zero `Amount` explicitly sets a zero balance. Use one window each for `daily`, `weekly` and `monthly`, with a 24-hour reset time, IANA time zone, `warn` or `block` and optional integer percentage thresholds from 1 to 100. Weeks start Monday.
 - `Queue` is off by default. Enabling it requires positive depth and wait. Map class names to integer ranks in `Queue.Priorities` and grant names in the key policy's `Priorities` list. Higher ranks run first, equal ranks in arrival order. Unspecified priority has rank zero.
@@ -380,7 +448,7 @@ A provider's index decides which models exist. Without an index, `model.list` sh
 
 One replica downloads the models.dev catalog at most once a day for the installation and shares it through PostgreSQL. The request is conditional and contains no information about your installation, workspaces, models or usage. If a download fails or contains invalid data, the last good data stays in use. The gateway retries after 15 minutes and doubles the delay after each failure, up to one day. Each release also contains a snapshot for installations without internet access. Set `MODELS_DEV_URL` to an HTTPS mirror of the same document, or to `off` to stop the download. The gateway does not follow redirects. The snapshot stays in use in both cases.
 
-The scheduled `model.sync` never uses a credential with `Users` or `Keys` restrictions. A provider that has only restricted credentials needs a manual `model.sync`. A scheduled failure keeps the last index and does not make models stale. A failed manual `model.sync` does. The audit log records scheduled runs with the actor `scheduler`.
+The scheduled `model.sync` never uses a shared credential with `Users` or `Keys` restrictions. It can use an [owned account](#pools-of-your-own-accounts) while its owner has access to the workspace. A manual `model.sync` with an owned account works only for its owner. A provider that has only restricted credentials needs a manual `model.sync`. A scheduled failure keeps the last index and does not make models stale. A failed manual `model.sync` does. The audit log records scheduled runs with the actor `scheduler`.
 
 #### Price reviews
 
@@ -407,7 +475,7 @@ Run `model.retirements` with `Days` from 0 to 3650 (default 0) and an optional `
 
 1. **Find the decision.** Use `request.get` with `ID` to inspect attempts, selected credentials, outcomes, timing and estimates. Check `audit.list` for recent management changes. Verify membership, key expiry, parent grants and CIDRs before changing a policy.
 2. **Investigate saturation.** Compare per-minute limits, active streams, key quotas and queue deadlines. Check `credential.list` and `model.status` before changing a route. For a stale catalog, verify upstream access and repeat `model.sync`. Check `model.review` for price changes that wait for a decision. Review `model.list`, `model.compare` and `model.retirements` before reassigning aliases. Unknown quota does not imply zero capacity.
-3. **Check outages.** `Health.Failures` and `Health.Recoveries` default to 3 and 1. `KeyCooldown` defaults to one minute and is the base for [blocked credentials](#blocked-credentials). Set a positive `ProbeInterval` and explicitly allow `/v1/models` for compatible background probes. Both duration fields use nanoseconds. Keep user-restricted credentials out of probes.
+3. **Check outages.** `Health.Failures` and `Health.Recoveries` default to 3 and 1. `KeyCooldown` defaults to one minute and is the base for [blocked credentials](#blocked-credentials). Set a positive `ProbeInterval` and explicitly allow `/v1/models` for compatible background probes. Both duration fields use nanoseconds. Probes never use a shared credential with `Users` or `Keys` restrictions. They can use an owned account.
 4. **Reconcile charges.** Check `budget.alerts`, `usage.list` and `usage.get`. Group by `GroupBy` such as `provider`, `model`, `alias`, `customer`, `key`, `run` or `tag:project`. Reservations use expected cost. An overage can block later calls. Verify unsettled requests against provider records before calling `usage.reconcile` with `ID`, decimal string `ChargeUSD` and optional token counts `Input, Output`. Never infer zero charge from a disconnect. Supply `billing.set` with `Account, From, To, Currency, MicroUSD` and optional `Provider`. Use USD and RFC 3339 times. Compare via `billing.get` for the same period. Investigate off-proxy traffic, missing rates and price changes. For automatic OpenAI statements, see [daily billing](#daily-billing). Enter other statements manually.
 5. **Contain credential exposure.** Revoke the affected key, session, service token or role immediately. Rotate exposed upstream credentials at the provider. Inspect audit entries and outstanding calls. Reissue only the necessary grants. A blocked run can still incur charges until its runtime stops.
 

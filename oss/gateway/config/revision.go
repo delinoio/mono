@@ -334,6 +334,8 @@ func safeConfig(doc map[string]any) bool {
 		switch {
 		case isField(field, "Providers"):
 			return safeEntries(value, safeProvider)
+		case isField(field, "Pools"):
+			return safeEntries(value, safePool)
 		case isField(field, "Aliases", "Keys", "Customers"):
 			return safeEntries(value, safeText)
 		case isField(field, "Queue"):
@@ -354,6 +356,16 @@ func safeProvider(value any) bool {
 	return safeFields(value, func(field string, value any) bool {
 		if isField(field, "BaseURL") {
 			return safeDocument(value)
+		}
+		return safeText(value)
+	})
+}
+
+// A model name keys each entry of Models, so it is not a field name.
+func safePool(value any) bool {
+	return safeFields(value, func(field string, value any) bool {
+		if isField(field, "Models") {
+			return safeEntries(value, safeText)
 		}
 		return safeText(value)
 	})

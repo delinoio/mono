@@ -319,6 +319,11 @@ test("the console reaches every v1 action with its required grant", () => {
     "reset",
     // Agents and the CLI use it. The console has its own form definitions.
     "action.describe",
+    // Account pools have no console page yet.
+    "account.connect",
+    "pool.set",
+    "pool.delete",
+    "pool.list",
     confirmationAction("config.preview", {}),
   ]);
   for (const [page, [method, , , buttons = []]] of Object.entries(pages)) {

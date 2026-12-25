@@ -368,6 +368,22 @@ enum ManagementAction {
     name: "model.resolve"
     grant: GRANT_MANAGE
   }];
+  MANAGEMENT_ACTION_POOL_SET = 83 [(action_spec) = {
+    name: "pool.set"
+    grant: GRANT_MANAGE_KEYS
+  }];
+  MANAGEMENT_ACTION_POOL_DELETE = 84 [(action_spec) = {
+    name: "pool.delete"
+    grant: GRANT_MANAGE_KEYS
+  }];
+  MANAGEMENT_ACTION_POOL_LIST = 85 [(action_spec) = {
+    name: "pool.list"
+    grant: GRANT_VIEW
+  }];
+  MANAGEMENT_ACTION_ACCOUNT_CONNECT = 87 [(action_spec) = {
+    name: "account.connect"
+    grant: GRANT_MANAGE_KEYS
+  }];
 }
 
 message ExecuteRequest {

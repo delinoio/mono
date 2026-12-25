@@ -46,7 +46,7 @@ A sync must not apply a price change that sets a nonzero rate to zero or changes
 
 Download the documented models.dev catalog at most once a day for each installation. Claim the attempt in the state row before the request, and retry with an increasing delay after a failure. Send a conditional request with a generic user agent and no installation data. Validate the size, media type, field types and decimals, convert prices without floating-point arithmetic and keep the last good data. Embed a reviewed snapshot in the executable for offline use. `MODELS_DEV_URL` selects an HTTPS mirror or `off`.
 
-Refresh a provider's own index daily and after a new credential, only if the provider allows `/v1/models`. Do not hold the state lock during the request. Never use a credential that is restricted to users or keys. Recheck the provider, the credential and the Hybrid policy lease after the secret lookup, before the request. Unlike a manual sync, a scheduled failure does not make the index stale.
+Refresh a provider's own index daily and after a new credential, only if the provider allows `/v1/models`. Do not hold the state lock during the request. Never use a shared credential that is restricted to users or keys. Recheck the provider, the credential and the Hybrid policy lease after the secret lookup, before the request. Unlike a manual sync, a scheduled failure does not make the index stale.
 
 For `catalog.search`, match original listings and aliases against the canonical provider ID. A query equal to an alias name, such as `together-ai`, returns that canonical provider. Return providers with curated setup defaults first, then manual entries, ordered by ID within each group. Only suggest documented API roots, key requirements, connection requirements and explicit native operation paths. Every preset with setup defaults names its `Kind`, and every remote one the vendor's `KeyURL`. Add a `subscription` preset only when the vendor's documentation permits use outside its own list of tools, and link its rules in `References.Policy`. Presets that share a key have the same `Service`. Never infer an endpoint from a listing URL or grant locality, model capabilities, prices or access from a preset.
 
@@ -57,6 +57,26 @@ Retirement reports join workspace-local catalog entries with primary and fallbac
 A provider can require a bearer token for every operation (`Auth`), a conversation ID (`SessionHeader`) or the client's `User-Agent` (`ForwardUserAgent`). Accept only known values for the first two, so that a configuration cannot replace an authentication or protocol header. Without these settings, send only the headers of the native protocol. A provider at `opencode.ai` without a `SessionHeader` uses `x-opencode-session`, because OpenCode rejects inference without it.
 
 `action.describe` publishes the inputs of all management actions, and an input error locates its first problem. Follow the [API contract](protos-delino-gateway-contract.md#action-descriptions) for both. A validator returns a problem with its location and keeps its existing error, so the error code does not change.
+
+### Owned accounts and pools
+
+A credential with an `Owner` is the upstream account of one person. The caller creates it only for themselves and only with `OwnAccount: true`, which records the attestation: the account is theirs, and the provider's terms allow the use. `Person` of an actor is the actor, or the creator of a service account.
+
+An owned credential serves a virtual key only if all these conditions hold:
+
+- The person of the key's owner is the owner of the credential.
+- The person who received the presented token is the owner. Record this holder for each version at issue, rotation, derivation and scheduled delivery. A version without a holder does not qualify.
+- The owner still has `use` in the workspace, and no recovery ticket reset their password after the attestation.
+
+Check the conditions in the planner for the first route and every fallback, and again before dispatch. Playground, simulation, shadow requests and resource references use the same planner. A manual `model.sync` requires the owner as the caller. Health probes and scheduled model syncs can use an owned account while its owner is active, because they involve no other person. Only the owner can change an owned credential. Every change replaces the secret. Another manager of keys can only revoke it.
+
+One credential can name further providers in `Endpoints` when one key works at several API bases of a vendor. They must have the same origin as its first provider. The first provider identifies the quota, the block and the session affinity of the account at all its providers. Scope this state by owner, so that another person cannot join it with an `Account` or `QuotaGroup` name.
+
+A pool has one owner, a strategy, members with tiers and a model map. Every member is an owned credential of the pool owner. Validate this for `pool.set`, `config.preview`, `config.apply`, `config.rollback`, `backup.restore` and Hybrid publication, and filter the members again in the planner. A document cannot add or change a pool of another person. A restore into another workspace drops the pools of people without access to it. `credential.revoke` removes a member and keeps the pool.
+
+An alias route names either a provider or a pool. Resolve a pool route for each request from the current members, their providers, the operation and the model catalog. Never resolve it to a model that the catalog does not list for the provider. Each account gives one candidate. Facts that belong to one provider, such as region, version and retention, are not valid on a pool route. Order candidates by the matched rule, session affinity, `Priority`, `KeyPriority`, the listed place of the pool, the tier and then the strategy. An account of a higher tier has no session affinity while a lower tier can serve. Strategies are `reset_soonest` (default), `balanced` and `ordered`. A person without the pool's ownership learns only the name of the pool, not its accounts.
+
+`account.connect` creates the missing providers of a catalog service, one credential and the pool membership in one transaction. It reuses a provider with the same base URL. Any error leaves no change.
 
 ### Service accounts
 

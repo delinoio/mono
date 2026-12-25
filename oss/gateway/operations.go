@@ -73,7 +73,7 @@ func (g *gateway) syncModels(ctx context.Context, actor, ws, name, key string) (
 		epoch = sp.Epoch
 		if key != "" {
 			cred, ok = sp.Credentials[key]
-			if !ok || cred.Provider != name || cred.Users != nil && !slices.Contains(cred.Users, actor) {
+			if !ok || !cred.serves(name) || cred.Users != nil && !slices.Contains(cred.Users, actor) || !s.canSync(ws, cred, actor) {
 				return errDenied
 			}
 		}
@@ -105,7 +105,7 @@ func (g *gateway) syncModels(ctx context.Context, actor, ws, name, key string) (
 		}
 		if key != "" {
 			current, ok := sp.Credentials[key]
-			if !ok || current.Revision != cred.Revision {
+			if !ok || current.Revision != cred.Revision || !s.canSync(ws, current, actor) {
 				return errDenied
 			}
 			current.Status.Record(refreshed, refreshErr)
