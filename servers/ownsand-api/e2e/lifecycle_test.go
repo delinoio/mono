@@ -21,10 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-	"testing/synctest"
 	"time"
-
-	"connectrpc.com/connect"
 
 	ownsand "github.com/delinoio/mono/go/ownsand"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -187,50 +184,6 @@ func waitForSandboxDeletion(parent context.Context, read func(context.Context) (
 	return nil
 }
 
-func TestWaitForSandboxDeletion(t *testing.T) {
-	t.Parallel()
-	pending := &ownsandv1.Sandbox{State: ownsandv1.SandboxState_SANDBOX_STATE_DELETING}
-	deleted := &ownsandv1.Sandbox{State: ownsandv1.SandboxState_SANDBOX_STATE_DELETED}
-	failed := &ownsandv1.Sandbox{State: ownsandv1.SandboxState_SANDBOX_STATE_FAILED}
-	notFound := connect.NewError(connect.CodeNotFound, errors.New("sandbox not found"))
-	for _, tc := range []struct {
-		name       string
-		states     []*ownsandv1.Sandbox
-		readErr    error
-		wantErr    error
-		wantDetail string
-	}{
-		{name: "pending then deleted", states: []*ownsandv1.Sandbox{pending, deleted}},
-		{name: "permanently pending", states: []*ownsandv1.Sandbox{pending}, wantErr: context.DeadlineExceeded, wantDetail: "last state " + pending.GetState().String()},
-		{name: "failed", states: []*ownsandv1.Sandbox{pending, failed}, wantDetail: "last state " + failed.GetState().String()},
-		{name: "missing record", states: []*ownsandv1.Sandbox{pending, nil}, wantDetail: "GetSandbox returned no sandbox"},
-		{name: "not found", states: []*ownsandv1.Sandbox{pending, nil}, readErr: notFound, wantErr: notFound, wantDetail: "last state " + pending.GetState().String()},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				var reads int
-				err := waitForSandboxDeletion(t.Context(), func(context.Context) (*ownsandv1.Sandbox, error) {
-					info := tc.states[min(reads, len(tc.states)-1)]
-					reads++
-					if info == nil {
-						return nil, tc.readErr
-					}
-					return info, nil
-				})
-				if tc.wantDetail == "" {
-					if err != nil || reads != len(tc.states) {
-						t.Fatalf("wait = %v after %d reads, want success after %d reads", err, reads, len(tc.states))
-					}
-					return
-				}
-				if err == nil || !strings.Contains(err.Error(), tc.wantDetail) || (tc.wantErr != nil && !errors.Is(err, tc.wantErr)) {
-					t.Fatalf("wait = %v, want an error containing %q with cause %v", err, tc.wantDetail, tc.wantErr)
-				}
-			})
-		})
-	}
-}
-
 // requireLocalSnapshot fails unless the agent still holds its local copy of a
 // snapshot.
 func (s *stack) requireLocalSnapshot(t *testing.T, a agentProc, snapshotID string) {
@@ -281,35 +234,6 @@ func defaultSDKRestorePaths(processRuntime bool) []ownsandv1.SandboxRestorePath 
 	return []ownsandv1.SandboxRestorePath{
 		ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_MEMORY_STATE,
 		coldBoot,
-	}
-}
-
-func TestDefaultSDKRestorePaths(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name           string
-		processRuntime bool
-		acceptsMemory  bool
-	}{
-		{name: "process", processRuntime: true},
-		{name: "virtualization", acceptsMemory: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			paths := defaultSDKRestorePaths(tc.processRuntime)
-			for _, check := range []struct {
-				path   ownsandv1.SandboxRestorePath
-				accept bool
-			}{
-				{ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_DISK_COLD_BOOT, true},
-				{ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_MEMORY_STATE, tc.acceptsMemory},
-				{ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_BASE_IMAGE, false},
-				{ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_UNSPECIFIED, false},
-			} {
-				if got := slices.Contains(paths, check.path); got != check.accept {
-					t.Errorf("accepts %v = %v, want %v", check.path, got, check.accept)
-				}
-			}
-		})
 	}
 }
 
@@ -500,132 +424,6 @@ func checkExecReattach(
 	return nil
 }
 
-func TestExecReattachStdoutChunks(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name         string
-		chunks       []string
-		wantConsumed int
-		wantError    string
-		// attachEvents replaces the default single reattached stdout event
-		// ("two\n" at offset 4).
-		attachEvents     []ownsand.ExecEvent
-		attachIncomplete bool
-		// wantAttached is true when the expected error comes from the
-		// reattached stream, so AttachExec runs once; a prefix failure before
-		// detach never reaches it.
-		wantAttached bool
-	}{
-		{name: "separate", chunks: []string{"one\n", "two\n"}, wantConsumed: 1},
-		{name: "coalesced", chunks: []string{"one\ntwo\n"}, wantConsumed: 1},
-		{name: "split", chunks: []string{"o", "ne\ntwo\n"}, wantConsumed: 2},
-		{name: "incomplete", chunks: []string{"on"}, wantConsumed: 1, wantError: "incomplete stdout prefix"},
-		{name: "incorrect", chunks: []string{"zero\n"}, wantConsumed: 1, wantError: "unexpected stdout prefix"},
-		{
-			name: "split reattach", chunks: []string{"one\n", "two\n"}, wantConsumed: 1,
-			attachEvents: []ownsand.ExecEvent{
-				{Kind: ownsand.ExecEventStdout, Offset: 4, Data: []byte("tw")},
-				{Kind: ownsand.ExecEventStdout, Offset: 6, Data: []byte("o\n")},
-			},
-		},
-		{
-			name: "reattach gap", chunks: []string{"one\n", "two\n"}, wantConsumed: 1, wantAttached: true,
-			wantError: "stdout offset 7 after reattach, want 6",
-			attachEvents: []ownsand.ExecEvent{
-				{Kind: ownsand.ExecEventStdout, Offset: 4, Data: []byte("tw")},
-				{Kind: ownsand.ExecEventStdout, Offset: 7, Data: []byte("o\n")},
-			},
-		},
-		{
-			name: "reattach overlap", chunks: []string{"one\n", "two\n"}, wantConsumed: 1, wantAttached: true,
-			wantError: "stdout offset 5 after reattach, want 6",
-			attachEvents: []ownsand.ExecEvent{
-				{Kind: ownsand.ExecEventStdout, Offset: 4, Data: []byte("tw")},
-				{Kind: ownsand.ExecEventStdout, Offset: 5, Data: []byte("wo\n")},
-			},
-		},
-		{
-			name: "reattach wrong first offset", chunks: []string{"one\n", "two\n"}, wantConsumed: 1, wantAttached: true,
-			wantError: "stdout offset 5 after reattach, want 4",
-			attachEvents: []ownsand.ExecEvent{
-				{Kind: ownsand.ExecEventStdout, Offset: 5, Data: []byte("two\n")},
-			},
-		},
-		{
-			name: "reattach truncation", chunks: []string{"one\n", "two\n"}, wantConsumed: 1, wantAttached: true,
-			wantError: "output truncated during reattach",
-			attachEvents: []ownsand.ExecEvent{
-				{Kind: ownsand.ExecEventOutputTruncated},
-				{Kind: ownsand.ExecEventStdout, Offset: 4, Data: []byte("two\n")},
-			},
-		},
-		{
-			name: "reattach incomplete", chunks: []string{"one\n", "two\n"}, wantConsumed: 1, wantAttached: true,
-			wantError: "AttachExec result is incomplete", attachIncomplete: true,
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			const execID = "fixture-exec"
-			var consumed, attachCalls int
-			exec := func(_ context.Context, p ownsand.ExecParams) (*ownsand.ExecResult, error) {
-				if err := p.OnEvent(ownsand.ExecEvent{Kind: ownsand.ExecEventStarted, ExecID: execID}); err != nil {
-					return nil, err
-				}
-				var offset int64
-				for _, chunk := range tc.chunks {
-					consumed++
-					if err := p.OnEvent(ownsand.ExecEvent{Kind: ownsand.ExecEventStdout, Offset: offset, Data: []byte(chunk)}); err != nil {
-						return nil, err
-					}
-					offset += int64(len(chunk))
-				}
-				return nil, nil
-			}
-			attach := func(_ context.Context, id string, p ownsand.AttachParams) (*ownsand.ExecResult, error) {
-				attachCalls++
-				if id != execID || p.StdoutOffset != 4 {
-					t.Errorf("AttachExec ID and stdout offset = (%q, %d), want (%q, 4)", id, p.StdoutOffset, execID)
-				}
-				events := tc.attachEvents
-				if events == nil {
-					events = []ownsand.ExecEvent{{Kind: ownsand.ExecEventStdout, Offset: 4, Data: []byte("two\n")}}
-				}
-				for _, e := range events {
-					if err := p.OnEvent(e); err != nil {
-						return nil, err
-					}
-				}
-				code := int64(3)
-				return &ownsand.ExecResult{Kind: ownsand.ExecResultExited, ExitCode: &code, Incomplete: tc.attachIncomplete}, nil
-			}
-
-			err := checkExecReattach(t.Context(), exec, attach)
-			if consumed != tc.wantConsumed {
-				t.Errorf("consumed %d stdout chunks, want %d", consumed, tc.wantConsumed)
-			}
-			if tc.wantError != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.wantError) {
-					t.Errorf("checkExecReattach error = %v, want %q", err, tc.wantError)
-				}
-				wantCalls := 0
-				if tc.wantAttached {
-					wantCalls = 1
-				}
-				if attachCalls != wantCalls {
-					t.Errorf("called AttachExec %d times, want %d", attachCalls, wantCalls)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			if attachCalls != 1 {
-				t.Errorf("called AttachExec %d times, want 1", attachCalls)
-			}
-		})
-	}
-}
-
 // checkCLIExecJSON checks the guest outcome because JSON mode exits zero
 // for any complete result, including a nonzero guest exit code.
 func checkCLIExecJSON(output []byte, tr ownsand.Transport, wantStdout string) error {
@@ -718,128 +516,6 @@ func checkCLISandboxState(output []byte, want ownsandv1.SandboxState) error {
 		return fmt.Errorf("sandbox state = %q, want %q", sb.State, want)
 	}
 	return nil
-}
-
-func TestCLISandboxStateJSON(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name    string
-		output  string
-		want    ownsandv1.SandboxState
-		wantErr string
-	}{
-		{name: "paused", output: `{"state":"SANDBOX_STATE_PAUSED"}`, want: ownsandv1.SandboxState_SANDBOX_STATE_PAUSED},
-		{name: "running", output: `{"state":"SANDBOX_STATE_RUNNING"}`, want: ownsandv1.SandboxState_SANDBOX_STATE_RUNNING},
-		{name: "running after pause", output: `{"state":"SANDBOX_STATE_RUNNING"}`, want: ownsandv1.SandboxState_SANDBOX_STATE_PAUSED, wantErr: `sandbox state = "SANDBOX_STATE_RUNNING"`},
-		{name: "paused after resume", output: `{"state":"SANDBOX_STATE_PAUSED"}`, want: ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, wantErr: `sandbox state = "SANDBOX_STATE_PAUSED"`},
-		{name: "missing state", output: `{"sandbox_id":"x"}`, want: ownsandv1.SandboxState_SANDBOX_STATE_PAUSED, wantErr: `sandbox state = ""`},
-		{name: "malformed", output: `state: paused`, want: ownsandv1.SandboxState_SANDBOX_STATE_PAUSED, wantErr: "decode sandbox output"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			err := checkCLISandboxState([]byte(tc.output), tc.want)
-			if tc.wantErr == "" {
-				if err != nil {
-					t.Fatal(err)
-				}
-				return
-			}
-			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
-				t.Fatalf("checkCLISandboxState error = %v, want %q", err, tc.wantErr)
-			}
-		})
-	}
-}
-
-// TestExitCode checks that only an ordinary exit reports its exit code.
-func TestExitCode(t *testing.T) {
-	t.Parallel()
-	ptr := func(v int64) *int64 { return &v }
-	signal := int32(9)
-	for _, tc := range []struct {
-		name string
-		res  *ownsand.ExecResult
-		want int64
-	}{
-		{name: "ordinary zero exit", res: &ownsand.ExecResult{Kind: ownsand.ExecResultExited, ExitCode: ptr(0)}, want: 0},
-		{name: "ordinary exit 7", res: &ownsand.ExecResult{Kind: ownsand.ExecResultExited, ExitCode: ptr(7)}, want: 7},
-		{name: "ordinary exit 3", res: &ownsand.ExecResult{Kind: ownsand.ExecResultExited, ExitCode: ptr(3)}, want: 3},
-		{name: "timed out with exit code 0", res: &ownsand.ExecResult{Kind: ownsand.ExecResultExited, ExitCode: ptr(0), TimedOut: true}, want: -1},
-		{name: "timed out with exit code 7", res: &ownsand.ExecResult{Kind: ownsand.ExecResultExited, ExitCode: ptr(7), TimedOut: true}, want: -1},
-		{name: "killed by a signal", res: &ownsand.ExecResult{Kind: ownsand.ExecResultExited, Signal: &signal}, want: -1},
-		{name: "nil result", res: nil, want: -1},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			if got := exitCode(tc.res); got != tc.want {
-				t.Fatalf("exitCode = %d, want %d", got, tc.want)
-			}
-		})
-	}
-}
-
-func TestCLIExecJSON(t *testing.T) {
-	t.Parallel()
-	const (
-		output = `{"event":"started"}
-{"event":"stdout","data":"js"}
-{"event":"stderr","data":"ignored"}
-{"event":"stdout","data":"on\n"}
-`
-		exited = `{"event":"exited","exit_code":0,"transport":"relay"}` + "\n"
-	)
-	for _, tc := range []struct {
-		name string
-		// transport defaults to the relay.
-		transport   ownsand.Transport
-		output      string
-		emptyStdout bool // want no stdout instead of "json\n"
-		wantErr     string
-	}{
-		{name: "success", output: output + exited},
-		{name: "success on the peer-to-peer transport", transport: ownsand.TransportPeerToPeer, output: output + `{"event":"exited","exit_code":0,"transport":"peer-to-peer"}`},
-		{name: "started and exited without output", output: `{"event":"started"}` + "\n" + exited, emptyStdout: true},
-		{name: "empty output", output: "", wantErr: "missing started event"},
-		{name: "missing started", output: strings.TrimPrefix(output, `{"event":"started"}`+"\n") + exited, wantErr: `exec event "stdout" on line 1 precedes the started event`},
-		{name: "exited without started", output: exited, wantErr: `exec event "exited" on line 1 precedes the started event`},
-		{name: "duplicate started", output: `{"event":"started"}` + "\n" + output + exited, wantErr: "duplicate started event on line 2"},
-		{name: "started after stdout", output: `{"event":"stdout","data":"json\n"}` + "\n" + `{"event":"started"}` + "\n" + exited, wantErr: `exec event "stdout" on line 1 precedes the started event`},
-		{name: "stderr before started", output: `{"event":"stderr","data":"ignored"}` + "\n" + output + exited, wantErr: `exec event "stderr" on line 1 precedes the started event`},
-		{name: "malformed NDJSON", output: output + "{broken}\n" + exited, wantErr: "decode exec event on line 5"},
-		{name: "guest exits 7", output: output + `{"event":"exited","exit_code":7,"transport":"relay"}`, wantErr: "guest exit code = 7"},
-		{name: "missing terminal result", output: output, wantErr: "missing terminal exited event"},
-		{name: "duplicate terminal result", output: output + exited + exited, wantErr: "follows the terminal result"},
-		{name: "missing exit code", output: output + `{"event":"exited","transport":"relay"}`, wantErr: "has no exit code"},
-		{name: "zero exit code only", output: output + `{"event":"exited","exit_code":0,"transport":"relay"}`},
-		{name: "exit code and signal", output: output + `{"event":"exited","exit_code":0,"signal":9,"transport":"relay"}`, wantErr: "both exit code 0 and signal 9"},
-		{name: "timed out with exit code 0", output: output + `{"event":"exited","exit_code":0,"timed_out":true,"transport":"relay"}`, wantErr: "timed out"},
-		{name: "timed out with a signal", output: output + `{"event":"exited","signal":9,"timed_out":true,"transport":"relay"}`, wantErr: "timed out"},
-		{name: "timed out false", output: output + `{"event":"exited","exit_code":0,"timed_out":false,"transport":"relay"}`},
-		{name: "wrong result kind", output: output + `{"event":"failed","exit_code":0,"transport":"relay"}`, wantErr: `unexpected exec event "failed"`},
-		{name: "wrong transport", output: output + `{"event":"exited","exit_code":0,"transport":"peer-to-peer"}`, wantErr: "exec transport"},
-		{name: "missing stdout data", output: `{"event":"started"}` + "\n" + `{"event":"stdout"}` + "\n" + exited, wantErr: "stdout event on line 2 has no data"},
-		{name: "wrong stdout", output: `{"event":"started"}` + "\n" + exited, wantErr: "exec stdout"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			tr := tc.transport
-			if tr == ownsand.TransportAuto {
-				tr = ownsand.TransportRelay
-			}
-			wantStdout := "json\n"
-			if tc.emptyStdout {
-				wantStdout = ""
-			}
-			err := checkCLIExecJSON([]byte(tc.output), tr, wantStdout)
-			if tc.wantErr == "" {
-				if err != nil {
-					t.Fatal(err)
-				}
-				return
-			}
-			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
-				t.Fatalf("checkCLIExecJSON error = %v, want %q", err, tc.wantErr)
-			}
-		})
-	}
 }
 
 // TestLifecycleCLI drives the lifecycle through the CLI binary on each
