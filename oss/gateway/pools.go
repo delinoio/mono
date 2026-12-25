@@ -315,8 +315,7 @@ type planned struct {
 
 // planRoutes resolves the routes of an alias for one request. Each pool route
 // has its own slot, so routes before and after it keep their listed order.
-// usable reports whether nothing excludes a route now.
-func (s *state) planRoutes(ws string, sp *space, a alias, access keys.Access, op string, usable func(route) bool) ([]planned, []choice, []routing.Denial) {
+func (s *state) planRoutes(ws string, sp *space, a alias, access keys.Access, op string) ([]planned, []choice, []routing.Denial) {
 	var out []planned
 	var choices []choice
 	var denied []routing.Denial
@@ -327,7 +326,7 @@ func (s *state) planRoutes(ws string, sp *space, a alias, access keys.Access, op
 			continue
 		}
 		slot++
-		routes, c, d := s.planPool(ws, sp, r, access, op, usable)
+		routes, c, d := s.planPool(ws, sp, r, access, op)
 		for i := range routes {
 			routes[i].Slot = slot
 		}
@@ -340,7 +339,11 @@ func (s *state) planRoutes(ws string, sp *space, a alias, access keys.Access, op
 	return out, choices, denied
 }
 
-func (s *state) planPool(ws string, sp *space, r route, access keys.Access, op string, eligible func(route) bool) ([]planned, choice, []routing.Denial) {
+// planPool returns the routes to the accounts of a pool in the order of its
+// strategy. Each account has one route for each of its providers, next to each
+// other. A grant, a limit, the health or the admission can exclude one provider
+// and permit another, and only the later steps know all of these.
+func (s *state) planPool(ws string, sp *space, r route, access keys.Access, op string) ([]planned, choice, []routing.Denial) {
 	p := sp.Config.Pools[r.Pool]
 	refuse := func(key, reason string) routing.Denial {
 		return routing.Denial{Pool: r.Pool, Key: key, Model: r.Model, Reasons: []string{reason}}
@@ -354,10 +357,10 @@ func (s *state) planPool(ws string, sp *space, r route, access keys.Access, op s
 	}
 	var denied []routing.Denial
 	var usable []target
+	endpoints := map[string][]target{}
 	all := s.targets(ws, sp, r)
 	for _, m := range p.Members {
 		reason := reasonNotOffered
-		var endpoints []target
 		for _, t := range all {
 			if t.member.Key != m.Key {
 				continue
@@ -366,28 +369,38 @@ func (s *state) planPool(ws string, sp *space, r route, access keys.Access, op s
 				reason = refused
 				continue
 			}
-			endpoints = append(endpoints, t)
+			endpoints[m.Key] = append(endpoints[m.Key], t)
 		}
-		if len(endpoints) == 0 {
+		if len(endpoints[m.Key]) == 0 {
 			denied = append(denied, refuse(m.Key, reason))
 			continue
 		}
-		// One account has one route, because its providers share the quota. A
-		// grant or a limit can exclude one of the providers and permit another.
-		selected := 0
-		if len(endpoints) > 1 {
-			selected = max(0, slices.IndexFunc(endpoints, func(t target) bool { return eligible(t.route) }))
-		}
-		usable = append(usable, endpoints[selected])
+		usable = append(usable, endpoints[m.Key][0])
 	}
 	explained := choice{Pool: p.Name, Model: r.Model, Strategy: cmp.Or(p.Strategy, resetSoonest)}
 	explained.Accounts = s.arrange(sp, explained.Strategy, usable)
 	var out []planned
-	for i, a := range explained.Accounts {
-		resolved := usable[slices.IndexFunc(usable, func(t target) bool { return t.member.Key == a.Key })].route
-		out = append(out, planned{resolved, routing.Pooled{Pool: p.Name, Tier: a.Tier, Requested: r.Model, Order: i}})
+	for _, a := range explained.Accounts {
+		for _, t := range endpoints[a.Key] {
+			out = append(out, planned{t.route, routing.Pooled{Pool: p.Name, Tier: a.Tier, Requested: r.Model, Order: len(out)}})
+		}
 	}
 	return out, explained, denied
+}
+
+// nameServing names the provider of each account that the plan uses first. An
+// account that cannot serve keeps its first provider.
+func nameServing(choices []choice, routes []routing.Candidate) {
+	for _, c := range choices {
+		for i := range c.Accounts {
+			a := &c.Accounts[i]
+			if at := slices.IndexFunc(routes, func(r routing.Candidate) bool {
+				return r.Pool == c.Pool && r.Requested == c.Model && r.Key == a.Key
+			}); at >= 0 {
+				a.Provider, a.Model = routes[at].Provider, routes[at].Model
+			}
+		}
+	}
 }
 
 // arrange orders the accounts for a request without a session. The router keeps

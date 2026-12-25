@@ -18,6 +18,7 @@ import (
 	"github.com/delinoio/mono/oss/gateway/hybrid"
 	"github.com/delinoio/mono/oss/gateway/identity"
 	"github.com/delinoio/mono/oss/gateway/keys"
+	"github.com/delinoio/mono/oss/gateway/ledger"
 	"github.com/delinoio/mono/oss/gateway/native"
 	"github.com/delinoio/mono/oss/gateway/routing"
 	"github.com/delinoio/mono/oss/gateway/schema"
@@ -654,7 +655,7 @@ func TestPoolSelectsAnEligibleProvider(t *testing.T) {
 		}
 		return out
 	}
-	if got := providers(); !slices.Equal(got, []string{"plan"}) {
+	if got := providers(); !slices.Equal(got, []string{"plan", "plan-2"}) {
 		t.Fatal(got)
 	}
 	// A failed provider excludes itself, and a refused key all of them.
@@ -674,7 +675,7 @@ func TestPoolSelectsAnEligibleProvider(t *testing.T) {
 		t.Fatal(got)
 	}
 	grant("paid")
-	if d, err := p.planToken(key.Token, chatOp, nil); err == nil || !slices.Equal(reasons(d), []string{"a:provider_denied"}) {
+	if d, err := p.planToken(key.Token, chatOp, nil); err == nil || !slices.Equal(reasons(d), []string{"a:provider_denied", "a:provider_denied"}) {
 		t.Fatal(err, reasons(d))
 	}
 	grant()
@@ -683,6 +684,49 @@ func TestPoolSelectsAnEligibleProvider(t *testing.T) {
 	p.s.Routing.Observe(c, routing.Failure, 0, p.now, routing.HealthConfig{Failures: 1})
 	if got := providers(); !slices.Equal(got, []string{"plan-2"}) {
 		t.Fatal("an unhealthy provider kept the account", got)
+	}
+}
+
+// The providers of an account have their own budgets and limits. The admission
+// uses the next provider of the same account before another account.
+func TestPoolAdmitsAnotherProviderOfAnAccount(t *testing.T) {
+	for name, limits := range map[string]ledger.Limits{
+		"budget":      {Budget: 1},
+		"window":      {Windows: []ledger.Window{{Period: ledger.Daily, Reset: "00:00", TimeZone: "UTC", Action: ledger.Block}}},
+		"RPM":         {RPM: 1},
+		"requests":    {Requests: 1},
+		"concurrency": {Concurrency: 1},
+	} {
+		p := newPeople(t)
+		p.must(p.alice, "provider.set", provider{Name: "plan", BaseURL: planBase, RequiresKey: true, Operations: []string{chatOp}, Limits: limits})
+		p.must(p.alice, "provider.set", provider{Name: "plan-2", BaseURL: planBase + "/2", RequiresKey: true, Operations: []string{chatOp}})
+		p.sync("plan-2", "m")
+		p.account(p.alice, "a", "plan-2")
+		p.account(p.alice, "b", "plan-2")
+		p.must(p.alice, "pool.set", pool{Name: "mine", Strategy: ordered, Members: members("a", "b")})
+		p.alias(route{Pool: "mine", Model: "m"})
+		key := p.issue(p.alice, "").Token
+		admit := func() string {
+			t.Helper()
+			d, err := p.planToken(key, chatOp, nil)
+			if err != nil {
+				t.Fatal(err, reasons(d))
+			}
+			d.Admission.Queue = ledger.QueuePolicy{Enabled: true, Depth: 1, MaxWaitSeconds: 60}
+			i, err := p.s.Ledger.Admit(d.Admission, p.now)
+			if err != nil {
+				t.Fatalf("%s: the first provider hid the second one: %v", name, err)
+			}
+			return d.Plan.Routes[i].Provider + "/" + d.Plan.Routes[i].Key
+		}
+		if limits.Budget == 0 && limits.Windows == nil {
+			if got := admit(); got != "plan/a" {
+				t.Fatal(name, got)
+			}
+		}
+		if got := admit(); got != "plan-2/a" {
+			t.Fatal(name, got)
+		}
 	}
 }
 

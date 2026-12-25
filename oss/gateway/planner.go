@@ -291,8 +291,22 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 	if len(body) == 0 {
 		body = []byte("{}")
 	}
-	assess := func(r route) (routing.Candidate, metering.Price, metering.Quote, string) {
+	routes, choices, denied := s.planRoutes(ws, sp, a, access, q.Operation)
+	d.Choices = choices
+	var mock bool
+	for i, planned := range routes {
+		r := planned.route
 		c, price, reason := routeCandidate(s, ws, sp, r, access, q.Operation, now)
+		c.Pooled = planned.Pooled
+		if i == 0 {
+			mock = c.Mock
+		}
+		if mock != c.Mock || len(skip) > 0 && skip[0].Mock != mock {
+			return d, routing.ErrInvalidAlias
+		}
+		if excluded(skip, c) {
+			continue
+		}
 		quote := metering.Estimate(body, d.Request.Output, price)
 		if price.Free && !quote.Known {
 			quote.Known = true
@@ -309,28 +323,6 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 			case remaining != nil && *remaining < quote.Input+d.Request.Output:
 				reason = "quota_exhausted"
 			}
-		}
-		return c, price, quote, reason
-	}
-	routes, choices, denied := s.planRoutes(ws, sp, a, access, q.Operation, func(r route) bool {
-		c, _, _, reason := assess(r)
-		// Another provider of the account can serve after a failure of the first.
-		return reason == "" && !excluded(skip, c) && s.Routing.Refusal(d.Request, c, permitted, now) == nil
-	})
-	d.Choices = choices
-	var mock bool
-	for i, planned := range routes {
-		r := planned.route
-		c, price, quote, reason := assess(r)
-		c.Pooled = planned.Pooled
-		if i == 0 {
-			mock = c.Mock
-		}
-		if mock != c.Mock || len(skip) > 0 && skip[0].Mock != mock {
-			return d, routing.ErrInvalidAlias
-		}
-		if excluded(skip, c) {
-			continue
 		}
 		if reason != "" {
 			denial := routing.Denial{Provider: r.Provider, Key: r.Key, Model: r.Model, Reasons: []string{reason}, Pool: c.Pool}
@@ -373,6 +365,7 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 	if err != nil {
 		return d, err
 	}
+	nameServing(d.Choices, d.Plan.Routes)
 	for _, c := range d.Plan.Routes {
 		qi := indexOfRoute(c)
 		quote := quotes[qi]
