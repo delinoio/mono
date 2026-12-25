@@ -6,7 +6,7 @@ This contract owns the `anydash-app` component of [`anydash`](project-anydash.md
 
 ## Runtime and Language
 
-- Shell: Rust with Tauri 3 alpha, `tauri-runtime-cef` on desktop and `tauri-runtime-wry` on mobile, pinned to exact versions under the [project index](project-anydash.md#deviations-from-repository-defaults). It owns network requests to services, credentials, the vault, sync, push registration and the desktop checks for notifications.
+- Shell: Rust with Tauri 3 alpha, `tauri-runtime-cef` on desktop and `tauri-runtime-wry` on mobile, pinned to exact versions under the [project index](project-anydash.md#deviations-from-repository-defaults). It owns network requests to services, credentials, the vault, sync, the relay client and the work that a check request starts.
 - Frontend: React and TypeScript, built with Rsbuild. It never receives a stored credential.
 - Targets: iOS, Android, macOS, Windows and Linux. Phone layouts are the primary design target.
 
@@ -46,17 +46,19 @@ Use the system browser and PKCE where the service supports it. Do not embed a cl
 
 ### Notifications
 
-- On iOS and Android, all notifications are push notifications from the relay. The app does not check connections in the background on these platforms.
-- When the user enables notifications for a connection, the app creates a relay endpoint and shows its URL. The user adds the URL to the service as a webhook. See the [relay contract](servers-anydash-relay-contract.md).
-- On iOS and Android, a connection to a service that the relay does not support has no notifications. The app states this in the settings of the connection.
-- On desktop, the app checks connections at an interval while it runs and shows local notifications. It does not check when it is closed.
+- The [relay](servers-anydash-relay-contract.md) starts every notification. iOS and Android receive push notifications. The desktop app keeps an event stream to the relay open while it runs and shows local notifications. It receives nothing when it is closed.
+- The app does not schedule its own background checks on any platform.
+- When the user enables notifications for a connection, the app creates a relay endpoint and shows the setup steps of the [event source](servers-anydash-relay-contract.md#event-sources). The app does the steps that the API of the service permits, after the user confirms them.
+- The endpoint secret and the subscription secret are part of the connection in the vault. Another device that receives the connection through settings sync or a QR transfer subscribes to the same endpoint, so the user sets up each service one time.
+- A check request from the relay starts the app in the background. The app reads the connection from the vault, asks the service for changes since the last check, renews the Google Forms watches that need it and shows a local notification for each new problem. This work runs without the frontend and without the Tauri setup.
+- iOS and Android can delay or discard a check request, and iOS discards it when the user force quits the app. The app states this limit where the user enables notifications for a source that uses check requests.
 - Users can change the relay URL to a relay that they host.
 
 ## Storage
 
 ### Vault
 
-- Connections, credentials and settings are in one local vault file, encrypted with XChaCha20-Poly1305 and a random vault key. The operating system's secure storage holds the vault key.
+- Connections, credentials and settings are in one local vault file, encrypted with XChaCha20-Poly1305 and a random vault key. The operating system's secure storage holds the vault key. On iOS, the key is readable after the first unlock and only on this device, so that a check request works while the screen is locked.
 - Cached service data stays on the device, is not synced and is deleted with its connection.
 
 ### Settings sync
