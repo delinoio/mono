@@ -359,10 +359,11 @@ func (c *credential) setPlan(cfg settings, p *plans.Plan, expires *time.Time, no
 	}
 	complete := catalog.CompletePlan(cfg.Providers[c.Provider].BaseURL, *p)
 	c.Plan = &complete
-	// The account can already be in use. Its last use is the best known start.
-	c.Starts = nil
+	// Keep the start of each window that the previous plan also had. The account
+	// can already be in use, and its last use is the best known start of a new
+	// window.
 	if !c.LastUsed.IsZero() {
-		c.Starts = complete.Use(nil, c.LastUsed)
+		c.Starts = complete.Use(c.Starts, c.LastUsed)
 	}
 	c.Usage.Estimates, c.Usage.Estimated = nil, time.Time{}
 	return nil

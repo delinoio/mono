@@ -294,7 +294,7 @@ printf '%s\n' '{"Name":"go-1","Provider":"opencode-go","Plan":{"Name":"Go","Cycl
   delino-gateway rpc credential.set --input -
 ```
 
-This call changes only the plan and needs no key. An empty `Plan` removes it. `ExpiresAt` stores the date when the provider key expires.
+This call changes only the plan and needs no key. It keeps the running first-use windows. An empty `Plan` removes it. `ExpiresAt` stores the date when the provider key expires.
 
 - `Name` selects a tier from `Plans` in `catalog.search`, which supplies the documented fee and windows. You can enter `FeeUSD` and `Windows` for any other plan. `FeeUSD` is the fee of one billing cycle. Set `CycleMonths` for a cycle that is longer than one month, and then enter `FeeUSD` yourself.
 - A window has a `Kind` (`five_hour`, `daily`, `weekly` or `monthly`), an `Anchor` and an optional `LimitUSD` at list prices.

@@ -148,6 +148,22 @@ func TestPlanSettings(t *testing.T) {
 	if err := set(p.alice, map[string]any{"Plan": plans.Plan{FeeUSD: "x"}}); located(err).Field != "/Plan/FeeUSD" {
 		t.Fatal(err, located(err))
 	}
+	// An update keeps the start of a window that both plans have.
+	window := func(kind plans.Kind, limit string) plans.Window {
+		return plans.Window{Kind: kind, Anchor: plans.FirstUse, LimitUSD: limit}
+	}
+	if err := set(p.alice, map[string]any{"Plan": plans.Plan{Name: "own", Windows: []plans.Window{window(plans.FiveHour, "1")}}}); err != nil {
+		t.Fatal(err)
+	}
+	began := p.now
+	p.edit("go", func(c *credential) { *c = c.use(began).use(began.Add(2 * time.Hour)) })
+	p.now = p.now.Add(3 * time.Hour)
+	if err := set(p.alice, map[string]any{"Plan": plans.Plan{Name: "own", FeeUSD: "9", Windows: []plans.Window{window(plans.FiveHour, "2"), window(plans.Weekly, "9")}}}); err != nil {
+		t.Fatal(err)
+	}
+	if starts := p.s.space(p.ws).Credentials["go"].Starts; len(starts) != 2 || !starts[plans.FiveHour].Equal(began) || !starts[plans.Weekly].Equal(began.Add(2*time.Hour)) {
+		t.Fatalf("%+v", starts)
+	}
 	if err := set(p.alice, map[string]any{"Plan": struct{}{}}); err != nil || p.s.space(p.ws).Credentials["go"].Plan != nil {
 		t.Fatal(err)
 	}
