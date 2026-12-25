@@ -1,6 +1,6 @@
 # BYOA by Delino
 
-BYOA ("Bring Your Own Agent") runs the coding agent that you already installed, with your own login. An application uses it to offer Codex, Claude Code, Grok, Antigravity or OpenCode without its own agent or API key.
+BYOA ("Bring Your Own Agent") runs an installed coding agent with the login of its user. An application uses it to offer Codex, Claude Code, Grok, Antigravity or OpenCode without its own agent or API key.
 
 BYOA is not an agent. It finds the installed program, starts it, converts its messages to one protocol and shows its permission requests.
 
@@ -14,7 +14,7 @@ BYOA is not an agent. It finds the installed program, starts it, converts its me
 | Antigravity CLI | `antigravity` | 1.6.4           | Browser                 | `agy login`           |
 | OpenCode        | `opencode`    | 1.19.0          | No                      | `opencode auth login` |
 
-You install the agents. BYOA never downloads, updates or changes them, and it never reads a credential.
+BYOA itself never downloads, updates or changes an agent, and it never reads a credential. In a terminal, install the agents yourself. In an application, the application developer installs them.
 
 ## Use the command
 
@@ -29,6 +29,8 @@ byoa run --agent claude-code "Explain this repository"
 `byoa run` prints the session ID. Continue the conversation with `--session <ID>` in the same directory.
 
 ## Use it in an application
+
+As the application developer, you install `byoa` and the agents for your application, for example `byoa` in the application bundle and the agent from your setup screen. The users of your application do not have to install them. In a Tauri application, set the paths with `command_path` and `agent_path`.
 
 - `byoa serve --stdio` serves the [protocol](../../docs/protos-byoa-contract.md) on stdin and stdout.
 - [`tauri-plugin-byoa`](../../docs/crates-tauri-plugin-byoa-foundation.md) and `@delino/byoa-tauri` connect a Tauri application to the command.

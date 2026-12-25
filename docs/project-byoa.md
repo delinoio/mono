@@ -2,7 +2,7 @@
 
 ## Goal
 
-BYOA ("Bring Your Own Agent") lets an application run the coding agent that its user already has, with the user's own login and subscription. An application developer adds a UI package and a Tauri plugin. The user installs the `byoa` command and an agent such as OpenAI Codex.
+BYOA ("Bring Your Own Agent") lets an application run a coding agent with the login and subscription of its user. The application developer adds a UI package and a Tauri plugin, and installs the `byoa` command and the agents, such as OpenAI Codex, for the application. The user of the application only logs in to an agent.
 
 Problem: each application that runs a coding agent must find the installation, start the login of the vendor, control the agent process, convert the vendor events and show the permission requests. BYOA does this work once, for desktop applications, the terminal and other Go programs.
 
@@ -56,8 +56,10 @@ All components use Apache-2.0.
 
 ### Installation
 
-- The user installs `byoa` and the agents. BYOA packages and applications never download or install them. The UI shows the installation command for the operating system, a copy control and a control to check again.
-- A desktop application on macOS does not get the `PATH` of the user's shell. The plugin searches in this order: the path that the user selected, `PATH`, and the known installation directories. `byoa` uses the same order for the agents.
+- The application developer, who uses BYOA as a library, installs `byoa` and the agents. The developer selects the method, for example a `byoa` executable in the application bundle and an installation of the agent from the application. The user of the application does not have to install them or know about `byoa`.
+- The application gives the installed executables to the plugin with [`command_path` and `agent_path`](crates-tauri-plugin-byoa-foundation.md#rust).
+- The BYOA packages contain no installer. When a program is missing, `@delino/byoa-react` shows its installation command, a copy control and a control to check again.
+- A desktop application on macOS does not get the `PATH` of the user's shell. The plugin searches in this order: the path that the application sets, `PATH`, and the known installation directories. `byoa` uses the same order for the agents.
 - The UI separates these states, because each needs a different user action: `byoa` is missing, `byoa` is incompatible, the agent is missing, the agent is incompatible, the user is logged out, a login is in progress, and the agent is ready. The first two come from the plugin. The others come from the protocol.
 
 ### Login and credentials
@@ -78,7 +80,7 @@ All components use Apache-2.0.
 | `AGENT_ANTIGRAVITY` | `agy`      | ACP, `agy acp`                                                                     | Browser                                       |
 | `AGENT_OPENCODE`    | `opencode` | ACP, `opencode acp`                                                                | None. The user adds providers with `opencode` |
 
-- `byoa` starts only the unmodified program that the user installed. It never uses an adapter that needs its own installation, for example an ACP adapter that needs Node.js.
+- `byoa` starts only the unmodified program of the vendor. It never uses an adapter that needs its own installation, for example an ACP adapter that needs Node.js.
 - Claude Code: Anthropic [does not permit](https://code.claude.com/docs/en/legal-and-compliance) third-party developers to offer Claude.ai login in their applications, to route requests through the plan credentials of their users or to handle these credentials. It permits a user to log in to the unmodified Claude Code program. Thus `byoa` does not start, show or complete a Claude login. The UI shows the login command of Claude Code. The project owner decided to support Claude Code and to release it without a separate confirmation from Anthropic. A developer who ships an application that runs Claude Code must follow the terms of that page.
 - Use the names of the agents only as plain text to say which program runs. Do not use a vendor logo or a vendor name in a product, feature or package name.
 - Google Gemini CLI, GitHub Copilot CLI and other agents with ACP are candidates. An agent is added only after a run, a permission request, a cancellation and a continued session were tested with its real program.

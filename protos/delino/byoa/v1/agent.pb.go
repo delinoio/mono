@@ -24,7 +24,7 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// A coding agent that the user installs.
+// A coding agent that BYOA can run.
 type Agent int32
 
 const (

@@ -42,7 +42,7 @@ An application can use any of the layers and combine them.
 - It lists all agents. The user can select only an agent in the state `Ready`. The other rows show their next step in place, without a dialog.
 - `AgentState` has one value for each user action: `NotInstalled` (installation command), `Incompatible` (update command), `LoggedOut` (login, or the login command of the agent), `LoggingIn` (login page and code), `Ready` and `Unknown`.
 - When `byoa` is missing, incompatible or stopped, the component shows this problem in place of the list. "Check again" opens the connection again.
-- The package never runs an installation, update or login command. The user copies it.
+- The [application developer installs `byoa` and the agents](project-byoa.md#installation), so the installation commands are only a fallback for a missing program. The package itself never runs an installation, update or login command. It shows the command with a copy control.
 - The logout needs a confirmation, because it also affects other programs.
 - The names of the agents are plain text. The package has no vendor logo.
 

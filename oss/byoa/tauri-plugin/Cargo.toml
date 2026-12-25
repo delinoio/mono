@@ -1,7 +1,7 @@
 [package]
 name = "tauri-plugin-byoa"
 version = "0.0.0"
-description = "Runs the coding agent that the user installed from a Tauri application"
+description = "Runs an installed coding agent from a Tauri application"
 edition.workspace = true
 license.workspace = true
 publish.workspace = true

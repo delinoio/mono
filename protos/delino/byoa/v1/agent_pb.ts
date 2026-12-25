@@ -322,7 +322,7 @@ export const LogoutResponseSchema: GenMessage<LogoutResponse> = /*@__PURE__*/
   messageDesc(file_delino_byoa_v1_agent, 10);
 
 /**
- * A coding agent that the user installs.
+ * A coding agent that BYOA can run.
  *
  * @generated from enum delino.byoa.v1.Agent
  */

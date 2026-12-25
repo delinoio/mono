@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-// Package agent runs the coding agents that the user installed. It defines
+// Package agent runs installed coding agents. It defines
 // the Driver interface that each agent implements, and Execution, which turns
 // the reports of a driver into the ordered events of the BYOA protocol.
 //
