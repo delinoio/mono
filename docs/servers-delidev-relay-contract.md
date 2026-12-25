@@ -1,8 +1,8 @@
-# servers-anydash relay contract
+# servers-delidev relay contract
 
 ## Scope
 
-This contract owns two components of [`anydash`](project-anydash.md): `anydash-relay`, the relay source in `oss/anydash/`, and `anydash-api`, the server in `servers/anydash-api/` that Delino hosts. `anydash-api` runs the relay and has no other feature now. The relay changes an event from a service into a notification on the user's devices. It starts every notification of the app and supports every service ID of the [project index](project-anydash.md#cross-domain-invariants).
+This contract owns two planned components of [`delidev`](project-delidev.md): `delidev-relay`, the relay source in `oss/delidev/`, and `delidev-api`, the server in `servers/delidev-api/` that Delino hosts. `delidev-api` runs the relay and has no other feature now. The relay changes an event from a service into a notification on the user's devices. It starts every notification of the [service connections](apps-delidev-services-contract.md) and supports every service ID of the [project index](project-delidev.md#service-connections).
 
 ## Runtime and Language
 
@@ -10,17 +10,17 @@ Go. The hosted relay runs as a container on the shared VPS. The same source buil
 
 ## Users and Operators
 
-- AnyDash installations that register for notifications.
+- DeliDev installations that register for notifications.
 - Third-party services that send events.
 - Operators of the hosted relay or a self-hosted relay.
 
 ## Interfaces and Contracts
 
-Host of `anydash-api`: `https://anydash.api.delino.io`.
+Host of `delidev-api`: `https://delidev.api.delino.io`.
 
 ### Relay service
 
-The app calls the relay with Connect RPC. `oss/anydash/proto/v1/relay.proto` defines `delino.anydash.v1.RelayService`:
+The app calls the relay with Connect RPC. `oss/delidev/proto/v1/relay.proto` defines `delino.delidev.v1.RelayService`:
 
 | RPC                   | Credential                                | Purpose                                                                                   |
 | --------------------- | ----------------------------------------- | ----------------------------------------------------------------------------------------- |
@@ -61,10 +61,10 @@ Only callers that cannot use Connect RPC use plain HTTP:
 | `firebase`       | Webhook from a function that receives Firebase alerts in the user's own Firebase project | The user deploys the function, which needs the Blaze plan, with the endpoint URL.                                                        |
 | `search_console` | Check request                                                                            | None                                                                                                                                     |
 
-- The relay never registers itself with a service, because it has no credential of the service. The [app contract](apps-anydash-foundation.md#notifications) owns the registration rules.
+- The relay never registers itself with a service, because it has no credential of the service. The [service connections contract](apps-delidev-services-contract.md#notifications) owns the registration rules.
 - For Grafana, use the Alert notifications API, because the older contact point endpoints are deprecated. The app does not write the notification policies, because a write replaces the policies of the user.
 - Supabase gives platform webhooks only to organizations on its early access list and answers other organizations with the error code `access_disabled`. Remove the check requests for `supabase` when Supabase gives the webhooks to every organization.
-- Firebase sends alerts only to its console, email and functions. `oss/anydash/` contains the source of the function and defines the body that it sends. The function forwards Crashlytics, Performance Monitoring and App Distribution alerts.
+- Firebase sends alerts only to its console, email and functions. `oss/delidev/` contains the source of the function and defines the body that it sends. The function forwards Crashlytics, Performance Monitoring and App Distribution alerts.
 - The Search Console API has no push and does not contain the issue messages that Search Console sends by email. The app reports new sitemap errors and warnings.
 
 ### Check requests
@@ -111,12 +111,12 @@ Use `log/slog`. Log the device ID, endpoint ID, service ID, result and duration.
 
 ## Change Triggers
 
-- Update the [app contract](apps-anydash-foundation.md) when an RPC, route, event or limit that the app uses changes.
+- Update the [service connections contract](apps-delidev-services-contract.md) when an RPC, route, event or limit that the app uses changes.
 - Update the [authentication contract](repository-auth-contract.md) when a credential changes.
 
 ## References
 
-- [project-anydash.md](project-anydash.md)
+- [project-delidev.md](project-delidev.md)
 - [repository-defaults.md](repository-defaults.md)
 - [PostHog alerts](https://posthog.com/docs/alerts)
 - [Supabase platform webhooks](https://supabase.com/docs/guides/platform/webhooks)

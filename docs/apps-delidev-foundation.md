@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns both components of [`delidev`](project-delidev.md):
+This contract owns the `delidev-frontend` and `delidev-shell` components of [`delidev`](project-delidev.md). The [service connections contract](apps-delidev-services-contract.md) owns the planned service connections feature in the same paths:
 
 - `apps/delidev/package.json`: workspace package `@apps/delidev` with the frontend scripts and the `tauri` CLI script.
 - `apps/delidev/tauri.mjs`: the Tauri CLI entry point.
@@ -52,7 +52,7 @@ This contract owns both components of [`delidev`](project-delidev.md):
 - `AppInfo` fields, serialized in camelCase: `version` (crate version), `runtime` (`WebviewRuntime`: `cef` or `wry`), `platform` (`PlatformFamily`: `desktop` or `mobile`) and `os` (`std::env::consts::OS`). `src/app-info.ts` mirrors these enums and the command name; change both sides together.
 - In a plain browser (the Rsbuild development server opened without the Tauri shell) the frontend does not call commands and shows a browser notice instead.
 - Capabilities: `capabilities/default.json` grants `core:default` to the `main` window only.
-- Business flows with Delino services must use Connect RPC through `@connectrpc/connect-query` and React Query, not new Tauri commands.
+- Business flows with Delino services must use Connect RPC through `@connectrpc/connect-query` and React Query, not new Tauri commands. The planned [service connections](apps-delidev-services-contract.md) are an exception: the Rust shell calls the relay and the third-party services, and the frontend uses Tauri commands, because the frontend never receives their credentials.
 
 ### Localization
 
@@ -136,6 +136,7 @@ CI runs the Rust checks in the `rust-fmt`, `rust-clippy` and `rust-test` jobs of
 
 ## Change Triggers
 
+- Update the [service connections contract](apps-delidev-services-contract.md) when the runtime, a command or the content security policy that the feature uses changes.
 - Update [project-delidev.md](project-delidev.md) when paths, component IDs, the runtime per target or the bundle identifier change.
 - Update [repository-workflow-contract.md](repository-workflow-contract.md) when the Rust checks, Linux packages or CI selection for this app change.
 - Update [repository-environment-contract.md](repository-environment-contract.md) when the development server port or host binding changes.

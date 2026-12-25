@@ -1,14 +1,14 @@
-# apps-anydash foundation contract
+# apps-delidev services contract
 
 ## Scope
 
-This contract owns the `anydash-app` component of [`anydash`](project-anydash.md) in `apps/anydash/`: the frontend, the Rust shell in `src-tauri/`, the service connections, the encrypted vault and the settings sync.
+This contract owns the service connections feature of [`delidev`](project-delidev.md): the screens and the Rust code in `apps/delidev/` that let people check and manage third-party cloud services, the encrypted vault and the settings sync. The feature is planned. The [app foundation contract](apps-delidev-foundation.md) owns the app itself: its runtime, build, packaging and process logs.
 
 ## Runtime and Language
 
-- Shell: Rust with Tauri 3 alpha, `tauri-runtime-cef` on desktop and `tauri-runtime-wry` on mobile, pinned to exact versions under the [project index](project-anydash.md#deviations-from-repository-defaults). It owns network requests to services, credentials, the vault, sync, the relay client and the work that a check request starts.
-- Frontend: React and TypeScript, built with Rsbuild. It never receives a stored credential.
-- Targets: iOS, Android, macOS, Windows and Linux. Phone layouts are the primary design target.
+- Shell: the `delidev-shell` Rust crate. For this feature, it owns network requests to services, credentials, the vault, sync, the relay client and the work that a check request starts.
+- Frontend: `delidev-frontend`. It never receives a stored credential.
+- Targets: iOS, Android, macOS, Windows and Linux. Phone layouts are the primary design target of this feature.
 
 ## Users and Operators
 
@@ -45,9 +45,9 @@ Use the system browser and PKCE where the service supports it. Do not embed a cl
 
 ### Notifications
 
-- The [relay](servers-anydash-relay-contract.md) starts every notification. iOS and Android receive push notifications. The desktop app keeps an event stream to the relay open while it runs and shows local notifications. It receives nothing when it is closed.
+- The [relay](servers-delidev-relay-contract.md) starts every notification of this feature. iOS and Android receive push notifications. The desktop app keeps an event stream to the relay open while it runs and shows local notifications. It receives nothing when it is closed.
 - The app does not schedule its own background checks on any platform.
-- When the user enables notifications for a connection, the app creates a relay endpoint and, after the user confirms, registers it with the service. The [event sources](servers-anydash-relay-contract.md#event-sources) define what the app registers and what the user does.
+- When the user enables notifications for a connection, the app creates a relay endpoint and, after the user confirms, registers it with the service. The [event sources](servers-delidev-relay-contract.md#event-sources) define what the app registers and what the user does.
 - Automatic registration needs write access. The first connection asks only for the access that its other features need. The app asks for the write access when the user selects automatic registration.
 - For every service that sends webhooks, the user can add the endpoint URL without the app. The app then shows the URL and the steps, and needs no write access.
 - The app stores the ID of each registration that it creates in the vault. It changes or deletes only these registrations and does not change other alert settings of the user. When it deletes an endpoint, it also deletes the registration, or shows the steps when it has no write access.
@@ -94,19 +94,19 @@ Use `tracing`. Log the service ID, connection ID, operation, duration and failur
 ## Dependencies and Integrations
 
 - The frontend uses [`@delino/ui`](packages-delino-ui-foundation.md) and [`delino-i18n`](packages-delino-i18n-foundation.md), and follows the React app rules and languages of the [localization contract](repository-localization-contract.md).
-- Before a feature depends on a Tauri plugin, confirm that the plugin supports the pinned Tauri 3 version on iOS and Android. Write a small native plugin in the app when no maintained plugin does.
-- Desktop bundles include the CEF license notices. Follow the CEF packaging, helper process and notice rules of the [DeliDev foundation contract](apps-delidev-foundation.md), and share its build tools instead of copying them.
+- Before this feature depends on a Tauri plugin, confirm that the plugin supports the pinned Tauri 3 version on iOS and Android. Write a small native plugin in the app when no maintained plugin does.
 - New dependencies follow the [dependency security contract](repository-dependency-security-contract.md).
 - Store publication needs an Apple Developer Program membership, a Google Play developer account, a privacy policy and Google's OAuth verification.
 
 ## Change Triggers
 
-- Update the [project index](project-anydash.md) when a path, service ID or identifier changes.
-- Update the [relay contract](servers-anydash-relay-contract.md) when registration or notification behavior changes.
+- Update the [project index](project-delidev.md) when a path, service ID or identifier changes.
+- Update the [relay contract](servers-delidev-relay-contract.md) when registration or notification behavior changes.
 
 ## References
 
-- [project-anydash.md](project-anydash.md)
+- [project-delidev.md](project-delidev.md)
+- [apps-delidev-foundation.md](apps-delidev-foundation.md)
 - [repository-defaults.md](repository-defaults.md)
 - [Google Drive application data folder](https://developers.google.com/workspace/drive/api/guides/appdata)
 - [Google Drive scopes](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)
