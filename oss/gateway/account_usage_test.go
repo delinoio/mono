@@ -512,6 +512,11 @@ func TestDepletionWithBlockedAccounts(t *testing.T) {
 func TestDepletion(t *testing.T) {
 	now := time.Now().UTC()
 	account := func(list ...plans.Reading) credential { return credential{Usage: planUsage{Reports: list}} }
+	limited := func(limit string, r plans.Reading) credential {
+		c := account(r)
+		c.Plan = &plans.Plan{Windows: []plans.Window{{Kind: r.Kind, Anchor: plans.FirstUse, LimitUSD: limit}}}
+		return c
+	}
 	weekly := func(percent float64, left time.Duration) plans.Reading {
 		return reading(plans.Weekly, percent, now.Add(left), now)
 	}
@@ -522,9 +527,13 @@ func TestDepletion(t *testing.T) {
 		want     time.Duration
 	}{
 		{"one account", []credential{account(weekly(80, 5*day))}, 12 * time.Hour},
-		{"a second account shares the work", []credential{account(weekly(80, 5*day)), account(weekly(0, 5*day))}, 3 * day},
+		{"a second account shares the work", []credential{limited("10", weekly(80, 5*day)), limited("10", weekly(0, 5*day))}, 3 * day},
+		{"a small account does not decide", []credential{limited("10", weekly(90, 5*day)), limited("1000", weekly(10, 5*day))}, 0},
+		{"a large account decides", []credential{limited("10", weekly(0, 5*day)), limited("30", weekly(75, 5*day))}, 37*time.Hour + 20*time.Minute},
+		{"unknown allowances", []credential{account(weekly(80, 5*day)), account(weekly(80, 5*day))}, 0},
+		{"one unknown allowance", []credential{limited("10", weekly(80, 5*day)), account(weekly(80, 5*day))}, 0},
 		{"the window resets first", []credential{account(weekly(20, 5*day))}, 0},
-		{"no data for one account", []credential{account(weekly(80, 5*day)), account()}, 0},
+		{"no data for one account", []credential{limited("10", weekly(80, 5*day)), account()}, 0},
 		{"no use", []credential{account(weekly(0, 5*day))}, 0},
 		{"first minutes", []credential{account(weekly(50, 7*day-time.Minute))}, 0},
 		{"no accounts", nil, 0},

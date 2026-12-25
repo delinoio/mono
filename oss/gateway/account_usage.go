@@ -76,7 +76,8 @@ type poolUsage struct {
 	NextReset *time.Time
 	// DepletedAt is when the present rate of use ends the allowance of all
 	// accounts. It is null when a window resets or a blocked account recovers
-	// first, or when data is missing.
+	// first, when data is missing, or when the allowances of several accounts
+	// cannot be compared.
 	DepletedAt *time.Time
 }
 
@@ -211,8 +212,9 @@ const minBurnTime = 30 * time.Minute
 
 // depletion projects when no account has allowance, if the pool continues at the
 // mean rate of the present windows. The accounts share the work, so add their
-// rates and what remains. Each kind of window can end first. The result is zero
-// when a window resets before that or an account has no data.
+// rates and what remains. Percentages of different allowances cannot be added,
+// so several accounts need a known allowance in USD. Each kind of window can end
+// first. The result is zero when a window resets before that or data is missing.
 func depletion(accounts []credential, now time.Time) time.Time {
 	var soonest time.Time
 	for _, kind := range []plans.Kind{plans.FiveHour, plans.Daily, plans.Weekly, plans.Monthly} {
@@ -234,8 +236,14 @@ func depletionOf(kind plans.Kind, accounts []credential, now time.Time) time.Tim
 		if elapsed < minBurnTime {
 			return time.Time{}
 		}
-		remaining += 100 - *list[i].PercentUsed
-		rate += *list[i].PercentUsed / elapsed.Hours()
+		allowance := float64(1)
+		if len(accounts) > 1 {
+			if allowance = c.allowance(kind); allowance == 0 {
+				return time.Time{}
+			}
+		}
+		remaining += allowance * (100 - *list[i].PercentUsed)
+		rate += allowance * *list[i].PercentUsed / elapsed.Hours()
 		reset = routing.Sooner(reset, *list[i].ResetsAt)
 	}
 	if rate <= 0 {

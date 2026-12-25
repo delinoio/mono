@@ -101,6 +101,18 @@ func (c credential) began(r plans.Reading, now time.Time) time.Time {
 	return plans.Window{Kind: r.Kind}.Began(*r.ResetsAt)
 }
 
+// allowance returns the limit of a window in micro-USD, or zero if it is unknown.
+func (c credential) allowance(kind plans.Kind) float64 {
+	if c.Plan != nil {
+		for _, w := range c.Plan.Windows {
+			if w.Kind == kind && w.LimitUSD != "" {
+				return float64(plans.MicroUSD(w.LimitUSD))
+			}
+		}
+	}
+	return 0
+}
+
 // since returns when the present owner added the account. An account from before
 // that record has only the time of its confirmation.
 func (c credential) since() time.Time {
