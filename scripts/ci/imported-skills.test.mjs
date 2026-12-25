@@ -19,6 +19,7 @@ import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   buildManifest,
+  displayPath,
   escapeInvalidUtf8,
   LockFile,
   ManifestFile,
@@ -1240,4 +1241,161 @@ test("the command line keeps U+FEFF in the name that it reports", (t) => {
     /^imported_skills_problem kind=invalid-filename \.agents\/skills\/demo\/rules\/dir\uFEFFname\\xff has a name/mu,
   );
   assert.match(result.stderr, /^imported_skills_failed problems=1$/mu);
+});
+
+// A valid UTF-8 file name with a line break must not split a diagnostic. Windows
+// rejects such a name, so the tests skip there when the file cannot be created.
+function writeLineBreakFile(t, f, relativePath, content) {
+  try {
+    f.write(relativePath, content);
+  } catch (error) {
+    t.skip(`the file system rejects a name with a line break: ${error.code}`);
+    return false;
+  }
+  return true;
+}
+
+function runCli(root) {
+  return spawnSync(process.execPath, [script, "--root", root], {
+    encoding: "utf8",
+  });
+}
+
+test("displayPath escapes control and line separator characters only", () => {
+  assert.equal(displayPath("rules/one.md"), "rules/one.md");
+  assert.equal(
+    displayPath("caf\u00e9/\uFEFF\uFFFD.md"),
+    "caf\u00e9/\uFEFF\uFFFD.md",
+  );
+  assert.equal(
+    displayPath("a\nb\rc\td\u0000e\u007ff"),
+    "a\\x0ab\\x0dc\\x09d\\x00e\\x7ff",
+  );
+  assert.equal(displayPath("a\u0085b\u009fc"), "a\\x85b\\x9fc");
+  assert.equal(displayPath("a\u2028b\u2029c"), "a\\u2028b\\u2029c");
+});
+
+for (const [label, name] of [
+  ["a line feed", "new\nline.md"],
+  ["a carriage return", "new\rline.md"],
+  ["U+0085", "new\u0085line.md"],
+  ["U+2028", "new\u2028line.md"],
+]) {
+  const shown = displayPath(name);
+  const path = `rules/${name}`;
+
+  test(`an unlisted file whose name has ${label} gets one diagnostic line`, (t) => {
+    const f = fixture(t);
+    if (!writeLineBreakFile(t, f, `${SkillsDirectory}/demo/${path}`, "new\n")) {
+      return;
+    }
+    const problems = verifyImportedSkills(f.root);
+    assert.equal(problems.length, 1);
+    assert.equal(problems[0].kind, ProblemKind.FileUnexpected);
+    // The problem object keeps the real path; only the message escapes it.
+    assert.equal(problems[0].path, path);
+    assert.ok(
+      problems[0].message.startsWith(
+        `${SkillsDirectory}/demo/rules/${shown} is not listed`,
+      ),
+      problems[0].message,
+    );
+
+    const result = runCli(f.root);
+    assert.equal(result.status, 1, result.stderr);
+    assert.deepEqual(result.stderr.split("\n"), [
+      `imported_skills_problem kind=file-unexpected ${problems[0].message}`,
+      "imported_skills_failed problems=1",
+      "",
+    ]);
+  });
+
+  test(`a missing or changed file whose name has ${label} gets one diagnostic line each`, (t) => {
+    const f = fixture(t);
+    const changedPath = `rules/changed-${name}`;
+    if (
+      !writeLineBreakFile(t, f, `${SkillsDirectory}/demo/${path}`, "gone\n") ||
+      !writeLineBreakFile(
+        t,
+        f,
+        `${SkillsDirectory}/demo/${changedPath}`,
+        "old\n",
+      )
+    ) {
+      return;
+    }
+    f.write(
+      ManifestFile,
+      `${JSON.stringify(buildManifest(f.root), null, 2)}\n`,
+    );
+    f.remove(`${SkillsDirectory}/demo/${path}`);
+    f.write(`${SkillsDirectory}/demo/${changedPath}`, "new\n");
+
+    const problems = verifyImportedSkills(f.root);
+    assert.deepEqual(
+      problems.map(({ kind, path: problemPath }) => [kind, problemPath]),
+      [
+        [ProblemKind.FileChanged, changedPath],
+        [ProblemKind.FileMissing, path],
+      ],
+    );
+    assert.ok(
+      problems[0].message.startsWith(
+        `${SkillsDirectory}/demo/rules/changed-${shown} differs from`,
+      ),
+      problems[0].message,
+    );
+    assert.ok(
+      problems[1].message.startsWith(
+        `${SkillsDirectory}/demo/rules/${shown} is missing`,
+      ),
+      problems[1].message,
+    );
+
+    const result = runCli(f.root);
+    assert.equal(result.status, 1, result.stderr);
+    const lines = result.stderr.split("\n");
+    assert.deepEqual(lines, [
+      `imported_skills_problem kind=file-changed ${problems[0].message}`,
+      `imported_skills_problem kind=file-missing ${problems[1].message}`,
+      "imported_skills_failed problems=2",
+      "",
+    ]);
+  });
+}
+
+test("a symbolic link whose name has a line break gets one diagnostic line", (t) => {
+  const f = fixture(t);
+  try {
+    symlinkSync(
+      "one.md",
+      join(f.root, SkillsDirectory, "demo/rules/link\n.md"),
+    );
+  } catch (error) {
+    t.skip(`the file system rejects the link: ${error.code}`);
+    return;
+  }
+  const result = runCli(f.root);
+  assert.equal(result.status, 1, result.stderr);
+  assert.deepEqual(result.stderr.split("\n"), [
+    `imported_skills_problem kind=symlink-unsupported ${SkillsDirectory}/demo/rules/link\\x0a.md is a symbolic link, which an imported skill directory does not support; replace it with a regular file or remove it`,
+    "imported_skills_failed problems=1",
+    "",
+  ]);
+});
+
+test("a manifest key with a line break is reported on one line", (t) => {
+  const f = fixture(t);
+  const manifest = JSON.parse(f.read(ManifestFile));
+  manifest.skills["ghost\nskill"] = manifest.skills.demo;
+  manifest.skills.demo.files["gone\nfile.md"] = hash("sha256", "x");
+  f.write(ManifestFile, JSON.stringify(manifest));
+  const result = runCli(f.root);
+  assert.equal(result.status, 1, result.stderr);
+  assert.deepEqual(result.stderr.split("\n"), [
+    `imported_skills_problem kind=file-missing ${SkillsDirectory}/demo/gone\\x0afile.md is missing; restore it from Git`,
+    `imported_skills_problem kind=manifest-unknown-skill ${ManifestFile} lists ghost\\x0askill, which ${LockFile} does not record`,
+    "imported_skills_failed problems=2",
+    "",
+  ]);
 });

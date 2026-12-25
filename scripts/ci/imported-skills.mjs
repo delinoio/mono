@@ -156,6 +156,27 @@ export function escapeInvalidUtf8(name) {
   return escaped;
 }
 
+// Renders a file path, a skill name or a manifest key for a one-line
+// diagnostic. Every ASCII control character, DEL and C1 control character
+// (which includes U+0085, NEL) becomes `\xNN`, like the escaped bytes of
+// `escapeInvalidUtf8`, and U+2028 and U+2029 become `\u2028` and `\u2029`,
+// so a name with a line break cannot split the diagnostic. Display only: a
+// problem object keeps the real path, and hashing and the file system calls
+// use the name as it is. A name with a literal backslash and `x0a` renders like
+// one with a line feed, the same ambiguity that the `\xNN` form of an invalid
+// byte has.
+export function displayPath(path) {
+  return path.replace(
+    /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/gu,
+    (character) => {
+      const code = character.charCodeAt(0);
+      return code < 0x100
+        ? `\\x${code.toString(16).padStart(2, "0")}`
+        : `\\u${code.toString(16)}`;
+    },
+  );
+}
+
 function isValidUtf8(name) {
   return Buffer.from(name.toString("utf8"), "utf8").equals(name);
 }
@@ -219,7 +240,7 @@ function listEntries(directory, { skipNotice = false } = {}) {
 }
 
 function invalidNameMessage(path) {
-  return `${path} has a name that is not valid UTF-8, which the manifest cannot record exactly; rename or remove it`;
+  return `${displayPath(path)} has a name that is not valid UTF-8, which the manifest cannot record exactly; rename or remove it`;
 }
 
 function entryStats(path) {
@@ -277,7 +298,7 @@ function writeFileWithoutFollowing(path, content) {
 }
 
 function symlinkMessage(path, replacement = "regular file") {
-  return `${path} is a symbolic link, which an imported skill directory does not support; replace it with a ${replacement} or remove it`;
+  return `${displayPath(path)} is a symbolic link, which an imported skill directory does not support; replace it with a ${replacement} or remove it`;
 }
 
 function readJson(path) {
@@ -309,7 +330,7 @@ function lockKeyProblem(name) {
 
 // Renders the lock key in a one-line diagnostic.
 function lockKeyMessage(name, problem) {
-  return `${LockFile} key ${JSON.stringify(name)} is invalid: ${problem}; it must name a single skill directory directly under ${SkillsDirectory}/`;
+  return `${LockFile} key ${displayPath(JSON.stringify(name))} is invalid: ${problem}; it must name a single skill directory directly under ${SkillsDirectory}/`;
 }
 
 // Returns the validation message of a lock entry, or undefined when it is
@@ -380,7 +401,9 @@ function buildSkillEntry(root, lock, name) {
   const entry = lock.skills[name];
   const problem = lockEntryProblem(entry);
   if (problem !== undefined) {
-    throw new Error(`${LockFile} entry ${name} is invalid: ${problem}`);
+    throw new Error(
+      `${LockFile} entry ${displayPath(name)} is invalid: ${problem}`,
+    );
   }
   const directory = join(root, SkillsDirectory, name);
   const directoryPath = `${SkillsDirectory}/${name}`;
@@ -389,7 +412,7 @@ function buildSkillEntry(root, lock, name) {
     throw new Error(symlinkMessage(directoryPath, "directory"));
   }
   if (!stats?.isDirectory()) {
-    throw new Error(`${directoryPath} does not exist`);
+    throw new Error(`${displayPath(directoryPath)} does not exist`);
   }
   const entries = listEntries(directory);
   // Report every unsupported entry at once and write nothing: the manifest
@@ -481,7 +504,7 @@ export function verifyImportedSkills(root) {
     if (entryProblem !== undefined) {
       report(
         ProblemKind.LockEntryInvalid,
-        `${LockFile} entry ${name} is invalid: ${entryProblem}`,
+        `${LockFile} entry ${displayPath(name)} is invalid: ${entryProblem}`,
         { skill: name },
       );
       continue;
@@ -489,6 +512,9 @@ export function verifyImportedSkills(root) {
 
     const directory = join(root, SkillsDirectory, name);
     const directoryPath = `${SkillsDirectory}/${name}`;
+    // The one-line form of `directoryPath` for messages; `directoryPath`
+    // itself stays the real relative path of the problem objects.
+    const shownDirectory = displayPath(directoryPath);
     const stats = entryStats(directory);
     if (stats?.isSymbolicLink()) {
       report(
@@ -501,7 +527,7 @@ export function verifyImportedSkills(root) {
     if (!stats?.isDirectory()) {
       report(
         ProblemKind.SkillDirectoryMissing,
-        `${directoryPath} does not exist; restore it from Git`,
+        `${shownDirectory} does not exist; restore it from Git`,
         { skill: name },
       );
       continue;
@@ -512,8 +538,8 @@ export function verifyImportedSkills(root) {
       report(
         ProblemKind.SkillFileMissing,
         descriptorStats === undefined
-          ? `${directoryPath}/SKILL.md does not exist; restore it from Git`
-          : `${directoryPath}/SKILL.md must be a regular file; restore it from Git`,
+          ? `${shownDirectory}/SKILL.md does not exist; restore it from Git`
+          : `${shownDirectory}/SKILL.md must be a regular file; restore it from Git`,
         { skill: name, path: "SKILL.md" },
       );
     }
@@ -532,10 +558,14 @@ export function verifyImportedSkills(root) {
           path: "NOTICE",
         });
       } else {
-        report(ProblemKind.NoticeInvalid, `${path} must be a regular file`, {
-          skill: name,
-          path: "NOTICE",
-        });
+        report(
+          ProblemKind.NoticeInvalid,
+          `${displayPath(path)} must be a regular file`,
+          {
+            skill: name,
+            path: "NOTICE",
+          },
+        );
       }
     } else if (hasValidNotice) {
       // Line endings do not matter for the comparison.
@@ -547,7 +577,7 @@ export function verifyImportedSkills(root) {
           hasValidNotice = false;
           report(
             ProblemKind.NoticeMismatch,
-            `${directoryPath}/NOTICE does not contain the line "${line}" that ${LockFile} requires`,
+            `${shownDirectory}/NOTICE does not contain the line "${line}" that ${LockFile} requires`,
             { skill: name, path: "NOTICE" },
           );
         }
@@ -564,7 +594,7 @@ export function verifyImportedSkills(root) {
         hasValidNotice = false;
         report(
           ProblemKind.NoticeInvalid,
-          `${directoryPath}/NOTICE must cite the upstream license declaration on a "License:" line`,
+          `${shownDirectory}/NOTICE must cite the upstream license declaration on a "License:" line`,
           { skill: name, path: "NOTICE" },
         );
       }
@@ -573,8 +603,8 @@ export function verifyImportedSkills(root) {
       report(
         ProblemKind.LicenseMissing,
         licenseStats === undefined && noticeStats === undefined
-          ? `${directoryPath} has neither a LICENSE nor a NOTICE file; restore it from Git`
-          : `${directoryPath}/LICENSE must be a regular file when there is no valid NOTICE; restore it from Git`,
+          ? `${shownDirectory} has neither a LICENSE nor a NOTICE file; restore it from Git`
+          : `${shownDirectory}/LICENSE must be a regular file when there is no valid NOTICE; restore it from Git`,
         { skill: name, path: "LICENSE" },
       );
     }
@@ -614,7 +644,7 @@ export function verifyImportedSkills(root) {
       reportWalkProblems();
       report(
         ProblemKind.ManifestMissingSkill,
-        `${ManifestFile} has no entry for ${name}`,
+        `${ManifestFile} has no entry for ${displayPath(name)}`,
         { skill: name },
       );
       continue;
@@ -623,7 +653,7 @@ export function verifyImportedSkills(root) {
       if (baseline.lock?.[field] !== entry[field]) {
         report(
           ProblemKind.LockEntryChanged,
-          `${LockFile} entry ${name} field ${field} differs from ${ManifestFile}; only the skills CLI changes the lock entry, so reinstall the skill with the CLI, reapply the local corrections and regenerate the manifest with --write-manifest`,
+          `${LockFile} entry ${displayPath(name)} field ${field} differs from ${ManifestFile}; only the skills CLI changes the lock entry, so reinstall the skill with the CLI, reapply the local corrections and regenerate the manifest with --write-manifest`,
           { skill: name },
         );
       }
@@ -636,13 +666,13 @@ export function verifyImportedSkills(root) {
       if (!actual.includes(file)) {
         report(
           ProblemKind.FileMissing,
-          `${directoryPath}/${file} is missing; restore it from Git`,
+          `${shownDirectory}/${displayPath(file)} is missing; restore it from Git`,
           { skill: name, path: file },
         );
       } else if (hashFile(join(directory, file)) !== baseline.files[file]) {
         report(
           ProblemKind.FileChanged,
-          `${directoryPath}/${file} differs from ${ManifestFile}; restore it from Git, or run --write-manifest when the change is a deliberate local correction`,
+          `${shownDirectory}/${displayPath(file)} differs from ${ManifestFile}; restore it from Git, or run --write-manifest when the change is a deliberate local correction`,
           { skill: name, path: file },
         );
       }
@@ -651,7 +681,7 @@ export function verifyImportedSkills(root) {
       if (!Object.hasOwn(baseline.files, file)) {
         report(
           ProblemKind.FileUnexpected,
-          `${directoryPath}/${file} is not listed in ${ManifestFile}; remove it, or run --write-manifest when it is a deliberate addition`,
+          `${shownDirectory}/${displayPath(file)} is not listed in ${ManifestFile}; remove it, or run --write-manifest when it is a deliberate addition`,
           { skill: name, path: file },
         );
       }
@@ -663,7 +693,7 @@ export function verifyImportedSkills(root) {
       if (!Object.hasOwn(lock.skills, name)) {
         report(
           ProblemKind.ManifestUnknownSkill,
-          `${ManifestFile} lists ${name}, which ${LockFile} does not record`,
+          `${ManifestFile} lists ${displayPath(name)}, which ${LockFile} does not record`,
           { skill: name },
         );
       }
