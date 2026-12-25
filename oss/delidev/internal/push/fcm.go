@@ -14,6 +14,7 @@ import (
 
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/jwt"
+	"golang.org/x/sync/singleflight"
 )
 
 const (
@@ -45,7 +46,9 @@ type FCM struct {
 	url    string
 	now    func() time.Time
 	tokens oauth2.TokenSource
-	client *http.Client
+	// refresh joins the callers that need an access token at the same time.
+	refresh singleflight.Group
+	client  *http.Client
 }
 
 // NewFCM checks the configuration. Its errors contain no part of the key.
@@ -116,7 +119,10 @@ func (f *FCM) Send(ctx context.Context, token string, m Message) error {
 	if err != nil {
 		return &Error{Class: ClassRejected, Reason: "encoding"}
 	}
-	access, err := f.tokens.Token()
+	access, err := f.accessToken(ctx)
+	if ctx.Err() != nil {
+		return transportError(ctx.Err(), fcmRetry)
+	}
 	if err != nil {
 		return tokenError(err)
 	}
@@ -135,6 +141,18 @@ func (f *FCM) Send(ctx context.Context, token string, m Message) error {
 		return nil
 	}
 	return f.failure(res)
+}
+
+// accessToken returns the shared access token. All attempts wait for the same
+// request, and none waits after its own time is over.
+func (f *FCM) accessToken(ctx context.Context) (*oauth2.Token, error) {
+	select {
+	case r := <-f.refresh.DoChan("", func() (any, error) { return f.tokens.Token() }):
+		token, _ := r.Val.(*oauth2.Token)
+		return token, r.Err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // tokenError describes a failed request for an access token.

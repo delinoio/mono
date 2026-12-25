@@ -13,6 +13,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -262,6 +263,43 @@ func TestFCMFailures(t *testing.T) {
 	}
 }
 
+func TestFCMAttemptsShareTheAccessTokenRequest(t *testing.T) {
+	t.Parallel()
+	var requests atomic.Int32
+	answer := make(chan struct{})
+	transport := roundTrip(func(r *http.Request) (*http.Response, error) {
+		if !strings.HasSuffix(r.URL.Path, "/token") {
+			t.Error("a message was sent without an access token")
+		}
+		requests.Add(1)
+		<-answer
+		return nil, errors.New("closed")
+	})
+	s := pushfixture.NewFCM(t)
+	f, err := NewFCM(FCMConfig{ServiceAccount: s.Key, URL: s.URL, Now: clock, Transport: transport})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	results := make(chan error, workers)
+	for range workers {
+		go func() { results <- f.Send(ctx, "token-1", visible) }()
+	}
+	for range workers {
+		select {
+		case err := <-results:
+			wantError(t, err, ClassTemporary, "timeout")
+		case <-time.After(10 * time.Second):
+			t.Fatal("an attempt waits longer than its context")
+		}
+	}
+	close(answer)
+	if n := requests.Load(); n != 1 {
+		t.Errorf("got %d token requests, want 1", n)
+	}
+}
+
 func TestFCMConfig(t *testing.T) {
 	t.Parallel()
 	for _, text := range []string{"", "hunter2", "{}", `{"type":"authorized_user","project_id":"p","private_key":"hunter2","client_email":"e"}`} {
@@ -283,6 +321,10 @@ func TestFCMConfig(t *testing.T) {
 	}
 	wantError(t, f.Send(t.Context(), "token-1", visible), ClassRejected, "access_token")
 }
+
+type roundTrip func(*http.Request) (*http.Response, error)
+
+func (f roundTrip) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 // scripted is a sender that returns the errors of a list.
 type scripted struct{ errs chan error }
