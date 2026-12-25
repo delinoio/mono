@@ -7,6 +7,7 @@ package guest
 import (
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"os"
 
 	"golang.org/x/sys/unix"
@@ -88,6 +89,51 @@ func (m *writeManager) removeStagingByPath(e *writeEntry) error {
 	}
 	defer dir.Close()
 	return m.retireStaging(e, dir)
+}
+
+// syncStagingDirectory flushes a destination directory that held a staging
+// name; tests replace it to count, order or fail the flush.
+var syncStagingDirectory = syncDirectoryFile
+
+// syncStagingDir flushes the directory that held the staging name of e, so the
+// removal of the name (or its absence, when an earlier attempt or process
+// removed it) is on stable storage before cleanup releases the seed or removes
+// the record. The pinned directory serves a live write; a recovered write opens
+// the parent path, as the removal does. A directory that is gone has no entry
+// to flush. A failure keeps the record and the seed for the next attempt.
+//
+// The parent handle can be an O_PATH or O_SEARCH descriptor, which cannot be
+// flushed. A new descriptor of the same directory can.
+func (m *writeManager) syncStagingDir(e *writeEntry) error {
+	if e.identity == nil {
+		// The helper did not expose a staging name.
+		return nil
+	}
+	var parent int
+	if e.stageDir != nil {
+		parent = int(e.stageDir.Fd())
+	} else {
+		parentPath, _ := splitTarget(e.tmp)
+		dir, err := openStagingParent(parentPath)
+		if isAbsentError(err) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		defer dir.Close()
+		parent = int(dir.Fd())
+	}
+	fd, err := unix.Openat(parent, ".", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return err
+	}
+	flush := os.NewFile(uintptr(fd), "write-staging-sync")
+	defer flush.Close()
+	if err := syncStagingDirectory(flush); err != nil {
+		return fmt.Errorf("guest: sync write staging directory: %w", pathFree(err))
+	}
+	return nil
 }
 
 // beforeStagingMove and beforeStagingRestore let tests change the staging name

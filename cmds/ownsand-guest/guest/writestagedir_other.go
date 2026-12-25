@@ -24,3 +24,7 @@ func (m *writeManager) removeFallbackStaging(*writeEntry) error { return nil }
 func (m *writeManager) removeStagingByPath(e *writeEntry) error {
 	return m.removeStagingName(e, os.Remove)
 }
+
+// syncStagingDir does nothing on this platform, which has no known directory
+// flush. Implement it with the first guest image for this platform.
+func (m *writeManager) syncStagingDir(*writeEntry) error { return nil }

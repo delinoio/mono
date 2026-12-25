@@ -73,10 +73,19 @@ func syncDirectoryEntries(path string) error {
 	if err != nil {
 		return err
 	}
-	serr := d.Sync()
+	serr := syncDirectoryFile(d)
 	cerr := d.Close()
-	if serr != nil && !errors.Is(serr, syscall.EINVAL) && !errors.Is(serr, syscall.ENOTSUP) {
+	if serr != nil {
 		return serr
 	}
 	return cerr
+}
+
+// syncDirectoryFile flushes an open directory with the policy of
+// syncDirectoryEntries: EINVAL and ENOTSUP are not errors.
+func syncDirectoryFile(d *os.File) error {
+	if err := d.Sync(); err != nil && !errors.Is(err, syscall.EINVAL) && !errors.Is(err, syscall.ENOTSUP) {
+		return err
+	}
+	return nil
 }
