@@ -148,6 +148,13 @@ export function resolveOrigin(
 }
 
 /**
+ * The syntax of an OAuth client identifier: `client-id = *VSCHAR` with
+ * `VSCHAR = %x20-7E` (RFC 6749 Appendix A.1). The caller rejects the empty
+ * string separately, because a blank ID means that Logto is not configured.
+ */
+const OAUTH_CLIENT_ID_PATTERN = /^[\x20-\x7E]+$/;
+
+/**
  * Normalizes the raw mock setting. `readConsoleConfig` and the value that the
  * bundler inlines for `src/index.tsx` both use it, so the auth mode and the
  * API transport always follow one decision.
@@ -214,6 +221,13 @@ export function readConsoleConfig(
   }
   const endpoint = (env.PUBLIC_LOGTO_ENDPOINT ?? "").trim();
   const appId = (env.PUBLIC_LOGTO_APP_ID ?? "").trim();
+  // A supplied application ID must be a valid OAuth client identifier, even
+  // when the endpoint is missing. Errors name the variable and omit its value.
+  if (appId !== "" && !OAUTH_CLIENT_ID_PATTERN.test(appId)) {
+    throw new Error(
+      "PUBLIC_LOGTO_APP_ID must be a valid OAuth client identifier: printable ASCII characters only",
+    );
+  }
   // Validate a supplied endpoint even when the application ID is missing, so
   // a typo fails the build instead of silently showing "not configured".
   const logtoOrigin =
