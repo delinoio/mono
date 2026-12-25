@@ -13,6 +13,7 @@ import (
 	"github.com/delinoio/mono/oss/gateway/ledger"
 	"github.com/delinoio/mono/oss/gateway/metering"
 	"github.com/delinoio/mono/oss/gateway/monitor"
+	"github.com/delinoio/mono/oss/gateway/plans"
 	"github.com/delinoio/mono/oss/gateway/routing"
 	"github.com/delinoio/mono/oss/gateway/schema"
 )
@@ -143,7 +144,7 @@ var actionDocs = map[string]actionDoc{
 		Example:     `{"Name":"openai"}`},
 	"credential.list": {ReadOnly: true, Description: "List the provider credentials without their secrets, with refresh status, remaining quota and cooldown."},
 	"credential.set": {Input: credentialInput{}, Required: []string{"Name", "Provider"},
-		Description: "Register a provider credential, or rotate the secret of the credential with the same name. Set exactly one of Secret and Ref. An omitted restriction keeps its current value. Set OwnAccount to true only for your own upstream account. Then only your own virtual keys can use it.",
+		Description: "Register a provider credential, or rotate the secret of the credential with the same name. Set exactly one of Secret and Ref. An omitted restriction keeps its current value. Set OwnAccount to true only for your own upstream account. Then only your own virtual keys can use it. To change only the Plan or ExpiresAt of your account, send them with Name and Provider and without a secret.",
 		Example:     `{"Name":"openai-main","Provider":"openai","Secret":"<provider key>","Account":"main"}`,
 		Secrets:     []string{"Secret"}},
 	"credential.revoke": {Destructive: true, Input: nameInput{}, Required: []string{"Name"},
@@ -151,9 +152,10 @@ var actionDocs = map[string]actionDoc{
 		Example:     `{"Name":"openai-main"}`},
 	"account.connect": {Input: connectInput{}, Required: []string{"Service", "Name", "Pool", "OwnAccount"},
 		Description: "Connect your own upstream account in one step. Creates the missing providers of the service, saves the key once for all of them and adds the account to your pool. Set exactly one of Secret and Ref. Repeat the call with the same Name to replace the key. Any error leaves everything unchanged.",
-		Example:     `{"Service":"opencode-go","Name":"go-1","Pool":"plans","Secret":"<provider key>","OwnAccount":true}`,
+		Example:     `{"Service":"opencode-go","Name":"go-1","Pool":"plans","Secret":"<provider key>","OwnAccount":true,"Plan":{"Name":"Go","CycleStart":"2030-01-15T00:00:00Z"}}`,
 		Secrets:     []string{"Secret"}},
-	"pool.list": {ReadOnly: true, Description: "List the account pools with the availability of each account."},
+	"account.usage": {ReadOnly: true, Description: "Show your own accounts with their status, plan windows, renewal date, fee and list value, and the capacity of your pools. A person who manages the workspace also sees the status of other accounts."},
+	"pool.list":     {ReadOnly: true, Description: "List the account pools with the availability of each account."},
 	"pool.set": {Input: pool{}, Required: []string{"Name"},
 		Description: "Create your account pool or replace its complete settings. All members must be your own accounts. An alias route with Pool uses every account of the pool that offers the model.",
 		Example:     `{"Name":"plans","Strategy":"reset_soonest","Members":[{"Key":"go-1"},{"Key":"go-2"},{"Key":"metered-1","Tier":1}],"Models":{"glm":["glm-5.3","hf:zai-org/GLM-5.3"]}}`},
@@ -333,6 +335,7 @@ var inputNotes = schema.Notes{
 		reflect.TypeFor[routing.Rule]():        {"Name", "Model"},
 		reflect.TypeFor[guard.Rule]():          {"ID", "Pattern", "Action"},
 		reflect.TypeFor[ledger.Window]():       {"Period", "Amount", "Reset", "TimeZone", "Action"},
+		reflect.TypeFor[plans.Window]():        {"Kind", "Anchor"},
 		reflect.TypeFor[catalog.Selection]():   {"Provider", "ID"},
 		reflect.TypeFor[metering.PriceTier]():  {"AboveInput"},
 		reflect.TypeFor[monitor.Rule]():        {"Name", "Kind", "Threshold"},
@@ -413,8 +416,19 @@ var inputNotes = schema.Notes{
 		"monitor.Rule.Destination":           "Name of a WEBHOOKS entry on the gateway host. Omit it and MaxAttempts to record the alerts without a webhook.",
 		"monitor.Rule.Dimension":             "Only for the kind anomaly.",
 		"monitor.Rule.MaxAttempts":           "Delivery attempts from 1 to 20. Required with Destination.",
-		"monitor.Rule.Metric":                "Only for the kind anomaly.",
-		"monitor.Rule.Threshold":             "Budget percentage, days before retirement, consecutive failures, or a multiple above 1 of the anomaly baseline.",
+		"monitor.Rule.Metric":                "For anomaly: requests, tokens, cost or error_rate. For pool: unavailable (default) or depletion.",
+		"monitor.Rule.Threshold":             "Budget percentage, days before retirement, key expiry or plan renewal, consecutive failures, a multiple above 1 of the anomaly baseline, the percentage of unavailable accounts in a pool, or the hours before its projected depletion.",
+		"plans.Plan.CycleMonths":             "Length of a billing cycle in months. The default is 1.",
+		"plans.Plan.CycleStart":              "Start of any billing cycle, or the next renewal date.",
+		"plans.Plan.FeeUSD":                  "Fee of one billing cycle in USD as a decimal string.",
+		"plans.Plan.Name":                    "Name of the tier. A tier from Plans of catalog.search supplies its documented fee and windows.",
+		"plans.Window.Anchor":                "first_use starts with the first request after the previous window. rolling looks back. calendar starts at midnight, on Monday or on the first of the month. cycle follows the billing cycle.",
+		"plans.Window.LimitUSD":              "Allowance at list prices in USD. Omit it when the vendor does not publish one.",
+		"plans.Window.TimeZone":              "IANA time zone of a calendar window. The default is UTC.",
+		"gateway.credentialInput.ExpiresAt":  "Expiry of the provider key, for alerts. Only for your own account.",
+		"gateway.credentialInput.Plan":       "Plan of your own account. An empty object removes it.",
+		"gateway.connectInput.ExpiresAt":     "Expiry of the provider key, for alerts.",
+		"gateway.connectInput.Plan":          "Plan of the account. Omit it for the documented windows of the service.",
 		"CacheWriteUSD":                      "USD per token that is written to the provider cache. Without it, the input rate applies.",
 		"CachedUSD":                          "USD per token that is read from the provider cache. Without it, the input rate applies.",
 		"Confirmation":                       "Confirmation value of the preview.",

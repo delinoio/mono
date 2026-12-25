@@ -22,6 +22,7 @@ import (
 	"github.com/delinoio/mono/oss/gateway/metering"
 	"github.com/delinoio/mono/oss/gateway/monitor"
 	"github.com/delinoio/mono/oss/gateway/native"
+	"github.com/delinoio/mono/oss/gateway/plans"
 	"github.com/delinoio/mono/oss/gateway/privacy"
 	"github.com/delinoio/mono/oss/gateway/resources"
 	"github.com/delinoio/mono/oss/gateway/routing"
@@ -141,6 +142,13 @@ type credential struct {
 	Owner       string       `json:",omitempty"`
 	Attestation *attestation `json:",omitempty"`
 	LastUsed    time.Time    `json:",omitzero"`
+	// Registered is when the present owner added the account. Use from before
+	// that time can belong to another account with the same name.
+	Registered time.Time    `json:",omitzero"`
+	ExpiresAt  time.Time    `json:",omitzero"`
+	Plan       *plans.Plan  `json:",omitempty"`
+	Starts     plans.Starts `json:",omitempty"`
+	Usage      planUsage    `json:",omitzero"`
 }
 type alias struct {
 	Name      string

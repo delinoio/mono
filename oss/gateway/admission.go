@@ -236,7 +236,7 @@ func (g *gateway) admit(ctx context.Context, r *http.Request, op *call) (dispatc
 		s.Routing.BeginTrial(c, now)
 		d.candidate = c
 		if used, ok := sp.Credentials[c.Key]; ok {
-			used.LastUsed = now
+			used = used.use(now)
 			sp.Credentials[c.Key] = used
 			d.credential = used
 		}

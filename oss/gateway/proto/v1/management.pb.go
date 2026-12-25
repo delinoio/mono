@@ -180,6 +180,7 @@ const (
 	ManagementAction_MANAGEMENT_ACTION_POOL_SET            ManagementAction = 83
 	ManagementAction_MANAGEMENT_ACTION_POOL_DELETE         ManagementAction = 84
 	ManagementAction_MANAGEMENT_ACTION_POOL_LIST           ManagementAction = 85
+	ManagementAction_MANAGEMENT_ACTION_ACCOUNT_USAGE       ManagementAction = 86
 	ManagementAction_MANAGEMENT_ACTION_ACCOUNT_CONNECT     ManagementAction = 87
 )
 
@@ -272,6 +273,7 @@ var (
 		83: "MANAGEMENT_ACTION_POOL_SET",
 		84: "MANAGEMENT_ACTION_POOL_DELETE",
 		85: "MANAGEMENT_ACTION_POOL_LIST",
+		86: "MANAGEMENT_ACTION_ACCOUNT_USAGE",
 		87: "MANAGEMENT_ACTION_ACCOUNT_CONNECT",
 	}
 	ManagementAction_value = map[string]int32{
@@ -361,6 +363,7 @@ var (
 		"MANAGEMENT_ACTION_POOL_SET":            83,
 		"MANAGEMENT_ACTION_POOL_DELETE":         84,
 		"MANAGEMENT_ACTION_POOL_LIST":           85,
+		"MANAGEMENT_ACTION_ACCOUNT_USAGE":       86,
 		"MANAGEMENT_ACTION_ACCOUNT_CONNECT":     87,
 	}
 )
@@ -712,7 +715,7 @@ const file_delino_gateway_v1_management_proto_rawDesc = "" +
 	"GRANT_VIEW\x10\x04\x12\r\n" +
 	"\tGRANT_USE\x10\x05\x12\x10\n" +
 	"\fGRANT_MANAGE\x10\x06\x12\x15\n" +
-	"\x11GRANT_MANAGE_KEYS\x10\a*\xd3&\n" +
+	"\x11GRANT_MANAGE_KEYS\x10\a*\x8f'\n" +
 	"\x10ManagementAction\x12!\n" +
 	"\x1dMANAGEMENT_ACTION_UNSPECIFIED\x10\x00\x12*\n" +
 	"\x17MANAGEMENT_ACTION_LOGIN\x10\x01\x1a\r\xc2\xf3\x18\t\n" +
@@ -903,7 +906,9 @@ const file_delino_gateway_v1_management_proto_rawDesc = "" +
 	"\x1dMANAGEMENT_ACTION_POOL_DELETE\x10T\x1a\x13\xc2\xf3\x18\x0f\n" +
 	"\vpool.delete\x10\a\x122\n" +
 	"\x1bMANAGEMENT_ACTION_POOL_LIST\x10U\x1a\x11\xc2\xf3\x18\r\n" +
-	"\tpool.list\x10\x04\x12>\n" +
+	"\tpool.list\x10\x04\x12:\n" +
+	"\x1fMANAGEMENT_ACTION_ACCOUNT_USAGE\x10V\x1a\x15\xc2\xf3\x18\x11\n" +
+	"\raccount.usage\x10\x04\x12>\n" +
 	"!MANAGEMENT_ACTION_ACCOUNT_CONNECT\x10W\x1a\x17\xc2\xf3\x18\x13\n" +
 	"\x0faccount.connect\x10\a2e\n" +
 	"\x11ManagementService\x12P\n" +

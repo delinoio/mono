@@ -52,6 +52,10 @@ The `catalog.search` JSON result keeps `ID`, `Name`, `Listings` and `References`
 
 `pool.set` takes `Name`, `Strategy`, `Members` (`Key`, `Tier`) and `Models`, and returns the pool with its `Owner`. `pool.delete` takes `Name`. `pool.list` adds `Accounts`, `Available`, `Total` and `RetryAt` to each pool. An entry of `Accounts` has `Key`, `Tier`, `Providers`, `Available` and, when known, `Reason`, `RetryAt` and `LastUsed`.
 
+`account.usage` returns `Accounts` and `Pools`. An account has `Key`, `Owner`, `Providers`, `Pools`, `Status` (`active`, `waiting_for_reset`, `reconnect_needed`, `exhausted` or `unknown`), `Until`, `LastUsed`, `IdleDays` and `Details`. `Details` is null for the account of another person. Otherwise it has `Plan`, `Windows`, `FeeUSD`, `RenewsAt`, `ExpiresAt`, `Since`, `ListValueUSD`, `UnpricedRequests` and `Ratio`. An entry of `Windows` has `Kind`, `PercentUsed`, `ResetsAt`, `Source` (`official` or `estimated`), `ObservedAt` and, if the vendor refuses all requests, `Blocks`. A pool has `Name`, `Owner`, `Strategy`, `Available`, `Total`, `NextReset` and `DepletedAt`. Unknown values are null.
+
+`credential.set` and `account.connect` accept `Plan` and `ExpiresAt` for an owned account. `catalog.search` returns the documented `Plans` of a subscription and links the usage API in `References.Usage`.
+
 `credential.list` reports `Owner`, `AttestedAt` and `Endpoints` of an owned account. Each entry of `Versions` in `key.list` reports in `Holder` the person who received its token. A denied route reports its `Pool`. `simulate` explains the order of the accounts in `Choices`.
 
 ### Cloud management

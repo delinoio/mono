@@ -1,0 +1,273 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package gateway
+
+import (
+	"math"
+	"slices"
+	"time"
+
+	"github.com/delinoio/mono/oss/gateway/identity"
+	"github.com/delinoio/mono/oss/gateway/metering"
+	"github.com/delinoio/mono/oss/gateway/monitor"
+	"github.com/delinoio/mono/oss/gateway/plans"
+	"github.com/delinoio/mono/oss/gateway/routing"
+	"github.com/delinoio/mono/oss/gateway/schema"
+)
+
+// accountStatus is the state of an owned account for its person.
+type accountStatus string
+
+const (
+	accountActive accountStatus = "active"
+	// accountWaiting serves again at a known time.
+	accountWaiting accountStatus = "waiting_for_reset"
+	// accountReconnect needs a new key, a new confirmation from the person, or
+	// access of the person to the workspace.
+	accountReconnect accountStatus = "reconnect_needed"
+	// accountExhausted has no allowance, and the vendor named no recovery time.
+	accountExhausted accountStatus = "exhausted"
+	// accountUnknown was never used, and no vendor report exists.
+	accountUnknown accountStatus = "unknown"
+)
+
+func (accountStatus) EnumValues() []string {
+	return schema.Names(accountActive, accountWaiting, accountReconnect, accountExhausted, accountUnknown)
+}
+
+type accountUsage struct {
+	Key, Owner string
+	Providers  []string
+	Pools      []string
+	Status     accountStatus
+	// Until is the known recovery time, or the next attempt after a guess.
+	Until    *time.Time
+	LastUsed *time.Time
+	// IdleDays counts full days since the last use or the registration.
+	IdleDays int
+	// Details is null for the account of another person.
+	Details *accountDetails
+}
+
+// accountDetails holds the plan and the spending. Only the owner sees them.
+type accountDetails struct {
+	// Plan holds the settings that the person entered or the vendor documents.
+	Plan      *plans.Plan
+	Windows   []plans.Reading
+	FeeUSD    *string
+	RenewsAt  *time.Time
+	ExpiresAt *time.Time
+	// Since is the start of the billing cycle, or 30 days ago without one.
+	// ListValueUSD is the use through this gateway at list prices since then.
+	// It is null when no request of the period had a list price.
+	Since            time.Time
+	ListValueUSD     *string
+	UnpricedRequests int
+	// Ratio is ListValueUSD divided by FeeUSD.
+	Ratio *float64
+}
+
+type poolUsage struct {
+	Name, Owner      string
+	Strategy         poolStrategy
+	Available, Total int
+	// NextReset is the soonest end of a block, or the soonest reset of a plan
+	// window of an available account.
+	NextReset *time.Time
+	// DepletedAt is when the present rate of use ends the allowance of all
+	// accounts. It is null when a window resets first or data is missing.
+	DepletedAt *time.Time
+}
+
+type usageOverview struct {
+	Accounts []accountUsage
+	Pools    []poolUsage
+}
+
+func (s *state) accountStatus(ws string, c credential, now time.Time) (accountStatus, time.Time) {
+	candidate := c.candidate(ws)
+	block := s.Routing.Block(candidate, now)
+	rejected := c.Usage.Poll.Revision == c.Revision && c.Usage.Poll.Rejected
+	if !s.ownerActive(ws, c) || rejected || c.unresolved(now) ||
+		!c.ExpiresAt.IsZero() && !now.Before(c.ExpiresAt) || block != nil && block.Reason == routing.BlockUnauthorized {
+		return accountReconnect, time.Time{}
+	}
+	if block != nil {
+		if block.Reason == routing.BlockThrottled || s.Routing.RecoveryKnown(candidate, now) {
+			return accountWaiting, block.Until
+		}
+		return accountExhausted, block.Until
+	}
+	if at := s.Routing.Recovery(candidate, 0, now); !at.IsZero() {
+		return accountWaiting, at
+	}
+	if c.LastUsed.IsZero() && len(c.Usage.Reports) == 0 {
+		return accountUnknown, time.Time{}
+	}
+	return accountActive, time.Time{}
+}
+
+func (s *state) accountDetails(ws string, c credential, now time.Time) *accountDetails {
+	// Measure the windows now. The stored estimates can be one minute old.
+	c.Usage.Estimates = s.estimate(ws, c, now)
+	out := &accountDetails{Plan: c.Plan, Windows: append([]plans.Reading{}, c.readings(now)...), ExpiresAt: timeOrNil(c.ExpiresAt), Since: now.AddDate(0, 0, -30)}
+	fee := ""
+	if p := c.Plan; p != nil {
+		fee = p.FeeUSD
+		if from, to, known := p.Billing(now); known {
+			out.Since, out.RenewsAt = from.UTC(), timeOrNil(to.UTC())
+		}
+	}
+	micros, unpriced, oldest := s.spent(ws, c, out.Since, now)
+	out.UnpricedRequests = unpriced
+	priced := micros > 0 || oldest.IsZero() || unpriced == 0
+	if priced {
+		value := metering.FormatUSD(micros)
+		out.ListValueUSD = &value
+	}
+	if fee != "" {
+		out.FeeUSD = &fee
+		if cost := plans.MicroUSD(fee); cost > 0 && priced {
+			ratio := math.Round(100*float64(micros)/float64(cost)) / 100
+			out.Ratio = &ratio
+		}
+	}
+	return out
+}
+
+// accountUsage reports the accounts and pools that the caller may see. Everyone
+// sees their own accounts. A person who manages the workspace also sees the
+// status of the others, without the plan, the windows and the spending.
+func (s *state) accountUsage(actor, ws string, now time.Time) usageOverview {
+	sp := s.space(ws)
+	person := s.Identity.Person(actor)
+	manages := s.Identity.Authorize(actor, ws, identity.Manage)
+	out := usageOverview{Accounts: []accountUsage{}, Pools: []poolUsage{}}
+	for _, c := range namedSettings(sp.Credentials) {
+		own := c.Owner == person
+		if c.Owner == "" || !own && !manages {
+			continue
+		}
+		status, until := s.accountStatus(ws, c, now)
+		row := accountUsage{Key: c.Name, Owner: c.Owner, Providers: c.providers(), Pools: []string{}, Status: status, Until: timeOrNil(until.UTC()), LastUsed: timeOrNil(c.LastUsed)}
+		row.IdleDays = int(now.Sub(laterOf(c.LastUsed, c.since())) / (24 * time.Hour))
+		for _, p := range namedSettings(sp.Config.Pools) {
+			if slices.ContainsFunc(p.Members, func(m poolMember) bool { return m.Key == c.Name }) {
+				row.Pools = append(row.Pools, p.Name)
+			}
+		}
+		if own {
+			row.Details = s.accountDetails(ws, c, now)
+		}
+		out.Accounts = append(out.Accounts, row)
+	}
+	for _, p := range namedSettings(sp.Config.Pools) {
+		if p.Owner == person || manages {
+			row := s.poolUsage(ws, p, now)
+			if p.Owner != person {
+				row.DepletedAt = nil
+			}
+			out.Pools = append(out.Pools, row)
+		}
+	}
+	return out
+}
+
+func (s *state) poolUsage(ws string, p pool, now time.Time) poolUsage {
+	info := s.poolInfo(ws, p, now)
+	out := poolUsage{Name: p.Name, Owner: p.Owner, Strategy: info.Strategy, Available: info.Available, Total: info.Total}
+	var accounts []credential
+	var next time.Time
+	for i, m := range p.Members {
+		c := s.space(ws).Credentials[m.Key]
+		if !info.Accounts[i].Available {
+			// A shorter window that resets first does not end the block.
+			if at := info.Accounts[i].RetryAt; at != nil {
+				next = routing.Sooner(next, *at)
+			}
+			continue
+		}
+		at, _ := c.nextReset(now)
+		next = routing.Sooner(next, at)
+		accounts = append(accounts, c)
+	}
+	out.NextReset = timeOrNil(next.UTC())
+	out.DepletedAt = timeOrNil(depletion(accounts, now))
+	return out
+}
+
+// minBurnTime ignores a rate from the first minutes of a window. One request
+// would otherwise predict the end of a weekly allowance.
+const minBurnTime = 30 * time.Minute
+
+// depletion projects when no account has allowance, if the pool continues at the
+// mean rate of the present windows. The accounts share the work, so add their
+// rates and what remains. Each kind of window can end first. The result is zero
+// when a window resets before that or an account has no data.
+func depletion(accounts []credential, now time.Time) time.Time {
+	var soonest time.Time
+	for _, kind := range []plans.Kind{plans.FiveHour, plans.Daily, plans.Weekly, plans.Monthly} {
+		soonest = routing.Sooner(soonest, depletionOf(kind, accounts, now))
+	}
+	return soonest
+}
+
+func depletionOf(kind plans.Kind, accounts []credential, now time.Time) time.Time {
+	var remaining, rate float64
+	var reset time.Time
+	for _, c := range accounts {
+		list := c.readings(now)
+		i := slices.IndexFunc(list, func(r plans.Reading) bool { return r.Kind == kind && r.PercentUsed != nil })
+		if i < 0 {
+			return time.Time{} // This window does not limit the account.
+		}
+		elapsed := kind.Length() - list[i].ResetsAt.Sub(now)
+		if elapsed < minBurnTime {
+			return time.Time{}
+		}
+		remaining += 100 - *list[i].PercentUsed
+		rate += *list[i].PercentUsed / elapsed.Hours()
+		reset = routing.Sooner(reset, *list[i].ResetsAt)
+	}
+	if rate <= 0 {
+		return time.Time{}
+	}
+	hours := remaining / rate
+	if hours >= reset.Sub(now).Hours() {
+		return time.Time{}
+	}
+	return now.Add(time.Duration(hours * float64(time.Hour))).UTC().Truncate(time.Second)
+}
+
+// notifyAccounts evaluates the alert rules about pools and owned accounts.
+func (s *state) notifyAccounts(ws string, sp *space, now time.Time) {
+	if s.Monitor.Watches(ws, monitor.PoolCapacity) {
+		for _, p := range sp.Config.Pools {
+			if len(p.Members) == 0 {
+				continue
+			}
+			u := s.poolUsage(ws, p, now)
+			hours := math.Inf(1)
+			if u.DepletedAt != nil {
+				hours = max(0, u.DepletedAt.Sub(now).Hours())
+			}
+			s.Monitor.NotifyPool(ws, p.Name, 100*float64(u.Total-u.Available)/float64(u.Total), hours, now)
+		}
+	}
+	if !s.Monitor.Watches(ws, monitor.CredentialState, monitor.Renewal) {
+		return
+	}
+	for _, c := range sp.Credentials {
+		if c.Owner == "" {
+			continue
+		}
+		status, _ := s.accountStatus(ws, c, now)
+		s.Monitor.NotifyRejected(ws, c.Name, status == accountReconnect, now)
+		s.Monitor.NotifyDays(ws, monitor.CredentialState, c.Name, c.ExpiresAt, now)
+		if c.Plan != nil {
+			if _, renews, known := c.Plan.Billing(now); known {
+				s.Monitor.NotifyDays(ws, monitor.Renewal, c.Name, renews, now)
+			}
+		}
+	}
+}

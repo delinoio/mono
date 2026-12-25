@@ -321,6 +321,7 @@ test("the console reaches every v1 action with its required grant", () => {
     "action.describe",
     // Account pools have no console page yet.
     "account.connect",
+    "account.usage",
     "pool.set",
     "pool.delete",
     "pool.list",

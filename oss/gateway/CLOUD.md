@@ -87,7 +87,7 @@ To connect Claude Code, Codex or OpenCode 2, run `delino-gateway setup CLIENT --
 
 You can also manage the complete workspace document with `config.preview`, `config.apply`, `config.history` and `config.rollback`, as in the [configuration guide](OPERATIONS.md#workspace-configuration-and-migration). Each provider in the document must be Mock or use an approved origin with `RequiresKey`. Set `Health.ProbeInterval` to zero or at least one minute. `config.import` drops endpoints that are not approved and reports a warning.
 
-To use several of your own subscriptions through one alias, follow [Pools of your own accounts](OPERATIONS.md#pools-of-your-own-accounts) with `cloud rpc ACTION --workspace "$workspace"`. The hosted service accepts every service with a public base URL and does not accept `Ref`. Only your own virtual keys can use an owned account, also in a workspace with other people.
+To use several of your own subscriptions through one alias, follow [Pools of your own accounts](OPERATIONS.md#pools-of-your-own-accounts) with `cloud rpc ACTION --workspace "$workspace"`. The hosted service accepts every service with a public base URL and does not accept `Ref`. Only your own virtual keys can use an owned account, also in a workspace with other people. `account.usage` shows the [plan windows and the value of your use](OPERATIONS.md#plan-windows-and-usage).
 
 For alerts, call `monitor.configure` with rules that have no `Destination` and read them with `monitor.get` under `Alerts`. Webhooks and a public status page are unavailable. Use `status.get` for the health of your providers. See [alerts](OPERATIONS.md#alerts-and-delivery) for the rule fields.
 

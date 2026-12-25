@@ -138,7 +138,7 @@ func managedAction(action string) bool {
 	switch action {
 	case "action.describe", "identity.list", "team.create", "workspace.create", "service.create", "service.revoke",
 		"provider.set", "provider.list", "provider.delete", "credential.set", "credential.list", "credential.revoke",
-		"account.connect", "pool.set", "pool.list", "pool.delete",
+		"account.connect", "pool.set", "pool.list", "pool.delete", "account.usage",
 		"alias.set", "alias.list", "alias.delete", "policy.set", "policy.get", "config.get", "cache.invalidate",
 		// These replace or propose a whole document. The transaction checks every
 		// provider in it, including the document that a rollback restores.

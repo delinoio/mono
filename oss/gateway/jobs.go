@@ -44,6 +44,7 @@ func (g *gateway) workers(ctx context.Context) {
 	start("provider.probe", g.probe)
 	start("models.dev.sync", every(time.Minute, func(ctx context.Context) (bool, error) { return false, g.syncReference(ctx) }))
 	start("model.sync", every(10*time.Second, g.syncProviderModels))
+	start("plan.usage", every(10*time.Second, g.syncPlanUsage))
 	start("key.rotation", g.rotate)
 	start("alert.delivery", g.deliver)
 	if g.cloud != nil {
@@ -119,6 +120,8 @@ func (g *gateway) sweep(s *state, now time.Time) error {
 	s.pruneSchedules()
 	for ws, sp := range s.Spaces {
 		g.adoptModels(s, ws)
+		s.refreshEstimates(ws, sp, now)
+		s.notifyAccounts(ws, sp, now)
 		for _, a := range sp.Config.Aliases {
 			for _, r := range s.resolvedRoutes(ws, sp, a.Routes, now) {
 				m, ok := s.Catalog.Lookup(ws, r.Provider, r.Model)
