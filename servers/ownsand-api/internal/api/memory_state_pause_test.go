@@ -388,8 +388,73 @@ func TestPausedRevisionKeepsTheResumeReservation(t *testing.T) {
 	}
 }
 
+// A pause can run between two resumes that overlap. The RUNNING revision of the
+// first resume and its result are not the outcome of the second one, so the
+// paused sandbox stays in the allocation until the second resume ends.
+func TestPauseBetweenOverlappingResumesKeepsTheReservation(t *testing.T) {
+	t.Parallel()
+	for name, resumed := range map[string]bool{"the second resume succeeds": true, "the second resume fails": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newPauseFixture(t, true)
+			id := f.mustCreate(t, 4, 1024)
+			f.mustPause(t, id)
+			commands := make(chan *ownsandv1.AgentCommand, 2)
+			f.agent.SetOnCommand(onResume(func(_ *testenv.FakeAgent, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult {
+				commands <- cmd
+				return nil
+			}))
+			answer := func(cmd *ownsandv1.AgentCommand, res *ownsandv1.AgentCommandResult) {
+				res.CommandId = cmd.GetCommandId()
+				f.agent.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_CommandResult{CommandResult: res}})
+			}
+			firstDone, secondDone := make(chan error, 1), make(chan error, 1)
+			go func() { firstDone <- f.resume(t.Context(), id) }()
+			first := <-commands
+			go func() { secondDone <- f.resume(t.Context(), id) }()
+			second := <-commands
+
+			result := f.agent.DefaultAnswer(first)
+			f.agent.SendUpdate(f.agent.Sandbox(id))
+			waitState(t, f.org.OwnerClient, f.org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+			if got, want := f.reservation(t, id), first.GetCommandId()+","+second.GetCommandId(); got != want {
+				t.Fatalf("reservation after the running revision = %q, want %q", got, want)
+			}
+			f.requireAllocation(t, 4, 1024, 10)
+			answer(first, result)
+			if err := <-firstDone; err != nil {
+				t.Fatal(err)
+			}
+
+			f.mustPause(t, id)
+			if got := f.reservation(t, id); got != second.GetCommandId() {
+				t.Fatalf("reservation after the pause = %q, want the second resume %q", got, second.GetCommandId())
+			}
+			f.requireAllocation(t, 4, 1024, 11)
+			_, err := f.create(t.Context(), 1, 512)
+			requireConnectCode(t, err, connect.CodeUnavailable)
+
+			if resumed {
+				answer(second, f.agent.DefaultAnswer(second))
+				if err := <-secondDone; err != nil {
+					t.Fatal(err)
+				}
+				f.requireAllocation(t, 4, 1024, 10)
+			} else {
+				answer(second, &ownsandv1.AgentCommandResult{Error: &ownsandv1.ErrorDetail{Code: ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, Message: "device vCPU limit reached"}})
+				requireConnectCode(t, <-secondDone, connect.CodeResourceExhausted)
+				f.requireAllocation(t, 0, 0, 11)
+			}
+			if got := f.reservation(t, id); got != "" {
+				t.Fatalf("the settled resumes keep the reservation %q", got)
+			}
+		})
+	}
+}
+
 // A resume whose result is lost keeps its reservation. The report of the next
-// channel fences the command, and the answer settles the reservation.
+// channel fences the command, and the answer settles the reservation, also when
+// the report describes the resumed sandbox.
 func TestLostResumeResultIsFenced(t *testing.T) {
 	t.Parallel()
 	for name, resumed := range map[string]bool{"the agent resumed the sandbox": true, "the agent did not resume the sandbox": false} {
@@ -419,11 +484,6 @@ func TestLostResumeResultIsFenced(t *testing.T) {
 				return a.DefaultAnswer(cmd)
 			})
 			f.agent.Connect()
-			if resumed {
-				waitState(t, f.org.OwnerClient, f.org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
-				f.requireAllocation(t, 4, 1024, 10)
-				return
-			}
 			select {
 			case got := <-fence:
 				if got != command {
@@ -433,6 +493,11 @@ func TestLostResumeResultIsFenced(t *testing.T) {
 				t.Fatal("the unsettled resume was not fenced")
 			}
 			f.agent.Eventually("the released reservation", func() bool { return f.reservation(t, id) == "" })
+			if resumed {
+				waitState(t, f.org.OwnerClient, f.org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+				f.requireAllocation(t, 4, 1024, 10)
+				return
+			}
 			f.requireAllocation(t, 0, 0, 11)
 			if err := f.resume(t.Context(), id); err != nil {
 				t.Fatal(err)

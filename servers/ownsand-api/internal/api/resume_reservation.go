@@ -23,18 +23,18 @@ import (
 // commands without an outcome: while it holds one, the allocation queries count
 // the vCPUs and memory of the PAUSED sandbox. Concurrent resumes of one sandbox
 // share the reservation, and each command removes only its own ID, so their
-// outcomes can arrive in any order. These events end the reservation of every
+// outcomes can arrive in any order. These events end the reservation of one
 // command:
 //
-//   - a newer revision of the sandbox without a saved pause (applySandboxEntry),
-//     normally RUNNING. A newer revision that still describes a saved pause is
-//     not the outcome of a resume and keeps the reservation;
-//   - the end of the sandbox (endSandboxTx).
-//
-// These events end the reservation of one command:
-//
-//   - the result of the command (settleResumeReservation), also a late one;
+//   - the result of the command or the answer of its fence
+//     (settleResumeReservation), also a late one;
 //   - a command that was never queued (releaseResumeReservation).
+//
+// The end of the sandbox (endSandboxTx) ends the reservation of every command.
+// A newer revision that does not end the sandbox ends none, also not RUNNING: it
+// can be the outcome of another resume, and a pause can still run before the
+// commands that remain. The reservation has no effect while the sandbox has a
+// VM, because its state already counts the vCPUs and memory.
 //
 // A lost result leaves the reservation in place, because the agent can still
 // restore the sandbox. The next state report of the device then fences the
