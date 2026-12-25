@@ -1,0 +1,97 @@
+# Agente de dispositivo
+
+Esta página enumera los comandos, los ajustes, los archivos y los códigos de salida de `ownsand-agent`. Ejecuta los comandos como superusuario en Linux y macOS, y en una consola con privilegios de administrador en Windows.
+
+## Comandos
+
+| Comando                         | Finalidad                                                                                                        |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `ownsand-agent enroll`          | Añadir el dispositivo a una organización con un token de registro de un solo uso                                 |
+| `ownsand-agent run`             | Ejecutar el agente. El servicio usa este comando                                                                 |
+| `ownsand-agent status`          | Mostrar el registro, la conexión, las comprobaciones, los entornos aislados, las instantáneas y la actualización |
+| `ownsand-agent image build`     | Crear la imagen base de macOS o Windows                                                                          |
+| `ownsand-agent reset --yes`     | Eliminar todos los datos locales y la clave del dispositivo                                                      |
+| `ownsand-agent service print`   | Mostrar la definición del servicio sin cambiar nada                                                              |
+| `ownsand-agent service install` | Instalar la definición del servicio                                                                              |
+| `ownsand-agent service migrate` | Solo en Windows: adaptar un servicio de una versión anterior del agente al formato actual                        |
+| `ownsand-agent version`         | Mostrar la versión                                                                                               |
+
+Todos los comandos aceptan `--state-dir <directory>` y `--no-color`. La variable `NO_COLOR` también desactiva el color.
+
+### enroll
+
+| Opción         | Valor predeterminado                  | Significado                       |
+| -------------- | ------------------------------------- | --------------------------------- |
+| `--token-file` | Leer una línea de la entrada estándar | Archivo que contiene el token     |
+| `--name`       | Nombre de host del equipo             | Nombre del dispositivo en OwnSand |
+| `--api-url`    | `https://ownsand-relay.api.delino.io` | Dirección del plano de control    |
+
+No puedes pasar el token como argumento, porque otros usuarios locales pueden leer los argumentos de un proceso. Si la conexión de red falla durante el registro, vuelve a ejecutar el comando con el mismo token. Cada token permite añadir un solo dispositivo.
+
+No puedes cambiar el nombre de un dispositivo después de registrarlo.
+
+### image build
+
+Las opciones se indican en [Dispositivos macOS](/es/guide/ownsand/macos-devices#macos-base-image) y [Dispositivos Windows](/es/guide/ownsand/windows-devices#windows-base-image).
+
+### status
+
+`status` lee archivos locales, por lo que también funciona cuando el servicio no está en ejecución. La línea `Connection` muestra la fecha y la hora de los datos que presenta. En un dispositivo Linux, la salida tiene este aspecto:
+
+```text
+Enrollment: enrolled (device <device-id>, organization <organization-id>)
+Control plane: https://ownsand-relay.api.delino.io
+Connection: connected (status of 2026-01-15 09:30:12)
+Agent: 0.1.3, runtime firecracker
+Update: AGENT_UPDATE_STATE_UP_TO_DATE
+Capabilities: guest OSes GUEST_OS_LINUX; base images BASE_IMAGE_LINUX (report of 2026-01-15 09:30:10)
+  kvm-access: passed (/dev/kvm is readable and writable)
+  firecracker-binary: passed (Firecracker v1.17.0)
+  linux-base-image: passed (kernel and root file system are present)
+  outbound-network: passed (CAP_NET_ADMIN, ip and nft for tap devices and nftables)
+Sandboxes: 2 records
+Snapshots: 1
+```
+
+En [Solución de problemas](/es/guide/ownsand/troubleshooting#device-checks) se explica cada comprobación.
+
+## Variables de entorno {#environment-variables}
+
+Define las variables al ejecutar `service install`. El comando copia en la definición del servicio las variables que tienen un valor asignado. Si posteriormente cambias algún valor, vuelve a ejecutar `service install` y reinicia el servicio. En Windows, si el servicio ya está instalado, no se puede volver a ejecutar `service install`, por lo que primero debes eliminar el servicio.
+
+| Variable                             | Valor predeterminado                                                   | Significado                                                               |
+| ------------------------------------ | ---------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `OWNSAND_AGENT_STATE_DIR`            | Consulta [Archivos](#files)                                            | Directorio para todos los datos del agente                                |
+| `OWNSAND_AGENT_LOG_LEVEL`            | `info`                                                                 | `debug`, `info`, `warn` o `error`                                         |
+| `OWNSAND_AGENT_FIRECRACKER_BINARY`   | `firecracker` en `PATH`                                                | Ejecutable de Firecracker (Linux)                                         |
+| `OWNSAND_AGENT_LINUX_KERNEL`         | `images/linux/vmlinux` en el directorio de estado                      | Núcleo de la imagen de Linux                                              |
+| `OWNSAND_AGENT_LINUX_ROOTFS`         | `images/linux/rootfs.ext4` en el directorio de estado                  | Sistema de archivos raíz de la imagen de Linux                            |
+| `OWNSAND_AGENT_API_URL`              | La dirección utilizada durante el registro                             | Dirección del plano de control                                            |
+| `OWNSAND_AGENT_RUNTIME`              | `firecracker` en Linux, `virtualization` en macOS, `hyperv` en Windows | Programa que ejecuta las máquinas virtuales                               |
+| `OWNSAND_AGENT_RELEASE_MANIFEST_URL` | `https://releases.delino.io/ownsand-agent/manifest.json`               | Lista de versiones para las actualizaciones                               |
+| `OWNSAND_AGENT_RELEASE_PUBLIC_KEYS`  | Ninguna                                                                | Claves públicas adicionales para las actualizaciones, separadas por comas |
+
+No es necesario cambiar las últimas cuatro variables. El valor `process` de `OWNSAND_AGENT_RUNTIME` está destinado a las pruebas del propio OwnSand.
+
+**Advertencia:** Nunca uses el entorno de ejecución `process` en un dispositivo real. Ejecuta los comandos directamente en el host, sin aislamiento.
+
+## Archivos {#files}
+
+| Contenido           | Linux                                       | macOS                                                  | Windows                             |
+| ------------------- | ------------------------------------------- | ------------------------------------------------------ | ----------------------------------- |
+| Datos del agente    | `/var/lib/ownsand-agent`                    | `/Library/Application Support/ownsand-agent`           | `C:\ProgramData\ownsand-agent`      |
+| Registro del agente | Registro de systemd                         | `/Library/Logs/ownsand-agent.log`                      | `agent.log` en los datos del agente |
+| Servicio            | `/etc/systemd/system/ownsand-agent.service` | `/Library/LaunchDaemons/io.delino.ownsand-agent.plist` | Servicio `ownsand-agent`            |
+
+Los datos del agente contienen la clave del dispositivo, los discos de los entornos aislados, las instantáneas y las imágenes base. Solo el superusuario o, en Windows, `SYSTEM` y los administradores pueden leerlos. No hagas una copia de seguridad de `identity.json` para restaurarla en otro equipo: dos equipos no pueden usar la misma identidad de dispositivo.
+
+El registro está en formato JSON. No contiene comandos, salidas de comandos, contenidos de archivos ni credenciales.
+
+## Códigos de salida
+
+| Código | Significado                                                                   |
+| ------ | ----------------------------------------------------------------------------- |
+| `0`    | Operación completada correctamente                                            |
+| `1`    | Error                                                                         |
+| `2`    | Comando, opción o ajuste incorrectos                                          |
+| `3`    | El dispositivo no está registrado. El servicio no se reinicia con este código |

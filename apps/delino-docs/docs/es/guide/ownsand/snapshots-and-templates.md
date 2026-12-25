@@ -1,0 +1,118 @@
+# Instantáneas y plantillas
+
+Una instantánea guarda el disco de un sandbox. Una plantilla asigna un nombre a una instantánea. Puedes crear muchos sandboxes a partir de una sola instantánea o plantilla, y cada uno recibe su propia copia del disco.
+
+Úsalas para instalar herramientas una sola vez e iniciar los siguientes sandboxes con esas herramientas.
+
+## Preparar una plantilla {#prepare}
+
+Para este ejemplo necesitas una [imagen de Linux con un gestor de paquetes](/es/guide/ownsand/larger-linux-image).
+
+1. Crea un sandbox e instala tus herramientas:
+
+   ```sh
+   ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 --idle-ttl 1h --max-ttl 4h
+   ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get install -y nodejs npm'
+   ```
+
+2. Elimina las credenciales y los datos a los que no deban tener acceso los futuros usuarios. Una instantánea contiene todos los archivos del disco.
+3. Crea la instantánea:
+
+   ```sh
+   ownsand snapshot create <sandbox-id>
+   ```
+
+   La salida incluye un `snapshot_id` y el estado `SNAPSHOT_STATE_CREATING`.
+
+4. Espera a que la instantánea esté lista. Vuelve a ejecutar este comando hasta que el estado sea `SNAPSHOT_STATE_READY`:
+
+   ```sh
+   ownsand snapshot get <snapshot-id>
+   ```
+
+5. Crea la plantilla:
+
+   ```sh
+   ownsand template create --snapshot <snapshot-id> --name node-tools
+   ```
+
+6. Crea sandboxes a partir de la plantilla. El disco debe tener al menos el mismo tamaño que el disco de la instantánea.
+
+   ```sh
+   ownsand sandbox create --template <template-id> --vcpu 2 --memory 4096 --disk 20 --idle-ttl 1h --max-ttl 8h
+   ```
+
+Después puedes eliminar el primer sandbox. La instantánea se conserva.
+
+En la consola, abre el sandbox y selecciona **Crear instantánea**. Luego abre **Instantáneas**. Cada instantánea lista ofrece las acciones **Exportar**, **Crear plantilla** y **Eliminar**. La plantilla aparece en la lista **Plantillas** y está disponible como origen en el formulario **Crear un sandbox**.
+
+## Qué contiene una instantánea {#contents}
+
+- Una instantánea contiene el disco completo. Los programas no siguen en ejecución en un nuevo sandbox creado a partir de ella: el sandbox arranca desde el disco como cuando enciendes un ordenador.
+- En un sandbox de Linux, `/tmp`, `/run` y `/dev/shm` se almacenan en la memoria, por lo que sus archivos no están disponibles al volver a arrancar.
+- Un sandbox en ejecución se pausa brevemente mientras el dispositivo copia el disco y luego reanuda su actividad. Pueden faltar archivos que un programa aún no haya escrito en el disco. En el caso de las bases de datos, detén primero el programa.
+- Puedes crear una instantánea de un sandbox en ejecución o en pausa.
+
+### Estado de la memoria
+
+En el caso de un sandbox con el modo de red `none` en un dispositivo Linux o un Mac, la instantánea también puede incluir la memoria. En ese caso, el nuevo sandbox reanuda la ejecución de los programas. Deben cumplirse todas estas condiciones:
+
+- El nuevo sandbox se ejecuta en el dispositivo que creó la instantánea.
+- Tiene el mismo número de vCPU, la misma cantidad de memoria y el mismo tamaño de disco que la instantánea, y usa el modo de red `none`.
+- El hipervisor del dispositivo puede leer la memoria guardada.
+
+Si no se cumple alguna de estas condiciones, OwnSand arranca desde el disco de la forma habitual. El campo `restore_path` del sandbox indica qué ocurrió: `SANDBOX_RESTORE_PATH_MEMORY_STATE` o `SANDBOX_RESTORE_PATH_DISK_COLD_BOOT`.
+
+**Advertencia:** La memoria puede contener contraseñas y claves de los programas que se ejecutaron. Trata una instantánea de este tipo como un secreto.
+
+## Instantáneas locales y exportadas {#export}
+
+Una instantánea nueva permanece en el dispositivo que la creó. Solo este dispositivo puede crear sandboxes a partir de ella. Si la necesitas en otros dispositivos, expórtala. OwnSand guardará una copia en el almacenamiento en la nube de Delino.
+
+1. En la consola, abre **Instantáneas** y selecciona **Exportar**. En la CLI:
+
+   ```sh
+   ownsand snapshot export <snapshot-id>
+   ```
+
+2. Espera a que la consola muestre **Exportada**. En la CLI, el valor de `export_state` es `SNAPSHOT_EXPORT_STATE_EXPORTED`.
+3. Crea un sandbox a partir de la instantánea o de su plantilla. Si el dispositivo seleccionado no tiene una copia, primero descarga la instantánea. El sandbox permanece en el estado de creación durante la descarga. La descarga debe finalizar en un plazo de 2 horas y antes de que venza el TTL máximo del sandbox, si lo tiene.
+
+| Estado de exportación      | Significado                                                                                           |
+| -------------------------- | ----------------------------------------------------------------------------------------------------- |
+| **Solo en su dispositivo** | La instantánea es local                                                                               |
+| **Exportando**             | El dispositivo está subiendo la instantánea                                                           |
+| **Exportada**              | La copia está completa                                                                                |
+| **Error de exportación**   | La subida se interrumpió, por ejemplo, porque el dispositivo estaba desconectado. Vuelve a exportarla |
+
+Antes de exportar, ten en cuenta lo siguiente:
+
+- Una instantánea exportada solo se puede ejecutar en dispositivos con el mismo sistema operativo y la misma arquitectura que el dispositivo original. Una instantánea de macOS también necesita un Mac compatible con su modelo de hardware.
+- El tamaño de la exportación corresponde al tamaño total del disco, no solo a la parte utilizada. Una instantánea de un sandbox con un disco de 20 GiB ocupa al menos 20 GiB. Pagas por el [almacenamiento](/es/guide/accounts-billing/prices) hasta que elimines la instantánea. Para las plantillas que vayas a exportar, usa un disco pequeño.
+- El dispositivo necesita espacio libre en el disco para guardar una copia temporal durante la exportación o la descarga.
+- Una instantánea exportada se conserva cuando se elimina su dispositivo. Una instantánea local se pierde al eliminar su dispositivo.
+
+No puedes eliminar solo la copia exportada. Elimina la instantánea.
+
+## Eliminar instantáneas y plantillas {#delete}
+
+```sh
+ownsand template delete <template-id>
+ownsand snapshot delete <snapshot-id>
+```
+
+- No puedes eliminar una instantánea mientras una plantilla la esté usando. Elimina primero la plantilla.
+- Al eliminar una plantilla, se conserva su instantánea.
+- Los sandboxes que creaste a partir de la instantánea siguen en ejecución.
+- Si un dispositivo que tiene una copia está desconectado, eliminará la copia cuando vuelva a conectarse.
+
+OwnSand no elimina automáticamente las instantáneas antiguas. Ocupan espacio en el disco del dispositivo, pero no cuentan para su límite de disco.
+
+## Actualizar una plantilla
+
+No puedes modificar una plantilla ni cambiarle el nombre. Crea un sandbox a partir de ella, modifica el sandbox y crea una nueva instantánea y una nueva plantilla. El nombre de una plantilla es único en la organización y tiene una longitud máxima de 100 bytes, así que usa un nombre nuevo, como `node-tools-2`. Los programas que usan el ID de la plantilla deben recibir el nuevo ID.
+
+## Próximos pasos
+
+- [Sandboxes](/es/guide/ownsand/sandboxes): todas las opciones de creación.
+- [SandRun](/es/guide/sandrun): usa una plantilla para los ejecutores.

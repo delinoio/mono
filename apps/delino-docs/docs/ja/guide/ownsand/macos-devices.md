@@ -1,0 +1,124 @@
+# macOS デバイス
+
+Mac では、Apple の Virtualization フレームワークを使用して、Linux サンドボックスと macOS サンドボックスを実行します。
+
+## 要件
+
+| 項目           | 要件                                                                                                      |
+| -------------- | --------------------------------------------------------------------------------------------------------- |
+| Mac            | Apple シリコン搭載モデル。Intel Mac 用のエージェントはありません                                          |
+| ホストシステム | macOS 15 以降                                                                                             |
+| 権限           | 管理者アカウント。サービスは root として実行されます                                                      |
+| ディスク       | ベースイメージとすべてのサンドボックスのディスクを保存できる空き容量                                      |
+| ネットワーク   | [ファイアウォールの表](/ja/guide/ownsand/networking#firewall)に記載されているホストへのアウトバウンド接続 |
+
+Firecracker などのハイパーバイザーは必要ありません。
+
+## エージェントのインストール
+
+1. 組織を作成し、請求先アカウントをリンクします。手順は[クイックスタート](/ja/guide/ownsand/quickstart#create-an-organization)を参照してください。
+2. 最新の[デバイスエージェントのリリース](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)から `ownsand-agent-darwin-arm64` と `SHA256SUMS` をダウンロードします。
+3. ファイルを検証してインストールします。
+
+   ```sh
+   grep ' ownsand-agent-darwin-arm64$' SHA256SUMS | shasum -a 256 -c
+   sudo mkdir -p /usr/local/bin
+   sudo install -m 0755 ownsand-agent-darwin-arm64 /usr/local/bin/ownsand-agent
+   ```
+
+   最初のコマンドで `ownsand-agent-darwin-arm64: OK` と表示されます。ファイルは Developer ID で署名され、公証も受けています。署名には仮想マシンを起動するための権限が含まれているため、再署名しないでください。
+
+4. コンソールで **登録トークン** を開き、**トークンを作成** を選択します。次に、以下のコマンドで Mac の登録を開始し、トークンを貼り付けて Enter キーを押します。
+
+   ```sh
+   sudo ownsand-agent enroll
+   ```
+
+5. 以降のセクションの手順に従って、ベースイメージを少なくとも 1 つインストールします。
+6. サービスをインストールして起動します。
+
+   ```sh
+   sudo ownsand-agent service install
+   sudo launchctl bootstrap system /Library/LaunchDaemons/io.delino.ownsand-agent.plist
+   ```
+
+7. `sudo ownsand-agent status` でデバイスの状態を確認します。接続状態は `connected` と表示されます。
+8. コンソールで **デバイス** を開き、Mac を選択して上限を設定します。
+
+## Linux ベースイメージの追加
+
+1. この Mac または別のコンピューターで `arm64` イメージをビルドします。ビルドには Git、Go 1.26 以降、Docker が必要です。
+
+   ```sh
+   git clone https://github.com/delinoio/mono.git
+   cd mono
+   cmds/ownsand-agent/images/linux/build-image.sh arm64 "$HOME/ownsand-image"
+   ```
+
+2. イメージを状態ディレクトリにコピーします。
+
+   ```sh
+   sudo install -d -m 0700 "/Library/Application Support/ownsand-agent/images/linux"
+   sudo install -m 0600 "$HOME/ownsand-image/vmlinux" "$HOME/ownsand-image/rootfs.ext4" "/Library/Application Support/ownsand-agent/images/linux/"
+   ```
+
+フル構成の Linux ディストリビューションを使用するには、[大容量の Linux イメージ](/ja/guide/ownsand/larger-linux-image)を作成します。
+
+## macOS ベースイメージの追加 {#macos-base-image}
+
+エージェントは新しいディスクイメージに macOS をインストールします。復元イメージを指定しない限り、この Mac が対応する最新バージョンの macOS を Apple からダウンロードします。macOS のライセンス条項を遵守する責任は、お客様の組織にあります。
+
+1. 使用中のエージェントのバージョンに対応するソースコードからゲストヘルパーをビルドします。エージェントがゲストヘルパーをイメージにインストールします。この手順には Git と Go 1.26 以降が必要です。
+
+   ```sh
+   git clone --depth 1 --branch "ownsand-agent@$(ownsand-agent version)" https://github.com/delinoio/mono.git ownsand-source
+   cd ownsand-source
+   go build -o ../ownsand-guest ./cmds/ownsand-guest
+   cd ..
+   ```
+
+2. イメージをビルドします。
+
+   ```sh
+   sudo ownsand-agent image build --guest-binary ./ownsand-guest
+   ```
+
+ビルドの進捗は JSON Lines 形式で出力されます。完了すると `Built the GUEST_OS_MACOS base image` と表示されます。実行中のエージェントが新しいイメージを OwnSand に報告します。エージェントを再起動する必要はありません。
+
+| フラグ           | デフォルト                                                                      | 説明                                |
+| ---------------- | ------------------------------------------------------------------------------- | ----------------------------------- |
+| `--os`           | Mac では `macos`                                                                | ゲスト OS                           |
+| `--ipsw`         | 対応する最新バージョンを Apple からダウンロード                                 | 復元イメージファイル                |
+| `--guest-binary` | エージェントと同じディレクトリで `ownsand-guest` を検索し、次に `PATH` 内を検索 | `arm64` 版 macOS 用のゲストヘルパー |
+| `--disk-gib`     | `64`                                                                            | イメージのディスクサイズ            |
+| `--cpus`         | `4`                                                                             | ビルド用仮想マシンの vCPU 数        |
+| `--memory-mib`   | `8192`（ただしホストのメモリの半分が上限）                                      | ビルド用仮想マシンのメモリ容量      |
+
+イメージのディスクサイズが macOS サンドボックスの最小ディスクサイズになります。デフォルト設定の場合、macOS サンドボックスの作成時に 64 GiB 以上のディスクを割り当ててください。復元イメージによっては、最小 vCPU 数と最小メモリ容量の要件もあります。
+
+macOS サンドボックスではコマンドが root として実行され、ログイン用のユーザーアカウントはありません。ビルド時にスリープ、Spotlight のインデックス作成、macOS アップデートの自動確認が無効になります。ゲスト内で macOS をアップデートすることはできません。新しいバージョンを使用するには、イメージを再ビルドしてください。
+
+## サービス {#service}
+
+| 操作                     | コマンド                                                                               |
+| ------------------------ | -------------------------------------------------------------------------------------- |
+| 起動                     | `sudo launchctl bootstrap system /Library/LaunchDaemons/io.delino.ownsand-agent.plist` |
+| 停止                     | `sudo launchctl bootout system/io.delino.ownsand-agent`                                |
+| 再起動                   | `sudo launchctl kickstart -k system/io.delino.ownsand-agent`                           |
+| ログの確認               | `sudo tail -f /Library/Logs/ownsand-agent.log`                                         |
+| エージェントの状態の確認 | `sudo ownsand-agent status`                                                            |
+
+サービスは Mac の起動時に、ユーザーがログインする前に開始されます。Mac がスリープしないように設定してください。スリープ中の Mac はオフラインになります。
+
+**警告:** サービスを停止または再起動すると、その Mac 上のすべてのサンドボックスが終了します。計画的な作業を行う前に、[デバイスをドレイン](/ja/guide/ownsand/manage-devices#drain)してください。
+
+## 制限事項
+
+- 1 台の Mac に同時に存在できる macOS サンドボックスは最大 2 つです。一時停止中のサンドボックスもこの数に含まれます。Linux サンドボックスは含まれません。
+- エージェントは独自のネットワークプログラムを使用して、サンドボックスをネットワークに接続します。Mac 上にインターフェイスやファイアウォールルールを作成することはありません。
+- macOS スナップショットは、そのスナップショットのハードウェアモデルに対応する Mac でのみ実行できます。
+
+## 次のステップ
+
+- [デバイスの管理](/ja/guide/ownsand/manage-devices): 上限の設定、更新、削除。
+- [スナップショットとテンプレート](/ja/guide/ownsand/snapshots-and-templates): セットアップ済みの macOS ディスクの保存。

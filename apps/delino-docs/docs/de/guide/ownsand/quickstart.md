@@ -1,0 +1,157 @@
+# Schnellstart
+
+In dieser Anleitung fügen Sie ein Linux-Gerät hinzu, erstellen darauf eine Sandbox und führen einen Befehl aus. Für ein anderes Betriebssystem führen Sie hier die Schritte 1 und 2 aus und folgen dann der Anleitung für [macOS-Geräte](/de/guide/ownsand/macos-devices) oder [Windows-Geräte](/de/guide/ownsand/windows-devices).
+
+## Bevor Sie beginnen
+
+Sie benötigen:
+
+- Einen Linux-Rechner mit einem `amd64`- oder `arm64`-Prozessor, `systemd`, Root-Zugriff und Hardwarevirtualisierung. Eine virtuelle Maschine in der Cloud eignet sich nur, wenn sie verschachtelte Virtualisierung unterstützt.
+- Git, Docker und Go 1.26 oder höher zum Erstellen des Basis-Images. Sie können das Image auf einem anderen Computer erstellen und kopieren.
+- Ein Delino-Konto. Sie erstellen es bei der Anmeldung.
+
+Stellen Sie sicher, dass der Rechner Zugriff auf KVM bietet:
+
+```sh
+test -r /dev/kvm && test -w /dev/kvm && echo "KVM is available"
+```
+
+Führen Sie die Prüfung als Root aus. Wenn keine Ausgabe erscheint, aktivieren Sie die Virtualisierung in der Firmware des Rechners oder in den Einstellungen seines Hypervisors.
+
+## 1. Organisation erstellen {#create-an-organization}
+
+1. Melden Sie sich bei der [OwnSand-Konsole](https://ownsand.delino.io) an.
+2. Wählen Sie **Organisation erstellen**, geben Sie einen Namen ein und wählen Sie **Erstellen**. Sie werden Eigentümer der Organisation.
+3. Öffnen Sie **Einstellungen** und kopieren Sie die **Organisations-ID**. Sie benötigen sie später.
+
+## 2. Abrechnungskonto verknüpfen {#link-billing}
+
+Eine neue Organisation ist gesperrt, bis sie mit einem Abrechnungskonto verknüpft ist. Solange sie gesperrt ist, können Sie keine Registrierungstoken oder Sandboxes erstellen.
+
+1. Richten Sie ein [Abrechnungskonto](/de/guide/accounts-billing) mit einem aktiven Abonnement und Guthaben ein.
+2. Öffnen Sie in der OwnSand-Konsole **Einstellungen** und dann **Abrechnung und Nutzung**.
+3. Wählen Sie **Abrechnungskonto verknüpfen**, wählen Sie das Konto aus und klicken Sie auf **Verknüpfen**.
+
+Der Hinweis auf die Sperre oben in der Konsole verschwindet.
+
+## 3. Geräte-Agent installieren {#install-the-agent}
+
+Führen Sie diese Schritte auf dem Linux-Rechner aus.
+
+1. Installieren Sie `ip` und `nft`. Bei den meisten Distributionen sind sie in den Paketen `iproute2` (oder `iproute`) und `nftables` enthalten.
+2. Installieren Sie [Firecracker](https://github.com/firecracker-microvm/firecracker/releases/tag/v1.17.0) `v1.17.0`. Ersetzen Sie bei einem `arm64`-Rechner `x86_64` durch `aarch64`.
+
+   ```sh
+   curl -fLO https://github.com/firecracker-microvm/firecracker/releases/download/v1.17.0/firecracker-v1.17.0-x86_64.tgz
+   tar -xzf firecracker-v1.17.0-x86_64.tgz
+   sudo install -m 0755 release-v1.17.0-x86_64/firecracker-v1.17.0-x86_64 /usr/local/bin/firecracker
+   ```
+
+3. Laden Sie `ownsand-agent-linux-amd64` oder `ownsand-agent-linux-arm64` sowie `SHA256SUMS` aus dem neuesten [Release des Geräte-Agents](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true) herunter.
+4. Überprüfen Sie die Datei und installieren Sie sie:
+
+   ```sh
+   sha256sum --check --ignore-missing SHA256SUMS
+   sudo install -m 0755 ownsand-agent-linux-amd64 /usr/local/bin/ownsand-agent
+   ```
+
+   Der erste Befehl gibt `ownsand-agent-linux-amd64: OK` aus.
+
+## 4. Basis-Image erstellen {#build-the-base-image}
+
+Beim Erstellen des Images wird ein Linux-Kernel heruntergeladen und kompiliert. Auf einem leistungsschwachen Rechner kann das lange dauern.
+
+```sh
+git clone https://github.com/delinoio/mono.git
+cd mono
+cmds/ownsand-agent/images/linux/build-image.sh amd64 "$HOME/ownsand-image"
+```
+
+Verwenden Sie für ein `arm64`-Gerät `arm64` als erstes Argument. Die letzte Zeile der Ausgabe beginnt mit `wrote` und nennt die Dateien `vmlinux`, `vmlinux.config` und `rootfs.ext4`.
+
+Dieses Image ist klein. Es enthält eine Shell und die grundlegenden Befehle von BusyBox, aber keinen Paketmanager. Für diese Anleitung reicht es aus. Erstellen Sie für den praktischen Einsatz ein [größeres Linux-Image](/de/guide/ownsand/larger-linux-image).
+
+## 5. Gerät registrieren {#enroll-the-device}
+
+1. Öffnen Sie in der Konsole **Registrierungstoken** und wählen Sie **Token erstellen**. Legen Sie fest, wann der Token abläuft, wählen Sie erneut **Token erstellen** und kopieren Sie den Token. Die Konsole zeigt ihn nur einmal an.
+2. Starten Sie die Registrierung auf dem Gerät:
+
+   ```sh
+   sudo ownsand-agent enroll
+   ```
+
+3. Fügen Sie den Token ein und drücken Sie die Eingabetaste. Der Befehl gibt `Enrolled device <device-id> in organization <organization-id>` aus.
+4. Installieren Sie das Basis-Image und den Dienst:
+
+   ```sh
+   sudo install -d -m 0700 /var/lib/ownsand-agent/images/linux
+   sudo install -m 0600 "$HOME/ownsand-image/vmlinux" "$HOME/ownsand-image/rootfs.ext4" /var/lib/ownsand-agent/images/linux/
+   sudo ownsand-agent service install
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now ownsand-agent
+   ```
+
+5. Überprüfen Sie das Gerät:
+
+   ```sh
+   sudo ownsand-agent status
+   ```
+
+   Der Verbindungsstatus lautet `connected`, unter `base images` steht `BASE_IMAGE_LINUX` und jede Prüfung hat den Status `passed`. Falls eine Prüfung fehlschlägt, lesen Sie den Abschnitt zur [Fehlerbehebung](/de/guide/ownsand/troubleshooting#device-checks).
+
+## 6. Gerätelimits festlegen {#set-the-limits}
+
+In der Geräteliste wird für ein neues Gerät **Limits erforderlich** angezeigt. Es führt noch keine Sandboxes aus.
+
+1. Öffnen Sie in der Konsole **Geräte** und wählen Sie das Gerät aus.
+2. Geben Sie unter **Limits** die Anzahl der vCPUs, den Arbeitsspeicher in MiB und den Speicherplatz in GiB an, die alle Sandboxes zusammen nutzen dürfen. Reservieren Sie einen Teil der Kapazität für das Betriebssystem des Geräts.
+3. Wählen Sie **Limits speichern**.
+
+## 7. Befehl in einer Sandbox ausführen {#run-a-command}
+
+Führen Sie diese Schritte auf Ihrem eigenen Computer aus. Die Befehle verwenden `bash`.
+
+1. Laden Sie die [OwnSand-CLI](https://github.com/delinoio/mono/releases?q=ownsand-cli&expanded=true) für Ihr System herunter und legen Sie sie unter dem Namen `ownsand` in einem Verzeichnis ab, das in Ihrer Umgebungsvariablen `PATH` aufgeführt ist. Die einzelnen Schritte finden Sie auf der Seite zum [Befehlszeilentool](/de/guide/ownsand/cli#install).
+2. Öffnen Sie in der Konsole **API-Schlüssel**, wählen Sie **API-Schlüssel erstellen**, geben Sie einen Namen ein und wählen Sie **Schlüssel erstellen**. Kopieren Sie den Schlüssel. Die Konsole zeigt ihn nur einmal an.
+3. Übergeben Sie der CLI den Schlüssel und die Organisation:
+
+   ```bash
+   read -rs -p 'API key: ' OWNSAND_API_KEY
+   export OWNSAND_API_KEY
+   export OWNSAND_ORG=<organization-id>
+   ```
+
+4. Erstellen Sie eine Sandbox. Der Arbeitsspeicher wird in MiB und der Speicherplatz in GiB angegeben.
+
+   ```sh
+   ownsand sandbox create --image linux --vcpu 1 --memory 512 --disk 2 --idle-ttl 30m --max-ttl 2h
+   ```
+
+   Der Befehl wartet, bis die Sandbox bereit ist. Die Ausgabe enthält eine Zeile mit `sandbox_id` und die Zeile `state: SANDBOX_STATE_RUNNING`.
+
+5. Führen Sie einen Befehl aus:
+
+   ```sh
+   ownsand sandbox exec <sandbox-id> -- uname -a
+   ```
+
+6. Kopieren Sie eine Datei in die Sandbox und lesen Sie sie wieder aus:
+
+   ```sh
+   echo 'hello from my computer' | ownsand file write <sandbox-id> /root/hello.txt
+   ownsand file read <sandbox-id> /root/hello.txt
+   ```
+
+7. Löschen Sie die Sandbox:
+
+   ```sh
+   ownsand sandbox delete <sandbox-id>
+   ```
+
+   Der Status lautet `SANDBOX_STATE_DELETED`.
+
+## Nächste Schritte
+
+- [Größere Linux-Images](/de/guide/ownsand/larger-linux-image): Sandboxes mit einem Paketmanager und Ihren Tools.
+- [Sandboxes](/de/guide/ownsand/sandboxes): alle Optionen zum Erstellen und alle Zeitlimits.
+- [Organisationen und Zugriff](/de/guide/ownsand/organizations): Laden Sie Ihr Team ein.
