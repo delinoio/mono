@@ -64,6 +64,7 @@ function run(
     "validate-changesets.sh",
     "deploy-plan.mjs",
     "entitlements-plist.mjs",
+    "native-version.mjs",
     "workspace-packages.mjs",
     "workspace-node.mjs",
   ]) {

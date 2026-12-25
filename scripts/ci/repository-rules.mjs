@@ -21,6 +21,10 @@ import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readFileSync, readlinkSync } from "node:fs";
 import { join, normalize, posix, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
+import {
+  check as checkNativeVersionFiles,
+  NativeVersionError,
+} from "./native-version.mjs";
 import { commentLines } from "./source-comments.mjs";
 import { isWorkspaceCli } from "./workspace-node.mjs";
 
@@ -39,6 +43,7 @@ export const RuleKind = Object.freeze({
   ComponentName: "component-name",
   WorkspacePackageName: "workspace-package-name",
   E2eVersion: "e2e-version",
+  NativeVersion: "native-version",
   MarkdownLink: "markdown-link",
   IssueReference: "issue-reference",
   SkillInvocationPolicy: "skill-invocation-policy",
@@ -1016,6 +1021,21 @@ export function checkE2eVersions(repo) {
   });
 }
 
+// The release workflow copies the `package.json` version of a native app to its
+// Cargo and Tauri files, and the stores derive their build numbers from it.
+export function checkNativeVersions(repo) {
+  if (!repo.files.some((path) => path.endsWith("/src-tauri/tauri.conf.json"))) {
+    return [];
+  }
+  try {
+    checkNativeVersionFiles(repo.root);
+    return [];
+  } catch (error) {
+    if (!(error instanceof NativeVersionError)) throw error;
+    return [problem(RuleKind.NativeVersion, "apps", error.message)];
+  }
+}
+
 export function checkIssueReferences(repo) {
   const problems = [];
   for (const path of ownedAgentText(repo)) {
@@ -1473,6 +1493,7 @@ export const Rules = Object.freeze([
   checkComponentRegistration,
   checkWorkspacePackageNames,
   checkE2eVersions,
+  checkNativeVersions,
   checkMarkdownLinks,
   checkIssueReferences,
   checkSkillInvocationPolicy,

@@ -66,6 +66,7 @@ const changesetInputs = new Set([
   "scripts/ci/validate-changesets.sh",
   "scripts/ci/deploy-plan.mjs",
   "scripts/ci/entitlements-plist.mjs",
+  "scripts/ci/native-version.mjs",
   "scripts/ci/workspace-node.mjs",
   "scripts/ci/workspace-packages.mjs",
 ]);

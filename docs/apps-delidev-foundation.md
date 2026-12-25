@@ -153,7 +153,7 @@ CI runs the Rust checks in the `rust-fmt`, `rust-clippy` and `rust-test` jobs of
 
 ## Release and Distribution
 
-This section records the decisions for the first release. Nothing in it is implemented yet. The [deployment workflow](repository-workflow-contract.md#delidev-releases) owns the shared release steps.
+This section records the decisions for the first release. The version step is implemented. The other parts are not implemented yet. The [deployment workflow](repository-workflow-contract.md#delidev-releases) owns the shared release steps.
 
 ### Channels
 
@@ -173,7 +173,7 @@ This section records the decisions for the first release. Nothing in it is imple
 ### Versions and workflow
 
 - A changeset for `@apps/delidev` selects the app, and `.github/workflows/deploy.yml` builds and releases it together with the other packages. DeliDev has no separate release workflow.
-- One version applies to every target. Before `@apps/delidev` leaves the `ignore` list of Changesets, the version step must update `apps/delidev/package.json`, `apps/delidev/src-tauri/Cargo.toml`, the root `Cargo.lock` and `apps/delidev/src-tauri/tauri.conf.json` together.
+- One version applies to every target. The [native version step](repository-workflow-contract.md#native-app-versions) updates `apps/delidev/package.json`, `apps/delidev/src-tauri/Cargo.toml`, the root `Cargo.lock` and `apps/delidev/src-tauri/tauri.conf.json` together.
 - Tauri derives the iOS bundle version and the Android version code from the version in `tauri.conf.json`. Do not set them separately.
 - When a DeliDev build fails, the run creates no version commit and no tag for any package. Servers and static sites that the run already deployed stay deployed.
 - Store uploads and the GitHub Release start after the version commit and the tags exist. Each store upload can be retried separately. A retry must succeed when the store already has the build of that version.

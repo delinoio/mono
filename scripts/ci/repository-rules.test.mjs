@@ -431,6 +431,30 @@ test("the root and every app pin the same e2e version", (t) => {
   ]);
 });
 
+test("a native app has one version in its npm, Cargo and Tauri files", (t) => {
+  const files = {
+    "Cargo.toml": '[workspace]\nmembers = ["apps/native/src-tauri"]\n',
+    "Cargo.lock": '[[package]]\nname = "native"\nversion = "1.2.3"\n',
+    "apps/native/package.json":
+      '{\n  "name": "@apps/native",\n  "version": "1.2.3"\n}\n',
+    "apps/native/src-tauri/Cargo.toml":
+      '[package]\nname = "native"\nversion = "1.2.3"\n',
+    "apps/native/src-tauri/tauri.conf.json": '{\n  "version": "1.2.3"\n}\n',
+  };
+  const nativeProblems = (root) =>
+    rulesOf(root).filter((problem) => problem.startsWith("native-version"));
+  assert.deepEqual(nativeProblems(fixture(t, files)), []);
+  assert.deepEqual(
+    nativeProblems(
+      fixture(t, {
+        ...files,
+        "apps/native/src-tauri/tauri.conf.json": '{\n  "version": "1.2.4"\n}\n',
+      }),
+    ),
+    ["native-version apps"],
+  );
+});
+
 test("Markdown links must resolve to a file and heading", (t) => {
   assert.deepEqual(
     [

@@ -70,3 +70,6 @@ fi
 echo "Validating ${#pending[@]} pending changeset(s): ${pending[*]}"
 env -u GITHUB_OUTPUT -u GITHUB_STEP_SUMMARY node "$here/deploy-plan.mjs" "$status_file"
 pnpm exec changeset version
+# The release workflow copies the version of a native app to its Cargo and Tauri
+# files after this step.
+node "$here/native-version.mjs" sync
