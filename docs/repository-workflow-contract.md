@@ -397,7 +397,7 @@ Provision the shared release environment and release bot before the first binary
 
 `deploy.yml` releases the [DeliDev app](apps-delidev-foundation.md#release-and-distribution) (`deploy.target` `native-app`) for the same reason as the other [binary releases](#binary-releases): one plan and one version commit keep all packages consistent. `scripts/ci/delidev-release.mjs` owns the release steps after the builds.
 
-The setup is complete only when the credentials and the update public key exist. Until then, `@apps/delidev` stays in the `ignore` list of Changesets, the plan never selects it, and every job below is skipped. The [app contract](apps-delidev-foundation.md#setup-before-the-first-release) lists the setup steps. `deploy-plan.mjs --check` rejects a change that removes the app from the `ignore` list while the public key is empty.
+The jobs need the credentials and the update public key. To turn off the releases of the app, add `@apps/delidev` to the `ignore` list of Changesets. The plan then never selects it, and every job below is skipped. The [app contract](apps-delidev-foundation.md#setup-before-the-first-release) lists the setup steps. `deploy-plan.mjs --check` rejects a change that removes the app from the `ignore` list while the public key is empty.
 
 These jobs run before the version commit. `deploy-servers` and `release` wait for them, so a failure stops the run before the first deployment, and no package gets a version commit or a tag:
 

@@ -8,7 +8,7 @@
     ["@delino/byoa-protocol", "@delino/byoa-react", "@delino/byoa-tauri"]
   ],
   "linked": [],
-  "ignore": ["@apps/delidev"],
+  "ignore": [],
   "updateInternalDependencies": "patch",
   "privatePackages": {
     "version": true,

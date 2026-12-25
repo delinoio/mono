@@ -160,7 +160,7 @@ CI runs the Rust checks in the `rust-fmt`, `rust-clippy` and `rust-test` jobs of
 
 ## Release and Distribution
 
-This section owns the release channels, the signing decisions and the setup of the app. The [deployment workflow](repository-workflow-contract.md#delidev-releases) owns the release jobs. The jobs are implemented, but they have not run with real credentials, and releases stay off until the [setup](#setup-before-the-first-release) is complete.
+This section owns the release channels, the signing decisions and the setup of the app. The [deployment workflow](repository-workflow-contract.md#delidev-releases) owns the release jobs. The [setup](#setup-before-the-first-release) is complete for every target except Android, so changesets of `@apps/delidev` select releases.
 
 ### Channels
 
@@ -202,7 +202,7 @@ This section owns the release channels, the signing decisions and the setup of t
 - The app installs the update when it exits, and the next start runs the new version. It never replaces files while it runs, because CEF starts helper processes from the bundle at any time and they must have the same version as the app. The app asks no question and shows no message.
 - These bundles update themselves: the macOS app, the AppImage and the Windows NSIS installer, which runs without a window. Debian and RPM packages do not, because they belong to the package manager and need a password. Users of these packages install a new version by hand.
 - On macOS, the app skips the update when the user cannot write to the app bundle or its directory. Without this check, the plugin would ask for an administrator password during the exit.
-- The app contains the public key (`plugins.updater.pubkey` in `tauri.conf.json`). The value is empty until the maintainer creates the update signing key. A build with an empty key and a development build do not update.
+- The app contains the public key (`plugins.updater.pubkey` in `tauri.conf.json`). A build with an empty key and a development build do not update.
 - DeliDev has its own update signing key. Do not use the release key of the OwnSand device agent. The updater always verifies the signature, also for Windows installers without a code signature. The signature must contain the version that the manifest announces (`requireSignedVersion`), so a changed manifest cannot offer an older package as a new version. Sign with `tauri signer sign --app-version <version>`.
 - Keep one offline backup of the private update key. Without the key, installed apps cannot receive another update.
 - The manifest lists macOS on Apple Silicon and Intel, Windows x64 and Linux x64. Its download URLs point to the assets of the GitHub Release. Upload the manifest only after every asset that it lists is available.
@@ -219,7 +219,7 @@ The `releases` GitHub environment holds every release credential of the app. Do 
 
 ### Setup before the first release
 
-The maintainer does these steps once. Do not remove `@apps/delidev` from the Changesets `ignore` list before they are complete: the next deployment would select the app, and a missing credential would stop the releases of all packages. The Android steps (the Google Play part of step 1 and steps 4 to 6) can follow later. Complete them before a pull request sets `deploy.googlePlay` to `true`.
+The maintainer does these steps once. All steps except the Android steps are complete. While `@apps/delidev` is not in the Changesets `ignore` list, a missing credential stops the releases of all packages. The Android steps (the Google Play part of step 1 and steps 4 to 6) can follow later. Complete them before a pull request sets `deploy.googlePlay` to `true`.
 
 1. Register the app `io.delino.delidev` in App Store Connect and in the Google Play Console. In App Store Connect, create an internal TestFlight group that gets new builds automatically.
 2. Create the update signing key with `pnpm --filter @apps/delidev tauri signer generate -w <file>` and a password. Store the private key and the password as secrets. Keep an offline backup of both.
