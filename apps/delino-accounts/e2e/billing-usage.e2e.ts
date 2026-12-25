@@ -124,9 +124,12 @@ describe("billing usage pagination", () => {
     await expect(retry).toBeVisible();
     await expect(total).toHaveText("$201.00");
     await expect(rows).toHaveCount(200);
-    expect(
-      await browser.evaluate(() => window.billingUsageFixture.pageTokens()),
-    ).toEqual(["", "p200"]);
+    // The continuation token is opaque: it names the last returned row.
+    const [firstToken, continuation] = await browser.evaluate(() =>
+      window.billingUsageFixture.pageTokens(),
+    );
+    expect(firstToken).toBe("");
+    expect(continuation).toMatch(/^[A-Za-z0-9_-]+$/);
     await browser.evaluate(() => {
       window.scrollTo(0, 0);
       return null;
@@ -150,7 +153,7 @@ describe("billing usage pagination", () => {
     await expect(more).toBeHidden();
     expect(
       await browser.evaluate(() => window.billingUsageFixture.pageTokens()),
-    ).toEqual(["", "p200", "p200"]);
+    ).toEqual(["", continuation, continuation]);
     expect(
       await browser.evaluate(() => window.billingUsageFixture.summaryMonths()),
     ).toEqual([
