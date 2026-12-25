@@ -11,10 +11,11 @@ import {
   useServiceChanged,
 } from "../queries.ts";
 import { useNotifications } from "../notifications/model.ts";
-import { hrefOf, Link, navigate } from "../router.tsx";
+import { Link, navigate } from "../router.tsx";
 import { serviceName } from "../services/catalog.ts";
 import { serviceScreens } from "../services/screens.ts";
 import { record } from "../telemetry.ts";
+import { anyDashHref } from "../tools.ts";
 import type { Connection } from "../types.ts";
 import { ConfirmDialog } from "../ui/actions.tsx";
 import { forgetChoices } from "../ui/choice.ts";
@@ -71,8 +72,12 @@ function ServiceScreen({
   const service = serviceScreens[connection.serviceId];
   const Content = service?.content;
   const list = service?.listOf(route) ?? null;
-  const editHref = hrefOf("c", connection.id, ConnectionRoute.Edit);
-  const notifyHref = hrefOf("c", connection.id, ConnectionRoute.Notifications);
+  const editHref = anyDashHref("c", connection.id, ConnectionRoute.Edit);
+  const notifyHref = anyDashHref(
+    "c",
+    connection.id,
+    ConnectionRoute.Notifications,
+  );
   // Without the connection, the app cannot remove its webhooks any more.
   const registered = useNotifications().data?.some(
     ({ connectionId, registrations }) =>
@@ -82,10 +87,11 @@ function ServiceScreen({
   return (
     <Screen
       title={connection.displayName}
-      // An open item is below its list, and the list is below the home screen.
+      // An open item is below its list, and the list is below the home screen
+      // of AnyDash. A wide window shows the item next to its list.
       back={{
-        to: list ? hrefOf("c", connection.id, ...list) : "#/",
-        narrowOnly: true,
+        to: list ? anyDashHref("c", connection.id, ...list) : anyDashHref(),
+        wideTo: anyDashHref(),
       }}
       actions={
         <>
@@ -165,7 +171,7 @@ function ServiceScreen({
         onConfirm={async () => {
           await call("connection_delete", { connectionId: connection.id });
           forgetChoices(connection.id);
-          navigate("#/", { replace: true });
+          navigate(anyDashHref(), { replace: true });
           await changed(connection.id);
         }}
       />

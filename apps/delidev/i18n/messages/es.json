@@ -19,6 +19,8 @@
   "common.tryAgain": "Reintentar",
   "confirm.uncertain": "Es posible que el cambio se haya realizado. Comprueba el estado actual antes de volver a intentarlo.",
   "home.title": "Inicio",
+  "home.tools": "Herramientas",
+  "tool.anydash": "Problemas, alertas y despliegues de tus servicios",
   "home.add": "Añadir",
   "home.attention": "Requiere atención",
   "home.connections": "Conexiones",

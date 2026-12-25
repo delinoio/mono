@@ -6,7 +6,7 @@ import {
   usePageSearch,
   useServicePages,
 } from "../queries.ts";
-import { hrefOf } from "../router.tsx";
+import { anyDashHref } from "../tools.ts";
 import type { Connection } from "../types.ts";
 import { OpenLink } from "../ui/actions.tsx";
 import { Empty, Loading, ServiceContent, ServiceList } from "../ui/data.tsx";
@@ -74,7 +74,7 @@ export function FirebaseScreen({ connection, route }: ServiceScreenProps) {
                   title={name || id}
                   detail={name ? id : null}
                   selected={id === route[1]}
-                  to={hrefOf("c", connection.id, "project", id)}
+                  to={anyDashHref("c", connection.id, "project", id)}
                 />
               ))}
             </List>

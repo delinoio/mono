@@ -4,7 +4,11 @@
 
 Provide DeliDev as one native app and an all-in-one platform for developers, on desktop (Linux, macOS and Windows) and mobile (Android and iOS) devices. Desktop builds render the app with the same Chromium version on every operating system, so that web content behaves the same everywhere and the app can use Chromium features such as the DevTools Protocol, the process sandbox and command-line switches. Mobile builds share the same frontend and Rust core.
 
-The [service connections](#service-connections), a feature in development, let people check and manage the cloud services that have no official mobile app or only a limited one.
+DeliDev is a collection of tools for developers. Each tool is one feature of the app, and no tool is the app itself. The [app foundation contract](apps-delidev-foundation.md#app-shell-and-tools) owns the parts that all tools share.
+
+| Tool ID   | Name    | Purpose                                                                                                                                                | Status         |
+| --------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------- |
+| `anydash` | AnyDash | The [service connections](#service-connections) let people check and manage the cloud services that have no official mobile app or only a limited one. | In development |
 
 ## Project ID
 
@@ -24,7 +28,7 @@ The project has two deployables: the native app, with one bundle per target plat
 ## Domain Contract Documents
 
 - [App foundation](apps-delidev-foundation.md)
-- [Service connections](apps-delidev-services-contract.md)
+- [AnyDash and its service connections](apps-delidev-services-contract.md)
 - [Push relay and hosted server](servers-delidev-relay-contract.md)
 
 ## Cross-Domain Invariants
@@ -61,7 +65,7 @@ The Chromium Embedded Framework (CEF) has no Android or iOS port, so mobile targ
 
 ### Service connections
 
-- The feature is a client with its own screens for each service. It does not show the website of a service in a webview.
+- The service connections are the feature of the tool AnyDash. AnyDash is a client with its own screens for each service. It does not show the website of a service in a webview.
 - Service IDs, used in stored connections and relay events: `sentry`, `glitchtip`, `grafana`, `cloudflare`, `posthog`, `search_console`, `supabase` and `firebase`.
 - The app reads and manages each service directly, not through the relay. Service credentials never reach the relay or another Delino server. The feature needs no Delino account and keeps the same setup on every device of a user.
 - The relay is a required part of the feature: it starts every notification, on every platform and for every service ID.
@@ -82,6 +86,7 @@ No credential in this list identifies a person or gives access to a Delino accou
 ## Change Policy
 
 - Update [apps-delidev-foundation.md](apps-delidev-foundation.md) and this index together when paths, component IDs, the runtime per target or the bundle identifier change.
+- Update this index, the [app foundation contract](apps-delidev-foundation.md) and the owning contract together when a tool is added, renamed or removed.
 - Update this index and the owning contract together when service IDs change.
 - Update the [service connections contract](apps-delidev-services-contract.md) and the [relay contract](servers-delidev-relay-contract.md) together when the relay API or the event format changes.
 - Update the [authentication contract](repository-auth-contract.md) when the relay credentials change.

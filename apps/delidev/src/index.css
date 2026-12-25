@@ -116,7 +116,7 @@ p > .text-link {
   text-decoration: underline;
 }
 
-:is(.text-link, .icon-link, .row, .sidebar a):focus-visible {
+:is(.text-link, .icon-link, .row, .tool, .sidebar a):focus-visible {
   outline: 2px solid var(--dui-color-focus-ring);
   outline-offset: -2px;
   border-radius: 10px;
@@ -230,6 +230,47 @@ p > .text-link {
   font-weight: 600;
 }
 
+.subsection {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+
+.subsection + .subsection {
+  margin-top: 8px;
+}
+
+.subsection > h3 {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+/* The tools on the home screen */
+.tools {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
+  gap: 12px;
+  list-style: none;
+}
+
+.tool {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  box-sizing: border-box;
+  height: 100%;
+  padding: 16px;
+  border-radius: 16px;
+  background: var(--dui-color-surface);
+  color: inherit;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+
+.tool:hover {
+  background: var(--dui-color-neutral);
+}
+
 /* Lists */
 .list {
   overflow: hidden;
@@ -303,11 +344,11 @@ a.row[aria-current] {
   text-align: end;
 }
 
-:is(.row-end, .sidebar-status)[data-tone="good"] {
+.row-end[data-tone="good"] {
   color: var(--dui-color-success-text);
 }
 
-:is(.row-end, .sidebar-status)[data-tone="bad"] {
+.row-end[data-tone="bad"] {
   color: var(--dui-color-danger-text);
   font-weight: 600;
 }
@@ -747,21 +788,6 @@ a.row[aria-current] {
     background: var(--dui-color-accent-subtle);
     color: var(--dui-color-accent-text);
     font-weight: 600;
-  }
-
-  .sidebar-connection {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .sidebar-status {
-    max-width: 50%;
-    color: var(--dui-color-text-muted);
-    font-size: 12px;
-    font-weight: 400;
-    text-align: end;
   }
 
   .sidebar .sidebar-last {

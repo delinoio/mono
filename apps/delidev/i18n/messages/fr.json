@@ -19,6 +19,8 @@
   "common.tryAgain": "Réessayer",
   "confirm.uncertain": "La modification a peut-être été effectuée. Vérifiez l’état actuel avant de réessayer.",
   "home.title": "Accueil",
+  "home.tools": "Outils",
+  "tool.anydash": "Problèmes, alertes et déploiements de vos services",
   "home.add": "Ajouter",
   "home.attention": "À examiner",
   "home.connections": "Connexions",

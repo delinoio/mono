@@ -18,9 +18,10 @@ import {
   useRelay,
 } from "../notifications/model.ts";
 import { AutomaticSetup } from "../notifications/setup.tsx";
-import { hrefOf, Link, navigate } from "../router.tsx";
+import { Link, navigate } from "../router.tsx";
 import { serviceName } from "../services/catalog.ts";
 import { record } from "../telemetry.ts";
+import { anyDashHref } from "../tools.ts";
 import type { Connection } from "../types.ts";
 import { ConfirmButton, OpenLink } from "../ui/actions.tsx";
 import { FailureNotice, Loading } from "../ui/data.tsx";
@@ -51,12 +52,12 @@ export function NotificationsScreen({
   const existing = list.data?.find(
     ({ connectionId }) => connectionId === connection.id,
   );
-  const href = hrefOf("c", connection.id, "notifications");
+  const href = anyDashHref("c", connection.id, "notifications");
   const inSetup = route === SetupRoute.Automatic || route === SetupRoute.Manual;
   return (
     <Screen
       title={t("notify.title")}
-      back={{ to: inSetup ? href : hrefOf("c", connection.id) }}
+      back={{ to: inSetup ? href : anyDashHref("c", connection.id) }}
     >
       {list.isLoading ? (
         <Loading />
@@ -120,7 +121,7 @@ function Choices({ connection }: { connection: Connection }) {
         serviceId: connection.serviceId,
       });
       if (setup) {
-        navigate(hrefOf("c", connection.id, "notifications", setup));
+        navigate(anyDashHref("c", connection.id, "notifications", setup));
       }
       await changed();
     } catch (failure) {
@@ -232,7 +233,7 @@ function Existing({
     state === NotificationState.Missing ||
     state === NotificationState.OtherRelay;
   const setupHref = (route: SetupRoute) =>
-    hrefOf("c", connection.id, "notifications", route);
+    anyDashHref("c", connection.id, "notifications", route);
 
   const toggle = async (on: boolean) => {
     setError(null);
@@ -394,13 +395,13 @@ function Automatic({ connection }: { connection: Connection }) {
               ? t("notify.checksInstead")
               : t("notify.webhookAdded", { service }),
           );
-          navigate(hrefOf("c", connection.id, "notifications"));
+          navigate(anyDashHref("c", connection.id, "notifications"));
           void changed();
         }}
       />
       <Link
         className="text-link"
-        to={hrefOf("c", connection.id, "notifications", SetupRoute.Manual)}
+        to={anyDashHref("c", connection.id, "notifications", SetupRoute.Manual)}
       >
         {t("notify.manual")}
       </Link>

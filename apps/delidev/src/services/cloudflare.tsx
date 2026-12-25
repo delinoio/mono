@@ -16,7 +16,8 @@ import {
   useServiceChanged,
   useServicePages,
 } from "../queries.ts";
-import { hrefOf, navigate } from "../router.tsx";
+import { navigate } from "../router.tsx";
+import { anyDashHref } from "../tools.ts";
 import type { Connection, Page, ServiceData } from "../types.ts";
 import {
   ConfirmDialog,
@@ -163,7 +164,7 @@ export function CloudflareScreen({ connection, route }: ServiceScreenProps) {
       label={t("common.view")}
       value={view}
       options={views}
-      onSelect={(value) => navigate(hrefOf("c", connection.id, value))}
+      onSelect={(value) => navigate(anyDashHref("c", connection.id, value))}
     />
   );
   return view === CloudflareView.Deployments ? (
@@ -219,7 +220,12 @@ function Deployments({
                 onSelect={(id) => {
                   select(id);
                   navigate(
-                    hrefOf("c", connection.id, CloudflareView.Deployments, id),
+                    anyDashHref(
+                      "c",
+                      connection.id,
+                      CloudflareView.Deployments,
+                      id,
+                    ),
                   );
                 }}
               />
@@ -307,7 +313,7 @@ function PagesProjects({
                   }
                   tone={latest ? statusOf(latest.status)[1] : Tone.Neutral}
                   selected={name === selected}
-                  to={hrefOf(
+                  to={anyDashHref(
                     "c",
                     connection.id,
                     CloudflareView.Deployments,
@@ -364,7 +370,7 @@ function Workers({
                         })
                   }
                   selected={name === selected}
-                  to={hrefOf(
+                  to={anyDashHref(
                     "c",
                     connection.id,
                     CloudflareView.Deployments,
@@ -564,7 +570,7 @@ function ZoneView({
               nameOf={nameOf}
               onSelect={(id) => {
                 select(id);
-                navigate(hrefOf("c", connection.id, view, id));
+                navigate(anyDashHref("c", connection.id, view, id));
               }}
             />
             {zone === undefined ? (
@@ -642,7 +648,7 @@ function Records({
           className="show-more"
           onClick={() =>
             navigate(
-              hrefOf(
+              anyDashHref(
                 "c",
                 connection.id,
                 CloudflareView.Dns,
@@ -675,7 +681,7 @@ function Records({
                     : null
                 }
                 selected={record.id === selected}
-                to={hrefOf(
+                to={anyDashHref(
                   "c",
                   connection.id,
                   CloudflareView.Dns,
@@ -736,7 +742,7 @@ function RecordForm({
   const [comment, setComment] = useState(record?.comment ?? "");
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const service = serviceName(connection.serviceId);
-  const listHref = hrefOf("c", connection.id, CloudflareView.Dns, zone.id);
+  const listHref = anyDashHref("c", connection.id, CloudflareView.Dns, zone.id);
   const readOnly = needsWriteAccess(connection);
   const canProxy = proxiedTypes.includes(type);
 

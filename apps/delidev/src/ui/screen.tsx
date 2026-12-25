@@ -3,6 +3,15 @@ import type { ReactNode } from "react";
 import { useI18n } from "../i18n.ts";
 import { hrefOf, Link } from "../router.tsx";
 
+/** The screen above this one. */
+export interface ScreenBack {
+  to: string;
+  /** The target in a wide window, when it is not the same. */
+  wideTo?: string;
+  /** Hides the link when the sidebar shows the way back. */
+  narrowOnly?: boolean;
+}
+
 /** A screen with its title bar. */
 export function Screen({
   title,
@@ -11,30 +20,19 @@ export function Screen({
   children,
 }: {
   title: string;
-  /**
-   * The screen above this one. `narrowOnly` hides the link when the sidebar
-   * shows the way back.
-   */
-  back?: { to: string; narrowOnly?: boolean };
+  back?: ScreenBack;
   actions?: ReactNode;
   children: ReactNode;
 }) {
-  const { t } = useI18n();
+  const wideTo = back?.wideTo ?? back?.to;
+  const split = wideTo !== back?.to;
   return (
     <div className="screen">
       <header className="screen-bar">
         {back ? (
-          <Link
-            to={back.to}
-            className="icon-link"
-            data-narrow-only={back.narrowOnly ? "" : undefined}
-            aria-label={t("common.back")}
-          >
-            <svg viewBox="0 0 20 20" aria-hidden="true">
-              <path d="M12.5 4 6.5 10l6 6" />
-            </svg>
-          </Link>
+          <BackLink to={back.to} narrowOnly={back.narrowOnly || split} />
         ) : null}
+        {split && wideTo ? <BackLink to={wideTo} wideOnly /> : null}
         <h1 tabIndex={-1} data-screen-title="">
           {title}
         </h1>
@@ -42,6 +40,31 @@ export function Screen({
       </header>
       <div className="screen-body">{children}</div>
     </div>
+  );
+}
+
+function BackLink({
+  to,
+  narrowOnly = false,
+  wideOnly = false,
+}: {
+  to: string;
+  narrowOnly?: boolean;
+  wideOnly?: boolean;
+}) {
+  const { t } = useI18n();
+  return (
+    <Link
+      to={to}
+      className="icon-link"
+      data-narrow-only={narrowOnly ? "" : undefined}
+      data-wide-only={wideOnly ? "" : undefined}
+      aria-label={t("common.back")}
+    >
+      <svg viewBox="0 0 20 20" aria-hidden="true">
+        <path d="M12.5 4 6.5 10l6 6" />
+      </svg>
+    </Link>
   );
 }
 
@@ -100,6 +123,22 @@ export function Section({
         <h2>{title}</h2>
         {action}
       </div>
+      {children}
+    </section>
+  );
+}
+
+/** A part of a section. */
+export function Subsection({
+  title,
+  children,
+}: {
+  title: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className="subsection">
+      <h3>{title}</h3>
       {children}
     </section>
   );

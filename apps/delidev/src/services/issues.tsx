@@ -10,7 +10,8 @@ import {
   useServiceData,
   useServicePages,
 } from "../queries.ts";
-import { hrefOf, navigate } from "../router.tsx";
+import { navigate } from "../router.tsx";
+import { anyDashHref } from "../tools.ts";
 import type { Connection, ServiceData } from "../types.ts";
 import { OpenLink, Segments } from "../ui/actions.tsx";
 import { ChangeButton, WriteAccess } from "../ui/change-button.tsx";
@@ -145,7 +146,7 @@ export function IssuesScreen({ connection, route }: ServiceScreenProps) {
                 nameOf={({ name }) => name}
                 onSelect={(slug) => {
                   select(slug);
-                  navigate(hrefOf("c", connection.id, filter, slug));
+                  navigate(anyDashHref("c", connection.id, filter, slug));
                 }}
               />
             )}
@@ -156,7 +157,7 @@ export function IssuesScreen({ connection, route }: ServiceScreenProps) {
             options={filters}
             onSelect={(value) =>
               navigate(
-                hrefOf(
+                anyDashHref(
                   "c",
                   connection.id,
                   value,
@@ -188,7 +189,7 @@ export function IssuesScreen({ connection, route }: ServiceScreenProps) {
                           .join(", ")}
                         end={seen === null ? null : formatAgo(seen, lang)}
                         selected={issue.id === issueId}
-                        to={hrefOf(
+                        to={anyDashHref(
                           "c",
                           connection.id,
                           filter,

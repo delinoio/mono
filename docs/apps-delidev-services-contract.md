@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns the service connections feature of [`delidev`](project-delidev.md): the screens and the Rust code in `apps/delidev/` that let people check and manage third-party cloud services, the encrypted vault and the settings sync. The vault, the connections, the shared HTTP client, the cached data and the sign-in with OAuth, the first scope of every service, the relay client, the registration of endpoints with the services and the settings sync with Google Drive are implemented. The screens of the feature are implemented. The rest of the feature is planned: the transfer with a QR code and the reception of pushes in the native host projects of iOS and Android. The [app foundation contract](apps-delidev-foundation.md) owns the app itself: its runtime, build, packaging and process logs.
+This contract owns AnyDash, the tool of [`delidev`](project-delidev.md) for the service connections: the screens and the Rust code in `apps/delidev/` that let people check and manage third-party cloud services, the encrypted vault and the settings sync. The vault, the connections, the shared HTTP client, the cached data and the sign-in with OAuth, the first scope of every service, the relay client, the registration of endpoints with the services and the settings sync with Google Drive are implemented. The screens of the feature are implemented. The rest of the feature is planned: the transfer with a QR code and the reception of pushes in the native host projects of iOS and Android. The [app foundation contract](apps-delidev-foundation.md) owns the app itself: its runtime, build, packaging and process logs.
 
 ## Runtime and Language
 
@@ -399,17 +399,19 @@ Use the system browser and PKCE where the service supports it. Do not embed a cl
 
 ### Screens
 
-- The routes are fragments: `#/` is the home screen, `#/add` and `#/add/<service ID>` connect a service, `#/settings` opens the settings and `#/c/<connection ID>` opens a connection. `#/c/<connection ID>/notifications` sets up its notifications. The segments after it belong to the screen of the service.
-- A window that is narrower than 860 pixels shows one screen at a time: home, connection, item. A wider one shows the connections in a sidebar, and the list next to the selected item.
-- The home screen first shows what needs attention: connections without a usable credential, and then the newest 10 problems of all connections. The list of all connections follows.
+- AnyDash is one [tool of the app](apps-delidev-foundation.md#app-shell-and-tools), and all its routes start with `#/anydash`. That route is the home screen of AnyDash, `#/anydash/add` and `#/anydash/add/<service ID>` connect a service, and `#/anydash/c/<connection ID>` opens a connection. `#/anydash/c/<connection ID>/notifications` sets up its notifications. The segments after the connection ID belong to the screen of the service.
+- A window that is narrower than 860 pixels shows one screen at a time: the home screen of AnyDash, connection, item. A wider one shows the list next to the selected item, and the link back opens the home screen of AnyDash.
+- When the vault is not usable, AnyDash shows the reason on all its screens. The other screens of the app stay usable.
+- While another screen of the app is open, AnyDash continues the settings sync and the checks, but it reads no summary of a connection.
+- The home screen of AnyDash first shows what needs attention: connections without a usable credential, and then the newest 10 problems of all connections. The list of all connections follows.
 - A screen shows placeholders during its first request. After a failure, it shows the last successful data, its time and the reason. A failure that needs another credential links to the form for it.
 - Every change asks for a confirmation. The dialog stays open when the change fails, and says when the app does not know whether the service made it.
 - The focus goes to the title of a new screen, and back to the control that opened a dialog.
 - The screen of a service opens with the organization or project that the user selected last. The frontend keeps the choice in the `localStorage` of the webview until the connection is deleted.
-- The summary of a connection on the home screen uses the first page of each list and at most five organizations or accounts. One that fails does not hide the others.
+- The summary of a connection on the home screen of AnyDash uses the first page of each list and at most five organizations or accounts. One that fails does not hide the others.
 - With a sign-in that has read access, the controls for changes are not available. The screen offers a new sign-in with write access next to them.
 - A silence uses all labels of the alert. The dialog shows them.
-- A failed Pages deployment, a broken Supabase project, a firing alert and an unresolved issue need attention on the home screen. A canceled deployment and a paused project do not.
+- A failed Pages deployment, a broken Supabase project, a firing alert and an unresolved issue need attention on the home screen of AnyDash. A canceled deployment and a paused project do not.
 - The form for a DNS record completes a name with the zone, and the confirmation shows the complete name and the content. The app offers no form for a record that is not `editable`.
 - A chart shows at most five series. Its values are also in a table, and the arrow keys select a position.
 - When a PostHog key cannot list the organizations, the user enters the ID of a project.
@@ -419,7 +421,7 @@ Use the system browser and PKCE where the service supports it. Do not embed a cl
 - The endpoint URL is visible only after the user asks for it.
 - The dialog that deletes a connection with registrations links to the screen that removes them.
 - After `notifications_delete`, the screen lists the registrations of `remaining` with their failures.
-- The settings contain the settings sync and the relay. A new relay needs a confirmation that says that the existing notifications must be set up again.
+- The settings of the app contain the settings sync and the relay in the section of AnyDash. A new relay needs a confirmation that says that the existing notifications must be set up again.
 - A new passphrase is entered two times.
 - A connection of a service that the frontend does not know shows a notice, because a newer version on another device can add it.
 

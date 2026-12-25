@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { expect, test } from "@rstest/core";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { hrefOf } from "../router.tsx";
+import { anyDashHref } from "../tools.ts";
 import {
   connection,
   FakeBackend,
@@ -69,12 +69,12 @@ test("the home screen lists the problems of all connections, newest first", asyn
     issue("1", { lastSeen: "2026-01-02T00:00:00Z" }),
     issue("2", { lastSeen: "2026-01-03T00:00:00Z" }),
   ]);
-  renderApp(backend);
+  renderApp(backend, anyDashHref());
   const list = await screen.findByRole("list", { name: "Needs attention" });
   const links = await within(list).findAllByRole("link");
   expect(links.map((link) => link.getAttribute("href"))).toEqual([
-    hrefOf("c", sentry.id, "unresolved", "acme", "2"),
-    hrefOf("c", sentry.id, "unresolved", "acme", "1"),
+    anyDashHref("c", sentry.id, "unresolved", "acme", "2"),
+    anyDashHref("c", sentry.id, "unresolved", "acme", "1"),
   ]);
   expect(links[0]?.textContent).toContain("Shop, 3 events");
 });
@@ -88,7 +88,7 @@ test("one failed organization does not hide the problems of another", async () =
         ? stale(null, "permission-denied")
         : fresh({ issues: [issue("5")], nextCursor: null }),
     );
-  renderApp(backend);
+  renderApp(backend, anyDashHref());
   expect(await screen.findByText("Problem 5")).toBeTruthy();
 });
 
@@ -97,7 +97,7 @@ test("old data stays visible with the failure and its time", async () => {
   backend.on("issues_list", () =>
     stale({ issues: [issue("1")], nextCursor: null }, "service-failed"),
   );
-  renderApp(backend, hrefOf("c", sentry.id));
+  renderApp(backend, anyDashHref("c", sentry.id));
   expect(await screen.findByText("Problem 1")).toBeTruthy();
   const alert = await screen.findByText(/Sentry has a problem/);
   expect(alert.textContent).toMatch(/Data from/);
@@ -112,7 +112,7 @@ test("the next page uses the cursor of the service", async () => {
       nextCursor: cursor === "p2" ? null : "p2",
     }),
   );
-  renderApp(backend, hrefOf("c", sentry.id));
+  renderApp(backend, anyDashHref("c", sentry.id));
   fireEvent.click(await screen.findByRole("button", { name: "Show more" }));
   expect(await screen.findByText("Problem 2")).toBeTruthy();
   expect(screen.getByText("Problem 1")).toBeTruthy();
@@ -121,7 +121,7 @@ test("the next page uses the cursor of the service", async () => {
 
 test("an issue shows its own frames, the newest one first", async () => {
   const { sentry, backend } = backendWith([issue("1")]);
-  renderApp(backend, hrefOf("c", sentry.id, "unresolved", "acme", "1"));
+  renderApp(backend, anyDashHref("c", sentry.id, "unresolved", "acme", "1"));
   const code = await screen.findByText(/new\.ts/);
   expect(code.textContent).toBe("new.ts:1234  b\nold.ts:2  a");
   expect(screen.getByText("1 more stack frame is not shown.")).toBeTruthy();
@@ -134,7 +134,7 @@ test("resolving names the issue, and a failure keeps the dialog", async () => {
     if (fails) throw { code: "timed-out" };
     return issue("1", { status: "resolved" });
   });
-  renderApp(backend, hrefOf("c", sentry.id, "unresolved", "acme", "1"));
+  renderApp(backend, anyDashHref("c", sentry.id, "unresolved", "acme", "1"));
   fireEvent.click(await screen.findByRole("button", { name: "Resolve" }));
   const dialog = await screen.findByRole("alertdialog", {
     name: "Resolve WEB-1?",
@@ -173,7 +173,7 @@ test("read access offers a new sign-in instead of a change", async () => {
     userCode: "CODE",
     expiresAtMs: 0,
   }));
-  renderApp(backend, hrefOf("c", sentry.id, "unresolved", "acme", "1"));
+  renderApp(backend, anyDashHref("c", sentry.id, "unresolved", "acme", "1"));
   const resolve = await screen.findByRole("button", { name: "Resolve" });
   expect(resolve.hasAttribute("disabled")).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "Allow changes" }));
@@ -195,14 +195,14 @@ test("a rejected token leads to the form for a new one", async () => {
   backend.on("issue_organizations_list", () =>
     stale(null, "credential-expired"),
   );
-  renderApp(backend, hrefOf("c", sentry.id));
+  renderApp(backend, anyDashHref("c", sentry.id));
   const fix = await screen.findByRole("link", { name: "Fix the access" });
-  expect(fix.getAttribute("href")).toBe(hrefOf("c", sentry.id, "edit"));
+  expect(fix.getAttribute("href")).toBe(anyDashHref("c", sentry.id, "edit"));
 });
 
 test("a link to a page opens in the browser of the system", async () => {
   const { sentry, backend } = backendWith([issue("1")]);
-  renderApp(backend, hrefOf("c", sentry.id, "unresolved", "acme", "1"));
+  renderApp(backend, anyDashHref("c", sentry.id, "unresolved", "acme", "1"));
   fireEvent.click(
     await screen.findByRole("button", { name: "Open in the browser" }),
   );
@@ -213,8 +213,8 @@ test("a link to a page opens in the browser of the system", async () => {
 
 test("the way back to a list gives the focus to the item", async () => {
   const { sentry, backend } = backendWith([issue("1"), issue("2")]);
-  const list = hrefOf("c", sentry.id, "unresolved");
-  const item = hrefOf("c", sentry.id, "unresolved", "acme", "2");
+  const list = anyDashHref("c", sentry.id, "unresolved");
+  const item = anyDashHref("c", sentry.id, "unresolved", "acme", "2");
   renderApp(backend, list);
   await screen.findByText("Problem 2");
   await go(item);
@@ -227,7 +227,7 @@ test("an issue without a project and numbers stays readable", async () => {
   const { sentry, backend } = backendWith([
     issue("1", { project: null, eventCount: null, userCount: null }),
   ]);
-  renderApp(backend, hrefOf("c", sentry.id, "unresolved", "acme", "1"));
+  renderApp(backend, anyDashHref("c", sentry.id, "unresolved", "acme", "1"));
   fireEvent.click(await screen.findByRole("button", { name: "Resolve" }));
   const dialog = await screen.findByRole("alertdialog");
   expect(dialog.textContent).toContain("the issue in Sentry");
@@ -237,15 +237,19 @@ test("an issue without a project and numbers stays readable", async () => {
 test("the list keeps the organization of an opened issue", async () => {
   const { sentry, backend } = backendWith([issue("1")]);
   backend.on("issue_organizations_list", () => organizations("acme", "labs"));
-  renderApp(backend, hrefOf("c", sentry.id, "unresolved", "labs", "1"));
-  const back = await screen.findByRole("link", { name: "Back" });
-  expect(back.getAttribute("href")).toBe(
-    hrefOf("c", sentry.id, "unresolved", "labs"),
-  );
-  fireEvent.click(await screen.findByRole("radio", { name: "Resolved" }));
+  renderApp(backend, anyDashHref("c", sentry.id, "unresolved", "labs", "1"));
+  const resolved = await screen.findByRole("radio", { name: "Resolved" });
+  // A narrow window goes back to the list, and a wide one shows the list and
+  // goes back to AnyDash.
+  expect(
+    screen
+      .getAllByRole("link", { name: "Back" })
+      .map((link) => link.getAttribute("href")),
+  ).toEqual([anyDashHref("c", sentry.id, "unresolved", "labs"), anyDashHref()]);
+  fireEvent.click(resolved);
   await waitFor(() =>
     expect(window.location.hash).toBe(
-      hrefOf("c", sentry.id, "resolved", "labs"),
+      anyDashHref("c", sentry.id, "resolved", "labs"),
     ),
   );
 });
@@ -265,7 +269,7 @@ test("the last organization comes back from a later page", async () => {
     .on("issues_list", ({ organization }) =>
       fresh({ issues: [issue(`${organization}1`)], nextCursor: null }),
     );
-  renderApp(backend, hrefOf("c", sentry.id));
+  renderApp(backend, anyDashHref("c", sentry.id));
   const content = within(await screen.findByRole("main"));
   expect(await content.findByText("Problem b1")).toBeTruthy();
   expect(content.queryByText("Problem a1")).toBeNull();

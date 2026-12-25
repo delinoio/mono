@@ -6,7 +6,8 @@ import { dateMs, formatAgo, formatNumber, formatPercent } from "../format.ts";
 import { useI18n } from "../i18n.ts";
 import { call, ErrorCode } from "../ipc.ts";
 import { numberedPages, useServiceData, useServicePages } from "../queries.ts";
-import { hrefOf, Link, navigate } from "../router.tsx";
+import { Link, navigate } from "../router.tsx";
+import { anyDashHref } from "../tools.ts";
 import type { Connection, ServiceData } from "../types.ts";
 import { OpenLink, Segments } from "../ui/actions.tsx";
 import { type ChartSeries, LineChart } from "../ui/chart.tsx";
@@ -216,7 +217,7 @@ export function PosthogScreen({ connection, route }: ServiceScreenProps) {
         options={views}
         onSelect={(value) =>
           navigate(
-            hrefOf(
+            anyDashHref(
               "c",
               connection.id,
               value,
@@ -255,7 +256,7 @@ export function PosthogScreen({ connection, route }: ServiceScreenProps) {
               {t("posthog.enteredProject", { id: projectId ?? "" })}{" "}
               <Link
                 className="text-link"
-                to={hrefOf("c", connection.id, view)}
+                to={anyDashHref("c", connection.id, view)}
                 onClick={() => state.selectProject(null)}
               >
                 {t("posthog.otherProject")}
@@ -269,7 +270,9 @@ export function PosthogScreen({ connection, route }: ServiceScreenProps) {
               connection={connection}
               state={state}
               onChange={(id) =>
-                navigate(hrefOf("c", connection.id, view, ...(id ? [id] : [])))
+                navigate(
+                  anyDashHref("c", connection.id, view, ...(id ? [id] : [])),
+                )
               }
             >
               {content}
@@ -278,7 +281,7 @@ export function PosthogScreen({ connection, route }: ServiceScreenProps) {
               <ProjectForm
                 onOpen={(id) => {
                   state.selectProject(id);
-                  navigate(hrefOf("c", connection.id, view, id));
+                  navigate(anyDashHref("c", connection.id, view, id));
                 }}
               />
             ) : null}
@@ -388,7 +391,7 @@ function InsightRow({
       detail={insight.description}
       end={updated === null ? null : formatAgo(updated, lang)}
       selected={selected}
-      to={hrefOf(
+      to={anyDashHref(
         "c",
         connection.id,
         PosthogView.Insights,
@@ -534,7 +537,7 @@ function Dashboards({
               detail={description}
               end={pinned ? t("posthog.pinned") : null}
               selected={id === selected}
-              to={hrefOf(
+              to={anyDashHref(
                 "c",
                 connection.id,
                 PosthogView.Dashboards,

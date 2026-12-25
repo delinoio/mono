@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, test } from "@rstest/core";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { hrefOf } from "../router.tsx";
+import { anyDashHref } from "../tools.ts";
 import {
   connection,
   FakeBackend,
@@ -35,7 +35,7 @@ describe("Grafana", () => {
       grafana_alerts_list: () => fresh([alert]),
       grafana_silence_create: () => ({}),
     });
-    renderApp(backend, hrefOf("c", lab.id, "alerts", "f1"));
+    renderApp(backend, anyDashHref("c", lab.id, "alerts", "f1"));
     fireEvent.click(await screen.findByRole("button", { name: "Silence" }));
     const dialog = await screen.findByRole("dialog", {
       name: "Silence High memory?",
@@ -65,7 +65,7 @@ describe("Grafana", () => {
       grafana_alerts_list: () => fresh([alert]),
       grafana_silence_create: () => answer.promise,
     });
-    renderApp(backend, hrefOf("c", lab.id, "alerts", "f1"));
+    renderApp(backend, anyDashHref("c", lab.id, "alerts", "f1"));
     fireEvent.click(await screen.findByRole("button", { name: "Silence" }));
     const dialog = await screen.findByRole("dialog");
     const form = dialog.querySelector("form");
@@ -92,7 +92,7 @@ describe("Grafana", () => {
       new FakeBackend([lab], {
         grafana_alerts_list: () => stale([alert], "unreachable"),
       }),
-      hrefOf("c", lab.id, "alerts", "f1"),
+      anyDashHref("c", lab.id, "alerts", "f1"),
     );
     const detail = await screen.findByRole("region", { name: "Alert" });
     expect(await within(detail).findByText(/Data from/)).toBeTruthy();
@@ -103,6 +103,7 @@ describe("Grafana", () => {
       new FakeBackend([connection(ServiceId.Grafana, "Lab")], {
         grafana_alerts_list: () => fresh([alert]),
       }),
+      anyDashHref(),
     );
     const list = await screen.findByRole("list", { name: "Connections" });
     expect(await within(list).findByText("1 firing")).toBeTruthy();
@@ -159,7 +160,7 @@ describe("Cloudflare", () => {
 
   test("an update confirms the old record and keeps the other values", async () => {
     const { cloudflare, backend } = dns();
-    renderApp(backend, hrefOf("c", cloudflare.id, "dns", "z1", "r1"));
+    renderApp(backend, anyDashHref("c", cloudflare.id, "dns", "z1", "r1"));
     await screen.findByLabelText(/Content of the A record/);
     input(/Content of the A record/, "203.0.113.99");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -193,7 +194,7 @@ describe("Cloudflare", () => {
 
   test("a deletion names the record and its content", async () => {
     const { cloudflare, backend } = dns();
-    renderApp(backend, hrefOf("c", cloudflare.id, "dns", "z1", "r1"));
+    renderApp(backend, anyDashHref("c", cloudflare.id, "dns", "z1", "r1"));
     fireEvent.click(
       await screen.findByRole("button", { name: "Delete record" }),
     );
@@ -212,7 +213,7 @@ describe("Cloudflare", () => {
     backend.on("cloudflare_dns_record_delete", () => {
       throw { code: "unreadable-response" };
     });
-    renderApp(backend, hrefOf("c", cloudflare.id, "dns", "z1", "r1"));
+    renderApp(backend, anyDashHref("c", cloudflare.id, "dns", "z1", "r1"));
     fireEvent.click(
       await screen.findByRole("button", { name: "Delete record" }),
     );
@@ -235,7 +236,7 @@ describe("Cloudflare", () => {
         ? page({ ...zone, id: "z2", name: "late.test" })
         : fresh({ items: [zone], nextPage: 2 }),
     );
-    renderApp(backend, hrefOf("c", cloudflare.id, "dns", "z2", "new"));
+    renderApp(backend, anyDashHref("c", cloudflare.id, "dns", "z2", "new"));
     expect(await screen.findByText(/Use @ for late.test/)).toBeTruthy();
     expect(
       backend
@@ -246,7 +247,7 @@ describe("Cloudflare", () => {
 
   test("an unknown zone offers no change in another one", async () => {
     const { cloudflare, backend } = dns();
-    renderApp(backend, hrefOf("c", cloudflare.id, "cache", "gone"));
+    renderApp(backend, anyDashHref("c", cloudflare.id, "cache", "gone"));
     expect(await screen.findByText(/does not exist any more/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
   });
@@ -254,7 +255,7 @@ describe("Cloudflare", () => {
   test("an open record says why the list failed", async () => {
     const { cloudflare, backend } = dns();
     backend.on("cloudflare_dns_records_list", () => stale(null, "timed-out"));
-    renderApp(backend, hrefOf("c", cloudflare.id, "dns", "z1", "r1"));
+    renderApp(backend, anyDashHref("c", cloudflare.id, "dns", "z1", "r1"));
     const detail = await screen.findByRole("region", { name: "DNS record" });
     expect(
       await within(detail).findByText(/did not answer in time/),
@@ -267,7 +268,7 @@ describe("Cloudflare", () => {
       signInMethod: SignInMethod.Browser,
       access: Access.Read,
     });
-    renderApp(backend, hrefOf("c", cloudflare.id, "dns", "z1", "r1"));
+    renderApp(backend, anyDashHref("c", cloudflare.id, "dns", "z1", "r1"));
     for (const name of ["Save", "Delete record"]) {
       const button = await screen.findByRole("button", { name });
       expect(button.hasAttribute("disabled")).toBe(true);
@@ -282,7 +283,7 @@ describe("Cloudflare", () => {
 
   test("a purge lists the addresses before it clears them", async () => {
     const { cloudflare, backend } = dns();
-    renderApp(backend, hrefOf("c", cloudflare.id, "cache"));
+    renderApp(backend, anyDashHref("c", cloudflare.id, "cache"));
     await screen.findByLabelText("Addresses");
     input("Addresses", "https://example.com/a\n\n https://example.com/b ");
     fireEvent.click(screen.getByRole("button", { name: "Clear" }));
@@ -321,11 +322,12 @@ describe("Cloudflare", () => {
             { name: "new", productionBranch: "main", latestDeployment: null },
           ),
       }),
+      anyDashHref(),
     );
     const list = await screen.findByRole("list", { name: "Needs attention" });
     const link = await within(list).findByRole("link");
     expect(link.getAttribute("href")).toBe(
-      hrefOf("c", cloudflare.id, "deployments", "a1", "pages", "docs"),
+      anyDashHref("c", cloudflare.id, "deployments", "a1", "pages", "docs"),
     );
   });
 });
@@ -367,7 +369,7 @@ describe("PostHog", () => {
         },
       ],
     });
-    renderApp(backend, hrefOf("c", product.id, "insights", "1", "i1"));
+    renderApp(backend, anyDashHref("c", product.id, "insights", "1", "i1"));
     const chart = await screen.findByRole("img", { name: /Chart of Users/ });
     const cells = [...document.querySelectorAll("td")].map(
       (cell) => cell.textContent,
@@ -401,7 +403,7 @@ describe("PostHog", () => {
         { label: "Web", total: null, points: [{ label: "Mon", value: null }] },
       ],
     });
-    renderApp(backend, hrefOf("c", product.id, "insights", "1", "i1"));
+    renderApp(backend, anyDashHref("c", product.id, "insights", "1", "i1"));
     await screen.findByRole("img", { name: /Chart of Users/ });
     expect(document.querySelector("td:last-child")?.textContent).toBe("–");
   });
@@ -411,12 +413,12 @@ describe("PostHog", () => {
     backend.on("posthog_projects_list", () =>
       page({ id: "1", name: "Web" }, { id: "2", name: "Mobile" }),
     );
-    renderApp(backend, hrefOf("c", product.id, "insights", "1", "i1"));
+    renderApp(backend, anyDashHref("c", product.id, "insights", "1", "i1"));
     fireEvent.click(await screen.findByRole("combobox", { name: /Project/ }));
     fireEvent.click(await screen.findByRole("option", { name: "Mobile" }));
     await waitFor(() =>
       expect(window.location.hash).toBe(
-        hrefOf("c", product.id, "insights", "2"),
+        anyDashHref("c", product.id, "insights", "2"),
       ),
     );
     await waitFor(() =>
@@ -428,7 +430,7 @@ describe("PostHog", () => {
 
   test("an unknown result links to PostHog", async () => {
     const { product, backend } = posthog({ type: "unsupported" });
-    renderApp(backend, hrefOf("c", product.id, "insights", "1", "i1"));
+    renderApp(backend, anyDashHref("c", product.id, "insights", "1", "i1"));
     expect(
       await screen.findByText(/cannot show this kind of insight/),
     ).toBeTruthy();
@@ -443,13 +445,13 @@ describe("PostHog", () => {
     backend.on("posthog_organizations_list", () =>
       stale(null, "permission-denied"),
     );
-    renderApp(backend, hrefOf("c", product.id));
+    renderApp(backend, anyDashHref("c", product.id));
     await screen.findByLabelText("Project ID");
     input("Project ID", " 42 ");
     fireEvent.click(screen.getByRole("button", { name: "Open project" }));
     await waitFor(() =>
       expect(window.location.hash).toBe(
-        hrefOf("c", product.id, "insights", "42"),
+        anyDashHref("c", product.id, "insights", "42"),
       ),
     );
   });
@@ -460,7 +462,7 @@ describe("PostHog", () => {
       stale(null, "permission-denied"),
     );
     window.localStorage.setItem(`delidev.choice.${product.id}.project`, "42");
-    renderApp(backend);
+    renderApp(backend, anyDashHref());
     await screen.findByRole("list", { name: "Connections" });
     await waitFor(() =>
       expect(backend.argsOf("posthog_insights_list")).toEqual([
@@ -469,7 +471,7 @@ describe("PostHog", () => {
     );
     expect(screen.queryByText("Not available")).toBeNull();
 
-    await go(hrefOf("c", product.id));
+    await go(anyDashHref("c", product.id));
     expect(await screen.findByText(/Project 42/)).toBeTruthy();
     fireEvent.click(
       screen.getByRole("link", { name: "Select another project" }),
@@ -494,7 +496,7 @@ describe("Supabase", () => {
       new FakeBackend([db], {
         supabase_projects_list: () => stale([paused], "unreachable"),
       }),
-      hrefOf("c", db.id, "project", "p"),
+      anyDashHref("c", db.id, "project", "p"),
     );
     const detail = await screen.findByRole("region", { name: "Project" });
     expect(await within(detail).findByText(/Data from/)).toBeTruthy();
@@ -520,6 +522,7 @@ describe("Supabase", () => {
             project("new", "a-future-status"),
           ]),
       }),
+      anyDashHref(),
     );
     const list = await screen.findByRole("list", { name: "Needs attention" });
     const links = await within(list).findAllByRole("link");
@@ -567,7 +570,7 @@ describe("Search Console", () => {
             ? stale([row("2026-01-01"), row("2026-01-02")], "service-failed")
             : fresh([row(null)]),
       }),
-      hrefOf("c", search.id, "performance", "https://a.test/"),
+      anyDashHref("c", search.id, "performance", "https://a.test/"),
     );
     expect(await screen.findByText(/Data from/)).toBeTruthy();
     expect(screen.getByRole("img", { name: /Clicks per day/ })).toBeTruthy();
@@ -581,7 +584,7 @@ describe("Search Console", () => {
     });
     renderApp(
       backend,
-      hrefOf("c", search.id, "performance", "https://a.test/"),
+      anyDashHref("c", search.id, "performance", "https://a.test/"),
     );
     expect(await screen.findByText(/Verify this site/)).toBeTruthy();
     expect(backend.argsOf("search_console_performance_read")).toEqual([]);
@@ -595,7 +598,7 @@ describe("Firebase", () => {
       new FakeBackend([apps], {
         firebase_projects_list: () => stale(null, "credential-expired"),
       }),
-      hrefOf("c", apps.id, "project", "acme"),
+      anyDashHref("c", apps.id, "project", "acme"),
     );
     const detail = await screen.findByRole("region", { name: "Project" });
     expect(
@@ -617,7 +620,7 @@ describe("Firebase", () => {
           ),
         firebase_apps_list: () => fresh({ items: [], nextPageToken: null }),
       }),
-      hrefOf("c", apps.id, "project", "late"),
+      anyDashHref("c", apps.id, "project", "late"),
     );
     expect(await screen.findByRole("heading", { name: "late" })).toBeTruthy();
   });
@@ -643,7 +646,7 @@ describe("Firebase", () => {
           nextPageToken: null,
         }),
     });
-    renderApp(backend, hrefOf("c", apps.id, "project", "acme"));
+    renderApp(backend, anyDashHref("c", apps.id, "project", "acme"));
     expect(await screen.findByText("com.acme.app")).toBeTruthy();
     expect(screen.getByText("iOS")).toBeTruthy();
   });

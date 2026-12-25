@@ -19,6 +19,8 @@
   "common.tryAgain": "再試行",
   "confirm.uncertain": "変更はすでに反映されている可能性があります。再試行する前に現在の状態を確認してください。",
   "home.title": "ホーム",
+  "home.tools": "ツール",
+  "tool.anydash": "サービスの課題、アラート、デプロイ",
   "home.add": "追加",
   "home.attention": "要確認",
   "home.connections": "接続",
