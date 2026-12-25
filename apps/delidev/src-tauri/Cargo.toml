@@ -27,12 +27,12 @@ getrandom = "0.4"
 keyring-core = "=1.1.0"
 serde = { version = "1", features = ["derive"] }
 # `tauri::generate_context!` uses this crate for the plugin configuration.
-serde_json = "=1.0.154"
+serde_json = "=1.0.157"
 tauri = { version = "=3.0.0-alpha.6", features = [] }
 thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
-url = { version = "2", features = ["serde"] }
+url = { version = "2.5.9", features = ["serde"] }
 uuid = { version = "1", features = ["serde", "v7"] }
 zeroize = { version = "1", features = ["serde"] }
 
