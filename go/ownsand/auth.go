@@ -62,11 +62,18 @@ type tokenCredential TokenSource
 // the data path. The data path router therefore ends the operation with it
 // and neither falls back to the relay nor moves the handle off peer-to-peer;
 // a later operation asks the token source again.
+//
+// secret is a credential that the failing token source returned together with
+// its error. Error removes it from the message, so a diagnostic that an
+// application logs does not retain it; the original cause stays reachable
+// through Unwrap. The failure ends before the interceptor redacts responses,
+// so this is the only place that scrubs it.
 type errLocalCredential struct {
-	cause error
+	cause  error
+	secret string
 }
 
-func (e *errLocalCredential) Error() string { return e.cause.Error() }
+func (e *errLocalCredential) Error() string { return scrubSecret(e.cause.Error(), e.secret) }
 
 // Unwrap keeps errors.Is and errors.As working on the error that the token
 // source returned.
@@ -80,7 +87,14 @@ func isLocalCredentialError(err error) bool {
 func (t tokenCredential) bearer(ctx context.Context) (string, error) {
 	tok, err := t(ctx)
 	if err != nil {
-		return "", &errLocalCredential{cause: fmt.Errorf("ownsand: token source: %w", err)}
+		// A token source can return a token together with its error, and
+		// the error text can contain it. A blank token is no secret, and
+		// replacing it would corrupt the message.
+		secret := tok
+		if strings.TrimSpace(secret) == "" {
+			secret = ""
+		}
+		return "", &errLocalCredential{cause: fmt.Errorf("ownsand: token source: %w", err), secret: secret}
 	}
 	if tok == "" {
 		return "", &errLocalCredential{cause: errors.New("ownsand: token source returned an empty token")}
