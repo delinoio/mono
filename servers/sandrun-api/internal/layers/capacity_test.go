@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -56,6 +57,31 @@ func TestGetCapacityEffectiveVCPULimit(t *testing.T) {
 			t.Errorf("effective vCPU limit for %q = %d, want %d", id, got, limit)
 		}
 		delete(want, id)
+	}
+}
+
+// TestGetCapacityOmitsRemovedDevices checks that a device that OwnSand removed
+// has no capacity entry, because the OwnSand listing omits removed devices.
+func TestGetCapacityOmitsRemovedDevices(t *testing.T) {
+	t.Parallel()
+	w := newWorkWorld(t, devsession.Timing{})
+	w.fake.SetDevices(w.osOrg,
+		&ownsandv1.Device{DeviceId: "online", State: ownsandv1.DeviceState_DEVICE_STATE_ONLINE},
+		&ownsandv1.Device{DeviceId: "removed", State: ownsandv1.DeviceState_DEVICE_STATE_REMOVED},
+		&ownsandv1.Device{DeviceId: "offline", State: ownsandv1.DeviceState_DEVICE_STATE_OFFLINE},
+	)
+	work := w.env.User(w.org.Member).Work
+	resp, err := work.GetCapacity(t.Context(), connect.NewRequest(&sandrunv1.GetCapacityRequest{OrganizationId: w.org.ID}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, device := range resp.Msg.GetDevices() {
+		got = append(got, device.GetOwnsandDeviceId())
+	}
+	slices.Sort(got)
+	if want := []string{"offline", "online"}; !slices.Equal(got, want) {
+		t.Errorf("GetCapacity returned devices %v, want %v", got, want)
 	}
 }
 
