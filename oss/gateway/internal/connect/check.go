@@ -4,7 +4,6 @@ package connect
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"time"
 
@@ -110,26 +109,10 @@ func (k *Connector) observe(ctx context.Context, results []Result, last bool) er
 		if r.service.Reports && !last || slices.Contains(publicIndex, r.service.ID) {
 			continue
 		}
-		for _, provider := range r.Providers {
-			// The scheduler uses the newest key of a provider. Older accounts
-			// of a batch get no evidence from its index.
-			if slices.ContainsFunc(results[i+1:], func(later Result) bool { return slices.Contains(later.Providers, provider) }) {
-				continue
-			}
-			var status struct {
-				LastSuccess time.Time
-				Failed      bool
-			}
-			var refused *Problem
-			if err := k.Caller.Call(ctx, "model.status", map[string]string{"Provider": provider}, &status); errors.As(err, &refused) {
-				continue // The provider has no index yet.
-			} else if err != nil {
-				return err
-			}
-			if !status.Failed && status.LastSuccess.After(r.at) {
-				r.Status, r.CheckedBy = Connected, ByModelList
-				break
-			}
+		// The index of a provider also changes with the keys of other accounts,
+		// so only a list for this key is evidence.
+		if d := rows[j].Details; d != nil && d.ModelListAt != nil && d.ModelListAt.After(r.at) {
+			r.Status, r.CheckedBy = Connected, ByModelList
 		}
 	}
 	return nil

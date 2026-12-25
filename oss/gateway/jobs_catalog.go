@@ -312,6 +312,7 @@ func (g *gateway) syncProviderModels(ctx context.Context) (bool, error) {
 			g.attachCatalog(s)
 			if s.Catalog.Sync(job.workspace, job.provider, updates, finished) == nil {
 				outcome = "success"
+				s.recordModelList(job.workspace, job.key, finished)
 				schedule := s.Catalog.Schedules[job.workspace][job.provider]
 				schedule.Finish(job.attempt, finished)
 				s.Catalog.Schedules[job.workspace][job.provider] = schedule
@@ -323,6 +324,15 @@ func (g *gateway) syncProviderModels(ctx context.Context) (bool, error) {
 		slog.InfoContext(ctx, "scheduled model sync finished", "workspace", job.workspace, "outcome", outcome, "models", len(updates))
 		return nil
 	})
+}
+
+// recordModelList notes that the provider accepted a key. The caller checked in
+// the same transaction that the key did not change since the request.
+func (s *state) recordModelList(ws, key string, at time.Time) {
+	if c, ok := s.space(ws).Credentials[key]; ok {
+		c.Usage.ModelListAt = at.UTC()
+		s.space(ws).Credentials[key] = c
+	}
 }
 
 func (j modelSync) current(s *state) bool {

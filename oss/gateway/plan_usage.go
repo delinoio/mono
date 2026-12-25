@@ -26,6 +26,9 @@ type planUsage struct {
 	Estimates []plans.Reading `json:",omitempty"`
 	Estimated time.Time       `json:",omitzero"`
 	Poll      usagePoll       `json:",omitzero"`
+	// ModelListAt is when the provider last listed its models for this key. A
+	// new key starts without it.
+	ModelListAt time.Time `json:",omitzero"`
 }
 
 // usagePoll is the claim of a vendor's usage API for one version of a key.

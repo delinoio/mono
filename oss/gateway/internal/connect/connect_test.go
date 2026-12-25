@@ -133,15 +133,15 @@ func TestConnectSendsTheKeyOnce(t *testing.T) {
 	polls := 0
 	g.answers["account.usage"] = func(object) (any, error) {
 		polls++
-		row := object{"Key": "go-1", "Providers": []string{"opencode-go"}, "Pools": []string{"plans"}, "Status": "unknown", "Details": object{}}
+		row := object{"Key": "go-1", "Providers": []string{"opencode-go"}, "Pools": []string{"plans"}, "Status": "unknown",
+			// The report of a plan is better evidence than its model list.
+			"Details": object{"ModelListAt": at.Add(time.Second)}}
 		if polls > 1 {
 			row["Status"] = "active"
 			row["Details"] = object{"Windows": []object{{"Kind": "monthly", "Source": "official", "ObservedAt": at.Add(time.Second)}}}
 		}
 		return object{"Accounts": []object{row}}, nil
 	}
-	// The report of a plan is better evidence than its model list.
-	g.answers["model.status"] = always(object{"LastSuccess": at.Add(time.Second)})
 	g.answers["model.list"] = always([]object{
 		{"ID": "it's", "Provider": "opencode-go", "InputUSD": "1"}, {"ID": "a", "Provider": "opencode-go"},
 		{"ID": "old", "Provider": "opencode-go", "Stale": true}, {"ID": "b", "Provider": "other", "Review": object{"Kept": false}},
@@ -172,27 +172,25 @@ func TestConnectSendsTheKeyOnce(t *testing.T) {
 }
 
 func TestCheckOutcomes(t *testing.T) {
-	row := func(name, provider, status string) object {
-		return object{"Key": name, "Providers": []string{provider}, "Pools": []string{}, "Status": status, "Details": object{}}
+	row := func(name, provider, status string, listed any) object {
+		return object{"Key": name, "Providers": []string{provider}, "Pools": []string{}, "Status": status, "Details": object{"ModelListAt": listed}}
 	}
 	for _, tc := range []struct {
 		name, service, status string
-		index                 func(object) (any, error)
+		listed                any
 		want                  Status
 		by                    Evidence
 	}{
-		{"model list", "plain", "unknown", always(object{"LastSuccess": at.Add(time.Second)}), Connected, ByModelList},
-		{"old model list", "plain", "unknown", always(object{"LastSuccess": at}), Unverified, Unchecked},
-		{"failed model list", "plain", "unknown", always(object{"LastSuccess": at.Add(time.Second), "Failed": true}), Unverified, Unchecked},
-		{"no index", "plain", "unknown", refuse("unavailable"), Unverified, Unchecked},
-		{"public index", "openrouter", "unknown", always(object{"LastSuccess": at.Add(time.Second)}), Unverified, Unchecked},
-		{"plan without a report", "opencode-go", "unknown", always(object{"LastSuccess": at.Add(time.Second)}), Connected, ByModelList},
-		{"rejected", "opencode-go", "reconnect_needed", refuse("unavailable"), Rejected, ByUsageReport},
+		{"model list", "plain", "unknown", at.Add(time.Second), Connected, ByModelList},
+		{"old model list", "plain", "unknown", at, Unverified, Unchecked},
+		{"no model list with this key", "plain", "unknown", nil, Unverified, Unchecked},
+		{"public index", "openrouter", "unknown", at.Add(time.Second), Unverified, Unchecked},
+		{"plan without a report", "opencode-go", "unknown", at.Add(time.Second), Connected, ByModelList},
+		{"rejected", "opencode-go", "reconnect_needed", nil, Rejected, ByUsageReport},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g, k := newFake(t)
-			g.answers["account.usage"] = always(object{"Accounts": []object{row("a", tc.service, tc.status)}})
-			g.answers["model.status"] = tc.index
+			g.answers["account.usage"] = always(object{"Accounts": []object{row("a", tc.service, tc.status, tc.listed)}})
 			service, _ := Lookup(t.Context(), g, tc.service)
 			results := []Result{k.Connect(t.Context(), service, "p", account(g, "a"))}
 			k.Check(t.Context(), results, true)
@@ -207,10 +205,9 @@ func TestCheckOutcomes(t *testing.T) {
 			}
 		})
 	}
-	// The index of a provider proves only the newest key.
+	// The list of another key of the same provider proves nothing.
 	g, k := newFake(t)
-	g.answers["account.usage"] = always(object{"Accounts": []object{row("a", "plain", "unknown"), row("b", "plain", "unknown")}})
-	g.answers["model.status"] = always(object{"LastSuccess": at.Add(time.Second)})
+	g.answers["account.usage"] = always(object{"Accounts": []object{row("a", "plain", "unknown", nil), row("b", "plain", "unknown", at.Add(time.Second))}})
 	service, _ := Lookup(t.Context(), g, "plain")
 	results := []Result{k.Connect(t.Context(), service, "p", account(g, "a")), k.Connect(t.Context(), service, "p", account(g, "b"))}
 	k.Check(t.Context(), results, true)
@@ -287,7 +284,6 @@ func TestProbeOfARejectedKey(t *testing.T) {
 	g.answers["model.list"] = always([]object{{"ID": "m", "Provider": "plain", "InputUSD": "1", "OutputUSD": "1"}})
 	g.answers["alias.set"], g.answers["alias.delete"], g.answers["key.revoke"] = always(true), always(true), always(true)
 	g.answers["key.issue"] = always(object{"KeyID": "k", "Token": "dgv_t"})
-	g.answers["model.status"] = refuse("unavailable")
 	g.answers["playground"] = func(object) (any, error) {
 		if answer != 200 {
 			status = "reconnect_needed"

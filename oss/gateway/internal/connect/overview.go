@@ -51,6 +51,7 @@ type usageRow struct {
 		FeeUSD, ListValueUSD *string
 		RenewsAt, ExpiresAt  *time.Time
 		Ratio                *float64
+		ModelListAt          *time.Time
 	}
 }
 

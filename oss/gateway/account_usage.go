@@ -65,6 +65,9 @@ type accountDetails struct {
 	UnpricedRequests int
 	// Ratio is ListValueUSD divided by FeeUSD.
 	Ratio *float64
+	// ModelListAt is when the provider last listed its models for the present
+	// key.
+	ModelListAt *time.Time
 }
 
 type poolUsage struct {
@@ -115,7 +118,7 @@ func (s *state) accountStatus(ws string, c credential, now time.Time) (accountSt
 func (s *state) accountDetails(ws string, c credential, now time.Time) *accountDetails {
 	// Measure the windows now. The stored estimates can be one minute old.
 	c.Usage.Estimates = s.estimate(ws, c, now)
-	out := &accountDetails{Plan: c.Plan, Windows: append([]plans.Reading{}, c.readings(now)...), ExpiresAt: timeOrNil(c.ExpiresAt), Since: now.AddDate(0, 0, -30)}
+	out := &accountDetails{Plan: c.Plan, Windows: append([]plans.Reading{}, c.readings(now)...), ExpiresAt: timeOrNil(c.ExpiresAt), ModelListAt: timeOrNil(c.Usage.ModelListAt), Since: now.AddDate(0, 0, -30)}
 	fee := ""
 	if p := c.Plan; p != nil {
 		fee = p.FeeUSD
