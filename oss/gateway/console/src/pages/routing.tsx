@@ -425,6 +425,39 @@ export function ProvidersPage({
    Provider Keys Page
    ========================================================================== */
 
+enum KeyState {
+  Active = "Active",
+  Cooldown = "Cooldown",
+  Error = "Error",
+}
+
+const keyTones: Record<KeyState, BadgeTone> = {
+  [KeyState.Active]: BadgeTone.Success,
+  [KeyState.Cooldown]: BadgeTone.Warning,
+  [KeyState.Error]: BadgeTone.Danger,
+};
+
+/** Why the gateway does not use a key now, by `Block.Reason`. */
+const blockReasons: Record<string, string | undefined> = {
+  throttled: "Too many requests",
+  unauthorized: "Rejected by the provider",
+  exhausted: "Quota or balance used up",
+};
+
+function keyState(row: Values, now: number): KeyState {
+  if (
+    !isZeroTime(row.CooldownUntil) &&
+    Date.parse(String(row.CooldownUntil)) > now
+  )
+    return KeyState.Cooldown;
+  // The gateway records an attempt each time it resolves the secret. A key
+  // without an attempt has not failed.
+  const { Verified, LastAttempt } = asRecord(row.Status);
+  return !Verified && !isZeroTime(LastAttempt)
+    ? KeyState.Error
+    : KeyState.Active;
+}
+
 export function ProviderKeysPage({ permissions, data, open }: PageContext) {
   const [filter, setFilter] = useState("");
   const [providerFilter, setProviderFilter] = useState("all");
@@ -438,12 +471,10 @@ export function ProviderKeysPage({ permissions, data, open }: PageContext) {
     rows.map((r) => String(r.QuotaGroup ?? "")).filter(Boolean),
   );
   const now = Date.now();
-  const coolingCount = rows.filter((r) => {
-    if (isZeroTime(r.CooldownUntil)) return false;
-    const t = new Date(String(r.CooldownUntil)).getTime();
-    return Number.isFinite(t) && t > now;
-  }).length;
-  const activeCount = rows.length - coolingCount;
+  const states = rows.map((row) => keyState(row, now));
+  const coolingCount = states.filter((s) => s === KeyState.Cooldown).length;
+  const failedCount = states.filter((s) => s === KeyState.Error).length;
+  const activeCount = rows.length - coolingCount - failedCount;
 
   const query = filter.trim().toLowerCase();
   const matches = rows.filter((row) => {
@@ -494,9 +525,12 @@ export function ProviderKeysPage({ permissions, data, open }: PageContext) {
           label="Active credentials"
           value={formatNumber(activeCount)}
           caption={
-            coolingCount > 0
-              ? `${coolingCount} cooling down`
-              : "None in cooldown"
+            [
+              coolingCount > 0 && `${coolingCount} cooling down`,
+              failedCount > 0 && `${failedCount} failed`,
+            ]
+              .filter(Boolean)
+              .join(" · ") || "None in cooldown"
           }
           icon="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
         />
@@ -569,24 +603,11 @@ export function ProviderKeysPage({ permissions, data, open }: PageContext) {
                     const provider = String(safe.Provider ?? "");
                     const statusObj = asRecord(safe.Status);
                     const quota = asRecord(safe.Quota);
-                    const cooldown = !isZeroTime(safe.CooldownUntil)
-                      ? new Date(String(safe.CooldownUntil))
-                      : null;
-                    const inCooldown =
-                      cooldown !== null && cooldown.getTime() > now;
-                    const hasError = Boolean(
-                      statusObj.LastError || statusObj.Error,
-                    );
-                    const statusLabel = inCooldown
-                      ? "Cooldown"
-                      : hasError
-                        ? "Error"
-                        : "Active";
-                    const statusBadgeTone = inCooldown
-                      ? BadgeTone.Warning
-                      : hasError
-                        ? BadgeTone.Danger
-                        : BadgeTone.Success;
+                    const state = keyState(safe, now);
+                    const inCooldown = state === KeyState.Cooldown;
+                    const block = inCooldown
+                      ? blockReasons[String(asRecord(safe.Block).Reason)]
+                      : undefined;
 
                     const reqLeft = quota.RemainingRequests ?? quota.Requests;
                     const tokLeft = quota.RemainingTokens ?? quota.Tokens;
@@ -616,9 +637,14 @@ export function ProviderKeysPage({ permissions, data, open }: PageContext) {
                           <Badge>{provider}</Badge>
                         </td>
                         <td>
-                          <Badge tone={statusBadgeTone} dot>
-                            {statusLabel}
-                          </Badge>
+                          <div className="cell-stack">
+                            <div>
+                              <Badge tone={keyTones[state]} dot>
+                                {state}
+                              </Badge>
+                            </div>
+                            {block && <span className="caption">{block}</span>}
+                          </div>
                         </td>
                         <td>
                           {inCooldown ? (

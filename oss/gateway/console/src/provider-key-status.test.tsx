@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: Apache-2.0
+import { afterEach, expect, rs, test } from "@rstest/core";
+import { cleanup, render, screen, within } from "@testing-library/react";
+import { Console } from "./console";
+import { rememberSession, type Values } from "./operations";
+
+afterEach(() => {
+  cleanup();
+  window.history.replaceState(null, "", window.location.href.split("#")[0]);
+  window.sessionStorage.clear();
+  rs.restoreAllMocks();
+});
+
+const never = "0001-01-01T00:00:00Z";
+const attempted = "2026-01-02T00:00:00Z";
+const later = new Date(Date.now() + 3_600_000).toISOString();
+
+function key(Name: string, Verified: boolean, LastAttempt: string): Values {
+  return {
+    Name,
+    Provider: "openai",
+    Status: { Mask: "********", LastAttempt, LastSuccess: never, Verified },
+    CooldownUntil: null,
+    Block: null,
+  };
+}
+
+async function openKeys(rows: Values[]) {
+  const results: Values = {
+    "identity.list": {
+      Actor: "owner",
+      Workspaces: [{ ID: "w", Name: "Workspace one" }],
+      Permissions: { w: ["view"] },
+    },
+    "credential.list": rows,
+  };
+  rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
+    const { action } = JSON.parse(String(options?.body));
+    return Response.json({ resultJson: JSON.stringify(results[action]) });
+  });
+  rememberSession(window, { ID: "local" });
+  window.history.replaceState(null, "", "#!/provider-keys");
+  render(<Console />);
+  await screen.findByRole("region", { name: "Provider keys table" });
+}
+
+function status(name: string) {
+  const cells = within(screen.getByText(name).closest("tr")!).getAllByRole(
+    "cell",
+  );
+  return {
+    text: cells[2].textContent,
+    tone: cells[2].querySelector(".badge")!.className,
+  };
+}
+
+function active() {
+  return screen.getByText("Active credentials").closest("article")!.textContent;
+}
+
+test("a failed key shows Error and does not count as active", async () => {
+  await openKeys([
+    key("failed", false, attempted),
+    key("verified", true, attempted),
+    key("new", false, never),
+    { ...key("cooling", false, attempted), CooldownUntil: later },
+  ]);
+  expect(status("failed")).toEqual({
+    text: "Error",
+    tone: "badge badge-danger",
+  });
+  expect(status("verified").text).toBe("Active");
+  expect(status("new")).toEqual({
+    text: "Active",
+    tone: "badge badge-success",
+  });
+  expect(status("cooling")).toEqual({
+    text: "Cooldown",
+    tone: "badge badge-warning",
+  });
+  expect(active()).toBe("Active credentials21 cooling down · 1 failed");
+});
+
+test("a cooldown shows its block reason until it ends", async () => {
+  const blocked = (Reason: string, CooldownUntil = later) => ({
+    ...key(Reason || "older", true, attempted),
+    CooldownUntil,
+    Block: Reason ? { Reason, Until: CooldownUntil } : null,
+  });
+  await openKeys([
+    blocked("throttled"),
+    blocked("unauthorized"),
+    blocked("exhausted"),
+    blocked(""),
+    { ...blocked("throttled", attempted), Name: "ended" },
+  ]);
+  expect(status("throttled").text).toBe("CooldownToo many requests");
+  expect(status("unauthorized").text).toBe("CooldownRejected by the provider");
+  expect(status("exhausted").text).toBe("CooldownQuota or balance used up");
+  expect(status("older").text).toBe("Cooldown");
+  expect(status("ended").text).toBe("Active");
+  expect(active()).toBe("Active credentials14 cooling down");
+});
