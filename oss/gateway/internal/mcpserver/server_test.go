@@ -97,6 +97,8 @@ func start(t *testing.T, level Level, answer *mcp.ElicitResult, protocol string,
 	f.g.set("pool.list", []object{})
 	f.g.set("catalog.search", []object{{"ID": "svc", "Name": "Service", "BaseURL": "https://p.example", "RequiresKey": true, "KeyURL": "https://p.example/keys"}, {"ID": "openrouter", "Name": "OpenRouter", "BaseURL": "https://openrouter.ai/api", "RequiresKey": true}})
 	f.g.set("provider.list", []object{{"Name": "p", "BaseURL": "https://p.example"}})
+	f.g.set("config.get", object{"Policy": object{}})
+	f.g.set("monitor.get", object{"Config": object{"Rules": []object{}}})
 	cfg := Config{
 		Caller: f.g, Level: level, Version: "test", Logger: slog.New(slog.NewTextHandler(f.log, nil)),
 		Target: func(context.Context) (Target, error) { return Target{"https://gateway.example", "w"}, nil },
@@ -261,7 +263,6 @@ func TestApprovalByConfirmation(t *testing.T) {
 	// Another tool, input or state, and a late or used confirmation.
 	policy := func() string {
 		var g gate
-		f.g.set("policy.get", object{"Direct": object{}})
 		f.decode("set_policy", object{"policy": object{}}, &g)
 		return g.Confirmation
 	}
@@ -299,7 +300,7 @@ func TestRunAction(t *testing.T) {
 		{object{"Name": "audit.list", "ReadOnly": true}, Read, true, false},
 		{object{"Name": "alias.set"}, Read, false, false},
 		{object{"Name": "alias.set"}, Configure, true, false},
-		{object{"Name": "policy.set"}, Configure, true, true},
+		{object{"Name": "policy.set"}, Manage, false, false},
 		{object{"Name": "monitor.configure"}, Configure, true, true},
 		{object{"Name": "provider.set"}, Configure, false, false},
 		{object{"Name": "key.update"}, Configure, false, false},
@@ -387,11 +388,36 @@ func TestApplyConfig(t *testing.T) {
 	if text, failed := f.call("set_policy", object{"policy": object{"key": "k"}}); !failed || !strings.Contains(text, "as Key") {
 		t.Fatal(text)
 	}
-	f.g.set("policy.get", object{"Direct": object{"RPM": 5}})
+	// policy.get lists the policies of the workspace and of a customer only as
+	// inherited ones.
+	f.g.set("policy.get", object{"Direct": object{"RPM": 7}})
+	settings := func(rpm int) object {
+		return object{"Policy": object{"RPM": rpm}, "Customers": object{"acme": object{"RPM": 9}}}
+	}
 	f.g.set("policy.set", true)
+	for i, tc := range []struct {
+		policy  object
+		present string
+	}{
+		{object{"RPM": 6}, `{"RPM":5}`}, {object{"RPM": 6, "Customer": "acme"}, `{"RPM":9}`},
+		{object{"RPM": 6, "Key": "k"}, `{"RPM":7}`}, {object{"RPM": 6, "Customer": "new"}, "none"},
+	} {
+		f.g.set("config.get", settings(5))
+		f.decode("set_policy", object{"policy": tc.policy}, &g)
+		if g.Status != statusConfirm || !strings.Contains(g.Preview.text(), "Present policy: "+tc.present) {
+			t.Fatalf("%v: %+v", tc.policy, g.Preview)
+		}
+		text, failed := f.call("set_policy", object{"policy": tc.policy, "confirmation": g.Confirmation})
+		if failed || len(f.g.called("policy.set")) != i+1 || strings.Contains(text, `"Previous":`+tc.present) != (tc.present != "none") {
+			t.Fatal(text)
+		}
+	}
+	// A change of the present policy ends the approval.
 	f.decode("set_policy", object{"policy": object{"RPM": 6}}, &g)
-	if text, failed := f.call("set_policy", object{"policy": object{"RPM": 6}, "confirmation": g.Confirmation}); failed || len(f.g.called("policy.set")) != 1 || !strings.Contains(text, `"Previous":{"RPM":5}`) {
-		t.Fatal(text)
+	f.g.set("config.get", settings(8))
+	f.decode("set_policy", object{"policy": object{"RPM": 6}, "confirmation": g.Confirmation}, &g)
+	if g.Status != statusChanged || len(f.g.called("policy.set")) != 4 || !strings.Contains(g.Preview.text(), `Present policy: {"RPM":8}`) {
+		t.Fatalf("%+v", g)
 	}
 	// A rollback cannot skip the approval with a confirmation in its input.
 	describe(f, object{"Name": "config.rollback", "Destructive": true})
@@ -399,6 +425,49 @@ func TestApplyConfig(t *testing.T) {
 	f.decode("run_action", object{"action": "config.rollback", "input": object{"Version": 1, "confirmation": "server"}}, &g)
 	if calls := f.g.called("config.rollback"); g.Status != statusConfirm || len(calls) != 1 || strings.Contains(calls[0], "server") {
 		t.Fatalf("%+v %q", g, calls)
+	}
+}
+
+// An action that replaces settings shows them, and a change of them ends the
+// approval.
+func TestRunActionShowsReplacedSettings(t *testing.T) {
+	f := start(t, Manage, nil, "", nil)
+	for _, tc := range []struct {
+		action, source string
+		input          object
+		answer         func(value int) object
+	}{
+		{"monitor.configure", "monitor.get", object{"Rules": []object{}}, func(v int) object {
+			return object{"Config": object{"Rules": []object{{"Threshold": v}}}, "Alerts": []object{{"ID": 1}}}
+		}},
+		{"provider.set", "config.get", object{"name": "p"}, func(v int) object {
+			return object{"Providers": object{"p": object{"Threshold": v}, "other": object{"Threshold": 3}}}
+		}},
+	} {
+		describe(f, object{"Name": tc.action})
+		f.g.set(tc.action, true)
+		f.g.set(tc.source, tc.answer(1))
+		var g gate
+		f.decode("run_action", object{"action": tc.action, "input": tc.input}, &g)
+		if g.Status != statusConfirm || !strings.Contains(g.Preview.text(), `"Threshold":1`) || strings.Contains(g.Preview.text(), `"Threshold":3`) {
+			t.Fatalf("%s: %+v", tc.action, g.Preview)
+		}
+		f.g.set(tc.source, tc.answer(2))
+		f.decode("run_action", object{"action": tc.action, "input": tc.input, "confirmation": g.Confirmation}, &g)
+		if g.Status != statusChanged || len(f.g.called(tc.action)) != 0 {
+			t.Fatalf("%s: %+v", tc.action, g)
+		}
+		f.decode("run_action", object{"action": tc.action, "input": tc.input, "confirmation": g.Confirmation}, &g)
+		if g.Status != statusDone || len(f.g.called(tc.action)) != 1 {
+			t.Fatalf("%s: %+v", tc.action, g)
+		}
+	}
+	f.g.set("provider.set", true)
+	describe(f, object{"Name": "provider.set"})
+	var g gate
+	f.decode("run_action", object{"action": "provider.set", "input": object{"Name": "new"}}, &g)
+	if !strings.Contains(g.Preview.text(), "Present settings: none") {
+		t.Fatalf("%+v", g.Preview)
 	}
 }
 

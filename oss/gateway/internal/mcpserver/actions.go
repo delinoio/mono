@@ -80,6 +80,30 @@ func (a actionInfo) approval() bool {
 	return !a.ReadOnly && (a.level() == Manage || a.Destructive || slices.Contains(confirmed, a.Name))
 }
 
+// replacedBy reads the settings that an action replaces completely, for the
+// approval and for the check of the present state.
+var replacedBy = map[string]func(context.Context, *Server, map[string]any) (json.RawMessage, error){
+	"monitor.configure": func(ctx context.Context, s *Server, _ map[string]any) (json.RawMessage, error) {
+		var answer struct{ Config json.RawMessage }
+		err := s.cfg.Call(ctx, "monitor.get", none{}, &answer)
+		return answer.Config, err
+	},
+	"provider.set": func(ctx context.Context, s *Server, input map[string]any) (json.RawMessage, error) {
+		// provider.list also has the health, which changes with every request.
+		var document struct{ Providers map[string]json.RawMessage }
+		if err := s.cfg.Call(ctx, "config.get", none{}, &document); err != nil {
+			return nil, err
+		}
+		for field, value := range input {
+			// The gateway accepts a field name in any letter case.
+			if name, ok := value.(string); ok && strings.EqualFold(field, "Name") {
+				return document.Providers[name], nil
+			}
+		}
+		return nil, nil
+	},
+}
+
 // refusal explains why run_action never runs an action.
 func (a actionInfo) refusal() string {
 	switch {
@@ -93,6 +117,8 @@ func (a actionInfo) refusal() string {
 		return "Use issue_client_key. For another client, the person can run delino-gateway rpc key.issue."
 	case a.Name == "config.apply":
 		return "Use apply_config."
+	case a.Name == "policy.set":
+		return "Use set_policy, which shows the policy that it replaces."
 	case slices.Contains([]string{"playground", "backup.create", "backup.restore"}, a.Name):
 		return "The input needs a secret. The person must use the command line."
 	}
@@ -214,6 +240,14 @@ func (s *Server) runAction(ctx context.Context, req *mcp.CallToolRequest, in run
 				}
 			}
 			p.Details = append(p.Details, strconv.Itoa(len(answer.Changes))+" changes in total")
+		}
+		if source, ok := replacedBy[info.Name]; ok {
+			present, err := source(ctx, s, in.Input)
+			if err != nil {
+				return nil, out, err
+			}
+			p.Details = append(p.Details, "Present settings: "+cmp.Or(string(present), "none"))
+			state = present
 		}
 		confirmation := in.Confirmation
 		in.Confirmation = ""

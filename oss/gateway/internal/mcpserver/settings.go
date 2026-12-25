@@ -466,6 +466,28 @@ func (s *Server) previous(ctx context.Context, action, name string) (json.RawMes
 	return nil, nil
 }
 
+// presentPolicy returns the policy that policy.set replaces for the target, or
+// nil without one. policy.get shows the policies of the workspace and of a
+// customer only among the inherited ones, so read them from the settings.
+func (s *Server) presentPolicy(ctx context.Context, target map[string]any) (json.RawMessage, error) {
+	if _, key := target["Key"]; key {
+		var answer struct{ Direct json.RawMessage }
+		err := s.cfg.Call(ctx, "policy.get", target, &answer)
+		return answer.Direct, err
+	}
+	var document struct {
+		Policy    json.RawMessage
+		Customers map[string]json.RawMessage
+	}
+	if err := s.cfg.Call(ctx, "config.get", none{}, &document); err != nil {
+		return nil, err
+	}
+	if customer, ok := target["Customer"].(string); ok {
+		return document.Customers[customer], nil
+	}
+	return document.Policy, nil
+}
+
 // The settings that set_alias can express.
 var (
 	aliasFields = []string{"Name", "Routes", "Strategy"}
@@ -592,8 +614,8 @@ func (s *Server) registerConfigure() {
 					}
 				}
 			}
-			var current struct{ Direct json.RawMessage }
-			if err := s.cfg.Call(ctx, "policy.get", query, &current); err != nil {
+			present, err := s.presentPolicy(ctx, query)
+			if err != nil {
 				return nil, gated[changed]{}, err
 			}
 			next, err := json.Marshal(in.Policy)
@@ -605,17 +627,17 @@ func (s *Server) registerConfigure() {
 				raw, _ := json.Marshal(query)
 				subject = string(raw)
 			}
-			p := preview{"Replace the access policy and the limits of " + subject + "?", []string{"New policy: " + string(next), "Present policy: " + string(current.Direct)}}
+			p := preview{"Replace the access policy and the limits of " + subject + "?", []string{"New policy: " + string(next), "Present policy: " + cmp.Or(string(present), "none")}}
 			confirmation := in.Confirmation
 			in.Confirmation = ""
-			res, out, ok, err := approve[changed](ctx, s, req, in, current.Direct, confirmation, p)
+			res, out, ok, err := approve[changed](ctx, s, req, in, present, confirmation, p)
 			if err != nil || !ok {
 				return res, out, err
 			}
 			if err := s.cfg.Call(ctx, "policy.set", in.Policy, nil); err != nil {
 				return nil, out, err
 			}
-			result := replaced(subject, current.Direct)
+			result := replaced(subject, present)
 			out.Status, out.Result = statusDone, &result
 			return nil, out, nil
 		})
