@@ -349,3 +349,27 @@ func TestStateHoldsNoCatalog(t *testing.T) {
 		t.Fatal(len(raw), err)
 	}
 }
+
+func TestEditDuringFailedSync(t *testing.T) {
+	var s State
+	attach(&s, referenceOf(day, "vendor", Update{ID: "listed", InputUSD: "1"}), Metered)
+	for _, id := range []string{"listed", "manual"} {
+		setModel(t, &s, `{"Provider":"p","ID":"`+id+`","OutputUSD":"2"}`, day)
+	}
+	if err := s.Sync("w", "p", nil, day.Add(time.Hour)); err != ErrUnavailable {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"listed", "manual"} {
+		if m := setModel(t, &s, `{"Provider":"p","ID":"`+id+`","Context":10}`, day.Add(2*time.Hour)); !m.Stale {
+			t.Fatalf("the failed index is not reported: %+v", m)
+		}
+	}
+	if err := s.Sync("w", "p", []Update{{ID: "other"}}, day.Add(3*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"listed", "manual"} {
+		if m, ok := s.Lookup("w", "p", id); !ok || m.Stale {
+			t.Fatalf("an edit kept the failure of the index: %+v", m)
+		}
+	}
+}

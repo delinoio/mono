@@ -112,6 +112,17 @@ func (s *State) Adopt(workspace, provider, id string) bool {
 	return ok
 }
 
+// current returns the stored model with the current models.dev facts.
+func (s *State) current(workspace, provider, id string) Model {
+	if m, ok := s.adopted(workspace, provider, id); ok {
+		return m
+	}
+	if inv := s.Workspaces[workspace][provider]; inv != nil {
+		return inv.Models[id]
+	}
+	return Model{}
+}
+
 // view returns a model as model.list shows it. It adds the models.dev facts of
 // a model that no route uses yet, without storing them.
 func (s *State) view(workspace, provider, id string) (Model, bool) {

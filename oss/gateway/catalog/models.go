@@ -159,10 +159,10 @@ func (s *State) refresh(workspace, provider string, u Update, now time.Time) {
 // A manual edit never makes a missing upstream model available.
 func (s *State) edit(workspace, provider string, u Update, clear []string, now time.Time) {
 	inv := s.inventory(workspace, provider)
-	m, known := s.view(workspace, provider, u.ID)
-	if !known {
-		m.ID, m.Provider = u.ID, provider
-	}
+	// Do not start from the view of model.list. It reports a failed index as a
+	// stale model, and saving that would outlast the failure.
+	m := s.current(workspace, provider, u.ID)
+	m.ID, m.Provider = u.ID, provider
 	manual := m.layer(Manual)
 	for _, name := range clear {
 		manual.clear(name)
