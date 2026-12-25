@@ -41,7 +41,7 @@ import {
   isTerminalError,
 } from "../components/ui.tsx";
 import { formatTime, labels } from "../format.ts";
-import { useI18n } from "../i18n.ts";
+import { useI18n, useLatestTranslate } from "../i18n.ts";
 import { invitationLink } from "../invitation.ts";
 import { membersBoundary, useMembers } from "../members.ts";
 import {
@@ -67,6 +67,8 @@ export function MembersPage() {
   const { signInError, startAction } = useActionSignInNotice();
   const i18n = useI18n();
   const { t, lang } = i18n;
+  // Feedback after an awaited request uses the language active at that time.
+  const latestT = useLatestTranslate();
   const { navigate } = useRouter();
   const queryClient = useQueryClient();
   const latestRefresh = useRef<Promise<void> | undefined>(undefined);
@@ -238,7 +240,7 @@ export function MembersPage() {
                                 role: Number(v) as Role,
                               });
                               action.reportSuccess();
-                              toast.success(t("members.roleChanged"));
+                              toast.success(latestT("members.roleChanged"));
                             } catch (error) {
                               action.reportActionError(error);
                             }

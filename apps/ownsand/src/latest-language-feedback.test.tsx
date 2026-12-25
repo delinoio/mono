@@ -11,6 +11,7 @@ import {
 } from "@testing-library/react";
 import { toast } from "delino-ui/toast";
 import koreanMessages from "../i18n/messages/ko.json";
+import { shortIdText } from "./components/ui.tsx";
 import { I18nProvider, loadInitialLanguage, useI18n } from "./i18n.ts";
 import {
   createMockTransport,
@@ -237,6 +238,200 @@ describe("sandbox action toast language", () => {
         await screen.findAllByText(koreanMessages["sandbox.paused"], {}, WAIT),
       ).toHaveLength(1);
       expect(screen.queryByText("The sandbox is paused.")).toBeNull();
+    },
+    5 * WAIT.timeout + TEST_SETUP_MS,
+  );
+});
+
+describe("members, export and policy toast language", () => {
+  test(
+    "Role change uses Korean when the language changes during the request",
+    async () => {
+      const { transport, calls, releaseAll } = holdingTransport([
+        "UpdateMemberRole",
+      ]);
+      onFixtureTeardown(releaseAll);
+      await renderTranslatable(`/orgs/${MOCK_IDS.acme}/members`, transport);
+      await act(async () => {
+        fireEvent.click(
+          await screen.findByRole(
+            "combobox",
+            { name: "Role of Jun Park" },
+            WAIT,
+          ),
+        );
+      });
+      await act(async () => {
+        fireEvent.click(
+          await screen.findByRole("option", { name: "Member" }, WAIT),
+        );
+      });
+      await waitFor(() => expect(calls.UpdateMemberRole).toHaveLength(1), WAIT);
+      await switchToKorean(koreanMessages["members.title"]);
+      await release(calls.UpdateMemberRole![0]!);
+
+      expect(
+        await screen.findAllByText(
+          koreanMessages["members.roleChanged"],
+          {},
+          WAIT,
+        ),
+      ).toHaveLength(1);
+      expect(screen.queryByText("The role is changed.")).toBeNull();
+    },
+    5 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
+    "Role change keeps English when the language does not change",
+    async () => {
+      const { transport, calls, releaseAll } = holdingTransport([
+        "UpdateMemberRole",
+      ]);
+      onFixtureTeardown(releaseAll);
+      await renderTranslatable(`/orgs/${MOCK_IDS.acme}/members`, transport);
+      await act(async () => {
+        fireEvent.click(
+          await screen.findByRole(
+            "combobox",
+            { name: "Role of Jun Park" },
+            WAIT,
+          ),
+        );
+      });
+      await act(async () => {
+        fireEvent.click(
+          await screen.findByRole("option", { name: "Member" }, WAIT),
+        );
+      });
+      await waitFor(() => expect(calls.UpdateMemberRole).toHaveLength(1), WAIT);
+      await release(calls.UpdateMemberRole![0]!);
+
+      expect(
+        await screen.findAllByText("The role is changed.", {}, WAIT),
+      ).toHaveLength(1);
+    },
+    5 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
+    "Export uses Korean when the language changes during the request",
+    async () => {
+      const { transport, calls, releaseAll } = holdingTransport([
+        "ExportSnapshot",
+      ]);
+      onFixtureTeardown(releaseAll);
+      await renderTranslatable(`/orgs/${MOCK_IDS.acme}/snapshots`, transport);
+      await act(async () => {
+        fireEvent.click(
+          await screen.findByRole(
+            "button",
+            { name: `Export snapshot ${shortIdText(MOCK_IDS.snapshot)}` },
+            WAIT,
+          ),
+        );
+      });
+      await waitFor(() => expect(calls.ExportSnapshot).toHaveLength(1), WAIT);
+      await switchToKorean(koreanMessages["snapshots.title"]);
+      await release(calls.ExportSnapshot![0]!);
+
+      expect(
+        await screen.findAllByText(
+          koreanMessages["snapshots.exportStarted"],
+          {},
+          WAIT,
+        ),
+      ).toHaveLength(1);
+      expect(screen.queryByText("The export started.")).toBeNull();
+    },
+    5 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
+    "Export keeps English when the language does not change",
+    async () => {
+      const { transport, calls, releaseAll } = holdingTransport([
+        "ExportSnapshot",
+      ]);
+      onFixtureTeardown(releaseAll);
+      await renderTranslatable(`/orgs/${MOCK_IDS.acme}/snapshots`, transport);
+      await act(async () => {
+        fireEvent.click(
+          await screen.findByRole(
+            "button",
+            { name: `Export snapshot ${shortIdText(MOCK_IDS.snapshot)}` },
+            WAIT,
+          ),
+        );
+      });
+      await waitFor(() => expect(calls.ExportSnapshot).toHaveLength(1), WAIT);
+      await release(calls.ExportSnapshot![0]!);
+
+      expect(
+        await screen.findAllByText("The export started.", {}, WAIT),
+      ).toHaveLength(1);
+    },
+    5 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  async function savePolicy() {
+    const { transport, calls, releaseAll } = holdingTransport([
+      "UpdateAgentVersionPolicy",
+    ]);
+    onFixtureTeardown(releaseAll);
+    await renderTranslatable(`/orgs/${MOCK_IDS.acme}/settings`, transport);
+    const policy = within(
+      await screen.findByRole("region", { name: "Agent version policy" }, WAIT),
+    );
+    await act(async () => {
+      fireEvent.click(
+        await policy.findByRole("radio", { name: "Hold updates" }),
+      );
+    });
+    await act(async () => {
+      fireEvent.click(policy.getByRole("button", { name: "Save policy" }));
+    });
+    await waitFor(
+      () => expect(calls.UpdateAgentVersionPolicy).toHaveLength(1),
+      WAIT,
+    );
+    return calls.UpdateAgentVersionPolicy![0]!;
+  }
+
+  test(
+    "Agent version policy save uses Korean when the language changes during the request",
+    async () => {
+      const call = await savePolicy();
+      await switchToKorean(koreanMessages["agentPolicy.title"]);
+      await release(call);
+
+      expect(
+        await screen.findAllByText(
+          koreanMessages["agentPolicy.saved"],
+          {},
+          WAIT,
+        ),
+      ).toHaveLength(1);
+      expect(
+        screen.queryByText("The agent version policy is saved."),
+      ).toBeNull();
+    },
+    5 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
+    "Agent version policy save keeps English when the language does not change",
+    async () => {
+      const call = await savePolicy();
+      await release(call);
+
+      expect(
+        await screen.findAllByText(
+          "The agent version policy is saved.",
+          {},
+          WAIT,
+        ),
+      ).toHaveLength(1);
     },
     5 * WAIT.timeout + TEST_SETUP_MS,
   );
