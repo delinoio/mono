@@ -218,3 +218,65 @@ func TestLockWaitNegativeObservation(t *testing.T) {
 		})
 	}
 }
+
+// expiredContext returns a context whose deadline is already observable.
+func expiredContext(t *testing.T) context.Context {
+	t.Helper()
+	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	t.Cleanup(cancel)
+	if ctx.Err() == nil {
+		t.Fatal("context not expired")
+	}
+	return ctx
+}
+
+func TestLockWaitObserverPreservesCompletedQuery(t *testing.T) {
+	t.Parallel()
+	wait := lockWait{blockerPID: 1, query: "SELECT pg_advisory_xact_lock($1)"}
+	errQuery := errors.New("connection reset")
+
+	t.Run("matched PID after the deadline", func(t *testing.T) {
+		t.Parallel()
+		pid, err := observeLockWaiter(expiredContext(t), scriptedLockWaitQuerier{pid: 42}, wait)
+		if err != nil || pid != 42 {
+			t.Fatalf("observe = %d, %v, want PID 42 and no error", pid, err)
+		}
+	})
+
+	t.Run("independent query error after the deadline", func(t *testing.T) {
+		t.Parallel()
+		_, err := observeLockWaiter(expiredContext(t), scriptedLockWaitQuerier{err: errQuery}, wait)
+		if !errors.Is(err, errQuery) {
+			t.Fatalf("observe = %v, want the independent query error", err)
+		}
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			t.Fatalf("observe = %v, must not report a context error", err)
+		}
+	})
+
+	t.Run("context-interrupted query", func(t *testing.T) {
+		t.Parallel()
+		_, err := observeLockWaiter(expiredContext(t), scriptedLockWaitQuerier{err: context.DeadlineExceeded}, wait)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("observe = %v, want deadline exceeded", err)
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		_, err = observeLockWaiter(ctx, scriptedLockWaitQuerier{err: context.Canceled}, wait)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("observe = %v, want canceled", err)
+		}
+	})
+
+	t.Run("no match polls until the deadline", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer cancel()
+		result := make(chan error, 1)
+		go func() {
+			_, err := observeLockWaiter(ctx, scriptedLockWaitQuerier{err: pgx.ErrNoRows}, wait)
+			result <- err
+		}()
+		requireLockWaitDeadline(t, result)
+	})
+}

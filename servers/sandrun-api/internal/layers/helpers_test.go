@@ -268,14 +268,14 @@ func requireNoLockWaiter(ctx context.Context, observer lockWaitQuerier, wait loc
 
 // observeLockWaiter matches the fixture holder and the expected waiter.
 // The context bounds query execution and polling, including acquisition when using a pool.
+// A completed query outcome is never replaced by a deadline that became observable
+// afterward: a matched PID is returned, and any other query error is reported as is.
+// An interrupted query already wraps its context error.
 func observeLockWaiter(ctx context.Context, observer lockWaitQuerier, wait lockWait) (int32, error) {
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	for {
 		pid, err := queryLockWaiter(ctx, observer, wait)
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			err = ctxErr
-		}
 		if err == nil {
 			return pid, nil
 		}
