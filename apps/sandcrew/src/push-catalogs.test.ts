@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -12,6 +12,7 @@ import {
 import { pushKeys } from "./push-copy.ts";
 
 const locales = [{ lang: "en" }];
+const registry = { sourceLang: "en", locales };
 
 describe("push catalogs", () => {
   let dir: string;
@@ -35,7 +36,7 @@ describe("push catalogs", () => {
     writeFileSync(join(dir, "en.json"), JSON.stringify(messages));
   }
 
-  function writeRegistry(content: string = JSON.stringify({ locales })) {
+  function writeRegistry(content: string = JSON.stringify(registry)) {
     writeFileSync(join(dir, "locales.json"), content);
   }
 
@@ -71,10 +72,35 @@ describe("push catalogs", () => {
     for (const command of ["build", "dev"]) {
       expect(() => pushCatalogsDefine(command, registryUrl, dirUrl)).toThrow();
     }
-    writeRegistry(JSON.stringify({ locales: "en" }));
+    writeRegistry(JSON.stringify({ sourceLang: "en", locales: "en" }));
     expect(() => loadLocaleRegistry(registryUrl)).toThrow(
       "Invalid locale registry",
     );
+  });
+
+  it("rejects a registry without its source language for build and dev", () => {
+    writeMessages();
+    writeFileSync(join(dir, "ko.json"), readFileSync(join(dir, "en.json")));
+    writeRegistry(
+      JSON.stringify({ sourceLang: "en", locales: [{ lang: "ko" }] }),
+    );
+    for (const command of ["build", "dev"]) {
+      expect(() => pushCatalogsDefine(command, registryUrl, dirUrl)).toThrow(
+        "locales must include the source language en",
+      );
+    }
+    for (const invalid of [
+      { locales },
+      { sourceLang: "", locales },
+      { sourceLang: 1, locales },
+    ]) {
+      writeRegistry(JSON.stringify(invalid));
+      for (const command of ["build", "dev"]) {
+        expect(() => pushCatalogsDefine(command, registryUrl, dirUrl)).toThrow(
+          "sourceLang must be a non-empty string",
+        );
+      }
+    }
   });
 
   it("does not read the registry or the catalogs for preview", () => {
@@ -85,7 +111,9 @@ describe("push catalogs", () => {
     writeRegistry("{ not json");
     expect(pushCatalogsDefine("preview", registryUrl, dirUrl)).toEqual({});
     // No catalog file at all must not matter either.
-    writeRegistry(JSON.stringify({ locales: [{ lang: "missing" }] }));
+    writeRegistry(
+      JSON.stringify({ sourceLang: "en", locales: [{ lang: "missing" }] }),
+    );
     expect(pushCatalogsDefine("preview", registryUrl, dirUrl)).toEqual({});
   });
 });

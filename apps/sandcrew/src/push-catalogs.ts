@@ -34,15 +34,30 @@ export function loadPushCatalogs(
 
 /**
  * Reads the locale registry (`i18n/locales.json`) and returns its locales.
- * It throws when the file is absent, is not valid JSON or has no `locales`
- * array.
+ * It throws when the file is absent, is not valid JSON, has no `locales`
+ * array or no non-empty `sourceLang`, or when no listed locale has the
+ * `sourceLang` tag. The push worker falls back to the source-language
+ * catalog, so a build without it would fail while it shows a notification.
  */
 export function loadLocaleRegistry(registryUrl: URL): { lang: string }[] {
   const registry = JSON.parse(readFileSync(registryUrl, "utf8"));
   if (!Array.isArray(registry?.locales)) {
     throw new Error(`Invalid locale registry: ${registryUrl.pathname}`);
   }
-  return registry.locales;
+  const { sourceLang, locales } = registry;
+  if (typeof sourceLang !== "string" || sourceLang === "") {
+    throw new Error(
+      `Invalid locale registry: ${registryUrl.pathname}: sourceLang must be a non-empty string`,
+    );
+  }
+  if (
+    !locales.some((locale: { lang?: unknown }) => locale?.lang === sourceLang)
+  ) {
+    throw new Error(
+      `Invalid locale registry: ${registryUrl.pathname}: locales must include the source language ${sourceLang}`,
+    );
+  }
+  return locales;
 }
 
 /**
