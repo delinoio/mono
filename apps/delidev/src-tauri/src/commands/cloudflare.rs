@@ -8,9 +8,12 @@ use super::Result;
 use crate::{
     core::{Core, ServiceData, Target},
     operation::Operation,
-    services::cloudflare::{
-        self, Account, DnsRecord, DnsRecordIdentity, DnsRecordInput, Page, PagesDeployment,
-        PagesProject, PurgeScope, Worker, WorkerDeployment, Zone,
+    services::{
+        Page,
+        cloudflare::{
+            self, Account, DnsRecord, DnsRecordIdentity, DnsRecordInput, PagesDeployment,
+            PagesProject, PurgeScope, Worker, WorkerDeployment, Zone,
+        },
     },
 };
 

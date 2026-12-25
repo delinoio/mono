@@ -5,6 +5,7 @@
 
 pub mod cloudflare;
 pub mod grafana;
+pub mod posthog;
 
 use serde_json::json;
 use tauri::State;

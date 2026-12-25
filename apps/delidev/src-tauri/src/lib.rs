@@ -106,6 +106,12 @@ pub fn run() {
             commands::cloudflare::cloudflare_dns_record_update,
             commands::cloudflare::cloudflare_dns_record_delete,
             commands::cloudflare::cloudflare_cache_purge,
+            commands::posthog::posthog_organizations_list,
+            commands::posthog::posthog_projects_list,
+            commands::posthog::posthog_insights_list,
+            commands::posthog::posthog_insight_read,
+            commands::posthog::posthog_dashboards_list,
+            commands::posthog::posthog_dashboard_read,
         ])
         .build(tauri::generate_context!())
         .expect("error while building the delidev app");

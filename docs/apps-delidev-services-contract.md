@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns the service connections feature of [`delidev`](project-delidev.md): the screens and the Rust code in `apps/delidev/` that let people check and manage third-party cloud services, the encrypted vault and the settings sync. The vault, the connections, the shared HTTP client, the cached data and the services `sentry` (auth token), `glitchtip`, `grafana` and `cloudflare` (API token) are implemented. The rest of the feature is planned. The [app foundation contract](apps-delidev-foundation.md) owns the app itself: its runtime, build, packaging and process logs.
+This contract owns the service connections feature of [`delidev`](project-delidev.md): the screens and the Rust code in `apps/delidev/` that let people check and manage third-party cloud services, the encrypted vault and the settings sync. The vault, the connections, the shared HTTP client, the cached data and the services `sentry` (auth token), `glitchtip`, `grafana`, `cloudflare` (API token) and `posthog` are implemented. The rest of the feature is planned. The [app foundation contract](apps-delidev-foundation.md) owns the app itself: its runtime, build, packaging and process logs.
 
 ## Runtime and Language
 
@@ -141,6 +141,29 @@ The frontend uses the feature only through Tauri commands. Names, fields, enum v
 - `scope` is `{ type: "everything" }` or `{ type: "urls", urls }` with 1 to 100 URLs.
 - Token permissions: Zone Read, DNS Read, Pages Read and Workers Scripts Read for reading. DNS Write for changes of records and Cache Purge for a purge. A new record and a purge also need Zone Read, because the app checks the name of the zone.
 
+#### PostHog
+
+| Command                      | Arguments                       | Result                                | Purpose                                             |
+| ---------------------------- | ------------------------------- | ------------------------------------- | --------------------------------------------------- |
+| `posthog_organizations_list` | `page?`                         | `ServiceData<Page<Organization>>`     | List the organizations of the credential            |
+| `posthog_projects_list`      | `organizationId`, `page?`       | `ServiceData<Page<Project>>`          | List the projects of an organization                |
+| `posthog_insights_list`      | `projectId`, `search?`, `page?` | `ServiceData<Page<InsightSummary>>`   | List the saved insights, the last changed one first |
+| `posthog_insight_read`       | `projectId`, `insightId`        | `ServiceData<Insight>`                | Read an insight with its result                     |
+| `posthog_dashboards_list`    | `projectId`, `search?`, `page?` | `ServiceData<Page<DashboardSummary>>` | List the dashboards                                 |
+| `posthog_dashboard_read`     | `projectId`, `dashboardId`      | `ServiceData<Dashboard>`              | Read a dashboard and its tiles without results      |
+
+- `Page<T>` is the type of the [Cloudflare commands](#cloudflare). `Organization` and `Project`: `id` and `name`.
+- `InsightSummary`: `id` (the short ID), `name`, `description`, `kind` (the PostHog query kind, for example `TrendsQuery`), `updatedAt` and `webUrl`.
+- `Insight` has the fields of `InsightSummary`, `calculatedAt` and `result`. PostHog calculates a result when it has no recent one. `result` is one of these objects:
+  - `{ type: "series", series }`. A series has `label`, `points` (`{ label, value }`) and `total`.
+  - `{ type: "funnel", groups }`. A group has `breakdown` and `steps` (`{ name, count }`).
+  - `{ type: "table", columns, rows }` with the first 1000 rows. A cell is any JSON value.
+  - `{ type: "unsupported" }`, when there is no result or the app does not know its form, for example retention and paths. The frontend shows `webUrl` then.
+- The PostHog API reference does not define the form of a result. The app follows the types of the PostHog web app and returns `unsupported` for everything else.
+- `DashboardSummary`: `id`, `name`, `description`, `pinned` and `webUrl`. `Dashboard` has these fields and `tiles`: `{ type: "insight", insight }` with an `InsightSummary`, `{ type: "text", text }` or `{ type: "unsupported" }`. The frontend reads each insight with `posthog_insight_read`.
+- The app asks PostHog to omit the results of the tiles. PostHog honors this only for its new dashboards, so a large dashboard can fail with `response-too-large`.
+- API key scopes: `organization:read`, `project:read`, `insight:read` and `dashboard:read`. A key that is limited to one project possibly cannot list organizations. The frontend must also accept a project ID that the user enters.
+
 #### Errors
 
 `CommandError` contains `code` and the optional `field` and `retryAfterMs`:
@@ -257,6 +280,8 @@ Use `tracing`. Log the service ID, connection ID, operation, duration and failur
 - [Google Drive application data folder](https://developers.google.com/workspace/drive/api/guides/appdata)
 - [Google Drive scopes](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)
 - [Cloudflare API](https://developers.cloudflare.com/api/)
+- [PostHog API](https://posthog.com/docs/api)
+- [PostHog result types](https://github.com/PostHog/posthog/blob/master/frontend/src/types.ts)
 - [Cloudflare OAuth clients](https://developers.cloudflare.com/fundamentals/oauth/create-an-oauth-client/)
 - [Sentry API authentication](https://docs.sentry.io/api/auth/)
 - [Sentry data storage locations](https://docs.sentry.io/organization/data-storage-location/)
