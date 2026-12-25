@@ -289,12 +289,38 @@ func waitDeletionBlocked(t *testing.T, env *testenv.Env, what string, done <-cha
 	}
 }
 
-// cleanupJobs returns the final sweep deadline of every clean-up job.
+// cleanupJobsLookupTimeout bounds one lookup of the clean-up jobs: pool
+// acquisition, the query and the row reads. It reuses the bound of the other
+// fixture waits, so a stalled lookup fails the test with its own error long
+// before the Go test binary or the CI job times out.
+const cleanupJobsLookupTimeout = fixtureLockTimeout
+
+// cleanupJobsQuerier is the part of a pool that the clean-up job lookup
+// uses. A test replaces it to stall the lookup.
+type cleanupJobsQuerier interface {
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+}
+
+// cleanupJobs returns the final sweep deadline of every clean-up job. It
+// fails the test when the lookup does not finish within
+// cleanupJobsLookupTimeout.
 func cleanupJobs(t *testing.T, env *testenv.Env) map[string]time.Time {
 	t.Helper()
-	rows, err := env.DB.Pool.Query(context.Background(), "SELECT prefix, final_sweep_after FROM r2_cleanup_jobs")
+	ctx, cancel := context.WithTimeout(t.Context(), cleanupJobsLookupTimeout)
+	defer cancel()
+	jobs, err := cleanupJobsFrom(ctx, env.DB.Pool)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("look up the clean-up jobs within %s: %v", cleanupJobsLookupTimeout, err)
+	}
+	return jobs
+}
+
+// cleanupJobsFrom reads the final sweep deadline of every clean-up job by
+// prefix. ctx bounds the whole lookup, including the row reads.
+func cleanupJobsFrom(ctx context.Context, q cleanupJobsQuerier) (map[string]time.Time, error) {
+	rows, err := q.Query(ctx, "SELECT prefix, final_sweep_after FROM r2_cleanup_jobs")
+	if err != nil {
+		return nil, fmt.Errorf("query r2_cleanup_jobs: %w", err)
 	}
 	defer rows.Close()
 	jobs := map[string]time.Time{}
@@ -302,14 +328,14 @@ func cleanupJobs(t *testing.T, env *testenv.Env) map[string]time.Time {
 		var prefix string
 		var after time.Time
 		if err := rows.Scan(&prefix, &after); err != nil {
-			t.Fatal(err)
+			return nil, fmt.Errorf("scan r2_cleanup_jobs: %w", err)
 		}
 		jobs[prefix] = after
 	}
 	if err := rows.Err(); err != nil {
-		t.Fatal(err)
+		return nil, fmt.Errorf("read r2_cleanup_jobs: %w", err)
 	}
-	return jobs
+	return jobs, nil
 }
 
 // assertSweepCoversURLs checks that no signed URL outlives a final sweep.
