@@ -428,6 +428,18 @@ async function runPatchedCli(cli, args, options) {
     if (interrupted && child.pid !== undefined) {
       terminated = await stopProcessGroup(child.pid, interrupted);
     }
+    if (interrupted && !terminated) {
+      // Shutdown stayed unverified after the bounded phase, so the CLI may
+      // never close (for example, SIGKILL could not be delivered or the
+      // process sleeps uninterruptibly). Waiting for "close" would keep the
+      // cancellation pending and hide the retained-directory diagnostic. Report
+      // the signal status now, and stop the child handle from keeping this
+      // process alive. Stdio is inherited, so no pipe holds the event loop.
+      // Remove this branch only if the cancellation no longer needs to bound
+      // the wait for an unverified process.
+      child.unref();
+      return { status: 128 + constants.signals[interrupted], terminated };
+    }
     const { code, signal } = await closed;
     if (failure) throw failure;
     const stoppingSignal = interrupted ?? signal;
