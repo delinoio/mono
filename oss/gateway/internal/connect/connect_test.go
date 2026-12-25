@@ -424,6 +424,67 @@ func TestProbeReportsALeftAlias(t *testing.T) {
 	}
 }
 
+func TestProbeWithAnUnknownKey(t *testing.T) {
+	lost := func(object) (any, error) { return nil, errors.New("the answer was lost") }
+	listed := func(revoked bool) func(string) (any, error) {
+		return func(name string) (any, error) {
+			key := object{"ID": "k", "Name": name}
+			if revoked {
+				key["RevokedAt"] = at
+			}
+			return []object{{"ID": "other", "Name": "client"}, key}, nil
+		}
+	}
+	none := func(string) (any, error) { return []object{{"ID": "other", "Name": "client"}}, nil }
+	failed := func(string) (any, error) { return nil, &Problem{Code: "unavailable"} }
+	for _, tc := range []struct {
+		name          string
+		issue, revoke func(object) (any, error)
+		list          func(name string) (any, error)
+		revoked       int
+		step          string // Text of the step clean_up, or empty.
+	}{
+		{"lost answer", lost, always(true), listed(false), 1, ""},
+		{"unavailable", refuse("unavailable"), always(true), listed(false), 1, ""},
+		{"never issued", lost, nil, none, 0, ""},
+		{"already revoked", lost, nil, listed(true), 0, ""},
+		{"no list", lost, nil, failed, 0, "key.list"},
+		{"no revocation", lost, refuse("internal"), listed(false), 1, "key.revoke"},
+		{"answer without an ID", always(object{"Token": "dgv_t"}), always(true), listed(false), 1, ""},
+		{"answer without a token", always(object{"KeyID": "k"}), always(true), nil, 1, ""},
+		{"empty answer", always(object{}), always(true), failed, 0, "key.list"},
+		{"refused", refuse("permission_denied"), nil, nil, 0, ""},
+	} {
+		g, k := newFake(t)
+		g.answers["provider.list"] = always([]object{{"Name": "plain"}})
+		g.answers["alias.set"], g.answers["alias.delete"] = always(true), always(true)
+		name := ""
+		g.answers["key.issue"] = func(in object) (any, error) {
+			name = in["Name"].(string)
+			return tc.issue(in)
+		}
+		if tc.list != nil {
+			g.answers["key.list"] = func(object) (any, error) { return tc.list(name) }
+		}
+		if tc.revoke != nil {
+			g.answers["key.revoke"] = func(in object) (any, error) {
+				if in["KeyID"] != "k" {
+					t.Errorf("%s: revoked %v", tc.name, in)
+				}
+				return tc.revoke(in)
+			}
+		}
+		r := Result{Name: "a", Providers: []string{"plain"}, Status: Unverified, CheckedBy: Unchecked}
+		k.Test(t.Context(), &r, "m")
+		i := slices.IndexFunc(r.NextSteps, func(s Step) bool { return s.Code == StepCleanUp })
+		if g.count("key.revoke") != tc.revoked || g.count("alias.delete") != 1 || g.count("playground") != 0 || r.Status != Unverified || (i >= 0) != (tc.step != "") {
+			t.Errorf("%s: %+v", tc.name, r)
+		} else if i >= 0 && (!strings.Contains(r.NextSteps[i].Text, name) || !strings.Contains(r.NextSteps[i].Command, tc.step)) {
+			t.Errorf("%s: %+v", tc.name, r.NextSteps[i])
+		}
+	}
+}
+
 func TestProbeCleansUp(t *testing.T) {
 	for _, tc := range []struct {
 		name  string

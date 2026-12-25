@@ -119,16 +119,21 @@ func (k *Connector) probe(ctx context.Context, r *Result, model string) (sent bo
 		return false, err
 	}
 	var key struct{ KeyID, Token string }
-	if err := k.Caller.Call(ctx, "key.issue", map[string]any{"Name": name, "Requests": 1, "ExpiresAt": time.Now().Add(10 * time.Minute).UTC().Format(time.RFC3339)}, &key); err != nil {
-		return false, err
+	err = k.Caller.Call(ctx, "key.issue", map[string]any{"Name": name, "Requests": 1, "ExpiresAt": time.Now().Add(10 * time.Minute).UTC().Format(time.RFC3339)}, &key)
+	if err != nil && problem(err).Refused() {
+		return false, err // The gateway issued nothing.
 	}
 	defer func() {
 		undo, cancel := context.WithTimeout(context.WithoutCancel(ctx), probeTimeout)
 		defer cancel()
-		if k.Caller.Call(undo, "key.revoke", map[string]string{"KeyID": key.KeyID}, nil) != nil {
-			r.step(StepCleanUp, "The temporary virtual key "+name+" is valid for ten minutes. Revoke it if you do not want to wait.", k.Commands.rpc("key.revoke", map[string]string{"KeyID": key.KeyID}))
-		}
+		k.dropKey(undo, r, name, key.KeyID)
 	}()
+	if err == nil && (key.KeyID == "" || key.Token == "") {
+		err = errors.New("the gateway returned an unexpected result for key.issue")
+	}
+	if err != nil {
+		return false, err
+	}
 	var answers []struct {
 		Status int
 		Code   string
@@ -143,6 +148,32 @@ func (k *Connector) probe(ctx context.Context, r *Result, model string) (sent bo
 		return true, errors.New("the gateway answered HTTP " + strconv.Itoa(answers[0].Status) + " (" + cmp.Or(clean(answers[0].Code), "no code") + ") for the model " + clean(model) + ". Select another model with --test-model")
 	}
 	return false, errors.New("the gateway returned no answer")
+}
+
+// dropKey revokes the temporary virtual key. Without an ID, the outcome of its
+// issue is unknown, so the generated name shows whether it exists.
+func (k *Connector) dropKey(ctx context.Context, r *Result, name, id string) {
+	if id == "" {
+		var keys []struct {
+			ID, Name  string
+			RevokedAt time.Time
+		}
+		if k.Caller.Call(ctx, "key.list", struct{}{}, &keys) != nil {
+			r.step(StepCleanUp, "The temporary virtual key "+name+" can exist, and it is then valid for ten minutes. If you do not want to wait, find the ID of the key with this name in the result of key.list, and revoke it with key.revoke.", k.Commands.rpc("key.list", nil))
+			return
+		}
+		for _, key := range keys {
+			if key.Name == name && key.RevokedAt.IsZero() {
+				id = key.ID
+			}
+		}
+		if id == "" {
+			return // The gateway issued nothing.
+		}
+	}
+	if k.Caller.Call(ctx, "key.revoke", map[string]string{"KeyID": id}, nil) != nil {
+		r.step(StepCleanUp, "The temporary virtual key "+name+" is valid for ten minutes. Revoke it if you do not want to wait.", k.Commands.rpc("key.revoke", map[string]string{"KeyID": id}))
+	}
 }
 
 // missingName reports the one refusal of a delete action that proves that there
