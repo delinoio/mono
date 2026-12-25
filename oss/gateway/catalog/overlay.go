@@ -60,10 +60,12 @@ func (s *State) layers(workspace string, m Model, given map[Source]Layer) map[So
 // A models.dev price of zero can mean a free tier, a plan or a missing price.
 // It never makes a route Free. For a subscription preset it is a known rate of
 // zero, because the plan has no charge per token. For a metered preset it stays
-// unknown, so that the gateway does not record paid usage as zero cost. A known
-// price that becomes zero needs a review instead.
+// unknown, so that the gateway does not record paid usage as zero cost. A
+// models.dev price in force that becomes zero needs a review instead. A manual
+// price does not count, because clearing it must not reveal the zero.
 func referenceLayer(m Model, u Update, kind Kind, at time.Time) Layer {
-	if kind != Subscription && u.Rates().zero() && !m.Rates().known() {
+	inForce := m.Fields["InputUSD"].Source == ModelsDev || m.Fields["OutputUSD"].Source == ModelsDev
+	if kind != Subscription && u.Rates().zero() && !inForce {
 		u.InputUSD, u.OutputUSD, u.CachedUSD, u.CacheWriteUSD, u.Tiers = "", "", "", "", nil
 	}
 	l := Layer{Update{ID: u.ID}, map[string]time.Time{}}

@@ -150,6 +150,15 @@ func TestZeroReferencePrice(t *testing.T) {
 			t.Errorf("%s: %+v %d %t", kind, price, cost, known)
 		}
 	}
+	// A manual price does not turn the missing price into a known one.
+	var edited State
+	attach(&edited, referenceOf(day, "vendor", zero), Metered)
+	setModel(t, &edited, `{"Provider":"p","ID":"m","InputUSD":"1","OutputUSD":"2"}`, day)
+	attach(&edited, referenceOf(day.Add(time.Hour), "vendor", zero), Metered)
+	edited.AdoptStored("w")
+	if m := setModel(t, &edited, `{"Provider":"p","ID":"m","Clear":["InputUSD","OutputUSD"]}`, day.Add(2*time.Hour)); m.Rates().known() || m.Review != nil {
+		t.Fatalf("clearing a manual price made the model free: %+v", m)
+	}
 	// One zero rate is a real price, for example of an embedding model.
 	var s State
 	attach(&s, referenceOf(day, "vendor", Update{ID: "m", InputUSD: "0.1", OutputUSD: "0"}), Metered)
