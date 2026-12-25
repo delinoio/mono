@@ -4137,12 +4137,50 @@ function darkMediaBodies(): string[] {
   return bodies;
 }
 
-function darkRule(selector: string): string[] {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const pattern = new RegExp(`(?:^|[ }])${escaped} \\{([^}]*)\\}`, "g");
-  return darkMediaBodies().flatMap((body) =>
-    [...body.matchAll(pattern)].map((match) => match[1] ?? ""),
+// Splits a selector list on its top-level commas. Commas inside parentheses,
+// attribute brackets or quoted strings (`:is(a, b)`, `[data-x="a,b"]`) stay
+// within their item.
+function splitSelectorList(prelude: string): string[] {
+  const items: string[] = [];
+  let depth = 0;
+  let quote: string | undefined;
+  let start = 0;
+  for (let index = 0; index < prelude.length; index += 1) {
+    const char = prelude[index]!;
+    if (quote !== undefined) {
+      if (char === "\\") index += 1;
+      else if (char === quote) quote = undefined;
+    } else if (char === '"' || char === "'") {
+      quote = char;
+    } else if (char === "(" || char === "[") {
+      depth += 1;
+    } else if (char === ")" || char === "]") {
+      depth -= 1;
+    } else if (char === "," && depth === 0) {
+      items.push(prelude.slice(start, index));
+      start = index + 1;
+    }
+  }
+  items.push(prelude.slice(start));
+  return items.map((item) => item.trim());
+}
+
+// Returns the body of every rule in the given compacted CSS bodies whose
+// selector list contains `selector` as a complete item. Each rule is parsed as
+// `prelude { body }`, so a descendant selector such as `.fixture .dui-toast`,
+// a scoped selector such as `.dui-toast-region .dui-toast` and a suffixed
+// selector such as `.dui-toast:hover` do not match `.dui-toast`.
+function exactRuleBodies(bodies: string[], selector: string): string[] {
+  const wanted = selector.trim();
+  return bodies.flatMap((body) =>
+    [...body.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+      .filter((match) => splitSelectorList(match[1]!).includes(wanted))
+      .map((match) => match[2] ?? ""),
   );
+}
+
+function darkRule(selector: string): string[] {
+  return exactRuleBodies(darkMediaBodies(), selector);
 }
 
 // Reports whether the winning top-level `opacity` declaration of a rule body is
@@ -4188,6 +4226,37 @@ function property(declarations: string[], name: string): string | undefined {
 }
 
 describe("stylesheet hex token helper", () => {
+  test("matches a dark rule only by its complete selector", () => {
+    const bodies = [
+      ":root { --a: #111111; } .dui-toast { --a: #222222; } .fixture .dui-toast { --a: #333333; } .dui-toast-region .dui-toast { --a: #444444; } .dui-toast:hover { --a: #555555; } .a, .dui-toast { --a: #666666; }",
+    ];
+    expect(exactRuleBodies(bodies, ".dui-toast")).toEqual([
+      " --a: #222222; ",
+      " --a: #666666; ",
+    ]);
+    expect(exactRuleBodies(bodies, ":root")).toEqual([" --a: #111111; "]);
+  });
+
+  test("does not match a descendant-only dark override", () => {
+    const bodies = [
+      '.fixture .dui-toast { --dui-color-focus-ring: #3182f6; } .dui-toast-region[data-side="top"] .dui-toast { --dui-color-focus-ring: #3182f6; }',
+    ];
+    expect(exactRuleBodies(bodies, ".dui-toast")).toEqual([]);
+  });
+
+  test("splits selector lists on top-level commas only", () => {
+    const bodies = [
+      '.x:is(.dui-toast, .y) { --a: #111111; } [data-x="a,.dui-toast"] { --a: #222222; } .y, .dui-toast, .z { --a: #333333; }',
+    ];
+    expect(exactRuleBodies(bodies, ".dui-toast")).toEqual([" --a: #333333; "]);
+  });
+
+  test("reads the dark toast override from the stylesheet", () => {
+    expect(property(darkRule(".dui-toast"), "--dui-color-focus-ring")).toBe(
+      "#3182f6",
+    );
+  });
+
   test("reads an opaque placeholder token and meets 4.5:1", () => {
     const dark = [
       ":root { --dui-color-text-muted: #b0b8c1; --dui-color-surface: #1e1e24; }",
