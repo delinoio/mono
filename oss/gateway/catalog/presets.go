@@ -26,6 +26,12 @@ type Preset struct {
 	ID, Name string
 	Listings []Listing
 	*ProviderDefaults
+	// The remaining fields describe a preset with setup defaults. Presets with
+	// the same Service accept one key and share one upstream account.
+	Kind        Kind   `json:",omitempty"`
+	ModelsDevID string `json:",omitempty"`
+	KeyURL      string `json:",omitempty"`
+	Service     string `json:",omitempty"`
 	// Null evidence means unknown. These links point to vendor documentation.
 	// No request may use a preset as proof of a capability or grant.
 	References map[string]string
@@ -114,6 +120,11 @@ func Search(query string) []Preset {
 	for id, name := range required {
 		presets[id] = &Preset{ID: id, Name: name, Listings: []Listing{{Source: "required", ID: id, Name: name, Date: rows[1][0]}}, References: references(id)}
 	}
+	for id, s := range setups {
+		if s.name != "" {
+			presets[id] = &Preset{ID: id, Name: s.name, Listings: []Listing{{Source: "curated", ID: id, Name: s.name, URL: s.guide, Date: rows[1][0]}}}
+		}
+	}
 	for _, row := range rows[1:] {
 		entry := Listing{row[0], row[1], row[2], row[3], row[4], row[5], row[6], row[7]}
 		id := strings.ToLower(strings.ReplaceAll(entry.ID, "_", "-"))
@@ -140,11 +151,16 @@ func Search(query string) []Preset {
 			p.ProviderDefaults = &ProviderDefaults{
 				BaseURL: setup.baseURL, RequiresKey: setup.requiresKey,
 				Operations: slices.Clone(setup.operations),
+				Auth:       setup.auth, SessionHeader: setup.session, ForwardUserAgent: setup.forwardUserAgent,
 			}
+			p.Kind, p.ModelsDevID, p.KeyURL, p.Service = setup.kind, setup.modelsDev, setup.keyURL, setup.service
 			if p.References == nil {
 				p.References = make(map[string]string)
 			}
 			p.References["Setup"] = setup.guide
+			if setup.policy != "" {
+				p.References["Policy"] = setup.policy
+			}
 		}
 		found = append(found, *p)
 	}

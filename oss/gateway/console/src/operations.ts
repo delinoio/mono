@@ -666,6 +666,16 @@ export function changedModel(
   return changed;
 }
 
+// Some vendors require a documented header that the form does not show. Keep the
+// preset's requirement only while the person keeps the preset's endpoint.
+export function presetProvider(
+  params: Values,
+  initial: Record<string, string>,
+): Values {
+  if (params.BaseURL !== initial.BaseURL) return params;
+  return { ...JSON.parse(initial.Connection), ...params };
+}
+
 export const secretMask = "••••••";
 
 export function isSecretKey(key: string, oneTime = false) {

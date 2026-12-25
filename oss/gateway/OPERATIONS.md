@@ -126,7 +126,31 @@ Each entry needs `Workspace`, unique local `Ref`, `Purpose` (`provider` for read
 
 Under **Providers → Preset catalog**, search by provider name or ID. **Use preset** fills in a new provider's name, base URL, key requirement and allowed API paths. Review the paths and remove any you do not need. Loopback addresses refer to the Gateway host. Select **Self-hosted provider** only after verifying where requests are processed. For **Set up manually**, supply your deployment's settings.
 
-For CLI setup, call `catalog.search` with a query such as `{"Query":"anthropic"}`. Check `References.Setup` and copy `BaseURL`, `RequiresKey` and `Operations` into `provider.set` with a unique `Name`. Entries without these fields require manual setup. A listing's URL is for reference only.
+For CLI setup, call `catalog.search` with a query such as `{"Query":"anthropic"}`. Check `References.Setup` and copy `BaseURL`, `RequiresKey`, `Operations` and, when present, `Auth`, `SessionHeader` and `ForwardUserAgent` into `provider.set` with a unique `Name`. Entries without `BaseURL` require manual setup. A listing's URL is for reference only.
+
+Each preset with setup defaults also has these fields. Do not copy them into `provider.set`.
+
+- `Kind` is `metered` for a key that pays per token or `subscription` for a key that draws from a plan with a fixed fee.
+- `KeyURL` is the vendor's page where you create a key. A preset for a local server has none.
+- `ModelsDevID` is the provider's ID at [models.dev](https://models.dev).
+- `Service` joins presets that accept the same key. Register one provider for each of them and save the same key under each provider.
+
+`Auth: bearer` sends the key as a bearer token for every operation instead of the native header, for example for an Anthropic-compatible endpoint that documents only `Authorization`. `SessionHeader: x-opencode-session` sends a stable opaque ID for each conversation. The gateway derives it from `X-Delino-Gateway-Session` or, without that header, from the first user message. The ID discloses neither value. `ForwardUserAgent` sends the client's own `User-Agent` to the provider, or `delino-gateway` when the client sends none. By default, the gateway does not disclose the client's `User-Agent`.
+
+### Subscription plans
+
+Connect only your own plans, and do not share them with other people. Read the page in `References.Policy` before you connect a plan. The vendor can change its rules or suspend an account that does not follow them.
+
+| Preset                                           | Protocols                  | Rules to know                                                                                                          |
+| ------------------------------------------------ | -------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `opencode-go`, `opencode-go-anthropic`           | Chat, Responses, Messages  | Send typical coding agent traffic. Each conversation needs a session ID and the client's own `User-Agent`.             |
+| `minimax-m-plan`, `minimax-m-plan-anthropic`     | Chat, Responses, Messages  | For individual, interactive use in tools that support the OpenAI or Anthropic protocol. Do not share the key.          |
+| `kimi-code` (kimi.ai), `kimi-code-cn` (kimi.com) | Chat, Responses, Messages  | For interactive use only. Do not change the client's `User-Agent` and do not give other people access through a proxy. |
+| `synthetic`, `synthetic-anthropic`               | Chat, Embeddings, Messages | Do not share the account.                                                                                              |
+| `stepfun-step-plan`                              | Chat, Messages             | For coding tools and agents. DeepSeek models have a separate monthly share.                                            |
+| `ollama-cloud`                                   | Chat, Responses, Messages  | Do not create several accounts to avoid a limit.                                                                       |
+
+The catalog has no presets for the GLM Coding Plan of [Z.AI](https://docs.z.ai/devpack/tool/others) and for the Coding Plan and Token Plan of [Alibaba Cloud](https://www.alibabacloud.com/help/en/model-studio/more-tools), because these vendors permit the plans only in the tools that they list or prohibit custom applications.
 
 The console adds providers under new names only. The `provider.set` operation replaces the full provider configuration by default. Include all operations, key requirements and limits when replacing it. Set `CreateOnly` to `true` to reject an existing name.
 

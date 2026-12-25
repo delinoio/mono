@@ -26,17 +26,19 @@ Price a request at one set of token rates. Select the highest price tier whose t
 
 Resolve each catalog field by source. A manual value wins over a provider value until `model.set` clears it, and a sync never replaces it. Retain the replaced provider values so that a cleared field returns to them at once.
 
-For `catalog.search`, match original listings and aliases against the canonical provider ID. A query equal to an alias name, such as `together-ai`, returns that canonical provider. Return providers with curated setup defaults first, then manual entries, ordered by ID within each group. Only suggest documented API roots, key requirements and explicit native operation paths. Never infer an endpoint from a listing URL or grant locality, model capabilities, prices or access from a preset.
+For `catalog.search`, match original listings and aliases against the canonical provider ID. A query equal to an alias name, such as `together-ai`, returns that canonical provider. Return providers with curated setup defaults first, then manual entries, ordered by ID within each group. Only suggest documented API roots, key requirements, connection requirements and explicit native operation paths. Every preset with setup defaults names its `Kind`, and every remote one the vendor's `KeyURL`. Add a `subscription` preset only when the vendor's documentation permits use outside its own list of tools, and link its rules in `References.Policy`. Presets that share a key have the same `Service`. Never infer an endpoint from a listing URL or grant locality, model capabilities, prices or access from a preset.
 
 The standalone installation accepts a plain HTTP base URL for a real provider only when the host is `localhost` or a loopback IP address. Registration, `model.sync` and health probes apply the same host rule.
 
 Retirement reports join workspace-local catalog entries with primary and fallback routes, current key grants and the last 30 days of retained attempts and usage. Keep historical activity separate from potential impact. Only the planner can authorize a specific request.
 
+A provider can require a bearer token for every operation (`Auth`), a conversation ID (`SessionHeader`) or the client's `User-Agent` (`ForwardUserAgent`). Accept only known values for the first two, so that a configuration cannot replace an authentication or protocol header. Derive the conversation ID with the installation key, separately for each virtual key and provider key. It must not disclose a session name or content. Without these settings, send only the headers of the native protocol.
+
 ### Embedding
 
 A server can open a separate managed installation with an explicit database URL and encryption key. The embedding server authenticates the subject before each management call. The first `identity.list` creates a private organization, team and workspace atomically. A subject has a stable local actor ID and no installation role, password or session. Subsequent workspace calls use the same grant checks and audit trail as the operator command.
 
-The managed interface exposes native inference, maintenance and an explicit subset of management actions. It excludes local authentication, installation management, secret references, webhooks, backup restore and bulk configuration replacement. A real provider requires a credential and an exact HTTPS endpoint approved by the embedding server. The standalone command does not select this mode or accept external subjects.
+The managed interface exposes native inference, maintenance and an explicit subset of management actions. It excludes local authentication, installation management, secret references, webhooks, backup restore and bulk configuration replacement. A real provider requires a credential and an HTTPS base URL approved by the embedding server. The approval receives the complete base URL, including its path. The standalone command does not select this mode or accept external subjects.
 
 For a Hybrid publisher, validate the structure of the complete settings map before publication. Credential names can refer only to one provider per workspace. The installation remains authoritative for the actual bindings, workspace membership and exact provider registry.
 
