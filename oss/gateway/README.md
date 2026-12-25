@@ -30,7 +30,7 @@ delino-gateway init delino-gateway &&
 A person then creates the owner once. Run this block in the same directory in a terminal and type a password of 12 to 1024 bytes. Disable shell tracing. The block shows neither the password nor the session.
 
 ```bash
-read -rs -p 'Owner password: ' password
+IFS= read -rs -p 'Owner password: ' password
 printf '\n'
 printf '%s\n' "$password" |
   docker compose run --rm -T gateway bootstrap owner@example.org --json >/dev/null
@@ -66,7 +66,7 @@ The executable runs without Node.js. For the API and CLI alone, `go install ./os
 2. Run the following commands on the gateway host in Bash. Disable shell tracing. Use a password of 12 to 1024 bytes. Bootstrap creates an owner, organization, team and workspace once. The example discards the initial session output to avoid printing a credential.
 
    ```bash
-   read -rs -p 'Owner password: ' password
+   IFS= read -rs -p 'Owner password: ' password
    printf '\n'
    printf '%s\n' "$password" | delino-gateway bootstrap owner@example.org --json >/dev/null
    unset password
@@ -80,7 +80,7 @@ The executable runs without Node.js. For the API and CLI alone, `go install ./os
 In a second Bash terminal, use `jq` to capture a personal session. Keep the token out of logs. A service account can supply its own management token and workspace instead.
 
 ```bash
-read -rs -p 'Owner password: ' password
+IFS= read -rs -p 'Owner password: ' password
 printf '\n'
 session="$(printf '%s\n' "$password" | delino-gateway login owner@example.org --json)"
 unset password

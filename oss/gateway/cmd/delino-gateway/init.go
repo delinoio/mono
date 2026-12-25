@@ -354,7 +354,7 @@ Next steps in Bash:
   2. Create the owner once. A person types the password, from 12 to 1024 bytes.
      The command does not show the password or the session.
 
-     read -rs -p 'Owner password: ' password; printf '\n'
+     IFS= read -rs -p 'Owner password: ' password; printf '\n'
      printf '%%s\n' "$password" |
        docker compose run --rm -T gateway bootstrap owner@example.org --json >/dev/null
      unset password

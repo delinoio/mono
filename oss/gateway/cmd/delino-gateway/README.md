@@ -32,7 +32,7 @@ For a remote gateway, set `DELINO_GATEWAY_URL` to the HTTPS base URL. The follow
 
 ```bash
 export DELINO_GATEWAY_URL=https://gateway.example.org
-read -rs -p 'Password: ' password
+IFS= read -rs -p 'Password: ' password
 printf '\n'
 session="$(printf '%s\n' "$password" | delino-gateway login owner@example.org --json)"
 unset password

@@ -80,7 +80,7 @@ func TestInitWritesInstallation(t *testing.T) {
 			t.Error("secret outside .env")
 		}
 	}
-	for _, text := range []string{"WARNING", "MASTER_KEY", "bootstrap owner@example.org", "read -rs", `it'\''s here`, "http://127.0.0.1:8080"} {
+	for _, text := range []string{"WARNING", "MASTER_KEY", "bootstrap owner@example.org", "IFS= read -rs -p", `it'\''s here`, "http://127.0.0.1:8080"} {
 		if !strings.Contains(output, text) {
 			t.Errorf("output does not contain %q", text)
 		}
