@@ -775,3 +775,35 @@ func TestAcceptedAdmittable(t *testing.T) {
 		}
 	})
 }
+
+func TestAckReportsDurationSinceReservation(t *testing.T) {
+	c := &clock{t: time.Unix(1000, 0)}
+	r := New(c.now)
+	g, _, err := r.Reserve(req("dur", "u", "op"), newID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.t = c.t.Add(1500 * time.Millisecond)
+	elapsed, ok := r.Ack(g.ID, accepted, "")
+	if !ok || elapsed != 1500*time.Millisecond {
+		t.Fatalf("Ack = %v, %v, want 1.5s, true", elapsed, ok)
+	}
+	// A repeated acknowledgement and an unknown grant are not correlated.
+	c.t = c.t.Add(time.Second)
+	if elapsed, ok := r.Ack(g.ID, accepted, ""); ok || elapsed != 0 {
+		t.Fatalf("repeated Ack = %v, %v, want 0, false", elapsed, ok)
+	}
+	if _, ok := r.Ack("unknown", accepted, ""); ok {
+		t.Fatal("Ack of an unknown grant reported a correlated grant")
+	}
+	// A rejection is also correlated and carries its duration.
+	rejected, _, err := r.Reserve(req("dur2", "u", "op2"), newID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.t = c.t.Add(250 * time.Millisecond)
+	elapsed, ok = r.Ack(rejected.ID, ownsandv1.RelayGrantResult_RELAY_GRANT_RESULT_REJECTED_GRANT_LIMIT, "")
+	if !ok || elapsed != 250*time.Millisecond {
+		t.Fatalf("rejected Ack = %v, %v, want 250ms, true", elapsed, ok)
+	}
+}
