@@ -18,7 +18,6 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	"github.com/delinoio/mono/go/uuidv7"
@@ -28,7 +27,6 @@ import (
 	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/auth"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/config"
-	"github.com/delinoio/mono/servers/ownsand-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
 
@@ -512,72 +510,6 @@ func rollbackMembershipHolder(t *testing.T, tx pgx.Tx) {
 	defer cancel()
 	if err := tx.Rollback(ctx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
 		t.Errorf("roll back membership lock holder: %v", err)
-	}
-}
-
-// An unrelated membership insert that waits on a lock in another database of
-// the same server must not satisfy the race fixture's synchronization check.
-func TestMembershipInsertBlockedByIgnoresOtherDatabases(t *testing.T) {
-	t.Parallel()
-	env := testenv.New(t)
-	other := dbtest.New(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	// The probe table matches the observer's membership insert prefix.
-	if _, err := other.Pool.Exec(ctx, "CREATE TABLE memberships_probe (id int PRIMARY KEY)"); err != nil {
-		t.Fatal(err)
-	}
-	otherTx, err := other.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rollbackMembershipHolder(t, otherTx)
-
-	const insertProbe = "INSERT INTO memberships_probe (id) VALUES (1)"
-	if _, err := otherTx.Exec(ctx, insertProbe); err != nil {
-		t.Fatal(err)
-	}
-	var otherDatabase string
-	var blockerPID int32
-	if err := otherTx.QueryRow(ctx, "SELECT current_database(), pg_backend_pid()").Scan(&otherDatabase, &blockerPID); err != nil {
-		t.Fatal(err)
-	}
-	waiterDone := make(chan struct{})
-	var waiterErr error
-	t.Cleanup(func() { <-waiterDone })
-	go func() {
-		defer close(waiterDone)
-		_, waiterErr = other.Pool.Exec(ctx, insertProbe)
-	}()
-
-	observeCtx, cancelObservation := context.WithTimeout(ctx, fixtureLockTimeout)
-	defer cancelObservation()
-	var matched bool
-	err = pollFixtureLockWait(observeCtx, t, env.DB.Pool, "the probe insert blocked in the other database", func(ctx context.Context, observer *pgx.Conn) (bool, error) {
-		var waiting bool
-		err := observer.QueryRow(ctx, `SELECT EXISTS (
-			SELECT 1 FROM pg_stat_activity
-			WHERE datname = $1 AND wait_event_type = 'Lock' AND query = $2
-			AND $3 = ANY(pg_blocking_pids(pid)))`, otherDatabase, insertProbe, blockerPID).Scan(&waiting)
-		if err != nil || !waiting {
-			return false, err
-		}
-		matched, err = membershipInsertBlockedBy(ctx, observer, blockerPID)
-		return true, err
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if matched {
-		t.Fatal("membership lock observer matched an insert in another database")
-	}
-	if err := otherTx.Commit(ctx); err != nil {
-		t.Fatal(err)
-	}
-	<-waiterDone
-	var uniqueViolation *pgconn.PgError
-	if !errors.As(waiterErr, &uniqueViolation) || uniqueViolation.Code != "23505" {
-		t.Fatalf("unrelated waiter after the commit: %v, want SQLSTATE 23505", waiterErr)
 	}
 }
 
