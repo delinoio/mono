@@ -54,13 +54,15 @@ fn scopes(service_id: ServiceId, access: Access) -> Option<&'static str> {
         (ServiceId::Sentry, Access::Read) => Some("org:read event:read"),
         (ServiceId::Sentry, Access::ReadWrite) => Some("org:read event:read event:write"),
         // Without `account-settings.read`, the list of accounts can be empty.
+        // `page.read` is in place of the narrower `pages.metadata_read`, which
+        // Cloudflare reportedly refuses for the clients of third parties.
         // `offline_access` gives a refresh token.
         (ServiceId::Cloudflare, Access::Read) => Some(
-            "account-settings.read zone.read dns.read pages.metadata_read \
-             workers-scripts.metadata_read offline_access",
+            "account-settings.read zone.read dns.read page.read workers-scripts.metadata_read \
+             offline_access",
         ),
         (ServiceId::Cloudflare, Access::ReadWrite) => Some(
-            "account-settings.read zone.read dns.read dns.write cache.purge pages.metadata_read \
+            "account-settings.read zone.read dns.read dns.write cache.purge page.read \
              workers-scripts.metadata_read offline_access",
         ),
         (ServiceId::SearchConsole, Access::Read) => {
@@ -795,13 +797,13 @@ mod tests {
         for (access, expected) in [
             (
                 Access::Read,
-                "account-settings.read zone.read dns.read pages.metadata_read \
-                 workers-scripts.metadata_read offline_access",
+                "account-settings.read zone.read dns.read page.read workers-scripts.metadata_read \
+                 offline_access",
             ),
             (
                 Access::ReadWrite,
-                "account-settings.read zone.read dns.read dns.write cache.purge \
-                 pages.metadata_read workers-scripts.metadata_read offline_access",
+                "account-settings.read zone.read dns.read dns.write cache.purge page.read \
+                 workers-scripts.metadata_read offline_access",
             ),
         ] {
             let provider = Provider {
