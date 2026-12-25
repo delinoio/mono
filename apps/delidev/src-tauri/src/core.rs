@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::{
     cache::Cache,
-    connections::{Connection, ConnectionChanges, Connections, Server},
+    connections::{Connection, ConnectionChanges, Connections, Region, Server},
     error::{CommandError, ErrorCode, Field},
     http::{Endpoint, HttpClient, Request, Response},
     operation::{Operation, log_result},
@@ -24,13 +24,17 @@ use crate::{
 /// Addresses of the services that a user does not configure.
 #[derive(Debug, Clone)]
 pub struct Endpoints {
-    pub sentry: Endpoint,
+    pub sentry_us: Endpoint,
+    pub sentry_eu: Endpoint,
 }
 
 impl Default for Endpoints {
     fn default() -> Self {
         Self {
-            sentry: Endpoint::https("https://sentry.io/"),
+            // `sentry.io` does not return the data of an organization in the
+            // EU. <https://docs.sentry.io/organization/data-storage-location/>
+            sentry_us: Endpoint::https("https://us.sentry.io/"),
+            sentry_eu: Endpoint::https("https://de.sentry.io/"),
         }
     }
 }
@@ -186,7 +190,10 @@ impl Core {
             return Err(ErrorCode::WrongService.into());
         }
         let endpoint = match (body.service_id, &body.server) {
-            (ServiceId::Sentry, _) => self.endpoints.sentry.clone(),
+            (ServiceId::Sentry, Some(Server::Region { region })) => match region {
+                Region::Us => self.endpoints.sentry_us.clone(),
+                Region::Eu => self.endpoints.sentry_eu.clone(),
+            },
             (
                 _,
                 Some(Server::Url {
@@ -353,10 +360,16 @@ pub mod testing {
                 connections,
                 Cache::new(directory.0.join("cache")),
                 HttpClient::new(limits),
-                Endpoints { sentry: endpoint },
+                Endpoints {
+                    sentry_us: endpoint.clone(),
+                    sentry_eu: endpoint,
+                },
             );
             let server = match service_id.server_requirement() {
                 crate::service::ServerRequirement::None => Value::Null,
+                crate::service::ServerRequirement::Region => {
+                    json!({ "type": "region", "region": "us" })
+                }
                 _ => json!({ "type": "url", "url": url, "acceptInsecureHttp": true }),
             };
             let input = serde_json::from_value(json!({
@@ -442,6 +455,29 @@ mod tests {
             unreadable.failure.unwrap().code,
             ErrorCode::UnreadableResponse
         );
+    }
+
+    #[test]
+    fn a_sentry_connection_uses_the_address_of_its_region() {
+        let mut test = TestCore::new(ServiceId::Sentry, &Url::parse("http://127.0.0.1/").unwrap());
+        test.core.endpoints = Arc::new(Endpoints::default());
+
+        for (region, expected) in [
+            ("eu", "https://de.sentry.io/"),
+            ("us", "https://us.sentry.io/"),
+        ] {
+            let changes = serde_json::from_value(json!({
+                "server": { "type": "region", "region": region },
+                "credential": { "type": "token", "token": "t" },
+            }))
+            .unwrap();
+            test.core
+                .update_connection(test.connection_id, changes)
+                .unwrap();
+
+            let session = test.core.session(target(&test)).unwrap();
+            assert_eq!(session.endpoint.url.as_str(), expected);
+        }
     }
 
     #[test]

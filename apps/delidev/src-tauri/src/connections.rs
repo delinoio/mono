@@ -215,7 +215,8 @@ fn valid_server(
 ) -> Result<Option<Server>, CommandError> {
     match (service.server_requirement(), server) {
         (ServerRequirement::None, None) => Ok(None),
-        (ServerRequirement::Url, Some(server @ ServerInput::Url { .. }))
+        (ServerRequirement::Region, Some(server @ ServerInput::Region { .. }))
+        | (ServerRequirement::Url, Some(server @ ServerInput::Url { .. }))
         | (ServerRequirement::RegionOrUrl, Some(server)) => server.validated().map(Some),
         _ => Err(CommandError::invalid(Field::Server)),
     }
@@ -417,17 +418,26 @@ mod tests {
             );
         }
 
-        // Sentry has a fixed address, and Grafana has no region.
-        for service in ["sentry", "grafana"] {
-            let region = input(json!({
+        // Sentry needs a region, Grafana has none, and Cloudflare has one fixed
+        // address.
+        let region = json!({ "type": "region", "region": "eu" });
+        let url = json!({ "type": "url", "url": "https://example.test" });
+        for (service, server) in [
+            ("sentry", json!(null)),
+            ("sentry", url),
+            ("grafana", region.clone()),
+            ("cloudflare", region),
+        ] {
+            let unusable = input(json!({
                 "serviceId": service,
                 "displayName": "x",
-                "server": { "type": "region", "region": "eu" },
+                "server": server,
                 "credential": { "type": "token", "token": "t" },
             }));
             assert_eq!(
-                connections.create(region),
-                Err(CommandError::invalid(Field::Server))
+                connections.create(unusable),
+                Err(CommandError::invalid(Field::Server)),
+                "{service}"
             );
         }
         assert!(connections.list().unwrap().is_empty());
@@ -436,7 +446,7 @@ mod tests {
     #[test]
     fn rejects_unusable_names_and_credentials() {
         let (_directory, connections) = setup();
-        let sentry = |service: &str, name: &str, token: &str| {
+        let create = |service: &str, name: &str, token: &str| {
             connections.create(input(json!({
                 "serviceId": service,
                 "displayName": name,
@@ -446,19 +456,19 @@ mod tests {
 
         for name in ["", "  ", "a\nb", &"x".repeat(MAX_DISPLAY_NAME_CHARS + 1)] {
             assert_eq!(
-                sentry("sentry", name, "t"),
+                create("supabase", name, "t"),
                 Err(CommandError::invalid(Field::DisplayName))
             );
         }
         for token in ["", " ", "a b", "a\r\nX-Header: 1", "é"] {
             assert_eq!(
-                sentry("sentry", "x", token),
+                create("supabase", "x", token),
                 Err(CommandError::invalid(Field::Credential))
             );
         }
         // Google services accept only a Google sign-in.
         assert_eq!(
-            sentry("firebase", "x", "t"),
+            create("firebase", "x", "t"),
             Err(CommandError::invalid(Field::Credential))
         );
     }

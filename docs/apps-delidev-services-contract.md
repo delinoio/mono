@@ -21,16 +21,16 @@ This contract owns the service connections feature of [`delidev`](project-delide
 
 A user can add more than one connection for each service. A connection has a UUID v7 ID, a service ID, a display name and a credential.
 
-| Service ID       | Connection                               | First scope                                                          |
-| ---------------- | ---------------------------------------- | -------------------------------------------------------------------- |
-| `sentry`         | OAuth device authorization or auth token | List and read issues; resolve and ignore them                        |
-| `glitchtip`      | Server URL and auth token                | List and read issues; resolve and ignore them                        |
-| `grafana`        | Server URL and service account token     | List firing alerts; read dashboards; create silences                 |
-| `cloudflare`     | OAuth with PKCE or API token             | List zones and deployments; edit DNS records; purge the cache        |
-| `posthog`        | Region or server URL and API key         | Read saved insights and dashboards                                   |
-| `supabase`       | Personal access token                    | List projects and their health                                       |
-| `search_console` | Google sign-in                           | Read search performance and sitemaps                                 |
-| `firebase`       | Google sign-in                           | List projects and apps; confirm other features against official APIs |
+| Service ID       | Connection                                           | First scope                                                          |
+| ---------------- | ---------------------------------------------------- | -------------------------------------------------------------------- |
+| `sentry`         | Region, and OAuth device authorization or auth token | List and read issues; resolve and ignore them                        |
+| `glitchtip`      | Server URL and auth token                            | List and read issues; resolve and ignore them                        |
+| `grafana`        | Server URL and service account token                 | List firing alerts; read dashboards; create silences                 |
+| `cloudflare`     | OAuth with PKCE or API token                         | List zones and deployments; edit DNS records; purge the cache        |
+| `posthog`        | Region or server URL and API key                     | Read saved insights and dashboards                                   |
+| `supabase`       | Personal access token                                | List projects and their health                                       |
+| `search_console` | Google sign-in                                       | Read search performance and sitemaps                                 |
+| `firebase`       | Google sign-in                                       | List projects and apps; confirm other features against official APIs |
 
 - Implement the services in this order: services that accept a token, then the Google services, because publication of the Google services depends on Google's verification of the app.
 - Use documented public APIs only. Do not use browser cookies, private endpoints or credentials of another client.
@@ -59,7 +59,7 @@ The frontend uses the feature only through Tauri commands. Names, fields, enum v
 | `connection_update` | `connectionId`, `changes`: `ConnectionChanges` | `Connection`    | Change a connection. An absent field stays unchanged      |
 | `connection_delete` | `connectionId`                                 | `Connection`    | Delete a connection and return what was deleted           |
 
-- `ServiceInfo`: `serviceId`, `server` (`none`, `url` or `region-or-url`) and `signInMethods`, a list of `{ method, available }` in the order in which the frontend offers them. `method` is `token`, `browser` or `device-authorization`. The frontend hides a method when `available` is `false`, because this build has no OAuth client for it.
+- `ServiceInfo`: `serviceId`, `server` (`none`, `region`, `url` or `region-or-url`) and `signInMethods`, a list of `{ method, available }` in the order in which the frontend offers them. `method` is `token`, `browser` or `device-authorization`. The frontend hides a method when `available` is `false`, because this build has no OAuth client for it.
 - `VaultState`: `ready`, `damaged`, `key-missing`, `unsupported-version`, `secure-storage-unavailable` or `storage-failed`.
 - `Connection`: `id`, `serviceId`, `displayName`, `server` (or `null`), `credentialState` (`stored` or `missing`), `signInMethod` (or `null`), `createdAtMs` and `updatedAtMs`. A new credential does not change `updatedAtMs`. When the credential is `missing`, the user must sign in on this device.
 - `NewConnection`: `serviceId`, `displayName`, `server` and `credential`. `ConnectionChanges`: optional `displayName`, `server` and `credential`.
@@ -93,6 +93,7 @@ The frontend uses the feature only through Tauri commands. Names, fields, enum v
 - `Issue`: `id`, `name`, `title`, `culprit`, `level` (`sample`, `debug`, `info`, `warning`, `error`, `fatal` or `unknown`), `status` (`unresolved`, `resolved`, `ignored` or `other`), `project` (`id`, `slug`, `name`), `eventCount`, `userCount`, `firstSeen`, `lastSeen` and `webUrl`. `name` is the short ID, or the title of an issue without one. The argument `issueName` is this value.
 - `IssueEvent`: `id`, `title`, `message`, `platform`, `receivedAt` and `exceptions`. An exception has `type`, `value` and `frames`, and a frame has `file`, `function`, `line` and `inApp`. The last frame is the newest one.
 - Dates are strings in the format of the service.
+- The region of a `sentry` connection is the data storage location of its organizations. The app calls `us.sentry.io` for `us` and `de.sentry.io` for `eu`, because `sentry.io` does not return the data of an organization in the EU. A user with organizations in both regions adds one connection for each region.
 - Reading needs the token scopes `org:read` and `event:read`. Resolving and ignoring need `event:write`.
 
 #### Errors
@@ -212,5 +213,6 @@ Use `tracing`. Log the service ID, connection ID, operation, duration and failur
 - [Google Drive scopes](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)
 - [Cloudflare OAuth clients](https://developers.cloudflare.com/fundamentals/oauth/create-an-oauth-client/)
 - [Sentry API authentication](https://docs.sentry.io/api/auth/)
+- [Sentry data storage locations](https://docs.sentry.io/organization/data-storage-location/)
 - [Sentry issue API](https://docs.sentry.io/api/events/)
 - [GlitchTip API](https://app.glitchtip.com/api/docs)
