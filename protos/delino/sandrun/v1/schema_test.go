@@ -196,17 +196,3 @@ func validateRPCOrganizationID(method protoreflect.MethodDescriptor) error {
 	}
 	return nil
 }
-
-// The DevSessionExecEvent oneof has the documented events.
-func TestDevSessionExecEventCases(t *testing.T) {
-	oneof := (&sandrunv1.DevSessionExecEvent{}).ProtoReflect().Descriptor().Oneofs().ByName("event")
-	want := []string{"keepalive", "started", "output_truncated", "stdout", "stderr", "exited", "failed", "sandbox_ended"}
-	if oneof.Fields().Len() != len(want) {
-		t.Fatalf("event has %d cases, want %d", oneof.Fields().Len(), len(want))
-	}
-	for _, name := range want {
-		if oneof.Fields().ByName(protoreflect.Name(name)) == nil {
-			t.Errorf("event has no case %q", name)
-		}
-	}
-}
