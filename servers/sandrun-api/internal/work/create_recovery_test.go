@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/durationpb"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
@@ -69,11 +70,17 @@ func (c sandboxPageClient) ListSandboxPage(ctx context.Context, token string) (*
 func TestFindCreatedSandbox(t *testing.T) {
 	t.Parallel()
 	r := &Runner{ID: "runner", OrganizationID: "org", ProfileID: "profile"}
-	req := &ownsandv1.CreateSandboxRequest{Source: &ownsandv1.SandboxSource{
-		Source: &ownsandv1.SandboxSource_BaseImage{BaseImage: ownsandv1.BaseImage_BASE_IMAGE_LINUX},
-	}}
+	req := &ownsandv1.CreateSandboxRequest{
+		Source: &ownsandv1.SandboxSource{
+			Source: &ownsandv1.SandboxSource_BaseImage{BaseImage: ownsandv1.BaseImage_BASE_IMAGE_LINUX},
+		},
+		IdleTtl: durationpb.New(10 * time.Minute),
+		MaxTtl:  durationpb.New(time.Hour),
+		Network: &ownsandv1.Network{Mode: ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND},
+	}
 	sb := &ownsandv1.Sandbox{
 		SandboxId: "original", DeviceId: "device", Source: req.GetSource(),
+		IdleTtl: req.GetIdleTtl(), MaxTtl: req.GetMaxTtl(), Network: req.GetNetwork(),
 		State: ownsandv1.SandboxState_SANDBOX_STATE_UNREACHABLE,
 		Labels: map[string]string{
 			ownsandclient.LabelRunnerID: r.ID, ownsandclient.LabelOrganizationID: r.OrganizationID,
@@ -93,6 +100,20 @@ func TestFindCreatedSandbox(t *testing.T) {
 	}
 	resourcesMismatch := proto.CloneOf(sb)
 	resourcesMismatch.Resources = &ownsandv1.Resources{VcpuCount: 2, MemoryMib: 2048, DiskGib: 20}
+	// Each of the next sandboxes differs from the stored create request in
+	// one setting that the runner needs.
+	networkMismatch := proto.CloneOf(sb)
+	networkMismatch.Network = &ownsandv1.Network{Mode: ownsandv1.NetworkMode_NETWORK_MODE_NONE}
+	idleTTLMismatch := proto.CloneOf(sb)
+	idleTTLMismatch.IdleTtl = durationpb.New(11 * time.Minute)
+	maxTTLMismatch := proto.CloneOf(sb)
+	maxTTLMismatch.MaxTtl = durationpb.New(2 * time.Hour)
+	missingTTLs := proto.CloneOf(sb)
+	missingTTLs.IdleTtl, missingTTLs.MaxTtl = nil, nil
+	// An absent network message means outbound, so it matches an outbound
+	// request.
+	absentNetwork := proto.CloneOf(sb)
+	absentNetwork.Network = nil
 	ended := proto.CloneOf(sb)
 	ended.State = ownsandv1.SandboxState_SANDBOX_STATE_FAILED
 	other := &ownsandv1.Sandbox{SandboxId: "other"}
@@ -113,6 +134,11 @@ func TestFindCreatedSandbox(t *testing.T) {
 		{name: "conflicting labels", first: other, second: conflict, wantUnresolved: true},
 		{name: "conflicting source", first: other, second: sourceMismatch, wantUnresolved: true},
 		{name: "conflicting resources", first: other, second: resourcesMismatch, wantUnresolved: true},
+		{name: "conflicting network mode", first: other, second: networkMismatch, wantUnresolved: true},
+		{name: "conflicting idle lifetime", first: other, second: idleTTLMismatch, wantUnresolved: true},
+		{name: "conflicting maximum lifetime", first: other, second: maxTTLMismatch, wantUnresolved: true},
+		{name: "missing lifetimes", first: other, second: missingTTLs, wantUnresolved: true},
+		{name: "absent network means outbound", first: other, second: absentNetwork, wantID: "original"},
 		{name: "repeated page token", first: sb, second: other, secondToken: "next", wantUnresolved: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

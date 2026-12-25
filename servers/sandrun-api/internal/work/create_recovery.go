@@ -66,6 +66,14 @@ func (e *Engine) findCreatedSandbox(ctx context.Context, client ownsandclient.Cl
 				!proto.Equal(sb.GetResources(), req.GetResources()) {
 				return nil, errors.New("OwnSand sandbox identity conflicts with the stored runner create request")
 			}
+			// The runner needs the network mode and the lifetimes of its
+			// stored request. A sandbox with other settings is not the
+			// original one, and binding it would change the runner.
+			if networkMode(sb.GetNetwork()) != networkMode(req.GetNetwork()) ||
+				!proto.Equal(sb.GetIdleTtl(), req.GetIdleTtl()) ||
+				!proto.Equal(sb.GetMaxTtl(), req.GetMaxTtl()) {
+				return nil, errors.New("OwnSand sandbox network or lifetime settings conflict with the stored runner create request")
+			}
 			if _, known := ownsandv1.SandboxState_name[int32(sb.GetState())]; !known || sb.GetState() == ownsandv1.SandboxState_SANDBOX_STATE_UNSPECIFIED {
 				return nil, errors.New("OwnSand returned an unknown sandbox state")
 			}
@@ -80,6 +88,16 @@ func (e *Engine) findCreatedSandbox(ctx context.Context, client ownsandclient.Cl
 		}
 		tokens[token] = true
 	}
+}
+
+// networkMode returns the mode of n. An absent network message means
+// NETWORK_MODE_OUTBOUND in both CreateSandboxRequest and Sandbox, so the
+// comparison treats an absent message and an explicit outbound mode as equal.
+func networkMode(n *ownsandv1.Network) ownsandv1.NetworkMode {
+	if n == nil {
+		return ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND
+	}
+	return n.GetMode()
 }
 
 // listSandboxPage reads one page under its own RPC budget. The budget is per
