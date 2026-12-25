@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"slices"
 
 	"github.com/jackc/pgx/v5"
@@ -36,6 +37,8 @@ func canonicalUUID(s string) string {
 // server-made state is older than every agent revision. Callers pass epochs
 // in lowercase canonical form (see canonicalUUID); the comparison is
 // byte-wise, so an uppercase spelling would sort before every lowercase one.
+// An epoch that the agent announced after it lost its state wins over any
+// stored epoch even when it sorts lower: see announcedEpochSupersedes.
 func compareRevision(epochA string, counterA uint64, epochB string, counterB uint64) int {
 	switch {
 	case epochA < epochB:
@@ -48,6 +51,34 @@ func compareRevision(epochA string, counterA uint64, epochB string, counterB uin
 		return 1
 	}
 	return 0
+}
+
+// announcedEpochSupersedes reports whether a sandbox entry of the epoch that
+// the agent announced last replaces a stored revision of another epoch, even
+// when the entry's epoch sorts lower. An agent that lost its state directory
+// creates the replacement epoch from its wall clock, so after a backward
+// clock step the replacement sorts below the epoch of the stored rows. Only
+// that agent run can have written a revision of the announced epoch, so the
+// entry is newer than every row of another epoch. An entry of any other
+// epoch that sorts lower stays a stale replay. announced is the epoch of the
+// state report being applied; an incremental update or a command result
+// passes "" and the device's stored epoch (the one of the latest
+// Authenticate or state report) is used.
+func announcedEpochSupersedes(ctx context.Context, tx pgx.Tx, deviceID, announced, entryEpoch, storedEpoch string) (bool, error) {
+	if entryEpoch == storedEpoch {
+		return false, nil
+	}
+	if announced == "" {
+		var stored string
+		if err := tx.QueryRow(ctx, "SELECT state_epoch FROM devices WHERE device_id = $1", deviceID).Scan(&stored); err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return false, nil
+			}
+			return false, err
+		}
+		announced = stored
+	}
+	return announced != "" && canonicalUUID(announced) == entryEpoch, nil
 }
 
 // validAgentState reports whether an agent may report state.
@@ -88,7 +119,10 @@ const (
 // under the revision rule. Terminal states are absorbing: a later entry
 // never changes them, and a live VM of a terminal sandbox gets a delete
 // command.
-func (s *Service) applySandboxEntry(ctx context.Context, tx pgx.Tx, deviceID string, e *ownsandv1.SandboxStateEntry, source sandboxEntrySource) (entryResult, error) {
+//
+// announcedEpoch is the state epoch of the full report that carries the
+// entry, or "" for an entry outside a report (see announcedEpochSupersedes).
+func (s *Service) applySandboxEntry(ctx context.Context, tx pgx.Tx, deviceID string, e *ownsandv1.SandboxStateEntry, source sandboxEntrySource, announcedEpoch string) (entryResult, error) {
 	var res entryResult
 	if !uuidv7.Valid(e.GetSandboxId()) || !validAgentState(e.GetState()) || e.GetRevision() == nil || !uuidv7.Valid(e.GetRevision().GetEpoch()) {
 		return res, nil
@@ -118,7 +152,21 @@ func (s *Service) applySandboxEntry(ctx context.Context, tx pgx.Tx, deviceID str
 	memoryStateSaved := e.GetState() == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED && e.GetMemoryStateSaved()
 	// A stored epoch may still be in the spelling an earlier version wrote, so
 	// canonicalize it before the byte-wise comparison.
-	order := compareRevision(epoch, rev.GetCounter(), canonicalUUID(r.Epoch), r.Counter)
+	storedEpoch := canonicalUUID(r.Epoch)
+	order := compareRevision(epoch, rev.GetCounter(), storedEpoch, r.Counter)
+	if order < 0 {
+		// A replacement epoch that sorts below the stored one (a backward
+		// clock step after the agent lost its state) is still the newest.
+		superseded, err := announcedEpochSupersedes(ctx, tx, deviceID, announcedEpoch, epoch, storedEpoch)
+		if err != nil {
+			return res, err
+		}
+		if superseded {
+			s.Logger.WarnContext(ctx, "sandbox_revision_epoch_superseded", slog.String("device_id", deviceID),
+				slog.String("sandbox_id", r.ID), slog.String("stored_epoch", storedEpoch), slog.String("announced_epoch", epoch))
+			order = 1
+		}
+	}
 	if order == 0 && e.GetState() == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED && r.AgentState == e.GetState() {
 		// A release without memory_state_saved applied this revision, or left a
 		// stale value behind. The report of the same revision corrects it. The
@@ -268,7 +316,7 @@ func (s *Service) reconcileStateReport(ctx context.Context, deviceID, channelID 
 		listed := map[string]bool{}
 		for _, e := range report.GetSandboxes() {
 			listed[canonicalUUID(e.GetSandboxId())] = true
-			res, err := s.applySandboxEntry(ctx, tx, deviceID, e, sandboxEntryFromStateReport)
+			res, err := s.applySandboxEntry(ctx, tx, deviceID, e, sandboxEntryFromStateReport, canonicalUUID(report.GetStateEpoch()))
 			if err != nil {
 				return err
 			}
@@ -707,7 +755,7 @@ func (s *Service) applySandboxUpdate(ctx context.Context, deviceID string, e *ow
 	var res entryResult
 	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
 		var err error
-		res, err = s.applySandboxEntry(ctx, tx, deviceID, e, source)
+		res, err = s.applySandboxEntry(ctx, tx, deviceID, e, source, "")
 		return err
 	})
 	return res, err

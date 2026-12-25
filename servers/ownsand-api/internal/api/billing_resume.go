@@ -175,7 +175,7 @@ func (s *Service) settleBillingResume(ctx context.Context, conn *hub.Conn, comma
 			if owner != canonicalUUID(entry.GetSandboxId()) {
 				return nil
 			}
-			applied, err = s.applySandboxEntry(ctx, tx, conn.DeviceID, entry, sandboxEntryFromCommandResult)
+			applied, err = s.applySandboxEntry(ctx, tx, conn.DeviceID, entry, sandboxEntryFromCommandResult, "")
 			if err != nil || !applied.known {
 				return err
 			}
