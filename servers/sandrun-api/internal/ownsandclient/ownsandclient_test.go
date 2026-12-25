@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"maps"
@@ -62,6 +63,104 @@ func TestInstrumentedCountsLogsAndReportsUnauthenticated(t *testing.T) {
 	}
 	if ownsandclient.Code(nil) != "ok" || ownsandclient.Code(context.Canceled) != "canceled" {
 		t.Fatal("code strings")
+	}
+}
+
+func TestCodeKeepsExplicitConnectCodes(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{name: "success", err: nil, want: "ok"},
+		{name: "bare canceled", err: context.Canceled, want: "canceled"},
+		{name: "bare deadline", err: context.DeadlineExceeded, want: "deadline_exceeded"},
+		{name: "wrapped canceled", err: fmt.Errorf("call: %w", context.Canceled), want: "canceled"},
+		{name: "wrapped deadline", err: fmt.Errorf("call: %w", context.DeadlineExceeded), want: "deadline_exceeded"},
+		{name: "plain error", err: errors.New("boom"), want: "unknown"},
+		{name: "explicit code", err: connect.NewError(connect.CodeNotFound, errors.New("missing")), want: "not_found"},
+		{
+			name: "unavailable wrapping deadline",
+			err:  connect.NewError(connect.CodeUnavailable, fmt.Errorf("relay: %w", context.DeadlineExceeded)),
+			want: "unavailable",
+		},
+		{
+			name: "unavailable wrapping canceled",
+			err:  connect.NewError(connect.CodeUnavailable, fmt.Errorf("relay: %w", context.Canceled)),
+			want: "unavailable",
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			if got := ownsandclient.Code(test.err); got != test.want {
+				t.Fatalf("Code(%v) = %q, want %q", test.err, got, test.want)
+			}
+		})
+	}
+}
+
+// failingClient fails every listing with err.
+type failingClient struct {
+	ownsandclient.Client
+	err error
+}
+
+func (c failingClient) ListDevices(context.Context) ([]*ownsandv1.Device, error) { return nil, c.err }
+
+// TestInstrumentedReportsExplicitCodeWrappingContextError checks that the
+// metric label, the log code and the returned status agree when the cause of
+// an explicit Connect code wraps a context error.
+func TestInstrumentedReportsExplicitCodeWrappingContextError(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{
+			name: "unavailable wrapping deadline",
+			err:  connect.NewError(connect.CodeUnavailable, fmt.Errorf("relay: %w", context.DeadlineExceeded)),
+			want: "unavailable",
+		},
+		{
+			name: "unavailable wrapping canceled",
+			err:  connect.NewError(connect.CodeUnavailable, fmt.Errorf("relay: %w", context.Canceled)),
+			want: "unavailable",
+		},
+		{name: "uncoded deadline", err: fmt.Errorf("relay: %w", context.DeadlineExceeded), want: "deadline_exceeded"},
+		{name: "uncoded canceled", err: context.Canceled, want: "canceled"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			reader := sdkmetric.NewManualReader()
+			provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+			t.Cleanup(func() { _ = provider.Shutdown(context.Background()) })
+			m, err := metrics.New(provider)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var logs bytes.Buffer
+			client := &ownsandclient.Instrumented{
+				Inner: failingClient{err: test.err}, Metrics: m,
+				Logger: slog.New(slog.NewJSONHandler(&logs, nil)), OrganizationID: "sandrun-org",
+			}
+			_, gotErr := client.ListDevices(t.Context())
+			if gotErr == nil {
+				t.Fatal("ListDevices succeeded")
+			}
+			if got := ownsandclient.Code(gotErr); got != test.want {
+				t.Fatalf("returned error code = %q, want %q", got, test.want)
+			}
+			if got := ownsandCallCounts(t, reader); !maps.Equal(got, map[string]int64{"ListDevices/" + test.want: 1}) {
+				t.Fatalf("metrics = %v, want one ListDevices/%s", got, test.want)
+			}
+			if log := logs.String(); !strings.Contains(log, `"rpc":"ListDevices","code":"`+test.want+`"`) {
+				t.Fatalf("log = %s, want code %q", log, test.want)
+			}
+		})
 	}
 }
 
