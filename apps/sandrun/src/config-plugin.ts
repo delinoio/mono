@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
-import { loadEnv, logger, type RsbuildPlugin } from "@rsbuild/core";
+import {
+  loadEnv,
+  logger,
+  type RsbuildPlugin,
+  type WatchFiles,
+} from "@rsbuild/core";
 import {
   type ConsoleBuildEnv,
   normalizeMockFlag,
@@ -26,17 +31,30 @@ type ExplicitPublicSetting = (typeof EXPLICIT_PUBLIC_SETTINGS)[number];
  * `globalThis`, in case the config loader evaluates this module again too.
  */
 const INHERITED_STORE = Symbol.for("sandrun.console-config.inherited-settings");
-type InheritedStore = WeakMap<object, Map<ExplicitPublicSetting, string>>;
 
-function inheritedSettingsOf(env: ConsoleBuildEnv) {
+/**
+ * What the plugin remembers about one process environment object across
+ * restarts. `inherited` holds the nonempty values that the process supplied.
+ * `fromFile` holds the values that the plugin itself wrote for a setting that
+ * a `.env` file supplies; Rsbuild's cleanup leaves such a value in the process
+ * when it differs from what Rsbuild parsed, and the next start would otherwise
+ * read that leftover as an inherited value.
+ */
+interface RestartMemory {
+  inherited: Map<ExplicitPublicSetting, string>;
+  fromFile: Map<ExplicitPublicSetting, string>;
+}
+type InheritedStore = WeakMap<object, RestartMemory>;
+
+function restartMemoryOf(env: ConsoleBuildEnv) {
   const holder = globalThis as { [INHERITED_STORE]?: InheritedStore };
   const store = (holder[INHERITED_STORE] ??= new WeakMap());
-  let settings = store.get(env);
-  if (settings === undefined) {
-    settings = new Map();
-    store.set(env, settings);
+  let memory = store.get(env);
+  if (memory === undefined) {
+    memory = { inherited: new Map(), fromFile: new Map() };
+    store.set(env, memory);
   }
-  return settings;
+  return memory;
 }
 
 /**
@@ -44,14 +62,34 @@ function inheritedSettingsOf(env: ConsoleBuildEnv) {
  * (`$NAME` and `${NAME}` take the process value first) against `processEnv`,
  * which this call owns and may change. It uses the same default mode and
  * directory as the Rsbuild CLI without `--env-mode` and `--env-dir`, which the
- * package scripts do not use.
+ * package scripts do not use. It returns the parsed values and the files that
+ * it read.
  */
 function readDotenv(rootPath: string, processEnv: Record<string, string>) {
-  return loadEnv({
+  const { parsed, filePaths } = loadEnv({
     cwd: rootPath,
     mode: process.env.NODE_ENV || "",
     processEnv,
-  }).parsed;
+  });
+  return { parsed, filePaths };
+}
+
+/**
+ * Whether Rsbuild loaded these `.env` files for this run. When it loads them
+ * it registers them as restart watch files, and `--no-env` (or
+ * `loadEnv: false`) registers nothing. The plugin API has no direct signal.
+ */
+function isLoadedByRsbuild(
+  watchFiles: WatchFiles | WatchFiles[] | undefined,
+  filePaths: string[],
+) {
+  const watched = new Set(
+    [watchFiles ?? []]
+      .flat()
+      .filter((entry) => entry.type === "restart")
+      .flatMap((entry) => [entry.paths].flat()),
+  );
+  return filePaths.length > 0 && filePaths.every((path) => watched.has(path));
 }
 
 /** The string values of the process environment that match `include`. */
@@ -95,37 +133,71 @@ const isExplicitSetting = (name: string) =>
  * and to other variables; it does not model every `dotenv-expand` form
  * (for example a reference to a variable that a later line defines).
  *
+ * The workaround applies only when Rsbuild loaded the `.env` files for this
+ * run. With `--no-env` the files are not read into the settings.
+ *
+ * Rsbuild's cleanup keeps a value that differs from what it parsed, so a value
+ * that this function wrote for a file-supplied setting stays in the process
+ * after a restart. The next start would read it as inherited and ignore later
+ * file edits; the plugin remembers such values and treats them as file-supplied.
+ *
  * Remove this when Rsbuild keeps inherited values in its restart cleanup.
  */
 function restoreInheritedSettings(
   env: ConsoleBuildEnv,
   rootPath: string,
+  watchFiles: WatchFiles | WatchFiles[] | undefined,
 ): Map<ExplicitPublicSetting, string | undefined> {
-  const inherited = inheritedSettingsOf(env);
+  const { inherited, fromFile } = restartMemoryOf(env);
   const others = stringValuesOf(env, (name) => !isExplicitSetting(name));
   const loaded = stringValuesOf(env, isExplicitSetting);
+  const restored = new Map<ExplicitPublicSetting, string | undefined>();
+  // Without Rsbuild's own `.env` loading (`--no-env`) the files must not
+  // reach the settings, and nothing was lost to a restart cleanup.
+  const { filePaths } = readDotenv(rootPath, { ...others, ...loaded });
+  if (!isLoadedByRsbuild(watchFiles, filePaths)) return restored;
+  // A value that the plugin wrote from the file last time and that Rsbuild's
+  // cleanup left in the process is not an inherited value: forget it, so the
+  // file supplies the setting again.
+  const leftovers = new Set<ExplicitPublicSetting>();
+  for (const [name, written] of fromFile) {
+    if (env[name] === written) {
+      leftovers.add(name);
+      delete loaded[name];
+    }
+  }
   // Classify against the values as Rsbuild loaded them, before any change.
   for (const name of EXPLICIT_PUBLIC_SETTINGS) {
     const current = env[name];
-    if (!current) continue;
+    if (!current || leftovers.has(name)) continue;
     const rest = { ...loaded };
     delete rest[name];
-    const expanded = readDotenv(rootPath, { ...others, ...rest })[name];
+    const expanded = readDotenv(rootPath, { ...others, ...rest }).parsed[name];
     if (current !== expanded) inherited.set(name, current);
   }
   // Expand the file again against the inherited values to get the effective
   // value of every setting.
-  const parsed = readDotenv(rootPath, {
+  const { parsed } = readDotenv(rootPath, {
     ...others,
     ...Object.fromEntries(inherited),
   });
-  const restored = new Map<ExplicitPublicSetting, string | undefined>();
   const mutableEnv = env as Record<ExplicitPublicSetting, string | undefined>;
+  fromFile.clear();
   for (const name of EXPLICIT_PUBLIC_SETTINGS) {
     const effective = inherited.get(name) ?? parsed[name] ?? env[name];
     if (effective !== env[name]) {
       restored.set(name, env[name]);
       mutableEnv[name] = effective;
+    }
+    // Remember what the plugin wrote for a file-supplied setting, because
+    // Rsbuild's cleanup does not remove it when it differs from what Rsbuild
+    // parsed.
+    if (
+      !inherited.has(name) &&
+      effective !== undefined &&
+      effective !== loaded[name]
+    ) {
+      fromFile.set(name, effective);
     }
   }
   if (restored.size > 0) {
@@ -147,7 +219,11 @@ export function pluginConsoleConfig(env: ConsoleBuildEnv): RsbuildPlugin {
         }
 
         // Restore before the checks below, so they see the effective values.
-        const restored = restoreInheritedSettings(env, api.context.rootPath);
+        const restored = restoreInheritedSettings(
+          env,
+          api.context.rootPath,
+          api.getRsbuildConfig("current").dev?.watchFiles,
+        );
         for (const [name, loaded] of restored) {
           if (loaded === undefined) {
             continue;

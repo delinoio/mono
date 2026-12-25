@@ -87,6 +87,9 @@ async function startWithDotenv(
       mode: "development",
       plugins: [pluginConsoleConfig(env)],
       source: { define: envs.publicVars },
+      // Rsbuild registers the files that it loaded as restart watch files. The
+      // plugin reads that to tell a run without `--no-env` from one with it.
+      dev: { watchFiles: [{ paths: envs.filePaths, type: "restart" }] },
     },
   });
   await rsbuild.initConfigs({});
@@ -156,6 +159,35 @@ describe("console configuration plugin", () => {
     });
   });
 
+  describe("run with environment loading disabled", () => {
+    test("does not import file values for settings that are unset", async () => {
+      const cwd = writeDotenv(
+        "PUBLIC_API_ORIGIN=https://@invalid.example.test\nPUBLIC_LOGTO_APP_ID=file-app\n",
+      );
+      const env: Record<string, string | undefined> = {
+        PUBLIC_LOGTO_ENDPOINT: "https://login.example.test",
+      };
+      // `rsbuild dev --no-env` loads no file and registers no watch file.
+      const rsbuild = await createRsbuild({
+        cwd,
+        rsbuildConfig: {
+          mode: "development",
+          plugins: [pluginConsoleConfig(env)],
+        },
+      });
+      await rsbuild.initConfigs({});
+      const define =
+        rsbuild.getNormalizedConfig().environments.web.source.define;
+      expect(env.PUBLIC_API_ORIGIN).toBeUndefined();
+      expect(env.PUBLIC_LOGTO_APP_ID).toBeUndefined();
+      expect(define["import.meta.env.PUBLIC_API_ORIGIN"]).toBeUndefined();
+      expect(define["import.meta.env.PUBLIC_LOGTO_APP_ID"]).toBeUndefined();
+      expect(define["import.meta.env.PUBLIC_LOGTO_ENDPOINT"]).toBe(
+        '"https://login.example.test"',
+      );
+    });
+  });
+
   describe("interpolation between settings across a restart", () => {
     const API = "import.meta.env.PUBLIC_API_ORIGIN";
     const ENDPOINT = "import.meta.env.PUBLIC_LOGTO_ENDPOINT";
@@ -199,6 +231,36 @@ describe("console configuration plugin", () => {
         );
         cleanup();
       }
+    });
+
+    test("follows a literal edit of a dependent setting after a plain restart", async () => {
+      const cwd = writeDotenv(
+        "PUBLIC_API_ORIGIN=https://file.example.test\nPUBLIC_LOGTO_ENDPOINT=$PUBLIC_API_ORIGIN\n",
+      );
+      const env: Record<string, string | undefined> = {
+        PUBLIC_API_ORIGIN: inheritedOrigin,
+      };
+      for (let start = 0; start < 2; start += 1) {
+        const { cleanup, define } = await startWithDotenv(cwd, env);
+        expect(define[ENDPOINT]).toBe(`"${inheritedOrigin}"`);
+        cleanup();
+      }
+      writeFileSync(
+        join(cwd, ".env"),
+        "PUBLIC_API_ORIGIN=https://file.example.test\nPUBLIC_LOGTO_ENDPOINT=https://login.example.test\n",
+      );
+      const third = await startWithDotenv(cwd, env);
+      expect(third.define[API]).toBe(`"${inheritedOrigin}"`);
+      expect(third.define[ENDPOINT]).toBe('"https://login.example.test"');
+      third.cleanup();
+      // A later edit still reaches the setting.
+      writeFileSync(
+        join(cwd, ".env"),
+        "PUBLIC_API_ORIGIN=https://file.example.test\nPUBLIC_LOGTO_ENDPOINT=https://other.example.test\n",
+      );
+      const fourth = await startWithDotenv(cwd, env);
+      expect(fourth.define[ENDPOINT]).toBe('"https://other.example.test"');
+      expect(fourth.define[API]).toBe(`"${inheritedOrigin}"`);
     });
 
     test("keeps an inherited reference target and a file-supplied dependent consistent", async () => {
