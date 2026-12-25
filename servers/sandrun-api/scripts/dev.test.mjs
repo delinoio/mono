@@ -737,3 +737,134 @@ test(
     );
   },
 );
+
+// A `ps` shim for the group wait after a forced stop. Its first call (the
+// prerequisite check) and the rows of real processes come from the real `ps`.
+// Once the fake build has published its process group, every later listing
+// also reports one extra non-zombie member of that group (state `D`, as for a
+// process in uninterruptible sleep that SIGKILL has not ended yet) for the
+// first `liveListings` listings, or for all of them when it is null.
+function fakePsReportingLiveMember(t, { liveListings }) {
+  const dir = mkdtempSync(join(tmpdir(), "sandrun-api-live-ps-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const realPs = ["/bin/ps", "/usr/bin/ps"].find((file) => existsSync(file));
+  const groupFile = join(dir, "group");
+  const calls = join(dir, "called");
+  const limit = liveListings === null ? "" : `&& [ "$n" -le ${liveListings} ]`;
+  writeFileSync(
+    join(dir, "ps"),
+    [
+      "#!/bin/sh",
+      `if [ ! -e "${calls}" ]; then : > "${calls}"; exec ${realPs} "$@"; fi`,
+      `${realPs} "$@"`,
+      `if [ -s "${groupFile}" ]; then`,
+      `  echo x >> "${calls}"; n=$(wc -l < "${calls}")`,
+      `  if :${limit}; then echo "2147483646 $(cat "${groupFile}") D"; fi`,
+      "fi",
+      "",
+    ].join("\n"),
+  );
+  chmodSync(join(dir, "ps"), 0o755);
+  return { psDir: dir, groupFile, realPs };
+}
+
+// A fake `go` whose build succeeds, writes a server that records that it ran
+// and publishes the process group of the build.
+function fakeGoPublishingGroup(t) {
+  return fakeGo(
+    t,
+    [
+      'while [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then out="$2"; fi; shift; done',
+      `cat > "$out" <<'SERVER'\n#!/bin/sh\n: > "$SERVER_MARKER"\nSERVER`,
+      'chmod 755 "$out"',
+      '"$REAL_PS" -o pgid= -p $$ | tr -d " " > "$GROUP_FILE"',
+      "exit 0",
+    ].join("\n"),
+  );
+}
+
+const liveGroupRecords = (output) =>
+  output
+    .split("\n")
+    .filter((line) => line.includes("sandrun_api_dev_group_still_live"));
+
+test(
+  "a group that stays live after SIGKILL ends the launcher with a failure and keeps the build directory",
+  { skip, timeout: Timeout },
+  async (t) => {
+    const { psDir, groupFile, realPs } = fakePsReportingLiveMember(t, {
+      liveListings: null,
+    });
+    const markerDir = mkdtempSync(join(tmpdir(), "sandrun-api-server-ran-"));
+    t.after(() => rmSync(markerDir, { recursive: true, force: true }));
+    const serverMarker = join(markerDir, "ran");
+    const goDir = fakeGoPublishingGroup(t);
+    const started = performance.now();
+    const { code, output, tmp } = await runLauncher(t, {
+      env: {
+        DATABASE_URL: "postgres://launcher-test",
+        GROUP_FILE: groupFile,
+        REAL_PS: realPs,
+        SERVER_MARKER: serverMarker,
+        PATH: [psDir, goDir, process.env.PATH].join(delimiter),
+      },
+      goDir,
+    });
+    const elapsed = performance.now() - started;
+
+    // The wait ends at its five-second deadline with one structured failure
+    // record instead of the build's own status or a stop status.
+    assert.equal(code, 1, output);
+    const records = liveGroupRecords(output);
+    assert.equal(records.length, 1, output);
+    const record = JSON.parse(records[0]);
+    assert.equal(record.phase, "build");
+    assert.equal(
+      record.processGroupId,
+      Number(readFileSync(groupFile, "utf8")),
+    );
+    assert.ok(elapsed >= 4_500, `the wait ended early after ${elapsed} ms`);
+    assert.ok(elapsed < CleanupTimeout, `the wait took ${elapsed} ms`);
+    // The group is not reported stopped: no server phase ran and the build
+    // output named in the record is still in place.
+    assert.equal(existsSync(serverMarker), false, "the server started");
+    assert.deepEqual(readdirSync(tmp), [record.buildDir.split("/").pop()]);
+    assert.equal(existsSync(record.buildDir), true);
+    assert.deepEqual(failureRecords(output), [], output);
+  },
+);
+
+test(
+  "a group that becomes empty after a delay is waited for and then cleaned up",
+  { skip, timeout: Timeout },
+  async (t) => {
+    // The member leaves after about one second of listings.
+    const { psDir, groupFile, realPs } = fakePsReportingLiveMember(t, {
+      liveListings: 10,
+    });
+    const markerDir = mkdtempSync(join(tmpdir(), "sandrun-api-server-ran-"));
+    t.after(() => rmSync(markerDir, { recursive: true, force: true }));
+    const serverMarker = join(markerDir, "ran");
+    const goDir = fakeGoPublishingGroup(t);
+    const started = performance.now();
+    const { code, output, tmp } = await runLauncher(t, {
+      env: {
+        DATABASE_URL: "postgres://launcher-test",
+        GROUP_FILE: groupFile,
+        REAL_PS: realPs,
+        SERVER_MARKER: serverMarker,
+        PATH: [psDir, goDir, process.env.PATH].join(delimiter),
+      },
+      goDir,
+    });
+    const elapsed = performance.now() - started;
+
+    assert.equal(code, 0, output);
+    assert.deepEqual(liveGroupRecords(output), [], output);
+    assert.ok(elapsed >= 1_000, `the launcher did not wait: ${elapsed} ms`);
+    assert.ok(elapsed < 4_500, `the wait took ${elapsed} ms`);
+    // Cleanup and the next phase are unchanged once the group is empty.
+    assert.equal(existsSync(serverMarker), true, "the server did not start");
+    assert.deepEqual(readdirSync(tmp), [], "the build directory stayed");
+  },
+);
