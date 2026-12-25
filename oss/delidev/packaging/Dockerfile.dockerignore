@@ -6,3 +6,9 @@
 !go/uuidv7
 !oss/delidev
 !scripts/ci/server-notices.sh
+# The settings of a self-hosted relay, which the directory above can contain.
+**/.env*
+**/*.p8
+**/*.pem
+**/*.key
+**/*.json
