@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -61,7 +62,9 @@ func TestInitWritesInstallation(t *testing.T) {
 	}
 	for name := range files {
 		info, err := os.Stat(filepath.Join(dir, name))
-		if err != nil || info.Mode().Perm() != 0o600 {
+		// Windows has no permission bits. The files inherit the access list of
+		// the directory there.
+		if err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 			t.Errorf("%s has mode %v, error %v", name, info.Mode(), err)
 		}
 	}
