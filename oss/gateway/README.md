@@ -136,7 +136,7 @@ Look for the Request ID, resolved model and attempts in the console. Mock reques
 
 ## Connect a coding agent
 
-`delino-gateway setup` points Claude Code, Codex or OpenCode 2 at an alias. The following command uses the management session of the current shell to issue a virtual key for this client and computer. Use `codex` or `opencode` in place of `claude-code` for the other clients.
+`delino-gateway setup` points Claude Code, Codex or OpenCode 2 at an alias. The following command uses your saved login or the management session of the current shell to issue a virtual key for this client and computer. Use `codex` or `opencode` in place of `claude-code` for the other clients.
 
 ```sh
 delino-gateway setup claude-code --model coding --issue-key --dry-run

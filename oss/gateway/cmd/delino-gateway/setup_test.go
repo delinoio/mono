@@ -14,6 +14,10 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/delinoio/mono/oss/gateway/internal/login"
+	"github.com/zalando/go-keyring"
 )
 
 const setupTestKey = "dgv_virtual-key-of-the-setup-test"
@@ -562,6 +566,100 @@ func TestSetupIssuesKey(t *testing.T) {
 	if !slices.Equal(actions, []string{"key.issue ws-env", "key.issue ws-cloud"}) {
 		t.Errorf("unexpected calls: %v", actions)
 	}
+}
+
+func TestSetupUsesSavedLogin(t *testing.T) {
+	setupHome(t)
+	keyring.MockInit()
+	type call struct{ token, action, workspace string }
+	serve := func(calls *[]call) string {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var msg map[string]string
+			if json.NewDecoder(r.Body).Decode(&msg) != nil {
+				t.Error("unexpected management request")
+			}
+			*calls = append(*calls, call{strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), msg["action"], msg["workspace"]})
+			_ = json.NewEncoder(w).Encode(map[string]string{"resultJson": `{"KeyID":"key-1","Token":"` + setupTestKey + `"}`})
+		}))
+		t.Cleanup(server.Close)
+		return server.URL
+	}
+	var ownCalls, otherCalls []call
+	own, other := serve(&ownCalls), serve(&otherCalls)
+	save := func(l login.Login, token string, expires time.Time) {
+		t.Helper()
+		store, err := login.Open()
+		if err == nil {
+			_, err = store.Save(t.Context(), l, login.Secret{Token: token, ExpiresAt: expires})
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	later := time.Now().Add(time.Hour)
+	save(login.Login{Kind: login.Installation, URL: own, Workspace: "ws-saved"}, "saved", later)
+	save(login.Login{Kind: login.Cloud, URL: own, Resource: login.CloudResource, Workspace: "ws-cloud"}, "saved-cloud", later)
+	run := func(want setupResult, args ...string) {
+		t.Helper()
+		if got := setupRun(t, "", append([]string{"codex", "--model", "coding"}, args...)...); got.URL != want.URL || got.KeyID != want.KeyID {
+			t.Errorf("%v: got %s with key %q, want %+v", args, got.URL, got.KeyID, want)
+		}
+		if !want.DryRun {
+			setupRun(t, "", "codex", "--undo")
+		}
+	}
+	refuse := func(message string, args ...string) {
+		t.Helper()
+		if _, err := command(t, "", nil, append([]string{"setup", "codex", "--model", "coding"}, args...)...); err == nil || !strings.Contains(err.Error(), message) {
+			t.Errorf("%v: error %v, want %q", args, err, message)
+		}
+	}
+
+	run(setupResult{URL: own, DryRun: true}, "--issue-key", "--dry-run")
+	if len(ownCalls) != 0 {
+		t.Fatal("dry run called the gateway")
+	}
+	// The saved login supplies the server, the token and the workspace.
+	run(setupResult{URL: own, KeyID: "key-1"}, "--issue-key")
+	run(setupResult{URL: own, KeyID: "key-1"}, "--issue-key", "--workspace", "ws-flag", "--url", own+"/")
+	run(setupResult{URL: own, KeyID: "key-1"}, "--issue-key", "--cloud", "--url", own)
+	if want := []call{{"saved", "key.issue", "ws-saved"}, {"saved", "key.issue", "ws-flag"}, {"saved-cloud", "key.issue", "ws-cloud"}}; !slices.Equal(ownCalls, want) {
+		t.Errorf("unexpected calls: %v", ownCalls)
+	}
+
+	// A saved token goes only to its own server.
+	refuse("needs a login for "+other, "--issue-key", "--url", other)
+	refuse("needs a Cloud login for "+other, "--issue-key", "--cloud", "--url", other)
+	refuse("needs a Cloud login for "+login.CloudURL, "--issue-key", "--cloud")
+	t.Setenv("DELINO_GATEWAY_URL", other)
+	refuse("needs a login for "+other, "--issue-key")
+	t.Setenv("DELINO_GATEWAY_URL", "")
+	if len(otherCalls) != 0 {
+		t.Errorf("another gateway received %v", otherCalls)
+	}
+
+	// Neither an environment token nor a supplied key goes to the saved server.
+	t.Setenv("DELINO_GATEWAY_TOKEN", "environment")
+	run(setupResult{URL: login.DefaultURL, DryRun: true}, "--issue-key", "--dry-run")
+	run(setupResult{URL: other, KeyID: "key-1"}, "--issue-key", "--workspace", "ws-1", "--url", other)
+	if want := []call{{"environment", "key.issue", "ws-1"}}; !slices.Equal(otherCalls, want) {
+		t.Errorf("unexpected calls: %v", otherCalls)
+	}
+	t.Setenv("DELINO_GATEWAY_TOKEN", "")
+	t.Setenv("DELINO_GATEWAY_KEY", setupTestKey)
+	run(setupResult{URL: login.DefaultURL})
+	t.Setenv("DELINO_GATEWAY_KEY", "")
+
+	// A repeated command with a known address keeps its key without a login.
+	args := []string{"codex", "--model", "coding", "--issue-key", "--url", own}
+	setupRun(t, "", args...)
+	issued := len(ownCalls)
+	save(login.Login{Kind: login.Installation, URL: own}, "expired", time.Now().Add(-time.Hour))
+	if result := setupRun(t, "", args...); result.KeyID != "key-1" || len(ownCalls) != issued {
+		t.Errorf("the repeated command did not keep the key: %+v", result)
+	}
+	setupRun(t, "", "codex", "--undo")
+	refuse("the saved login expired", "--issue-key")
 }
 
 func TestSetupFailureKeepsPreviousRecord(t *testing.T) {

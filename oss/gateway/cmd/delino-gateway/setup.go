@@ -21,6 +21,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/delinoio/mono/oss/gateway/internal/login"
 )
 
 type setupAction string
@@ -131,28 +133,24 @@ func parseSetup(args []string) (setupOptions, error) {
 	return o, nil
 }
 
-// managementLogin is the only place that finds a management credential.
-func managementLogin(cloud bool) (token, workspace string) {
-	if cloud {
-		return os.Getenv("DELINO_GATEWAY_CLOUD_TOKEN"), ""
-	}
-	return os.Getenv("DELINO_GATEWAY_TOKEN"), os.Getenv("DELINO_GATEWAY_WORKSPACE")
-}
-
-// setupURL returns the base URL without a trailing slash.
-func setupURL(explicit string, cloud bool) (string, error) {
-	base := explicit
-	if base == "" && cloud {
-		base = cloudResource
+// setupServer returns the address of the gateway. Only --issue-key uses the
+// server of a saved login, because a supplied key can belong to another one.
+func (o options) setupServer(ctx context.Context, args setupOptions) (string, error) {
+	base := o.flags.URL
+	if base == "" && args.cloud {
+		base = login.CloudURL
 	}
 	if base == "" {
 		base = os.Getenv("DELINO_GATEWAY_URL")
 	}
-	if base == "" {
-		base = "http://127.0.0.1:8080"
+	if base == "" && args.issueKey {
+		connection, err := login.Resolve(ctx, o.flags)
+		return connection.URL, err
 	}
-	address, err := endpoint(base)
-	return strings.TrimSuffix(address, executePath), err
+	if base == "" {
+		base = login.DefaultURL
+	}
+	return login.BaseURL(base)
 }
 
 // setupFiles are private to this command. The directory ignores itself in Git
@@ -403,7 +401,7 @@ func (o options) setup(ctx context.Context, in io.Reader, out io.Writer) error {
 
 func (o options) runSetup(ctx context.Context, in io.Reader, spec clientSpec, files setupFiles, args setupOptions) (setupResult, error) {
 	var result setupResult
-	base, err := setupURL(o.flags.URL, args.cloud)
+	base, err := o.setupServer(ctx, args)
 	if err != nil {
 		return result, err
 	}
@@ -515,7 +513,7 @@ func (o options) runSetup(ctx context.Context, in io.Reader, spec clientSpec, fi
 			return result, fmt.Errorf("another setting in %s reads %s, and its gateway can be a different one. Remove that setting or the key file first", config, files.key)
 		}
 	}
-	key, keyID, err := o.setupKey(ctx, in, files, args, stored, next.KeyID)
+	key, keyID, err := o.setupKey(ctx, in, files, args, base, stored, next.KeyID)
 	if err != nil {
 		return result, err
 	}
@@ -629,7 +627,7 @@ func replaceConfig(path string, original, data []byte, mode fs.FileMode) error {
 }
 
 // setupKey returns an empty key when the stored key stays in use.
-func (o options) setupKey(ctx context.Context, in io.Reader, files setupFiles, args setupOptions, stored bool, keyID string) (string, string, error) {
+func (o options) setupKey(ctx context.Context, in io.Reader, files setupFiles, args setupOptions, base string, stored bool, keyID string) (string, string, error) {
 	if stored {
 		_, err := os.Stat(files.key)
 		stored = err == nil
@@ -638,17 +636,25 @@ func (o options) setupKey(ctx context.Context, in io.Reader, files setupFiles, a
 		if stored && keyID != "" {
 			return "", keyID, nil
 		}
-		token, workspace := managementLogin(args.cloud)
-		if token == "" {
+		// The address selects the token, so that no other gateway gets it.
+		request := login.Request{Kind: login.Installation, URL: base, Workspace: o.flags.Workspace}
+		if args.cloud {
+			request.Kind = login.Cloud
+		}
+		connection, err := login.Resolve(ctx, request)
+		if err != nil {
+			return "", "", err
+		}
+		if connection.Token == "" {
 			if args.cloud {
-				return "", "", errors.New("--issue-key needs DELINO_GATEWAY_CLOUD_TOKEN. Run cloud login first")
+				return "", "", errors.New("--issue-key needs a Cloud login for " + base + ". Run cloud login --save or set DELINO_GATEWAY_CLOUD_TOKEN")
 			}
-			return "", "", errors.New("--issue-key needs DELINO_GATEWAY_TOKEN. Sign in first")
+			return "", "", errors.New("--issue-key needs a login for " + base + ". Run login EMAIL --save or set DELINO_GATEWAY_TOKEN")
 		}
 		if args.dryRun {
 			return "", "", nil
 		}
-		return o.issueSetupKey(ctx, args, token, workspace)
+		return issueSetupKey(ctx, args.client, connection)
 	}
 	key := os.Getenv("DELINO_GATEWAY_KEY")
 	if key == "" && !args.dryRun {
@@ -676,28 +682,23 @@ func (o options) setupKey(ctx context.Context, in io.Reader, files setupFiles, a
 	return key, "", nil
 }
 
-func (o options) issueSetupKey(ctx context.Context, args setupOptions, token, workspace string) (string, string, error) {
-	base, err := setupURL(o.flags.URL, args.cloud)
-	if err != nil {
-		return "", "", err
-	}
-	workspace = firstNonempty(o.flags.Workspace, workspace)
+func issueSetupKey(ctx context.Context, client setupClient, connection login.Connection) (string, string, error) {
+	request := options{url: connection.URL, workspace: connection.Workspace}
 	call := func(action string, input any, result any) error {
 		data, err := json.Marshal(input)
 		if err != nil {
 			return err
 		}
-		var b bytes.Buffer
-		request := options{json: true, url: base, workspace: workspace}
-		if err := request.executeWithToken(ctx, &b, action, data, token); err != nil {
+		_, raw, err := request.call(ctx, action, data, connection.Token)
+		if err != nil {
 			return err
 		}
-		if json.Unmarshal(b.Bytes(), result) != nil {
+		if json.Unmarshal(raw, result) != nil {
 			return errors.New("the gateway returned an unexpected result for " + action)
 		}
 		return nil
 	}
-	if workspace == "" {
+	if request.workspace == "" {
 		var directory struct{ Workspaces []struct{ ID string } }
 		if err := call("identity.list", struct{}{}, &directory); err != nil {
 			return "", "", err
@@ -705,9 +706,9 @@ func (o options) issueSetupKey(ctx context.Context, args setupOptions, token, wo
 		if len(directory.Workspaces) != 1 {
 			return "", "", errors.New("select the workspace of the key with --workspace")
 		}
-		workspace = directory.Workspaces[0].ID
+		request.workspace = directory.Workspaces[0].ID
 	}
-	name := string(args.client)
+	name := string(client)
 	if host, err := os.Hostname(); err == nil && host != "" {
 		name += " on " + host
 	}
@@ -719,15 +720,6 @@ func (o options) issueSetupKey(ctx context.Context, args setupOptions, token, wo
 		return "", "", errors.New("the gateway returned an unexpected result for key.issue. Check key.list before you retry")
 	}
 	return issued.Token, issued.KeyID, nil
-}
-
-func firstNonempty(values ...string) string {
-	for _, value := range values {
-		if value != "" {
-			return value
-		}
-	}
-	return ""
 }
 
 func undoSetup(spec clientSpec, files setupFiles, dryRun bool) (setupResult, error) {
