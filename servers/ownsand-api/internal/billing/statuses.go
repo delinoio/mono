@@ -285,6 +285,18 @@ func (s *Statuses) applyRemote(ctx context.Context, r *accountsv1.OrganizationBi
 	return deferred, nil
 }
 
+// pageCursor returns the next_sequence that a valid page must carry: the
+// highest returned sequence, or after for an empty page.
+func pageCursor(after int64, statuses []*accountsv1.OrganizationBillingStatus) int64 {
+	highest := after
+	for i, r := range statuses {
+		if i == 0 || r.GetSequence() > highest {
+			highest = r.GetSequence()
+		}
+	}
+	return highest
+}
+
 // Poll reads the statuses after the stored cursor and checkpoints the
 // results it handles. A status for a first link that can still finalize
 // ends the pass.
@@ -309,6 +321,16 @@ func (s *Statuses) Poll(ctx context.Context) error {
 		}))
 		if err == nil && len(resp.Msg.GetStatuses()) > 0 && resp.Msg.GetNextSequence() <= after {
 			err = connect.NewError(connect.CodeDataLoss, fmt.Errorf("billing status page returned next sequence %d after %d", resp.Msg.GetNextSequence(), after))
+		}
+		if err == nil {
+			// The contract sets next_sequence to the highest returned sequence,
+			// or to after_sequence on an empty page. A cursor beyond the page
+			// would skip statuses for good, so the page is rejected before any
+			// status is applied or the cursor and poll time move.
+			if want := pageCursor(after, resp.Msg.GetStatuses()); resp.Msg.GetNextSequence() != want {
+				err = connect.NewError(connect.CodeDataLoss, fmt.Errorf("billing status page returned next sequence %d, want %d after %d",
+					resp.Msg.GetNextSequence(), want, after))
+			}
 		}
 		if err != nil {
 			if ctx.Err() != nil {
