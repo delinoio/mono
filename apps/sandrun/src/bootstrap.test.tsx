@@ -396,5 +396,23 @@ describe("bootstrap entry address", () => {
     expect(screen.queryByLabelText(source["invitation.inputLabel"])).toBeNull();
     expect(address()).toBe(invitationPath);
     expect(document.body.textContent).not.toContain(MOCK_INVITATION_SECRET);
+
+    // The sign-in branch only hides the form. Turn the same route
+    // authenticated without a page load, which keeps its component state:
+    // the mock sign-in does that when the session storage rejects the write.
+    // The form that comes back must be empty, so the discarded value lives
+    // neither in the document nor in the state of the route.
+    rstest.spyOn(window.sessionStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("storage unavailable", "SecurityError");
+    });
+    await act(async () => {
+      screen.getByRole("button", { name: source["signIn.action"] }).click();
+    });
+    const input = await screen.findByLabelText<HTMLInputElement>(
+      source["invitation.inputLabel"],
+    );
+    expect(input.value).toBe("");
+    expect(address()).toBe(invitationPath);
+    expect(document.body.textContent).not.toContain(MOCK_INVITATION_SECRET);
   });
 });
