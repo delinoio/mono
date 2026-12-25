@@ -1728,6 +1728,14 @@ test("repository deployables use the documented targets", () => {
         "h2c",
         "none",
       ],
+      [
+        "@servers/sandcrew-api",
+        "sandcrew-api",
+        "sandcrew.api.delino.io",
+        "8080",
+        "h2c",
+        "none",
+      ],
     ],
   );
   // The billing rollout deploys accounts-api before ownsand-api.
@@ -1741,6 +1749,12 @@ test("repository deployables use the documented targets", () => {
     packages.find((p) => p.manifest.name === "@servers/sandrun-api").manifest
       .deploy.needs,
     ["@servers/ownsand-api"],
+  );
+  // sandcrew-api calls sandrun-api, so sandrun-api deploys first.
+  assert.deepEqual(
+    packages.find((p) => p.manifest.name === "@servers/sandcrew-api").manifest
+      .deploy.needs,
+    ["@servers/sandrun-api"],
   );
   assert.deepEqual(
     result.staticSites.map((d) => [d.name, d.project, d.output]),

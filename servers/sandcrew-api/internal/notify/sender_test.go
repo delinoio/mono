@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package notify
+
+import (
+	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/ecdh"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/hkdf"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/delinoio/mono/servers/sandcrew-api/internal/config"
+	"github.com/delinoio/mono/servers/sandcrew-api/internal/db/dbtest"
+	"github.com/delinoio/mono/servers/sandcrew-api/internal/secrets"
+	"github.com/go-jose/go-jose/v4"
+	"github.com/go-jose/go-jose/v4/jwt"
+)
+
+func decrypt(t *testing.T, receiver *ecdh.PrivateKey, auth, body []byte) []byte {
+	t.Helper()
+	if len(body) < 103 || binary.BigEndian.Uint32(body[16:20]) != 4096 || body[20] != 65 {
+		t.Fatal("invalid aes128gcm header")
+	}
+	sender, err := ecdh.P256().NewPublicKey(body[21:86])
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared, err := receiver.ECDH(sender)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ikm, _ := hkdf.Key(sha256.New, shared, auth, "WebPush: info\x00"+string(receiver.PublicKey().Bytes())+string(sender.Bytes()), 32)
+	key, _ := hkdf.Key(sha256.New, ikm, body[:16], "Content-Encoding: aes128gcm\x00", 16)
+	nonce, _ := hkdf.Key(sha256.New, ikm, body[:16], "Content-Encoding: nonce\x00", 12)
+	block, _ := aes.NewCipher(key)
+	gcm, _ := cipher.NewGCM(block)
+	plain, err := gcm.Open(nil, nonce, body[86:], nil)
+	if err != nil || len(plain) == 0 || plain[len(plain)-1] != 2 {
+		t.Fatal("invalid push body")
+	}
+	return plain[:len(plain)-1]
+}
+
+func TestPush(t *testing.T) {
+	receiver, _ := ecdh.P256().GenerateKey(rand.Reader)
+	auth := make([]byte, 16)
+	rand.Read(auth)
+	keys := Keys{encoding.EncodeToString(receiver.PublicKey().Bytes()), encoding.EncodeToString(auth)}
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	pub, _ := key.PublicKey.Bytes()
+	v := &config.VAPID{PrivateKey: key, PublicKey: encoding.EncodeToString(pub), Subject: "mailto:ops@example.test"}
+	type received struct {
+		body   []byte
+		header http.Header
+	}
+	ch := make(chan received, 1)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		ch <- received{data, r.Header}
+		w.WriteHeader(201)
+	}))
+	defer server.Close()
+	s := Sender{vapid: v, client: server.Client()}
+	if status, err := s.post(t.Context(), server.URL+"/push", keys, []byte("message")); status != 201 || err != nil {
+		t.Fatal(status, err)
+	}
+	got := <-ch
+	if got.header.Get("TTL") != "86400" || got.header.Get("Content-Encoding") != "aes128gcm" || string(decrypt(t, receiver, auth, got.body)) != "message" {
+		t.Fatal("invalid delivery")
+	}
+	header := got.header.Get("Authorization")
+	token, public, ok := strings.Cut(strings.TrimPrefix(header, "vapid t="), ", k=")
+	if !strings.HasPrefix(header, "vapid t=") || !ok || public != v.PublicKey {
+		t.Fatal("invalid authorization")
+	}
+	signed, err := jwt.ParseSigned(token, []jose.SignatureAlgorithm{jose.ES256})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var claims jwt.Claims
+	if err := signed.Claims(&key.PublicKey, &claims); err != nil || claims.Subject != v.Subject || !claims.Audience.Contains(server.URL) || claims.Expiry == nil || time.Until(claims.Expiry.Time()) > 24*time.Hour || time.Until(claims.Expiry.Time()) <= 0 {
+		t.Fatal("invalid VAPID claims", err)
+	}
+	if _, err := encrypt(keys, make([]byte, 3994)); err == nil {
+		t.Fatal("accepted oversized payload")
+	}
+	if err := New(nil, config.Config{}).Send(t.Context(), "session", TurnEnded); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDelivery(t *testing.T) {
+	ctx := t.Context()
+	d := dbtest.New(t)
+	org, id := dbtest.Session(t, d)
+	owner := "owner"
+	ring, _ := secrets.ParseKeys("key:" + encoding.EncodeToString(make([]byte, 32)))
+	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	receiver, _ := ecdh.P256().GenerateKey(rand.Reader)
+	auth := make([]byte, 16)
+	keys, _ := json.Marshal(Keys{encoding.EncodeToString(receiver.PublicKey().Bytes()), encoding.EncodeToString(auth)})
+	var calls, status atomic.Int32
+	bodies := make(chan []byte, 16)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		bodies <- b
+		n := calls.Add(1)
+		if n <= 3 {
+			w.WriteHeader(503)
+			return
+		}
+		w.WriteHeader(int(status.Load()))
+	}))
+	defer srv.Close()
+	s := New(d, config.Config{VAPID: &config.VAPID{PrivateKey: key}, Keys: ring})
+	s.client = srv.Client()
+	delays := []time.Duration{}
+	s.sleep = func(_ context.Context, d time.Duration) error { delays = append(delays, d); return nil }
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := d.Pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	register := func() {
+		sub := dbtest.ID(t)
+		sealed := ring.Seal(keys, secrets.Binding{OwnerUserID: owner, Kind: secrets.PushSubscription, EntityID: sub})
+		exec("insert into push_subscriptions(push_subscription_id,user_id,endpoint,key_id,ciphertext) values ($1,$2,$3,$4,$5)", sub, owner, srv.URL+"/push", sealed.KeyID, sealed.Ciphertext)
+	}
+	register()
+	exec("insert into session_viewers(instance_id,stream_id,session_id,user_id) values ('one',$1,$2,$3)", dbtest.ID(t), id, owner)
+	send := func() {
+		t.Helper()
+		if err := s.Send(ctx, id, TurnEnded); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send()
+	if calls.Load() != 0 {
+		t.Fatal("active viewer notified")
+	}
+	exec("update session_viewers set heartbeat_at=now()-interval '91 seconds'")
+	status.Store(201)
+	send()
+	if calls.Load() != 4 || len(delays) != 3 || delays[2] != 4*time.Second {
+		t.Fatal(calls.Load(), delays)
+	}
+	plain := decrypt(t, receiver, auth, <-bodies)
+	var payload map[string]string
+	if json.Unmarshal(plain, &payload) != nil || len(payload) != 3 || payload["organization_id"] != org || payload["session_id"] != id || payload["reason"] != "TURN_ENDED" {
+		t.Fatal("payload")
+	}
+	status.Store(500)
+	if err := s.Send(ctx, id, TurnEnded); err == nil || calls.Load() != 8 {
+		t.Fatal("expected drop after retries")
+	}
+	for _, code := range []int32{404, 410} {
+		status.Store(code)
+		send()
+		var n int
+		if err := d.Pool.QueryRow(ctx, "select count(*) from push_subscriptions").Scan(&n); err != nil || n != 0 {
+			t.Fatal(code, n, err)
+		}
+		register()
+	}
+}
