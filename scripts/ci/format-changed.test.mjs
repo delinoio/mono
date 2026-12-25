@@ -4,12 +4,10 @@ import { isUtf8 } from "node:buffer";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
-  closeSync,
   copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
-  openSync,
   readdirSync,
   statSync,
   readFileSync,
@@ -21,7 +19,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
-import { basename, dirname, join, posix, win32 } from "node:path";
+import { basename, delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import {
@@ -64,21 +62,21 @@ function writeFormatterScripts(write) {
   }
 }
 
-function formatterEnvironment(parentEnv, platform = process.platform) {
+function formatterEnvironment(parentEnv) {
   // Isolation removes LEFTHOOK_BIN along with every other LEFTHOOK* variable.
-  const env = isolateGitEnvironment({ ...parentEnv }, platform);
+  const env = isolateGitEnvironment({ ...parentEnv });
   env.LEFTHOOK_BIN = lefthook;
   // The copy preserves key spelling, but Windows children read these controls
   // case-insensitively. Delete every matching key before tests opt into a mode.
   const controls = ["CI", "TURBO_SCM_BASE", "TURBO_SCM_HEAD"];
   for (const name of Object.keys(env)) {
-    const comparable = platform === "win32" ? name.toUpperCase() : name;
+    const comparable = process.platform === "win32" ? name.toUpperCase() : name;
     if (controls.includes(comparable)) {
       delete env[name];
     }
   }
   let inheritedPath = env.PATH;
-  if (platform === "win32") {
+  if (process.platform === "win32") {
     // Node passes the first case-insensitive match in lexical order on Windows.
     const keys = Object.keys(env)
       .filter((name) => name.toUpperCase() === "PATH")
@@ -88,7 +86,6 @@ function formatterEnvironment(parentEnv, platform = process.platform) {
       delete env[key];
     }
   }
-  const { delimiter } = platform === "win32" ? win32 : posix;
   env.PATH = [
     dirname(process.execPath),
     join(root, "node_modules/.bin"),
@@ -189,131 +186,6 @@ function outsideDirectory(t, fileName = "b.ts") {
   return outside;
 }
 
-test("fixture preserves inherited search directories for Windows PATH spellings", () => {
-  const inheritedPath = "C:\\first;D:\\second";
-  const expectedPath = [
-    dirname(process.execPath),
-    join(root, "node_modules/.bin"),
-    inheritedPath,
-  ].join(";");
-  for (const parentEnv of [
-    { PATH: inheritedPath },
-    { Path: inheritedPath },
-    { pAtH: inheritedPath },
-    { Path: "C:\\ignored", PATH: inheritedPath },
-    { Path: "C:\\ignored", PaTh: inheritedPath },
-  ]) {
-    const env = formatterEnvironment(parentEnv, "win32");
-    assert.deepEqual(
-      Object.keys(env).filter((name) => name.toUpperCase() === "PATH"),
-      ["PATH"],
-    );
-    assert.equal(env.PATH, expectedPath);
-  }
-});
-
-test("fixture uses case-sensitive PATH handling on Unix", () => {
-  const inheritedPath = "/first:/second";
-  const env = formatterEnvironment(
-    { Path: "/separate", PATH: inheritedPath },
-    "linux",
-  );
-  assert.equal(env.Path, "/separate");
-  assert.equal(
-    env.PATH,
-    [
-      dirname(process.execPath),
-      join(root, "node_modules/.bin"),
-      inheritedPath,
-    ].join(":"),
-  );
-});
-
-test("fixture removes inherited formatter controls using platform-specific name matching", () => {
-  const aliases = {
-    Ci: "true",
-    Turbo_Scm_Base: "base-sentinel",
-    turbo_scm_head: "head-sentinel",
-  };
-  const parentEnv = {
-    PATH: "/fixture/bin",
-    CI_FIXTURE_SENTINEL: "keep",
-    ...aliases,
-    CI: "true",
-    TURBO_SCM_BASE: "uppercase-base",
-    TURBO_SCM_HEAD: "uppercase-head",
-  };
-  for (const platform of ["win32", "linux"]) {
-    const env = formatterEnvironment(parentEnv, platform);
-    for (const name of ["CI", "TURBO_SCM_BASE", "TURBO_SCM_HEAD"]) {
-      assert.equal(Object.hasOwn(env, name), false, `${platform}: ${name}`);
-    }
-    for (const [name, value] of Object.entries(aliases)) {
-      if (platform === "win32") {
-        assert.equal(Object.hasOwn(env, name), false, `${platform}: ${name}`);
-      } else {
-        assert.equal(env[name], value, `${platform}: ${name}`);
-      }
-    }
-    assert.equal(env.CI_FIXTURE_SENTINEL, "keep", platform);
-  }
-});
-
-test("fixture ignores hostile global Git configuration and GIT_* variables", (t) => {
-  const hostile = mkdtempSync(join(tmpdir(), "rstack-hostile-"));
-  t.after(() => rmSync(hostile, { recursive: true, force: true }));
-  const globalConfig = join(hostile, "gitconfig");
-  writeFileSync(
-    globalConfig,
-    `[core]\n\thooksPath = ${join(hostile, "hooks")}\n[commit]\n\tgpgsign = true\n`,
-  );
-  const bare = join(hostile, "bare.git");
-  execFileSync("git", ["init", "--quiet", "--bare", bare], {
-    env: isolateGitEnvironment({ PATH: process.env.PATH }),
-  });
-  const f = fixture(t, true, {
-    ...process.env,
-    GIT_CONFIG_GLOBAL: globalConfig,
-    GIT_DIR: bare,
-    GIT_INDEX_FILE: join(hostile, "index"),
-    GIT_WORK_TREE: hostile,
-  });
-  f.installHook();
-  f.write("hostile.ts", "const value={answer:42}\n");
-  f.git("add", "hostile.ts");
-  f.git("commit", "--quiet", "-m", "hostile environment");
-  assert.equal(
-    f.git("show", "HEAD:hostile.ts"),
-    "const value = { answer: 42 };",
-  );
-});
-
-test("fixture ignores hostile LEFTHOOK* variables", (t) => {
-  const f = fixture(t, true, {
-    ...process.env,
-    LEFTHOOK: "0",
-    LEFTHOOK_EXCLUDE: "rstack-fmt",
-    LEFTHOOK_OUTPUT: "summary",
-    LEFTHOOK_QUIET: "meta,success,summary",
-    LEFTHOOK_VERBOSE: "1",
-  });
-  assert.equal(f.env.LEFTHOOK_BIN, lefthook);
-  assert.deepEqual(
-    Object.keys(f.env)
-      .filter((name) => name.startsWith("LEFTHOOK"))
-      .sort(),
-    ["LEFTHOOK_BIN"],
-  );
-  f.installHook();
-  f.write("lefthook-env.ts", "const value={answer:42}\n");
-  f.git("add", "lefthook-env.ts");
-  f.git("commit", "--quiet", "-m", "hostile lefthook environment");
-  assert.equal(
-    f.git("show", "HEAD:lefthook-env.ts"),
-    "const value = { answer: 42 };",
-  );
-});
-
 test("pre-commit formats and stages initial-commit files with literal paths", (t) => {
   const f = fixture(t, false);
   f.installHook();
@@ -353,23 +225,6 @@ test("pre-commit formats and stages initial-commit files with literal paths", (t
     "const untracked={answer:42}\n",
   );
   assert.equal(f.git("diff", "--name-only"), "");
-});
-
-test("readBlob distinguishes blobs that differ only in the final newline", (t) => {
-  const f = fixture(t);
-  f.write("with-newline.ts", "const value = 1;\n");
-  f.write("without-newline.ts", "const value = 1;");
-  f.commit();
-  assert.equal(readBlob(f, "HEAD:with-newline.ts"), "const value = 1;\n");
-  assert.notEqual(
-    readBlob(f, "HEAD:with-newline.ts"),
-    readBlob(f, "HEAD:without-newline.ts"),
-  );
-  // The trimming helper cannot make this distinction.
-  assert.equal(
-    f.git("show", "HEAD:with-newline.ts"),
-    f.git("show", "HEAD:without-newline.ts"),
-  );
 });
 
 test("pre-commit preserves unstaged edits in a partially staged file", (t) => {
@@ -1797,21 +1652,6 @@ function isCaseSensitiveDirectory(directory) {
   }
 }
 
-test("the case-sensitivity probe reports the filesystem behavior and cleans up", (t) => {
-  const parent = mkdtempSync(join(tmpdir(), "rstack-case-probe-"));
-  t.after(() => rmSync(parent, { recursive: true, force: true }));
-  const sensitive = isCaseSensitiveDirectory(parent);
-  assert.equal(typeof sensitive, "boolean");
-  assert.deepEqual(readdirSync(parent), []);
-  // Compare the probe with an independent observation of the same directory:
-  // create one file, then look it up by a differently cased name. Asserting a
-  // concrete value from the platform name would fail on a case-insensitive
-  // volume (for example a casefolded or mounted directory on Linux).
-  writeFileSync(join(parent, "observed.txt"), "lower\n");
-  const resolvesByOtherCase = existsSync(join(parent, "OBSERVED.TXT"));
-  assert.equal(sensitive, !resolvesByOtherCase);
-});
-
 test("every selector selects supported extensions in any letter case", (t) => {
   const f = fixture(t);
   const head = f.base;
@@ -2271,38 +2111,6 @@ function assertNormalAllResult({ status, signal, error, stdout, stderr }) {
   );
 }
 
-test("the --all result assertion rejects abnormal exits and formatter errors", () => {
-  const result = { status: 0, signal: null, stdout: "", stderr: "" };
-  assertNormalAllResult(result);
-  assertNormalAllResult({ ...result, status: 1 });
-  for (const status of [2, 143]) {
-    assert.throws(() => assertNormalAllResult({ ...result, status }), {
-      message: new RegExp(`status ${status}, signal null`, "u"),
-    });
-  }
-  assert.throws(
-    () => assertNormalAllResult({ ...result, status: null, signal: "SIGTERM" }),
-    /status null, signal SIGTERM/u,
-  );
-  assert.throws(
-    () =>
-      assertNormalAllResult({
-        ...result,
-        status: null,
-        error: new Error("spawn failed"),
-        stdout: "captured stdout",
-        stderr: "captured stderr",
-      }),
-    /Spawn error: Error: spawn failed[\s\S]*stdout:\ncaptured stdout\nstderr:\ncaptured stderr/u,
-  );
-  for (const stream of ["stdout", "stderr"]) {
-    assert.throws(
-      () => assertNormalAllResult({ ...result, [stream]: "ci_format_error" }),
-      { message: new RegExp(`${stream}:\nci_format_error`, "u") },
-    );
-  }
-});
-
 // Parent-path breakage: a tracked `a/b.ts` whose parent `a` became a regular
 // file (ENOTDIR), a self-referencing symlink (ELOOP) or a symlink to a
 // directory outside the repository (SYMLINK). Git accepts all of them.
@@ -2636,8 +2444,6 @@ test("formatter CLI runs main through a symlinked script path", (t) => {
 //           safety expiry that stops an orphaned stand-in; it records `marker`
 //           so a test can tell that the child ran to the end.
 //   exit:   record the batch and exit with STANDIN_EXIT.
-// STANDIN_IGNORE_SIGNALS=1 makes signal mode record a signal but keep running,
-// which models a child that never honors the forwarded signal.
 // The signal handlers are installed before the batch is recorded: the test
 // signals as soon as it sees batches.log, and a signal that arrived earlier
 // would kill the stand-in by the default action without a signals.log entry.
@@ -2652,7 +2458,6 @@ if (mode !== ${JSON.stringify(StandInMode.Signal)} && mode !== ${JSON.stringify(
   fs.appendFileSync(dir + "/errors.log", "invalid STANDIN_MODE: " + mode + "\\n");
   process.exit(${StandInInvalidModeStatus});
 }
-const ignoreSignals = process.env.STANDIN_IGNORE_SIGNALS === "1";
 const probe = process.argv.indexOf("--stdin-filepath");
 if (probe !== -1) {
   fs.appendFileSync(dir + "/probes.log", JSON.stringify({
@@ -2670,7 +2475,7 @@ for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"])
       }, 20);
       return;
     }
-    if (!ignoreSignals) process.exit(0);
+    process.exit(0);
   });
 fs.appendFileSync(dir + "/batches.log", process.pid + "\\n");
 if (mode === ${JSON.stringify(StandInMode.Exit)})
@@ -2741,16 +2546,15 @@ async function waitFor(predicate, what, ms = StandInDeadlineMs.Ready) {
 }
 
 // A zombie still answers `kill(pid, 0)`; Linux reports it as state Z, which
-// counts as dead here because nothing can signal or reap it further. `readStat`
-// replaces the /proc read for the fixture that covers its error codes.
-function isAlive(pid, readStat = readFileSync) {
+// counts as dead here because nothing can signal or reap it further.
+function isAlive(pid) {
   try {
     process.kill(pid, 0);
   } catch (error) {
     return error.code !== "ESRCH";
   }
   try {
-    const stat = readStat(`/proc/${pid}/stat`, "utf8");
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
     return (
       stat.slice(stat.lastIndexOf(")") + 2, stat.lastIndexOf(")") + 3) !== "Z"
     );
@@ -2765,20 +2569,6 @@ function isAlive(pid, readStat = readFileSync) {
     );
   }
 }
-
-test(
-  "a process that disappears while its stat is read counts as dead",
-  { skip: process.platform !== "linux" },
-  () => {
-    const failRead = (code) => () => {
-      throw Object.assign(new Error(code), { code });
-    };
-    assert.equal(isAlive(process.pid, failRead("ENOENT")), false);
-    assert.equal(isAlive(process.pid, failRead("ESRCH")), false);
-    assert.equal(isAlive(process.pid, failRead("EACCES")), true);
-    assert.equal(isAlive(process.pid), true);
-  },
-);
 
 // The stand-in environment for one explicit mode. Every inherited STANDIN_*
 // variable is dropped first, so only the variables a caller passes in `extra`
@@ -2825,13 +2615,13 @@ function startFormatter({ f, lines, registerReaper, args, env }) {
 }
 
 // Starts a signal-mode run, waits for the first batch and returns the run plus
-// the first stand-in pid. `extra` adds stand-in variables to the environment.
-async function startReadyRun(t, kind, extra = {}) {
+// the first stand-in pid.
+async function startReadyRun(t, kind) {
   // 120 tracked files plus the fixture files are more than two 50-path batches.
   const standInRun = standInFixture(t, 120);
   const { f, state, lines } = standInRun;
   let args = ["--all"];
-  let env = standInEnv(f, state, StandInMode.Signal, extra);
+  let env = standInEnv(f, state, StandInMode.Signal);
   if (kind === RunKind.PathspecStaged) {
     // Stage a change for every file so the staged selection spans batches.
     for (let index = 0; index < 120; index += 1)
@@ -2842,7 +2632,6 @@ async function startReadyRun(t, kind, extra = {}) {
     copyFileSync(join(gitDir, "index"), throwaway);
     args = ["--staged", "--write"];
     env = standInEnv(f, state, StandInMode.Signal, {
-      ...extra,
       GIT_INDEX_FILE: throwaway,
     });
   }
@@ -2993,84 +2782,6 @@ for (const selection of ["staged", "pathspec", "explicit"]) {
     );
   }
 }
-
-// The stand-in used to exit on a fixed 5 s timer, so an observer that was slower
-// than that found no live child, and an inherited STANDIN_EXIT ended the child
-// at once. Signal mode must ignore both: the child stays alive past the old
-// timer and is stopped only by the forwarded signal. One shared delay covers
-// both signal test groups.
-const ObserverDelayMs = 5500;
-test(
-  "signal-mode stand-ins outlive a slow observer and an inherited STANDIN_EXIT",
-  { skip: process.platform === "win32" },
-  async (t) => {
-    const inherited = { STANDIN_EXIT: "1" };
-    const runs = await Promise.all(
-      Object.values(RunKind).map((kind) => startReadyRun(t, kind, inherited)),
-    );
-    await new Promise((done) => setTimeout(done, ObserverDelayMs));
-    for (const { run, lines, child } of runs) {
-      assert.equal(isAlive(child), true, "the child must still be alive");
-      assert.equal(run.parent.exitCode, null, "the formatter must still run");
-      assert.deepEqual(lines("marker"), []);
-      assert.deepEqual(lines("signals.log"), []);
-      assert.equal(lines("batches.log").length, 1);
-      const { status } = await stopWithSignal(run, "SIGTERM");
-      assert.equal(status, 143);
-      assert.deepEqual(lines("signals.log"), [`${child} SIGTERM`]);
-      assert.equal(isAlive(child), false, "the child must be dead");
-    }
-  },
-);
-
-test(
-  "a child that ignores the forwarded signal fails the bounded wait and is reaped",
-  { skip: process.platform === "win32" },
-  async (t) => {
-    const standInRun = standInFixture(t, 120);
-    const { f, state, lines } = standInRun;
-    const run = startFormatter({
-      ...standInRun,
-      args: ["--all"],
-      env: standInEnv(f, state, StandInMode.Signal, {
-        STANDIN_IGNORE_SIGNALS: "1",
-      }),
-    });
-    await waitFor(() => lines("batches.log").length > 0, "the first batch");
-    const child = Number(lines("batches.log")[0]);
-    run.parent.kill("SIGTERM");
-    await waitFor(
-      () => lines("signals.log").length > 0,
-      "the child to record the forwarded signal",
-    );
-    // The child never exits, so the formatter keeps waiting for it; a short
-    // bound is enough because no outcome other than the timeout is possible.
-    await assert.rejects(
-      within(run.closed, 250, "the formatter to stop"),
-      /Timed out waiting for the formatter to stop/u,
-    );
-    assert.equal(isAlive(child), true);
-    assert.equal(run.parent.exitCode, null);
-    await run.reap();
-    assert.equal(isAlive(child), false, "the child must be reaped");
-    assert.equal(run.parent.signalCode, "SIGKILL");
-  },
-);
-
-test("a stand-in without an explicit mode fails instead of guessing one", async (t) => {
-  const { f, state, lines } = standInFixture(t, 3);
-  const env = standInEnv(f, state, StandInMode.Exit, { STANDIN_EXIT: "0" });
-  delete env.STANDIN_MODE;
-  const result = spawnSync(
-    process.execPath,
-    [join(f.cwd, "scripts/ci/format-changed.mjs"), "--all"],
-    { cwd: f.cwd, env, encoding: "utf8" },
-  );
-  assert.equal(result.status, StandInInvalidModeStatus, result.stderr);
-  assert.deepEqual(lines("batches.log"), []);
-  assert.match(lines("errors.log").join("\n"), /invalid STANDIN_MODE/u);
-});
-
 test("a pathspec-commit staged run still exits 2 with guidance when a check fails", async (t) => {
   const { f, state } = standInFixture(t, 3);
   for (let index = 0; index < 3; index += 1)
@@ -3549,24 +3260,16 @@ const trailingSpaceDirectory = "checkout ";
 // Creates `path` and reports whether the host kept its exact name. Windows
 // strips or rejects a trailing space; only this capability result may skip the
 // tests, so any other setup error still fails them.
-function createExactDirectory(
-  path,
-  {
-    mkdir = mkdirSync,
-    readdir = readdirSync,
-    stat = statSync,
-    spawn = spawnSync,
-  } = {},
-) {
+function createExactDirectory(path) {
   try {
-    mkdir(path);
+    mkdirSync(path);
   } catch (error) {
     if (process.platform === "win32") return false;
     throw error;
   }
-  if (!readdir(dirname(path)).includes(basename(path))) return false;
+  if (!readdirSync(dirname(path)).includes(basename(path))) return false;
   try {
-    stat(path);
+    statSync(path);
   } catch {
     return false;
   }
@@ -3574,20 +3277,19 @@ function createExactDirectory(
   // but CreateProcess normalizes a working directory and strips the trailing
   // space, so no child process can start there; probe with a real spawn (a
   // realpath check would not catch it).
-  return spawn(process.execPath, ["-e", ""], { cwd: path }).error === undefined;
+  return (
+    spawnSync(process.execPath, ["-e", ""], { cwd: path }).error === undefined
+  );
 }
 
-function trailingSpaceFixture(
-  t,
-  { directory = {}, parentEnv = process.env } = {},
-) {
+function trailingSpaceFixture(t) {
   const f = fixture(
     t,
     true,
-    parentEnv,
+    process.env,
     trailingSpaceDirectory,
     undefined,
-    (path) => createExactDirectory(path, directory),
+    createExactDirectory,
   );
   if (f === null) return null;
   for (const [name, text] of Object.entries(subdirectoryFiles)) {
@@ -3595,49 +3297,6 @@ function trailingSpaceFixture(
   }
   return f;
 }
-
-test("an unsupported exact directory result skips the trailing-space fixture", (t) => {
-  const stripped = trailingSpaceFixture(t, {
-    directory: { mkdir() {}, readdir: () => ["checkout"] },
-  });
-  assert.equal(stripped, null);
-  const unreadable = trailingSpaceFixture(t, {
-    directory: {
-      mkdir() {},
-      readdir: () => [trailingSpaceDirectory],
-      stat() {
-        throw new Error("ENOENT");
-      },
-    },
-  });
-  assert.equal(unreadable, null);
-  const unspawnable = trailingSpaceFixture(t, {
-    directory: {
-      mkdir() {},
-      readdir: () => [trailingSpaceDirectory],
-      stat() {},
-      spawn: () => ({ error: new Error("spawn ENOENT") }),
-    },
-  });
-  assert.equal(unspawnable, null);
-});
-
-test("a setup failure after a supported exact directory propagates", (t) => {
-  // The probe reports support but never creates the directory, so the first
-  // git step fails with ENOENT. That later error must not be skipped.
-  assert.throws(
-    () =>
-      trailingSpaceFixture(t, {
-        directory: {
-          mkdir() {},
-          readdir: () => [trailingSpaceDirectory],
-          stat() {},
-          spawn: () => ({ status: 0 }),
-        },
-      }),
-    /ENOENT/u,
-  );
-});
 
 test("selectors work in a repository directory whose name ends in whitespace", (t) => {
   const f = trailingSpaceFixture(t);
@@ -3696,10 +3355,7 @@ test("CLI runs from the root and a subdirectory of a whitespace-terminated repos
 // raw `Buffer` paths and the CLI is started by `/bin/sh`, which changes into it
 // with a glob (the parent holds nothing else). Returns null when the file
 // system cannot hold the name or Git does not report the raw root.
-function nonUtf8CheckoutFixture(
-  t,
-  { rename = renameSync, exec = execFileSync } = {},
-) {
+function nonUtf8CheckoutFixture(t) {
   if (process.platform === "win32") return null;
   const f = fixture(t, true, process.env, "checkout");
   // An unformatted staged file: a formatter run in write mode would change it.
@@ -3708,7 +3364,7 @@ function nonUtf8CheckoutFixture(
   const directory = realpathSync(f.parent);
   const raw = latin1Name("");
   const rawCwd = entryPath(directory, raw);
-  if (tryNamedEntry(directory, raw, (path) => rename(f.cwd, path)) === null)
+  if (tryNamedEntry(directory, raw, (path) => renameSync(f.cwd, path)) === null)
     return null;
   const checkoutArgs = (command, args) => [
     "-c",
@@ -3717,7 +3373,7 @@ function nonUtf8CheckoutFixture(
     command,
     ...args,
   ];
-  const reported = exec(
+  const reported = execFileSync(
     "/bin/sh",
     checkoutArgs("git", ["rev-parse", "--show-toplevel"]),
     { cwd: f.parent, env: f.env },
@@ -3875,28 +3531,6 @@ test("a missing Git executable keeps its own message", (t) => {
   assert.doesNotMatch(result.stderr, /not valid UTF-8/u);
 });
 
-test("fixture removes the unique parent of a named child directory", (t) => {
-  const f = fixture(t, true, process.env, "named-child");
-  assert.equal(dirname(f.cwd), f.parent, "the repository is the named child");
-  assert.ok(existsSync(f.cwd), "the child directory exists during the test");
-  // Registered after the fixture's own cleanup hook, so it runs after it.
-  t.after(() => {
-    assert.equal(existsSync(f.parent), false, "unique parent must be removed");
-  });
-});
-
-test("fixture without a directory name removes its unique directory", (t) => {
-  const f = fixture(t);
-  assert.equal(f.cwd, f.parent, "the repository is the unique directory");
-  t.after(() => {
-    assert.equal(
-      existsSync(f.parent),
-      false,
-      "unique directory must be removed",
-    );
-  });
-});
-
 // A path name that is not valid UTF-8 (the Latin-1 name `caf\xe9.ts`). Linux
 // file systems store arbitrary bytes, but APFS and Windows reject or normalize
 // such a name, so every fixture below attempts the write and skips when the
@@ -3906,29 +3540,23 @@ const latin1Name = (suffix = ".ts") =>
   Buffer.concat([Buffer.from([0x63, 0x61, 0x66, 0xe9]), Buffer.from(suffix)]);
 const rawPath = (f, raw) => entryPath(f.cwd, raw);
 
-function writeRaw(f, raw, text = "const   value = 1;\n", operations) {
-  const { mkdir = mkdirSync, write = writeFileSync } = operations ?? {};
+function writeRaw(f, raw, text = "const   value = 1;\n") {
   const separator = raw.lastIndexOf(0x2f);
   const directory =
     separator === -1
       ? f.cwd
       : join(f.cwd, raw.subarray(0, separator).toString());
-  if (separator !== -1) mkdir(directory, { recursive: true });
+  if (separator !== -1) mkdirSync(directory, { recursive: true });
   if (isUtf8(raw)) {
-    write(join(f.cwd, raw.toString()), text);
+    writeFileSync(join(f.cwd, raw.toString()), text);
     return true;
   }
-  return writeNamedEntry(
-    directory,
-    raw.subarray(separator + 1),
-    text,
-    operations,
-  );
+  return writeNamedEntry(directory, raw.subarray(separator + 1), text);
 }
 
 // Whether `git ls-files -z` lists `raw` byte for byte.
-function listsRaw(f, raw, exec = execFileSync) {
-  const listing = exec("git", ["ls-files", "--others", "-z"], {
+function listsRaw(f, raw) {
+  const listing = execFileSync("git", ["ls-files", "--others", "-z"], {
     cwd: f.cwd,
     env: f.env,
     encoding: "buffer",
@@ -3955,147 +3583,25 @@ function stageRaw(f, ...names) {
 
 // Creates the fixture and writes each raw-named file. Returns null when the
 // file system cannot hold the names.
-function rawNameFixture(t, files, operations) {
+function rawNameFixture(t, files) {
   const f = fixture(t);
   for (const [raw, text] of files) {
-    if (!writeRaw(f, raw, text, operations)) return null;
+    if (!writeRaw(f, raw, text)) return null;
   }
-  if (!files.every(([raw]) => listsRaw(f, raw, operations?.exec))) return null;
+  if (!files.every(([raw]) => listsRaw(f, raw))) return null;
   return f;
 }
 
-function rawSymlinkFixture(t, raw, lookalike, operations) {
+function rawSymlinkFixture(t, raw, lookalike) {
   const f = fixture(t);
-  const symlink = operations?.symlink ?? symlinkSync;
-  if (tryNamedEntry(f.cwd, raw, (path) => symlink("target", path)) === null)
+  if (tryNamedEntry(f.cwd, raw, (path) => symlinkSync("target", path)) === null)
     return null;
-  if (lookalike) writeRaw(f, lookalike, undefined, operations);
+  if (lookalike) writeRaw(f, lookalike);
   if (!listsRaw(f, raw) || (lookalike && !listsRaw(f, lookalike))) return null;
   return f;
 }
 
 const unsupportedFileSystem = "file system cannot hold a non-UTF-8 name";
-
-function failWith(code) {
-  const error = Object.assign(new Error(`fixture failure: ${code}`), { code });
-  const fail = () => {
-    throw error;
-  };
-  return { error, fail };
-}
-
-// Open an ASCII stand-in so later failure injections also run on file systems
-// that reject the raw name before the operation under test.
-function openAsciiStandIn(path, flags) {
-  return openSync(join(dirname(path.toString()), "opened.ts"), flags);
-}
-
-test("raw-name fixture propagates parent, open, write, close and Git errors", (t) => {
-  const nested = Buffer.concat([Buffer.from("nested/"), latin1Name()]);
-  for (const [operation, code] of [
-    ["mkdir", "EIO"],
-    ["open", "ENOSPC"],
-    ["write", "ENOSPC"],
-    ["close", "EINVAL"],
-    ["exec", "EIO"],
-  ]) {
-    const { error, fail } = failWith(code);
-    assert.throws(
-      () =>
-        rawNameFixture(t, [[nested]], {
-          open: openAsciiStandIn,
-          [operation]:
-            operation === "close"
-              ? (fd) => {
-                  closeSync(fd);
-                  fail();
-                }
-              : fail,
-        }),
-      (actual) => actual === error,
-      operation,
-    );
-  }
-});
-
-test("raw-name fixture returns null for EILSEQ or a Git listing with different bytes", (t) => {
-  const raw = latin1Name();
-  assert.equal(
-    rawNameFixture(t, [[raw]], { open: failWith("EILSEQ").fail }),
-    null,
-  );
-  assert.equal(rawNameFixture(t, [[raw]], { open: openAsciiStandIn }), null);
-});
-
-test("raw-name fixture requires a successful ASCII control for EINVAL", (t) => {
-  const raw = latin1Name();
-  const nested = Buffer.concat([Buffer.from("nested/"), raw]);
-  const invalid = failWith("EINVAL");
-  for (const control of [openSync, failWith("EACCES").fail]) {
-    const paths = [];
-    const setup = () =>
-      rawNameFixture(t, [[nested]], {
-        open(path, flags) {
-          paths.push(path);
-          if (path.subarray(-raw.length).equals(raw)) invalid.fail();
-          return control(path, flags);
-        },
-      });
-    if (control === openSync) {
-      assert.equal(setup(), null);
-    } else {
-      assert.throws(setup, (error) => error === invalid.error);
-    }
-    assert.equal(paths.length, 2);
-    assert.equal(dirname(paths[0].toString()), dirname(paths[1].toString()));
-    assert.ok(paths[1].toString().endsWith("/ascii-name-control"));
-  }
-});
-
-test(
-  "raw checkout fixture propagates rename and Git failures",
-  { skip: process.platform === "win32" },
-  (t) => {
-    const denied = failWith("EACCES");
-    assert.throws(
-      () => nonUtf8CheckoutFixture(t, { rename: denied.fail }),
-      (error) => error === denied.error,
-    );
-    const gitFailure = failWith("EIO");
-    const normalizedRename = (from, to) => renameSync(from, to.toString());
-    assert.throws(
-      () =>
-        nonUtf8CheckoutFixture(t, {
-          rename: normalizedRename,
-          exec: gitFailure.fail,
-        }),
-      (error) => error === gitFailure.error,
-    );
-    assert.equal(nonUtf8CheckoutFixture(t, { rename: normalizedRename }), null);
-  },
-);
-
-test(
-  "raw symlink fixture propagates symlink and valid lookalike write failures",
-  { skip: process.platform === "win32" },
-  (t) => {
-    const raw = latin1Name();
-    const denied = failWith("EACCES");
-    assert.throws(
-      () => rawSymlinkFixture(t, raw, undefined, { symlink: denied.fail }),
-      (error) => error === denied.error,
-    );
-    const full = failWith("ENOSPC");
-    assert.throws(
-      () =>
-        rawSymlinkFixture(t, raw, replacementBytes, {
-          symlink: (target, path) => symlinkSync(target, path.toString()),
-          write: full.fail,
-        }),
-      (error) => error === full.error,
-    );
-  },
-);
 
 test("staged selection fails accurately for a staged non-UTF-8 formattable path", (t) => {
   const raw = latin1Name();

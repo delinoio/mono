@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// The fake `go` of the `scripts/protos.sh` generation tests. It lives in its own
-// module so that protos-fake-go.test.mjs can run it directly.
+// The fake `go` of the `scripts/protos.sh` generation tests.
 
 // Shell function of the fake tools. It creates `<gate>.reached`, then waits for
 // `<gate>.release`. The limit ends an abandoned run after a failed test.

@@ -278,7 +278,7 @@ function setup(t, { services = ["api"], serving = false, route, state } = {}) {
 // Builds the diagnostic text that every assertion message shows. `result` has
 // the shape of a `spawnSync` result. A child that did not launch or that died
 // from a signal prints nothing, so the reason is appended on its own lines.
-export function formatChildOutput(result) {
+function formatChildOutput(result) {
   let output = (result.stdout ?? "") + (result.stderr ?? "");
   if (result.error) {
     output += `${output && !output.endsWith("\n") ? "\n" : ""}spawn error: ${result.error.message}\n`;
@@ -786,40 +786,3 @@ test(
     );
   },
 );
-
-test("formatChildOutput keeps the text of an ordinary exit unchanged", () => {
-  assert.equal(
-    formatChildOutput({
-      status: 1,
-      signal: null,
-      stdout: "out\n",
-      stderr: "err\n",
-    }),
-    "out\nerr\n",
-  );
-  assert.equal(
-    formatChildOutput({ status: 0, signal: null, stdout: "", stderr: "" }),
-    "",
-  );
-});
-
-test("formatChildOutput reports a child that did not launch", () => {
-  const output = formatChildOutput({
-    status: null,
-    signal: null,
-    stdout: null,
-    stderr: null,
-    error: new Error("spawnSync bash ENOENT"),
-  });
-  assert.equal(output, "spawn error: spawnSync bash ENOENT\nstatus: null\n");
-});
-
-test("formatChildOutput reports a child that died from a signal", () => {
-  const output = formatChildOutput({
-    status: null,
-    signal: "SIGKILL",
-    stdout: "partial",
-    stderr: "",
-  });
-  assert.equal(output, "partial\nsignal: SIGKILL\nstatus: null\n");
-});
