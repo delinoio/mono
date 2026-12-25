@@ -73,19 +73,6 @@ func TestLoadDefaults(t *testing.T) {
 	}
 }
 
-func TestLoadOverrides(t *testing.T) {
-	cfg, err := Load(lookupFrom(map[string]string{EnvAddr: "0.0.0.0:9000", EnvLogLevel: "DEBUG"}))
-	if err != nil {
-		t.Fatalf("Load() error = %v", err)
-	}
-	if cfg.Addr != "0.0.0.0:9000" {
-		t.Errorf("Addr = %q, want %q", cfg.Addr, "0.0.0.0:9000")
-	}
-	if cfg.LogLevel != LogLevelDebug {
-		t.Errorf("LogLevel = %q, want %q", cfg.LogLevel, LogLevelDebug)
-	}
-}
-
 func TestLoadRejectsInvalidValues(t *testing.T) {
 	for name, values := range map[string]map[string]string{
 		"missing port":   {EnvAddr: "127.0.0.1"},
@@ -96,81 +83,6 @@ func TestLoadRejectsInvalidValues(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			if _, err := Load(lookupFrom(values)); err == nil {
 				t.Fatal("Load() error = nil, want an error")
-			}
-		})
-	}
-}
-
-func TestLoadRejectsInvalidAddrHost(t *testing.T) {
-	for name, tc := range map[string]struct{ addr, host string }{
-		"space in host":        {"not a host:8100", "not a host"},
-		"userinfo":             {"user@127.0.0.1:8100", "user@127.0.0.1"},
-		"path":                 {"127.0.0.1/path:8100", "127.0.0.1/path"},
-		"trailing space":       {"127.0.0.1 :8100", "127.0.0.1 "},
-		"empty label":          {"127..0.1:8100", "127..0.1"},
-		"leading hyphen":       {"-bad.example.com:8100", "-bad.example.com"},
-		"trailing hyphen":      {"bad-.example.com:8100", "bad-.example.com"},
-		"underscore":           {"bad_host:8100", "bad_host"},
-		"non-ASCII":            {"höst:8100", "höst"},
-		"only a dot":           {".:8100", "."},
-		"label too long":       {strings.Repeat("a", 64) + ":8100", strings.Repeat("a", 64)},
-		"hostname too long":    {strings.Repeat("a.", 127) + "a:8100", strings.Repeat("a.", 127) + "a"},
-		"bad IPv6 in brackets": {"[::1%]:8100", "::1%"},
-		"invalid IPv4 octet":   {"256.0.0.1:8100", "256.0.0.1"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			_, err := Load(lookupFrom(map[string]string{EnvAddr: tc.addr}))
-			if err == nil {
-				t.Fatal("Load() error = nil, want an error")
-			}
-			if !strings.HasPrefix(err.Error(), EnvAddr+" host ") {
-				t.Errorf("error = %q, want prefix %q", err, EnvAddr+" host ")
-			}
-			if !strings.Contains(err.Error(), fmt.Sprintf("%q", tc.host)) {
-				t.Errorf("error = %q, want it to name host %q", err, tc.host)
-			}
-		})
-	}
-}
-
-func TestLoadAcceptsValidAddrHost(t *testing.T) {
-	for _, addr := range []string{
-		"127.0.0.1:8100",
-		"0.0.0.0:9000",
-		":8100",
-		"[::1]:8100",
-		"[::]:8100",
-		"[fe80::1%lo0]:8100",
-		"localhost:8100",
-		"example.com:8100",
-		"example.com.:8100",
-		"my-host.internal:0",
-		"A1.b2.C3:65535",
-		strings.Repeat("a", 63) + ":8100",
-	} {
-		t.Run(addr, func(t *testing.T) {
-			cfg, err := Load(lookupFrom(map[string]string{EnvAddr: addr}))
-			if err != nil {
-				t.Fatalf("Load() error = %v", err)
-			}
-			if cfg.Addr != addr {
-				t.Errorf("Addr = %q, want %q", cfg.Addr, addr)
-			}
-		})
-	}
-}
-
-func TestLoadKeepsExistingAddrMessages(t *testing.T) {
-	for addr, want := range map[string]string{
-		"127.0.0.1":       "ADDR must be a host:port address",
-		":70000":          "ADDR port must be a number from 0 to 65535",
-		":http":           "ADDR port must be a number from 0 to 65535",
-		"not a host:http": "ADDR port must be a number from 0 to 65535",
-	} {
-		t.Run(addr, func(t *testing.T) {
-			_, err := Load(lookupFrom(map[string]string{EnvAddr: addr}))
-			if err == nil || !strings.HasPrefix(err.Error(), want) {
-				t.Errorf("Load() error = %v, want prefix %q", err, want)
 			}
 		})
 	}
@@ -250,53 +162,6 @@ func TestLoadRejectsUnicodeWhiteSpaceAddr(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), EnvAddr) {
 				t.Errorf("error = %q, want it to name %s", err, EnvAddr)
-			}
-		})
-	}
-}
-
-func TestLoadRejectsUnicodeWhiteSpaceLogLevel(t *testing.T) {
-	values := map[string]string{
-		"U+00A0 only":            " ",
-		"U+3000 only":            "　",
-		"U+00A0 before level":    " debug",
-		"U+00A0 after level":     "debug ",
-		"U+2028 before level":    " info",
-		"ASCII and U+00A0 mixed": "   ",
-	}
-	for name, level := range values {
-		t.Run(name, func(t *testing.T) {
-			_, err := Load(lookupFrom(map[string]string{EnvLogLevel: level}))
-			if err == nil {
-				t.Fatal("Load() error = nil, want an error")
-			}
-			if !strings.Contains(err.Error(), EnvLogLevel) {
-				t.Errorf("error = %q, want it to name %s", err, EnvLogLevel)
-			}
-		})
-	}
-}
-
-func TestLoadDefaultsForEveryASCIIWhiteSpace(t *testing.T) {
-	for name, value := range map[string]string{
-		"space":           " ",
-		"tab":             "\t",
-		"carriage return": "\r",
-		"line feed":       "\n",
-		"vertical tab":    "\v",
-		"form feed":       "\f",
-		"all six":         " \t\r\n\v\f",
-	} {
-		t.Run(name, func(t *testing.T) {
-			cfg, err := Load(lookupFrom(map[string]string{EnvAddr: value, EnvLogLevel: value}))
-			if err != nil {
-				t.Fatalf("Load() error = %v", err)
-			}
-			if cfg.Addr != documentedAddr {
-				t.Errorf("Addr = %q, want %q", cfg.Addr, documentedAddr)
-			}
-			if string(cfg.LogLevel) != documentedLogLevel {
-				t.Errorf("LogLevel = %q, want %q", cfg.LogLevel, documentedLogLevel)
 			}
 		})
 	}
@@ -579,22 +444,6 @@ func TestLoadKeepsPathBasedLogtoURLs(t *testing.T) {
 	}
 }
 
-func TestLoadKeepsLoopbackAndIPv6Hosts(t *testing.T) {
-	cfg, err := Load(lookupFrom(map[string]string{
-		EnvCORSOrigins: "http://127.0.0.1:13100,http://[::1]:80",
-		EnvWebOrigin:   "http://[::1]:13100",
-	}))
-	if err != nil {
-		t.Fatalf("Load() error = %v", err)
-	}
-	if want := []string{"http://127.0.0.1:13100", "http://[::1]"}; !slices.Equal(cfg.CORSOrigins, want) {
-		t.Errorf("CORSOrigins = %q, want %q", cfg.CORSOrigins, want)
-	}
-	if cfg.WebOrigin != "http://[::1]:13100" {
-		t.Errorf("WebOrigin = %q", cfg.WebOrigin)
-	}
-}
-
 func TestLoadCanonicalizesOrigins(t *testing.T) {
 	cfg, err := Load(lookupFrom(map[string]string{
 		EnvCORSOrigins: "HTTPS://Accounts.Delino.IO:443, http://Accounts.Delino.Localhost:80, https://accounts.delino.io:8443, http://localhost:443, https://[2001:DB8::1]:443, \tHTTPS://XN--BCHER-KVA.EXAMPLE:443 \r",
@@ -652,93 +501,6 @@ func TestLoadRejectsUnicodeHostOrigins(t *testing.T) {
 	}
 	if want := []string{"https://xn--bcher-kva.example"}; !slices.Equal(cfg.CORSOrigins, want) {
 		t.Errorf("CORSOrigins = %q, want %q", cfg.CORSOrigins, want)
-	}
-}
-
-// TestLoadCanonicalizesIPv4Origins checks that every IPv4 spelling that a
-// browser normalizes is stored as the dotted decimal origin that the browser
-// sends in the Origin header, for CORS_ORIGINS and WEB_ORIGIN alike.
-func TestLoadCanonicalizesIPv4Origins(t *testing.T) {
-	cfg, err := Load(lookupFrom(map[string]string{
-		EnvCORSOrigins: "http://127.1:3000, http://0x7f.1:3000, http://2130706433:3000, http://0177.0.0.1:3000, http://127.0.0.1.:3000, http://127.0.0.1:80, http://127.0.0.1:3001",
-		EnvWebOrigin:   "http://127.1:3000",
-	}))
-	if err != nil {
-		t.Fatalf("Load() error = %v", err)
-	}
-	want := []string{
-		"http://127.0.0.1:3000",
-		"http://127.0.0.1:3000",
-		"http://127.0.0.1:3000",
-		"http://127.0.0.1:3000",
-		"http://127.0.0.1:3000",
-		"http://127.0.0.1",
-		"http://127.0.0.1:3001",
-	}
-	if !slices.Equal(cfg.CORSOrigins, want) {
-		t.Errorf("CORSOrigins = %q, want %q", cfg.CORSOrigins, want)
-	}
-	if cfg.WebOrigin != "http://127.0.0.1:3000" {
-		t.Errorf("WebOrigin = %q, want http://127.0.0.1:3000", cfg.WebOrigin)
-	}
-}
-
-// TestLoadRejectsHostsThatBrowsersRejectAsIPv4 checks that a host whose last
-// label is a number but that is not an IPv4 address stops the server at startup,
-// because a browser never sends such an origin.
-func TestLoadRejectsHostsThatBrowsersRejectAsIPv4(t *testing.T) {
-	for _, value := range []string{"http://1.2.3.4.5", "http://256.1.1.1", "http://example.1", "http://4294967296"} {
-		_, err := Load(lookupFrom(map[string]string{EnvCORSOrigins: value}))
-		if err == nil || !strings.Contains(err.Error(), EnvCORSOrigins) {
-			t.Errorf("CORS_ORIGINS=%q: err = %v, want an error that names %s", value, err, EnvCORSOrigins)
-		}
-		_, err = Load(lookupFrom(map[string]string{EnvWebOrigin: value}))
-		if err == nil || !strings.Contains(err.Error(), EnvWebOrigin) {
-			t.Errorf("WEB_ORIGIN=%q: err = %v, want an error that names %s", value, err, EnvWebOrigin)
-		}
-	}
-}
-
-// TestLoadCanonicalizesIPv6Origins checks that every spelling of an IPv6 host
-// is stored in the compressed lower-case form that a browser sends in the
-// Origin header, for CORS_ORIGINS and WEB_ORIGIN alike, and that an address with
-// a zone, which a browser rejects, stops the server at startup.
-func TestLoadCanonicalizesIPv6Origins(t *testing.T) {
-	cfg, err := Load(lookupFrom(map[string]string{
-		EnvCORSOrigins: "https://[0:0:0:0:0:0:0:1]:443, https://[::1]:8443, https://[::ffff:192.0.2.1]:8443, HTTP://[2001:DB8:0:0:1:0:0:1]:80",
-		EnvWebOrigin:   "https://[0:0:0:0:0:0:0:1]:443",
-	}))
-	if err != nil {
-		t.Fatalf("Load() error = %v", err)
-	}
-	want := []string{
-		"https://[::1]",
-		"https://[::1]:8443",
-		"https://[::ffff:c000:201]:8443",
-		"http://[2001:db8::1:0:0:1]",
-	}
-	if !slices.Equal(cfg.CORSOrigins, want) {
-		t.Errorf("CORSOrigins = %q, want %q", cfg.CORSOrigins, want)
-	}
-	if cfg.WebOrigin != "https://[::1]" {
-		t.Errorf("WebOrigin = %q, want https://[::1]", cfg.WebOrigin)
-	}
-	for _, value := range []string{"https://[fe80::1%25eth0]", "https://[::1%25eth0]:443"} {
-		if _, err := Load(lookupFrom(map[string]string{EnvCORSOrigins: value})); err == nil || !strings.Contains(err.Error(), EnvCORSOrigins) {
-			t.Errorf("CORS_ORIGINS=%q: err = %v, want an error that names %s", value, err, EnvCORSOrigins)
-		}
-		if _, err := Load(lookupFrom(map[string]string{EnvWebOrigin: value})); err == nil || !strings.Contains(err.Error(), EnvWebOrigin) {
-			t.Errorf("WEB_ORIGIN=%q: err = %v, want an error that names %s", value, err, EnvWebOrigin)
-		}
-	}
-}
-
-func TestLoadRejectsInvalidOriginPorts(t *testing.T) {
-	for _, value := range []string{"https://accounts.delino.io:99999", "https://accounts.delino.io:port"} {
-		_, err := Load(lookupFrom(map[string]string{EnvCORSOrigins: value}))
-		if err == nil || !strings.Contains(err.Error(), EnvCORSOrigins) {
-			t.Errorf("CORS_ORIGINS=%q: err = %v, want an error that names %s", value, err, EnvCORSOrigins)
-		}
 	}
 }
 

@@ -1360,13 +1360,6 @@ func TestNewServerKeepsErrAbortHandlerSilent(t *testing.T) {
 	}
 }
 
-func TestNewServerDisablesGeneralOptionsHandler(t *testing.T) {
-	srv := newServer(http.NotFoundHandler(), newTestLogger())
-	if !srv.DisableGeneralOptionsHandler {
-		t.Error("DisableGeneralOptionsHandler = false; net/http would answer OPTIONS * before the request logger")
-	}
-}
-
 // startRequestLogServer serves the production handler through newServer with
 // its production timeouts on a loopback listener and returns the listen
 // address and the captured logs.

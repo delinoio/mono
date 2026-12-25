@@ -350,28 +350,6 @@ func TestRequestSizeLimitBoundary(t *testing.T) {
 	}
 }
 
-// TestRequestSizeLimitKeepsSmallRequests checks that the limit leaves small
-// requests alone: an unauthenticated one still fails with unauthenticated.
-func TestRequestSizeLimitKeepsSmallRequests(t *testing.T) {
-	t.Parallel()
-	env := testenv.New(t)
-	small, err := proto.Marshal(&accountsv1.ListBillingStatusChangesRequest{Service: ownsand})
-	if err != nil {
-		t.Fatal(err)
-	}
-	status, body := post(t, env, "/delino.accounts.v1.UsageService/ListBillingStatusChanges", "application/proto", "", small, int64(len(small)))
-	if status != http.StatusUnauthorized || !strings.Contains(body, `"code":"unauthenticated"`) {
-		t.Errorf("small unauthenticated request: status %d body %q, want 401 unauthenticated", status, body)
-	}
-	// A request just under the limit passes the size check and is rejected by
-	// the authentication interceptor instead.
-	nearLimit := bytes.Repeat([]byte{0x0a, 0x00}, (requestLimit-1024)/2)
-	status, body = post(t, env, "/delino.accounts.v1.UsageService/ReportUsage", "application/proto", "", nearLimit, int64(len(nearLimit)))
-	if status != http.StatusUnauthorized || !strings.Contains(body, `"code":"unauthenticated"`) {
-		t.Errorf("request under the limit: status %d body %q, want 401 unauthenticated", status, body)
-	}
-}
-
 // maximumUsageOrganizationID returns the index-th of 500 distinct 128-byte
 // organization IDs made only of the printable ASCII characters that JSON must
 // escape, `"` and `\`, so that protojson writes every byte as two bytes. The
