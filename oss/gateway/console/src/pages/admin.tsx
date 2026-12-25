@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { CopyState, useCopyState } from "../clipboard";
 import {
   asArray,
@@ -827,6 +827,9 @@ export function ConfigurationPage({
   const [history, setHistory] = useState<Values[] | null>(null);
   const [historyBusy, setHistoryBusy] = useState(false);
   const [historyError, setHistoryError] = useState("");
+  // The page data that the revision list was last requested for.
+  const historyData = useRef<unknown>(null);
+  const historyRequest = useRef(0);
   const { state: copyState, copy } = useCopyState();
 
   const cfg = redactValue(asRecord(data));
@@ -846,16 +849,29 @@ export function ConfigurationPage({
     { id: "backups", label: "Import & Backups" },
   ]);
 
+  // A confirmed apply or rollback refreshes the page data, so load the
+  // revisions again for new data. Only the latest reply may set the list.
   useEffect(() => {
-    if (tab === "history" && history === null) {
-      setHistoryBusy(true);
-      setHistoryError("");
-      execute(session, "config.history", {})
-        .then((res) => setHistory(asArray<Values>(res.data)))
-        .catch((err) => setHistoryError(friendly(err)))
-        .finally(() => setHistoryBusy(false));
-    }
-  }, [tab]);
+    if (tab !== "history" || historyData.current === data) return;
+    historyData.current = data;
+    const request = ++historyRequest.current;
+    setHistoryBusy(true);
+    setHistoryError("");
+    execute(session, "config.history", {})
+      .then((res) => {
+        if (request !== historyRequest.current) return;
+        setHistory(asArray<Values>(res.data));
+      })
+      .catch((err) => {
+        if (request !== historyRequest.current) return;
+        // Opening the tab again retries a failed load.
+        historyData.current = null;
+        setHistoryError(friendly(err));
+      })
+      .finally(() => {
+        if (request === historyRequest.current) setHistoryBusy(false);
+      });
+  }, [tab, data]);
 
   const canPreview = canOperate("config.preview", permissions);
   const canRollback = canOperate("config.rollback", permissions);
@@ -1056,7 +1072,7 @@ export function ConfigurationPage({
               {historyError}
             </p>
           )}
-          {historyBusy ? (
+          {historyBusy && !history ? (
             <p className="caption" role="status">
               Loading revision history…
             </p>
