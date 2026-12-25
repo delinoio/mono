@@ -47,6 +47,18 @@ For development with `pnpm dev` or `pnpm exec turbo run dev:gateway`, supply ins
 
 The development API and console share <https://gateway.oss.localhost> with the default Portless proxy. Set `PORTLESS=0` to listen on <http://127.0.0.1:13800> or your own `ADDR`. Set `DELINO_GATEWAY_URL` to the development URL when you use the CLI.
 
+### Docker Compose installation
+
+`delino-gateway init` writes a single-host installation. Follow the [quickstart](README.md#install-with-docker-compose) to start it. Run the following procedures in the directory that contains `compose.yaml`.
+
+- **Settings.** `.env` supplies `MASTER_KEY` to the gateway and the database password to both services. Add other [settings](#installation-and-environment), such as `REQUEST_TTL`, to the `environment` map of the `gateway` service. Do not change `MASTER_KEY`, the database password or the `name` of the project after the first start.
+- **Backup.** Run `docker compose exec -T postgres pg_dump -U delino_gateway -Fc delino_gateway > gateway.dump`. Keep `.env` in a different protected location. You need both to recover. If you lose `.env`, nobody can read the database or its backups.
+- **Upgrade.** Read [Backup, upgrade and rollback](#backup-upgrade-and-rollback) and back up the database. Change the image tag of the `gateway` service and run `docker compose up -d --wait`. Keep the major version of PostgreSQL.
+- **Remote access.** The gateway port accepts connections only from the host. Put a TLS endpoint in front of it. PostgreSQL publishes no port.
+- **Removal.** `docker compose down` keeps the data. `docker compose down --volumes` deletes the database permanently.
+
+### Health endpoints
+
 Use `GET /livez` for process health and `GET /readyz` before routing traffic. Both return HTTP 204 on success. HTTP 503 on readiness indicates a database or Hybrid policy problem. Scrape `GET /metrics` privately on each replica. Counters distinguish real and Mock traffic. `GET /status` exposes only the status fields selected for publication.
 
 ## CLI and management API

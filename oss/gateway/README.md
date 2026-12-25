@@ -14,9 +14,45 @@ Choose a `delino-gateway@<version>` release from [GitHub Releases](https://githu
 
 For Docker, pull `ghcr.io/delinoio/mono/delino-gateway:v<version>`. Docker selects the architecture. The image runs `serve` by default on port 8080. Supply [installation settings](OPERATIONS.md#installation-and-environment) at runtime and use the same image with `bootstrap` for initial setup.
 
+## Install with Docker Compose
+
+This is the short path. You need Docker with Compose 2 or later and Bash. `init` writes a new `delino-gateway` directory with `compose.yaml`, a private `.env` that holds a random installation key and database password, and a `.gitignore` for `.env`. The installation contains PostgreSQL and the gateway image of the same version as the command. It listens only on `127.0.0.1`.
+
+An AI agent can run the first block on the gateway host. The agent must not read `.env`.
+
+```bash
+delino-gateway init delino-gateway &&
+  cd delino-gateway &&
+  docker compose up -d --wait &&
+  curl --fail --silent --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:8080/readyz
+```
+
+A person then creates the owner once. Run this block in the same directory in a terminal and type a password of 12 to 1024 bytes. Disable shell tracing. The block shows neither the password nor the session.
+
+```bash
+read -rs -p 'Owner password: ' password
+printf '\n'
+printf '%s\n' "$password" |
+  docker compose run --rm -T gateway bootstrap owner@example.org --json >/dev/null
+unset password
+```
+
+Open <http://127.0.0.1:8080> and sign in. For remote access, put a TLS endpoint in front of the gateway.
+
+**Keep a copy of `.env` in a secret manager, apart from database backups.** If you lose it, nobody can read the stored data again. `init` never replaces an existing file or key. If you run it again, it reports the files that exist. If only one of `compose.yaml` and `.env` is present, it stops and asks you to restore the other file.
+
+Without the executable, for example on macOS, run `init` from the [published image](#linux-downloads). Set `version` to the release that you selected.
+
+```bash
+docker run --rm --network none -u "$(id -u):$(id -g)" -v "$PWD:/work" -w /work \
+  "ghcr.io/delinoio/mono/delino-gateway:v$version" init delino-gateway
+```
+
+See the [command reference](cmd/delino-gateway/README.md#create-a-docker-compose-installation) for the options and the [operator guide](OPERATIONS.md#docker-compose-installation) for upgrades and backups.
+
 ## Start a local installation
 
-Use the `delino-gateway` executable on your `PATH`, a dedicated PostgreSQL database and a role that can create tables in it. To build from source with the web console, use Go 1.26.1 or later, Node.js 24 and pnpm 10.26.2. Run these commands at the repository root and put the Go installation directory for executables on your `PATH`.
+To set up the database and the key yourself, use the `delino-gateway` executable on your `PATH`, a dedicated PostgreSQL database and a role that can create tables in it. To build from source with the web console, use Go 1.26.1 or later, Node.js 24 and pnpm 10.26.2. Run these commands at the repository root and put the Go installation directory for executables on your `PATH`.
 
 ```sh
 pnpm install --frozen-lockfile
