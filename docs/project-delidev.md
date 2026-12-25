@@ -14,7 +14,7 @@ A planned feature, the [service connections](#service-connections), lets people 
 
 - `apps/delidev/`: workspace package `@apps/delidev`, the Rsbuild React frontend and the Tauri CLI scripts.
 - `apps/delidev/src-tauri/`: Rust crate `delidev` (library `delidev_lib`), the Tauri app shell. It is a member of the root Cargo workspace.
-- `oss/delidev/` (planned): the push relay in Go, with its command, and the function that forwards Firebase alerts. Anyone can host the relay. `proto/` owns the `delino.delidev.v1` schema and `packaging/` owns the distribution files and release instructions.
+- `oss/delidev/`: the push relay in Go, with its command, and the planned function that forwards Firebase alerts. Anyone can host the relay. `relay/` is the package that a server imports, `cmd/delidev-relay/` is the command, `proto/` owns the `delino.delidev.v1` schema and `packaging/` owns the distribution files and release instructions.
 - `servers/delidev-api/` (planned): workspace package `@servers/delidev-api`, the server that Delino hosts. It runs the relay from `oss/delidev/` and owns every feature that only the hosted service has.
 
 Create each planned path in the change that starts its implementation.
@@ -35,7 +35,7 @@ The project has one deployable now, the native app, with one bundle per target p
 | ------------------ | -------------------------------- | ------------------------------------------------ |
 | `delidev-frontend` | `apps/delidev/`                  | Web frontend that the webview loads.             |
 | `delidev-shell`    | `apps/delidev/src-tauri/`        | Tauri app shell, commands and runtime selection. |
-| `delidev-relay`    | `oss/delidev/` (planned)         | Push relay that anyone can host.                 |
+| `delidev-relay`    | `oss/delidev/`                   | Push relay that anyone can host.                 |
 | `delidev-api`      | `servers/delidev-api/` (planned) | Server that Delino hosts. It runs the relay.     |
 
 - Webview runtime per target, as the stable `WebviewRuntime` values that the `app_info` command returns:
