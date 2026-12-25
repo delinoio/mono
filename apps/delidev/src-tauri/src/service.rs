@@ -4,6 +4,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::oauth::OAuthConfig;
+
 /// Stable service IDs of the project contract. The vault, the relay events and
 /// the frontend use the same values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -55,32 +57,20 @@ impl ServiceId {
     }
 
     /// Sign-in methods in the order in which the frontend offers them.
-    pub fn sign_in_methods(self) -> Vec<SignInOption> {
-        let methods: &[SignInMethod] = match self {
+    const fn sign_in_methods(self) -> &'static [SignInMethod] {
+        match self {
             Self::Sentry => &[SignInMethod::DeviceAuthorization, SignInMethod::Token],
             Self::Cloudflare => &[SignInMethod::Browser, SignInMethod::Token],
             Self::Glitchtip | Self::Grafana | Self::Posthog | Self::Supabase => {
                 &[SignInMethod::Token]
             }
             Self::SearchConsole | Self::Firebase => &[SignInMethod::Browser],
-        };
-
-        methods
-            .iter()
-            .map(|&method| SignInOption {
-                method,
-                available: self.is_available(method),
-            })
-            .collect()
+        }
     }
 
-    /// Whether this build can use `method` for the service. The build has no
-    /// OAuth client yet, so only tokens work.
-    pub fn is_available(self, method: SignInMethod) -> bool {
-        match method {
-            SignInMethod::Token => !matches!(self, Self::SearchConsole | Self::Firebase),
-            SignInMethod::Browser | SignInMethod::DeviceAuthorization => false,
-        }
+    /// Google services accept only a Google sign-in.
+    pub const fn accepts_token(self) -> bool {
+        !matches!(self, Self::SearchConsole | Self::Firebase)
     }
 }
 
@@ -114,8 +104,8 @@ pub enum SignInMethod {
 #[serde(rename_all = "camelCase")]
 pub struct SignInOption {
     pub method: SignInMethod,
-    /// `false` when this build has no OAuth client for the method. The frontend
-    /// hides the method then.
+    /// `false` when this build has no OAuth client for the method, or when the
+    /// platform does not support it. The frontend hides the method then.
     pub available: bool,
 }
 
@@ -128,13 +118,20 @@ pub struct ServiceInfo {
     pub sign_in_methods: Vec<SignInOption>,
 }
 
-pub fn catalog() -> Vec<ServiceInfo> {
+pub fn catalog(oauth: &OAuthConfig) -> Vec<ServiceInfo> {
     ServiceId::ALL
         .into_iter()
         .map(|service_id| ServiceInfo {
             service_id,
             server: service_id.server_requirement(),
-            sign_in_methods: service_id.sign_in_methods(),
+            sign_in_methods: service_id
+                .sign_in_methods()
+                .iter()
+                .map(|&method| SignInOption {
+                    method,
+                    available: oauth.supports(service_id, method),
+                })
+                .collect(),
         })
         .collect()
 }
@@ -155,7 +152,8 @@ mod tests {
 
     #[test]
     fn catalog_reports_unavailable_sign_in_methods() {
-        let catalog = serde_json::to_value(catalog()).expect("catalog serializes");
+        let catalog = serde_json::to_value(catalog(&OAuthConfig::without_clients()))
+            .expect("catalog serializes");
 
         assert_eq!(
             catalog[0],

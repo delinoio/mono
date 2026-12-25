@@ -6,7 +6,7 @@ use std::{error::Error, io, time::Duration};
 
 use reqwest::{
     Method, StatusCode,
-    header::{AUTHORIZATION, HeaderMap, HeaderValue, RETRY_AFTER},
+    header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue, RETRY_AFTER},
     redirect,
 };
 use serde::de::DeserializeOwned;
@@ -96,7 +96,25 @@ pub struct Request<'a> {
     pub allow_http: bool,
     /// Sent as a bearer token.
     pub credential: Option<&'a Secret>,
-    pub body: Option<Value>,
+    pub body: Option<Body>,
+}
+
+pub enum Body {
+    Json(Value),
+    /// Encoded as `application/x-www-form-urlencoded`.
+    Form(String),
+}
+
+/// The answer to a form request, also when the service rejected it.
+pub struct FormResponse {
+    pub success: bool,
+    response: Response,
+}
+
+impl FormResponse {
+    pub fn json<T: DeserializeOwned>(&self) -> Result<T, CommandError> {
+        self.response.json()
+    }
 }
 
 /// A response with a success status.
@@ -145,6 +163,42 @@ impl HttpClient {
     }
 
     pub async fn send(&self, request: Request<'_>) -> Result<Response, CommandError> {
+        let response = self.start(request).await?;
+        check_status(response.status(), response.headers())?;
+        self.read_body(response).await
+    }
+
+    /// Sends a form without a credential in the header. OAuth servers explain a
+    /// rejection in the body of the statuses 400 and 401.
+    pub async fn post_form(
+        &self,
+        url: Url,
+        allow_http: bool,
+        fields: &[(&str, &str)],
+    ) -> Result<FormResponse, CommandError> {
+        let form = url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs(fields)
+            .finish();
+        let response = self
+            .start(Request {
+                method: Method::POST,
+                url,
+                allow_http,
+                credential: None,
+                body: Some(Body::Form(form)),
+            })
+            .await?;
+        let status = response.status();
+        if !matches!(status, StatusCode::BAD_REQUEST | StatusCode::UNAUTHORIZED) {
+            check_status(status, response.headers())?;
+        }
+        Ok(FormResponse {
+            success: status.is_success(),
+            response: self.read_body(response).await?,
+        })
+    }
+
+    async fn start(&self, request: Request<'_>) -> Result<reqwest::Response, CommandError> {
         match request.url.scheme() {
             "https" => {}
             "http" if request.allow_http => {}
@@ -163,13 +217,16 @@ impl HttpClient {
             builder = builder.header(AUTHORIZATION, value);
         }
         if let Some(body) = request.body {
-            builder = builder
-                .header(reqwest::header::CONTENT_TYPE, "application/json")
-                .body(body.to_string());
+            let (content_type, body) = match body {
+                Body::Json(value) => ("application/json", value.to_string()),
+                Body::Form(form) => ("application/x-www-form-urlencoded", form),
+            };
+            builder = builder.header(CONTENT_TYPE, content_type).body(body);
         }
+        builder.send().await.map_err(classify)
+    }
 
-        let mut response = builder.send().await.map_err(classify)?;
-        check_status(response.status(), response.headers())?;
+    async fn read_body(&self, mut response: reqwest::Response) -> Result<Response, CommandError> {
         let headers = std::mem::take(response.headers_mut());
         let mut body = Vec::new();
         while let Some(chunk) = response.chunk().await.map_err(classify)? {
@@ -312,8 +369,15 @@ pub mod testing {
 
     impl Fixture {
         pub fn new(responses: Vec<String>) -> Self {
+            Self::with_url(|_| responses)
+        }
+
+        /// Lets the responses contain the URL of the fixture.
+        pub fn with_url(responses: impl FnOnce(&Url) -> Vec<String>) -> Self {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let address = listener.local_addr().unwrap();
+            let url = Url::parse(&format!("http://{address}/")).unwrap();
+            let responses = responses(&url);
             let received = Arc::new(Mutex::new(Vec::new()));
             let log = received.clone();
             thread::spawn(move || {
@@ -325,10 +389,7 @@ pub mod testing {
                     let _ = stream.write_all(response.as_bytes());
                 }
             });
-            Self {
-                url: Url::parse(&format!("http://{address}/")).unwrap(),
-                received,
-            }
+            Self { url, received }
         }
 
         pub fn received(&self) -> Vec<Received> {

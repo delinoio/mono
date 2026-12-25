@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns the service connections feature of [`delidev`](project-delidev.md): the screens and the Rust code in `apps/delidev/` that let people check and manage third-party cloud services, the encrypted vault and the settings sync. The vault, the connections, the shared HTTP client, the cached data and the services `sentry` (auth token), `glitchtip`, `grafana`, `cloudflare` (API token), `posthog` and `supabase` are implemented. The rest of the feature is planned. The [app foundation contract](apps-delidev-foundation.md) owns the app itself: its runtime, build, packaging and process logs.
+This contract owns the service connections feature of [`delidev`](project-delidev.md): the screens and the Rust code in `apps/delidev/` that let people check and manage third-party cloud services, the encrypted vault and the settings sync. The vault, the connections, the shared HTTP client, the cached data and the sign-in with OAuth and the first scope of every service are implemented. The rest of the feature is planned. The [app foundation contract](apps-delidev-foundation.md) owns the app itself: its runtime, build, packaging and process logs.
 
 ## Runtime and Language
 
@@ -58,10 +58,18 @@ The frontend uses the feature only through Tauri commands. Names, fields, enum v
 | `connection_create` | `input`: `NewConnection`                       | `Connection`    | Create a connection                                       |
 | `connection_update` | `connectionId`, `changes`: `ConnectionChanges` | `Connection`    | Change a connection. An absent field stays unchanged      |
 | `connection_delete` | `connectionId`                                 | `Connection`    | Delete a connection and return what was deleted           |
+| `sign_in_start`     | `input`: `SignInInput`                         | `SignIn`        | Prepare a sign-in with OAuth                              |
+| `sign_in_open`      | `signInId`                                     | none            | Open the page of the service in the system browser        |
+| `sign_in_wait`      | `signInId`, `completedText`                    | `Connection`    | Wait for the user and store the connection                |
+| `sign_in_cancel`    | `signInId`                                     | none            | End a sign-in. An unknown ID is not an error              |
 
-- `ServiceInfo`: `serviceId`, `server` (`none`, `region`, `url` or `region-or-url`) and `signInMethods`, a list of `{ method, available }` in the order in which the frontend offers them. `method` is `token`, `browser` or `device-authorization`. The frontend hides a method when `available` is `false`, because this build has no OAuth client for it.
+- `sign_in_start` prepares a sign-in and opens nothing. The frontend then calls `sign_in_open` when the user continues, and `sign_in_wait` to get the result. A new sign-in cancels the previous one.
+- The `input` of `sign_in_start` is `{ serviceId, displayName, server?, access }` for a new connection or `{ connectionId, access }` for a new sign-in of an existing one. `sentry` needs a `server` with a region, and the other services with a sign-in accept none. `access` is `read` or `read-write`. The app requests write access only when the frontend asks for it, so the first sign-in uses `read`.
+- `SignIn`: `id`, `method`, `userCode` (or `null`) and `expiresAtMs`. When `userCode` is set, the frontend shows it, and the user compares it with the page of the service.
+- `completedText` is the translated text that the browser shows after the sign-in, with at most 200 characters. The Rust shell has no text of its own.
+- `ServiceInfo`: `serviceId`, `server` (`none`, `region`, `url` or `region-or-url`) and `signInMethods`, a list of `{ method, available }` in the order in which the frontend offers them. `method` is `token`, `browser` or `device-authorization`. The frontend hides a method when `available` is `false`, because this build has no OAuth client for it or the platform does not support it.
 - `VaultState`: `ready`, `damaged`, `key-missing`, `unsupported-version`, `secure-storage-unavailable` or `storage-failed`.
-- `Connection`: `id`, `serviceId`, `displayName`, `server` (or `null`), `credentialState` (`stored` or `missing`), `signInMethod` (or `null`), `createdAtMs` and `updatedAtMs`. A new credential does not change `updatedAtMs`. When the credential is `missing`, the user must sign in on this device.
+- `Connection`: `id`, `serviceId`, `displayName`, `server` (or `null`), `credentialState` (`stored` or `missing`), `signInMethod` (or `null`), `access` (`read`, `read-write` or `null` for a token), `createdAtMs` and `updatedAtMs`. A new credential does not change `updatedAtMs`. When the credential is `missing`, the user must sign in on this device.
 - `NewConnection`: `serviceId`, `displayName`, `server` and `credential`. `ConnectionChanges`: optional `displayName`, `server` and `credential`.
 - `server` is `{ type: "region", region: "us" | "eu" }` or `{ type: "url", url, acceptInsecureHttp }`. The app rejects a URL with user information, a query or a fragment, and stores it with one trailing slash. An HTTP URL needs `acceptInsecureHttp: true`, which the frontend sends only after the user accepts the warning. The stored value is always `false` for an HTTPS URL.
 - `credential` is `{ type: "token", token }`. The app removes surrounding white space. A token has at most 8 KiB of visible ASCII characters.
@@ -175,42 +183,93 @@ The frontend uses the feature only through Tauri commands. Names, fields, enum v
 - `Component`: `name` (`auth`, `db`, `pooler`, `realtime`, `rest` or `storage`), `status` (`healthy`, `starting`, `unhealthy` or `unknown`) and `error`.
 - A scoped access token needs read access to Projects (account-wide), or to Organization projects, and to Project settings.
 
+#### Search Console
+
+| Command                           | Arguments         | Result                          | Purpose                                |
+| --------------------------------- | ----------------- | ------------------------------- | -------------------------------------- |
+| `search_console_sites_list`       | none              | `ServiceData<Site[]>`           | List the sites of the Google account   |
+| `search_console_performance_read` | `siteId`, `input` | `ServiceData<PerformanceRow[]>` | Read clicks, impressions and positions |
+| `search_console_sitemaps_list`    | `siteId`          | `ServiceData<Sitemap[]>`        | List the sitemaps with their problems  |
+
+- `Site`: `id` (a URL or a value such as `sc-domain:example.com`) and `permission` (`owner`, `full`, `restricted`, `unverified` or `unknown`). Google gives no data for an `unverified` site.
+- `input` is `{ startDate, endDate, dimension?, limit? }`. The dates are `YYYY-MM-DD` in Pacific Time. `dimension` is `date`, `query`, `page`, `country` or `device`. Without it, the result has one row with the totals. `limit` is from 1 to 1000 and is 100 by default.
+- `PerformanceRow`: `key` (the value of the dimension, or `null`), `clicks`, `impressions`, `ctr` (from 0 to 1) and `position`.
+- `Sitemap`: `url`, `webUrl`, `submittedAt`, `downloadedAt`, `pending`, `isIndex`, `errors` and `warnings`.
+
+#### Firebase
+
+| Command                  | Arguments                 | Result                            | Purpose                                          |
+| ------------------------ | ------------------------- | --------------------------------- | ------------------------------------------------ |
+| `firebase_projects_list` | `pageToken?`              | `ServiceData<TokenPage<Project>>` | List the Firebase projects of the Google account |
+| `firebase_apps_list`     | `projectId`, `pageToken?` | `ServiceData<TokenPage<App>>`     | List the apps of a project                       |
+
+- `TokenPage<T>`: `items` and `nextPageToken` (or `null` on the last page).
+- `Project`: `id`, `name` and `webUrl`.
+- `App`: `id`, `name`, `platform` (`ios`, `android`, `web` or `unknown`) and `namespace`, which is the bundle ID or the package name.
+
 #### Errors
 
 `CommandError` contains `code` and the optional `field` and `retryAfterMs`:
 
-| `code`                       | Meaning                                                                                                                                                |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `invalid-argument`           | An argument is not valid. `field` is `displayName`, `server`, `credential`, `resource`, `query`, `matchers`, `duration`, `comment`, `record` or `urls` |
-| `insecure-http-not-accepted` | The server URL uses HTTP and `acceptInsecureHttp` is not `true`                                                                                        |
-| `credential-required`        | The server changed and the request has no credential                                                                                                   |
-| `connection-not-found`       | No connection has the ID                                                                                                                               |
-| `vault-damaged`              | The vault file cannot be decrypted or parsed                                                                                                           |
-| `vault-key-missing`          | A vault file exists, but secure storage has no key for it                                                                                              |
-| `vault-unsupported-version`  | A newer app version wrote the vault file                                                                                                               |
-| `vault-not-damaged`          | `vault_reset` found a readable vault and did nothing                                                                                                   |
-| `secure-storage-unavailable` | The operating system's secure storage does not exist, is locked or refused the request                                                                 |
-| `storage-failed`             | A local file cannot be read or written                                                                                                                 |
-| `wrong-service`              | The command does not support the service of the connection                                                                                             |
-| `credential-missing`         | This device has no credential for the connection                                                                                                       |
-| `credential-expired`         | The service rejected the credential (HTTP 401)                                                                                                         |
-| `permission-denied`          | The credential does not give this access (HTTP 403)                                                                                                    |
-| `resource-not-found`         | The service has no such resource, or hides it (HTTP 404 or 410)                                                                                        |
-| `resource-changed`           | The resource does not have the confirmed name                                                                                                          |
-| `rate-limited`               | Too many requests (HTTP 429). `retryAfterMs` is set when the service names a wait time                                                                 |
-| `request-rejected`           | The service rejected the content of the request (another HTTP 4xx)                                                                                     |
-| `service-failed`             | The service failed (HTTP 5xx)                                                                                                                          |
-| `unreachable`                | No connection to the server                                                                                                                            |
-| `tls-failed`                 | The server has no trusted certificate or does not use TLS, or this device has no trusted certificates                                                  |
-| `timed-out`                  | The server did not finish its response in time                                                                                                         |
-| `redirect-refused`           | The server sent a redirect that the app does not follow                                                                                                |
-| `response-too-large`         | The response is larger than 8 MiB                                                                                                                      |
-| `unreadable-response`        | The response does not have the documented format                                                                                                       |
-| `internal`                   | A defect in the app                                                                                                                                    |
+| `code`                       | Meaning                                                                                                                                                                 |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `invalid-argument`           | An argument is not valid. `field` is `displayName`, `server`, `credential`, `resource`, `query`, `matchers`, `duration`, `comment`, `record`, `urls` or `completedText` |
+| `insecure-http-not-accepted` | The server URL uses HTTP and `acceptInsecureHttp` is not `true`                                                                                                         |
+| `credential-required`        | The server changed and the request has no credential                                                                                                                    |
+| `connection-not-found`       | No connection has the ID                                                                                                                                                |
+| `vault-damaged`              | The vault file cannot be decrypted or parsed                                                                                                                            |
+| `vault-key-missing`          | A vault file exists, but secure storage has no key for it                                                                                                               |
+| `vault-unsupported-version`  | A newer app version wrote the vault file                                                                                                                                |
+| `vault-not-damaged`          | `vault_reset` found a readable vault and did nothing                                                                                                                    |
+| `secure-storage-unavailable` | The operating system's secure storage does not exist, is locked or refused the request                                                                                  |
+| `storage-failed`             | A local file cannot be read or written                                                                                                                                  |
+| `wrong-service`              | The command does not support the service of the connection                                                                                                              |
+| `credential-missing`         | This device has no credential for the connection                                                                                                                        |
+| `credential-expired`         | The service rejected the credential (HTTP 401) or the refresh of a sign-in                                                                                              |
+| `sign-in-unavailable`        | This build or platform has no sign-in with the service or access                                                                                                        |
+| `sign-in-not-found`          | The sign-in ended, or another command already waits for it                                                                                                              |
+| `sign-in-denied`             | The user or the service refused the access                                                                                                                              |
+| `sign-in-expired`            | The user did not finish the sign-in in time                                                                                                                             |
+| `sign-in-canceled`           | `sign_in_cancel` or a new sign-in ended this one                                                                                                                        |
+| `sign-in-failed`             | The service rejected the sign-in, or the app cannot receive its answer                                                                                                  |
+| `browser-unavailable`        | The operating system did not open a browser                                                                                                                             |
+| `permission-denied`          | The credential does not give this access (HTTP 403)                                                                                                                     |
+| `resource-not-found`         | The service has no such resource, or hides it (HTTP 404 or 410)                                                                                                         |
+| `resource-changed`           | The resource does not have the confirmed name                                                                                                                           |
+| `rate-limited`               | Too many requests (HTTP 429). `retryAfterMs` is set when the service names a wait time                                                                                  |
+| `request-rejected`           | The service rejected the content of the request (another HTTP 4xx)                                                                                                      |
+| `service-failed`             | The service failed (HTTP 5xx)                                                                                                                                           |
+| `unreachable`                | No connection to the server                                                                                                                                             |
+| `tls-failed`                 | The server has no trusted certificate or does not use TLS, or this device has no trusted certificates                                                                   |
+| `timed-out`                  | The server did not finish its response in time                                                                                                                          |
+| `redirect-refused`           | The server sent a redirect that the app does not follow                                                                                                                 |
+| `response-too-large`         | The response is larger than 8 MiB                                                                                                                                       |
+| `unreadable-response`        | The response does not have the documented format                                                                                                                        |
+| `internal`                   | A defect in the app                                                                                                                                                     |
 
 ### OAuth
 
 Use the system browser and PKCE where the service supports it. Do not embed a client secret and depend on its secrecy. A service whose OAuth flow needs a confidential client uses a user-supplied token instead.
+
+| Service ID                   | Flow                                       | Platforms                | Scopes for `read`                                                                                          | More scopes for `read-write` |
+| ---------------------------- | ------------------------------------------ | ------------------------ | ---------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| `sentry`                     | Device authorization                       | All                      | `org:read event:read`                                                                                      | `event:write`                |
+| `cloudflare`                 | Authorization code with PKCE, loopback URL | Linux, macOS and Windows | `account-settings.read zone.read dns.read page.read workers-scripts.metadata_read offline_access`          | `dns.write cache.purge`      |
+| `search_console`, `firebase` | Authorization code with PKCE, loopback URL | Linux, macOS and Windows | `https://www.googleapis.com/auth/webmasters.readonly`, `https://www.googleapis.com/auth/firebase.readonly` | Not available                |
+
+- The build receives the public client IDs in the environment variables `DELIDEV_SENTRY_OAUTH_CLIENT_ID`, `DELIDEV_CLOUDFLARE_OAUTH_CLIENT_ID` and `DELIDEV_GOOGLE_OAUTH_CLIENT_ID`. Without one, `services_list` reports the method as not available. These values are not secrets. Never add a client secret.
+- Client registrations:
+  - Sentry: an OAuth application of the type Public.
+  - Cloudflare: an OAuth client with the token authentication method `none`, the grant types `authorization_code` and `refresh_token`, every scope of the table and the redirect URLs `http://127.0.0.1:28417`, `http://127.0.0.1:28418` and `http://127.0.0.1:28419`. Cloudflare does not document rules for loopback redirect URLs, so the app uses only these ports.
+    - The app needs `account-settings.read` to list the accounts. Without it, Cloudflare can return an empty list.
+    - The names come from the scope catalog of Cloudflare, `GET /oauth/scopes`. One scope that the client does not have ends every sign-in with `invalid_scope`.
+    - The catalog also has the narrower `pages.metadata_read`. Cloudflare does not document which scopes the client of a third party can use, and other developers report that it refuses this one. The app therefore requests `page.read`. Confirm this when you register the client.
+  - Google: a client of the type Desktop app, in a project with the Search Console API and the Firebase Management API.
+- Browser sign-in is not available on Android and iOS. Google does not support loopback and custom scheme redirects there and requires its platform libraries, which need a native plugin in the mobile host projects. Users of `cloudflare` can use a token on these platforms. Until the plugin exists, `search_console` and `firebase` work only on desktop.
+- The loopback server accepts only a request with the random `state` of the current sign-in. It answers with plain text and stops after the sign-in.
+- The tokens of a sign-in belong to one device and are not synced, because a refresh on one device can end the refresh token of another one. Sentry replaces the refresh token on each refresh. After settings sync, the user signs in again on the other device. A connection with a token works without another step.
+- The app refreshes an access token one minute before it expires, one refresh at a time, also when several app processes run. When the service rejects the refresh, the connection reports `credential-expired` and the user signs in again.
+- Deleting a connection deletes its tokens on the device and does not revoke them at the service. A revocation at Google would end the sign-ins of all devices and of both Google services.
 
 ### Notifications
 
@@ -244,7 +303,7 @@ Use the system browser and PKCE where the service supports it. Do not embed a cl
 - Sync is optional. It stores one encrypted copy of the vault in the `appDataFolder` of the user's own Google Drive, with the `drive.appdata` scope. Delino stores no copy.
 - The user sets a sync passphrase. The app derives a key from it with Argon2id and a random salt, and encrypts the vault key with the derived key. The passphrase and the derived key never leave the device.
 - A lost passphrase cannot be recovered. The user can delete the remote copy and start again from a device that still has the vault.
-- Google refresh tokens, relay device credentials and push tokens belong to one device and are not synced.
+- The tokens of a sign-in with [OAuth](#oauth), relay device credentials and push tokens belong to one device and are not synced.
 - Every record has an update time and a device ID. Merge records one at a time: the latest update wins and a deletion leaves a tombstone. When two update times are equal, a deletion wins, then the higher device ID. A record with the scope `device` never leaves its device. A credential is deleted when another device deleted its connection. Check the remote revision before a write; when it changed, read, merge and try again. Never replace a remote copy that the app cannot decrypt.
 - For users without a Google account, one device can transfer its vault to another with a QR code. The code contains a key that expires after one use or five minutes, and the devices transfer the encrypted data on the local network.
 
@@ -275,6 +334,7 @@ Use `tracing`. Log the service ID, connection ID, operation, duration and failur
 - Before this feature depends on a Tauri plugin, confirm that the plugin supports the pinned Tauri 3 version on iOS and Android. Write a small native plugin in the app when no maintained plugin does.
 - New dependencies follow the [dependency security contract](repository-dependency-security-contract.md).
 - Requests use `reqwest` with `rustls` and `ring`. Tauri and the CEF download already use these crates. `sha2` makes the file names of the cached data, and `time` formats the times of a request.
+- `tauri-plugin-opener` 3 alpha opens the sign-in page. It supports all target platforms. The frontend has no permission for its commands.
 - The vault uses `chacha20poly1305` for encryption and `keyring-core` with one store crate for each operating system. These crates are pinned to exact versions. The Linux store is written in Rust, so the app needs no `libdbus`. On Android, the store uses the application context that Tauri registers when the activity starts; a check request that starts the process without the activity must supply this context itself.
 - Store publication needs an Apple Developer Program membership, a Google Play developer account, a privacy policy and Google's OAuth verification.
 
@@ -293,11 +353,15 @@ Use `tracing`. Log the service ID, connection ID, operation, duration and failur
 - [Cloudflare API](https://developers.cloudflare.com/api/)
 - [PostHog API](https://posthog.com/docs/api)
 - [PostHog result types](https://github.com/PostHog/posthog/blob/master/frontend/src/types.ts)
+- [Search Console API](https://developers.google.com/webmaster-tools/v1/api_reference_index)
+- [Firebase Management API](https://firebase.google.com/docs/reference/firebase-management/rest)
 - [Supabase Management API](https://supabase.com/docs/reference/api/introduction)
 - [Supabase access tokens](https://supabase.com/docs/guides/platform/access-tokens)
 - [Cloudflare OAuth clients](https://developers.cloudflare.com/fundamentals/oauth/create-an-oauth-client/)
 - [Sentry API authentication](https://docs.sentry.io/api/auth/)
 - [Sentry data storage locations](https://docs.sentry.io/organization/data-storage-location/)
+- [OAuth for native apps](https://www.rfc-editor.org/rfc/rfc8252)
+- [Google OAuth for desktop apps](https://developers.google.com/identity/protocols/oauth2/native-app)
 - [Sentry issue API](https://docs.sentry.io/api/events/)
 - [GlitchTip API](https://app.glitchtip.com/api/docs)
 - [Grafana HTTP API](https://grafana.com/docs/grafana/latest/developers/http_api/)

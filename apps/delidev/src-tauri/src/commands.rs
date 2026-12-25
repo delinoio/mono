@@ -4,8 +4,11 @@
 //! contract documents their names, arguments, results and errors.
 
 pub mod cloudflare;
+pub mod firebase;
 pub mod grafana;
 pub mod posthog;
+pub mod search_console;
+pub mod sign_in;
 pub mod supabase;
 
 use serde_json::json;
@@ -25,8 +28,8 @@ use crate::{
 type Result<T> = std::result::Result<T, CommandError>;
 
 #[tauri::command]
-pub fn services_list() -> Vec<ServiceInfo> {
-    service::catalog()
+pub fn services_list(core: State<'_, Core>) -> Vec<ServiceInfo> {
+    service::catalog(core.oauth())
 }
 
 #[tauri::command]
