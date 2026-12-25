@@ -1984,6 +1984,82 @@ func acceptanceRows(t *testing.T, env *testenv.Env, accountID string) (members, 
 	return members, accepted, audits
 }
 
+// invitationRow is the stored state of one invitation, with every column
+// rendered as a string so that two snapshots compare with ==. A null column
+// renders as "<null>".
+type invitationRow struct {
+	InvitationID     string
+	BillingAccountID string
+	TokenSHA256      string
+	Email            string
+	EmailKey         string
+	Role             string
+	InviterUserID    string
+	CreateTime       string
+	ExpireTime       string
+	AcceptTime       string
+	AcceptedUserID   string
+	RevokeTime       string
+}
+
+// invitationRowSnapshot reads every column of the invitation with the ID, so a
+// change to any stored field, such as revoke_time, shows in a comparison.
+func invitationRowSnapshot(t *testing.T, env *testenv.Env, invitationID string) invitationRow {
+	t.Helper()
+	const null = "<null>"
+	var (
+		row                    invitationRow
+		createTime, expireTime time.Time
+		acceptTime, revokeTime *time.Time
+		acceptedUserID         *string
+		tokenSHA256            []byte
+	)
+	if err := env.DB.Pool.QueryRow(ctx(), `SELECT invitation_id::text, billing_account_id::text, token_sha256,
+			email, email_key, role, inviter_user_id, create_time, expire_time, accept_time, accepted_user_id, revoke_time
+		FROM billing_account_invitations WHERE invitation_id = $1`, invitationID).Scan(
+		&row.InvitationID, &row.BillingAccountID, &tokenSHA256,
+		&row.Email, &row.EmailKey, &row.Role, &row.InviterUserID, &createTime, &expireTime, &acceptTime, &acceptedUserID, &revokeTime,
+	); err != nil {
+		t.Fatalf("read invitation %s: %v", invitationID, err)
+	}
+	formatTime := func(v *time.Time) string {
+		if v == nil {
+			return null
+		}
+		return v.UTC().Format(time.RFC3339Nano)
+	}
+	row.TokenSHA256 = fmt.Sprintf("%x", tokenSHA256)
+	row.CreateTime = formatTime(&createTime)
+	row.ExpireTime = formatTime(&expireTime)
+	row.AcceptTime = formatTime(acceptTime)
+	row.RevokeTime = formatTime(revokeTime)
+	row.AcceptedUserID = null
+	if acceptedUserID != nil {
+		row.AcceptedUserID = *acceptedUserID
+	}
+	return row
+}
+
+// invitationRowChange describes how the stored invitation differs from the
+// snapshot taken before a rejected request. It is empty when the row is
+// unchanged.
+func invitationRowChange(before, after invitationRow) string {
+	if before == after {
+		return ""
+	}
+	return fmt.Sprintf("invitation row changed:\n before %+v\n after  %+v", before, after)
+}
+
+// requireInvitationRowUnchanged fails the test when the stored invitation
+// differs from the snapshot taken before the rejected request.
+func requireInvitationRowUnchanged(t *testing.T, env *testenv.Env, before invitationRow) {
+	t.Helper()
+	after := invitationRowSnapshot(t, env, before.InvitationID)
+	if change := invitationRowChange(before, after); change != "" {
+		t.Fatal(change)
+	}
+}
+
 // An invitation that expires after the early check, while the Logto lookup is
 // in flight, must be rejected by the check inside the transaction.
 func TestAcceptInvitationExpiresDuringDirectoryLookup(t *testing.T) {
@@ -1992,9 +2068,10 @@ func TestAcceptInvitationExpiresDuringDirectoryLookup(t *testing.T) {
 	owner := newPerson(env, "owner")
 	invitee := newPerson(env, "invitee")
 	accountID := createAccount(t, owner, "Team").GetBillingAccountId()
-	invite(t, owner, accountID, invitee.Email, roleViewer)
+	inv := invite(t, owner, accountID, invitee.Email, roleViewer)
 	token := env.InvitationToken(invitee.Email)
 	members, accepted, audits := acceptanceRows(t, env, accountID)
+	invitationBefore := invitationRowSnapshot(t, env, inv.GetInvitationId())
 
 	// The invitation is still pending at the early check. The clock then
 	// passes the expiry during the lookup.
@@ -2021,6 +2098,7 @@ func TestAcceptInvitationExpiresDuringDirectoryLookup(t *testing.T) {
 		t.Fatalf("rows after the rejected accept = members %d accepted %d audits %d, want %d %d %d",
 			gotMembers, gotAccepted, gotAudits, members, accepted, audits)
 	}
+	requireInvitationRowUnchanged(t, env, invitationBefore)
 }
 
 // An invitation that expires while the acceptance waits for the billing
@@ -2031,9 +2109,10 @@ func TestAcceptInvitationExpiresWhileWaitingForAccountLock(t *testing.T) {
 	owner := newPerson(env, "owner")
 	invitee := newPerson(env, "invitee")
 	accountID := createAccount(t, owner, "Team").GetBillingAccountId()
-	invite(t, owner, accountID, invitee.Email, roleViewer)
+	inv := invite(t, owner, accountID, invitee.Email, roleViewer)
 	token := env.InvitationToken(invitee.Email)
 	members, accepted, audits := acceptanceRows(t, env, accountID)
+	invitationBefore := invitationRowSnapshot(t, env, inv.GetInvitationId())
 
 	// During the lookup, a second transaction takes the account lock. Once
 	// the fixture has observed the acceptance statement blocked by that
@@ -2059,6 +2138,41 @@ func TestAcceptInvitationExpiresWhileWaitingForAccountLock(t *testing.T) {
 	if gotMembers != members || gotAccepted != accepted || gotAudits != audits {
 		t.Fatalf("rows after the rejected accept = members %d accepted %d audits %d, want %d %d %d",
 			gotMembers, gotAccepted, gotAudits, members, accepted, audits)
+	}
+	requireInvitationRowUnchanged(t, env, invitationBefore)
+}
+
+// The invitation row comparison must catch a change that the row counts miss:
+// a revoke_time written on the invitation leaves the member, accepted
+// invitation and acceptance audit counts equal.
+func TestInvitationRowSnapshotDetectsRevokeTimeChange(t *testing.T) {
+	t.Parallel()
+	env := testenv.New(t)
+	owner := newPerson(env, "owner")
+	invitee := newPerson(env, "invitee")
+	accountID := createAccount(t, owner, "Team").GetBillingAccountId()
+	inv := invite(t, owner, accountID, invitee.Email, roleViewer)
+	members, accepted, audits := acceptanceRows(t, env, accountID)
+	before := invitationRowSnapshot(t, env, inv.GetInvitationId())
+	if change := invitationRowChange(before, invitationRowSnapshot(t, env, inv.GetInvitationId())); change != "" {
+		t.Fatalf("an untouched invitation reported a change: %s", change)
+	}
+
+	if _, err := env.DB.Pool.Exec(ctx(), `UPDATE billing_account_invitations SET revoke_time = $2 WHERE invitation_id = $1`,
+		inv.GetInvitationId(), env.Clock.Now()); err != nil {
+		t.Fatalf("revoke invitation: %v", err)
+	}
+	gotMembers, gotAccepted, gotAudits := acceptanceRows(t, env, accountID)
+	if gotMembers != members || gotAccepted != accepted || gotAudits != audits {
+		t.Fatalf("rows after the revoke = members %d accepted %d audits %d, want %d %d %d",
+			gotMembers, gotAccepted, gotAudits, members, accepted, audits)
+	}
+	after := invitationRowSnapshot(t, env, inv.GetInvitationId())
+	if after.RevokeTime == before.RevokeTime {
+		t.Fatalf("revoke_time = %s, want a changed value", after.RevokeTime)
+	}
+	if change := invitationRowChange(before, after); change == "" {
+		t.Fatal("a changed revoke_time was not reported as a change")
 	}
 }
 
