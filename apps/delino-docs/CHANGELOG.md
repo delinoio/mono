@@ -1,5 +1,17 @@
 # @apps/delino-docs
 
+## 0.4.0
+
+### Minor Changes
+
+- a7d3ddd: Document BYOA. New pages describe the quickstart, the Tauri integration, the React components and hooks, runs and permissions, the distribution of an application, the `byoa` command, the supported agents, the protocol, the Go packages, security and troubleshooting.
+- ec94d1e: Document Delino Gateway completely. New pages describe the installation, Docker Compose, the quickstart, providers and keys, routing, virtual keys, policies and budgets, applications, the inference API, usage, monitoring, agent runs, access, configuration, deployment, backup and upgrade, Gateway Cloud, the CLI, settings, security and troubleshooting.
+- f1df1b2: Document SandRun completely. New pages describe the quickstart, the OwnSand link, runner images and profiles, GitHub Actions, sessions of Claude Code, Cursor and Devin, dev sessions, the MCP server, the queue, organizations, the CLI, the Go SDK, security and troubleshooting.
+
+### Patch Changes
+
+- 3f02d55: Keep Search open when Enter confirms an input method composition. Safari reports that Enter as key code 229 with `isComposing` false, and Search no longer opens the selected result for it.
+
 ## 0.3.0
 
 ### Minor Changes

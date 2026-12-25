@@ -1,5 +1,18 @@
 # @apps/ownsand
 
+## 0.3.1
+
+### Patch Changes
+
+- 8b118bc: Keep the API key, enrollment token and invitation secrets out of the console's shared mutation cache, so a secret exists only in the one-time display that requested it.
+- ab9cdf7: Make the mock `DeleteTemplate` of the console return `invalid_argument` for an empty or non-UUID-v7 `template_id`, like the control plane, instead of `not_found`.
+- ae8ea91: Show "Restore failed" as the end reason of a paused sandbox whose saved memory state could not be restored on its device.
+- 5bb7e29: Fail the build or development server when `PUBLIC_LOGTO_SCOPES` contains an entry that is not a valid OAuth scope token.
+- Updated dependencies [ae8ea91]
+- Updated dependencies [0b61a62]
+  - @delino/ownsand-protos@0.3.0
+  - delino-i18n@0.1.4
+
 ## 0.3.0
 
 ### Minor Changes

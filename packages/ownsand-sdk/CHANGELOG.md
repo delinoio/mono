@@ -1,5 +1,16 @@
 # ownsand-sdk
 
+## 0.1.1
+
+### Patch Changes
+
+- 9062379: Generate the `write_id` of a TypeScript `writeFile` after its first transport is selected, so a peer setup that takes 15 minutes or more no longer sends the first request with an expired operation ID.
+- d72a8ad: Generate the `read_id` of a TypeScript `readFile` after the transport selection succeeds, right before the first request. A peer setup that takes 15 minutes or more no longer makes the agent reject the first request as an expired read. After the first request, the read keeps its `read_id` and its next offset.
+- 3652ed4: The in-memory control plane that the TypeScript SDK tests use now answers HTTP 405 with `Allow: POST` to a request with any method other than POST for a known RPC, before it reads the body or invokes a fixture handler, like the Connect handler of the real server. A test can no longer pass because the fake served a GET request that the real server rejects.
+- 9bd8c12: Release the stream entry and the buffered frames of a peer-to-peer `readFile` as soon as the caller aborts it after a chunk, even when the caller never resumes the iterator. A resumed iterator still rejects with the caller's abort reason and yields no queued data. Other reads on the same peer session are not affected.
+- Updated dependencies [ae8ea91]
+  - @delino/ownsand-protos@0.3.0
+
 ## 0.1.0
 
 ### Minor Changes

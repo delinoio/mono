@@ -1,5 +1,13 @@
 # sandrun-cli
 
+## 0.0.5
+
+### Patch Changes
+
+- 20d578f: Keep the exec chunk that revealed an output gap available for replay when the caller's absolute deadline passes while the gap callback runs, even before the context reports the expiry.
+- 19810f1: Return `deadline_exceeded` from an ordinary MCP tool call whose handler completes strictly after the 50-second tool deadline, instead of accepting the late result.
+- 302e4e3: Stop `wait_session` from sending a session lookup when client setup returns at or after the wait deadline.
+
 ## 0.0.4
 
 ### Patch Changes

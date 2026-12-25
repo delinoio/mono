@@ -1,0 +1,60 @@
+# @apps/delidev
+
+## 0.1.0
+
+### Minor Changes
+
+- 59e028a: List the zones, DNS records and deployments of Cloudflare, edit DNS records and purge the cache.
+- 4f4fc6e: Add an encrypted vault for the service connections. The app can create, list, change and delete connections, and it keeps the vault key in the secure storage of the operating system.
+- 89034ba: List the projects and the apps of Firebase after a Google sign-in on desktop.
+- 59e028a: List the firing alerts and the dashboards of Grafana, and create silences.
+- 9a700bc: Read, resolve and ignore the issues of Sentry and GlitchTip. When a service cannot be reached, the app returns its last successful data with the time and the failure.
+- d5c184a: Register the notifications of a connection with Sentry, GlitchTip, Grafana, Cloudflare, PostHog or Supabase, and remove only these registrations again. A user can also read the endpoint URL and add it without the app.
+- 89034ba: Sign in to Sentry with a device code and to Cloudflare in the browser. The app uses no client secret, refreshes the access and keeps the tokens on one device.
+- 1cc047d: Read the saved insights and the dashboards of PostHog.
+- c269ece: Receive notifications through the push relay. The desktop app keeps a connection to the relay open while it runs, shows a notification for each event and checks Search Console and Supabase for new problems. The relay URL is a setting.
+- 89034ba: Read the search performance and the sitemaps of Google Search Console after a Google sign-in on desktop.
+- 1cc047d: List the projects of Supabase and read their health.
+- 0cc6e95: Release DeliDev for macOS, Windows, Linux and iOS, and verify desktop updates with the public update key.
+- 16bf766: Update the desktop app automatically. The app downloads a new version in the background, verifies its signature and installs it when the app exits. Debian and RPM packages do not update themselves.
+
+### Patch Changes
+
+- 0471d99: Apply the DeliDev launcher and App Store icons after `tauri android init` and `tauri ios init`, which otherwise leave the Tauri template artwork in the generated projects. The iOS marketing icon is now 1024x1024 without an alpha channel, and the wrapper keeps it opaque after `tauri icon`. Desktop icons are unchanged.
+- 8104671: Render the first screen on iOS 15.0 to 15.3, where WebKit lacks `Object.hasOwn`, by picking up the `delino-i18n` runtime that checks own keys with `Object.prototype.hasOwnProperty.call`.
+- ffb7f9e: Send `SIGKILL` one second after packaging is canceled even when the `ps` process probe stalls. Each `ps` call now ends at the next escalation or verification deadline.
+- effad9f: Build the AppImage with fixed versions of its tools. The build failed because the pinned Tauri CLI downloads files that no longer exist.
+- 8525b58: Ship the `byoa` command with the DeliDev desktop bundles as the sidecar `delidev-byoa`, and connect it to the app with the BYOA Tauri plugin.
+- 48b082f: Stop the cold-cache Linux Tauri CLI build when the wrapper receives SIGINT or SIGTERM. The wrapper stops Cargo and its descendants, removes the incomplete build directory and exits with the signal status. A later run rebuilds and publishes the CLI.
+- f2b8217: Stop the macOS stock Tauri CLI and its hook processes before removing the CEF notice staging directory when packaging is canceled.
+- effad9f: Commit the Android and iOS host projects, so that every mobile build uses the same reviewed project files.
+- 8d4417a: Declare macOS 13.0 as the minimum system version of the DeliDev app bundle and its disk image. The embedded CEF framework requires macOS 13.0, but the bundle declared Tauri's default of 10.13.
+- 5123dc2: Keep `tauri android init` and `tauri ios init` read-only when a help or version flag such as `--version`, `-V` or `-hv` follows `init`. The wrapper no longer writes the pending icon marker for these queries, so a later real init does not replace customized launcher icons.
+- 81ea88a: Keep the Tauri wrapper from skipping the SIGKILL escalation when the process table cannot be read, keep staging when the group stays unverified, and publish no Linux CLI when Cargo exits with status zero after cancellation.
+- 1546b87: Finish a canceled DeliDev packaging or cold-cache CLI build when the process shutdown cannot be verified, even if the CLI or Cargo is still open. The wrapper now keeps the staging or build directory, prints its path, returns the signal status (`143` or `130`) and exits without waiting for the surviving process.
+- 7265886: Flatten only the iOS marketing icon that `tauri icon` writes, and leave the other location untouched.
+- 55ded3a: Read attached multiline inline JSON in `--config=` and `-c` options when the Tauri wrapper plans CEF notice staging.
+- 784afdc: Install the original CEF `LICENSE.txt` and `CREDITS.html` as `licenses/cef/` files in the DeliDev MSI and NSIS installers, and stop packaging before an installer is emitted when a notice is missing.
+- 252c7fc: Include the Debian CEF license and credits files after a top-level `bundle: null` config override.
+- 55b078e: Show the product name "Chromium Embedded Framework" untranslated in the Simplified Chinese app information, as in every other language.
+- 40073f4: Keep the Windows `delidev.log` of a running DeliDev process active when a second DeliDev process starts. A start now rotates the log only when no other process has its file sink open, so a relaunch appends to `delidev.log` and leaves the rotated files intact instead of redirecting the first process into `delidev.log.1`.
+- ac38156: Keep each event in the Windows log file intact when a file write accepts only part of it and another thread logs at the same time.
+- 93fcbd0: Keep the CEF notice staging directory on Windows when a canceled build cannot stop its process tree.
+- 9a73215: Keep DeliDev starting on Windows when it cannot open its log file and also cannot write to stderr, for example with a broken inherited pipe. The app now ignores the failed diagnostic write instead of stopping.
+- e8ae9d1: Keep an empty `bundle.resources` override in DeliDev MSI and NSIS builds: adding the CEF notices no longer restores inherited resource entries.
+- 44917d0: Leave no pending icon marker and apply no icons when a root help or version flag comes before a mobile init command, such as `tauri --help android init`.
+- 17adad9: Serialize the Windows log rotation of two DeliDev starts through a lock file in the log directory, so that two concurrent starts on an oversized `delidev.log` keep every rotated generation instead of dropping the previous `delidev.log.1`.
+- 68e9bdc: Build the DeliDev MSI and NSIS installers with the pinned CEF distribution. The wrapper builds the pinned Tauri CLI without the two ANGLE libraries that CEF no longer ships.
+- 1191aab: Pass root help and version flags that come before `build` or `bundle` to the stock Tauri CLI without preparing the Linux backport or staging notices.
+- 8d04713: Keep the launcher icons of an existing mobile host project during mobile init, add an opt-in refresh and verify the installed launcher files.
+- 6107132: Require a tracked source for every launcher icon that the generated mobile project names, so mobile init no longer passes with Tauri template artwork.
+- 3e4277c: Windows release builds of DeliDev now also write their native log to `delidev.log` in `%LOCALAPPDATA%\io.delino.delidev\logs`, so launches from File Explorer, which have no standard error handle, keep the startup event. The log has no ANSI escapes, follows `DELIDEV_LOG`, and keeps at most three files. The size is checked only at start, so a file can exceed 1 MiB.
+- d71afc3: Finish an interrupted `DELIDEV_REFRESH_LAUNCHER_ICONS=1` launcher icon refresh on the next plain mobile init, instead of keeping a partial icon install.
+- c8dc3f6: Install the DeliDev launcher icons on the next mobile init when an earlier init created the host project but failed to install them, instead of keeping the stock Tauri artwork.
+- 3f2ef45: Pass grouped short version and help flags such as `tauri build -dV` directly to the stock Tauri CLI without resolving bundle configuration or preparing the patched CLI.
+- 74602e3: Set a content security policy. The app loads scripts, styles and other content only from itself and sends requests only to itself and to the app shell.
+- 1bb6f0c: Show a localized alert when the catalog of the selected language fails to load, so the user knows why the language menu returned to the active language.
+- e917297: Show a pending language choice in the language menu so the user can replace it before its catalog finishes loading.
+- dabc57b: Allow the CEF helper processes to run their JavaScript engine in a signed macOS app. Without this entitlement, a notarized app shows no page.
+- 6107132: Leave the iOS marketing icon unchanged when `tauri icon` selects custom PNG sizes.
+- 93c45a0: Stop the `rustc -vV` host probe, with its process group, when a signal cancels the Linux Tauri CLI preparation. The wrapper previously ran the probe before it handled signals, so a canceled preparation could leave the probe running after the wrapper exited.
