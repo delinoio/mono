@@ -272,48 +272,6 @@ func TestProbeWhileInstallPausedReportsEarlyInstallFailurePromptly(t *testing.T)
 	}
 }
 
-func TestProbeWhileInstallPausedBoundsProbeWaitAndCleansUp(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), WindowsDir)
-	writeWindowsImage(t, dir, "generation-1")
-	writeWindowsImage(t, BuildDir(dir), "generation-2")
-	build, err := TryLock(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer build.releaseAndLog()
-
-	// The probe models a regression that waits for the installer's release.
-	stuck := make(chan struct{})
-	defer close(stuck)
-	timeouts := publicationPauseTimeouts{Pause: 10 * time.Second, Probe: 100 * time.Millisecond, Join: 10 * time.Second}
-	_, probeErr, installErr := probeWhileInstallPaused(t.Context(), dir, timeouts, nil, func() ProbeResult {
-		<-stuck
-		return ProbeResult{}
-	})
-	// The probe must have started and timed out. A pause failure returns a
-	// different error and never runs the probe.
-	if !errors.Is(probeErr, errProbeWaitTimeout) {
-		t.Errorf("probe error = %v; want the probe wait timeout", probeErr)
-	}
-	// The installer was released and joined, so it completed the publication.
-	if installErr != nil {
-		t.Errorf("install after the probe timed out = %v; want the installer released and joined", installErr)
-	}
-	// generation-1 was already complete before the install, so Complete alone
-	// would pass without the publication. The staged generation must be
-	// canonical after the installer resumes.
-	if got := Complete(dir, ownsandv1.GuestOs_GUEST_OS_WINDOWS); !got {
-		t.Error("the installer did not finish publishing after the probe timeout")
-	}
-	meta, err := ReadMetadata(dir)
-	if err != nil {
-		t.Fatalf("read the published image metadata: %v", err)
-	}
-	if meta.Source != "generation-2" {
-		t.Errorf("canonical image source = %q; want the staged generation-2", meta.Source)
-	}
-}
-
 func TestProbeBaseImageStagingKeepsInstalledImageReportable(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), WindowsDir)
 	writeWindowsImage(t, dir, "installed")

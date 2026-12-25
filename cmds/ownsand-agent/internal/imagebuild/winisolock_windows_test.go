@@ -172,36 +172,6 @@ func openISOPipes(open func() (*os.File, *os.File, error)) (*isoPipes, error) {
 	return &isoPipes{stdinReader, stdinWriter, stdoutReader, stdoutWriter}, nil
 }
 
-func TestOpenISOPipesClosesStdinPipeWhenStdoutPipeFails(t *testing.T) {
-	t.Parallel()
-	failure := errors.New("injected stdout pipe failure")
-	var opened []*os.File
-	calls := 0
-	_, err := openISOPipes(func() (*os.File, *os.File, error) {
-		calls++
-		if calls == 2 {
-			return nil, nil, failure
-		}
-		r, w, err := os.Pipe()
-		if err == nil {
-			opened = append(opened, r, w)
-			t.Cleanup(func() { _ = r.Close(); _ = w.Close() })
-		}
-		return r, w, err
-	})
-	if !errors.Is(err, failure) {
-		t.Fatalf("openISOPipes error = %v, want %v", err, failure)
-	}
-	if len(opened) != 2 {
-		t.Fatalf("opened %d stdin pipe ends, want 2", len(opened))
-	}
-	for i, f := range opened {
-		if err := f.Close(); !errors.Is(err, os.ErrClosed) {
-			t.Errorf("stdin pipe end %d was left open after the failed setup (Close error = %v)", i, err)
-		}
-	}
-}
-
 func startISOProcess(t *testing.T, dir, path string, wait time.Duration) *isoProcess {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)

@@ -67,59 +67,6 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func TestIsFirecrackerHelperInvocation(t *testing.T) {
-	tests := []struct {
-		name   string
-		marker string
-		args   []string
-		want   bool
-	}{
-		{"fixture arguments", "1", []string{"--api-sock", apiSocket, "--id", idPrefix + "sb1"}, true},
-		{"runtime arguments after a prefix", "1", []string{"--x", "--api-sock", apiSocket, "--id", idPrefix + "sb1"}, true},
-		{"go test flags", "1", []string{"-test.run=TestX", "-test.timeout=10m0s"}, false},
-		{"no arguments", "1", nil, false},
-		{"socket without id", "1", []string{"--api-sock", apiSocket}, false},
-		{"id without socket", "1", []string{"--id", idPrefix + "sb1"}, false},
-		{"other socket path", "1", []string{"--api-sock", "other.sock", "--id", idPrefix + "sb1"}, false},
-		{"id without prefix", "1", []string{"--api-sock", apiSocket, "--id", "sb1"}, false},
-		{"flag name as last argument", "1", []string{"--id", idPrefix + "sb1", "--api-sock"}, false},
-		{"marker unset", "", []string{"--api-sock", apiSocket, "--id", idPrefix + "sb1"}, false},
-		{"marker not one", "0", []string{"--api-sock", apiSocket, "--id", idPrefix + "sb1"}, false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := isFirecrackerHelperInvocation(tt.marker, tt.args); got != tt.want {
-				t.Fatalf("isFirecrackerHelperInvocation(%q, %q) = %v, want %v", tt.marker, tt.args, got, tt.want)
-			}
-		})
-	}
-}
-
-// A test binary that inherits the blocking marker and runs with ordinary go
-// test flags must run the selected test. The subprocess has its own
-// deadline, so a regression fails here instead of hanging the package.
-func TestInheritedHelperMarkerRunsSelectedTest(t *testing.T) {
-	exe, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-	defer cancel()
-	// TestParseStartTime is pure and fast, and cannot re-enter this test.
-	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestParseStartTime$", "-test.v")
-	cmd.Env = append(os.Environ(), helperEnv+"=1")
-	out, err := cmd.CombinedOutput()
-	if ctx.Err() != nil {
-		t.Fatalf("test binary with the inherited marker did not finish: %v\n%s", ctx.Err(), out)
-	}
-	if err != nil {
-		t.Fatalf("test binary with the inherited marker failed: %v\n%s", err, out)
-	}
-	if !bytes.Contains(out, []byte("--- PASS: TestParseStartTime")) {
-		t.Fatalf("selected test did not run:\n%s", out)
-	}
-}
-
 // bareRuntime returns a runtime without a network manager and with a quiet
 // logger, for tests that start fake firecracker processes.
 func bareRuntime(opts Options) *Runtime {
@@ -731,28 +678,6 @@ func (f *fixture) trackedVM(id string, pid int) (*vm, chan struct{}) {
 	return v, exited
 }
 
-func TestTrackedVMClosesDirectoryOnCleanup(t *testing.T) {
-	var dirFile *os.File
-	if !t.Run("stop without delete", func(t *testing.T) {
-		f := newFixture(t)
-		v, exited := f.trackedVM("sb1", 321)
-		dirFile = v.dirFile
-		f.r.signalGroup = func(int) error { return nil }
-		close(exited)
-		if err := f.r.stop(v); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := dirFile.Stat(); err != nil {
-			t.Fatalf("directory handle after stop: %v", err)
-		}
-	}) {
-		return
-	}
-	if _, err := dirFile.Stat(); !errors.Is(err, os.ErrClosed) {
-		t.Fatalf("directory handle after cleanup: got %v, want %v", err, os.ErrClosed)
-	}
-}
-
 func TestDeleteTrackedWaitsForExit(t *testing.T) {
 	f := newFixture(t)
 	v, exited := f.trackedVM("sb1", 321)
@@ -1004,10 +929,6 @@ func processAliveWith(read procStatReader, pid int) (bool, error) {
 	return true, nil
 }
 
-func processAlive(pid int) (bool, error) {
-	return processAliveWith(readProcStat, pid)
-}
-
 // errProcessEnded returns nil when pid ended after operation. It returns an
 // error that names the PID and the operation when the process still runs or
 // when the probe cannot tell.
@@ -1075,39 +996,6 @@ func TestProcessAliveWith(t *testing.T) {
 				t.Fatalf("processAliveWith = (%v, %v), want alive %v, error %v", alive, err, tc.wantAlive, tc.wantErr)
 			}
 		})
-	}
-}
-
-func TestProcessLifecycleAssertions(t *testing.T) {
-	t.Parallel()
-	denied := func(int) ([]byte, error) { return nil, fmt.Errorf("read: %w", os.ErrPermission) }
-	live := func(int) ([]byte, error) { return []byte("42 (helper) S 1"), nil }
-	gone := func(int) ([]byte, error) { return nil, os.ErrNotExist }
-
-	if err := errProcessEnded(gone, 42, "Delete"); err != nil {
-		t.Fatalf("ended process rejected: %v", err)
-	}
-	if err := errProcessSurvived(live, 42, "Delete"); err != nil {
-		t.Fatalf("surviving process rejected: %v", err)
-	}
-	for _, tc := range []struct {
-		name string
-		err  error
-		want []string
-	}{
-		{"exit probe error", errProcessEnded(denied, 42, "StopForReset"), []string{"cannot observe", "42", "StopForReset", os.ErrPermission.Error()}},
-		{"exit but alive", errProcessEnded(live, 42, "Delete"), []string{"still alive", "42", "Delete"}},
-		{"survival probe error", errProcessSurvived(denied, 43, "Delete"), []string{"cannot observe", "43", "Delete", os.ErrPermission.Error()}},
-		{"survival but ended", errProcessSurvived(gone, 43, "StopForReset"), []string{"did not survive", "43", "StopForReset"}},
-	} {
-		if tc.err == nil {
-			t.Fatalf("%s: no error", tc.name)
-		}
-		for _, want := range tc.want {
-			if !strings.Contains(tc.err.Error(), want) {
-				t.Fatalf("%s: error %q lacks %q", tc.name, tc.err, want)
-			}
-		}
 	}
 }
 

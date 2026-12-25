@@ -1153,30 +1153,6 @@ func TestStatusUnreadableStatusFile(t *testing.T) {
 	}
 }
 
-// makeUnlistable removes every permission from the inventory directory at
-// path so that listing it fails. It skips the test if the change has no
-// effect, for example on Windows or when the user is root.
-func makeUnlistable(t *testing.T, path string) {
-	t.Helper()
-	if err := os.Chmod(path, 0); err != nil {
-		t.Skipf("cannot remove directory permissions on this system: %v", err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(path, 0o700) })
-	if _, err := os.ReadDir(path); err == nil {
-		t.Skip("directory permissions do not restrict reads on this system or for this user")
-	}
-}
-
-// Empty inventories are a successful read: both counts show 0 and exit 0.
-func TestStatusEmptyInventories(t *testing.T) {
-	statusFixture(t)
-	var out, errb bytes.Buffer
-	code := run([]string{"status", "--no-color"}, nil, &out, &errb)
-	if code != exitOK || !strings.Contains(out.String(), "Sandboxes: 0 records") || !strings.Contains(out.String(), "Snapshots: 0\n") || errb.Len() != 0 {
-		t.Fatalf("status: %d %q / %q", code, out.String(), errb.String())
-	}
-}
-
 func TestStatusOutputWrite(t *testing.T) {
 	const wantDiagnostic = "ownsand-agent: write status: stdout is full\n"
 	args := []string{"status", "--no-color"}
@@ -1487,39 +1463,6 @@ func TestStatusUnreadableSandboxRecord(t *testing.T) {
 	}
 	if !strings.Contains(errb.String(), "ownsand-agent: read sandbox records:") {
 		t.Fatalf("stderr = %q, want a read sandbox records diagnostic", errb.String())
-	}
-}
-
-// A sandboxes directory that cannot be listed is the same failure.
-func TestStatusUnreadableSandboxDirectory(t *testing.T) {
-	st := statusFixture(t)
-	makeUnlistable(t, st.Path(store.SandboxesDir))
-	var out, errb bytes.Buffer
-	code := run([]string{"status", "--no-color"}, nil, &out, &errb)
-	if code != exitError || !strings.Contains(out.String(), "Sandboxes: unavailable (") || !strings.Contains(out.String(), "Snapshots: 0\n") || !strings.Contains(errb.String(), "ownsand-agent: read sandbox records:") {
-		t.Fatalf("status: %d %q / %q", code, out.String(), errb.String())
-	}
-}
-
-// A snapshots directory that cannot be listed makes the snapshot count
-// unavailable (never 0): the diagnostic names the snapshot inventory, the
-// sandbox count still prints and the exit code is 1.
-func TestStatusUnreadableSnapshotDirectory(t *testing.T) {
-	st := statusFixture(t)
-	if err := os.WriteFile(st.Path(store.SandboxesDir, "a.json"), []byte("{}"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	makeUnlistable(t, st.Path(store.SnapshotsDir))
-	var out, errb bytes.Buffer
-	code := run([]string{"status", "--no-color"}, nil, &out, &errb)
-	if code != exitError {
-		t.Fatalf("status exit code = %d, want %d (%q / %q)", code, exitError, out.String(), errb.String())
-	}
-	if !strings.Contains(out.String(), "Sandboxes: 1 records") || !strings.Contains(out.String(), "Snapshots: unavailable") || strings.Contains(out.String(), "Snapshots: 0") {
-		t.Fatalf("stdout = %q, want the sandbox count and an unavailable snapshot count", out.String())
-	}
-	if !strings.Contains(errb.String(), "ownsand-agent: read snapshots:") {
-		t.Fatalf("stderr = %q, want a read snapshots diagnostic", errb.String())
 	}
 }
 

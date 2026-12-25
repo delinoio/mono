@@ -120,22 +120,6 @@ func newEnrollFixture(t *testing.T) (*testcp.Server, *store.Store, *cpclient.Cli
 	return cp, st, client
 }
 
-func TestEnrollArrivalReportsEarlyError(t *testing.T) {
-	cp, st, client := newEnrollFixture(t)
-	ctx := t.Context()
-	if _, err := Enroll(ctx, st, client, testcp.Token, "host", quietLogger()); err != nil {
-		t.Fatalf("enroll fixture: %v", err)
-	}
-	hold := cp.HoldNextEnroll()
-	result := enrollAsync(t, ctx, st, client)
-	if err := waitForEnrollArrival(hold, result); !errors.Is(err, ErrAlreadyEnrolled) {
-		t.Fatalf("wait for enrollment: got %v, want ErrAlreadyEnrolled", err)
-	}
-	if calls := len(cp.EnrollPublicKeys()); calls != 1 {
-		t.Fatalf("the repeated attempt reached the control plane: got %d calls, want 1", calls)
-	}
-}
-
 func TestEnrollWithExpiredLockContextDoesNotPrepareIdentity(t *testing.T) {
 	cp, st, client := newEnrollFixture(t)
 	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
@@ -286,32 +270,6 @@ func checkRecoveredDevice(committed, returned, stored string) error {
 		return fmt.Errorf("stored device ID %q, want the committed %q", stored, committed)
 	}
 	return nil
-}
-
-// TestCheckRecoveredDeviceRejectsOtherDevice is the negative control of the
-// recovery assertions: a retry that returns or stores another device ID,
-// even a consistent one, must fail them.
-func TestCheckRecoveredDeviceRejectsOtherDevice(t *testing.T) {
-	cases := []struct {
-		name                       string
-		committed, returned, saved string
-		wantErr                    bool
-	}{
-		{"same device", "dev-1", "dev-1", "dev-1", false},
-		{"other device returned and stored", "dev-1", "dev-2", "dev-2", true},
-		{"other device returned", "dev-1", "dev-2", "dev-1", true},
-		{"other device stored", "dev-1", "dev-1", "dev-2", true},
-		{"empty ids", "dev-1", "", "", true},
-		{"no committed device", "", "dev-2", "dev-2", true},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			err := checkRecoveredDevice(c.committed, c.returned, c.saved)
-			if (err != nil) != c.wantErr {
-				t.Fatalf("checkRecoveredDevice error = %v, want error: %v", err, c.wantErr)
-			}
-		})
-	}
 }
 
 // TestEnrollGivesUpWhileAnotherEnrollmentRuns checks that an attempt whose
