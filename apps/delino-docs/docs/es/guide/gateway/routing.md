@@ -10,7 +10,7 @@ En la consola:
 
 1. Abre **Alias** y selecciona **Vincular alias**.
 2. Introduce el **Nombre del alias** y los valores de la primera ruta.
-3. Para añadir otra ruta, selecciona **+ Añadir ruta alternativa**. Usa **Subir** y **Bajar** para cambiar el orden.
+3. Para añadir otra ruta, selecciona **+ Añadir ruta de respaldo**. Usa **Subir** y **Bajar** para cambiar el orden.
 4. Selecciona **Vincular alias**.
 
 Con la CLI:
@@ -41,39 +41,68 @@ printf '%s\n' '{
 }' | delino-gateway rpc alias.set --input -
 ```
 
-`alias.set` reemplaza el alias completo. El formulario de la consola solo muestra una parte de la configuración y conserva los ajustes que no muestra.
+`alias.set` sustituye el alias completo. El formulario de la consola solo muestra una parte de la configuración y conserva los ajustes que no muestra.
 
 En las rutas de Gemini, el nombre del alias forma parte de la URL. Usa únicamente letras, dígitos, `.`, `_` y `-` en estos nombres.
 
 ### Campos de las rutas {#route-fields}
 
-| Campo                                          | Significado                                                                                                                                                                                                  |
-| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `Provider`                                     | Nombre del proveedor. Obligatorio.                                                                                                                                                                           |
-| `Model`                                        | ID del modelo en el proveedor. Obligatorio.                                                                                                                                                                  |
-| `Key`                                          | Nombre de la clave del proveedor. Obligatorio si el proveedor requiere una clave.                                                                                                                            |
-| `Context`                                      | Tamaño del contexto en tokens. Para un proveedor real, establécelo aquí o en el catálogo de modelos. Si falta el valor, la puerta de enlace rechaza la ruta con `context_limit`. Una ruta simulada usa 8192. |
-| `Features`                                     | Funciones que admite el modelo: `streaming`, `tools`, `structured_outputs`, `images`, `reasoning`. Si una solicitud necesita una función que no figura en la lista, la puerta de enlace rechaza la ruta.     |
-| `InputUSD`, `OutputUSD`                        | Precio en USD por token.                                                                                                                                                                                     |
-| `CachedUSD`, `ReasoningUSD`                    | Precio de los tokens de entrada en caché y de razonamiento. De forma predeterminada, se aplican los precios de entrada y salida, respectivamente.                                                            |
-| `ImageUSD`, `AudioSecondUSD`, `VideoSecondUSD` | Precio por imagen, por segundo de audio y por segundo de vídeo.                                                                                                                                              |
-| `Free`                                         | `true` si la ruta no tiene coste. No se puede combinar con un precio.                                                                                                                                        |
-| `Priority`, `KeyPriority`                      | Orden de las rutas. El número más bajo va primero. El valor predeterminado es 0.                                                                                                                             |
-| `Weight`                                       | Proporción de las solicitudes que recibe cada ruta entre las que tienen la misma prioridad.                                                                                                                  |
-| `TimeoutSeconds`                               | Tiempo límite de un intento en esta ruta. El valor predeterminado es de 120 segundos y también se aplica el tiempo límite del espacio de trabajo.                                                            |
-| `Region`, `RetentionDays`                      | Datos de la ruta que las [reglas de acceso](/es/guide/gateway/policies#access) pueden comprobar. La puerta de enlace no los verifica.                                                                        |
-| `Version`                                      | Nombre de la versión del modelo. La [caché de resultados](/es/guide/gateway/configuration#cache) lo necesita.                                                                                                |
-| `ExpectedOutput`, `BytesPerToken`              | Valores para la estimación del coste. Los valores predeterminados son 256 tokens de salida y 4 bytes por token.                                                                                              |
+| Campo                                          | Significado                                                                                                                                                                                                    |
+| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Provider`                                     | Nombre del proveedor. Obligatorio.                                                                                                                                                                             |
+| `Model`                                        | ID del modelo en el proveedor. Obligatorio.                                                                                                                                                                    |
+| `Key`                                          | Nombre de la clave del proveedor. Obligatorio si el proveedor requiere una clave.                                                                                                                              |
+| `Context`                                      | Tamaño del contexto en tokens. Para un proveedor real, defínelo aquí o en el catálogo de modelos. Si no hay ningún valor, la puerta de enlace rechaza la ruta con `context_limit`. Una ruta simulada usa 8192. |
+| `Features`                                     | Funciones que admite el modelo: `streaming`, `tools`, `structured_outputs`, `images`, `reasoning`. Si una solicitud necesita una función que no figura en la lista, la puerta de enlace rechaza la ruta.       |
+| `InputUSD`, `OutputUSD`                        | Precio en USD por token.                                                                                                                                                                                       |
+| `CachedUSD`, `CacheWriteUSD`, `ReasoningUSD`   | Precio de las lecturas de caché, las escrituras en caché y los tokens de razonamiento. De forma predeterminada, se aplica el precio de entrada a la caché y el de salida al razonamiento.                      |
+| `Tiers`                                        | [Precios más altos](#price-tiers) para solicitudes con entradas de gran tamaño.                                                                                                                                |
+| `ImageUSD`, `AudioSecondUSD`, `VideoSecondUSD` | Precio por imagen, por segundo de audio y por segundo de vídeo.                                                                                                                                                |
+| `Free`                                         | `true` si la ruta no tiene coste. No se puede combinar con un precio.                                                                                                                                          |
+| `Priority`, `KeyPriority`                      | Orden de las rutas. El número más bajo va primero. El valor predeterminado es 0.                                                                                                                               |
+| `Weight`                                       | Proporción de las solicitudes que corresponde a cada ruta con la misma prioridad.                                                                                                                              |
+| `TimeoutSeconds`                               | Límite de tiempo de un intento en esta ruta. El valor predeterminado es de 120 segundos y también se aplica el límite de tiempo del espacio de trabajo.                                                        |
+| `Region`, `RetentionDays`                      | Datos de la ruta que pueden comprobar las [reglas de acceso](/es/guide/gateway/policies#access). La puerta de enlace no los verifica.                                                                          |
+| `Version`                                      | Nombre de la versión del modelo. La [caché de resultados](/es/guide/gateway/configuration#cache) lo necesita.                                                                                                  |
+| `ExpectedOutput`, `BytesPerToken`              | Valores para la estimación del coste. Los valores predeterminados son 256 tokens de salida y 4 bytes por token.                                                                                                |
 
-**Una ruta sin un precio conocido no funciona.** La puerta de enlace no puede comprobar un presupuesto sin conocer el precio, por lo que responde con `price_unknown`. Establece los precios o marca la ruta como gratuita. Un administrador puede permitir precios desconocidos con `AllowUnknownPrice` en la [configuración del espacio de trabajo](/es/guide/gateway/configuration#settings).
+**Una ruta sin un precio conocido no funciona.** La puerta de enlace no puede comprobar un presupuesto sin un precio, por lo que responde con `price_unknown`. Define los precios o marca la ruta como gratuita. Un administrador puede permitir precios desconocidos mediante `AllowUnknownPrice` en la [configuración del espacio de trabajo](/es/guide/gateway/configuration#settings).
 
-Tú declaras el valor de `Free` y la lista de funciones. Contrástalos con la documentación del proveedor.
+Tanto `Free` como la lista de funciones son datos que declaras tú. Compruébalos en la documentación del proveedor.
+
+### Precios para entradas de gran tamaño {#price-tiers}
+
+Algunos modelos tienen precios más altos a partir de cierto tamaño de entrada. `Tiers` describe estos precios. En este ejemplo, una solicitud con más de 200 000 tokens de entrada usa los precios más altos para todos sus tokens:
+
+```json
+{
+  "InputUSD": "0.000002",
+  "OutputUSD": "0.000012",
+  "CachedUSD": "0.0000002",
+  "Tiers": [
+    {
+      "AboveInput": 200000,
+      "InputUSD": "0.000004",
+      "OutputUSD": "0.000018",
+      "CachedUSD": "0.0000004"
+    }
+  ]
+}
+```
+
+- El tamaño de entrada incluye las lecturas y escrituras de caché. La puerta de enlace usa el tramo más alto cuyo umbral supera la solicitud.
+- Una ruta puede tener como máximo 16 tramos, con valores crecientes de `AboveInput`.
+- Un tramo sin `InputUSD` u `OutputUSD` conserva el precio habitual para el concepto correspondiente. Un tramo con precio de entrada pero sin precio de caché usa su precio de entrada para la caché.
+- `CacheWriteUSD` establece un único precio para todos los tiempos de vida de la caché. Si tus aplicaciones usan un tiempo de vida más largo con un precio más alto, introduce el precio más alto.
+- `CacheWriteUSD` y `Tiers` requieren una versión posterior a la 0.2.1.
+
+Los precios de una ruta tienen prioridad sobre los del catálogo de modelos. Si una ruta define `InputUSD`, la puerta de enlace no usa los precios de caché ni los tramos del catálogo para esa ruta.
 
 ## Probar la ruta antes de enviar tráfico {#simulate}
 
 Una simulación toma la misma decisión que una solicitud real, pero no envía ni reserva nada.
 
-En la consola, abre **Alias** y luego la pestaña **Simulador y estimador de costes**. Introduce el ID de la clave virtual (no el token), el alias y una entrada. Selecciona **Simular enrutamiento** o **Estimar coste**.
+En la consola, abre **Alias** y, a continuación, la pestaña **Simulador y estimador de costes**. Introduce el ID de la clave virtual (no el token), el alias y una entrada. Selecciona **Simular enrutamiento** o **Estimar coste**.
 
 Con la CLI:
 
@@ -91,17 +120,17 @@ Para simular una solicitud completa, envía `Path` y `Body` en lugar de `Text`. 
 
 ## Cómo selecciona una ruta la puerta de enlace {#order}
 
-Para cada solicitud, la puerta de enlace descarta las rutas que la solicitud no puede usar. A continuación, ordena las demás rutas según estas reglas, en este orden:
+Para cada solicitud, la puerta de enlace descarta las rutas que la solicitud no puede usar. Después, ordena las demás rutas según estas reglas, en este orden:
 
 1. El modelo de la primera [regla de enrutamiento](#rules) que se cumpla.
 2. La clave del proveedor que atendió por última vez la misma [sesión](#sessions).
-3. `Priority` y luego `KeyPriority`.
+3. `Priority` y, después, `KeyPriority`.
 4. La estrategia del alias.
 5. La cuota restante que comunicó el proveedor.
 6. El peso.
 7. El orden en la lista.
 
-La estrategia de un alias corresponde a uno de estos valores de `Strategy`:
+La estrategia de un alias es uno de estos valores de `Strategy`:
 
 | Estrategia                  | Orden entre rutas con la misma prioridad                                   |
 | --------------------------- | -------------------------------------------------------------------------- |
@@ -112,31 +141,31 @@ La estrategia de un alias corresponde a uno de estos valores de `Strategy`:
 
 Para enviar aproximadamente el 10 % de las solicitudes a un modelo nuevo, asigna a dos rutas la misma prioridad y los pesos 90 y 10.
 
-Si se agotan los límites de la primera ruta, por ejemplo el presupuesto de su proveedor, la puerta de enlace usa la siguiente ruta en el orden establecido.
+Si se agotan los límites de la primera ruta, por ejemplo, el presupuesto de su proveedor, la puerta de enlace usa la siguiente ruta según el orden establecido.
 
 ### Sesiones {#sessions}
 
-Una sesión es una conversación de un cliente. La puerta de enlace mantiene la sesión en la clave del proveedor que la atendió por última vez para que el proveedor pueda reutilizar su caché de prompts. Si esta clave no puede atender una solicitud, la puerta de enlace usa otra ruta permitida y la sesión pasa a la clave que atienda la solicitud correctamente. Una sesión termina tras 24 horas sin solicitudes completadas correctamente.
+Una sesión es una conversación de un cliente. La puerta de enlace mantiene la sesión en la clave del proveedor que la atendió por última vez, para que el proveedor pueda reutilizar su caché de prompts. Si esta clave no puede atender una solicitud, la puerta de enlace usa otra ruta permitida y la sesión pasa a la clave que logra atenderla. Una sesión finaliza después de 24 horas sin una solicitud exitosa.
 
-La puerta de enlace usa el primero de estos identificadores que encuentre:
+La puerta de enlace usa el primero de estos identificadores:
 
 | Cliente                          | Identificador                                                                                       |
 | -------------------------------- | --------------------------------------------------------------------------------------------------- |
-| Tu aplicación                    | Cabecera `X-Delino-Gateway-Session`                                                                 |
-| Claude Code                      | Cabecera `X-Claude-Code-Session-Id`                                                                 |
-| OpenCode                         | Cabecera `X-OpenCode-Session`                                                                       |
-| Codex                            | Cabecera `Session-Id` o `Session_id`                                                                |
+| Tu aplicación                    | Encabezado `X-Delino-Gateway-Session`                                                               |
+| Claude Code                      | Encabezado `X-Claude-Code-Session-Id`                                                               |
+| OpenCode                         | Encabezado `X-OpenCode-Session`                                                                     |
+| Codex                            | Encabezado `Session-Id` o `Session_id`                                                              |
 | Claude Code                      | `session_id` en la cadena JSON de `metadata.user_id` en el cuerpo de una solicitud a `/v1/messages` |
 | Codex y otros clientes de OpenAI | `prompt_cache_key` en el cuerpo de una solicitud a `/v1/responses` o `/v1/chat/completions`         |
 
 - Las sesiones son independientes para cada espacio de trabajo, clave virtual y alias. La puerta de enlace solo almacena un hash del identificador.
-- La puerta de enlace ignora los identificadores de más de 512 bytes. Un valor de `metadata.user_id` en texto plano no selecciona una sesión.
-- Una sesión nunca tiene prioridad sobre una política, un límite o el bloqueo de una clave del proveedor.
-- La puerta de enlace no reenvía estas cabeceras. Para un proveedor en `opencode.ai`, que requiere una cabecera de sesión, envía un seudónimo de la sesión.
+- La puerta de enlace ignora los identificadores de más de 512 bytes. Un valor de texto simple en `metadata.user_id` no selecciona una sesión.
+- Una sesión nunca prevalece sobre una política, un límite o el bloqueo de una clave de proveedor.
+- La puerta de enlace no reenvía estos encabezados. Si el proveedor está en `opencode.ai`, que requiere un encabezado de sesión, envía un seudónimo de la sesión.
 
 ### Reglas de enrutamiento {#rules}
 
-Una regla da preferencia a un modelo del alias cuando se cumplen todas sus condiciones. Las demás rutas siguen disponibles como alternativas.
+Una regla da preferencia a un modelo del alias cuando se cumplen todas sus condiciones. Las demás rutas siguen disponibles como respaldo.
 
 ```json
 {
@@ -153,34 +182,34 @@ Una regla da preferencia a un modelo del alias cuando se cumplen todas sus condi
 }
 ```
 
-- `Task` compara el valor con la cabecera `X-Delino-Gateway-Task`.
-- `Keywords` se cumple si la entrada contiene una de las palabras. No distingue entre mayúsculas y minúsculas.
-- `MinComplexity` es el tamaño mínimo de la entrada en tokens estimados, a razón de 4 bytes por token.
+- `Task` compara el valor con el encabezado `X-Delino-Gateway-Task`.
+- `Keywords` se cumple si la entrada contiene alguna de las palabras. No distingue entre mayúsculas y minúsculas.
+- `MinComplexity` es el tamaño mínimo de entrada en tokens estimados, a razón de 4 bytes por token.
 
-La puerta de enlace evalúa las reglas en el orden de la lista. El formulario de la consola no muestra las reglas ni las estrategias. Configúralas con la CLI o en la [configuración YAML](/es/guide/gateway/configuration).
+La puerta de enlace evalúa las reglas en el orden de la lista. El formulario de la consola no muestra las reglas ni las estrategias. Defínelas con la CLI o en la [configuración YAML](/es/guide/gateway/configuration).
 
 ### Alias exclusivamente locales {#local-only}
 
 Con `"LocalOnly": true`, la puerta de enlace solo acepta rutas a proveedores marcados como locales y a proveedores simulados. Se niega a guardar un alias que incluya cualquier otra ruta.
 
-## Rutas alternativas {#fallback}
+## Rutas de respaldo {#fallback}
 
-La puerta de enlace prueba la siguiente ruta tras estos fallos:
+La puerta de enlace prueba la siguiente ruta después de estos fallos:
 
-- El proveedor responde con el estado 401, 402, 403 o 429, o con un estado del 500 al 599.
+- El proveedor responde con el estado 401, 402, 403 o 429, o con un estado entre 500 y 599.
 - La puerta de enlace no puede conectarse al proveedor.
-- La puerta de enlace no puede leer la clave del proveedor en su almacén de secretos.
+- La puerta de enlace no puede leer la clave del proveedor de su almacén de secretos.
 
-Tras un 401, 402 o 403, la puerta de enlace no vuelve a usar la misma clave del proveedor para esa solicitud. Lo mismo ocurre cuando un 429 indica que se ha agotado la cuota de la cuenta. Tras otro tipo de 429 o un error del servidor, puede usar un modelo distinto con la misma clave.
+Después de un estado 401, 402 o 403, la puerta de enlace no vuelve a usar la misma clave del proveedor para esa solicitud. Lo mismo ocurre cuando un estado 429 indica que se ha agotado la cuota de la cuenta. Ante cualquier otro estado 429 o un error del servidor, puede usar un modelo diferente con la misma clave.
 
 No prueba otra ruta en estos casos:
 
 - El proveedor rechaza la solicitud con otro estado, como 400, 404 o 422. La puerta de enlace devuelve el estado con el código `upstream_failure`.
-- La solicitud hace referencia a una respuesta almacenada, un archivo, un lote o un vídeo. Se mantiene en la clave del proveedor a la que pertenece el objeto.
-- La respuesta ya ha comenzado, aunque solo se haya enviado un comentario de la transmisión.
-- La puerta de enlace envió la solicitud, pero la conexión se interrumpió o se agotó el tiempo de espera. Es posible que el proveedor haya realizado el trabajo, por lo que una segunda solicitud podría duplicar el coste. El código es `uncertain` o `timeout`. Consulta [Resolver una solicitud de resultado incierto](/es/guide/gateway/usage#settle).
+- La solicitud hace referencia a una respuesta almacenada, un archivo, un lote o un vídeo. Se mantiene en la clave del proveedor a la que pertenece ese objeto.
+- La respuesta ya ha comenzado, aunque solo se haya enviado un comentario en el flujo de datos.
+- La puerta de enlace envió la solicitud, pero se interrumpió la conexión o se agotó el tiempo de espera. Es posible que el proveedor haya realizado el trabajo, por lo que una segunda solicitud podría duplicar el coste. El código es `uncertain` o `timeout`. Consulta [Resolver una solicitud de resultado incierto](/es/guide/gateway/usage#settle).
 
-Si fallan todas las rutas permitidas, la aplicación recibe el fallo más útil según este orden: límite de frecuencia, interrupción del servicio, cuenta sin saldo o cuota, rechazo de la solicitud y rechazo de la clave del proveedor. En caso de límite de frecuencia o de cuenta sin cuota, `Retry-After` indica los segundos que faltan para que la primera ruta vuelva a estar disponible. Si todas las rutas están únicamente a la espera de que transcurra ese plazo, la puerta de enlace responde con el estado 429 y `Retry-After`, sin llamar a ningún proveedor.
+Si fallan todas las rutas permitidas, la aplicación recibe el fallo más útil según este orden: un límite de solicitudes, una interrupción del servicio, una cuenta sin saldo o cuota, una denegación y una clave de proveedor rechazada. En caso de un límite de solicitudes o de una cuenta sin cuota, `Retry-After` indica los segundos que faltan para que la primera ruta vuelva a estar disponible. Si todas las rutas solo están a la espera de que transcurra ese tiempo, la puerta de enlace responde con el estado 429 y `Retry-After`, sin llamar a ningún proveedor.
 
 El registro de solicitudes muestra cada intento con su estado, su duración y el siguiente proveedor.
 
@@ -188,14 +217,14 @@ El registro de solicitudes muestra cada intento con su estado, su duración y el
 
 La puerta de enlace registra el resultado de cada intento real para cada proveedor y modelo.
 
-- Tras 3 fallos consecutivos (errores del servidor o tiempos de espera agotados), el modelo pasa a estar en mal estado. La puerta de enlace rechaza sus rutas con el motivo `provider_unhealthy`.
-- Tras el rechazo de una clave del proveedor o el agotamiento de los recursos de una cuenta, la puerta de enlace [bloquea la clave](#blocked-keys) durante un tiempo. El motivo es `key_unavailable`. Estos resultados no cuentan como fallos del modelo.
-- Si el proveedor comunica su cuota restante en las cabeceras de la respuesta, la puerta de enlace rechaza las rutas con cuota insuficiente hasta el momento del restablecimiento. El motivo es `quota_exhausted`. Si la puerta de enlace no puede leer la hora de restablecimiento, ignora la cuota al cabo de un minuto.
+- Después de 3 fallos consecutivos (errores del servidor o tiempos de espera agotados), el modelo se considera en mal estado. La puerta de enlace rechaza sus rutas con el motivo `provider_unhealthy`.
+- Si se rechaza una clave de proveedor o se agotan los recursos de una cuenta, la puerta de enlace [bloquea la clave](#blocked-keys) durante un tiempo. El motivo es `key_unavailable`. Estos resultados no cuentan como fallos del modelo.
+- Si el proveedor comunica su cuota restante en los encabezados de la respuesta, la puerta de enlace rechaza las rutas sin cuota suficiente hasta el momento del restablecimiento. El motivo es `quota_exhausted`. Si la puerta de enlace no puede leer el momento del restablecimiento, ignora la cuota al cabo de un minuto.
 
 **Un modelo en mal estado solo se recupera mediante una comprobación de estado satisfactoria.** El mero paso del tiempo no lo recupera y, sin comprobaciones, el modelo sigue sin estar disponible. Las comprobaciones están desactivadas de forma predeterminada. Actívalas antes de usar un alias en producción:
 
-1. Añade `/v1/models` a las `Operations` del proveedor. La comprobación consulta esta ruta y busca el ID del modelo en la lista.
-2. Establece un intervalo de comprobación en la [configuración del espacio de trabajo](/es/guide/gateway/configuration). Las duraciones se expresan en nanosegundos. En este ejemplo se comprueba cada modelo cada 30 segundos:
+1. Añade `/v1/models` a las `Operations` del proveedor. La comprobación lee esta ruta y busca el ID del modelo en la lista.
+2. Define un intervalo de comprobación en la [configuración del espacio de trabajo](/es/guide/gateway/configuration). Las duraciones se expresan en nanosegundos. En este ejemplo, se comprueba cada modelo cada 30 segundos:
 
    ```yaml
    Health:
@@ -205,28 +234,28 @@ La puerta de enlace registra el resultado de cada intento real para cada proveed
      KeyCooldown: 60000000000
    ```
 
-Una comprobación necesita una lista de modelos en el formato de OpenAI, con autenticación de tipo bearer, y nunca usa una clave del proveedor que tenga una restricción de `Users` o `Keys`. Si la política del espacio de trabajo restringe los `CIDRs`, la lista debe incluir `127.0.0.1`, ya que la comprobación usa esta dirección. Las API nativas de Anthropic y Gemini no ofrecen una lista de este tipo. Para estos proveedores, no añadas `/v1/models`: el rechazo de la comprobación impediría usar la clave. En su lugar, establece un valor alto para `Failures`, por ejemplo `1000000`.
+Una comprobación requiere una lista de modelos en el formato de OpenAI, con autenticación de tipo bearer, y nunca usa una clave de proveedor que tenga una restricción de `Users` o `Keys`. Si la política del espacio de trabajo restringe los `CIDRs`, la lista debe incluir `127.0.0.1`, ya que la comprobación usa esta dirección. Las API nativas de Anthropic y Gemini no tienen una lista de este tipo. Para estos proveedores, no añadas `/v1/models`: el rechazo de la comprobación impediría el uso de la clave. En su lugar, asigna a `Failures` un número alto, por ejemplo, `1000000`.
 
-Si un modelo ya está en mal estado y no puedes usar comprobaciones, registra el mismo endpoint como proveedor con un nombre nuevo, añade su clave y vincula las rutas a él.
+Si un modelo ya está en mal estado y no puedes usar las comprobaciones, registra el mismo punto de conexión como proveedor con un nombre nuevo, añade su clave y vincula las rutas a ese proveedor.
 
 ### Claves de proveedor bloqueadas {#blocked-keys}
 
-El resultado de un proveedor puede bloquear una clave del proveedor para todas las solicitudes. `credential.list` muestra la causa en `Block.Reason` y el fin del bloqueo en `Block.Until`:
+La respuesta de un proveedor puede provocar el bloqueo de una clave de proveedor para todas las solicitudes. `credential.list` muestra la causa en `Block.Reason` y el fin del bloqueo en `Block.Until`:
 
-| Motivo         | Respuesta del proveedor                                                                                              | Duración                                                                                                                          |
-| -------------- | -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `throttled`    | 429                                                                                                                  | El tiempo que indique el proveedor. Si no lo indica, un minuto, y el doble tras cada nuevo rechazo, hasta un máximo de 1 hora.    |
-| `unauthorized` | 401                                                                                                                  | Un minuto.                                                                                                                        |
-| `exhausted`    | 402, o un 403 o 429 con un código de error conocido que indique falta de saldo, cuota agotada o suscripción caducada | El tiempo indicado en `Retry-After`. Si no se indica, 10 minutos, y el doble tras cada nuevo rechazo, hasta un máximo de 6 horas. |
+| Motivo         | Respuesta del proveedor                                                                                             | Duración                                                                                                                               |
+| -------------- | ------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `throttled`    | 429                                                                                                                 | El tiempo que indique el proveedor. Si no lo indica, un minuto, que se duplica tras cada nuevo rechazo, hasta un máximo de 1 hora.     |
+| `unauthorized` | 401                                                                                                                 | Un minuto.                                                                                                                             |
+| `exhausted`    | 402, o un 403 o 429 con un código de error conocido que indica falta de saldo, cuota agotada o suscripción caducada | El tiempo indicado en `Retry-After`. Si no se indica, 10 minutos, que se duplican tras cada nuevo rechazo, hasta un máximo de 6 horas. |
 
-- La puerta de enlace aplica un máximo de 24 horas al tiempo que indique el proveedor.
-- `Health.KeyCooldown` en la [configuración del espacio de trabajo](/es/guide/gateway/configuration) modifica la duración de un minuto. El primer bloqueo por `exhausted` dura 10 veces ese valor.
-- Cualquier otro estado 403 solo supone el rechazo de esa solicitud. No bloquea la clave.
-- Una solicitud completada correctamente pone fin al bloqueo. Tras añadir saldo o renovar una suscripción, [vuelve a guardar la clave del proveedor](/es/guide/gateway/providers#rotate) con el mismo nombre para poner fin al bloqueo de inmediato.
+- La puerta de enlace aplica un máximo de 24 horas al tiempo indicado por el proveedor.
+- `Health.KeyCooldown` en la [configuración del espacio de trabajo](/es/guide/gateway/configuration) permite cambiar la duración de un minuto. El primer bloqueo por `exhausted` dura 10 veces ese valor.
+- Cualquier otro estado 403 solo implica el rechazo de esa solicitud. No bloquea la clave.
+- Una solicitud exitosa pone fin al bloqueo. Después de añadir saldo o renovar una suscripción, [vuelve a guardar la clave del proveedor](/es/guide/gateway/providers#rotate) con el mismo nombre para poner fin al bloqueo de inmediato.
 
 ### Consultar el estado
 
-Para consultar el estado, abre **Proveedores**. Con la CLI, usa `provider.list`: `Status` puede ser `healthy`, `unhealthy`, `stale` (sin resultados en la última hora) o `unknown`.
+Para consultar el estado, abre **Proveedores**. Con la CLI, usa `provider.list`: el valor de `Status` es `healthy`, `unhealthy`, `stale` (sin resultados en la última hora) o `unknown`.
 
 ## Próximos pasos
 

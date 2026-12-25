@@ -2,13 +2,13 @@
 
 La passerelle enregistre le nombre de jetons et le coût de chaque requête réelle. Elle utilise ces données pour les budgets, les rapports et la comparaison avec les factures de vos fournisseurs. Les requêtes simulées ne sont pas enregistrées.
 
-Les montants sont exprimés en microdollars américains : 1 USD vaut 1 000 000 de microdollars. La passerelle calcule et compare les coûts. Elle ne paie pas le fournisseur et ne vous facture rien.
+Les montants sont exprimés en micro-USD : 1 USD vaut 1 000 000 de micro-USD. La passerelle calcule et compare les coûts. Elle ne paie pas le fournisseur et ne vous facture rien.
 
 ## Consulter les coûts
 
-Dans la console, ouvrez **Utilisation**. L’onglet **Répartition** affiche le coût total, le nombre de jetons et le nombre de requêtes sur une période, ainsi que la part de chaque groupe. L’onglet **Données d’utilisation** affiche une ligne par requête. Les heures sont indiquées dans votre fuseau horaire local.
+Dans la console, ouvrez **Utilisation**. L’onglet **Répartition** affiche le coût total, le nombre de jetons et le nombre de requêtes pour une période donnée, ainsi que la part de chaque groupe. L’onglet **Relevés d’utilisation** affiche une ligne par requête. Les heures sont indiquées dans votre fuseau horaire local.
 
-Avec la CLI, `usage.get` renvoie les totaux et `usage.list` renvoie les enregistrements :
+Avec la CLI, `usage.get` renvoie les totaux et `usage.list` renvoie les relevés :
 
 ```bash
 printf '%s\n' '{
@@ -23,33 +23,33 @@ La borne `From` est incluse et la borne `To` est exclue. Vous devez disposer de 
 
 ### Regrouper et filtrer {#group}
 
-`GroupBy` accepte les valeurs `workspace`, `user`, `team`, `customer`, `key`, `providerkey`, `model`, `alias`, `provider`, `account`, `run` et `tag:<name>`. Par exemple, `tag:project` regroupe les enregistrements selon l’étiquette `project` de [l’en-tête `X-Delino-Gateway-Tags`](/fr/guide/gateway/applications#labels). Les enregistrements sans valeur se trouvent dans le groupe dont le nom est vide. La console les affiche sous le nom `unknown`.
+`GroupBy` accepte les valeurs `workspace`, `user`, `team`, `customer`, `key`, `providerkey`, `model`, `alias`, `provider`, `account`, `run` et `tag:<name>`. Par exemple, `tag:project` regroupe les relevés selon l’étiquette `project` de l’[en-tête `X-Delino-Gateway-Tags`](/fr/guide/gateway/applications#labels). Les relevés sans valeur sont placés dans le groupe dont le nom est vide. La console les affiche sous le nom `unknown`.
 
-Les filtres suivants fonctionnent avec les deux actions : `Provider`, `Account`, `ProviderKey`, `Key`, `Customer`, `Model`, `Alias`, `Run`, `Team`, `User` et `Tags`. `Tags` est un objet et un enregistrement doit contenir toutes ses valeurs.
+Les filtres suivants fonctionnent avec les deux actions : `Provider`, `Account`, `ProviderKey`, `Key`, `Customer`, `Model`, `Alias`, `Run`, `Team`, `User` et `Tags`. `Tags` est un objet et un relevé doit contenir toutes ses valeurs.
 
 ## Calcul du coût {#basis}
 
-La passerelle utilise le tarif en vigueur au moment de l’exécution de la requête. Une modification ultérieure du tarif ne change pas les anciens enregistrements. Le champ `Basis` d’un enregistrement indique la source du montant :
+La passerelle utilise le tarif en vigueur au moment de l’exécution de la requête. Une modification ultérieure du tarif ne change pas les anciens relevés. Le champ `Basis` d’un relevé indique l’origine du montant :
 
-| Base        | Signification                                                                                                                   |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `measured`  | Nombre de jetons communiqué par le fournisseur, multiplié par le tarif de la route.                                             |
-| `provider`  | Le fournisseur a communiqué le coût, comme le fait OpenRouter, ou une personne a régularisé la requête.                         |
-| `estimated` | Le fournisseur n’a pas communiqué le nombre de jetons. La passerelle a utilisé sa propre estimation effectuée avant la requête. |
-| `free`      | La route est gratuite.                                                                                                          |
-| `unknown`   | Il manque un tarif ou une quantité. `Unpriced` indique le nombre de ces requêtes et leur coût est exclu du total.               |
+| Basis       | Signification                                                                                                               |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `measured`  | Nombre de jetons communiqué par le fournisseur, multiplié par le tarif de la route.                                         |
+| `provider`  | Le fournisseur a communiqué le coût, comme le fait OpenRouter, ou une personne a régularisé la requête.                     |
+| `estimated` | Le fournisseur n’a pas communiqué le nombre de jetons. La passerelle a utilisé sa propre estimation préalable à la requête. |
+| `free`      | La route est gratuite.                                                                                                      |
+| `unknown`   | Le tarif ou une quantité manque. `Unpriced` comptabilise ces requêtes et leur coût n’est pas inclus dans le total.          |
 
-L’estimation repose sur 4 octets par jeton d’entrée et un maximum de 256 jetons de sortie. Elle peut donc être très inférieure au coût réel d’une réponse longue. Les flux compatibles avec OpenAI ne communiquent le nombre de jetons que si la requête le demande. Envoyez ce champ dans chaque requête de chat en streaming :
+L’estimation repose sur 4 octets par jeton d’entrée et un maximum de 256 jetons de sortie. Elle peut donc être largement inférieure au coût réel d’une réponse longue. Les flux compatibles avec OpenAI ne communiquent le nombre de jetons que si la requête le demande. Envoyez ce champ dans chaque requête de chat en streaming :
 
 ```json
 { "stream": true, "stream_options": { "include_usage": true } }
 ```
 
-Les nombres de jetons d’entrée et de sortie incluent les jetons mis en cache et les jetons de raisonnement. Si une route ne définit pas `CachedUSD` ou `ReasoningUSD`, la passerelle applique le tarif normal aux jetons correspondants.
+Les décomptes des jetons d’entrée et de sortie incluent les jetons mis en cache et les jetons de raisonnement. Si une route ne définit pas de tarif `CachedUSD`, `CacheWriteUSD` ou `ReasoningUSD`, la passerelle leur applique le tarif normal.
 
 ## Régulariser une requête au coût incertain {#settle}
 
-Une requête reste à régulariser si la passerelle ne connaît pas son coût définitif. Cela peut être dû à une interruption de connexion, à l’expiration d’un délai après l’envoi de la requête, à l’annulation d’un flux, au blocage d’une réponse ou à l’arrêt d’un processus de la passerelle. Son statut est `uncertain` et la requête conserve sa réservation dans tous les budgets.
+Une requête reste à régulariser si la passerelle ne connaît pas son coût définitif. Cela peut être dû à une interruption de la connexion, à l’expiration du délai après l’envoi de la requête, à l’annulation d’un flux, au blocage d’une réponse ou à l’arrêt d’un processus de la passerelle. L’état de la requête est `uncertain` et le montant réservé reste bloqué dans tous les budgets.
 
 1. Dans la console, ouvrez **Requêtes** et sélectionnez le filtre **À régulariser**. Avec la CLI :
 
@@ -58,22 +58,22 @@ Une requête reste à régulariser si la passerelle ne connaît pas son coût d�
      jq '.[] | select(.Unsettled) | {ID, At, Provider, Model, Estimated}'
    ```
 
-2. Recherchez la requête dans les données d’utilisation du fournisseur. Ne supposez pas qu’une requête interrompue n’a rien coûté.
-3. Dans **Utilisation**, sélectionnez **Régulariser une requête**. Saisissez l’ID de la requête et le montant facturé vérifié en USD. Avec la CLI, `ChargeUSD` est une chaîne représentant un nombre décimal, et `Input` et `Output` sont des nombres de jetons facultatifs :
+2. Recherchez la requête dans les relevés d’utilisation du fournisseur. Ne supposez pas qu’une requête interrompue n’a rien coûté.
+3. Dans **Utilisation**, sélectionnez **Régulariser une requête**. Saisissez l’identifiant de la requête et le montant facturé vérifié en USD. Avec la CLI, `ChargeUSD` est une chaîne de caractères représentant un nombre décimal, et `Input` et `Output` sont des nombres de jetons facultatifs :
 
    ```bash
    printf '%s\n' '{"ID":"<request-id>","ChargeUSD":"0.0042","Input":1200,"Output":300}' |
      delino-gateway rpc usage.reconcile --input -
    ```
 
-Le statut passe à `reconciled`. Le coût est imputé à la période budgétaire au cours de laquelle la requête a démarré. Saisissez `0` uniquement si le fournisseur confirme qu’il n’a rien facturé.
+L’état passe à `reconciled`. Le coût est imputé à la période budgétaire au cours de laquelle la requête a commencé. Saisissez `0` uniquement si le fournisseur confirme qu’il n’a rien facturé.
 
 ## Comparer les coûts avec une facture fournisseur {#statements}
 
-Un relevé correspond au montant qu’un fournisseur a facturé à un compte pour une période donnée. La passerelle affiche la différence entre ce montant et celui de ses propres enregistrements.
+Un relevé de facturation correspond au montant qu’un fournisseur a facturé à un compte pour une période donnée. La passerelle affiche l’écart entre ce montant et celui de ses propres relevés.
 
-1. Recherchez le nom du compte : ouvrez l’onglet **Données d’utilisation** ou utilisez `usage.list`. La valeur est au format `<provider>/<account>`. Si la clé du fournisseur ne définit pas de champ `Account`, la deuxième partie correspond au nom de la clé.
-2. Dans l’onglet **Rapprochement des factures**, sélectionnez **Saisir un relevé**. Avec la CLI :
+1. Recherchez le nom du compte : ouvrez l’onglet **Relevés d’utilisation** ou utilisez `usage.list`. La valeur est au format `<provider>/<account>`. Si la clé du fournisseur ne définit pas de champ `Account`, la deuxième partie correspond au nom de la clé.
+2. Dans l’onglet **Rapprochement de facturation**, sélectionnez **Saisir un relevé**. Avec la CLI :
 
    ```bash
    printf '%s\n' '{
@@ -89,11 +89,11 @@ Un relevé correspond au montant qu’un fournisseur a facturé à un compte pou
 
 3. Pour revoir la comparaison, sélectionnez **Comparer le relevé** ou utilisez `billing.get` avec le même compte, le même fournisseur, la même période et la même devise.
 
-`DeltaMicroUSD` correspond au montant du relevé moins celui de la passerelle. Si la différence est positive, recherchez les requêtes qui ne sont pas passées par la passerelle, les requêtes sans tarif et les tarifs incorrects. La seule devise acceptée est `USD`.
+`DeltaMicroUSD` correspond au montant du relevé de facturation moins le montant calculé par la passerelle. Si l’écart est positif, recherchez les requêtes qui ne sont pas passées par la passerelle, les requêtes sans tarif et les tarifs incorrects. La seule devise acceptée est `USD`.
 
 ### Importer les coûts OpenAI chaque jour {#openai-billing}
 
-La passerelle peut récupérer les coûts quotidiens d’un projet OpenAI et les enregistrer sous forme de relevés. L’opérateur définit `OPENAI_BILLING` sur chaque processus de la passerelle :
+La passerelle peut récupérer les coûts quotidiens d’un projet OpenAI et les enregistrer sous forme de relevés de facturation. L’opérateur définit `OPENAI_BILLING` sur chaque processus de la passerelle :
 
 ```json
 [
@@ -111,22 +111,22 @@ La passerelle peut récupérer les coûts quotidiens d’un projet OpenAI et les
 
 | Champ             | Valeur                                                                                                                 |
 | ----------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `Provider`        | Un fournisseur de l’espace de travail dont l’URL de base est `https://api.openai.com`.                                 |
-| `Account`         | La valeur du champ `Account` de la clé du fournisseur ou le nom de la clé.                                             |
-| `Project`         | L’ID du projet OpenAI. Utilisez un projet réservé à ce compte.                                                         |
+| `Provider`        | Fournisseur de l’espace de travail dont l’URL de base est `https://api.openai.com`.                                    |
+| `Account`         | Valeur du champ `Account` de la clé du fournisseur ou nom de la clé.                                                   |
+| `Project`         | Identifiant du projet OpenAI. Utilisez un projet réservé à ce compte.                                                  |
 | `TokenEnv`        | Nom de la variable d’environnement contenant une clé d’administration OpenAI. Le nom doit commencer par `STORE_`.      |
 | `Days`            | Nombre de jours UTC complets à récupérer, de 1 à 31. `USAGE_TTL` doit être supérieur d’au moins un jour à cette durée. |
-| `IntervalMinutes` | Délai minimal entre deux lectures des données d’une même journée, de 15 à 1 440 minutes.                               |
+| `IntervalMinutes` | Délai minimal entre deux lectures des données d’une même journée, de 15 à 1440 minutes.                                |
 
 Toute personne disposant de l’autorisation `view` dans l’espace de travail peut consulter le coût de l’ensemble du projet.
 
-Pour une période d’un jour UTC, `billing.get` renvoie également `Sync`. `Sync.Failed` vaut `true` tant qu’aucune lecture n’a réussi depuis la dernière tentative. Le dernier relevé valide est alors conservé. Une lecture ultérieure peut remplacer un relevé que vous avez saisi pour le même jour.
+Pour une seule journée UTC, `billing.get` renvoie également `Sync`. `Sync.Failed` vaut `true` tant qu’aucune lecture n’a réussi depuis la dernière tentative. Le dernier relevé valide est alors conservé. Une lecture ultérieure peut remplacer un relevé que vous avez saisi pour la même journée.
 
-## Conservation des données
+## Conservation
 
-La passerelle conserve les données d’utilisation pendant 365 jours et les détails des requêtes pendant 30 jours. Les requêtes à régulariser sont conservées jusqu’à leur régularisation. Les paramètres [`USAGE_TTL` et `REQUEST_TTL`](/fr/guide/gateway/settings) permettent de modifier ces durées.
+La passerelle conserve les relevés d’utilisation pendant 365 jours et les détails des requêtes pendant 30 jours. Les requêtes à régulariser sont conservées jusqu’à leur régularisation. Les paramètres [`USAGE_TTL` et `REQUEST_TTL`](/fr/guide/gateway/settings) permettent de modifier ces durées.
 
 ## Étapes suivantes
 
-- [Politiques et budgets](/fr/guide/gateway/policies) : bloquer les requêtes lorsqu’un budget est atteint.
-- [Requêtes et surveillance](/fr/guide/gateway/monitoring) : envoyer une notification avant l’épuisement d’un budget.
+- [Politiques et budgets](/fr/guide/gateway/policies) explique comment bloquer les requêtes lorsqu’un budget est atteint.
+- [Requêtes et surveillance](/fr/guide/gateway/monitoring) explique comment envoyer une notification avant l’épuisement d’un budget.

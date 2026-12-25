@@ -45,7 +45,7 @@ An estimate uses 4 bytes per input token and a maximum of 256 output tokens, so 
 { "stream": true, "stream_options": { "include_usage": true } }
 ```
 
-Input and output counts include cached and reasoning tokens. If a route has no `CachedUSD` or `ReasoningUSD`, the gateway uses the normal price for them.
+Input and output counts include cached and reasoning tokens. If a route has no `CachedUSD`, `CacheWriteUSD` or `ReasoningUSD`, the gateway uses the normal price for them.
 
 ## Settle an uncertain request {#settle}
 

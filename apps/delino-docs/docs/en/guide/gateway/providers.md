@@ -155,6 +155,15 @@ printf '%s\n' '{
 }' | delino-gateway rpc model.set --input -
 ```
 
+You can also set `CachedUSD`, `CacheWriteUSD` and [`Tiers`](/guide/gateway/routing#price-tiers). A value that you set stays when a later sync reports another value. To return to the value of the provider, name the field in `Clear`:
+
+```bash
+printf '%s\n' '{"Provider":"openai","ID":"<upstream-model>","Clear":["InputUSD"]}' |
+  delino-gateway rpc model.set --input -
+```
+
+`model.list` shows the source of each value in `Fields`, and the provider values that your values replace in `Hidden`. This behavior needs a version after 0.2.1.
+
 ### Model retirement {#retirement}
 
 A model can have a retirement date and a replacement. From that date, the gateway refuses the model with the reason `retired_model`.

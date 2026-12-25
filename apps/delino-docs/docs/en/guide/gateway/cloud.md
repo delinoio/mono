@@ -7,14 +7,25 @@ Gateway Cloud is a hosted preview of Delino Gateway. It has two modes:
 
 You pay the model providers directly. Gateway Cloud adds no fees during the preview, and needs no billing account.
 
-## Before you start
+You need a [Delino account](/guide/accounts-billing/account).
 
-- [Install the archive or the image](/guide/gateway/installation) of `delino-gateway` version 0.2.0 or later. Gateway Cloud has no web console. You use the `delino-gateway cloud` commands.
-- You need a Delino account. You manage it at [Delino Accounts](https://accounts.delino.io).
+## Use the web console {#console}
+
+1. Open the [Gateway Cloud console](https://gateway.delino.io), and sign in with your Delino account. Your private workspace is ready at the first visit.
+2. Add a provider, a provider key and an alias. The pages are the same as in the console of your own installation, without the functions that [Gateway Cloud does not have](#differences).
+3. Issue a virtual key. **Overview** shows the base URL for the SDKs.
+
+The page **Installations** registers and manages the installations for [Hybrid](#hybrid). The console is in English only.
+
+The next sections describe the same tasks with the command.
+
+## Prepare the command {#before-you-start}
+
+- [Install the archive or the image](/guide/gateway/installation) of `delino-gateway` version 0.2.0 or later.
 - Get the sign-in endpoint and the application ID for the preview from the administrator who gave you access. The command has no default for these values.
 - Install `jq`. The examples are for Bash.
 
-## Sign in {#sign-in}
+## Sign in with the command {#sign-in}
 
 1. Set the two values:
 
@@ -26,10 +37,19 @@ You pay the model providers directly. Gateway Cloud adds no fees during the prev
 2. Start the sign-in. The command shows a web address and a code. Open the address, sign in and enter the code.
 
    ```bash
-   export DELINO_GATEWAY_CLOUD_TOKEN="$(delino-gateway cloud login)"
+   delino-gateway cloud login --save
+   delino-gateway cloud whoami
    ```
 
-The command writes the token only to standard output, so the example does not show it. The token is valid for a short time. When a command reports `unauthenticated`, sign in again. When you finish, run `unset DELINO_GATEWAY_CLOUD_TOKEN`.
+The command [saves the login](/guide/gateway/cli#saved-login) and your first workspace for the later `cloud` commands. It renews the access token automatically. To revoke and delete the login, run `delino-gateway cloud logout`.
+
+`--save` needs a version after 0.2.1. To keep the token only in the current terminal, use this command:
+
+```bash
+export DELINO_GATEWAY_CLOUD_TOKEN="$(delino-gateway cloud login)"
+```
+
+This token is valid for a short time. When a command reports `unauthenticated`, sign in again. When you finish, run `unset DELINO_GATEWAY_CLOUD_TOKEN`.
 
 ## Use hosted inference {#hosted}
 
@@ -61,7 +81,7 @@ The command writes the token only to standard output, so the example does not sh
 
 To use a real provider, follow [Providers and keys](/guide/gateway/providers) with `cloud rpc` and `--workspace`. Set [limits](/guide/gateway/policies) before you issue keys. For applications, use the base URL `https://gateway.api.delino.io/v1` for OpenAI SDKs, and `https://gateway.api.delino.io` for the Anthropic and Google SDKs.
 
-The CLI does not use `DELINO_GATEWAY_WORKSPACE`, `DELINO_GATEWAY_TOKEN` or `DELINO_GATEWAY_URL` for `cloud` commands. Always name the workspace with `--workspace`.
+The CLI does not use `DELINO_GATEWAY_WORKSPACE`, `DELINO_GATEWAY_TOKEN` or `DELINO_GATEWAY_URL` for `cloud` commands. Name the workspace with `--workspace`, or use the workspace of the saved login.
 
 ### Differences from your own installation {#differences}
 
@@ -90,6 +110,7 @@ On macOS, use `date -u -v+30d +%Y-%m-%dT%H:%M:%SZ` for the first line.
 
 The file `service.json` contains the token. Move `Token` to the secret manager of the program as `DELINO_GATEWAY_CLOUD_TOKEN`, and delete the file.
 
+- If the program has its own user account on a computer, it can [save the token](/guide/gateway/cli#saved-login) with `delino-gateway cloud login --token --save` instead.
 - `Scope` is the ID of a team or a workspace. `ExpiresAt` is optional, and at most 365 days away.
 - `Permissions` can contain `view`, `use`, `manage` and `manage_keys`.
 - The token works only with `cloud rpc`. It cannot run inference, change Hybrid installations, or create teams, workspaces or other service tokens.

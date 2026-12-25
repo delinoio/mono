@@ -1,24 +1,28 @@
 # コマンドリファレンス
 
-`delino-gateway` は、サーバーと管理ツールを 1 つの実行ファイルにまとめたものです。`init` と `service.create` の `ExpiresAt` オプションには、0.2.1 より後のバージョンが必要です。その他のコマンドはバージョン 0.2.1 で使用できます。
+`delino-gateway` は、サーバーと管理ツールを 1 つの実行ファイルにまとめたものです。`init`、`whoami`、`logout`、オプションの `--save` と `--token`、アクションのフィールド `ExpiresAt`、`CachedUSD`、`CacheWriteUSD`、`Tiers`、`Clear` を使用するには、0.2.1 より新しいバージョンが必要です。その他のコマンドはバージョン 0.2.1 で使用できます。
 
 ## コマンド
 
 | コマンド                                                              | 機能                                                                                              |
 | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | `delino-gateway serve`                                                | サーバーを起動します。[設定](/ja/guide/gateway/settings)を読み込みます。                          |
-| `delino-gateway bootstrap <email>`                                    | 新規インストールのオーナーを一度だけ作成します。データベースに直接接続します。                    |
+| `delino-gateway bootstrap <email>`                                    | 新規インストール時に一度だけ、インストールのオーナーを作成します。データベースに直接接続します。  |
 | `delino-gateway init [<directory>]`                                   | [Docker Compose によるインストール](/ja/guide/gateway/docker-compose)用のファイルを書き出します。 |
 | `delino-gateway login <email>`                                        | サインインし、個人セッションを出力します。                                                        |
+| `delino-gateway whoami`                                               | [保存済みのログイン情報](#saved-login)を確認し、アカウントとワークスペースを表示します。          |
+| `delino-gateway logout`                                               | セッションを終了し、保存済みのログイン情報を削除します。                                          |
 | `delino-gateway rpc <action> [--input <file>]`                        | [管理アクション](#actions)を 1 つ実行します。                                                     |
 | `delino-gateway cloud login`                                          | [Gateway Cloud](/ja/guide/gateway/cloud) にサインインし、アクセストークンを出力します。           |
+| `delino-gateway cloud whoami`                                         | Gateway Cloud の保存済みのログイン情報を確認します。                                              |
+| `delino-gateway cloud logout`                                         | Gateway Cloud の保存済みのログイン情報を失効させ、削除します。                                    |
 | `delino-gateway cloud rpc <action> [--input <file>]`                  | Gateway Cloud で管理アクションを実行します。                                                      |
-| `delino-gateway cloud register <name>`                                | Hybrid 用にインストール環境を登録します。                                                         |
-| `delino-gateway cloud list`                                           | 自分のインストール環境の一覧を表示します。                                                        |
-| `delino-gateway cloud get <id> [<before-unix>]`                       | インストール環境のポリシー、ステータス、使用状況を表示します。                                    |
+| `delino-gateway cloud register <name>`                                | Hybrid 用にインストールを登録します。                                                             |
+| `delino-gateway cloud list`                                           | 自分のインストールの一覧を表示します。                                                            |
+| `delino-gateway cloud get <id> [<before-unix>]`                       | インストールのポリシー、ステータス、使用量を表示します。                                          |
 | `delino-gateway cloud publish <id> <expected-version> --input <file>` | ポリシーを公開します。                                                                            |
-| `delino-gateway cloud rotate <id>`                                    | インストール環境の認証情報を置き換えます。                                                        |
-| `delino-gateway cloud revoke <id>`                                    | 登録を完全に解除します。                                                                          |
+| `delino-gateway cloud rotate <id>`                                    | インストールの認証情報を置き換えます。                                                            |
+| `delino-gateway cloud revoke <id>`                                    | 登録を取り消します。元には戻せません。                                                            |
 | `delino-gateway version`                                              | バージョンを出力します。                                                                          |
 | `delino-gateway help`                                                 | コマンドの一覧を出力します。                                                                      |
 
@@ -28,27 +32,56 @@
 
 | オプション         | デフォルト                                          | 説明                                                                                                                                                    |
 | ------------------ | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--input <file>`   | `{}`                                                | 最大 32 MiB の JSON オブジェクトを 1 つ含むファイル。`-` を指定すると標準入力から読み込みます。`rpc`、`cloud rpc`、`cloud publish` でのみ使用できます。 |
+| `--input <file>`   | `{}`                                                | 最大 32 MiB の JSON オブジェクトを 1 つ含むファイル。`-` を指定すると標準入力から読み取ります。`rpc`、`cloud rpc`、`cloud publish` でのみ使用できます。 |
+| `--save`           | オフ                                                | ログイン情報を保存します。`login` と `cloud login` でのみ使用できます。                                                                                 |
+| `--token`          | オフ                                                | サービスアカウントのトークンを標準入力から読み取ります。`login` と `cloud login` で `--save` と併用する場合にのみ使用できます。                         |
 | `--json`           | オフ                                                | 結果とエラーを JSON 形式で出力します。                                                                                                                  |
 | `--url <url>`      | `DELINO_GATEWAY_URL` または `http://127.0.0.1:8080` | ゲートウェイのアドレス。`cloud` コマンドのデフォルトは `https://gateway.api.delino.io` です。                                                           |
-| `--workspace <id>` | `DELINO_GATEWAY_WORKSPACE`                          | アクションの対象となるワークスペース。`cloud rpc` ではオプションでの指定のみ有効です。                                                                  |
+| `--workspace <id>` | `DELINO_GATEWAY_WORKSPACE`                          | アクションの対象となるワークスペース。`cloud rpc` ではオプションによる指定のみが有効です。                                                              |
 
-アドレスには HTTPS を使用する必要があります。HTTP は `127.0.0.1` などのループバック IP アドレスでのみ使用できます。`localhost` という名前は拒否されます。
+アドレスには HTTPS を使用する必要があります。HTTP は `127.0.0.1` などのループバック IP アドレスでのみ使用できます。`localhost` という名前は使用できません。
 
 ## 環境変数
 
-| 変数                            | 説明                                                                                                |
-| ------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `DELINO_GATEWAY_URL`            | `login` と `rpc` で使用するゲートウェイのアドレス。                                                 |
-| `DELINO_GATEWAY_TOKEN`          | `rpc` で使用する個人セッションまたはサービスアカウントのトークン。                                  |
-| `DELINO_GATEWAY_WORKSPACE`      | `rpc` で使用するワークスペース ID。                                                                 |
-| `DELINO_GATEWAY_PASSWORD`       | `bootstrap` と `login` で使用するパスワード。設定しない場合は、パイプでパスワードを渡してください。 |
-| `DELINO_GATEWAY_CLOUD_TOKEN`    | `cloud` コマンドで使用するアクセストークン。                                                        |
-| `DELINO_GATEWAY_LOGTO_ENDPOINT` | `cloud login` で使用するサインインエンドポイント。                                                  |
-| `DELINO_GATEWAY_LOGTO_APP_ID`   | `cloud login` で使用するアプリケーション ID。                                                       |
-| `NO_COLOR`                      | 任意の値を設定すると、エラーの色付けが無効になります。                                              |
+| 変数                            | 説明                                                                                              |
+| ------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `DELINO_GATEWAY_URL`            | `login` と `rpc` で使用するゲートウェイのアドレス。                                               |
+| `DELINO_GATEWAY_TOKEN`          | `rpc` で使用する個人セッションまたはサービスアカウントのトークン。                                |
+| `DELINO_GATEWAY_WORKSPACE`      | `rpc` で使用するワークスペース ID。                                                               |
+| `DELINO_GATEWAY_PASSWORD`       | `bootstrap` と `login` で使用するパスワード。未設定の場合は、パイプでパスワードを渡してください。 |
+| `DELINO_GATEWAY_CLOUD_TOKEN`    | `cloud` コマンドで使用するアクセストークン。                                                      |
+| `DELINO_GATEWAY_LOGTO_ENDPOINT` | `cloud login` のサインインエンドポイント。                                                        |
+| `DELINO_GATEWAY_LOGTO_APP_ID`   | `cloud login` のアプリケーション ID。                                                             |
+| `DELINO_GATEWAY_LOGIN_STORE`    | `keychain`（デフォルト）または `file`。[ログイン情報](#saved-login)の保存先。                     |
+| `NO_COLOR`                      | 任意の値を設定すると、エラーの色表示が無効になります。                                            |
 
-コマンドがターミナルでパスワードの入力を求めることはなく、セッションをファイルに保存することもありません。
+コマンドがターミナルでパスワードの入力を求めることはありません。ログイン情報を保存するのは `--save` を指定した場合のみです。
+
+## ログイン情報を保存する {#saved-login}
+
+`--save` を指定すると、以降のコマンドでは環境変数を設定しなくても、保存したログイン情報とそのサーバーおよびワークスペースが使用されます。
+
+```bash
+read -rs -p 'Password: ' password
+printf '%s\n' "$password" |
+  delino-gateway login <email> --save --url https://gateway.example.org
+unset password
+delino-gateway whoami
+delino-gateway rpc policy.get
+```
+
+個人セッションは 12 時間後に終了します。AI エージェントやその他のプログラムには、[サービスアカウント](/ja/guide/gateway/access#service-accounts)のトークンを保存してください。コマンドは標準入力からトークンを読み取ります。
+
+```sh
+delino-gateway login --token --save --url https://gateway.example.org < <token-file>
+```
+
+- CLI は、オペレーティングシステムのキーチェーンにログイン情報を保存します。使用可能なキーチェーンがない場合は、設定ディレクトリ（例：`~/.config`）内の `delino-gateway/logins.json` にトークンを暗号化せずに書き込み、その旨を通知します。このファイルを読み取れるのは自分のユーザーのみです。
+- スケジュールされたジョブの実行時など、キーチェーンがロックされているコンピューターでは、サインイン時に `DELINO_GATEWAY_LOGIN_STORE=file` を設定してください。
+- CLI は、トークンの保存時に指定した URL にのみそのトークンを送信します。`DELINO_GATEWAY_TOKEN` は保存済みのログイン情報よりも優先されます。
+- `whoami` はログイン情報を確認し、サーバー、アカウント、ワークスペース、有効期限を表示します。トークンは表示しません。
+- `logout` はサーバー上のセッションを終了し、保存済みのログイン情報を削除します。サービスアカウントのトークンは失効させません。
+- `cloud login`、`cloud whoami`、`cloud logout` は、[Gateway Cloud](/ja/guide/gateway/cloud#sign-in) に対して同じ操作を行います。
 
 ## ターミナルでセッションを保持する {#session}
 
@@ -61,40 +94,40 @@ export DELINO_GATEWAY_WORKSPACE="$(printf '%s\n' "$session" | jq -er '.Workspace
 unset password session
 ```
 
-セッションは 12 時間後に期限切れになります。`login` は最初のワークスペースを選択します。自分のすべてのワークスペースを一覧表示するには、`delino-gateway rpc identity.list` を使用します。プログラムでは、[サービスアカウント](/ja/guide/gateway/access#service-accounts)のトークンを使用してください。
+セッションは 12 時間後に期限切れになります。`login` は最初のワークスペースを選択します。自分のすべてのワークスペースを一覧表示するには、`delino-gateway rpc identity.list` を使用してください。プログラムには[サービスアカウント](/ja/guide/gateway/access#service-accounts)のトークンを使用してください。
 
 ## 出力と終了ステータス
 
 - 結果は標準出力に、エラーは標準エラー出力に書き込まれます。
-- `--json` を指定しない場合、出力の先頭に操作の `Request ID` が表示され、その後に各フィールドが 1 行ずつ表示されます。リストが空の場合は `No results.` と出力されます。
-- 終了ステータスは、成功時は 0、エラー時はすべて 1 です。
+- `--json` を指定しない場合、出力は操作の `Request ID` で始まり、1 行に 1 つのフィールドが表示されます。リストが空の場合は `No results.` と出力されます。
+- 終了ステータスは成功時に 0、すべてのエラーで 1 です。
 - 各呼び出しの制限時間は 2 分です。コマンドが呼び出しを再試行することはありません。
 
 変更中に接続が切れた場合は、変更を再送信する前に現在の状態または[監査ログ](/ja/guide/gateway/access#audit)を確認してください。
 
 ## 管理アクション {#actions}
 
-フィールドは 1 つの JSON オブジェクトとして送信します。フィールド名は大文字で始まります。一覧取得アクションは、ワークスペース内のすべてのエントリを返します。ページネーションはありません。
+フィールドは 1 つの JSON オブジェクトとして送信してください。フィールド名は大文字で始まります。一覧取得アクションは、ワークスペースのすべてのエントリを返します。ページネーションはありません。
 
-**権限**列は、ワークスペースで必要な[権限](/ja/guide/gateway/access#roles)を示します。
+**権限**列には、ワークスペースで必要な[権限](/ja/guide/gateway/access#roles)を示します。
 
 ### プロバイダーとモデル
 
-| アクション          | 権限          | 入力                                                                                          |
-| ------------------- | ------------- | --------------------------------------------------------------------------------------------- |
-| `catalog.search`    | `view`        | `Query`                                                                                       |
-| `provider.list`     | `view`        | なし                                                                                          |
-| `provider.set`      | `manage_keys` | [プロバイダーのフィールド](/ja/guide/gateway/providers#fields)、`CreateOnly`                  |
-| `provider.delete`   | `manage_keys` | `Name`                                                                                        |
-| `credential.list`   | `view`        | なし                                                                                          |
-| `credential.set`    | `manage_keys` | `Name`、`Provider`、`Secret` または `Ref`、および[制限](/ja/guide/gateway/providers#restrict) |
-| `credential.revoke` | `manage_keys` | `Name`                                                                                        |
-| `model.sync`        | `manage_keys` | `Provider`、`Key`                                                                             |
-| `model.list`        | `view`        | `Provider`                                                                                    |
-| `model.status`      | `view`        | `Provider`                                                                                    |
-| `model.set`         | `manage`      | `Provider`、`ID`、`InputUSD`、`OutputUSD`、`Context`、`Features`、`RetiresAt`、`Replacement`  |
-| `model.compare`     | `view`        | `Models`：`Provider` と `ID` を含む 2 ～ 32 個のオブジェクトのリスト                          |
-| `model.retirements` | `view`        | `Days`（0 ～ 3650）、`Provider`                                                               |
+| アクション          | 権限          | 入力                                                                                                                                         |
+| ------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `catalog.search`    | `view`        | `Query`                                                                                                                                      |
+| `provider.list`     | `view`        | なし                                                                                                                                         |
+| `provider.set`      | `manage_keys` | [プロバイダーのフィールド](/ja/guide/gateway/providers#fields)、`CreateOnly`                                                                 |
+| `provider.delete`   | `manage_keys` | `Name`                                                                                                                                       |
+| `credential.list`   | `view`        | なし                                                                                                                                         |
+| `credential.set`    | `manage_keys` | `Name`、`Provider`、`Secret` または `Ref`、および[制限](/ja/guide/gateway/providers#restrict)                                                |
+| `credential.revoke` | `manage_keys` | `Name`                                                                                                                                       |
+| `model.sync`        | `manage_keys` | `Provider`、`Key`                                                                                                                            |
+| `model.list`        | `view`        | `Provider`                                                                                                                                   |
+| `model.status`      | `view`        | `Provider`                                                                                                                                   |
+| `model.set`         | `manage`      | `Provider`、`ID`、`InputUSD`、`OutputUSD`、`CachedUSD`、`CacheWriteUSD`、`Tiers`、`Context`、`Features`、`RetiresAt`、`Replacement`、`Clear` |
+| `model.compare`     | `view`        | `Models`：`Provider` と `ID` を含むオブジェクト 2～32 個のリスト                                                                             |
+| `model.retirements` | `view`        | `Days`（0～3650）、`Provider`                                                                                                                |
 
 ### エイリアス、ポリシー、設定
 
@@ -134,7 +167,7 @@ unset password session
 | `tool.record`             | `use`             | `RunID`、`RequestID`、`CallID`、`Name`、`DurationMS`、`Outcome`、`Rule`               |
 | `run.stop`、`run.confirm` | `manage`          | `RunID`                                                                               |
 
-### リクエスト、使用状況、モニタリング
+### リクエスト、使用量、モニタリング
 
 | アクション                                   | 権限     | 入力                                                                             |
 | -------------------------------------------- | -------- | -------------------------------------------------------------------------------- |
@@ -150,38 +183,38 @@ unset password session
 | `budget.alerts`、`status.get`、`monitor.get` | `view`   | なし                                                                             |
 | `monitor.configure`                          | `manage` | `Rules`、`Publish`                                                               |
 | `monitor.replay`                             | `manage` | `ID`                                                                             |
-| `audit.list`                                 | `manage` | なし。ワークスペースを指定しない場合は、インストール環境のオーナーのみ使用可能。 |
+| `audit.list`                                 | `manage` | なし。ワークスペースを指定しない場合は、インストールのオーナーのみ使用できます。 |
 
 ### アカウントとアクセス
 
-これらのアクションにはワークスペースは不要です。ゲートウェイは、入力で指定された組織またはチームでのユーザーのロールを確認します。
+これらのアクションにはワークスペースは不要です。ゲートウェイは、入力で指定された組織またはチームでのロールを確認します。
 
 | アクション                      | 使用できるユーザー                               | 入力                                                |
 | ------------------------------- | ------------------------------------------------ | --------------------------------------------------- |
 | `login`                         | すべてのユーザー                                 | `Email`、`Password`                                 |
 | `accept`、`reset`               | ワンタイムトークンを持つユーザー                 | `Token`、`Password`                                 |
-| `oidc.login`                    | アカウントを連携済みのユーザー                   | `Token`                                             |
+| `oidc.login`                    | 連携済みのアカウントを持つユーザー               | `Token`                                             |
 | `oidc.link`                     | 自分のアカウント                                 | `Token`                                             |
 | `identity.list`、`session.list` | 自分のアカウント                                 | なし                                                |
 | `session.revoke`                | 自分のアカウント                                 | `ID`                                                |
-| `organization.create`           | インストール環境のオーナー                       | `Name`                                              |
-| `team.create`                   | 組織の `manage` 権限を持つユーザー               | `Name`、`Organization`                              |
-| `workspace.create`              | チームの `manage` 権限を持つユーザー             | `Name`、`Team`                                      |
-| `invite`                        | 対象スコープの `manage_roles` 権限を持つユーザー | `Email`、`Scope`、`Role`                            |
-| `role.bind`                     | 対象スコープの `manage_roles` 権限を持つユーザー | `User`、`Scope`、`Role`                             |
-| `role.remove`                   | 対象スコープの `manage_roles` 権限を持つユーザー | `User`、`Scope`                                     |
-| `team.transfer`                 | 両方のチームの `manage_roles` 権限を持つユーザー | `User`、`Scope`、`Team`、`Role`                     |
-| `service.create`                | 対象スコープの `manage_roles` 権限を持つユーザー | `Name`、`Scope`、`Role`、`Permissions`、`ExpiresAt` |
+| `organization.create`           | インストールのオーナー                           | `Name`                                              |
+| `team.create`                   | 組織で `manage` 権限を持つユーザー               | `Name`、`Organization`                              |
+| `workspace.create`              | チームで `manage` 権限を持つユーザー             | `Name`、`Team`                                      |
+| `invite`                        | 対象スコープで `manage_roles` 権限を持つユーザー | `Email`、`Scope`、`Role`                            |
+| `role.bind`                     | 対象スコープで `manage_roles` 権限を持つユーザー | `User`、`Scope`、`Role`                             |
+| `role.remove`                   | 対象スコープで `manage_roles` 権限を持つユーザー | `User`、`Scope`                                     |
+| `team.transfer`                 | 両方のチームで `manage_roles` 権限を持つユーザー | `User`、`Scope`、`Team`、`Role`                     |
+| `service.create`                | 対象スコープで `manage_roles` 権限を持つユーザー | `Name`、`Scope`、`Role`、`Permissions`、`ExpiresAt` |
 | `service.revoke`                | 作成者または `manage_roles` 権限を持つユーザー   | `ID`                                                |
-| `recover`                       | インストール環境のオーナー                       | `User`                                              |
-| `hybrid.status`                 | インストール環境のオーナー                       | なし                                                |
-| `hybrid.replay`                 | インストール環境のオーナー                       | `ID`                                                |
+| `recover`                       | インストールのオーナー                           | `User`                                              |
+| `hybrid.status`                 | インストールのオーナー                           | なし                                                |
+| `hybrid.replay`                 | インストールのオーナー                           | `ID`                                                |
 
 サービスアカウントは `identity.list` を使用できますが、この表のその他のアクションは使用できません。
 
 ## 管理 API を直接呼び出す {#api}
 
-コンソールと CLI は同じ API を使用します。プログラムからは HTTP と JSON を使って呼び出すことができます。
+コンソールと CLI は同じ API を使用します。プログラムからは HTTP と JSON を使用して呼び出せます。
 
 ```bash
 curl https://gateway.example.org/delino.gateway.v1.ManagementService/Execute \
@@ -191,17 +224,17 @@ curl https://gateway.example.org/delino.gateway.v1.ManagementService/Execute \
   -d '{"action":"request.get","workspace":"<workspace-id>","inputJson":"{\"ID\":\"<request-id>\"}"}'
 ```
 
-- `inputJson` は入力オブジェクトを JSON 文字列にしたものです。メッセージのサイズは最大 16 MiB です。
-- 成功時のレスポンスには `requestId` と `resultJson` が含まれます。`resultJson` を JSON としてデコードしてください。
-- エラー時は、`code` に [Connect](https://connectrpc.com/docs/protocol/#error-codes) のコードが、`message` にゲートウェイのコードが含まれます。`X-Request-ID` ヘッダーにはリクエスト ID が含まれます。
+- `inputJson` は、入力オブジェクトを JSON 文字列として表したものです。メッセージのサイズは最大 16 MiB です。
+- 成功時のレスポンスには `requestId` と `resultJson` が含まれます。`resultJson` は JSON としてデコードしてください。
+- エラーの場合、`code` には [Connect](https://connectrpc.com/docs/protocol/#error-codes) のコードが、`message` にはゲートウェイのコードが含まれます。`X-Request-ID` ヘッダーにはリクエスト ID が含まれます。
 
-| `code`                | `message`                 | 説明                                                                               |
+| `code`                | `message`                 | 意味                                                                               |
 | --------------------- | ------------------------- | ---------------------------------------------------------------------------------- |
-| `invalid_argument`    | `invalid_input`           | 不明なアクションまたはフィールド、あるいは許可されていない値です。                 |
+| `invalid_argument`    | `invalid_input`           | 不明なアクションまたはフィールド、あるいは許可されていない値が指定されています。   |
 | `unauthenticated`     | `authentication_required` | トークンが指定されていないか、正しくないか、期限切れです。                         |
 | `permission_denied`   | `permission_denied`       | ロールでアクションが許可されていないか、オブジェクトが別のスコープに属しています。 |
 | `already_exists`      | `conflict`                | オブジェクトがすでに存在するか、現在の状態では変更できません。                     |
-| `failed_precondition` | `preview_required`        | 確認内容が現在の状態と一致しません。                                               |
+| `failed_precondition` | `preview_required`        | 確認情報が現在の状態と一致しません。                                               |
 | `not_found`           | `resource_unavailable`    | オブジェクトが存在しません。                                                       |
 | `unavailable`         | `provider_unavailable`    | プロバイダーのモデル一覧を読み取れませんでした。                                   |
-| `unavailable`         | `state_unavailable`       | データベースを利用できません。変更は保存された可能性があります。                   |
+| `unavailable`         | `state_unavailable`       | データベースを利用できません。変更が保存された可能性があります。                   |

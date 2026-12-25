@@ -1,6 +1,6 @@
 # Command reference
 
-`delino-gateway` is the server and the management tool in one executable. `init` and the option `ExpiresAt` of `service.create` need a version after 0.2.1. The other commands are in version 0.2.1.
+`delino-gateway` is the server and the management tool in one executable. `init`, `whoami`, `logout`, the options `--save` and `--token`, and the fields `ExpiresAt`, `CachedUSD`, `CacheWriteUSD`, `Tiers` and `Clear` of the actions need a version after 0.2.1. The other commands are in version 0.2.1.
 
 ## Commands
 
@@ -10,8 +10,12 @@
 | `delino-gateway bootstrap <email>`                                    | Creates the owner of a new installation, once. It connects directly to the database. |
 | `delino-gateway init [<directory>]`                                   | Writes a [Docker Compose installation](/guide/gateway/docker-compose).               |
 | `delino-gateway login <email>`                                        | Signs in, and prints a personal session.                                             |
+| `delino-gateway whoami`                                               | Checks the [saved login](#saved-login), and shows its account and workspace.         |
+| `delino-gateway logout`                                               | Ends the session, and deletes the saved login.                                       |
 | `delino-gateway rpc <action> [--input <file>]`                        | Runs one [management action](#actions).                                              |
 | `delino-gateway cloud login`                                          | Signs in to [Gateway Cloud](/guide/gateway/cloud), and prints an access token.       |
+| `delino-gateway cloud whoami`                                         | Checks the saved login of Gateway Cloud.                                             |
+| `delino-gateway cloud logout`                                         | Revokes and deletes the saved login of Gateway Cloud.                                |
 | `delino-gateway cloud rpc <action> [--input <file>]`                  | Runs a management action in Gateway Cloud.                                           |
 | `delino-gateway cloud register <name>`                                | Registers an installation for Hybrid.                                                |
 | `delino-gateway cloud list`                                           | Lists your installations.                                                            |
@@ -29,6 +33,8 @@
 | Option             | Default                                          | Meaning                                                                                                               |
 | ------------------ | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
 | `--input <file>`   | `{}`                                             | File with one JSON object of up to 32 MiB. `-` reads standard input. Only for `rpc`, `cloud rpc` and `cloud publish`. |
+| `--save`           | Off                                              | Saves the login. Only for `login` and `cloud login`.                                                                  |
+| `--token`          | Off                                              | Reads the token of a service account from standard input. Only for `login` and `cloud login`, with `--save`.          |
 | `--json`           | Off                                              | Prints the result, and errors, as JSON.                                                                               |
 | `--url <url>`      | `DELINO_GATEWAY_URL`, or `http://127.0.0.1:8080` | Address of the gateway. For `cloud` commands, the default is `https://gateway.api.delino.io`.                         |
 | `--workspace <id>` | `DELINO_GATEWAY_WORKSPACE`                       | Workspace of the action. For `cloud rpc`, only the option works.                                                      |
@@ -46,9 +52,36 @@ The address must use HTTPS. HTTP works only with a loopback IP address, such as 
 | `DELINO_GATEWAY_CLOUD_TOKEN`    | Access token for the `cloud` commands.                                     |
 | `DELINO_GATEWAY_LOGTO_ENDPOINT` | Sign-in endpoint for `cloud login`.                                        |
 | `DELINO_GATEWAY_LOGTO_APP_ID`   | Application ID for `cloud login`.                                          |
+| `DELINO_GATEWAY_LOGIN_STORE`    | `keychain` (default) or `file`. Place for a [saved login](#saved-login).   |
 | `NO_COLOR`                      | Any value turns off the color of errors.                                   |
 
-The command never asks for a password in the terminal, and never stores a session in a file.
+The command never asks for a password in the terminal. It stores a login only with `--save`.
+
+## Save a login {#saved-login}
+
+With `--save`, later commands use the login, its server and its workspace without environment variables:
+
+```bash
+read -rs -p 'Password: ' password
+printf '%s\n' "$password" |
+  delino-gateway login <email> --save --url https://gateway.example.org
+unset password
+delino-gateway whoami
+delino-gateway rpc policy.get
+```
+
+A personal session ends after 12 hours. For an AI agent or another program, save the token of a [service account](/guide/gateway/access#service-accounts). The command reads the token from standard input:
+
+```sh
+delino-gateway login --token --save --url https://gateway.example.org < <token-file>
+```
+
+- The CLI keeps the login in the keychain of the operating system. Without a usable keychain, it writes the token without encryption to `delino-gateway/logins.json` in your configuration directory, for example `~/.config`, and tells you. Only your user can read the file.
+- On a computer where the keychain is locked, for example for a scheduled job, set `DELINO_GATEWAY_LOGIN_STORE=file` when you sign in.
+- The CLI sends the token only to the URL for which you saved it. `DELINO_GATEWAY_TOKEN` has priority over a saved login.
+- `whoami` checks the login, and shows the server, the account, the workspace and the end date. It never shows a token.
+- `logout` ends the session on the server and deletes the saved login. It does not revoke the token of a service account.
+- `cloud login`, `cloud whoami` and `cloud logout` do the same for [Gateway Cloud](/guide/gateway/cloud#sign-in).
 
 ## Keep a session in the terminal {#session}
 
@@ -80,21 +113,21 @@ The column **Permission** is the necessary [permission](/guide/gateway/access#ro
 
 ### Providers and models
 
-| Action              | Permission    | Input                                                                                        |
-| ------------------- | ------------- | -------------------------------------------------------------------------------------------- |
-| `catalog.search`    | `view`        | `Query`                                                                                      |
-| `provider.list`     | `view`        | None                                                                                         |
-| `provider.set`      | `manage_keys` | [Provider fields](/guide/gateway/providers#fields), `CreateOnly`                             |
-| `provider.delete`   | `manage_keys` | `Name`                                                                                       |
-| `credential.list`   | `view`        | None                                                                                         |
-| `credential.set`    | `manage_keys` | `Name`, `Provider`, `Secret` or `Ref`, and [restrictions](/guide/gateway/providers#restrict) |
-| `credential.revoke` | `manage_keys` | `Name`                                                                                       |
-| `model.sync`        | `manage_keys` | `Provider`, `Key`                                                                            |
-| `model.list`        | `view`        | `Provider`                                                                                   |
-| `model.status`      | `view`        | `Provider`                                                                                   |
-| `model.set`         | `manage`      | `Provider`, `ID`, `InputUSD`, `OutputUSD`, `Context`, `Features`, `RetiresAt`, `Replacement` |
-| `model.compare`     | `view`        | `Models`: list of 2 to 32 objects with `Provider` and `ID`                                   |
-| `model.retirements` | `view`        | `Days` from 0 to 3650, `Provider`                                                            |
+| Action              | Permission    | Input                                                                                                                                        |
+| ------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `catalog.search`    | `view`        | `Query`                                                                                                                                      |
+| `provider.list`     | `view`        | None                                                                                                                                         |
+| `provider.set`      | `manage_keys` | [Provider fields](/guide/gateway/providers#fields), `CreateOnly`                                                                             |
+| `provider.delete`   | `manage_keys` | `Name`                                                                                                                                       |
+| `credential.list`   | `view`        | None                                                                                                                                         |
+| `credential.set`    | `manage_keys` | `Name`, `Provider`, `Secret` or `Ref`, and [restrictions](/guide/gateway/providers#restrict)                                                 |
+| `credential.revoke` | `manage_keys` | `Name`                                                                                                                                       |
+| `model.sync`        | `manage_keys` | `Provider`, `Key`                                                                                                                            |
+| `model.list`        | `view`        | `Provider`                                                                                                                                   |
+| `model.status`      | `view`        | `Provider`                                                                                                                                   |
+| `model.set`         | `manage`      | `Provider`, `ID`, `InputUSD`, `OutputUSD`, `CachedUSD`, `CacheWriteUSD`, `Tiers`, `Context`, `Features`, `RetiresAt`, `Replacement`, `Clear` |
+| `model.compare`     | `view`        | `Models`: list of 2 to 32 objects with `Provider` and `ID`                                                                                   |
+| `model.retirements` | `view`        | `Days` from 0 to 3650, `Provider`                                                                                                            |
 
 ### Aliases, policies and configuration
 

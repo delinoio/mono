@@ -1,54 +1,87 @@
 # Referencia de comandos
 
-`delino-gateway` reúne el servidor y la herramienta de administración en un solo ejecutable. `init` y la opción `ExpiresAt` de `service.create` requieren una versión posterior a la 0.2.1. Los demás comandos están disponibles en la versión 0.2.1.
+`delino-gateway` reúne el servidor y la herramienta de administración en un solo ejecutable. `init`, `whoami`, `logout`, las opciones `--save` y `--token`, y los campos `ExpiresAt`, `CachedUSD`, `CacheWriteUSD`, `Tiers` y `Clear` de las acciones requieren una versión posterior a la 0.2.1. Los demás comandos están disponibles en la versión 0.2.1.
 
 ## Comandos
 
-| Comando                                                               | Función                                                                                                |
-| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `delino-gateway serve`                                                | Inicia el servidor. Lee la [configuración](/es/guide/gateway/settings).                                |
-| `delino-gateway bootstrap <email>`                                    | Crea el propietario de una instalación nueva una sola vez. Se conecta directamente a la base de datos. |
-| `delino-gateway init [<directory>]`                                   | Genera una [instalación con Docker Compose](/es/guide/gateway/docker-compose).                         |
-| `delino-gateway login <email>`                                        | Inicia sesión e imprime los datos de una sesión personal.                                              |
-| `delino-gateway rpc <action> [--input <file>]`                        | Ejecuta una [acción de administración](#actions).                                                      |
-| `delino-gateway cloud login`                                          | Inicia sesión en [Gateway Cloud](/es/guide/gateway/cloud) e imprime un token de acceso.                |
-| `delino-gateway cloud rpc <action> [--input <file>]`                  | Ejecuta una acción de administración en Gateway Cloud.                                                 |
-| `delino-gateway cloud register <name>`                                | Registra una instalación para Hybrid.                                                                  |
-| `delino-gateway cloud list`                                           | Muestra tus instalaciones.                                                                             |
-| `delino-gateway cloud get <id> [<before-unix>]`                       | Muestra la política, el estado y el uso de una instalación.                                            |
-| `delino-gateway cloud publish <id> <expected-version> --input <file>` | Publica una política.                                                                                  |
-| `delino-gateway cloud rotate <id>`                                    | Sustituye las credenciales de una instalación.                                                         |
-| `delino-gateway cloud revoke <id>`                                    | Cancela un registro de forma permanente.                                                               |
-| `delino-gateway version`                                              | Imprime la versión.                                                                                    |
-| `delino-gateway help`                                                 | Imprime la lista de comandos.                                                                          |
+| Comando                                                               | Función                                                                                                 |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `delino-gateway serve`                                                | Inicia el servidor. Lee la [configuración](/es/guide/gateway/settings).                                 |
+| `delino-gateway bootstrap <email>`                                    | Crea el propietario de una instalación nueva, una sola vez. Se conecta directamente a la base de datos. |
+| `delino-gateway init [<directory>]`                                   | Escribe los archivos de una [instalación con Docker Compose](/es/guide/gateway/docker-compose).         |
+| `delino-gateway login <email>`                                        | Inicia sesión y muestra una sesión personal.                                                            |
+| `delino-gateway whoami`                                               | Comprueba el [inicio de sesión guardado](#saved-login) y muestra su cuenta y espacio de trabajo.        |
+| `delino-gateway logout`                                               | Cierra la sesión y elimina el inicio de sesión guardado.                                                |
+| `delino-gateway rpc <action> [--input <file>]`                        | Ejecuta una [acción de administración](#actions).                                                       |
+| `delino-gateway cloud login`                                          | Inicia sesión en [Gateway Cloud](/es/guide/gateway/cloud) y muestra un token de acceso.                 |
+| `delino-gateway cloud whoami`                                         | Comprueba el inicio de sesión guardado de Gateway Cloud.                                                |
+| `delino-gateway cloud logout`                                         | Revoca y elimina el inicio de sesión guardado de Gateway Cloud.                                         |
+| `delino-gateway cloud rpc <action> [--input <file>]`                  | Ejecuta una acción de administración en Gateway Cloud.                                                  |
+| `delino-gateway cloud register <name>`                                | Registra una instalación para Hybrid.                                                                   |
+| `delino-gateway cloud list`                                           | Muestra la lista de tus instalaciones.                                                                  |
+| `delino-gateway cloud get <id> [<before-unix>]`                       | Muestra la política, el estado y el uso de una instalación.                                             |
+| `delino-gateway cloud publish <id> <expected-version> --input <file>` | Publica una política.                                                                                   |
+| `delino-gateway cloud rotate <id>`                                    | Sustituye las credenciales de una instalación.                                                          |
+| `delino-gateway cloud revoke <id>`                                    | Cancela un registro de forma permanente.                                                                |
+| `delino-gateway version`                                              | Muestra la versión.                                                                                     |
+| `delino-gateway help`                                                 | Muestra la lista de comandos.                                                                           |
 
-Si se especifican después de un comando, `-h`, `--help` y `--version` solo imprimen la ayuda o la versión. El comando no se ejecuta.
+Después de un comando, `-h`, `--help` y `--version` solo muestran la ayuda o la versión. El comando no se ejecuta.
 
 ## Opciones
 
 | Opción             | Valor predeterminado                           | Significado                                                                                                                    |
 | ------------------ | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
 | `--input <file>`   | `{}`                                           | Archivo con un único objeto JSON de hasta 32 MiB. `-` lee la entrada estándar. Solo para `rpc`, `cloud rpc` y `cloud publish`. |
-| `--json`           | Desactivada                                    | Imprime el resultado y los errores en formato JSON.                                                                            |
+| `--save`           | Desactivada                                    | Guarda el inicio de sesión. Solo para `login` y `cloud login`.                                                                 |
+| `--token`          | Desactivada                                    | Lee el token de una cuenta de servicio desde la entrada estándar. Solo para `login` y `cloud login`, con `--save`.             |
+| `--json`           | Desactivada                                    | Muestra el resultado y los errores en formato JSON.                                                                            |
 | `--url <url>`      | `DELINO_GATEWAY_URL` o `http://127.0.0.1:8080` | Dirección de la puerta de enlace. Para los comandos `cloud`, el valor predeterminado es `https://gateway.api.delino.io`.       |
 | `--workspace <id>` | `DELINO_GATEWAY_WORKSPACE`                     | Espacio de trabajo de la acción. Para `cloud rpc`, solo funciona la opción.                                                    |
 
-La dirección debe usar HTTPS. HTTP solo funciona con una dirección IP de bucle local, como `127.0.0.1`. No se admite el nombre `localhost`.
+La dirección debe usar HTTPS. HTTP solo funciona con una dirección IP de bucle local, como `127.0.0.1`. No se acepta el nombre `localhost`.
 
 ## Variables de entorno
 
-| Variable                        | Significado                                                                                      |
-| ------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `DELINO_GATEWAY_URL`            | Dirección de la puerta de enlace para `login` y `rpc`.                                           |
-| `DELINO_GATEWAY_TOKEN`          | Token de una sesión personal o de una cuenta de servicio para `rpc`.                             |
-| `DELINO_GATEWAY_WORKSPACE`      | ID del espacio de trabajo para `rpc`.                                                            |
-| `DELINO_GATEWAY_PASSWORD`       | Contraseña para `bootstrap` y `login`. Si no se define, pasa la contraseña mediante una tubería. |
-| `DELINO_GATEWAY_CLOUD_TOKEN`    | Token de acceso para los comandos `cloud`.                                                       |
-| `DELINO_GATEWAY_LOGTO_ENDPOINT` | Punto de conexión de inicio de sesión para `cloud login`.                                        |
-| `DELINO_GATEWAY_LOGTO_APP_ID`   | ID de aplicación para `cloud login`.                                                             |
-| `NO_COLOR`                      | Cualquier valor desactiva el color de los errores.                                               |
+| Variable                        | Significado                                                                                          |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `DELINO_GATEWAY_URL`            | Dirección de la puerta de enlace para `login` y `rpc`.                                               |
+| `DELINO_GATEWAY_TOKEN`          | Token de una sesión personal o de una cuenta de servicio para `rpc`.                                 |
+| `DELINO_GATEWAY_WORKSPACE`      | ID del espacio de trabajo para `rpc`.                                                                |
+| `DELINO_GATEWAY_PASSWORD`       | Contraseña para `bootstrap` y `login`. Si no está definida, pasa la contraseña mediante una tubería. |
+| `DELINO_GATEWAY_CLOUD_TOKEN`    | Token de acceso para los comandos `cloud`.                                                           |
+| `DELINO_GATEWAY_LOGTO_ENDPOINT` | Punto de conexión de inicio de sesión para `cloud login`.                                            |
+| `DELINO_GATEWAY_LOGTO_APP_ID`   | ID de la aplicación para `cloud login`.                                                              |
+| `DELINO_GATEWAY_LOGIN_STORE`    | `keychain` (predeterminado) o `file`. Ubicación del [inicio de sesión guardado](#saved-login).       |
+| `NO_COLOR`                      | Cualquier valor desactiva el color de los errores.                                                   |
 
-El comando nunca solicita una contraseña en la terminal ni guarda una sesión en un archivo.
+El comando nunca solicita una contraseña en la terminal. Solo guarda el inicio de sesión con `--save`.
+
+## Guardar un inicio de sesión {#saved-login}
+
+Con `--save`, los comandos posteriores usan el inicio de sesión, su servidor y su espacio de trabajo sin necesidad de variables de entorno:
+
+```bash
+read -rs -p 'Password: ' password
+printf '%s\n' "$password" |
+  delino-gateway login <email> --save --url https://gateway.example.org
+unset password
+delino-gateway whoami
+delino-gateway rpc policy.get
+```
+
+Una sesión personal caduca al cabo de 12 horas. Para un agente de IA u otro programa, guarda el token de una [cuenta de servicio](/es/guide/gateway/access#service-accounts). El comando lee el token desde la entrada estándar:
+
+```sh
+delino-gateway login --token --save --url https://gateway.example.org < <token-file>
+```
+
+- La CLI guarda el inicio de sesión en el llavero del sistema operativo. Si no hay un llavero disponible, escribe el token sin cifrar en `delino-gateway/logins.json` dentro de tu directorio de configuración, por ejemplo `~/.config`, y te avisa. Solo tu usuario puede leer el archivo.
+- En un equipo donde el llavero esté bloqueado, por ejemplo al ejecutar una tarea programada, establece `DELINO_GATEWAY_LOGIN_STORE=file` al iniciar sesión.
+- La CLI envía el token solo a la URL para la que lo guardaste. `DELINO_GATEWAY_TOKEN` tiene prioridad sobre un inicio de sesión guardado.
+- `whoami` comprueba el inicio de sesión y muestra el servidor, la cuenta, el espacio de trabajo y la fecha de caducidad. Nunca muestra un token.
+- `logout` cierra la sesión en el servidor y elimina el inicio de sesión guardado. No revoca el token de una cuenta de servicio.
+- `cloud login`, `cloud whoami` y `cloud logout` hacen lo mismo para [Gateway Cloud](/es/guide/gateway/cloud#sign-in).
 
 ## Mantener una sesión en la terminal {#session}
 
@@ -63,58 +96,58 @@ unset password session
 
 La sesión caduca al cabo de 12 horas. `login` selecciona tu primer espacio de trabajo. Para ver todos tus espacios de trabajo, usa `delino-gateway rpc identity.list`. Para los programas, usa el token de una [cuenta de servicio](/es/guide/gateway/access#service-accounts).
 
-## Salida y código de salida
+## Salida y estado de salida
 
 - Los resultados se envían a la salida estándar y los errores a la salida de error estándar.
-- Sin `--json`, la salida comienza con el `Request ID` de la operación y muestra un campo por línea. Si la lista está vacía, se imprime `No results.`
-- El código de salida es 0 si la operación se completa correctamente y 1 para cualquier error.
+- Sin `--json`, la salida comienza con el `Request ID` de la operación y muestra un campo por línea. Si la lista está vacía, se muestra `No results.`
+- El estado de salida es 0 si la operación se completa correctamente y 1 para cualquier error.
 - Cada llamada tiene un límite de tiempo de dos minutos. El comando nunca repite una llamada.
 
 Si se interrumpe la conexión durante un cambio, consulta el estado actual o el [registro de auditoría](/es/guide/gateway/access#audit) antes de volver a enviar el cambio.
 
 ## Acciones de administración {#actions}
 
-Envía los campos en un único objeto JSON. Los nombres de los campos empiezan por mayúscula. Las acciones de listado devuelven todas las entradas del espacio de trabajo. No hay paginación.
+Envía los campos en un único objeto JSON. Los nombres de los campos empiezan con mayúscula. Las acciones de listado devuelven todas las entradas del espacio de trabajo. No hay paginación.
 
 La columna **Permiso** indica el [permiso](/es/guide/gateway/access#roles) necesario en el espacio de trabajo.
 
 ### Proveedores y modelos
 
-| Acción              | Permiso       | Entrada                                                                                      |
-| ------------------- | ------------- | -------------------------------------------------------------------------------------------- |
-| `catalog.search`    | `view`        | `Query`                                                                                      |
-| `provider.list`     | `view`        | Ninguna                                                                                      |
-| `provider.set`      | `manage_keys` | [Campos del proveedor](/es/guide/gateway/providers#fields), `CreateOnly`                     |
-| `provider.delete`   | `manage_keys` | `Name`                                                                                       |
-| `credential.list`   | `view`        | Ninguna                                                                                      |
-| `credential.set`    | `manage_keys` | `Name`, `Provider`, `Secret` o `Ref` y [restricciones](/es/guide/gateway/providers#restrict) |
-| `credential.revoke` | `manage_keys` | `Name`                                                                                       |
-| `model.sync`        | `manage_keys` | `Provider`, `Key`                                                                            |
-| `model.list`        | `view`        | `Provider`                                                                                   |
-| `model.status`      | `view`        | `Provider`                                                                                   |
-| `model.set`         | `manage`      | `Provider`, `ID`, `InputUSD`, `OutputUSD`, `Context`, `Features`, `RetiresAt`, `Replacement` |
-| `model.compare`     | `view`        | `Models`: lista de 2 a 32 objetos con `Provider` e `ID`                                      |
-| `model.retirements` | `view`        | `Days` de 0 a 3650, `Provider`                                                               |
+| Acción              | Permiso       | Entrada                                                                                                                                      |
+| ------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `catalog.search`    | `view`        | `Query`                                                                                                                                      |
+| `provider.list`     | `view`        | Ninguna                                                                                                                                      |
+| `provider.set`      | `manage_keys` | [Campos del proveedor](/es/guide/gateway/providers#fields), `CreateOnly`                                                                     |
+| `provider.delete`   | `manage_keys` | `Name`                                                                                                                                       |
+| `credential.list`   | `view`        | Ninguna                                                                                                                                      |
+| `credential.set`    | `manage_keys` | `Name`, `Provider`, `Secret` o `Ref`, y [restricciones](/es/guide/gateway/providers#restrict)                                                |
+| `credential.revoke` | `manage_keys` | `Name`                                                                                                                                       |
+| `model.sync`        | `manage_keys` | `Provider`, `Key`                                                                                                                            |
+| `model.list`        | `view`        | `Provider`                                                                                                                                   |
+| `model.status`      | `view`        | `Provider`                                                                                                                                   |
+| `model.set`         | `manage`      | `Provider`, `ID`, `InputUSD`, `OutputUSD`, `CachedUSD`, `CacheWriteUSD`, `Tiers`, `Context`, `Features`, `RetiresAt`, `Replacement`, `Clear` |
+| `model.compare`     | `view`        | `Models`: lista de 2 a 32 objetos con `Provider` e `ID`                                                                                      |
+| `model.retirements` | `view`        | `Days` de 0 a 3650, `Provider`                                                                                                               |
 
 ### Alias, políticas y configuración
 
-| Acción                 | Permiso                  | Entrada                                                                                                                |
-| ---------------------- | ------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| `alias.list`           | `view`                   | Ninguna                                                                                                                |
-| `alias.set`            | `manage`                 | `Name`, `Routes`, `Rules`, `Strategy`, `LocalOnly`                                                                     |
-| `alias.delete`         | `manage`                 | `Name`                                                                                                                 |
-| `simulate`, `estimate` | `use`                    | `Key`, `Model`, `Text` o `Body`, además de `Path`, `MaxTokens`, `IP`, `Task`, `Session`, `Run`, `Customer`, `Priority` |
-| `policy.get`           | `view`                   | `Key`, `Customer`                                                                                                      |
-| `policy.set`           | `manage`                 | `Key` o `Customer`, `Access`, `Limits`, `Guard`, `Priorities`, `TrustedCustomer`                                       |
-| `config.get`           | `view`                   | Ninguna                                                                                                                |
-| `config.preview`       | `manage`                 | `YAML`                                                                                                                 |
-| `config.apply`         | `manage` y `manage_keys` | `YAML`, `Confirmation`                                                                                                 |
-| `config.history`       | `view`                   | Ninguna                                                                                                                |
-| `config.rollback`      | `manage` y `manage_keys` | `Version`, `Confirmation`                                                                                              |
-| `config.import`        | `manage`                 | `YAML`                                                                                                                 |
-| `cache.invalidate`     | `manage`                 | Ninguna                                                                                                                |
-| `backup.create`        | `manage_keys`            | `Password`                                                                                                             |
-| `backup.restore`       | `manage` y `manage_keys` | `Password`, `Archive`, `Confirmation`, `SourceWorkspace`, `GrantMappings`                                              |
+| Acción                 | Permiso                  | Entrada                                                                                                        |
+| ---------------------- | ------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| `alias.list`           | `view`                   | Ninguna                                                                                                        |
+| `alias.set`            | `manage`                 | `Name`, `Routes`, `Rules`, `Strategy`, `LocalOnly`                                                             |
+| `alias.delete`         | `manage`                 | `Name`                                                                                                         |
+| `simulate`, `estimate` | `use`                    | `Key`, `Model`, `Text` o `Body`, y `Path`, `MaxTokens`, `IP`, `Task`, `Session`, `Run`, `Customer`, `Priority` |
+| `policy.get`           | `view`                   | `Key`, `Customer`                                                                                              |
+| `policy.set`           | `manage`                 | `Key` o `Customer`, `Access`, `Limits`, `Guard`, `Priorities`, `TrustedCustomer`                               |
+| `config.get`           | `view`                   | Ninguna                                                                                                        |
+| `config.preview`       | `manage`                 | `YAML`                                                                                                         |
+| `config.apply`         | `manage` y `manage_keys` | `YAML`, `Confirmation`                                                                                         |
+| `config.history`       | `view`                   | Ninguna                                                                                                        |
+| `config.rollback`      | `manage` y `manage_keys` | `Version`, `Confirmation`                                                                                      |
+| `config.import`        | `manage`                 | `YAML`                                                                                                         |
+| `cache.invalidate`     | `manage`                 | Ninguna                                                                                                        |
+| `backup.create`        | `manage_keys`            | `Password`                                                                                                     |
+| `backup.restore`       | `manage` y `manage_keys` | `Password`, `Archive`, `Confirmation`, `SourceWorkspace`, `GrantMappings`                                      |
 
 ### Claves virtuales y ejecuciones
 
@@ -136,46 +169,46 @@ La columna **Permiso** indica el [permiso](/es/guide/gateway/access#roles) neces
 
 ### Solicitudes, uso y supervisión
 
-| Acción                                       | Permiso  | Entrada                                                                                      |
-| -------------------------------------------- | -------- | -------------------------------------------------------------------------------------------- |
-| `request.list`                               | `view`   | Ninguna                                                                                      |
-| `request.get`                                | `view`   | `ID`                                                                                         |
-| `playground`                                 | `use`    | `Token`, `Models`, `Text`, `Confirm`                                                         |
-| `shadow.compare`                             | `view`   | `From`, `To`                                                                                 |
-| `video.cancel`                               | `manage` | `ID`, `Key`, `RunID`                                                                         |
-| `usage.get`, `usage.list`                    | `view`   | `From`, `To`, `GroupBy` y [filtros](/es/guide/gateway/usage#group)                           |
-| `usage.reconcile`                            | `manage` | `ID`, `ChargeUSD`, `Input`, `Output`                                                         |
-| `billing.get`                                | `view`   | `Account`, `Provider`, `From`, `To`, `Currency`                                              |
-| `billing.set`                                | `manage` | Los campos de `billing.get` y `MicroUSD`                                                     |
-| `budget.alerts`, `status.get`, `monitor.get` | `view`   | Ninguna                                                                                      |
-| `monitor.configure`                          | `manage` | `Rules`, `Publish`                                                                           |
-| `monitor.replay`                             | `manage` | `ID`                                                                                         |
-| `audit.list`                                 | `manage` | Ninguna. Sin espacio de trabajo, solo está disponible para el propietario de la instalación. |
+| Acción                                       | Permiso  | Entrada                                                                      |
+| -------------------------------------------- | -------- | ---------------------------------------------------------------------------- |
+| `request.list`                               | `view`   | Ninguna                                                                      |
+| `request.get`                                | `view`   | `ID`                                                                         |
+| `playground`                                 | `use`    | `Token`, `Models`, `Text`, `Confirm`                                         |
+| `shadow.compare`                             | `view`   | `From`, `To`                                                                 |
+| `video.cancel`                               | `manage` | `ID`, `Key`, `RunID`                                                         |
+| `usage.get`, `usage.list`                    | `view`   | `From`, `To`, `GroupBy` y [filtros](/es/guide/gateway/usage#group)           |
+| `usage.reconcile`                            | `manage` | `ID`, `ChargeUSD`, `Input`, `Output`                                         |
+| `billing.get`                                | `view`   | `Account`, `Provider`, `From`, `To`, `Currency`                              |
+| `billing.set`                                | `manage` | Los campos de `billing.get` y `MicroUSD`                                     |
+| `budget.alerts`, `status.get`, `monitor.get` | `view`   | Ninguna                                                                      |
+| `monitor.configure`                          | `manage` | `Rules`, `Publish`                                                           |
+| `monitor.replay`                             | `manage` | `ID`                                                                         |
+| `audit.list`                                 | `manage` | Ninguna. Sin espacio de trabajo, solo para el propietario de la instalación. |
 
 ### Cuentas y acceso
 
-Estas acciones no requieren un espacio de trabajo. La puerta de enlace comprueba tu rol en la organización o el equipo que se especifica en la entrada.
+Estas acciones no requieren un espacio de trabajo. La puerta de enlace comprueba tu rol en la organización o el equipo que se indica en la entrada.
 
-| Acción                          | Quién puede usarla                      | Entrada                                             |
-| ------------------------------- | --------------------------------------- | --------------------------------------------------- |
-| `login`                         | Cualquier persona                       | `Email`, `Password`                                 |
-| `accept`, `reset`               | Una persona con el token de un solo uso | `Token`, `Password`                                 |
-| `oidc.login`                    | Una persona con una cuenta vinculada    | `Token`                                             |
-| `oidc.link`                     | Tu cuenta                               | `Token`                                             |
-| `identity.list`, `session.list` | Tu cuenta                               | Ninguna                                             |
-| `session.revoke`                | Tu cuenta                               | `ID`                                                |
-| `organization.create`           | Propietario de la instalación           | `Name`                                              |
-| `team.create`                   | `manage` en la organización             | `Name`, `Organization`                              |
-| `workspace.create`              | `manage` en el equipo                   | `Name`, `Team`                                      |
-| `invite`                        | `manage_roles` en el ámbito             | `Email`, `Scope`, `Role`                            |
-| `role.bind`                     | `manage_roles` en el ámbito             | `User`, `Scope`, `Role`                             |
-| `role.remove`                   | `manage_roles` en el ámbito             | `User`, `Scope`                                     |
-| `team.transfer`                 | `manage_roles` en ambos equipos         | `User`, `Scope`, `Team`, `Role`                     |
-| `service.create`                | `manage_roles` en el ámbito             | `Name`, `Scope`, `Role`, `Permissions`, `ExpiresAt` |
-| `service.revoke`                | El creador o quien tenga `manage_roles` | `ID`                                                |
-| `recover`                       | Propietario de la instalación           | `User`                                              |
-| `hybrid.status`                 | Propietario de la instalación           | Ninguna                                             |
-| `hybrid.replay`                 | Propietario de la instalación           | `ID`                                                |
+| Acción                          | Quién puede usarla                          | Entrada                                             |
+| ------------------------------- | ------------------------------------------- | --------------------------------------------------- |
+| `login`                         | Cualquier persona                           | `Email`, `Password`                                 |
+| `accept`, `reset`               | Una persona con el token de un solo uso     | `Token`, `Password`                                 |
+| `oidc.login`                    | Una persona con una cuenta vinculada        | `Token`                                             |
+| `oidc.link`                     | Tu cuenta                                   | `Token`                                             |
+| `identity.list`, `session.list` | Tu cuenta                                   | Ninguna                                             |
+| `session.revoke`                | Tu cuenta                                   | `ID`                                                |
+| `organization.create`           | El propietario de la instalación            | `Name`                                              |
+| `team.create`                   | Quien tenga `manage` en la organización     | `Name`, `Organization`                              |
+| `workspace.create`              | Quien tenga `manage` en el equipo           | `Name`, `Team`                                      |
+| `invite`                        | Quien tenga `manage_roles` en el ámbito     | `Email`, `Scope`, `Role`                            |
+| `role.bind`                     | Quien tenga `manage_roles` en el ámbito     | `User`, `Scope`, `Role`                             |
+| `role.remove`                   | Quien tenga `manage_roles` en el ámbito     | `User`, `Scope`                                     |
+| `team.transfer`                 | Quien tenga `manage_roles` en ambos equipos | `User`, `Scope`, `Team`, `Role`                     |
+| `service.create`                | Quien tenga `manage_roles` en el ámbito     | `Name`, `Scope`, `Role`, `Permissions`, `ExpiresAt` |
+| `service.revoke`                | El creador o quien tenga `manage_roles`     | `ID`                                                |
+| `recover`                       | El propietario de la instalación            | `User`                                              |
+| `hybrid.status`                 | El propietario de la instalación            | Ninguna                                             |
+| `hybrid.replay`                 | El propietario de la instalación            | `ID`                                                |
 
 Una cuenta de servicio puede usar `identity.list`, pero no las demás acciones de esta tabla.
 
@@ -192,8 +225,8 @@ curl https://gateway.example.org/delino.gateway.v1.ManagementService/Execute \
 ```
 
 - `inputJson` es el objeto de entrada como cadena JSON. Un mensaje puede tener hasta 16 MiB.
-- Una respuesta correcta contiene `requestId` y `resultJson`. Decodifica `resultJson` como JSON.
-- Un error contiene un código de [Connect](https://connectrpc.com/docs/protocol/#error-codes) en `code` y el código de la puerta de enlace en `message`. El encabezado `X-Request-ID` contiene el ID de la solicitud.
+- Una respuesta satisfactoria contiene `requestId` y `resultJson`. Decodifica `resultJson` como JSON.
+- Los errores incluyen un código de [Connect](https://connectrpc.com/docs/protocol/#error-codes) en `code` y el código de la puerta de enlace en `message`. El encabezado `X-Request-ID` contiene el ID de la solicitud.
 
 | `code`                | `message`                 | Significado                                                                     |
 | --------------------- | ------------------------- | ------------------------------------------------------------------------------- |

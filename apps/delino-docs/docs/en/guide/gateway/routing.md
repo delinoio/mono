@@ -55,7 +55,8 @@ For the Gemini paths, the alias name is part of the URL. Use only letters, digit
 | `Context`                                      | Context size in tokens. For a real provider, set it here or in the model catalog. Without a value, the gateway refuses the route with `context_limit`. A mock route uses 8192.   |
 | `Features`                                     | What the model supports: `streaming`, `tools`, `structured_outputs`, `images`, `reasoning`. If a request needs a feature that is not in the list, the gateway refuses the route. |
 | `InputUSD`, `OutputUSD`                        | Price in USD per token.                                                                                                                                                          |
-| `CachedUSD`, `ReasoningUSD`                    | Price of cached input and reasoning tokens. By default, the input price and the output price apply.                                                                              |
+| `CachedUSD`, `CacheWriteUSD`, `ReasoningUSD`   | Price of cache reads, cache writes and reasoning tokens. By default, the input price applies to the cache and the output price to reasoning.                                     |
+| `Tiers`                                        | [Higher prices](#price-tiers) for requests with a large input.                                                                                                                   |
 | `ImageUSD`, `AudioSecondUSD`, `VideoSecondUSD` | Price per image, per second of audio and per second of video.                                                                                                                    |
 | `Free`                                         | `true` if the route has no cost. You cannot combine it with a price.                                                                                                             |
 | `Priority`, `KeyPriority`                      | Order of the routes. The lower number is first. The default is 0.                                                                                                                |
@@ -68,6 +69,34 @@ For the Gemini paths, the alias name is part of the URL. Use only letters, digit
 **A route without a known price does not work.** The gateway cannot check a budget without a price, so it answers `price_unknown`. Set the prices, or mark the route as free. An administrator can permit unknown prices with `AllowUnknownPrice` in the [workspace configuration](/guide/gateway/configuration#settings).
 
 `Free` and the feature list are your statements. Check them with the documentation of the provider.
+
+### Prices for large inputs {#price-tiers}
+
+Some models have higher prices above an input size. `Tiers` describes these prices. In this example, a request with more than 200,000 input tokens uses the higher prices for all its tokens:
+
+```json
+{
+  "InputUSD": "0.000002",
+  "OutputUSD": "0.000012",
+  "CachedUSD": "0.0000002",
+  "Tiers": [
+    {
+      "AboveInput": 200000,
+      "InputUSD": "0.000004",
+      "OutputUSD": "0.000018",
+      "CachedUSD": "0.0000004"
+    }
+  ]
+}
+```
+
+- The input size includes cache reads and cache writes. The gateway uses the highest tier that the request exceeds.
+- A route can have at most 16 tiers, with increasing values of `AboveInput`.
+- A tier without `InputUSD` or `OutputUSD` keeps the usual price for that side. A tier with an input price but without a cache price uses its input price for the cache.
+- `CacheWriteUSD` is one price for all cache lifetimes. If your applications use a longer lifetime with a higher price, enter the higher price.
+- `CacheWriteUSD` and `Tiers` need a version after 0.2.1.
+
+The prices of a route have priority over the prices of the model catalog. If a route sets `InputUSD`, the gateway does not use the cache prices and tiers of the catalog for the route.
 
 ## Test the route before you send traffic {#simulate}
 

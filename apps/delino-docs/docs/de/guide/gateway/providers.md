@@ -2,33 +2,33 @@
 
 Ein Anbieter ist ein vorgelagerter API-Endpunkt. Ein Anbieterschlüssel ist der Zugangsschlüssel für Ihr Konto bei diesem Anbieter. Anwendungen erhalten niemals einen Anbieterschlüssel.
 
-Um Anbieter und Anbieterschlüssel zu ändern, benötigen Sie die Berechtigung `manage_keys` im Arbeitsbereich. Die [Rollen „Inhaber“ und „Administrator“](/de/guide/gateway/access#roles) verfügen darüber.
+Um Anbieter und Anbieterschlüssel zu ändern, benötigen Sie die Berechtigung `manage_keys` im Arbeitsbereich. Die [Rollen Inhaber und Administrator](/de/guide/gateway/access#roles) verfügen darüber.
 
 **Warnung:** Ein Aufruf bei einem echten Anbieter kann Kosten bei diesem Anbieter verursachen. Legen Sie [Limits](/de/guide/gateway/policies) fest, bevor Sie Anfragen von Anwendungen an ihn weiterleiten.
 
 ## Anbieter in der Konsole hinzufügen
 
-1. Öffnen Sie **Anbieter** und wählen Sie die Registerkarte **Voreinstellungskatalog** aus.
-2. Suchen Sie nach dem Anbieter. Bei Anbietern mit Standardwerten für die Einrichtung werden die Basis-URL und **Voreinstellung verwenden** angezeigt. Wählen Sie bei den anderen Einträgen **Manuell einrichten** aus.
+1. Öffnen Sie **Anbieter** und wählen Sie die Registerkarte **Vorlagenkatalog**.
+2. Suchen Sie nach dem Anbieter. Bei einem Anbieter mit Standardwerten für die Einrichtung werden die Basis-URL und die Option **Vorlage verwenden** angezeigt. Wählen Sie bei den anderen Einträgen **Manuell einrichten**.
 3. Prüfen Sie die Werte und ändern Sie sie bei Bedarf:
 
-   | Feld                                   | Bedeutung                                                                                                                                          |
-   | -------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
-   | **Name**                               | Der Name, den die Routen verwenden. Er darf kein `/` enthalten.                                                                                    |
-   | **Basis-URL**                          | Der Ursprung der API ohne den Operationspfad. Beispiel: `https://api.openai.com`.                                                                  |
-   | **Selbst gehosteter Anbieter**         | Kennzeichnet den Anbieter als lokal. Nur [rein lokale Aliase](/de/guide/gateway/routing#local-only) und Richtlinien verwenden diese Kennzeichnung. |
-   | **Anbieterschlüssel erforderlich**     | Lehnt Routen ohne Anbieterschlüssel ab.                                                                                                            |
-   | **Zulässige API-Pfade, kommagetrennt** | Die Operationen, die das Gateway an diesen Anbieter senden darf.                                                                                   |
+   | Feld                                           | Bedeutung                                                                                                                                          |
+   | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | **Name**                                       | Der Name, den Routen verwenden. Er darf kein `/` enthalten.                                                                                        |
+   | **Basis-URL**                                  | Der API-Ursprung ohne den Operationspfad. Zum Beispiel `https://api.openai.com`.                                                                   |
+   | **Selbst gehosteter Anbieter**                 | Kennzeichnet den Anbieter als lokal. Nur [rein lokale Aliase](/de/guide/gateway/routing#local-only) und Richtlinien verwenden diese Kennzeichnung. |
+   | **Anbieterschlüssel erforderlich**             | Lehnt Routen ohne Anbieterschlüssel ab.                                                                                                            |
+   | **Zulässige API-Pfade, durch Kommas getrennt** | Die Operationen, die das Gateway an diesen Anbieter senden darf.                                                                                   |
 
-4. Wählen Sie **Anbieter hinzufügen** aus.
+4. Wählen Sie **Anbieter hinzufügen**.
 
-Eine Voreinstellung enthält lediglich vorgeschlagene Werte. Sie belegt nicht, dass Sie die API mit Ihrem Konto nutzen können, und enthält keine Preise.
+Eine Vorlage enthält lediglich Vorschläge für die Werte. Sie bestätigt nicht, dass Ihr Konto die API nutzen kann, und enthält keine Preise.
 
-In der Konsole können Sie nur Anbieter mit einem neuen Namen hinzufügen. Wenn der Name bereits vorhanden ist, wird `That provider already exists. Choose a new name.` angezeigt. Verwenden Sie die CLI, um einen Anbieter zu ändern.
+Über die Konsole können Sie nur Anbieter mit einem neuen Namen hinzufügen. Wenn der Name bereits vorhanden ist, wird `That provider already exists. Choose a new name.` angezeigt. Verwenden Sie die CLI, um einen Anbieter zu ändern.
 
 ## Anbieter über die CLI hinzufügen
 
-1. Ermitteln Sie die Standardwerte für die Einrichtung:
+1. Suchen Sie die Standardwerte für die Einrichtung:
 
    ```bash
    printf '%s\n' '{"Query":"openai"}' |
@@ -48,22 +48,22 @@ In der Konsole können Sie nur Anbieter mit einem neuen Namen hinzufügen. Wenn 
    }' | delino-gateway rpc provider.set --input -
    ```
 
-`provider.set` ersetzt die gesamte Anbieterkonfiguration. Mit `"CreateOnly": true` werden bereits vorhandene Namen abgelehnt. Wenn Sie einen Anbieter ändern, lassen Sie `CreateOnly` weg und senden Sie alle Felder erneut. Sie können die `BaseURL` nicht ändern, solange der Anbieter einen Anbieterschlüssel hat. Widerrufen Sie zuerst seine Schlüssel oder fügen Sie einen Anbieter mit einem neuen Namen hinzu.
+`provider.set` ersetzt die gesamte Anbieterkonfiguration. Mit `"CreateOnly": true` lehnt der Befehl bereits vorhandene Namen ab. Wenn Sie einen Anbieter ändern, lassen Sie `CreateOnly` weg und senden Sie alle Felder erneut. Sie können die `BaseURL` nicht ändern, solange der Anbieter einen Anbieterschlüssel hat. Widerrufen Sie zuerst seine Schlüssel oder fügen Sie einen Anbieter mit einem neuen Namen hinzu.
 
 ### Anbieterfelder {#fields}
 
-| Feld          | Standardwert         | Bedeutung                                                                                                                                      |
-| ------------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Name`        | Erforderlich         | Name mit bis zu 512 Byte, ohne `/`.                                                                                                            |
-| `BaseURL`     | Erforderlich         | HTTPS-Ursprung mit optionalem Pfadpräfix. Darf keinen Benutzernamen, keine Abfrage und kein Fragment enthalten.                                |
-| `RequiresKey` | `false`              | Routen ohne Anbieterschlüssel ablehnen.                                                                                                        |
-| `Operations`  | Nur Chat Completions | Zulässige [Operationspfade](/de/guide/gateway/inference-api#operations). Ohne dieses Feld funktioniert nur `/v1/chat/completions`.             |
-| `Local`       | `false`              | Anfragen bleiben auf Ihren eigenen Systemen. Legen Sie diesen Wert erst fest, nachdem Sie geprüft haben, wo der Anbieter Anfragen verarbeitet. |
-| `Limits`      | Keine                | [Limits](/de/guide/gateway/policies#limits) für alle Anfragen des Arbeitsbereichs an diesen Anbieter.                                          |
-| `Mock`        | `false`              | Einen [Mock-Anbieter](#mock) erstellen. Er hat weder eine `BaseURL` noch einen Schlüssel.                                                      |
-| `Steps`       | Keine                | Vorgegebene Antworten eines Mock-Anbieters.                                                                                                    |
+| Feld          | Standardwert                | Bedeutung                                                                                                                                       |
+| ------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Name`        | Erforderlich                | Name mit bis zu 512 Byte, ohne `/`.                                                                                                             |
+| `BaseURL`     | Erforderlich                | HTTPS-Ursprung mit optionalem Pfadpräfix. Er darf keinen Benutzernamen, keine Abfrage und kein Fragment enthalten.                              |
+| `RequiresKey` | `false`                     | Routen ohne Anbieterschlüssel ablehnen.                                                                                                         |
+| `Operations`  | Nur Chatvervollständigungen | Zulässige [Operationspfade](/de/guide/gateway/inference-api#operations). Ohne dieses Feld funktioniert nur `/v1/chat/completions`.              |
+| `Local`       | `false`                     | Anfragen bleiben auf Ihren eigenen Systemen. Aktivieren Sie diese Option erst, nachdem Sie geprüft haben, wo der Anbieter Anfragen verarbeitet. |
+| `Limits`      | Keine                       | [Limits](/de/guide/gateway/policies#limits) für alle Anfragen des Arbeitsbereichs an diesen Anbieter.                                           |
+| `Mock`        | `false`                     | Einen [Mock-Anbieter](#mock) erstellen. Er hat keine `BaseURL` und keinen Schlüssel.                                                            |
+| `Steps`       | Keine                       | Vordefinierte Antworten eines Mock-Anbieters.                                                                                                   |
 
-Unverschlüsseltes HTTP funktioniert nur für `localhost` und Loopback-IP-Adressen, etwa bei Ollama, LM Studio oder vLLM auf dem Gateway-Host. In einem Container verweist eine Loopback-Adresse auf den Container selbst.
+Unverschlüsseltes HTTP funktioniert nur für `localhost` und Loopback-IP-Adressen, etwa für Ollama, LM Studio oder vLLM auf dem Gateway-Host. In einem Container verweist eine Loopback-Adresse auf den Container selbst.
 
 Schreiben Sie Gemini-Operationen mit dem wörtlichen Text `{model}`, zum Beispiel `/v1beta/models/{model}:generateContent`.
 
@@ -71,9 +71,9 @@ Das Gateway sendet den Anbieterschlüssel im Header der nativen API: `X-Api-Key`
 
 ## Anbieterschlüssel hinzufügen {#keys}
 
-Öffnen Sie in der Konsole **Anbieterschlüssel** und wählen Sie **+ Anbieterschlüssel speichern** aus. Geben Sie den Anbieternamen, einen Schlüsselnamen und den geheimen Wert ein und wählen Sie **Anbieterschlüssel speichern** aus.
+Öffnen Sie in der Konsole **Anbieterschlüssel** und wählen Sie **+ Anbieterschlüssel speichern**. Geben Sie den Anbieternamen, einen Schlüsselnamen und das Geheimnis ein und wählen Sie **Anbieterschlüssel speichern**.
 
-Senden Sie den geheimen Wert bei Verwendung der CLI über die Standardeingabe:
+Übergeben Sie das Geheimnis bei Verwendung der CLI über die Standardeingabe:
 
 ```bash
 read -rs -p 'Provider key: ' secret
@@ -83,54 +83,54 @@ printf '%s' "$secret" |
 unset secret
 ```
 
-Das Gateway verschlüsselt den geheimen Wert mit dem Installationsschlüssel. Danach wird er weder durch einen Befehl noch auf einer Seite erneut angezeigt.
+Das Gateway verschlüsselt das Geheimnis mit dem Installationsschlüssel. Kein Befehl und keine Seite zeigt es erneut an.
 
 ### Anbieterschlüssel einschränken {#restrict}
 
-| Feld         | Bedeutung                                                                                                                                                            |
-| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Account`    | Ein Name für das Konto beim Anbieter. Schlüssel mit demselben `Account` zählen in der Nutzungsstatistik als ein Konto. Sie können den Wert später nicht mehr ändern. |
-| `QuotaGroup` | Ein Name für Schlüssel, die sich ein Kontingent beim Anbieter teilen.                                                                                                |
-| `Users`      | IDs der Benutzer und Dienstkonten, deren virtuelle Schlüssel diesen Schlüssel verwenden dürfen.                                                                      |
-| `Keys`       | IDs der virtuellen Schlüssel, die diesen Schlüssel verwenden dürfen.                                                                                                 |
-| `Models`     | Modelle des Anbieters, die mit diesem Schlüssel aufgerufen werden dürfen.                                                                                            |
-| `Limits`     | [Limits](/de/guide/gateway/policies#limits) für diesen Schlüssel.                                                                                                    |
+| Feld         | Bedeutung                                                                                                                                                             |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Account`    | Ein Name für das Konto beim Anbieter. Schlüssel mit demselben `Account` zählen in der Nutzungsstatistik als ein Konto. Sie können den Namen später nicht mehr ändern. |
+| `QuotaGroup` | Ein Name für Schlüssel, die sich ein Kontingent beim Anbieter teilen.                                                                                                 |
+| `Users`      | IDs der Benutzer und Dienstkonten, deren virtuelle Schlüssel diesen Schlüssel verwenden dürfen.                                                                       |
+| `Keys`       | IDs der virtuellen Schlüssel, die diesen Schlüssel verwenden dürfen.                                                                                                  |
+| `Models`     | Modelle beim Anbieter, die mit diesem Schlüssel aufgerufen werden dürfen.                                                                                             |
+| `Limits`     | [Limits](/de/guide/gateway/policies#limits) für diesen Schlüssel.                                                                                                     |
 
-Wenn Sie eine Liste weglassen, ergibt sich daraus keine Einschränkung. Eine leere Liste lässt nichts zu.
+Wenn Sie eine Liste weglassen, gelten dadurch keine zusätzlichen Einschränkungen. Eine leere Liste lässt nichts zu.
 
 ### Geheimnisspeicher verwenden {#secret-reference}
 
-Das Gateway kann einen Anbieterschlüssel aus Vault, Infisical, AWS Secrets Manager, Google Secret Manager oder Azure Key Vault lesen. Der Betreiber registriert das Geheimnis in der [Einstellung `SECRET_STORES`](/de/guide/gateway/settings#secret-stores). Senden Sie anschließend statt des Geheimnisses dessen Referenznamen:
+Das Gateway kann einen Anbieterschlüssel aus Vault, Infisical, AWS Secrets Manager, Google Secret Manager oder Azure Key Vault lesen. Der Betreiber registriert das Geheimnis in der [Einstellung `SECRET_STORES`](/de/guide/gateway/settings#secret-stores). Senden Sie anschließend den Referenznamen anstelle des Geheimnisses:
 
 ```bash
 printf '%s\n' '{"Name":"service","Provider":"openai","Ref":"team-inference"}' |
   delino-gateway rpc credential.set --input -
 ```
 
-Das Gateway fragt den Speicher bei jeder Anfrage ab. Wenn der Speicher nicht antwortet, verwendet das Gateway keinen alten Wert. Es überspringt die Routen dieses Schlüssels für 30 Sekunden und versucht eine andere Route, sofern der Alias über eine solche verfügt.
+Das Gateway liest den Speicher bei jeder Anfrage aus. Wenn der Speicher nicht antwortet, verwendet das Gateway keinen alten Wert. Es überspringt die Routen dieses Schlüssels für 30 Sekunden und versucht eine andere Route, sofern der Alias über eine solche verfügt.
 
 ### Anbieterschlüssel rotieren {#rotate}
 
 1. Erstellen Sie beim Anbieter einen neuen Schlüssel.
-2. Speichern Sie ihn unter demselben Namen und für denselben Anbieter. Wählen Sie in der Konsole in der Zeile des Schlüssels **Rotieren** aus. Die Einschränkungen bleiben bestehen und neue Anfragen verwenden sofort den neuen geheimen Wert.
+2. Speichern Sie ihn unter demselben Namen und für denselben Anbieter. Wählen Sie in der Konsole in der Zeile des Schlüssels **Rotieren**. Die Einschränkungen bleiben erhalten und neue Anfragen verwenden sofort das neue Geheimnis.
 3. Widerrufen Sie den alten Schlüssel beim Anbieter.
 
 ### Anbieterschlüssel widerrufen {#revoke}
 
-Wählen Sie in der Konsole **Widerrufen** aus. Mit der CLI:
+Wählen Sie in der Konsole **Widerrufen**. Über die CLI:
 
 ```bash
 printf '%s\n' '{"Name":"service"}' |
   delino-gateway rpc credential.revoke --input -
 ```
 
-**Warnung:** Dieser Befehl entfernt auch alle Routen, die den Schlüssel verwenden. Ein Alias ohne weitere Route wird gelöscht. Wenn Sie später einen Schlüssel mit demselben Namen speichern, müssen Sie die Routen erneut zuordnen.
+**Warnung:** Dieser Befehl entfernt auch alle Routen, die den Schlüssel verwenden. Ein Alias ohne weitere Route wird gelöscht. Wenn Sie später einen Schlüssel mit demselben Namen speichern, müssen Sie die Routen erneut binden.
 
 ## Modellkatalog synchronisieren {#models}
 
 Der Katalog eines Arbeitsbereichs enthält die Kontextgröße, die Preise, die Funktionen und das Außerbetriebnahmedatum der Modelle. Das Gateway verwendet diese Werte für Routen, bei denen sie nicht angegeben sind.
 
-Um die Modellliste eines Anbieters abzurufen, öffnen Sie **Modelle** und wählen Sie **Modelle synchronisieren** aus oder verwenden Sie die CLI:
+Um die Modellliste eines Anbieters abzurufen, öffnen Sie **Modelle** und wählen Sie **Modelle synchronisieren** oder verwenden Sie die CLI:
 
 ```bash
 printf '%s\n' '{"Provider":"openai","Key":"service"}' |
@@ -138,11 +138,11 @@ printf '%s\n' '{"Provider":"openai","Key":"service"}' |
 delino-gateway rpc model.list
 ```
 
-- Die Synchronisierung ruft `<BaseURL>/v1/models` mit einem Bearer-Token ab und erwartet eine Liste im OpenAI-Format. Sie funktioniert nicht mit den nativen Modelllisten von Anthropic und Gemini.
-- Die meisten Anbieter geben nur Modell-IDs zurück. OpenRouter gibt außerdem Preise, Kontextgrößen und Funktionen zurück. Bei den anderen Anbietern ergänzen Sie diese Werte beim Modell oder bei der Route.
+- Die Synchronisierung ruft `<BaseURL>/v1/models` mit einem Bearer-Token ab und erwartet eine Liste im OpenAI-Format. Mit den nativen Modelllisten von Anthropic und Gemini funktioniert sie nicht.
+- Die meisten Anbieter geben nur Modell-IDs zurück. OpenRouter liefert zusätzlich Preise, Kontextgrößen und Funktionen. Bei den anderen Anbietern fügen Sie diese Werte dem Modell oder der Route hinzu.
 - Wenn eine Synchronisierung fehlschlägt, kennzeichnet das Gateway alle Modelle dieses Anbieters als veraltet und lehnt Routen zu ihnen mit der Begründung `stale_model` ab. Beheben Sie das Problem und synchronisieren Sie erneut. Modelle, die nicht im Katalog enthalten sind, sind davon nicht betroffen.
 
-Um Werte hinzuzufügen oder zu korrigieren, wählen Sie **+ Modell aktualisieren** aus oder verwenden Sie die CLI. Preise werden in USD pro Token als Dezimalzeichenfolgen angegeben. Beispielsweise entsprechen 2,50 USD pro Million Token dem Wert `0.0000025`.
+Um Werte hinzuzufügen oder zu korrigieren, wählen Sie **+ Modell aktualisieren** oder verwenden Sie die CLI. Preise werden in USD pro Token als Dezimalzahlen in Zeichenketten angegeben. Beispielsweise entsprechen 2,50 USD pro Million Token dem Wert `0.0000025`.
 
 ```bash
 printf '%s\n' '{
@@ -155,6 +155,15 @@ printf '%s\n' '{
 }' | delino-gateway rpc model.set --input -
 ```
 
+Sie können auch `CachedUSD`, `CacheWriteUSD` und [`Tiers`](/de/guide/gateway/routing#price-tiers) festlegen. Ein von Ihnen festgelegter Wert bleibt erhalten, wenn eine spätere Synchronisierung einen anderen Wert liefert. Um zum Wert des Anbieters zurückzukehren, geben Sie das Feld in `Clear` an:
+
+```bash
+printf '%s\n' '{"Provider":"openai","ID":"<upstream-model>","Clear":["InputUSD"]}' |
+  delino-gateway rpc model.set --input -
+```
+
+`model.list` zeigt in `Fields` die Quelle jedes Werts und in `Hidden` die Anbieterwerte an, die Sie durch eigene Werte ersetzt haben. Dieses Verhalten setzt eine neuere Version als 0.2.1 voraus.
+
 ### Außerbetriebnahme von Modellen {#retirement}
 
 Für ein Modell können ein Außerbetriebnahmedatum und ein Ersatzmodell angegeben sein. Ab diesem Datum lehnt das Gateway das Modell mit der Begründung `retired_model` ab.
@@ -163,11 +172,11 @@ Für ein Modell können ein Außerbetriebnahmedatum und ein Ersatzmodell angegeb
 
 ## Mock-Anbieter verwenden {#mock}
 
-Ein Mock-Anbieter gibt vorgegebene Antworten zurück. Verwenden Sie ihn für Tests, für Demonstrationen und zur Überprüfung des Fallback-Verhaltens.
+Ein Mock-Anbieter gibt vordefinierte Antworten zurück. Verwenden Sie ihn für Tests, für Demonstrationen und zum Prüfen des Fallback-Verhaltens.
 
-Ohne vorgegebene Schritte gibt er eine Chat Completion mit dem Inhalt `Mock` oder denselben Inhalt als Stream zurück. Geben Sie für die Formate von Anthropic und Gemini einen Antworttext im jeweiligen Format an.
+Ohne Schritte gibt er eine Chatvervollständigung mit dem Inhalt `Mock` oder denselben Inhalt als Stream zurück. Für die Formate von Anthropic und Gemini geben Sie einen Antworttext im jeweiligen Format an.
 
-Dieser Anbieter schlägt einmal fehl und antwortet danach erfolgreich:
+Dieser Anbieter schlägt einmal fehl und ist danach erfolgreich:
 
 ```bash
 printf '%s\n' '{
@@ -182,14 +191,14 @@ printf '%s\n' '{
 
 Jede Anfrage verwendet den nächsten Schritt. Nach dem letzten Schritt wiederholt der Anbieter diesen. Wenn Sie den Anbieter erneut speichern, beginnt er wieder mit dem ersten Schritt.
 
-| Schrittfeld   | Bedeutung                                                                                              |
-| ------------- | ------------------------------------------------------------------------------------------------------ |
-| `Status`      | HTTP-Status von 200 bis 599. Der Standardwert ist 200.                                                 |
-| `Body`        | Antworttext.                                                                                           |
-| `ContentType` | Der Standardwert ist `application/json`.                                                               |
-| `Chunks`      | Liste unverarbeiteter Server-Sent Events für einen Stream. Jeder Block muss mit einer Leerzeile enden. |
-| `Delay`       | Zeit bis zur Antwort in Nanosekunden.                                                                  |
-| `Ambiguous`   | Simuliert eine Verbindung, die nach der Anfrage abbricht. Das Ergebnis ist `uncertain`.                |
+| Schrittfeld   | Bedeutung                                                                                                  |
+| ------------- | ---------------------------------------------------------------------------------------------------------- |
+| `Status`      | HTTP-Status von 200 bis 599. Der Standardwert ist 200.                                                     |
+| `Body`        | Antworttext.                                                                                               |
+| `ContentType` | Der Standardwert ist `application/json`.                                                                   |
+| `Chunks`      | Liste unverarbeiteter Server-Sent Events für einen Stream. Jeder Abschnitt muss mit einer Leerzeile enden. |
+| `Delay`       | Zeit bis zur Antwort in Nanosekunden.                                                                      |
+| `Ambiguous`   | Simuliert eine Verbindung, die nach der Anfrage abbricht. Das Ergebnis ist `uncertain`.                    |
 
 Ein Alias kann nicht gleichzeitig Mock-Routen und echte Routen haben.
 
@@ -199,4 +208,4 @@ Ein Anbieter mit einer Route oder einem Anbieterschlüssel kann nicht gelöscht 
 
 ## Nächste Schritte
 
-- Über [Aliase und Routing](/de/guide/gateway/routing) stellen Sie den Anbieter für Anwendungen bereit.
+- Unter [Aliase und Routing](/de/guide/gateway/routing) erfahren Sie, wie Sie den Anbieter für Anwendungen verfügbar machen.
