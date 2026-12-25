@@ -390,6 +390,7 @@ test("each launcher uses its documented Infisical folder", () => {
     "servers/delidev-api#dev",
     "servers/gateway-api#dev",
     "servers/ownsand-api#dev",
+    "servers/sandcrew-api#dev",
     "servers/sandrun-api#dev",
   ]);
 });
