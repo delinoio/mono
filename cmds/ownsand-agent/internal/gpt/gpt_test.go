@@ -997,3 +997,145 @@ func TestFitKeepsBytesWhenOldBackupHeaderIsUnconfirmed(t *testing.T) {
 		})
 	}
 }
+
+// editEntry rewrites entry index of both entry arrays of the disk image at
+// path to the range first to last and refreshes the entry checksum of both
+// headers, so the edited disk is a valid table whose only fault is the range.
+func editEntry(t *testing.T, path string, index int, first, last uint64) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tbl, err := Read(f, st.Size())
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := tbl.entries[index*int(tbl.hdr.EntrySize):]
+	binary.LittleEndian.PutUint64(e[32:40], first)
+	binary.LittleEndian.PutUint64(e[40:48], last)
+	crc := crc32.ChecksumIEEE(tbl.entries)
+	backupEntries, err := tbl.backupEntriesLBA()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, lba := range []uint64{tbl.hdr.EntriesLBA, backupEntries} {
+		if _, err := f.WriteAt(tbl.entries, int64(lba)*SectorSize); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, lba := range []uint64{1, tbl.sectors - 1} {
+		rewriteHeaderAt(t, path, lba, func(h *header) { h.EntriesCRC = crc })
+	}
+}
+
+// TestFitRejectsPartitionRangeOutsideUsableSectors checks that Fit returns a
+// gpt error, and leaves the disk unchanged, when a used entry starts outside
+// the usable sectors, ends before it starts or ends after the usable range,
+// whether the disk already has the requested size or must grow. A range that
+// touches both usable bounds stays valid on both paths and passes the
+// read-back check.
+func TestFitRejectsPartitionRangeOutsideUsableSectors(t *testing.T) {
+	const sectors = 1 << 16
+	// Each entry is the third entry of newDisk. grown is the size of the disk
+	// that Fit must fit, and lastUsable the last usable sector at that size.
+	for _, grown := range []bool{false, true} {
+		total := uint64(sectors)
+		name := "already sized"
+		if grown {
+			total, name = 2*sectors, "grown"
+		}
+		lastUsable := total - 1 - 32 - 1
+		cases := []struct {
+			name        string
+			first, last uint64
+			valid       bool
+		}{
+			{name: "start inside the primary entry array", first: 5, last: 1000},
+			{name: "start before the first usable sector", first: 33, last: 1000},
+			{name: "start in the backup entry array", first: lastUsable + 1, last: lastUsable + 1},
+			{name: "start in the backup header", first: total - 1, last: total - 1},
+			{name: "start beyond the disk", first: total + 10, last: total + 20},
+			{name: "end before start", first: 5000, last: 4000},
+			{name: "end after the last usable sector", first: 5000, last: lastUsable + 1},
+			{name: "range covers the usable sectors", first: 34, last: lastUsable, valid: true},
+		}
+		for _, c := range cases {
+			t.Run(name+"/"+c.name, func(t *testing.T) {
+				path := newDisk(t, sectors)
+				editEntry(t, path, 2, c.first, c.last)
+				if grown {
+					if err := os.Truncate(path, int64(total)*SectorSize); err != nil {
+						t.Fatal(err)
+					}
+				}
+				before, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				err = Fit(path)
+				if c.valid {
+					if err != nil {
+						t.Fatalf("Fit = %v, want success", err)
+					}
+					read(t, path)
+					return
+				}
+				if err == nil || !strings.HasPrefix(err.Error(), "gpt:") {
+					t.Fatalf("Fit error = %v, want a gpt error", err)
+				}
+				after, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !bytes.Equal(before, after) {
+					t.Fatal("Fit changed the disk image")
+				}
+			})
+		}
+	}
+}
+
+// TestWriteAndRemoveTrailingRejectPartitionRange checks that Write rejects an
+// out-of-range used entry before its first write and that RemoveTrailing,
+// which writes through the same path, leaves the disk unchanged.
+func TestWriteAndRemoveTrailingRejectPartitionRange(t *testing.T) {
+	const sectors = 1 << 16
+	path := newDisk(t, sectors)
+	editEntry(t, path, 1, 5, 2000)
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	tbl, err := Read(f, sectors*SectorSize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var writer writeCounter
+	if err := tbl.Write(&writer); err == nil || !strings.HasPrefix(err.Error(), "gpt:") {
+		t.Errorf("Write error = %v, want a gpt error", err)
+	}
+	if writer != 0 {
+		t.Errorf("Write called WriteAt %d times, want 0", writer)
+	}
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RemoveTrailing(path, AppleAPFSRecovery); err == nil || !strings.HasPrefix(err.Error(), "gpt:") {
+		t.Errorf("RemoveTrailing error = %v, want a gpt error", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Fatal("RemoveTrailing changed the disk image")
+	}
+}
