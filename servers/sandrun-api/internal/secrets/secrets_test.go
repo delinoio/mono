@@ -168,6 +168,48 @@ func TestParseKeys(t *testing.T) {
 	}
 }
 
+func TestParseKeysWhitespace(t *testing.T) {
+	t.Parallel()
+
+	material := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, KeySize))
+	for _, tc := range []struct {
+		name, value string
+		wantErr     string
+	}{
+		{"unpadded", "k:" + material, ""},
+		{"ASCII around entries", "\t\n\v\f\r k:" + material + " \t\n\v\f\r ,", ""},
+		{"ASCII around ID and key", "k \t: \t" + material + "\n", ""},
+		{"NBSP around entry", "\u00a0k:" + material, "secrets: entry 1: the key ID must be 1 to 32 characters of letters, digits, '-' and '_'"},
+		{"NBSP after entry", "k:" + material + "\u00a0", "secrets: entry 1: the key must be 32 bytes in base64"},
+		{"NBSP around ID", "k\u00a0:" + material, "secrets: entry 1: the key ID must be 1 to 32 characters of letters, digits, '-' and '_'"},
+		{"NBSP before key", "k:\u00a0" + material, "secrets: entry 1: the key must be 32 bytes in base64"},
+		{"ideographic space", "\u3000k:" + material, "secrets: entry 1: the key ID must be 1 to 32 characters of letters, digits, '-' and '_'"},
+		{"NBSP in second entry", "a:" + material + ",\u00a0b:" + material, "secrets: entry 2: the key ID must be 1 to 32 characters of letters, digits, '-' and '_'"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			ring, err := ParseKeys(tc.value)
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("ParseKeys: %v", err)
+				}
+				if got := ring.PrimaryKeyID(); got != "k" && got != "a" {
+					t.Fatalf("primary key ID = %q", got)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("ParseKeys succeeded")
+			}
+			// The exact message proves that it holds no key material.
+			if err.Error() != tc.wantErr {
+				t.Errorf("error = %q, want %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
 func TestParseKeysBase64Padding(t *testing.T) {
 	t.Parallel()
 
