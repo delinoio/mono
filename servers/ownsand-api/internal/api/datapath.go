@@ -360,10 +360,17 @@ func (p *DataPlane) HandleEnvelope(ctx context.Context, conn *hub.Conn, env *own
 	switch m := env.GetMessage().(type) {
 	case *ownsandv1.AgentEnvelope_RelayGrantAck:
 		a := m.RelayGrantAck
+		attrs := []any{slog.String("device_id", conn.DeviceID), slog.String("grant_id", a.GetGrantId()), slog.String("result", a.GetResult().String())}
 		if g := p.Grants.Get(a.GetGrantId()); g != nil && g.DeviceID == conn.DeviceID && g.ChannelGen == conn.Generation {
-			p.Grants.Ack(a.GetGrantId(), a.GetResult(), a.GetReplacedGrantId())
+			// Only an acknowledgement that matches a pending grant of this
+			// channel has a duration: from the reservation of the grant to the
+			// acknowledgement. An unknown, duplicate or foreign acknowledgement
+			// logs the result alone.
+			if elapsed, ok := p.Grants.Ack(a.GetGrantId(), a.GetResult(), a.GetReplacedGrantId()); ok {
+				attrs = append(attrs, slog.Int64("duration_ms", elapsed.Milliseconds()))
+			}
 		}
-		p.S.Logger.InfoContext(ctx, "relay_grant_ack", slog.String("device_id", conn.DeviceID), slog.String("grant_id", a.GetGrantId()), slog.String("result", a.GetResult().String()))
+		p.S.Logger.InfoContext(ctx, "relay_grant_ack", attrs...)
 	case *ownsandv1.AgentEnvelope_RelayGrantRelease:
 		p.Grants.Release(m.RelayGrantRelease.GetGrantId(), conn.DeviceID)
 		p.S.Logger.InfoContext(ctx, "relay_grant_released", slog.String("device_id", conn.DeviceID), slog.String("grant_id", m.RelayGrantRelease.GetGrantId()))
