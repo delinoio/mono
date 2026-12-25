@@ -11,13 +11,15 @@ import (
 // Only explicit native passthrough is supported. Do not accept transport
 // overrides, alternate providers, credentials or arbitrary vendor extensions.
 // Nested schemas (e.g. tool inputs) stay in their original representation.
+// Claude Code sends context_management and safeguards, and Codex sends
+// client_metadata, on ordinary calls.
 var fieldsByPath = map[string]string{
 	"/v1/chat/completions":       "model messages modalities audio prediction temperature top_p n stream stream_options stop max_tokens max_completion_tokens presence_penalty frequency_penalty logit_bias logprobs top_logprobs user seed tools tool_choice parallel_tool_calls functions function_call response_format service_tier reasoning_effort verbosity web_search_options store metadata safety_identifier prompt_cache_key prompt_cache_retention",
-	"/v1/responses":              "model input instructions previous_response_id tools tool_choice parallel_tool_calls temperature top_p max_output_tokens max_tool_calls reasoning text stream stream_options include store user metadata truncation service_tier background modalities top_logprobs safety_identifier prompt_cache_key prompt_cache_retention context_management",
+	"/v1/responses":              "model input instructions previous_response_id tools tool_choice parallel_tool_calls temperature top_p max_output_tokens max_tool_calls reasoning text stream stream_options include store user metadata truncation service_tier background modalities top_logprobs safety_identifier prompt_cache_key prompt_cache_retention context_management client_metadata",
 	"/v1/responses/input_tokens": "model input instructions previous_response_id tools tool_choice parallel_tool_calls reasoning text truncation",
 	"/v1/embeddings":             "model input dimensions encoding_format user",
-	"/v1/messages":               "model messages max_tokens system metadata stop_sequences stream temperature top_k top_p tools tool_choice thinking output_config output_format service_tier cache_control",
-	"/v1/messages/count_tokens":  "model messages system tools tool_choice thinking output_config output_format cache_control",
+	"/v1/messages":               "model messages max_tokens system metadata stop_sequences stream temperature top_k top_p tools tool_choice thinking output_config output_format service_tier cache_control context_management safeguards",
+	"/v1/messages/count_tokens":  "model messages system tools tool_choice thinking output_config output_format cache_control context_management",
 	"/v1/images/generations":     "model prompt n size quality style response_format user background moderation output_format output_compression partial_images stream",
 	"/v1/images/edits":           "model prompt images mask n size quality response_format user background input_fidelity output_format output_compression partial_images stream",
 	"/v1/audio/speech":           "model input voice instructions response_format speed stream_format",

@@ -39,7 +39,7 @@ jq -n --arg scope "$workspace" --arg expires "$(date -u -d '+30 days' +%Y-%m-%dT
   delino-gateway cloud rpc service.create --input - --json > service.json
 ```
 
-On macOS, use `date -u -v+30d +%Y-%m-%dT%H:%M:%SZ` for the expiry. The file contains the token. Move `Token` to the secret manager of the agent as `DELINO_GATEWAY_CLOUD_TOKEN` and delete the file. The token works only with `cloud rpc` in the selected workspace. It cannot create teams, workspaces or other service tokens, change Hybrid installations or run inference. Find active service accounts under `Services` in `identity.list`. Revoke one with `service.revoke` and its `ID`. Keys that the account issued for itself stop with it. Revoke keys with another `Owner` separately with `key.revoke`.
+On macOS, use `date -u -v+30d +%Y-%m-%dT%H:%M:%SZ` for the expiry. The file contains the token. Move `Token` to the secret manager of the agent as `DELINO_GATEWAY_CLOUD_TOKEN` and delete the file. The token works only with `cloud rpc` and with `setup --cloud --issue-key` in the selected workspace. It cannot create teams, workspaces or other service tokens, change Hybrid installations or run inference. Find active service accounts under `Services` in `identity.list`. Revoke one with `service.revoke` and its `ID`. Keys that the account issued for itself stop with it. Revoke keys with another `Owner` separately with `key.revoke`.
 
 An agent that has its own user account on a computer can save the token instead of a variable. Pipe it there from your secret manager or from the file.
 
@@ -80,6 +80,8 @@ unset issued
 ```
 
 Install the OpenAI Python SDK before running this example. For a paid route, follow the [provider setup](README.md#connect-an-authorized-provider) with `cloud rpc` and `--workspace`. Use an approved HTTPS origin and set `RequiresKey` to true. Send your provider credential in the `Secret` field of `credential.set` through stdin. Local secret references are unavailable. Check model prices and limits before issuing keys. Use `cloud rpc usage.get` and `cloud rpc request.list` with the workspace ID to review costs and request IDs.
+
+To connect Claude Code, Codex or OpenCode 2, run `delino-gateway setup CLIENT --cloud --model ALIAS --issue-key` with the saved login or the token from [Sign in](#sign-in), or with a service token that has `manage_keys`. A key that a service account issued stops with that account. Add `--workspace ID` to select another workspace than the one of the saved login. Without a saved login, add it if you have more than one workspace. See [coding agents](OPERATIONS.md#coding-agents) for the requirements of the alias.
 
 You can also manage the complete workspace document with `config.preview`, `config.apply`, `config.history` and `config.rollback`, as in the [configuration guide](OPERATIONS.md#workspace-configuration-and-migration). Each provider in the document must be Mock or use an approved origin with `RequiresKey`. Set `Health.ProbeInterval` to zero or at least one minute. `config.import` drops endpoints that are not approved and reports a warning.
 
