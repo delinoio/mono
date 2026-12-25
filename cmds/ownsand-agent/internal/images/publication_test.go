@@ -110,6 +110,15 @@ type publicationPauseTimeouts struct {
 	Join time.Duration
 }
 
+// errPausedWaitTimeout reports that the installer never reached the pause point,
+// so the probe never started. errProbeWaitTimeout reports that the probe started
+// and did not return while the installer was paused. Callers tell the two apart
+// with errors.Is, so a pause failure cannot pass as a probe timeout.
+var (
+	errPausedWaitTimeout = errors.New("timed out waiting for the installer to pause between the renames")
+	errProbeWaitTimeout  = errors.New("timed out waiting for the probe while the installer was paused")
+)
+
 var defaultPublicationPauseTimeouts = publicationPauseTimeouts{
 	Pause: 10 * time.Second,
 	Probe: 10 * time.Second,
@@ -182,7 +191,7 @@ func probeWhileInstallPaused(ctx context.Context, dir string, timeouts publicati
 		}
 		return res, nil, err
 	case <-time.After(timeouts.Pause):
-		return res, errors.New("timed out waiting for the installer to pause between the renames"), nil
+		return res, errPausedWaitTimeout, nil
 	}
 
 	probed := make(chan ProbeResult, 1)
@@ -191,7 +200,7 @@ func probeWhileInstallPaused(ctx context.Context, dir string, timeouts publicati
 	select {
 	case res = <-probed:
 	case <-time.After(timeouts.Probe):
-		probeErr = errors.New("timed out waiting for the probe while the installer was paused")
+		probeErr = errProbeWaitTimeout
 	}
 	join()
 	return res, probeErr, installErr
@@ -281,15 +290,27 @@ func TestProbeWhileInstallPausedBoundsProbeWaitAndCleansUp(t *testing.T) {
 		<-stuck
 		return ProbeResult{}
 	})
-	if probeErr == nil {
-		t.Error("a probe that waits for the release did not time out")
+	// The probe must have started and timed out. A pause failure returns a
+	// different error and never runs the probe.
+	if !errors.Is(probeErr, errProbeWaitTimeout) {
+		t.Errorf("probe error = %v; want the probe wait timeout", probeErr)
 	}
 	// The installer was released and joined, so it completed the publication.
 	if installErr != nil {
 		t.Errorf("install after the probe timed out = %v; want the installer released and joined", installErr)
 	}
+	// generation-1 was already complete before the install, so Complete alone
+	// would pass without the publication. The staged generation must be
+	// canonical after the installer resumes.
 	if got := Complete(dir, ownsandv1.GuestOs_GUEST_OS_WINDOWS); !got {
 		t.Error("the installer did not finish publishing after the probe timeout")
+	}
+	meta, err := ReadMetadata(dir)
+	if err != nil {
+		t.Fatalf("read the published image metadata: %v", err)
+	}
+	if meta.Source != "generation-2" {
+		t.Errorf("canonical image source = %q; want the staged generation-2", meta.Source)
 	}
 }
 
