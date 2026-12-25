@@ -161,22 +161,97 @@ read_lock_owner() {
   done
 }
 
+# Prints a token that identifies the running process $1 together with its start
+# time, or nothing when the token cannot be read. The token starts with the
+# method that produced it (`proc` or `ps`), so a caller never compares tokens of
+# two methods. The tokens of one process do not change while it runs, and the
+# operating system gives a new process that reuses the PID a different start
+# time.
+process_start_token() {
+  local pid="$1" stat start out
+  local -a fields
+  if [[ -r "/proc/$pid/stat" ]]; then
+    # Linux. The command name in field 2 can hold spaces and parentheses, so
+    # drop everything up to the last ") "; field 22 (start time in clock ticks
+    # since boot) is then the 20th word.
+    { read -r stat < "/proc/$pid/stat"; } 2>/dev/null || stat=""
+    stat="${stat##*) }"
+    read -r -a fields <<< "$stat" || true
+    start="${fields[19]:-}"
+    if [[ "$start" =~ ^[0-9]+$ ]]; then
+      echo "proc:$start"
+    fi
+    return 0
+  fi
+  # macOS, BSD and other systems without /proc.
+  out="$(LC_ALL=C ps -o lstart= -p "$pid" 2>/dev/null || true)"
+  out="${out#"${out%%[![:space:]]*}"}"
+  out="${out%"${out##*[![:space:]]}"}"
+  if [[ -n "$out" ]]; then
+    echo "ps:$out"
+  fi
+  return 0
+}
+
+# Records which process started the owner at chain position $2 of the lock
+# directory $1: the token of this process in the file `start.<position>`. A
+# live process that has the owner's PID but another start time is then not the
+# owner. This is a PID that the system reused after the owner exited. The write
+# is best effort: a lock without the file keeps the decision by PID alone.
+record_owner_identity() {
+  local dir="$1" position="$2" token
+  token="$(process_start_token "$$")"
+  if [[ -n "$token" ]]; then
+    echo "$token" > "$dir/start.$position" 2>/dev/null || true
+  fi
+  return 0
+}
+
+# Succeeds when the process $1 is the running owner at chain position $3 of the
+# lock directory $2. A process that is not running is no owner. A running
+# process whose start time differs from the recorded one reuses the PID of an
+# owner that has exited, so it is no owner either. The owner counts as running
+# whenever the identity is unknown: no record (a lock from an older version of
+# this script or an owner that stopped before it wrote the record), a token
+# that cannot be read now, or tokens of two methods.
+lock_owner_running() {
+  local pid="$1" dir="$2" position="$3" recorded="" current
+  kill -0 "$pid" 2>/dev/null || return 1
+  { read -r recorded < "$dir/start.$position"; } 2>/dev/null || recorded=""
+  if [[ -z "$recorded" ]]; then
+    return 0
+  fi
+  current="$(process_start_token "$pid")"
+  if [[ -z "$current" || "${current%%:*}" != "${recorded%%:*}" ]]; then
+    return 0
+  fi
+  if [[ "$current" == "$recorded" ]]; then
+    return 0
+  fi
+  echo "protos: lock owner pid $pid is a different process now (started $current, recorded $recorded); treating the lock as stale" >&2
+  return 1
+}
+
 # Takes the per-checkout lock for `generate`. Two overlapping runs would
 # otherwise delete and restore the same bindings, so the run that fails could
 # roll back the files that the other run just published. The lock is a
 # directory in the Git directory of this checkout (a linked worktree has its
 # own), created with mkdir because mkdir is atomic and portable, unlike flock.
-# A lock whose owner is gone is stale. A run takes it over without removing the
-# directory: it creates the next takeover link, which fails when another run
-# created it first, so only one run can succeed a given owner. A run that dies
+# A lock whose owner is gone is stale, and so is a lock whose owner PID now
+# belongs to a process with another start time (a reused PID). A run takes it
+# over without removing the directory: it creates the next takeover link, which
+# fails when another run created it first, so only one run can succeed a given
+# owner. A run that dies
 # after its takeover is a dead owner too, and the next run succeeds it.
 take_generate_lock() {
-  local dir git_dir previous claim
+  local dir git_dir previous claim position
   git_dir="$(git -C "$root" rev-parse --absolute-git-dir)" || return 1
   dir="$git_dir/protos-generate.lock"
   # A signal to the whole process group must not end mkdir after it created the
   # directory, because this run would then not know that it owns the lock.
   if (trap '' HUP INT TERM && exec mkdir -- "$dir") 2>/dev/null; then
+    # The identity goes first, so a run that reads the owner finds it.
+    record_owner_identity "$dir" 1
     if ! echo "$$" > "$dir/pid"; then
       rm -rf -- "$dir"
       return 1
@@ -185,8 +260,9 @@ take_generate_lock() {
     return 0
   fi
   read_lock_owner "$dir"
-  if [[ "$lock_owner" =~ ^[0-9]+$ ]] && ! kill -0 "$lock_owner" 2>/dev/null; then
+  if [[ "$lock_owner" =~ ^[0-9]+$ ]] && ! lock_owner_running "$lock_owner" "$dir" "$lock_generation"; then
     previous="$lock_owner"
+    position="$lock_generation"
     claim="$dir/takeover.$lock_generation.$previous"
     # Like mkdir above, ln must finish when the signal reaches the whole group.
     if (trap '' HUP INT TERM && exec ln -s "$$" "$claim") 2>/dev/null; then
@@ -194,7 +270,8 @@ take_generate_lock() {
       # link then belongs to no chain, so take the lock only when the chain
       # still ends at this process. The owner check covers a reused PID.
       read_lock_owner "$dir"
-      if [[ "$lock_owner" == "$$" ]] && ! kill -0 "$previous" 2>/dev/null; then
+      if [[ "$lock_owner" == "$$" ]] && ! lock_owner_running "$previous" "$dir" "$position"; then
+        record_owner_identity "$dir" "$lock_generation"
         lock_dir="$dir"
         return 0
       fi
