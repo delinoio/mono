@@ -195,7 +195,7 @@ func TestConcurrentRegistrationsWithOneToken(t *testing.T) {
 	t.Parallel()
 	h := start(t, nil)
 	var wg sync.WaitGroup
-	errs := make(chan error, 6)
+	errs := make(chan error, 20)
 	for range cap(errs) {
 		wg.Go(func() {
 			_, _, err := h.relay.store.Register(t.Context(), android, "shared")

@@ -80,10 +80,14 @@ func (s *Store) Close() { s.pool.Close() }
 func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
 
 // takePushToken removes a push token from every other device. A platform gives a
-// token to one installation, so an older registration with it is stale.
+// token to one installation, so an older registration with it is stale. The lock
+// makes concurrent transactions with one token run one after the other.
 func takePushToken(ctx context.Context, tx pgx.Tx, id string, platform delidevv1.Platform, token string) error {
 	if token == "" {
 		return nil
+	}
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, $2))", token, int64(platform)); err != nil {
+		return err
 	}
 	_, err := tx.Exec(ctx, "UPDATE devices SET push_token = NULL WHERE platform = $1 AND push_token = $2 AND id <> $3", platform, token, id)
 	return err
@@ -96,14 +100,14 @@ func nullable(text string) *string {
 	return &text
 }
 
-// retryUnique runs a transaction again when a concurrent transaction took the
-// same push token between its two statements.
-func (s *Store) retryUnique(ctx context.Context, run func(pgx.Tx) error) error {
+// retryDeadlock runs a transaction again when PostgreSQL ended it to resolve a
+// deadlock. Two devices that exchange their push tokens can cause one.
+func (s *Store) retryDeadlock(ctx context.Context, run func(pgx.Tx) error) error {
 	for attempt := 0; ; attempt++ {
 		err := pgx.BeginFunc(ctx, s.pool, run)
 		var pgErr *pgconn.PgError
-		// 23505 is unique_violation and 40P01 is deadlock_detected.
-		if attempt < 3 && errors.As(err, &pgErr) && (pgErr.Code == "23505" || pgErr.Code == "40P01") {
+		// 40P01 is deadlock_detected.
+		if attempt < 3 && errors.As(err, &pgErr) && pgErr.Code == "40P01" {
 			continue
 		}
 		return err
@@ -117,7 +121,7 @@ func (s *Store) Register(ctx context.Context, platform delidevv1.Platform, pushT
 		return "", "", err
 	}
 	credential, hash := NewSecret()
-	err = s.retryUnique(ctx, func(tx pgx.Tx) error {
+	err = s.retryDeadlock(ctx, func(tx pgx.Tx) error {
 		if err := takePushToken(ctx, tx, id, platform, pushToken); err != nil {
 			return err
 		}
@@ -165,7 +169,7 @@ func (s *Store) Authenticate(ctx context.Context, credential string) (Device, er
 
 // SetPushToken replaces the push token of a device.
 func (s *Store) SetPushToken(ctx context.Context, d Device, token string) error {
-	return s.retryUnique(ctx, func(tx pgx.Tx) error {
+	return s.retryDeadlock(ctx, func(tx pgx.Tx) error {
 		if err := takePushToken(ctx, tx, d.ID, d.Platform, token); err != nil {
 			return err
 		}
