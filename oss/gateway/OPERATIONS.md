@@ -92,6 +92,8 @@ Inspect a provider under **Providers** or call `provider.list`. Each configured 
 
 Inspect **Provider keys** or call `credential.list` to see the active cooldown and remaining requests and tokens. Credentials in a shared quota group report the same counters. Zero means exhausted. A null counter means that no current value is available. Check the observation and reset times before you retry.
 
+Some providers report a remaining count without a reset time that the gateway can read. The gateway accepts a duration such as `20s`, an RFC 3339 time and a bare number of seconds. For any other value, the counter limits dispatch for one minute after the first observation and then becomes unknown. The route recovers without a new request or an operator action. `RequestsResetAssumed` or `TokensResetAssumed` is true while `RequestsReset` or `TokensReset` shows this assumed end.
+
 ### Secret references
 
 Use a separate binding for each workspace and purpose. For example, the following value for `SECRET_STORES` names a local token environment variable. Obtain that token from a secret manager.
