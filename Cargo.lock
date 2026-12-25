@@ -888,6 +888,7 @@ dependencies = [
  "serde_json",
  "tauri",
  "tauri-build",
+ "tauri-plugin-byoa",
  "tauri-runtime-cef",
  "tauri-runtime-wry",
  "tracing",

@@ -49,6 +49,7 @@ The Chromium Embedded Framework (CEF) has no Android or iOS port, so mobile targ
 
 - The app uses Tauri 3, which is in alpha. CEF support exists only in Tauri 3. Tauri crates and npm packages are pinned to exact alpha versions because alpha releases can break APIs.
 - Bundle identifier: `io.delino.delidev`. Product name: `DeliDev`.
+- Desktop bundles contain the [`byoa`](project-byoa.md) command as a [sidecar](apps-delidev-foundation.md#byoa-sidecar), so that the app can run the coding agents of the user.
 - Business flows with Delino services use Connect RPC, not Tauri-specific bindings. Tauri commands are limited to native capabilities of the device and the app shell, and to the [service connections](#service-connections), because the frontend never receives their credentials.
 - Authentication and account management follow the [authentication contract](repository-auth-contract.md). Billing follows the [billing contract](repository-billing-contract.md). The scaffold has no sign-in or billing flow yet.
 - Sign-in is optional. A person can use the app without a Delino account. Some features need sign-in and others do not, and the contract of each feature states which rule applies. The app asks for sign-in only when the user opens a feature that needs it. Features that need sign-in use Logto. The service connections do not need sign-in; see the [identity exception](#identity-exception).
@@ -91,6 +92,7 @@ No credential in this list identifies a person or gives access to a Delino accou
 
 ## References
 
+- [project-byoa.md](project-byoa.md)
 - [repository-defaults.md](repository-defaults.md)
 - [repository-workflow-contract.md](repository-workflow-contract.md)
 - [repository-environment-contract.md](repository-environment-contract.md)

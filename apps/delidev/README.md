@@ -9,4 +9,6 @@ pnpm --filter @apps/delidev tauri android init
 pnpm --filter @apps/delidev tauri ios init
 ```
 
+Desktop commands also build the `byoa` sidecar, which needs Go.
+
 Contract: [`docs/apps-delidev-foundation.md`](../../docs/apps-delidev-foundation.md).
