@@ -30,6 +30,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
+	"github.com/pressly/goose/v3/database"
 	"github.com/pressly/goose/v3/lock"
 
 	"github.com/delinoio/mono/servers/internal/migratelock"
@@ -401,6 +402,34 @@ func migrationConnConfig(config *pgx.ConnConfig) *pgx.ConnConfig {
 // tests use it to build a database at an older schema version and then
 // apply the later migrations through the normal runner.
 func (d *DB) MigrateUpTo(ctx context.Context, logger *slog.Logger, maxVersion int64) error {
+	return d.migrateUpTo(ctx, logger, maxVersion, nil)
+}
+
+// versionRecorder wraps the goose version store and records the versions that
+// the run inserted. goose inserts a version in the transaction of its
+// migration, and a failed commit makes goose return a PartialError, so an
+// error that is not a PartialError leaves every recorded version committed.
+type versionRecorder struct {
+	database.Store
+	versions []int64
+}
+
+// Insert records version after the store inserted it. Version 0 is the
+// bootstrap row of the version table, not a migration.
+func (r *versionRecorder) Insert(ctx context.Context, conn database.DBTxConn, req database.InsertRequest) error {
+	if err := r.Store.Insert(ctx, conn, req); err != nil {
+		return err
+	}
+	if req.Version != 0 {
+		r.versions = append(r.versions, req.Version)
+	}
+	return nil
+}
+
+// migrateUpTo is MigrateUpTo with a hook that wraps the version store of the
+// goose provider. Tests use the hook to fail a store call; it is nil in
+// production.
+func (d *DB) migrateUpTo(ctx context.Context, logger *slog.Logger, maxVersion int64, wrapStore func(database.Store) database.Store) error {
 	// The migration connections are separate from the pools, so the session
 	// time zone does not change the sessions that serve requests. They use
 	// the session endpoint, because goose holds a session advisory lock.
@@ -414,7 +443,19 @@ func (d *DB) MigrateUpTo(ctx context.Context, logger *slog.Logger, maxVersion in
 	}
 	// Bound the unlock so a stalled connection cannot block startup shutdown.
 	locker = migratelock.Wrap(locker)
-	provider, err := goose.NewProvider(goose.DialectPostgres, sqlDB, Migrations(),
+	baseStore, err := database.NewStore(database.DialectPostgres, goose.DefaultTablename)
+	if err != nil {
+		return fmt.Errorf("load migrations: %w", err)
+	}
+	recorder := &versionRecorder{Store: baseStore}
+	var store database.Store = recorder
+	if wrapStore != nil {
+		store = wrapStore(store)
+	}
+	// goose accepts a custom store only with the custom dialect. The store
+	// is the Postgres store of goose, so the version table is unchanged.
+	provider, err := goose.NewProvider(goose.DialectCustom, sqlDB, Migrations(),
+		goose.WithStore(store),
 		goose.WithSessionLocker(locker),
 		goose.WithDisableGlobalRegistry(true),
 	)
@@ -432,14 +473,33 @@ func (d *DB) MigrateUpTo(ctx context.Context, logger *slog.Logger, maxVersion in
 	if errors.As(err, &partial) {
 		results = partial.Applied
 	}
+	logged := false
 	for _, r := range results {
 		if r.Error != nil {
 			continue
 		}
+		logged = true
 		logger.Info("db_migration_applied",
 			slog.Int64("version", r.Source.Version),
 			slog.String("name", r.Source.Path),
 			slog.Int64("duration_ms", r.Duration.Milliseconds()))
+	}
+	if !logged && err != nil && partial == nil {
+		// goose commits each migration and then reads the final schema
+		// version. When that read fails, it returns no results and an error
+		// that is not a PartialError, although the migrations committed.
+		// The recorded versions are the migrations that this run committed.
+		// goose does not return their durations, so the records omit
+		// duration_ms.
+		names := make(map[int64]string)
+		for _, source := range provider.ListSources() {
+			names[source.Version] = source.Path
+		}
+		for _, version := range recorder.versions {
+			logger.Info("db_migration_applied",
+				slog.Int64("version", version),
+				slog.String("name", names[version]))
+		}
 	}
 	if err != nil {
 		return fmt.Errorf("apply migrations: %w", err)
