@@ -378,7 +378,11 @@ func createTemp(path, dir, tempPath string, owner *tempOwner) (*os.File, error) 
 	}
 	// The pre-open check can lose a race with a change of the file system.
 	// Compare the identity of the open file too, still before any truncation.
-	if destInfo, statErr := os.Stat(path); statErr == nil {
+	// Read the destination entry itself, as tempAliasesDestination does: a
+	// destination symbolic link whose target is the staging file that the open
+	// just created is replaced by the rename and does not alias the staging
+	// file, while Stat would follow the link to the new staging file.
+	if destInfo, statErr := os.Lstat(path); statErr == nil {
 		if fInfo, err := f.Stat(); err == nil && os.SameFile(fInfo, destInfo) {
 			_ = f.Close()
 			return nil, errInvalidTempPath

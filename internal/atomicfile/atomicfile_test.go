@@ -1443,3 +1443,29 @@ func TestWriteFileTempPathReplacesUnresolvableDestinationSymlink(t *testing.T) {
 		t.Fatalf("directory entries = %v, want only the destination", names)
 	}
 }
+
+// A destination that is a dangling symbolic link to the fixed staging name is
+// replaced by the rename. Opening the staging file creates the link target, but
+// that is not an alias of the destination entry, so the write must succeed.
+func TestWriteFileTempPathReplacesDestinationSymlinkToStagingName(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "p")
+	tmp := path + ".tmp"
+	if err := os.Symlink("p.tmp", path); err != nil {
+		t.Skipf("cannot create a symbolic link: %v", err)
+	}
+	if err := WriteFile(path, []byte("new"), Options{Perm: 0o600, TempPath: tmp}); err != nil {
+		t.Fatalf("write over a dangling symbolic link to the staging name: %v", err)
+	}
+	st, err := os.Lstat(path)
+	if err != nil || !st.Mode().IsRegular() {
+		t.Fatalf("destination after the write: %v, %v; want a regular file", st, err)
+	}
+	if got := readString(t, path); got != "new" {
+		t.Fatalf("destination = %q, want new", got)
+	}
+	if names := dirNames(t, dir); len(names) != 1 {
+		t.Fatalf("directory entries = %v, want only the destination", names)
+	}
+}
