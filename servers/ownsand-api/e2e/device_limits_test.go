@@ -186,12 +186,12 @@ func checkCLIPreservesConcurrentOvercommit(t *testing.T, s *stack) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer blocker.Close(context.Background())
+	defer boundedClose(t, blocker, databaseCleanupBound)
 	observer, err := connectTestDatabase(ctx, s.databaseURL())
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer observer.Close(context.Background())
+	defer boundedClose(t, observer, databaseCleanupBound)
 	countWrites := func() (int, int) {
 		t.Helper()
 		var configs, audits int
@@ -209,7 +209,10 @@ func checkCLIPreservesConcurrentOvercommit(t *testing.T, s *stack) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback(context.Background())
+	// The scenario context may already have ended, and a database that does
+	// not answer must not hold the later cleanup, so the rollback has its own
+	// bound. A committed transaction makes no query here.
+	defer boundedRollback(t, tx, databaseCleanupBound)
 	tag, err := tx.Exec(ctx, `UPDATE devices SET vcpu_overcommit_percent = 200
 		WHERE organization_id = $1 AND device_id = $2 AND vcpu_overcommit_percent = 100`, s.orgID, s.deviceID)
 	if err != nil || tag.RowsAffected() != 1 {
