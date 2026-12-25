@@ -236,9 +236,8 @@ function parseValue(state) {
   }
   const { tag, kind } = token;
   if (tag === "true" || tag === "false") {
-    if (kind !== "empty") {
-      expectClose(state, tag, kind);
-    }
+    if (kind === "close") throw new Error(`unexpected </${tag}>`);
+    expectClose(state, tag, kind);
     return { type: "boolean", value: tag === "true" };
   }
   if (scalarTags.has(tag)) {

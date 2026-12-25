@@ -3405,6 +3405,39 @@ test("check validates the content of the entitlements plist", async (t) => {
       message: `${prefix}does not set com.apple.security.virtualization`,
     },
     {
+      name: "expanded boolean elements",
+      content: wrap(
+        `<dict>${key}<true></true><key>f</key><false></false></dict>`,
+      ),
+    },
+    {
+      name: "stray closing true tags",
+      content: wrap(`<dict>${key}</true></true></dict>`),
+      message: `${prefix}is not a well-formed XML property list (unexpected </true>)`,
+    },
+    {
+      name: "stray closing false tags",
+      content: wrap(`<dict>${key}</false></false></dict>`),
+      message: `${prefix}is not a well-formed XML property list (unexpected </false>)`,
+    },
+    {
+      name: "stray closing true tags after the entitlement",
+      content: wrap(`<dict>${key}<true/><key>a</key></true></true></dict>`),
+      message: `${prefix}is not a well-formed XML property list (unexpected </true>)`,
+    },
+    {
+      name: "stray closing true tags in an array",
+      content: wrap(
+        `<dict>${key}<true/><key>a</key><array></true></true></array></dict>`,
+      ),
+      message: `${prefix}is not a well-formed XML property list (unexpected </true>)`,
+    },
+    {
+      name: "stray closing string tags",
+      content: wrap(`<dict>${key}</string></string></dict>`),
+      message: `${prefix}is not a well-formed XML property list (unexpected </string>)`,
+    },
+    {
       name: "binary",
       content: "bplist00\u0000",
       message: `${prefix}a binary property list is not supported; use an XML property list`,
