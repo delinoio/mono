@@ -45,6 +45,9 @@ interface ProviderPreset {
   BaseURL?: string;
   RequiresKey?: boolean;
   Operations?: string[];
+  Auth?: string;
+  SessionHeader?: string;
+  ForwardUserAgent?: boolean;
 }
 
 export function ProvidersPage({
@@ -367,6 +370,7 @@ export function ProvidersPage({
             <div className="inset-list">
               {presets.map((preset) => {
                 const { ID, Name, BaseURL, RequiresKey, Operations } = preset;
+                const { Auth, SessionHeader, ForwardUserAgent } = preset;
                 const ready =
                   BaseURL &&
                   Operations?.length &&
@@ -376,6 +380,12 @@ export function ProvidersPage({
                   initial.BaseURL = BaseURL;
                   initial["Operations?"] = Operations.join(", ");
                   if (RequiresKey) initial["RequiresKey?"] = "on";
+                  if (Auth || SessionHeader || ForwardUserAgent)
+                    initial.Connection = JSON.stringify({
+                      Auth,
+                      SessionHeader,
+                      ForwardUserAgent,
+                    });
                 }
                 return (
                   <div className="inset-row" key={ID}>

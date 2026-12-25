@@ -115,6 +115,9 @@ type provider struct {
 	Steps                    []native.Step
 	Limits                   ledger.Limits
 	Operations               []string
+	Auth                     native.AuthScheme    `json:",omitempty"`
+	SessionHeader            native.SessionHeader `json:",omitempty"`
+	ForwardUserAgent         bool                 `json:",omitempty"`
 }
 type credential struct {
 	Name, Provider, Account, QuotaGroup string

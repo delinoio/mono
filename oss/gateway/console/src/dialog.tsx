@@ -18,6 +18,7 @@ import {
   ManagementError,
   operationFor,
   operations,
+  presetProvider,
   type Action,
   type Field,
   type Page,
@@ -1161,7 +1162,9 @@ export function OperationDialog({
         op.action ?? view.action,
         view.action === "model.set" && view.initial
           ? changedModel(params, view.initial, form)
-          : params,
+          : view.action === "provider.set" && view.initial?.Connection
+            ? presetProvider(params, view.initial)
+            : params,
       );
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Check your input.");

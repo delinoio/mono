@@ -60,7 +60,7 @@ func TestSessionHeadersStayLocal(t *testing.T) {
 		r.Header.Set(name, "private-session")
 	}
 	for _, pseudonym := range []string{"", "ses_1"} {
-		Dispatch(t.Context(), httptest.NewRecorder(), r, q, Target{BaseURL: srv.URL, OpenCodeSession: pseudonym})
+		Dispatch(t.Context(), httptest.NewRecorder(), r, q, Target{BaseURL: srv.URL, SessionHeader: OpenCodeSession, Session: pseudonym})
 		for name, values := range got {
 			if strings.Contains(strings.Join(values, ","), "private-session") {
 				t.Fatal("forwarded", name)

@@ -26,7 +26,7 @@ func settingName(name string) bool {
 }
 
 func validProvider(p provider) bool {
-	if !settingName(p.Name) || strings.Contains(p.Name, "/") || p.Limits.Validate() != nil {
+	if !settingName(p.Name) || strings.Contains(p.Name, "/") || p.Limits.Validate() != nil || !p.Auth.Valid() || !p.SessionHeader.Valid() {
 		return false
 	}
 	for _, operation := range p.Operations {

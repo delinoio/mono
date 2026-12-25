@@ -12,6 +12,7 @@ import {
   execute,
   inputFor,
   operations,
+  presetProvider,
   rememberSession,
   restoreSession,
 } from "./src/operations.ts";
@@ -48,6 +49,20 @@ test("a model edit sends only what the person changed", () => {
       Clear: ["Context"],
     },
   );
+});
+test("a preset keeps its documented headers only for its own endpoint", () => {
+  const initial = {
+    BaseURL: "https://plan.example.org",
+    Connection: JSON.stringify({ Auth: "bearer", ForwardUserAgent: true }),
+  };
+  const params = { Name: "p", BaseURL: initial.BaseURL };
+  assert.deepEqual(presetProvider(params, initial), {
+    ...params,
+    Auth: "bearer",
+    ForwardUserAgent: true,
+  });
+  const other = { Name: "p", BaseURL: "https://other.example.org" };
+  assert.deepEqual(presetProvider(other, initial), other);
 });
 test("mock defaults and alias order remain usable", () => {
   const steps = operations.mock.fields[1][3];
