@@ -297,6 +297,8 @@ type choiceReason string
 const (
 	chosenListed choiceReason = "listed_order"
 	chosenRecent choiceReason = "least_recently_used"
+	chosenReset  choiceReason = "reset_soonest"
+	chosenSpent  choiceReason = "allowance_used"
 )
 
 type accountChoice struct {
@@ -304,6 +306,9 @@ type accountChoice struct {
 	Tier                 int
 	Reason               choiceReason
 	LastUsed             time.Time `json:",omitzero"`
+	// ResetsAt is the soonest reset of a window with allowance.
+	ResetsAt *time.Time `json:",omitempty"`
+	Spent    bool       `json:",omitempty"`
 }
 
 // planned is a route with its place in the alias. An ordinary route keeps its
@@ -378,7 +383,7 @@ func (s *state) planPool(ws string, sp *space, r route, access keys.Access, op s
 		usable = append(usable, endpoints[m.Key][0])
 	}
 	explained := choice{Pool: p.Name, Model: r.Model, Strategy: cmp.Or(p.Strategy, resetSoonest)}
-	explained.Accounts = s.arrange(sp, explained.Strategy, usable)
+	explained.Accounts = s.arrange(sp, explained.Strategy, usable, now)
 	var out []planned
 	for _, a := range explained.Accounts {
 		for _, t := range endpoints[a.Key] {
@@ -419,19 +424,28 @@ func nameServing(choices []choice, routes []routing.Candidate) {
 
 // arrange orders the accounts for a request without a session. The router keeps
 // a session on its account and skips the accounts that cannot serve.
-func (s *state) arrange(sp *space, strategy poolStrategy, usable []target) []accountChoice {
+func (s *state) arrange(sp *space, strategy poolStrategy, usable []target, now time.Time) []accountChoice {
 	out := make([]accountChoice, len(usable))
 	for i, t := range usable {
 		out[i] = accountChoice{Key: t.member.Key, Provider: t.route.Provider, Model: t.route.Model, Tier: t.member.Tier, Reason: chosenRecent, LastUsed: sp.Credentials[t.member.Key].LastUsed}
-		if strategy == ordered {
+		switch strategy {
+		case ordered:
 			out[i].Reason = chosenListed
+		case resetSoonest:
+			at, spent := sp.Credentials[t.member.Key].nextReset(now)
+			out[i].ResetsAt, out[i].Spent = timeOrNil(at), spent
+			if spent {
+				out[i].Reason = chosenSpent
+			} else if !at.IsZero() {
+				out[i].Reason = chosenReset
+			}
 		}
 	}
 	slices.SortStableFunc(out, func(a, b accountChoice) int {
 		if v := cmp.Compare(a.Tier, b.Tier); v != 0 || strategy == ordered {
 			return v
 		}
-		return a.LastUsed.Compare(b.LastUsed)
+		return cmp.Or(compareResets(a, b), a.LastUsed.Compare(b.LastUsed))
 	})
 	return out
 }

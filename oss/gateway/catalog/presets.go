@@ -8,6 +8,8 @@ import (
 	"encoding/csv"
 	"slices"
 	"strings"
+
+	"github.com/delinoio/mono/oss/gateway/plans"
 )
 
 //go:generate go run ./snapshot
@@ -32,6 +34,8 @@ type Preset struct {
 	ModelsDevID string `json:",omitempty"`
 	KeyURL      string `json:",omitempty"`
 	Service     string `json:",omitempty"`
+	// Plans lists the documented tiers with their fee and usage windows.
+	Plans []plans.Plan `json:",omitempty"`
 	// Null evidence means unknown. These links point to vendor documentation.
 	// No request may use a preset as proof of a capability or grant.
 	References map[string]string
@@ -151,12 +155,16 @@ func Search(query string) []Preset {
 			defaults := setup.defaults()
 			p.ProviderDefaults = &defaults
 			p.Kind, p.ModelsDevID, p.KeyURL, p.Service = setup.kind, setup.modelsDev, setup.keyURL, setup.service
+			p.Plans = setup.tiers()
 			if p.References == nil {
 				p.References = make(map[string]string)
 			}
 			p.References["Setup"] = setup.guide
 			if setup.policy != "" {
 				p.References["Policy"] = setup.policy
+			}
+			if setup.usageGuide != "" {
+				p.References["Usage"] = setup.usageGuide
 			}
 		}
 		found = append(found, *p)

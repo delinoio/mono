@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/oss/gateway/catalog"
+	"github.com/delinoio/mono/oss/gateway/plans"
 	"github.com/delinoio/mono/oss/gateway/schema"
 )
 
@@ -16,6 +17,8 @@ type connectInput struct {
 	Service, Name, Pool, Secret, Ref string
 	OwnAccount                       bool
 	Tier                             *int
+	Plan                             *plans.Plan
+	ExpiresAt                        *time.Time
 }
 
 type connectedProvider struct {
@@ -87,8 +90,14 @@ func (g *gateway) connectAccount(s *state, actor, ws string, raw json.RawMessage
 	}
 	// register validates the credential against the providers of the workspace.
 	sp.Config = cfg
-	own := true
-	request, err := json.Marshal(credentialInput{Name: in.Name, Provider: home, Secret: in.Secret, Ref: in.Ref, Endpoints: &endpoints, OwnAccount: &own})
+	own, plan := true, in.Plan
+	if old := sp.Credentials[in.Name].Plan; plan == nil && old == nil {
+		// The windows of a documented plan need no input.
+		if known := catalog.CompletePlan(cfg.Providers[home].BaseURL, plans.Plan{}); !known.Empty() {
+			plan = &known
+		}
+	}
+	request, err := json.Marshal(credentialInput{Name: in.Name, Provider: home, Secret: in.Secret, Ref: in.Ref, Endpoints: &endpoints, OwnAccount: &own, Plan: plan, ExpiresAt: in.ExpiresAt})
 	if err != nil {
 		return cfg, out, errInvalid
 	}

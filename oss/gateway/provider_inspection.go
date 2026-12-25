@@ -28,13 +28,21 @@ type keyInfo struct {
 	// Block explains an active cooldown. It is null when the credential is
 	// available.
 	Block *routing.Block
+	// AccountStatus is the status of an owned account in account.usage. It also
+	// covers a key that only the vendor's usage check rejected. It is empty for a
+	// shared credential.
+	AccountStatus accountStatus `json:",omitempty"`
 }
 
 // Use the routing namespace and account exactly as dispatch does. An expired
 // quota is unknown even if the retention sweep has not run yet.
 func (s *state) keyInfo(ws string, c credential, now time.Time) keyInfo {
 	candidate := c.candidate(ws)
-	return keyInfo{masked(c), s.Routing.Quota(candidate, now), s.Routing.Cooldown(candidate, now), s.Routing.Block(candidate, now)}
+	info := keyInfo{credentialInfo: masked(c), Quota: s.Routing.Quota(candidate, now), CooldownUntil: s.Routing.Cooldown(candidate, now), Block: s.Routing.Block(candidate, now)}
+	if c.Owner != "" {
+		info.AccountStatus, _ = s.accountStatus(ws, c, now)
+	}
+	return info
 }
 
 func (s *state) providerInfo(ws string, cfg settings, now time.Time) []providerInfo {

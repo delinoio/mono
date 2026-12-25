@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/delinoio/mono/oss/gateway/config"
 	"github.com/delinoio/mono/oss/gateway/identity"
 	"github.com/delinoio/mono/oss/gateway/ledger"
+	"github.com/delinoio/mono/oss/gateway/plans"
 	"github.com/delinoio/mono/oss/gateway/routing"
 	"github.com/delinoio/mono/oss/gateway/schema"
 	"github.com/delinoio/mono/oss/gateway/secrets"
@@ -331,6 +333,16 @@ type credentialInput struct {
 	Endpoints                   *[]string
 	Owner                       string
 	OwnAccount                  *bool
+	Plan                        *plans.Plan
+	ExpiresAt                   *time.Time
+}
+
+// planOnly reports an input that changes only the plan data of an account. It
+// needs no secret, because it grants nothing.
+func (in credentialInput) planOnly() bool {
+	name, provider := in.Name, in.Provider
+	return in.Secret == "" && in.Ref == "" && (in.Plan != nil || in.ExpiresAt != nil) &&
+		reflect.DeepEqual(in, credentialInput{Name: name, Provider: provider, Plan: in.Plan, ExpiresAt: in.ExpiresAt})
 }
 
 func (g *gateway) register(s *state, sp *space, actor, ws string, raw json.RawMessage, now time.Time) (*credentialInfo, error) {
@@ -349,6 +361,18 @@ func (g *gateway) register(s *state, sp *space, actor, ws string, raw json.RawMe
 		return nil, invalid("/Provider", "A Mock provider does not use credentials.", "")
 	}
 	c, exists := sp.Credentials[in.Name]
+	if exists && c.Provider == in.Provider && in.planOnly() {
+		if c.Owner == "" || c.Owner != s.Identity.Person(actor) {
+			return nil, schema.New(errDenied, "/Name", "Only the owner of this account can change its plan.", "")
+		}
+		if err := c.setPlan(sp.Config, in.Plan, in.ExpiresAt, now); err != nil {
+			return nil, err
+		}
+		sp.Credentials[in.Name] = c
+		info := masked(c)
+		return &info, nil
+	}
+	before := c.Owner
 	previous := c.candidate(ws)
 	if err := s.claimOwner(&c, exists, actor, in.Owner, in.OwnAccount, now); err != nil {
 		return nil, err
@@ -391,6 +415,14 @@ func (g *gateway) register(s *state, sp *space, actor, ws string, raw json.RawMe
 	if err := validEndpoints(sp.Config, c); err != nil {
 		return nil, err
 	}
+	if !exists || c.Owner != before {
+		c.Registered, c.LastUsed, c.Starts, c.Plan = now, time.Time{}, nil, nil
+	}
+	// The expiry and the last vendor report belong to the replaced secret.
+	c.ExpiresAt, c.Usage = time.Time{}, planUsage{}
+	if err := c.setPlan(sp.Config, in.Plan, in.ExpiresAt, now); err != nil {
+		return nil, err
+	}
 	value, err := secrets.Seal(g.key, ws, in.Name, in.Secret, in.Ref)
 	switch {
 	case err == nil:
@@ -409,6 +441,8 @@ func (g *gateway) register(s *state, sp *space, actor, ws string, raw json.RawMe
 		sp.Credentials = map[string]credential{}
 	}
 	sp.Credentials[in.Name] = c
+	sp.Epoch++
+	s.Privacy.Invalidate(ws)
 	if !usesFit(sp.Config, c) {
 		return nil, invalid("/Name", "A route or a pool uses this credential, and the new settings do not permit that.", "Keep OwnAccount and Endpoints, or change the pool and the aliases first.")
 	}
@@ -541,8 +575,6 @@ func (g *gateway) configure(s *state, actor, ws, action string, raw json.RawMess
 		if err != nil {
 			return nil, err
 		}
-		sp.Epoch++
-		s.Privacy.Invalidate(ws)
 		return *v, nil
 	case "credential.revoke":
 		if err := decode(raw, &target); err != nil {

@@ -439,6 +439,8 @@ func (g *gateway) dispatchManagement(s *state, actor, ws, action string, raw jso
 		return result, err
 	case "usage.get", "usage.list", "billing.get", "billing.set":
 		return s.Usage.Execute(ws, action, raw, now)
+	case "account.usage":
+		return s.accountUsage(actor, ws, now), nil
 	case "usage.reconcile":
 		return g.reconcile(s, ws, raw, now)
 	case "estimate", "simulate":

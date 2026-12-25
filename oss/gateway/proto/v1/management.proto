@@ -380,6 +380,10 @@ enum ManagementAction {
     name: "pool.list"
     grant: GRANT_VIEW
   }];
+  MANAGEMENT_ACTION_ACCOUNT_USAGE = 86 [(action_spec) = {
+    name: "account.usage"
+    grant: GRANT_VIEW
+  }];
   MANAGEMENT_ACTION_ACCOUNT_CONNECT = 87 [(action_spec) = {
     name: "account.connect"
     grant: GRANT_MANAGE_KEYS

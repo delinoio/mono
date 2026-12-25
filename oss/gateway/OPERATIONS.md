@@ -243,14 +243,14 @@ You need the `manage_keys` permission for `account.connect` and `pool.set`, `man
    delino-gateway rpc key.issue --json
    ```
 
-5. Check the accounts with `pool.list`. Check the selected account of a request with `simulate`. `Choices` lists the accounts in order, with the reason.
+5. Check the accounts with `pool.list` and [`account.usage`](#plan-windows-and-usage). Check the selected account of a request with `simulate`. `Choices` lists the accounts in order, with the reason.
 
 To replace the key of an account, call `account.connect` again with the same `Name`. The account keeps its providers, also when another provider has the same base URL. For a provider without a preset, use `provider.set`, then `credential.set` with `OwnAccount: true`, then `pool.set`. If one key works at several API bases of the vendor, name the further providers in `Endpoints` of `credential.set`. They must have the same host.
 
 #### Pool settings
 
 - `pool.set` replaces the complete pool. `Members` lists the credential names in `Key`, each with an optional `Tier`. A higher tier serves only when no account of a lower tier can. A session also returns from a higher tier with the first request that a lower tier can take. While a limit, a budget or a full execution slot keeps the lower tier from it, the session stays on its account.
-- `Strategy` orders the accounts of a tier for a new session. `balanced` starts with the account that was used least recently. `ordered` uses the listed order. `reset_soonest` is the default. It prefers the plan whose window resets first. Without data about the windows, it works like `balanced`.
+- `Strategy` orders the accounts of a tier for a new session. `balanced` starts with the account that was used least recently. `ordered` uses the listed order. `reset_soonest` is the default. It prefers the account with the soonest reset of a [plan window](#plan-windows-and-usage) that has allowance. Accounts without a known window follow, by last use. An account with a used-up window comes last in its tier.
 - `Models` maps a model name to the upstream IDs of different vendors, for example `{"glm":["glm-5.3","hf:zai-org/GLM-5.3"]}`. An account serves the first ID that its provider offers and did not retire. Without an entry, the model name of the route is the upstream ID. If several providers of the account offer the model, the first one that the key may use, that is healthy and that is within its limits serves the request.
 - A provider offers the models in its own index. Before the first `model.sync`, it offers the models that models.dev lists for it and the models that you add with `model.set`.
 - A route with `Pool` accepts `Model`, `Priority`, `TimeoutSeconds`, `Context`, `Features` and prices. It has no `Provider`, `Key`, `Weight`, `KeyPriority`, `Region`, `Version` or `RetentionDays`. Routes before and after it keep their listed order. If a route also names an account of the pool directly, the first of the two routes that can serve the request is used. An alias with `LocalOnly` cannot use a pool.
@@ -272,6 +272,44 @@ An alias can contain the pools of several people. Each person reaches only their
 | `account_owner_unavailable` | The owner has no `use` permission in the workspace, or the owner's password was reset with a recovery ticket. After a reset, call `account.connect` or `credential.set` with `OwnAccount: true` again. The installation owner starts a recovery, so the gateway asks the person to confirm the account. |
 | `model_not_offered`         | The provider does not list the model. Check `model.list`, run `model.sync` or add the upstream ID to `Models`.                                                                                                                                                                                          |
 | `pool_without_accounts`     | The pool is empty.                                                                                                                                                                                                                                                                                      |
+
+### Plan windows and usage
+
+Call `account.usage` to see your accounts and pools. For each account, it shows the status, the last use and, in `Details`, the plan windows, the fee, the renewal date and the value of your use at list prices. A person with the `manage` permission also sees the other accounts of the workspace with their status, without `Details`. `credential.list` shows the same status in `AccountStatus`.
+
+| `Status`            | Meaning                                                                                                                                                                                            |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `active`            | The account can serve.                                                                                                                                                                             |
+| `waiting_for_reset` | A limit ends at the time in `Until`.                                                                                                                                                               |
+| `exhausted`         | The account has no allowance, and the vendor named no time. The gateway tries again at `Until`.                                                                                                    |
+| `reconnect_needed`  | The vendor rejected the key, the key expired, a secret reference failed, or the account needs a new confirmation or the owner's access. Call `account.connect` with the same `Name` for a new key. |
+| `unknown`           | The account was not used yet, and no vendor report exists.                                                                                                                                         |
+
+#### Describe a plan
+
+`account.connect` saves the usage windows that the vendor documents. To compare the fee with the use, add `Plan` with the tier and the start of a billing cycle or the next renewal date:
+
+```bash
+printf '%s\n' '{"Name":"go-1","Provider":"opencode-go","Plan":{"Name":"Go","CycleStart":"2030-01-15T00:00:00Z"}}' |
+  delino-gateway rpc credential.set --input -
+```
+
+This call changes only the plan and needs no key. It keeps the running first-use windows. An empty `Plan` removes it. `ExpiresAt` stores the date when the provider key expires.
+
+- `Name` selects a tier from `Plans` in `catalog.search`, which supplies the documented fee and windows. You can enter `FeeUSD` and `Windows` for any other plan. `FeeUSD` is the fee of one billing cycle. Set `CycleMonths` for a cycle that is longer than one month, and then enter `FeeUSD` yourself.
+- A window has a `Kind` (`five_hour`, `daily`, `weekly` or `monthly`), an `Anchor` and an optional `LimitUSD` at list prices.
+- `Anchor` is `first_use` for a window that starts with the first request after the previous window, `rolling` for a window that looks back, `calendar` for midnight, Monday or the first day of the month in `TimeZone` (default UTC), and `cycle` for a monthly window from the day of the billing cycle.
+
+#### Official reports and estimates
+
+`Source` shows where the data of a window comes from.
+
+- `official`: The gateway reads the documented usage API of [OpenCode Go](https://opencode.ai/docs/console/go#usage) and [MiniMax M Plan](https://platform.minimax.io/docs/m-plan/usage-rules) with your key. It asks every 5 minutes while you use the account, every 30 minutes otherwise, and one minute after a refusal. When a report shows that the vendor refuses requests, the account is blocked until the reported reset. This also applies if you permit paid use beyond the plan at the vendor. A report with allowance ends an earlier block if the vendor did not name a time for it. A longer block from a report does not end a refusal with a named time or a request-rate limit. If a report fails, the account keeps its last status.
+- `estimated`: For other plans, the gateway adds your use through this gateway since the start of the window at list prices and compares it with `LimitUSD`. It cannot see your use in other tools. An estimate never blocks an account. It only affects the order in a pool and alerts. Without `LimitUSD`, `PercentUsed` is null.
+
+`ListValueUSD` is the use since `Since` at the prices in `model.list`. `Ratio` divides it by the fee. A charge that the vendor reports, for example zero for a plan, does not change the list value. Some plans have no list price, for example Kimi Code. Their requests count in `UnpricedRequests`. To measure them, set rates with `model.set`.
+
+For a pool, `DepletedAt` projects when no account has allowance if you continue at the same rate. It is null if any window of an available account resets or a blocked account recovers before that, or if an account has no data. An account with a five-hour window therefore has a projection only for the time until that window resets. The projection starts at the last measurement, so it does not move while the usage API of the vendor gives no new report. A time in the past means that the allowance should have ended already. If the accounts still serve one hour after the last measurement, such a time becomes null. While more than one account can serve, each of them also needs a `LimitUSD` for the window, because the gateway cannot compare the percentages of unknown allowances.
 
 ## Inference compatibility matrix
 
@@ -511,6 +549,17 @@ To record alerts without a webhook, omit `Destination` and `MaxAttempts`. The ga
 
 ```sh
 printf '%s\n' '{"Rules":[{"Name":"budget","Kind":"budget","Threshold":80}]}' |
+  delino-gateway rpc monitor.configure --input -
+```
+
+Three kinds watch [your accounts and pools](#plan-windows-and-usage):
+
+- `pool`: `Threshold` is the percentage of the accounts that cannot serve. With `Metric: depletion`, it is the number of hours before the projected depletion.
+- `credential`: The rule raises an alert when an account has the status `reconnect_needed`, and when `ExpiresAt` is at most `Threshold` days away.
+- `renewal`: The billing cycle ends in at most `Threshold` days. Each cycle raises one alert.
+
+```sh
+printf '%s\n' '{"Rules":[{"Name":"pool half down","Kind":"pool","Threshold":50},{"Name":"pool runs out","Kind":"pool","Metric":"depletion","Threshold":24},{"Name":"keys","Kind":"credential","Threshold":7},{"Name":"renewals","Kind":"renewal","Threshold":3}]}' |
   delino-gateway rpc monitor.configure --input -
 ```
 
