@@ -38,6 +38,8 @@ Register the Logto API resource `https://gateway.api.delino.io` with the user sc
 
 Configure `DATABASE_URL`, base64 `MASTER_KEY` and HTTPS `LOGTO_ISSUER` (tenant origin plus `/oidc`) through Infisical at `/servers/gateway-api`. The deployment supplies `ADDR`. Set `PROVIDER_ORIGINS` to a comma-separated list of trusted public HTTPS origins for real providers. It defaults to `https://api.openai.com`. Use the same list on every replica. Removing an origin prevents new registrations. Remove existing routes and credentials before retiring an origin. Only Mock can run without a provider key. Supply `Secret` in `credential.set`. Keep keys out of command arguments, logs and configuration documents.
 
+Browsers can call the Connect services only from the origins in `CORS_ORIGINS`. The default is the console origin `https://gateway.delino.io`. The development listener also allows `https://gateway.delino.localhost` and `http://127.0.0.1:13900`. A comma-separated list replaces the default. Write each HTTP or HTTPS origin exactly as a browser sends it. The server stops at startup on any other form. A preflight from another origin gets 403. Responses expose `X-Request-ID`, allow no cookies and carry `Vary: Origin`. Inference paths return no CORS headers. An allowed origin grants no access without a valid token.
+
 ## Logging
 
 Use shared telemetry for structured logs, runtime metrics and error reports. Enable OTLP, GlitchTip and Pyroscope with the [standard server settings](repository-defaults.md). Log request IDs and fixed outcomes. Never record headers, bodies, provider responses or secret values.
