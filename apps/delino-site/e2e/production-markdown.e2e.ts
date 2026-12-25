@@ -564,6 +564,20 @@ async function checkMarkdownDiscovery(outDir: string) {
       ),
       `${pageMarkdown} must open with the discovery line of ${lang}`,
     );
+    // Each product card opens the guide of its product in the page language.
+    const docsPrefix = lang === "en" ? "" : `/${lang}`;
+    const markdown = await readFile(join(outDir, pageMarkdown), "utf8");
+    for (const [title, page] of [
+      ["Delino Gateway", "gateway"],
+      ["OwnSand", "ownsand"],
+      ["SandRun", "sandrun"],
+    ]) {
+      const link = `- [**${title}**](https://docs.delino.io${docsPrefix}/guide/${page}): `;
+      assert.ok(
+        markdown.includes(link),
+        `${pageMarkdown} must link the ${title} card: ${link}`,
+      );
+    }
     const [llmsTxt, llmsFullTxt] = await Promise.all(
       bundleFiles.map((file) => readFile(join(outDir, file), "utf8")),
     );

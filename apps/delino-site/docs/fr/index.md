@@ -3,8 +3,8 @@ pageType: home
 
 hero:
   name: Delino
-  text: Titre provisoire
-  tagline: Accroche provisoire pour le site vitrine de Delino.
+  text: Des outils de développement pour votre propre matériel
+  tagline: Envoyez des requêtes à des modèles via votre propre passerelle, créez des sandboxes isolées et exécutez des tâches de CI et des agents de programmation sur vos propres machines.
   actions:
     - theme: brand
       text: Lire la documentation
@@ -16,10 +16,13 @@ hero:
     src: /icon.svg
     alt: Logo de Delino
 features:
-  - title: Fonctionnalité provisoire 1
-    details: Remplacez cette carte par un point fort du produit.
-  - title: Fonctionnalité provisoire 2
-    details: Remplacez cette carte par un point fort du produit.
-  - title: Fonctionnalité provisoire 3
-    details: Remplacez cette carte par un point fort du produit.
+  - title: Delino Gateway
+    details: Offrez à vos applications un point de terminaison unique pour les fournisseurs de modèles. Changez de route, renouvelez les identifiants et fixez des budgets sans modifier vos applications. Disponible en préversion de développement auto-hébergée.
+    link: https://docs.delino.io/guide/gateway
+  - title: OwnSand
+    details: Transformez vos appareils Linux, macOS et Windows en un cloud privé de sandboxes. Chaque sandbox est une machine virtuelle, et son disque reste sur votre appareil.
+    link: https://docs.delino.io/guide/ownsand
+  - title: SandRun
+    details: Exécutez des tâches GitHub Actions, des sessions d’agents de programmation et des sessions de développement depuis une seule file d’attente. Chacune reçoit une nouvelle sandbox sur vos appareils OwnSand.
+    link: https://docs.delino.io/guide/sandrun
 ---

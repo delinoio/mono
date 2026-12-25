@@ -59,7 +59,7 @@ describe("home", () => {
     await app.screenshot("marketing-navbar-without-search");
   });
 
-  test("gives every feature card a distinct title", async ({
+  test("shows one feature card with a distinct title for each product", async ({
     app,
     browser,
   }) => {
@@ -78,8 +78,7 @@ describe("home", () => {
       ),
     );
 
-    expect(titles).toHaveLength(3);
-    expect(new Set(titles).size).toBe(titles.length);
+    expect(titles).toEqual(["Delino Gateway", "OwnSand", "SandRun"]);
   });
 
   test(
