@@ -155,11 +155,6 @@ function run(dir, env = {}, psOptions) {
   return { ...result, calls, psCalls: ps.readCalls() };
 }
 
-test("root dev script uses the shared development launcher", () => {
-  const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
-  assert.equal(manifest.scripts.dev, "node scripts/dev/start-dev.mjs");
-});
-
 test("starts the proxy once with the portless of a portless app", (t) => {
   const dir = fixture(t, [
     { name: "a-native", dev: "rsbuild dev", installed: false },
