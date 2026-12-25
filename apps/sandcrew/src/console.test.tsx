@@ -7282,13 +7282,13 @@ describe("notification click routing in the router", () => {
     const before = window.history.length;
     const { port, events } = deliver(CHAT);
     await tick();
-    expect(events).toEqual([{ ready: true }]);
+    expect(events).toEqual([{ ready: true, protocol: 2 }]);
     expect(window.location.pathname).toBe(SETTINGS);
     expect(window.history.length).toBe(before);
-    port.postMessage({ commit: true });
+    port.postMessage({ commit: true, protocol: 2 });
     await tick();
     // A claim does not navigate: only `go` does.
-    expect(events).toEqual([{ ready: true }, { claimed: true }]);
+    expect(events).toEqual([{ ready: true, protocol: 2 }, { claimed: true }]);
     expect(window.location.pathname).toBe(SETTINGS);
     expect(window.history.length).toBe(before);
     port.postMessage({ go: true });
@@ -7297,7 +7297,7 @@ describe("notification click routing in the router", () => {
     expect(window.history.length).toBe(before + 1);
     // The tab confirms the navigation so the worker releases the channel.
     expect(events).toEqual([
-      { ready: true },
+      { ready: true, protocol: 2 },
       { claimed: true },
       { committed: true },
     ]);
@@ -7313,12 +7313,12 @@ describe("notification click routing in the router", () => {
     const before = window.history.length;
     const { port, events } = deliver(CHAT);
     await tick();
-    port.postMessage({ commit: true });
+    port.postMessage({ commit: true, protocol: 2 });
     await tick();
     // The worker gave up on this claim and closed the channel.
     port.close();
     await tick();
-    expect(events).toEqual([{ ready: true }, { claimed: true }]);
+    expect(events).toEqual([{ ready: true, protocol: 2 }, { claimed: true }]);
     expect(window.location.pathname).toBe(SETTINGS);
     expect(window.history.length).toBe(before);
   });
@@ -7335,7 +7335,7 @@ describe("notification click routing in the router", () => {
     await tick();
     expect(events).toEqual([{ ready: false }]);
     // A late commit or go must not navigate the callback tab either.
-    port.postMessage({ commit: true });
+    port.postMessage({ commit: true, protocol: 2 });
     port.postMessage({ go: true });
     await tick();
     expect(window.location.pathname).toBe("/callback");
@@ -7371,16 +7371,36 @@ describe("notification click routing in the router", () => {
     const before = window.history.length;
     const { port, events } = deliver(CHAT);
     await tick();
-    port.postMessage({ commit: true });
+    port.postMessage({ commit: true, protocol: 2 });
     await tick();
     port.postMessage({ go: true });
     await tick();
     expect(window.location.pathname).toBe(CHAT);
     expect(window.history.length).toBe(before);
     expect(events).toEqual([
-      { ready: true },
+      { ready: true, protocol: 2 },
       { claimed: true },
       { committed: true },
     ]);
+  });
+
+  test("a worker of an earlier release commits without a protocol and the tab navigates at once", async () => {
+    window.history.replaceState(null, "", SETTINGS);
+    render(
+      <RouterProvider>
+        <Probe />
+      </RouterProvider>,
+    );
+    const before = window.history.length;
+    const { port, events } = deliver(CHAT);
+    await tick();
+    expect(window.location.pathname).toBe(SETTINGS);
+    // The earlier worker sends no protocol and waits for `committed`; it never
+    // sends `go`.
+    port.postMessage({ commit: true });
+    await tick();
+    expect(window.location.pathname).toBe(CHAT);
+    expect(window.history.length).toBe(before + 1);
+    expect(events).toEqual([{ ready: true, protocol: 2 }, { committed: true }]);
   });
 });

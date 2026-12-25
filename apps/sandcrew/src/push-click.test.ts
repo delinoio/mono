@@ -23,6 +23,11 @@ interface FakeOptions {
   ackDelayMs?: number;
   /** The tab claims a commit only when the test calls `claim()`. */
   holdsClaim?: boolean;
+  /**
+   * The tab belongs to an earlier release: it declares no protocol, navigates
+   * on `commit` and answers `committed`, and it ignores `claimed` and `go`.
+   */
+  earlier?: boolean;
   /** Replaces the outcome of `focus()`, to hold or reject it from the test. */
   focusResult?: () => Promise<unknown>;
 }
@@ -43,16 +48,38 @@ function fakeClient(
     focused: 0,
     commits: 0,
     navigations: 0,
+    protocols: [] as unknown[],
     log: [] as string[],
   };
   let held: MessagePort | undefined;
   let claim: () => void = () => {};
   const answer = (port: MessagePort) => {
     port.onmessage = (event) => {
-      const data = event.data as { commit?: unknown; go?: unknown } | null;
+      const data = event.data as {
+        commit?: unknown;
+        go?: unknown;
+        protocol?: unknown;
+      } | null;
       if (data?.commit === true) {
         calls.commits += 1;
         calls.log.push(`commit:${url}`);
+        calls.protocols.push(data.protocol);
+        if (options.earlier === true) {
+          // An earlier tab navigates at once and confirms.
+          calls.navigations += 1;
+          calls.log.push(`go:${url}`);
+          if (options.dropsCommit === true) return;
+          const ack = () => {
+            try {
+              port.postMessage({ committed: true });
+            } catch {
+              // The worker closed the port.
+            }
+          };
+          if (options.ackDelayMs === undefined) ack();
+          else setTimeout(ack, options.ackDelayMs);
+          return;
+        }
         const claimed = () => {
           try {
             port.postMessage({ claimed: true });
@@ -76,7 +103,9 @@ function fakeClient(
         else setTimeout(ack, options.ackDelayMs);
       }
     };
-    port.postMessage({ ready: true });
+    port.postMessage(
+      options.earlier === true ? { ready: true } : { ready: true, protocol: 2 },
+    );
   };
   const client: ClickWindowClient = {
     url,
@@ -434,6 +463,48 @@ describe("openNotifiedChat with a tab that closes or stalls", () => {
     expect(healthy.calls.commits).toBe(1);
     expect(late.calls.commits).toBe(0);
     expect(late.calls.focused).toBe(0);
+    expect(opened).toEqual([]);
+  });
+});
+
+describe("openNotifiedChat with tabs of an earlier release", () => {
+  it("commits an earlier tab with the earlier protocol and does not wait for a claim", async () => {
+    const earlier = fakeClient(`${origin}/a`, "ready", { earlier: true });
+    const { clients, opened } = fakeClients([earlier.client]);
+    const started = Date.now();
+    await openNotifiedChat(clients, origin, chatA, 500);
+    expect(Date.now() - started).toBeLessThan(300);
+    expect(earlier.calls.protocols).toEqual([undefined]);
+    expect(earlier.calls.navigations).toBe(1);
+    expect(opened).toEqual([]);
+  });
+
+  it("uses the claim protocol for a current tab next to an earlier tab", async () => {
+    const earlier = fakeClient(`${origin}/a`, "ready", {
+      earlier: true,
+      focusFails: true,
+    });
+    const current = fakeClient(`${origin}/b`, "ready");
+    const { clients, opened } = fakeClients([earlier.client, current.client]);
+    await openNotifiedChat(clients, origin, chatA, 200);
+    await settle();
+    expect(earlier.calls.commits).toBe(0);
+    expect(current.calls.protocols).toEqual([2]);
+    expect(current.calls.log.at(-1)).toBe(`go:${origin}/b`);
+    expect(opened).toEqual([]);
+  });
+
+  it("continues with the next tab when an earlier tab never confirms", async () => {
+    const earlier = fakeClient(`${origin}/a`, "ready", {
+      earlier: true,
+      dropsCommit: true,
+    });
+    const current = fakeClient(`${origin}/b`, "ready");
+    const { clients, opened } = fakeClients([earlier.client, current.client]);
+    await openNotifiedChat(clients, origin, chatA, 50);
+    await settle();
+    expect(earlier.calls.commits).toBe(1);
+    expect(current.calls.navigations).toBe(1);
     expect(opened).toEqual([]);
   });
 });
