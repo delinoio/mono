@@ -687,14 +687,17 @@ export async function playClient(key, fetcher = fetch) {
     body,
     { type = "application/json", upload } = {},
   ) =>
-    request(`${playHost}/${upload ? "upload/" : ""}${app}${path}`, {
-      method,
-      headers: {
-        authorization: `Bearer ${token}`,
-        ...(body === undefined ? {} : { "content-type": type }),
+    request(
+      `${playHost}/${upload ? "upload/" : ""}${app}${path}${upload ? "?uploadType=media" : ""}`,
+      {
+        method,
+        headers: {
+          authorization: `Bearer ${token}`,
+          ...(body === undefined ? {} : { "content-type": type }),
+        },
+        body: body === undefined || upload ? body : JSON.stringify(body),
       },
-      body: body === undefined || upload ? body : JSON.stringify(body),
-    });
+    );
   return {
     async withEdit(task) {
       const { id } = await call("POST", "", {});

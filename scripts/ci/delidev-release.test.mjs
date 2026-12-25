@@ -285,12 +285,17 @@ function play({ releases = [], bundles = [], draftApp = false, track = "qa" }) {
   const answer = (value, code = 200) =>
     new Response(JSON.stringify(value), { status: code });
   const fetcher = async (url, { method, body, headers }) => {
-    const { pathname } = new URL(url);
+    const { pathname, search } = new URL(url);
     if (pathname === "/token") return answer({ access_token: "token" });
     assert.equal(headers.authorization, "Bearer token");
     const path = pathname.replace(
       /^(\/upload)?\/androidpublisher\/v3\/applications\/io\.delino\.delidev\/edits/,
       "$1",
+    );
+    // Google rejects raw bytes without the upload type.
+    assert.equal(
+      search,
+      pathname.startsWith("/upload/") ? "?uploadType=media" : "",
     );
     calls.push(`${method} ${path}`);
     if (path === "" || path === "/") return answer({ id: "e" });
