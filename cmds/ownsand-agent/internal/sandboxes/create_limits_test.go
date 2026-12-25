@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -282,4 +283,70 @@ func TestCreateRejectsDiskThatOverflowsBytes(t *testing.T) {
 			t.Fatalf("sandbox state = %v, want RUNNING", state)
 		}
 	})
+}
+
+// TestCreateDiskLimitWithoutIntegerOverflow seeds stored allocations near the
+// signed 64-bit maximum and checks the disk capacity admission around the
+// boundary. The sum of the allocation and the request, or of two allocations,
+// can exceed the range and wrap negative. Such a sum must not pass as free
+// capacity, and an exact fit must still pass.
+func TestCreateDiskLimitWithoutIntegerOverflow(t *testing.T) {
+	const (
+		message = "device disk limit reached"
+		free    = "free disk of the state directory does not fit the sandbox disk"
+	)
+	for _, tc := range []struct {
+		name      string
+		limit     int64
+		allocated []int64
+		requested int64
+		freeBytes int64
+		wantError string
+	}{
+		{name: "wrapping sum rejected", limit: math.MaxInt64, allocated: []int64{math.MaxInt64 - 1}, requested: 2, wantError: message},
+		{name: "exact fit near the maximum", limit: math.MaxInt64, allocated: []int64{math.MaxInt64 - 2}, requested: 2},
+		{name: "one below the maximum", limit: math.MaxInt64, allocated: []int64{math.MaxInt64 - 2}, requested: 1},
+		{name: "full device rejected", limit: math.MaxInt64, allocated: []int64{math.MaxInt64}, requested: 1, wantError: message},
+		{name: "wrapping sum of allocations rejected", limit: math.MaxInt64, allocated: []int64{math.MaxInt64 - 1, math.MaxInt64 - 1}, requested: 1, wantError: message},
+		{name: "ordinary over the limit rejected", limit: 20, allocated: []int64{19}, requested: 2, wantError: message},
+		{name: "ordinary exact fit", limit: 20, allocated: []int64{19}, requested: 1},
+		{name: "request above the limit rejected", limit: 1, requested: 2, wantError: message},
+		{name: "free disk too small", limit: math.MaxInt64, allocated: []int64{math.MaxInt64 - 2}, requested: 2, freeBytes: 2<<30 - 1, wantError: free},
+		{name: "free disk fits exactly", limit: math.MaxInt64, allocated: []int64{math.MaxInt64 - 2}, requested: 2, freeBytes: 2 << 30},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				e := newEnv(t)
+				if tc.freeBytes != 0 {
+					e.freeDisk = &atomic.Int64{}
+					e.freeDisk.Store(tc.freeBytes)
+				}
+				e.m.mu.Lock()
+				for i, gib := range tc.allocated {
+					e.m.retained[fmt.Sprintf("synthetic-%d", i)] = allocation{DiskGiB: gib}
+				}
+				e.m.mu.Unlock()
+				cmd := e.createCmd(1, time.Hour, time.Hour)
+				cmd.Resources.DiskGib = tc.requested
+				cmd.Limits = &ownsandv1.DeviceLimits{VcpuCount: 4, MemoryMib: 4096, DiskGib: tc.limit, VcpuOvercommitPercent: 100}
+				entry, err := e.m.Create(t.Context(), cmd)
+				if tc.wantError == "" {
+					if err != nil || entry.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+						t.Fatalf("create: entry %v, error %v, want RUNNING", entry, err)
+					}
+					return
+				}
+				var ce *CommandError
+				if !errors.As(err, &ce) || ce.Code != ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED || ce.Error() != tc.wantError {
+					t.Fatalf("create: %v, want RESOURCE_EXHAUSTED (%s)", err, tc.wantError)
+				}
+				if n := e.rt.startCount(); n != 0 {
+					t.Fatalf("runtime starts = %d, want 0", n)
+				}
+				if n := len(e.m.Entries()); n != 0 {
+					t.Fatalf("entries = %d, want 0", n)
+				}
+			})
+		})
+	}
 }
