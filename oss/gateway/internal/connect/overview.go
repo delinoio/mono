@@ -70,8 +70,11 @@ type modelRow struct {
 // workspace holds the lists that all accounts share. A caller without the view
 // permission can still connect an account, so a missing list is not an error.
 type workspace struct {
-	accounts     []usageRow
-	models       []modelRow
+	accounts []usageRow
+	models   []modelRow
+	// indexed lists the providers whose models the scheduler of the gateway
+	// reads. It is null without the permission to read the providers.
+	indexed      map[string]bool
 	aliases      map[string][]aliasRoute
 	knowsModels  bool
 	knowsAliases bool
@@ -102,6 +105,15 @@ func (k *Connector) load(ctx context.Context) (workspace, error) {
 	}
 	if w.knowsAliases, err = optional(k.Caller.Call(ctx, "alias.list", struct{}{}, &aliases)); err != nil {
 		return w, err
+	}
+	var providers []providerRow
+	if known, err := optional(k.Caller.Call(ctx, "provider.list", struct{}{}, &providers)); err != nil {
+		return w, err
+	} else if known {
+		w.indexed = map[string]bool{}
+		for _, p := range providers {
+			w.indexed[p.Name] = slices.Contains(p.Operations, modelsOperation)
+		}
 	}
 	w.aliases = map[string][]aliasRoute{}
 	for _, a := range aliases {
@@ -210,7 +222,14 @@ func (k *Connector) steps(w workspace, o Overview) []Step {
 		out = append(out, k.reconnect(o.Name))
 	}
 	if o.Models != nil && *o.Models == 0 {
-		add(StepModels, "The gateway knows no model of this account. The next model sync can add them. For a provider without a model index, add each model with its price.", k.Commands.rpc("model.sync", map[string]string{"Provider": o.Providers[0], "Key": o.Name}))
+		const unknown = "The gateway knows no model of this account. "
+		if w.indexed == nil {
+			add(StepModels, unknown+"Add each model that you want with model.set, or read the index of the provider with model.sync.", "")
+		} else if i := slices.IndexFunc(o.Providers, func(name string) bool { return w.indexed[name] }); i >= 0 {
+			add(StepModels, unknown+"The next model sync can add them.", k.Commands.rpc("model.sync", map[string]string{"Provider": o.Providers[i], "Key": o.Name}))
+		} else {
+			add(StepModels, unknown+"No scheduled sync reads them, because the provider does not permit "+modelsOperation+". Add each model that you want with model.set: its Provider, ID, Context, InputUSD and OutputUSD.", "")
+		}
 	}
 	if w.knowsAliases && len(o.Aliases) == 0 && len(o.Pools) > 0 {
 		command := ""

@@ -84,6 +84,7 @@ func newFake(t *testing.T) (*fakeGateway, *Connector) {
 			return object{"Account": object{"Provider": in["Service"], "Status": object{"LastAttempt": at}}, "Pool": object{}}, nil
 		},
 		"account.usage": always(object{"Accounts": []object{}}),
+		"provider.list": always([]object{}),
 		"model.list":    always([]object{}),
 		"alias.list":    always([]object{}),
 	}
@@ -137,6 +138,31 @@ func TestLookupWithoutViewPermission(t *testing.T) {
 	g.answers["catalog.search"] = refuse("unavailable")
 	if _, err := Lookup(t.Context(), g, "opencode-go"); err == nil {
 		t.Fatal("hid a failure of the gateway")
+	}
+}
+
+func TestModelStep(t *testing.T) {
+	for name, tc := range map[string]struct {
+		providers func(object) (any, error)
+		sync      string
+		text      string
+	}{
+		"indexed":           {always([]object{{"Name": "other"}, {"Name": "second", "Operations": []string{chatOperation, modelsOperation}}}), "second", "next model sync"},
+		"without an index":  {always([]object{{"Name": "first", "Operations": []string{chatOperation}}, {"Name": "second"}}), "", "model.set"},
+		"unknown providers": {refuse("permission_denied"), "", "model.set"},
+	} {
+		g, k := newFake(t)
+		g.answers["account.usage"] = always(object{"Accounts": []object{{"Key": "a", "Providers": []string{"first", "second"}, "Status": "active", "Details": object{}}}})
+		g.answers["provider.list"] = tc.providers
+		reports, err := k.Accounts(t.Context(), "a")
+		if err != nil || len(reports) != 1 {
+			t.Fatal(name, err)
+		}
+		step := reports[0].NextSteps[0]
+		if step.Code != StepModels || !strings.Contains(step.Text, tc.text) || strings.Contains(step.Text, "next model sync") != (tc.sync != "") ||
+			!strings.Contains(step.Command, tc.sync) || (step.Command == "") != (tc.sync == "") {
+			t.Errorf("%s: %+v", name, step)
+		}
 	}
 }
 
