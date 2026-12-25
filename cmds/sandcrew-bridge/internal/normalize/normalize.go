@@ -470,7 +470,7 @@ func Plan(raw json.RawMessage) (*sandcrewv1.Plan, error) {
 }
 
 // Modes maps the ACP session modes.
-func Modes(modes []acp.SessionMode) []*sandcrewv1.SessionMode {
+func Modes(modes []acp.Mode) []*sandcrewv1.SessionMode {
 	out := make([]*sandcrewv1.SessionMode, 0, len(modes))
 	for _, mode := range modes {
 		out = append(out, &sandcrewv1.SessionMode{ModeId: mode.ID, Name: mode.Name, Description: mode.Description})

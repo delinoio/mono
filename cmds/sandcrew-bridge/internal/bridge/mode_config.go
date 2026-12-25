@@ -17,7 +17,7 @@ import (
 // modeOffered reports whether the agent offers mode id, as a session mode
 // or as a value of a configuration option of category MODE.
 func (b *Bridge) modeOfferedLocked(id string) bool {
-	if slices.ContainsFunc(b.availableModes, func(m acp.SessionMode) bool { return m.ID == id }) {
+	if slices.ContainsFunc(b.availableModes, func(m acp.Mode) bool { return m.ID == id }) {
 		return true
 	}
 	if option, ok := b.modeConfigOptionLocked(); ok {
@@ -44,7 +44,7 @@ func (b *Bridge) modeConfigOptionLocked() (normalize.ConfigOption, bool) {
 func (b *Bridge) setAgentMode(id string, emitMode bool) error {
 	b.mu.Lock()
 	modeOption, hasModeOption := b.modeConfigOptionLocked()
-	dedicated := slices.ContainsFunc(b.availableModes, func(m acp.SessionMode) bool { return m.ID == id })
+	dedicated := slices.ContainsFunc(b.availableModes, func(m acp.Mode) bool { return m.ID == id })
 	configOnly := hasModeOption && !dedicated && slices.ContainsFunc(modeOption.Option.GetValues(), func(v *sandcrewv1.ConfigOptionValue) bool { return v.GetValueId() == id })
 	useModes := len(b.availableModes) > 0 && !configOnly
 	lastModeUpdate := b.sessionModeUpdate

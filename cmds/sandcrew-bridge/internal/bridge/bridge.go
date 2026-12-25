@@ -119,7 +119,7 @@ type Bridge struct {
 	pending           map[string]*pendingPermission
 	permissionMode    sandcrewv1.PermissionMode
 	currentModeID     string
-	availableModes    []acp.SessionMode
+	availableModes    []acp.Mode
 	sessionModeUpdate acp.Sequence
 	modeFromConfig    bool
 	configOptions     []normalize.ConfigOption

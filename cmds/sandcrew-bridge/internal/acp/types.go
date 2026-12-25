@@ -115,11 +115,36 @@ func (s SessionModeState) HasRequiredFields() bool {
 	return s.CurrentModeID != nil && s.AvailableModes != nil
 }
 
-// SessionMode is one mode that the agent offers.
+// ValidModes returns the advertised modes that carry both required fields,
+// in order, and the number of modes that it dropped. A mode whose id or name
+// is absent or null is not a usable choice; an explicit empty string is a
+// value of its field and stays.
+func (s SessionModeState) ValidModes() (modes []Mode, dropped int) {
+	modes = make([]Mode, 0, len(s.AvailableModes))
+	for _, mode := range s.AvailableModes {
+		if mode.ID == nil || mode.Name == nil {
+			dropped++
+			continue
+		}
+		modes = append(modes, Mode{ID: *mode.ID, Name: *mode.Name, Description: mode.Description})
+	}
+	return modes, dropped
+}
+
+// SessionMode is one mode as the agent advertises it. ACP requires id and
+// name; a field that is absent or null decodes to nil, while an explicit
+// empty string does not. SessionModeState.ValidModes yields the usable ones.
 type SessionMode struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Description string `json:"description,omitempty"`
+	ID          *string `json:"id"`
+	Name        *string `json:"name"`
+	Description string  `json:"description,omitempty"`
+}
+
+// Mode is an advertised session mode that carries both required fields.
+type Mode struct {
+	ID          string
+	Name        string
+	Description string
 }
 
 // ContentBlock is an ACP content block that the bridge sends.

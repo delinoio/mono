@@ -128,6 +128,16 @@ func (b *Bridge) startAgent(ctx context.Context, startErr error) (ExitCode, bool
 		b.ProtocolError(errors.New("agent: session/new returned modes without a required currentModeId or availableModes"))
 		modes = nil
 	}
+	var availableModes []acp.Mode
+	if modes != nil {
+		var dropped int
+		availableModes, dropped = modes.ValidModes()
+		if dropped > 0 {
+			// Only the malformed entries are dropped: the valid ones stay
+			// usable choices. The message carries no agent content.
+			b.ProtocolError(fmt.Errorf("agent: session/new returned %d advertised modes without a required id or name", dropped))
+		}
+	}
 	permissionMode := b.start.GetPermissionMode()
 	if permissionMode == sandcrewv1.PermissionMode_PERMISSION_MODE_UNSPECIFIED {
 		permissionMode = sandcrewv1.PermissionMode_PERMISSION_MODE_AUTO_APPROVE
@@ -137,7 +147,7 @@ func (b *Bridge) startAgent(ctx context.Context, startErr error) (ExitCode, bool
 		if b.sessionModeUpdate < info.Sequence {
 			b.currentModeID = *modes.CurrentModeID
 		}
-		b.availableModes = modes.AvailableModes
+		b.availableModes = availableModes
 	}
 	if err == nil && info.ConfigOptions != nil {
 		b.replaceConfigOptionsLocked(options, info.Sequence, false)
