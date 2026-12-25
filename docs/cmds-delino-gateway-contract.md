@@ -16,13 +16,32 @@ Installation owners, people and CI service accounts.
 
 Serve the installation, bootstrap its first owner locally once, then invoke the same versioned management operations as the console. Offer JSON and readable text output. A `-h`, `--help` or `--version` flag that follows a command prints the help or the version and does not run that command: it sends no request, opens no installation database, starts no server and reads no password or input. Unknown options are still rejected.
 
-The optional `cloud` commands target the [Cloud API](servers-gateway-api-contract.md). Register a native Logto application with device authorization and offline access. `cloud login` requests `gateway:manage` for `https://gateway.api.delino.io`. It prints the verification instructions on stderr and returns the short-lived access token on stdout. Discard the refresh token after the resource exchange. Configure the tenant and application with `DELINO_GATEWAY_LOGTO_ENDPOINT` and `DELINO_GATEWAY_LOGTO_APP_ID`.
+The optional `cloud` commands target the [Cloud API](servers-gateway-api-contract.md). Register a native Logto application with device authorization and offline access. `cloud login` requests `gateway:manage` for `https://gateway.api.delino.io`. It prints the verification instructions on stderr. Without `--save`, it returns the short-lived access token on stdout and discards the refresh token after the resource exchange. Configure the tenant and application with `DELINO_GATEWAY_LOGTO_ENDPOINT` and `DELINO_GATEWAY_LOGTO_APP_ID`.
 
 Use `DELINO_GATEWAY_CLOUD_TOKEN` only for Cloud. Cloud defaults to the resource URL and accepts an explicit `--url`. It ignores local server and token settings. Use `cloud rpc` for hosted management and `cloud register`, `list`, `get`, `publish`, `rotate` and `revoke` for Hybrid. See the [Cloud guide](../oss/gateway/CLOUD.md).
 
+### Saved logins
+
+Saving a login is opt-in. `login EMAIL --save`, `cloud login --save` and, for a service token on stdin, `login --token --save` and `cloud login --token --save` keep a login for later commands. `--token` accepts only a `dgsa_` token, never as an argument. Before it stores a login, the command identifies the account with `identity.list`. It stores nothing when the server rejects the token or when the account cannot see the selected workspace, and then revokes the new session. The result shows the server, account, workspace, expiry and storage. No command prints a saved token.
+
+`oss/gateway/internal/login` resolves the server, token and workspace of every command through `login.Resolve`. Use it for each new client command. The order is flag, environment variable, saved login, built-in default:
+
+- `DELINO_GATEWAY_TOKEN` and `DELINO_GATEWAY_CLOUD_TOKEN` win over a saved login. A token from the environment never uses the server or the workspace of a saved login.
+- A saved login matches its kind (installation or Cloud), its exact canonical server URL with the path and, for Cloud, its API resource. A command for another server gets no saved token.
+- The most recently saved installation is the server of a command without `--url` and `DELINO_GATEWAY_URL`. Actions that send a password or a one-time ticket ignore it.
+- The workspace of the login is the default workspace. A login saves the workspace from `--workspace`, `DELINO_GATEWAY_WORKSPACE` (installation only) or the first visible one.
+
+A saved Cloud login refreshes its access token one minute before the expiry. Logto rotates the refresh token, so one file lock covers the reload, the exchange and the write. Concurrent processes wait and adopt the result. A canceled command still stores a rotation that has started. When Logto rejects the refresh, the command asks for a new sign-in. A network failure keeps the login. The refresh token goes only to the Logto tenant that issued it.
+
+`logout` and `cloud logout` revoke a personal session with `session.revoke` or the refresh token at the Logto revocation endpoint, and then delete the login. They delete it also when the revocation fails, and report that. A Cloud access token stays valid until it expires. The CLI cannot revoke a service token, because only a person can use `service.revoke`. `whoami` and `cloud whoami` check the current token with the server and show the server, account, workspace, expiry and source.
+
 ## Storage
 
-Read the installation configuration locally for bootstrap and serve. Do not persist personal or service credentials by default.
+Read the installation configuration locally for bootstrap and serve. Do not persist personal or service credentials by default. Only `--save` stores a login.
+
+The index `delino-gateway/logins.json` in the user configuration directory holds the public part of the saved logins. The secret part is in the OS keychain (macOS Keychain, Windows Credential Manager or the Linux Secret Service) under the service `delino-gateway` and an account name that contains the server URL. When the keychain is missing, refuses the entry or does not answer in 20 seconds, the secret stays in the index and the command says so. `DELINO_GATEWAY_LOGIN_STORE=file` selects the file directly, for a host where the keychain is locked. The directory has mode `0700` and the file has mode `0600`; Windows uses the access rules of the user profile. Replace the file atomically under the lock `logins.lock`.
+
+The Gateway has its own store. The Go visibility rules keep `cmds/internal/credstore` inside `cmds/`, and that store has no keychain.
 
 ## Security
 
@@ -38,7 +57,7 @@ Run `go test ./...` and exercise bootstrap and management against a clean instal
 
 ## Dependencies and Integrations
 
-Gateway, embedded console and Connect client.
+Gateway, embedded console, Connect client, `internal/logto` for the Cloud sign-in and `github.com/zalando/go-keyring` (MIT) for the OS keychain.
 
 ## Change Triggers
 

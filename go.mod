@@ -56,6 +56,8 @@ require (
 	gvisor.dev/gvisor v0.0.0-20260413194555-9680d69bf798
 )
 
+require github.com/zalando/go-keyring v0.2.8
+
 require (
 	github.com/Code-Hex/go-infinity-channel v1.0.0 // indirect
 	github.com/aws/smithy-go v1.31.2 // indirect
@@ -63,8 +65,10 @@ require (
 	github.com/cenkalti/backoff/v5 v5.0.3 // indirect
 	github.com/cenkalti/backoff/v7 v7.0.3 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
+	github.com/danieljoos/wincred v1.2.3 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
+	github.com/godbus/dbus/v5 v5.2.2 // indirect
 	github.com/google/btree v1.1.2 // indirect
 	github.com/google/gopacket v1.1.19 // indirect
 	github.com/google/jsonschema-go v0.4.3 // indirect

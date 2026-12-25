@@ -6,7 +6,16 @@ Choose **hosted inference** to send requests through Delino with your own provid
 
 Set `DELINO_GATEWAY_LOGTO_ENDPOINT` to the shared Logto tenant origin and `DELINO_GATEWAY_LOGTO_APP_ID` to the Gateway native application ID supplied by your administrator. The application needs device authorization, offline access and the `gateway:manage` permission for `https://gateway.api.delino.io`.
 
-Run the following examples in Bash with `jq` installed. Disable shell tracing. Follow the prompt in your browser. The command sends the sign-in instructions to stderr and returns the access token on stdout. Capture the token without printing it.
+To stay signed in, save the login. Later `cloud` commands use it and refresh the access token automatically.
+
+```bash
+delino-gateway cloud login --save
+delino-gateway cloud whoami
+```
+
+The CLI stores the login in the OS keychain or, without one, in a [private file](cmd/delino-gateway/README.md#sign-in). It saves your first workspace as the default for `cloud rpc`. Pass `--workspace` to `cloud login --save` or to a command to select another one. If a command reports that the login is no longer valid, sign in again. Run `delino-gateway cloud logout` to revoke and delete the login. `DELINO_GATEWAY_CLOUD_TOKEN` wins over a saved login.
+
+To keep the token in the current shell only, run the following examples in Bash with `jq` installed. Disable shell tracing. Follow the prompt in your browser. The command sends the sign-in instructions to stderr and returns the access token on stdout. Capture the token without printing it.
 
 ```bash
 DELINO_GATEWAY_CLOUD_TOKEN="$(delino-gateway cloud login)"
