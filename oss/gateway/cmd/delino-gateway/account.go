@@ -313,7 +313,7 @@ func (o options) account(ctx context.Context, in io.Reader, out, notice io.Write
 		}
 		input.account, input.pool = args.name, args.pool
 		if args.source == sourceBatch {
-			accounts, err := input.batch()
+			accounts, err := input.batch(ctx)
 			if err != nil {
 				return err
 			}
@@ -457,6 +457,26 @@ func readLine(ctx context.Context, in io.Reader, limit int) (string, error) {
 		return r.text, r.err
 	case <-ctx.Done():
 		return "", ctx.Err()
+	}
+}
+
+// readAll reads until the end of a stream or of the context. A program can leave
+// its end of a pipe open, and a signal only cancels the context.
+func readAll(ctx context.Context, in io.Reader) ([]byte, error) {
+	type result struct {
+		raw []byte
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		raw, err := io.ReadAll(in)
+		done <- result{raw, err}
+	}()
+	select {
+	case r := <-done:
+		return r.raw, r.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
 }
 
@@ -614,7 +634,10 @@ func (i keyInput) piped(ctx context.Context, silence time.Duration) (string, boo
 	case <-ctx.Done():
 		return "", false, ctx.Err()
 	}
-	raw, err := io.ReadAll(io.LimitReader(reader, 1<<17))
+	raw, err := readAll(ctx, io.LimitReader(reader, 1<<17))
+	if ctx.Err() != nil {
+		return "", false, ctx.Err()
+	}
 	if err != nil {
 		return "", false, errors.New("could not read the key")
 	}
@@ -723,14 +746,17 @@ const maxBatch = 64
 
 // batch reads all accounts before the first call, so that a mistake in a line
 // stops the command before it changes anything.
-func (i keyInput) batch() ([]connect.Account, error) {
+func (i keyInput) batch(ctx context.Context) ([]connect.Account, error) {
 	if !i.args.own {
 		return nil, errors.New(ownStatement)
 	}
 	if interactive(i.in) {
 		return nil, errors.New("pipe the accounts to standard input, one per line")
 	}
-	raw, err := io.ReadAll(io.LimitReader(i.in, 8<<20+1))
+	raw, err := readAll(ctx, io.LimitReader(i.in, 8<<20+1))
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
 	if err != nil || len(raw) > 8<<20 {
 		return nil, errors.New("could not read the accounts")
 	}

@@ -5,6 +5,7 @@ package main
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -91,9 +92,47 @@ func TestReadKey(t *testing.T) {
 	}
 }
 
+// A program can leave the pipe open after the key. A signal then cancels the
+// context and must end the command.
+func TestCancelOpenInput(t *testing.T) {
+	for _, source := range []keySource{sourceAuto, sourceStdin, sourceBatch} {
+		in, out, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer in.Close()
+		defer out.Close()
+		if _, err := io.WriteString(out, "a="+vendorKey+"\n"); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv(providerKeyVariable, "")
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel()
+		input := keyInput{args: accountOptions{own: true, source: source}, in: in, notice: io.Discard}
+		done := make(chan error, 1)
+		go func() {
+			if source == sourceBatch {
+				_, err := input.batch(ctx)
+				done <- err
+				return
+			}
+			_, err := input.read(ctx)
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("%q: %v", source, err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%q ignored the cancellation", source)
+		}
+	}
+}
+
 func TestReadBatch(t *testing.T) {
 	batch := func(text string, own bool) ([]connect.Account, error) {
-		return keyInput{args: accountOptions{own: own}, in: strings.NewReader(text)}.batch()
+		return keyInput{args: accountOptions{own: own}, in: strings.NewReader(text)}.batch(t.Context())
 	}
 	got, err := batch("# mine\n\ngo-1=sk=1\n{\"Name\":\"go-2\",\"Secret\":\"sk-2\",\"Tier\":3,\"Plan\":{\"Name\":\"Go\"}}\n", true)
 	first, _ := connect.NewSecret("sk=1")
