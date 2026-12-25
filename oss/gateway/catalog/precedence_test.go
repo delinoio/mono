@@ -3,6 +3,7 @@
 package catalog
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -65,5 +66,112 @@ func TestHigherCacheRatesApplyInTiers(t *testing.T) {
 	m = m.resolve(map[Source]Layer{Provider: m.layer(Provider)}, pricedAt)
 	if m.Tiers[0].CachedUSD != "0.000002" || m.CachedUSD != "" || m.Hidden != nil {
 		t.Fatalf("%+v", m)
+	}
+}
+
+func TestReplacedTierStillEndsTheTierBelow(t *testing.T) {
+	const micro, two, three = "0.000001", "0.000002", "0.000003"
+	large := metering.Usage{Input: 30, Output: 100}
+	for name, tc := range map[string]struct {
+		higher, lower Rates
+		want          int64
+	}{
+		"input-only tier above an output tier": {
+			Rates{InputUSD: "0"},
+			Rates{InputUSD: micro, OutputUSD: micro, Tiers: []metering.PriceTier{{AboveInput: 10, OutputUSD: two}, {AboveInput: 20, InputUSD: two}}}, 100,
+		},
+		"output-only tier above an input tier": {
+			Rates{OutputUSD: "0"},
+			Rates{InputUSD: micro, OutputUSD: micro, Tiers: []metering.PriceTier{{AboveInput: 10, InputUSD: two}, {AboveInput: 20, OutputUSD: two}}}, 30,
+		},
+		"a reset does not hide a later tier": {
+			Rates{InputUSD: "0"},
+			Rates{InputUSD: micro, OutputUSD: micro, Tiers: []metering.PriceTier{{AboveInput: 5, OutputUSD: two}, {AboveInput: 10, InputUSD: two}, {AboveInput: 20, OutputUSD: three}}}, 300,
+		},
+		"both sides replaced": {
+			Rates{InputUSD: micro, OutputUSD: micro},
+			Rates{InputUSD: two, OutputUSD: two, Tiers: []metering.PriceTier{{AboveInput: 10, InputUSD: three}, {AboveInput: 20, OutputUSD: three}}}, 130,
+		},
+	} {
+		combinedCost(t, name, tc.higher, tc.lower, large, tc.want)
+	}
+	lower := Rates{InputUSD: micro, OutputUSD: two, CachedUSD: "0", Tiers: []metering.PriceTier{{AboveInput: 10, InputUSD: three}, {AboveInput: 20, OutputUSD: three}}}
+	cached := metering.Usage{Input: 30, Cached: 30}
+	combinedCost(t, "ordinary cache rate after a reset", Rates{OutputUSD: micro}, lower, cached, 0)
+	combinedCost(t, "higher cache rate after a reset", Rates{OutputUSD: micro, CachedUSD: two}, lower, cached, 60)
+	// A route's reasoning rate stays in force, because no output tier remains.
+	p := lower.Fill(metering.Price{OutputUSD: micro, ReasoningUSD: "0"})
+	if cost, known := metering.Cost(metering.Usage{Input: 30, Cached: 30, Output: 10, Reasoning: 10}, p); cost != 0 || !known {
+		t.Fatalf("%d %t %+v", cost, known, p)
+	}
+	// Without a known input rate the reset still has a valid form.
+	p = Rates{Tiers: []metering.PriceTier{{AboveInput: 10, InputUSD: two}, {AboveInput: 20, OutputUSD: two}}}.Fill(metering.Price{OutputUSD: micro})
+	if _, known := metering.Cost(large, p); known || p.Validate() != nil {
+		t.Fatalf("the tier below priced a request above the reset: %+v", p)
+	}
+}
+
+// Every combination of a rate that a source supplies must price a request at
+// the higher source's rate, or at the lower source's rate for that request
+// size. The input rate of the higher source also replaces the cache rates.
+func TestRateCombinations(t *testing.T) {
+	// One token of a kind costs a different amount in each source and tier.
+	ordinary := Rates{InputUSD: "0.0001", OutputUSD: "0.0002", CachedUSD: "0.0003", CacheWriteUSD: "0.0004"}
+	tier := metering.PriceTier{AboveInput: 10, InputUSD: "0.0011", OutputUSD: "0.0012", CachedUSD: "0.0013", CacheWriteUSD: "0.0014"}
+	higher := Rates{InputUSD: "0.0021", OutputUSD: "0.0022", CachedUSD: "0.0023", CacheWriteUSD: "0.0024"}
+	pick := func(bits int, r Rates) Rates {
+		for i, rate := range []*string{&r.InputUSD, &r.OutputUSD, &r.CachedUSD, &r.CacheWriteUSD} {
+			if bits&(1<<i) == 0 {
+				*rate = ""
+			}
+		}
+		return r
+	}
+	or := func(values ...string) string {
+		for _, v := range values {
+			if v != "" {
+				return v
+			}
+		}
+		return ""
+	}
+	for above := range 16 {
+		for inTier := range 16 {
+			top := pick(above, higher)
+			tr := pick(inTier, Rates{InputUSD: tier.InputUSD, OutputUSD: tier.OutputUSD, CachedUSD: tier.CachedUSD, CacheWriteUSD: tier.CacheWriteUSD})
+			lower := ordinary
+			if inTier != 0 {
+				lower.Tiers = []metering.PriceTier{{AboveInput: 10, InputUSD: tr.InputUSD, OutputUSD: tr.OutputUSD, CachedUSD: tr.CachedUSD, CacheWriteUSD: tr.CacheWriteUSD}}
+			}
+			for _, large := range []bool{false, true} {
+				low := ordinary
+				if large {
+					low.OutputUSD = or(tr.OutputUSD, low.OutputUSD)
+					low.CachedUSD = or(tr.CachedUSD, tr.InputUSD, low.CachedUSD)
+					low.CacheWriteUSD = or(tr.CacheWriteUSD, tr.InputUSD, low.CacheWriteUSD)
+					low.InputUSD = or(tr.InputUSD, low.InputUSD)
+				}
+				want := Rates{InputUSD: or(top.InputUSD, low.InputUSD), OutputUSD: or(top.OutputUSD, low.OutputUSD),
+					CachedUSD: or(top.CachedUSD, top.InputUSD, low.CachedUSD), CacheWriteUSD: or(top.CacheWriteUSD, top.InputUSD, low.CacheWriteUSD)}
+				size := int64(10)
+				if large {
+					size = 11
+				}
+				for name, tc := range map[string]struct {
+					u    metering.Usage
+					rate string
+				}{
+					"input":       {metering.Usage{Input: size}, want.InputUSD},
+					"cache read":  {metering.Usage{Input: size, Cached: size}, want.CachedUSD},
+					"cache write": {metering.Usage{Input: size, CacheWrite: size}, want.CacheWriteUSD},
+				} {
+					cost, _ := metering.Cost(metering.Usage{Input: size}, metering.Price{InputUSD: tc.rate})
+					combinedCost(t, fmt.Sprintf("%s above=%04b tier=%04b size=%d", name, above, inTier, size), top, lower, tc.u, cost)
+				}
+				in, _ := metering.Cost(metering.Usage{Input: size}, metering.Price{InputUSD: want.InputUSD})
+				out, _ := metering.Cost(metering.Usage{Output: 1}, metering.Price{OutputUSD: want.OutputUSD})
+				combinedCost(t, fmt.Sprintf("output above=%04b tier=%04b size=%d", above, inTier, size), top, lower, metering.Usage{Input: size, Output: 1}, in+out)
+			}
+		}
 	}
 }

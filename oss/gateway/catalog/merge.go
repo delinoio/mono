@@ -107,9 +107,10 @@ func (m Model) resolve(layers map[Source]Layer, now time.Time) Model {
 			next.Fields[f.name] = Origin{source, l.At[f.name]}
 		}
 	}
+	ordinary := next.Rates()
 	for _, source := range precedence {
 		l := layers[source]
-		tiers := above[source].cover(l.Tiers)
+		tiers := above[source].cover(l.Tiers, ordinary)
 		_, replaced := next.Fields["Tiers"]
 		if replaced && len(l.Tiers) > 0 || !slices.Equal(tiers, l.Tiers) {
 			hidden[source] = true
@@ -137,7 +138,11 @@ func (m Model) resolve(layers map[Source]Layer, now time.Time) Model {
 // higher source or a route supplies. A higher rate also replaces the rates of
 // the same kind in the tiers. A higher input rate replaces the complete input
 // side, for the reason that resolve describes.
-func (higher Rates) cover(tiers []metering.PriceTier) []metering.PriceTier {
+//
+// Only the highest tier that a request exceeds applies. A tier that loses all
+// of its rates therefore still ends the tier below it. Such a tier restates the
+// ordinary rates of the combined price.
+func (higher Rates) cover(tiers []metering.PriceTier, ordinary Rates) []metering.PriceTier {
 	var out []metering.PriceTier
 	for _, t := range tiers {
 		if higher.InputUSD != "" {
@@ -155,9 +160,18 @@ func (higher Rates) cover(tiers []metering.PriceTier) []metering.PriceTier {
 		if higher.OutputUSD != "" {
 			t.OutputUSD = ""
 		}
-		if t.InputUSD+t.OutputUSD+t.CachedUSD+t.CacheWriteUSD != "" {
-			out = append(out, t)
+		if t == (metering.PriceTier{AboveInput: t.AboveInput}) {
+			if len(out) == 0 {
+				continue
+			}
+			t.InputUSD, t.CachedUSD, t.CacheWriteUSD = ordinary.InputUSD, ordinary.CachedUSD, ordinary.CacheWriteUSD
+			if t.InputUSD+t.CachedUSD+t.CacheWriteUSD == "" {
+				// Restate the output rate only when no input rate is known,
+				// because it also replaces a separate reasoning rate.
+				t.OutputUSD = ordinary.OutputUSD
+			}
 		}
+		out = append(out, t)
 	}
 	return out
 }
@@ -186,15 +200,15 @@ func (r Rates) Fill(p metering.Price) metering.Price {
 	if p.Free {
 		return p
 	}
-	if len(p.Tiers) == 0 {
-		route := Rates{InputUSD: p.InputUSD, OutputUSD: p.OutputUSD, CachedUSD: p.CachedUSD, CacheWriteUSD: p.CacheWriteUSD}
-		p.Tiers = route.cover(r.Tiers)
-	}
+	higher := Rates{InputUSD: p.InputUSD, OutputUSD: p.OutputUSD, CachedUSD: p.CachedUSD, CacheWriteUSD: p.CacheWriteUSD}
 	if p.InputUSD == "" {
 		p.InputUSD = r.InputUSD
 		p.CachedUSD = cmp.Or(p.CachedUSD, r.CachedUSD)
 		p.CacheWriteUSD = cmp.Or(p.CacheWriteUSD, r.CacheWriteUSD)
 	}
 	p.OutputUSD = cmp.Or(p.OutputUSD, r.OutputUSD)
+	if len(p.Tiers) == 0 {
+		p.Tiers = higher.cover(r.Tiers, Rates{InputUSD: p.InputUSD, OutputUSD: p.OutputUSD, CachedUSD: p.CachedUSD, CacheWriteUSD: p.CacheWriteUSD})
+	}
 	return p
 }
