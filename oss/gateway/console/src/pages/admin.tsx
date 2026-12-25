@@ -78,7 +78,7 @@ export function AccessPage({
     ...(supports("session.list")
       ? [{ id: "sessions" as const, label: "My sessions" }]
       : []),
-    ...(isOwner
+    ...(isOwner && supports("hybrid.status") && supports("hybrid.replay")
       ? [{ id: "hybrid" as const, label: "Hybrid", badge: "Owner" }]
       : []),
   ]);

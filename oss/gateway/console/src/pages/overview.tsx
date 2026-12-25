@@ -63,13 +63,15 @@ export function OverviewPage({
     const controller = new AbortController();
     const { signal } = controller;
     async function loadReadiness() {
-      const queries = [
-        ["providers", "provider.list"],
-        ["credentials", "credential.list"],
-        ["aliases", "alias.list"],
-        ["keys", "key.list"],
-        ...(showHealth ? ([["statuses", "status.get"]] as const) : []),
-      ] as const;
+      const queries = (
+        [
+          ["providers", "provider.list", "Providers"],
+          ["credentials", "credential.list", "Provider keys"],
+          ["aliases", "alias.list", "Aliases"],
+          ["keys", "key.list", "Virtual keys"],
+          ["statuses", "status.get", "Health"],
+        ] as const
+      ).filter(([, , page]) => pageDefinition(page));
       const results = await Promise.allSettled(
         queries.map(([, action]) => execute(session, action, {}, signal)),
       );

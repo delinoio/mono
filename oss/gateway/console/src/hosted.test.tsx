@@ -212,6 +212,31 @@ test("a run trace links to a request only if the host offers Requests", async ()
   expect(screen.queryByRole("button", { name: /^req-/ })).toBeNull();
 });
 
+test("no page requests an action that the host does not permit", async () => {
+  const permitted = [
+    "identity.list",
+    "usage.get",
+    "alias.list",
+    "policy.get",
+    "policy.set",
+  ];
+  permit(permitted);
+  results["identity.list"] = { ...directory, InstallationOwner: true };
+  open();
+  await screen.findByText("0 / 1 ready");
+  const nav = screen.getByRole("navigation", { name: "Workspace" });
+  fireEvent.click(within(nav).getByRole("button", { name: "Policies" }));
+  await screen.findByRole("button", { name: "Replace policy" });
+  expect(screen.queryByRole("button", { name: "Clear cache" })).toBeNull();
+  fireEvent.click(within(nav).getByRole("button", { name: "Access" }));
+  await screen.findByRole("heading", { name: /^Workspaces/ });
+  expect(screen.queryByRole("tab")).toBeNull();
+  // The console offers no Aliases page here, so Overview needs no alias list.
+  expect(new Set(calls.map((call) => call.action))).toEqual(
+    new Set(["identity.list", "usage.get", "policy.get"]),
+  );
+});
+
 test("Access keeps the team and workspace actions and drops the rest", async () => {
   open("#!/access");
   await screen.findByRole("button", { name: "+ Create workspace" });
