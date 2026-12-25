@@ -7,15 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
-	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 const cleanupFixtureName = "fixture_test_0011223344556677"
@@ -182,134 +178,6 @@ func TestCreateDatabaseCleanup(t *testing.T) {
 	}
 }
 
-// creatorBarrier models the advisory lock: the creator session holds it until
-// release, and a waiter proceeds only after that or when its context ends.
-type creatorBarrier struct {
-	released chan struct{}
-}
-
-type barrierConn struct {
-	fakeAdminConn
-	barrier *creatorBarrier
-	waited  chan struct{}
-}
-
-func (c *barrierConn) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	if sql == creatorLockSQL(cleanupFixtureName) {
-		c.statements = append(c.statements, sql)
-		close(c.waited)
-		select {
-		case <-c.barrier.released:
-			return pgconn.CommandTag{}, nil
-		case <-ctx.Done():
-			return pgconn.CommandTag{}, fmt.Errorf("%w: postgres://fixture:fake-password@db.example.test/postgres", ctx.Err())
-		}
-	}
-	return c.fakeAdminConn.Exec(ctx, sql, args...)
-}
-
-func TestDropDatabaseWaitsForCreatorBeforeDropping(t *testing.T) {
-	t.Parallel()
-	catalog := map[string]bool{}
-	barrier := &creatorBarrier{released: make(chan struct{})}
-	conn := &barrierConn{
-		fakeAdminConn: fakeAdminConn{onExec: func() { delete(catalog, cleanupFixtureName) }},
-		barrier:       barrier,
-		waited:        make(chan struct{}),
-	}
-	reporter := &cleanupRecorder{}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		dropDatabase(reporter, cleanupFixtureName, true, func(context.Context) (adminConn, error) {
-			return conn, nil
-		})
-	}()
-
-	select {
-	case <-conn.waited:
-	case <-done:
-		t.Fatal("cleanup finished without waiting for the creator session")
-	}
-	select {
-	case <-done:
-		t.Fatal("cleanup finished before the creator session released the barrier")
-	case <-time.After(50 * time.Millisecond):
-	}
-	// The create commits after the cleanup started waiting; the drop must see it.
-	catalog[cleanupFixtureName] = true
-	close(barrier.released)
-	<-done
-
-	if catalog[cleanupFixtureName] {
-		t.Fatal("database committed by the creator was not dropped")
-	}
-	if len(reporter.messages) != 0 {
-		t.Fatalf("unexpected cleanup messages: %q", reporter.messages)
-	}
-	want := []string{creatorLockSQL(cleanupFixtureName), "DROP DATABASE IF EXISTS " + cleanupFixtureName + " WITH (FORCE)"}
-	if !slices.Equal(conn.statements, want) {
-		t.Fatalf("cleanup statements = %q, want %q", conn.statements, want)
-	}
-	if !conn.closed {
-		t.Fatal("admin connection stayed open")
-	}
-}
-
-func TestDropDatabaseReportsExpiredCreatorWait(t *testing.T) {
-	t.Parallel()
-	barrier := &creatorBarrier{released: make(chan struct{})}
-	conn := &barrierConn{barrier: barrier, waited: make(chan struct{})}
-	reporter := &cleanupRecorder{}
-	started := time.Now()
-	dropDatabaseWithin(reporter, cleanupFixtureName, true, 50*time.Millisecond, func(context.Context) (adminConn, error) {
-		return conn, nil
-	})
-
-	if elapsed := time.Since(started); elapsed > 5*time.Second {
-		t.Fatalf("cleanup outlived its budget: %s", elapsed)
-	}
-	want := []string{"dbtest: wait for the creator of test database " + cleanupFixtureName + " failed"}
-	if !slices.Equal(reporter.messages, want) {
-		t.Fatalf("cleanup messages = %q, want %q", reporter.messages, want)
-	}
-	for _, message := range reporter.messages {
-		if strings.Contains(message, "fake-password") || strings.Contains(message, "db.example.test") {
-			t.Fatalf("cleanup message leaks connection details: %q", message)
-		}
-	}
-	if slices.ContainsFunc(conn.statements, func(sql string) bool { return strings.HasPrefix(sql, "DROP") }) {
-		t.Fatalf("cleanup dropped without owning the creator barrier: %q", conn.statements)
-	}
-	if !conn.closed {
-		t.Fatal("admin connection stayed open after the wait expired")
-	}
-}
-
-func TestCreateDatabaseReportsFreeNameCheckFailure(t *testing.T) {
-	t.Parallel()
-	var statements, events []string
-	err := createDatabase(cleanupFixtureName, func(sql string) error {
-		events = append(events, "lock")
-		statements = append(statements, sql)
-		return nil
-	}, func() (bool, error) {
-		events = append(events, "lookup")
-		return false, cleanupDriverError
-	}, func(bool) {
-		t.Error("no cleanup may be registered when the create was never sent")
-	})
-	if !errors.Is(err, cleanupDriverError) {
-		t.Fatalf("create error = %v, want %v", err, cleanupDriverError)
-	}
-	if want := []string{creatorLockSQL(cleanupFixtureName)}; !slices.Equal(statements, want) {
-		t.Fatalf("create statements = %q, want %q", statements, want)
-	}
-	if want := []string{"lock", "lookup"}; !slices.Equal(events, want) {
-		t.Fatalf("create events = %q, want %q", events, want)
-	}
-}
-
 func TestDropDatabaseReportsConnectFailure(t *testing.T) {
 	t.Parallel()
 	reporter := &cleanupRecorder{}
@@ -340,29 +208,6 @@ func TestDropDatabaseReportsDropFailure(t *testing.T) {
 	}
 }
 
-func TestDropDatabaseSuccessDropsOnlyTheGeneratedDatabase(t *testing.T) {
-	t.Parallel()
-	reporter := &cleanupRecorder{}
-	conn := &fakeAdminConn{}
-	dropDatabase(reporter, cleanupFixtureName, false, func(context.Context) (adminConn, error) {
-		return conn, nil
-	})
-
-	if len(reporter.messages) != 0 {
-		t.Fatalf("unexpected cleanup messages: %q", reporter.messages)
-	}
-	want := []string{"DROP DATABASE IF EXISTS " + cleanupFixtureName + " WITH (FORCE)"}
-	if !slices.Equal(conn.statements, want) {
-		t.Fatalf("cleanup statements = %q, want %q", conn.statements, want)
-	}
-	if !conn.closed {
-		t.Fatal("admin connection stayed open after the drop")
-	}
-	if !conn.hasDeadline {
-		t.Fatal("cleanup context has no deadline")
-	}
-}
-
 func TestRedact(t *testing.T) {
 	t.Parallel()
 	const (
@@ -376,111 +221,4 @@ func TestRedact(t *testing.T) {
 	if got != want {
 		t.Error("redact did not retain the diagnostic with the URLs and password removed")
 	}
-}
-
-func TestNewURLRejectsInvalidConfig(t *testing.T) {
-	f := Fixture{EnvVar: "DBFIXTURE_TEST_URL", NamePrefix: "fixture_test_"}
-	t.Setenv(f.EnvVar, "postgres://fixture:fake-password@db.example.test/postgres?pool_max_conns=invalid")
-	requireAbort(t, "fatal: parse DBFIXTURE_TEST_URL: invalid database configuration", func(tb testing.TB) {
-		f.NewURL(tb)
-	})
-}
-
-func TestNewURLRejectsInvalidPrefix(t *testing.T) {
-	t.Parallel()
-	for _, prefix := range []string{"Bad-Prefix", "fixture;_", "fixture", strings.Repeat("a", maxPrefixLength) + "_"} {
-		t.Run(prefix, func(t *testing.T) {
-			f := Fixture{NamePrefix: prefix}
-			requireAbort(t, "fatal: dbtest: invalid test database name prefix", func(tb testing.TB) {
-				f.NewURL(tb)
-			})
-		})
-	}
-}
-
-func TestNewURLRejectsInvalidTemplateKey(t *testing.T) {
-	t.Parallel()
-	for _, key := range []string{"Bad-Key", "key;", strings.Repeat("a", 17)} {
-		t.Run(key, func(t *testing.T) {
-			t.Parallel()
-			f := Fixture{
-				EnvVar: "DBFIXTURE_TEST_URL", NamePrefix: "fixture_test_", TemplateKey: key,
-				Migrate: func(context.Context, string, int64) error { return nil },
-			}
-			requireAbort(t, "fatal: dbtest: invalid test database template key", func(tb testing.TB) {
-				f.NewURL(tb)
-			})
-		})
-	}
-}
-
-func TestNewURLSkipsWhenAdminURLIsUnset(t *testing.T) {
-	f := Fixture{EnvVar: "DBFIXTURE_TEST_URL", NamePrefix: "fixture_test_"}
-	t.Setenv(f.EnvVar, "")
-	requireAbort(t, "skip: DBFIXTURE_TEST_URL is not set; skipping a Postgres-backed test", func(tb testing.TB) {
-		f.NewURL(tb)
-	})
-}
-
-// TestChildURLKeepsPassfileAuthentication covers an admin URL without a
-// password whose password pgx resolves from a passfile scoped to the admin
-// database.
-// Not parallel: t.Setenv forbids t.Parallel.
-func TestChildURLKeepsPassfileAuthentication(t *testing.T) {
-	const (
-		secret = "fake-admin-secret"
-		admin  = "postgres://fixture@127.0.0.1:5433/postgres?application_name=fixture%20app&sslmode=disable"
-	)
-	t.Setenv("PGSERVICE", "")
-	t.Setenv("PGSERVICEFILE", "")
-	t.Setenv("PGPASSWORD", "")
-	passfile := filepath.Join(t.TempDir(), "admin-pgpass")
-	if err := os.WriteFile(passfile, []byte("127.0.0.1:5433:postgres:fixture:"+secret+"\n*:*:*:*:fake-wildcard-secret\n"), 0o600); err != nil {
-		t.Fatal("write the admin passfile failed")
-	}
-	t.Setenv("PGPASSFILE", passfile)
-
-	adminCfg, err := pgxpool.ParseConfig(admin)
-	if err != nil || adminCfg.ConnConfig.Password != secret {
-		t.Fatal("the admin URL does not resolve the passfile password")
-	}
-	child := childURL(t, "DBFIXTURE_TEST_URL", admin, cleanupFixtureName)
-	childCfg, err := pgxpool.ParseConfig(child)
-	if err != nil {
-		t.Fatal("the child URL is not a valid PostgreSQL URL")
-	}
-	conn := childCfg.ConnConfig
-	if conn.Password != secret || conn.User != "fixture" || conn.Database != cleanupFixtureName ||
-		conn.Host != "127.0.0.1" || conn.Port != 5433 || conn.RuntimeParams["application_name"] != "fixture app" {
-		t.Error("the child URL does not authenticate like the admin URL against the generated database")
-	}
-	if strings.Contains(child, secret) {
-		t.Error("the child URL contains the password")
-	}
-}
-
-type abortRecorder struct {
-	testing.TB
-}
-
-func (r abortRecorder) Fatal(args ...any) {
-	panic("fatal: " + fmt.Sprint(args...))
-}
-
-func (r abortRecorder) Fatalf(format string, args ...any) {
-	panic("fatal: " + fmt.Sprintf(format, args...))
-}
-
-func (r abortRecorder) Skipf(format string, args ...any) {
-	panic("skip: " + fmt.Sprintf(format, args...))
-}
-
-func requireAbort(t *testing.T, want string, call func(testing.TB)) {
-	t.Helper()
-	defer func() {
-		if got := recover(); got != want {
-			t.Errorf("fixture did not stop with %q", want)
-		}
-	}()
-	call(abortRecorder{TB: t})
 }

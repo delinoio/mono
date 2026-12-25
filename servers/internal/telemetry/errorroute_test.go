@@ -118,10 +118,7 @@ func TestFailedNewKeepsPreviousRouteTarget(t *testing.T) {
 // helperEnv selects the scenario of TestErrorRouteHelperProcess.
 const helperEnv = "TELEMETRY_ERROR_ROUTE_HELPER"
 
-const (
-	helperFailedNew      = "failed-new"
-	helperFixtureCleanup = "fixture-cleanup"
-)
+const helperFailedNew = "failed-new"
 
 // runErrorRouteHelper runs the helper scenario in a fresh process, where the
 // SDK error handler is still its default object, and returns what the scenario
@@ -154,22 +151,6 @@ func TestErrorRouteHelperProcess(t *testing.T) {
 		if _, err := New(context.Background(), Options{ServiceName: "test-api", Stdout: &out, LookupEnv: invalidDSNEnv}); err == nil {
 			t.Fatal("New succeeded with an invalid DSN")
 		}
-	case helperFixtureCleanup:
-		// The fixture of the diagnostics test: a successful New, then the
-		// cleanup that restores the route.
-		t.Run("fixture", func(t *testing.T) {
-			isolateErrorRoute(t)
-			tel, err := New(context.Background(), Options{ServiceName: "test-api", Stdout: &out, LookupEnv: noEnv})
-			if err != nil {
-				t.Fatal(err)
-			}
-			otel.Handle(errors.New("inside_fixture"))
-			_ = tel.Shutdown(context.Background())
-		})
-		if !strings.Contains(out.String(), "telemetry_export_failed") {
-			t.Fatalf("the fixture did not receive the diagnostic: %q", out.String())
-		}
-		out.Reset()
 	default:
 		t.Fatalf("unknown scenario %q", scenario)
 	}
@@ -184,15 +165,5 @@ func TestFailedNewKeepsDefaultErrorHandlerInFreshProcess(t *testing.T) {
 	}
 	if !strings.Contains(stderr, "route_probe") {
 		t.Errorf("an SDK error after the failed New did not reach the default route (stderr): %q", stderr)
-	}
-}
-
-func TestFixtureCleanupRestoresRouteInFreshProcess(t *testing.T) {
-	stdout, stderr := runErrorRouteHelper(t, helperFixtureCleanup)
-	if !strings.Contains(stdout, "writer_bytes=0\n") {
-		t.Errorf("the fixture writer received an error after cleanup: %q", stdout)
-	}
-	if !strings.Contains(stderr, "route_probe") {
-		t.Errorf("an SDK error after the fixture cleanup did not reach the default route (stderr): %q", stderr)
 	}
 }

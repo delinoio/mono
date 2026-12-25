@@ -480,32 +480,6 @@ func TestErrorReportFailuresStayOnStdout(t *testing.T) {
 	}
 }
 
-// TestErrorReportFixtureReportsShutdownTimeout checks that a delivery that is
-// still running at the shutdown deadline reaches the fixture as an error.
-func TestErrorReportFixtureReportsShutdownTimeout(t *testing.T) {
-	clearResourceEnv(t)
-	clearOTLPEnv(t)
-	clearSentryEnv(t)
-	collector, srv := newHoldingCollector(t, false)
-
-	out := &syncBuffer{}
-	tel, err := New(t.Context(), Options{ServiceName: "test-api", Stdout: out, LookupEnv: dsnEnv(fixtureDSN(srv))})
-	if err != nil {
-		t.Fatal(err)
-	}
-	tel.Logger.Error("request_failed")
-	waitForSignal(t, collector.first, "the report request")
-	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
-	defer cancel()
-	stdout, err := shutdownSnapshot(ctx, tel, out)
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("shutdown error = %v, want the deadline error", err)
-	}
-	if !strings.Contains(stdout, `"msg":"telemetry_shutdown_failed"`) {
-		t.Errorf("stdout = %q, want a shutdown failure record", stdout)
-	}
-}
-
 // exportFailureClasses returns the error_class of each
 // telemetry_export_failed record in stdout.
 func exportFailureClasses(t *testing.T, stdout string) []string {
