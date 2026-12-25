@@ -72,9 +72,22 @@ pub struct Page<T> {
     pub next_page: Option<u32>,
 }
 
-async fn page<A, T>(
+/// Reads the result of one page and the number of the next one.
+async fn read_page<T: DeserializeOwned>(
     session: &Session,
     mut url: Url,
+    page: Option<u32>,
+    page_size: u32,
+) -> Result<(T, Option<u32>), CommandError> {
+    url.query_pairs_mut()
+        .append_pair("page", &page.unwrap_or(1).max(1).to_string())
+        .append_pair("per_page", &page_size.to_string());
+    unwrap(&session.get(url).await?)
+}
+
+async fn page<A, T>(
+    session: &Session,
+    url: Url,
     page: Option<u32>,
     page_size: u32,
 ) -> Result<Page<T>, CommandError>
@@ -82,10 +95,7 @@ where
     A: DeserializeOwned,
     T: From<A>,
 {
-    url.query_pairs_mut()
-        .append_pair("page", &page.unwrap_or(1).max(1).to_string())
-        .append_pair("per_page", &page_size.to_string());
-    let (items, next_page) = unwrap::<Vec<A>>(&session.get(url).await?)?;
+    let (items, next_page) = read_page::<Vec<A>>(session, url, page, page_size).await?;
     Ok(Page {
         items: items.into_iter().map(T::from).collect(),
         next_page,
@@ -317,7 +327,7 @@ pub async fn workers(
     page::<Worker, _>(&session, url, number, PAGE_SIZE).await
 }
 
-/// The first deployment of a list serves the traffic.
+/// The first deployment of the first page serves the traffic.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkerDeployment {
@@ -361,12 +371,26 @@ struct ApiAnnotations {
     message: Option<String>,
 }
 
+impl From<ApiWorkerDeployment> for WorkerDeployment {
+    fn from(deployment: ApiWorkerDeployment) -> Self {
+        Self {
+            id: deployment.id,
+            source: deployment.source,
+            message: deployment.annotations.message,
+            author: deployment.author_email,
+            created_at: deployment.created_on,
+            versions: deployment.versions,
+        }
+    }
+}
+
 /// Needs the token permission `Workers Scripts Read`.
 pub async fn worker_deployments(
     session: Session,
     account_id: String,
     worker_name: String,
-) -> Result<Vec<WorkerDeployment>, CommandError> {
+    number: Option<u32>,
+) -> Result<Page<WorkerDeployment>, CommandError> {
     let url = session.endpoint.path(&[
         "accounts",
         &account_id,
@@ -375,19 +399,16 @@ pub async fn worker_deployments(
         &worker_name,
         "deployments",
     ])?;
-    let (result, _) = unwrap::<ApiWorkerDeployments>(&session.get(url).await?)?;
-    Ok(result
-        .deployments
-        .into_iter()
-        .map(|deployment| WorkerDeployment {
-            id: deployment.id,
-            source: deployment.source,
-            message: deployment.annotations.message,
-            author: deployment.author_email,
-            created_at: deployment.created_on,
-            versions: deployment.versions,
-        })
-        .collect())
+    let (result, next_page) =
+        read_page::<ApiWorkerDeployments>(&session, url, number, PAGE_SIZE).await?;
+    Ok(Page {
+        items: result
+            .deployments
+            .into_iter()
+            .map(WorkerDeployment::from)
+            .collect(),
+        next_page,
+    })
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -757,7 +778,7 @@ mod tests {
         .unwrap();
         let workers = cloudflare(&fixture, |session| workers(session, "a1".into(), None)).unwrap();
         let versions = cloudflare(&fixture, |session| {
-            worker_deployments(session, "a1".into(), "api".into())
+            worker_deployments(session, "a1".into(), "api".into(), None)
         })
         .unwrap();
 
@@ -767,15 +788,55 @@ mod tests {
         assert_eq!(latest.commit_message.as_deref(), Some("Fix"));
         assert_eq!(projects.items[1].latest_deployment, None);
         assert!(workers.items[0].deployed_at.is_some());
-        assert_eq!(versions[0].versions[0].percentage, 100.0);
-        assert_eq!(versions[0].message.as_deref(), Some("Release"));
+        assert_eq!(versions.items[0].versions[0].percentage, 100.0);
+        assert_eq!(versions.items[0].message.as_deref(), Some("Release"));
         assert_eq!(
             fixture.lines(),
             [
                 "GET /accounts/a1/pages/projects?page=1&per_page=10",
                 "GET /accounts/a1/pages/projects/site/deployments?page=1&per_page=10",
                 "GET /accounts/a1/workers/workers?page=1&per_page=50",
-                "GET /accounts/a1/workers/scripts/api/deployments",
+                "GET /accounts/a1/workers/scripts/api/deployments?page=1&per_page=50",
+            ]
+        );
+    }
+
+    #[test]
+    fn follows_the_pages_of_the_worker_deployments() {
+        let response = |id: &str, page: u32| {
+            ok(json!({
+                "success": true,
+                "result": { "deployments": [{
+                    "id": id,
+                    "source": "wrangler",
+                    "created_on": "2026-12-01T00:00:00Z",
+                }] },
+                "result_info": {
+                    "page": page, "per_page": 50, "total_count": 51, "total_pages": 2,
+                },
+            }))
+        };
+        let fixture = Fixture::new(vec![response("new", 1), response("old", 2)]);
+
+        let (first, last) = run(ServiceId::Cloudflare, &fixture, |session| async move {
+            let list =
+                |number| worker_deployments(session.clone(), "a1".into(), "api".into(), number);
+            let first = list(None).await?;
+            let last = list(first.next_page).await?;
+            Ok((first, last))
+        })
+        .unwrap();
+
+        assert_eq!(
+            (first.items[0].id.as_str(), first.next_page),
+            ("new", Some(2))
+        );
+        assert_eq!((last.items[0].id.as_str(), last.next_page), ("old", None));
+        assert_eq!(
+            fixture.lines(),
+            [
+                "GET /accounts/a1/workers/scripts/api/deployments?page=1&per_page=50",
+                "GET /accounts/a1/workers/scripts/api/deployments?page=2&per_page=50",
             ]
         );
     }

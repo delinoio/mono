@@ -117,19 +117,19 @@ The frontend uses the feature only through Tauri commands. Names, fields, enum v
 
 #### Cloudflare
 
-| Command                              | Arguments                           | Result                               | Purpose                                                 |
-| ------------------------------------ | ----------------------------------- | ------------------------------------ | ------------------------------------------------------- |
-| `cloudflare_accounts_list`           | `page?`                             | `ServiceData<Page<Account>>`         | List the accounts of the credential                     |
-| `cloudflare_zones_list`              | `page?`                             | `ServiceData<Page<Zone>>`            | List the zones                                          |
-| `cloudflare_pages_projects_list`     | `accountId`, `page?`                | `ServiceData<Page<PagesProject>>`    | List the Pages projects with their latest deployment    |
-| `cloudflare_pages_deployments_list`  | `accountId`, `projectName`, `page?` | `ServiceData<Page<PagesDeployment>>` | List the deployments of a Pages project                 |
-| `cloudflare_workers_list`            | `accountId`, `page?`                | `ServiceData<Page<Worker>>`          | List the Workers with the time of their last deployment |
-| `cloudflare_worker_deployments_list` | `accountId`, `workerName`           | `ServiceData<WorkerDeployment[]>`    | List the deployments of a Worker, the active one first  |
-| `cloudflare_dns_records_list`        | `zoneId`, `search?`, `page?`        | `ServiceData<Page<DnsRecord>>`       | List the DNS records of a zone                          |
-| `cloudflare_dns_record_create`       | `zoneId`, `zoneName`, `record`      | `DnsRecord`                          | Create a record                                         |
-| `cloudflare_dns_record_update`       | `zoneId`, `expected`, `record`      | `DnsRecord`                          | Replace the editable content of a record                |
-| `cloudflare_dns_record_delete`       | `zoneId`, `expected`                | none                                 | Delete a record                                         |
-| `cloudflare_cache_purge`             | `zoneId`, `zoneName`, `scope`       | none                                 | Delete content from the cache of a zone                 |
+| Command                              | Arguments                           | Result                                | Purpose                                                 |
+| ------------------------------------ | ----------------------------------- | ------------------------------------- | ------------------------------------------------------- |
+| `cloudflare_accounts_list`           | `page?`                             | `ServiceData<Page<Account>>`          | List the accounts of the credential                     |
+| `cloudflare_zones_list`              | `page?`                             | `ServiceData<Page<Zone>>`             | List the zones                                          |
+| `cloudflare_pages_projects_list`     | `accountId`, `page?`                | `ServiceData<Page<PagesProject>>`     | List the Pages projects with their latest deployment    |
+| `cloudflare_pages_deployments_list`  | `accountId`, `projectName`, `page?` | `ServiceData<Page<PagesDeployment>>`  | List the deployments of a Pages project                 |
+| `cloudflare_workers_list`            | `accountId`, `page?`                | `ServiceData<Page<Worker>>`           | List the Workers with the time of their last deployment |
+| `cloudflare_worker_deployments_list` | `accountId`, `workerName`, `page?`  | `ServiceData<Page<WorkerDeployment>>` | List the deployments of a Worker, the active one first  |
+| `cloudflare_dns_records_list`        | `zoneId`, `search?`, `page?`        | `ServiceData<Page<DnsRecord>>`        | List the DNS records of a zone                          |
+| `cloudflare_dns_record_create`       | `zoneId`, `zoneName`, `record`      | `DnsRecord`                           | Create a record                                         |
+| `cloudflare_dns_record_update`       | `zoneId`, `expected`, `record`      | `DnsRecord`                           | Replace the editable content of a record                |
+| `cloudflare_dns_record_delete`       | `zoneId`, `expected`                | none                                  | Delete a record                                         |
+| `cloudflare_cache_purge`             | `zoneId`, `zoneName`, `scope`       | none                                  | Delete content from the cache of a zone                 |
 
 - `Page<T>`: `items` and `nextPage` (or `null` on the last page). Pages start at 1.
 - `Account`: `id` and `name`. `Zone`: `id`, `name`, `status` (`initializing`, `pending`, `active`, `moved` or `unknown`), `paused` and `account`.

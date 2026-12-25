@@ -98,10 +98,11 @@ pub async fn cloudflare_worker_deployments_list(
     connection_id: Uuid,
     account_id: String,
     worker_name: String,
-) -> Result<ServiceData<Vec<WorkerDeployment>>> {
+    page: Option<u32>,
+) -> Result<ServiceData<Page<WorkerDeployment>>> {
     let target = target(Operation::CloudflareWorkerDeploymentsList, connection_id);
-    core.read(target, json!([account_id, worker_name]), |session| {
-        cloudflare::worker_deployments(session, account_id, worker_name)
+    core.read(target, json!([account_id, worker_name, page]), |session| {
+        cloudflare::worker_deployments(session, account_id, worker_name, page)
     })
     .await
 }
