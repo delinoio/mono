@@ -485,3 +485,12 @@ func TestDatabaseURLsNormalizeBothURLs(t *testing.T) {
 		})
 	}
 }
+
+func TestDatabaseURLsUnsetAndBlank(t *testing.T) {
+	t.Parallel()
+
+	databaseURL, directURL := DatabaseURLs(lookup(map[string]string{EnvDirectDatabaseURL: " \t\r\n"}))
+	if databaseURL != "" || directURL != "" {
+		t.Fatalf("DatabaseURLs = %q and %q, want both empty", databaseURL, directURL)
+	}
+}
