@@ -168,4 +168,5 @@ The response now contains `"model":"demo-v2"`.
 
 - [Providers and keys](/guide/gateway/providers) connects a real provider.
 - [Connect an application](/guide/gateway/applications) shows the SDK settings.
+- [Connect a coding agent](/guide/gateway/applications#coding-agents) configures Claude Code, Codex or OpenCode.
 - [Policies and budgets](/guide/gateway/policies) sets limits before you spend money.

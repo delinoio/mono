@@ -5,7 +5,7 @@
 ## Voraussetzungen
 
 - Installieren Sie Docker mit Compose 2 oder höher sowie Bash.
-- [Installieren Sie die ausführbare Datei](/de/guide/gateway/installation#archive) oder verwenden Sie das Container-Image, wie im nächsten Abschnitt beschrieben. Sie benötigen eine neuere Version als 0.2.1.
+- [Installieren Sie die ausführbare Datei](/de/guide/gateway/installation#archive) oder verwenden Sie das Container-Image, wie im nächsten Abschnitt beschrieben. Sie benötigen Version 0.3.0 oder höher.
 
 ## Installation erstellen {#create}
 
@@ -84,3 +84,5 @@ Führen Sie diese Befehle in dem Verzeichnis aus, das `compose.yaml` enthält.
 
 - Der [Schnellstart](/de/guide/gateway/quickstart) zeigt, wie Sie ein simuliertes Modell konfigurieren und die erste Anfrage senden. Beginnen Sie mit dem Abschnitt zur Konsole oder zur CLI.
 - [Anbieter und Schlüssel](/de/guide/gateway/providers) zeigt, wie Sie einen echten Anbieter anbinden.
+- [Pools aus eigenen Konten](/de/guide/gateway/account-pools) zeigt, wie Sie Ihre KI-Abonnements verbinden.
+- [Mit einem KI-Agenten betreiben](/de/guide/gateway/ai-agents) lässt einen Agenten die Installation verwalten.

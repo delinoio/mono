@@ -86,3 +86,4 @@ You cannot start a stopped run again. If `NotificationFailures` in the result co
 
 - [Usage and costs](/guide/gateway/usage) groups the cost by run.
 - [Requests and monitoring](/guide/gateway/monitoring) describes the webhooks.
+- [Operate with an AI agent](/guide/gateway/ai-agents) lets an agent manage the gateway itself.

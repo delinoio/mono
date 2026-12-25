@@ -168,4 +168,5 @@ printf '%s\n' '{"Name":"coding","Routes":[{"Provider":"demo","Model":"demo-v2","
 
 - [공급자 및 키](/ko/guide/gateway/providers)에서는 실제 공급자를 연결합니다.
 - [애플리케이션 연결](/ko/guide/gateway/applications)에서는 SDK 설정을 살펴봅니다.
+- [코딩 에이전트 연결](/ko/guide/gateway/applications#coding-agents)에서는 Claude Code, Codex 또는 OpenCode를 설정합니다.
 - [정책 및 예산](/ko/guide/gateway/policies)에서는 비용이 발생하기 전에 한도를 설정합니다.

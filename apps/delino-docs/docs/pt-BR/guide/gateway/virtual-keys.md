@@ -38,6 +38,8 @@ O resultado contém `KeyID`, `VersionID` e `Token`. O gateway armazena apenas um
 
 Uma chave funciona apenas enquanto o proprietário tem a permissão `use` no espaço de trabalho. Se o proprietário sair da equipe, as solicitações feitas com a chave receberão o código de status 403. Para aplicativos, use uma [conta de serviço](/pt-BR/guide/gateway/access#service-accounts) como proprietária. A conta de serviço precisa da permissão `use`.
 
+Para usar as suas [próprias contas](/pt-BR/guide/gateway/account-pools), emita e rotacione a chave você mesmo. Se outra pessoa emitiu, rotacionou ou derivou a chave para você, a chave não pode usá-las.
+
 ## Alterar uma chave
 
 Na linha da chave, selecione **Editar**. Com a CLI, envie o `KeyID` e os campos que deseja alterar:

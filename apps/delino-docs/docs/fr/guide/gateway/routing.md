@@ -4,12 +4,12 @@ Un alias est le nom de modèle que les applications envoient. Ses routes indique
 
 Pour modifier les alias, vous devez disposer de l’autorisation `manage` dans l’espace de travail.
 
-## Lier un alias
+## Lier un alias {#bind}
 
 Dans la console :
 
 1. Ouvrez **Alias**, puis sélectionnez **Lier un alias**.
-2. Saisissez le **Nom de l’alias** et les valeurs de la première route.
+2. Saisissez le **Nom de l’alias** et les valeurs de la première route. Pour utiliser un [pool de vos propres comptes](/fr/guide/gateway/account-pools), sélectionnez **Account pool** dans **Route to** et saisissez le nom du pool.
 3. Pour ajouter une autre route, sélectionnez **+ Ajouter une route de secours**. Utilisez **Monter** et **Descendre** pour modifier l’ordre.
 4. Sélectionnez **Lier un alias**.
 
@@ -41,7 +41,7 @@ printf '%s\n' '{
 }' | delino-gateway rpc alias.set --input -
 ```
 
-`alias.set` remplace l’intégralité de l’alias. Le formulaire de la console n’affiche qu’une partie des paramètres et conserve ceux qu’il n’affiche pas.
+`alias.set` remplace l’intégralité de l’alias. Le formulaire de la console n’affiche qu’une partie des paramètres et conserve ceux qu’il n’affiche pas. Si vous remplacez le fournisseur d’une route par un pool, le formulaire supprime les paramètres qu’une route vers un pool [ne peut pas avoir](/fr/guide/gateway/account-pools#pool).
 
 Pour les chemins Gemini, le nom de l’alias fait partie de l’URL. Utilisez uniquement des lettres, des chiffres et les caractères `.`, `_` et `-` dans ce nom.
 
@@ -49,9 +49,10 @@ Pour les chemins Gemini, le nom de l’alias fait partie de l’URL. Utilisez un
 
 | Champ                                          | Signification                                                                                                                                                                                                             |
 | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Provider`                                     | Nom du fournisseur. Obligatoire.                                                                                                                                                                                          |
+| `Provider`                                     | Nom du fournisseur. Obligatoire, sauf pour une route avec `Pool`.                                                                                                                                                         |
 | `Model`                                        | Identifiant du modèle chez le fournisseur. Obligatoire.                                                                                                                                                                   |
 | `Key`                                          | Nom de la clé du fournisseur. Obligatoire si le fournisseur exige une clé.                                                                                                                                                |
+| `Pool`                                         | Nom d’un [pool de vos propres comptes](/fr/guide/gateway/account-pools#pool). Il remplace `Provider` et `Key`.                                                                                                            |
 | `Context`                                      | Taille du contexte en jetons. Pour un fournisseur réel, définissez-la ici ou dans le catalogue de modèles. Sans cette valeur, la passerelle refuse la route avec le code `context_limit`. Une route simulée utilise 8192. |
 | `Features`                                     | Fonctionnalités prises en charge par le modèle : `streaming`, `tools`, `structured_outputs`, `images`, `reasoning`. Si une requête nécessite une fonctionnalité absente de la liste, la passerelle refuse la route.       |
 | `InputUSD`, `OutputUSD`                        | Prix en USD par jeton.                                                                                                                                                                                                    |
@@ -66,7 +67,7 @@ Pour les chemins Gemini, le nom de l’alias fait partie de l’URL. Utilisez un
 | `Version`                                      | Nom de la version du modèle. Le [cache des résultats](/fr/guide/gateway/configuration#cache) en a besoin.                                                                                                                 |
 | `ExpectedOutput`, `BytesPerToken`              | Valeurs utilisées pour estimer le coût. Les valeurs par défaut sont de 256 jetons de sortie et de 4 octets par jeton.                                                                                                     |
 
-**Une route dont le prix est inconnu ne fonctionne pas.** La passerelle ne peut pas vérifier un budget sans connaître le prix. Elle répond donc avec le code `price_unknown`. Définissez les prix ou indiquez que la route est gratuite. Un administrateur peut autoriser les prix inconnus avec `AllowUnknownPrice` dans la [configuration de l’espace de travail](/fr/guide/gateway/configuration#settings).
+**Une route dont le prix est inconnu ne fonctionne pas.** La passerelle ne peut pas vérifier un budget sans connaître le prix. Elle répond donc avec le code `price_unknown`. Pour de nombreux fournisseurs, le [catalogue de modèles](/fr/guide/gateway/providers#models) fournit les prix. Pour les autres, définissez les prix ou indiquez que la route est gratuite. Un administrateur peut autoriser les prix inconnus avec `AllowUnknownPrice` dans la [configuration de l’espace de travail](/fr/guide/gateway/configuration#settings).
 
 Le champ `Free` et la liste des fonctionnalités reposent sur vos déclarations. Vérifiez-les dans la documentation du fournisseur.
 
@@ -94,7 +95,7 @@ Certains modèles appliquent des tarifs plus élevés au-delà d’une certaine 
 - Une route peut comporter jusqu’à 16 paliers, avec des valeurs de `AboveInput` croissantes.
 - Un palier sans `InputUSD` ou `OutputUSD` conserve le tarif habituel pour l’entrée ou la sortie correspondante. Un palier qui définit un prix d’entrée, mais pas de prix pour le cache, applique son prix d’entrée au cache.
 - `CacheWriteUSD` définit un prix unique pour toutes les durées de vie du cache. Si vos applications utilisent une durée de vie plus longue à un tarif plus élevé, saisissez le tarif le plus élevé.
-- `CacheWriteUSD` et `Tiers` nécessitent une version ultérieure à la version 0.2.1.
+- `CacheWriteUSD` et `Tiers` nécessitent une version ultérieure à la version 0.3.0.
 
 Les prix d’une route sont prioritaires sur ceux du catalogue de modèles. Si une route définit `InputUSD`, la passerelle n’utilise pas les prix du cache ni les paliers du catalogue pour cette route.
 
@@ -143,6 +144,8 @@ Pour envoyer environ 10 % des requêtes à un nouveau modèle, attribuez à deux
 
 Si la première route a atteint ses limites, par exemple le budget de son fournisseur, la passerelle utilise la route suivante dans l’ordre établi.
 
+Une route vers un pool peut utiliser plusieurs comptes. La [stratégie du pool](/fr/guide/gateway/account-pools#pool) détermine leur ordre, et les routes qui la précèdent ou la suivent conservent leur place dans la liste.
+
 ### Sessions {#sessions}
 
 Une session correspond à une conversation d’un client. La passerelle maintient la session sur la clé du fournisseur qui l’a servie en dernier afin que le fournisseur puisse réutiliser son cache de prompts. Si cette clé ne peut pas traiter une requête, la passerelle utilise une autre route autorisée et transfère la session à la clé qui réussit à traiter la requête. Une session se termine après 24 heures sans requête réussie.
@@ -161,7 +164,7 @@ La passerelle utilise le premier des identifiants suivants :
 - Les sessions sont distinctes pour chaque espace de travail, clé virtuelle et alias. La passerelle ne stocke qu’un hachage de l’identifiant.
 - La passerelle ignore les identifiants de plus de 512 octets. Une simple valeur `metadata.user_id` ne sélectionne pas de session.
 - Une session ne permet jamais de passer outre une politique, une limite ou le blocage d’une clé de fournisseur.
-- La passerelle ne transmet pas ces en-têtes. Pour un fournisseur sur `opencode.ai`, qui exige un en-tête de session, elle envoie un pseudonyme de la session.
+- La passerelle ne transmet pas ces en-têtes. Si un fournisseur possède un [`SessionHeader`](/fr/guide/gateway/providers#fields) ou se trouve sur `opencode.ai`, la passerelle lui envoie un pseudonyme de la session.
 
 ### Règles de routage {#rules}
 

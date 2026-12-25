@@ -1,0 +1,137 @@
+# Operar con un agente de IA
+
+Un agente de IA como Claude Code, Codex u OpenCode puede operar la puerta de enlace por ti. Averigua por qué fallan las solicitudes, muestra tus cuentas y costes, cambia los alias y te ayuda a conectar una cuenta. Nunca recibe una clave de proveedor.
+
+Esta página trata de un agente que administra la puerta de enlace. Para enviar las solicitudes de modelos de un agente a través de la puerta de enlace, [conecta el agente de programación](/es/guide/gateway/applications#coding-agents). Para limitar una ejecución de un agente, usa las [ejecuciones de agentes](/es/guide/gateway/agent-runs).
+
+Las funciones de esta página requieren una versión posterior a la 0.4.0. Funcionan con tu propia instalación y con [Gateway Cloud](/es/guide/gateway/cloud).
+
+## Conectar el servidor MCP {#mcp}
+
+`delino-gateway mcp` es un servidor local para Model Context Protocol (MCP). Usa tu [inicio de sesión guardado](/es/guide/gateway/cli#saved-login) y llama a las mismas acciones de administración que la CLI.
+
+1. Guarda un inicio de sesión. Si es posible, usa para el agente [su propia cuenta de servicio](#access).
+2. Revisa el cambio y, después, registra el servidor:
+
+   ```bash
+   delino-gateway mcp install claude-code --dry-run
+   delino-gateway mcp install claude-code
+   ```
+
+   Usa `codex` u `opencode` para los demás clientes. Para Gateway Cloud, añade `--cloud`.
+
+3. Reinicia el cliente. Después pregunta, por ejemplo: «¿Por qué fallan mis solicitudes a través de la puerta de enlace?»
+
+| Cliente     | Archivo que cambia                  |
+| ----------- | ----------------------------------- |
+| Claude Code | `~/.claude.json`                    |
+| Codex       | `~/.codex/config.toml`              |
+| OpenCode 2  | `~/.config/opencode/opencode.jsonc` |
+
+- `mcp install` funciona en Linux y macOS. Solo cambia su propia entrada, conserva una copia de seguridad y no escribe ningún token en el archivo. Para eliminar la entrada, usa `--undo`. Las versiones publicadas solo contienen ejecutables para Linux, así que en macOS debes [compilar el comando a partir del código fuente](/es/guide/gateway/installation#build).
+- Para otro cliente, registra el comando `delino-gateway` con el argumento `mcp`. El servidor usa la entrada y la salida estándar.
+- `--url` y `--workspace` seleccionan otra puerta de enlace u otro espacio de trabajo. La entrada conserva estas opciones.
+
+## Seleccionar lo que puede hacer el agente {#levels}
+
+`--allow` establece el nivel del servidor. Para cambiarlo, vuelve a ejecutar `mcp install`.
+
+| Nivel                   | El agente puede                                                                                                                                                   |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `read` (predeterminado) | Ver el estado: los problemas y sus causas, las cuentas, los grupos, los alias, los modelos, los cambios de precio, el uso y la configuración.                     |
+| `configure`             | Cambiar además los ajustes que puedes revertir: grupos, alias, precios, reglas de alerta, políticas y la configuración. No puede cambiar los proveedores.         |
+| `manage`                | Conectar, reconectar y eliminar además cuentas, configurar un agente de programación con una clave virtual nueva y ejecutar las demás acciones de administración. |
+
+Empieza con `read`. Selecciona un nivel superior solo cuando la tarea lo requiera.
+
+El nivel solo limita el servidor MCP. Los [permisos](/es/guide/gateway/access#roles) del inicio de sesión limitan cada llamada. Un agente que puede ejecutar comandos con tu usuario también puede usar directamente tu inicio de sesión guardado.
+
+## Dar al agente su propio inicio de sesión {#access}
+
+Una sesión personal termina a las 12 horas y tiene todos tus permisos. Para un agente, crea una [cuenta de servicio](/es/guide/gateway/access#service-accounts) con fecha de caducidad y solo con los permisos necesarios:
+
+```bash
+expires="$(date -u -d '+90 days' +%Y-%m-%dT%H:%M:%SZ)"
+jq -n --arg scope "<workspace-id>" --arg expires "$expires" \
+  '{Name:"agent",Scope:$scope,Role:"admin",Permissions:["view"],ExpiresAt:$expires}' |
+  delino-gateway rpc service.create --input - --json > service.json
+```
+
+En macOS, usa `date -u -v+90d +%Y-%m-%dT%H:%M:%SZ` en la primera línea. Después, guarda el token en el equipo y con la cuenta de usuario del agente, y elimina el archivo:
+
+```bash
+jq -er '.Token' service.json |
+  delino-gateway login --token --save --url https://gateway.example.org
+```
+
+| Nivel       | Permisos necesarios                    |
+| ----------- | -------------------------------------- |
+| `read`      | `view`                                 |
+| `configure` | `view`, `manage`, `manage_keys`        |
+| `manage`    | `view`, `use`, `manage`, `manage_keys` |
+
+- El token guardado sustituye tu propio inicio de sesión guardado para la misma puerta de enlace. Si necesitas ambos, ejecuta el agente con otra cuenta de usuario del equipo.
+- Una cuenta de servicio actúa en nombre de la persona que la creó. Puede usar y conectar tus [propias cuentas](/es/guide/gateway/account-pools).
+- Para retirar el acceso, usa `service.revoke`. Las claves virtuales que la cuenta de servicio emitió para sí misma dejan de funcionar al mismo tiempo.
+- Para Gateway Cloud, sigue [Dar acceso propio a un programa](/es/guide/gateway/cloud#service-tokens).
+
+## Aprobaciones {#approvals}
+
+El agente necesita tu aprobación antes de hacer algo de esto:
+
+- Eliminar algo, por ejemplo, una cuenta.
+- Emitir una clave virtual o conceder acceso.
+- Sustituir una política, las reglas de alerta o la configuración completa.
+- Ejecutar una acción de administración que pertenece al nivel `manage`.
+
+Si el cliente puede mostrar un cuadro de diálogo, te enseña el cambio y te pregunta. Si no puede, el agente recibe una vista previa y un valor de confirmación. El valor es válido una sola vez, durante 10 minutos y únicamente para ese cambio exacto. El agente debe mostrarte antes la vista previa.
+
+Para cambiar una política, el agente usa la herramienta `set_policy`, que te muestra la política nueva y la que sustituye. La herramienta general `run_action` rechaza `policy.set`.
+
+**Advertencia:** Sin un cuadro de diálogo, la puerta de enlace no puede comprobar que el agente te haya preguntado. Usa las solicitudes de permiso de tu cliente para las herramientas que cambian algo.
+
+Estas tareas siempre te corresponden a ti:
+
+- Declarar que una cuenta es tuya y que las condiciones del proveedor permiten usarla a través de una puerta de enlace.
+- Iniciar sesión, contratar un plan y aceptar condiciones.
+- Decidir sobre límites más altos y sobre solicitudes que tienen coste.
+
+## Cómo la clave queda fuera de la conversación {#keys}
+
+Cuando un agente conecta una cuenta, la clave pasa de tu navegador a la puerta de enlace. El agente nunca la ve:
+
+1. El agente selecciona el servicio, el nombre y el grupo. En tu equipo se abre una página con una dirección aleatoria en `127.0.0.1`.
+2. Creas una clave en el proveedor, la pegas en la página y confirmas la declaración sobre la cuenta.
+3. La puerta de enlace guarda la clave cifrada. El agente solo recibe el resultado de la comprobación y los pasos siguientes.
+
+La página acepta un solo envío y se cierra a los 10 minutos. Solo está disponible en el equipo donde se ejecuta el servidor MCP.
+
+- En OpenRouter, el agente puede iniciar el proceso de inicio de sesión. En ese caso, apruebas una clave nueva y no copias ninguna.
+- Cuando el agente configura un agente de programación, la clave virtual se guarda en un archivo privado. El agente solo recibe su ID.
+- El servidor rechaza una entrada que contiene un secreto y oculta los secretos en los resultados.
+
+No envíes ninguna clave en la conversación. Si lo has hecho, elimina la clave en el proveedor y crea una nueva.
+
+## Instalar la habilidad para agentes {#skill}
+
+La habilidad indica a un agente los procedimientos habituales, las reglas para los secretos y las tareas que requieren tu intervención. También ayuda a un agente que solo usa la CLI. El primer comando la instala y el segundo muestra su contenido:
+
+```bash
+delino-gateway skill install claude-code
+delino-gateway skill
+```
+
+Usa `--undo` para eliminar la habilidad y `--dry-run` para ver antes el archivo. El comando no sustituye otra habilidad con el mismo nombre.
+
+Si el directorio de habilidades del cliente cambió después de la instalación, una instalación nueva se detiene y muestra el archivo anterior. Ejecuta primero `skill install` con `--undo`, que elimina el archivo anterior. Después, vuelve a instalar la habilidad.
+
+## Usar otro programa {#api}
+
+- `delino-gateway actions --json` devuelve todas las acciones de administración con su permiso, su esquema de entrada y un ejemplo. Otro programa puede llamar a [`action.describe`](/es/guide/gateway/cli#actions). `Destructive` marca una acción que necesita la aprobación de una persona. El comando usa tu [inicio de sesión guardado](/es/guide/gateway/cli#saved-login) o `DELINO_GATEWAY_TOKEN`.
+- `GET /llms.txt` en la puerta de enlace es un texto público breve para agentes. No contiene datos sobre tu instalación.
+
+## Pasos siguientes
+
+- [Grupos de tus propias cuentas](/es/guide/gateway/account-pools) describe las cuentas que un agente puede conectar.
+- [Usuarios y acceso](/es/guide/gateway/access) describe las cuentas de servicio y el registro de auditoría.
+- [Referencia de comandos](/es/guide/gateway/cli) enumera todos los comandos.

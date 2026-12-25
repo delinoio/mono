@@ -168,4 +168,5 @@ printf '%s\n' '{"Name":"coding","Routes":[{"Provider":"demo","Model":"demo-v2","
 
 - [提供商和密钥](/zh-Hans/guide/gateway/providers)介绍如何连接真实的提供商。
 - [连接应用](/zh-Hans/guide/gateway/applications)介绍 SDK 的配置方法。
+- [连接编码智能体](/zh-Hans/guide/gateway/applications#coding-agents)介绍如何配置 Claude Code、Codex 或 OpenCode。
 - [策略和预算](/zh-Hans/guide/gateway/policies)介绍如何在产生费用之前设置限制。

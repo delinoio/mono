@@ -69,6 +69,7 @@ Bei einer Wiederherstellung im selben Arbeitsbereich gilt Folgendes:
 - Die Nutzungsdatensätze aus dem Archiv werden den aktuellen Datensätzen hinzugefügt.
 - Rollen, virtuelle Schlüssel, Budgetzähler und aktive Reservierungen bleiben unverändert.
 - Routen, die einen nach der Sicherung ersetzten oder widerrufenen Anbieterschlüssel verwenden, werden entfernt. Binden Sie sie erneut.
+- Die [Pools](/de/guide/gateway/account-pools#pool) anderer Personen bleiben in ihrem aktuellen Zustand. Wurde der Pool einer anderen Person nach der Sicherung entfernt, werden weder der Pool noch die Routen zu ihm wiederhergestellt.
 - Die Wiederherstellung schlägt fehl, wenn ein aktueller Anbieterschlüssel zu einem Anbieter gehört, der im Archiv nicht enthalten ist oder dort eine andere Basis-URL hat. Widerrufen Sie diesen Schlüssel zuerst.
 
 Wenn eine andere Person den Arbeitsbereich zwischen den beiden Schritten ändert, lehnt das Gateway die Bestätigung ab. Erstellen Sie eine neue Vorschau. Bei einem falschen Passwort wird der Code `invalid_argument` zurückgegeben.

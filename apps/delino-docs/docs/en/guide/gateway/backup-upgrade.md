@@ -69,6 +69,7 @@ In the same workspace, a restore has these effects:
 - The usage records of the archive are added to the current records.
 - Roles, virtual keys, budget counters and active reservations do not change.
 - Routes that use a provider key which was replaced or revoked after the backup are removed. Bind them again.
+- The [pools](/guide/gateway/account-pools#pool) of other people stay as they are now. If a pool of another person was removed after the backup, the pool and the routes to it do not return.
 - The restore fails if a current provider key belongs to a provider that the archive does not contain, or that has another base URL there. Revoke this key first.
 
 If another person changes the workspace between the two steps, the gateway refuses the confirmation. Make a new preview. A wrong password gives the code `invalid_argument`.

@@ -20,6 +20,7 @@ Publish only these paths:
 | `/`, `/console/`                        | People who use the console                                                  |
 | `/delino.gateway.v1.ManagementService/` | The console, the CLI and service accounts                                   |
 | `/status`                               | Anybody, if you [publish a status](/guide/gateway/monitoring#public-status) |
+| `/llms.txt`                             | AI agents. A fixed public text without data about your installation         |
 
 Keep `/metrics`, `/livez` and `/readyz` private. They need no authentication.
 
@@ -43,7 +44,7 @@ Configure the proxy with these rules:
 
 The management API and the inference API can have different host names or networks. For example, publish the inference paths to your applications, and the other paths only in your office network.
 
-The gateway needs outbound HTTPS to the providers, and to the secret stores, webhooks and identity provider that you configure.
+The gateway needs outbound HTTPS to the providers, and to the secret stores, webhooks and identity provider that you configure. It also reads the public [model catalog](/guide/gateway/providers#models) from `https://models.dev`, unless you set `MODELS_DEV_URL`.
 
 ## Run it as a service
 

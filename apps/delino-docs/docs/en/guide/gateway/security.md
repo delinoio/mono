@@ -4,18 +4,19 @@ This page describes what the gateway stores, which data leaves it, and how to re
 
 ## Data that the gateway stores
 
-All state is in one PostgreSQL table, `delino_gateway_state`. The gateway encrypts the content with AES-256-GCM and the installation key before it writes to the database. A database administrator without `MASTER_KEY` cannot read it.
+The state is in the PostgreSQL table `delino_gateway_state`. The table `delino_gateway_documents` contains a copy of the public catalog of models.dev. The gateway encrypts the content with AES-256-GCM and the installation key before it writes to the database. A database administrator without `MASTER_KEY` cannot read it.
 
-| Data                                                       | Stored as                                  | Retention                           |
-| ---------------------------------------------------------- | ------------------------------------------ | ----------------------------------- |
-| Configuration, organizations, email addresses and roles    | Encrypted with the state                   | Until you change it                 |
-| Passwords                                                  | PBKDF2-SHA256 hash with 600,000 iterations | Until a reset                       |
-| Provider keys                                              | Encrypted a second time, for one workspace | Until you revoke them               |
-| Virtual keys, sessions, service tokens and one-time tokens | SHA-256 digest only                        | Keys: permanent. Sessions: 12 hours |
-| Request details: route, status, times, tokens and cost     | Encrypted with the state                   | 30 days                             |
-| Usage records with labels and customer IDs                 | Encrypted with the state                   | 365 days                            |
-| Audit log                                                  | Encrypted with the state                   | 365 days                            |
-| IDs of files, batches, videos and stored responses         | Encrypted with the state                   | Until they expire or are deleted    |
+| Data                                                                  | Stored as                                  | Retention                           |
+| --------------------------------------------------------------------- | ------------------------------------------ | ----------------------------------- |
+| Configuration, organizations, email addresses and roles               | Encrypted with the state                   | Until you change it                 |
+| Passwords                                                             | PBKDF2-SHA256 hash with 600,000 iterations | Until a reset                       |
+| Provider keys                                                         | Encrypted a second time, for one workspace | Until you revoke them               |
+| Own accounts: plan, use, and your statement that the account is yours | Encrypted with the state                   | Until you remove the account        |
+| Virtual keys, sessions, service tokens and one-time tokens            | SHA-256 digest only                        | Keys: permanent. Sessions: 12 hours |
+| Request details: route, status, times, tokens and cost                | Encrypted with the state                   | 30 days                             |
+| Usage records with labels and customer IDs                            | Encrypted with the state                   | 365 days                            |
+| Audit log                                                             | Encrypted with the state                   | 365 days                            |
+| IDs of files, batches, videos and stored responses                    | Encrypted with the state                   | Until they expire or are deleted    |
 
 [Settings](/guide/gateway/settings) change the retention times.
 
@@ -29,14 +30,16 @@ The labels, customer IDs and session IDs come from your applications. Do not put
 
 ## Data that leaves the gateway
 
-| Destination           | Data                                                                                                           |
-| --------------------- | -------------------------------------------------------------------------------------------------------------- |
-| Model provider        | The request body, a few [protocol headers](/guide/gateway/inference-api#request-headers) and the provider key. |
-| Second model provider | A copy of some requests, only if [shadow traffic](/guide/gateway/configuration#shadow) is on.                  |
-| Secret stores         | Requests for the registered secrets, and rotated virtual keys.                                                 |
-| Webhooks              | Event data: workspace ID, scope, rule and numbers.                                                             |
-| OTLP collector        | One span with the request ID for each request.                                                                 |
-| Gateway Cloud, Hybrid | The published policy, the status and hourly totals. See [the list](/guide/gateway/cloud#hybrid-data).          |
+| Destination                                 | Data                                                                                                                                              |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Model provider                              | The request body, a few [protocol headers](/guide/gateway/inference-api#request-headers) and the provider key.                                    |
+| Second model provider                       | A copy of some requests, only if [shadow traffic](/guide/gateway/configuration#shadow) is on.                                                     |
+| Secret stores                               | Requests for the registered secrets, and rotated virtual keys.                                                                                    |
+| models.dev                                  | Once a day, a request for the public model catalog without data about your installation. [`MODELS_DEV_URL`](/guide/gateway/settings) can stop it. |
+| Usage API of OpenCode Go and MiniMax M Plan | Requests with your provider key for the use of the plan, only for your [own accounts](/guide/gateway/account-pools#windows).                      |
+| Webhooks                                    | Event data: workspace ID, scope, rule and numbers.                                                                                                |
+| OTLP collector                              | One span with the request ID for each request.                                                                                                    |
+| Gateway Cloud, Hybrid                       | The published policy, the status and hourly totals. See [the list](/guide/gateway/cloud#hybrid-data).                                             |
 
 The provider processes the inputs with its own terms and retention. Check them before you send customer data. An access rule for [regions and retention](/guide/gateway/policies#access) compares only the values that you entered.
 
@@ -47,6 +50,8 @@ In [hosted inference](/guide/gateway/cloud#hosted), requests go through servers 
 - Virtual keys and management tokens are separate. An application with a virtual key cannot read or change the configuration.
 - An unknown price, an unknown feature, a stale model or a missing permission causes a refusal, not a call.
 - The gateway sends a provider key only to the registered base URL, and does not follow redirects.
+- An [own account](/guide/gateway/account-pools#rules) answers only for the virtual keys of its owner. An admin cannot use it.
+- An AI agent that uses the [MCP server](/guide/gateway/ai-agents) never gets a provider key.
 - The console keeps the session in a cookie that scripts cannot read (`HttpOnly`, `SameSite=Strict`, and `Secure` over HTTPS). It uses no external servers.
 - A blocked or permitted tool call is only a decision about the model request. The program that runs the tool must check the permission again.
 
@@ -59,6 +64,7 @@ Your tasks are TLS, the restriction of `/metrics`, the database access and the s
 | Virtual key                        | `dgv_`          | [Rotate the key](/guide/gateway/virtual-keys#rotate), with an overlap if necessary.                              |
 | Ephemeral key                      | `dge_`          | Revoke it, and issue a new one.                                                                                  |
 | Provider key                       | Of the provider | [Save a new secret](/guide/gateway/providers#rotate) with the same name.                                         |
+| Provider key of an own account     | Of the provider | `delino-gateway account reconnect`. See [Pools of your own accounts](/guide/gateway/account-pools#manage).       |
 | Service account token              | `dgsa_`         | Create a new service account, and revoke the old one.                                                            |
 | Personal session                   | `dgs_`          | Revoke it in **My sessions**, and sign in again.                                                                 |
 | Password                           | None            | The installation owner [creates a recovery token](/guide/gateway/access).                                        |

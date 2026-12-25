@@ -5,7 +5,7 @@ O comando `delino-gateway init` cria uma instalação completa para um único ho
 ## Antes de começar
 
 - Instale o Docker com o Compose 2 ou posterior e o Bash.
-- [Instale o executável](/pt-BR/guide/gateway/installation#archive) ou use a imagem de contêiner, como mostra a próxima seção. Você precisa de uma versão posterior à 0.2.1.
+- [Instale o executável](/pt-BR/guide/gateway/installation#archive) ou use a imagem de contêiner, como mostra a próxima seção. Você precisa da versão 0.3.0 ou posterior.
 
 ## Criar a instalação {#create}
 
@@ -84,3 +84,5 @@ Execute estes comandos no diretório que contém `compose.yaml`.
 
 - [Início rápido](/pt-BR/guide/gateway/quickstart) mostra como configurar um modelo simulado e enviar a primeira solicitação. Comece pela seção do console ou da CLI.
 - [Provedores e chaves](/pt-BR/guide/gateway/providers) mostra como conectar um provedor real.
+- [Pools das suas próprias contas](/pt-BR/guide/gateway/account-pools) mostra como conectar suas assinaturas de IA.
+- [Operar com um agente de IA](/pt-BR/guide/gateway/ai-agents) permite que um agente gerencie a instalação.

@@ -69,6 +69,7 @@ En el mismo espacio de trabajo, la restauración tiene los siguientes efectos:
 - Los registros de uso del archivo se añaden a los registros actuales.
 - Los roles, las claves virtuales, los contadores de presupuesto y las reservas activas no cambian.
 - Se eliminan las rutas que usan una clave de proveedor que se sustituyó o revocó después de crear la copia de seguridad. Vuelve a vincularlas.
+- Los [grupos](/es/guide/gateway/account-pools#pool) de otras personas se quedan como están ahora. Si un grupo de otra persona se eliminó después de crear la copia de seguridad, ni el grupo ni las rutas hacia él vuelven.
 - La restauración falla si una clave de proveedor actual pertenece a un proveedor que no figura en el archivo o que tiene una URL base distinta en él. Revoca primero esa clave.
 
 Si otra persona modifica el espacio de trabajo entre los dos pasos, la puerta de enlace rechaza la confirmación. Genera una nueva vista previa. Si la contraseña es incorrecta, se devuelve el código `invalid_argument`.

@@ -74,7 +74,7 @@ message = client.messages.create(
 print(message.content[0].text)
 ```
 
-`client.beta`의 메서드는 작동하지 않습니다. 이 메서드는 `beta=true` 쿼리 매개변수를 추가하며, 게이트웨이는 상태 코드 400으로 요청을 거부합니다. 게이트웨이는 `Anthropic-Version` 및 `Anthropic-Beta` 헤더를 전달합니다.
+`client.beta`의 메서드는 메시지와 토큰 수 계산에 사용할 수 있습니다. 게이트웨이는 이 메서드의 `beta=true` 쿼리 매개변수와 `Anthropic-Version` 및 `Anthropic-Beta` 헤더를 전달합니다. 0.3.0 이하의 버전은 `beta=true`를 상태 코드 400으로 거부합니다.
 
 ## Google Gen AI SDK
 
@@ -90,6 +90,53 @@ client = genai.Client(
 response = client.models.generate_content(model="gemini", contents="Hello")
 print(response.text)
 ```
+
+## 코딩 에이전트 연결 {#coding-agents}
+
+`delino-gateway setup`은 Claude Code, Codex 또는 OpenCode 2가 별칭 하나를 사용하도록 설정합니다. Linux와 macOS에서 작동하며 0.3.0보다 높은 버전이 필요합니다. 릴리스에는 Linux 실행 파일만 있으므로 macOS에서는 [소스에서 명령어를 빌드](/ko/guide/gateway/installation#build)하세요.
+
+1. 별칭을 준비합니다. 제공업체가 클라이언트의 작업을 허용해야 하고, 경로에 `streaming`, `tools`, `reasoning` 기능이 있어야 합니다.
+
+   | 클라이언트  | 인수          | 작업                   | 변경되는 파일                       |
+   | ----------- | ------------- | ---------------------- | ----------------------------------- |
+   | Claude Code | `claude-code` | `/v1/messages`         | `~/.claude/settings.json`           |
+   | Codex       | `codex`       | `/v1/responses`        | `~/.codex/config.toml`              |
+   | OpenCode 2  | `opencode`    | `/v1/chat/completions` | `~/.config/opencode/opencode.jsonc` |
+
+2. [로그인 정보를 저장](/ko/guide/gateway/cli#saved-login)합니다. 그런 다음 변경 내용을 확인하고 적용합니다.
+
+   ```bash
+   delino-gateway setup claude-code --model coding --issue-key --dry-run
+   delino-gateway setup claude-code --model coding --issue-key
+   ```
+
+3. 실행 중인 클라이언트 세션을 다시 시작합니다.
+
+이 명령어는 사용자의 설정만 변경하며, 다른 설정은 그대로 두고 백업을 보관합니다. `--issue-key`는 클라이언트와 컴퓨터의 이름을 붙인 가상 키를 발급하여 본인만 읽을 수 있는 비공개 파일에 저장합니다. 이미 있는 키를 사용하려면 `DELINO_GATEWAY_KEY`를 설정하거나 명령어에 파이프로 키를 전달하세요.
+
+| 옵션                 | 의미                                                                                                                                            |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--model <alias>`    | 백그라운드 작업을 포함하여 클라이언트의 모든 작업에 사용할 별칭입니다.                                                                          |
+| `--context <tokens>` | 별칭의 컨텍스트 크기입니다. 지정하지 않으면 클라이언트가 알 수 없는 모델에 대한 자체 값을 사용합니다. Claude Code는 토큰 100만 개로 간주합니다. |
+| `--issue-key`        | 로그인 정보로 가상 키를 발급합니다. 명령어를 다시 실행하면 이미 발급한 키를 유지합니다. `manage`와 `use` 권한이 필요합니다.                     |
+| `--cloud`            | [Gateway Cloud](/ko/guide/gateway/cloud)와 해당 로그인 정보를 사용합니다.                                                                       |
+| `--url <url>`        | 게이트웨이의 주소입니다. `--issue-key`를 사용하면 저장된 로그인 정보의 서버가 기본값입니다.                                                     |
+| `--dry-run`          | 변경 내용만 표시합니다. 파일을 쓰거나 키를 발급하지 않습니다.                                                                                   |
+| `--undo`             | 이전 설정을 복원합니다. 이후에 직접 변경한 설정은 그대로 유지합니다.                                                                            |
+
+되돌리려면 다음을 실행하세요.
+
+```bash
+delino-gateway setup claude-code --undo
+```
+
+- `--undo`를 실행해도 가상 키는 계속 작동합니다. 명령어가 키 ID를 표시하므로 [키를 취소](/ko/guide/gateway/virtual-keys)할 수 있습니다.
+- 답변이 길면 더 긴 [시간제한](/ko/guide/gateway/inference-api#limits)이 필요합니다. 워크스페이스와 각 경로에서 `TimeoutSeconds`를 `1800` 등으로 설정하세요.
+- Claude Code는 적응형 사고(adaptive thinking)를 사용합니다. 이를 지원하는 모델을 선택하세요.
+- `GET /v1/models`는 별칭을 표시하지 않으므로 클라이언트의 모델 검색 기능을 켜지 마세요. Codex는 이 목록을 스스로 요청하며, 게이트웨이가 거부해도 계속 작동합니다.
+- 이 명령어는 Git 저장소 안에 있는 설정 디렉터리를 변경하지 않습니다. `ANTHROPIC_AUTH_TOKEN`처럼 터미널에 설정된 변수가 설정보다 우선하면 출력에 그 이름이 표시됩니다.
+
+에이전트가 게이트웨이도 관리하게 하려면 [AI 에이전트로 운영](/ko/guide/gateway/ai-agents)을 참조하세요.
 
 ## 스트리밍
 

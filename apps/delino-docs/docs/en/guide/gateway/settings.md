@@ -6,21 +6,22 @@ The settings of a workspace, such as aliases and budgets, are not environment va
 
 ## Server
 
-| Variable                                       | Default          | Meaning                                                                                                                       |
-| ---------------------------------------------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `DATABASE_URL`                                 | Required         | PostgreSQL connection URL. For a remote server, add `sslmode=verify-full`.                                                    |
-| `MASTER_KEY`                                   | Required         | [Installation key](/guide/gateway/installation#master-key): 32 random bytes in Base64.                                        |
-| `ADDR`                                         | `127.0.0.1:8080` | Listen address. The container image sets `:8080`.                                                                             |
-| `REQUEST_TTL`                                  | `720h`           | Retention of request details and run traces.                                                                                  |
-| `USAGE_TTL`                                    | `8760h`          | Retention of usage records, statements and budget alerts.                                                                     |
-| `AUDIT_TTL`                                    | `8760h`          | Retention of the audit log.                                                                                                   |
-| `IDEMPOTENCY_TTL`                              | `24h`            | Retention of an [`Idempotency-Key`](/guide/gateway/inference-api#idempotency) after the request ends.                         |
-| `OIDC_ISSUER`, `OIDC_CLIENT_ID`                | Off              | [Sign-in with OpenID Connect](/guide/gateway/access#oidc). Set both. The issuer must use HTTPS and be available at the start. |
-| `SECRET_STORES`                                | None             | JSON array of [secret stores](#secret-stores).                                                                                |
-| `WEBHOOKS`                                     | None             | JSON array of [webhook destinations](#webhooks).                                                                              |
-| `STOP_ATTEMPTS`                                | `1`              | Attempts to deliver the stop notification of an [agent run](/guide/gateway/agent-runs#stop), from 1 to 20.                    |
-| `OPENAI_BILLING`                               | None             | JSON array for the [import of OpenAI costs](/guide/gateway/usage#openai-billing).                                             |
-| `HYBRID`, `HYBRID_TOKEN`, `HYBRID_SIGNING_KEY` | Off              | Connection to [Gateway Cloud](/guide/gateway/cloud#hybrid). Set all three.                                                    |
+| Variable                                       | Default                       | Meaning                                                                                                                             |
+| ---------------------------------------------- | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                                 | Required                      | PostgreSQL connection URL. For a remote server, add `sslmode=verify-full`.                                                          |
+| `MASTER_KEY`                                   | Required                      | [Installation key](/guide/gateway/installation#master-key): 32 random bytes in Base64.                                              |
+| `ADDR`                                         | `127.0.0.1:8080`              | Listen address. The container image sets `:8080`.                                                                                   |
+| `REQUEST_TTL`                                  | `720h`                        | Retention of request details and run traces.                                                                                        |
+| `USAGE_TTL`                                    | `8760h`                       | Retention of usage records, statements and budget alerts.                                                                           |
+| `AUDIT_TTL`                                    | `8760h`                       | Retention of the audit log.                                                                                                         |
+| `IDEMPOTENCY_TTL`                              | `24h`                         | Retention of an [`Idempotency-Key`](/guide/gateway/inference-api#idempotency) after the request ends.                               |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`                | Off                           | [Sign-in with OpenID Connect](/guide/gateway/access#oidc). Set both. The issuer must use HTTPS and be available at the start.       |
+| `SECRET_STORES`                                | None                          | JSON array of [secret stores](#secret-stores).                                                                                      |
+| `WEBHOOKS`                                     | None                          | JSON array of [webhook destinations](#webhooks).                                                                                    |
+| `STOP_ATTEMPTS`                                | `1`                           | Attempts to deliver the stop notification of an [agent run](/guide/gateway/agent-runs#stop), from 1 to 20.                          |
+| `OPENAI_BILLING`                               | None                          | JSON array for the [import of OpenAI costs](/guide/gateway/usage#openai-billing).                                                   |
+| `MODELS_DEV_URL`                               | `https://models.dev/api.json` | Source of the daily [model catalog](/guide/gateway/providers#models). Set the HTTPS URL of a mirror, or `off` to stop the download. |
+| `HYBRID`, `HYBRID_TOKEN`, `HYBRID_SIGNING_KEY` | Off                           | Connection to [Gateway Cloud](/guide/gateway/cloud#hybrid). Set all three.                                                          |
 
 Retention values are Go durations with the units `h`, `m` and `s`, such as `720h`. Days are not a unit. The gateway keeps active and unsettled requests longer than these times.
 

@@ -34,18 +34,18 @@
 
 ## CLI のエラー
 
-| メッセージ                                                                    | 原因と解決方法                                                                                                                                                                                       |
-| ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `gateway connection failed. Check the URL and action outcome before retrying` | アドレスが正しくない、サーバーが稼働していない、または呼び出しに 2 分以上かかりました。変更操作を繰り返す前に、変更が保存されたかどうかを確認してください。                                          |
-| `use HTTPS or a local HTTP URL with a loopback IP address`                    | `http://127.0.0.1:8080` を使用し、`http://localhost:8080` は使用しないでください。別のホストには HTTPS を使用してください。                                                                          |
-| `pipe a password or set DELINO_GATEWAY_PASSWORD to avoid terminal echo`       | コマンドはパスワードの入力を求めません。[パイプで渡してください](/ja/guide/gateway/cli#session)。                                                                                                    |
-| `sign in again or check the service account token`                            | 12 時間が経過してセッションの有効期限が切れた、`DELINO_GATEWAY_TOKEN` が空、またはトークンが取り消されています。                                                                                     |
-| `access denied. Check the workspace and role grants`                          | 現在の[ロール](/ja/guide/gateway/access#roles)では操作が許可されていないか、`DELINO_GATEWAY_WORKSPACE` が未設定または正しくありません。Hybrid が有効な間は、ローカルでのポリシー変更も拒否されます。 |
-| `check the action name and input fields`                                      | アクションが存在しない、フィールド名または値が正しくない、あるいは JSON が存在しないオブジェクトを参照しています。フィールド名は大文字で始まります。                                                 |
-| `refresh the current state before submitting changes`                         | オブジェクトがすでに存在するか、プレビュー後に設定が変更されました。現在の状態を読み取ってから、もう一度試してください。                                                                             |
-| `input must be one JSON object`                                               | 入力が空、JSON ではない、またはリストになっています。                                                                                                                                                |
+| メッセージ                                                                    | 原因と解決方法                                                                                                                                                                                                                                                                                                                                   |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `gateway connection failed. Check the URL and action outcome before retrying` | アドレスが正しくない、サーバーが稼働していない、または呼び出しに 2 分以上かかりました。変更操作を繰り返す前に、変更が保存されたかどうかを確認してください。                                                                                                                                                                                      |
+| `use HTTPS or a local HTTP URL with a loopback IP address`                    | `http://127.0.0.1:8080` を使用し、`http://localhost:8080` は使用しないでください。別のホストには HTTPS を使用してください。                                                                                                                                                                                                                      |
+| `pipe a password or set DELINO_GATEWAY_PASSWORD to avoid terminal echo`       | コマンドはパスワードの入力を求めません。[パイプで渡してください](/ja/guide/gateway/cli#session)。                                                                                                                                                                                                                                                |
+| `sign in again or check the service account token`                            | 12 時間が経過してセッションの有効期限が切れた、`DELINO_GATEWAY_TOKEN` が空、またはトークンが取り消されています。                                                                                                                                                                                                                                 |
+| `access denied. Check the workspace and role grants`                          | 現在の[ロール](/ja/guide/gateway/access#roles)では操作が許可されていないか、`DELINO_GATEWAY_WORKSPACE` が未設定または正しくありません。Hybrid が有効な間は、ローカルでのポリシー変更も拒否されます。                                                                                                                                             |
+| `check the action name and input fields`                                      | アクションが存在しない、フィールド名または値が正しくない、あるいは JSON が存在しないオブジェクトを参照しています。フィールド名は大文字で始まります。同じ行の `message`、`field`、`hint` が問題を説明します。`field` は `/Routes/0/Provider` のような入力内のパスです。`delino-gateway actions <action>` で、使用できるフィールドを確認できます。 |
+| `refresh the current state before submitting changes`                         | オブジェクトがすでに存在するか、プレビュー後に設定が変更されました。現在の状態を読み取ってから、もう一度試してください。                                                                                                                                                                                                                         |
+| `input must be one JSON object`                                               | 入力が空、JSON ではない、またはリストになっています。                                                                                                                                                                                                                                                                                            |
 
-`invalid_argument` には、どのフィールドが正しくないかは示されません。よくある原因は次のとおりです。
+0.4.0 より新しいバージョンでは、入力を修正すれば解決できる場合、`invalid_argument` のエラーにフィールドと問題が示されます。よくある原因は次のとおりです。
 
 - `provider.set`：ベース URL がローカル以外のホストに HTTP を使用しているか、クエリを含んでいます。または、プロバイダーにキーがある状態でベース URL を変更しました。
 - `provider.delete`：ルートまたはプロバイダーキーがまだそのプロバイダーを使用しています。
@@ -58,12 +58,12 @@
 
 ### 400 `invalid_request`
 
-ゲートウェイは各 API のフィールドを認識し、それ以外のフィールドを拒否します。ネイティブ API に含まれないフィールドとクエリパラメーターを削除してください。よくある原因は、デフォルトのエイリアスがないワークスペースで `model` を指定せずにリクエストを送信した場合と、[Anthropic SDK](/ja/guide/gateway/applications) の `client.beta` メソッドを使用した場合です。
+ゲートウェイは各 API のフィールドを認識し、それ以外のフィールドを拒否します。ネイティブ API に含まれないフィールドとクエリパラメーターを削除してください。よくある原因は、デフォルトのエイリアスがないワークスペースで `model` を指定せずにリクエストを送信することです。バージョン 0.3.0 以前では、[Anthropic SDK](/ja/guide/gateway/applications) の `client.beta` メソッドも原因になります。
 
 ### 401 `authentication`
 
 - 仮想キーが正しくない、有効期限が切れている、または取り消されています。発行されるトークンは `dgv_` または `dge_` で始まります。
-- アプリケーションが `Authorization` と `X-Api-Key` など、2 つの認証情報を送信しています。
+- アプリケーションが `Authorization` と `X-Api-Key` などで、異なる 2 つの認証情報を送信しています。
 - 実行用の一時キーには `X-Delino-Gateway-Run` ヘッダーが必要です。停止した実行はリクエストを受け付けません。
 - 管理トークン（`dgs_` または `dgsa_`）は推論には使用できません。
 
@@ -90,22 +90,27 @@
 
 エイリアスが存在しないか、リクエストを処理できるルートがありません。リクエストをシミュレーションし、`Denied` で理由を確認してください。
 
-| 理由                                              | 解決方法                                                                                                                                        |
-| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Denied` に項目がない                             | エイリアス名が正しくないか、リクエストにモデルが指定されておらず、デフォルトのエイリアスもありません。                                          |
-| `unsupported:/v1/...`                             | プロバイダーの `Operations` にパスを追加してください。                                                                                          |
-| `unsupported:streaming`、`unsupported:tools` など | モデルがその機能をサポートしている場合、ルートの `Features` に機能を追加してください。                                                          |
-| `context_limit`                                   | ルートの `Context` を設定してください。設定済みの場合、入力と最大出力の合計が大きすぎます。                                                     |
-| `model_denied`、`provider_denied`                 | ポリシーまたは仮想キーがルートを許可していません。`Models` にはエイリアスではなく、プロバイダーのモデル ID を含める必要があります。             |
-| `region_denied`、`retention_denied`、`local_only` | アクセスルールが `Region`、`RetentionDays`、またはプロバイダーと一致していません。                                                              |
-| `ip_denied`                                       | クライアントのアドレスが `CIDRs` に含まれていません。プロキシ経由の場合、これはプロキシのアドレスです。                                         |
-| `credential_grant_denied`                         | プロバイダーキーの使用がほかのユーザー、仮想キー、またはモデルに限定されています。                                                              |
-| `credential_unavailable`                          | プロバイダーキーがないか、そのシークレットストアが直近 30 秒間に応答しませんでした。                                                            |
-| `key_unavailable`                                 | プロバイダーキーが[ブロックされています](/ja/guide/gateway/routing#blocked-keys)。`credential.list` の `Block` に原因と終了時刻が表示されます。 |
-| `quota_exhausted`                                 | プロバイダーからクォータを使い切ったと報告されました。**プロバイダーキー**に表示されるリセット時刻までお待ちください。                          |
-| `provider_unhealthy`                              | モデルが連続して数回失敗しました。[ヘルスプローブ](/ja/guide/gateway/routing#health)が成功する必要があります。                                  |
-| `stale_model`                                     | モデル一覧の前回の同期に失敗したか、モデルが一覧から削除されています。もう一度[同期してください](/ja/guide/gateway/providers#models)。          |
-| `retired_model`                                   | 提供終了日を過ぎています。別のモデルを関連付けてください。                                                                                      |
+| 理由                                              | 解決方法                                                                                                                                                                            |
+| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Denied` に項目がない                             | エイリアス名が正しくないか、リクエストにモデルが指定されておらず、デフォルトのエイリアスもありません。                                                                              |
+| `unsupported:/v1/...`                             | プロバイダーの `Operations` にパスを追加してください。                                                                                                                              |
+| `unsupported:streaming`、`unsupported:tools` など | モデルがその機能をサポートしている場合、ルートの `Features` に機能を追加してください。                                                                                              |
+| `context_limit`                                   | ルートの `Context` を設定してください。設定済みの場合、入力と最大出力の合計が大きすぎます。                                                                                         |
+| `model_denied`、`provider_denied`                 | ポリシーまたは仮想キーがルートを許可していません。`Models` にはエイリアスではなく、プロバイダーのモデル ID を含める必要があります。                                                 |
+| `region_denied`、`retention_denied`、`local_only` | アクセスルールが `Region`、`RetentionDays`、またはプロバイダーと一致していません。                                                                                                  |
+| `ip_denied`                                       | クライアントのアドレスが `CIDRs` に含まれていません。プロキシ経由の場合、これはプロキシのアドレスです。                                                                             |
+| `credential_grant_denied`                         | プロバイダーキーの使用がほかのユーザー、仮想キー、またはモデルに限定されています。                                                                                                  |
+| `credential_unavailable`                          | プロバイダーキーがないか、そのシークレットストアが直近 30 秒間に応答しませんでした。                                                                                                |
+| `pool_owner_denied`、`account_owner_denied`       | 仮想キーの所有者が、[プールまたはアカウント](/ja/guide/gateway/account-pools#rules)の所有者と異なります。                                                                           |
+| `key_holder_denied`                               | ほかの人が仮想キーを発行、ローテーション、または派生させたか、古いバージョンで発行されたキーです。自分で[キーをローテーション](/ja/guide/gateway/virtual-keys#rotate)してください。 |
+| `account_owner_unavailable`                       | 所有者にワークスペースの `use` 権限がないか、所有者がパスワードを復旧しました。復旧後は、[アカウントを再度確認](/ja/guide/gateway/account-pools#manage)してください。               |
+| `model_not_offered`                               | アカウントのプロバイダーがこのモデルを提供していません。`model.list` を確認するか、[プール](/ja/guide/gateway/account-pools#pool)の `Models` に名前を追加してください。             |
+| `pool_without_accounts`                           | プールが空です。[アカウントを接続](/ja/guide/gateway/account-pools#connect)してください。                                                                                           |
+| `key_unavailable`                                 | プロバイダーキーが[ブロックされています](/ja/guide/gateway/routing#blocked-keys)。`credential.list` の `Block` に原因と終了時刻が表示されます。                                     |
+| `quota_exhausted`                                 | プロバイダーからクォータを使い切ったと報告されました。**プロバイダーキー**に表示されるリセット時刻までお待ちください。                                                              |
+| `provider_unhealthy`                              | モデルが連続して数回失敗しました。[ヘルスプローブ](/ja/guide/gateway/routing#health)が成功する必要があります。                                                                      |
+| `stale_model`                                     | モデル一覧の前回の同期に失敗したか、モデルが一覧から削除されています。もう一度[同期してください](/ja/guide/gateway/providers#models)。                                              |
+| `retired_model`                                   | 提供終了日を過ぎています。別のモデルを関連付けてください。                                                                                                                          |
 
 シミュレーションでルートが見つかっても、`Denial` に `budget exhausted` や `rate limit reached` などのテキストがある場合は、制限によってリクエストが拒否されています。
 
@@ -121,7 +126,7 @@
 
 ### 503 `price_unknown`
 
-ルートに入力料金または出力料金が設定されていないか、リクエストにコストを見積もれないファイルが含まれています。ルートまたはモデルカタログで料金を設定してください。
+ルートに入力料金または出力料金が設定されていないか、リクエストにコストを見積もれないファイルが含まれています。ルートまたはモデルカタログで料金を設定してください。無料のモデルについては、[料金がゼロの場合](/ja/guide/gateway/providers#zero-prices)を参照してください。
 
 ### 503 `verification_failed`
 
@@ -144,6 +149,18 @@
 2. 配信がない場合は、条件が満たされなかったか、条件が満たされた後にルールが適用され始めました。予算ルールは予算期間ごとに 1 件のイベントを送信します。
 3. すべてのプロセスで `WEBHOOKS` が同じであることを確認してください。
 4. 受信側は 10 秒以内に 200～299 のステータスで応答する必要があります。
+
+## 自分のアカウントと AI エージェント {#accounts}
+
+| 問題                                                       | 原因と対処法                                                                                                                                                                                                                  |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `account connect` の後に `Result: unverified` と表示される | キーは保存されましたが、プロバイダーが受け付けるかどうかはまだ確認できていません。後で `delino-gateway account status` を確認するか、`--test` を追加して、料金が発生する可能性のある実際のリクエストを 1 件送信してください。 |
+| `Result: rejected` またはステータス `reconnect_needed`     | プロバイダーがキーを拒否したか、キーの有効期限が切れています。新しいキーを作成し、`delino-gateway account reconnect <name>` を使用してください。                                                                              |
+| コマンドが確認を求め、何も保存しない                       | プロバイダーの規約を読んでください。確認内容が自分のアカウントに当てはまる場合は、`--own-account` を追加してください。                                                                                                        |
+| ローカルページが開かない                                   | ページを開けるのは、コマンドを実行しているコンピューターだけで、10 分間に限られます。リモートのコンピューターでは、ターミナルまたは `--stdin` を使用してください。                                                            |
+| 自分のアカウントに金額や使用率が表示されない               | モデルに料金がないか、プランに料金と `LimitUSD` がありません。[プランを登録](/ja/guide/gateway/account-pools#plan)してください。                                                                                              |
+| エージェントにゲートウェイのツールが表示されない           | `mcp install` の後にクライアントを再起動してください。`delino-gateway whoami` でログイン情報を確認してください。サーバーは保存されたログイン情報を使用し、環境変数はクライアントが渡した場合にのみ受け取ります。              |
+| `this action needs a server with --allow <level>`          | MCP サーバーの[レベル](/ja/guide/gateway/ai-agents#levels)が低すぎます。変更に同意する場合は、このレベルで `mcp install` を再度実行してください。                                                                             |
 
 ## サポートを受ける
 

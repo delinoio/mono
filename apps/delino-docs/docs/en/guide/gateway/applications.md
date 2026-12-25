@@ -74,7 +74,7 @@ message = client.messages.create(
 print(message.content[0].text)
 ```
 
-The methods under `client.beta` do not work. They add the query parameter `beta=true`, and the gateway refuses it with status 400. The gateway forwards the `Anthropic-Version` and `Anthropic-Beta` headers.
+The methods under `client.beta` work for messages and for the count of tokens. The gateway forwards their query parameter `beta=true`, and the `Anthropic-Version` and `Anthropic-Beta` headers. Version 0.3.0 and earlier versions refuse `beta=true` with status 400.
 
 ## Google Gen AI SDK
 
@@ -90,6 +90,53 @@ client = genai.Client(
 response = client.models.generate_content(model="gemini", contents="Hello")
 print(response.text)
 ```
+
+## Connect a coding agent {#coding-agents}
+
+`delino-gateway setup` configures Claude Code, Codex or OpenCode 2 for one alias. It works on Linux and macOS, and needs a version after 0.3.0. The releases contain only Linux executables, so [build the command from the source](/guide/gateway/installation#build) on macOS.
+
+1. Prepare the alias. Its provider must permit the operation of the client, and its routes need the features `streaming`, `tools` and `reasoning`:
+
+   | Client      | Argument      | Operation              | Changed file                        |
+   | ----------- | ------------- | ---------------------- | ----------------------------------- |
+   | Claude Code | `claude-code` | `/v1/messages`         | `~/.claude/settings.json`           |
+   | Codex       | `codex`       | `/v1/responses`        | `~/.codex/config.toml`              |
+   | OpenCode 2  | `opencode`    | `/v1/chat/completions` | `~/.config/opencode/opencode.jsonc` |
+
+2. [Save a login](/guide/gateway/cli#saved-login). Then look at the changes, and apply them:
+
+   ```bash
+   delino-gateway setup claude-code --model coding --issue-key --dry-run
+   delino-gateway setup claude-code --model coding --issue-key
+   ```
+
+3. Restart the running sessions of the client.
+
+The command changes only the settings of your user, and keeps your other settings and a backup. `--issue-key` issues a virtual key with the name of the client and the computer, and writes it to a private file that only you can read. To use a key that you already have, set `DELINO_GATEWAY_KEY`, or pipe the key to the command.
+
+| Option               | Meaning                                                                                                                                 |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `--model <alias>`    | Alias for all work of the client, including background work.                                                                            |
+| `--context <tokens>` | Context size of the alias. Without it, the client uses its own value for an unknown model. Claude Code uses one million tokens.         |
+| `--issue-key`        | Issue a virtual key with your login. If you repeat the command, it keeps the issued key. This needs the `manage` and `use` permissions. |
+| `--cloud`            | Use [Gateway Cloud](/guide/gateway/cloud) and its login.                                                                                |
+| `--url <url>`        | Address of the gateway. With `--issue-key`, the default is the server of your saved login.                                              |
+| `--dry-run`          | Show the changes. The command writes no file and issues no key.                                                                         |
+| `--undo`             | Restore the previous settings. A setting that you changed afterward stays.                                                              |
+
+To go back:
+
+```bash
+delino-gateway setup claude-code --undo
+```
+
+- The virtual key still works after `--undo`. The command shows its ID, so that you can [revoke it](/guide/gateway/virtual-keys).
+- Long answers need a higher [time limit](/guide/gateway/inference-api#limits). Set `TimeoutSeconds` in the workspace and in each route, for example to `1800`.
+- Claude Code uses adaptive thinking. Select a model that supports it.
+- Do not turn on the model discovery of a client, because `GET /v1/models` does not list the aliases. Codex asks for this list by itself, and continues when the gateway refuses the request.
+- The command does not change a configuration directory in a Git repository. If a variable in your terminal has priority over the settings, for example `ANTHROPIC_AUTH_TOKEN`, the output names it.
+
+To let the agent also manage the gateway, see [Operate with an AI agent](/guide/gateway/ai-agents).
 
 ## Streaming
 

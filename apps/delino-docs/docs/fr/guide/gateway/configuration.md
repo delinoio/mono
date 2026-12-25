@@ -90,6 +90,7 @@ Les règles suivantes s’appliquent au document :
 | ------------------------------ | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `Providers`                    | Aucun         | [Fournisseurs](/fr/guide/gateway/providers#fields) par nom.                                                                                                         |
 | `Aliases`                      | Aucun         | [Alias](/fr/guide/gateway/routing#route-fields) par nom.                                                                                                            |
+| `Pools`                        | Aucun         | [Pools de comptes personnels](/fr/guide/gateway/account-pools#pool) par nom. Vous ne pouvez pas ajouter ni modifier le pool d’une autre personne.                   |
 | `DefaultAlias`                 | Aucun         | Alias pour les requêtes [sans modèle](/fr/guide/gateway/inference-api#model).                                                                                       |
 | `Policy`                       | Aucune        | [Politique](/fr/guide/gateway/policies) de l’espace de travail.                                                                                                     |
 | `Keys`, `Customers`            | Aucune        | Politiques par identifiant de clé virtuelle et par identifiant de client.                                                                                           |

@@ -4,12 +4,12 @@
 
 要更改别名，你需要拥有工作区的 `manage` 权限。
 
-## 绑定别名
+## 绑定别名 {#bind}
 
 在控制台中：
 
 1. 打开**别名**，选择**绑定别名**。
-2. 输入**别名**和第一条路由的各项参数。
+2. 输入**别名**和第一条路由的各项参数。要使用[自有账号池](/zh-Hans/guide/gateway/account-pools)，请在 **Route to** 中选择 **Account pool**，然后输入账号池的名称。
 3. 要添加另一条路由，请选择 **+ 添加备用路由**。使用**上移**和**下移**调整顺序。
 4. 选择**绑定别名**。
 
@@ -41,7 +41,7 @@ printf '%s\n' '{
 }' | delino-gateway rpc alias.set --input -
 ```
 
-`alias.set` 会替换别名的全部配置。控制台表单仅显示部分设置，并保留未显示的设置。
+`alias.set` 会替换别名的全部配置。控制台表单仅显示部分设置，并保留未显示的设置。如果将路由从提供商改为账号池，表单会移除账号池路由[不能包含](/zh-Hans/guide/gateway/account-pools#pool)的设置。
 
 对于 Gemini 路径，别名是 URL 的一部分。此类名称只能使用字母、数字、`.`、`_` 和 `-`。
 
@@ -49,9 +49,10 @@ printf '%s\n' '{
 
 | 字段                                           | 含义                                                                                                                                        |
 | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Provider`                                     | 提供商名称。必填。                                                                                                                          |
+| `Provider`                                     | 提供商名称。除带有 `Pool` 的路由外，均为必填。                                                                                              |
 | `Model`                                        | 模型在提供商处的 ID。必填。                                                                                                                 |
 | `Key`                                          | 提供商密钥名称。如果提供商要求使用密钥，则为必填项。                                                                                        |
+| `Pool`                                         | [自有账号池](/zh-Hans/guide/gateway/account-pools#pool)的名称。用于代替 `Provider` 和 `Key`。                                               |
 | `Context`                                      | 上下文大小，以令牌数计。对于真实提供商，请在此处或模型目录中设置。如果未设置，网关会拒绝该路由，原因为 `context_limit`。模拟路由使用 8192。 |
 | `Features`                                     | 模型支持的功能：`streaming`、`tools`、`structured_outputs`、`images`、`reasoning`。如果请求需要的功能不在列表中，网关会拒绝该路由。         |
 | `InputUSD`, `OutputUSD`                        | 每个令牌的价格，以美元计。                                                                                                                  |
@@ -66,7 +67,7 @@ printf '%s\n' '{
 | `Version`                                      | 模型版本的名称。[结果缓存](/zh-Hans/guide/gateway/configuration#cache)需要此字段。                                                          |
 | `ExpectedOutput`, `BytesPerToken`              | 用于估算费用的参数。默认值分别为 256 个输出令牌和每个令牌 4 字节。                                                                          |
 
-**价格未知的路由无法使用。** 网关在不知道价格的情况下无法检查预算，因此会返回 `price_unknown`。请设置价格或将路由标记为免费。管理员可以在[工作区配置](/zh-Hans/guide/gateway/configuration#settings)中使用 `AllowUnknownPrice` 允许价格未知的路由。
+**价格未知的路由无法使用。** 网关在不知道价格的情况下无法检查预算，因此会返回 `price_unknown`。对于许多提供商，[模型目录](/zh-Hans/guide/gateway/providers#models)会提供价格。对于其他提供商，请设置价格或将路由标记为免费。管理员可以在[工作区配置](/zh-Hans/guide/gateway/configuration#settings)中使用 `AllowUnknownPrice` 允许价格未知的路由。
 
 `Free` 和功能列表均由你声明。请对照提供商的文档进行核实。
 
@@ -94,7 +95,7 @@ printf '%s\n' '{
 - 每条路由最多可以设置 16 个价格档位，`AboveInput` 的值必须递增。
 - 如果某个档位未设置 `InputUSD` 或 `OutputUSD`，则相应的输入或输出仍使用常规价格。如果某个档位设置了输入价格但未设置缓存价格，则缓存使用该档位的输入价格。
 - 所有缓存有效期统一使用 `CacheWriteUSD` 指定的价格。如果你的应用程序使用更长的缓存有效期，且相应价格更高，请填写较高的价格。
-- `CacheWriteUSD` 和 `Tiers` 需要使用高于 0.2.1 的版本。
+- `CacheWriteUSD` 和 `Tiers` 需要使用高于 0.3.0 的版本。
 
 路由价格优先于模型目录中的价格。如果路由设置了 `InputUSD`，网关就不会对该路由使用模型目录中的缓存价格和价格档位。
 
@@ -143,6 +144,8 @@ printf '%s\n' '{"Key":"<virtual-key-id>","Model":"coding","Text":"Hello"}' |
 
 如果第一条路由已达到限制，例如其提供商的预算已用尽，网关会按顺序使用下一条路由。
 
+指向账号池的路由可以使用多个账号。账号的顺序由[账号池的策略](/zh-Hans/guide/gateway/account-pools#pool)决定，其前后的路由保持在列表中的位置。
+
 ### 会话 {#sessions}
 
 会话是客户端的一次对话。网关会让会话继续使用上次为其提供服务的提供商密钥，以便提供商复用提示词缓存。如果该密钥无法处理某个请求，网关会使用另一条允许使用的路由，并将会话转移到成功处理请求的密钥上。如果连续 24 小时没有成功的请求，会话就会结束。
@@ -161,7 +164,7 @@ printf '%s\n' '{"Key":"<virtual-key-id>","Model":"coding","Text":"Hello"}' |
 - 不同工作区、虚拟密钥和别名的会话相互隔离。网关仅存储标识符的哈希值。
 - 网关会忽略超过 512 字节的标识符。纯文本形式的 `metadata.user_id` 不会用于选择会话。
 - 会话绝不会绕过策略、限制或对提供商密钥的封禁。
-- 网关不会转发这些请求头。对于位于 `opencode.ai` 且要求提供会话请求头的提供商，网关会发送会话的化名标识符。
+- 网关不会转发这些请求头。对于设置了 [`SessionHeader`](/zh-Hans/guide/gateway/providers#fields) 的提供商，或位于 `opencode.ai` 的提供商，网关会发送会话的化名标识符。
 
 ### 路由规则 {#rules}
 

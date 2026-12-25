@@ -4,12 +4,12 @@ Un alias es el nombre del modelo que envían las aplicaciones. Sus rutas indican
 
 Para modificar los alias, necesitas el permiso `manage` en el espacio de trabajo.
 
-## Vincular un alias
+## Vincular un alias {#bind}
 
 En la consola:
 
 1. Abre **Alias** y selecciona **Vincular alias**.
-2. Introduce el **Nombre del alias** y los valores de la primera ruta.
+2. Introduce el **Nombre del alias** y los valores de la primera ruta. Para usar un [grupo de tus propias cuentas](/es/guide/gateway/account-pools), selecciona **Account pool** en **Route to** e introduce el nombre del grupo.
 3. Para añadir otra ruta, selecciona **+ Añadir ruta de respaldo**. Usa **Subir** y **Bajar** para cambiar el orden.
 4. Selecciona **Vincular alias**.
 
@@ -41,7 +41,7 @@ printf '%s\n' '{
 }' | delino-gateway rpc alias.set --input -
 ```
 
-`alias.set` sustituye el alias completo. El formulario de la consola solo muestra una parte de la configuración y conserva los ajustes que no muestra.
+`alias.set` sustituye el alias completo. El formulario de la consola solo muestra una parte de la configuración y conserva los ajustes que no muestra. Si cambias una ruta de un proveedor a un grupo, el formulario elimina los ajustes que una ruta hacia un grupo [no puede tener](/es/guide/gateway/account-pools#pool).
 
 En las rutas de Gemini, el nombre del alias forma parte de la URL. Usa únicamente letras, dígitos, `.`, `_` y `-` en estos nombres.
 
@@ -49,9 +49,10 @@ En las rutas de Gemini, el nombre del alias forma parte de la URL. Usa únicamen
 
 | Campo                                          | Significado                                                                                                                                                                                                    |
 | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Provider`                                     | Nombre del proveedor. Obligatorio.                                                                                                                                                                             |
+| `Provider`                                     | Nombre del proveedor. Obligatorio, excepto en una ruta con `Pool`.                                                                                                                                             |
 | `Model`                                        | ID del modelo en el proveedor. Obligatorio.                                                                                                                                                                    |
 | `Key`                                          | Nombre de la clave del proveedor. Obligatorio si el proveedor requiere una clave.                                                                                                                              |
+| `Pool`                                         | Nombre de un [grupo de tus propias cuentas](/es/guide/gateway/account-pools#pool). Sustituye a `Provider` y `Key`.                                                                                             |
 | `Context`                                      | Tamaño del contexto en tokens. Para un proveedor real, defínelo aquí o en el catálogo de modelos. Si no hay ningún valor, la puerta de enlace rechaza la ruta con `context_limit`. Una ruta simulada usa 8192. |
 | `Features`                                     | Funciones que admite el modelo: `streaming`, `tools`, `structured_outputs`, `images`, `reasoning`. Si una solicitud necesita una función que no figura en la lista, la puerta de enlace rechaza la ruta.       |
 | `InputUSD`, `OutputUSD`                        | Precio en USD por token.                                                                                                                                                                                       |
@@ -66,7 +67,7 @@ En las rutas de Gemini, el nombre del alias forma parte de la URL. Usa únicamen
 | `Version`                                      | Nombre de la versión del modelo. La [caché de resultados](/es/guide/gateway/configuration#cache) lo necesita.                                                                                                  |
 | `ExpectedOutput`, `BytesPerToken`              | Valores para la estimación del coste. Los valores predeterminados son 256 tokens de salida y 4 bytes por token.                                                                                                |
 
-**Una ruta sin un precio conocido no funciona.** La puerta de enlace no puede comprobar un presupuesto sin un precio, por lo que responde con `price_unknown`. Define los precios o marca la ruta como gratuita. Un administrador puede permitir precios desconocidos mediante `AllowUnknownPrice` en la [configuración del espacio de trabajo](/es/guide/gateway/configuration#settings).
+**Una ruta sin un precio conocido no funciona.** La puerta de enlace no puede comprobar un presupuesto sin un precio, por lo que responde con `price_unknown`. Para muchos proveedores, el [catálogo de modelos](/es/guide/gateway/providers#models) proporciona los precios. Para los demás, define los precios o marca la ruta como gratuita. Un administrador puede permitir precios desconocidos mediante `AllowUnknownPrice` en la [configuración del espacio de trabajo](/es/guide/gateway/configuration#settings).
 
 Tanto `Free` como la lista de funciones son datos que declaras tú. Compruébalos en la documentación del proveedor.
 
@@ -94,7 +95,7 @@ Algunos modelos tienen precios más altos a partir de cierto tamaño de entrada.
 - Una ruta puede tener como máximo 16 tramos, con valores crecientes de `AboveInput`.
 - Un tramo sin `InputUSD` u `OutputUSD` conserva el precio habitual para el concepto correspondiente. Un tramo con precio de entrada pero sin precio de caché usa su precio de entrada para la caché.
 - `CacheWriteUSD` establece un único precio para todos los tiempos de vida de la caché. Si tus aplicaciones usan un tiempo de vida más largo con un precio más alto, introduce el precio más alto.
-- `CacheWriteUSD` y `Tiers` requieren una versión posterior a la 0.2.1.
+- `CacheWriteUSD` y `Tiers` requieren una versión posterior a la 0.3.0.
 
 Los precios de una ruta tienen prioridad sobre los del catálogo de modelos. Si una ruta define `InputUSD`, la puerta de enlace no usa los precios de caché ni los tramos del catálogo para esa ruta.
 
@@ -143,6 +144,8 @@ Para enviar aproximadamente el 10 % de las solicitudes a un modelo nuevo, asigna
 
 Si se agotan los límites de la primera ruta, por ejemplo, el presupuesto de su proveedor, la puerta de enlace usa la siguiente ruta según el orden establecido.
 
+Una ruta hacia un grupo puede usar varias cuentas. La [estrategia del grupo](/es/guide/gateway/account-pools#pool) determina su orden, y las rutas anteriores y posteriores conservan su lugar en la lista.
+
 ### Sesiones {#sessions}
 
 Una sesión es una conversación de un cliente. La puerta de enlace mantiene la sesión en la clave del proveedor que la atendió por última vez, para que el proveedor pueda reutilizar su caché de prompts. Si esta clave no puede atender una solicitud, la puerta de enlace usa otra ruta permitida y la sesión pasa a la clave que logra atenderla. Una sesión finaliza después de 24 horas sin una solicitud exitosa.
@@ -161,7 +164,7 @@ La puerta de enlace usa el primero de estos identificadores:
 - Las sesiones son independientes para cada espacio de trabajo, clave virtual y alias. La puerta de enlace solo almacena un hash del identificador.
 - La puerta de enlace ignora los identificadores de más de 512 bytes. Un valor de texto simple en `metadata.user_id` no selecciona una sesión.
 - Una sesión nunca prevalece sobre una política, un límite o el bloqueo de una clave de proveedor.
-- La puerta de enlace no reenvía estos encabezados. Si el proveedor está en `opencode.ai`, que requiere un encabezado de sesión, envía un seudónimo de la sesión.
+- La puerta de enlace no reenvía estos encabezados. Si un proveedor tiene un [`SessionHeader`](/es/guide/gateway/providers#fields) o está en `opencode.ai`, la puerta de enlace le envía un seudónimo de la sesión.
 
 ### Reglas de enrutamiento {#rules}
 

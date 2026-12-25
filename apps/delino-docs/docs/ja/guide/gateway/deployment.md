@@ -20,6 +20,7 @@
 | `/`、`/console/`                        | コンソールの利用者                                                             |
 | `/delino.gateway.v1.ManagementService/` | コンソール、CLI、サービスアカウント                                            |
 | `/status`                               | [ステータスを公開する](/ja/guide/gateway/monitoring#public-status)場合は誰でも |
+| `/llms.txt`                             | AI エージェント。インストール環境に関するデータを含まない、固定の公開テキスト  |
 
 `/metrics`、`/livez`、`/readyz` は非公開にしてください。これらのパスは認証を必要としません。
 
@@ -43,7 +44,7 @@ gateway.example.org {
 
 管理 API と推論 API には、異なるホスト名やネットワークを使用できます。たとえば、推論用のパスはアプリケーションに公開し、その他のパスは社内ネットワークにのみ公開できます。
 
-ゲートウェイからプロバイダー、および設定したシークレットストア、Webhook、ID プロバイダーへのアウトバウンド HTTPS 接続が必要です。
+ゲートウェイからプロバイダー、および設定したシークレットストア、Webhook、ID プロバイダーへのアウトバウンド HTTPS 接続が必要です。`MODELS_DEV_URL` を設定しない場合は、`https://models.dev` から公開[モデルカタログ](/ja/guide/gateway/providers#models)も読み取ります。
 
 ## サービスとして実行する
 

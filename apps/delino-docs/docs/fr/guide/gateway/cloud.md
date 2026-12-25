@@ -14,6 +14,7 @@ Vous avez besoin d’un [compte Delino](/fr/guide/accounts-billing/account).
 1. Ouvrez la [console Gateway Cloud](https://gateway.delino.io) et connectez-vous avec votre compte Delino. Votre espace de travail privé est prêt dès votre première visite.
 2. Ajoutez un fournisseur, une clé de fournisseur et un alias. Les pages sont les mêmes que dans la console de votre propre installation, à l’exception des [fonctionnalités indisponibles dans Gateway Cloud](#differences).
 3. Créez une clé virtuelle. La page **Overview** affiche l’URL de base à utiliser avec les SDK.
+4. Pour utiliser plusieurs de vos propres abonnements, ouvrez **Accounts**. **Models** affiche les changements de tarif importants qui attendent votre décision.
 
 La page **Installations** permet d’enregistrer et de gérer les installations en [mode hybride](#hybrid). La console est disponible uniquement en anglais.
 
@@ -43,7 +44,7 @@ Les sections suivantes décrivent les mêmes tâches en ligne de commande.
 
 La commande [enregistre vos informations de connexion](/fr/guide/gateway/cli#saved-login) ainsi que votre premier espace de travail pour les prochaines commandes `cloud`. Elle renouvelle automatiquement le jeton d’accès. Pour révoquer et supprimer les informations de connexion, exécutez `delino-gateway cloud logout`.
 
-L’option `--save` nécessite une version postérieure à la 0.2.1. Pour conserver le jeton uniquement dans le terminal actuel, utilisez cette commande :
+L’option `--save` nécessite une version postérieure à la 0.3.0. Pour conserver le jeton uniquement dans le terminal actuel, utilisez cette commande :
 
 ```bash
 export DELINO_GATEWAY_CLOUD_TOKEN="$(delino-gateway cloud login)"
@@ -81,11 +82,17 @@ Ce jeton a une courte durée de validité. Lorsqu’une commande renvoie `unauth
 
 Pour utiliser un fournisseur réel, suivez les instructions de la page [Fournisseurs et clés](/fr/guide/gateway/providers) en utilisant `cloud rpc` et `--workspace`. Définissez des [limites](/fr/guide/gateway/policies) avant de créer des clés. Pour vos applications, utilisez l’URL de base `https://gateway.api.delino.io/v1` avec les SDK OpenAI et `https://gateway.api.delino.io` avec les SDK Anthropic et Google.
 
+Ces commandes fonctionnent également avec Gateway Cloud :
+
+- `delino-gateway account connect <service> --name <name> --pool <pool> --cloud` connecte [vos propres abonnements](/fr/guide/gateway/account-pools).
+- `delino-gateway setup <client> --model <alias> --issue-key --cloud` configure [Claude Code, Codex ou OpenCode](/fr/guide/gateway/applications#coding-agents).
+- `delino-gateway mcp install <client> --cloud` permet à un [agent d’IA](/fr/guide/gateway/ai-agents) d’exploiter votre espace de travail.
+
 L’interface en ligne de commande n’utilise ni `DELINO_GATEWAY_WORKSPACE`, ni `DELINO_GATEWAY_TOKEN`, ni `DELINO_GATEWAY_URL` pour les commandes `cloud`. Indiquez l’espace de travail avec `--workspace` ou utilisez celui de la connexion enregistrée.
 
 ### Différences par rapport à votre propre installation {#differences}
 
-- Un fournisseur réel doit exiger une clé et son URL de base doit être une origine HTTPS approuvée par Delino. Pour toute autre origine, `provider.set` échoue avec l’erreur `permission_denied`. Par défaut, l’origine approuvée est `https://api.openai.com`.
+- Un fournisseur réel doit exiger une clé et son URL de base doit se trouver sur une origine HTTPS approuvée par Delino. Pour toute autre origine, `provider.set` échoue avec l’erreur `permission_denied`. Par défaut, les origines de tous les préréglages dotés d’une URL de base publique sont approuvées. Un fournisseur situé sur votre propre réseau n’est pas utilisable.
 - Indiquez la clé de fournisseur dans `Secret`. Les références à des coffres de secrets ne sont pas disponibles.
 - Vous pouvez créer des équipes, des espaces de travail et des [jetons de service](#service-tokens), mais vous ne pouvez pas inviter de personnes ni attribuer de rôles.
 - Les fonctionnalités suivantes ne sont pas disponibles : sauvegarde et restauration, exécution d’agents, rotation planifiée des clés, webhooks, page d’état publique, relevés des fournisseurs et connexion OIDC.
@@ -112,8 +119,8 @@ Le fichier `service.json` contient le jeton. Transférez la valeur de `Token` da
 
 - Si le programme dispose de son propre compte utilisateur sur un ordinateur, il peut à la place [enregistrer le jeton](/fr/guide/gateway/cli#saved-login) avec `delino-gateway cloud login --token --save`.
 - `Scope` est l’ID d’une équipe ou d’un espace de travail. Le champ `ExpiresAt` est facultatif et permet de fixer une date d’expiration dans un délai maximal de 365 jours.
-- `Permissions` peut contenir `view`, `use`, `manage` et `manage_keys`.
-- Le jeton fonctionne uniquement avec `cloud rpc`. Il ne permet pas d’exécuter des inférences, de modifier les installations hybrides ni de créer des équipes, des espaces de travail ou d’autres jetons de service.
+- `Permissions` peut contenir `view`, `use`, `manage` et `manage_keys`. Un programme qui connecte des comptes ou modifie des pools a besoin de `manage_keys`. Pour vérifier un nouveau compte et afficher son état, il a aussi besoin de `view`. Pour créer une clé virtuelle, il a besoin de `manage` et `use`.
+- Le jeton fonctionne avec `cloud rpc`, ainsi qu’avec les commandes `account`, `setup` et `mcp` et leur option `--cloud`. Il ne permet pas d’exécuter des inférences, de modifier les installations hybrides ni de créer des équipes, des espaces de travail ou d’autres jetons de service.
 - `identity.list` affiche les comptes de service actifs dans `Services`. Pour en révoquer un, utilisez `service.revoke` avec son `ID`. Les clés virtuelles que le compte a créées pour lui-même cessent de fonctionner au même moment.
 
 ## Gérer votre installation en mode hybride {#hybrid}

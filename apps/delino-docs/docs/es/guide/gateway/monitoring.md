@@ -69,14 +69,19 @@ Esta página describe solicitudes reales. La decisión de dejar de usar una ruta
 
 Esta operación sustituye todas las reglas y todas las entradas de estado públicas. Consúltalas primero con `monitor.get`. Necesitas el permiso `manage`.
 
-| Tipo         | `Threshold`                                                                                     |
-| ------------ | ----------------------------------------------------------------------------------------------- |
-| `budget`     | Porcentaje de un presupuesto, hasta 100. Se aplica a cada presupuesto y periodo presupuestario. |
-| `incident`   | Número de fallos consecutivos de un modelo. La regla envía un evento por cada incidencia.       |
-| `retirement` | Días que faltan para la fecha de retirada de un modelo que usa un alias.                        |
-| `anomaly`    | Factor superior a 1. Compara la hora actual con la misma hora de las cuatro semanas anteriores. |
+| Tipo         | `Threshold`                                                                                                                                                 |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `budget`     | Porcentaje de un presupuesto, hasta 100. Se aplica a cada presupuesto y periodo presupuestario.                                                             |
+| `incident`   | Número de fallos consecutivos de un modelo. La regla envía un evento por cada incidencia.                                                                   |
+| `retirement` | Días que faltan para la fecha de retirada de un modelo que usa un alias.                                                                                    |
+| `anomaly`    | Factor superior a 1. Compara la hora actual con la misma hora de las cuatro semanas anteriores.                                                             |
+| `pool`       | Porcentaje de las cuentas de un grupo que no pueden responder. Con `"Metric": "depletion"`: horas que faltan para que se agote el uso disponible del grupo. |
+| `credential` | Días que faltan para que caduque una clave de proveedor. La regla también envía un evento cuando una cuenta necesita una clave nueva.                       |
+| `renewal`    | Días que faltan para el final del ciclo de facturación. La regla envía un evento por cada ciclo.                                                            |
 
 Para `anomaly`, configura también `Dimension` (`workspace`, `key`, `provider` o `model`) y `Metric` (`requests`, `tokens`, `cost` o `error_rate`). Sin datos de las semanas anteriores, la regla no envía nada.
+
+Los tipos `pool`, `credential` y `renewal` vigilan [tus propias cuentas](/es/guide/gateway/account-pools#alerts). Requieren una versión posterior a la 0.4.0.
 
 ### Recibir un webhook {#receive}
 
@@ -110,7 +115,7 @@ Si una entrega falla, la puerta de enlace espera 1 segundo, luego 2 segundos, de
 
 ### Registrar alertas sin un webhook {#recorded-alerts}
 
-Omite `Destination` y `MaxAttempts` para conservar las alertas de una regla en la puerta de enlace. En ese caso, la puerta de enlace no realiza ninguna llamada saliente para esa regla. Se requiere una versión posterior a la 0.2.1.
+Omite `Destination` y `MaxAttempts` para conservar las alertas de una regla en la puerta de enlace. En ese caso, la puerta de enlace no realiza ninguna llamada saliente para esa regla. Se requiere la versión 0.3.0 o posterior.
 
 ```bash
 printf '%s\n' '{"Rules":[{"Name":"budget","Kind":"budget","Threshold":80}]}' |

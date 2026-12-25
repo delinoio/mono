@@ -9,6 +9,7 @@ Delino Gateway 是一个自托管的 AI 网关。应用程序使用你定义的�
 - **应用开发者**使用 OpenAI、Anthropic 或 Gemini 的 SDK 调用同一个端点，无需处理提供商凭据。
 - **平台团队**可以更改某个名称所对应的模型、提供商或凭据，而无需修改应用程序。
 - **预算负责人**可以为工作区、客户、密钥或智能体运行设置限制，并查看每次请求的费用。
+- **订阅用户**可以通过一个模型名称使用自己的多个 AI 订阅，并查看每个订阅的剩余额度。
 
 ## 工作原理
 
@@ -34,6 +35,7 @@ Delino Gateway 是一个自托管的 AI 网关。应用程序使用你定义的�
 | **提供商密钥** | 上游账号的凭据，保留在网关中。                                                 |
 | **别名**       | 应用程序发送的模型名称。每个别名有一条或多条路由。                             |
 | **路由**       | 一个提供商、一个提供商密钥和一个上游模型的组合，以及相应的价格和功能。         |
+| **账号池**     | 同一个人的多个提供商账号。路由可以使用账号池来代替单个提供商密钥。             |
 | **虚拟密钥**   | 应用程序用于推理的令牌，仅在一个工作区内有效。                                 |
 | **策略**       | 适用于工作区、虚拟密钥或客户的访问规则、限制和内容规则。                       |
 | **运行**       | 智能体的一次执行。携带该运行 ID 的请求共用该运行的限制，你也可以停止该运行。   |
@@ -62,6 +64,7 @@ Delino Gateway 是一个自托管的 AI 网关。应用程序使用你定义的�
 - [快速入门](/zh-Hans/guide/gateway/quickstart)：从空数据库开始，发送第一个请求，无需提供商账号
 - [提供商与密钥](/zh-Hans/guide/gateway/providers)：接入真实提供商
 - [别名与路由](/zh-Hans/guide/gateway/routing)：价格、故障回退、健康检查和路由规则
+- [自有账号池](/zh-Hans/guide/gateway/account-pools)：通过一个别名使用多个订阅
 
 授予访问权限并设置限制：
 
@@ -72,13 +75,14 @@ Delino Gateway 是一个自托管的 AI 网关。应用程序使用你定义的�
 
 使用网关并查看运行情况：
 
-- [接入应用程序](/zh-Hans/guide/gateway/applications)
+- [接入应用程序](/zh-Hans/guide/gateway/applications)，或接入 Claude Code、Codex、OpenCode 等编码智能体
 - [推理 API](/zh-Hans/guide/gateway/inference-api)
 - [用量与费用](/zh-Hans/guide/gateway/usage)
 - [请求与监控](/zh-Hans/guide/gateway/monitoring)
 
 运维网关：
 
+- [使用 AI 智能体运维](/zh-Hans/guide/gateway/ai-agents)：MCP 服务器、权限和批准
 - [工作区配置](/zh-Hans/guide/gateway/configuration)：YAML、回滚、缓存和影子流量
 - [部署](/zh-Hans/guide/gateway/deployment)
 - [备份与升级](/zh-Hans/guide/gateway/backup-upgrade)

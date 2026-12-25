@@ -20,6 +20,7 @@
 | `/`, `/console/`                        | 콘솔 사용자                                                               |
 | `/delino.gateway.v1.ManagementService/` | 콘솔, CLI 및 서비스 계정                                                  |
 | `/status`                               | [상태를 공개](/ko/guide/gateway/monitoring#public-status)하는 경우 누구나 |
+| `/llms.txt`                             | AI 에이전트. 설치 인스턴스에 관한 데이터가 없는 고정된 공개 텍스트입니다  |
 
 `/metrics`, `/livez`, `/readyz`는 비공개로 유지하세요. 이 경로는 인증이 필요하지 않습니다.
 
@@ -43,7 +44,7 @@ gateway.example.org {
 
 관리 API와 추론 API에 서로 다른 호스트 이름이나 네트워크를 사용할 수 있습니다. 예를 들어 추론 경로는 애플리케이션에 공개하고 나머지 경로는 사내 네트워크에만 공개할 수 있습니다.
 
-게이트웨이는 제공업체와 사용자가 설정한 비밀 저장소, 웹훅 및 ID 공급자에 아웃바운드 HTTPS로 연결할 수 있어야 합니다.
+게이트웨이는 제공업체와 사용자가 설정한 비밀 저장소, 웹훅 및 ID 공급자에 아웃바운드 HTTPS로 연결할 수 있어야 합니다. `MODELS_DEV_URL`을 설정하지 않으면 `https://models.dev`에서 공개 [모델 카탈로그](/ko/guide/gateway/providers#models)도 읽습니다.
 
 ## 서비스로 실행
 

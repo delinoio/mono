@@ -9,6 +9,7 @@ Delino Gateway is a self-hosted AI gateway. Your applications send model request
 - **Application developers** call one endpoint with the SDK of OpenAI, Anthropic or Gemini. They do not handle provider credentials.
 - **Platform teams** change the model, the provider or the credential behind a name, without a change to the applications.
 - **Budget owners** set limits for a workspace, a customer, a key or an agent run, and see the cost of each request.
+- **Subscribers** use several of their own AI subscriptions through one model name, and see what is left in each one.
 
 ## How it works
 
@@ -34,6 +35,7 @@ The gateway forwards the native request format of the provider. It does not conv
 | **Provider key** | The credential of an upstream account. It stays in the gateway.                                               |
 | **Alias**        | The model name that applications send. It has one or more routes.                                             |
 | **Route**        | One provider, one provider key and one upstream model, with its price and features.                           |
+| **Pool**         | Several provider accounts of one person. A route can use a pool instead of one provider key.                  |
 | **Virtual key**  | The token that an application uses for inference. It works in one workspace.                                  |
 | **Policy**       | Access rules, limits and content rules for a workspace, a virtual key or a customer.                          |
 | **Run**          | One agent execution. Requests with its ID share its limits, and you can stop it.                              |
@@ -62,6 +64,7 @@ Set up the gateway:
 - [Quickstart](/guide/gateway/quickstart): from an empty database to the first request, without a provider account
 - [Providers and keys](/guide/gateway/providers): connect a real provider
 - [Aliases and routing](/guide/gateway/routing): prices, fallback, health and routing rules
+- [Pools of your own accounts](/guide/gateway/account-pools): several subscriptions behind one alias
 
 Give access and set limits:
 
@@ -72,13 +75,14 @@ Give access and set limits:
 
 Use and examine it:
 
-- [Connect an application](/guide/gateway/applications)
+- [Connect an application](/guide/gateway/applications), or a coding agent such as Claude Code, Codex or OpenCode
 - [Inference API](/guide/gateway/inference-api)
 - [Usage and costs](/guide/gateway/usage)
 - [Requests and monitoring](/guide/gateway/monitoring)
 
 Operate it:
 
+- [Operate with an AI agent](/guide/gateway/ai-agents): MCP server, permissions and approvals
 - [Workspace configuration](/guide/gateway/configuration): YAML, rollback, cache and shadow traffic
 - [Deployment](/guide/gateway/deployment)
 - [Backup and upgrade](/guide/gateway/backup-upgrade)

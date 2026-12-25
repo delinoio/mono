@@ -38,6 +38,8 @@ Le résultat contient `KeyID`, `VersionID` et `Token`. La passerelle ne conserve
 
 Une clé fonctionne uniquement tant que son propriétaire dispose de l’autorisation `use` dans l’espace de travail. Si le propriétaire quitte l’équipe, les requêtes effectuées avec la clé reçoivent le code d’état 403. Pour les applications, utilisez un [compte de service](/fr/guide/gateway/access#service-accounts) comme propriétaire. Le compte de service doit disposer de l’autorisation `use`.
 
+Pour utiliser vos [propres comptes](/fr/guide/gateway/account-pools), créez et renouvelez la clé vous-même. Si une autre personne a créé, renouvelé ou dérivé la clé pour vous, celle-ci ne peut pas les utiliser.
+
 ## Modifier une clé
 
 Sur la ligne de la clé, sélectionnez **Modifier**. Avec la CLI, envoyez `KeyID` et les champs à modifier :

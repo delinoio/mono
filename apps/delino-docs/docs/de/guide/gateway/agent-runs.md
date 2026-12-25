@@ -86,3 +86,4 @@ Sie können eine gestoppte Ausführung nicht erneut starten. Wenn `NotificationF
 
 - [Nutzung und Kosten](/de/guide/gateway/usage) gruppiert die Kosten nach Ausführung.
 - [Anfragen und Überwachung](/de/guide/gateway/monitoring) beschreibt die Webhooks.
+- [Mit einem KI-Agenten betreiben](/de/guide/gateway/ai-agents) lässt einen Agenten das Gateway selbst verwalten.

@@ -14,6 +14,7 @@ Gateway Cloud는 Delino Gateway의 호스팅 프리뷰 서비스입니다. 두 �
 1. [Gateway Cloud 콘솔](https://gateway.delino.io)을 열고 Delino 계정으로 로그인합니다. 처음 방문하면 개인 워크스페이스가 준비됩니다.
 2. 제공업체, 제공업체 키, 별칭을 추가합니다. [Gateway Cloud에서 지원하지 않는 기능](#differences)을 제외하면 각 페이지는 직접 설치한 게이트웨이의 콘솔과 동일합니다.
 3. 가상 키를 발급합니다. **Overview**에 SDK용 기본 URL이 표시됩니다.
+4. 여러 개의 본인 구독을 사용하려면 **Accounts**를 엽니다. **Models**에는 사용자의 결정을 기다리는 큰 가격 변경이 표시됩니다.
 
 **Installations** 페이지에서 [하이브리드](#hybrid)용 게이트웨이 인스턴스를 등록하고 관리합니다. 콘솔은 영어로만 제공됩니다.
 
@@ -43,7 +44,7 @@ Gateway Cloud는 Delino Gateway의 호스팅 프리뷰 서비스입니다. 두 �
 
 이 명령어는 이후 `cloud` 명령어에서 사용할 [로그인 정보를 저장](/ko/guide/gateway/cli#saved-login)하고 첫 번째 워크스페이스도 저장합니다. 액세스 토큰은 자동으로 갱신됩니다. 로그인 정보를 무효화하고 삭제하려면 `delino-gateway cloud logout`을 실행합니다.
 
-`--save`를 사용하려면 0.2.1보다 최신 버전이 필요합니다. 현재 터미널에서만 토큰을 보관하려면 다음 명령어를 사용합니다.
+`--save`를 사용하려면 0.3.0보다 최신 버전이 필요합니다. 현재 터미널에서만 토큰을 보관하려면 다음 명령어를 사용합니다.
 
 ```bash
 export DELINO_GATEWAY_CLOUD_TOKEN="$(delino-gateway cloud login)"
@@ -81,11 +82,17 @@ export DELINO_GATEWAY_CLOUD_TOKEN="$(delino-gateway cloud login)"
 
 실제 제공업체를 사용하려면 `cloud rpc`와 `--workspace`를 사용하여 [제공업체 및 키](/ko/guide/gateway/providers)의 안내를 따릅니다. 키를 발급하기 전에 [한도](/ko/guide/gateway/policies)를 설정합니다. 애플리케이션에서 OpenAI SDK의 기본 URL은 `https://gateway.api.delino.io/v1`로, Anthropic 및 Google SDK의 기본 URL은 `https://gateway.api.delino.io`로 설정합니다.
 
+다음 명령어도 Gateway Cloud에서 작동합니다.
+
+- `delino-gateway account connect <service> --name <name> --pool <pool> --cloud`는 [본인 구독](/ko/guide/gateway/account-pools)을 연결합니다.
+- `delino-gateway setup <client> --model <alias> --issue-key --cloud`는 [Claude Code, Codex 또는 OpenCode](/ko/guide/gateway/applications#coding-agents)를 설정합니다.
+- `delino-gateway mcp install <client> --cloud`는 [AI 에이전트](/ko/guide/gateway/ai-agents)가 워크스페이스를 운영하게 합니다.
+
 CLI는 `cloud` 명령어에 `DELINO_GATEWAY_WORKSPACE`, `DELINO_GATEWAY_TOKEN`, `DELINO_GATEWAY_URL`을 사용하지 않습니다. `--workspace`로 워크스페이스를 지정하거나 저장된 로그인 정보의 워크스페이스를 사용합니다.
 
 ### 직접 설치한 게이트웨이와의 차이점 {#differences}
 
-- 실제 제공업체는 키를 필수로 요구해야 하며, 기본 URL은 Delino가 승인한 HTTPS 출처여야 합니다. 다른 출처를 사용하면 `provider.set`이 `permission_denied` 오류와 함께 실패합니다. 기본적으로 승인된 출처는 `https://api.openai.com`입니다.
+- 실제 제공업체는 키를 필수로 요구해야 하며, 기본 URL은 Delino가 승인한 HTTPS 출처에 있어야 합니다. 다른 출처를 사용하면 `provider.set`이 `permission_denied` 오류와 함께 실패합니다. 기본적으로 공개 기본 URL이 있는 모든 프리셋의 출처가 승인되어 있습니다. 자체 네트워크에 있는 제공업체는 사용할 수 없습니다.
 - `Secret`에 제공업체 키를 입력합니다. 시크릿 저장소 참조는 사용할 수 없습니다.
 - 팀, 워크스페이스, [서비스 토큰](#service-tokens)을 생성할 수 있지만 사용자를 초대하거나 역할을 할당할 수는 없습니다.
 - 백업 및 복원, 에이전트 실행, 예약된 키 교체, 웹훅, 공개 상태, 제공업체 명세서, OIDC 로그인 기능은 사용할 수 없습니다.
@@ -112,8 +119,8 @@ macOS에서는 첫 번째 줄에 `date -u -v+30d +%Y-%m-%dT%H:%M:%SZ`를 사용�
 
 - 프로그램에 컴퓨터의 별도 사용자 계정이 있다면 대신 `delino-gateway cloud login --token --save`로 [토큰을 저장](/ko/guide/gateway/cli#saved-login)할 수 있습니다.
 - `Scope`는 팀 또는 워크스페이스의 ID입니다. `ExpiresAt`은 선택 사항이며, 최대 365일 후까지 지정할 수 있습니다.
-- `Permissions`에는 `view`, `use`, `manage`, `manage_keys`를 포함할 수 있습니다.
-- 이 토큰은 `cloud rpc`에서만 작동합니다. 추론을 실행하거나 하이브리드 인스턴스를 변경하거나 팀, 워크스페이스 또는 다른 서비스 토큰을 생성할 수 없습니다.
+- `Permissions`에는 `view`, `use`, `manage`, `manage_keys`를 포함할 수 있습니다. 계정을 연결하거나 풀을 변경하는 프로그램에는 `manage_keys`가 필요합니다. 새 계정을 확인하고 상태를 표시하려면 `view`도 필요합니다. 가상 키를 발급하려면 `manage`와 `use`가 필요합니다.
+- 이 토큰은 `cloud rpc`에서 작동하며, `--cloud` 옵션을 지정한 `account`, `setup`, `mcp` 명령어에서도 작동합니다. 추론을 실행하거나 하이브리드 인스턴스를 변경하거나 팀, 워크스페이스 또는 다른 서비스 토큰을 생성할 수 없습니다.
 - `identity.list`는 `Services`에 활성 서비스 계정을 표시합니다. 서비스 계정을 해지하려면 해당 계정의 `ID`를 지정하여 `service.revoke`를 사용합니다. 해당 계정이 자체적으로 사용하기 위해 발급한 가상 키도 동시에 작동을 멈춥니다.
 
 ## 하이브리드로 직접 설치한 게이트웨이 관리 {#hybrid}

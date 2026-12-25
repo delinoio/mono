@@ -10,7 +10,7 @@ Envoyez exactement une clé virtuelle, à l’un des emplacements suivants :
 - `X-Api-Key: <virtual-key>`, pour les clients Anthropic
 - `X-Goog-Api-Key: <virtual-key>`, pour les clients Gemini
 
-Une requête contenant deux identifiants reçoit le code d’état 401. La passerelle accepte également le paramètre de requête `key` des clients Gemini. Ne l’utilisez pas, car les proxys peuvent enregistrer les URL dans leurs journaux. La passerelle le supprime avant de transmettre la requête au fournisseur.
+Une requête contenant deux identifiants différents reçoit le code d’état 401. Dans les versions ultérieures à la 0.3.0, la même clé peut figurer dans deux en-têtes. La passerelle accepte également le paramètre de requête `key` des clients Gemini. Ne l’utilisez pas, car les proxys peuvent enregistrer les URL dans leurs journaux. La passerelle le supprime avant de transmettre la requête au fournisseur.
 
 ## Opérations {#operations}
 
@@ -33,7 +33,7 @@ Un fournisseur doit autoriser une opération dans son paramètre `Operations`. U
 
 Les méthodes Gemini sont `generateContent`, `streamGenerateContent`, `countTokens`, `embedContent`, `batchEmbedContents` et `predict`.
 
-La passerelle transmet la requête dans son format natif. Consultez la documentation du fournisseur pour vérifier qu’il prend en charge l’opération. La passerelle connaît les champs de premier niveau de chaque format. Elle refuse les champs inconnus, les paramètres de requête inconnus et les champs en double avec le code d’état 400. Une fonctionnalité très récente du fournisseur peut donc ne pas fonctionner.
+La passerelle transmet la requête dans son format natif. Consultez la documentation du fournisseur pour vérifier qu’il prend en charge l’opération. La passerelle connaît les champs de premier niveau de chaque format. Elle refuse les champs inconnus, les paramètres de requête inconnus et les champs en double avec le code d’état 400. Une fonctionnalité très récente du fournisseur peut donc ne pas fonctionner. Pour les opérations Anthropic, elle accepte le paramètre de requête `beta=true`.
 
 ## Sélectionner le modèle {#model}
 
@@ -56,17 +56,17 @@ Si le corps d’une requête Gemini répète le modèle, celui-ci doit prendre l
 | `X-Delino-Gateway-Priority` | Classe de priorité pour la [file d’attente](/fr/guide/gateway/policies#queue).                                                         |
 | `X-Delino-Gateway-Run`      | [ID d’exécution](/fr/guide/gateway/agent-runs).                                                                                        |
 
-La passerelle n’envoie au fournisseur que les en-têtes `Accept`, `Range`, `Content-Type`, `Anthropic-Version`, `Anthropic-Beta` et `OpenAI-Beta`, ainsi que son propre identifiant. Elle supprime les cookies et tous les autres en-têtes.
+La passerelle n’envoie au fournisseur que les en-têtes `Accept`, `Range`, `Content-Type`, `Anthropic-Version`, `Anthropic-Beta` et `OpenAI-Beta`, ainsi que son propre identifiant. Elle supprime les cookies et tous les autres en-têtes. Deux [champs du fournisseur](/fr/guide/gateway/providers#fields) font exception : `SessionHeader` envoie un pseudonyme de la session et `ForwardUserAgent` envoie le `User-Agent` du client.
 
 ## En-têtes de réponse
 
-| En-tête                      | Signification                                                                          |
-| ---------------------------- | -------------------------------------------------------------------------------------- |
-| `X-Request-ID`               | ID de la requête dans la passerelle.                                                   |
-| `X-Delino-Gateway-Code`      | Code d’erreur. Présent uniquement en cas d’erreur de la passerelle.                    |
-| `X-Delino-Gateway-Retryable` | `true` si la même requête peut aboutir ultérieurement sans risque de double exécution. |
-| `X-Delino-Gateway-Cache`     | `hit` si la réponse provient du cache des résultats.                                   |
-| `Retry-After`                | Délai d’attente indiqué par le fournisseur, s’il l’a transmis.                         |
+| En-tête                      | Signification                                                                                                             |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `X-Request-ID`               | ID de la requête dans la passerelle.                                                                                      |
+| `X-Delino-Gateway-Code`      | Code d’erreur. Présent uniquement en cas d’erreur de la passerelle.                                                       |
+| `X-Delino-Gateway-Retryable` | `true` si la même requête peut aboutir ultérieurement sans risque de double exécution.                                    |
+| `X-Delino-Gateway-Cache`     | `hit` si la réponse provient du cache des résultats.                                                                      |
+| `Retry-After`                | Nombre de secondes avant que la première route soit de nouveau disponible, ou délai d’attente indiqué par le fournisseur. |
 
 Les autres en-têtes du fournisseur ne sont pas transmis.
 

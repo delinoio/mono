@@ -69,14 +69,19 @@ Esta página descreve solicitações reais. A decisão de interromper o uso de u
 
 Essa operação substitui todas as regras e todas as entradas de status público. Consulte-as primeiro com `monitor.get`. Você precisa da permissão `manage`.
 
-| Tipo         | `Threshold`                                                                                    |
-| ------------ | ---------------------------------------------------------------------------------------------- |
-| `budget`     | Porcentagem de um orçamento, até 100. Aplica-se a cada orçamento e a cada janela orçamentária. |
-| `incident`   | Número de falhas consecutivas de um modelo. A regra envia um evento por incidente.             |
-| `retirement` | Dias antes da data de desativação de um modelo usado por um alias.                             |
-| `anomaly`    | Fator maior que 1. Compara a hora atual com a mesma hora nas quatro semanas anteriores.        |
+| Tipo         | `Threshold`                                                                                                                     |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------- |
+| `budget`     | Porcentagem de um orçamento, até 100. Aplica-se a cada orçamento e a cada janela orçamentária.                                  |
+| `incident`   | Número de falhas consecutivas de um modelo. A regra envia um evento por incidente.                                              |
+| `retirement` | Dias antes da data de desativação de um modelo usado por um alias.                                                              |
+| `anomaly`    | Fator maior que 1. Compara a hora atual com a mesma hora nas quatro semanas anteriores.                                         |
+| `pool`       | Porcentagem das contas de um pool que não podem responder. Com `"Metric": "depletion"`: horas até que a franquia do pool acabe. |
+| `credential` | Dias até a expiração de uma chave do provedor. A regra também envia um evento quando uma conta precisa de uma nova chave.       |
+| `renewal`    | Dias até o fim do ciclo de cobrança. A regra envia um evento por ciclo.                                                         |
 
 Para `anomaly`, defina também `Dimension` (`workspace`, `key`, `provider` ou `model`) e `Metric` (`requests`, `tokens`, `cost` ou `error_rate`). Sem dados das semanas anteriores, a regra não envia nada.
+
+Os tipos `pool`, `credential` e `renewal` monitoram [suas próprias contas](/pt-BR/guide/gateway/account-pools#alerts). Eles exigem uma versão posterior à 0.4.0.
 
 ### Receber um webhook {#receive}
 
@@ -110,7 +115,7 @@ Se uma entrega falhar, o gateway aguarda 1 segundo, depois 2 segundos, depois 4 
 
 ### Registrar alertas sem um webhook {#recorded-alerts}
 
-Omita `Destination` e `MaxAttempts` para manter os alertas de uma regra no gateway. Nesse caso, o gateway não faz nenhuma chamada externa para a regra. Esse recurso requer uma versão posterior à 0.2.1.
+Omita `Destination` e `MaxAttempts` para manter os alertas de uma regra no gateway. Nesse caso, o gateway não faz nenhuma chamada externa para a regra. Esse recurso requer a versão 0.3.0 ou posterior.
 
 ```bash
 printf '%s\n' '{"Rules":[{"Name":"budget","Kind":"budget","Threshold":80}]}' |

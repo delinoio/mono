@@ -5,7 +5,7 @@
 ## 始める前に
 
 - Compose 2 以降が付属する Docker と Bash をインストールしてください。
-- [実行ファイルをインストールする](/ja/guide/gateway/installation#archive)か、次のセクションで説明するようにコンテナイメージを使用してください。0.2.1 より新しいバージョンが必要です。
+- [実行ファイルをインストールする](/ja/guide/gateway/installation#archive)か、次のセクションで説明するようにコンテナイメージを使用してください。バージョン 0.3.0 以降が必要です。
 
 ## インストール環境の作成 {#create}
 
@@ -84,3 +84,5 @@
 
 - [クイックスタート](/ja/guide/gateway/quickstart)では、モックモデルを設定し、最初のリクエストを送信します。コンソールまたは CLI のセクションから始めてください。
 - [プロバイダーとキー](/ja/guide/gateway/providers)では、実際のプロバイダーに接続します。
+- [自分のアカウントのプール](/ja/guide/gateway/account-pools)では、AI サブスクリプションを接続します。
+- [AI エージェントで運用する](/ja/guide/gateway/ai-agents)では、エージェントにインストール環境を管理させます。

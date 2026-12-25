@@ -86,25 +86,26 @@ Für das Dokument gelten folgende Regeln:
 
 ## Einstellungen des Arbeitsbereichs {#settings}
 
-| Einstellung                    | Standardwert | Bedeutung                                                                                                                                        |
-| ------------------------------ | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `Providers`                    | Keine        | [Anbieter](/de/guide/gateway/providers#fields) nach Name.                                                                                        |
-| `Aliases`                      | Keine        | [Aliase](/de/guide/gateway/routing#route-fields) nach Name.                                                                                      |
-| `DefaultAlias`                 | Keiner       | Alias für Anfragen [ohne Modell](/de/guide/gateway/inference-api#model).                                                                         |
-| `Policy`                       | Keine        | [Richtlinie](/de/guide/gateway/policies) des Arbeitsbereichs.                                                                                    |
-| `Keys`, `Customers`            | Keine        | Richtlinien nach ID des virtuellen Schlüssels und nach Kunden-ID.                                                                                |
-| `Queue`                        | Aus          | [Warteschlange](/de/guide/gateway/policies#queue) für Anfragen, die das Limit für gleichzeitige Anfragen überschreiten.                          |
-| `Health.Failures`              | 3            | Anzahl aufeinanderfolgender Fehler, nach denen ein Modell als [nicht funktionsfähig](/de/guide/gateway/routing#health) gilt.                     |
-| `Health.Recoveries`            | 1            | Anzahl aufeinanderfolgender Erfolge, nach denen das Modell wieder als funktionsfähig gilt.                                                       |
-| `Health.ProbeInterval`         | 0 (aus)      | Zeit zwischen Prüfungen in Nanosekunden.                                                                                                         |
-| `Health.KeyCooldown`           | 1 Minute     | Basissperrdauer für einen [gesperrten Anbieterschlüssel](/de/guide/gateway/routing#blocked-keys) in Nanosekunden.                                |
-| `TimeoutSeconds`               | 120          | Zeitlimit für eine Anfrage einschließlich aller Versuche. Jede Route hat zusätzlich [ihr eigenes Limit](/de/guide/gateway/inference-api#limits). |
-| `FirstSeconds`                 | 0 (aus)      | Maximale Zeit bis zur ersten Ausgabe eines Versuchs.                                                                                             |
-| `IdleSeconds`                  | 0 (aus)      | Maximale Zeit zwischen zwei Ausgaben eines Streams.                                                                                              |
-| `StoreResults`, `CacheSeconds` | Aus          | [Ergebnis-Cache](#cache).                                                                                                                        |
-| `ResourceSeconds`              | 0 (aus)      | Maximale Zugriffsdauer für [Dateien, Batches, Videos und gespeicherte Antworten](/de/guide/gateway/inference-api#resources).                     |
-| `ShadowAlias`, `ShadowPercent` | Aus          | [Schattenverkehr](#shadow).                                                                                                                      |
-| `AllowUnknownPrice`            | `false`      | Erlaubt Routen ohne Preis. Budgets können diese Anfragen erst berücksichtigen, wenn Sie sie [abrechnen](/de/guide/gateway/usage#settle).         |
+| Einstellung                    | Standardwert | Bedeutung                                                                                                                                          |
+| ------------------------------ | ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Providers`                    | Keine        | [Anbieter](/de/guide/gateway/providers#fields) nach Name.                                                                                          |
+| `Aliases`                      | Keine        | [Aliase](/de/guide/gateway/routing#route-fields) nach Name.                                                                                        |
+| `Pools`                        | Keine        | [Pools aus eigenen Konten](/de/guide/gateway/account-pools#pool) nach Name. Den Pool einer anderen Person können Sie weder hinzufügen noch ändern. |
+| `DefaultAlias`                 | Keiner       | Alias für Anfragen [ohne Modell](/de/guide/gateway/inference-api#model).                                                                           |
+| `Policy`                       | Keine        | [Richtlinie](/de/guide/gateway/policies) des Arbeitsbereichs.                                                                                      |
+| `Keys`, `Customers`            | Keine        | Richtlinien nach ID des virtuellen Schlüssels und nach Kunden-ID.                                                                                  |
+| `Queue`                        | Aus          | [Warteschlange](/de/guide/gateway/policies#queue) für Anfragen, die das Limit für gleichzeitige Anfragen überschreiten.                            |
+| `Health.Failures`              | 3            | Anzahl aufeinanderfolgender Fehler, nach denen ein Modell als [nicht funktionsfähig](/de/guide/gateway/routing#health) gilt.                       |
+| `Health.Recoveries`            | 1            | Anzahl aufeinanderfolgender Erfolge, nach denen das Modell wieder als funktionsfähig gilt.                                                         |
+| `Health.ProbeInterval`         | 0 (aus)      | Zeit zwischen Prüfungen in Nanosekunden.                                                                                                           |
+| `Health.KeyCooldown`           | 1 Minute     | Basissperrdauer für einen [gesperrten Anbieterschlüssel](/de/guide/gateway/routing#blocked-keys) in Nanosekunden.                                  |
+| `TimeoutSeconds`               | 120          | Zeitlimit für eine Anfrage einschließlich aller Versuche. Jede Route hat zusätzlich [ihr eigenes Limit](/de/guide/gateway/inference-api#limits).   |
+| `FirstSeconds`                 | 0 (aus)      | Maximale Zeit bis zur ersten Ausgabe eines Versuchs.                                                                                               |
+| `IdleSeconds`                  | 0 (aus)      | Maximale Zeit zwischen zwei Ausgaben eines Streams.                                                                                                |
+| `StoreResults`, `CacheSeconds` | Aus          | [Ergebnis-Cache](#cache).                                                                                                                          |
+| `ResourceSeconds`              | 0 (aus)      | Maximale Zugriffsdauer für [Dateien, Batches, Videos und gespeicherte Antworten](/de/guide/gateway/inference-api#resources).                       |
+| `ShadowAlias`, `ShadowPercent` | Aus          | [Schattenverkehr](#shadow).                                                                                                                        |
+| `AllowUnknownPrice`            | `false`      | Erlaubt Routen ohne Preis. Budgets können diese Anfragen erst berücksichtigen, wenn Sie sie [abrechnen](/de/guide/gateway/usage#settle).           |
 
 Die Konsole und die CLI bieten keine andere Möglichkeit, `DefaultAlias`, `Queue`, `Health`, die Zeitlimits, den Cache und den Schattenverkehr einzustellen. Legen Sie diese Einstellungen in diesem Dokument fest.
 

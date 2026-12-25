@@ -9,6 +9,7 @@ O Delino Gateway é um gateway de IA auto-hospedado. Suas aplicações enviam so
 - **Desenvolvedores de aplicações** usam um único endpoint com o SDK da OpenAI, da Anthropic ou do Gemini. Não precisam lidar com as credenciais dos provedores.
 - **Equipes de plataforma** alteram o modelo, o provedor ou a credencial associados a um nome sem precisar modificar as aplicações.
 - **Responsáveis pelo orçamento** definem limites para um espaço de trabalho, um cliente, uma chave ou uma execução de agente e consultam o custo de cada solicitação.
+- **Assinantes** usam várias das suas próprias assinaturas de IA com um único nome de modelo e veem quanto resta em cada uma.
 
 ## Como funciona
 
@@ -34,6 +35,7 @@ O gateway encaminha a solicitação no formato nativo do provedor. Ele não conv
 | **Chave do provedor**  | A credencial de uma conta no provedor externo. Ela permanece no gateway.                                                              |
 | **Alias**              | O nome do modelo que as aplicações enviam. Tem uma ou mais rotas.                                                                     |
 | **Rota**               | Um provedor, uma chave do provedor e um modelo do provedor, com seu preço e seus recursos.                                            |
+| **Pool**               | Várias contas de provedor de uma mesma pessoa. Uma rota pode usar um pool em vez de uma única chave do provedor.                      |
 | **Chave virtual**      | O token que uma aplicação usa para inferência. Funciona em um único espaço de trabalho.                                               |
 | **Política**           | Regras de acesso, limites e regras de conteúdo para um espaço de trabalho, uma chave virtual ou um cliente.                           |
 | **Execução**           | Uma execução de agente. As solicitações com o ID dessa execução compartilham seus limites, e você pode interrompê-la.                 |
@@ -62,6 +64,7 @@ Configure o gateway:
 - [Início rápido](/pt-BR/guide/gateway/quickstart): de um banco de dados vazio à primeira solicitação, sem uma conta de provedor
 - [Provedores e chaves](/pt-BR/guide/gateway/providers): conecte um provedor real
 - [Aliases e roteamento](/pt-BR/guide/gateway/routing): preços, rotas alternativas, integridade e regras de roteamento
+- [Pools das suas próprias contas](/pt-BR/guide/gateway/account-pools): várias assinaturas com um único alias
 
 Conceda acesso e defina limites:
 
@@ -72,13 +75,14 @@ Conceda acesso e defina limites:
 
 Use e examine o gateway:
 
-- [Conecte uma aplicação](/pt-BR/guide/gateway/applications)
+- [Conecte uma aplicação](/pt-BR/guide/gateway/applications) ou um agente de programação como o Claude Code, o Codex ou o OpenCode
 - [API de inferência](/pt-BR/guide/gateway/inference-api)
 - [Uso e custos](/pt-BR/guide/gateway/usage)
 - [Solicitações e monitoramento](/pt-BR/guide/gateway/monitoring)
 
 Opere o gateway:
 
+- [Operar com um agente de IA](/pt-BR/guide/gateway/ai-agents): servidor MCP, permissões e aprovações
 - [Configuração do espaço de trabalho](/pt-BR/guide/gateway/configuration): YAML, reversão, cache e tráfego espelhado
 - [Implantação](/pt-BR/guide/gateway/deployment)
 - [Backup e atualização](/pt-BR/guide/gateway/backup-upgrade)

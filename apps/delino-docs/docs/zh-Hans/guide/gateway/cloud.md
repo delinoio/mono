@@ -14,6 +14,7 @@ Gateway Cloud 是 Delino Gateway 的托管预览版，提供两种模式：
 1. 打开 [Gateway Cloud 控制台](https://gateway.delino.io)，使用你的 Delino 账户登录。首次访问时，系统会为你准备好私人工作区。
 2. 添加提供商、提供商密钥和别名。各页面与你自己的部署实例的控制台相同，但不包含 [Gateway Cloud 不支持的功能](#differences)。
 3. 签发虚拟密钥。**Overview** 页面会显示供各 SDK 使用的基础 URL。
+4. 要使用自己的多个订阅，请打开 **Accounts**。**Models** 会显示等待你决定的大幅价格变更。
 
 **Installations** 页面用于注册和管理[混合模式](#hybrid)的部署实例。控制台仅提供英文界面。
 
@@ -43,7 +44,7 @@ Gateway Cloud 是 Delino Gateway 的托管预览版，提供两种模式：
 
 命令会[保存登录信息](/zh-Hans/guide/gateway/cli#saved-login)和你的第一个工作区，供后续 `cloud` 命令使用。命令行工具会自动续期访问令牌。要撤销并删除登录信息，请运行 `delino-gateway cloud logout`。
 
-`--save` 需要高于 0.2.1 的版本。要仅在当前终端中保留令牌，请使用以下命令：
+`--save` 需要高于 0.3.0 的版本。要仅在当前终端中保留令牌，请使用以下命令：
 
 ```bash
 export DELINO_GATEWAY_CLOUD_TOKEN="$(delino-gateway cloud login)"
@@ -81,11 +82,17 @@ export DELINO_GATEWAY_CLOUD_TOKEN="$(delino-gateway cloud login)"
 
 要使用真实提供商，请按照[提供商和密钥](/zh-Hans/guide/gateway/providers)中的说明操作，并使用 `cloud rpc` 和 `--workspace`。签发密钥前，请先设置[限额](/zh-Hans/guide/gateway/policies)。在应用中，OpenAI SDK 的基础 URL 使用 `https://gateway.api.delino.io/v1`，Anthropic 和 Google SDK 的基础 URL 使用 `https://gateway.api.delino.io`。
 
+以下命令也适用于 Gateway Cloud：
+
+- `delino-gateway account connect <service> --name <name> --pool <pool> --cloud` 用于连接[你自己的订阅](/zh-Hans/guide/gateway/account-pools)。
+- `delino-gateway setup <client> --model <alias> --issue-key --cloud` 用于配置 [Claude Code、Codex 或 OpenCode](/zh-Hans/guide/gateway/applications#coding-agents)。
+- `delino-gateway mcp install <client> --cloud` 让 [AI 智能体](/zh-Hans/guide/gateway/ai-agents)运维你的工作区。
+
 CLI 执行 `cloud` 命令时不使用 `DELINO_GATEWAY_WORKSPACE`、`DELINO_GATEWAY_TOKEN` 或 `DELINO_GATEWAY_URL`。请使用 `--workspace` 指定工作区，或使用已保存的登录信息中的工作区。
 
 ### 与自行部署的实例有何不同 {#differences}
 
-- 真实提供商必须要求使用密钥，且其基础 URL 必须是 Delino 批准的 HTTPS 源。如果使用其他源，`provider.set` 会失败并报告 `permission_denied`。默认批准的源为 `https://api.openai.com`。
+- 真实提供商必须要求使用密钥，且其基础 URL 必须位于 Delino 批准的 HTTPS 源。如果使用其他源，`provider.set` 会失败并报告 `permission_denied`。默认情况下，所有具有公开基础 URL 的预设的源均已获批准。无法使用你自己网络中的提供商。
 - 在 `Secret` 中提供提供商密钥。不支持引用密钥存储中的密钥。
 - 你可以创建团队、工作区和[服务令牌](#service-tokens)，但不能邀请其他人或分配角色。
 - 不支持以下功能：备份和还原、智能体运行、定期轮换密钥、Webhook、公开状态、提供商对账单和 OIDC 登录。
@@ -112,8 +119,8 @@ jq -n --arg scope "$workspace" --arg expires "$expires" \
 
 - 如果程序在计算机上有自己的用户账户，也可以使用 `delino-gateway cloud login --token --save` [保存令牌](/zh-Hans/guide/gateway/cli#saved-login)。
 - `Scope` 是团队或工作区的 ID。`ExpiresAt` 为可选项，到期时间最晚为 365 天后。
-- `Permissions` 可以包含 `view`、`use`、`manage` 和 `manage_keys`。
-- 令牌仅适用于 `cloud rpc`。它不能用于执行推理、更改混合模式的部署实例，也不能用于创建团队、工作区或其他服务令牌。
+- `Permissions` 可以包含 `view`、`use`、`manage` 和 `manage_keys`。连接账号或更改账号池的程序需要 `manage_keys`。要检查新账号并显示其状态，还需要 `view`。要签发虚拟密钥，则需要 `manage` 和 `use`。
+- 令牌适用于 `cloud rpc`，也适用于带有 `--cloud` 选项的 `account`、`setup` 和 `mcp` 命令。它不能用于执行推理、更改混合模式的部署实例，也不能用于创建团队、工作区或其他服务令牌。
 - `identity.list` 会在 `Services` 中显示活跃的服务账户。要撤销某个账户，请使用 `service.revoke` 并指定该账户的 `ID`。该账户为自己签发的虚拟密钥也会同时失效。
 
 ## 使用混合模式管理你的部署实例 {#hybrid}

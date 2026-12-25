@@ -86,3 +86,4 @@ Vous ne pouvez pas redémarrer une exécution arrêtée. Si une exécution figur
 
 - [Consommation et coûts](/fr/guide/gateway/usage) regroupe les coûts par exécution.
 - [Requêtes et supervision](/fr/guide/gateway/monitoring) décrit les webhooks.
+- [Exploiter avec un agent d’IA](/fr/guide/gateway/ai-agents) permet à un agent de gérer la passerelle elle-même.

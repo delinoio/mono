@@ -69,6 +69,7 @@ No mesmo espaço de trabalho, a restauração tem os seguintes efeitos:
 - Os registros de uso do arquivo de backup são adicionados aos registros atuais.
 - As funções, as chaves virtuais, os contadores de orçamento e as reservas ativas não mudam.
 - As rotas que usam uma chave de provedor substituída ou revogada após o backup são removidas. Vincule-as novamente.
+- Os [pools](/pt-BR/guide/gateway/account-pools#pool) de outras pessoas permanecem como estão agora. Se um pool de outra pessoa foi removido após o backup, nem o pool nem as rotas para ele são restaurados.
 - A restauração falha se uma chave de provedor atual pertencer a um provedor que não consta no arquivo de backup ou que tem outra URL base nesse arquivo. Revogue essa chave primeiro.
 
 Se outra pessoa alterar o espaço de trabalho entre as duas etapas, o gateway recusará a confirmação. Gere uma nova prévia. Uma senha incorreta retorna o código `invalid_argument`.

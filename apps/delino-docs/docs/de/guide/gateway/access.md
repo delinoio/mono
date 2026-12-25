@@ -12,13 +12,13 @@ Ein Arbeitsbereich hat keine eigenen Rollen. Um den Zugriff zu trennen, verwende
 
 ## Rollen {#roles}
 
-| Berechtigung   | `viewer` | `member` | `admin` | `owner` | Erlaubte Aktionen                                                                                                               |
-| -------------- | -------- | -------- | ------- | ------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `view`         | Ja       | Ja       | Ja      | Ja      | Konfiguration, Anfragen, Nutzung und Systemzustand einsehen.                                                                    |
-| `use`          | Nein     | Ja       | Ja      | Ja      | Einen funktionsfähigen virtuellen Schlüssel besitzen, Simulationen durchführen, den Playground nutzen und Ausführungen starten. |
-| `manage`       | Nein     | Nein     | Ja      | Ja      | Aliasse, Richtlinien, virtuelle Schlüssel, Modelle und Warnmeldungen ändern. Das Auditprotokoll einsehen.                       |
-| `manage_keys`  | Nein     | Nein     | Ja      | Ja      | Anbieter und Anbieterschlüssel ändern, Sicherungen erstellen und wiederherstellen.                                              |
-| `manage_roles` | Nein     | Nein     | Ja      | Ja      | Personen einladen und Rollen zuweisen.                                                                                          |
+| Berechtigung   | `viewer` | `member` | `admin` | `owner` | Erlaubte Aktionen                                                                                                                   |
+| -------------- | -------- | -------- | ------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `view`         | Ja       | Ja       | Ja      | Ja      | Konfiguration, Anfragen, Nutzung und Systemzustand einsehen.                                                                        |
+| `use`          | Nein     | Ja       | Ja      | Ja      | Einen funktionsfähigen virtuellen Schlüssel besitzen, Simulationen durchführen, den Playground nutzen und Ausführungen starten.     |
+| `manage`       | Nein     | Nein     | Ja      | Ja      | Aliasse, Richtlinien, virtuelle Schlüssel, Modelle und Warnmeldungen ändern. Das Auditprotokoll einsehen.                           |
+| `manage_keys`  | Nein     | Nein     | Ja      | Ja      | Anbieter und Anbieterschlüssel ändern, eigene Konten verbinden und eigene Pools ändern, Sicherungen erstellen und wiederherstellen. |
+| `manage_roles` | Nein     | Nein     | Ja      | Ja      | Personen einladen und Rollen zuweisen.                                                                                              |
 
 Ein Administrator kann nur die Rollen `viewer` und `member` zuweisen. Ein Inhaber kann alle Rollen zuweisen. Sie können Ihre eigene Rolle nicht ändern. Eine Organisation muss immer mindestens einen Inhaber haben.
 
@@ -70,7 +70,7 @@ Wenn eine Person die Berechtigung `use` verliert, funktionieren die virtuellen S
 
 ## Dienstkonten {#service-accounts}
 
-Verwenden Sie ein Dienstkonto für CI, Automatisierung und Anwendungen.
+Verwenden Sie ein Dienstkonto für CI, Automatisierung, [KI-Agenten](/de/guide/gateway/ai-agents) und Anwendungen.
 
 1. Wählen Sie auf der Registerkarte **Dienstkonten** die Option **+ Dienstkonto erstellen**. Mit der CLI:
 
@@ -96,7 +96,7 @@ Verwenden Sie ein Dienstkonto für CI, Automatisierung und Anwendungen.
 
 - Eine persönliche Sitzung dauert 12 Stunden. Das Neuladen der Konsolenseite verlängert sie nicht. Nach einer Anmeldung mit Passwort behält die Konsole die Sitzung beim Neuladen bei. Nach einer Einladung, einem Zurücksetzen des Passworts oder einer OIDC-Anmeldung öffnet sich beim Neuladen wieder die Anmeldeseite.
 - Die Registerkarte **Meine Sitzungen** listet Ihre Sitzungen auf. Wählen Sie **Widerrufen**, um eine Sitzung zu beenden. Die CLI-Aktionen sind `session.list` und `session.revoke`.
-- Sie können ein Passwort nicht direkt ändern. Der Installationsinhaber erstellt mit **Wiederherstellen** oder `recover` ein Wiederherstellungstoken, das mit `dgr_` beginnt. Innerhalb von 15 Minuten wählt die Person auf der Anmeldeseite **Passwort mit Wiederherstellungstoken zurücksetzen**. Das Zurücksetzen beendet alle Sitzungen der Person und entfernt die OIDC-Verknüpfung.
+- Sie können ein Passwort nicht direkt ändern. Der Installationsinhaber erstellt mit **Wiederherstellen** oder `recover` ein Wiederherstellungstoken, das mit `dgr_` beginnt. Innerhalb von 15 Minuten wählt die Person auf der Anmeldeseite **Passwort mit Wiederherstellungstoken zurücksetzen**. Das Zurücksetzen beendet alle Sitzungen der Person und entfernt die OIDC-Verknüpfung. Danach muss die Person ihre [eigenen Konten erneut bestätigen](/de/guide/gateway/account-pools#manage).
 - Der Installationsinhaber kann auch für das eigene Konto ein Wiederherstellungstoken erstellen, solange er angemeldet ist. Ohne Sitzung und ohne Passwort ist keine Wiederherstellung möglich. Bewahren Sie dieses Passwort in einem Passwortmanager auf.
 
 ## Mit OpenID Connect anmelden {#oidc}

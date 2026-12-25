@@ -14,6 +14,7 @@ You need a [Delino account](/guide/accounts-billing/account).
 1. Open the [Gateway Cloud console](https://gateway.delino.io), and sign in with your Delino account. Your private workspace is ready at the first visit.
 2. Add a provider, a provider key and an alias. The pages are the same as in the console of your own installation, without the functions that [Gateway Cloud does not have](#differences).
 3. Issue a virtual key. **Overview** shows the base URL for the SDKs.
+4. To use several of your own subscriptions, open **Accounts**. **Models** shows large price changes that wait for your decision.
 
 The page **Installations** registers and manages the installations for [Hybrid](#hybrid). The console is in English only.
 
@@ -43,7 +44,7 @@ The next sections describe the same tasks with the command.
 
 The command [saves the login](/guide/gateway/cli#saved-login) and your first workspace for the later `cloud` commands. It renews the access token automatically. To revoke and delete the login, run `delino-gateway cloud logout`.
 
-`--save` needs a version after 0.2.1. To keep the token only in the current terminal, use this command:
+`--save` needs a version after 0.3.0. To keep the token only in the current terminal, use this command:
 
 ```bash
 export DELINO_GATEWAY_CLOUD_TOKEN="$(delino-gateway cloud login)"
@@ -81,11 +82,17 @@ This token is valid for a short time. When a command reports `unauthenticated`, 
 
 To use a real provider, follow [Providers and keys](/guide/gateway/providers) with `cloud rpc` and `--workspace`. Set [limits](/guide/gateway/policies) before you issue keys. For applications, use the base URL `https://gateway.api.delino.io/v1` for OpenAI SDKs, and `https://gateway.api.delino.io` for the Anthropic and Google SDKs.
 
+These commands also work with Gateway Cloud:
+
+- `delino-gateway account connect <service> --name <name> --pool <pool> --cloud` connects [your own subscriptions](/guide/gateway/account-pools).
+- `delino-gateway setup <client> --model <alias> --issue-key --cloud` configures [Claude Code, Codex or OpenCode](/guide/gateway/applications#coding-agents).
+- `delino-gateway mcp install <client> --cloud` lets an [AI agent](/guide/gateway/ai-agents) operate your workspace.
+
 The CLI does not use `DELINO_GATEWAY_WORKSPACE`, `DELINO_GATEWAY_TOKEN` or `DELINO_GATEWAY_URL` for `cloud` commands. Name the workspace with `--workspace`, or use the workspace of the saved login.
 
 ### Differences from your own installation {#differences}
 
-- A real provider must require a key, and its base URL must be an HTTPS origin that Delino approved. For another origin, `provider.set` fails with `permission_denied`. By default, the approved origin is `https://api.openai.com`.
+- A real provider must require a key, and its base URL must be at an HTTPS origin that Delino approved. For another origin, `provider.set` fails with `permission_denied`. By default, the origins of all presets with a public base URL are approved. A provider on your own network is not available.
 - Supply the provider key in `Secret`. References to secret stores are not available.
 - You can create teams, workspaces and [service tokens](#service-tokens), but you cannot invite people or assign roles.
 - These functions are not available: backup and restore, agent runs, scheduled key rotation, webhooks, public status, provider statements and OIDC sign-in.
@@ -112,8 +119,8 @@ The file `service.json` contains the token. Move `Token` to the secret manager o
 
 - If the program has its own user account on a computer, it can [save the token](/guide/gateway/cli#saved-login) with `delino-gateway cloud login --token --save` instead.
 - `Scope` is the ID of a team or a workspace. `ExpiresAt` is optional, and at most 365 days away.
-- `Permissions` can contain `view`, `use`, `manage` and `manage_keys`.
-- The token works only with `cloud rpc`. It cannot run inference, change Hybrid installations, or create teams, workspaces or other service tokens.
+- `Permissions` can contain `view`, `use`, `manage` and `manage_keys`. A program that connects accounts or changes pools needs `manage_keys`. To check a new account and show its status, it also needs `view`. To issue a virtual key, it needs `manage` and `use`.
+- The token works with `cloud rpc`, and with the commands `account`, `setup` and `mcp` and their option `--cloud`. It cannot run inference, change Hybrid installations, or create teams, workspaces or other service tokens.
 - `identity.list` shows the active service accounts in `Services`. To revoke one, use `service.revoke` with its `ID`. Virtual keys that the account issued for itself stop at the same time.
 
 ## Manage your installation with Hybrid {#hybrid}

@@ -90,6 +90,7 @@ These rules apply to the document:
 | ------------------------------ | -------- | ------------------------------------------------------------------------------------------------------------------------- |
 | `Providers`                    | None     | [Providers](/guide/gateway/providers#fields) by name.                                                                     |
 | `Aliases`                      | None     | [Aliases](/guide/gateway/routing#route-fields) by name.                                                                   |
+| `Pools`                        | None     | [Pools of own accounts](/guide/gateway/account-pools#pool) by name. You cannot add or change the pool of another person.  |
 | `DefaultAlias`                 | None     | Alias for requests [without a model](/guide/gateway/inference-api#model).                                                 |
 | `Policy`                       | None     | Workspace [policy](/guide/gateway/policies).                                                                              |
 | `Keys`, `Customers`            | None     | Policies by virtual key ID and by customer ID.                                                                            |

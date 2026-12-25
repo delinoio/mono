@@ -5,7 +5,7 @@
 ## Avant de commencer
 
 - Installez Docker avec Compose 2 ou une version ultérieure, ainsi que Bash.
-- [Installez l’exécutable](/fr/guide/gateway/installation#archive) ou utilisez l’image de conteneur comme indiqué dans la section suivante. Vous avez besoin d’une version postérieure à 0.2.1.
+- [Installez l’exécutable](/fr/guide/gateway/installation#archive) ou utilisez l’image de conteneur comme indiqué dans la section suivante. Vous avez besoin de la version 0.3.0 ou d’une version ultérieure.
 
 ## Créer l’installation {#create}
 
@@ -84,3 +84,5 @@ Exécutez ces commandes dans le répertoire qui contient `compose.yaml`.
 
 - Le [Guide de démarrage rapide](/fr/guide/gateway/quickstart) vous explique comment configurer un modèle factice et envoyer la première requête. Commencez par la section consacrée à la console ou à l’interface en ligne de commande.
 - La page [Fournisseurs et clés](/fr/guide/gateway/providers) vous explique comment connecter un fournisseur réel.
+- [Pools de vos propres comptes](/fr/guide/gateway/account-pools) explique comment connecter vos abonnements d’IA.
+- [Exploiter avec un agent d’IA](/fr/guide/gateway/ai-agents) permet à un agent de gérer l’installation.

@@ -5,7 +5,7 @@
 ## Before you start
 
 - Install Docker with Compose 2 or later, and Bash.
-- [Install the executable](/guide/gateway/installation#archive), or use the container image as the next section shows. You need a version after 0.2.1.
+- [Install the executable](/guide/gateway/installation#archive), or use the container image as the next section shows. You need version 0.3.0 or later.
 
 ## Create the installation {#create}
 
@@ -84,3 +84,5 @@ Run these commands in the directory that contains `compose.yaml`.
 
 - [Quickstart](/guide/gateway/quickstart) configures a mock model and sends the first request. Start at the section for the console or the CLI.
 - [Providers and keys](/guide/gateway/providers) connects a real provider.
+- [Pools of your own accounts](/guide/gateway/account-pools) connects your AI subscriptions.
+- [Operate with an AI agent](/guide/gateway/ai-agents) lets an agent manage the installation.

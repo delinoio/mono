@@ -168,4 +168,5 @@ Agora a resposta contém `"model":"demo-v2"`.
 
 - [Provedores e chaves](/pt-BR/guide/gateway/providers) explica como conectar um provedor real.
 - [Conectar uma aplicação](/pt-BR/guide/gateway/applications) mostra as configurações do SDK.
+- [Conectar um agente de programação](/pt-BR/guide/gateway/applications#coding-agents) configura o Claude Code, o Codex ou o OpenCode.
 - [Políticas e orçamentos](/pt-BR/guide/gateway/policies) explica como definir limites antes de começar a gastar.

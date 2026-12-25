@@ -69,14 +69,19 @@ Cette page décrit les requêtes réelles. La décision de suspendre l’utilisa
 
 Cette opération remplace toutes les règles et toutes les entrées de la page d’état publique. Consultez-les d’abord avec `monitor.get`. Vous devez disposer de l’autorisation `manage`.
 
-| Type         | `Threshold`                                                                                      |
-| ------------ | ------------------------------------------------------------------------------------------------ |
-| `budget`     | Pourcentage d’un budget, jusqu’à 100. S’applique à chaque budget et à chaque période budgétaire. |
-| `incident`   | Nombre d’échecs consécutifs d’un modèle. La règle envoie un événement par incident.              |
-| `retirement` | Nombre de jours avant la date de retrait d’un modèle utilisé par un alias.                       |
-| `anomaly`    | Facteur supérieur à 1. Compare l’heure en cours à la même heure des quatre semaines précédentes. |
+| Type         | `Threshold`                                                                                                                                        |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `budget`     | Pourcentage d’un budget, jusqu’à 100. S’applique à chaque budget et à chaque période budgétaire.                                                   |
+| `incident`   | Nombre d’échecs consécutifs d’un modèle. La règle envoie un événement par incident.                                                                |
+| `retirement` | Nombre de jours avant la date de retrait d’un modèle utilisé par un alias.                                                                         |
+| `anomaly`    | Facteur supérieur à 1. Compare l’heure en cours à la même heure des quatre semaines précédentes.                                                   |
+| `pool`       | Pourcentage des comptes d’un pool qui ne peuvent pas répondre. Avec `"Metric": "depletion"` : nombre d’heures avant l’épuisement du quota du pool. |
+| `credential` | Nombre de jours avant l’expiration d’une clé de fournisseur. La règle envoie aussi un événement lorsqu’un compte a besoin d’une nouvelle clé.      |
+| `renewal`    | Nombre de jours avant la fin du cycle de facturation. La règle envoie un événement par cycle.                                                      |
 
 Pour `anomaly`, définissez également `Dimension` (`workspace`, `key`, `provider` ou `model`) et `Metric` (`requests`, `tokens`, `cost` ou `error_rate`). En l’absence de données des semaines précédentes, la règle n’envoie rien.
+
+Les types `pool`, `credential` et `renewal` surveillent [vos propres comptes](/fr/guide/gateway/account-pools#alerts). Ils nécessitent une version ultérieure à la version 0.4.0.
 
 ### Recevoir un webhook {#receive}
 
@@ -110,7 +115,7 @@ En cas d’échec de la livraison, la passerelle attend 1 seconde, puis 2 second
 
 ### Enregistrer les alertes sans webhook {#recorded-alerts}
 
-Omettez `Destination` et `MaxAttempts` pour conserver les alertes d’une règle dans la passerelle. La passerelle n’effectue alors aucun appel sortant pour cette règle. Cette fonctionnalité nécessite une version postérieure à la version 0.2.1.
+Omettez `Destination` et `MaxAttempts` pour conserver les alertes d’une règle dans la passerelle. La passerelle n’effectue alors aucun appel sortant pour cette règle. Cette fonctionnalité nécessite la version 0.3.0 ou une version ultérieure.
 
 ```bash
 printf '%s\n' '{"Rules":[{"Name":"budget","Kind":"budget","Threshold":80}]}' |

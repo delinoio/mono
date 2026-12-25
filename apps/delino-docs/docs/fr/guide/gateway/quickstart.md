@@ -168,4 +168,5 @@ La réponse contient désormais `"model":"demo-v2"`.
 
 - [Fournisseurs et clés](/fr/guide/gateway/providers) explique comment connecter un fournisseur réel.
 - [Connecter une application](/fr/guide/gateway/applications) présente les paramètres du SDK.
+- [Connecter un agent de programmation](/fr/guide/gateway/applications#coding-agents) configure Claude Code, Codex ou OpenCode.
 - [Politiques et budgets](/fr/guide/gateway/policies) explique comment définir des limites avant d’engager des dépenses.

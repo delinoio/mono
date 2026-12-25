@@ -86,3 +86,4 @@ Não é possível reiniciar uma execução interrompida. Se `NotificationFailure
 
 - [Uso e custos](/pt-BR/guide/gateway/usage) agrupa os custos por execução.
 - [Solicitações e monitoramento](/pt-BR/guide/gateway/monitoring) descreve os webhooks.
+- [Operar com um agente de IA](/pt-BR/guide/gateway/ai-agents) permite que um agente gerencie o próprio gateway.

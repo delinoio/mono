@@ -12,13 +12,13 @@ Los espacios de trabajo no tienen roles propios. Para separar los permisos de ac
 
 ## Roles {#roles}
 
-| Permiso        | `viewer` | `member` | `admin` | `owner` | Permite                                                                                              |
-| -------------- | -------- | -------- | ------- | ------- | ---------------------------------------------------------------------------------------------------- |
-| `view`         | Sí       | Sí       | Sí      | Sí      | Consultar la configuración, las solicitudes, el uso y el estado del sistema.                         |
-| `use`          | No       | Sí       | Sí      | Sí      | Tener una clave virtual operativa, realizar simulaciones, usar el Playground e iniciar ejecuciones.  |
-| `manage`       | No       | No       | Sí      | Sí      | Modificar alias, políticas, claves virtuales, modelos y alertas. Consultar el registro de auditoría. |
-| `manage_keys`  | No       | No       | Sí      | Sí      | Modificar proveedores y claves de proveedor, crear y restaurar copias de seguridad.                  |
-| `manage_roles` | No       | No       | Sí      | Sí      | Invitar a personas y asignar roles.                                                                  |
+| Permiso        | `viewer` | `member` | `admin` | `owner` | Permite                                                                                                                                  |
+| -------------- | -------- | -------- | ------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `view`         | Sí       | Sí       | Sí      | Sí      | Consultar la configuración, las solicitudes, el uso y el estado del sistema.                                                             |
+| `use`          | No       | Sí       | Sí      | Sí      | Tener una clave virtual operativa, realizar simulaciones, usar el Playground e iniciar ejecuciones.                                      |
+| `manage`       | No       | No       | Sí      | Sí      | Modificar alias, políticas, claves virtuales, modelos y alertas. Consultar el registro de auditoría.                                     |
+| `manage_keys`  | No       | No       | Sí      | Sí      | Modificar proveedores y claves de proveedor, conectar cuentas propias y modificar grupos propios, crear y restaurar copias de seguridad. |
+| `manage_roles` | No       | No       | Sí      | Sí      | Invitar a personas y asignar roles.                                                                                                      |
 
 Un administrador solo puede asignar los roles `viewer` y `member`. Un propietario puede asignar todos los roles. No puedes cambiar tu propio rol y cada organización debe conservar al menos un propietario.
 
@@ -70,7 +70,7 @@ Cuando una persona pierde el permiso `use`, las claves virtuales de las que es p
 
 ## Cuentas de servicio {#service-accounts}
 
-Utiliza una cuenta de servicio para la integración continua (CI), la automatización y las aplicaciones.
+Utiliza una cuenta de servicio para la integración continua (CI), la automatización, los [agentes de IA](/es/guide/gateway/ai-agents) y las aplicaciones.
 
 1. En la pestaña **Cuentas de servicio**, selecciona **+ Crear cuenta de servicio**. Con la CLI:
 
@@ -96,7 +96,7 @@ Utiliza una cuenta de servicio para la integración continua (CI), la automatiza
 
 - Una sesión personal dura 12 horas. Recargar la página de la consola no prolonga la sesión. Tras iniciar sesión con una contraseña, la consola mantiene la sesión al recargar la página. Tras aceptar una invitación, restablecer la contraseña o iniciar sesión con OIDC, al recargar la página se vuelve a abrir la página de inicio de sesión.
 - La pestaña **Mis sesiones** muestra tus sesiones. Selecciona **Revocar** para cerrar una. Las acciones de la CLI son `session.list` y `session.revoke`.
-- No puedes cambiar una contraseña directamente. El propietario de la instalación crea un token de recuperación con **Recuperar** o `recover`, y el token empieza por `dgr_`. En un plazo de 15 minutos, la persona debe seleccionar **Restablecer contraseña con token de recuperación** en la página de inicio de sesión. El restablecimiento cierra todas las sesiones de la persona y elimina la vinculación con OIDC.
+- No puedes cambiar una contraseña directamente. El propietario de la instalación crea un token de recuperación con **Recuperar** o `recover`, y el token empieza por `dgr_`. En un plazo de 15 minutos, la persona debe seleccionar **Restablecer contraseña con token de recuperación** en la página de inicio de sesión. El restablecimiento cierra todas las sesiones de la persona y elimina la vinculación con OIDC. Después, la persona debe [volver a confirmar sus cuentas](/es/guide/gateway/account-pools#manage).
 - El propietario de la instalación también puede crear un token de recuperación para su propia cuenta mientras tenga una sesión iniciada. Sin una sesión y sin la contraseña, no hay posibilidad de recuperación. Guarda esta contraseña en un gestor de contraseñas.
 
 ## Iniciar sesión con OpenID Connect {#oidc}

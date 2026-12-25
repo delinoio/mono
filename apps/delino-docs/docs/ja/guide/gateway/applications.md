@@ -74,7 +74,7 @@ message = client.messages.create(
 print(message.content[0].text)
 ```
 
-`client.beta` 配下のメソッドは使用できません。これらのメソッドはクエリパラメーター `beta=true` を追加するため、ゲートウェイはステータス 400 でリクエストを拒否します。ゲートウェイは `Anthropic-Version` ヘッダーと `Anthropic-Beta` ヘッダーを転送します。
+`client.beta` 配下のメソッドは、メッセージとトークン数の計算で使用できます。ゲートウェイは、これらのメソッドが追加するクエリパラメーター `beta=true` と、`Anthropic-Version` ヘッダーおよび `Anthropic-Beta` ヘッダーを転送します。バージョン 0.3.0 以前は、`beta=true` をステータス 400 で拒否します。
 
 ## Google Gen AI SDK
 
@@ -90,6 +90,53 @@ client = genai.Client(
 response = client.models.generate_content(model="gemini", contents="Hello")
 print(response.text)
 ```
+
+## コーディングエージェントを接続する {#coding-agents}
+
+`delino-gateway setup` は、Claude Code、Codex、OpenCode 2 が 1 つのエイリアスを使用するように設定します。Linux と macOS で動作し、0.3.0 より新しいバージョンが必要です。リリースに含まれるのは Linux 用の実行ファイルだけです。macOS では[ソースからコマンドをビルド](/ja/guide/gateway/installation#build)してください。
+
+1. エイリアスを準備します。プロバイダーがクライアントのオペレーションを許可し、ルートに `streaming`、`tools`、`reasoning` の機能が必要です。
+
+   | クライアント | 引数          | オペレーション         | 変更されるファイル                  |
+   | ------------ | ------------- | ---------------------- | ----------------------------------- |
+   | Claude Code  | `claude-code` | `/v1/messages`         | `~/.claude/settings.json`           |
+   | Codex        | `codex`       | `/v1/responses`        | `~/.codex/config.toml`              |
+   | OpenCode 2   | `opencode`    | `/v1/chat/completions` | `~/.config/opencode/opencode.jsonc` |
+
+2. [ログイン情報を保存](/ja/guide/gateway/cli#saved-login)します。次に、変更内容を確認して適用します。
+
+   ```bash
+   delino-gateway setup claude-code --model coding --issue-key --dry-run
+   delino-gateway setup claude-code --model coding --issue-key
+   ```
+
+3. 実行中のクライアントのセッションを再起動します。
+
+コマンドが変更するのはご自身のユーザーの設定だけで、その他の設定とバックアップは保持されます。`--issue-key` は、クライアントとコンピューターの名前を付けた仮想キーを発行し、自分だけが読み取れる非公開のファイルに書き込みます。既存のキーを使用するには、`DELINO_GATEWAY_KEY` を設定するか、キーをパイプでコマンドに渡してください。
+
+| オプション           | 意味                                                                                                                                                |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--model <alias>`    | バックグラウンドの処理も含め、クライアントのすべての処理に使用するエイリアス。                                                                      |
+| `--context <tokens>` | エイリアスのコンテキストサイズ。指定しない場合、クライアントは未知のモデルに対する独自の値を使用します。Claude Code は 100 万トークンとみなします。 |
+| `--issue-key`        | ログイン情報を使用して仮想キーを発行します。コマンドを再度実行した場合は、発行済みのキーを維持します。`manage` 権限と `use` 権限が必要です。        |
+| `--cloud`            | [Gateway Cloud](/ja/guide/gateway/cloud) とそのログイン情報を使用します。                                                                           |
+| `--url <url>`        | ゲートウェイのアドレス。`--issue-key` を指定した場合のデフォルトは、保存したログイン情報のサーバーです。                                            |
+| `--dry-run`          | 変更内容を表示します。ファイルの書き込みもキーの発行も行いません。                                                                                  |
+| `--undo`             | 以前の設定を復元します。後から自分で変更した設定はそのまま残ります。                                                                                |
+
+元に戻すには、次のコマンドを実行します。
+
+```bash
+delino-gateway setup claude-code --undo
+```
+
+- `--undo` の実行後も仮想キーは有効です。コマンドがキーの ID を表示するので、[キーを取り消す](/ja/guide/gateway/virtual-keys)ことができます。
+- 長い応答には、より長い[制限時間](/ja/guide/gateway/inference-api#limits)が必要です。ワークスペースと各ルートの両方で、`TimeoutSeconds` を `1800` などに設定してください。
+- Claude Code は適応的思考（adaptive thinking）を使用します。これに対応するモデルを選択してください。
+- `GET /v1/models` はエイリアスの一覧を返さないため、クライアントのモデル検出機能を有効にしないでください。Codex はこの一覧を自動的に要求しますが、ゲートウェイが拒否しても動作を続けます。
+- Git リポジトリ内の設定ディレクトリは変更されません。`ANTHROPIC_AUTH_TOKEN` のように、ターミナルの変数が設定より優先される場合は、出力にその名前が表示されます。
+
+エージェントにゲートウェイの管理も任せるには、[AI エージェントで運用する](/ja/guide/gateway/ai-agents)を参照してください。
 
 ## ストリーミング
 

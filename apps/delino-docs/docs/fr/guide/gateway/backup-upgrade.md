@@ -69,6 +69,7 @@ Dans le même espace de travail, une restauration a les effets suivants :
 - Les relevés d’utilisation de l’archive s’ajoutent aux relevés actuels.
 - Les rôles, les clés virtuelles, les compteurs budgétaires et les réservations actives restent inchangés.
 - Les routes qui utilisent une clé de fournisseur remplacée ou révoquée après la sauvegarde sont supprimées. Rétablissez leurs associations.
+- Les [pools](/fr/guide/gateway/account-pools#pool) des autres personnes restent dans leur état actuel. Si le pool d’une autre personne a été supprimé après la sauvegarde, ni ce pool ni les routes qui y mènent ne sont rétablis.
 - La restauration échoue si une clé de fournisseur actuelle appartient à un fournisseur absent de l’archive ou dont l’URL de base est différente dans l’archive. Révoquez d’abord cette clé.
 
 Si une autre personne modifie l’espace de travail entre les deux étapes, la passerelle refuse la confirmation. Générez un nouvel aperçu. Un mot de passe incorrect renvoie le code `invalid_argument`.

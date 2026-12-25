@@ -86,3 +86,4 @@ printf '%s\n' '{
 
 - [使用量と費用](/ja/guide/gateway/usage)では、ランごとに費用を集計します。
 - [リクエストとモニタリング](/ja/guide/gateway/monitoring)では、Webhook について説明します。
+- [AI エージェントで運用する](/ja/guide/gateway/ai-agents)では、エージェントにゲートウェイ自体を管理させます。

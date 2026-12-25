@@ -14,6 +14,7 @@ Gateway Cloud は、Delino Gateway のホスト型プレビューです。次の
 1. [Gateway Cloud コンソール](https://gateway.delino.io)を開き、Delino アカウントでサインインします。初回アクセス時にプライベートワークスペースが用意されます。
 2. プロバイダー、プロバイダーキー、エイリアスを追加します。各ページは、[Gateway Cloud で利用できない機能](#differences)を除き、ご自身のインストール環境のコンソールと同じです。
 3. 仮想キーを発行します。**概要**に SDK 用のベース URL が表示されます。
+4. 複数の自分のサブスクリプションを使用するには、**Accounts** を開きます。**Models** には、判断待ちの大きな料金変更が表示されます。
 
 **インストール環境**ページでは、[ハイブリッド](#hybrid)用のインストール環境を登録、管理できます。コンソールは英語のみに対応しています。
 
@@ -43,7 +44,7 @@ Gateway Cloud は、Delino Gateway のホスト型プレビューです。次の
 
 コマンドは、以降の `cloud` コマンドで使用するために、[ログイン情報を保存](/ja/guide/gateway/cli#saved-login)し、最初のワークスペースも保存します。アクセストークンは自動的に更新されます。ログイン情報を失効させて削除するには、`delino-gateway cloud logout` を実行します。
 
-`--save` には 0.2.1 より新しいバージョンが必要です。現在のターミナルにのみトークンを保持するには、次のコマンドを使用します。
+`--save` には 0.3.0 より新しいバージョンが必要です。現在のターミナルにのみトークンを保持するには、次のコマンドを使用します。
 
 ```bash
 export DELINO_GATEWAY_CLOUD_TOKEN="$(delino-gateway cloud login)"
@@ -81,11 +82,17 @@ export DELINO_GATEWAY_CLOUD_TOKEN="$(delino-gateway cloud login)"
 
 実際のプロバイダーを使用するには、`cloud rpc` と `--workspace` を使用して、[プロバイダーとキー](/ja/guide/gateway/providers)の手順に従います。キーを発行する前に[制限](/ja/guide/gateway/policies)を設定してください。アプリケーションでは、OpenAI SDK のベース URL に `https://gateway.api.delino.io/v1` を、Anthropic SDK と Google SDK のベース URL に `https://gateway.api.delino.io` を使用します。
 
+次のコマンドも Gateway Cloud で使用できます。
+
+- `delino-gateway account connect <service> --name <name> --pool <pool> --cloud` は、[自分のサブスクリプション](/ja/guide/gateway/account-pools)を接続します。
+- `delino-gateway setup <client> --model <alias> --issue-key --cloud` は、[Claude Code、Codex、OpenCode](/ja/guide/gateway/applications#coding-agents) を設定します。
+- `delino-gateway mcp install <client> --cloud` は、[AI エージェント](/ja/guide/gateway/ai-agents)にワークスペースを運用させます。
+
 CLI は `cloud` コマンドで `DELINO_GATEWAY_WORKSPACE`、`DELINO_GATEWAY_TOKEN`、`DELINO_GATEWAY_URL` を使用しません。`--workspace` でワークスペースを指定するか、保存したログイン情報のワークスペースを使用してください。
 
 ### ご自身のインストール環境との違い {#differences}
 
-- 実際のプロバイダーはキーを必須とし、ベース URL は Delino が承認した HTTPS オリジンである必要があります。それ以外のオリジンでは、`provider.set` が `permission_denied` で失敗します。デフォルトで承認されているオリジンは `https://api.openai.com` です。
+- 実際のプロバイダーはキーを必須とし、ベース URL は Delino が承認した HTTPS オリジンにある必要があります。それ以外のオリジンでは、`provider.set` が `permission_denied` で失敗します。デフォルトでは、公開されたベース URL を持つすべてのプリセットのオリジンが承認されています。ご自身のネットワーク上のプロバイダーは使用できません。
 - プロバイダーキーは `Secret` に指定してください。シークレットストアへの参照は使用できません。
 - チーム、ワークスペース、[サービストークン](#service-tokens)は作成できますが、ユーザーの招待やロールの割り当てはできません。
 - バックアップと復元、エージェントの実行、スケジュールに基づくキーのローテーション、Webhook、ステータスの公開、プロバイダーの明細書、OIDC サインインは利用できません。
@@ -112,8 +119,8 @@ macOS では、最初の行で `date -u -v+30d +%Y-%m-%dT%H:%M:%SZ` を使用し
 
 - コンピューター上にプログラム専用のユーザーアカウントがある場合は、代わりに `delino-gateway cloud login --token --save` で[トークンを保存](/ja/guide/gateway/cli#saved-login)できます。
 - `Scope` はチームまたはワークスペースの ID です。`ExpiresAt` は省略可能で、最長で 365 日先まで指定できます。
-- `Permissions` には `view`、`use`、`manage`、`manage_keys` を指定できます。
-- トークンは `cloud rpc` でのみ使用できます。推論の実行、ハイブリッドのインストール環境の変更、チーム、ワークスペース、その他のサービストークンの作成はできません。
+- `Permissions` には `view`、`use`、`manage`、`manage_keys` を指定できます。アカウントの接続やプールの変更を行うプログラムには `manage_keys` が必要です。新しいアカウントの確認とステータスの表示には `view` も必要です。仮想キーの発行には `manage` と `use` が必要です。
+- トークンは `cloud rpc` のほか、`--cloud` オプションを指定した `account`、`setup`、`mcp` コマンドで使用できます。推論の実行、ハイブリッドのインストール環境の変更、チーム、ワークスペース、その他のサービストークンの作成はできません。
 - `identity.list` は有効なサービスアカウントを `Services` に表示します。アカウントを失効させるには、その `ID` を指定して `service.revoke` を使用します。そのアカウントが自身に発行した仮想キーも同時に無効になります。
 
 ## ハイブリッドでインストール環境を管理する {#hybrid}

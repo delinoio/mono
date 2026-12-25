@@ -90,6 +90,7 @@ Queue:
 | ------------------------------ | ------- | ------------------------------------------------------------------------------------------------------------------------ |
 | `Providers`                    | 없음    | 이름별 [공급자](/ko/guide/gateway/providers#fields)입니다.                                                               |
 | `Aliases`                      | 없음    | 이름별 [별칭](/ko/guide/gateway/routing#route-fields)입니다.                                                             |
+| `Pools`                        | 없음    | 이름별 [본인 계정 풀](/ko/guide/gateway/account-pools#pool)입니다. 다른 사람의 풀은 추가하거나 변경할 수 없습니다.       |
 | `DefaultAlias`                 | 없음    | [모델을 지정하지 않은 요청](/ko/guide/gateway/inference-api#model)에 사용할 별칭입니다.                                  |
 | `Policy`                       | 없음    | 워크스페이스 [정책](/ko/guide/gateway/policies)입니다.                                                                   |
 | `Keys`, `Customers`            | 없음    | 가상 키 ID별 정책과 고객 ID별 정책입니다.                                                                                |

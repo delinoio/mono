@@ -168,4 +168,5 @@ printf '%s\n' '{"Name":"coding","Routes":[{"Provider":"demo","Model":"demo-v2","
 
 - [プロバイダーとキー](/ja/guide/gateway/providers)では、実際のプロバイダーに接続します。
 - [アプリケーションを接続する](/ja/guide/gateway/applications)では、SDK の設定を紹介します。
+- [コーディングエージェントを接続する](/ja/guide/gateway/applications#coding-agents)では、Claude Code、Codex、OpenCode を設定します。
 - [ポリシーと予算](/ja/guide/gateway/policies)では、料金が発生する前に上限を設定します。

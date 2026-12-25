@@ -86,3 +86,4 @@ No puedes volver a iniciar una ejecución detenida. Si `NotificationFailures` en
 
 - [Uso y costes](/es/guide/gateway/usage) agrupa los costes por ejecución.
 - [Solicitudes y supervisión](/es/guide/gateway/monitoring) describe los webhooks.
+- [Operar con un agente de IA](/es/guide/gateway/ai-agents) permite que un agente administre la propia puerta de enlace.

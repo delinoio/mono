@@ -38,6 +38,8 @@ El resultado contiene `KeyID`, `VersionID` y `Token`. La puerta de enlace solo a
 
 Una clave solo funciona mientras su titular tenga el permiso `use` en el espacio de trabajo. Si el titular deja el equipo, las solicitudes realizadas con la clave reciben el código de estado 403. Para las aplicaciones, usa una [cuenta de servicio](/es/guide/gateway/access#service-accounts) como titular. La cuenta de servicio necesita el permiso `use`.
 
+Para usar tus [propias cuentas](/es/guide/gateway/account-pools), emite y rota la clave tú mismo. Si otra persona emitió, rotó o derivó la clave para ti, la clave no puede usarlas.
+
 ## Modificar una clave
 
 En la fila de la clave, selecciona **Editar**. Con la CLI, envía el `KeyID` y los campos que quieras modificar:

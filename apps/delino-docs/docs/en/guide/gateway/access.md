@@ -12,13 +12,13 @@ A workspace has no roles of its own. To separate access, use a different team.
 
 ## Roles {#roles}
 
-| Permission     | `viewer` | `member` | `admin` | `owner` | Allows                                                                         |
-| -------------- | -------- | -------- | ------- | ------- | ------------------------------------------------------------------------------ |
-| `view`         | Yes      | Yes      | Yes     | Yes     | Read the configuration, requests, usage and health.                            |
-| `use`          | No       | Yes      | Yes     | Yes     | Own a virtual key that works, simulate, use the Playground, start runs.        |
-| `manage`       | No       | No       | Yes     | Yes     | Change aliases, policies, virtual keys, models and alerts. Read the audit log. |
-| `manage_keys`  | No       | No       | Yes     | Yes     | Change providers and provider keys, make and restore backups.                  |
-| `manage_roles` | No       | No       | Yes     | Yes     | Invite people and assign roles.                                                |
+| Permission     | `viewer` | `member` | `admin` | `owner` | Allows                                                                                                   |
+| -------------- | -------- | -------- | ------- | ------- | -------------------------------------------------------------------------------------------------------- |
+| `view`         | Yes      | Yes      | Yes     | Yes     | Read the configuration, requests, usage and health.                                                      |
+| `use`          | No       | Yes      | Yes     | Yes     | Own a virtual key that works, simulate, use the Playground, start runs.                                  |
+| `manage`       | No       | No       | Yes     | Yes     | Change aliases, policies, virtual keys, models and alerts. Read the audit log.                           |
+| `manage_keys`  | No       | No       | Yes     | Yes     | Change providers and provider keys, connect own accounts and change own pools, make and restore backups. |
+| `manage_roles` | No       | No       | Yes     | Yes     | Invite people and assign roles.                                                                          |
 
 An admin can assign only the roles `viewer` and `member`. An owner can assign all roles. You cannot change your own role, and an organization must keep at least one owner.
 
@@ -70,7 +70,7 @@ When a person loses the `use` permission, the virtual keys that the person owns 
 
 ## Service accounts {#service-accounts}
 
-Use a service account for CI, automation and applications.
+Use a service account for CI, automation, [AI agents](/guide/gateway/ai-agents) and applications.
 
 1. In the **Service accounts** tab, select **+ Create service account**. With the CLI:
 
@@ -96,7 +96,7 @@ Use a service account for CI, automation and applications.
 
 - A personal session lasts 12 hours. A reload of the console page does not extend it. After a sign-in with a password, the console keeps the session during a reload. After an invitation, a password reset or an OIDC sign-in, a reload opens the sign-in page again.
 - The **My sessions** tab lists your sessions. Select **Revoke** to stop one. The CLI actions are `session.list` and `session.revoke`.
-- You cannot change a password directly. The installation owner creates a recovery token with **Recover** or `recover`, and the token starts with `dgr_`. Within 15 minutes, the person selects **Reset password with recovery token** on the sign-in page. The reset ends all sessions of the person, and removes the OIDC link.
+- You cannot change a password directly. The installation owner creates a recovery token with **Recover** or `recover`, and the token starts with `dgr_`. Within 15 minutes, the person selects **Reset password with recovery token** on the sign-in page. The reset ends all sessions of the person, and removes the OIDC link. After it, the person must [confirm the own accounts](/guide/gateway/account-pools#manage) again.
 - The installation owner can create a recovery token also for the own account, while signed in. Without a session and without the password, there is no recovery. Keep this password in a password manager.
 
 ## Sign in with OpenID Connect {#oidc}
