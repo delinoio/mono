@@ -3,7 +3,6 @@
 package gateway
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -27,7 +26,11 @@ import (
 
 func reject(w http.ResponseWriter, r *http.Request, id string, err error) {
 	status, code, retry := 503, "verification_failed", true
+	var wait recoveringError
 	switch {
+	case errors.As(err, &wait):
+		status, code = 429, "rate_limit"
+		setRetryAfter(w, wait.at, time.Now())
 	case errors.Is(err, keys.ErrDenied):
 		status, code, retry = 401, "authentication", false
 	case errors.Is(err, errInvalid), errors.Is(err, native.ErrInvalid), errors.Is(err, resources.ErrInvalid), errors.Is(err, guard.ErrPayload):
@@ -160,7 +163,9 @@ func (g *gateway) dispatch(ctx context.Context, w http.ResponseWriter, r *http.R
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	if err := g.prepare(ctx, r, op, d); err != nil {
-		return native.Result{Code: "dispatch_unavailable", Status: 503, Retryable: errors.Is(err, secrets.ErrUnavailable)}
+		// A concurrent dispatch can take the last quota after admission. The
+		// provider received nothing, so another route can still serve this.
+		return native.Result{Code: "dispatch_unavailable", Status: 503, Retryable: errors.Is(err, secrets.ErrUnavailable) || errors.Is(err, routing.ErrQuota)}
 	}
 	if len(op.tried) == 0 && !isShadow(ctx) {
 		g.shadow(r, op.original, d.access, d.cfg)
@@ -279,6 +284,7 @@ func (g *gateway) infer(w http.ResponseWriter, r *http.Request) {
 	var last dispatch
 	var result native.Result
 	attempts := 0
+	var skipped time.Time
 	admission, release := g.admissionContext(ctx)
 	defer release()
 	for {
@@ -299,6 +305,7 @@ func (g *gateway) infer(w http.ResponseWriter, r *http.Request) {
 		}
 		if err != nil {
 			if len(op.tried) > 0 {
+				skipped = d.decision.Plan.RetryAt()
 				break
 			}
 			g.decline(ctx, op, d)
@@ -314,14 +321,15 @@ func (g *gateway) infer(w http.ResponseWriter, r *http.Request) {
 		attemptCtx, cancel := context.WithDeadline(ctx, op.deadline)
 		result = g.dispatch(attemptCtx, w, r, op, &d)
 		cancel()
-		if !result.Retryable || result.Uncertain || result.Committed || ctx.Err() != nil || !time.Now().Before(op.deadline) {
+		if !canFallBack(result) || ctx.Err() != nil || !time.Now().Before(op.deadline) {
 			break
 		}
 		op.prior = result
-		op.tried = append(op.tried, d.candidate)
+		op.exclude(d.candidate, result)
 	}
 	d := last
-	if err := g.settle(ctx, op.id, d.access, d.decision.Request, d.candidate, d.decision.Prices[d.index], d.decision.Quotes[d.index], result, op.retention, d.resource, op.tags, time.Now().UTC()); err != nil {
+	recovery, err := g.settle(ctx, op.id, d.access, d.decision.Request, d.candidate, d.decision.Prices[d.index], d.decision.Quotes[d.index], result, op.retention, d.resource, op.tags, time.Now().UTC(), op.tried...)
+	if err != nil {
 		slog.Error("settlement pending", "request_id", op.id)
 		if !result.Committed {
 			native.Error(w, r, 503, "settlement_pending", op.id, false)
@@ -330,9 +338,7 @@ func (g *gateway) infer(w http.ResponseWriter, r *http.Request) {
 	}
 	slog.Info("request finished", "request_id", op.id, "status", result.Status, "attempts", attempts, "mock", d.candidate.Mock)
 	if !result.Committed {
-		if after := result.Header.Get("Retry-After"); after != "" {
-			w.Header().Set("Retry-After", after)
-		}
-		native.Error(w, r, result.Status, cmp.Or(result.Code, "upstream_failure"), op.id, result.Retryable && !result.Uncertain)
+		final, at := finalFailure(op.failures, result, skipped, routing.Sooner(recovery, skipped))
+		writeFailure(w, r, op.id, final, at, time.Now())
 	}
 }

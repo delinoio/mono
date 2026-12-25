@@ -288,9 +288,7 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 		if mock != c.Mock || len(skip) > 0 && skip[0].Mock != mock {
 			return d, routing.ErrInvalidAlias
 		}
-		if slices.ContainsFunc(skip, func(prior routing.Candidate) bool {
-			return prior.Provider == c.Provider && prior.Key == c.Key && prior.Model == c.Model
-		}) {
+		if excluded(skip, c) {
 			continue
 		}
 		quote := metering.Estimate(body, d.Request.Output, price)
@@ -311,7 +309,19 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 			}
 		}
 		if reason != "" {
-			denied = append(denied, routing.Denial{Provider: r.Provider, Key: r.Key, Model: r.Model, Reasons: []string{reason}})
+			denial := routing.Denial{Provider: r.Provider, Key: r.Key, Model: r.Model, Reasons: []string{reason}}
+			if reason == "quota_exhausted" {
+				// The policy check runs later only for the remaining routes.
+				p, err := routing.Intersect(policies...)
+				if err != nil {
+					return d, err
+				}
+				p.LocalOnly = p.LocalOnly || a.LocalOnly
+				sized := d.Request
+				sized.Input = quote.Input
+				denial.RetryAt = s.Routing.RetryAt(sized, c, p, now)
+			}
+			denied = append(denied, denial)
 			continue
 		}
 		c.Cost, c.UnknownCost = quote.Expected, !quote.Known

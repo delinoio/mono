@@ -68,7 +68,15 @@ type Request struct {
 type Denial struct {
 	Provider, Key, Model string
 	Reasons              []string
+	// RetryAt is set when only a cooldown or an empty quota counter excludes
+	// the candidate.
+	RetryAt time.Time `json:",omitzero"`
 }
+
+const (
+	reasonKeyBlocked = "key_unavailable"
+	reasonQuota      = "quota_exhausted"
+)
 
 type Plan struct {
 	Routes   []Candidate
@@ -187,6 +195,12 @@ func (s *State) Prune(before time.Time) {
 			delete(s.Sessions, k)
 		}
 	}
+	for k, v := range s.KeyBlocks {
+		if v.At.Before(before) && s.KeyBlockedUntil[k].Before(before) {
+			delete(s.KeyBlocks, k)
+			delete(s.KeyBlockedUntil, k)
+		}
+	}
 }
 
 // WithinGrants checks static resource grants for impact reporting. It does
@@ -239,10 +253,10 @@ func (s *State) reasons(req Request, c Candidate, p Policy, now time.Time) []str
 		reasons = append(reasons, "provider_unhealthy")
 	}
 	if now.Before(s.KeyBlockedUntil[c.keyID()]) {
-		reasons = append(reasons, "key_unavailable")
+		reasons = append(reasons, reasonKeyBlocked)
 	}
 	if s.Quota(c, now).exhausted(req.Input + req.Output) {
-		reasons = append(reasons, "quota_exhausted")
+		reasons = append(reasons, reasonQuota)
 	}
 	return reasons
 }
@@ -280,7 +294,7 @@ func (s *State) Plan(req Request, a Alias, policies []Policy, now time.Time) (Pl
 	weighted := map[tier]bool{}
 	for _, c := range a.Candidates {
 		if reasons := s.reasons(req, c, p, now); len(reasons) > 0 {
-			plan.Denied = append(plan.Denied, Denial{c.Provider, c.Key, c.Model, reasons})
+			plan.Denied = append(plan.Denied, Denial{c.Provider, c.Key, c.Model, reasons, s.RetryAt(req, c, p, now)})
 			continue
 		}
 		if c.Weight > 0 {
