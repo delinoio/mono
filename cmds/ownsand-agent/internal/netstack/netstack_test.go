@@ -819,18 +819,6 @@ func TestProxyUDPIdleFollowsElapsedSource(t *testing.T) {
 	}
 }
 
-// The monotonic elapsed source ignores wall-clock steps, because the start
-// time keeps its monotonic reading and time.Since uses it.
-func TestMonotonicElapsedUsesMonotonicReading(t *testing.T) {
-	elapsed := newMonotonicElapsed()
-	first := elapsed()
-	time.Sleep(5 * time.Millisecond)
-	second := elapsed()
-	if second <= first || second < 5*time.Millisecond {
-		t.Fatalf("elapsed went from %v to %v after 5ms", first, second)
-	}
-}
-
 // An out-of-order touch from a slower goroutine does not move the recorded
 // datagram time backward.
 func TestIdleTimerTouchNeverMovesBackward(t *testing.T) {

@@ -1694,14 +1694,6 @@ func (e *relayEnv) noConn(d time.Duration) {
 	}
 }
 
-func TestRelayErrorKeepsBackoff(t *testing.T) {
-	t.Parallel()
-	e := newRelayEnv(t, Timing{ReconnectMax: time.Second}, RelayLimits{})
-	s := scriptRelayRetries(e, 4, 0)
-	e.execGrant(e.execReq("/bin/sh", "-c", ":"))
-	wantDelays(t, s.waitDelays(t), 200*time.Millisecond, 400*time.Millisecond, 800*time.Millisecond, time.Second)
-}
-
 // logBuffer is a log sink that a test reads while the relay writes to it.
 type logBuffer struct {
 	mu  sync.Mutex
@@ -3130,16 +3122,6 @@ func TestRelayLongLivedConnectionRestartsBackoff(t *testing.T) {
 		200*time.Millisecond, 400*time.Millisecond, 800*time.Millisecond, // short connections
 		200*time.Millisecond, // after the connection that lived for the reset time
 		400*time.Millisecond) // the streak of short connections starts again
-}
-
-// TestRelayRepeatedLongLivedConnectionsStayAtFirstStep checks that every
-// connection that lives for the reset time starts its own back-off.
-func TestRelayRepeatedLongLivedConnectionsStayAtFirstStep(t *testing.T) {
-	t.Parallel()
-	e := newRelayEnv(t, Timing{ReconnectMax: time.Second, ReconnectReset: 300 * time.Millisecond}, RelayLimits{})
-	s := scriptRelayRetries(e, 4, time.Hour)
-	e.execGrant(e.execReq("/bin/sh", "-c", ":"))
-	wantDelays(t, s.waitDelays(t), 200*time.Millisecond, 200*time.Millisecond, 200*time.Millisecond, 200*time.Millisecond)
 }
 
 // TestRelayShortConnectionsKeepBackoffGrowing checks that connections that

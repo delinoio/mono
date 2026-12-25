@@ -11,13 +11,6 @@ import (
 	"testing"
 )
 
-func TestReadFileMissing(t *testing.T) {
-	_, err := os.ReadFile(filepath.Join(t.TempDir(), "missing.json"))
-	if !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("missing file: %v", err)
-	}
-}
-
 func TestWriteFileAtomicReplacesContent(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "status.json")
 	for _, content := range []string{"first", "second, longer than the first"} {

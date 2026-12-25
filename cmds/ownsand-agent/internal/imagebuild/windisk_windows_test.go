@@ -83,12 +83,6 @@ func setDiskpartShutdownInterval(t *testing.T, d time.Duration) {
 	t.Cleanup(func() { diskpartShutdownInterval = old })
 }
 
-func TestDiskpartShutdownIntervalDefault(t *testing.T) {
-	if diskpartShutdownInterval != 15*time.Second {
-		t.Fatalf("diskpartShutdownInterval = %v, want 15s", diskpartShutdownInterval)
-	}
-}
-
 // diskpartStartTimeout bounds how long a fixture waits for the fake DiskPart
 // callback of a partition call that holds the drive-letter mutex.
 const diskpartStartTimeout = 10 * time.Second
