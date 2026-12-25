@@ -5,7 +5,7 @@ import { HOSTED_ACTIONS } from "./actions.ts";
 
 test("the API permits every action that the console offers", () => {
   const source = readFileSync("../../oss/gateway/managed.go", "utf8");
-  const permits = source.slice(source.indexOf(") permits("));
+  const permits = source.slice(source.indexOf("func managedAction("));
   const permitted = new Set(
     [...permits.matchAll(/"([a-z_]+(?:\.[a-z_]+)?)"/g)].map(
       (match) => match[1],

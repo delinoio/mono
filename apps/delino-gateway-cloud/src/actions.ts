@@ -2,7 +2,7 @@
 
 /**
  * The management actions that the console offers. The Gateway Cloud API
- * (`externalCaller.permits` in oss/gateway/managed.go) rejects every action
+ * (`managedAction` in oss/gateway/managed.go) rejects every action
  * outside its own list. That list is longer: the console does not offer the
  * configuration, monitoring, audit and service token actions yet. Before you
  * add one, check that its page works with the limits of the hosted API.
