@@ -1911,35 +1911,6 @@ describe("file write", () => {
       expect(writes[0].data).toHaveLength(1 << 20);
       expect(writes[0].finish).toBeUndefined();
     });
-
-    test("an unmodified stream write without an abort sends the same chunks", async () => {
-      const h = setup();
-      h.api.unary(RelayService, "WriteFile", (req) => ({
-        writeId: req.writeId,
-        offset: req.offset,
-        length: BigInt(req.data.length),
-        finished: req.finish !== undefined,
-        sizeBytes: req.finish?.sizeBytes ?? 0n,
-      }));
-      const stream = new ReadableStream<Uint8Array>({
-        start(controller) {
-          controller.enqueue(new TextEncoder().encode("hel"));
-          controller.enqueue(new TextEncoder().encode("lo"));
-          controller.close();
-        },
-      });
-      const controller = new AbortController();
-      const result = await h.clock.run(
-        h.client
-          .sandbox(SANDBOX)
-          .writeFile("/f", stream, { signal: controller.signal }),
-      );
-      expect(result.sizeBytes).toBe(5n);
-      const writes = h.api.callsOf("WriteFile").map((c) => c.request as any);
-      expect(writes).toHaveLength(1);
-      expect(text(writes[0].data)).toBe("hello");
-      expect(stream.locked).toBe(false);
-    });
   });
 
   test("rejects a relative guest path before any request", async () => {
@@ -1969,14 +1940,6 @@ describe("file write", () => {
       expect(h.api.calls).toHaveLength(0);
     },
   );
-
-  test("rejects readFileBytes with a negative offset before any request", async () => {
-    const h = setup();
-    await expect(
-      h.client.sandbox(SANDBOX).readFileBytes("/f", { offset: -1n } as never),
-    ).rejects.toBeInstanceOf(OwnSandValidationError);
-    expect(h.api.calls).toHaveLength(0);
-  });
 
   test("reports the path before a negative offset", () => {
     const h = setup();

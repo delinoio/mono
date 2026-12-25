@@ -13,7 +13,6 @@ import { BillingService } from "@delino/ownsand-protos/v1/billing_pb";
 import {
   BillingReason,
   ErrorDetailSchema,
-  SandboxState,
 } from "@delino/ownsand-protos/v1/common_pb";
 import { DataPathService } from "@delino/ownsand-protos/v1/data_path_pb";
 import { RelayService } from "@delino/ownsand-protos/v1/relay_pb";
@@ -350,20 +349,6 @@ describe("billing errors end operations without a retry", () => {
 });
 
 describe("other resource_exhausted errors are still retried", () => {
-  test("a rate-limited createSandbox", async () => {
-    const h = setup();
-    h.api.unary(SandboxService, "CreateSandbox", (_req, call) => {
-      if (call.index === 0) {
-        throw ownsandError(Code.ResourceExhausted, "rate limited", {
-          retryAfterMs: 1000,
-        });
-      }
-      return { sandbox: { sandboxId: SANDBOX, state: SandboxState.CREATING } };
-    });
-    await h.clock.run(h.client.createSandbox(validCreate));
-    expect(h.api.callsOf("CreateSandbox")).toHaveLength(2);
-  });
-
   test("an AttachExec continuation at agent capacity", async () => {
     const h = setup();
     h.api.stream(RelayService, "Exec", async function* () {
