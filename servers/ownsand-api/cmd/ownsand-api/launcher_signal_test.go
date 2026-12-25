@@ -10,11 +10,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -127,7 +129,9 @@ type launcherProc struct {
 	// lost its parent can no longer be found through pgrep -P, so the
 	// descendants are recorded while the tree is still connected. The teardown
 	// re-verifies each identity before it signals, so an id that the kernel
-	// reused for an unrelated process is never signalled.
+	// reused for an unrelated process is never signalled. An identity enters
+	// the set only after the scan confirmed that the process is a child of a
+	// process that belongs to the fixture (see collectOwnedDescendants).
 	seen map[procIdentity]struct{}
 	// launcher is the identity of the launcher process, read right after it
 	// started, while its pid cannot belong to another process. It is the zero
@@ -182,46 +186,163 @@ type launcherProc struct {
 type procIdentity struct {
 	pid  int
 	pgid int
-	// start is the `ps -o lstart=` text, the process start time.
+	// start is the `ps -o lstart=` text, the process start time. ps shows it
+	// with a resolution of one second on Linux and macOS, so two processes
+	// that got the same pid within one second have the same start text.
 	start string
+	// ticks is the process start time in clock ticks since boot, from
+	// /proc/<pid>/stat. It tells apart two incarnations of one pid within the
+	// same second. It is empty where the fixture cannot read it (every platform
+	// without procfs, for example macOS); the identity is then weak, see
+	// safeToSignal.
+	ticks string
 }
 
-// lookupProcIdentity reads the current identity of pid through ps, which
-// works on Linux and macOS. It returns false without an error when the
-// process does not exist, and an error when the probe itself failed or timed
-// out.
-func lookupProcIdentity(ctx context.Context, pid int) (procIdentity, bool, error) {
+// sameIncarnation reports whether cur, read now for the pid of id, is the
+// process that id recorded. It ignores the process group, so it errs towards
+// "still running" for the exit verification.
+func (id procIdentity) sameIncarnation(cur procIdentity) bool {
+	return cur.pid == id.pid && cur.start == id.start && cur.ticks == id.ticks
+}
+
+// safeToSignal reports whether cur, read now for the pid of id, is certainly
+// the process that id recorded, so that a signal to it stays within the fixture.
+// With a start time in ticks the identity is exact. Without it only the start
+// second tells incarnations apart, which a reused pid can share with the
+// recorded process, so the identity must also agree on the process group.
+func (id procIdentity) safeToSignal(cur procIdentity) bool {
+	if !id.sameIncarnation(cur) {
+		return false
+	}
+	return id.ticks != "" || cur.pgid == id.pgid
+}
+
+// procfsAvailable reports whether /proc/<pid>/stat can be read. It is false on
+// every platform without procfs and in a Linux sandbox without a /proc mount;
+// there a missing /proc/<pid> does not mean that the process is gone.
+var procfsAvailable = sync.OnceValue(func() bool {
+	if runtime.GOOS != "linux" {
+		return false
+	}
+	_, err := os.ReadFile("/proc/self/stat")
+	return err == nil
+})
+
+// parseProcStartTicks returns the start time field of the content of
+// /proc/<pid>/stat. The command name (field 2) is in parentheses and can
+// contain spaces and parentheses, so the fields are counted after the last
+// closing parenthesis. The start time is field 22.
+func parseProcStartTicks(stat []byte) (string, error) {
+	end := bytes.LastIndexByte(stat, ')')
+	if end < 0 {
+		return "", fmt.Errorf("proc stat %q has no command field", stat)
+	}
+	fields := strings.Fields(string(stat[end+1:]))
+	// fields[0] is field 3 (the state), so field 22 is fields[19].
+	const startIndex = 22 - 3
+	if len(fields) <= startIndex {
+		return "", fmt.Errorf("proc stat %q has %d fields after the command, want more than %d", stat, len(fields), startIndex)
+	}
+	if _, err := strconv.ParseUint(fields[startIndex], 10, 64); err != nil {
+		return "", fmt.Errorf("proc stat start time %q: %w", fields[startIndex], err)
+	}
+	return fields[startIndex], nil
+}
+
+// procStartTicks reads the start time of pid in clock ticks. Without procfs it
+// returns "" and no error. A missing process returns an error that wraps
+// fs.ErrNotExist.
+func procStartTicks(pid int) (string, error) {
+	if !procfsAvailable() {
+		return "", nil
+	}
+	data, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
+			return "", fmt.Errorf("process %d is gone: %w", pid, fs.ErrNotExist)
+		}
+		return "", fmt.Errorf("read the start time of pid %d: %w", pid, err)
+	}
+	// A process that exits while /proc/<pid>/stat is read can return no data.
+	if len(bytes.TrimSpace(data)) == 0 {
+		return "", fmt.Errorf("process %d is gone: %w", pid, fs.ErrNotExist)
+	}
+	return parseProcStartTicks(data)
+}
+
+// lookupProcState reads the current identity and the parent pid of pid
+// through ps, which works on Linux and macOS, and on Linux through procfs for
+// the exact start time. It returns false without an error when the process
+// does not exist, and an error when the probe itself failed or timed out, or
+// when the pid changed owner during the lookup.
+func lookupProcState(ctx context.Context, pid int) (procIdentity, int, bool, error) {
+	ticks, err := procStartTicks(pid)
+	if errors.Is(err, fs.ErrNotExist) {
+		return procIdentity{}, 0, false, nil
+	}
+	if err != nil {
+		return procIdentity{}, 0, false, err
+	}
 	var stderr bytes.Buffer
-	out, err := runProbe(ctx, &stderr, "ps", "-o", "pgid=,lstart=", "-p", strconv.Itoa(pid))
+	out, err := runProbe(ctx, &stderr, "ps", "-o", "ppid=,pgid=,lstart=", "-p", strconv.Itoa(pid))
 	if err != nil {
 		var exitErr *exec.ExitError
 		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 && len(bytes.TrimSpace(out)) == 0 && stderr.Len() == 0 {
-			return procIdentity{}, false, nil
+			return procIdentity{}, 0, false, nil
 		}
-		return procIdentity{}, false, fmt.Errorf("ps identity probe for pid %d: %w: %s", pid, err, strings.TrimSpace(stderr.String()))
+		return procIdentity{}, 0, false, fmt.Errorf("ps identity probe for pid %d: %w: %s", pid, err, strings.TrimSpace(stderr.String()))
 	}
 	fields := strings.Fields(string(out))
-	if len(fields) < 2 {
-		return procIdentity{}, false, fmt.Errorf("ps identity probe for pid %d: unexpected output %q", pid, out)
+	if len(fields) < 3 {
+		return procIdentity{}, 0, false, fmt.Errorf("ps identity probe for pid %d: unexpected output %q", pid, out)
 	}
-	pgid, err := strconv.Atoi(fields[0])
+	ppid, err := strconv.Atoi(fields[0])
 	if err != nil {
-		return procIdentity{}, false, fmt.Errorf("ps identity probe for pid %d: pgid %q: %w", pid, fields[0], err)
+		return procIdentity{}, 0, false, fmt.Errorf("ps identity probe for pid %d: ppid %q: %w", pid, fields[0], err)
 	}
-	return procIdentity{pid: pid, pgid: pgid, start: strings.Join(fields[1:], " ")}, true, nil
+	pgid, err := strconv.Atoi(fields[1])
+	if err != nil {
+		return procIdentity{}, 0, false, fmt.Errorf("ps identity probe for pid %d: pgid %q: %w", pid, fields[1], err)
+	}
+	// ps and procfs are two reads. If the start time changed between them, the
+	// pid went to another process in the meantime and ps may have described
+	// either one, so the lookup is uncertain.
+	again, err := procStartTicks(pid)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return procIdentity{}, 0, false, err
+	}
+	if err != nil || again != ticks {
+		return procIdentity{}, 0, false, fmt.Errorf("ps identity probe for pid %d: the process changed during the lookup", pid)
+	}
+	return procIdentity{pid: pid, pgid: pgid, start: strings.Join(fields[2:], " "), ticks: ticks}, ppid, true, nil
 }
 
-// signalTargets decides what the teardown may kill. A recorded descendant is
-// a target only when lookup shows the same pid with the same start time, so a
-// reused pid is skipped. Its process group is a target only when the verified
-// member is still in that group. The launcher is one of the recorded
-// identities, so its group is a target only while the launcher itself, or
-// another recorded member, is verified in it. Whether the output pipes are
-// still being collected says nothing about ownership: Go reaps the launcher
-// before it waits for the pipes, and the kernel can reuse the pid and the
-// group id once the launcher is reaped. A failed lookup leaves the group
-// unselected.
-func signalTargets(recorded []procIdentity, lookup func(pid int) (procIdentity, bool, error)) (pids, pgids []int, errs []error) {
+// lookupProcIdentity is lookupProcState without the parent pid.
+func lookupProcIdentity(ctx context.Context, pid int) (procIdentity, bool, error) {
+	id, _, ok, err := lookupProcState(ctx, pid)
+	return id, ok, err
+}
+
+// killVerified sends SIGKILL, through kill, to the recorded processes and
+// process groups that still belong to the fixture. kill takes a pid, or the
+// negative process group id like syscall.Kill.
+//
+// Each recorded process is looked up immediately before its own signal, and
+// not once for the whole set before the first signal, so the answer cannot be
+// outdated by the signals that come before it (a reused pid) and the lookup
+// that justifies a signal is the last step before it. A process is signalled
+// only when safeToSignal accepts its current identity. A process that is
+// still in its recorded process group takes the group with it, once per group:
+// the verified member shows that the group id still belongs to the fixture. An
+// exited launcher or build leader can leave a descendant in its group that
+// holds the output pipe. A process that is not in its recorded group, which
+// only an exact identity allows, is signalled alone. A failed lookup signals
+// nothing for that process and returns an error; the other processes are still
+// handled. Whether the output pipes are still being collected says nothing
+// about ownership: Go reaps the launcher before it waits for the pipes, and the
+// kernel can reuse the pid and the group id once the launcher is reaped.
+func killVerified(recorded []procIdentity, lookup func(pid int) (procIdentity, bool, error),
+	kill func(target int) error) (errs []error) {
 	groups := map[int]struct{}{}
 	for _, id := range recorded {
 		cur, ok, err := lookup(id.pid)
@@ -229,27 +350,26 @@ func signalTargets(recorded []procIdentity, lookup func(pid int) (procIdentity, 
 			errs = append(errs, err)
 			continue
 		}
-		if !ok || cur.start != id.start {
+		if !ok || !id.safeToSignal(cur) {
 			continue
 		}
-		pids = append(pids, id.pid)
-		if cur.pgid == id.pgid {
-			groups[id.pgid] = struct{}{}
+		if cur.pgid != id.pgid {
+			_ = kill(id.pid)
+			continue
 		}
+		if _, done := groups[id.pgid]; done {
+			continue
+		}
+		groups[id.pgid] = struct{}{}
+		_ = kill(-id.pgid)
 	}
-	for pgid := range groups {
-		pgids = append(pgids, pgid)
-	}
-	return pids, pgids, errs
+	return errs
 }
 
-// descendantPIDs lists every descendant of pid, found recursively through
-// pgrep -P. The launcher runs the build and the server detached, in their own
-// process groups, so a SIGKILL of the launcher group does not reach them; the
-// test finds them through their parents instead. It is best effort: without
-// pgrep, or when a probe times out or ctx ends, it returns what it found so
-// far.
-func descendantPIDs(ctx context.Context, pid int) []int {
+// childPIDs lists the direct children of pid through pgrep -P. It is best
+// effort: without pgrep, or when the probe times out or ctx ends, it returns
+// nothing.
+func childPIDs(ctx context.Context, pid int) []int {
 	if ctx.Err() != nil {
 		return nil
 	}
@@ -264,21 +384,61 @@ func descendantPIDs(ctx context.Context, pid int) []int {
 			continue
 		}
 		pids = append(pids, child)
-		pids = append(pids, descendantPIDs(ctx, child)...)
 	}
 	return pids
 }
 
-// collectDescendants returns the identities of the current descendants of the
-// launcher. It is best effort, see descendantPIDs.
-func (p *launcherProc) collectDescendants(ctx context.Context) []procIdentity {
+// collectOwnedDescendants returns the identities of the descendants of root,
+// found recursively through children (pgrep -P). The launcher runs the build
+// and the server detached, in their own process groups, so a SIGKILL of the
+// launcher group does not reach them; the test finds them through their
+// parents instead. The caller verified root as a process of the fixture.
+//
+// The listing of the children and the identity lookup are two reads, so a pid
+// that the listing returned can belong to another process when the lookup
+// runs. A process enters the result only when its own parent pid, from the
+// same read as its identity, is the pid of the process it was listed under:
+// ownership is traced from the verified root down. A process whose lookup
+// failed or whose parent is another process is left out, because it is not
+// known to belong to the fixture, and so the teardown never signals it. It is
+// best effort: when ctx ends, it returns what it found so far.
+func collectOwnedDescendants(ctx context.Context, root int,
+	children func(ctx context.Context, pid int) []int,
+	lookup func(ctx context.Context, pid int) (procIdentity, int, bool, error)) []procIdentity {
 	var ids []procIdentity
-	for _, pid := range descendantPIDs(ctx, p.cmd.Process.Pid) {
-		if id, ok, err := lookupProcIdentity(ctx, pid); err == nil && ok {
+	var walk func(parent int)
+	walk = func(parent int) {
+		for _, child := range children(ctx, parent) {
+			if ctx.Err() != nil {
+				return
+			}
+			id, ppid, ok, err := lookup(ctx, child)
+			if err != nil || !ok || ppid != parent {
+				continue
+			}
 			ids = append(ids, id)
+			walk(child)
 		}
 	}
+	walk(root)
 	return ids
+}
+
+// collectDescendants returns the identities of the current descendants of the
+// launcher. It first verifies that the pid of the launcher still belongs to the
+// launcher: after the launcher is reaped, the kernel can give its pid to an
+// unrelated process, and the children of that process are not descendants of
+// the fixture. Without a recorded launcher identity nothing is verified, so
+// nothing is collected. It is best effort, see collectOwnedDescendants.
+func (p *launcherProc) collectDescendants(ctx context.Context) []procIdentity {
+	if p.launcher == (procIdentity{}) {
+		return nil
+	}
+	cur, ok, err := lookupProcIdentity(ctx, p.launcher.pid)
+	if err != nil || !ok || !p.launcher.sameIncarnation(cur) {
+		return nil
+	}
+	return collectOwnedDescendants(ctx, p.launcher.pid, childPIDs, lookupProcState)
 }
 
 // recordDescendants adds the identities of the current descendants of the
@@ -556,7 +716,7 @@ func identityAliveWith(ctx context.Context, id procIdentity,
 	if err != nil {
 		return false, err
 	}
-	if !ok || cur.start != id.start {
+	if !ok || !id.sameIncarnation(cur) {
 		return false, nil
 	}
 	return processAliveWith(ctx, probe, id.pid)
@@ -576,15 +736,9 @@ func (p *launcherProc) killTreeOf(recorded []procIdentity) {
 		lookupFn = lookupProcIdentity
 	}
 	lookup := func(pid int) (procIdentity, bool, error) { return lookupFn(ctx, pid) }
-	pids, pgids, errs := signalTargets(recorded, lookup)
+	errs := killVerified(recorded, lookup, func(target int) error { return syscall.Kill(target, syscall.SIGKILL) })
 	for _, err := range errs {
 		p.t.Logf("teardown skipped a process: %v", err)
-	}
-	for _, pid := range pids {
-		_ = syscall.Kill(pid, syscall.SIGKILL)
-	}
-	for _, pgid := range pgids {
-		_ = syscall.Kill(-pgid, syscall.SIGKILL)
 	}
 }
 
