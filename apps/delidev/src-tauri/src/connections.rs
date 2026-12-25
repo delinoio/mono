@@ -233,7 +233,7 @@ impl Connections {
         Self { vault }
     }
 
-    pub fn vault(&self) -> &Vault {
+    pub fn vault(&self) -> &Arc<Vault> {
         &self.vault
     }
 

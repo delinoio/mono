@@ -241,10 +241,7 @@ impl Vault {
 
     fn write(&self, bytes: &[u8]) -> Result<(), VaultError> {
         let temporary = self.path(TEMPORARY_FILE);
-        let mut file = private_file_options().truncate(true).open(&temporary)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        drop(file);
+        write_private_file(&temporary, bytes)?.sync_all()?;
         fs::rename(&temporary, self.path(VAULT_FILE))?;
         self.sync_directory()
     }
@@ -266,7 +263,14 @@ fn private_file_options() -> OpenOptions {
     options
 }
 
-fn create_private_directory(directory: &Path) -> io::Result<()> {
+/// Creates or replaces a file that only the current user can read.
+pub fn write_private_file(path: &Path, bytes: &[u8]) -> io::Result<File> {
+    let mut file = private_file_options().truncate(true).open(path)?;
+    file.write_all(bytes)?;
+    Ok(file)
+}
+
+pub fn create_private_directory(directory: &Path) -> io::Result<()> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]

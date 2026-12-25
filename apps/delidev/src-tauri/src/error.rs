@@ -29,8 +29,61 @@ pub enum ErrorCode {
     SecureStorageUnavailable,
     /// Reading or writing a local file failed.
     StorageFailed,
+    /// The command does not support the service of the connection.
+    WrongService,
+    /// This device has no credential for the connection.
+    CredentialMissing,
+    /// The service rejected the credential (HTTP 401).
+    CredentialExpired,
+    /// The credential does not give this access (HTTP 403).
+    PermissionDenied,
+    /// The service has no such resource, or hides it (HTTP 404).
+    ResourceNotFound,
+    /// The resource does not have the name that the user confirmed.
+    ResourceChanged,
+    /// Too many requests (HTTP 429). `retry_after_ms` can say when to retry.
+    RateLimited,
+    /// The service rejected the content of the request (another HTTP 4xx).
+    RequestRejected,
+    /// The service failed (HTTP 5xx).
+    ServiceFailed,
+    /// No connection to the server.
+    Unreachable,
+    /// The server has no trusted certificate, or it does not use TLS.
+    TlsFailed,
+    /// The server did not finish its response in time.
+    TimedOut,
+    /// The server sent a redirect that would give the credential to another
+    /// server.
+    RedirectRefused,
+    ResponseTooLarge,
+    /// The response does not have the documented format.
+    UnreadableResponse,
     /// A defect in the app.
     Internal,
+}
+
+impl ErrorCode {
+    /// Whether the service or the network caused the failure. The last
+    /// successful data is still useful then.
+    pub const fn is_connection_failure(self) -> bool {
+        matches!(
+            self,
+            Self::CredentialMissing
+                | Self::CredentialExpired
+                | Self::PermissionDenied
+                | Self::ResourceNotFound
+                | Self::RateLimited
+                | Self::RequestRejected
+                | Self::ServiceFailed
+                | Self::Unreachable
+                | Self::TlsFailed
+                | Self::TimedOut
+                | Self::RedirectRefused
+                | Self::ResponseTooLarge
+                | Self::UnreadableResponse
+        )
+    }
 }
 
 /// Arguments that `ErrorCode::InvalidArgument` can name.
@@ -40,6 +93,9 @@ pub enum Field {
     DisplayName,
     Server,
     Credential,
+    /// An ID that names a resource of the service.
+    Resource,
+    Query,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, thiserror::Error)]
@@ -49,6 +105,8 @@ pub struct CommandError {
     pub code: ErrorCode,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub field: Option<Field>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry_after_ms: Option<u64>,
 }
 
 impl CommandError {
@@ -56,13 +114,18 @@ impl CommandError {
         Self {
             code: ErrorCode::InvalidArgument,
             field: Some(field),
+            retry_after_ms: None,
         }
     }
 }
 
 impl From<ErrorCode> for CommandError {
     fn from(code: ErrorCode) -> Self {
-        Self { code, field: None }
+        Self {
+            code,
+            field: None,
+            retry_after_ms: None,
+        }
     }
 }
 

@@ -260,6 +260,18 @@ impl Contents {
     /// The credential of a connection. A credential of this device wins over a
     /// synced one, then the latest one wins.
     pub fn credential(&self, connection_id: Uuid) -> Option<&Credential> {
+        self.credential_record(connection_id)
+            .map(|(_, body)| &body.credential)
+    }
+
+    /// Changes when the credential changes, so that a request that started with
+    /// an older credential can detect it.
+    pub fn credential_revision(&self, connection_id: Uuid) -> Option<(Uuid, u64)> {
+        self.credential_record(connection_id)
+            .map(|(record, _)| (record.id, record.updated_at_ms))
+    }
+
+    fn credential_record(&self, connection_id: Uuid) -> Option<(&Record, &CredentialBody)> {
         self.credentials_of(connection_id)
             .max_by_key(|(record, _)| {
                 (
@@ -268,7 +280,6 @@ impl Contents {
                     record.id,
                 )
             })
-            .map(|(_, body)| &body.credential)
     }
 
     /// Replaces the credential of a connection.

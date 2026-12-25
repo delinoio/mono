@@ -17,6 +17,12 @@ pub enum Operation {
     ConnectionCreate,
     ConnectionUpdate,
     ConnectionDelete,
+    IssueOrganizationsList,
+    IssuesList,
+    IssueRead,
+    IssueLatestEventRead,
+    IssueResolve,
+    IssueIgnore,
 }
 
 /// Writes one event for a finished operation.
