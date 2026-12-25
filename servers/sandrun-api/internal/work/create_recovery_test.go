@@ -168,6 +168,28 @@ func TestFindCreatedSandbox(t *testing.T) {
 	}
 }
 
+// TestFindCreatedSandboxWithoutMaxTTL matches a sandbox without a maximum
+// lifetime to a stored request without one, and to no other lifetime.
+func TestFindCreatedSandboxWithoutMaxTTL(t *testing.T) {
+	t.Parallel()
+	r := &Runner{ID: "runner", OrganizationID: "org", ProfileID: "profile"}
+	req := &ownsandv1.CreateSandboxRequest{IdleTtl: durationpb.New(time.Hour)}
+	for _, tc := range []struct {
+		maxTTL  *durationpb.Duration
+		matches bool
+	}{{nil, true}, {durationpb.New(7 * 24 * time.Hour), false}} {
+		sb := &ownsandv1.Sandbox{SandboxId: "original", DeviceId: "device", IdleTtl: req.GetIdleTtl(), MaxTtl: tc.maxTTL, State: ownsandv1.SandboxState_SANDBOX_STATE_RUNNING,
+			Labels: map[string]string{ownsandclient.LabelRunnerID: r.ID, ownsandclient.LabelOrganizationID: r.OrganizationID, ownsandclient.LabelRunnerProfileID: r.ProfileID}}
+		client := sandboxPageClient{list: func(string) (*ownsandv1.ListSandboxesResponse, error) {
+			return &ownsandv1.ListSandboxesResponse{Sandboxes: []*ownsandv1.Sandbox{sb}}, nil
+		}}
+		got, err := (&Engine{svc: &api.Service{Now: time.Now}}).findCreatedSandbox(t.Context(), client, r, req)
+		if matched := err == nil && got.GetSandboxId() == "original"; matched != tc.matches {
+			t.Errorf("max_ttl %v: sandbox %v, error %v, want a match: %t", tc.maxTTL, got, err, tc.matches)
+		}
+	}
+}
+
 func TestCreateBillingBackoff(t *testing.T) {
 	t.Parallel()
 	now := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)

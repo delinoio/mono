@@ -153,6 +153,10 @@ An empty mask, an unsupported path such as a nested field, or a missing or misma
 - A malformed `OPENAI_CODEX` `webhook_secret` returns `invalid_argument` for `openai_codex_credentials.webhook_secret` during create or update. See the [Codex webhook secret formats](servers-sandrun-api-foundation.md#openai-codex).
 - `OPENAI_CODEX` `api_key` (`AgentCredential` `API_KEY`, field 3 of `OpenAiCodexCredentials`) is an OpenAI API key of the project with the `api.agents.read` permission. The OpenAI `agent.session.action_required` webhook carries only the session ID and the action type, so `sandrun-api` reads the session's environment ID and remote URL with this key; the key stays in SandRun. The field and the enum value are additive changes of `v1`.
 
+### Runner profile lifetimes
+
+`RunnerProfile.max_ttl` and `DevSessionProfile.max_ttl` are absent for a `DEV_SESSION` profile without a maximum lifetime. `CreateRunnerProfile` accepts an absent `max_ttl` for `DEV_SESSION` only. In `UpdateRunnerProfile`, the mask path `max_ttl` with no value removes the maximum lifetime of a `DEV_SESSION` profile and returns `invalid_argument` for the other kinds. A present `max_ttl` of zero is not an absent one and returns `invalid_argument`. See the [runner profile rules](servers-sandrun-api-foundation.md#runner-profiles).
+
 ### Personal API key and dev session messages
 
 - `ApiKey`: `api_key_id`, `name`, `display_prefix`, `state`, `created_at`, `expires_at` (absent when the key does not expire), `last_used_at` and `revoked_at`. `CreateApiKeyResponse` adds the `secret` field once.

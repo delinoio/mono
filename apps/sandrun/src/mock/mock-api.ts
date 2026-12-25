@@ -3482,10 +3482,18 @@ function validateProfile(
     fail(`invalid resources.disk_gib: must be at most ${MAX_DISK_GIB}`);
 
   const idleTtl = durationMilliseconds("idle_ttl", p.idleTtl);
-  const maxTtl = durationMilliseconds("max_ttl", p.maxTtl);
-  if (maxTtl > BigInt(MAX_TTL_MS)) fail("max_ttl must be at most 7 days");
-  if (idleTtl > maxTtl)
-    fail("invalid ttl: invalid idle_ttl: must not be greater than max_ttl");
+  if (p.maxTtl === undefined && p.workloadKind === WorkloadKind.DEV_SESSION) {
+    // The dev sessions of the profile have no maximum lifetime.
+    if (idleTtl > BigInt(MAX_TTL_MS))
+      fail(
+        "invalid ttl: invalid idle_ttl: must be at most 7 days without max_ttl",
+      );
+  } else {
+    const maxTtl = durationMilliseconds("max_ttl", p.maxTtl);
+    if (maxTtl > BigInt(MAX_TTL_MS)) fail("max_ttl must be at most 7 days");
+    if (idleTtl > maxTtl)
+      fail("invalid ttl: invalid idle_ttl: must not be greater than max_ttl");
+  }
 
   const maxQueueWait = durationMilliseconds("max_queue_wait", p.maxQueueWait);
   // Mirrors Rules.Validate: an OPENAI_CODEX profile has a shorter queue wait

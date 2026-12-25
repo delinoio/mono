@@ -18,6 +18,10 @@ import (
 
 // Runner profiles.
 
+// noMaxTTL is the --max-ttl value of a profile without a maximum lifetime, and
+// its text in tables. The API accepts it for DEV_SESSION profiles only.
+const noMaxTTL = "none"
+
 type profileFlags struct {
 	name, kind, integration, workspace, os, image, template stringFlag
 	vcpu                                                    int32Flag
@@ -56,7 +60,11 @@ func addProfileFlags(fs *flag.FlagSet, create bool) *profileFlags {
 	fs.Var(&f.memory, "memory-mib", "memory in MiB")
 	fs.Var(&f.disk, "disk-gib", "disk in GiB")
 	fs.Var(&f.idleTTL, "idle-ttl", "idle TTL, for example 1h")
-	fs.Var(&f.maxTTL, "max-ttl", "maximum TTL, for example 24h or 7d")
+	if create {
+		fs.Var(&f.maxTTL, "max-ttl", "maximum TTL, for example 24h or 7d (required for github-job and agent-session; for dev-session, omit it or pass none for no maximum lifetime)")
+	} else {
+		fs.Var(&f.maxTTL, "max-ttl", "maximum TTL, for example 24h or 7d (none removes the maximum lifetime of a dev-session profile)")
+	}
 	fs.Var(&f.maxQueueWait, "max-queue-wait", "maximum queue wait, for example 30m")
 	fs.Var(&f.priority, "priority", "priority: high, normal or low")
 	fs.Var(&f.warm, "warm-count", "warm runners (0 to 10)")
@@ -129,6 +137,12 @@ func (f *profileFlags) apply(p *sandrunv1.RunnerProfile) ([]string, error) {
 		{&f.maxQueueWait, "max-queue-wait", "max_queue_wait", &p.MaxQueueWait},
 	} {
 		if !d.f.set {
+			continue
+		}
+		if d.f == &f.maxTTL && d.f.v == noMaxTTL {
+			// The masked path without a value clears the maximum lifetime.
+			*d.field = nil
+			paths = append(paths, d.path)
 			continue
 		}
 		v, err := parseDuration(d.name, d.f.v)

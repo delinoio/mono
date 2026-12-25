@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"google.golang.org/protobuf/types/known/durationpb"
 
+	"github.com/delinoio/mono/go/ownsand/validate"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
@@ -48,11 +49,13 @@ type Profile struct {
 	WorkspacePath      string
 	GuestOS            sandrunv1.GuestOs
 	// Exactly one of BaseImage (a guest OS) and TemplateID is set.
-	BaseImage    sandrunv1.GuestOs
-	TemplateID   string
-	Resources    Resources
-	NetworkMode  sandrunv1.NetworkMode
-	IdleTTL      time.Duration
+	BaseImage   sandrunv1.GuestOs
+	TemplateID  string
+	Resources   Resources
+	NetworkMode sandrunv1.NetworkMode
+	IdleTTL     time.Duration
+	// MaxTTL is zero when the sandboxes of the profile have no maximum
+	// lifetime. Only a DEV_SESSION profile can omit it.
 	MaxTTL       time.Duration
 	Priority     sandrunv1.Priority
 	MaxQueueWait time.Duration
@@ -76,7 +79,7 @@ func (p *Profile) Proto() *sandrunv1.RunnerProfile {
 		RunnerProfileId: p.ID, OrganizationId: p.OrganizationID, Name: p.Name, WorkloadKind: p.Kind,
 		AgentIntegrationId: p.AgentIntegrationID, WorkspacePath: p.WorkspacePath, GuestOs: p.GuestOS,
 		Resources:   &sandrunv1.Resources{VcpuCount: p.Resources.VCPUCount, MemoryMib: p.Resources.MemoryMiB, DiskGib: p.Resources.DiskGiB},
-		NetworkMode: p.NetworkMode, IdleTtl: durationpb.New(p.IdleTTL), MaxTtl: durationpb.New(p.MaxTTL), Priority: p.Priority,
+		NetworkMode: p.NetworkMode, IdleTtl: durationpb.New(p.IdleTTL), MaxTtl: p.maxTTLProto(), Priority: p.Priority,
 		MaxQueueWait: durationpb.New(p.MaxQueueWait), WarmCount: p.WarmCount, GithubLabel: p.GitHubLabel(),
 		CreateTime: api.Timestamp(p.CreateTime), UpdateTime: api.Timestamp(p.UpdateTime),
 	}
@@ -86,6 +89,15 @@ func (p *Profile) Proto() *sandrunv1.RunnerProfile {
 		out.Source = &sandrunv1.RunnerProfile_BaseImage{BaseImage: p.BaseImage}
 	}
 	return out
+}
+
+// maxTTLProto is the API and OwnSand form of MaxTTL: nil without a maximum
+// lifetime.
+func (p *Profile) maxTTLProto() *durationpb.Duration {
+	if p.MaxTTL == 0 {
+		return nil
+	}
+	return durationpb.New(p.MaxTTL)
 }
 
 // OwnSandBaseImage returns the OwnSand base image of a base image source.
@@ -181,23 +193,43 @@ func (ps *Profiles) checkGitHubLabelClaim(ctx context.Context, tx pgx.Tx, p *Pro
 	return nil
 }
 
+// noMaxTTLPlaceholder is what max_ttl_ms holds for a profile without a maximum
+// lifetime (no_max_ttl). The previous release reads max_ttl_ms, but not
+// no_max_ttl, and starts sandboxes with this valid lifetime. When it writes
+// another max_ttl_ms, that value is the lifetime of the profile, although
+// no_max_ttl stays true. Remove the placeholder when max_ttl_ms becomes
+// nullable; see migration 00034_dev_session_pause_and_unlimited_ttl.sql.
+const noMaxTTLPlaceholder = validate.MaxTTL
+
+// storedMaxTTL returns the max_ttl_ms and no_max_ttl column values.
+func (p *Profile) storedMaxTTL() (int64, bool) {
+	if p.MaxTTL == 0 {
+		return noMaxTTLPlaceholder.Milliseconds(), true
+	}
+	return p.MaxTTL.Milliseconds(), false
+}
+
 const profileColumns = `runner_profile_id::text, organization_id::text, name, workload_kind, COALESCE(agent_integration_id::text, ''), workspace_path,
 	guest_os, COALESCE(base_image, 0), COALESCE(ownsand_template_id::text, ''), vcpu_count, memory_mib, disk_gib, network_mode,
-	idle_ttl_ms, max_ttl_ms, priority, max_queue_wait_ms, warm_count, create_time, update_time, warm_revision::text`
+	idle_ttl_ms, max_ttl_ms, priority, max_queue_wait_ms, warm_count, create_time, update_time, warm_revision::text, no_max_ttl`
 
 // Scan reads a row of profileColumns.
 func Scan(row pgx.Row) (*Profile, error) {
 	var p Profile
 	var kind, guest, base, network, priority int16
 	var idle, maxTTL, wait int64
+	var noMaxTTL bool
 	if err := row.Scan(&p.ID, &p.OrganizationID, &p.Name, &kind, &p.AgentIntegrationID, &p.WorkspacePath, &guest, &base, &p.TemplateID,
 		&p.Resources.VCPUCount, &p.Resources.MemoryMiB, &p.Resources.DiskGiB, &network, &idle, &maxTTL, &priority, &wait, &p.WarmCount,
-		&p.CreateTime, &p.UpdateTime, &p.WarmRevision); err != nil {
+		&p.CreateTime, &p.UpdateTime, &p.WarmRevision, &noMaxTTL); err != nil {
 		return nil, err
 	}
 	p.Kind, p.GuestOS, p.BaseImage = sandrunv1.WorkloadKind(kind), sandrunv1.GuestOs(guest), sandrunv1.GuestOs(base)
 	p.NetworkMode, p.Priority = sandrunv1.NetworkMode(network), sandrunv1.Priority(priority)
 	p.IdleTTL, p.MaxTTL, p.MaxQueueWait = time.Duration(idle)*time.Millisecond, time.Duration(maxTTL)*time.Millisecond, time.Duration(wait)*time.Millisecond
+	if noMaxTTL && p.MaxTTL == noMaxTTLPlaceholder {
+		p.MaxTTL = 0
+	}
 	return &p, nil
 }
 
@@ -303,9 +335,17 @@ func applyField(p *Profile, in *sandrunv1.RunnerProfile, path string) error {
 		p.IdleTTL, err = durationField("idle_ttl", in.GetIdleTtl())
 	case "max_ttl":
 		if in.GetMaxTtl() == nil {
-			return api.ErrInvalidf("invalid max_ttl: is required")
+			if p.Kind != sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION {
+				return api.ErrInvalidf("invalid max_ttl: is required")
+			}
+			p.MaxTTL = 0
+			return nil
 		}
 		p.MaxTTL, err = durationField("max_ttl", in.GetMaxTtl())
+		if err == nil && p.MaxTTL <= 0 {
+			// Zero is the stored form of an absent max_ttl.
+			return api.ErrInvalidf("invalid max_ttl: must be greater than zero")
+		}
 	case "priority":
 		p.Priority = in.GetPriority()
 	case "max_queue_wait":
@@ -521,13 +561,14 @@ func nullable[T comparable](v T) any {
 // microsecond precision, so the stored values can differ from the times that
 // the caller set.
 func insert(ctx context.Context, tx pgx.Tx, p *Profile) error {
+	maxTTL, noMaxTTL := p.storedMaxTTL()
 	err := tx.QueryRow(ctx, `INSERT INTO runner_profiles (runner_profile_id, organization_id, name, workload_kind, agent_integration_id, workspace_path, guest_os,
-		base_image, ownsand_template_id, vcpu_count, memory_mib, disk_gib, network_mode, idle_ttl_ms, max_ttl_ms, priority, max_queue_wait_ms, warm_count, create_time, update_time)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+		base_image, ownsand_template_id, vcpu_count, memory_mib, disk_gib, network_mode, idle_ttl_ms, max_ttl_ms, priority, max_queue_wait_ms, warm_count, create_time, update_time, no_max_ttl)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
 		RETURNING create_time, update_time`,
 		p.ID, p.OrganizationID, p.Name, int16(p.Kind), nullable(p.AgentIntegrationID), p.WorkspacePath, int16(p.GuestOS),
 		nullable(int16(p.BaseImage)), nullable(p.TemplateID), p.Resources.VCPUCount, p.Resources.MemoryMiB, p.Resources.DiskGiB, int16(p.NetworkMode),
-		p.IdleTTL.Milliseconds(), p.MaxTTL.Milliseconds(), int16(p.Priority), p.MaxQueueWait.Milliseconds(), p.WarmCount, p.CreateTime, p.UpdateTime).Scan(&p.CreateTime, &p.UpdateTime)
+		p.IdleTTL.Milliseconds(), maxTTL, int16(p.Priority), p.MaxQueueWait.Milliseconds(), p.WarmCount, p.CreateTime, p.UpdateTime, noMaxTTL).Scan(&p.CreateTime, &p.UpdateTime)
 	if db.IsUniqueViolation(err) {
 		return api.ErrAlreadyExists("a runner profile with this name exists")
 	}
@@ -703,15 +744,16 @@ func (ps *Profiles) applyUpdate(ctx context.Context, c api.Caller, id string, in
 		if !sameRow(current, &snapshot) {
 			return errProfileChanged
 		}
+		maxTTL, noMaxTTL := p.storedMaxTTL()
 		err = tx.QueryRow(ctx, `UPDATE runner_profiles SET name = $3, workspace_path = $4, guest_os = $5, base_image = $6, ownsand_template_id = $7,
 			vcpu_count = $8, memory_mib = $9, disk_gib = $10, network_mode = $11, idle_ttl_ms = $12, max_ttl_ms = $13, priority = $14,
-			max_queue_wait_ms = $15, warm_count = $16, update_time = $17, warm_revision = gen_random_uuid(),
+			max_queue_wait_ms = $15, warm_count = $16, update_time = $17, no_max_ttl = $18, warm_revision = gen_random_uuid(),
 			warm_retry_link_revision = NULL, warm_failures = 0, warm_create_rejections = 0, warm_retry_after = NULL
 			WHERE organization_id = $1 AND runner_profile_id = $2
 			RETURNING update_time`,
 			c.OrganizationID, id, p.Name, p.WorkspacePath, int16(p.GuestOS), nullable(int16(p.BaseImage)), nullable(p.TemplateID),
-			p.Resources.VCPUCount, p.Resources.MemoryMiB, p.Resources.DiskGiB, int16(p.NetworkMode), p.IdleTTL.Milliseconds(), p.MaxTTL.Milliseconds(),
-			int16(p.Priority), p.MaxQueueWait.Milliseconds(), p.WarmCount, p.UpdateTime).Scan(&p.UpdateTime)
+			p.Resources.VCPUCount, p.Resources.MemoryMiB, p.Resources.DiskGiB, int16(p.NetworkMode), p.IdleTTL.Milliseconds(), maxTTL,
+			int16(p.Priority), p.MaxQueueWait.Milliseconds(), p.WarmCount, p.UpdateTime, noMaxTTL).Scan(&p.UpdateTime)
 		if db.IsUniqueViolation(err) {
 			return api.ErrAlreadyExists("a runner profile with this name exists")
 		}

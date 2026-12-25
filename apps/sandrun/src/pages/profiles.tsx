@@ -326,6 +326,10 @@ export function ProfilesPage() {
                             t("profiles.item.maxQueueWait", {
                               duration: formatDuration(p.maxQueueWait, i18n),
                             }),
+                            ...(p.workloadKind === WorkloadKind.DEV_SESSION &&
+                            p.maxTtl === undefined
+                              ? [t("profiles.item.noMaxTtl")]
+                              : []),
                           ].join(" · ")}
                         </span>
                         {p.guestOs === GuestOs.WINDOWS ? (
@@ -788,11 +792,18 @@ function ProfileDialog({
             step="any"
             defaultValue={String(initial[field] ?? "")}
             onChange={(event) => {
-              const next = parseProfileDurationFieldDraft(
-                event.currentTarget.value,
-                unitMs,
-                initial[field],
-              );
+              // The browser reports text that is no number as an empty value.
+              // Keep it apart from a cleared field, which has a meaning for the
+              // maximum TTL of a dev session profile.
+              const { validity, value } = event.currentTarget;
+              const next =
+                value === "" && validity.badInput
+                  ? Number.NaN
+                  : parseProfileDurationFieldDraft(
+                      value,
+                      unitMs,
+                      initial[field],
+                    );
               set(field, next);
               // The idle-versus-maximum comparison error belongs to the idle
               // field, so correcting the other field must clear it too.
@@ -800,6 +811,12 @@ function ProfileDialog({
                 clearedTtlComparisonError(e, { ...values, [field]: next }),
               );
             }}
+            description={
+              field === "maxTtlHours" &&
+              values.workloadKind === WorkloadKind.DEV_SESSION
+                ? t("profiles.dialog.maxTtlDevSessionDescription")
+                : undefined
+            }
             error={errorText[field]}
           />
         ))}

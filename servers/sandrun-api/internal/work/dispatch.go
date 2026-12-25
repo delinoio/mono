@@ -753,11 +753,15 @@ func sandboxRequest(p *profile.Profile, r *Runner) *ownsandv1.CreateSandboxReque
 		Source:         &ownsandv1.SandboxSource{},
 		Resources:      &ownsandv1.Resources{VcpuCount: p.Resources.VCPUCount, MemoryMib: p.Resources.MemoryMiB, DiskGib: p.Resources.DiskGiB},
 		IdleTtl:        durationpb.New(p.IdleTTL),
-		MaxTtl:         durationpb.New(p.MaxTTL),
 		Network:        &ownsandv1.Network{Mode: ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND},
 		Labels: map[string]string{
 			ownsandclient.LabelOrganizationID: r.OrganizationID, ownsandclient.LabelRunnerID: r.ID, ownsandclient.LabelRunnerProfileID: p.ID,
 		},
+	}
+	if p.MaxTTL > 0 {
+		// Without max_ttl, OwnSand creates a sandbox without a maximum
+		// lifetime (DEV_SESSION profiles only).
+		req.MaxTtl = durationpb.New(p.MaxTTL)
 	}
 	if p.TemplateID != "" {
 		req.Source.Source = &ownsandv1.SandboxSource_TemplateId{TemplateId: p.TemplateID}
