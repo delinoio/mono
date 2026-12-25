@@ -244,6 +244,7 @@ func TestFCMFailures(t *testing.T) {
 		{fcmError(403, "PERMISSION_DENIED", "SENDER_ID_MISMATCH"), ClassRejected, "SENDER_ID_MISMATCH", 0},
 		{fcmError(429, "RESOURCE_EXHAUSTED", "QUOTA_EXCEEDED"), ClassTemporary, "QUOTA_EXCEEDED", time.Minute},
 		{retry(fcmError(429, "RESOURCE_EXHAUSTED", "QUOTA_EXCEEDED"), "30"), ClassTemporary, "QUOTA_EXCEEDED", 30 * time.Second},
+		{retry(fcmError(429, "RESOURCE_EXHAUSTED", "QUOTA_EXCEEDED"), "0"), ClassTemporary, "QUOTA_EXCEEDED", 10 * time.Second},
 		{fcmError(503, "UNAVAILABLE", "UNAVAILABLE"), ClassTemporary, "UNAVAILABLE", 10 * time.Second},
 		{retry(fcmError(503, "UNAVAILABLE", "UNAVAILABLE"), "1"), ClassTemporary, "UNAVAILABLE", 10 * time.Second},
 		{retry(fcmError(503, "UNAVAILABLE", "UNAVAILABLE"), now.Add(time.Minute).UTC().Format(http.TimeFormat)), ClassTemporary, "UNAVAILABLE", time.Minute},

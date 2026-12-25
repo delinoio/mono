@@ -169,7 +169,7 @@ func (f *FCM) failure(res *http.Response) *Error {
 		// A 404 response without this code can mean a wrong project.
 		e.Class = ClassInvalidToken
 	case res.StatusCode == http.StatusTooManyRequests:
-		e.Class, e.After = ClassTemporary, retryAfter(res.Header, f.now(), fcmQuotaRetry)
+		e.Class, e.After = ClassTemporary, max(fcmRetry, retryAfter(res.Header, f.now(), fcmQuotaRetry))
 	case res.StatusCode >= http.StatusInternalServerError:
 		e.Class, e.After = ClassTemporary, max(fcmRetry, retryAfter(res.Header, f.now(), fcmRetry))
 	}
