@@ -329,12 +329,21 @@ func TestRunners(t *testing.T) {
 	if err := c.DeleteRunner(ctx, 1, "acme", jit.Runner.ID); !errors.Is(err, githubapi.ErrRunnerRefused) {
 		t.Fatalf("busy delete: %v", err)
 	}
+	if runner, err := c.GetRunner(ctx, 1, "acme", jit.Runner.ID); err != nil || runner == nil || !runner.Busy {
+		t.Fatalf("busy runner read: runner = %v, error = %v, want busy", runner, err)
+	}
 	f.SetBusy("sandrun-r1", false)
+	if runner, err := c.GetRunner(ctx, 1, "acme", jit.Runner.ID); err != nil || runner == nil || runner.Busy {
+		t.Fatalf("idle runner read: runner = %v, error = %v, want not busy", runner, err)
+	}
 	if err := c.DeleteRunner(ctx, 1, "acme", jit.Runner.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.DeleteRunner(ctx, 1, "acme", jit.Runner.ID); !errors.Is(err, githubapi.ErrRunnerNotFound) {
 		t.Fatalf("delete of a removed runner: got %v, want ErrRunnerNotFound", err)
+	}
+	if runner, err := c.GetRunner(ctx, 1, "acme", jit.Runner.ID); err != nil || runner != nil {
+		t.Fatalf("read of a removed runner: runner = %v, error = %v, want both nil", runner, err)
 	}
 	if strings.Contains(logs.String(), jit.EncodedJITConfig) || strings.Contains(logs.String(), "ghs_") {
 		t.Fatal("logs contain a secret")

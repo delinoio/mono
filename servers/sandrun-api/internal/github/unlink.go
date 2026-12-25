@@ -130,10 +130,12 @@ func (l *Layer) pendingDeletingRegistrations(ctx context.Context, q db.Querier, 
 
 // settleDeletingRegistration removes the pending registration of a DELETING
 // runner and commits its removal marker on conn. A GitHub refusal means the
-// runner took a job: the runner keeps its deletion and unlink continues. Any
-// other GitHub failure returns unavailable so the link and the retry stay.
+// runner took a job: the runner keeps its deletion and unlink continues. This
+// path does not confirm the refusal with the busy flag of the runner, because
+// the contract keeps the behavior for runners already in DELETING unchanged.
+// Any other GitHub failure returns unavailable so the link and the retry stay.
 func (l *Layer) settleDeletingRegistration(ctx context.Context, conn *pgx.Conn, inst *Installation, runnerID string, githubRunnerID int64) error {
-	_, _, err := l.commitUnlinkRemoval(ctx, conn, inst, runnerID, func(tx pgx.Tx) (*registration, error) {
+	_, _, err := l.commitUnlinkRemoval(ctx, conn, inst, runnerID, false, func(tx pgx.Tx) (*registration, error) {
 		var current registration
 		err := tx.QueryRow(ctx, `
 			SELECT g.github_installation_id, g.github_runner_id, g.registration_removed
@@ -160,14 +162,16 @@ func (l *Layer) settleDeletingRegistration(ctx context.Context, conn *pgx.Conn, 
 // commitUnlinkRemoval removes one registration in one transaction on conn.
 // lock locks the runner and returns its registration, or nil when there is
 // nothing to remove. It reports whether GitHub refused the removal and whether
-// a removal marker committed.
+// a removal marker committed. With confirmBusy, a refusal counts only when the
+// busy flag of the runner confirms it took a job; any other 422 fails the
+// removal with unavailable, like any other GitHub failure.
 //
 // lock and the GitHub DELETE run under ctx, so a refused or unconfirmed DELETE
 // keeps the caller's cancellation and records no marker. After GitHub accepted
 // the DELETE, the marker write and the COMMIT ignore the end of ctx and run
 // under registrationMarkerTimeout: the registration is gone, so a lost marker
 // would keep the runner counted as capacity until another unlink.
-func (l *Layer) commitUnlinkRemoval(ctx context.Context, conn *pgx.Conn, inst *Installation, runnerID string, lock func(pgx.Tx) (*registration, error)) (refused, committed bool, err error) {
+func (l *Layer) commitUnlinkRemoval(ctx context.Context, conn *pgx.Conn, inst *Installation, runnerID string, confirmBusy bool, lock func(pgx.Tx) (*registration, error)) (refused, committed bool, err error) {
 	endCtx, cancel := ctx, context.CancelFunc(func() {})
 	defer func() { cancel() }()
 	confirmed := false
@@ -176,7 +180,7 @@ func (l *Layer) commitUnlinkRemoval(ctx context.Context, conn *pgx.Conn, inst *I
 		if err != nil || reg == nil || reg.removed {
 			return err
 		}
-		refused, err = l.deleteRegistration(ctx, inst, runnerID, reg, registrationRemovalTimeout)
+		refused, err = l.deleteRegistration(ctx, inst, runnerID, reg, registrationRemovalTimeout, confirmBusy)
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -215,7 +219,7 @@ type unlinkStep struct {
 // even if the second commit fails. The second moves the runner to DELETING.
 func (l *Layer) retireUnlinkRunner(ctx context.Context, conn *pgx.Conn, inst *Installation, runnerID string, expected *registration) (out unlinkStep, err error) {
 	found := false
-	out.refused, out.released, err = l.commitUnlinkRemoval(ctx, conn, inst, runnerID, func(tx pgx.Tx) (*registration, error) {
+	out.refused, out.released, err = l.commitUnlinkRemoval(ctx, conn, inst, runnerID, true, func(tx pgx.Tx) (*registration, error) {
 		current, ok, err := lockUnlinkRunner(ctx, tx, inst, runnerID, expected)
 		if err != nil || !ok {
 			return nil, err
