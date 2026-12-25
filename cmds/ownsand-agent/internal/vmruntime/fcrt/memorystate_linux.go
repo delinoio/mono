@@ -226,7 +226,7 @@ func (r *Runtime) RestoreFromMemoryState(ctx context.Context, spec vmruntime.Spe
 	}
 	// The process of the pause has a confirmed exit. A process of an earlier
 	// agent on the same disk would corrupt it.
-	procs, err := r.ownedProcesses(spec.SandboxID)
+	procs, err := r.ownedProcesses(spec.SandboxID, true)
 	if err != nil {
 		for _, p := range procs {
 			p.handle.close()
