@@ -19,6 +19,7 @@
   "labels.endReason.organizationDeleted": "組織の削除",
   "labels.endReason.createFailed": "作成に失敗",
   "labels.endReason.lostOnDevice": "デバイス上で消失",
+  "labels.endReason.restoreFailed": "復元に失敗",
   "labels.deviceState.unspecified": "不明",
   "labels.deviceState.online": "オンライン",
   "labels.deviceState.offline": "オフライン",

@@ -420,6 +420,10 @@ const (
 	// The VM or its record no longer exists on the device, for example after a
 	// host reboot.
 	SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE SandboxEndReason = 7
+	// The device could not restore the saved memory state of the paused sandbox.
+	// The sandbox did not boot cold, because its processes would be lost without
+	// notice.
+	SandboxEndReason_SANDBOX_END_REASON_RESTORE_FAILED SandboxEndReason = 8
 )
 
 // Enum value maps for SandboxEndReason.
@@ -433,6 +437,7 @@ var (
 		5: "SANDBOX_END_REASON_ORGANIZATION_DELETED",
 		6: "SANDBOX_END_REASON_CREATE_FAILED",
 		7: "SANDBOX_END_REASON_LOST_ON_DEVICE",
+		8: "SANDBOX_END_REASON_RESTORE_FAILED",
 	}
 	SandboxEndReason_value = map[string]int32{
 		"SANDBOX_END_REASON_UNSPECIFIED":          0,
@@ -443,6 +448,7 @@ var (
 		"SANDBOX_END_REASON_ORGANIZATION_DELETED": 5,
 		"SANDBOX_END_REASON_CREATE_FAILED":        6,
 		"SANDBOX_END_REASON_LOST_ON_DEVICE":       7,
+		"SANDBOX_END_REASON_RESTORE_FAILED":       8,
 	}
 )
 
@@ -1971,7 +1977,7 @@ const file_delino_ownsand_v1_common_proto_rawDesc = "" +
 	"\x16SANDBOX_STATE_DELETING\x10\x04\x12\x19\n" +
 	"\x15SANDBOX_STATE_DELETED\x10\x05\x12\x18\n" +
 	"\x14SANDBOX_STATE_FAILED\x10\x06\x12\x1d\n" +
-	"\x19SANDBOX_STATE_UNREACHABLE\x10\a*\xd2\x02\n" +
+	"\x19SANDBOX_STATE_UNREACHABLE\x10\a*\xf9\x02\n" +
 	"\x10SandboxEndReason\x12\"\n" +
 	"\x1eSANDBOX_END_REASON_UNSPECIFIED\x10\x00\x12(\n" +
 	"$SANDBOX_END_REASON_DELETED_BY_CALLER\x10\x01\x12'\n" +
@@ -1980,7 +1986,8 @@ const file_delino_ownsand_v1_common_proto_rawDesc = "" +
 	"!SANDBOX_END_REASON_DEVICE_REMOVED\x10\x04\x12+\n" +
 	"'SANDBOX_END_REASON_ORGANIZATION_DELETED\x10\x05\x12$\n" +
 	" SANDBOX_END_REASON_CREATE_FAILED\x10\x06\x12%\n" +
-	"!SANDBOX_END_REASON_LOST_ON_DEVICE\x10\a*\xaf\x01\n" +
+	"!SANDBOX_END_REASON_LOST_ON_DEVICE\x10\a\x12%\n" +
+	"!SANDBOX_END_REASON_RESTORE_FAILED\x10\b*\xaf\x01\n" +
 	"\x12SandboxRestorePath\x12$\n" +
 	" SANDBOX_RESTORE_PATH_UNSPECIFIED\x10\x00\x12#\n" +
 	"\x1fSANDBOX_RESTORE_PATH_BASE_IMAGE\x10\x01\x12'\n" +

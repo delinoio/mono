@@ -198,6 +198,12 @@ message SandboxStateEntry {
   google.protobuf.Timestamp idle_deadline = 4;
   SandboxRevision revision = 5;
   SandboxRestorePath restore_path = 6;
+  // True for a PAUSED sandbox whose VM is stopped and whose memory state is
+  // saved on the device disk. Such a sandbox holds no vCPU or memory, and it
+  // survives an agent restart. A PAUSED entry without it keeps its VM in
+  // memory. Only an agent that reports a passing `memory-state-pause`
+  // hypervisor check sets it for a new pause.
+  bool memory_state_saved = 7;
 }
 
 // A snapshot that the device holds locally.

@@ -19,6 +19,7 @@
   "labels.endReason.organizationDeleted": "组织已删除",
   "labels.endReason.createFailed": "创建失败",
   "labels.endReason.lostOnDevice": "在设备上丢失",
+  "labels.endReason.restoreFailed": "恢复失败",
   "labels.deviceState.unspecified": "未知",
   "labels.deviceState.online": "在线",
   "labels.deviceState.offline": "离线",

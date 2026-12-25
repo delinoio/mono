@@ -1330,12 +1330,18 @@ type SandboxStateEntry struct {
 	SandboxId string                 `protobuf:"bytes,1,opt,name=sandbox_id,json=sandboxId,proto3" json:"sandbox_id,omitempty"`
 	State     SandboxState           `protobuf:"varint,2,opt,name=state,proto3,enum=delino.ownsand.v1.SandboxState" json:"state,omitempty"`
 	// Set for DELETED and FAILED.
-	EndReason     SandboxEndReason       `protobuf:"varint,3,opt,name=end_reason,json=endReason,proto3,enum=delino.ownsand.v1.SandboxEndReason" json:"end_reason,omitempty"`
-	IdleDeadline  *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=idle_deadline,json=idleDeadline,proto3" json:"idle_deadline,omitempty"`
-	Revision      *SandboxRevision       `protobuf:"bytes,5,opt,name=revision,proto3" json:"revision,omitempty"`
-	RestorePath   SandboxRestorePath     `protobuf:"varint,6,opt,name=restore_path,json=restorePath,proto3,enum=delino.ownsand.v1.SandboxRestorePath" json:"restore_path,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	EndReason    SandboxEndReason       `protobuf:"varint,3,opt,name=end_reason,json=endReason,proto3,enum=delino.ownsand.v1.SandboxEndReason" json:"end_reason,omitempty"`
+	IdleDeadline *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=idle_deadline,json=idleDeadline,proto3" json:"idle_deadline,omitempty"`
+	Revision     *SandboxRevision       `protobuf:"bytes,5,opt,name=revision,proto3" json:"revision,omitempty"`
+	RestorePath  SandboxRestorePath     `protobuf:"varint,6,opt,name=restore_path,json=restorePath,proto3,enum=delino.ownsand.v1.SandboxRestorePath" json:"restore_path,omitempty"`
+	// True for a PAUSED sandbox whose VM is stopped and whose memory state is
+	// saved on the device disk. Such a sandbox holds no vCPU or memory, and it
+	// survives an agent restart. A PAUSED entry without it keeps its VM in
+	// memory. Only an agent that reports a passing `memory-state-pause`
+	// hypervisor check sets it for a new pause.
+	MemoryStateSaved bool `protobuf:"varint,7,opt,name=memory_state_saved,json=memoryStateSaved,proto3" json:"memory_state_saved,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *SandboxStateEntry) Reset() {
@@ -1408,6 +1414,13 @@ func (x *SandboxStateEntry) GetRestorePath() SandboxRestorePath {
 		return x.RestorePath
 	}
 	return SandboxRestorePath_SANDBOX_RESTORE_PATH_UNSPECIFIED
+}
+
+func (x *SandboxStateEntry) GetMemoryStateSaved() bool {
+	if x != nil {
+		return x.MemoryStateSaved
+	}
+	return false
 }
 
 // A snapshot that the device holds locally.
@@ -4385,7 +4398,7 @@ const file_delino_ownsand_v1_agent_proto_rawDesc = "" +
 	"\ragent_version\x18\x03 \x01(\tR\fagentVersion\x12I\n" +
 	"\fcapabilities\x18\x04 \x01(\v2%.delino.ownsand.v1.DeviceCapabilitiesR\fcapabilities\x124\n" +
 	"\x16resume_fence_supported\x18\x05 \x01(\bR\x14resumeFenceSupported\x122\n" +
-	"\x15pause_fence_supported\x18\x06 \x01(\bR\x13pauseFenceSupported\"\xf8\x02\n" +
+	"\x15pause_fence_supported\x18\x06 \x01(\bR\x13pauseFenceSupported\"\xa6\x03\n" +
 	"\x11SandboxStateEntry\x12\x1d\n" +
 	"\n" +
 	"sandbox_id\x18\x01 \x01(\tR\tsandboxId\x125\n" +
@@ -4394,7 +4407,8 @@ const file_delino_ownsand_v1_agent_proto_rawDesc = "" +
 	"end_reason\x18\x03 \x01(\x0e2#.delino.ownsand.v1.SandboxEndReasonR\tendReason\x12?\n" +
 	"\ridle_deadline\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\fidleDeadline\x12>\n" +
 	"\brevision\x18\x05 \x01(\v2\".delino.ownsand.v1.SandboxRevisionR\brevision\x12H\n" +
-	"\frestore_path\x18\x06 \x01(\x0e2%.delino.ownsand.v1.SandboxRestorePathR\vrestorePath\"\xca\x03\n" +
+	"\frestore_path\x18\x06 \x01(\x0e2%.delino.ownsand.v1.SandboxRestorePathR\vrestorePath\x12,\n" +
+	"\x12memory_state_saved\x18\a \x01(\bR\x10memoryStateSaved\"\xca\x03\n" +
 	"\x12SnapshotStateEntry\x12\x1f\n" +
 	"\vsnapshot_id\x18\x01 \x01(\tR\n" +
 	"snapshotId\x12*\n" +
