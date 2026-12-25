@@ -21,6 +21,7 @@ type Managed struct {
 }
 
 // OpenManaged uses a separate state row from the standalone installation.
+// approved receives the complete base URL of a provider, including its path.
 // The caller must keep the key and provider approval policy stable across replicas.
 func OpenManaged(ctx context.Context, databaseURL string, key []byte, approved func(string) bool) (*Managed, error) {
 	if approved == nil {

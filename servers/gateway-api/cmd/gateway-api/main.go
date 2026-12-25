@@ -14,12 +14,14 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path"
 	"strings"
 	"syscall"
 	"time"
 	"unicode"
 
 	"github.com/delinoio/mono/oss/gateway"
+	"github.com/delinoio/mono/oss/gateway/catalog"
 	"github.com/delinoio/mono/oss/gateway/monitor"
 	"github.com/delinoio/mono/servers/internal/listenaddr"
 	"github.com/delinoio/mono/servers/internal/logtojwt"
@@ -54,6 +56,26 @@ func canonicalOrigin(value string) bool {
 	return ok && origin == value
 }
 
+// approves reports whether a provider base URL belongs to an approved origin.
+// A base URL can have a path, because vendors serve several APIs from one host.
+// The origin must match exactly as written. This rejects user information, an
+// explicit port that the list does not name and any other spelling of a host.
+func (c config) approves(baseURL string) bool {
+	u, err := url.Parse(baseURL)
+	if err != nil || u.Scheme != "https" || u.Opaque != "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawPath != "" {
+		return false
+	}
+	origin := "https://" + u.Host
+	if rest, ok := strings.CutPrefix(baseURL, origin); !ok || rest != u.Path || strings.ContainsAny(rest, "\\") {
+		return false
+	}
+	// A dot segment could leave the documented path of the vendor.
+	if p := strings.TrimSuffix(u.Path, "/"); p != "" && path.Clean(p) != p {
+		return false
+	}
+	return c.providers[origin]
+}
+
 func load(get func(string) string, dev bool) (config, error) {
 	c := config{addr: get("ADDR"), database: get("DATABASE_URL"), issuer: get("LOGTO_ISSUER"), providers: map[string]bool{}}
 	if dev {
@@ -73,7 +95,7 @@ func load(get func(string) string, dev bool) (config, error) {
 	}
 	origins := get("PROVIDER_ORIGINS")
 	if origins == "" {
-		origins = "https://api.openai.com"
+		origins = strings.Join(catalog.Origins(), ",")
 	}
 	for origin := range strings.SplitSeq(origins, ",") {
 		origin = strings.TrimSpace(origin)
@@ -141,7 +163,7 @@ func run(ctx context.Context, c config) error {
 		defer cancel()
 		_ = shutdown(ctx)
 	}()
-	engine, err := gateway.OpenManaged(ctx, c.database, c.key, func(origin string) bool { return c.providers[origin] })
+	engine, err := gateway.OpenManaged(ctx, c.database, c.key, c.approves)
 	if err != nil {
 		return errors.New("database")
 	}
