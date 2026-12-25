@@ -95,6 +95,17 @@ pub fn run() {
             commands::grafana::grafana_dashboards_list,
             commands::grafana::grafana_dashboard_read,
             commands::grafana::grafana_silence_create,
+            commands::cloudflare::cloudflare_accounts_list,
+            commands::cloudflare::cloudflare_zones_list,
+            commands::cloudflare::cloudflare_pages_projects_list,
+            commands::cloudflare::cloudflare_pages_deployments_list,
+            commands::cloudflare::cloudflare_workers_list,
+            commands::cloudflare::cloudflare_worker_deployments_list,
+            commands::cloudflare::cloudflare_dns_records_list,
+            commands::cloudflare::cloudflare_dns_record_create,
+            commands::cloudflare::cloudflare_dns_record_update,
+            commands::cloudflare::cloudflare_dns_record_delete,
+            commands::cloudflare::cloudflare_cache_purge,
         ])
         .build(tauri::generate_context!())
         .expect("error while building the delidev app");

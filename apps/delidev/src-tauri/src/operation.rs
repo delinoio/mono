@@ -27,6 +27,17 @@ pub enum Operation {
     GrafanaDashboardsList,
     GrafanaDashboardRead,
     GrafanaSilenceCreate,
+    CloudflareAccountsList,
+    CloudflareZonesList,
+    CloudflarePagesProjectsList,
+    CloudflarePagesDeploymentsList,
+    CloudflareWorkersList,
+    CloudflareWorkerDeploymentsList,
+    CloudflareDnsRecordsList,
+    CloudflareDnsRecordCreate,
+    CloudflareDnsRecordUpdate,
+    CloudflareDnsRecordDelete,
+    CloudflareCachePurge,
 }
 
 /// Writes one event for a finished operation.

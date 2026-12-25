@@ -3,6 +3,7 @@
 //! Tauri commands of the service connections feature. The service connections
 //! contract documents their names, arguments, results and errors.
 
+pub mod cloudflare;
 pub mod grafana;
 
 use serde_json::json;

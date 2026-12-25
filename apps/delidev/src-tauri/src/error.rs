@@ -99,6 +99,8 @@ pub enum Field {
     Matchers,
     Duration,
     Comment,
+    Record,
+    Urls,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, thiserror::Error)]

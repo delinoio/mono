@@ -26,6 +26,7 @@ use crate::{
 pub struct Endpoints {
     pub sentry_us: Endpoint,
     pub sentry_eu: Endpoint,
+    pub cloudflare: Endpoint,
 }
 
 impl Default for Endpoints {
@@ -35,6 +36,7 @@ impl Default for Endpoints {
             // EU. <https://docs.sentry.io/organization/data-storage-location/>
             sentry_us: Endpoint::https("https://us.sentry.io/"),
             sentry_eu: Endpoint::https("https://de.sentry.io/"),
+            cloudflare: Endpoint::https("https://api.cloudflare.com/client/v4/"),
         }
     }
 }
@@ -194,6 +196,7 @@ impl Core {
                 Region::Us => self.endpoints.sentry_us.clone(),
                 Region::Eu => self.endpoints.sentry_eu.clone(),
             },
+            (ServiceId::Cloudflare, _) => self.endpoints.cloudflare.clone(),
             (
                 _,
                 Some(Server::Url {
@@ -398,7 +401,8 @@ pub mod testing {
                 HttpClient::new(limits),
                 Endpoints {
                     sentry_us: endpoint.clone(),
-                    sentry_eu: endpoint,
+                    sentry_eu: endpoint.clone(),
+                    cloudflare: endpoint,
                 },
             );
             let server = match service_id.server_requirement() {
