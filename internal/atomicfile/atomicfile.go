@@ -72,7 +72,7 @@ func (o *tempOwner) sameStage(other *tempOwner, staged os.FileInfo) bool {
 	if o.base == other.base && o.dir != nil && other.dir != nil && os.SameFile(o.dir, other.dir) {
 		return true
 	}
-	return staged != nil && o.file != nil && os.SameFile(o.file, staged)
+	return staged != nil && o.file != nil && os.SameFile(o.file, staged) && o.holds(staged)
 }
 
 // acquireTempPath claims tempPath for the caller and returns the claim. It
@@ -110,16 +110,43 @@ func (o *tempOwner) release() {
 	tempOwnersMu.Unlock()
 }
 
-// recordFile stores the identity of the open staging file, so that a later
-// contender that reaches the file by another path is recognized.
-func (o *tempOwner) recordFile(f *os.File) {
+// holds reports whether the staging entry of o still is the file with identity
+// info. The identity that o recorded goes stale when the staging file is
+// removed while o is still registered (a failed write removes it before it
+// releases the claim, and a Replace hook can move or remove it): the file
+// system can then give the same identity to an unrelated new file, and a
+// contender that opened that file must not fail with ErrTempPathBusy. A claim
+// whose staging name no longer reaches the recorded file protects nothing, so
+// it does not count. The caller holds tempOwnersMu.
+func (o *tempOwner) holds(info os.FileInfo) bool {
+	st, err := os.Stat(o.spelling)
+	return err == nil && os.SameFile(st, info)
+}
+
+// claimFile records the identity of the open staging file f for o, so that a
+// later contender that reaches the file by another path is recognized. In one
+// step under tempOwnersMu it compares that identity with the open staging file
+// of every other owner and fails with ErrTempPathBusy when one has the same
+// file. This closes the window between acquireTempPath and the open of the
+// staging file, in which a name that only the file system resolves to the
+// same entry (a hard link, or a case variant on a case-folding file system)
+// cannot be told apart by name, directory or an identity not yet known. The
+// caller has opened f without truncating it, so a rejected contender has not
+// altered the file; it closes f and touches nothing else.
+func (o *tempOwner) claimFile(f *os.File) (os.FileInfo, error) {
 	info, err := f.Stat()
 	if err != nil {
-		return
+		return nil, fmt.Errorf("atomicfile: cannot identify the staging file: %w", err)
 	}
 	tempOwnersMu.Lock()
+	defer tempOwnersMu.Unlock()
+	for other := range tempOwners {
+		if other != o && other.file != nil && os.SameFile(other.file, info) && other.holds(info) {
+			return nil, fmt.Errorf("%w: %s", ErrTempPathBusy, o.spelling)
+		}
+	}
 	o.file = info
-	tempOwnersMu.Unlock()
+	return info, nil
 }
 
 // Options controls WriteFile.
@@ -146,7 +173,11 @@ type Options struct {
 	// WriteFile owns the staging file in its process: another WriteFile that
 	// names the same file, by the same name in the same directory (also
 	// through a symbolic link to the directory) or by another path to the
-	// open file, fails with ErrTempPathBusy before it opens the file. Names
+	// open file, fails with ErrTempPathBusy before it alters the file. A
+	// contender that reaches the file only by a name that the file system
+	// resolves to it (a hard link, or a case variant on a case-folding file
+	// system) can open it, but it never truncates or writes it: it claims the
+	// open file by identity first and fails if another call holds it. Names
 	// that differ only in case are different names unless the file system
 	// reports them as the same open file.
 	TempPath string
@@ -214,12 +245,9 @@ func WriteFile(path string, data []byte, opts Options) (err error) {
 		}
 		defer owner.release()
 	}
-	tmp, err := createTemp(path, dir, opts.TempPath)
+	tmp, err := createTemp(path, dir, opts.TempPath, owner)
 	if err != nil {
 		return err
-	}
-	if owner != nil {
-		owner.recordFile(tmp)
 	}
 	name := tmp.Name()
 	closed := false
@@ -297,11 +325,41 @@ func reportCleanupFailure(cause error, name string) error {
 	}
 }
 
-func createTemp(path, dir, tempPath string) (*os.File, error) {
+// afterAcquireTempPath, when set, is called by WriteFile after it claimed a
+// fixed staging path by name and before it opens the staging file. It is a
+// variable so that a test can hold one call inside that window and overlap a
+// second call that reaches the same file under another name.
+var afterAcquireTempPath func(tempPath string)
+
+// createTemp creates the temporary file. A fixed staging file is opened
+// without O_TRUNC: the owner claims the open file by identity first (see
+// claimFile) and only then truncates it through its own descriptor, so a
+// contender that is rejected never alters the stage of the active call.
+func createTemp(path, dir, tempPath string, owner *tempOwner) (*os.File, error) {
 	if tempPath == "" {
 		return os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
 	}
-	return os.OpenFile(tempPath, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if afterAcquireTempPath != nil {
+		afterAcquireTempPath(tempPath)
+	}
+	f, err := os.OpenFile(tempPath, os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	info, err := owner.claimFile(f)
+	if err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	// Only a regular file is truncated, as O_TRUNC did for one: a device or
+	// a pipe at the fixed path keeps its content semantics.
+	if info.Mode().IsRegular() {
+		if err := f.Truncate(0); err != nil {
+			_ = f.Close()
+			return nil, err
+		}
+	}
+	return f, nil
 }
 
 func checkTempPath(path, dir, tempPath string) error {

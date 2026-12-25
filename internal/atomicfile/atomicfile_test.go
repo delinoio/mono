@@ -784,6 +784,129 @@ func TestWriteFileTempPathContenderThroughAliasLeavesOwnerFilesUntouched(t *test
 	}
 }
 
+// TestWriteFileTempPathRejectsAliasClaimedBeforeOwnerOpensStage holds the first
+// call between its claim by name and the open of its staging file, the window
+// in which no open-file identity exists yet. A second call that names the same
+// staging entry through a hard link passes the name check, opens the file and
+// holds it. When the first call then resumes, it must fail with
+// ErrTempPathBusy without truncating or writing the stage of the second call
+// and without touching its destination, and the second call must publish its
+// complete content.
+//
+// Not parallel: it replaces the package-level afterAcquireTempPath seam.
+func TestWriteFileTempPathRejectsAliasClaimedBeforeOwnerOpensStage(t *testing.T) {
+	dir := t.TempDir()
+	pathA := filepath.Join(dir, "a")
+	pathB := filepath.Join(dir, "b")
+	tmpA := pathA + ".tmp"
+	tmpB := pathB + ".tmp"
+	for path, content := range map[string]string{pathA: "oldA", pathB: "oldB"} {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A stage that an interrupted call left, and a second name for its file.
+	if err := os.WriteFile(tmpA, []byte("stale-leftover-content"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(tmpA, tmpB); err != nil {
+		t.Skipf("cannot create a hard link: %v", err)
+	}
+
+	held := make(chan struct{})
+	resume := make(chan struct{})
+	orig := afterAcquireTempPath
+	t.Cleanup(func() { afterAcquireTempPath = orig })
+	afterAcquireTempPath = func(tempPath string) {
+		if tempPath == tmpA {
+			close(held)
+			<-resume
+		}
+	}
+	var resumeOnce sync.Once
+	resumeA := func() { resumeOnce.Do(func() { close(resume) }) }
+	t.Cleanup(resumeA)
+
+	aErr := make(chan error, 1)
+	go func() {
+		aErr <- WriteFile(pathA, []byte("AAAA"), Options{Perm: 0o600, TempPath: tmpA})
+	}()
+	select {
+	case <-held:
+	case err := <-aErr:
+		t.Fatalf("first call ended before the open of its stage: %v", err)
+	case <-time.After(stagingOwnerTimeout):
+		t.Fatal("first call did not reach the open of its stage")
+	}
+
+	// The second call claims the same staging entry under another name and
+	// stays inside BeforeWrite with the stage open and empty.
+	ownerB := make(chan struct{})
+	releaseB := make(chan struct{})
+	var releaseBOnce sync.Once
+	stopB := func() { releaseBOnce.Do(func() { close(releaseB) }) }
+	t.Cleanup(stopB)
+	bErr := make(chan error, 1)
+	go func() {
+		bErr <- WriteFile(pathB, []byte("BB"), Options{Perm: 0o600, TempPath: tmpB, BeforeWrite: func(*os.File) error {
+			close(ownerB)
+			<-releaseB
+			return nil
+		}})
+	}()
+	select {
+	case <-ownerB:
+	case err := <-bErr:
+		t.Fatalf("second call ended before it held its stage: %v", err)
+	case <-time.After(stagingOwnerTimeout):
+		t.Fatal("second call did not reach BeforeWrite")
+	}
+
+	resumeA()
+	select {
+	case err := <-aErr:
+		if !errors.Is(err, ErrTempPathBusy) {
+			t.Fatalf("first call error = %v, want ErrTempPathBusy", err)
+		}
+	case <-time.After(stagingOwnerTimeout):
+		t.Fatal("first call did not return")
+	}
+	if got := readString(t, tmpB); got != "" {
+		t.Fatalf("rejected call changed the active stage: %q, want it empty", got)
+	}
+	if got := readString(t, pathA); got != "oldA" {
+		t.Fatalf("destination of the rejected call changed: %q", got)
+	}
+	if got := readString(t, pathB); got != "oldB" {
+		t.Fatalf("destination of the owner changed before its rename: %q", got)
+	}
+
+	stopB()
+	select {
+	case err := <-bErr:
+		if err != nil {
+			t.Fatalf("second call: %v", err)
+		}
+	case <-time.After(stagingOwnerTimeout):
+		t.Fatal("second call did not finish")
+	}
+	if got := readString(t, pathB); got != "BB" {
+		t.Fatalf("published content = %q, want BB", got)
+	}
+	if got := readString(t, pathA); got != "oldA" {
+		t.Fatalf("destination of the rejected call = %q, want oldA", got)
+	}
+
+	// The claim of the rejected call is gone: the stage is free again.
+	afterAcquireTempPath = nil
+	if err := WriteFile(pathA, []byte("again"), Options{Perm: 0o600, TempPath: tmpA}); err != nil {
+		t.Fatalf("write after both calls ended: %v", err)
+	}
+	if got := readString(t, pathA); got != "again" {
+		t.Fatalf("content = %q, want again", got)
+	}
+}
+
 // TestWriteFileTempPathDifferentNamesInOneDirectoryAreIndependent is the
 // control of the alias test: another name in the same directory, also through
 // an alias of the directory, is a different file and must not be busy.
