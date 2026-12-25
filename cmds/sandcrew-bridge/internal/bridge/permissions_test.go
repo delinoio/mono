@@ -58,7 +58,8 @@ func TestAutoApproveAnswersAndRecordsPermissionRequests(t *testing.T) {
 	h.checkLog()
 }
 
-// A permission request without a valid tool call or without options gets the
+// A permission request without a valid tool call, without options or with an
+// option that lacks optionId, name or kind gets the
 // JSON-RPC error invalid params and one ACP_PROTOCOL_ERROR. A request without a
 // session ID gets the error but no ACP_PROTOCOL_ERROR (see
 // TestMessagesOfAnotherSessionAreDropped). It starts no
@@ -100,7 +101,7 @@ func TestMalformedPermissionRequestsAreRejectedWithoutPendingState(t *testing.T)
 			}
 			// The first two requests (null params and an empty object) name no
 			// session, so the session check drops them without a protocol error.
-			const malformed, withoutSession = 8, 2
+			const malformed, withoutSession = 16, 2
 			if requests != 1 || protocolErrors != malformed-withoutSession {
 				t.Fatalf("%d permission_request events and %d protocol errors, want 1 and %d: %v", requests, protocolErrors, malformed-withoutSession, kinds(events))
 			}

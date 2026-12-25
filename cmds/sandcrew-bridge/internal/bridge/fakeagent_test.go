@@ -31,8 +31,9 @@ import (
 //   - "null result", "missing stop reason", "null stop reason", "empty stop reason", and
 //     "valid stop reason": answer with the corresponding prompt result.
 //   - "malformed permission requests": sends session/request_permission
-//     requests without a valid tool call or without options, then one valid
-//     request, and ends the turn with end_turn.
+//     requests without a valid tool call, without options or with an option
+//     that lacks optionId, name or kind, then one valid request, and ends the
+//     turn with end_turn.
 //   - "foreign session messages": sends session/update notifications and
 //     session/request_permission requests whose session ID is different,
 //     empty or missing, then one valid update and one valid request, and ends
@@ -611,6 +612,15 @@ func (f *fakeAgent) prompt(id json.RawMessage, text string, cancelled <-chan str
 			map[string]any{"sessionId": "fake-session", "toolCall": validToolCall},
 			map[string]any{"sessionId": "fake-session", "toolCall": validToolCall, "options": nil},
 			map[string]any{"sessionId": "fake-session", "toolCall": validToolCall, "options": []map[string]any{}},
+			// An option that lacks a required field, alone or next to a valid one.
+			map[string]any{"sessionId": "fake-session", "toolCall": validToolCall, "options": []map[string]any{{"name": "Once", "kind": "allow_once"}}},
+			map[string]any{"sessionId": "fake-session", "toolCall": validToolCall, "options": []map[string]any{{"optionId": nil, "name": "Once", "kind": "allow_once"}}},
+			map[string]any{"sessionId": "fake-session", "toolCall": validToolCall, "options": []map[string]any{{"optionId": "once", "kind": "allow_once"}}},
+			map[string]any{"sessionId": "fake-session", "toolCall": validToolCall, "options": []map[string]any{{"optionId": "once", "name": nil, "kind": "allow_once"}}},
+			map[string]any{"sessionId": "fake-session", "toolCall": validToolCall, "options": []map[string]any{{"optionId": "once", "name": "Once"}}},
+			map[string]any{"sessionId": "fake-session", "toolCall": validToolCall, "options": []map[string]any{{"optionId": "once", "name": "Once", "kind": nil}}},
+			map[string]any{"sessionId": "fake-session", "toolCall": validToolCall, "options": []any{validOptions[0], map[string]any{"optionId": "no", "kind": "reject_once"}}},
+			map[string]any{"sessionId": "fake-session", "toolCall": validToolCall, "options": []any{map[string]any{"optionId": "no", "name": "No"}, validOptions[0]}},
 		} {
 			f.request("session/request_permission", params)
 		}

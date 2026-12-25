@@ -316,6 +316,8 @@ func TestHandleRequestRejectsInvalidPermissionRequests(t *testing.T) {
 		valid  bool
 	}{
 		{name: "valid request", params: `{"sessionId":"s","toolCall":` + toolCall + `,"options":` + options + `}`, valid: true},
+		{name: "unrecognized option kind", params: `{"sessionId":"s","toolCall":` + toolCall + `,"options":[{"optionId":"x","name":"X","kind":"future_kind"}]}`, valid: true},
+		{name: "explicit empty option name", params: `{"sessionId":"s","toolCall":` + toolCall + `,"options":[{"optionId":"x","name":"","kind":"allow_once"}]}`, valid: true},
 		{name: "reject-only options", params: `{"sessionId":"s","toolCall":` + toolCall + `,"options":[{"optionId":"no","name":"No","kind":"reject_once"}]}`, valid: true},
 		{name: "null params", params: `null`},
 		{name: "empty params", params: `{}`},
@@ -328,6 +330,15 @@ func TestHandleRequestRejectsInvalidPermissionRequests(t *testing.T) {
 		{name: "missing options", params: `{"sessionId":"s","toolCall":` + toolCall + `}`},
 		{name: "null options", params: `{"sessionId":"s","toolCall":` + toolCall + `,"options":null}`},
 		{name: "empty options", params: `{"sessionId":"s","toolCall":` + toolCall + `,"options":[]}`},
+		{name: "option without an optionId", params: `{"sessionId":"s","toolCall":` + toolCall + `,"options":[{"name":"Once","kind":"allow_once"}]}`},
+		{name: "option with a null optionId", params: `{"sessionId":"s","toolCall":` + toolCall + `,"options":[{"optionId":null,"name":"Once","kind":"allow_once"}]}`},
+		{name: "option without a name", params: `{"sessionId":"s","toolCall":` + toolCall + `,"options":[{"optionId":"once","kind":"allow_once"}]}`},
+		{name: "option with a null name", params: `{"sessionId":"s","toolCall":` + toolCall + `,"options":[{"optionId":"once","name":null,"kind":"allow_once"}]}`},
+		{name: "option without a kind", params: `{"sessionId":"s","toolCall":` + toolCall + `,"options":[{"optionId":"once","name":"Once"}]}`},
+		{name: "option with a null kind", params: `{"sessionId":"s","toolCall":` + toolCall + `,"options":[{"optionId":"once","name":"Once","kind":null}]}`},
+		{name: "option with a non-string optionId", params: `{"sessionId":"s","toolCall":` + toolCall + `,"options":[{"optionId":1,"name":"Once","kind":"allow_once"}]}`},
+		{name: "null option", params: `{"sessionId":"s","toolCall":` + toolCall + `,"options":[null]}`},
+		{name: "malformed option after a valid one", params: `{"sessionId":"s","toolCall":` + toolCall + `,"options":[{"optionId":"once","name":"Once","kind":"allow_once"},{"optionId":"no","kind":"reject_once"}]}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

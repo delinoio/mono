@@ -12,7 +12,7 @@ import (
 )
 
 // A permission request that would wait for an answer but whose options all
-// lack an optionId cannot be answered, because the inbox rejects an empty
+// have an empty optionId cannot be answered, because the inbox rejects an empty
 // option ID. It gets the JSON-RPC error invalid params and one
 // ACP_PROTOCOL_ERROR, and leaves no pending request or waiting state.
 func TestPermissionRequestWithoutAnswerableOptionIsRejected(t *testing.T) {
@@ -51,8 +51,8 @@ func TestPermissionRequestWithoutAnswerableOptionIsRejected(t *testing.T) {
 			}
 
 			for id, permissionOptions := range map[string]string{
-				"absent": `[{"name":"Reject","kind":"reject_once"}]`,
-				"empty":  `[{"optionId":"","name":"Reject","kind":"reject_once"},{"name":"Never","kind":"reject_always"}]`,
+				"empty":     `[{"optionId":"","name":"Reject","kind":"reject_once"}]`,
+				"all empty": `[{"optionId":"","name":"Reject","kind":"reject_once"},{"optionId":"","name":"Never","kind":"reject_always"}]`,
 			} {
 				if result := receive(request(id, permissionOptions)); result != "" {
 					t.Fatalf("%s: result %s, want an error response", id, result)
@@ -63,7 +63,7 @@ func TestPermissionRequestWithoutAnswerableOptionIsRejected(t *testing.T) {
 			}
 
 			// One option with an ID is enough to answer the request.
-			result := request("mixed", `[{"name":"Unusable","kind":"reject_always"},{"optionId":"reject","name":"Reject","kind":"reject_once"}]`)
+			result := request("mixed", `[{"optionId":"","name":"Unusable","kind":"reject_always"},{"optionId":"reject","name":"Reject","kind":"reject_once"}]`)
 			published := h.waitKind(working, "permission_request")
 			if got := h.events()[published].GetPermissionRequest().GetToolCallId(); got != "call-mixed" {
 				t.Fatalf("permission_request for tool call %q, want call-mixed", got)
