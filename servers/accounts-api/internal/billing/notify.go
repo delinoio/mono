@@ -439,27 +439,55 @@ func (s *Service) checkOrganizationNotice(ctx context.Context, n notification, l
 }
 
 func (s *Service) organizationNoticeSuppressionReason(ctx context.Context, n notification) (string, error) {
-	key, hasKind := strings.CutPrefix(n.DedupKey, string(n.Kind)+"/")
-	linkID, start, hasStart := strings.Cut(key, "/")
-	blockStart, err := strconv.ParseInt(start, 10, 64)
-	if !hasKind || !hasStart || !uuidv7.Valid(linkID) || err != nil || strconv.FormatInt(blockStart, 10) != start {
+	linkID, blockStart, recovery, ok := parseOrganizationNoticeKey(n.Kind, n.DedupKey)
+	if !ok {
 		return "invalid_organization_notice_key", nil
 	}
 
 	var blockedSince time.Time
-	err = s.db.Pool.QueryRow(ctx, `SELECT blocked_since FROM organization_links
+	var lastAllowed int64
+	err := s.db.Pool.QueryRow(ctx, `SELECT blocked_since, last_allowed_sequence FROM organization_links
 		WHERE organization_link_id = $1 AND billing_account_id = $2 AND unlink_time IS NULL
-			AND billing_status IN ('blocked', 'suspended')`, linkID, n.BillingAccountID).Scan(&blockedSince)
+			AND billing_status IN ('blocked', 'suspended')`, linkID, n.BillingAccountID).Scan(&blockedSince, &lastAllowed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "organization_block_not_current", nil
 	}
 	if err != nil {
 		return "", fmt.Errorf("read organization block period: %w", err)
 	}
-	if blockedSince.UnixMicro() != blockStart {
+	// A block that follows a recovery of the link at a lower clock sample can
+	// have the same block start as the earlier block, so the recovery sequence
+	// identifies the block period together with the block start.
+	if blockedSince.UnixMicro() != blockStart || lastAllowed != recovery {
 		return "organization_block_not_current", nil
 	}
 	return "", nil
+}
+
+// parseOrganizationNoticeKey reads the link ID, the block start in Unix
+// microseconds and the recovery sequence (0 when the key has none) from the
+// deduplication key of a blocked or suspended notice. It accepts only the
+// canonical forms that organizationNoticeKey writes.
+func parseOrganizationNoticeKey(kind NotificationKind, dedupKey string) (linkID string, blockStart, recovery int64, ok bool) {
+	key, hasKind := strings.CutPrefix(dedupKey, string(kind)+"/")
+	linkID, rest, hasStart := strings.Cut(key, "/")
+	if !hasKind || !hasStart || !uuidv7.Valid(linkID) {
+		return "", 0, 0, false
+	}
+	start, recoveryText, hasRecovery := strings.Cut(rest, "/")
+	blockStart, err := strconv.ParseInt(start, 10, 64)
+	if err != nil || strconv.FormatInt(blockStart, 10) != start {
+		return "", 0, 0, false
+	}
+	if hasRecovery {
+		recovery, err = strconv.ParseInt(recoveryText, 10, 64)
+		// The key of a block without a recovery has no sequence, so a sequence
+		// of 0 or a non-canonical number is invalid.
+		if err != nil || recovery <= 0 || strconv.FormatInt(recovery, 10) != recoveryText {
+			return "", 0, 0, false
+		}
+	}
+	return linkID, blockStart, recovery, true
 }
 
 // abandonCreditExpiryNotice retires the notice and keeps prior recipient records.

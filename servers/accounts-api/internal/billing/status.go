@@ -376,8 +376,28 @@ func (s *Service) observeStatusChange(ctx context.Context, from LinkStatus, to O
 	}
 }
 
+// organizationNoticeKey returns the deduplication key of a blocked or
+// suspended notice: the kind, the link, the block start in Unix microseconds
+// and, for a block that follows a recovery of the link, the sequence of that
+// recovery (last_allowed_sequence).
+//
+// The decision time never goes back (see decisionTime), so a block that starts
+// after a recovery at a lower clock sample can have the block start of the
+// earlier block. The recovery sequence tells the two block periods apart. It is
+// unchanged by a retry of one transition and changes with every recovery. The
+// first block period of a link (no recovery yet, sequence 0) keeps the key
+// without the sequence, so a notice queued before the sequence joined the key
+// stays valid.
+func organizationNoticeKey(kind NotificationKind, linkID string, blockStart time.Time, lastAllowedSequence int64) string {
+	key := fmt.Sprintf("%s/%s/%d", kind, linkID, blockStart.UnixMicro())
+	if lastAllowedSequence > 0 {
+		key += fmt.Sprintf("/%d", lastAllowedSequence)
+	}
+	return key
+}
+
 // queueStatusNotification deduplicates blocked and suspended emails by link
-// and block start.
+// and block period (see organizationNoticeKey).
 func (s *Service) queueStatusNotification(ctx context.Context, tx pgx.Tx, observations *TxObservations, from LinkStatus, to OrganizationStatus, now time.Time) error {
 	if to.Status == from || to.BlockedSince == nil {
 		return nil
@@ -386,7 +406,7 @@ func (s *Service) queueStatusNotification(ctx context.Context, tx pgx.Tx, observ
 	if to.Status == StatusSuspended {
 		kind = NotifyOrganizationSuspended
 	}
-	key := fmt.Sprintf("%s/%s/%d", kind, to.LinkID, to.BlockedSince.UnixMicro())
+	key := organizationNoticeKey(kind, to.LinkID, *to.BlockedSince, to.LastAllowedSequence)
 	return s.enqueue(ctx, tx, observations, to.BillingAccountID, kind, key, map[string]string{
 		notifyDetailService:          to.Service,
 		notifyDetailOrganizationID:   to.OrganizationID,
