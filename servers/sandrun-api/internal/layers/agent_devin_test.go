@@ -2202,6 +2202,98 @@ func TestDevinOperatorMessageSurvivesReleaseRetry(t *testing.T) {
 	}
 }
 
+// TestDevinConfirmedOperatorMessageSurvivesFailedStore: Devin confirms the
+// operator message, the write that stores the confirmation fails, and the
+// release answers with a retryable error. The retries must not send the
+// message again, and the claim must still release once the release recovers,
+// whether or not the write recovers.
+func TestDevinConfirmedOperatorMessageSurvivesFailedStore(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name           string
+		restoreStore   bool
+		wantStoredTime bool
+	}{
+		{name: "store recovers", restoreStore: true, wantStoredTime: true},
+		{name: "store keeps failing"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			const sid = "ses-message-store-fails"
+			w := newDevinWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
+			w.full()
+			w.devin.AddSession(sid, true)
+			req := w.requestBySource(t, sid)
+			pool := w.env.DB.Pool
+			// The trigger fails the update that stores the confirmed message
+			// and nothing else on agent_claims.
+			if _, err := pool.Exec(t.Context(), `
+				CREATE FUNCTION fail_devin_message_store() RETURNS trigger LANGUAGE plpgsql AS $$
+				BEGIN
+					RAISE EXCEPTION 'injected operator message store failure';
+				END;
+				$$;
+				CREATE TRIGGER fail_devin_message_store
+					BEFORE UPDATE ON agent_claims
+					FOR EACH ROW WHEN (OLD.operator_message_time IS NULL AND NEW.operator_message_time IS NOT NULL)
+					EXECUTE FUNCTION fail_devin_message_store();`); err != nil {
+				t.Fatal(err)
+			}
+			w.devin.FailReleases(true)
+			w.env.Clock.Advance(2 * time.Hour)
+			w.waitRequest(t, req.GetRequestId(), sandrunv1.RequestState_REQUEST_STATE_EXPIRED)
+			eventually(t, "the first release attempt", func() bool { return w.devin.ReleaseAttempts(sid) >= 1 })
+			// Stop background polling so that each Poll below is one retry round.
+			w.env.Stop()
+			ctx := t.Context()
+			attempts := w.devin.ReleaseAttempts(sid)
+			for round := 1; round <= 3; round++ {
+				w.l.Agents.Poll(ctx)
+				attempts++
+				if got := w.devin.ReleaseAttempts(sid); got != attempts {
+					t.Fatalf("release attempts after retry round %d = %d, want %d (one failed attempt per round)", round, got, attempts)
+				}
+			}
+			w.assertClaim(t, req.GetRequestId(), agent.ClaimHeld)
+			if !strings.Contains(w.env.Logs.String(), "injected operator message store failure") {
+				t.Fatal("the injected store failure never ran, so the test proves nothing")
+			}
+			cl, err := w.l.Agents.Claim(ctx, req.GetRequestId())
+			if err != nil || cl.OperatorMessageTime != nil {
+				t.Fatalf("claim %+v %v: the failed store must leave no confirmed time", cl, err)
+			}
+			if n := w.devin.MessageAttempts(sid); n != 1 {
+				t.Fatalf("message attempts during the release failures = %d, want 1", n)
+			}
+			if m := w.devin.Messages(sid); len(m) != 1 || !strings.Contains(m[0], "maximum queue wait") {
+				t.Fatalf("operator messages during the release failures = %q, want one", m)
+			}
+
+			if tc.restoreStore {
+				if _, err := pool.Exec(ctx, "DROP TRIGGER fail_devin_message_store ON agent_claims; DROP FUNCTION fail_devin_message_store();"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			w.devin.FailReleases(false)
+			w.l.Agents.Poll(ctx)
+			w.assertClaim(t, req.GetRequestId(), agent.ClaimReleased)
+			if r := w.devin.Releases(sid); r != 1 {
+				t.Fatalf("releases = %d, want 1", r)
+			}
+			if n := w.devin.MessageAttempts(sid); n != 1 {
+				t.Fatalf("message attempts after the release = %d, want 1", n)
+			}
+			if m := w.devin.Messages(sid); len(m) != 1 {
+				t.Fatalf("operator messages after the release = %q, want one", m)
+			}
+			cl, err = w.l.Agents.Claim(ctx, req.GetRequestId())
+			if err != nil || (cl.OperatorMessageTime != nil) != tc.wantStoredTime {
+				t.Fatalf("claim %+v %v: confirmed time stored = %v, want %v", cl, err, cl != nil && cl.OperatorMessageTime != nil, tc.wantStoredTime)
+			}
+		})
+	}
+}
+
 // expireWaitingDevinSession expires a waiting session at the maximum queue
 // wait, with the message call answering messageStatus, and stops background
 // polling so that each Poll in a test is one retry round.
