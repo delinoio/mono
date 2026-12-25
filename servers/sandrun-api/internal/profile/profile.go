@@ -669,38 +669,9 @@ func (ps *Profiles) applyUpdate(ctx context.Context, c api.Caller, id string, in
 		return nil, err
 	}
 	snapshot := *p
-	oldTemplate := p.TemplateID
-	// Reject an unsupported effective guest OS before the mask is applied, so a
-	// legacy WINDOWS profile gets the guest OS guidance even when the mask
-	// names an unrelated field that fails. The mask can replace the guest OS.
-	guest := p.GuestOS
-	if contains(paths, "guest_os") {
-		guest = in.GetGuestOs()
-	}
-	if err := ps.rules.CheckGuestOS(guest); err != nil {
-		return nil, err
-	}
-	if err := applyUpdateMask(p, in, paths); err != nil {
-		return nil, err
-	}
-	vendor, err := ps.vendorOf(ctx, s.DB.Pool, p)
+	claim, err := ps.prepareUpdate(ctx, p, &snapshot, in, paths)
 	if err != nil {
-		return nil, err
-	}
-	if err := ps.rules.Validate(p, vendor); err != nil {
-		return nil, err
-	}
-	if p.TemplateID != "" {
-		p.TemplateID, _ = api.NormalizeID("ownsand_template_id", p.TemplateID)
-	}
-	if p.TemplateID != oldTemplate || contains(paths, "guest_os") {
-		if err := ps.checkTemplate(ctx, p); err != nil {
-			return nil, err
-		}
-	}
-	claim := p.GitHubLabel() != "" && p.Name != snapshot.Name
-	if err := ps.prepareGitHubLabelClaim(ctx, p, claim); err != nil {
-		return nil, err
+		return nil, ps.staleOrOriginal(ctx, c, id, &snapshot, err)
 	}
 	// The update reads update_time back, so the response reports the stored
 	// value at the microsecond precision of the column.
@@ -753,6 +724,72 @@ func (ps *Profiles) applyUpdate(ctx context.Context, c api.Caller, id string, in
 		return nil, err
 	}
 	return p, nil
+}
+
+// prepareUpdate applies the mask to p, which holds the snapshot row, and runs
+// the checks that need no transaction: the guest OS, the whole-profile rules,
+// the template check and the preparation of a GitHub label claim. It reports
+// whether the update claims a GitHub label name. Its errors derive from the
+// snapshot only, so applyUpdate checks them against the current row.
+func (ps *Profiles) prepareUpdate(ctx context.Context, p, snapshot *Profile, in *sandrunv1.RunnerProfile, paths []string) (claim bool, err error) {
+	oldTemplate := p.TemplateID
+	// Reject an unsupported effective guest OS before the mask is applied, so a
+	// legacy WINDOWS profile gets the guest OS guidance even when the mask
+	// names an unrelated field that fails. The mask can replace the guest OS.
+	guest := p.GuestOS
+	if contains(paths, "guest_os") {
+		guest = in.GetGuestOs()
+	}
+	if err := ps.rules.CheckGuestOS(guest); err != nil {
+		return false, err
+	}
+	if err := applyUpdateMask(p, in, paths); err != nil {
+		return false, err
+	}
+	vendor, err := ps.vendorOf(ctx, ps.svc.DB.Pool, p)
+	if err != nil {
+		return false, err
+	}
+	if err := ps.rules.Validate(p, vendor); err != nil {
+		return false, err
+	}
+	if p.TemplateID != "" {
+		p.TemplateID, _ = api.NormalizeID("ownsand_template_id", p.TemplateID)
+	}
+	if p.TemplateID != oldTemplate || contains(paths, "guest_os") {
+		if err := ps.checkTemplate(ctx, p); err != nil {
+			return false, err
+		}
+	}
+	claim = p.GitHubLabel() != "" && p.Name != snapshot.Name
+	if err := ps.prepareGitHubLabelClaim(ctx, p, claim); err != nil {
+		return false, err
+	}
+	return claim, nil
+}
+
+// staleOrOriginal decides what a failed preparation of an update means. The
+// preparation ran on a snapshot, so a concurrent commit can have made its error
+// stale: a mask that the snapshot rejects can be valid on the current row.
+// When the stored row no longer equals the snapshot, it returns
+// errProfileChanged and UpdateRunnerProfile applies the mask again to the new
+// row under the same attempt limit. Otherwise, or when the row cannot be read
+// again, it returns the original error, so a mask that is invalid on a stable
+// row keeps its error.
+func (ps *Profiles) staleOrOriginal(ctx context.Context, c api.Caller, id string, snapshot *Profile, cause error) error {
+	if ctx.Err() != nil {
+		return cause
+	}
+	current, err := ps.Get(ctx, ps.svc.DB.Pool, c.OrganizationID, id)
+	if err != nil {
+		ps.svc.Logger.WarnContext(ctx, "runner_profile_update_revalidation_read_failed", slog.String("organization_id", c.OrganizationID), slog.String("runner_profile_id", id), slog.Any("error", err))
+		return cause
+	}
+	if sameRow(current, snapshot) {
+		return cause
+	}
+	ps.svc.Logger.InfoContext(ctx, "runner_profile_update_snapshot_stale", slog.String("organization_id", c.OrganizationID), slog.String("runner_profile_id", id), slog.Any("rejected_error", cause))
+	return errProfileChanged
 }
 
 func contains(list []string, v string) bool {
