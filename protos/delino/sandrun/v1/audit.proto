@@ -82,6 +82,8 @@ message AuditEvent {
   // owner. `target_id` is the API key ID, not a user ID.
   string subject_user_id = 8;
   google.protobuf.Timestamp create_time = 9;
+  // Logto client_id of the service acting for the user on a delegated call.
+  string actor_client_id = 10;
 }
 
 message ListAuditEventsRequest {

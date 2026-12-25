@@ -247,6 +247,8 @@ type AuditEvent struct {
 	// owner. `target_id` is the API key ID, not a user ID.
 	SubjectUserId string                 `protobuf:"bytes,8,opt,name=subject_user_id,json=subjectUserId,proto3" json:"subject_user_id,omitempty"`
 	CreateTime    *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=create_time,json=createTime,proto3" json:"create_time,omitempty"`
+	// Logto client_id of the service acting for the user on a delegated call.
+	ActorClientId string `protobuf:"bytes,10,opt,name=actor_client_id,json=actorClientId,proto3" json:"actor_client_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -342,6 +344,13 @@ func (x *AuditEvent) GetCreateTime() *timestamppb.Timestamp {
 		return x.CreateTime
 	}
 	return nil
+}
+
+func (x *AuditEvent) GetActorClientId() string {
+	if x != nil {
+		return x.ActorClientId
+	}
+	return ""
 }
 
 type ListAuditEventsRequest struct {
@@ -460,7 +469,7 @@ var File_delino_sandrun_v1_audit_proto protoreflect.FileDescriptor
 
 const file_delino_sandrun_v1_audit_proto_rawDesc = "" +
 	"\n" +
-	"\x1ddelino/sandrun/v1/audit.proto\x12\x11delino.sandrun.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xa7\x03\n" +
+	"\x1ddelino/sandrun/v1/audit.proto\x12\x11delino.sandrun.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\xcf\x03\n" +
 	"\n" +
 	"AuditEvent\x12$\n" +
 	"\x0eaudit_event_id\x18\x01 \x01(\tR\fauditEventId\x12'\n" +
@@ -473,7 +482,9 @@ const file_delino_sandrun_v1_audit_proto_rawDesc = "" +
 	"\ttarget_id\x18\a \x01(\tR\btargetId\x12&\n" +
 	"\x0fsubject_user_id\x18\b \x01(\tR\rsubjectUserId\x12;\n" +
 	"\vcreate_time\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"createTime\"}\n" +
+	"createTime\x12&\n" +
+	"\x0factor_client_id\x18\n" +
+	" \x01(\tR\ractorClientId\"}\n" +
 	"\x16ListAuditEventsRequest\x12'\n" +
 	"\x0forganization_id\x18\x01 \x01(\tR\x0eorganizationId\x12\x1b\n" +
 	"\tpage_size\x18\x02 \x01(\x05R\bpageSize\x12\x1d\n" +
