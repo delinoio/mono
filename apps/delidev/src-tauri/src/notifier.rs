@@ -83,11 +83,11 @@ pub mod testing {
     }
 }
 
-#[cfg(test)]
+// Only Linux reads markup in the text of a notification.
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 
-    #[cfg(target_os = "linux")]
     #[test]
     fn a_body_contains_no_markup() {
         assert_eq!(
