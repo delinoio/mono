@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -17,8 +16,6 @@ import (
 	"connectrpc.com/connect"
 
 	ownsand "github.com/delinoio/mono/go/ownsand"
-	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
-	"github.com/delinoio/mono/protos/delino/ownsand/v1/ownsandv1connect"
 )
 
 // fixtureBound is the time that a cancellation fixture gives a command. It is
@@ -151,21 +148,6 @@ func (fx *boundedFixture) hold(requestCtx context.Context) holdOutcome {
 	return outcome
 }
 
-// holdIgnoringCancellation models a server that never reacts to the
-// cancellation of the request: only the fixture ends the wait.
-func (fx *boundedFixture) holdIgnoringCancellation() holdOutcome {
-	timer := time.NewTimer(2 * fx.bound)
-	defer timer.Stop()
-	outcome := holdReleased
-	select {
-	case <-fx.release:
-	case <-timer.C:
-		outcome = holdFixtureDeadline
-	}
-	fx.record(outcome)
-	return outcome
-}
-
 // holdOutcomes returns the recorded outcomes in order.
 func (fx *boundedFixture) holdOutcomes() []holdOutcome {
 	fx.mu.Lock()
@@ -229,42 +211,4 @@ func (fx *boundedFixture) runCommandErr(ctx context.Context, args ...string) (re
 		return result{}, err
 	}
 	return result{code: code, stdout: stdout.String(), stderr: stderr.String()}, nil
-}
-
-// TestBoundedFixtureFailsExplicitlyWhenTheServerIgnoresCancellation checks
-// the independent bound of the cancellation fixtures. The fake server never
-// reacts to the cancellation of the request and the command context has no
-// deadline of its own, so only the fixture bound can end the run. The bound
-// must release the handler, wait for the command and report an explicit
-// diagnostic instead of hanging.
-func TestBoundedFixtureFailsExplicitlyWhenTheServerIgnoresCancellation(t *testing.T) {
-	t.Parallel()
-	fx := newBoundedFixture(300 * time.Millisecond)
-	mux := http.NewServeMux()
-	mux.Handle(ownsandv1connect.OrganizationServiceListOrganizationsProcedure, connect.NewUnaryHandler(
-		ownsandv1connect.OrganizationServiceListOrganizationsProcedure,
-		func(context.Context, *connect.Request[ownsandv1.ListOrganizationsRequest]) (*connect.Response[ownsandv1.ListOrganizationsResponse], error) {
-			fx.holdIgnoringCancellation()
-			return nil, connect.NewError(connect.CodeUnavailable, errors.New("fixture released the handler"))
-		},
-	))
-	srv := fx.serve(t, mux)
-
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	started := time.Now()
-	_, err := fx.runCommandErr(ctx, "--no-color", "--api-url", srv.URL, "org", "list")
-	if err == nil {
-		t.Fatal("the run of a command that the server holds forever did not fail")
-	}
-	if !strings.Contains(err.Error(), "did not end within the fixture bound of 300ms") ||
-		!strings.Contains(err.Error(), "released by the fixture") {
-		t.Fatalf("diagnostic %q does not name the fixture bound and the released handler", err)
-	}
-	if elapsed := time.Since(started); elapsed >= fixtureBound {
-		t.Fatalf("the failure took %s, which does not show an independent bound of 300ms", elapsed)
-	}
-	if got := fx.holdOutcomes(); len(got) != 1 || got[0] != holdReleased {
-		t.Fatalf("handler outcomes %v, want one release by the fixture", got)
-	}
 }

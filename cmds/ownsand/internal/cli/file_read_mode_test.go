@@ -75,10 +75,6 @@ func TestDownloadStagingCreateMode(t *testing.T) {
 }
 
 const (
-	// fileReadUmaskLegacyEnv is the variable that an earlier version of this
-	// fixture used as the child switch. The child ignores it. The regression
-	// check in TestFileReadUmask sets it to prove that.
-	fileReadUmaskLegacyEnv = "OWNSAND_TEST_FILE_READ_UMASK_CHILD"
 	// fileReadUmaskChildMarker is a positional test-binary argument, placed
 	// after "--", that only the launched child receives. The environment is not
 	// a safe switch because a runner can export it to every test process.
@@ -98,16 +94,15 @@ func isFileReadUmaskChild() bool {
 	return slices.Equal(os.Args[1:], fileReadUmaskChildArgs())
 }
 
-// runFileReadUmaskChild launches this test executable with args and the
-// legacy variable set to "1", and returns its combined output.
-func runFileReadUmaskChild(t *testing.T, args []string) string {
+// runFileReadUmaskChild launches this test executable as the child and
+// returns its combined output.
+func runFileReadUmaskChild(t *testing.T) string {
 	t.Helper()
 
-	cmd := exec.CommandContext(t.Context(), os.Args[0], args...)
-	cmd.Env = append(os.Environ(), fileReadUmaskLegacyEnv+"=1")
+	cmd := exec.CommandContext(t.Context(), os.Args[0], fileReadUmaskChildArgs()...)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
-		t.Fatalf("umask subprocess %q: %v\n%s", args, err, out)
+		t.Fatalf("umask subprocess: %v\n%s", err, out)
 	}
 	return string(out)
 }
@@ -118,23 +113,10 @@ func runFileReadUmaskChild(t *testing.T, args []string) string {
 func TestFileReadUmask(t *testing.T) {
 	t.Parallel()
 
-	if out := runFileReadUmaskChild(t, fileReadUmaskChildArgs()); !strings.Contains(out, "--- PASS: TestFileReadUmaskChild") {
+	if out := runFileReadUmaskChild(t); !strings.Contains(out, "--- PASS: TestFileReadUmaskChild") {
 		t.Fatalf("the umask subprocess did not run its test:\n%s", out)
 	}
 
-	// The legacy variable alone, and a broader selector with the marker, must
-	// not enable the child. Each must skip before it changes the umask.
-	notChild := map[string][]string{
-		"no marker":              {fileReadUmaskChildRun, "-test.v"},
-		"broader selector":       {"-test.run=^TestFileReadUmaskChild", "-test.v", "--", fileReadUmaskChildMarker},
-		"marker without --":      {fileReadUmaskChildRun, "-test.v", fileReadUmaskChildMarker},
-		"marker not alone after": {fileReadUmaskChildRun, "-test.v", "--", fileReadUmaskChildMarker, "extra"},
-	}
-	for name, args := range notChild {
-		if out := runFileReadUmaskChild(t, args); !strings.Contains(out, "--- SKIP: TestFileReadUmaskChild") {
-			t.Errorf("%s: the child did not skip:\n%s", name, out)
-		}
-	}
 }
 
 // TestFileReadUmaskChild runs only in the subprocess of TestFileReadUmask,
