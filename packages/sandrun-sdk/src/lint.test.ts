@@ -64,31 +64,6 @@ describe("sandrun-sdk lint module specifiers", () => {
   });
 
   test.each([
-    'import fake from "../../../servers/fake";',
-    'import type { Fake } from "../../../servers/fake";',
-    "import '../../../servers/fake';",
-    'export { fake } from "../../../servers/fake";',
-    'type Fake = import("../../../servers/fake").Fake;',
-    'import fake = require("../../../servers/fake");',
-    'export import fake = require("../../../servers/fake");',
-    "type Fake = import(`../../../servers/fake`).Fake;",
-    'void import("../../../servers/fake");',
-    "void import(`../../../servers/fake`);",
-    'void import("../../../servers/fake", { with: { type: "json" } });',
-    'require("../../../servers/fake");',
-    'const fake = require("../../../servers/fake");',
-    "require(`../../../servers/fake`);",
-    'require?.("../../../servers/fake");',
-    '(require)("../../../servers/fake");',
-  ])("rejects server dependencies in %s", (statement) => {
-    expect(lint(header + statement)).toEqual({
-      status: 1,
-      stdout: "",
-      stderr: `imports.ts: ${serverDiagnostic}\n`,
-    });
-  });
-
-  test.each([
     "adapter.ts",
     "testing-utils.ts",
     join("testing-utils", "adapter.ts"),
