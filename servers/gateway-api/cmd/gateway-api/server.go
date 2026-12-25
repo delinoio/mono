@@ -34,6 +34,7 @@ func (s *server) handler() http.Handler {
 	for _, path := range []string{"/v1/", "/v1beta/", "/api/v1/"} {
 		mux.HandleFunc(path, s.engine.Infer)
 	}
+	mux.HandleFunc("GET /llms.txt", gateway.LLMsText)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 		defer cancel()
