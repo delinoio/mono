@@ -99,9 +99,9 @@ func (a *stopBudgetAgent) Start(ctx context.Context, _ string) (agent.Info, erro
 	return agent.Info{SessionID: "fake-session", AgentName: "fake-agent", AgentVersion: "9.9.9"}, nil
 }
 
-func (a *stopBudgetAgent) Prompt(context.Context, string, func(), func(string, error)) {}
-func (a *stopBudgetAgent) Cancel(context.Context) error                                { return nil }
-func (a *stopBudgetAgent) SetMode(context.Context, string) error                       { return nil }
+func (a *stopBudgetAgent) Prompt(context.Context, string, func(bool), func(string, error)) {}
+func (a *stopBudgetAgent) Cancel(context.Context) error                                    { return nil }
+func (a *stopBudgetAgent) SetMode(context.Context, string) error                           { return nil }
 func (a *stopBudgetAgent) SetConfigOption(context.Context, string, any) ([]json.RawMessage, acp.Sequence, error) {
 	return nil, 0, errors.New("not supported")
 }

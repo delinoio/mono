@@ -38,9 +38,9 @@ func (b *Bridge) startTurnLocked(id, text string) {
 	// Stopping the agent closes the ACP connection after it drains stdout.
 	// Keep the prompt alive through that drain when the bridge is canceled.
 	a := b.currentAgent()
-	a.Prompt(context.WithoutCancel(b.ctx), text, func() {
+	a.Prompt(context.WithoutCancel(b.ctx), text, func(written bool) {
 		close(sent)
-		b.promptWritten(a, id)
+		b.promptWritten(id, written)
 	}, func(stopReason string, err error) {
 		b.turnDone <- turnResult{stopReason: stopReason, err: err}
 	})
@@ -163,13 +163,15 @@ func (b *Bridge) deliverCancel(a agent.Agent, turn uint64) {
 }
 
 // promptWritten runs after the session/prompt of the prompt id was written to
-// a, or could not be. A prompt that the agent received is consumed: a restart
+// the agent, or could not be. written is the outcome of that write, not the
+// liveness of the agent now: an agent that exits after it received the prompt
+// still consumed it. A prompt that the agent received is consumed: a restart
 // of the bridge never delivers it again, also when its turn did not finish,
-// because the new agent session cannot continue the old turn. When the
-// agent is already gone, the write may have failed, so the prompt stays in
-// the inbox and the next bridge process delivers it.
-func (b *Bridge) promptWritten(a agent.Agent, id string) {
-	if a.InputClosed() {
+// because the new agent session cannot continue the old turn. When the write
+// failed, or the closure of the connection hides whether it finished, the
+// prompt stays in the inbox and the next bridge process delivers it.
+func (b *Bridge) promptWritten(id string, written bool) {
+	if !written {
 		b.logger.Warn("session/prompt may not have been written; the prompt stays in the inbox", "input_id", id)
 		return
 	}

@@ -218,9 +218,9 @@ type idleAgent struct {
 func (a *idleAgent) Start(context.Context, string) (agent.Info, error) {
 	return agent.Info{SessionID: "fake-session", AgentName: "fake-agent"}, nil
 }
-func (*idleAgent) Prompt(context.Context, string, func(), func(string, error)) {}
-func (*idleAgent) Cancel(context.Context) error                                { return nil }
-func (*idleAgent) SetMode(context.Context, string) error                       { return nil }
+func (*idleAgent) Prompt(context.Context, string, func(bool), func(string, error)) {}
+func (*idleAgent) Cancel(context.Context) error                                    { return nil }
+func (*idleAgent) SetMode(context.Context, string) error                           { return nil }
 func (*idleAgent) SetConfigOption(context.Context, string, any) ([]json.RawMessage, acp.Sequence, error) {
 	return nil, 0, nil
 }

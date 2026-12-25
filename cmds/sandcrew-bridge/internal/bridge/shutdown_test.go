@@ -232,7 +232,7 @@ type heldPromptResult struct {
 	onStop  func()
 }
 
-func (a heldPromptResult) Prompt(ctx context.Context, text string, sent func(), complete func(string, error)) {
+func (a heldPromptResult) Prompt(ctx context.Context, text string, sent func(bool), complete func(string, error)) {
 	a.Agent.Prompt(ctx, text, sent, func(reason string, err error) {
 		close(a.ready)
 		<-a.release

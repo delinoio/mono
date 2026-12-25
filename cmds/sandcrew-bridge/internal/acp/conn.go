@@ -108,6 +108,9 @@ type response struct {
 	result   json.RawMessage
 	err      error
 	sequence Sequence
+	// closed marks the response that closeCalls makes up for a call that
+	// the connection ended. It is not a reply of the agent.
+	closed bool
 }
 
 func (r response) decode(ctx context.Context, method string, result any) error {
@@ -205,8 +208,12 @@ func (c *Conn) Call(ctx context.Context, method string, params any, result any) 
 
 // CallSent is Call with a callback. It calls sent once after it stops
 // waiting for the write, before waiting for the response or returning a
-// send error. The writer keeps accepted messages in order.
-func (c *Conn) CallSent(ctx context.Context, method string, params any, result any, sent func()) error {
+// send error. The writer keeps accepted messages in order. The argument of
+// sent is true only when the request is known to have reached the agent: the
+// writer finished it, or the agent already replied to it. It is false when the
+// write failed, never started, or cannot be told from a closure of the
+// connection; the request may still have been written then.
+func (c *Conn) CallSent(ctx context.Context, method string, params any, result any, sent func(written bool)) error {
 	_, err := c.call(ctx, method, params, result, sent)
 	return err
 }
@@ -216,14 +223,14 @@ func (c *Conn) CallWithSequence(ctx context.Context, method string, params any, 
 	return c.call(ctx, method, params, result, nil)
 }
 
-func (c *Conn) call(ctx context.Context, method string, params any, result any, sent func()) (Sequence, error) {
+func (c *Conn) call(ctx context.Context, method string, params any, result any, sent func(written bool)) (Sequence, error) {
 	var once sync.Once
-	markSent := func() {
+	markSent := func(written bool) {
 		if sent != nil {
-			once.Do(sent)
+			once.Do(func() { sent(written) })
 		}
 	}
-	defer markSent()
+	defer markSent(false)
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()
@@ -240,7 +247,7 @@ func (c *Conn) call(ctx context.Context, method string, params any, result any, 
 		c.forget(id, false)
 		return 0, err
 	}
-	admitted, err := c.send(ctx, message{JSONRPC: "2.0", ID: json.RawMessage(id), Method: method, Params: raw})
+	admitted, written, err := c.send(ctx, message{JSONRPC: "2.0", ID: json.RawMessage(id), Method: method, Params: raw})
 	if err != nil {
 		c.forget(id, admitted && err == ctx.Err())
 		if errors.Is(err, ErrClosed) {
@@ -248,14 +255,17 @@ func (c *Conn) call(ctx context.Context, method string, params any, result any, 
 			// caller observes that the writer finished.
 			select {
 			case resp := <-ch:
-				markSent()
+				// A reply of the agent proves that it received the
+				// request. The response that closeCalls makes up does not.
+				markSent(written || !resp.closed)
 				return resp.sequence, resp.decode(ctx, method, result)
 			default:
 			}
 		}
+		markSent(written)
 		return 0, err
 	}
-	markSent()
+	markSent(true)
 	select {
 	case <-ctx.Done():
 		c.forget(id, true)
@@ -284,7 +294,7 @@ func (c *Conn) Notify(ctx context.Context, method string, params any) error {
 	if err != nil {
 		return err
 	}
-	_, err = c.send(ctx, message{JSONRPC: "2.0", Method: method, Params: raw})
+	_, _, err = c.send(ctx, message{JSONRPC: "2.0", Method: method, Params: raw})
 	return err
 }
 
@@ -311,13 +321,17 @@ func (c *Conn) forget(id string, abandon bool) {
 // when ctx ends or the connection closes first. The writer checks the
 // context at admission and writes each admitted message whole. The boolean
 // reports whether the writer admitted the message.
-func (c *Conn) send(ctx context.Context, m any) (bool, error) {
+// send queues m for the writer and waits until it is written. admitted is true
+// when the writer accepted m. written is true only when the writer finished
+// the write of m. After an error with admitted and not written, m may or may
+// not have reached the agent.
+func (c *Conn) send(ctx context.Context, m any) (admitted, written bool, err error) {
 	data, err := json.Marshal(m)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
 	if err := ctx.Err(); err != nil {
-		return false, err
+		return false, false, err
 	}
 	req := outgoing{
 		ctx:       ctx,
@@ -328,21 +342,30 @@ func (c *Conn) send(ctx context.Context, m any) (bool, error) {
 	select {
 	case c.out <- req:
 	case <-ctx.Done():
-		return false, ctx.Err()
+		return false, false, ctx.Err()
 	case <-c.ctx.Done():
-		return false, ErrClosed
+		return false, false, ErrClosed
 	}
 	// The writer reports admission before it can block in Write.
 	if err := <-req.admission; err != nil {
-		return false, err
+		return false, false, err
+	}
+	// finished reports a write that completed before the select noticed it.
+	finished := func() bool {
+		select {
+		case <-req.written:
+			return true
+		default:
+			return false
+		}
 	}
 	select {
 	case <-req.written:
-		return true, nil
+		return true, true, nil
 	case <-ctx.Done():
-		return true, ctx.Err()
+		return true, finished(), ctx.Err()
 	case <-c.ctx.Done():
-		return true, ErrClosed
+		return true, finished(), ErrClosed
 	}
 }
 
@@ -382,7 +405,7 @@ func (c *Conn) closeCalls(err error) {
 	c.err = err
 	c.closed = true
 	for _, ch := range c.pending {
-		ch <- response{err: ErrClosed}
+		ch <- response{err: ErrClosed, closed: true}
 	}
 	c.pending = nil
 	c.abandoned = nil
@@ -575,5 +598,5 @@ func (c *Conn) serve(ctx context.Context, m message) {
 			reply.Result = raw
 		}
 	}
-	_, _ = c.send(c.ctx, reply)
+	_, _, _ = c.send(c.ctx, reply)
 }

@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -281,7 +282,7 @@ func TestCallDiscardsReplyBufferedAfterCancellation(t *testing.T) {
 			returned := make(chan error, 1)
 			result := "unchanged"
 			go func() {
-				returned <- conn.CallSent(ctx, MethodSessionPrompt, nil, &result, func() {
+				returned <- conn.CallSent(ctx, MethodSessionPrompt, nil, &result, func(bool) {
 					close(sent)
 					<-release
 				})
@@ -476,7 +477,7 @@ func TestConnAbandonedRepliesOverOSPipes(t *testing.T) {
 		defer cancelRequest()
 		written := make(chan struct{})
 		go func() {
-			result <- conn.CallSent(callCtx, "session/set_mode", nil, nil, func() { close(written) })
+			result <- conn.CallSent(callCtx, "session/set_mode", nil, nil, func(bool) { close(written) })
 		}()
 		id := readID()
 		select {
@@ -604,8 +605,10 @@ func checkCallResponseWhenEOFWinsWriteCompletion(t *testing.T, cancelBeforeDecod
 	returned := make(chan error, 1)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
+	var written atomic.Bool
 	go func() {
-		returned <- conn.CallSent(ctx, MethodSessionPrompt, nil, &result, func() {
+		returned <- conn.CallSent(ctx, MethodSessionPrompt, nil, &result, func(w bool) {
+			written.Store(w)
 			// EOF has already ended the wait for the held write.
 			if cancelBeforeDecode {
 				cancel()
@@ -636,6 +639,11 @@ func checkCallResponseWhenEOFWinsWriteCompletion(t *testing.T, cancelBeforeDecod
 	case <-time.After(5 * time.Second):
 		t.Fatal("Call did not return after EOF")
 	}
+	// The reply proves that the agent received the request, although EOF
+	// ended the wait for the write.
+	if !written.Load() {
+		t.Fatal("CallSent reported the request as not written although the agent replied")
+	}
 }
 
 func TestAcceptedWritesEndWhenConnCloses(t *testing.T) {
@@ -656,13 +664,14 @@ func TestAcceptedWritesEndWhenConnCloses(t *testing.T) {
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
 				callbacks := 0
+				var written bool
 				result := make(chan error, 1)
 				go func() {
 					switch method {
 					case "Call":
 						result <- conn.Call(ctx, "session/set_mode", nil, nil)
 					case "CallSent":
-						result <- conn.CallSent(ctx, "session/set_mode", nil, nil, func() { callbacks++ })
+						result <- conn.CallSent(ctx, "session/set_mode", nil, nil, func(w bool) { callbacks++; written = w })
 					case "Notify":
 						result <- conn.Notify(ctx, "session/cancel", nil)
 					}
@@ -696,6 +705,11 @@ func TestAcceptedWritesEndWhenConnCloses(t *testing.T) {
 				}
 				if method == "CallSent" && callbacks != 1 {
 					t.Fatalf("CallSent callback ran %d times, want 1", callbacks)
+				}
+				// The write is blocked and nothing replied: the request
+				// is not known to have reached the agent.
+				if method == "CallSent" && written {
+					t.Fatal("CallSent reported a blocked write as written")
 				}
 			})
 		}
@@ -1326,3 +1340,76 @@ func TestConnRejectsMethodMessagesWithInvalidIDTypes(t *testing.T) {
 		t.Errorf("requests = %q, want ok/string and ok/number", requests)
 	}
 }
+
+func TestCallSentReportsAFinishedWrite(t *testing.T) {
+	t.Parallel()
+	agentOut, connIn := io.Pipe()
+	t.Cleanup(func() { _ = agentOut.Close() })
+	t.Cleanup(func() { _ = connIn.Close() })
+	connOut, agentIn := io.Pipe()
+	t.Cleanup(func() { _ = connOut.Close() })
+	t.Cleanup(func() { _ = agentIn.Close() })
+	conn := NewConn(agentOut, agentIn, &recordingHandler{})
+	t.Cleanup(conn.Close)
+
+	var writtenFlag atomic.Bool
+	sent := make(chan struct{})
+	returned := make(chan error, 1)
+	var result PromptResponse
+	go func() {
+		returned <- conn.CallSent(t.Context(), MethodSessionPrompt, nil, &result, func(w bool) {
+			writtenFlag.Store(w)
+			close(sent)
+		})
+	}()
+	request, err := bufio.NewReader(connOut).ReadBytes('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-sent:
+	case <-time.After(5 * time.Second):
+		t.Fatal("sent was not called after the write")
+	}
+	if !writtenFlag.Load() {
+		t.Fatal("CallSent reported a finished write as not written")
+	}
+	var msg message
+	if err := json.Unmarshal(request, &msg); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fmt.Fprintf(connIn, `{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}`+"\n", msg.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-returned; err != nil || result.StopReason != "end_turn" {
+		t.Fatalf("CallSent() = %v, result = %+v", err, result)
+	}
+}
+
+func TestCallSentReportsAFailedWrite(t *testing.T) {
+	t.Parallel()
+	agentOut, connIn := io.Pipe()
+	t.Cleanup(func() { _ = agentOut.Close() })
+	t.Cleanup(func() { _ = connIn.Close() })
+	conn := NewConn(agentOut, failingWriter{}, &recordingHandler{})
+	t.Cleanup(conn.Close)
+
+	calls := 0
+	written := true
+	err := conn.CallSent(t.Context(), MethodSessionPrompt, nil, nil, func(w bool) { calls++; written = w })
+	if !errors.Is(err, ErrClosed) {
+		t.Fatalf("CallSent() = %v, want ErrClosed", err)
+	}
+	if calls != 1 || written {
+		t.Fatalf("sent ran %d times with written = %v, want once with false", calls, written)
+	}
+	// A call on the closed connection never reaches the agent either.
+	calls, written = 0, true
+	if err := conn.CallSent(t.Context(), MethodSessionPrompt, nil, nil, func(w bool) { calls++; written = w }); !errors.Is(err, ErrClosed) || calls != 1 || written {
+		t.Fatalf("closed CallSent() = %v, calls %d, written %v", err, calls, written)
+	}
+}
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }

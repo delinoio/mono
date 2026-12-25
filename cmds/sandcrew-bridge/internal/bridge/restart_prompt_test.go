@@ -9,9 +9,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/acp"
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/agent"
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/eventlog"
 	sandcrewv1 "github.com/delinoio/mono/protos/delino/sandcrew/v1"
@@ -208,6 +210,99 @@ func TestCancelTurnDropsQueuedPromptForGood(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	if got := h2.agent.promptOrderSnapshot(); len(got) != 0 {
 		t.Fatalf("a prompt that cancel_turn dropped reached the agent after a restart: %v", got)
+	}
+}
+
+// closingAfterWrite is an agent whose process ends right after the write of
+// the session/prompt: InputClosed is true when sent runs, as for an agent that
+// exits or a bridge that starts to stop after the agent received the prompt.
+type closingAfterWrite struct {
+	agent.Agent
+	closed atomic.Bool
+}
+
+func (a *closingAfterWrite) Prompt(ctx context.Context, text string, sent func(bool), complete func(string, error)) {
+	a.Agent.Prompt(ctx, text, func(written bool) {
+		a.closed.Store(true)
+		sent(written)
+	}, complete)
+}
+
+func (a *closingAfterWrite) InputClosed() bool { return a.closed.Load() || a.Agent.InputClosed() }
+
+// TestPromptIsConsumedWhenTheAgentClosesAfterTheWrite checks that the write
+// outcome decides, not the liveness of the agent when the write callback runs.
+func TestPromptIsConsumedWhenTheAgentClosesAfterTheWrite(t *testing.T) {
+	h := newHarness(t)
+	start := h.cfg.StartAgent
+	h.cfg.StartAgent = func(ctx context.Context, launch Launch) (agent.Agent, error) {
+		a, err := start(ctx, launch)
+		if err != nil {
+			return nil, err
+		}
+		return &closingAfterWrite{Agent: a}, nil
+	}
+	h.run()
+	idle := h.waitIdle()
+	id := h.write(prompt("delivered, then the agent closed"))
+	h.waitState(idle, sandcrewv1.AgentActivity_AGENT_ACTIVITY_WORKING)
+	h.waitInboxFile(id, false)
+	h.waitReceived("received delivered, then the agent closed")
+	h.stop()
+	if got := consumedIDs(t, h.stateDir); !slices.Equal(got, []string{id}) {
+		t.Fatalf("consumed prompts = %v, want %v", got, []string{id})
+	}
+	// A restart delivers nothing again.
+	h2 := h.restart()
+	h2.run()
+	h2.waitIdle()
+	time.Sleep(50 * time.Millisecond)
+	if got := h2.agent.promptOrderSnapshot(); len(got) != 0 {
+		t.Fatalf("a delivered prompt reached the agent again: %v", got)
+	}
+}
+
+// unwrittenPrompt is an agent whose session/prompt write fails.
+type unwrittenPrompt struct{ agent.Agent }
+
+func (unwrittenPrompt) Prompt(_ context.Context, _ string, sent func(bool), complete func(string, error)) {
+	sent(false)
+	complete("", acp.ErrClosed)
+}
+
+// TestPromptStaysWhenTheWriteFailed checks that a prompt whose write failed is
+// not consumed: the next bridge process delivers it without a second
+// input_accepted.
+func TestPromptStaysWhenTheWriteFailed(t *testing.T) {
+	h := newHarness(t)
+	start := h.cfg.StartAgent
+	h.cfg.StartAgent = func(ctx context.Context, launch Launch) (agent.Agent, error) {
+		a, err := start(ctx, launch)
+		if err != nil {
+			return nil, err
+		}
+		return unwrittenPrompt{a}, nil
+	}
+	h.run()
+	idle := h.waitIdle()
+	id := h.write(prompt("the write failed"))
+	h.waitAccepted(idle, id)
+	h.waitKind(idle, "turn_ended")
+	h.stop()
+	if !slices.Contains(inboxFiles(t, h.stateDir), id+".json") {
+		t.Fatal("the bridge removed the file of a prompt that was not written")
+	}
+	if data, err := os.ReadFile(filepath.Join(h.stateDir, ConsumedFileName)); err == nil && strings.Contains(string(data), id) {
+		t.Fatalf("an unwritten prompt is consumed: %s", data)
+	}
+
+	h2 := h.restart()
+	h2.run()
+	h2.waitIdle()
+	h2.waitReceived("received the write failed")
+	h2.waitInboxFile(id, false)
+	if n := countAccepted(h2.events(), id); n != 0 {
+		t.Fatalf("the restarted bridge wrote %d input_accepted events again", n)
 	}
 }
 
