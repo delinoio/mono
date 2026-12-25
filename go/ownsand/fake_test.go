@@ -1372,6 +1372,10 @@ type fakeAgent struct {
 	// FileReadEnd event. Zero reports the real size.
 	endSizeDelta int64
 
+	// mutateReadChunk, when set, changes every file read chunk (its offset or
+	// its data) before serveRead sends it on the wire, guarded by mu.
+	mutateReadChunk func(*ownsandv1.FileChunk)
+
 	// writeSizeDelta shifts the size in a completed write acknowledgement.
 	writeSizeDelta int64
 
@@ -1614,6 +1618,7 @@ func (a *fakeAgent) serveRead(req *ownsandv1.ReadFileRequest, send func(*ownsand
 	}
 	chunk := a.readChunk
 	endSizeDelta := a.endSizeDelta
+	mutateChunk := a.mutateReadChunk
 	a.mu.Unlock()
 	data := snap.data
 	size := int64(len(data))
@@ -1623,7 +1628,11 @@ func (a *fakeAgent) serveRead(req *ownsandv1.ReadFileRequest, send func(*ownsand
 	}
 	for off := offset; off < size; {
 		end := min(off+int64(chunk), size)
-		if err := send(&ownsandv1.FileReadEvent{Event: &ownsandv1.FileReadEvent_Chunk{Chunk: &ownsandv1.FileChunk{Offset: off, Data: data[off:end]}}}); err != nil {
+		fc := &ownsandv1.FileChunk{Offset: off, Data: data[off:end]}
+		if mutateChunk != nil {
+			mutateChunk(fc)
+		}
+		if err := send(&ownsandv1.FileReadEvent{Event: &ownsandv1.FileReadEvent_Chunk{Chunk: fc}}); err != nil {
 			return err
 		}
 		off = end
@@ -1933,6 +1942,14 @@ func (a *fakeAgent) setEndSizeDelta(delta int64) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.endSizeDelta = delta
+}
+
+// setMutateReadChunk makes later reads pass every chunk through fn before it
+// goes on the wire. A nil fn restores the real chunks.
+func (a *fakeAgent) setMutateReadChunk(fn func(*ownsandv1.FileChunk)) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.mutateReadChunk = fn
 }
 
 func (a *fakeAgent) setFile(path string, b []byte) {
