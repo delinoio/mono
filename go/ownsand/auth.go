@@ -62,11 +62,18 @@ type tokenCredential TokenSource
 // the data path. The data path router therefore ends the operation with it
 // and neither falls back to the relay nor moves the handle off peer-to-peer;
 // a later operation asks the token source again.
+//
+// secret is a credential that the failing token source returned together with
+// its error. Error removes it from the message, so a diagnostic that an
+// application logs does not retain it; the original cause stays reachable
+// through Unwrap. The failure ends before the interceptor redacts responses,
+// so this is the only place that scrubs it.
 type errLocalCredential struct {
-	cause error
+	cause  error
+	secret string
 }
 
-func (e *errLocalCredential) Error() string { return e.cause.Error() }
+func (e *errLocalCredential) Error() string { return scrubSecret(e.cause.Error(), e.secret) }
 
 // Unwrap keeps errors.Is and errors.As working on the error that the token
 // source returned.
@@ -80,7 +87,14 @@ func isLocalCredentialError(err error) bool {
 func (t tokenCredential) bearer(ctx context.Context) (string, error) {
 	tok, err := t(ctx)
 	if err != nil {
-		return "", &errLocalCredential{cause: fmt.Errorf("ownsand: token source: %w", err)}
+		// A token source can return a token together with its error, and
+		// the error text can contain it. A blank token is no secret, and
+		// replacing it would corrupt the message.
+		secret := tok
+		if strings.TrimSpace(secret) == "" {
+			secret = ""
+		}
+		return "", &errLocalCredential{cause: fmt.Errorf("ownsand: token source: %w", err), secret: secret}
 	}
 	if tok == "" {
 		return "", &errLocalCredential{cause: errors.New("ownsand: token source returned an empty token")}
@@ -206,34 +220,94 @@ func scrubSecret(text, secret string) string {
 	return text
 }
 
-// redact removes the credential from an error message while keeping the
-// Connect code, metadata, details and wire flag of a Connect error. It
-// redacts the raw credential and its whitespace-trimmed form.
+// holdsSecret reports whether text contains the credential in any form that
+// scrubSecret replaces.
+func holdsSecret(text, secret string) bool {
+	return scrubSecret(text, secret) != text
+}
+
+// detailHoldsSecret reports whether the type URL or the serialized value of a
+// Connect error detail contains the credential. A serialized protobuf string
+// field keeps its bytes contiguous, so a byte search finds a credential in any
+// string or bytes field of the detail, also in a detail whose message type the
+// SDK does not know.
+func detailHoldsSecret(d *connect.ErrorDetail, secret string) bool {
+	return holdsSecret(d.Type(), secret) || holdsSecret(string(d.Bytes()), secret)
+}
+
+// connectHoldsSecret reports whether the message, a metadata key or value, or
+// a detail of a Connect error contains the credential. Error() shows only the
+// message, so the check of the formatted text alone misses the structure.
+func connectHoldsSecret(ce *connect.Error, secret string) bool {
+	if holdsSecret(ce.Message(), secret) {
+		return true
+	}
+	for k, vs := range ce.Meta() {
+		if holdsSecret(k, secret) {
+			return true
+		}
+		for _, v := range vs {
+			if holdsSecret(v, secret) {
+				return true
+			}
+		}
+	}
+	for _, d := range ce.Details() {
+		if detailHoldsSecret(d, secret) {
+			return true
+		}
+	}
+	return false
+}
+
+// redact removes the credential from an error while keeping the rest of a
+// Connect error: its code, wire flag, and the metadata and details that do not
+// contain the credential. It redacts the raw credential and its
+// whitespace-trimmed form in the message, in every metadata key and value and
+// in every detail. A metadata value is scrubbed. A metadata entry whose key
+// contains the credential and a detail that contains it are dropped: the SDK
+// cannot rewrite a detail of a message type that it does not know without
+// corrupting it, and a dropped diagnostic is better than a leaked key. An error
+// that contains no credential is returned unchanged.
 func (c *Client) redact(err error, secret string) error {
-	if err == nil || secret == "" || scrubSecret(err.Error(), secret) == err.Error() {
+	if err == nil || secret == "" {
 		return err
 	}
 	var ce *connect.Error
-	if errors.As(err, &ce) {
-		msg := scrubSecret(ce.Message(), secret)
-		// connect.NewError drops the wire flag, and classify treats a wire
-		// error as an explicit server status, so rebuild a wire error as a
-		// wire error and a local error as a local error.
-		var out *connect.Error
-		if connect.IsWireError(ce) {
-			out = connect.NewWireError(ce.Code(), errors.New(msg))
-		} else {
-			out = connect.NewError(ce.Code(), errors.New(msg))
-		}
-		for k, v := range ce.Meta() {
-			out.Meta()[k] = v
-		}
-		for _, d := range ce.Details() {
-			out.AddDetail(d)
-		}
-		return out
+	isConnect := errors.As(err, &ce)
+	if !holdsSecret(err.Error(), secret) && (!isConnect || !connectHoldsSecret(ce, secret)) {
+		return err
 	}
-	return errors.New(scrubSecret(err.Error(), secret))
+	if !isConnect {
+		return errors.New(scrubSecret(err.Error(), secret))
+	}
+	msg := scrubSecret(ce.Message(), secret)
+	// connect.NewError drops the wire flag, and classify treats a wire
+	// error as an explicit server status, so rebuild a wire error as a
+	// wire error and a local error as a local error.
+	var out *connect.Error
+	if connect.IsWireError(ce) {
+		out = connect.NewWireError(ce.Code(), errors.New(msg))
+	} else {
+		out = connect.NewError(ce.Code(), errors.New(msg))
+	}
+	for k, vs := range ce.Meta() {
+		if holdsSecret(k, secret) {
+			continue
+		}
+		scrubbed := make([]string, len(vs))
+		for i, v := range vs {
+			scrubbed[i] = scrubSecret(v, secret)
+		}
+		out.Meta()[k] = scrubbed
+	}
+	for _, d := range ce.Details() {
+		if detailHoldsSecret(d, secret) {
+			continue
+		}
+		out.AddDetail(d)
+	}
+	return out
 }
 
 func (c *Client) logRPC(ctx context.Context, procedure string, start time.Time, err error) {

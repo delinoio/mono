@@ -12,38 +12,62 @@ import (
 	"testing"
 	"time"
 
+	"github.com/delinoio/mono/oss/gateway/native"
 	"github.com/delinoio/mono/oss/gateway/routing"
 )
 
-func TestOpenCodeSession(t *testing.T) {
-	key := []byte("installation-key")
-	req := routing.Request{Workspace: "w", Key: "k", Session: "private-session"}
-	c := routing.Candidate{Account: "go/one"}
-	const base = "https://opencode.ai/inference/go"
-	id := openCodeSession(key, base, req, c)
-	if len(id) != 68 || !strings.HasPrefix(id, "ses_") || id != openCodeSession(key, "https://OpenCode.ai", req, c) {
-		t.Fatal(id)
-	}
-	for name, change := range map[string]func(*routing.Request, *routing.Candidate){
-		"workspace": func(r *routing.Request, _ *routing.Candidate) { r.Workspace = "x" },
-		"key":       func(r *routing.Request, _ *routing.Candidate) { r.Key = "x" },
-		"session":   func(r *routing.Request, _ *routing.Candidate) { r.Session = "x" },
-		"account":   func(_ *routing.Request, c *routing.Candidate) { c.Account = "x" },
+func TestSessionHeaderSelection(t *testing.T) {
+	for name, tc := range map[string]struct {
+		p    provider
+		want native.SessionHeader
+	}{
+		"setting":           {provider{BaseURL: "https://api.example.org", SessionHeader: native.OpenCodeSession}, native.OpenCodeSession},
+		"OpenCode":          {provider{BaseURL: "https://opencode.ai/inference/go"}, native.OpenCodeSession},
+		"OpenCode spelling": {provider{BaseURL: "https://OpenCode.ai"}, native.OpenCodeSession},
+		"other host":        {provider{BaseURL: "https://api.openai.com"}, ""},
+		"similar host":      {provider{BaseURL: "https://opencode.ai.example.com"}, ""},
+		"subdomain":         {provider{BaseURL: "https://api.opencode.ai"}, ""},
+		"mock":              {provider{Mock: true}, ""},
+		"invalid URL":       {provider{BaseURL: "://"}, ""},
 	} {
-		r, other := req, c
-		change(&r, &other)
-		if got := openCodeSession(key, base, r, other); got == id || got == "" {
-			t.Fatal("not separated by", name)
+		if got := sessionHeader(tc.p); got != tc.want {
+			t.Errorf("%s: %q", name, got)
 		}
 	}
-	for _, url := range []string{"https://api.openai.com", "https://opencode.ai.example.com", "https://api.opencode.ai", "", "://"} {
-		if got := openCodeSession(key, url, req, c); got != "" {
-			t.Fatal("identifier for", url)
-		}
+}
+
+func TestUpstreamSession(t *testing.T) {
+	id := func(change func(*dispatch, *call)) string {
+		d := &dispatch{target: native.Target{SessionHeader: native.OpenCodeSession}}
+		d.decision.Request = routing.Request{Workspace: "w", Key: "k", Session: "private-session"}
+		d.candidate.Account = "go/one"
+		op := &call{id: "request"}
+		op.original.Body = []byte(`{"messages":[{"role":"user","content":"private question"}]}`)
+		change(d, op)
+		return (&gateway{key: []byte("installation-key")}).upstreamSession(d, op)
 	}
-	req.Session = ""
-	if openCodeSession(key, base, req, c) != "" {
-		t.Fatal("invented a session")
+	same := func(*dispatch, *call) {}
+	base := id(same)
+	if len(base) != 68 || !strings.HasPrefix(base, "ses_") || base != id(same) {
+		t.Fatal(base)
+	}
+	if base != id(func(_ *dispatch, op *call) { op.id, op.original.Body = "next", nil }) {
+		t.Fatal("the client session does not decide alone")
+	}
+	seen := map[string]string{base: "base"}
+	for name, change := range map[string]func(*dispatch, *call){
+		"workspace":     func(d *dispatch, _ *call) { d.decision.Request.Workspace = "x" },
+		"key":           func(d *dispatch, _ *call) { d.decision.Request.Key = "x" },
+		"session":       func(d *dispatch, _ *call) { d.decision.Request.Session = "x" },
+		"account":       func(d *dispatch, _ *call) { d.candidate.Account = "x" },
+		"first message": func(d *dispatch, _ *call) { d.decision.Request.Session = "" },
+		"no message":    func(d *dispatch, op *call) { d.decision.Request.Session, op.original.Body = "", nil },
+	} {
+		got := id(change)
+		if other, ok := seen[got]; ok {
+			t.Fatal(name, "shares an ID with", other)
+		}
+		seen[got] = name
 	}
 }
 

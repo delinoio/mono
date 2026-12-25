@@ -10,6 +10,7 @@ Let people run model requests through a Delino-hosted endpoint with their own pr
 
 ## Domain Ownership Map
 
+- `apps/delino-gateway-cloud/` owns the Apache-2.0 web console at `gateway.delino.io`. It embeds the pages of the [self-hosted console](apps-delino-gateway-contract.md#hosted-use).
 - `servers/gateway-api/` owns the FSL-1.1-ALv2 service at `gateway.api.delino.io`.
 - The [Gateway project](project-delino-gateway.md) owns the shared Apache-2.0 engine, operator command and v1 Connect API.
 - [Cloud commands](cmds-delino-gateway-contract.md) use the shared Logto device flow for both hosted workspaces and customer installations.
@@ -17,6 +18,7 @@ Let people run model requests through a Delino-hosted endpoint with their own pr
 ## Domain Contract Documents
 
 - [Hosted Gateway API](servers-gateway-api-contract.md)
+- [Web console](apps-delino-gateway-cloud-foundation.md)
 
 ## Cross-Domain Invariants
 
@@ -28,9 +30,11 @@ This preview uses customer-paid provider accounts. The service tracks provider c
 
 Customers can also keep inference on a self-hosted installation. Its owner registers it with Cloud after Logto authentication. An installation-specific token authorizes only policy fetch and signed event submission for that ID. An independent signing key authenticates status and aggregate usage. Neither credential grants management or inference access. Keep provider secrets and inference data local.
 
+The console is in English only, as an exception to the [localization contract](repository-localization-contract.md). It shares its pages with the self-hosted console, which has no message catalog.
+
 ## Change Policy
 
-Update the API contract with changes to authorization, persistence and provider handling. Keep hosted dependencies out of the standalone command.
+Update the API contract with changes to authorization, persistence and provider handling. Update the console with each change to the permitted management actions. Keep hosted dependencies out of the standalone command.
 
 ## References
 

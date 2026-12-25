@@ -497,6 +497,26 @@ func (a *ACPAgent) session() string {
 	return a.sessionID
 }
 
+// forActiveSession reports whether an incoming message belongs to the ACP
+// session that session/new established. The bridge runs one session, and ACP
+// names the session of an update or a permission request in the outer
+// sessionId, so a message with a missing, empty or different ID is dropped
+// with a warning instead of reaching the transcript or the active turn. The
+// warning is not a protocol error event, because that event would add an item
+// to the transcript that the dropped message must leave unchanged. Before
+// session/new returns, no session exists and the bridge accepts every
+// message, as startup ordering requires. The log never repeats the ID or other
+// agent content.
+func (a *ACPAgent) forActiveSession(method, sessionID string) bool {
+	active := a.session()
+	if active == "" || sessionID == active {
+		return true
+	}
+	a.logger.Warn("dropping an ACP message for another session",
+		"error_kind", "ACP_SESSION_MISMATCH", "method", method, "session_id_missing", sessionID == "")
+	return false
+}
+
 func (a *ACPAgent) call(ctx context.Context, method string, params, result any) error {
 	return a.wrapClosed(a.conn.Call(ctx, method, params, result))
 }
@@ -526,6 +546,9 @@ func (h connHandler) HandleNotification(method string, params json.RawMessage, s
 		h.a.handler.ProtocolError(fmt.Errorf("agent: malformed session/update"))
 		return
 	}
+	if !h.a.forActiveSession(method, notification.SessionID) {
+		return
+	}
 	h.a.handler.SessionUpdate(notification.Update, sequence)
 }
 
@@ -546,6 +569,12 @@ func (h connHandler) HandleRequest(ctx context.Context, method string, params js
 	var request acp.RequestPermissionRequest
 	if err := json.Unmarshal(params, &request); err != nil {
 		h.a.handler.ProtocolError(fmt.Errorf("agent: malformed session/request_permission"))
+		return nil, &acp.RPCError{Code: acp.CodeInvalidParams, Message: "invalid params"}
+	}
+	// A request for another session, or for none, cannot belong to the
+	// active turn. Answering it with an outcome would act on a session that
+	// the bridge does not run, so it fails with invalid params instead.
+	if !h.a.forActiveSession(method, request.SessionID) {
 		return nil, &acp.RPCError{Code: acp.CodeInvalidParams, Message: "invalid params"}
 	}
 	// A request that names no valid tool call or offers no option cannot be

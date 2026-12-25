@@ -10,13 +10,19 @@
 mod app_info;
 #[cfg(desktop)]
 mod byoa;
+mod cache;
 mod commands;
 mod connections;
+mod core;
 mod error;
+mod http;
 mod logging;
+mod oauth;
 mod operation;
 mod secret;
 mod service;
+mod services;
+mod sign_in;
 #[cfg(desktop)]
 mod updater;
 mod vault;
@@ -24,7 +30,9 @@ mod vault;
 use std::sync::Arc;
 
 use app_info::AppInfo;
+use cache::Cache;
 use connections::Connections;
+use http::{HttpClient, Limits};
 use tauri::Manager;
 use vault::{Vault, key_store::SystemKeyStore};
 
@@ -54,10 +62,25 @@ pub fn run() {
     );
 
     let app = runtime_builder()
+        .plugin(
+            // The app opens only sign-in pages, and only from Rust.
+            tauri_plugin_opener::Builder::new()
+                .open_js_links_on_click(false)
+                .build(),
+        )
         // A second `setup` replaces the first one, so this is the only one.
         .setup(|app| {
             let vault = Vault::new(app.path().app_data_dir()?, Arc::new(SystemKeyStore));
-            app.manage(Connections::new(Arc::new(vault)));
+            // The system can delete the cache directory, which is fine: the app
+            // reads the data again.
+            let cache = Cache::new(app.path().app_cache_dir()?.join("service-data"));
+            app.manage(crate::core::Core::new(
+                Connections::new(Arc::new(vault)),
+                cache,
+                HttpClient::new(Limits::default()),
+                crate::core::Endpoints::default(),
+                oauth::OAuthConfig::from_build(),
+            ));
             #[cfg(desktop)]
             updater::start(app.handle())?;
             Ok(())
@@ -71,6 +94,44 @@ pub fn run() {
             commands::connection_create,
             commands::connection_update,
             commands::connection_delete,
+            commands::sign_in::sign_in_start,
+            commands::sign_in::sign_in_open,
+            commands::sign_in::sign_in_wait,
+            commands::sign_in::sign_in_cancel,
+            commands::issue_organizations_list,
+            commands::issues_list,
+            commands::issue_read,
+            commands::issue_latest_event_read,
+            commands::issue_resolve,
+            commands::issue_ignore,
+            commands::grafana::grafana_alerts_list,
+            commands::grafana::grafana_dashboards_list,
+            commands::grafana::grafana_dashboard_read,
+            commands::grafana::grafana_silence_create,
+            commands::cloudflare::cloudflare_accounts_list,
+            commands::cloudflare::cloudflare_zones_list,
+            commands::cloudflare::cloudflare_pages_projects_list,
+            commands::cloudflare::cloudflare_pages_deployments_list,
+            commands::cloudflare::cloudflare_workers_list,
+            commands::cloudflare::cloudflare_worker_deployments_list,
+            commands::cloudflare::cloudflare_dns_records_list,
+            commands::cloudflare::cloudflare_dns_record_create,
+            commands::cloudflare::cloudflare_dns_record_update,
+            commands::cloudflare::cloudflare_dns_record_delete,
+            commands::cloudflare::cloudflare_cache_purge,
+            commands::posthog::posthog_organizations_list,
+            commands::posthog::posthog_projects_list,
+            commands::posthog::posthog_insights_list,
+            commands::posthog::posthog_insight_read,
+            commands::posthog::posthog_dashboards_list,
+            commands::posthog::posthog_dashboard_read,
+            commands::supabase::supabase_projects_list,
+            commands::supabase::supabase_project_health_read,
+            commands::search_console::search_console_sites_list,
+            commands::search_console::search_console_performance_read,
+            commands::search_console::search_console_sitemaps_list,
+            commands::firebase::firebase_projects_list,
+            commands::firebase::firebase_apps_list,
         ])
         .build(tauri::generate_context!())
         .expect("error while building the delidev app");

@@ -42,6 +42,12 @@ func validProvider(p provider) error {
 	if err := p.Limits.Validate(); err != nil {
 		return schema.At(errInvalid, "/Limits", err)
 	}
+	if !p.Auth.Valid() {
+		return schema.OneOf(errInvalid, "/Auth", p.Auth)
+	}
+	if !p.SessionHeader.Valid() {
+		return schema.OneOf(errInvalid, "/SessionHeader", p.SessionHeader)
+	}
 	for i, operation := range p.Operations {
 		if !strings.HasPrefix(operation, "/") || strings.ContainsAny(operation, "?# \t\r\n") {
 			return invalid(schema.Path("Operations", i), "An operation must be an absolute path without a query.", "Use a path such as /v1/chat/completions.")

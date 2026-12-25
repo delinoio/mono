@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use crate::{connections::Server, secret::Secret, service::ServiceId};
+use crate::{connections::Server, oauth::Grant, secret::Secret, service::ServiceId};
 
 /// Whether settings sync may copy a record to another device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -88,10 +88,13 @@ pub struct CredentialBody {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "kebab-case")]
+#[serde(tag = "type", rename_all = "lowercase")]
 pub enum Credential {
     /// A token that the user created at the service.
     Token { token: Secret },
+    /// Tokens of a sign-in in the browser. They belong to one device, because a
+    /// refresh on one device ends the refresh token of the other ones.
+    OAuth(Grant),
 }
 
 impl Record {
@@ -260,6 +263,22 @@ impl Contents {
     /// The credential of a connection. A credential of this device wins over a
     /// synced one, then the latest one wins.
     pub fn credential(&self, connection_id: Uuid) -> Option<&Credential> {
+        self.credential_record(connection_id)
+            .map(|(_, body)| &body.credential)
+    }
+
+    /// Changes when the user replaces the credential, so that a request that
+    /// started with an older credential can detect it. A token refresh does not
+    /// change it.
+    pub fn credential_revision(&self, connection_id: Uuid) -> Option<(Uuid, u64)> {
+        self.credential_record(connection_id)
+            .map(|(record, body)| match &body.credential {
+                Credential::Token { .. } => (record.id, record.updated_at_ms),
+                Credential::OAuth(grant) => (grant.id, 0),
+            })
+    }
+
+    fn credential_record(&self, connection_id: Uuid) -> Option<(&Record, &CredentialBody)> {
         self.credentials_of(connection_id)
             .max_by_key(|(record, _)| {
                 (
@@ -268,10 +287,12 @@ impl Contents {
                     record.id,
                 )
             })
-            .map(|(_, body)| &body.credential)
     }
 
     /// Replaces the credential of a connection.
+    ///
+    /// A credential of this device hides a synced one and does not delete it,
+    /// because other devices still use it.
     pub fn set_credential(
         &mut self,
         connection_id: Uuid,
@@ -288,7 +309,7 @@ impl Contents {
             .find(|(_, existing_scope)| *existing_scope == scope)
             .map(|(id, _)| *id);
         for (id, _) in existing {
-            if Some(id) != reused {
+            if Some(id) != reused && scope == RecordScope::Synced {
                 self.delete(id, now_ms);
             }
         }
@@ -499,13 +520,18 @@ mod tests {
     }
 
     #[test]
-    fn changing_the_scope_of_a_credential_leaves_one_live_credential() {
+    fn a_device_credential_hides_the_synced_one_until_the_next_replacement() {
         let mut contents = Contents::new(id(100));
         contents.set_credential(id(1), RecordScope::Synced, token("synced"), 10);
-        contents.set_credential(id(1), RecordScope::Device, token("device"), 11);
+        contents.set_credential(id(1), RecordScope::Device, token("device"), 9);
+
+        assert_eq!(contents.credentials_of(id(1)).count(), 2);
+        assert_eq!(contents.credential(id(1)), Some(&token("device")));
+
+        contents.set_credential(id(1), RecordScope::Synced, token("new"), 12);
 
         assert_eq!(contents.credentials_of(id(1)).count(), 1);
-        assert_eq!(contents.credential(id(1)), Some(&token("device")));
+        assert_eq!(contents.credential(id(1)), Some(&token("new")));
     }
 
     #[test]

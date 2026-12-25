@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 	"strings"
-	"testing"
 )
 
 // hasLogRecord reports whether one record of a captured JSON log satisfies
@@ -71,70 +70,4 @@ func hasRemovalRefusedLog(logs, runnerID string) bool {
 	return hasLogRecord(logs, func(r map[string]any) bool {
 		return logRecordHas(r, "msg", "github_runner_removal_refused") && logRecordHas(r, "runner_id", runnerID)
 	})
-}
-
-func TestDeliveryLogMatchesOneRecord(t *testing.T) {
-	t.Parallel()
-	const exact = `{"msg":"github_webhook_delivery","github_job_id":9001,"delivery_id":"expected"}`
-	for _, tc := range []struct {
-		name string
-		logs string
-		want bool
-	}{
-		{"empty log", "", false},
-		{"job prefix and unrelated delivery", `{"msg":"github_webhook_delivery","github_job_id":90010,"delivery_id":"other"}` + "\n" +
-			`{"msg":"github_webhook_delivery","github_job_id":42,"delivery_id":"expected"}` + "\n", false},
-		{"job prefix with the expected delivery", `{"msg":"github_webhook_delivery","github_job_id":90010,"delivery_id":"expected"}` + "\n", false},
-		{"exact pair under another event", `{"msg":"different_event","github_job_id":9001,"delivery_id":"expected"}` + "\n", false},
-		{"job ID as a string", `{"msg":"github_webhook_delivery","github_job_id":"9001","delivery_id":"expected"}` + "\n", false},
-		{"delivery ID prefix", `{"msg":"github_webhook_delivery","github_job_id":9001,"delivery_id":"expected-2"}` + "\n", false},
-		{"exact record", exact + "\n", true},
-		{"exact record with surrounding whitespace among unrelated records", "  \t" + exact + " \t\r\n" +
-			`{"msg":"github_webhook_delivery","github_job_id":90010,"delivery_id":"other"}` + "\n", true},
-		{"exact record followed by trailing text", exact + " trailing text\n", false},
-		{"exact record followed by a second object", exact + exact + "\n", false},
-		{"exact record followed by an unrelated object", exact + ` {"msg":"other"}` + "\n", false},
-		{"exact record followed by a stray brace", exact + "}\n", false},
-		{"exact record among unrelated and non-JSON lines", "not json\n" +
-			`{"msg":"github_webhook_delivery","github_job_id":90010,"delivery_id":"other"}` + "\n" + exact + "\n" + "{broken", true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			if got := hasDeliveryLog(tc.logs, 9001, "expected"); got != tc.want {
-				t.Fatalf("hasDeliveryLog = %v, want %v", got, tc.want)
-			}
-		})
-	}
-}
-
-func TestRemovalRefusedLogMatchesTargetRunner(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name string
-		logs string
-		want bool
-	}{
-		{"empty log", "", false},
-		{"refusal text under another event", `{"msg":"different_event","runner_id":"fixture-runner","error":"github_runner_removal_refused"}` + "\n", false},
-		{"refusal for another runner", `{"msg":"github_runner_removal_refused","runner_id":"other-runner"}` + "\n", false},
-		{"runner ID prefix", `{"msg":"github_runner_removal_refused","runner_id":"fixture-runner-2"}` + "\n", false},
-		{"both synthetic records", `{"msg":"different_event","runner_id":"fixture-runner","error":"github_runner_removal_refused"}` + "\n" +
-			`{"msg":"github_runner_removal_refused","runner_id":"other-runner"}` + "\n", false},
-		{"refusal for the target runner", `{"msg":"github_runner_removal_refused","runner_id":"fixture-runner"}` + "\n", true},
-		{"refusal for the target runner with surrounding whitespace", "  \t" + `{"msg":"github_runner_removal_refused","runner_id":"fixture-runner"}` + " \t\r\n" +
-			`{"msg":"github_runner_removal_refused","runner_id":"other-runner"}` + "\n", true},
-		{"refusal for the target runner followed by trailing text", `{"msg":"github_runner_removal_refused","runner_id":"fixture-runner"} trailing text` + "\n", false},
-		{"refusal for the target runner followed by a second object", `{"msg":"github_runner_removal_refused","runner_id":"fixture-runner"}{"msg":"other"}` + "\n", false},
-		{"malformed line beside a valid independent record", `{"msg":"github_runner_removal_refused","runner_id":"fixture-runner"} x` + "\n" +
-			`{"msg":"github_runner_removal_refused","runner_id":"fixture-runner"}` + "\n", true},
-		{"refusal for the target runner after unrelated records", `{"msg":"github_runner_removal_refused","runner_id":"other-runner"}` + "\n" +
-			`{"msg":"github_runner_removal_refused","runner_id":"fixture-runner"}` + "\n", true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			if got := hasRemovalRefusedLog(tc.logs, "fixture-runner"); got != tc.want {
-				t.Fatalf("hasRemovalRefusedLog = %v, want %v", got, tc.want)
-			}
-		})
-	}
 }

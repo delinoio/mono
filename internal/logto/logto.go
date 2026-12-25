@@ -325,6 +325,9 @@ func (c Config) post(ctx context.Context, path string, form url.Values, out any)
 	if res.StatusCode/100 != 2 {
 		return oauthError(res.StatusCode, body)
 	}
+	if out == nil {
+		return nil
+	}
 	if err := json.Unmarshal(body, out); err != nil {
 		var fieldErr *json.UnmarshalTypeError
 		if errors.As(err, &fieldErr) {
@@ -595,4 +598,15 @@ func (c Config) Refresh(ctx context.Context, refreshToken string) (*Token, error
 		return nil, errors.New("logto: the token response has no access token")
 	}
 	return &tok, nil
+}
+
+// Revoke ends a refresh token and the grant that belongs to it (RFC 7009).
+// The server also accepts a token that is already invalid. An access token in
+// JWT form stays valid until it expires.
+func (c Config) Revoke(ctx context.Context, refreshToken string) error {
+	return c.post(ctx, "/oidc/token/revocation", url.Values{
+		"client_id":       {c.AppID},
+		"token":           {refreshToken},
+		"token_type_hint": {"refresh_token"},
+	}, nil)
 }

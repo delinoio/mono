@@ -69,7 +69,6 @@ type Fake struct {
 	queuePages      map[string]map[string]any
 	claimAttempts   []string
 	watchCursors    []string
-	watchOutposts   []string
 	claims          map[string]int
 	// extraTokens holds the API tokens that AddToken accepted besides Token.
 	// claimTokens records, per session, the token of each accepted claim call,
@@ -437,7 +436,6 @@ func (f *Fake) watch(w http.ResponseWriter, r *http.Request) {
 	st := &stream{wake: make(chan struct{}, 1), stop: make(chan struct{})}
 	cursor := r.URL.Query().Get("cursor")
 	f.watchCursors = append(f.watchCursors, cursor)
-	f.watchOutposts = append(f.watchOutposts, r.URL.Query().Get("outpost"))
 	id := f.nextID
 	f.nextID++
 	f.streams[id] = st
@@ -719,8 +717,6 @@ type LookupGate struct {
 	enterOnce   sync.Once
 	cancelOnce  sync.Once
 	releaseOnce sync.Once
-	mu          sync.Mutex
-	heldLookups int
 }
 
 // Entered is closed when the first lookup of the entry reaches the gate.
@@ -731,13 +727,6 @@ func (g *LookupGate) Canceled() <-chan struct{} { return g.canceled }
 
 // Release lets the held and later lookups through. It is idempotent.
 func (g *LookupGate) Release() { g.releaseOnce.Do(func() { close(g.release) }) }
-
-// Lookups returns the number of lookups that reached the gate.
-func (g *LookupGate) Lookups() int {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return g.heldLookups
-}
 
 // GateLookups holds every following lookup (GET) of the queue entry until the
 // returned gate is released or the client cancels the request. Other entries
@@ -762,9 +751,6 @@ func (f *Fake) holdLookup(r *http.Request, sid string) {
 	if g == nil {
 		return
 	}
-	g.mu.Lock()
-	g.heldLookups++
-	g.mu.Unlock()
 	g.enterOnce.Do(func() { close(g.entered) })
 	select {
 	case <-g.release:
@@ -879,14 +865,6 @@ func (f *Fake) WatchCursors() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.watchCursors...)
-}
-
-// WatchOutposts returns the outpost IDs of successfully opened watches. The
-// fake opens a watch only for its own outpost, so each entry equals OutpostID.
-func (f *Fake) WatchOutposts() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]string(nil), f.watchOutposts...)
 }
 
 // State returns the phase and acceptor ID of a session.

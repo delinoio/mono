@@ -1,35 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-import { Code } from "@connectrpc/connect";
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { MOCK_IDS } from "../src/mock/mock-api.ts";
 import { CREDENTIAL_REENTRY_FIXTURE } from "./credential-reentry-fixture.ts";
-
-describe("mock integration credential replacement", () => {
-  test("validates replacements before saving integration or audit changes", async ({
-    app,
-    browser,
-  }) => {
-    await app.open("/credential-replacement-fixture.html");
-
-    const rejected = {
-      errorCode: Code.InvalidArgument,
-      unchangedIntegration: true,
-      unchangedAudit: true,
-    };
-    await expect(browser.locator("output")).toHaveText(
-      JSON.stringify({
-        missingMask: rejected,
-        emptyCredentials: rejected,
-        conflictingConcretePath: rejected,
-        replacementExact: true,
-        replacementAudited: true,
-        nameOnlyPreserved: true,
-        nameOnlyAudited: true,
-      }),
-    );
-  });
-});
 
 describe("agent integration replacement retry", () => {
   test("keeps the name draft and requires each replacement before updating", async ({

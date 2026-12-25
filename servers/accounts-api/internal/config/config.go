@@ -222,9 +222,25 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		}
 		return value, nil
 	}
+	// requiredOpaque reads a required setting that has no format check of its
+	// own (a database URL or a secret), so a value that consists only of
+	// Unicode white space, such as U+00A0, would otherwise be accepted as a
+	// credential. Settings with a format check reject such a value there.
+	// White space inside a longer value is kept: a secret may contain it. The
+	// error names the setting and never contains the value.
+	requiredOpaque := func(name string) (string, error) {
+		value, err := required(name)
+		if err != nil {
+			return "", err
+		}
+		if strings.IndexFunc(value, func(r rune) bool { return !unicode.IsSpace(r) }) < 0 {
+			return "", fmt.Errorf("%s must not consist only of white space", name)
+		}
+		return value, nil
+	}
 	var err error
 
-	if cfg.DatabaseURL, err = required(EnvDatabaseURL); err != nil {
+	if cfg.DatabaseURL, err = requiredOpaque(EnvDatabaseURL); err != nil {
 		return Config{}, err
 	}
 	cfg.DirectDatabaseURL = lookupNonEmpty(lookup, EnvDirectDatabaseURL)
@@ -274,7 +290,7 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if strings.ContainsFunc(cfg.LogtoM2MClientID, unicode.IsSpace) {
 		return Config{}, fmt.Errorf("%s must not contain white space", EnvLogtoM2MClientID)
 	}
-	if cfg.LogtoM2MClientSecret, err = required(EnvLogtoM2MClientSecret); err != nil {
+	if cfg.LogtoM2MClientSecret, err = requiredOpaque(EnvLogtoM2MClientSecret); err != nil {
 		return Config{}, err
 	}
 
@@ -301,7 +317,7 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		}
 	}
 
-	if cfg.ResendAPIKey, err = required(EnvResendAPIKey); err != nil {
+	if cfg.ResendAPIKey, err = requiredOpaque(EnvResendAPIKey); err != nil {
 		return Config{}, err
 	}
 	if cfg.EmailFrom, err = required(EnvEmailFrom); err != nil {
@@ -326,10 +342,10 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if cfg.PaddleEnvironment, ok = paddle.ParseEnvironment(environment); !ok {
 		return Config{}, fmt.Errorf("%s must be sandbox or production", EnvPaddleEnvironment)
 	}
-	if cfg.PaddleAPIKey, err = required(EnvPaddleAPIKey); err != nil {
+	if cfg.PaddleAPIKey, err = requiredOpaque(EnvPaddleAPIKey); err != nil {
 		return Config{}, err
 	}
-	if cfg.PaddleWebhookSecret, err = required(EnvPaddleWebhookSecret); err != nil {
+	if cfg.PaddleWebhookSecret, err = requiredOpaque(EnvPaddleWebhookSecret); err != nil {
 		return Config{}, err
 	}
 	if cfg.PaddleSubscriptionPriceID, err = required(EnvPaddlePriceID); err != nil {

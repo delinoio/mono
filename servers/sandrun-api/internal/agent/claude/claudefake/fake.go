@@ -23,17 +23,11 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/claude"
 )
 
-type workOrderFile interface {
-	io.StringWriter
-	io.Closer
-	Name() string
-}
-
 // Fake is the fake orchestrator starter.
 type Fake struct {
-	t               testing.TB
-	createWorkOrder func() (workOrderFile, error)
-	runHook         func(func(string) string, string, io.Writer) int
+	t testing.TB
+	// dir holds the work order files.
+	dir string
 
 	mu       sync.Mutex
 	procs    []*Proc
@@ -42,14 +36,7 @@ type Fake struct {
 
 // New returns a fake. Work order files go to a test directory.
 func New(t testing.TB) *Fake {
-	dir := t.TempDir()
-	return &Fake{
-		t: t,
-		createWorkOrder: func() (workOrderFile, error) {
-			return os.CreateTemp(dir, "work-order-")
-		},
-		runHook: claude.RunHook,
-	}
+	return &Fake{t: t, dir: t.TempDir()}
 }
 
 // FailStarts makes the next n starts fail.
@@ -207,7 +194,7 @@ func (p *Proc) SpawnErr(s Spawn) (int, string, error) {
 	env := map[string]string{"CLAUDE_RUNNER_ORDER_ID": s.OrderID, "CLAUDE_RUNNER_SESSION_ID": s.SessionID, "CLAUDE_RUNNER_SPAWN_REASON": s.Reason,
 		"CLAUDE_RUNNER_ATTEMPT": "1", "CLAUDE_RUNNER_POOL_ID": "ccpool_test", "CLAUDE_RUNNER_ACCOUNT_EMAIL": "dev@example.com"}
 	if !s.NoWorkOrderFile {
-		f, err := p.f.createWorkOrder()
+		f, err := os.CreateTemp(p.f.dir, "work-order-")
 		if err != nil {
 			return 0, "", fmt.Errorf("create temporary work-order file: %s", workOrderIOCause(err))
 		}
@@ -233,7 +220,7 @@ func (p *Proc) SpawnErr(s Spawn) (int, string, error) {
 	if s.HookDelay > 0 {
 		code = claude.RunHookElapsed(func() time.Duration { return s.HookDelay }, getenv, arg0, &stderr)
 	} else {
-		code = p.f.runHook(getenv, arg0, &stderr)
+		code = claude.RunHook(getenv, arg0, &stderr)
 	}
 	return code, stderr.String(), nil
 }

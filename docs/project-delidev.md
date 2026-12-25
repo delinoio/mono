@@ -14,12 +14,12 @@ The [service connections](#service-connections), a feature in development, let p
 
 - `apps/delidev/`: workspace package `@apps/delidev`, the Rsbuild React frontend and the Tauri CLI scripts.
 - `apps/delidev/src-tauri/`: Rust crate `delidev` (library `delidev_lib`), the Tauri app shell. It is a member of the root Cargo workspace.
-- `oss/delidev/`: the push relay in Go, with its command, and the planned function that forwards Firebase alerts. Anyone can host the relay. `relay/` is the package that a server imports, `cmd/delidev-relay/` is the command, `proto/` owns the `delino.delidev.v1` schema and `packaging/` owns the distribution files and release instructions.
-- `servers/delidev-api/` (planned): workspace package `@servers/delidev-api`, the server that Delino hosts. It runs the relay from `oss/delidev/` and owns every feature that only the hosted service has.
+- `oss/delidev/`: the push relay in Go, with its command, and the functions that forward Firebase alerts. Anyone can host the relay. `relay/` is the package that a server imports, `cmd/delidev-relay/` is the command, `firebase/` is the workspace package `@delino/delidev-firebase`, `proto/` owns the `delino.delidev.v1` schema and `packaging/` owns the distribution files and release instructions.
+- `servers/delidev-api/`: workspace package `@servers/delidev-api`, the server that Delino hosts. It runs the relay from `oss/delidev/` and owns every feature that only the hosted service has.
 
 Create each planned path in the change that starts its implementation.
 
-The project has one deployable now, the native app, with one bundle per target platform. The planned hosted server is a second deployable. The Rust crate lives inside the app path because the Tauri CLI requires the `src-tauri` layout next to the frontend; it is not a shared crate under `crates/`. The project has no `cmds`, `crates`, `protos` or `packages` paths.
+The project has two deployables: the native app, with one bundle per target platform, and the hosted server. Neither is released yet. The Rust crate lives inside the app path because the Tauri CLI requires the `src-tauri` layout next to the frontend; it is not a shared crate under `crates/`. The project has no `cmds`, `crates`, `protos` or `packages` paths.
 
 ## Domain Contract Documents
 
@@ -31,12 +31,12 @@ The project has one deployable now, the native app, with one bundle per target p
 
 - Component IDs:
 
-| Component ID       | Path                             | Purpose                                          |
-| ------------------ | -------------------------------- | ------------------------------------------------ |
-| `delidev-frontend` | `apps/delidev/`                  | Web frontend that the webview loads.             |
-| `delidev-shell`    | `apps/delidev/src-tauri/`        | Tauri app shell, commands and runtime selection. |
-| `delidev-relay`    | `oss/delidev/`                   | Push relay that anyone can host.                 |
-| `delidev-api`      | `servers/delidev-api/` (planned) | Server that Delino hosts. It runs the relay.     |
+| Component ID       | Path                      | Purpose                                          |
+| ------------------ | ------------------------- | ------------------------------------------------ |
+| `delidev-frontend` | `apps/delidev/`           | Web frontend that the webview loads.             |
+| `delidev-shell`    | `apps/delidev/src-tauri/` | Tauri app shell, commands and runtime selection. |
+| `delidev-relay`    | `oss/delidev/`            | Push relay that anyone can host.                 |
+| `delidev-api`      | `servers/delidev-api/`    | Server that Delino hosts. It runs the relay.     |
 
 - Webview runtime per target, as the stable `WebviewRuntime` values that the `app_info` command returns:
 
@@ -57,7 +57,7 @@ The Chromium Embedded Framework (CEF) has no Android or iOS port, so mobile targ
 - Product analytics and error reports are planned for the whole app. The app asks for each one separately at its first start and sends only what the user selects. The [app foundation contract](apps-delidev-foundation.md#product-analytics-and-error-reports) owns the rules.
 - Deviation from repository defaults: the frontend uses Rsbuild instead of Rspress because it is an application. It is not a static site and does not deploy to Cloudflare Pages; it ships inside the native bundles.
 - Changesets ignores `@apps/delidev` until its [release setup](repository-workflow-contract.md#delidev-releases) is complete. `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, the iOS host project and the root `Cargo.lock` always have the same version; see [native app versions](repository-workflow-contract.md#native-app-versions).
-- The first release covers iOS, Android and every desktop platform. The [app foundation contract](apps-delidev-foundation.md#release-and-distribution) records the decisions for the channels, signing, notarization, automatic updates, the committed mobile projects and the DevTools policy, and lists the decisions that are still open. The [security rules](apps-delidev-foundation.md#security) state when the content security policy is necessary. Record each open decision there before the implementation that depends on it.
+- The first release covers iOS and every desktop platform. Android follows when the Google Play developer account is ready. The [app foundation contract](apps-delidev-foundation.md#release-and-distribution) records the decisions for the channels, signing, notarization, automatic updates, the committed mobile projects and the DevTools policy, and lists the decisions that are still open and the setup before the first release. The [security rules](apps-delidev-foundation.md#security) own the content security policy. Record each open decision there before the implementation that depends on it.
 
 ### Service connections
 

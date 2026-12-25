@@ -1,0 +1,278 @@
+// SPDX-License-Identifier: Apache-2.0
+import { create } from "@bufbuild/protobuf";
+import {
+  Code,
+  ConnectError,
+  createRouterTransport,
+  type ServiceImpl,
+} from "@connectrpc/connect";
+import { TransportProvider } from "@connectrpc/connect-query";
+import {
+  CloudService,
+  type Installation,
+  InstallationSchema,
+} from "@delino/gateway-protos/v1/cloud_pb";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { afterEach, expect, test } from "@rstest/core";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { createQueryClient } from "./api.ts";
+import {
+  checkPolicy,
+  installationState,
+  InstallationsPage,
+} from "./installations.tsx";
+
+afterEach(cleanup);
+
+const ID = "019b0000-0000-7000-8000-000000000001";
+const now = BigInt(Math.floor(Date.now() / 1000));
+const serving = {
+  version: 4n,
+  lastSyncUnix: now,
+  expiresUnix: now + 300n,
+  serving: true,
+};
+
+function installation(fields = {}): Installation {
+  return create(InstallationSchema, {
+    installationId: ID,
+    name: "edge-seoul",
+    version: 4n,
+    reportedUnix: now,
+    status: serving,
+    ...fields,
+  });
+}
+
+function open(service: Partial<ServiceImpl<typeof CloudService>>) {
+  const transport = createRouterTransport(({ service: register }) => {
+    register(CloudService, {
+      listInstallations: () => ({ installations: [installation()] }),
+      ...service,
+    });
+  });
+  const queryClient = createQueryClient();
+  const page = (refreshed: number) => (
+    <TransportProvider transport={transport}>
+      <QueryClientProvider client={queryClient}>
+        <InstallationsPage
+          apiOrigin="https://api.example"
+          refreshed={refreshed}
+        />
+      </QueryClientProvider>
+    </TransportProvider>
+  );
+  const { rerender } = render(page(0));
+  return { refresh: () => rerender(page(1)) };
+}
+
+function click(name: string) {
+  fireEvent.click(screen.getByRole("button", { name }));
+}
+
+test("the state never shows an old or revoked report as serving", () => {
+  const label = (fields: object) =>
+    installationState(installation(fields)).label;
+  expect(label({})).toBe("Serving");
+  expect(label({ revoked: true })).toBe("Revoked");
+  expect(label({ status: undefined, reportedUnix: 0n })).toBe("Not connected");
+  expect(label({ status: { ...serving, expiresUnix: now - 1n } })).toBe(
+    "Lease expired",
+  );
+  expect(label({ status: { ...serving, serving: false } })).toBe("Not serving");
+  expect(label({ status: { ...serving, syncFailed: true } })).toBe(
+    "Serving · sync failed",
+  );
+});
+
+test("an open page marks a lease that expires as expired", async () => {
+  const expiresUnix = BigInt(Math.floor(Date.now() / 1000) + 2);
+  const current = installation({ status: { ...serving, expiresUnix } });
+  open({
+    listInstallations: () => ({ installations: [current] }),
+    getInstallation: () => ({ installation: current }),
+  });
+  await screen.findByText("Serving");
+  click("Details edge-seoul");
+  const details = screen.getByRole("dialog");
+  await within(details).findByText("Lease expired");
+  expect(screen.getAllByText("Lease expired")).toHaveLength(2);
+  expect(screen.queryByText("Serving")).toBeNull();
+});
+
+test("registration shows the credentials once and reloads the list", async () => {
+  let installations: Installation[] = [];
+  const names: string[] = [];
+  open({
+    listInstallations: () => ({ installations }),
+    registerInstallation: ({ name }) => {
+      names.push(name);
+      installations = [
+        installation({ version: 0n, status: undefined, reportedUnix: 0n }),
+      ];
+      return {
+        credentials: {
+          installationId: ID,
+          token: "dgh_fixture",
+          signingKey: new Uint8Array([251, 255, 1]),
+        },
+      };
+    },
+  });
+  await screen.findByText("No installations yet");
+  click("Register installation");
+  fireEvent.change(screen.getByLabelText("Name"), {
+    target: { value: " edge-seoul " },
+  });
+  click("Register");
+  await screen.findByText("dgh_fixture");
+  expect(names).toEqual(["edge-seoul"]);
+  // Standard base64, as HYBRID_SIGNING_KEY needs it.
+  expect(screen.getByText("+/8B")).toBeTruthy();
+  expect(screen.getByText(/"Endpoint": "https:\/\/api.example"/)).toBeTruthy();
+  click("I stored both credentials");
+  await waitFor(() => expect(screen.queryByText("dgh_fixture")).toBeNull());
+  const row = (await screen.findByText("edge-seoul")).closest("tr")!;
+  expect(within(row).getByText("Not connected")).toBeTruthy();
+  expect(within(row).getByText("Not published")).toBeTruthy();
+});
+
+test("publishing replaces the version that the editor shows", async () => {
+  const published: unknown[] = [];
+  open({
+    getInstallation: () => ({
+      installation: installation({ version: 5n }),
+      configurationJson: '{"w":{"Aliases":{}}}',
+    }),
+    publishPolicy: ({ expectedVersion, configurationJson }) => {
+      published.push({ expectedVersion, configurationJson });
+      if (published.length === 1)
+        throw new ConnectError("stale", Code.FailedPrecondition);
+      return { version: 6n };
+    },
+  });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Publish policy edge-seoul" }),
+  );
+  const editor =
+    await screen.findByLabelText<HTMLTextAreaElement>(/replaces v5/);
+  expect(JSON.parse(editor.value)).toEqual({ w: { Aliases: {} } });
+  fireEvent.click(screen.getByLabelText(/Replace the policy/));
+
+  fireEvent.change(editor, { target: { value: "{" } });
+  click("Publish policy");
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "valid JSON",
+  );
+  expect(published).toEqual([]);
+
+  fireEvent.change(editor, { target: { value: '{"w":{}}' } });
+  click("Publish policy");
+  await screen.findByText(/The installation changed/);
+  // The rejected input stays available.
+  expect(editor.value).toBe('{"w":{}}');
+  click("Publish policy");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(published[1]).toEqual({
+    expectedVersion: 5n,
+    configurationJson: '{"w":{}}',
+  });
+});
+
+test("rotation and revocation act on the selected installation", async () => {
+  const calls: string[] = [];
+  let revoked = false;
+  open({
+    listInstallations: () => ({ installations: [installation({ revoked })] }),
+    rotateInstallation: ({ installationId }) => {
+      calls.push("rotate " + installationId);
+      return {
+        credentials: { installationId, token: "dgh_next" },
+      };
+    },
+    revokeInstallation: ({ installationId }) => {
+      calls.push("revoke " + installationId);
+      revoked = true;
+      return {};
+    },
+  });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Rotate edge-seoul" }),
+  );
+  fireEvent.click(screen.getByLabelText("Replace both credentials"));
+  click("Rotate credentials");
+  await screen.findByText("dgh_next");
+  click("I stored both credentials");
+
+  click("Revoke edge-seoul");
+  fireEvent.click(screen.getByLabelText(/Permanently revoke/));
+  click("Revoke installation");
+  await screen.findByText("Revoked");
+  expect(calls).toEqual(["rotate " + ID, "revoke " + ID]);
+  expect(
+    screen.queryByRole("button", { name: "Rotate edge-seoul" }),
+  ).toBeNull();
+  expect(
+    screen.getByRole("button", { name: "Details edge-seoul" }),
+  ).toBeTruthy();
+});
+
+test("details load older usage from the oldest returned hour", async () => {
+  const bounds: bigint[] = [];
+  open({
+    getInstallation: ({ beforeUnix }) => {
+      bounds.push(beforeUnix);
+      const first = beforeUnix === 0n;
+      return {
+        installation: installation(),
+        usage: Array.from({ length: first ? 168 : 1 }, (_, index) => ({
+          hourUnix: (first ? 1000n : 832n) * 3600n - BigInt(index) * 3600n,
+          requests: first ? 1n : 77n,
+        })),
+      };
+    },
+  });
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Details edge-seoul" }),
+  );
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Load older usage" }),
+  );
+  await screen.findByText("77");
+  expect(bounds).toEqual([0n, 833n * 3600n]);
+  expect(screen.queryByRole("button", { name: "Load older usage" })).toBeNull();
+});
+
+test("a refresh reloads the list and a failure keeps the known rows", async () => {
+  let calls = 0;
+  const { refresh } = open({
+    listInstallations: () => {
+      calls += 1;
+      if (calls > 1) throw new ConnectError("fixture", Code.Internal);
+      return { installations: [installation()] };
+    },
+  });
+  await screen.findByText("edge-seoul");
+  refresh();
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    "Could not verify",
+  );
+  expect(calls).toBe(2);
+  expect(screen.getByText("edge-seoul")).toBeTruthy();
+});
+
+test("a policy must be one JSON object within the size limit", () => {
+  expect(checkPolicy('{"w":{}}')).toBe('{"w":{}}');
+  for (const text of ["", "[]", "null", '"text"', "1"])
+    expect(() => checkPolicy(text)).toThrow();
+  expect(() => checkPolicy(JSON.stringify({ w: "é".repeat(1 << 20) }))).toThrow(
+    "2 MiB",
+  );
+});

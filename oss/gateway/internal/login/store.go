@@ -1,0 +1,389 @@
+// SPDX-License-Identifier: Apache-2.0
+
+// Package login resolves the server, bearer token and workspace of a client
+// command and keeps the logins that a person chose to save.
+//
+// A saved login has a public part in one index file and a secret part in the
+// OS keychain. Without a usable keychain the secret part stays in the index
+// file, which only its owner can read. Errors never contain a secret.
+package login
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/zalando/go-keyring"
+)
+
+const (
+	program   = "delino-gateway"
+	indexName = "logins.json"
+	lockName  = "logins.lock"
+
+	// StorageVariable selects where Save keeps a secret. Use File on a host
+	// where the keychain is present but locked, such as in a scheduled job.
+	StorageVariable = "DELINO_GATEWAY_LOGIN_STORE"
+)
+
+// Storage names the place of a secret.
+type Storage string
+
+const (
+	Keychain Storage = "keychain"
+	File     Storage = "file"
+)
+
+// Kind separates the self-hosted installation from Gateway Cloud. A token of
+// one kind never resolves for the other, even at the same URL.
+type Kind string
+
+const (
+	Installation Kind = "installation"
+	Cloud        Kind = "cloud"
+)
+
+// Login is the public part of a saved login.
+type Login struct {
+	Kind Kind
+	// URL is the exact server that receives the token. Resource is the Cloud
+	// API resource that Logto issued the token for.
+	URL      string
+	Resource string `json:",omitempty"`
+	// LogtoEndpoint and LogtoAppID issued the refresh token. Only that tenant
+	// receives it again, whatever the current environment says.
+	LogtoEndpoint string `json:",omitempty"`
+	LogtoAppID    string `json:",omitempty"`
+	Account       string `json:",omitempty"`
+	AccountID     string `json:",omitempty"`
+	// SessionID revokes a personal session of a self-hosted installation.
+	SessionID string `json:",omitempty"`
+	Workspace string `json:",omitempty"`
+}
+
+// Secret is the part that no command may print or log.
+type Secret struct {
+	Token        string
+	RefreshToken string    `json:",omitempty"`
+	ExpiresAt    time.Time `json:",omitzero"`
+}
+
+type record struct {
+	Login
+	Storage Storage
+	// Generation is a random part of the keychain account name. Each write
+	// uses a new one, so a call that the keychain finishes too late cannot
+	// change or delete a newer secret.
+	Generation string  `json:",omitempty"`
+	Secret     *Secret `json:",omitempty"`
+}
+
+func (r record) account() string { return r.key() + "|" + r.Generation }
+
+type index struct {
+	Version int
+	// Default is the installation that commands use without a URL.
+	Default string `json:",omitempty"`
+	Logins  map[string]record
+}
+
+const indexVersion = 1
+
+var (
+	errNoDirectory = errors.New("no user configuration directory. Set HOME or use the environment variables")
+	// ErrNotSaved reports that no saved login matches the server.
+	ErrNotSaved = errors.New("no saved login for this server")
+)
+
+// key binds a secret to its server. The keychain account name contains it, so
+// a changed index cannot redirect a stored token to another server.
+func (l Login) key() string { return string(l.Kind) + "|" + l.URL + "|" + l.Resource }
+
+// Store holds the saved logins of the current user.
+type Store struct {
+	dir     string
+	storage Storage
+}
+
+// Open locates the store. It creates nothing until the first Save.
+func Open() (*Store, error) {
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return nil, errNoDirectory
+	}
+	s := &Store{filepath.Join(base, program), Keychain}
+	switch v := Storage(os.Getenv(StorageVariable)); v {
+	case "":
+	case Keychain, File:
+		s.storage = v
+	default:
+		return nil, errors.New("set " + StorageVariable + " to keychain or file")
+	}
+	return s, nil
+}
+
+// Path is the index file, for a notice to the user.
+func (s *Store) Path() string { return filepath.Join(s.dir, indexName) }
+
+func (s *Store) read() (index, error) {
+	x := index{Version: indexVersion, Logins: map[string]record{}}
+	raw, err := os.ReadFile(s.Path())
+	if errors.Is(err, os.ErrNotExist) {
+		return x, nil
+	}
+	if err != nil {
+		return x, errors.New("cannot read the saved logins")
+	}
+	// Do not include the parser error. It can quote the file.
+	x = index{}
+	if json.Unmarshal(raw, &x) != nil || x.Version != indexVersion || x.Logins == nil {
+		return x, fmt.Errorf("the saved logins are not valid. Remove %s and sign in again", s.Path())
+	}
+	return x, nil
+}
+
+// write replaces the index atomically. The caller holds the lock.
+func (s *Store) write(x index) error {
+	failed := errors.New("cannot write the saved logins in " + s.dir)
+	raw, err := json.Marshal(x)
+	if err != nil {
+		return failed
+	}
+	// CreateTemp restricts the file to its owner before it holds a secret.
+	f, err := os.CreateTemp(s.dir, indexName+".*")
+	if err != nil {
+		return failed
+	}
+	_, err = f.Write(raw)
+	err = errors.Join(err, f.Sync(), f.Close())
+	if err == nil {
+		err = os.Rename(f.Name(), s.Path())
+	}
+	if err != nil {
+		_ = os.Remove(f.Name())
+		return failed
+	}
+	return nil
+}
+
+// lockWait is longer than one token refresh, which runs under the lock.
+const lockWait = refreshTimeout + 15*time.Second
+
+// lock excludes every other process and goroutine that changes a login. The
+// lock file stays, because removing it would let two processes lock different
+// files. The operating system releases the lock when the process exits.
+func (s *Store) lock(ctx context.Context) (func(), error) {
+	failed := errors.New("cannot lock the saved logins in " + s.dir)
+	if os.MkdirAll(s.dir, 0o700) != nil || os.Chmod(s.dir, 0o700) != nil {
+		return nil, failed
+	}
+	f, err := openLock(filepath.Join(s.dir, lockName))
+	if err != nil {
+		return nil, failed
+	}
+	ctx, cancel := context.WithTimeout(ctx, lockWait)
+	defer cancel()
+	for {
+		ok, err := tryLock(f)
+		if err == nil && ok {
+			return func() { _ = f.Close() }, nil
+		}
+		if err == nil {
+			select {
+			case <-ctx.Done():
+				err = ctx.Err()
+			case <-time.After(25 * time.Millisecond):
+				continue
+			}
+		}
+		_ = f.Close()
+		if errors.Is(err, context.DeadlineExceeded) {
+			return nil, errors.New("another process holds the saved logins. Try again")
+		}
+		return nil, failed
+	}
+}
+
+// keychainWait bounds a call to the keychain, which can wait for a person to
+// unlock it. An agent without a display must not hang there.
+var keychainWait = 20 * time.Second
+
+var (
+	errKeychainBusy    = errors.New("the OS keychain did not answer")
+	errKeychainMissing = errors.New("the OS keychain no longer has this login. Sign in again with --save")
+)
+
+// keychainGet is a variable so that a test can interleave a write.
+var keychainGet = keyring.Get
+
+func withKeychain[T any](call func() (T, error)) (T, error) {
+	type result struct {
+		value T
+		err   error
+	}
+	done := make(chan result, 1)
+	go func() {
+		value, err := call()
+		done <- result{value, err}
+	}()
+	select {
+	case r := <-done:
+		return r.value, r.err
+	case <-time.After(keychainWait):
+		var zero T
+		return zero, errKeychainBusy
+	}
+}
+
+func setKeychain(account string, secret Secret) error {
+	raw, err := json.Marshal(secret)
+	if err != nil {
+		return err
+	}
+	_, err = withKeychain(func() (struct{}, error) { return struct{}{}, keyring.Set(program, account, string(raw)) })
+	return err
+}
+
+func deleteKeychain(account string) error {
+	_, err := withKeychain(func() (struct{}, error) { return struct{}{}, keyring.Delete(program, account) })
+	if errors.Is(err, keyring.ErrNotFound) {
+		return nil
+	}
+	return err
+}
+
+func (r record) secret() (Secret, error) {
+	if r.Storage == File && r.Secret != nil {
+		return *r.Secret, nil
+	}
+	raw, err := withKeychain(func() (string, error) { return keychainGet(program, r.account()) })
+	if errors.Is(err, keyring.ErrNotFound) {
+		return Secret{}, errKeychainMissing
+	}
+	if err != nil {
+		return Secret{}, errors.New("cannot read the OS keychain. Unlock it, or sign in again with --save and " + StorageVariable + "=file")
+	}
+	var secret Secret
+	if json.Unmarshal([]byte(raw), &secret) != nil || secret.Token == "" {
+		return Secret{}, errors.New("the OS keychain entry of this login is not valid. Sign in again with --save")
+	}
+	return secret, nil
+}
+
+// put stores one login and its secret. The caller holds the lock. It prefers
+// the given storage and falls back to the file when the keychain refuses.
+func (s *Store) put(x index, l Login, secret Secret, storage Storage) (Storage, error) {
+	key := l.key()
+	previous := x.Logins[key]
+	r := record{Login: l, Storage: storage}
+	if storage == Keychain {
+		r.Generation = rand.Text()
+		if setKeychain(r.account(), secret) != nil {
+			r.Storage, r.Generation = File, ""
+		}
+	}
+	if r.Storage == File {
+		r.Secret = &secret
+	}
+	x.Logins[key] = r
+	if err := s.write(x); err != nil {
+		if r.Storage == Keychain {
+			_ = deleteKeychain(r.account())
+		}
+		return "", err
+	}
+	if previous.Storage == Keychain {
+		// The old keychain entry is unreachable now. It must not outlive the
+		// login, but a locked keychain cannot stop the new one.
+		_ = deleteKeychain(previous.account())
+	}
+	return r.Storage, nil
+}
+
+// Save stores a login for its exact server and reports where the secret is.
+// The most recent installation becomes the default server.
+func (s *Store) Save(ctx context.Context, l Login, secret Secret) (Storage, error) {
+	if secret.Token == "" || l.URL == "" {
+		return "", errors.New("incomplete login")
+	}
+	unlock, err := s.lock(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	x, err := s.read()
+	if err != nil {
+		return "", err
+	}
+	if l.Kind == Installation {
+		x.Default = l.URL
+	}
+	return s.put(x, l, secret, s.storage)
+}
+
+// Removal reports what Remove did with one saved login.
+type Removal struct {
+	Login
+	// Revoked is false when the server did not confirm the revocation. The
+	// login is gone from this computer in both cases.
+	Revoked bool
+}
+
+// Remove revokes a saved login and then deletes it. An empty URL selects the
+// default server. The lock stays held, so no refresh can restore the login.
+func (s *Store) Remove(ctx context.Context, kind Kind, url string, revoke func(context.Context, Login, Secret) error) (Removal, error) {
+	if _, err := os.Stat(s.Path()); errors.Is(err, os.ErrNotExist) {
+		return Removal{}, ErrNotSaved
+	}
+	unlock, err := s.lock(ctx)
+	if err != nil {
+		return Removal{}, err
+	}
+	defer unlock()
+	x, err := s.read()
+	if err != nil {
+		return Removal{}, err
+	}
+	r, err := x.find(kind, url)
+	if err != nil {
+		return Removal{}, err
+	}
+	removed := Removal{Login: r.Login}
+	if secret, err := r.secret(); err == nil {
+		call, cancel := context.WithTimeout(ctx, refreshTimeout)
+		removed.Revoked = revoke(call, r.Login, secret) == nil
+		cancel()
+	}
+	if r.Storage == Keychain && deleteKeychain(r.account()) != nil {
+		return removed, errors.New("cannot delete the login from the OS keychain. Unlock it and try again")
+	}
+	delete(x.Logins, r.key())
+	if x.Default == r.URL && kind == Installation {
+		x.Default = ""
+	}
+	return removed, s.write(x)
+}
+
+func (x index) find(kind Kind, url string) (record, error) {
+	if url == "" {
+		url = CloudURL
+		if kind == Installation {
+			url = x.Default
+		}
+	}
+	want := Login{Kind: kind, URL: url}
+	if kind == Cloud {
+		want.Resource = CloudResource
+	}
+	r, ok := x.Logins[want.key()]
+	// The key selects the login. Never trust a different server in its value.
+	if !ok || r.key() != want.key() {
+		return record{}, ErrNotSaved
+	}
+	return r, nil
+}

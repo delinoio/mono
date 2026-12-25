@@ -1,5 +1,11 @@
 # @apps/delino-site
 
+## 0.2.1
+
+### Patch Changes
+
+- 098bcfd: Keep the Guide drawer open when an Escape that belongs to an IME composition reaches it from the Docs search dialog. An ordinary Escape still closes search first and the drawer second.
+
 ## 0.2.0
 
 ### Minor Changes

@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns the languages and the language selection behavior of every app under `apps/`: `delino-site`, `delino-docs`, `delino-accounts`, `ownsand-console` (`apps/ownsand/`), `sandrun-console` (`apps/sandrun/`), `sandcrew-console` (`apps/sandcrew/`) and `delidev` (`apps/delidev/`). The [`delino-i18n` package contract](packages-delino-i18n-foundation.md) owns the catalog format, the translation tool, the ChatGPT integration and the browser runtime.
+This contract owns the languages and the language selection behavior of every app under `apps/`: `delino-site`, `delino-docs`, `delino-accounts`, `ownsand-console` (`apps/ownsand/`), `sandrun-console` (`apps/sandrun/`), `sandcrew-console` (`apps/sandcrew/`) and `delidev` (`apps/delidev/`). The [Gateway Cloud console](apps-delino-gateway-cloud-foundation.md) is an exception and stays in English, because it embeds the pages of the self-hosted Gateway console. The [`delino-i18n` package contract](packages-delino-i18n-foundation.md) owns the catalog format, the translation tool, the ChatGPT integration and the browser runtime.
 
 ## Languages
 

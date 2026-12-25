@@ -448,6 +448,14 @@ func (r *bodyReadRecorder) snapshot() (status int, readEntered bool, readErr err
 	return r.status, r.readEntered, r.readErr
 }
 
+// reachedBodyRead reports whether a wantStatus response arrived and the caller
+// entered a body Read. A client timeout that fires earlier, before the response
+// headers, leaves both unset and so cannot count as body-timeout coverage.
+func (r *bodyReadRecorder) reachedBodyRead(wantStatus int) bool {
+	status, readEntered, _ := r.snapshot()
+	return status == wantStatus && readEntered
+}
+
 type recordingBody struct {
 	io.ReadCloser
 	recorder *bodyReadRecorder
@@ -470,6 +478,10 @@ func (b *recordingBody) Read(p []byte) (int, error) {
 	}
 	return n, err
 }
+
+// maxBodyReadAttempts bounds the retries of a body-timeout case. The client
+// timeout doubles on each retry, from 100 ms to 3.2 s on the last attempt.
+const maxBodyReadAttempts = 6
 
 func TestResendErrorKind(t *testing.T) {
 	const recipient = "b@example.com"
@@ -520,7 +532,9 @@ func TestResendErrorKind(t *testing.T) {
 		// cancelInFlight cancels the send after the HTTP handler starts.
 		cancelInFlight bool
 		// observeBodyRead requires that the client received the bodyStatus response and
-		// entered a body Read before the client timeout aborted the send.
+		// entered a body Read before the client timeout aborted the send. The case
+		// reruns with a doubled timeout until it does, so only a body-phase timeout
+		// is accepted.
 		observeBodyRead bool
 		// bodyStatus is the response status that the recorder must see when
 		// observeBodyRead is set; zero means 200.
@@ -703,32 +717,50 @@ func TestResendErrorKind(t *testing.T) {
 			srv := httptest.NewServer(handler)
 			defer srv.Close()
 			defer close(block)
-			var logs bytes.Buffer
-			cfg := email.ResendConfig{APIKey: "k", From: "billing@delino.io", BaseURL: srv.URL, Logger: slog.New(slog.NewJSONHandler(&logs, nil))}
-			var recorder *bodyReadRecorder
-			if tc.timeout > 0 {
-				cfg.Client = &http.Client{Timeout: tc.timeout}
-				if tc.observeBodyRead {
-					recorder = &bodyReadRecorder{base: http.DefaultTransport}
-					cfg.Client.Transport = recorder
-				}
-			}
 			var dialed atomic.Bool
-			if tc.refuseDial {
-				cfg.BaseURL = "http://resend.invalid"
-				cfg.Client = &http.Client{Transport: &http.Transport{
-					DialContext: func(_ context.Context, network, _ string) (net.Conn, error) {
-						dialed.Store(true)
-						return nil, &net.OpError{Op: "dial", Net: network, Err: syscall.ECONNREFUSED}
-					},
-				}}
-			}
-			sender, err := email.NewResend(cfg)
-			if err != nil {
-				t.Fatal(err)
+			// newSender builds a sender whose http.Client.Timeout is timeout; zero
+			// keeps the default. Each call gets its own log buffer and recorder, so
+			// an earlier attempt cannot leak into the assertions of a later one.
+			newSender := func(timeout time.Duration) (*email.Resend, *bytes.Buffer, *bodyReadRecorder) {
+				logs := &bytes.Buffer{}
+				cfg := email.ResendConfig{APIKey: "k", From: "billing@delino.io", BaseURL: srv.URL, Logger: slog.New(slog.NewJSONHandler(logs, nil))}
+				var recorder *bodyReadRecorder
+				if timeout > 0 {
+					cfg.Client = &http.Client{Timeout: timeout}
+					if tc.observeBodyRead {
+						recorder = &bodyReadRecorder{base: http.DefaultTransport}
+						cfg.Client.Transport = recorder
+					}
+				}
+				if tc.refuseDial {
+					cfg.BaseURL = "http://resend.invalid"
+					cfg.Client = &http.Client{Transport: &http.Transport{
+						DialContext: func(_ context.Context, network, _ string) (net.Conn, error) {
+							dialed.Store(true)
+							return nil, &net.OpError{Op: "dial", Net: network, Err: syscall.ECONNREFUSED}
+						},
+					}}
+				}
+				sender, err := email.NewResend(cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return sender, logs, recorder
 			}
 			msg := email.Message{Kind: email.KindInvitation, To: recipient}
-			if tc.cancelInFlight {
+			wantStatus := tc.bodyStatus
+			if wantStatus == 0 {
+				wantStatus = http.StatusOK
+			}
+			var (
+				sender   *email.Resend
+				logs     *bytes.Buffer
+				recorder *bodyReadRecorder
+				err      error
+			)
+			switch {
+			case tc.cancelInFlight:
+				sender, logs, recorder = newSender(tc.timeout)
 				const waitTimeout = 5 * time.Second
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
@@ -748,26 +780,46 @@ func TestResendErrorKind(t *testing.T) {
 				case <-time.After(waitTimeout):
 					t.Fatal("Send() did not return after cancellation")
 				}
-			} else {
+			case tc.observeBodyRead:
+				// The client timeout covers the connect, the response headers
+				// and the body. A slow machine can spend the whole budget before
+				// the headers arrive, which is a different phase from the one
+				// under test. Run the case again with a doubled timeout until an
+				// attempt reaches the body read, so a pre-header timeout never
+				// counts as coverage and the budget only grows until the
+				// response phase is reached.
+				timeout := tc.timeout
+				for attempt := 1; ; attempt++ {
+					sender, logs, recorder = newSender(timeout)
+					ctx, done := tc.ctx()
+					err = sender.Send(ctx, msg)
+					// The timeout must come from the client, not the caller.
+					ctxErr := ctx.Err()
+					done()
+					if ctxErr != nil {
+						t.Fatalf("caller context ended before the client timeout: %v", ctxErr)
+					}
+					if recorder.reachedBodyRead(wantStatus) {
+						break
+					}
+					status, readEntered, _ := recorder.snapshot()
+					if attempt == maxBodyReadAttempts {
+						t.Fatalf("no attempt reached the body read; last client timeout %s, response status = %d, body read entered = %t, want a %d response", timeout, status, readEntered, wantStatus)
+					}
+					t.Logf("attempt %d: client timeout %s ended before the body read (response status = %d, body read entered = %t); retrying with a longer timeout", attempt, timeout, status, readEntered)
+					timeout *= 2
+				}
+			default:
+				sender, logs, recorder = newSender(tc.timeout)
 				ctx, done := context.Background(), func() {}
 				if tc.ctx != nil {
 					ctx, done = tc.ctx()
 				}
 				defer done()
 				err = sender.Send(ctx, msg)
-				if tc.observeBodyRead {
-					// The timeout must come from the client, not the caller.
-					if ctxErr := ctx.Err(); ctxErr != nil {
-						t.Fatalf("caller context ended before the client timeout: %v", ctxErr)
-					}
-				}
 			}
 			if recorder != nil {
 				status, readEntered, readErr := recorder.snapshot()
-				wantStatus := tc.bodyStatus
-				if wantStatus == 0 {
-					wantStatus = http.StatusOK
-				}
 				if status != wantStatus || !readEntered || readErr == nil {
 					t.Fatalf("response status = %d, body read entered = %t, body read error = %v; want a %d response and a body read aborted by the client timeout", status, readEntered, readErr, wantStatus)
 				}
@@ -785,5 +837,50 @@ func TestResendErrorKind(t *testing.T) {
 				t.Fatalf("log contains the recipient: %s", logs.String())
 			}
 		})
+	}
+}
+
+// TestBodyReadRecorderRejectsHeaderTimeout is the control for the body-timeout
+// cases of TestResendErrorKind: a client timeout that fires before the response
+// headers reports the same network error kind, but it must not count as
+// coverage of a body-read timeout.
+func TestBodyReadRecorderRejectsHeaderTimeout(t *testing.T) {
+	block := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-r.Context().Done():
+		case <-block:
+		}
+	}))
+	defer srv.Close()
+	defer close(block)
+
+	var logs bytes.Buffer
+	recorder := &bodyReadRecorder{base: http.DefaultTransport}
+	sender, err := email.NewResend(email.ResendConfig{
+		APIKey:  "k",
+		From:    "billing@delino.io",
+		BaseURL: srv.URL,
+		Client:  &http.Client{Timeout: 50 * time.Millisecond, Transport: recorder},
+		Logger:  slog.New(slog.NewJSONHandler(&logs, nil)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	err = sender.Send(ctx, email.Message{Kind: email.KindInvitation, To: "b@example.com"})
+	if ctx.Err() != nil {
+		t.Fatalf("caller context ended before the client timeout: %v", ctx.Err())
+	}
+	if !errors.Is(err, email.ErrAcceptanceUnknown) || !strings.Contains(logs.String(), `"error_kind":"network"`) {
+		t.Fatalf("Send() error = %v, log = %s", err, logs.String())
+	}
+	status, readEntered, readErr := recorder.snapshot()
+	if status != 0 || readEntered || readErr != nil {
+		t.Fatalf("response status = %d, body read entered = %t, body read error = %v; want no response", status, readEntered, readErr)
+	}
+	if recorder.reachedBodyRead(http.StatusOK) {
+		t.Fatal("a timeout before the response headers was accepted as a body read timeout")
 	}
 }

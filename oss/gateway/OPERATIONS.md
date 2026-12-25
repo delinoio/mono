@@ -67,6 +67,8 @@ Run `delino-gateway version` to identify the binary. Use `delino-gateway bootstr
 
 `DELINO_GATEWAY_URL` defaults to `http://127.0.0.1:8080`. Use an HTTPS URL for remote installations. `DELINO_GATEWAY_TOKEN` supplies the management bearer token. `DELINO_GATEWAY_WORKSPACE` selects the workspace for scoped actions. The flags `--url` and `--workspace` override the corresponding environment variables.
 
+Add `--save` to `login` to [keep the login](cmd/delino-gateway/README.md#sign-in) in the OS keychain or in a private file. Use `delino-gateway login --token --save` for a service token on standard input, `delino-gateway whoami` to check the login and `delino-gateway logout` to revoke and delete it. The environment variables win over a saved login.
+
 Direct clients use Connect JSON over `POST /delino.gateway.v1.ManagementService/Execute`. Set `Content-Type: application/json`, `Connect-Protocol-Version: 1` and `Authorization: Bearer <management token>` for authenticated calls. The request contains an action name, workspace ID and JSON object encoded as a string. Generated clients can set the `operation` enum in place of `action`. Set only one selector. Keep each Connect message within the 16 MiB gateway request limit.
 
 ```json
@@ -173,7 +175,31 @@ Each entry needs `Workspace`, unique local `Ref`, `Purpose` (`provider` for read
 
 Under **Providers → Preset catalog**, search by provider name or ID. **Use preset** fills in a new provider's name, base URL, key requirement and allowed API paths. Review the paths and remove any you do not need. Loopback addresses refer to the Gateway host. Select **Self-hosted provider** only after verifying where requests are processed. For **Set up manually**, supply your deployment's settings.
 
-For CLI setup, call `catalog.search` with a query such as `{"Query":"anthropic"}`. Check `References.Setup` and copy `BaseURL`, `RequiresKey` and `Operations` into `provider.set` with a unique `Name`. Entries without these fields require manual setup. A listing's URL is for reference only.
+For CLI setup, call `catalog.search` with a query such as `{"Query":"anthropic"}`. Check `References.Setup` and copy `BaseURL`, `RequiresKey`, `Operations` and, when present, `Auth`, `SessionHeader` and `ForwardUserAgent` into `provider.set` with a unique `Name`. Entries without `BaseURL` require manual setup. A listing's URL is for reference only.
+
+Each preset with setup defaults also has these fields. Do not copy them into `provider.set`.
+
+- `Kind` is `metered` for a key that pays per token or `subscription` for a key that draws from a plan with a fixed fee.
+- `KeyURL` is the vendor's page where you create a key. A preset for a local server has none.
+- `ModelsDevID` is the provider's ID at [models.dev](https://models.dev).
+- `Service` joins presets that accept the same key. Register one provider for each of them and save the same key under each provider.
+
+`Auth: bearer` sends the key as a bearer token for every operation instead of the native header, for example for an Anthropic-compatible endpoint that documents only `Authorization`. `SessionHeader: x-opencode-session` sends a stable opaque ID for each conversation, because OpenCode Go rejects inference requests without it. The gateway derives the ID from the [session of the request](#session-affinity) or, without a session, from the first user message. The ID discloses neither value and does not affect routing. A provider with a base URL at `opencode.ai` uses this header also without the setting. `ForwardUserAgent` sends the client's own `User-Agent` to the provider, or `delino-gateway` when the client sends none. By default, the gateway does not disclose the client's `User-Agent`.
+
+### Subscription plans
+
+Connect only your own plans, and do not share them with other people. Read the page in `References.Policy` before you connect a plan. The vendor can change its rules or suspend an account that does not follow them.
+
+| Preset                                           | Protocols                  | Rules to know                                                                                                          |
+| ------------------------------------------------ | -------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `opencode-go`, `opencode-go-anthropic`           | Chat, Responses, Messages  | Send typical coding agent traffic. Each conversation needs a session ID and the client's own `User-Agent`.             |
+| `minimax-m-plan`, `minimax-m-plan-anthropic`     | Chat, Responses, Messages  | For individual, interactive use in tools that support the OpenAI or Anthropic protocol. Do not share the key.          |
+| `kimi-code` (kimi.ai), `kimi-code-cn` (kimi.com) | Chat, Responses, Messages  | For interactive use only. Do not change the client's `User-Agent` and do not give other people access through a proxy. |
+| `synthetic`, `synthetic-anthropic`               | Chat, Embeddings, Messages | Do not share the account.                                                                                              |
+| `stepfun-step-plan`                              | Chat, Messages             | For coding tools and agents. DeepSeek models have a separate monthly share.                                            |
+| `ollama-cloud`                                   | Chat, Responses, Messages  | Do not create several accounts to avoid a limit.                                                                       |
+
+The catalog has no presets for the GLM Coding Plan of [Z.AI](https://docs.z.ai/devpack/tool/others) and for the Coding Plan and Token Plan of [Alibaba Cloud](https://www.alibabacloud.com/help/en/model-studio/more-tools), because these vendors permit the plans only in the tools that they list or prohibit custom applications.
 
 The console adds providers under new names only. The `provider.set` operation replaces the full provider configuration by default. Include all operations, key requirements and limits when replacing it. Set `CreateOnly` to `true` to reject an existing name.
 
@@ -181,13 +207,13 @@ Call `credential.set` with `Name, Provider` and either `Ref` or a secret supplie
 
 ## Inference compatibility matrix
 
-Use exactly one inference credential. Prefer a bearer token, `X-Api-Key` for Anthropic or `X-Goog-Api-Key` for Gemini. Keep keys out of URLs. Keep native request formats and use the workspace alias in the model field, URL or Realtime query. Set `DefaultAlias` to let POST `/v1/chat/completions`, `/v1/responses`, `/v1/embeddings`, `/v1/messages` and `/v1/audio/speech` omit the model. Without a default alias, these calls fail with `invalid_request`. A provider must explicitly permit the operation. The real-provider default permits only chat completions.
+Use exactly one inference credential. The same credential in more than one header is accepted. Prefer a bearer token, `X-Api-Key` for Anthropic or `X-Goog-Api-Key` for Gemini. Keep keys out of URLs. Keep native request formats and use the workspace alias in the model field, URL or Realtime query. Set `DefaultAlias` to let POST `/v1/chat/completions`, `/v1/responses`, `/v1/embeddings`, `/v1/messages` and `/v1/audio/speech` omit the model. Without a default alias, these calls fail with `invalid_request`. A provider must explicitly permit the operation. The real-provider default permits only chat completions.
 
 | Protocol         | Operations                                                                                                                                                  | Conditions                                                                                                                                                                                                                                                                                  |
 | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | OpenAI text      | POST `/v1/chat/completions`, `/v1/responses`, `/v1/responses/input_tokens`, `/v1/embeddings`                                                                | Chat and Responses support SSE on streaming routes. Declare tools, structured output, reasoning and images when required. Counts use the native provider format.                                                                                                                            |
 | OpenAI resources | GET `/v1/models`, `/v1/models/{id}`, `/v1/responses/{id}`, `/v1/responses/{id}/input_items`. DELETE `/v1/responses/{id}`. POST `/v1/responses/{id}/cancel`. | Use proxy IDs for stored responses and `previous_response_id`.                                                                                                                                                                                                                              |
-| Anthropic        | POST `/v1/messages`, `/v1/messages/count_tokens`                                                                                                            | Preserve `Anthropic-Version` and supported beta headers. Messages can stream and use tools.                                                                                                                                                                                                 |
+| Anthropic        | POST `/v1/messages`, `/v1/messages/count_tokens`                                                                                                            | Preserve `Anthropic-Version` and `Anthropic-Beta` headers and the `beta` query parameter. Messages can stream and use tools.                                                                                                                                                                |
 | Gemini           | POST `/v1/models/{model}:METHOD` or `/v1beta/models/{model}:METHOD`                                                                                         | Methods include `generateContent`, `streamGenerateContent`, `countTokens`, `embedContent`, `batchEmbedContents` and `predict`. Use native generation and tool settings. A body `model` in `embedContent`, a batch item or `generateContentRequest` of `countTokens` must be `models/ALIAS`. |
 | Images and audio | POST `/v1/images/generations`, `/v1/images/edits`, `/v1/audio/speech`, `/v1/audio/transcriptions`                                                           | JSON for generation and speech. Use multipart for transcription and JSON or multipart for edits. Confirm binary and streaming support before use.                                                                                                                                           |
 | Realtime         | WebSocket upgrade on `/v1/realtime?model=ALIAS`                                                                                                             | Real upstream required. No Mock WebSocket. Recheck tool authorization in the executor.                                                                                                                                                                                                      |
@@ -198,6 +224,21 @@ Use exactly one inference credential. Prefer a bearer token, `X-Api-Key` for Ant
 The matrix lists recognized paths. Use only verified upstream combinations. Delino Gateway checks top-level parameters and forwards supported native formats. It cannot translate arbitrary vendor fields. Unary responses are limited to 64 MiB, SSE events to 8 MiB and Realtime frames to 16 MiB. Protected SSE can buffer up to 8 MiB until the last fragment. Policies that require inspection block multipart, speech, content downloads and Realtime calls. The gateway never executes a proposed tool. The executor must authorize every action independently.
 
 Files and video bytes stay with the provider. Keep the authorized workspace, key and upstream account available for later access. Expiry or deletion ends access. The gateway cannot restore originals. Listings filter one provider page at a time.
+
+### Coding agents
+
+`delino-gateway setup` configures Claude Code, Codex and OpenCode for an alias. See the [command reference](cmd/delino-gateway/README.md#connect-a-coding-agent). Prepare the alias and the workspace first.
+
+| Client      | Operation                                                      | Notes                                                                                                                                                                                  |
+| ----------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude Code | POST `/v1/messages` and optionally `/v1/messages/count_tokens` | Sends `beta=true`, `context_management` and the key in two headers. Without the count operation it estimates the context. Use a Claude model with adaptive thinking behind the alias.  |
+| Codex       | POST `/v1/responses`                                           | Sends `client_metadata` to the provider. It also requests `/v1/models` as a model catalog. The gateway rejects that request, and Codex continues with fallback metadata for the alias. |
+| OpenCode 2  | POST `/v1/chat/completions`                                    | Uses the OpenAI-compatible runtime.                                                                                                                                                    |
+
+- Allow the operation on the provider. Declare `streaming`, `tools`, `reasoning`, `structured_outputs` and, for screenshots, `images` in the features of the route when the model supports them.
+- Set `TimeoutSeconds` in the workspace configuration and on the route above the length of a long answer, for example 1800. Each of them defaults to 120 seconds, and the shorter one also ends a stream in progress.
+- `GET /v1/models` returns the list of a provider and not the aliases of the workspace. Do not enable model discovery in the client.
+- The gateway replaces the body of a provider error. A client therefore cannot repair a request that names a capability that the provider does not support. Select a model that supports the request.
 
 ### Request metadata and retries
 
@@ -219,7 +260,7 @@ Without `X-Delino-Gateway-Session`, the gateway uses the first of these identifi
 
 A plain `metadata.user_id` names a person and does not select a session. The gateway ignores an identifier longer than 512 bytes and a client header with more than one value. Sessions are separate for each workspace, virtual key and alias. The gateway stores only a hash of the identifier and does not log it.
 
-The gateway does not forward these headers. OpenCode Go rejects inference requests without `x-opencode-session`. For a provider with a base URL at `opencode.ai`, the gateway therefore sends this header with a pseudonym of the session that is different for each account. It sends no header if the request has no session. No other provider receives a session header. Identifiers in the request body stay in the forwarded body.
+The gateway does not forward these headers. A provider with a `SessionHeader`, or at `opencode.ai`, gets a pseudonym of the session instead, which is different for each account. No other provider receives a session header. Identifiers in the request body stay in the forwarded body.
 
 Use a unique `Idempotency-Key` for a logical request. Reusing it for a different payload causes a conflict. The default retention after completion is 24 hours across APIs. Pending or uncertain work can outlive that period. A repeated request can report status or an unavailable result if no permitted copy exists. Do not replay a disconnected stream or an ambiguous submission. Check the original Request ID before deciding whether a new request is safe.
 
@@ -290,7 +331,7 @@ Use `config.history` for recorded revisions. Pass `Version` to `config.rollback`
 - `Providers` and `Aliases` use names as keys. Each `Name` must match its map key. For real providers, configure an HTTPS `BaseURL`, `RequiresKey` and explicit `Operations` using the path patterns in the matrix. Plain HTTP is accepted only for `localhost` or a loopback IP address, including for `model.sync` and health probes. Use `Local` only for verified local providers. A Mock provider has no URL or key. Optional ordered `Steps` take `Status` (200–599), `Body`, SSE `Chunks`, `ContentType`, nonnegative `Delay` in nanoseconds and `Ambiguous`. Use synthetic data only.
 - Each alias needs `Routes`. Keep Mock and real routes separate. Set `LocalOnly` to restrict routes to local models. Choose `Strategy` from `priority` (default), `cost`, `latency` or `availability`. Optional `Rules` select a `Model` by `Task`, `Keywords` or `MinComplexity`. Give each rule a unique `Name`.
 - Each route needs `Provider` and `Model`. Set `Key` to the credential name for authenticated providers. Supply `Version`, `Region`, `RetentionDays`, token `Context` and verified `Features` such as `tools`, `streaming`, `images`, `structured_outputs` and `reasoning`. Use nonnegative `Priority`, `KeyPriority` and `Weight`. Lower priority numbers run first. Specify fallback routes in the same array.
-- Supply nonnegative decimal strings for `InputUSD`, `OutputUSD`, `CachedUSD` and `ReasoningUSD` per token, plus `ImageUSD`, `AudioSecondUSD` and `VideoSecondUSD` when applicable. Mark verified free routes with `Free: true`. Missing rates can mean unknown cost. Text estimates default to 4 bytes per token (`BytesPerToken`, 1–1024) and up to 256 expected output tokens (`ExpectedOutput`), subject to the request cap. Estimates differ from native counts. Leave `AllowUnknownPrice` and `AllowUnverified` false unless an administrator accepts and reconciles the risk.
+- Supply nonnegative decimal strings for `InputUSD`, `OutputUSD`, `CachedUSD` (cache reads), `CacheWriteUSD` and `ReasoningUSD` per token, plus `ImageUSD`, `AudioSecondUSD` and `VideoSecondUSD` when applicable. Mark verified free routes with `Free: true`. Missing rates can mean unknown cost. Text estimates default to 4 bytes per token (`BytesPerToken`, 1–1024) and up to 256 expected output tokens (`ExpectedOutput`), subject to the request cap. Estimates differ from native counts. Leave `AllowUnknownPrice` and `AllowUnverified` false unless an administrator accepts and reconciles the risk. See [Token prices](#token-prices) for cache rates and price tiers.
 - `Policy` controls the workspace. Add policies under `Keys` and `Customers` by ID. `Access` includes `Providers`, resolved `Models`, `Regions`, `CIDRs`, `MaxRetentionDays` and `LocalOnly`. Omitted lists add no restriction. Empty lists deny all. Set `TrustedCustomer` only for an authorized calling key. Inspect the combined rules with `policy.get`. Use `policy.set` with a full policy, specifying `Key` or `Customer` when applicable.
 - `Limits` fields `RPM`, `TPM`, `Concurrency`, `Requests`, `Tokens` and `Budget` are nonnegative. Zero disables the scalar limit. A window with zero `Amount` explicitly sets a zero balance. Use one window each for `daily`, `weekly` and `monthly`, with a 24-hour reset time, IANA time zone, `warn` or `block` and optional integer percentage thresholds from 1 to 100. Weeks start Monday.
 - `Queue` is off by default. Enabling it requires positive depth and wait. Map class names to integer ranks in `Queue.Priorities` and grant names in the key policy's `Priorities` list. Higher ranks run first, equal ranks in arrival order. Unspecified priority has rank zero.
@@ -298,6 +339,33 @@ Use `config.history` for recorded revisions. Pass `Version` to `config.rollback`
 - `TimeoutSeconds` defaults to 120 for the request. A route can specify its own timeout within that deadline. `FirstSeconds` and `IdleSeconds` default to zero (disabled). Set positive `ResourceSeconds` to shorten resource access. Upstream expiry still applies.
 - Response caching is off by default. Enable `StoreResults` only with permission, positive `CacheSeconds` and an explicit model version. Limit retention to eligible non-streaming chat and embedding results. Use `cache.invalidate` to remove cached results.
 - Shadow is off by default. Authorize a specific `ShadowAlias` and `ShadowPercent` from 1 to 100 for eligible chat calls. These extra calls can incur charges. Use `shadow.compare` with optional RFC 3339 `From` and `To` values. For an intentional comparison, `playground` needs a virtual `Token`, `Models` (1–16 aliases), `Text` and `Confirm: true`. Each real call can cost money.
+
+### Token prices
+
+A route and a catalog model use the same token rates. The rates of the route win. A route that sets `InputUSD` also keeps its own cache rates and tiers, because the catalog cache rates belong to the catalog input rate. A route that sets `OutputUSD`, `CachedUSD` or `CacheWriteUSD` keeps that rate in every catalog tier.
+
+- **Cache reads and writes.** `CachedUSD` prices cache reads and `CacheWriteUSD` prices cache writes. Without a rate, these tokens use the input rate. The gateway reads cache writes from `cache_creation_input_tokens` (Anthropic) and from `cache_write_tokens` or `cache_creation_input_tokens` in the input token details (OpenAI, OpenRouter and compatible providers). `usage.get` and `usage.list` report them as `CacheWrite`. `CacheWriteUSD` is one rate for all cache lifetimes. If your clients request a longer lifetime at a higher price, such as the 1-hour cache of Anthropic, set the rate of that lifetime.
+- **Tiers.** `Tiers` lists objects with `AboveInput` and the `InputUSD`, `OutputUSD`, `CachedUSD` and `CacheWriteUSD` that apply above it. Use ascending positive thresholds, at most 16. When the input of a request, including cache reads and writes, exceeds `AboveInput`, the rates of the highest such tier apply to all tokens of that request. A tier with an input rate but no cache rate prices cache tokens at its input rate. A tier without `InputUSD` or `OutputUSD` keeps the ordinary rate for that side.
+- **Estimates.** An estimate selects the tier from its estimated input. When a cache write costs more than ordinary input, the estimate assumes that the provider writes all input to its cache. The reservation is released on settlement.
+
+In this example, a request with more than 200,000 input tokens uses the higher rates for all of its tokens.
+
+```yaml
+InputUSD: "0.000002"
+OutputUSD: "0.000012"
+CachedUSD: "0.0000002"
+Tiers:
+  - AboveInput: 200000
+    InputUSD: "0.000004"
+    OutputUSD: "0.000018"
+    CachedUSD: "0.0000004"
+```
+
+### Model catalog values
+
+`model.sync` reads rates, limits and features from the provider's model index. `model.set` with `Provider, ID` adds manual values for `InputUSD`, `OutputUSD`, `CachedUSD`, `CacheWriteUSD`, `Tiers`, `Context`, `Features`, `RetiresAt` and `Replacement`. A manual value stays in force when a later sync reports a different value. `Fields` in `model.list` names the source and the refresh time of each value. `Hidden` shows the provider values that a manual value replaces.
+
+To return to the provider's value, name the field in `Clear`. For example, `{"Provider":"primary","ID":"model","Clear":["InputUSD"]}` removes the manual input rate and restores the latest provider value at once. A field without a provider value becomes unknown. A manual `InputUSD` also replaces the provider's cache rates and the input side of its tiers. Any other manual rate also replaces the provider's rate of the same kind in its tiers. Set these rates together. The price history records every change of the rates in force.
 
 ## Model retirement
 

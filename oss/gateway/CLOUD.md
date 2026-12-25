@@ -2,11 +2,24 @@
 
 Choose **hosted inference** to send requests through Delino with your own provider credentials. Choose **Hybrid** to run inference at your installation and manage policy from Cloud. Both use the same `delino-gateway` command. In this preview you pay the provider directly. Cloud adds no fees.
 
-## Sign in
+## Web console
+
+Open [gateway.delino.io](https://gateway.delino.io) and sign in with your Delino account. Your private workspace is ready on the first visit. Add a provider, a provider key and an alias, then issue a virtual key. **Overview** shows the SDK base URL. Use **Installations** to manage Hybrid. The sections below describe the same tasks with the command.
+
+## Sign in with the command
 
 Set `DELINO_GATEWAY_LOGTO_ENDPOINT` to the shared Logto tenant origin and `DELINO_GATEWAY_LOGTO_APP_ID` to the Gateway native application ID supplied by your administrator. The application needs device authorization, offline access and the `gateway:manage` permission for `https://gateway.api.delino.io`.
 
-Run the following examples in Bash with `jq` installed. Disable shell tracing. Follow the prompt in your browser. The command sends the sign-in instructions to stderr and returns the access token on stdout. Capture the token without printing it.
+To stay signed in, save the login. Later `cloud` commands use it and refresh the access token automatically.
+
+```bash
+delino-gateway cloud login --save
+delino-gateway cloud whoami
+```
+
+The CLI stores the login in the OS keychain or, without one, in a [private file](cmd/delino-gateway/README.md#sign-in). It saves your first workspace as the default for `cloud rpc`. Pass `--workspace` to `cloud login --save` or to a command to select another one. If a command reports that the login is no longer valid, sign in again. Run `delino-gateway cloud logout` to revoke and delete the login. `DELINO_GATEWAY_CLOUD_TOKEN` wins over a saved login.
+
+To keep the token in the current shell only, run the following examples in Bash with `jq` installed. Disable shell tracing. Follow the prompt in your browser. The command sends the sign-in instructions to stderr and returns the access token on stdout. Capture the token without printing it.
 
 ```bash
 DELINO_GATEWAY_CLOUD_TOKEN="$(delino-gateway cloud login)"
@@ -26,7 +39,16 @@ jq -n --arg scope "$workspace" --arg expires "$(date -u -d '+30 days' +%Y-%m-%dT
   delino-gateway cloud rpc service.create --input - --json > service.json
 ```
 
-On macOS, use `date -u -v+30d +%Y-%m-%dT%H:%M:%SZ` for the expiry. The file contains the token. Move `Token` to the secret manager of the agent as `DELINO_GATEWAY_CLOUD_TOKEN` and delete the file. The token works only with `cloud rpc` in the selected workspace. It cannot create teams, workspaces or other service tokens, change Hybrid installations or run inference. Find active service accounts under `Services` in `identity.list`. Revoke one with `service.revoke` and its `ID`. Keys that the account issued for itself stop with it. Revoke keys with another `Owner` separately with `key.revoke`.
+On macOS, use `date -u -v+30d +%Y-%m-%dT%H:%M:%SZ` for the expiry. The file contains the token. Move `Token` to the secret manager of the agent as `DELINO_GATEWAY_CLOUD_TOKEN` and delete the file. The token works only with `cloud rpc` and with `setup --cloud --issue-key` in the selected workspace. It cannot create teams, workspaces or other service tokens, change Hybrid installations or run inference. Find active service accounts under `Services` in `identity.list`. Revoke one with `service.revoke` and its `ID`. Keys that the account issued for itself stop with it. Revoke keys with another `Owner` separately with `key.revoke`.
+
+An agent that has its own user account on a computer can save the token instead of a variable. Pipe it there from your secret manager or from the file.
+
+```bash
+jq -er '.Token' service.json | delino-gateway cloud login --token --save
+delino-gateway cloud whoami
+```
+
+The CLI checks the token with Cloud and saves its workspace as the default for `cloud rpc`. A token without the `view` permission cannot show its workspace, so add `--workspace` to `cloud login`. The token replaces an earlier saved Cloud login. `cloud logout` deletes the saved token but does not revoke it.
 
 ## Hosted inference
 
@@ -60,6 +82,8 @@ unset issued
 Install the OpenAI Python SDK before running this example. For a paid route, follow the [provider setup](README.md#connect-an-authorized-provider) with `cloud rpc` and `--workspace`. Use an approved HTTPS origin and set `RequiresKey` to true. Send your provider credential in the `Secret` field of `credential.set` through stdin. Local secret references are unavailable. Check model prices and limits before issuing keys. Use `cloud rpc usage.get` and `cloud rpc request.list` with the workspace ID to review costs and request IDs.
 
 Run `cloud rpc action.describe` to list the actions with their input schemas. `Available` shows whether the hosted service supports an action. Send `{"Action":"alias.set"}` as input to see one action.
+
+To connect Claude Code, Codex or OpenCode 2, run `delino-gateway setup CLIENT --cloud --model ALIAS --issue-key` with the saved login or the token from [Sign in](#sign-in), or with a service token that has `manage_keys`. A key that a service account issued stops with that account. Add `--workspace ID` to select another workspace than the one of the saved login. Without a saved login, add it if you have more than one workspace. See [coding agents](OPERATIONS.md#coding-agents) for the requirements of the alias.
 
 You can also manage the complete workspace document with `config.preview`, `config.apply`, `config.history` and `config.rollback`, as in the [configuration guide](OPERATIONS.md#workspace-configuration-and-migration). Each provider in the document must be Mock or use an approved origin with `RequiresKey`. Set `Health.ProbeInterval` to zero or at least one minute. `config.import` drops endpoints that are not approved and reports a warning.
 

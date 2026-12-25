@@ -1,82 +1,99 @@
 # Delino Gateway
 
-Delino Gateway は、セルフホスト型の AI ゲートウェイです。アプリケーションは、ワークスペースキーとモデルのエイリアスを使って 1 つのエンドポイントを呼び出します。アプリケーションを変更せずに、エイリアスの背後にあるモデル、プロバイダー、認証情報を変更できます。
+Delino Gateway はセルフホスト型の AI ゲートウェイです。アプリケーションは、あらかじめ設定したキーとモデル名を使って、1 つのエンドポイントにモデルへのリクエストを送信します。ゲートウェイはプロバイダーを選択し、プロバイダーの認証情報を付加し、設定した制限を適用して、コストを記録します。
 
-**Delino Gateway は開発プレビュー版です**。まずモックプロバイダーを使用し、料金が発生するプロバイダーを有効にする前に[運用ガイド](https://github.com/delinoio/mono/blob/main/oss/gateway/OPERATIONS.md)を読んでください。
+**Delino Gateway は開発プレビュー版です。** バージョンによってインターフェースが変わることがあります。まずはモックプロバイダーを使い、有料のプロバイダーを使う前に制限を設定してください。
 
-## ゲートウェイをインストールする
+## 対象ユーザー
 
-1. [Delino Gateway のリリース](https://github.com/delinoio/mono/releases?q=delino-gateway&expanded=true)を開きます。
-2. `amd64` または `arm64` 用の `delino-gateway-v<version>-linux-<arch>.tar.gz` をダウンロードします。
-3. ファイルを `SHA256SUMS` の該当する項目と比較します。
-4. アーカイブを展開し、`delino-gateway` を `PATH` に配置します。
+- **アプリケーション開発者**は、OpenAI、Anthropic、Gemini のいずれかの SDK を使って、1 つのエンドポイントを呼び出します。プロバイダーの認証情報を扱う必要はありません。
+- **プラットフォームチーム**は、アプリケーションを変更することなく、名前に紐づくモデル、プロバイダー、認証情報を変更できます。
+- **予算管理者**は、ワークスペース、顧客、キー、エージェントの実行ごとに制限を設定し、各リクエストのコストを確認できます。
 
-実行ファイルには、サーバー、コマンドラインツール、Web コンソールが含まれています。
+## 仕組み
 
-## ゲートウェイを起動する
+1 つの実行ファイル `delino-gateway` に、サーバー、Web コンソール、コマンドラインツールが含まれています。状態は PostgreSQL に保存されます。
 
-専用の PostgreSQL データベースと、テーブルを作成できるデータベースロールが必要です。
+1. アプリケーションが仮想キーとエイリアス名を指定してリクエストを送信します。
+2. ゲートウェイがキー、ポリシー、予算を確認します。
+3. ゲートウェイがエイリアスのルートを 1 つ選択し、リクエストを元の形式のままプロバイダーに送信します。
+4. レスポンスの開始前にプロバイダーで障害が発生した場合、ゲートウェイは次のルートを試すことができます。
+5. ゲートウェイがレスポンスを返し、試行履歴、トークン数、コストを記録します。結果キャッシュを有効にしない限り、プロンプトやレスポンスは保存しません。
 
-1. `DATABASE_URL` にデータベースの接続 URL を設定します。
-2. `openssl rand -base64 32` でインストールキーを作成し、`MASTER_KEY` に設定します。キーはシークレットマネージャーに保管してください。キーを失うと、保存されたデータを読み取れなくなります。
-3. 所有者を作成し、サーバーを起動します。パスワードは 12～1024 バイトにしてください。
+ゲートウェイは、プロバイダー固有のリクエスト形式をそのまま転送します。OpenAI のリクエストを Anthropic や Gemini のリクエストに変換することはありません。
 
-   ```bash
-   read -rs -p 'Owner password: ' password
-   printf '%s\n' "$password" | delino-gateway bootstrap owner@example.org --json >/dev/null
-   unset password
-   delino-gateway serve
-   ```
+## 概念
 
-4. `http://127.0.0.1:8080` を開き、Web コンソールにサインインします。
+| 概念                 | 意味                                                                                                                                             |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **インストール環境** | 1 つのデータベースとそのインストールキーの組み合わせです。1 つ以上のゲートウェイプロセスが使用します。                                           |
+| **組織**             | アクセス管理の最上位の階層です。チームが含まれます。                                                                                             |
+| **チーム**           | ロールを持つユーザーのグループです。ワークスペースが含まれます。                                                                                 |
+| **ワークスペース**   | 設定の単位です。プロバイダー、エイリアス、キー、ポリシー、使用状況はそれぞれ 1 つのワークスペースに属します。                                    |
+| **プロバイダー**     | アップストリームの API エンドポイントと、使用を許可する API パスの組み合わせです。モックプロバイダーはアカウントが不要で、コストもかかりません。 |
+| **プロバイダーキー** | アップストリームのアカウントの認証情報です。ゲートウェイ内に保持されます。                                                                       |
+| **エイリアス**       | アプリケーションが送信するモデル名です。1 つ以上のルートを持ちます。                                                                             |
+| **ルート**           | プロバイダー、プロバイダーキー、アップストリームのモデルを 1 つずつ組み合わせたもので、料金と機能の情報も含まれます。                            |
+| **仮想キー**         | アプリケーションが推論に使用するトークンです。1 つのワークスペースでのみ使用できます。                                                           |
+| **ポリシー**         | ワークスペース、仮想キー、顧客に適用するアクセスルール、制限、コンテンツルールです。                                                             |
+| **実行**             | エージェントの 1 回の実行です。同じ実行 ID を持つリクエストには共通の制限が適用されます。実行は停止できます。                                    |
 
-リモートアクセスを許可する前に、ゲートウェイの前段に TLS エンドポイントを配置してください。
+推論用トークンと管理用トークンは異なります。仮想キーでは設定を変更できません。個人セッションやサービスアカウントでは推論リクエストを送信できません。
 
-## テストリクエストを送信する
+## 対応プラットフォーム
 
-この例ではモックプロバイダーを使用するため、プロバイダーのアカウントは不要で、費用もかかりません。`curl` と `jq` が必要です。
+- リリースには、`amd64` と `arm64` 向けの Linux 実行ファイルと、両方のアーキテクチャに対応したコンテナイメージが含まれています。
+- その他のシステムでは、[ソースからゲートウェイをビルドしてください](/ja/guide/gateway/installation#build)。
+- ゲートウェイには PostgreSQL データベースが必要です。
 
-1. 2 つ目のターミナルでサインインし、セッションを環境変数に保存します。
+## 現在の制限事項
 
-   ```bash
-   read -rs -p 'Owner password: ' password
-   session="$(printf '%s\n' "$password" | delino-gateway login owner@example.org --json)"
-   export DELINO_GATEWAY_TOKEN="$(printf '%s\n' "$session" | jq -er '.Token')"
-   export DELINO_GATEWAY_WORKSPACE="$(printf '%s\n' "$session" | jq -er '.Workspace')"
-   unset password session
-   ```
+- インストール環境の状態は、データベースの暗号化された 1 行に保存されます。すべての書き込み操作は、他の書き込み操作の完了を待つ必要があります。保持するデータが増えるほど、各操作にかかる時間が長くなります。本番環境でゲートウェイを使用する前に、実際に想定している負荷とデータ保持条件でテストしてください。
+- `GET /v1/models` は、エイリアスの一覧ではなく、1 つのプロバイダーのモデル一覧を返します。
+- モックプロバイダーは Realtime 接続に対応していません。
+- 3 回連続で失敗すると、ゲートウェイはそのモデルの使用を停止します。ヘルスプローブが成功するまで、そのモデルの使用は再開されません。ヘルスプローブはデフォルトで無効です。[ヘルスチェックと復旧](/ja/guide/gateway/routing#health)を参照してください。
+- 以前のバージョンとの互換性は保証されません。
 
-2. モックプロバイダー、エイリアス `coding`、ワークスペースキーを追加します。
+## 目的別にページを探す
 
-   ```bash
-   printf '%s\n' '{"Name":"demo","Mock":true}' |
-     delino-gateway rpc provider.set --input -
-   printf '%s\n' '{"Name":"coding","Routes":[{"Provider":"demo","Model":"demo-v1","Context":8192,"Free":true}]}' |
-     delino-gateway rpc alias.set --input -
-   virtual_key="$(printf '%s\n' '{"Name":"local-demo"}' |
-     delino-gateway rpc key.issue --input - --json | jq -er '.Token')"
-   ```
+ゲートウェイをセットアップする:
 
-3. OpenAI 互換のエンドポイントでエイリアスを呼び出します。
+- [ゲートウェイをインストールする](/ja/guide/gateway/installation)、または [Docker Compose](/ja/guide/gateway/docker-compose) を使用する
+- [クイックスタート](/ja/guide/gateway/quickstart): プロバイダーのアカウントを使わずに、空のデータベースから始めて最初のリクエストを送信する
+- [プロバイダーとキー](/ja/guide/gateway/providers): 実際のプロバイダーに接続する
+- [エイリアスとルーティング](/ja/guide/gateway/routing): 料金、フォールバック、ヘルスチェック、ルーティングルール
 
-   ```bash
-   curl http://127.0.0.1:8080/v1/chat/completions \
-     -H "Authorization: Bearer $virtual_key" \
-     -H 'Content-Type: application/json' \
-     -d '{"model":"coding","messages":[{"role":"user","content":"Hello"}]}'
-   ```
+アクセス権を付与して制限を設定する:
 
-コンソールには、リクエスト、選択されたモデル、プロバイダーへの試行が表示されます。
+- [仮想キー](/ja/guide/gateway/virtual-keys)
+- [ポリシーと予算](/ja/guide/gateway/policies)
+- [ユーザーとアクセス権](/ja/guide/gateway/access)
+- [エージェントの実行](/ja/guide/gateway/agent-runs)
 
-## プロバイダーを接続する
+ゲートウェイを使用して状況を確認する:
 
-ゲートウェイは、OpenAI、Anthropic、Gemini のネイティブなリクエスト形式を受け付けます。実際のプロバイダーを使用するには、エンドポイントと認証情報を登録し、支出の上限を設定してから、エイリアスのモックルートを置き換えます。コマンドは[プロバイダーの設定](https://github.com/delinoio/mono/blob/main/oss/gateway/README.md#connect-an-authorized-provider)にあります。実際のプロバイダーを呼び出すと、そのプロバイダーの料金が発生する場合があります。
+- [アプリケーションを接続する](/ja/guide/gateway/applications)
+- [推論 API](/ja/guide/gateway/inference-api)
+- [使用状況とコスト](/ja/guide/gateway/usage)
+- [リクエストとモニタリング](/ja/guide/gateway/monitoring)
 
-## Gateway Cloud を使用する
+ゲートウェイを運用する:
 
-Delino Gateway Cloud は、2 つのモードがあるホスト型のプレビュー版です。
+- [ワークスペースの設定](/ja/guide/gateway/configuration): YAML、ロールバック、キャッシュ、シャドウトラフィック
+- [デプロイ](/ja/guide/gateway/deployment)
+- [バックアップとアップグレード](/ja/guide/gateway/backup-upgrade)
+- [セキュリティとデータ](/ja/guide/gateway/security)
+- [トラブルシューティング](/ja/guide/gateway/troubleshooting)
 
-- **ホスト型推論**：Delino がゲートウェイを実行し、プロバイダーの認証情報は自分で用意します。
-- **ハイブリッド**：自分の環境でリクエストを実行し、ポリシーを Gateway Cloud で管理します。
+詳細を調べる:
 
-モデルプロバイダーには直接支払います。プレビュー期間中、Gateway Cloud の追加料金はありません。設定方法は [Gateway Cloud ガイド](https://github.com/delinoio/mono/blob/main/oss/gateway/CLOUD.md)を参照してください。
+- [コマンドリファレンス](/ja/guide/gateway/cli)
+- [設定リファレンス](/ja/guide/gateway/settings)
+
+## Gateway Cloud
+
+[Gateway Cloud](/ja/guide/gateway/cloud) はホスト型のプレビュー版です。ゲートウェイの運用を Delino に任せることも、ご自身のインストール環境のポリシーをクラウドから管理することもできます。
+
+## ライセンス
+
+Delino Gateway は Apache License 2.0 を採用しています。[ソースコード](https://github.com/delinoio/mono/tree/main/oss/gateway)は公開されています。

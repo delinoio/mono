@@ -17,6 +17,7 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/delinoio/mono/oss/gateway"
+	"github.com/delinoio/mono/oss/gateway/catalog"
 	"github.com/delinoio/mono/oss/gateway/identity"
 	v1 "github.com/delinoio/mono/oss/gateway/proto/v1"
 	"github.com/delinoio/mono/oss/gateway/proto/v1/gatewayv1connect"
@@ -47,6 +48,62 @@ func TestConfiguration(t *testing.T) {
 		if _, err := load(get, false); err == nil {
 			t.Error("accepted invalid provider origin")
 		}
+	}
+}
+
+func TestProviderApproval(t *testing.T) {
+	env := map[string]string{"MASTER_KEY": base64.StdEncoding.EncodeToString(make([]byte, 32)), "DATABASE_URL": "postgres://test", "LOGTO_ISSUER": "https://example.org/oidc"}
+	c, err := load(func(key string) string { return env[key] }, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range catalog.Search("") {
+		if p.ProviderDefaults == nil {
+			continue
+		}
+		if local := strings.HasPrefix(p.BaseURL, "http://"); c.approves(p.BaseURL) == local {
+			t.Errorf("%s: unexpected approval of %s", p.ID, p.BaseURL)
+		}
+	}
+	for base, want := range map[string]bool{
+		"https://api.openai.com":                     true,
+		"https://api.openai.com/":                    true,
+		"https://api.openai.com/v1":                  true,
+		"https://opencode.ai/inference/go/openai/v1": true,
+		"http://api.openai.com":                      false,
+		"https://api.openai.com:443":                 false,
+		"https://api.openai.com:8443":                false,
+		"https://api.openai.com.":                    false,
+		"https://API.openai.com":                     false,
+		"HTTPS://api.openai.com":                     false,
+		"https://user@api.openai.com":                false,
+		"https://api.openai.com@example.org":         false,
+		"https://api.openai.com.example.org":         false,
+		"https://example.org/https://api.openai.com": false,
+		"https://example.org\\@api.openai.com":       false,
+		"https://api.openai.com?host=x":              false,
+		"https://api.openai.com?":                    false,
+		"https://api.openai.com#x":                   false,
+		"https://api.openai.com/a/../b":              false,
+		"https://api.openai.com/%2e%2e/b":            false,
+		"https://api.openai.com//example.org":        false,
+		"https://api.openai.com/a\\b":                false,
+		"//api.openai.com":                           false,
+		"https:api.openai.com":                       false,
+		"http://127.0.0.1:11434":                     false,
+		"https://127.0.0.1":                          false,
+		"":                                           false,
+	} {
+		if c.approves(base) != want {
+			t.Errorf("approval of %q is not %t", base, want)
+		}
+	}
+	env["PROVIDER_ORIGINS"] = "https://llm.example.org, https://other.example.org:8443"
+	if c, err = load(func(key string) string { return env[key] }, true); err != nil {
+		t.Fatal(err)
+	}
+	if c.approves("https://api.openai.com") || !c.approves("https://llm.example.org/openai") || !c.approves("https://other.example.org:8443/v1") || c.approves("https://other.example.org/v1") {
+		t.Fatal("PROVIDER_ORIGINS did not replace the defaults")
 	}
 }
 

@@ -395,6 +395,12 @@ func (s *Service) restoreCredit(ctx context.Context, tx pgx.Tx, observations *Tx
 		if err := s.expireGrant(ctx, tx, observations, acct, grantBalance{ID: grantID, Remaining: kept}, now); err != nil {
 			return "", err
 		}
+	} else if kept > 0 && !acct.Deleted {
+		// A worker can have abandoned the expiry notice of this grant while
+		// the grant had no credit. Make it due again for the restored credit.
+		if err := s.resumeCreditExpiryNotice(ctx, tx, observations, acct.ID, grantID, now); err != nil {
+			return "", err
+		}
 	}
 	// afterIncrease runs first so that a balance that reaches the threshold
 	// re-arms the alert before afterDecrease reads the settings.

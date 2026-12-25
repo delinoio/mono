@@ -79,4 +79,83 @@ describe("Logto endpoint validation", () => {
       "PUBLIC_OWNSAND_MOCK_API must not be set for a production build",
     );
   });
+
+  test.each([
+    ["a double quote", 'read"sandboxes'],
+    ["a backslash", "read\\sandboxes"],
+    ["a control character", "read\u0007sandboxes"],
+    ["a form feed", "read\fsandboxes"],
+    ["a vertical tab", "read\vsandboxes"],
+    ["a non-ASCII letter", "read:sandboxés"],
+    ["a no-break space", "read:sandboxes\u00a0write:sandboxes"],
+    ["an ideographic space", "read:sandboxes\u3000write:sandboxes"],
+    ["a valid scope next to a malformed one", 'read:sandboxes bad"scope'],
+  ])("rejects a scope with %s", (_name, scopes) => {
+    for (const production of [true, false]) {
+      for (const registration of [
+        {
+          PUBLIC_LOGTO_ENDPOINT: "https://login.example",
+          PUBLIC_LOGTO_APP_ID: "app",
+        },
+        {},
+      ]) {
+        const read = () =>
+          readConsoleConfig(
+            { ...registration, PUBLIC_LOGTO_SCOPES: scopes },
+            { production },
+          );
+        expect(read).toThrow("PUBLIC_LOGTO_SCOPES");
+        // The error omits the configured value.
+        expect(read).not.toThrow(scopes);
+      }
+    }
+  });
+
+  test.each([true, false])(
+    "keeps valid scopes in order, once, with ownsand:use first (production: %s)",
+    (production) => {
+      const config = readConsoleConfig(
+        {
+          PUBLIC_LOGTO_ENDPOINT: "https://login.example",
+          PUBLIC_LOGTO_APP_ID: "app",
+          PUBLIC_LOGTO_SCOPES:
+            "\tz:last ownsand:use\r\nopenid  a.b-c_d~e!#$%&'()*+,/;<=>?@[]^`{|}",
+        },
+        { production },
+      );
+      expect(config.logto?.scopes).toEqual([
+        "ownsand:use",
+        "z:last",
+        "openid",
+        "a.b-c_d~e!#$%&'()*+,/;<=>?@[]^`{|}",
+      ]);
+    },
+  );
+
+  test.each([undefined, "", "   ", "\t\r\n"])(
+    "a blank scope list %j keeps only the built-in scope",
+    (scopes) => {
+      for (const production of [true, false]) {
+        expect(
+          readConsoleConfig(
+            {
+              PUBLIC_LOGTO_ENDPOINT: "https://login.example",
+              PUBLIC_LOGTO_APP_ID: "app",
+              PUBLIC_LOGTO_SCOPES: scopes,
+            },
+            { production },
+          ).logto?.scopes,
+        ).toEqual(["ownsand:use"]);
+      }
+    },
+  );
+
+  test("the mock API ignores the scope list", () => {
+    expect(
+      readConsoleConfig(
+        { PUBLIC_OWNSAND_MOCK_API: "true", PUBLIC_LOGTO_SCOPES: 'bad"scope' },
+        { production: false },
+      ).authMode,
+    ).toBe(AuthMode.Mock);
+  });
 });

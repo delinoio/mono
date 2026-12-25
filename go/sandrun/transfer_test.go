@@ -935,3 +935,89 @@ func TestReadGuestFileWriteErrorKeepsContext(t *testing.T) {
 		})
 	}
 }
+
+// failingWriter writes the first n bytes of a call and then fails with err;
+// a nil err with n below the call length is a short write.
+type failingWriter struct {
+	n   int
+	err error
+}
+
+func (w *failingWriter) Write(p []byte) (int, error) { return min(w.n, len(p)), w.err }
+
+// failAfterWriter accepts the first good calls and then fails: with err, or,
+// when short is set, with a short write.
+type failAfterWriter struct {
+	good  int
+	short bool
+	err   error
+	calls int
+}
+
+func (w *failAfterWriter) Write(p []byte) (int, error) {
+	w.calls++
+	if w.calls <= w.good {
+		return len(p), nil
+	}
+	if w.short {
+		return len(p) - 1, nil
+	}
+	return 0, w.err
+}
+
+// TestReadGuestFileCountsChunkWhenWriteFails checks that a chunk that passed
+// validation and the read limit counts as received in the progress, even
+// when its local write fails while the transfer is live. The file and the
+// archive download share readGuestFile, so one table covers both. The case
+// "chunk over the limit" is the control: the read limit rejects that chunk
+// before the write, so it stays out of the progress.
+func TestReadGuestFileCountsChunkWhenWriteFails(t *testing.T) {
+	writeErr := errors.New("disk failure")
+	for _, tc := range []struct {
+		name         string
+		w            io.Writer
+		chunks       []string
+		limit        int64
+		wantErr      func(error) bool
+		wantProgress []int64
+		wantOffset   int64
+	}{
+		{name: "write error on the first chunk", w: &failingWriter{err: writeErr}, chunks: []string{"abc"}, limit: 9,
+			wantErr: func(err error) bool { return errors.Is(err, writeErr) }, wantProgress: []int64{3}},
+		{name: "short write on the first chunk", w: &failingWriter{n: 1}, chunks: []string{"abc"}, limit: 9,
+			wantErr: func(err error) bool { return errors.Is(err, io.ErrShortWrite) }, wantProgress: []int64{3}},
+		{name: "write error after a good chunk", w: &failAfterWriter{good: 1, err: writeErr}, chunks: []string{"abc", "de"}, limit: 9,
+			wantErr: func(err error) bool { return errors.Is(err, writeErr) }, wantProgress: []int64{3, 5}, wantOffset: 3},
+		{name: "short write after a good chunk", w: &failAfterWriter{good: 1, short: true}, chunks: []string{"abc", "de"}, limit: 9,
+			wantErr: func(err error) bool { return errors.Is(err, io.ErrShortWrite) }, wantProgress: []int64{3, 5}, wantOffset: 3},
+		{name: "chunk over the limit", w: &failAfterWriter{good: 1, err: writeErr}, chunks: []string{"abc", "defg"}, limit: 5,
+			wantErr: func(err error) bool { var l *readLimitError; return errors.As(err, &l) && l.observed == 7 }, wantProgress: []int64{3}, wantOffset: 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := transferTestClient(t, "", transferHandlers{read: func(ctx context.Context, _ *connect.Request[sandrunv1.ReadDevSessionFileRequest], stream *connect.ServerStream[sandrunv1.ReadDevSessionFileResponse]) error {
+				var off int64
+				for _, chunk := range tc.chunks {
+					if err := transferTestChunk(stream, off, chunk); err != nil {
+						return err
+					}
+					off += int64(len(chunk))
+				}
+				<-ctx.Done()
+				return ctx.Err()
+			}})
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			var progress []int64
+			n, err := c.readGuestFile(ctx, &sandrunv1.DevSession{}, "/test", tc.limit, tc.w, func(done int64) { progress = append(progress, done) })
+			if err == nil || !tc.wantErr(err) {
+				t.Fatalf("readGuestFile error = %v", err)
+			}
+			if n != tc.wantOffset {
+				t.Errorf("returned offset = %d, want %d", n, tc.wantOffset)
+			}
+			if !slices.Equal(progress, tc.wantProgress) {
+				t.Errorf("progress = %v, want %v", progress, tc.wantProgress)
+			}
+		})
+	}
+}

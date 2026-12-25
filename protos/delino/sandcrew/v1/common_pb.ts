@@ -386,7 +386,9 @@ export enum ProfileIneligibility {
   HAS_MAXIMUM_LIFETIME = 1,
 
   /**
-   * The network mode of the profile is not OUTBOUND.
+   * Reserved and never returned. SandRun gives every DEV_SESSION runner
+   * profile the OUTBOUND network mode, so SandCrew does not check it. The value
+   * stays for wire compatibility.
    *
    * @generated from enum value: PROFILE_INELIGIBILITY_NETWORK_NOT_OUTBOUND = 2;
    */

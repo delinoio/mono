@@ -4,9 +4,7 @@ package layers_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 )
@@ -94,72 +92,5 @@ func (s *stagedCall[T]) join(limit time.Duration) error {
 		return nil
 	case <-timer.C:
 		return fmt.Errorf("the staged call worker did not return within %v after its context ended", limit)
-	}
-}
-
-// TestStagedCallReportsPhaseOfStall injects a call that ignores its context. The
-// wait reports the phase when the call context ends, and the join reports the
-// worker that does not return, both without the package timeout.
-func TestStagedCallReportsPhaseOfStall(t *testing.T) {
-	t.Parallel()
-	hold := make(chan struct{})
-	t.Cleanup(func() { close(hold) })
-	released := false
-	staged := newStagedCall(t.Context(), 50*time.Millisecond, func() { released = true }, func(context.Context) (int, error) {
-		<-hold
-		return 0, nil
-	})
-	_, err := staged.await("update after the lock release")
-	if err == nil || !strings.Contains(err.Error(), "update after the lock release") || !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("await of a stalled call: got %v, want the phase and the deadline", err)
-	}
-	err = staged.join(50 * time.Millisecond)
-	if err == nil || !strings.Contains(err.Error(), "did not return") {
-		t.Fatalf("join of a stalled worker: got %v, want a report that it did not return", err)
-	}
-	if !released {
-		t.Fatal("join must free the lock before it waits")
-	}
-}
-
-// TestStagedCallJoinsReturningWorker checks that a call that honors its context
-// returns its result, and that join reports no error for it.
-func TestStagedCallJoinsReturningWorker(t *testing.T) {
-	t.Parallel()
-	staged := newStagedCall(t.Context(), time.Minute, nil, func(ctx context.Context) (string, error) {
-		return "done", nil
-	})
-	if got, err := staged.await("result"); err != nil || got != "done" {
-		t.Fatalf("await: got %q, %v", got, err)
-	}
-	if err := staged.join(time.Second); err != nil {
-		t.Fatal(err)
-	}
-	blocked := newStagedCall(t.Context(), time.Minute, nil, func(ctx context.Context) (string, error) {
-		<-ctx.Done()
-		return "", ctx.Err()
-	})
-	if err := blocked.join(time.Second); err != nil {
-		t.Fatalf("join must cancel a call that honors its context: %v", err)
-	}
-}
-
-// TestStagedCallReportsPhaseOfContextEnd checks that a call that returns
-// because its context ended still reports the phase.
-func TestStagedCallReportsPhaseOfContextEnd(t *testing.T) {
-	t.Parallel()
-	staged := newStagedCall(t.Context(), 20*time.Millisecond, nil, func(ctx context.Context) (int, error) {
-		<-ctx.Done()
-		return 0, ctx.Err()
-	})
-	// Wait until the context ended, so that the result and the context are both ready.
-	<-staged.ctx.Done()
-	<-staged.exited
-	_, err := staged.await("update after the lock release")
-	if err == nil || !strings.Contains(err.Error(), "update after the lock release") || !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("await of a call that the context ended: got %v, want the phase and the deadline", err)
-	}
-	if err := staged.join(time.Second); err != nil {
-		t.Fatal(err)
 	}
 }

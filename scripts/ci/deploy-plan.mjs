@@ -8,7 +8,8 @@
 // packages with a
 // `deploy` manifest field are deployed. Every release whose version advances
 // is tagged after the deployment, deployable or not; binary releases
-// (`github-release`) and npm packages (`npm`) are published after that. A `none` release (a
+// (`github-release`), npm packages (`npm`) and the native app (`native-app`)
+// are published after that. A `none` release (a
 // dependent through `devDependencies`, or an explicit `none` changeset) is
 // deployed when it is deployable, but keeps its version and gets no tag.
 import {
@@ -40,6 +41,7 @@ export const DeployTarget = Object.freeze({
   CloudflarePages: "cloudflare-pages",
   GithubRelease: "github-release",
   Npm: "npm",
+  NativeApp: "native-app",
 });
 
 // Deployable kinds. Each kind maps to exactly one GitHub deployment
@@ -49,21 +51,27 @@ export const DeployKind = Object.freeze({
   StaticSite: "static-site",
   Binary: "binary",
   NpmPackage: "npm-package",
+  NativeApp: "native-app",
 });
 
 // Kind order of a deployment: servers, then static sites, which call the
-// servers, then binaries and npm packages, which are published after the
-// release job. There is no database stage: each server applies its own
+// servers, then binaries, npm packages and the native app, which are published
+// after the release job. There is no database stage: each server applies its own
 // embedded migrations at startup (see the deployment workflow contract).
 const kindOrder = [
   DeployKind.Server,
   DeployKind.StaticSite,
   DeployKind.Binary,
   DeployKind.NpmPackage,
+  DeployKind.NativeApp,
 ];
 
 // Kinds that publish an artifact under the released version.
-const versionedKinds = new Set([DeployKind.Binary, DeployKind.NpmPackage]);
+const versionedKinds = new Map([
+  [DeployKind.Binary, "a binary"],
+  [DeployKind.NpmPackage, "an npm package"],
+  [DeployKind.NativeApp, "a native app"],
+]);
 
 // A Map, not a plain object: `Map.get` matches by SameValueZero, so inherited
 // `Object.prototype` members (`constructor`, `__proto__`, ...) and arrays that
@@ -74,6 +82,7 @@ const targetRules = new Map([
   [DeployTarget.GithubRelease, { kind: DeployKind.Binary, root: "cmds" }],
   // `npmPackage` has its own rules for the name and the directory.
   [DeployTarget.Npm, { kind: DeployKind.NpmPackage }],
+  [DeployTarget.NativeApp, { kind: DeployKind.NativeApp }],
 ]);
 
 // Release platforms (`<GOOS>-<GOARCH>`) of a `github-release` deployable. The
@@ -437,6 +446,52 @@ function npmPackage({ dir, manifest }) {
   };
 }
 
+// The jobs of `deploy.yml` and `delidev-release.mjs` build, sign and publish
+// exactly this app. `deploy.googlePlay` tells whether a release also signs the
+// Android app and uploads it to Google Play.
+const nativeAppName = "@apps/delidev";
+
+function nativeApp({ dir, manifest }) {
+  const { name, deploy } = manifest;
+  if (
+    name !== nativeAppName ||
+    Object.keys(deploy).some((key) => !["target", "googlePlay"].includes(key))
+  )
+    throw new DeployPlanError(
+      `${name}: deploy.target ${DeployTarget.NativeApp} is allowed only for ${nativeAppName} and allows no other deploy field than googlePlay`,
+    );
+  if (typeof deploy.googlePlay !== "boolean")
+    throw new DeployPlanError(`${name}: deploy.googlePlay must be a boolean`);
+  return {
+    name,
+    dir,
+    kind: DeployKind.NativeApp,
+    target: deploy.target,
+    googlePlay: deploy.googlePlay,
+    // The destination, which `rejectSharedDestinations` compares.
+    project: name,
+  };
+}
+
+// Changesets ignores the app until its release setup is complete. An app
+// without the public key of the update signatures would never update itself,
+// so the change that releases the app must have the key.
+function checkNativeAppReleases(repoRoot, packages) {
+  const app = packages.find(
+    ({ manifest }) => manifest.deploy?.target === DeployTarget.NativeApp,
+  );
+  const changesetConfig = join(repoRoot, ".changeset", "config.json");
+  if (!app || !existsSync(changesetConfig)) return;
+  const { ignore = [] } = JSON.parse(readFileSync(changesetConfig, "utf8"));
+  if (ignore.includes(app.manifest.name)) return;
+  const file = `${app.dir}/src-tauri/tauri.conf.json`;
+  const { plugins } = JSON.parse(readFileSync(join(repoRoot, file), "utf8"));
+  if (!plugins?.updater?.pubkey)
+    throw new DeployPlanError(
+      `${app.manifest.name}: Changesets releases the app, but plugins.updater.pubkey in ${file} is empty`,
+    );
+}
+
 // A published package must not depend on a workspace package that npm does
 // not have. Development dependencies are not installed for a consumer.
 function checkNpmDependencies(packages, packagesByName) {
@@ -484,6 +539,7 @@ function deployable(pkg) {
     );
   }
   if (rule.kind === DeployKind.NpmPackage) return npmPackage(pkg);
+  if (rule.kind === DeployKind.NativeApp) return nativeApp(pkg);
   // Turbo, Changesets and deploy.needs use the full workspace name. Only
   // app and server packages can carry a scope, and it must match the path.
   const scoped = rule.kind !== DeployKind.Binary && name === `@${pkg.dir}`;
@@ -831,6 +887,33 @@ function checkChangesetFile(repoRoot, id) {
   }
 }
 
+// The deploy workflow records each planned changeset from the selected Git
+// revision with `git rev-parse "$SHA:.changeset/<id>.md"`. A committed symlink
+// is a Git blob, so Git cannot resolve a child path under it, while the
+// filesystem resolves the parent path before `checkChangesetFile` runs
+// `lstat`, so a regular file behind a symlinked directory looks regular. Reject
+// a symlinked or non-directory `.changeset` (also the `pre` subdirectory, which
+// the reader scans) before any file is checked, also when no changeset is
+// pending: Git reads `.changeset/config.json` through the same path. A missing
+// directory is accepted, because a repository without Changesets state has
+// nothing to resolve.
+function checkChangesetDirectories(repoRoot) {
+  for (const dir of [".changeset", ".changeset/pre"]) {
+    let stat;
+    try {
+      stat = lstatSync(join(repoRoot, dir));
+    } catch (error) {
+      if (error?.code === "ENOENT") continue;
+      throw error;
+    }
+    if (!stat.isDirectory() || stat.isSymbolicLink()) {
+      throw new DeployPlanError(
+        `${dir} is not a regular directory (a symlink or another file type is not allowed)`,
+      );
+    }
+  }
+}
+
 // Changesets prerelease mode keeps its state in `.changeset/pre.json` (also
 // after `changeset pre exit`, until a version run removes it) and moves
 // consumed changesets into `.changeset/pre/`. The deployment plan and the
@@ -853,6 +936,7 @@ function checkNoPrereleaseMode(repoRoot) {
 // this, so a change that would stop every deployment fails in its own pull
 // request.
 export function check(repoRoot) {
+  checkChangesetDirectories(repoRoot);
   checkNoPrereleaseMode(repoRoot);
   // The reader also reads `.changeset/pre/*.md`, with the id `pre/<name>`.
   const list = (dir, prefix) =>
@@ -872,6 +956,7 @@ export function check(repoRoot) {
   }
   const packages = readWorkspacePackages(repoRoot);
   plan({ changesets: [], releases: [] }, packages);
+  checkNativeAppReleases(repoRoot, packages);
   // The release workflow ships these files, so a missing one would fail a
   // release only after the version tags exist.
   for (const pkg of packages) {
@@ -1037,8 +1122,8 @@ export function plan(status, packages) {
     [...versions.keys()]
       .map((name) => deployable(packagesByName.get(name)))
       .filter(Boolean)
-      // A binary or an npm package is published under its new version, so a
-      // `none` release, which keeps its version, publishes nothing.
+      // These kinds are published under their new version, so a `none`
+      // release, which keeps its version, publishes nothing.
       .filter(
         (d) =>
           !versionedKinds.has(d.kind) || types.get(d.name) !== ReleaseType.None,
@@ -1051,7 +1136,7 @@ export function plan(status, packages) {
       !publishedReleaseVersion.test(d.version)
     ) {
       throw new DeployPlanError(
-        `${d.name}: ${d.kind === DeployKind.Binary ? "a binary" : "an npm package"} release version must be MAJOR.MINOR.PATCH, not ${d.version}`,
+        `${d.name}: ${versionedKinds.get(d.kind)} release version must be MAJOR.MINOR.PATCH, not ${d.version}`,
       );
     }
   }
@@ -1095,6 +1180,9 @@ export function plan(status, packages) {
     npmPackages: deployables
       .filter((d) => d.kind === DeployKind.NpmPackage)
       .map(({ project, ...d }) => d),
+    nativeApps: deployables
+      .filter((d) => d.kind === DeployKind.NativeApp)
+      .map(({ project, ...d }) => d),
   };
 }
 
@@ -1117,6 +1205,7 @@ export function main({
     );
   }
   // Before the status file is read or any release is selected.
+  checkChangesetDirectories(repoRoot);
   checkNoPrereleaseMode(repoRoot);
   const status = JSON.parse(readFileSync(statusPath, "utf8"));
   const result = plan(status, readWorkspacePackages(repoRoot));
@@ -1141,6 +1230,7 @@ export function main({
       staticSites: result.staticSites.map((d) => d.name),
       binaries: result.binaries.map((d) => d.name),
       npmPackages: result.npmPackages.map((d) => d.name),
+      nativeApps: result.nativeApps.map((d) => d.name),
     }),
   );
   if (env.GITHUB_OUTPUT) {
@@ -1159,6 +1249,8 @@ export function main({
         `has_static_sites=${result.staticSites.length > 0}`,
         `has_binaries=${result.binaries.length > 0}`,
         `has_npm_packages=${result.npmPackages.length > 0}`,
+        `delidev_version=${result.nativeApps[0]?.version ?? ""}`,
+        `delidev_google_play=${result.nativeApps[0]?.googlePlay ?? false}`,
         `gateway_version=${result.binaries.find((d) => d.dir === "oss/gateway/cmd/delino-gateway")?.version ?? ""}`,
         // The macOS build job runs only for a cgo platform, and the macOS
         // signing job only for a darwin platform.
@@ -1180,6 +1272,7 @@ export function main({
         ...result.staticSites,
         ...result.binaries,
         ...result.npmPackages,
+        ...result.nativeApps,
       ].forEach((d, i) => {
         lines.push(
           `| ${i + 1} | ${d.name} | ${d.version} | ${d.kind} | ${d.target} |`,

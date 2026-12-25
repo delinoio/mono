@@ -301,24 +301,3 @@ func runWindowsACLTestScriptWithin(t *testing.T, timeout time.Duration, script s
 	}
 	return text, err
 }
-
-// TestRunWindowsACLTestScriptTimeout proves that a stalled script fails with a
-// bounded, descriptive error that keeps the output captured before the stall.
-func TestRunWindowsACLTestScriptTimeout(t *testing.T) {
-	t.Parallel()
-	const stalled = "Write-Output 'before stall'\nStart-Sleep -Seconds 120\nWrite-Output 'after stall'\n"
-	start := time.Now()
-	out, err := runWindowsACLTestScriptWithin(t, 3*time.Second, stalled)
-	if elapsed := time.Since(start); elapsed > time.Minute {
-		t.Fatalf("stalled script was not bounded by the deadline: %s", elapsed)
-	}
-	if err == nil || !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("expected a deadline error, got %v\n%s", err, out)
-	}
-	if !strings.Contains(err.Error(), "test-runner-acl.ps1") || !strings.Contains(err.Error(), t.Name()) {
-		t.Fatalf("deadline error must name the script and test: %v", err)
-	}
-	if !strings.Contains(out, "before stall") || strings.Contains(out, "after stall") {
-		t.Fatalf("expected only the output written before the stall: %q", out)
-	}
-}

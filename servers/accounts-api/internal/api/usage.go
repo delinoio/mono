@@ -621,7 +621,13 @@ func (h *BillingUsageHandler) member(ctx context.Context, accountID string) erro
 	if err != nil {
 		return err
 	}
-	account, err := loadAccess(ctx, h.db.Pool, accountID, userID, lockNone)
+	return requireMember(ctx, h.db.Pool, accountID, userID)
+}
+
+// requireMember loads the caller's access to the billing account through q
+// and checks that the role may read usage.
+func requireMember(ctx context.Context, q db.Querier, accountID, userID string) error {
+	account, err := loadAccess(ctx, q, accountID, userID, lockNone)
 	if err != nil {
 		return err
 	}
@@ -629,10 +635,16 @@ func (h *BillingUsageHandler) member(ctx context.Context, accountID string) erro
 }
 
 // ListLinkedOrganizations lists the organizations that are linked to the
-// billing account now, in link order.
+// billing account now, in link order. The membership and deletion check that
+// authorizes the returned page and the page itself come from one read-only
+// Repeatable Read snapshot, as for GetBalance: a request that overlaps the
+// removal of the caller or the deletion of the billing account gets either
+// the whole earlier state or not_found. An earlier membership check, before
+// any status refresh, keeps a non-member from causing writes.
 func (h *BillingUsageHandler) ListLinkedOrganizations(ctx context.Context, req *connect.Request[accountsv1.ListLinkedOrganizationsRequest]) (*connect.Response[accountsv1.ListLinkedOrganizationsResponse], error) {
 	const rpc = "ListLinkedOrganizations"
-	if _, err := callerUserID(ctx); err != nil {
+	userID, err := callerUserID(ctx)
+	if err != nil {
 		return nil, err
 	}
 	accountID, err := normalizeID("billing_account_id", req.Msg.GetBillingAccountId())
@@ -658,7 +670,8 @@ func (h *BillingUsageHandler) ListLinkedOrganizations(ctx context.Context, req *
 	if err := h.member(ctx, accountID); err != nil {
 		return nil, h.internal(ctx, "list_linked_organizations", err)
 	}
-	statuses, err := h.billing.LinkedOrganizations(ctx, accountID, afterTime, afterID, tok.After != "", size+1)
+	statuses, err := h.billing.LinkedOrganizations(ctx, accountID, afterTime, afterID, tok.After != "", size+1,
+		func(ctx context.Context, tx pgx.Tx) error { return requireMember(ctx, tx, accountID, userID) })
 	if err != nil {
 		return nil, h.internal(ctx, "list_linked_organizations", err)
 	}

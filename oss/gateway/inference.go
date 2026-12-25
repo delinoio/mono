@@ -212,6 +212,9 @@ func (g *gateway) dispatch(ctx context.Context, w http.ResponseWriter, r *http.R
 		}
 		return b, err
 	}
+	if d.target.SessionHeader != "" {
+		d.target.Session = g.upstreamSession(d, op)
+	}
 	guardResponse(&d.target, op.id, d.request.Stream, d.decision.Guards, filter)
 	return native.Dispatch(ctx, w, r, d.request, d.target)
 }

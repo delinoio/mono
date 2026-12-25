@@ -4,6 +4,9 @@ package billing
 
 import (
 	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -400,6 +403,9 @@ func TestListStatusChangesSuspendsMoreThanOneBatchOfAccounts(t *testing.T) {
 			if got, ok := events[0]["batches"].(float64); !ok || got != float64(wantBatches) {
 				t.Fatalf("billing_suspend_due records batches %v, want %d:\n%s", events[0]["batches"], wantBatches, logs)
 			}
+			if events[0]["complete"] != true || events[0]["level"] != "INFO" {
+				t.Fatalf("billing_suspend_due of a complete sweep records complete %v at level %v:\n%s", events[0]["complete"], events[0]["level"], logs)
+			}
 		})
 	}
 }
@@ -562,6 +568,121 @@ func TestSuspendDuePagesByUUIDOrderUnderNumericCollation(t *testing.T) {
 		if !strings.Contains(logs.String(), want) {
 			t.Fatalf("log does not contain %s:\n%s", want, logs)
 		}
+	}
+}
+
+// TestSuspendDueLogsCommittedProgressWhenALaterAccountFails holds the row lock
+// of the second due account, so the sweep suspends the first account in a
+// committed transaction and then waits for the lock until the caller cancels.
+// The sweep returns the context error unchanged and still logs the committed
+// progress, marked as incomplete.
+func TestSuspendDueLogsCommittedProgressWhenALaterAccountFails(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	accounts, orgs := f.dueLinks(2)
+	// The sweep walks the accounts in ID order, and UUID v7 creation order
+	// does not guarantee ID order: sort the pairs.
+	type pair struct{ account, org string }
+	pairs := []pair{{accounts[0], orgs[0]}, {accounts[1], orgs[1]}}
+	sort.Slice(pairs, func(i, j int) bool { return pairs[i].account < pairs[j].account })
+	first, second := pairs[0], pairs[1]
+	f.clock.Advance(SuspendAfter)
+
+	// Another transaction holds the lock that the recomputation of the second
+	// account needs.
+	holder, err := f.db.Pool.Begin(ctx())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = holder.Rollback(ctx()) })
+	if _, err := holder.Exec(ctx(), `SELECT 1 FROM billing_accounts WHERE billing_account_id = $1 FOR UPDATE`, second.account); err != nil {
+		t.Fatal(err)
+	}
+
+	logs := f.captureLogs()
+	sweepCtx, cancel := context.WithCancel(ctx())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- f.s.SuspendDue(sweepCtx, SuspendFilter{Service: "ownsand"}) }()
+
+	// The first account is committed before the sweep blocks on the second.
+	deadline := time.Now().Add(30 * time.Second)
+	for f.countStatus(StatusSuspended) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the sweep did not suspend the first account")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	var sweepErr error
+	select {
+	case sweepErr = <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the sweep did not return after the cancellation")
+	}
+	if !errors.Is(sweepErr, context.Canceled) {
+		t.Fatalf("SuspendDue returned %v, want the context error", sweepErr)
+	}
+	f.wantStatus(first.org, StatusSuspended, ReasonNoActiveSubscription)
+	f.wantStatus(second.org, StatusBlocked, ReasonNoActiveSubscription)
+
+	events := loggedEvents(t, logs, "billing_suspend_due")
+	if len(events) != 1 {
+		t.Fatalf("%d billing_suspend_due records, want 1:\n%s", len(events), logs)
+	}
+	ev := events[0]
+	for key, want := range map[string]any{
+		"service":           "ownsand",
+		"filtered_accounts": float64(0),
+		"accounts":          float64(1),
+		"batches":           float64(1),
+		"complete":          false,
+		"level":             "WARN",
+	} {
+		if ev[key] != want {
+			t.Errorf("billing_suspend_due records %s = %v, want %v:\n%s", key, ev[key], want, logs)
+		}
+	}
+	// The summary carries counts only: no error text and no account ID.
+	if summary, err := json.Marshal(ev); err != nil {
+		t.Fatal(err)
+	} else if strings.Contains(string(summary), first.account) || strings.Contains(string(summary), second.account) || strings.Contains(string(summary), "canceled") {
+		t.Fatalf("billing_suspend_due carries an account ID or the error text: %s", summary)
+	}
+
+	// A complete sweep marks itself complete.
+	if err := holder.Rollback(ctx()); err != nil {
+		t.Fatal(err)
+	}
+	logs = f.captureLogs()
+	if err := f.s.SuspendDue(ctx(), SuspendFilter{}); err != nil {
+		t.Fatal(err)
+	}
+	events = loggedEvents(t, logs, "billing_suspend_due")
+	if len(events) != 1 || events[0]["complete"] != true || events[0]["accounts"] != float64(1) || events[0]["level"] != "INFO" {
+		t.Fatalf("billing_suspend_due after the retry = %v, want one complete record of one account", events)
+	}
+}
+
+// TestSuspendDueFailureWithoutProgressLogsNothing checks that a sweep that
+// fails before it recomputed an account returns the error and logs no summary.
+func TestSuspendDueFailureWithoutProgressLogsNothing(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	f.dueLinks(2)
+	f.clock.Advance(SuspendAfter)
+	logs := f.captureLogs()
+	canceled, cancel := context.WithCancel(ctx())
+	cancel()
+	err := f.s.SuspendDue(canceled, SuspendFilter{})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("SuspendDue returned %v, want the context error", err)
+	}
+	if logs.Len() != 0 {
+		t.Fatalf("SuspendDue logged without committed progress:\n%s", logs)
+	}
+	if got := f.countStatus(StatusSuspended); got != 0 {
+		t.Fatalf("%d suspended links after the failed sweep, want 0", got)
 	}
 }
 

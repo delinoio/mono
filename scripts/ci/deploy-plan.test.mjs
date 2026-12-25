@@ -87,6 +87,7 @@ test("no pending changesets select nothing", () => {
     staticSites: [],
     binaries: [],
     npmPackages: [],
+    nativeApps: [],
   });
 });
 
@@ -959,7 +960,7 @@ test("check and the --check CLI reject a nameless deployable", () => {
 });
 
 const invalidTargetMessage =
-  /^(web|api): deploy\.target must be one of vps, cloudflare-pages, github-release, npm$/;
+  /^(web|api): deploy\.target must be one of vps, cloudflare-pages, github-release, npm, native-app$/;
 
 test("an unknown deploy target fails", () => {
   const bad = [pkg("servers/api", { name: "api", deploy: { target: "fly" } })];
@@ -1695,6 +1696,14 @@ test("repository deployables use the documented targets", () => {
         "none",
       ],
       [
+        "@servers/delidev-api",
+        "delidev-api",
+        "delidev.api.delino.io",
+        "8080",
+        "http1",
+        "none",
+      ],
+      [
         "@servers/gateway-api",
         "gateway-api",
         "gateway.api.delino.io",
@@ -1719,6 +1728,14 @@ test("repository deployables use the documented targets", () => {
         "h2c",
         "none",
       ],
+      [
+        "@servers/sandcrew-api",
+        "sandcrew-api",
+        "sandcrew.api.delino.io",
+        "8080",
+        "h2c",
+        "none",
+      ],
     ],
   );
   // The billing rollout deploys accounts-api before ownsand-api.
@@ -1733,11 +1750,22 @@ test("repository deployables use the documented targets", () => {
       .deploy.needs,
     ["@servers/ownsand-api"],
   );
+  // sandcrew-api calls sandrun-api, so sandrun-api deploys first.
+  assert.deepEqual(
+    packages.find((p) => p.manifest.name === "@servers/sandcrew-api").manifest
+      .deploy.needs,
+    ["@servers/sandrun-api"],
+  );
   assert.deepEqual(
     result.staticSites.map((d) => [d.name, d.project, d.output]),
     [
       ["@apps/delino-accounts", "delino-accounts", "apps/delino-accounts/dist"],
       ["@apps/delino-docs", "delino-docs", "apps/delino-docs/dist"],
+      [
+        "@apps/delino-gateway-cloud",
+        "gateway-console",
+        "apps/delino-gateway-cloud/dist",
+      ],
       ["@apps/delino-site", "delino-site", "apps/delino-site/dist"],
       ["@apps/ownsand", "ownsand-console", "apps/ownsand/dist"],
       ["@apps/sandcrew", "sandcrew-console", "apps/sandcrew/dist"],
@@ -2747,6 +2775,96 @@ test("check and plan mode accept only regular pending changeset files", (t) => {
   }
 });
 
+test("check and plan reject a symlinked changeset directory", (t) => {
+  const cli = fileURLToPath(new URL("./deploy-plan.mjs", import.meta.url));
+  const body = "---\n---\n";
+  const build = (kind) => {
+    const repo = mkdtempSync(join(tmpdir(), "deploy-plan-dirlink-"));
+    try {
+      if (kind === "regular") {
+        mkdirSync(join(repo, ".changeset"));
+        writeFileSync(join(repo, ".changeset", "x.md"), body);
+      } else if (kind === "symlinked") {
+        mkdirSync(join(repo, "real-changeset"));
+        writeFileSync(join(repo, "real-changeset", "x.md"), body);
+        symlinkSync("real-changeset", join(repo, ".changeset"), "dir");
+      } else if (kind === "symlinked-empty") {
+        mkdirSync(join(repo, "real-changeset"));
+        symlinkSync("real-changeset", join(repo, ".changeset"), "dir");
+      } else {
+        // A symlinked `pre` directory under a regular `.changeset`.
+        mkdirSync(join(repo, ".changeset"));
+        mkdirSync(join(repo, "real-pre"));
+        symlinkSync("../real-pre", join(repo, ".changeset", "pre"), "dir");
+      }
+    } catch (error) {
+      rmSync(repo, { recursive: true, force: true });
+      throw error;
+    }
+    return repo;
+  };
+  const message = /is not a regular directory/;
+  for (const kind of ["symlinked", "symlinked-empty", "symlinked-pre"]) {
+    let repo;
+    try {
+      repo = build(kind);
+    } catch (error) {
+      if (error?.code !== "EPERM") throw error;
+      t.diagnostic(`skipped ${kind}: cannot create a symlink`);
+      continue;
+    }
+    try {
+      assert.throws(
+        () => check(repo),
+        (error) => {
+          assert.ok(error instanceof DeployPlanError);
+          assert.match(error.message, message);
+          return true;
+        },
+        kind,
+      );
+      const run = spawnSync(process.execPath, [cli, "--check", repo], {
+        encoding: "utf8",
+      });
+      assert.equal(run.status, 2, kind);
+      assert.match(run.stderr, message, kind);
+      // Plan mode rejects before it reads the status file or writes ids.
+      const idsPath = join(repo, "ids.json");
+      assert.throws(
+        () =>
+          main({
+            argv: [join(repo, "missing-status.json"), idsPath],
+            env: {},
+            repoRoot: repo,
+          }),
+        message,
+        kind,
+      );
+      assert.equal(existsSync(idsPath), false, kind);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  }
+
+  // Control: the equivalent regular directory passes the directory rule, and
+  // plan mode records the pending changeset.
+  const repo = build("regular");
+  try {
+    const statusPath = join(repo, "status.json");
+    const idsPath = join(repo, "ids.json");
+    writeFileSync(
+      statusPath,
+      JSON.stringify({ changesets: [{ id: "x", releases: [] }], releases: [] }),
+    );
+    main({ argv: [statusPath, idsPath], env: {}, repoRoot: repo });
+    assert.deepEqual(JSON.parse(readFileSync(idsPath, "utf8")).changesets, [
+      "x",
+    ]);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
 test("check and plan reject Changesets prerelease mode", () => {
   for (const mode of ["pre", "exit"]) {
     const repo = mkdtempSync(join(tmpdir(), "deploy-plan-prerelease-"));
@@ -3218,4 +3336,72 @@ test("the BYOA npm packages are released together", () => {
     "@delino/byoa-tauri",
   ]);
   assert.deepEqual(fixed, [names]);
+});
+
+const nativeAppManifest = (fields = {}) =>
+  pkg("apps/delidev", {
+    name: "@apps/delidev",
+    private: true,
+    deploy: { target: DeployTarget.NativeApp, googlePlay: true },
+    ...fields,
+  });
+
+test("the native app is planned with its new version", () => {
+  const release = (type) =>
+    plan(status(["@apps/delidev", "0.1.0", type]), [nativeAppManifest()]);
+  assert.deepEqual(release("minor").nativeApps, [
+    {
+      name: "@apps/delidev",
+      dir: "apps/delidev",
+      kind: DeployKind.NativeApp,
+      target: DeployTarget.NativeApp,
+      googlePlay: true,
+      version: "0.1.0",
+    },
+  ]);
+  assert.deepEqual(release(ReleaseType.None).nativeApps, []);
+  assert.throws(
+    () => plan(status(["@apps/delidev", "0.1.0-rc.0"]), [nativeAppManifest()]),
+    /a native app release version must be MAJOR\.MINOR\.PATCH/,
+  );
+  for (const fields of [
+    { name: "@apps/other" },
+    { deploy: { target: DeployTarget.NativeApp, project: "x" } },
+  ])
+    assert.throws(
+      () => plan(status(), [nativeAppManifest(fields)]),
+      /is allowed only for @apps\/delidev/,
+    );
+  for (const googlePlay of [undefined, "false"])
+    assert.throws(
+      () =>
+        plan(status(), [
+          nativeAppManifest({
+            deploy: { target: DeployTarget.NativeApp, googlePlay },
+          }),
+        ]),
+      /deploy\.googlePlay must be a boolean/,
+    );
+});
+
+test("Changesets cannot release the app without an update public key", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "deploy-plan-native-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const write = (path, value) => {
+    mkdirSync(join(dir, path, ".."), { recursive: true });
+    writeFileSync(join(dir, path), JSON.stringify(value));
+  };
+  const configure = (ignore, pubkey) => {
+    write(".changeset/config.json", { ignore });
+    write("apps/delidev/package.json", nativeAppManifest().manifest);
+    write("apps/delidev/src-tauri/tauri.conf.json", {
+      plugins: { updater: { pubkey } },
+    });
+  };
+  configure(["@apps/delidev"], "");
+  check(dir);
+  configure([], "key");
+  check(dir);
+  configure([], "");
+  assert.throws(() => check(dir), /pubkey in .*tauri\.conf\.json is empty/);
 });

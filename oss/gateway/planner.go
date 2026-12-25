@@ -214,10 +214,7 @@ func routeCandidate(s *state, ws string, sp *space, r route, op string, now time
 			c.Features = m.Features
 		}
 		c.Context = smallerLimit(c.Context, m.Context)
-		if !price.Free {
-			price.InputUSD = cmp.Or(price.InputUSD, m.InputUSD)
-			price.OutputUSD = cmp.Or(price.OutputUSD, m.OutputUSD)
-		}
+		price = m.Rates().Fill(price)
 	}
 	c.Features = featureNames(c.Features)
 	return c, price, ""

@@ -42,6 +42,7 @@ import {
   uniqueRows,
   useFollowAllPages,
 } from "../pagination.ts";
+import { useSecretMutation } from "../secret-mutation.ts";
 import { repeatedLabels } from "../revocation.ts";
 import { enumText } from "../text.ts";
 
@@ -111,8 +112,9 @@ export function EnrollmentTokensPage() {
       ),
     [tokens],
   );
-  const create = useMutation(DeviceService.method.createEnrollmentToken, {
-    onSuccess: (_, { organizationId: submittedOrganizationId }) => {
+  const create = useSecretMutation(DeviceService.method.createEnrollmentToken, {
+    secretOf: (res) => res.enrollmentToken,
+    onSuccess: ({ organizationId: submittedOrganizationId }) => {
       if (submittedOrganizationId === undefined) {
         void refresh();
         return;
@@ -304,7 +306,7 @@ export function EnrollmentTokensPage() {
         title={t("enrollmentTokens.createDialog.title")}
         submitLabel={t("enrollmentTokens.create")}
         onSubmit={async (opening) => {
-          const res = await create.mutateAsync({
+          const issuedToken = await create.mutateAsync({
             organizationId,
             ttl: { seconds: BigInt(Number(ttl) * 3600) },
           });
@@ -313,7 +315,7 @@ export function EnrollmentTokensPage() {
           // shows its token; the token stays listed and can be revoked.
           if (!opening.isCurrent()) return;
           setCreating(false);
-          setToken(res.enrollmentToken);
+          setToken(issuedToken);
         }}
       >
         <Select

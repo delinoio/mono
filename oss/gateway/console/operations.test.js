@@ -5,12 +5,14 @@ import assert from "node:assert/strict";
 import {
   canAccess,
   canOperate,
+  changedModel,
   confirmationAction,
   pages,
   display,
   execute,
   inputFor,
   operations,
+  presetProvider,
   rememberSession,
   restoreSession,
 } from "./src/operations.ts";
@@ -20,6 +22,48 @@ function form(action, data) {
   for (const [key, value] of Object.entries(data)) fields.set(key, value);
   return inputFor(operations[action], fields);
 }
+test("a model edit sends only what the person changed", () => {
+  const initial = {
+    Provider: "p",
+    ID: "m",
+    "InputUSD?": "0.1",
+    "OutputUSD?": "0.2",
+    "Context?": "4096",
+    "Features?": "tools, images",
+  };
+  const fields = new FormData();
+  for (const [key, value] of Object.entries({
+    ...initial,
+    "OutputUSD?": "0.3",
+    "Context?": "",
+    "Replacement?": "next",
+  }))
+    fields.set(key, value);
+  assert.deepEqual(
+    changedModel(inputFor(operations["model.set"], fields), initial, fields),
+    {
+      Provider: "p",
+      ID: "m",
+      OutputUSD: "0.3",
+      Replacement: "next",
+      Clear: ["Context"],
+    },
+  );
+});
+test("a preset keeps its documented headers only for its own endpoint", () => {
+  const initial = {
+    BaseURL: "https://plan.example.org",
+    Connection: JSON.stringify({ Auth: "bearer", ForwardUserAgent: true }),
+  };
+  const params = { Name: "p", BaseURL: initial.BaseURL };
+  assert.deepEqual(presetProvider(params, initial), {
+    ...params,
+    Auth: "bearer",
+    ForwardUserAgent: true,
+  });
+  const other = { Name: "p", BaseURL: "https://other.example.org" };
+  assert.deepEqual(presetProvider(other, initial), other);
+});
 test("mock defaults and alias order remain usable", () => {
   const steps = operations.mock.fields[1][3];
   const mock = form("mock", { Name: "mock", "Steps?": steps });

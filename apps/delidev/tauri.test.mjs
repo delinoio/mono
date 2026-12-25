@@ -1777,6 +1777,25 @@ console.log(JSON.stringify({ children }));`,
   );
 }
 
+// Preload that, with DELIDEV_TEST_NO_GROUP_KILL set, makes SIGKILL to a process
+// group fail with EPERM, so a group
+// that ignores SIGTERM stays alive and its shutdown cannot be verified. Signal
+// zero and other signals still pass, and so does a SIGKILL to a single pid,
+// which the fixture teardown uses.
+function writeNoGroupKillShim(root) {
+  writeFileSync(
+    join(root, "no-group-kill.cjs"),
+    `const kill = process.kill;
+process.kill = (pid, signal) => {
+  if (process.env.DELIDEV_TEST_NO_GROUP_KILL && pid < 0 && signal === "SIGKILL") {
+    throw Object.assign(new Error("EPERM: not permitted"), { code: "EPERM" });
+  }
+  return kill.call(process, pid, signal);
+};
+`,
+  );
+}
+
 // Preload that makes the process-table probes fail the way an unreadable
 // procfs does. DELIDEV_TEST_NO_GROUP_PROBE also blocks the presence-only
 // kill(-group, 0) probe with EPERM, so no probe can answer.
@@ -1930,6 +1949,75 @@ test(
     fx.complete();
   },
 );
+
+// The wrapper must finish a cancellation when the group stays unverified, also
+// while the CLI is still open. Waiting for its "close" would keep the staging
+// diagnostic and the signal status pending, and a referenced child handle would
+// keep the wrapper process alive.
+for (const [signal, status] of [
+  ["SIGTERM", 143],
+  ["SIGINT", 130],
+]) {
+  test(
+    `finishes ${signal} cancellation with the staging directory kept when the CLI stays open`,
+    { ...linuxOnly, timeout: 20000 },
+    async (t) => {
+      const { root, staging, start } = fixture(t, process.platform, {
+        preloads: ["no-group-kill.cjs"],
+      });
+      writeNoGroupKillShim(root);
+      writeFileSync(
+        join(root, "cargo-tauri"),
+        `#!/usr/bin/env node
+for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => {});
+setInterval(() => {}, 1000);
+console.log(JSON.stringify({ cliPid: process.pid }));
+`,
+      );
+      const wrapper = start(
+        debianArgs("bundle"),
+        { DELIDEV_TEST_NO_GROUP_KILL: "1" },
+        { stdio: ["ignore", "pipe", "pipe"] },
+      );
+      let stderr = "";
+      wrapper.stderr.on("data", (chunk) => {
+        stderr += chunk;
+      });
+      const exited = once(wrapper, "exit");
+      const lines = createInterface({ input: wrapper.stdout })[
+        Symbol.asyncIterator
+      ]();
+      let cliPid;
+      t.after(async () => {
+        // The stubborn CLI outlives the wrapper by design.
+        killFixtureGroups(cliPid, wrapper.pid);
+        await exited;
+      });
+      ({ cliPid } = await nextLine(lines, READINESS_TIMEOUT_MS, "cliPid"));
+
+      const canceledAt = Date.now();
+      process.kill(signal === "SIGINT" ? -wrapper.pid : wrapper.pid, signal);
+      // The wrapper process itself must end although the CLI is still open.
+      assert.deepEqual(await exited, [status, null]);
+      const elapsed = Date.now() - canceledAt;
+      // One second of escalation plus five seconds of verification.
+      assert.ok(
+        elapsed >= 5900,
+        `finished before the bounded phase: ${elapsed}`,
+      );
+      assert.ok(elapsed < 12000, `exceeded the bounded phase: ${elapsed}`);
+      assert.equal(isAlive(cliPid), true);
+      const kept = readdirSync(staging);
+      assert.equal(kept.length, 1);
+      assert.ok(
+        stderr.includes(
+          `Could not verify that the Tauri CLI process group ended after SIGKILL. Kept the staging directory ${join(staging, kept[0])};`,
+        ),
+        stderr,
+      );
+    },
+  );
+}
 
 const macosArgs = (command) => [
   command,
@@ -2389,9 +2477,10 @@ function coldCacheFixture(t, platform = "linux") {
   const windows = platform === "win32";
   const base = fixture(t, windows ? platform : process.platform, {
     workspacePrefix: "delidev tauri test-",
-    preloads: ["fetch-stub.cjs"],
+    preloads: ["fetch-stub.cjs", "no-group-kill.cjs"],
   });
   const { root, workspace } = base;
+  writeNoGroupKillShim(root);
   const source = readFileSync(
     new URL("./tauri-debian-cli.mjs", import.meta.url),
     "utf8",
@@ -2533,7 +2622,14 @@ const build = () => {
   chmodSync(executable, 0o755);
   appendFileSync(FIXTURE_CARGO_RUNS, "run\\n");
 };
-if (FIXTURE_CARGO_MODE === "block") {
+if (FIXTURE_CARGO_MODE === "unkillable") {
+  // A Cargo that ignores the forwarded signals. With the group SIGKILL
+  // blocked, it stays open after the bounded shutdown phase.
+  for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => {});
+  record({ cargoPid: process.pid });
+  console.log(JSON.stringify({ cargoPid: process.pid }));
+  hold();
+} else if (FIXTURE_CARGO_MODE === "block" || FIXTURE_CARGO_MODE === "stall") {
   const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], {
     stdio: "ignore",
   });
@@ -2774,6 +2870,65 @@ for (const [signal, status] of [
       },
     );
   }
+}
+
+// The preparation must finish a cancellation when a subprocess group stays
+// unverified, also while Cargo is still open: it keeps the build directory,
+// publishes no executable and lets the wrapper process end.
+for (const [signal, status] of [
+  ["SIGTERM", 143],
+  ["SIGINT", 130],
+]) {
+  test(
+    `finishes ${signal} cold-cache cancellation with the build directory kept when Cargo stays open`,
+    { ...linuxOnly, timeout: 20000 },
+    async (t) => {
+      const { start, env, cacheEntries } = coldCacheFixture(t);
+      const wrapper = start(
+        debianArgs("build"),
+        { ...env("unkillable"), DELIDEV_TEST_NO_GROUP_KILL: "1" },
+        { stdio: ["ignore", "pipe", "pipe"] },
+      );
+      let stderr = "";
+      wrapper.stderr.on("data", (chunk) => {
+        stderr += chunk;
+      });
+      const exited = once(wrapper, "exit");
+      const lines = createInterface({ input: wrapper.stdout })[
+        Symbol.asyncIterator
+      ]();
+      let cargoPid;
+      t.after(async () => {
+        // The stubborn Cargo outlives the wrapper by design.
+        killFixtureGroups(cargoPid, wrapper.pid);
+        await exited;
+      });
+      ({ cargoPid } = await nextLine(lines, READINESS_TIMEOUT_MS, "cargoPid"));
+
+      const canceledAt = Date.now();
+      process.kill(signal === "SIGINT" ? -wrapper.pid : wrapper.pid, signal);
+      assert.deepEqual(await exited, [status, null]);
+      const elapsed = Date.now() - canceledAt;
+      assert.ok(
+        elapsed >= 5900,
+        `finished before the bounded phase: ${elapsed}`,
+      );
+      assert.ok(elapsed < 12000, `exceeded the bounded phase: ${elapsed}`);
+      assert.equal(isRunning(cargoPid), true);
+      const builds = cacheEntries().filter((entry) =>
+        /(^|\/)build-[^/]+$/.test(entry),
+      );
+      assert.equal(builds.length, 1, cacheEntries().join("\n"));
+      assert.match(
+        stderr,
+        /Could not verify that the Tauri CLI build processes ended after SIGKILL\. Kept the build directory .*build-/,
+      );
+      assert.deepEqual(
+        cacheEntries().filter((entry) => /cargo-tauri$/.test(entry)),
+        [],
+      );
+    },
+  );
 }
 
 test("keeps the host diagnostic when the Rust probe prints no host", (t) => {

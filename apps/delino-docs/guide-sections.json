@@ -1,0 +1,107 @@
+[
+  {
+    "page": "introduction",
+    "pages": []
+  },
+  {
+    "page": "getting-started",
+    "pages": ["downloads"]
+  },
+  {
+    "page": "gateway",
+    "pages": [
+      "installation",
+      "docker-compose",
+      "quickstart",
+      "providers",
+      "routing",
+      "virtual-keys",
+      "policies",
+      "applications",
+      "inference-api",
+      "usage",
+      "monitoring",
+      "agent-runs",
+      "access",
+      "configuration",
+      "deployment",
+      "backup-upgrade",
+      "cloud",
+      "cli",
+      "settings",
+      "security",
+      "troubleshooting"
+    ]
+  },
+  {
+    "page": "ownsand",
+    "pages": [
+      "quickstart",
+      "linux-devices",
+      "macos-devices",
+      "windows-devices",
+      "base-images",
+      "larger-linux-image",
+      "manage-devices",
+      "sandboxes",
+      "commands-and-files",
+      "snapshots-and-templates",
+      "networking",
+      "organizations",
+      "cli",
+      "agent",
+      "go-sdk",
+      "security",
+      "troubleshooting"
+    ]
+  },
+  {
+    "page": "sandrun",
+    "pages": [
+      "quickstart",
+      "ownsand-link",
+      "images",
+      "profiles",
+      "github-actions",
+      "agent-sessions",
+      "dev-sessions",
+      "mcp",
+      "queue",
+      "organization",
+      "cli",
+      "go-sdk",
+      "security",
+      "troubleshooting"
+    ]
+  },
+  {
+    "page": "byoa",
+    "pages": [
+      "quickstart",
+      "tauri",
+      "react-components",
+      "react-hooks",
+      "customization",
+      "runs",
+      "distribution",
+      "command-line",
+      "command-reference",
+      "agents",
+      "protocol",
+      "go",
+      "security",
+      "troubleshooting"
+    ]
+  },
+  {
+    "page": "accounts-billing",
+    "pages": [
+      "account",
+      "members",
+      "credit",
+      "prices",
+      "non-payment",
+      "troubleshooting"
+    ]
+  }
+]

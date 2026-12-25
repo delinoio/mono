@@ -42,7 +42,7 @@ An error for an input that the caller can correct also sets `message`, `field` a
 - `message` and `hint` are fixed English text. Never include an input value, because it can be a misplaced secret.
 - Check the grants first. Explain a denial only with facts about the input or the deployment. Never state whether an object exists to a caller who may not see it. Give the same answer for an absent object and for an object of another owner.
 
-The `catalog.search` JSON result keeps `ID`, `Name`, `Listings` and `References` for every provider. Entries with a setup guide in `References.Setup` also return `BaseURL`, `RequiresKey` and `Operations` together as editable `provider.set` defaults. Omit these fields for manual entries.
+The `catalog.search` JSON result keeps `ID`, `Name`, `Listings` and `References` for every provider. Entries with a setup guide in `References.Setup` also return `BaseURL`, `RequiresKey` and `Operations` together as editable `provider.set` defaults. They also name `Kind` (`metered` or `subscription`), and when known `ModelsDevID`, `KeyURL` and the `Service` that joins presets for one key. `Auth`, `SessionHeader` and `ForwardUserAgent` are additional `provider.set` defaults that are present only when a vendor requires them. Omit all these fields for manual entries.
 
 ### Cloud management
 

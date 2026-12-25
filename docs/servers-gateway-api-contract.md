@@ -10,7 +10,7 @@ Go with the [embedded Gateway](servers-delino-gateway-contract.md#embedding) and
 
 ## Users and Operators
 
-Logto users manage their own workspaces through Connect. An AI agent or another program can manage them with a [service token](#service-tokens) that the user issues. Programs use a virtual key with the native SDK for their provider.
+Logto users manage their own workspaces through the [web console](apps-delino-gateway-cloud-foundation.md), the command or Connect. An AI agent or another program can manage them with a [service token](#service-tokens) that the user issues. Programs use a virtual key with the native SDK for their provider.
 
 ## Interfaces and Contracts
 
@@ -46,7 +46,7 @@ Use a dedicated database and the same 32-byte encryption key on all replicas. Th
 
 Register the Logto API resource `https://gateway.api.delino.io` with the user scope `gateway:manage`. Validate each access token with the shared validator. Accept a [service token](#service-tokens) only on `ManagementService/Execute`. Reject Logto machine tokens on every call. Also reject delegated identity headers and local console sessions. Use the Logto subject as the foreign identity. Never trust an actor ID from the body.
 
-Configure `DATABASE_URL`, base64 `MASTER_KEY` and HTTPS `LOGTO_ISSUER` (tenant origin plus `/oidc`) through Infisical at `/servers/gateway-api`. The deployment supplies `ADDR`. Set `PROVIDER_ORIGINS` to a comma-separated list of trusted public HTTPS origins for real providers. It defaults to `https://api.openai.com`. Use the same list on every replica. Removing an origin prevents new registrations. Remove existing routes and credentials before retiring an origin. Only Mock can run without a provider key. Supply `Secret` in `credential.set`. Keep keys out of command arguments, logs and configuration documents.
+Configure `DATABASE_URL`, base64 `MASTER_KEY` and HTTPS `LOGTO_ISSUER` (tenant origin plus `/oidc`) through Infisical at `/servers/gateway-api`. The deployment supplies `ADDR`. Set `PROVIDER_ORIGINS` to a comma-separated list of trusted public HTTPS origins for real providers. The value replaces the default, which is the HTTPS origin of every [curated preset](servers-delino-gateway-contract.md#interfaces-and-contracts). A provider's base URL can have a path. Its origin must equal a listed origin exactly as written. Reject user information, a query, a fragment, dot segments, encoded paths, another spelling of the host and a port that the list does not name. Loopback presets are never approved. Use the same list on every replica. Removing an origin prevents new registrations. Remove existing routes and credentials before retiring an origin. Only Mock can run without a provider key. Supply `Secret` in `credential.set`. Keep keys out of command arguments, logs and configuration documents.
 
 Browsers can call the Connect services only from the origins in `CORS_ORIGINS`. The default is the console origin `https://gateway.delino.io`. The development listener also allows `https://gateway.delino.localhost` and `http://127.0.0.1:13900`. A comma-separated list replaces the default. Write each HTTP or HTTPS origin exactly as a browser sends it. The server stops at startup on any other form. A preflight from another origin gets 403. Responses expose `X-Request-ID`, allow no cookies and carry `Vary: Origin`. Inference paths return no CORS headers. An allowed origin grants no access without a valid token.
 
@@ -56,9 +56,9 @@ Use shared telemetry for structured logs, runtime metrics and error reports. Ena
 
 ## Build and Test
 
-Run `pnpm dev` or `pnpm --filter @servers/gateway-api dev` to serve the Cloud API at `https://gateway.delino.localhost`. [Portless](repository-environment-contract.md#frontend-development-urls) forwards requests to `127.0.0.1:18800`. Set `PORTLESS=0` to use that listener directly over HTTP. The [self-hosted Gateway](servers-delino-gateway-contract.md#build-and-test) uses `https://gateway.oss.localhost`.
+Run `pnpm dev` or `pnpm --filter @servers/gateway-api dev` to serve the Cloud API at `http://127.0.0.1:18800`. The [web console](apps-delino-gateway-cloud-foundation.md) uses `https://gateway.delino.localhost`. The [self-hosted Gateway](servers-delino-gateway-contract.md#build-and-test) uses `https://gateway.oss.localhost`.
 
-The development task skips startup before registering the route if any of `DATABASE_URL`, `MASTER_KEY` or `LOGTO_ISSUER` is missing. The production command fails closed.
+The development task skips startup if any of `DATABASE_URL`, `MASTER_KEY` or `LOGTO_ISSUER` is missing. The production command fails closed.
 
 Run `go test -race ./servers/gateway-api/...` with `GATEWAY_API_TEST_DATABASE_URL` pointing to a disposable PostgreSQL cluster with permission to create databases.
 

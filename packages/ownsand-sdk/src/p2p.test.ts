@@ -7,6 +7,7 @@ import { Code, ConnectError } from "@connectrpc/connect";
 import { describe, expect, rs, test } from "@rstest/core";
 import { encodeMessages, FrameCodecError, FrameDecoder } from "./codec.ts";
 import { ActivityRegistry } from "./connection.ts";
+import { readFileBinding, requestDigest } from "./digest.ts";
 import {
   billingReasonOf,
   classifyFailure,
@@ -48,7 +49,7 @@ import {
   SessionEndedError,
 } from "./p2p/session.ts";
 import type { PeerConnectionConstructor } from "./p2p/webrtc.ts";
-import type { OperationContext } from "./relay/context.ts";
+import { type OperationContext, Timing } from "./relay/context.ts";
 import { AttemptDeadlineError } from "./relay/stream.ts";
 import { Sandbox } from "./sandbox.ts";
 import {
@@ -71,7 +72,7 @@ import {
   setup,
   text,
 } from "./testing/harness.ts";
-import { UuidV7Generator } from "./uuidv7.ts";
+import { UuidV7Generator, uuidV7TimestampMs } from "./uuidv7.ts";
 
 function p2pSetup(
   agent: FakeAgent,
@@ -2126,6 +2127,181 @@ describe("peer-to-peer data path", () => {
     const written = await h.clock.run(sandbox.writeFile("/b", "hello"));
     expect(written.sizeBytes).toBe(5n);
     expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+  });
+
+  describe("read_id allocation while peer setup is slow", () => {
+    // The agent admits an operation ID only while its UUID v7 timestamp is
+    // less than 15 minutes old, so a read_id that is minted before a slow
+    // peer setup ends is rejected as expired when the first request arrives.
+    const SETUP_MS = Timing.operationIdLifetimeMs + 60_000;
+
+    function readIdAge(h: Harness, readId: string): number {
+      return h.clock.wallNow() - uuidV7TimestampMs(readId);
+    }
+
+    function peerReadRequests(rtc: FakeWebRtc): ReadFileRequest[] {
+      return rtc.frames.flatMap(({ payload }) =>
+        payload.case === "fileReadRequest" ? [payload.value] : [],
+      );
+    }
+
+    /** A peer agent that serves "ab" in one chunk and then ends the read. */
+    function readingAgent(frame: DataFrame, peer: FakeAgentPeer) {
+      if (frame.payload.case !== "fileReadRequest") return;
+      for (const event of [
+        { case: "chunk", value: { offset: 0n, data: Uint8Array.of(97, 98) } },
+        { case: "end", value: { sizeBytes: 2n } },
+      ] as const) {
+        peer.send({
+          streamId: frame.streamId,
+          sandboxId: SANDBOX,
+          kind: DataFrameKind.FILE_READ_EVENT,
+          payload: { case: "fileReadEvent", value: { event } },
+        });
+      }
+    }
+
+    /** A relay fallback after GetIceServers ran for `SETUP_MS` and failed. */
+    function relayAfterSlowSetup() {
+      const { h, rtc } = p2pSetup(() => {});
+      const entered = Promise.withResolvers<void>();
+      h.api.unary(DataPathService, "GetIceServers", async (_req, call) => {
+        entered.resolve();
+        await h.clock.sleep(SETUP_MS, call.signal);
+        throw new ConnectError("ice servers unavailable", Code.Unavailable);
+      });
+      return { h, rtc, entered };
+    }
+
+    test("a peer read that waits 16 minutes for setup is sent with a fresh read_id", async () => {
+      const { h, rtc } = p2pSetup(readingAgent, { openSessionMs: SETUP_MS });
+      const sandbox = h.client.sandbox(SANDBOX);
+      expect(text(await h.clock.run(sandbox.readFileBytes("/a")))).toBe("ab");
+      expect(sandbox.transport).toBe(DataPathTransport.PEER_TO_PEER);
+      expect(h.clock.now()).toBeGreaterThanOrEqual(SETUP_MS);
+      const reads = peerReadRequests(rtc);
+      expect(reads).toHaveLength(1);
+      expect(readIdAge(h, reads[0]!.readId)).toBeLessThan(1000);
+      expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+    });
+
+    test("a relay read that waits 16 minutes for peer setup is admitted with a fresh read_id and digest", async () => {
+      const { h, entered } = relayAfterSlowSetup();
+      h.api.stream(RelayService, "ReadFile", function* (req) {
+        if (readIdAge(h, req.readId) >= Timing.operationIdLifetimeMs) {
+          throw ownsandError(Code.NotFound, "read expired");
+        }
+        yield file.accepted();
+        yield file.chunk(0, "ab");
+        yield file.end(2);
+      });
+      const sandbox = h.client.sandbox(SANDBOX);
+      expect(text(await h.clock.run(sandbox.readFileBytes("/a")))).toBe("ab");
+      await entered.promise;
+      expect(sandbox.transport).toBe(DataPathTransport.RELAY);
+      expect(h.clock.now()).toBeGreaterThanOrEqual(SETUP_MS);
+      const reads = h.api
+        .callsOf("ReadFile")
+        .map(({ request }) => request as ReadFileRequest);
+      expect(reads).toHaveLength(1);
+      const [auth] = h.api
+        .callsOf("AuthorizeRelay")
+        .map(({ request }) => request as any);
+      expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(1);
+      expect(auth.operationId).toBe(reads[0]!.readId);
+      expect(Buffer.from(auth.requestDigest)).toEqual(
+        Buffer.from(requestDigest(readFileBinding(reads[0]!))),
+      );
+    });
+
+    test("a rotated read keeps the read_id of its first request and the next offset", async () => {
+      const { h } = relayAfterSlowSetup();
+      h.api.stream(RelayService, "ReadFile", function* (_req, call) {
+        yield file.accepted();
+        if (call.index === 0) {
+          yield file.chunk(0, "ab");
+          return;
+        }
+        yield file.chunk(2, "cd");
+        yield file.end(4);
+      });
+      const sandbox = h.client.sandbox(SANDBOX);
+      expect(text(await h.clock.run(sandbox.readFileBytes("/a")))).toBe("abcd");
+      const reads = h.api
+        .callsOf("ReadFile")
+        .map(({ request }) => request as ReadFileRequest);
+      expect(reads).toHaveLength(2);
+      expect(readIdAge(h, reads[0]!.readId)).toBeLessThan(1000);
+      expect(reads[1]!.readId).toBe(reads[0]!.readId);
+      expect(reads[1]!.offset).toBe(2n);
+      expect(Buffer.from(reads[1]!.bindingSalt)).toEqual(
+        Buffer.from(reads[0]!.bindingSalt),
+      );
+    });
+
+    test("an expired continuation is still a visible error after a slow setup", async () => {
+      const { h } = relayAfterSlowSetup();
+      h.api.stream(RelayService, "ReadFile", async function* (req, call) {
+        yield file.accepted();
+        if (call.index === 0) {
+          yield file.chunk(0, "ab");
+          // Keepalives hold the stream open past the admission window, so
+          // the continuation arrives with a read_id that is 15 minutes old.
+          for (let elapsed = 0; elapsed < Timing.operationIdLifetimeMs;) {
+            await h.clock.sleep(60_000);
+            elapsed += 60_000;
+            yield file.keepalive();
+          }
+          return;
+        }
+        if (readIdAge(h, req.readId) >= Timing.operationIdLifetimeMs) {
+          throw ownsandError(Code.NotFound, "read expired");
+        }
+        yield file.chunk(2, "cd");
+        yield file.end(4);
+      });
+      const error = await h.clock
+        .run(h.client.sandbox(SANDBOX).readFileBytes("/a"))
+        .catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(DataPathError);
+      expect((error as DataPathError).code).toBe(Code.NotFound);
+      expect((error as DataPathError).message).toBe("the file read expired");
+      const reads = h.api
+        .callsOf("ReadFile")
+        .map(({ request }) => request as ReadFileRequest);
+      expect(reads).toHaveLength(2);
+      expect(reads[1]!.readId).toBe(reads[0]!.readId);
+    });
+
+    test("a missing file after a slow setup keeps the guest message", async () => {
+      const { h } = relayAfterSlowSetup();
+      h.api.stream(RelayService, "ReadFile", function* () {
+        throw new ConnectError("read: file does not exist", Code.NotFound);
+      });
+      const error = await h.clock
+        .run(h.client.sandbox(SANDBOX).readFileBytes("/missing"))
+        .catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(DataPathError);
+      expect((error as DataPathError).code).toBe(Code.NotFound);
+      expect((error as DataPathError).message).toBe(
+        "read: file does not exist",
+      );
+    });
+
+    test("cancelling while setup is pending rejects with the reason and sends no request", async () => {
+      const { h, entered } = relayAfterSlowSetup();
+      const controller = new AbortController();
+      const reason = new Error("caller cancelled");
+      const pending = h.client
+        .sandbox(SANDBOX)
+        .readFileBytes("/a", { signal: controller.signal });
+      const outcome = h.clock.run(pending).catch((e: unknown) => e);
+      await entered.promise;
+      controller.abort(reason);
+      expect(await outcome).toBe(reason);
+      expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+      expect(h.api.callsOf("ReadFile")).toHaveLength(0);
+    });
   });
 
   test.each([

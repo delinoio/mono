@@ -1,101 +1,69 @@
 # OwnSand
 
-OwnSand は、チームが所有するデバイスをプライベートなサンドボックスクラウドに変えます。ユーザーやプログラムは、それらのデバイスで隔離されたサンドボックスを作成、使用、削除します。
+OwnSand は、チームが所有するデバイスをプライベートなサンドボックスクラウドに変えます。ユーザーやプログラムは、それらのデバイス上で分離されたサンドボックスを作成、使用、削除できます。
+
+## 対象ユーザー
+
+短期間だけ使用する分離されたマシンが必要で、自分たちのハードウェア上で実行したい場合に OwnSand をご利用ください。テスト環境、コーディングエージェント、信頼できないコードを実行するジョブなどに適しています。[SandRun](/ja/guide/sandrun) は OwnSand を使用して、GitHub Actions のジョブやエージェントセッションを実行します。
+
+OwnSand はコンピューターを提供しません。サンドボックスを作成するには、Linux、macOS、Windows のいずれかのデバイスを少なくとも 1 台追加する必要があります。
 
 ## OwnSand の仕組み
 
+- **組織**には、デバイス、サンドボックス、メンバー、API キーが属します。組織間で共有されるものはありません。
 - **デバイス**は、OwnSand デバイスエージェントを実行するマシンです。1 つの組織に属します。
-- **サンドボックス**は、1 台のデバイス上の仮想マシンです。終了するまでそのデバイスに残ります。
-- 各サンドボックスには、アイドル時間の上限と、最長 7 日の最大存続期間があります。いずれかに達すると、OwnSand はサンドボックスを削除します。
-- **スナップショット**は、サンドボックスの状態を保存します。**テンプレート**は、スナップショットに名前を付け、そこからサンドボックスを作成できるようにします。
+- **コントロールプレーン**は、Delino がホストするサービスです。サンドボックスごとにデバイスを選択し、アクセス権を確認します。サンドボックス自体は実行しません。
+- **ベースイメージ**は、新しいサンドボックスの起動元となるディスクです。ユーザー自身がビルドし、デバイス上に保持されます。
+- **サンドボックス**は、1 台のデバイス上で動作する仮想マシンです。終了するまで同じデバイス上に留まります。
+- **スナップショット**は、サンドボックスのディスクを保存します。**テンプレート**は、スナップショットに名前を付け、そこからサンドボックスを作成できるようにします。
 
-## 対応デバイス
+OwnSand は、[コンソール](https://ownsand.delino.io)、`ownsand` コマンドラインツール、Go SDK から利用できます。コンソールでは、サンドボックス内でのコマンドの実行やファイルの表示はできません。これらの操作には、コマンドラインツールまたは SDK を使用してください。
 
-| デバイス | サンドボックス | 要件                                                                              |
-| -------- | -------------- | --------------------------------------------------------------------------------- |
-| Linux    | Linux          | `/dev/kvm` にアクセスできる `amd64` または `arm64`                                |
-| macOS    | Linux、macOS   | Apple シリコン                                                                    |
-| Windows  | Linux、Windows | Hyper-V を有効にした Windows Server、または Windows 11 Pro、Enterprise、Education |
+## サンドボックスの有効期間
 
-- サンドボックスのプロセッサアーキテクチャは、デバイスと同じです。
-- 1 台の Mac で同時に実行できる macOS サンドボックスは 2 つまでです。
-- このバージョンでは、Windows サンドボックスはネットワークにアクセスできません。
+サンドボックスの制限時間は作成時に設定します。**アイドル TTL** は、使用されていないサンドボックスを一定時間後に終了させます。**最大 TTL** は、作成から最長 7 日以内の指定時刻にサンドボックスを終了させます。いずれかの制限時間に達すると、OwnSand はサンドボックスとそのディスクを削除します。最大 TTL の設定は任意です。設定しない場合、サンドボックスはユーザーが削除するか、アイドル TTL が切れるまで実行を続けることができます。
 
-## 組織を設定する
+## サポート対象のデバイス
 
-1. [OwnSand コンソール](https://ownsand.delino.io)にサインインし、組織を作成します。
-2. 有効なサブスクリプションとクレジットがある[請求先アカウント](/ja/guide/accounts-billing)を準備します。
-3. コンソールで**設定**を開き、**請求と使用量**を開きます。請求先アカウントをリンクします。リンクできるのは組織の所有者だけです。
+| デバイス | サンドボックス | 要件                                                                         |
+| -------- | -------------- | ---------------------------------------------------------------------------- |
+| Linux    | Linux          | `/dev/kvm` にアクセスできる `amd64` または `arm64`                           |
+| macOS    | Linux、macOS   | macOS 15 以降を搭載した Apple シリコン搭載 Mac                               |
+| Windows  | Linux、Windows | Hyper-V が有効な Windows Server または Windows 11 Pro、Enterprise、Education |
 
-## Linux デバイスを追加する
+- サンドボックスのプロセッサアーキテクチャはデバイスと同じです。OwnSand は異なるアーキテクチャをエミュレートしません。
+- 1 台の Mac で同時に実行できる macOS サンドボックスは最大 2 つです。
+- Windows サンドボックスには x64 デバイスが必要です。このバージョンでは、Windows サンドボックスからネットワークにアクセスできません。
 
-1. [Firecracker](https://github.com/firecracker-microvm/firecracker/releases) `v1.17.0` をインストールし、`firecracker`、`ip`、`nft` がシステムの `PATH` にあることを確認します。
-2. アーキテクチャに合った[デバイスエージェント](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)をダウンロードし、インストールします。
+## このバージョンの制限事項
 
-   ```sh
-   sudo install -m 0755 ownsand-agent-linux-amd64 /usr/local/bin/ownsand-agent
-   ```
+- Delino はベースイメージを提供しません。ユーザー自身でビルドする必要があります。
+- サンドボックスはネットワークからの接続を受け付けません。コマンドとファイルを介してのみ利用できます。
+- コマンドには標準入力が渡されないため、対話型プログラムは動作しません。
+- デバイスエージェントを停止または再起動すると、一時停止中のものも含め、そのデバイス上のすべてのサンドボックスが終了します。
+- サンドボックスが別のデバイスに移動することはありません。
+- TypeScript SDK は公開されていません。
 
-3. Linux のベースイメージをビルドします。ビルドには Git、Go、Docker が必要です。`arm64` デバイスの場合は、ビルドコマンドで `arm64` を使用します。
+## OwnSand のセットアップ
 
-   ```sh
-   git clone https://github.com/delinoio/mono.git
-   cd mono
-   cmds/ownsand-agent/images/linux/build-image.sh amd64 "$HOME/ownsand-image"
-   ```
+- [クイックスタート](/ja/guide/ownsand/quickstart)：Linux デバイスを使用して、初期状態のアカウントからサンドボックス内でコマンドを実行するまでの手順。
+- [Linux デバイス](/ja/guide/ownsand/linux-devices)、[macOS デバイス](/ja/guide/ownsand/macos-devices)、[Windows デバイス](/ja/guide/ownsand/windows-devices)：要件とインストール方法。
+- [ベースイメージ](/ja/guide/ownsand/base-images)：各イメージの内容と、ビルドまたは置き換えの方法。
+- [大容量の Linux イメージ](/ja/guide/ownsand/larger-linux-image)：パッケージマネージャーを備えた Linux ディストリビューションの使用方法。
+- [デバイスの管理](/ja/guide/ownsand/manage-devices)：制限、ドレイン、更新、削除。
 
-4. コンソールで**登録トークン**を開き、**トークンを作成**を選択します。1 つのトークンで追加できるデバイスは 1 台で、トークンは 24 時間以内に期限切れになります。
-5. デバイスを登録します。コマンドが入力を待機したら、トークンを貼り付けて Enter キーを押します。
+## サンドボックスの使用
 
-   ```sh
-   sudo ownsand-agent enroll
-   ```
+- [サンドボックス](/ja/guide/ownsand/sandboxes)：作成オプション、状態、制限時間、一時停止と再開。
+- [コマンドとファイル](/ja/guide/ownsand/commands-and-files)：コマンドの実行とファイルのコピー。
+- [スナップショットとテンプレート](/ja/guide/ownsand/snapshots-and-templates)：セットアップ済みのサンドボックスを保存し、そこから新しいサンドボックスを起動する方法。
+- [ネットワーク](/ja/guide/ownsand/networking)：ネットワークモード、接続、ファイアウォールルール。
 
-6. ベースイメージをインストールし、サービスを開始します。
+## 管理とリファレンス
 
-   ```sh
-   sudo install -d -m 0700 /var/lib/ownsand-agent/images/linux
-   sudo install -m 0600 "$HOME/ownsand-image/vmlinux" "$HOME/ownsand-image/rootfs.ext4" /var/lib/ownsand-agent/images/linux/
-   sudo ownsand-agent service install
-   sudo systemctl daemon-reload
-   sudo systemctl enable --now ownsand-agent
-   ```
+- [組織とアクセス](/ja/guide/ownsand/organizations)：メンバー、ロール、API キー。
+- [コマンドラインツール](/ja/guide/ownsand/cli)、[デバイスエージェント](/ja/guide/ownsand/agent)、[Go SDK](/ja/guide/ownsand/go-sdk)。
+- [セキュリティとデータ](/ja/guide/ownsand/security)：保存されるデータとその保存場所、認証情報の置き換え方法。
+- [トラブルシューティング](/ja/guide/ownsand/troubleshooting)：メッセージ、原因、解決方法。
 
-7. コンソールで**デバイス**を開き、デバイスを選択して上限を設定します。管理者が上限を設定するまで、新しいデバイスではサンドボックスが実行されません。
-
-デバイスを確認するには、`sudo ownsand-agent status` を実行します。
-
-手順 3 で作成した Linux のベースイメージには、シェルと BusyBox の基本コマンドだけが含まれています。Bash、パッケージマネージャー、共有ライブラリはありません。ほかのソフトウェアを実行するには、`rootfs.ext4` を、`ownsand-guest` ヘルパーを `/sbin/init` として含む Linux ディストリビューションの ext4 イメージに置き換えます。Delino はこのようなイメージを提供していません。
-
-macOS と Windows では、デバイス上で `ownsand-agent image build` を使って macOS または Windows のベースイメージもビルドします。これらのオペレーティングシステムのライセンス条件については、組織が責任を負います。
-
-## サンドボックスを作成する
-
-サンドボックスはコンソールで作成できます。[OwnSand CLI](https://github.com/delinoio/mono/releases?q=ownsand-cli&expanded=true) を使用するには、まずコンソールの **API キー**でキーを作成します。次に、キーを CLI に渡します。
-
-```bash
-read -rs -p 'API key: ' OWNSAND_API_KEY
-export OWNSAND_API_KEY
-export OWNSAND_ORG=<organization-id>
-```
-
-サンドボックスを作成します。メモリの単位は MiB、ディスクの単位は GiB です。
-
-```sh
-ownsand sandbox create --image linux --vcpu 2 --memory 2048 --disk 10 --idle-ttl 30m --max-ttl 8h
-```
-
-出力されたサンドボックス ID を使用して、ファイルのコピー、コマンドの実行、サンドボックスの削除を行います。
-
-```sh
-ownsand file write <sandbox-id> /tmp/notes.txt --from notes.txt
-ownsand sandbox exec <sandbox-id> -- cat /tmp/notes.txt
-ownsand sandbox delete <sandbox-id>
-```
-
-サンドボックスは既定でインターネットに接続できますが、デバイス自体やそのローカルネットワークには接続できません。すべてのネットワークアクセスを禁止するには、`--network none` を追加します。
-
-## 次のステップ
-
-- [アカウントと請求](/ja/guide/accounts-billing)で OwnSand の料金を確認できます。
-- [SandRun](/ja/guide/sandrun) を使うと、同じデバイスで CI ジョブとコーディングエージェントを実行できます。
+OwnSand の料金は、[アカウントと請求](/ja/guide/accounts-billing)に記載されています。

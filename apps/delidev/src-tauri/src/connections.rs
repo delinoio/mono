@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use crate::{
     error::{CommandError, ErrorCode, Field},
+    oauth::Access,
     secret::Secret,
     service::{ServerRequirement, ServiceId, SignInMethod},
     vault::{
@@ -51,7 +52,7 @@ pub enum Region {
 
 /// A server that the user enters. The URL is text here, so that the app reports
 /// an unusable one as an error of the argument.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(
     tag = "type",
     rename_all = "kebab-case",
@@ -118,7 +119,7 @@ impl CredentialInput {
         let usable = !token.is_empty()
             && token.len() <= MAX_TOKEN_BYTES
             && token.bytes().all(|byte| byte.is_ascii_graphic());
-        if !usable || !service.is_available(SignInMethod::Token) {
+        if !usable || !service.accepts_token() {
             return Err(CommandError::invalid(Field::Credential));
         }
         Ok(Credential::Token {
@@ -147,6 +148,21 @@ pub struct ConnectionChanges {
     pub credential: Option<CredentialInput>,
 }
 
+/// The connection that a sign-in in the browser creates or repairs.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged, rename_all_fields = "camelCase")]
+pub enum SignInConnection {
+    Existing {
+        connection_id: Uuid,
+    },
+    New {
+        service_id: ServiceId,
+        display_name: String,
+        #[serde(default)]
+        server: Option<ServerInput>,
+    },
+}
+
 /// Whether this device can use a connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -168,6 +184,9 @@ pub struct Connection {
     pub server: Option<Server>,
     pub credential_state: CredentialState,
     pub sign_in_method: Option<SignInMethod>,
+    /// The access that the user selected for a sign-in in the browser. The app
+    /// does not know the access of a token.
+    pub access: Option<Access>,
     pub created_at_ms: u64,
     pub updated_at_ms: u64,
 }
@@ -186,7 +205,15 @@ impl Connection {
             },
             sign_in_method: credential.map(|credential| match credential {
                 Credential::Token { .. } => SignInMethod::Token,
+                Credential::OAuth(_) if body.service_id == ServiceId::Sentry => {
+                    SignInMethod::DeviceAuthorization
+                }
+                Credential::OAuth(_) => SignInMethod::Browser,
             }),
+            access: match credential {
+                Some(Credential::OAuth(grant)) => Some(grant.access),
+                _ => None,
+            },
             created_at_ms: body.created_at_ms,
             updated_at_ms: record.updated_at_ms,
         }
@@ -215,7 +242,8 @@ fn valid_server(
 ) -> Result<Option<Server>, CommandError> {
     match (service.server_requirement(), server) {
         (ServerRequirement::None, None) => Ok(None),
-        (ServerRequirement::Url, Some(server @ ServerInput::Url { .. }))
+        (ServerRequirement::Region, Some(server @ ServerInput::Region { .. }))
+        | (ServerRequirement::Url, Some(server @ ServerInput::Url { .. }))
         | (ServerRequirement::RegionOrUrl, Some(server)) => server.validated().map(Some),
         _ => Err(CommandError::invalid(Field::Server)),
     }
@@ -233,7 +261,7 @@ impl Connections {
         Self { vault }
     }
 
-    pub fn vault(&self) -> &Vault {
+    pub fn vault(&self) -> &Arc<Vault> {
         &self.vault
     }
 
@@ -301,6 +329,59 @@ impl Connections {
             if let Some(credential) = credential {
                 contents.set_credential(id, RecordScope::Synced, credential, now);
             }
+            Connection::find(contents, id)
+        })
+    }
+
+    /// Checks the connection of a sign-in before the user opens the browser.
+    pub fn sign_in_service(&self, target: &SignInConnection) -> Result<ServiceId, CommandError> {
+        match target {
+            SignInConnection::New {
+                service_id,
+                display_name,
+                server,
+            } => {
+                valid_display_name(display_name)?;
+                valid_server(*service_id, server.clone())?;
+                Ok(*service_id)
+            }
+            SignInConnection::Existing { connection_id } => {
+                Ok(Connection::find(&self.vault.read()?, *connection_id)?.service_id)
+            }
+        }
+    }
+
+    /// Stores the result of a sign-in on this device.
+    pub fn save_sign_in(
+        &self,
+        target: SignInConnection,
+        credential: Credential,
+    ) -> Result<Connection, CommandError> {
+        self.vault.update(|contents| {
+            let now = now_ms();
+            let id = match target {
+                SignInConnection::Existing { connection_id } => {
+                    Connection::find(contents, connection_id)?;
+                    connection_id
+                }
+                SignInConnection::New {
+                    service_id,
+                    display_name,
+                    server,
+                } => {
+                    let id = Uuid::now_v7();
+                    let body = ConnectionBody {
+                        service_id,
+                        display_name: valid_display_name(&display_name)?,
+                        server: valid_server(service_id, server)?,
+                        created_at_ms: now,
+                        extra: Map::new(),
+                    };
+                    contents.put(id, RecordScope::Synced, KnownBody::Connection(body), now);
+                    id
+                }
+            };
+            contents.set_credential(id, RecordScope::Device, credential, now);
             Connection::find(contents, id)
         })
     }
@@ -375,6 +456,7 @@ mod tests {
                 },
                 "credentialState": "stored",
                 "signInMethod": "token",
+                "access": null,
                 "createdAtMs": created.created_at_ms,
                 "updatedAtMs": created.updated_at_ms,
             })
@@ -417,17 +499,26 @@ mod tests {
             );
         }
 
-        // Sentry has a fixed address, and Grafana has no region.
-        for service in ["sentry", "grafana"] {
-            let region = input(json!({
+        // Sentry needs a region, Grafana has none, and Cloudflare has one fixed
+        // address.
+        let region = json!({ "type": "region", "region": "eu" });
+        let url = json!({ "type": "url", "url": "https://example.test" });
+        for (service, server) in [
+            ("sentry", json!(null)),
+            ("sentry", url),
+            ("grafana", region.clone()),
+            ("cloudflare", region),
+        ] {
+            let unusable = input(json!({
                 "serviceId": service,
                 "displayName": "x",
-                "server": { "type": "region", "region": "eu" },
+                "server": server,
                 "credential": { "type": "token", "token": "t" },
             }));
             assert_eq!(
-                connections.create(region),
-                Err(CommandError::invalid(Field::Server))
+                connections.create(unusable),
+                Err(CommandError::invalid(Field::Server)),
+                "{service}"
             );
         }
         assert!(connections.list().unwrap().is_empty());
@@ -436,7 +527,7 @@ mod tests {
     #[test]
     fn rejects_unusable_names_and_credentials() {
         let (_directory, connections) = setup();
-        let sentry = |service: &str, name: &str, token: &str| {
+        let create = |service: &str, name: &str, token: &str| {
             connections.create(input(json!({
                 "serviceId": service,
                 "displayName": name,
@@ -446,19 +537,19 @@ mod tests {
 
         for name in ["", "  ", "a\nb", &"x".repeat(MAX_DISPLAY_NAME_CHARS + 1)] {
             assert_eq!(
-                sentry("sentry", name, "t"),
+                create("supabase", name, "t"),
                 Err(CommandError::invalid(Field::DisplayName))
             );
         }
         for token in ["", " ", "a b", "a\r\nX-Header: 1", "é"] {
             assert_eq!(
-                sentry("sentry", "x", token),
+                create("supabase", "x", token),
                 Err(CommandError::invalid(Field::Credential))
             );
         }
         // Google services accept only a Google sign-in.
         assert_eq!(
-            sentry("firebase", "x", "t"),
+            create("firebase", "x", "t"),
             Err(CommandError::invalid(Field::Credential))
         );
     }

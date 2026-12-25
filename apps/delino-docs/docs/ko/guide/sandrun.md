@@ -1,100 +1,70 @@
 # SandRun
 
-SandRun은 OwnSand 조직의 기기에서 GitHub Actions 작업, 코딩 에이전트 세션, 개발 세션을 실행합니다. 각 작업이나 세션은 새 샌드박스를 받습니다. 작업이 끝나면 SandRun이 샌드박스를 삭제합니다.
+SandRun은 OwnSand 조직의 기기에서 GitHub Actions 작업, 코딩 에이전트 세션 및 개발 세션을 실행합니다. 각 작업이나 세션에 새 샌드박스가 할당되며, 작업이나 세션이 끝나면 SandRun이 샌드박스를 삭제합니다.
 
-## 작업 종류
+SandRun은 이미 여러 대의 기기를 보유하고 있으며 모든 기기를 모든 유형의 작업에 활용하려는 팀을 위한 서비스입니다. CI 작업, 에이전트 및 빌드가 하나의 대기열에서 대기하므로, 한 유형의 작업이 대기하는 동안 다른 유형의 작업에 배정된 기기가 유휴 상태로 남는 일이 없습니다.
 
-| 작업                | 시작 방식                                                                     |
-| ------------------- | ----------------------------------------------------------------------------- |
-| GitHub Actions 작업 | 워크플로 작업이 러너 프로필의 라벨을 사용합니다.                              |
-| 에이전트 세션       | Claude Code, Cursor 또는 Devin이 세션에 쓸 러너를 요청합니다.                 |
-| 개발 세션           | 멤버나 코딩 에이전트가 다른 시스템에서 빌드하고 테스트할 샌드박스를 만듭니다. |
+## 작업 유형
 
-모든 작업은 하나의 대기열에서 기다립니다. 기기에 여유가 생기면 SandRun은 우선순위가 가장 높은 요청부터 시작합니다.
+| 작업                | 시작 방법                                                                               |
+| ------------------- | --------------------------------------------------------------------------------------- |
+| GitHub Actions 작업 | 워크플로 작업에서 러너 프로필의 레이블을 사용합니다.                                    |
+| 에이전트 세션       | Claude Code, Cursor 또는 Devin이 세션에 사용할 러너를 요청합니다.                       |
+| 개발 세션           | 멤버 또는 코딩 에이전트가 다른 시스템에서 빌드하고 테스트하기 위해 샌드박스를 만듭니다. |
 
-이 버전의 SandRun에는 다음 제한이 있습니다.
+## 개념
 
-- 러너는 Linux 또는 macOS를 사용합니다. Windows 러너는 사용할 수 없습니다.
-- GitHub Actions 작업에는 github.com의 GitHub 조직이 필요합니다. 개인 계정의 저장소는 지원하지 않습니다.
-- 에이전트 세션에는 자체 호스팅 러너를 포함하는 공급업체 요금제가 필요합니다. OpenAI Codex 세션은 사용할 수 없습니다.
+- **조직**에는 멤버, 설정 및 대기열이 있습니다. 조직은 기기를 소유한 하나의 OwnSand 조직에 연결됩니다.
+- **통합**은 SandRun으로 작업을 가져옵니다. GitHub 설치 인스턴스 또는 코딩 에이전트 제공업체의 계정이 이에 해당합니다. 개발 세션에는 통합이 필요하지 않습니다.
+- **러너 프로필**은 한 종류의 러너에 대한 작업 유형, 게스트 운영 체제, 이미지, 리소스, 시간 제한 및 우선순위를 정의합니다.
+- **요청**은 작업 한 건, 에이전트 세션 하나 또는 개발 세션 하나에 해당하는 작업 단위입니다. 기기에 가용 리소스가 생길 때까지 대기열에서 기다립니다.
+- **러너**는 SandRun이 러너 프로필을 기반으로 만드는 OwnSand 샌드박스 하나입니다. 최대 하나의 요청을 처리하며 재사용되지 않습니다.
 
-## 샌드박스 이미지 준비
+모든 작업은 다음 과정을 거칩니다.
 
-OwnSand용으로 빌드하는 Linux 기본 이미지는 SandRun 작업에 쓰기에는 너무 작습니다. 러너에는 더 많은 소프트웨어가 있는 이미지가 필요합니다.
+1. 이벤트가 발생하면 러너 프로필에 대한 요청이 생성되어 대기열에 들어갑니다.
+2. SandRun이 OwnSand에 샌드박스를 요청합니다. OwnSand는 가용 리소스가 충분한 기기를 선택합니다.
+3. SandRun이 샌드박스를 준비하고 작업을 시작합니다.
+4. 작업이 끝나면 SandRun이 샌드박스와 그 안의 모든 파일을 삭제합니다.
 
-- **GitHub Actions 작업과 에이전트 세션**: 패키지 관리자, `curl` 또는 `wget`, `tar`, `sha256sum`이 있는 Linux 배포판을 사용하세요. 러너가 시작될 때 SandRun이 러너 프로그램을 설치합니다.
-- **개발 세션**: 프로젝트를 빌드하고 테스트하는 데 필요한 도구를 설치하세요.
+## 지원 플랫폼
 
-먼저 [더 큰 Linux 이미지를 준비](/ko/guide/ownsand)하세요. 그런 다음 샌드박스를 만들어 도구를 설치하고, 스냅샷을 저장하고, 그 스냅샷으로 템플릿을 만듭니다. 러너 프로필을 만들 때 소스로 **OwnSand 템플릿**을 선택하고 템플릿 ID를 입력합니다.
+| 항목                    | 지원 범위                                                                                       |
+| ----------------------- | ----------------------------------------------------------------------------------------------- |
+| 러너의 게스트 운영 체제 | Linux 및 macOS                                                                                  |
+| 기기                    | 모든 [OwnSand 기기](/ko/guide/ownsand). macOS 러너에는 Apple Silicon이 탑재된 Mac이 필요합니다. |
+| SandRun CLI             | `amd64` 및 `arm64` 아키텍처의 Linux, macOS 및 Windows                                           |
+| 러너 아키텍처           | 러너가 실행되는 기기의 아키텍처와 동일                                                          |
 
-## SandRun 설정
+## 현재 제한 사항
 
-1. [OwnSand에 기기를 추가합니다](/ko/guide/ownsand). OwnSand 콘솔의 **API 키**에서 키를 만듭니다.
-2. [SandRun 콘솔](https://sandrun.delino.io)에 로그인하고 조직을 만듭니다.
-3. **연동**을 열고 **OwnSand 연결**을 선택합니다. OwnSand 조직 ID와 API 키를 입력합니다.
-4. 같은 페이지에서 GitHub Actions 작업에는 **GitHub 연결**을, 에이전트 세션에는 **에이전트 연동 만들기**를 선택합니다. 개발 세션에는 둘 다 필요하지 않습니다.
-5. **러너 프로필**을 열고 프로필을 만듭니다. 프로필은 작업 종류, 운영 체제, 리소스, 우선순위를 정합니다.
-
-## GitHub Actions 작업 실행
-
-프로필의 라벨은 `sandrun-` 뒤에 프로필 이름을 붙인 것입니다. 이름이 `linux-build`인 프로필이라면 워크플로에 다음 라벨을 사용하세요.
-
-```yaml
-jobs:
-  build:
-    runs-on: sandrun-linux-build
-    steps:
-      - uses: actions/checkout@v6
-      - run: make test
-```
-
-작업마다 SandRun 라벨을 하나만 사용하세요. `self-hosted`는 추가할 수 있지만, 다른 라벨이 있는 작업은 SandRun이 무시합니다.
-
-## 개발 세션 사용
-
-1. 개발 세션용 러너 프로필을 만듭니다.
-2. SandRun 콘솔의 **API 키**에서 개인 키를 만듭니다. 이 키는 개발 세션에만 사용할 수 있습니다.
-3. [SandRun CLI](https://github.com/delinoio/mono/releases?q=sandrun-cli&expanded=true)를 설치하고 키를 전달합니다.
-
-   ```bash
-   read -rs -p 'API key: ' SANDRUN_API_KEY
-   export SANDRUN_API_KEY
-   export SANDRUN_ORG=<organization-id>
-   ```
-
-4. 세션을 만들고, 현재 디렉터리를 세션으로 복사하고, 명령을 실행합니다.
-
-   ```sh
-   sandrun session profiles
-   sandrun session create --wait 10m <profile-name>
-   sandrun session sync <session-id>
-   sandrun session exec <session-id> -- make test
-   ```
-
-5. 필요한 결과를 다운로드하고 세션을 삭제합니다.
-
-   ```sh
-   sandrun session download <session-id> <guest-path> <local-path>
-   sandrun session delete <session-id>
-   ```
-
-## 코딩 에이전트 연결
-
-SandRun CLI에는 MCP 서버가 들어 있습니다. 이를 사용하면 컴퓨터의 코딩 에이전트가 개발 세션을 만들고, 파일을 복사하고, 다른 운영 체제에서 명령을 실행할 수 있습니다. `SANDRUN_API_KEY`가 설정된 셸에서 에이전트를 시작하고, 에이전트의 MCP 설정에 다음 서버를 추가하세요.
-
-```json
-{
-  "mcpServers": {
-    "sandrun": {
-      "command": "sandrun",
-      "args": ["mcp", "--org", "<organization-id>"]
-    }
-  }
-}
-```
-
-설정 파일의 이름과 형식은 에이전트마다 다릅니다.
+- 러너에서는 Windows를 사용할 수 없습니다. 콘솔에 Windows가 게스트 운영 체제로 표시되지만, Windows를 선택한 프로필은 저장할 수 없습니다.
+- GitHub Actions 작업에는 github.com의 GitHub 조직이 필요합니다. SandRun은 개인 계정의 리포지토리나 GitHub Enterprise Server를 지원하지 않습니다.
+- 에이전트 세션에는 자체 호스팅 러너가 포함된 제공업체의 요금제가 필요합니다. OpenAI Codex 세션은 사용할 수 없습니다. 콘솔의 제공업체 목록에 OpenAI Codex가 표시되지만, 해당 제공업체의 러너 프로필은 저장할 수 없습니다.
+- CLI는 개인 API 키를 사용하며, 이 키는 개발 세션에서만 사용할 수 있습니다. 그 외의 모든 작업에는 콘솔을 사용하세요. [CLI 레퍼런스](/ko/guide/sandrun/cli)를 참조하세요.
+- 개발 세션에는 대화형 터미널과 표준 입력이 없습니다. 세션을 일시 중지하거나 포트를 포워딩할 수 없습니다.
+- SandRun은 우선순위가 더 높은 작업을 위한 리소스를 확보하려고 실행 중인 작업을 중지하지 않습니다.
+- SandRun은 알림을 보내지 않으며 공개 웹훅을 제공하지 않습니다.
 
 ## 비용
 
-이 버전의 SandRun은 요금을 받지 않습니다. SandRun이 만드는 샌드박스에는 OwnSand의 일반 [사용 요금](/ko/guide/accounts-billing)이 청구됩니다.
+현재 버전에서는 SandRun 사용료가 부과되지 않습니다. SandRun이 만드는 샌드박스에는 OwnSand의 일반 [사용 요금](/ko/guide/accounts-billing/prices)이 부과됩니다. SandRun은 Delino 릴레이를 통해 샌드박스에 연결하므로 개발 세션의 명령어 출력과 파일 전송은 릴레이 데이터 사용량에 포함됩니다.
+
+## 페이지 찾기
+
+| 작업                                                      | 페이지                                             |
+| --------------------------------------------------------- | -------------------------------------------------- |
+| SandRun 설정 및 첫 명령어 실행                            | [빠른 시작](/ko/guide/sandrun/quickstart)          |
+| OwnSand 조직 연결 또는 변경                               | [OwnSand 연결](/ko/guide/sandrun/ownsand-link)     |
+| 작업에 필요한 도구가 포함된 이미지 빌드                   | [러너 이미지](/ko/guide/sandrun/images)            |
+| 리소스, 시간 제한 및 우선순위 설정                        | [러너 프로필](/ko/guide/sandrun/profiles)          |
+| CI 작업 실행                                              | [GitHub Actions](/ko/guide/sandrun/github-actions) |
+| Claude Code, Cursor 또는 Devin 실행                       | [에이전트 세션](/ko/guide/sandrun/agent-sessions)  |
+| 내 컴퓨터에서 다른 시스템을 이용해 빌드 및 테스트         | [개발 세션](/ko/guide/sandrun/dev-sessions)        |
+| 코딩 에이전트가 개발 세션을 사용하도록 설정               | [MCP 서버](/ko/guide/sandrun/mcp)                  |
+| 작업이 대기 중이거나 종료된 이유 파악                     | [대기열 및 러너](/ko/guide/sandrun/queue)          |
+| 멤버, 키 및 설정 관리                                     | [조직](/ko/guide/sandrun/organization)             |
+| 명령어 및 플래그 조회                                     | [CLI 레퍼런스](/ko/guide/sandrun/cli)              |
+| Go 프로그램에서 개발 세션 사용                            | [Go SDK](/ko/guide/sandrun/go-sdk)                 |
+| SandRun이 저장하는 데이터와 이를 읽을 수 있는 사용자 확인 | [보안 및 데이터](/ko/guide/sandrun/security)       |
+| 문제 해결                                                 | [문제 해결](/ko/guide/sandrun/troubleshooting)     |

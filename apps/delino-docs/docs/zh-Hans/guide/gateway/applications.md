@@ -1,0 +1,153 @@
+# 连接应用程序
+
+应用程序需要三个值：网关地址、虚拟密钥和别名。大多数 SDK 无需其他更改。
+
+## 各 SDK 的配置值 {#values}
+
+| SDK                 | 基础 URL                         | 密钥                    | 模型 |
+| ------------------- | -------------------------------- | ----------------------- | ---- |
+| OpenAI 及兼容的 SDK | `https://gateway.example.org/v1` | 将虚拟密钥用作 API 密钥 | 别名 |
+| Anthropic           | `https://gateway.example.org`    | 将虚拟密钥用作 API 密钥 | 别名 |
+| Google Gen AI       | `https://gateway.example.org`    | 将虚拟密钥用作 API 密钥 | 别名 |
+
+请求必须采用别名背后提供商的原生格式。网关不会转换格式。对于 Anthropic SDK，请使用路由指向允许 `/v1/messages` 的提供商的别名。对于 Google SDK，请使用路由指向允许 Gemini 操作的提供商的别名。
+
+请将虚拟密钥保存在密钥管理器中，并通过环境变量提供。不要将其写入浏览器或移动应用程序的代码中。
+
+## OpenAI SDK
+
+Python：
+
+```python
+import os
+
+from openai import OpenAI
+
+client = OpenAI(
+    base_url="https://gateway.example.org/v1",
+    api_key=os.environ["GATEWAY_KEY"],
+    max_retries=0,
+)
+response = client.chat.completions.create(
+    model="coding",
+    messages=[{"role": "user", "content": "Hello"}],
+)
+print(response.choices[0].message.content)
+```
+
+TypeScript：
+
+```ts
+import OpenAI from "openai";
+
+const client = new OpenAI({
+  baseURL: "https://gateway.example.org/v1",
+  apiKey: process.env.GATEWAY_KEY,
+  maxRetries: 0,
+});
+const response = await client.chat.completions.create({
+  model: "coding",
+  messages: [{ role: "user", content: "Hello" }],
+});
+console.log(response.choices[0].message.content);
+```
+
+OpenAI SDK 还会读取环境变量 `OPENAI_BASE_URL` 和 `OPENAI_API_KEY`。控制台的**概览**页面会显示这些值。
+
+## Anthropic SDK
+
+```python
+import os
+
+import anthropic
+
+client = anthropic.Anthropic(
+    base_url="https://gateway.example.org",
+    api_key=os.environ["GATEWAY_KEY"],
+    max_retries=0,
+)
+message = client.messages.create(
+    model="writer",
+    max_tokens=256,
+    messages=[{"role": "user", "content": "Hello"}],
+)
+print(message.content[0].text)
+```
+
+`client.beta` 下的方法无法使用。这些方法会添加查询参数 `beta=true`，网关会拒绝请求并返回状态码 400。网关会转发 `Anthropic-Version` 和 `Anthropic-Beta` 请求头。
+
+## Google Gen AI SDK
+
+```python
+import os
+
+from google import genai
+
+client = genai.Client(
+    api_key=os.environ["GATEWAY_KEY"],
+    http_options={"base_url": "https://gateway.example.org"},
+)
+response = client.models.generate_content(model="gemini", contents="Hello")
+print(response.text)
+```
+
+## 流式传输
+
+使用 SDK 的流式传输功能。必须满足两个条件：
+
+- 提供商必须允许该操作。
+- 路由必须具备 `streaming` [功能](/zh-Hans/guide/gateway/routing#route-fields)。否则，请求会收到状态码 422，错误代码为 `no_eligible_route`。
+
+同样的规则也适用于 `tools`、`structured_outputs`、`images` 和 `reasoning`。
+
+如果在流式传输期间连接中断，网关不会恢复传输，也不会将请求发送给其他提供商。
+
+## 重试 {#retries}
+
+许多 SDK 会重新发送失败的请求。网关已经会尝试其他路由，因此额外的重试可能会使负载和成本成倍增加。请按照示例关闭 SDK 的自动重试功能，并根据响应决定是否重试：
+
+- 读取 `X-Delino-Gateway-Retryable`。如果值为 `true`，则可以重新发送请求。如果响应包含 `Retry-After` 响应头，请等待指定的时长。
+- 如果值为 `false`，则不要重新发送请求。如果错误代码为 `uncertain`，提供商可能已经完成了处理。
+
+如果必须确保请求只执行一次，请发送 [`Idempotency-Key`](/zh-Hans/guide/gateway/inference-api#idempotency)。
+
+## 保留请求 ID
+
+每个响应都包含 `X-Request-ID` 响应头。请将其写入应用程序日志。你可以通过它在控制台的**请求**页面和 `request.get` 中识别该请求。
+
+```python
+raw = client.chat.completions.with_raw_response.create(
+    model="coding",
+    messages=[{"role": "user", "content": "Hello"}],
+)
+print(raw.headers["x-request-id"], raw.parse().choices[0].message.content)
+```
+
+## 添加成本标签 {#labels}
+
+通过 `X-Delino-Gateway-Tags` 发送一个值均为文本的 JSON 对象。然后，你就可以按各个标签[对成本进行分组](/zh-Hans/guide/gateway/usage#group)。
+
+```python
+response = client.chat.completions.create(
+    model="coding",
+    messages=[{"role": "user", "content": "Hello"}],
+    extra_headers={"X-Delino-Gateway-Tags": '{"project":"search","env":"production"}'},
+)
+```
+
+网关会将标签与用量数据一起存储。请勿在标签中包含个人数据或敏感凭据。
+
+## 在试验场中比较模型 {#playground}
+
+试验场会将同一份输入发送给最多 16 个别名，并显示回答、延迟、Token 数量和成本。
+
+1. 打开**请求**，然后切换到**试验场**选项卡。
+2. 粘贴虚拟密钥的令牌。输入别名和输入内容。
+3. 勾选**我授权这些调用及相关扣费**，然后选择**比较模型**。
+
+**警告：** 试验场会发送真实请求。提供商会对这些请求收费。
+
+## 后续步骤
+
+- [推理 API](/zh-Hans/guide/gateway/inference-api) 列出了操作、请求头和响应头以及错误代码。
+- [故障排查](/zh-Hans/guide/gateway/troubleshooting) 可帮助你排查请求被拒绝的问题。

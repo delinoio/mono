@@ -1,5 +1,17 @@
 # @servers/gateway-api
 
+## 0.4.0
+
+### Minor Changes
+
+- 7dc96a4: Move a request to another permitted provider account when one account is rejected, out of balance or out of quota. Cooldowns now follow the recovery time of the provider or back off exponentially, and `credential.list` shows the reason and end of each block.
+- d2ac125: Keep each Claude Code, Codex and OpenCode conversation on the provider account that served it, without the `X-Delino-Gateway-Session` header. The gateway reads the session that these agents already send, and gives OpenCode a stable pseudonym in the `x-opencode-session` header that OpenCode Go requires.
+- 0fb58a9: Let an AI agent manage a Gateway Cloud workspace. Users can create and revoke service tokens for their own teams and workspaces, preview, apply, roll back and import workspace configurations, read provider status, and record alerts. Every provider of a configuration must pass the same approval as `provider.set`.
+
+### Patch Changes
+
+- 7dc96a4: Recover a route whose provider reports a remaining quota without a usable reset time. Such a counter now expires after one minute instead of excluding the route forever, and a reset given as a bare number of seconds is accepted.
+
 ## 0.3.0
 
 ### Minor Changes

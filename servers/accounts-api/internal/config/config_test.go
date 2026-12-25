@@ -349,6 +349,65 @@ func TestLoadRequiresBillingValues(t *testing.T) {
 	}
 }
 
+// opaqueRequiredNames lists the required settings that have no format check
+// of their own. Load must reject a Unicode-only white space value for them
+// with an error that names the setting and omits the value.
+var opaqueRequiredNames = []string{
+	EnvDatabaseURL,
+	EnvLogtoM2MClientSecret,
+	EnvResendAPIKey,
+	EnvPaddleAPIKey,
+	EnvPaddleWebhookSecret,
+}
+
+func TestLoadRejectsUnicodeWhiteSpaceOnlyOpaqueValues(t *testing.T) {
+	padded := map[string]string{
+		"ASCII padded U+00A0": " \u00a0 ",
+		"U+3000 then ASCII":   "\u3000\t",
+	}
+	for name, value := range unicodeWhiteSpace {
+		padded[name+" only"] = value
+	}
+	for _, name := range opaqueRequiredNames {
+		for caseName, value := range padded {
+			t.Run(name+"/"+caseName, func(t *testing.T) {
+				values := map[string]string{}
+				for n, v := range requiredValues {
+					values[n] = v
+				}
+				values[name] = value
+				_, err := Load(rawLookup(values))
+				if err == nil {
+					t.Fatal("Load() accepted a value of only Unicode white space")
+				}
+				if want := name + " must not consist only of white space"; err.Error() != want {
+					t.Errorf("Load() error = %q, want %q", err, want)
+				}
+				requireErrorOmitsValue(t, err, value)
+			})
+		}
+	}
+}
+
+// TestLoadKeepsOpaqueValuesWithWhiteSpace checks that the rule above does not
+// change a valid opaque value: ASCII padding is removed, and Unicode white
+// space inside a longer value is kept.
+func TestLoadKeepsOpaqueValuesWithWhiteSpace(t *testing.T) {
+	cfg, err := Load(lookupFrom(map[string]string{
+		EnvLogtoM2MClientSecret: " \tsecret\u00a0value\r\n",
+		EnvPaddleWebhookSecret:  "\u3000hook\u3000",
+	}))
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if want := "secret\u00a0value"; cfg.LogtoM2MClientSecret != want {
+		t.Errorf("LogtoM2MClientSecret = %q, want %q", cfg.LogtoM2MClientSecret, want)
+	}
+	if want := "\u3000hook\u3000"; cfg.PaddleWebhookSecret != want {
+		t.Errorf("PaddleWebhookSecret = %q, want %q", cfg.PaddleWebhookSecret, want)
+	}
+}
+
 func TestLoadRejectsInvalidBillingValues(t *testing.T) {
 	for name, values := range map[string]map[string]string{
 		"run migrations":          {EnvRunMigrations: "yes please"},

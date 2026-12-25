@@ -11,7 +11,7 @@ import { exportEnvironment, projectConfigFile } from "./with-infisical.mjs";
 
 const require = createRequire(import.meta.url);
 // Turbo requires one more slot than the number of runnable persistent tasks.
-const defaultConcurrency = 16;
+const defaultConcurrency = 20;
 
 async function runCommand(command, args, options, signal) {
   const child = spawn(command, args, { ...options, shell: false });

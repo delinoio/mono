@@ -100,8 +100,11 @@ type Grant struct {
 	State          State
 	ExpireAt       time.Time
 	StreamDeadline time.Time
-	// AckAt is when the acknowledgement arrived; StreamDeadlineIn is the
-	// duration sent with the grant.
+	// ReservedAt is when the registry reserved the grant, which is when the
+	// grant goes out to the agent; Ack measures the acknowledgement duration
+	// from it. AckAt is when the acknowledgement arrived; StreamDeadlineIn is
+	// the duration sent with the grant.
+	ReservedAt       time.Time
 	AckAt            time.Time
 	StreamDeadlineIn time.Duration
 	// Replaces is the predecessor that this grant replaces, until the
@@ -296,7 +299,7 @@ func (r *Registry) Reserve(req Request, newID func() string) (g *Grant, existing
 	}
 	g = &Grant{
 		Request: req, ID: newID(), State: Pending,
-		ExpireAt: now.Add(Lifetime), StreamDeadline: now.Add(StreamDeadline), StreamDeadlineIn: StreamDeadline,
+		ReservedAt: now, ExpireAt: now.Add(Lifetime), StreamDeadline: now.Add(StreamDeadline), StreamDeadlineIn: StreamDeadline,
 		done: make(chan struct{}),
 	}
 	if predecessor != nil {
@@ -310,14 +313,18 @@ func (r *Registry) Reserve(req Request, newID func() string) (g *Grant, existing
 
 // Ack applies the agent's acknowledgement of grantID. An accepted
 // replacement removes the predecessor that the agent named; a rejection
-// removes the grant.
-func (r *Registry) Ack(grantID string, result ownsandv1.RelayGrantResult, replacedID string) {
+// removes the grant. It returns the time from the reservation of the grant to
+// the acknowledgement and true when grantID names a pending grant, so the
+// caller can log the acknowledgement duration; it returns false for an unknown
+// grant or one that already left the pending state.
+func (r *Registry) Ack(grantID string, result ownsandv1.RelayGrantResult, replacedID string) (time.Duration, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	g := r.byID[grantID]
 	if g == nil || g.State != Pending {
-		return
+		return 0, false
 	}
+	elapsed := r.Now().Sub(g.ReservedAt)
 	// A pending grant is admittable only inside its admission window
 	// (ExpireAt + AdmissionTolerance), the same deadline sweepLocked applies.
 	// An acknowledgement at or after it must not install a grant that
@@ -326,18 +333,18 @@ func (r *Registry) Ack(grantID string, result ownsandv1.RelayGrantResult, replac
 	// predecessor link are released.
 	if !r.Now().Before(g.ExpireAt.Add(AdmissionTolerance)) {
 		r.removeLocked(grantID, OutcomeRemoved)
-		return
+		return elapsed, true
 	}
 	switch result {
 	case ownsandv1.RelayGrantResult_RELAY_GRANT_RESULT_ACCEPTED:
 	case ownsandv1.RelayGrantResult_RELAY_GRANT_RESULT_REJECTED_GRANT_LIMIT:
 		r.removeLocked(grantID, OutcomeRejectedLimit)
-		return
+		return elapsed, true
 	default:
 		// Any other non-accepting result is a protocol oddity; the caller
 		// sees the grant as removed, not as a capacity rejection.
 		r.removeLocked(grantID, OutcomeRemoved)
-		return
+		return elapsed, true
 	}
 	g.State = Installed
 	g.AckAt = r.Now()
@@ -353,6 +360,7 @@ func (r *Registry) Ack(grantID string, result ownsandv1.RelayGrantResult, replac
 	}
 	g.Replaces = ""
 	g.finish(OutcomeAccepted)
+	return elapsed, true
 }
 
 // RemoveUndelivered removes the pending grant grantID after the lease holder

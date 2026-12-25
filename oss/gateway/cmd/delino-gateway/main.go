@@ -21,6 +21,7 @@ import (
 
 	gateway "github.com/delinoio/mono/oss/gateway"
 	console "github.com/delinoio/mono/oss/gateway/console"
+	"github.com/delinoio/mono/oss/gateway/internal/login"
 	"github.com/delinoio/mono/oss/gateway/store"
 )
 
@@ -30,10 +31,17 @@ const help = `Delino Gateway
   delino-gateway init [DIR] [--image REF] [--port PORT] [--dry-run]
   delino-gateway serve
   delino-gateway bootstrap EMAIL
-  delino-gateway login EMAIL
+  delino-gateway login EMAIL [--save]
+  delino-gateway login --token --save
+  delino-gateway whoami
+  delino-gateway logout
   delino-gateway rpc ACTION [--input FILE|-]
   delino-gateway actions [ACTION]
-  delino-gateway cloud login
+  delino-gateway setup claude-code|codex|opencode --model ALIAS | --undo
+  delino-gateway cloud login [--save]
+  delino-gateway cloud login --token --save
+  delino-gateway cloud whoami
+  delino-gateway cloud logout
   delino-gateway cloud rpc ACTION [--input FILE|-]
   delino-gateway cloud register NAME
   delino-gateway cloud list
@@ -45,7 +53,10 @@ const help = `Delino Gateway
 
 Options: --json, --url URL, --workspace ID
 Use DELINO_GATEWAY_PASSWORD or pipe a password for bootstrap and login.
+Add --save to keep a login in the OS keychain, or in a private file without one.
+Use --token to read a service token from stdin in place of a sign-in.
 RPC reads DELINO_GATEWAY_TOKEN, DELINO_GATEWAY_WORKSPACE and DELINO_GATEWAY_URL.
+These variables win over a saved login.
 Cloud uses DELINO_GATEWAY_CLOUD_TOKEN and https://gateway.api.delino.io.
 Set DELINO_GATEWAY_LOGTO_ENDPOINT and DELINO_GATEWAY_LOGTO_APP_ID for cloud login.
 Input defaults to {}. Use --input - for a JSON object on stdin.
@@ -53,8 +64,11 @@ Input defaults to {}. Use --input - for a JSON object on stdin.
 
 type options struct {
 	json                  bool
+	save, token           bool
 	url, workspace, input string
 	args                  []string
+	// flags holds the explicit choices, without defaults and variables.
+	flags login.Request
 }
 
 func parse(args []string) (options, error) {
@@ -63,9 +77,17 @@ func parse(args []string) (options, error) {
 	for len(args) > 0 {
 		arg := args[0]
 		args = args[1:]
+		if len(o.args) > 0 && o.args[0] == "setup" && setupOption(arg) {
+			o.args = append(o.args, arg)
+			continue
+		}
 		switch arg {
 		case "--json":
 			o.json = true
+		case "--save":
+			o.save = true
+		case "--token":
+			o.token = true
 		case "--input", "--url", "--workspace":
 			if len(args) == 0 || args[0] == "" {
 				return o, errors.New("missing option value")
@@ -97,9 +119,11 @@ func parse(args []string) (options, error) {
 	// A help or version flag after a command asks only for information. It
 	// replaces the command so that no operand or option reaches it.
 	if info != "" {
-		o.args, o.input = []string{info}, ""
+		o.args, o.input, o.save, o.token = []string{info}, "", false, false
 	}
+	o.flags = login.Request{Kind: login.Installation, URL: o.url, Workspace: o.workspace}
 	if len(o.args) > 0 && o.args[0] == "cloud" {
+		o.flags.Kind = login.Cloud
 		if o.url == "" {
 			o.url = cloudResource
 		}
@@ -156,6 +180,9 @@ func run(ctx context.Context, o options, in io.Reader, out io.Writer, bootstrap 
 	if command == "cloud" {
 		return o.cloud(ctx, in, out, os.Stderr)
 	}
+	if (o.save || o.token) && command != "login" {
+		return errSaveUsage
+	}
 	if command != "rpc" && o.input != "" {
 		return errors.New("use --input with rpc")
 	}
@@ -176,6 +203,12 @@ func run(ctx context.Context, o options, in io.Reader, out io.Writer, bootstrap 
 			return errors.New("gateway failed. Check the installation settings, database and listener")
 		}
 		return nil
+	case command == "login" && (o.save || o.token):
+		return o.saveLogin(ctx, in, out, os.Stderr)
+	case command == "whoami" && len(o.args) == 1:
+		return o.whoami(ctx, out)
+	case command == "logout" && len(o.args) == 1:
+		return o.logout(ctx, out, os.Stderr)
 	case (command == "bootstrap" || command == "login") && len(o.args) == 2:
 		email := o.args[1]
 		password, err := readPassword(in)
@@ -202,6 +235,8 @@ func run(ctx context.Context, o options, in io.Reader, out io.Writer, bootstrap 
 		return o.execute(ctx, out, o.args[1], input)
 	case command == "actions" && len(o.args) <= 2:
 		return o.actions(ctx, out)
+	case command == "setup":
+		return o.setup(ctx, in, out)
 	default:
 		return errors.New("invalid command or argument count. Run delino-gateway help")
 	}

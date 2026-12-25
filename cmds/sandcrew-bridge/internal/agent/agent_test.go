@@ -353,6 +353,101 @@ func TestHandleRequestRejectsInvalidPermissionRequests(t *testing.T) {
 	}
 }
 
+// sessionFixture is a connection handler of an agent whose session/new reply
+// established the session s.
+func sessionFixture(established string) (connHandler, *permissionHandler) {
+	handler := &permissionHandler{}
+	a := &ACPAgent{handler: handler, logger: slog.New(slog.DiscardHandler), sessionID: established}
+	return connHandler{a: a}, handler
+}
+
+func TestHandleNotificationKeepsUpdatesBoundToTheSession(t *testing.T) {
+	t.Parallel()
+
+	const update = `"update":{"sessionUpdate":"agent_message_chunk"}`
+	cases := []struct {
+		name        string
+		established string
+		params      string
+		want        int
+	}{
+		{name: "matching session", established: "s", params: `{"sessionId":"s",` + update + `}`, want: 1},
+		{name: "different session", established: "s", params: `{"sessionId":"other",` + update + `}`},
+		{name: "empty session", established: "s", params: `{"sessionId":"",` + update + `}`},
+		{name: "missing session", established: "s", params: `{` + update + `}`},
+		{name: "null session", established: "s", params: `{"sessionId":null,` + update + `}`},
+		{name: "before session/new returns", params: `{"sessionId":"any",` + update + `}`, want: 1},
+		{name: "before session/new returns without a session", params: `{` + update + `}`, want: 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			h, handler := sessionFixture(tc.established)
+			h.HandleNotification(acp.MethodSessionUpdate, json.RawMessage(tc.params), 1)
+			if got := handler.count(); got != tc.want {
+				t.Fatalf("forwarded %d updates, want %d", got, tc.want)
+			}
+			if handler.protocolErrors != 0 {
+				t.Fatalf("%d protocol errors, want 0: a dropped update must not add a transcript item", handler.protocolErrors)
+			}
+		})
+	}
+}
+
+func TestHandleNotificationHandlesAValidUpdateAfterAMismatchedOne(t *testing.T) {
+	t.Parallel()
+
+	h, handler := sessionFixture("s")
+	const update = `"update":{"sessionUpdate":"agent_message_chunk"}`
+	h.HandleNotification(acp.MethodSessionUpdate, json.RawMessage(`{"sessionId":"other",`+update+`}`), 1)
+	h.HandleNotification(acp.MethodSessionUpdate, json.RawMessage(`{`+update+`}`), 2)
+	h.HandleNotification(acp.MethodSessionUpdate, json.RawMessage(`{"sessionId":"s",`+update+`}`), 3)
+	if got := handler.count(); got != 1 {
+		t.Fatalf("forwarded %d updates, want only the valid one", got)
+	}
+}
+
+func TestHandleRequestKeepsPermissionRequestsBoundToTheSession(t *testing.T) {
+	t.Parallel()
+
+	const rest = `"toolCall":{"toolCallId":"c1","title":"Run ls"},"options":[{"optionId":"once","name":"Once","kind":"allow_once"}]`
+	cases := []struct {
+		name        string
+		established string
+		params      string
+		handled     bool
+	}{
+		{name: "matching session", established: "s", params: `{"sessionId":"s",` + rest + `}`, handled: true},
+		{name: "different session", established: "s", params: `{"sessionId":"other",` + rest + `}`},
+		{name: "empty session", established: "s", params: `{"sessionId":"",` + rest + `}`},
+		{name: "missing session", established: "s", params: `{` + rest + `}`},
+		{name: "null session", established: "s", params: `{"sessionId":null,` + rest + `}`},
+		{name: "before session/new returns", params: `{"sessionId":"any",` + rest + `}`, handled: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			h, handler := sessionFixture(tc.established)
+			result, err := h.HandleRequest(t.Context(), acp.MethodRequestPermission, json.RawMessage(tc.params))
+			if tc.handled {
+				if err != nil || result == nil || handler.requests != 1 {
+					t.Fatalf("result %v, error %v, %d requests; want a handled request", result, err, handler.requests)
+				}
+				return
+			}
+			var rpcErr *acp.RPCError
+			if !errors.As(err, &rpcErr) || rpcErr.Code != acp.CodeInvalidParams || result != nil {
+				t.Fatalf("result %v, error %v, want JSON-RPC invalid params without an outcome", result, err)
+			}
+			if handler.requests != 0 || handler.protocolErrors != 0 {
+				t.Fatalf("%d requests and %d protocol errors, want 0 and 0", handler.requests, handler.protocolErrors)
+			}
+		})
+	}
+}
+
 func TestNewCommandDropsDiscardedStderr(t *testing.T) {
 	t.Parallel()
 	var buf bytes.Buffer

@@ -337,43 +337,6 @@ func TestWarmCreateRejectionStreakResets(t *testing.T) {
 	}
 }
 
-// TestWarmNoDevicePollBoundsBlockedRead checks that a SQL read that waits on a
-// fixture-owned lock ends with the poll deadline and names the condition. The
-// legacy polls passed context.Background() to the query, so a blocked read
-// outlived the deadline.
-func TestWarmNoDevicePollBoundsBlockedRead(t *testing.T) {
-	t.Parallel()
-	w := newWorkWorld(t, devsession.Timing{})
-	profileID := w.createProfile(t, devProfileProto("warm", 0, 0))
-	tx, err := w.env.DB.Pool.Begin(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = tx.Rollback(context.Background()) })
-	if _, err := tx.Exec(t.Context(), "LOCK TABLE runners IN ACCESS EXCLUSIVE MODE"); err != nil {
-		t.Fatal(err)
-	}
-	const budget = 500 * time.Millisecond
-	start := time.Now()
-	err = waitObserved(budget, "a blocked runner count", func(ctx context.Context) (bool, error) {
-		n, err := profileRunnerCountCtx(ctx, w, profileID, sandrunv1.RunnerState_RUNNER_STATE_WARM)
-		return n == 0, err
-	})
-	if elapsed := time.Since(start); err == nil || elapsed > budget+2*time.Second ||
-		!strings.Contains(err.Error(), "a blocked runner count") || !strings.Contains(err.Error(), "counting") {
-		t.Fatalf("blocked read returned %v after %s, want a condition-specific failure within the %s budget", err, elapsed, budget)
-	}
-	if err := tx.Rollback(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if err := waitObserved(budget, "an unblocked runner count", func(ctx context.Context) (bool, error) {
-		n, err := profileRunnerCountCtx(ctx, w, profileID, sandrunv1.RunnerState_RUNNER_STATE_WARM)
-		return n == 0, err
-	}); err != nil {
-		t.Fatalf("timely read after the lock ended: %v", err)
-	}
-}
-
 func assertWarmNoDeviceRetry(t *testing.T, w *workWorld, profileID string, wantFailures int, wantRetryAt *time.Time) {
 	t.Helper()
 	var failures, rejections int

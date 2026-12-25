@@ -11,7 +11,7 @@ import { OrganizationService } from "@delino/sandrun-protos/v1/organization_pb";
 export const ORGANIZATION_CREATION_FIXTURE =
   "sandrun-e2e-organization-creation";
 
-export const CREATED_ORGANIZATION_PAGE_TOKEN = "created-organization";
+const CREATED_ORGANIZATION_PAGE_TOKEN = "created-organization";
 
 export enum OrganizationCreationMode {
   HoldList = "hold-list",

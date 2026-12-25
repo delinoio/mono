@@ -224,12 +224,6 @@ export function workDialogPermissionFixture(base: Transport) {
     setWorkListMode(mode: WorkListMode) {
       workListMode = mode;
     },
-    replayOwnSessionDeletion() {
-      return sessions.deleteDevSession({
-        organizationId: MOCK_IDS.acme,
-        devSessionId: MOCK_IDS.queuedDev,
-      });
-    },
     setRole(next: Role) {
       role = next;
     },

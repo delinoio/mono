@@ -1,0 +1,19 @@
+{
+  "functions": [
+    {
+      "source": ".",
+      "codebase": "delidev",
+      "runtime": "nodejs22",
+      "ignore": [
+        "node_modules",
+        "src",
+        "*.log",
+        ".*",
+        "firebase.json",
+        "tsconfig*.json",
+        "rstest.config.ts"
+      ],
+      "predeploy": ["npm --prefix \"$RESOURCE_DIR\" run build"]
+    }
+  ]
+}

@@ -1,0 +1,118 @@
+# Snapshots und Vorlagen
+
+Ein Snapshot speichert die Festplatte einer Sandbox. Eine Vorlage gibt einem Snapshot einen Namen. Sie können aus einem Snapshot oder einer Vorlage viele Sandboxes erstellen. Jede davon erhält eine eigene Kopie der Festplatte.
+
+Damit können Sie Tools einmal installieren und jede weitere Sandbox mit diesen Tools starten.
+
+## Eine Vorlage vorbereiten {#prepare}
+
+Für dieses Beispiel benötigen Sie ein [Linux-Image mit einem Paketmanager](/de/guide/ownsand/larger-linux-image).
+
+1. Erstellen Sie eine Sandbox und installieren Sie Ihre Tools:
+
+   ```sh
+   ownsand sandbox create --image linux --vcpu 2 --memory 4096 --disk 20 --idle-ttl 1h --max-ttl 4h
+   ownsand sandbox exec <sandbox-id> -- /bin/bash -c 'apt-get update && apt-get install -y nodejs npm'
+   ```
+
+2. Entfernen Sie Anmeldedaten und Daten, die spätere Benutzer nicht erhalten dürfen. Ein Snapshot enthält alle Dateien auf der Festplatte.
+3. Erstellen Sie den Snapshot:
+
+   ```sh
+   ownsand snapshot create <sandbox-id>
+   ```
+
+   Die Ausgabe enthält eine `snapshot_id` und den Status `SNAPSHOT_STATE_CREATING`.
+
+4. Warten Sie, bis der Snapshot bereit ist. Führen Sie diesen Befehl so oft aus, bis der Status `SNAPSHOT_STATE_READY` lautet:
+
+   ```sh
+   ownsand snapshot get <snapshot-id>
+   ```
+
+5. Erstellen Sie die Vorlage:
+
+   ```sh
+   ownsand template create --snapshot <snapshot-id> --name node-tools
+   ```
+
+6. Erstellen Sie daraus Sandboxes. Die Festplatte muss mindestens so groß sein wie die Festplatte des Snapshots.
+
+   ```sh
+   ownsand sandbox create --template <template-id> --vcpu 2 --memory 4096 --disk 20 --idle-ttl 1h --max-ttl 8h
+   ```
+
+Anschließend können Sie die erste Sandbox löschen. Der Snapshot bleibt erhalten.
+
+Öffnen Sie in der Konsole die Sandbox und wählen Sie **Snapshot erstellen**. Öffnen Sie dann **Snapshots**. Für jeden bereiten Snapshot stehen die Aktionen **Exportieren**, **Vorlage erstellen** und **Löschen** zur Verfügung. Die Vorlage erscheint in der Liste **Vorlagen** und steht im Formular **Sandbox erstellen** als Quelle zur Verfügung.
+
+## Was ein Snapshot enthält {#contents}
+
+- Ein Snapshot enthält die gesamte Festplatte. In einer neuen Sandbox, die Sie daraus erstellen, laufen die Programme nicht weiter: Die Sandbox startet von der Festplatte wie ein Computer, den Sie einschalten.
+- `/tmp`, `/run` und `/dev/shm` einer Linux-Sandbox liegen im Arbeitsspeicher. Daher sind die darin enthaltenen Dateien bei einem Neustart nicht mehr vorhanden.
+- Eine laufende Sandbox wird kurz angehalten, während das Gerät die Festplatte kopiert. Danach läuft sie weiter. Dateien, die ein Programm noch nicht auf die Festplatte geschrieben hat, können fehlen. Bei Datenbanken sollten Sie das Programm zuerst beenden.
+- Sie können einen Snapshot einer laufenden oder angehaltenen Sandbox erstellen.
+
+### Arbeitsspeicherzustand
+
+Bei einer Sandbox mit dem Netzwerkmodus `none` auf einem Linux-Gerät oder einem Mac kann der Snapshot auch den Arbeitsspeicher enthalten. In einer neuen Sandbox laufen die Programme dann weiter. Dafür müssen alle folgenden Bedingungen erfüllt sein:
+
+- Die neue Sandbox läuft auf dem Gerät, das den Snapshot erstellt hat.
+- Sie hat dieselbe Anzahl an vCPUs, dieselbe Arbeitsspeicher- und Festplattengröße wie der Snapshot und den Netzwerkmodus `none`.
+- Der Hypervisor des Geräts kann den gespeicherten Arbeitsspeicher lesen.
+
+Wenn eine dieser Bedingungen nicht erfüllt ist, startet OwnSand wie gewohnt von der Festplatte. Das Feld `restore_path` der Sandbox zeigt, welcher Startvorgang stattgefunden hat: `SANDBOX_RESTORE_PATH_MEMORY_STATE` oder `SANDBOX_RESTORE_PATH_DISK_COLD_BOOT`.
+
+**Warnung:** Der Arbeitsspeicher kann Passwörter und Schlüssel der zuvor laufenden Programme enthalten. Behandeln Sie einen solchen Snapshot wie ein Geheimnis.
+
+## Lokale und exportierte Snapshots {#export}
+
+Ein neuer Snapshot bleibt auf dem Gerät, das ihn erstellt hat. Nur dieses Gerät kann daraus Sandboxes erstellen. Wenn Sie den Snapshot auf anderen Geräten benötigen, exportieren Sie ihn. OwnSand speichert dann eine Kopie im Cloud-Speicher von Delino.
+
+1. Öffnen Sie in der Konsole **Snapshots** und wählen Sie **Exportieren**. In der CLI:
+
+   ```sh
+   ownsand snapshot export <snapshot-id>
+   ```
+
+2. Warten Sie, bis die Konsole **Exportiert** anzeigt. In der CLI hat `export_state` dann den Wert `SNAPSHOT_EXPORT_STATE_EXPORTED`.
+3. Erstellen Sie eine Sandbox aus dem Snapshot oder seiner Vorlage. Wenn das ausgewählte Gerät keine Kopie hat, lädt es den Snapshot zuerst herunter. Während des Downloads bleibt die Sandbox im Status „Wird erstellt“. Der Download muss innerhalb von 2 Stunden und gegebenenfalls vor Ablauf der maximalen TTL der Sandbox abgeschlossen sein.
+
+| Exportstatus              | Bedeutung                                                                                          |
+| ------------------------- | -------------------------------------------------------------------------------------------------- |
+| **Nur auf diesem Gerät**  | Der Snapshot ist lokal gespeichert                                                                 |
+| **Wird exportiert**       | Das Gerät lädt den Snapshot hoch                                                                   |
+| **Exportiert**            | Die Kopie ist vollständig                                                                          |
+| **Export fehlgeschlagen** | Der Upload wurde abgebrochen, etwa weil das Gerät offline war. Exportieren Sie den Snapshot erneut |
+
+Beachten Sie vor dem Export folgende Punkte:
+
+- Ein exportierter Snapshot lässt sich nur auf Geräten mit demselben Betriebssystem und derselben Architektur wie das ursprüngliche Gerät ausführen. Ein macOS-Snapshot benötigt außerdem einen Mac, der sein Hardwaremodell unterstützt.
+- Die Größe des Exports entspricht der gesamten Festplattengröße, nicht nur dem belegten Speicherplatz. Ein Snapshot einer Sandbox mit einer 20-GiB-Festplatte belegt mindestens 20 GiB. Sie bezahlen für den [Speicherplatz](/de/guide/accounts-billing/prices), bis Sie den Snapshot löschen. Verwenden Sie für Vorlagen, die Sie exportieren, eine kleine Festplatte.
+- Das Gerät benötigt während eines Exports oder Downloads freien Speicherplatz auf der Festplatte für eine temporäre Kopie.
+- Ein exportierter Snapshot bleibt erhalten, wenn sein Gerät entfernt wird. Ein lokaler Snapshot geht mit seinem Gerät verloren.
+
+Sie können nicht nur die exportierte Kopie löschen. Löschen Sie den Snapshot.
+
+## Snapshots und Vorlagen löschen {#delete}
+
+```sh
+ownsand template delete <template-id>
+ownsand snapshot delete <snapshot-id>
+```
+
+- Sie können einen Snapshot nicht löschen, solange eine Vorlage ihn verwendet. Löschen Sie zuerst die Vorlage.
+- Beim Löschen einer Vorlage bleibt ihr Snapshot erhalten.
+- Sandboxes, die Sie aus dem Snapshot erstellt haben, laufen weiter.
+- Wenn ein Gerät mit einer Kopie offline ist, löscht es die Kopie, sobald es wieder eine Verbindung herstellt.
+
+OwnSand löscht alte Snapshots nicht automatisch. Sie belegen Speicherplatz auf der Festplatte des Geräts, werden aber nicht auf dessen Festplattenlimit angerechnet.
+
+## Eine Vorlage aktualisieren
+
+Sie können weder eine Vorlage noch ihren Namen ändern. Erstellen Sie daraus eine Sandbox, ändern Sie die Sandbox und erstellen Sie einen neuen Snapshot und eine neue Vorlage. Ein Vorlagenname muss innerhalb der Organisation eindeutig sein und darf höchstens 100 Byte lang sein. Verwenden Sie daher einen neuen Namen, etwa `node-tools-2`. Programme, die die Vorlagen-ID verwenden, müssen die neue ID erhalten.
+
+## Nächste Schritte
+
+- [Sandboxes](/de/guide/ownsand/sandboxes): alle Optionen zum Erstellen einer Sandbox.
+- [SandRun](/de/guide/sandrun): eine Vorlage für Runner verwenden.

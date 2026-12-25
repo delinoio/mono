@@ -212,6 +212,13 @@ func Estimate(body []byte, maxOutput int64, p Price) Quote {
 	if maxOutput > 0 {
 		q.Components = append(q.Components, Component{"output", q.Output, Estimated, fmt.Sprintf("Use up to %d expected tokens and %d tokens for the maximum.", expected, maxOutput)})
 	}
+	// The request does not tell whether the provider reads or writes its cache.
+	// Reserve for a write of the whole input when that costs more than ordinary
+	// input. A cache read never costs more than this.
+	if q.Input > 0 && p.writesCostMore(q.Input) {
+		q.CacheWrite = q.Input
+		q.Components = append(q.Components, Component{"cache_write", q.CacheWrite, Estimated, "Assume that the provider writes all input to its cache."})
+	}
 	var known, capKnown bool
 	q.Expected, known = Cost(q.Usage, p)
 	atCap := q.Usage
