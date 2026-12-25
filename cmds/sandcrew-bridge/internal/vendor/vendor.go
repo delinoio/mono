@@ -100,7 +100,9 @@ type Credential struct {
 	// CLAUDE_OAUTH_TOKEN. It is empty for CODEX_AUTH_JSON.
 	Value string
 	// CodexAuthFileExists reports whether `<state>/codex-home/auth.json`
-	// exists, for CODEX_AUTH_JSON.
+	// exists as a regular file (a symlink to one counts), for
+	// CODEX_AUTH_JSON. A directory or another special file at the path is
+	// not a credential.
 	CodexAuthFileExists bool
 }
 
@@ -145,7 +147,7 @@ func (s Spec) Prepare(environ []string, credential Credential, stateDir string) 
 		}
 	case sandcrewv1.VendorCredentialKind_VENDOR_CREDENTIAL_KIND_CODEX_AUTH_JSON:
 		if !credential.CodexAuthFileExists {
-			return Launch{}, fmt.Errorf("%w: %s/%s does not exist", ErrCredentialMissing, codexHomeDirName, codexAuthFileName)
+			return Launch{}, fmt.Errorf("%w: %s/%s is missing or is not a regular file", ErrCredentialMissing, codexHomeDirName, codexAuthFileName)
 		}
 	}
 	switch s.Vendor {

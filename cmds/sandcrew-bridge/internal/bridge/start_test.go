@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -473,6 +474,13 @@ func TestStartFailures(t *testing.T) {
 			start.Vendor = sandcrewv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX
 			start.CredentialKind = sandcrewv1.VendorCredentialKind_VENDOR_CREDENTIAL_KIND_CODEX_AUTH_JSON
 		}, sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_CREDENTIAL_MISSING},
+		{"directory at codex auth.json", func(h *harness, start *sandcrewv1.BridgeStartConfig) {
+			start.Vendor = sandcrewv1.AgentVendor_AGENT_VENDOR_OPENAI_CODEX
+			start.CredentialKind = sandcrewv1.VendorCredentialKind_VENDOR_CREDENTIAL_KIND_CODEX_AUTH_JSON
+			if err := os.MkdirAll(filepath.Join(h.stateDir, "codex-home", "auth.json"), 0o700); err != nil {
+				h.t.Fatal(err)
+			}
+		}, sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_CREDENTIAL_MISSING},
 		{"checksum mismatch", func(h *harness, _ *sandcrewv1.BridgeStartConfig) {
 			h.cfg.Install = func(context.Context, sandcrewv1.AgentVendor) (install.Result, error) {
 				return install.Result{}, &install.Error{Kind: sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_CHECKSUM_MISMATCH, Err: errors.New("digest differs")}
@@ -511,6 +519,12 @@ func TestStartFailures(t *testing.T) {
 				}
 			})
 			h = newHarness(t, options...)
+			var installs atomic.Int32
+			inner := h.cfg.Install
+			h.cfg.Install = func(ctx context.Context, vendor sandcrewv1.AgentVendor) (install.Result, error) {
+				installs.Add(1)
+				return inner(ctx, vendor)
+			}
 			if tc.option == nil {
 				if err := os.WriteFile(filepath.Join(h.stateDir, StartFileName), []byte("{"), 0o600); err != nil {
 					t.Fatal(err)
@@ -538,6 +552,15 @@ func TestStartFailures(t *testing.T) {
 			}
 			if strings.Contains(h.stdout.String(), testCredential) {
 				t.Fatal("stdout contains the credential")
+			}
+			if tc.kind == sandcrewv1.BridgeErrorKind_BRIDGE_ERROR_KIND_CREDENTIAL_MISSING {
+				// A credential failure comes before the installer and the adapter launcher.
+				if n := installs.Load(); n != 0 {
+					t.Fatalf("installer called %d times, want 0", n)
+				}
+				if len(h.launches) != 0 {
+					t.Fatalf("adapter launched %d times, want 0", len(h.launches))
+				}
 			}
 			h.checkLog()
 		})

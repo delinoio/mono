@@ -38,7 +38,10 @@ func (b *Bridge) startAgent(ctx context.Context, startErr error) (ExitCode, bool
 	}
 	b.spec = spec
 	credential := vendor.Credential{Kind: b.start.GetCredentialKind(), Value: envValue(b.cfg.Environ, vendor.EnvVendorCredential, b.cfg.GuestOS)}
-	if _, err := os.Stat(vendor.CodexAuthFile(b.cfg.StateDir)); err == nil {
+	// A directory or another special file at the credential path is no
+	// credential. os.Stat follows a symlink, so a link to a regular file stays
+	// valid.
+	if info, err := os.Stat(vendor.CodexAuthFile(b.cfg.StateDir)); err == nil && info.Mode().IsRegular() {
 		credential.CodexAuthFileExists = true
 	}
 	launch, err := spec.Prepare(b.cfg.Environ, credential, b.cfg.StateDir)
