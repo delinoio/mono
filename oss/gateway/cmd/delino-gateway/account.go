@@ -222,6 +222,11 @@ func parseAccount(args []string) (accountOptions, error) {
 		if o.target == "" || o.pool == "" || (o.name == "") != (o.source == sourceBatch) {
 			return o, usage
 		}
+		// Refuse them before the OpenRouter sign-in creates a key. The lines of a
+		// batch supply the names.
+		if err := gateway.ValidateAccount(cmp.Or(o.name, "batch"), o.pool, o.tier, o.plan); err != nil {
+			return o, errors.New("an option of the account is not valid. " + inputProblem(err))
+		}
 	case accountReconnect:
 		if o.target == "" || o.source == sourceBatch {
 			return o, usage

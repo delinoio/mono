@@ -42,6 +42,17 @@ func TestParseAccount(t *testing.T) {
 			t.Errorf("accepted %q", args)
 		}
 	}
+	// The OpenRouter sign-in creates a key, so refuse a wrong account before it.
+	for field, option := range map[string][]string{"/Name": {"--name", " x"}, "/Pool": {"--pool", vendorKey + "\n"}, "/Tier": {"--tier", "101"}} {
+		for _, source := range []string{"--oauth", "--stdin"} {
+			if _, err := parseAccount(append(slices.Clone(good), option[0], option[1], source)); err == nil || !strings.Contains(err.Error(), field+": ") || strings.Contains(err.Error(), vendorKey) {
+				t.Errorf("%s %s: %v", source, field, err)
+			}
+		}
+	}
+	if _, err := parseAccount([]string{"connect", "opencode-go", "--pool", " x", "--batch"}); err == nil || !strings.Contains(err.Error(), "/Pool: ") {
+		t.Fatal(err)
+	}
 	// A person can paste a key as an option. Do not repeat it.
 	if _, err := parseAccount(append(slices.Clone(good), "--"+vendorKey)); err == nil || strings.Contains(err.Error(), vendorKey) {
 		t.Fatal(err)
