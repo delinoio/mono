@@ -717,6 +717,12 @@ export function createFakeApi({
       nextPageToken: end < items.length ? `p${end}` : "",
     };
   };
+  /**
+   * The `CreateTopUp` idempotency keys that the fake accepted, by billing
+   * account. Kept outside `FakeAccount` so the seeded account shape is
+   * unchanged.
+   */
+  const acceptedTopUpKeys = new Map<string, Set<string>>();
   const member = (account: FakeAccount) =>
     account.members.find((m) => m.userId === api.userId);
   const load = (id: string, roles?: Set<BillingAccountRole>) => {
@@ -1120,7 +1126,21 @@ export function createFakeApi({
       async createTopUp(req) {
         record("CreateTopUp", req);
         await awaitDeferredCall(api, "CreateTopUp");
-        load(req.billingAccountId, PAYMENT_ROLES);
+        const { account } = load(req.billingAccountId, PAYMENT_ROLES);
+        const accepted = acceptedTopUpKeys.get(account.id) ?? new Set<string>();
+        // Mirrors accounts-api: a key that the service already recorded replays
+        // its outcome without a subscription check, so a retry still succeeds
+        // after the subscription ends. Only a new charge needs ACTIVE.
+        if (!accepted.has(req.idempotencyKey)) {
+          if (account.subscription.status !== SubscriptionStatus.ACTIVE) {
+            throw new ConnectError(
+              "the subscription is not active",
+              Code.FailedPrecondition,
+            );
+          }
+          accepted.add(req.idempotencyKey);
+          acceptedTopUpKeys.set(account.id, accepted);
+        }
         return {};
       },
       async getAutoTopUpSettings(req) {
