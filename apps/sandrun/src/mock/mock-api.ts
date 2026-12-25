@@ -2652,15 +2652,24 @@ export function createMockTransport(
             );
         }
         for (const r of org.runners) {
+          // A runner already in DELETING is included, bound or not, so that the
+          // removal finishes its cleanup as the control plane does on a retry.
+          const alreadyDeleting = r.state === RunnerState.DELETING;
           if (
             r.runnerProfileId === p.runnerProfileId &&
-            (r.state === RunnerState.WAITING_FOR_WORK ||
+            (alreadyDeleting ||
+              r.state === RunnerState.WAITING_FOR_WORK ||
               (r.requestId === "" &&
                 (r.state === RunnerState.CREATING ||
                   r.state === RunnerState.PREPARING ||
                   r.state === RunnerState.WARM)))
           )
-            endRunner(org, r, RunnerEndReason.CLEAN_UP);
+            // Finishing an existing deletion keeps its end reason.
+            endRunner(
+              org,
+              r,
+              alreadyDeleting ? r.endReason : RunnerEndReason.CLEAN_UP,
+            );
         }
         audit(
           org,
