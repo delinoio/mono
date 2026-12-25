@@ -686,9 +686,8 @@ func partKey(prefix string, part int32) string {
 // lock.
 func (s *Service) handleSignedURLRequest(ctx context.Context, conn *hub.Conn, r *ownsandv1.SignedUrlRequest) error {
 	grant := &ownsandv1.SignedUrlGrant{RequestId: r.GetRequestId(), SnapshotId: r.GetSnapshotId(), Operation: r.GetOperation()}
-	send := func() error {
-		return conn.Send(ctx, &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_SignedUrlGrant{SignedUrlGrant: grant}})
-	}
+	envelope := &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_SignedUrlGrant{SignedUrlGrant: grant}}
+	send := func() error { return conn.Send(ctx, envelope) }
 	// deny is the one path of every refusal, early or in the transaction: it
 	// logs exactly one signed_url_denied and sends the error grant. The reason
 	// is a fixed message. A snapshot ID that fails validation is raw client
@@ -717,6 +716,9 @@ func (s *Service) handleSignedURLRequest(ctx context.Context, conn *hub.Conn, r 
 		denied = &ownsandv1.ErrorDetail{Code: code, Message: msg}
 		return nil
 	}
+	// importSnapshotID is the snapshot whose assigned import authorized a
+	// DOWNLOAD grant; the send checks the assignment again with it.
+	var importSnapshotID string
 	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
 		sn, err := loadSnapshotShared(ctx, tx, conn.OrganizationID, r.GetSnapshotId())
 		if err != nil {
@@ -752,8 +754,9 @@ func (s *Service) handleSignedURLRequest(ctx context.Context, conn *hub.Conn, r 
 			// runs the import the server sent gets URLs, so the signer is
 			// not called for any other request.
 			if !s.imports.assigned(conn, sn.pb.GetSnapshotId()) {
-				return refuse(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "no import of the snapshot is assigned to this channel")
+				return refuse(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, noAssignedImportReason)
 			}
+			importSnapshotID = sn.pb.GetSnapshotId()
 			presign = s.Objects.PresignGet
 			prefix = exportedPartsPrefix(conn.OrganizationID, sn.pb.GetSnapshotId(), sn.exportCommandID)
 		default:
@@ -779,10 +782,32 @@ func (s *Service) handleSignedURLRequest(ctx context.Context, conn *hub.Conn, r 
 	if denied != nil {
 		return deny(denied.GetCode(), denied.GetMessage())
 	}
+	// The assignment that the transaction checked can end while the send
+	// waits for room in a full outbound queue, which is bounded by the
+	// queue-full wait and not by the import wait. A DOWNLOAD grant therefore
+	// checks the assignment again at the moment it is queued, and an expired
+	// assignment gets the same denial as a request that arrives after the
+	// expiry. An UPLOAD grant needs no such check here.
+	if r.GetOperation() == ownsandv1.SignedUrlOperation_SIGNED_URL_OPERATION_DOWNLOAD {
+		err := conn.SendIf(ctx, envelope, func() bool { return s.imports.assigned(conn, importSnapshotID) })
+		if errors.Is(err, hub.ErrSendRefused) {
+			return deny(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, noAssignedImportReason)
+		}
+		if err != nil {
+			return err
+		}
+	} else if err := send(); err != nil {
+		return err
+	}
 	s.Logger.InfoContext(ctx, "signed_urls_issued", slog.String("device_id", conn.DeviceID), slog.String("snapshot_id", grant.GetSnapshotId()),
 		slog.String("operation", r.GetOperation().String()), slog.Int("parts", len(grant.PartUrls)))
-	return send()
+	return nil
 }
+
+// noAssignedImportReason is the fixed reason of a DOWNLOAD request without an
+// assigned import, whether the request arrives without one or the assignment
+// ends before the grant is queued.
+const noAssignedImportReason = "no import of the snapshot is assigned to this channel"
 
 func validID(id string) bool { return validateID("id", id) == nil }
 
