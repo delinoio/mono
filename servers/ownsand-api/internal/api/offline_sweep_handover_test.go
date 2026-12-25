@@ -17,6 +17,7 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/app"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/db"
+	"github.com/delinoio/mono/servers/ownsand-api/internal/hub"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/lease"
 	"github.com/delinoio/mono/servers/ownsand-api/internal/testenv"
 )
@@ -387,5 +388,95 @@ func TestOfflineSweepLogsCommitFailure(t *testing.T) {
 	}
 	if records := deviceOfflineLogs(t, env, id); len(records) != 0 {
 		t.Errorf("rolled-back sweep logged a device transition: %v", records)
+	}
+}
+
+// offlineSweepAdvisoryKey is the advisory lock that the fixture trigger of
+// TestOfflineSweepDecisionAgainstRegistrationDuringWrite waits for.
+const offlineSweepAdvisoryKey = 6677
+
+// TestOfflineSweepDecisionAgainstRegistrationDuringWrite stages the window
+// between the final live channel snapshot and the sweep write: a fixture
+// trigger holds the sweep update on an advisory lock after the sweep read the
+// snapshot. A channel that wants to register in that window waits for the hub
+// fence of the device, so the sweep sees it and keeps the device ONLINE with
+// no device_offline log. Without a registration the stale device still goes
+// OFFLINE and its sandbox shows as UNREACHABLE.
+func TestOfflineSweepDecisionAgainstRegistrationDuringWrite(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"registration during the write", "no registration"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			env := testenv.New(t)
+			env.WaitForLease()
+			org := env.NewOrg("alice")
+			now := env.Clock.Now()
+			online := ownsandv1.DeviceState_DEVICE_STATE_ONLINE
+			running := ownsandv1.SandboxState_SANDBOX_STATE_RUNNING
+			id := seedSweepDevice(t, env, org, online, &now)
+			sb := seedSweepSandbox(t, env, org, id, running, nil)
+			agentHub := env.App.Service.Hub
+
+			// The trigger fires only for the sweep write (ONLINE to OFFLINE) and
+			// waits for the advisory lock that the test holds.
+			if _, err := env.DB.Pool.Exec(t.Context(), fmt.Sprintf(`
+				CREATE FUNCTION hold_sweep_write() RETURNS trigger LANGUAGE plpgsql AS $$
+				BEGIN
+					PERFORM pg_advisory_xact_lock(%d);
+					RETURN NEW;
+				END;
+				$$;
+				CREATE TRIGGER hold_sweep_write BEFORE UPDATE ON devices
+					FOR EACH ROW WHEN (OLD.state = %d AND NEW.state = %d) EXECUTE FUNCTION hold_sweep_write()`,
+				offlineSweepAdvisoryKey, int16(online), int16(ownsandv1.DeviceState_DEVICE_STATE_OFFLINE))); err != nil {
+				t.Fatal(err)
+			}
+			tx := holdFixtureLock(t, env.DB.Pool, "SELECT pg_advisory_xact_lock($1)", int64(offlineSweepAdvisoryKey))
+			env.Clock.StepWall(2 * time.Hour)
+			pid := waitForBlockedFixtureQuery(t, env, "%UPDATE devices SET state = $4%", tx.Conn().PgConn().PID())
+
+			registered := make(chan *hub.Conn, 1)
+			if scenario == "registration during the write" {
+				go func() { registered <- agentHub.Register(t.Context(), id, org.ID) }()
+				testenv.Eventually(t, "the registration to wait for the device fence", func() bool { return agentHub.RegisteringCount(id) > 0 })
+				if agentHub.Get(id) != nil {
+					t.Fatal("the channel registered while the sweep held the device")
+				}
+			}
+			finishFixtureLock(t, "commit", tx.Commit)
+			waitForSweepTransactionEnd(t, env, pid)
+			if scenario == "registration during the write" {
+				select {
+				case c := <-registered:
+					if c == nil {
+						t.Fatal("the registration failed after the sweep")
+					}
+				case <-time.After(10 * time.Second):
+					t.Fatal("the registration did not finish after the sweep")
+				}
+			}
+
+			wantDevice, wantSandbox := online, running
+			if scenario == "no registration" {
+				wantDevice, wantSandbox = ownsandv1.DeviceState_DEVICE_STATE_OFFLINE, ownsandv1.SandboxState_SANDBOX_STATE_UNREACHABLE
+			}
+			if got := deviceState(t, org, id); got != wantDevice {
+				t.Errorf("device state after the sweep = %s, want %s", got, wantDevice)
+			}
+			if got := getSandbox(t, org.OwnerClient, org.ID, sb).GetState(); got != wantSandbox {
+				t.Errorf("sandbox state after the sweep = %s, want %s", got, wantSandbox)
+			}
+			logs := env.Logs.String()
+			offlineLogged := strings.Contains(logs, `"msg":"device_offline"`) && strings.Contains(logs, id)
+			reconnectingLogged := strings.Contains(logs, `"msg":"offline_sweep_device_reconnecting"`)
+			wantLogged := scenario == "no registration"
+			if offlineLogged != wantLogged || reconnectingLogged == wantLogged {
+				t.Errorf("device_offline logged = %t (want %t), offline_sweep_device_reconnecting logged = %t", offlineLogged, wantLogged, reconnectingLogged)
+			}
+			if strings.Contains(logs, `"msg":"offline_sweep_failed"`) {
+				t.Error("the sweep logged a failure")
+			}
+			t.Logf("GetDevice = %s and GetSandbox = %s after the sweep (%s)", wantDevice, wantSandbox, scenario)
+		})
 	}
 }

@@ -11,6 +11,7 @@ package hub
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -394,10 +395,13 @@ func New() *Hub {
 // deviceFence serializes the registration of a new channel of one device
 // with the offline write of a closing channel of the same device. refs
 // counts the goroutines that hold or wait for mu, so that the hub drops the
-// fence of an idle device.
+// fence of an idle device. registering counts the part of refs that holds or
+// waits for mu to register a channel; HoldDevices uses it to see a
+// registration that waits behind its fence. h.mu guards both counters.
 type deviceFence struct {
-	mu   sync.Mutex
-	refs int
+	mu          sync.Mutex
+	refs        int
+	registering int
 }
 
 // lockDevice takes the fence of the device and returns its release
@@ -409,6 +413,12 @@ type deviceFence struct {
 // for the fence, so a holder of the row lock that waits for the fence waits
 // only for a Register call that needs no further lock.
 func (h *Hub) lockDevice(deviceID string) (unlock func()) {
+	return h.lockFence(deviceID, false)
+}
+
+// lockFence is lockDevice. registering marks the caller as a registration
+// for as long as it holds or waits for the fence.
+func (h *Hub) lockFence(deviceID string, registering bool) (unlock func()) {
 	h.mu.Lock()
 	f := h.fences[deviceID]
 	if f == nil {
@@ -416,17 +426,76 @@ func (h *Hub) lockDevice(deviceID string) (unlock func()) {
 		h.fences[deviceID] = f
 	}
 	f.refs++
+	if registering {
+		f.registering++
+	}
 	h.mu.Unlock()
 	f.mu.Lock()
 	return func() {
 		f.mu.Unlock()
 		h.mu.Lock()
 		f.refs--
+		if registering {
+			f.registering--
+		}
 		if f.refs == 0 {
 			delete(h.fences, deviceID)
 		}
 		h.mu.Unlock()
 	}
+}
+
+// HoldDevices holds the fences of all deviceIDs while it runs fn, so that no
+// channel of any of these devices registers meanwhile; a Register call waits
+// until fn returns. It takes the fences in device ID order, so that two
+// calls with overlapping sets cannot wait for each other, and it releases
+// them when fn returns. fn gets connected, which reports for a device ID
+// whether the device has a registered channel or a registration that waits
+// for its fence, and it returns the error of fn.
+//
+// The offline sweep uses it to write the offline state of many devices only
+// while none of them has a channel, and to see a channel that wanted to
+// register during the write. Lock order is the one of lockDevice: the caller
+// locks the device rows first. fn must not call Register, RegisterAdmitted,
+// IfNoChannel or HoldDevices.
+func (h *Hub) HoldDevices(deviceIDs []string, fn func(connected func(deviceID string) bool) error) error {
+	ids := append([]string(nil), deviceIDs...)
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	unlocks := make([]func(), 0, len(ids))
+	defer func() {
+		for i := len(unlocks) - 1; i >= 0; i-- {
+			unlocks[i]()
+		}
+	}()
+	for _, id := range ids {
+		unlocks = append(unlocks, h.lockDevice(id))
+	}
+	return fn(h.connectedOrRegistering)
+}
+
+// connectedOrRegistering reports whether the device has a registered channel
+// or a registration that holds or waits for its fence.
+func (h *Hub) connectedOrRegistering(deviceID string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.conns[deviceID] != nil {
+		return true
+	}
+	f := h.fences[deviceID]
+	return f != nil && f.registering > 0
+}
+
+// RegisteringCount returns the number of Register and RegisterAdmitted calls
+// of the device that hold or wait for its fence. A test uses it to observe
+// that a registration reached the fence. Production code does not read it.
+func (h *Hub) RegisteringCount(deviceID string) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if f := h.fences[deviceID]; f != nil {
+		return f.registering
+	}
+	return 0
 }
 
 // OnClose adds a listener that runs after a channel closed and was removed.
@@ -469,7 +538,7 @@ func (h *Hub) OnRegister(fn func(*Conn)) (remove func()) {
 // and the write of that call. It returns nil if the parent context ends
 // before registration.
 func (h *Hub) Register(parent context.Context, deviceID, orgID string) *Conn {
-	unlock := h.lockDevice(deviceID)
+	unlock := h.lockFence(deviceID, true)
 	defer unlock()
 	c, _ := h.register(parent, deviceID, orgID)
 	return c
@@ -492,7 +561,7 @@ func (h *Hub) Register(parent context.Context, deviceID, orgID string) *Conn {
 // Lock order: the device fence, then the lock of admit, then the hub lock.
 // admit and the function it runs must not take a fence.
 func (h *Hub) RegisterAdmitted(parent context.Context, deviceID, orgID string, admit func(register func()) bool) (*Conn, error) {
-	unlock := h.lockDevice(deviceID)
+	unlock := h.lockFence(deviceID, true)
 	defer unlock()
 	if err := parent.Err(); err != nil {
 		return nil, err

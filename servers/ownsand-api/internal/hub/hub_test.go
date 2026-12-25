@@ -877,3 +877,92 @@ func TestSendIfDeliversWhenTheGuardAllows(t *testing.T) {
 		}
 	}
 }
+
+// TestHoldDevicesBlocksRegistrationAndReportsIt checks that HoldDevices keeps
+// a channel of a held device from registering until fn returns, and that
+// connected reports the registration that waits behind the fence, a
+// registered channel, and neither for an idle device.
+func TestHoldDevicesBlocksRegistrationAndReportsIt(t *testing.T) {
+	h := New()
+	existing := h.Register(context.Background(), "has-channel", "org")
+	if existing == nil {
+		t.Fatal("the first registration failed")
+	}
+
+	registered := make(chan *Conn, 1)
+	held := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		done <- h.HoldDevices([]string{"waiting", "has-channel", "idle", "waiting"}, func(connected func(string) bool) error {
+			close(held)
+			go func() { registered <- h.Register(context.Background(), "waiting", "org") }()
+			for h.RegisteringCount("waiting") == 0 {
+				time.Sleep(time.Millisecond)
+			}
+			for id, want := range map[string]bool{"waiting": true, "has-channel": true, "idle": false} {
+				if got := connected(id); got != want {
+					t.Errorf("connected(%q) = %t, want %t", id, got, want)
+				}
+			}
+			select {
+			case <-registered:
+				t.Error("a channel registered while the device was held")
+			case <-time.After(20 * time.Millisecond):
+			}
+			<-release
+			return nil
+		})
+	}()
+	<-held
+	// A device outside the held set registers at once.
+	if h.Register(context.Background(), "other", "org") == nil {
+		t.Error("a device outside the held set did not register")
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case c := <-registered:
+		if c == nil {
+			t.Fatal("the held registration failed")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the registration did not finish after HoldDevices returned")
+	}
+	if n := h.RegisteringCount("waiting"); n != 0 {
+		t.Errorf("RegisteringCount after the registration = %d, want 0", n)
+	}
+	if len(h.fences) != 0 {
+		t.Errorf("the hub keeps %d idle fences", len(h.fences))
+	}
+}
+
+// TestHoldDevicesOverlappingSetsDoNotDeadlock runs calls whose sets list
+// the same devices in opposite orders. They take the fences in sorted order,
+// so none waits for another in a cycle.
+func TestHoldDevicesOverlappingSetsDoNotDeadlock(t *testing.T) {
+	h := New()
+	var wg sync.WaitGroup
+	for i := range 8 {
+		ids := []string{"a", "b", "c"}
+		if i%2 == 1 {
+			ids = []string{"c", "b", "a"}
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 50 {
+				_ = h.HoldDevices(ids, func(func(string) bool) error { return nil })
+			}
+		}()
+	}
+	finished := make(chan struct{})
+	go func() { wg.Wait(); close(finished) }()
+	select {
+	case <-finished:
+	case <-time.After(10 * time.Second):
+		t.Fatal("overlapping HoldDevices calls did not finish")
+	}
+}
