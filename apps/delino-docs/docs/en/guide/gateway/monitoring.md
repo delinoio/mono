@@ -1,0 +1,157 @@
+# Requests and monitoring
+
+The gateway records how it handled each request, the health of each model and all management operations. It can send alerts to your systems. It never stores the text of a request in these records.
+
+## Examine a request
+
+In the console, open **Requests**. The list has the filters **All**, **Failed**, **Unsettled** and **Cached**. Select a request to see its attempts. To open a request from the log of an application, select **Find by ID** and enter its `X-Request-ID`.
+
+With the CLI:
+
+```bash
+printf '%s\n' '{"ID":"<request-id>"}' |
+  delino-gateway rpc request.get --input - --json
+```
+
+| Field                        | Meaning                                                                                    |
+| ---------------------------- | ------------------------------------------------------------------------------------------ |
+| `Alias`, `Provider`, `Model` | The requested name and the selected route.                                                 |
+| `Status`                     | See the next table.                                                                        |
+| `Attempts`                   | Each attempt with its provider key, status, code, duration and the next provider.          |
+| `Attempts[].Reason`          | Why the route was selected: `eligible`, `session` or the name of a routing rule.           |
+| `Events`                     | Content and tool rules that masked or blocked something.                                   |
+| `Estimated`, `MicroUSD`      | The cost estimate and the settled cost, in micro-USD.                                      |
+| `FirstMS`, `DurationMS`      | Time to the first output and total time.                                                   |
+| `Hit`, `Shadow`, `Mock`      | The response came from the cache, the request is a shadow copy, or the provider is a mock. |
+
+| Status                 | Meaning                                                             |
+| ---------------------- | ------------------------------------------------------------------- |
+| `queued`, `running`    | The request waits for capacity, or is active.                       |
+| `completed`            | The provider answered.                                              |
+| `failed`               | All permitted attempts failed.                                      |
+| `denied`               | The gateway refused the request. No provider got it.                |
+| `cancelled`, `expired` | The request left the queue without an attempt.                      |
+| `uncertain`            | The outcome is not known. [Settle it](/guide/gateway/usage#settle). |
+| `reconciled`           | Somebody settled an uncertain request.                              |
+
+A denied request does not show the reason for each route. [Simulate](/guide/gateway/routing#simulate) the same request to see it. A request with an unknown virtual key or an invalid format does not appear in the list.
+
+## Watch the health of models
+
+Open **Health**. The **Service health** tab shows one row for each provider and model with real traffic in the last 30 days, with the availability for each day and the incidents. With the CLI, use `status.get`.
+
+| Health     | Meaning                                       |
+| ---------- | --------------------------------------------- |
+| `healthy`  | The last request succeeded.                   |
+| `degraded` | The last request failed. An incident is open. |
+| `stale`    | There was no request in the last hour.        |
+
+Only server errors, broken connections and time limits count as failures here. A refused request or a problem with the provider key does not.
+
+This page describes real requests. The decision to stop the use of a route has other rules: see [Health and recovery](/guide/gateway/routing#health). **Providers** shows this state.
+
+## Send alerts to a webhook {#alerts}
+
+1. The operator registers the destination in the [`WEBHOOKS` setting](/guide/gateway/settings#webhooks).
+2. In **Health**, select **+ Configure monitoring**, and enter the rules as JSON. With the CLI:
+
+   ```bash
+   printf '%s\n' '{
+     "Rules": [
+       {"Name": "budget 80", "Kind": "budget", "Threshold": 80, "Destination": "ops", "MaxAttempts": 5},
+       {"Name": "provider down", "Kind": "incident", "Threshold": 3, "Destination": "ops", "MaxAttempts": 5},
+       {"Name": "retirement", "Kind": "retirement", "Threshold": 30, "Destination": "ops", "MaxAttempts": 5},
+       {"Name": "cost spike", "Kind": "anomaly", "Dimension": "key", "Metric": "cost", "Threshold": 3, "Destination": "ops", "MaxAttempts": 5}
+     ],
+     "Publish": []
+   }' | delino-gateway rpc monitor.configure --input -
+   ```
+
+This operation replaces all rules and all public status entries. Read them first with `monitor.get`. You need the `manage` permission.
+
+| Kind         | `Threshold`                                                                                     |
+| ------------ | ----------------------------------------------------------------------------------------------- |
+| `budget`     | Percentage of a budget, up to 100. It applies to each budget and budget window.                 |
+| `incident`   | Number of failures of a model in sequence. The rule sends one event for each incident.          |
+| `retirement` | Days before the retirement date of a model that an alias uses.                                  |
+| `anomaly`    | Factor greater than 1. Compares the current hour with the same hour in the previous four weeks. |
+
+For `anomaly`, also set `Dimension` (`workspace`, `key`, `provider` or `model`) and `Metric` (`requests`, `tokens`, `cost` or `error_rate`). Without data from the previous weeks, the rule sends nothing.
+
+### Receive a webhook {#receive}
+
+The gateway sends an HTTPS `POST` request with a JSON body:
+
+```json
+{
+  "ID": "01a2ab43-7825-7079-844b-a0188f3db9b6",
+  "Workspace": "<workspace-id>",
+  "Scope": "openai/<upstream-model>",
+  "Rule": {
+    "Name": "provider down",
+    "Kind": "incident",
+    "Dimension": "",
+    "Metric": "",
+    "Threshold": 3,
+    "Destination": "ops",
+    "MaxAttempts": 5
+  },
+  "Start": "2027-01-15T03:04:05Z",
+  "Baseline": 0,
+  "Observed": 3
+}
+```
+
+- `X-Delino-Gateway-Signature` is `sha256=` and the hexadecimal HMAC-SHA256 of the raw body, with the secret of the webhook. Compare it before you use the body.
+- `X-Delino-Gateway-Event-ID` is the same as `ID`. The gateway can send an event more than once, so ignore an ID that you already processed.
+- Answer with a status from 200 to 299 within 10 seconds. Redirects are not followed.
+
+If a delivery fails, the gateway waits 1 second, then 2 seconds, then 4 seconds, and so on. After `MaxAttempts`, it holds the event. To send it again with the same ID, open **Alert rules & Webhooks** in **Health** and select **Retry by event ID**, or use `monitor.replay` with the `ID`.
+
+### Record alerts without a webhook {#recorded-alerts}
+
+Omit `Destination` and `MaxAttempts` to keep the alerts of a rule in the gateway. The gateway then makes no outbound call for the rule. This needs a version after 0.2.1.
+
+```bash
+printf '%s\n' '{"Rules":[{"Name":"budget","Kind":"budget","Threshold":80}]}' |
+  delino-gateway rpc monitor.configure --input -
+```
+
+Read the alerts in the field `Alerts` of `monitor.get`. The gateway keeps an alert for 30 days, and at most the 1,000 newest alerts of a workspace. The console does not show them.
+
+## Publish a status {#public-status}
+
+`GET /status` shows only the entries that you publish, without authentication. By default, the list is empty. In the monitoring configuration, add an entry for each model:
+
+```json
+{
+  "Provider": "openai",
+  "Model": "<upstream-model>",
+  "Label": "Chat",
+  "Fields": ["health", "availability", "incidents", "updated"]
+}
+```
+
+The response contains the label and the selected fields. Do not use internal names in a label.
+
+## Collect metrics and traces {#metrics}
+
+- `GET /metrics` returns counters in the Prometheus format. They count from the start of one gateway process, so scrape each process.
+
+  | Metric                                          | Meaning                        |
+  | ----------------------------------------------- | ------------------------------ |
+  | `delino_gateway_requests_total`                 | Finished requests.             |
+  | `delino_gateway_errors_total`                   | Finished requests that failed. |
+  | `delino_gateway_request_duration_seconds_total` | Sum of the request durations.  |
+
+  The label `traffic` is `live` or `mock`. There are no labels for workspaces, keys or models.
+
+- To export one trace span for each request, set an [OTLP endpoint](/guide/gateway/settings#telemetry). The span contains the request ID, and the service name is `delino-gateway`.
+- The server writes its log to standard error, with one line for each request and each management operation. The lines contain request IDs and codes, not contents or credentials.
+
+`/metrics` needs no authentication. Do not make it available on a public network.
+
+## Next steps
+
+- [Usage and costs](/guide/gateway/usage) explains the amounts.
+- [Troubleshooting](/guide/gateway/troubleshooting) explains the error codes.

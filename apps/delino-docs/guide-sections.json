@@ -9,7 +9,29 @@
   },
   {
     "page": "gateway",
-    "pages": []
+    "pages": [
+      "installation",
+      "docker-compose",
+      "quickstart",
+      "providers",
+      "routing",
+      "virtual-keys",
+      "policies",
+      "applications",
+      "inference-api",
+      "usage",
+      "monitoring",
+      "agent-runs",
+      "access",
+      "configuration",
+      "deployment",
+      "backup-upgrade",
+      "cloud",
+      "cli",
+      "settings",
+      "security",
+      "troubleshooting"
+    ]
   },
   {
     "page": "ownsand",

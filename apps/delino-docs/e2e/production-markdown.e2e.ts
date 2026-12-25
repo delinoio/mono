@@ -818,7 +818,7 @@ describe("production Markdown discovery", () => {
         {
           cwd: appDirectory,
           env: { ...process.env, DELINO_DOCS_ARTIFACT_TEST_OUT_DIR: outDir },
-          timeout: 60_000,
+          timeout: 240_000,
         },
       );
       await checkMarkdownDiscovery(outDir);

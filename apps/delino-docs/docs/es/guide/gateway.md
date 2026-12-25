@@ -1,82 +1,99 @@
 # Delino Gateway
 
-Delino Gateway es una pasarela de IA autoalojada. Tus aplicaciones llaman a un único endpoint con una clave del espacio de trabajo y un alias de modelo. Puedes cambiar el modelo, el proveedor o las credenciales que hay detrás de un alias sin modificar tus aplicaciones.
+Delino Gateway es una puerta de enlace de IA autoalojada. Tus aplicaciones envían solicitudes a modelos a través de un único endpoint, con una clave y un nombre de modelo que tú defines. La puerta de enlace selecciona el proveedor, añade la credencial del proveedor, aplica tus límites y registra el coste.
 
-**Delino Gateway es una versión preliminar de desarrollo.** Empieza con un proveedor simulado y lee la [guía para operadores](https://github.com/delinoio/mono/blob/main/oss/gateway/OPERATIONS.md) antes de habilitar un proveedor que te cobre.
+**Delino Gateway es una versión preliminar en desarrollo.** Las interfaces pueden cambiar entre versiones. Empieza con un proveedor simulado y establece límites antes de usar un proveedor de pago.
 
-## Instalar la pasarela
+## A quién va dirigido
 
-1. Abre las [versiones de Delino Gateway](https://github.com/delinoio/mono/releases?q=delino-gateway&expanded=true).
-2. Descarga `delino-gateway-v<version>-linux-<arch>.tar.gz` para `amd64` o `arm64`.
-3. Compara el archivo con su entrada en `SHA256SUMS`.
-4. Extrae el archivo comprimido y coloca `delino-gateway` en tu `PATH`.
+- **Los desarrolladores de aplicaciones** llaman a un único endpoint con el SDK de OpenAI, Anthropic o Gemini. No tienen que gestionar las credenciales de los proveedores.
+- **Los equipos de plataforma** cambian el modelo, el proveedor o la credencial asociados a un nombre sin modificar las aplicaciones.
+- **Los responsables de presupuestos** establecen límites para un espacio de trabajo, un cliente, una clave o una ejecución de agente y consultan el coste de cada solicitud.
 
-El ejecutable incluye el servidor, la herramienta de línea de comandos y la consola web.
+## Cómo funciona
 
-## Iniciar la pasarela
+Un único ejecutable, `delino-gateway`, contiene el servidor, la consola web y la herramienta de línea de comandos. Almacena su estado en PostgreSQL.
 
-Necesitas una base de datos PostgreSQL dedicada y un rol de base de datos que pueda crear tablas.
+1. Una aplicación envía una solicitud con una clave virtual y el nombre de un alias.
+2. La puerta de enlace comprueba la clave, las políticas y los presupuestos.
+3. Selecciona una ruta del alias y envía la solicitud al proveedor en su formato original.
+4. Si el proveedor falla antes de que comience la respuesta, la puerta de enlace puede probar la siguiente ruta.
+5. La puerta de enlace devuelve la respuesta y registra los intentos, los tokens y el coste. No almacena el prompt ni la respuesta, a menos que actives la caché de resultados.
 
-1. Asigna a `DATABASE_URL` la URL de conexión de la base de datos.
-2. Crea una clave de instalación con `openssl rand -base64 32` y asígnala a `MASTER_KEY`. Guarda la clave en un gestor de secretos. Si la pierdes, no podrás leer los datos almacenados.
-3. Crea el propietario e inicia el servidor. La contraseña debe tener entre 12 y 1024 bytes.
+La puerta de enlace reenvía las solicitudes en el formato nativo del proveedor. No convierte una solicitud de OpenAI en una de Anthropic o Gemini.
 
-   ```bash
-   read -rs -p 'Owner password: ' password
-   printf '%s\n' "$password" | delino-gateway bootstrap owner@example.org --json >/dev/null
-   unset password
-   delino-gateway serve
-   ```
+## Conceptos
 
-4. Abre `http://127.0.0.1:8080` e inicia sesión en la consola web.
+| Concepto               | Significado                                                                                                                              |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| **Instalación**        | Una base de datos con su clave de instalación. La utilizan uno o varios procesos de la puerta de enlace.                                 |
+| **Organización**       | El nivel superior de acceso. Contiene equipos.                                                                                           |
+| **Equipo**             | Un grupo de personas con roles. Contiene espacios de trabajo.                                                                            |
+| **Espacio de trabajo** | La unidad de configuración. Los proveedores, los alias, las claves, las políticas y los datos de uso pertenecen a un espacio de trabajo. |
+| **Proveedor**          | Un endpoint de API del proveedor y las rutas de API que permites. Un proveedor simulado no requiere cuenta ni tiene coste.               |
+| **Clave de proveedor** | La credencial de una cuenta del proveedor. Permanece en la puerta de enlace.                                                             |
+| **Alias**              | El nombre del modelo que envían las aplicaciones. Tiene una o varias rutas.                                                              |
+| **Ruta**               | Un proveedor, una clave de proveedor y un modelo del proveedor, con su precio y sus características.                                     |
+| **Clave virtual**      | El token que usa una aplicación para la inferencia. Funciona en un único espacio de trabajo.                                             |
+| **Política**           | Reglas de acceso, límites y reglas de contenido para un espacio de trabajo, una clave virtual o un cliente.                              |
+| **Ejecución**          | Una ejecución de un agente. Las solicitudes con su ID comparten sus límites y puedes detener la ejecución.                               |
 
-Antes de permitir el acceso remoto, coloca un endpoint TLS delante de la pasarela.
+Un token de inferencia y un token de gestión son distintos. Una clave virtual no puede cambiar la configuración. Una sesión personal o una cuenta de servicio no pueden enviar solicitudes de inferencia.
 
-## Enviar una solicitud de prueba
+## Plataformas compatibles
 
-Este ejemplo usa un proveedor simulado, por lo que no necesita una cuenta de proveedor ni tiene coste. Necesita `curl` y `jq`.
+- Las versiones publicadas incluyen ejecutables de Linux para `amd64` y `arm64`, y una imagen de contenedor para ambas arquitecturas.
+- Para otros sistemas, [compila la puerta de enlace a partir del código fuente](/es/guide/gateway/installation#build).
+- La puerta de enlace necesita una base de datos PostgreSQL.
 
-1. En una segunda terminal, inicia sesión y guarda la sesión en variables de entorno:
+## Limitaciones actuales
 
-   ```bash
-   read -rs -p 'Owner password: ' password
-   session="$(printf '%s\n' "$password" | delino-gateway login owner@example.org --json)"
-   export DELINO_GATEWAY_TOKEN="$(printf '%s\n' "$session" | jq -er '.Token')"
-   export DELINO_GATEWAY_WORKSPACE="$(printf '%s\n' "$session" | jq -er '.Workspace')"
-   unset password session
-   ```
+- La instalación almacena su estado en una única fila cifrada de la base de datos. Todas las operaciones de escritura deben esperar a que terminen las anteriores. El tiempo de cada operación aumenta con el volumen de datos conservados. Haz pruebas con tu propia carga y tus plazos de conservación de datos antes de usar la puerta de enlace en producción.
+- `GET /v1/models` devuelve la lista de un solo proveedor, no la lista de tus alias.
+- Los proveedores simulados no admiten conexiones Realtime.
+- Tras tres fallos consecutivos, la puerta de enlace deja de usar un modelo. Solo vuelve a usarlo después de una comprobación de estado satisfactoria, y estas comprobaciones están desactivadas de forma predeterminada. Consulta [Estado y recuperación](/es/guide/gateway/routing#health).
+- No se garantiza la compatibilidad con versiones anteriores.
 
-2. Añade el proveedor simulado, el alias `coding` y una clave del espacio de trabajo:
+## Encuentra la página que necesitas para tu tarea
 
-   ```bash
-   printf '%s\n' '{"Name":"demo","Mock":true}' |
-     delino-gateway rpc provider.set --input -
-   printf '%s\n' '{"Name":"coding","Routes":[{"Provider":"demo","Model":"demo-v1","Context":8192,"Free":true}]}' |
-     delino-gateway rpc alias.set --input -
-   virtual_key="$(printf '%s\n' '{"Name":"local-demo"}' |
-     delino-gateway rpc key.issue --input - --json | jq -er '.Token')"
-   ```
+Configurar la puerta de enlace:
 
-3. Llama al alias a través del endpoint compatible con OpenAI:
+- [Instalar la puerta de enlace](/es/guide/gateway/installation) o usar [Docker Compose](/es/guide/gateway/docker-compose)
+- [Inicio rápido](/es/guide/gateway/quickstart): desde una base de datos vacía hasta la primera solicitud, sin una cuenta de proveedor
+- [Proveedores y claves](/es/guide/gateway/providers): conectar un proveedor real
+- [Alias y enrutamiento](/es/guide/gateway/routing): precios, rutas alternativas, estado y reglas de enrutamiento
 
-   ```bash
-   curl http://127.0.0.1:8080/v1/chat/completions \
-     -H "Authorization: Bearer $virtual_key" \
-     -H 'Content-Type: application/json' \
-     -d '{"model":"coding","messages":[{"role":"user","content":"Hello"}]}'
-   ```
+Conceder acceso y establecer límites:
 
-La consola muestra la solicitud, el modelo seleccionado y los intentos con el proveedor.
+- [Claves virtuales](/es/guide/gateway/virtual-keys)
+- [Políticas y presupuestos](/es/guide/gateway/policies)
+- [Usuarios y acceso](/es/guide/gateway/access)
+- [Ejecuciones de agentes](/es/guide/gateway/agent-runs)
 
-## Conectar un proveedor
+Usar y examinar la puerta de enlace:
 
-La pasarela acepta los formatos de solicitud nativos de OpenAI, Anthropic y Gemini. Para usar un proveedor real, registra su endpoint y su credencial, establece los límites de gasto y, a continuación, sustituye la ruta simulada del alias. La [configuración de proveedores](https://github.com/delinoio/mono/blob/main/oss/gateway/README.md#connect-an-authorized-provider) indica los comandos. Una llamada a un proveedor real puede generar cargos de ese proveedor.
+- [Conectar una aplicación](/es/guide/gateway/applications)
+- [API de inferencia](/es/guide/gateway/inference-api)
+- [Uso y costes](/es/guide/gateway/usage)
+- [Solicitudes y monitorización](/es/guide/gateway/monitoring)
 
-## Usar Gateway Cloud
+Administrar la puerta de enlace:
 
-Delino Gateway Cloud es una versión preliminar alojada con dos modos:
+- [Configuración del espacio de trabajo](/es/guide/gateway/configuration): YAML, reversión, caché y tráfico en sombra
+- [Despliegue](/es/guide/gateway/deployment)
+- [Copias de seguridad y actualización](/es/guide/gateway/backup-upgrade)
+- [Seguridad y datos](/es/guide/gateway/security)
+- [Solución de problemas](/es/guide/gateway/troubleshooting)
 
-- **Inferencia alojada:** Delino ejecuta la pasarela y tú proporcionas tus propias credenciales de proveedor.
-- **Híbrido:** Tu instalación ejecuta las solicitudes y tú gestionas su política desde Gateway Cloud.
+Consultar información específica:
 
-Pagas directamente al proveedor de modelos. Gateway Cloud no añade tarifas durante la versión preliminar. Consulta la [guía de Gateway Cloud](https://github.com/delinoio/mono/blob/main/oss/gateway/CLOUD.md) para configurarlo.
+- [Referencia de comandos](/es/guide/gateway/cli)
+- [Referencia de ajustes](/es/guide/gateway/settings)
+
+## Gateway Cloud
+
+[Gateway Cloud](/es/guide/gateway/cloud) es una versión preliminar alojada. Delino puede gestionar la puerta de enlace por ti o puedes administrar la política de tu propia instalación desde la nube.
+
+## Licencia
+
+Delino Gateway utiliza la licencia Apache 2.0. El [código fuente](https://github.com/delinoio/mono/tree/main/oss/gateway) es público.

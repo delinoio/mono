@@ -1,0 +1,122 @@
+# Implantação
+
+Esta página descreve a configuração de um servidor para uma equipe: TLS, rede, gerenciador de serviços, réplicas e monitoramento do processo. Primeiro, siga as etapas de [Instalação](/pt-BR/guide/gateway/installation).
+
+## Requisitos
+
+- Um banco de dados PostgreSQL de uso exclusivo do gateway. Se o banco de dados estiver em outro host, use TLS com verificação de certificado: adicione `sslmode=verify-full` a `DATABASE_URL`.
+- Um proxy reverso ou um balanceador de carga que faça a terminação de TLS. O gateway em si atende apenas por HTTP.
+- Um gerenciador de segredos para `MASTER_KEY`, a senha do banco de dados e os tokens das integrações.
+
+## Configure o TLS na frente do gateway {#tls}
+
+Por padrão, o gateway escuta em `127.0.0.1:8080`, o que permite que um proxy no mesmo host se conecte a ele. Se o proxy estiver em outro host, defina `ADDR`, por exemplo, como `:8080`, e permita apenas o acesso do proxy no firewall.
+
+Publique apenas estes caminhos:
+
+| Caminho                                 | Usuários                                                                                     |
+| --------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `/v1/`, `/v1beta/`, `/api/v1/`          | Aplicações                                                                                   |
+| `/`, `/console/`                        | Pessoas que usam o console                                                                   |
+| `/delino.gateway.v1.ManagementService/` | O console, a CLI e as contas de serviço                                                      |
+| `/status`                               | Qualquer pessoa, se você [publicar um status](/pt-BR/guide/gateway/monitoring#public-status) |
+
+Mantenha `/metrics`, `/livez` e `/readyz` privados. Eles não exigem autenticação.
+
+Este exemplo usa o Caddy. Ele obtém um certificado e não publica os caminhos privados:
+
+```text
+gateway.example.org {
+  @private path /metrics /livez /readyz
+  respond @private 404
+  reverse_proxy 127.0.0.1:8080
+}
+```
+
+Configure o proxy com estas regras:
+
+- Não armazene as respostas em buffer. Os fluxos de dados devem chegar ao cliente imediatamente. Permita conexões WebSocket se você usar o Realtime.
+- Defina os tempos limite do proxy com valores superiores ao [tempo limite do gateway](/pt-BR/guide/gateway/inference-api#limits).
+- Permita corpos de requisição de até 64 MiB se suas aplicações enviarem arquivos ou imagens.
+- Não registre nos logs os corpos das mensagens, as strings de consulta nem os cabeçalhos `Authorization`, `X-Api-Key` e `X-Goog-Api-Key`.
+- Se precisar restringir as redes dos clientes, faça isso no proxy. O gateway vê apenas o [endereço do proxy](/pt-BR/guide/gateway/policies#access).
+
+A API de gerenciamento e a API de inferência podem usar nomes de host ou redes diferentes. Por exemplo, publique os caminhos de inferência para suas aplicações e os demais caminhos apenas na rede do escritório.
+
+O gateway precisa de acesso de saída via HTTPS aos provedores e aos armazenamentos de segredos, webhooks e provedor de identidade que você configurar.
+
+## Execute o gateway como serviço
+
+Este exemplo é uma unidade do systemd. Crie um usuário de sistema `delino-gateway` e grave as configurações em `/etc/delino-gateway/env` com as permissões `0600`, em linhas no formato `NAME=value`. Coloque os valores JSON entre aspas simples.
+
+```ini
+[Unit]
+Description=Delino Gateway
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=delino-gateway
+EnvironmentFile=/etc/delino-gateway/env
+ExecStart=/usr/local/bin/delino-gateway serve
+Restart=on-failure
+TimeoutStopSec=45
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Se usar contêineres, forneça as configurações por meio do recurso de gerenciamento de segredos da sua plataforma. O contêiner não precisa de volume.
+
+## Pare o gateway {#stop}
+
+Ao receber SIGTERM ou SIGINT, o gateway recusa novas conexões e dá às requisições ativas 15 segundos para serem concluídas. Uma requisição que ainda não chegou a um provedor recebe o status 503.
+
+Após 15 segundos, o gateway cancela as requisições restantes, registra-as como `uncertain` e encerra o processo com o status 1. [Faça o acerto dessas requisições](/pt-BR/guide/gateway/usage#settle). Se todas as requisições forem concluídas a tempo, o status de saída será 0.
+
+Dê ao processo pelo menos 35 segundos antes que o gerenciador de serviços force seu encerramento:
+
+- systemd: `TimeoutStopSec=45`.
+- Docker: `docker stop -t 35 <container>`. O padrão de 10 segundos é insuficiente.
+- Kubernetes: `terminationGracePeriodSeconds: 45`.
+
+## Execute mais de um processo {#replicas}
+
+Você pode executar vários processos do gateway com o mesmo banco de dados. Todos os processos compartilham os orçamentos, os limites de taxa, as sessões e a fila.
+
+- Use a mesma versão, os mesmos valores de `DATABASE_URL` e `MASTER_KEY` e as mesmas configurações em todos os processos. Os armazenamentos de segredos e os webhooks são configurados por processo, portanto, uma divergência causa erros em apenas algumas requisições.
+- O balanceador de carga não precisa de afinidade de sessão.
+- Colete as métricas de `/metrics` em cada processo.
+
+Mais processos melhoram a disponibilidade. Eles não aumentam o número de operações de gravação por segundo, pois todos os processos gravam na mesma linha do banco de dados. Cada requisição de inferência gera várias operações de gravação, e o tempo de cada operação aumenta conforme cresce a quantidade de requisições, registros de uso e entradas de auditoria retidos. Se o gateway ficar lento, reduza os valores de [`REQUEST_TTL`, `USAGE_TTL` e `AUDIT_TTL`](/pt-BR/guide/gateway/settings) e faça testes com uma carga realista.
+
+## Verifique a integridade do processo {#health}
+
+| Endpoint      | Sucesso | Uso                                                                                                                                                            |
+| ------------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /livez`  | 204     | O processo está em execução. Use este endpoint para decidir se deve reiniciá-lo.                                                                               |
+| `GET /readyz` | 204     | O gateway consegue ler o banco de dados e, com o Hybrid, tem uma política válida. Use este endpoint no balanceador de carga. Em caso de falha, o status é 503. |
+
+O estado dos provedores não altera esses resultados. [Requisições e monitoramento](/pt-BR/guide/gateway/monitoring) descreve as métricas, os rastreamentos e os alertas.
+
+## Lista de verificação para produção
+
+1. `MASTER_KEY` está em um gerenciador de segredos, separada dos backups do banco de dados.
+2. O banco de dados tem backups diários e você testou uma [restauração](/pt-BR/guide/gateway/backup-upgrade#disaster).
+3. O TLS está ativo e `/metrics` não está acessível ao público.
+4. O espaço de trabalho tem um [orçamento](/pt-BR/guide/gateway/policies#budgets) e cada chave virtual tem limites.
+5. As [sondagens de integridade](/pt-BR/guide/gateway/routing#health) estão ativadas ou você definiu `Failures` para os provedores sem lista de modelos.
+6. Sua equipe recebe [alertas](/pt-BR/guide/gateway/monitoring#alerts) de orçamento e de incidentes.
+7. As aplicações não fazem [novas tentativas](/pt-BR/guide/gateway/applications#retries) automáticas para requisições com resultado incerto.
+
+## Remova o gateway {#removal}
+
+1. Configure suas aplicações para usar outro endpoint e revogue as chaves virtuais.
+2. Revogue as chaves de cada provedor junto ao respectivo provedor.
+3. Pare o gateway e remova o executável ou a imagem do contêiner.
+4. Exclua o banco de dados e seus backups se não precisar mais dos registros de uso e de auditoria. Em seguida, exclua a chave de instalação.
+
+## Próximas etapas
+
+- [Backup e atualização](/pt-BR/guide/gateway/backup-upgrade)
+- [Referência de configurações](/pt-BR/guide/gateway/settings)
