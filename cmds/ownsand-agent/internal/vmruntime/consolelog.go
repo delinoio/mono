@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 )
@@ -133,8 +134,10 @@ type CappedLog struct {
 	closed  bool
 }
 
-// OpenCappedLog opens (creating it with mode 0600 when needed) the log file
-// at path for appending. A file that is already larger than limit, for
+// OpenCappedLog opens (creating it when needed) the log file at path for
+// appending and sets its mode to 0600, also when the file already existed
+// with wider permissions (for example one that an older agent version
+// created). A file that is already larger than limit, for
 // example written by an agent version without a cap, is truncated to limit.
 // kind selects the wording of the log events.
 func OpenCappedLog(path string, limit int64, logger *slog.Logger, sandboxID string, kind ConsoleLogKind) (*CappedLog, error) {
@@ -156,6 +159,18 @@ func OpenCappedLog(path string, limit int64, logger *slog.Logger, sandboxID stri
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
 		return nil, err
+	}
+	// The mode argument of OpenFile applies only when the call creates the
+	// file, so an existing log keeps its bits. Set the mode on the open handle,
+	// not on the path, so a path that was swapped for another file is not
+	// followed. Windows has no owner-only mode bits: Chmod there only toggles
+	// the read-only attribute, and the append-only handle may lack the right
+	// to set attributes, so the call is skipped there.
+	if runtime.GOOS != "windows" {
+		if err := f.Chmod(0o600); err != nil {
+			f.Close()
+			return nil, fmt.Errorf("vmruntime: set the mode of %s: %w", filepath.Base(path), err)
+		}
 	}
 	st, err := f.Stat()
 	if err != nil {
