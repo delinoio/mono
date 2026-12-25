@@ -1033,6 +1033,46 @@ test("YAML block scalar prose is not a route, while real link fields still are",
   );
 });
 
+test("a literal quote in a plain YAML scalar does not hide a later link from the route check", async (t) => {
+  const { root } = await fixture(t);
+  await writeFile(join(root, "docs/en/guide.md"), "# Guide\n");
+  const sourcePath = join(root, "docs/en/home.md");
+  const page = (link) =>
+    `---\ndescription: The symbol shows a single quote '\nlink: ${link}\n---\n# Home\n`;
+
+  // A known route is localized.
+  await writeFile(sourcePath, page("/guide"));
+  await generate(await loadProject(root), async (_locale, input) => input);
+  assert.equal(
+    await readFile(join(root, "docs/ko/home.md"), "utf8"),
+    page("/ko/guide"),
+  );
+  assert.deepEqual((await inspect(await loadProject(root))).issues, []);
+
+  // An unknown route after the literal quote fails the offline check.
+  await writeFile(sourcePath, page("/missing"));
+  await assert.rejects(
+    loadProject(root),
+    /Unknown document route in home\.md: \/missing/u,
+  );
+
+  // Controls: an actual quoted description hides its own link-like text, and a
+  // plain description without a quote still validates the field after it.
+  await writeFile(
+    sourcePath,
+    "---\ndescription: 'It''s quoted\nlink: /not-a-field'\nlink: /guide\n---\n",
+  );
+  await loadProject(root);
+  await writeFile(
+    sourcePath,
+    "---\ndescription: A plain description\nlink: /missing\n---\n",
+  );
+  await assert.rejects(
+    loadProject(root),
+    /Unknown document route in home\.md: \/missing/u,
+  );
+});
+
 test("angle-enclosed reference definitions localize with their query, fragment and title", async (t) => {
   const { root } = await fixture(t);
   await writeFile(join(root, "docs/en/guide.md"), "# Guide\n");
