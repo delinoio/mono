@@ -1747,6 +1747,11 @@ test("repository deployables use the documented targets", () => {
     [
       ["@apps/delino-accounts", "delino-accounts", "apps/delino-accounts/dist"],
       ["@apps/delino-docs", "delino-docs", "apps/delino-docs/dist"],
+      [
+        "@apps/delino-gateway-cloud",
+        "gateway-console",
+        "apps/delino-gateway-cloud/dist",
+      ],
       ["@apps/delino-site", "delino-site", "apps/delino-site/dist"],
       ["@apps/ownsand", "ownsand-console", "apps/ownsand/dist"],
       ["@apps/sandcrew", "sandcrew-console", "apps/sandcrew/dist"],

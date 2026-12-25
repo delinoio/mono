@@ -1,0 +1,54 @@
+{
+  "name": "@apps/delino-gateway-cloud",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "deploy": {
+    "target": "cloudflare-pages",
+    "project": "gateway-console",
+    "buildEnv": {
+      "PUBLIC_LOGTO_ENDPOINT": "LOGTO_ENDPOINT",
+      "PUBLIC_LOGTO_APP_ID": "GATEWAY_CONSOLE_LOGTO_APP_ID"
+    }
+  },
+  "scripts": {
+    "build": "rsbuild build",
+    "dev": "node ../../scripts/dev/with-infisical.mjs --path=/apps/delino-gateway-cloud -- node node_modules/portless/dist/cli.js run --prefix=",
+    "dev:app": "rsbuild dev",
+    "preview": "rsbuild preview",
+    "lint": "tsc --noEmit -p tsconfig.json",
+    "test": "rstest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "portless": {
+    "name": "gateway.delino",
+    "script": "dev:app"
+  },
+  "dependencies": {
+    "@apps/delino-gateway": "workspace:*",
+    "@bufbuild/protobuf": "2.16.0",
+    "@connectrpc/connect": "2.3.0",
+    "@connectrpc/connect-query": "2.3.1",
+    "@connectrpc/connect-web": "2.3.0",
+    "@delino/gateway-protos": "workspace:*",
+    "@logto/react": "4.1.3",
+    "@tanstack/react-query": "5.106.1",
+    "delino-auth": "workspace:*",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@rsbuild/core": "2.3.10",
+    "@rsbuild/plugin-react": "2.1.1",
+    "@rstest/core": "0.12.6",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.3",
+    "@types/node": "24.19.4",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "happy-dom": "21.0.4",
+    "portless": "0.18.1",
+    "typescript": "6.0.3"
+  }
+}

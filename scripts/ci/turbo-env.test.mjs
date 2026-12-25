@@ -65,8 +65,6 @@ const expectedPassThroughEnv = {
     "LOGTO_ISSUER",
     "MASTER_KEY",
     "OTEL_*",
-    "PORTLESS",
-    "PORTLESS_*",
     "PROVIDER_ORIGINS",
     "PYROSCOPE_*",
     "SENTRY_*",
@@ -216,6 +214,13 @@ const expectedPassThroughEnv = {
     "PUBLIC_LOGTO_ENDPOINT",
     "PUBLIC_LOGTO_SCOPES",
     "PUBLIC_SANDRUN_MOCK_API",
+  ],
+  "@apps/delino-gateway-cloud#dev": [
+    "PORTLESS",
+    "PORTLESS_*",
+    "PUBLIC_API_ORIGIN",
+    "PUBLIC_LOGTO_APP_ID",
+    "PUBLIC_LOGTO_ENDPOINT",
   ],
   "@apps/sandcrew#dev": [
     "PORTLESS",

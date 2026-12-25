@@ -380,6 +380,7 @@ test("each launcher uses its documented Infisical folder", () => {
   }
   assert.deepEqual(found.sort(), [
     "apps/delino-accounts#dev",
+    "apps/delino-gateway-cloud#dev",
     "apps/ownsand#dev",
     "apps/sandcrew#dev",
     "apps/sandrun#dev",

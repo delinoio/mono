@@ -20,18 +20,19 @@ The packages below run their development commands through the shared launcher `s
 node ../../scripts/dev/with-infisical.mjs --path=/<folder> -- <command> [args...]
 ```
 
-| Package                   | Directory              | `dev` command after `--`                               | Infisical folder        |
-| ------------------------- | ---------------------- | ------------------------------------------------------ | ----------------------- |
-| `@delino-gateway/gateway` | `oss/gateway/dev`      | `node dev.mjs`                                         | `/gateway`              |
-| `@servers/gateway-api`    | `servers/gateway-api`  | `node dev.mjs`                                         | `/servers/gateway-api`  |
-| `@servers/accounts-api`   | `servers/accounts-api` | `node scripts/dev.mjs`                                 | `/servers/accounts-api` |
-| `@servers/delidev-api`    | `servers/delidev-api`  | `node dev.mjs`                                         | `/servers/delidev-api`  |
-| `@servers/ownsand-api`    | `servers/ownsand-api`  | `node scripts/dev.mjs`                                 | `/servers/ownsand-api`  |
-| `@servers/sandrun-api`    | `servers/sandrun-api`  | `node scripts/dev.mjs`                                 | `/servers/sandrun-api`  |
-| `@apps/delino-accounts`   | `apps/delino-accounts` | `node node_modules/portless/dist/cli.js run --prefix=` | `/apps/delino-accounts` |
-| `@apps/ownsand`           | `apps/ownsand`         | `node node_modules/portless/dist/cli.js run --prefix=` | `/apps/ownsand`         |
-| `@apps/sandrun`           | `apps/sandrun`         | `node node_modules/portless/dist/cli.js run --prefix=` | `/apps/sandrun`         |
-| `@apps/sandcrew`          | `apps/sandcrew`        | `node node_modules/portless/dist/cli.js run --prefix=` | `/apps/sandcrew`        |
+| Package                      | Directory                   | `dev` command after `--`                               | Infisical folder             |
+| ---------------------------- | --------------------------- | ------------------------------------------------------ | ---------------------------- |
+| `@delino-gateway/gateway`    | `oss/gateway/dev`           | `node dev.mjs`                                         | `/gateway`                   |
+| `@servers/gateway-api`       | `servers/gateway-api`       | `node dev.mjs`                                         | `/servers/gateway-api`       |
+| `@servers/accounts-api`      | `servers/accounts-api`      | `node scripts/dev.mjs`                                 | `/servers/accounts-api`      |
+| `@servers/delidev-api`       | `servers/delidev-api`       | `node dev.mjs`                                         | `/servers/delidev-api`       |
+| `@servers/ownsand-api`       | `servers/ownsand-api`       | `node scripts/dev.mjs`                                 | `/servers/ownsand-api`       |
+| `@servers/sandrun-api`       | `servers/sandrun-api`       | `node scripts/dev.mjs`                                 | `/servers/sandrun-api`       |
+| `@apps/delino-accounts`      | `apps/delino-accounts`      | `node node_modules/portless/dist/cli.js run --prefix=` | `/apps/delino-accounts`      |
+| `@apps/delino-gateway-cloud` | `apps/delino-gateway-cloud` | `node node_modules/portless/dist/cli.js run --prefix=` | `/apps/delino-gateway-cloud` |
+| `@apps/ownsand`              | `apps/ownsand`              | `node node_modules/portless/dist/cli.js run --prefix=` | `/apps/ownsand`              |
+| `@apps/sandrun`              | `apps/sandrun`              | `node node_modules/portless/dist/cli.js run --prefix=` | `/apps/sandrun`              |
+| `@apps/sandcrew`             | `apps/sandcrew`             | `node node_modules/portless/dist/cli.js run --prefix=` | `/apps/sandcrew`             |
 
 The self-hosted Gateway keeps `/gateway` so existing development settings remain available when the source moves. For all other packages, the Infisical folder is its directory relative to the repository root, with a leading `/`. The folder tree therefore mirrors the repository layout: `/servers/` holds server folders and `/apps/` holds frontend folders. The folder follows the directory, not the package name; for example, `@apps/ownsand` lives in `apps/ownsand` and uses `/apps/ownsand`. When a package directory moves or is renamed, move its Infisical folder and update `--path` in the same change.
 
@@ -104,7 +105,7 @@ Billing adds configuration to three packages, and all of it is implemented. Thei
 
 ## Process boundaries
 
-Use explicit argument arrays and `shell: false` for child processes. Document any required platform shim. Forward termination signals and wait for owned child processes to exit. Documentation servers must declare a fixed loopback port and fail on conflicts. Application development servers follow the same rule: `delino-docs` uses `127.0.0.1:13500`, `delino-site` uses `127.0.0.1:13600`, `delino-accounts` uses `127.0.0.1:13100`, `accounts-api` uses `127.0.0.1:18100`, `gateway-api` uses `127.0.0.1:18800`, `delidev-api` uses `127.0.0.1:18900`, `ownsand-api` uses `127.0.0.1:18300` for HTTP and `127.0.0.1:13478` for STUN over UDP, `sandrun-api` uses `127.0.0.1:18400` for HTTP and `127.0.0.1:19400` for metrics, the `delidev` frontend uses `127.0.0.1:13200`, the OwnSand web console (`ownsand-console`) uses `127.0.0.1:13300`, the SandRun web console (`sandrun-console`) uses `127.0.0.1:13400`, the SandCrew web console (`sandcrew-console`) uses `127.0.0.1:13700` and the Gateway with its embedded console uses `127.0.0.1:13800` by default. The `delidev` frontend binds to the address in `TAURI_DEV_HOST` instead of the loopback address when the Tauri CLI sets it for a physical Android or iOS device, according to the [delidev contract](apps-delidev-foundation.md#build-and-test). End-to-end suites start their own development server on a free loopback port, according to the [e2e contract](repository-e2e-contract.md#app-under-test). The fixed ports of the frontend apps in [Frontend development URLs](#frontend-development-urls) apply to their `dev:app` scripts and to `preview`.
+Use explicit argument arrays and `shell: false` for child processes. Document any required platform shim. Forward termination signals and wait for owned child processes to exit. Documentation servers must declare a fixed loopback port and fail on conflicts. Application development servers follow the same rule: `delino-docs` uses `127.0.0.1:13500`, `delino-site` uses `127.0.0.1:13600`, `delino-accounts` uses `127.0.0.1:13100`, `accounts-api` uses `127.0.0.1:18100`, `gateway-api` uses `127.0.0.1:18800`, `delidev-api` uses `127.0.0.1:18900`, `ownsand-api` uses `127.0.0.1:18300` for HTTP and `127.0.0.1:13478` for STUN over UDP, `sandrun-api` uses `127.0.0.1:18400` for HTTP and `127.0.0.1:19400` for metrics, the `delidev` frontend uses `127.0.0.1:13200`, the OwnSand web console (`ownsand-console`) uses `127.0.0.1:13300`, the SandRun web console (`sandrun-console`) uses `127.0.0.1:13400`, the SandCrew web console (`sandcrew-console`) uses `127.0.0.1:13700`, the Gateway Cloud web console uses `127.0.0.1:13900` and the Gateway with its embedded console uses `127.0.0.1:13800` by default. The `delidev` frontend binds to the address in `TAURI_DEV_HOST` instead of the loopback address when the Tauri CLI sets it for a physical Android or iOS device, according to the [delidev contract](apps-delidev-foundation.md#build-and-test). End-to-end suites start their own development server on a free loopback port, according to the [e2e contract](repository-e2e-contract.md#app-under-test). The fixed ports of the frontend apps in [Frontend development URLs](#frontend-development-urls) apply to their `dev:app` scripts and to `preview`.
 
 On Windows, the Accounts, OwnSand and SandRun API development launchers wait for their console-attached server after Ctrl-C. The console delivers the interrupt directly to the server. The launcher returns status `130` after the server exits. Ctrl-C during the build prevents server startup.
 
@@ -115,22 +116,22 @@ The Accounts, OwnSand and SandRun API development launchers resolve a relative `
 The purpose is that developers open each app by a name and never need to remember its port. The `dev` script of each `@apps/` package in the table below runs [portless](https://github.com/vercel-labs/portless), and each of these apps pins the devDependency `portless` `0.18.1`. The script has one of two forms:
 
 - `@apps/delino-docs` and `@apps/delino-site`: `portless run --prefix=`.
-- The consoles `@apps/delino-accounts`, `@apps/ownsand`, `@apps/sandrun` and `@apps/sandcrew`: `node ../../scripts/dev/with-infisical.mjs --path=/<folder> -- node node_modules/portless/dist/cli.js run --prefix=`, where `<folder>` is the app's directory, for example `/apps/ownsand`. The launcher injects the app's configuration and then runs the portless CLI of the app. Keep the launcher in these four scripts (see [Local development injection](#local-development-injection)).
+- The consoles `@apps/delino-accounts`, `@apps/delino-gateway-cloud`, `@apps/ownsand`, `@apps/sandrun` and `@apps/sandcrew`: `node ../../scripts/dev/with-infisical.mjs --path=/<folder> -- node node_modules/portless/dist/cli.js run --prefix=`, where `<folder>` is the app's directory, for example `/apps/ownsand`. The launcher injects the app's configuration and then runs the portless CLI of the app. Keep the launcher in these five scripts (see [Local development injection](#local-development-injection)).
 
 In both forms, portless starts the app's `dev:app` script, which holds the real development server command, on a free loopback port from 4000 to 4999. It passes that port in `PORT`, sets `HOST=127.0.0.1` and `PORTLESS_URL`, and serves the app through a local reverse proxy at a stable name:
 
-| App                       | portless name     | URL with the default proxy          | `dev:app` and `PORTLESS=0` |
-| ------------------------- | ----------------- | ----------------------------------- | -------------------------- |
-| `@apps/delino-accounts`   | `accounts.delino` | `https://accounts.delino.localhost` | `http://127.0.0.1:13100`   |
-| `@apps/ownsand`           | `ownsand.delino`  | `https://ownsand.delino.localhost`  | `http://127.0.0.1:13300`   |
-| `@apps/sandrun`           | `sandrun.delino`  | `https://sandrun.delino.localhost`  | `http://127.0.0.1:13400`   |
-| `@apps/sandcrew`          | `sandcrew.delino` | `https://sandcrew.delino.localhost` | `http://127.0.0.1:13700`   |
-| `@apps/delino-docs`       | `docs.delino`     | `https://docs.delino.localhost`     | `http://127.0.0.1:13500`   |
-| `@apps/delino-site`       | `delino`          | `https://delino.localhost`          | `http://127.0.0.1:13600`   |
-| `@delino-gateway/gateway` | `gateway.oss`     | `https://gateway.oss.localhost`     | `http://127.0.0.1:13800`   |
-| `@servers/gateway-api`    | `gateway.delino`  | `https://gateway.delino.localhost`  | `http://127.0.0.1:18800`   |
+| App                          | portless name     | URL with the default proxy          | `dev:app` and `PORTLESS=0` |
+| ---------------------------- | ----------------- | ----------------------------------- | -------------------------- |
+| `@apps/delino-accounts`      | `accounts.delino` | `https://accounts.delino.localhost` | `http://127.0.0.1:13100`   |
+| `@apps/delino-gateway-cloud` | `gateway.delino`  | `https://gateway.delino.localhost`  | `http://127.0.0.1:13900`   |
+| `@apps/ownsand`              | `ownsand.delino`  | `https://ownsand.delino.localhost`  | `http://127.0.0.1:13300`   |
+| `@apps/sandrun`              | `sandrun.delino`  | `https://sandrun.delino.localhost`  | `http://127.0.0.1:13400`   |
+| `@apps/sandcrew`             | `sandcrew.delino` | `https://sandcrew.delino.localhost` | `http://127.0.0.1:13700`   |
+| `@apps/delino-docs`          | `docs.delino`     | `https://docs.delino.localhost`     | `http://127.0.0.1:13500`   |
+| `@apps/delino-site`          | `delino`          | `https://delino.localhost`          | `http://127.0.0.1:13600`   |
+| `@delino-gateway/gateway`    | `gateway.oss`     | `https://gateway.oss.localhost`     | `http://127.0.0.1:13800`   |
 
-[Gateway Cloud](servers-gateway-api-contract.md#build-and-test) checks its settings from `/servers/gateway-api` or the shell before it starts Portless. Its `dev` task passes through `PORTLESS` and `PORTLESS_*` and uses `--app-port=18800` to match the fixed development listener. Both Gateway packages use `--prefix=` to keep the same names in every worktree.
+The [Gateway Cloud API](servers-gateway-api-contract.md#build-and-test) checks its settings from `/servers/gateway-api` or the shell. It serves its fixed development listener directly, and its [web console](apps-delino-gateway-cloud-foundation.md) uses the Portless name. The self-hosted Gateway uses `--prefix=` to keep the same name in every worktree.
 
 The self-hosted Gateway serves its console and API on one HTTP listener. Its `dev` and `dev:gateway` tasks load the [installation settings](servers-delino-gateway-contract.md#build-and-test) from `/gateway` when Infisical is configured. Both tasks check the settings before they start Portless. The `dev:gateway` task adds `--required` to `node dev.mjs`. Portless starts `dev:app` with the inherited settings, so it needs no second export. Both tasks pass through `PORTLESS` and `PORTLESS_*`. With a proxy, the launcher sets `ADDR` to `127.0.0.1` and the port that Portless assigns. Without a proxy, an explicit `ADDR` overrides the development default. A shell `PORT` alone has no effect.
 
