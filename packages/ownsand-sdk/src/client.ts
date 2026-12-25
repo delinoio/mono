@@ -115,10 +115,17 @@ export interface CreateSandboxInput {
     memoryMib: number | bigint;
     diskGib: number | bigint;
   };
-  /** Idle TTL in milliseconds. Required; there is no default. */
+  /**
+   * Idle TTL in milliseconds. Required; there is no default. At most
+   * `maxTtl`, or at most 7 days without `maxTtl`.
+   */
   idleTtl: number;
-  /** Maximum TTL in milliseconds, at most 7 days. Required. */
-  maxTtl: number;
+  /**
+   * Maximum TTL in milliseconds, at most 7 days. Without it, the sandbox has
+   * no maximum lifetime: it ends only by a delete, its idle TTL, the removal
+   * of its device, the deletion of its organization or a failure.
+   */
+  maxTtl?: number | undefined;
   placement?: { deviceId?: string; hostOs?: HostOs; arch?: Arch };
   network?: NetworkMode;
   labels?: Record<string, string>;
@@ -311,7 +318,8 @@ export class OwnSandClient {
         diskGib: BigInt(input.resources.diskGib),
       },
       idleTtl: durationFromMs(input.idleTtl),
-      maxTtl: durationFromMs(input.maxTtl),
+      maxTtl:
+        input.maxTtl === undefined ? undefined : durationFromMs(input.maxTtl),
       placement,
       network: network === undefined ? undefined : { mode: network },
       labels: { ...input.labels },
