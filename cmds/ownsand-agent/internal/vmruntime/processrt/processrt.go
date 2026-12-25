@@ -87,6 +87,18 @@ type Runtime struct {
 	// the socket directory with recordSocketDir. A test replaces it to make the
 	// record write of Create fail.
 	recordSocketDir func(dir, socketDir string) error
+	hooks           MemoryStateHooks
+}
+
+// MemoryStateHooks let tests fail a memory-state pause or restore. A nil hook
+// succeeds.
+type MemoryStateHooks struct {
+	// Save runs while the processes of the sandbox are frozen, before its
+	// state is written.
+	Save func(sandboxID string) error
+	// Restore runs after the saved state was invalidated, where a real runtime
+	// starts the guest.
+	Restore func(sandboxID string) error
 }
 
 // Options configures a process runtime.
@@ -100,6 +112,8 @@ type Options struct {
 	// untracked sandbox.
 	VMsDir string
 	Logger *slog.Logger
+	// MemoryStateHooks are test hooks of the memory-state pause.
+	MemoryStateHooks MemoryStateHooks
 }
 
 var _ vmruntime.Runtime = (*Runtime)(nil)
@@ -152,7 +166,7 @@ func NewWithOptions(opts Options) (*Runtime, error) {
 		}
 		vmsDir = absVMs
 	}
-	return &Runtime{guestBinary: guestBinary, vmsDir: vmsDir, logger: logger, vms: map[string]*vm{}}, nil
+	return &Runtime{guestBinary: guestBinary, vmsDir: vmsDir, logger: logger, vms: map[string]*vm{}, hooks: opts.MemoryStateHooks}, nil
 }
 
 func findGuestBinary() string {
@@ -205,6 +219,10 @@ func (r *Runtime) Capabilities(context.Context) vmruntime.Capabilities {
 			CheckId: "process-test-runtime",
 			Passed:  false,
 			Detail:  "test runtime: sandboxes run as host processes without isolation",
+		}, {
+			CheckId: vmruntime.CheckMemoryStatePause,
+			Passed:  true,
+			Detail:  "test runtime: a pause freezes the processes of the sandbox; after an agent restart only its files are restored",
 		}},
 	}
 }
@@ -237,6 +255,13 @@ type vm struct {
 	// helperExit). A supervisor that ended without that proof leaves exited
 	// open.
 	exited chan struct{}
+	// ended closes when the VM that Create returned is over: with exited, or
+	// when a memory-state pause froze the processes and gave up that VM. live
+	// is the channel of the VM that the processes belong to now, which is ended
+	// or that of a later restore, and nil while the sandbox has no VM. ended is
+	// nil in tests that build a vm by hand. live is guarded by stateMu.
+	ended chan struct{}
+	live  chan struct{}
 	// completed closes when the supervisor ended and the verdict is recorded,
 	// whether or not it confirmed the exit. A nil completed means the same as
 	// exited (see completion).
@@ -284,7 +309,12 @@ type process struct {
 
 func (v *vm) SandboxID() string                         { return v.id }
 func (v *vm) RestorePath() ownsandv1.SandboxRestorePath { return v.restore }
-func (v *vm) Exited() <-chan struct{}                   { return v.exited }
+func (v *vm) Exited() <-chan struct{} {
+	if v.ended != nil {
+		return v.ended
+	}
+	return v.exited
+}
 func (v *vm) Dial(ctx context.Context) (net.Conn, error) {
 	var d net.Dialer
 	return d.DialContext(ctx, "unix", v.socket)
@@ -314,6 +344,7 @@ func (v *vm) confirmExit() {
 	v.unconfirmed = false
 	v.stateMu.Unlock()
 	v.exitOnce.Do(func() { close(v.exited) })
+	v.endVM()
 }
 
 // settle records what the end of the supervisor proved. Only a proof closes
@@ -536,7 +567,8 @@ func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM
 		fsutil.RemoveAll(dir)
 		return nil, err
 	}
-	v := &vm{id: spec.SandboxID, dir: dir, socket: socket, socketDir: socketDir, exited: make(chan struct{}), completed: make(chan struct{}), restore: restore, listProcesses: r.listProcesses}
+	v := &vm{id: spec.SandboxID, dir: dir, socket: socket, socketDir: socketDir, exited: make(chan struct{}), ended: make(chan struct{}), completed: make(chan struct{}), restore: restore, listProcesses: r.listProcesses}
+	v.beginVM(v.ended)
 	record := recordSocketDir
 	if r.recordSocketDir != nil {
 		record = r.recordSocketDir
@@ -556,11 +588,22 @@ func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM
 			)
 		}
 	}
+	if err := r.startSandbox(ctx, v); err != nil {
+		return nil, err
+	}
+	return v, nil
+}
+
+// startSandbox starts the guest helper of v on its directory, tracks v and
+// waits until the helper answers. After a failure it removes the sandbox, or
+// keeps it tracked while the exit of the helper is not confirmed.
+func (r *Runtime) startSandbox(ctx context.Context, v *vm) error {
 	cmd := exec.Command(r.guestBinary,
 		"--listen", "unix://"+v.socket,
-		"--state-dir", filepath.Join(dir, stateDir),
+		"--state-dir", filepath.Join(v.dir, stateDir),
 		"--clock", "ignore",
 	)
+	root := filepath.Join(v.dir, rootDir)
 	cmd.Dir = root
 	cmd.Env = append(os.Environ(), "HOME="+root)
 	cmd.Stdout = os.Stderr
@@ -571,14 +614,14 @@ func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM
 	}
 	helper, end, err := launch(ctx, cmd, r.logger.With("sandbox_id", v.id))
 	if err != nil {
-		return nil, errors.Join(
+		return errors.Join(
 			fmt.Errorf("processrt: start guest helper: %w", err),
 			r.abandonStart(v, end),
 		)
 	}
 	v.helper = helper
 	r.mu.Lock()
-	r.vms[spec.SandboxID] = v
+	r.vms[v.id] = v
 	r.mu.Unlock()
 	go func() {
 		v.settle(<-end.done, end.reconfirm)
@@ -595,10 +638,10 @@ func (r *Runtime) Create(ctx context.Context, spec vmruntime.Spec) (vmruntime.VM
 	}()
 	if err := waitReadyResult(readyDone, v.completion()); err != nil {
 		r.deleteAfterFailedStart(v)
-		return nil, err
+		return err
 	}
-	r.logger.Info("process sandbox started", "sandbox_id", spec.SandboxID, "pid", helper.pid)
-	return v, nil
+	r.logger.Info("process sandbox started", "sandbox_id", v.id, "pid", helper.pid)
+	return nil
 }
 
 var errHelperExitedDuringStart = errors.New("processrt: guest helper exited during start")
@@ -995,21 +1038,14 @@ func signalExecGroups(groups []int, sig syscall.Signal) error {
 	return errors.Join(errs...)
 }
 
-// Snapshot copies the sandbox root directory as its disk. The process
-// runtime has no memory state.
+// Snapshot copies the sandbox root directory as its disk. A snapshot of the
+// process runtime has no memory state.
 func (r *Runtime) Snapshot(ctx context.Context, m vmruntime.VM, dir string) (vmruntime.SnapshotInfo, error) {
 	v, err := r.lookup(m.SandboxID())
 	if err != nil {
 		return vmruntime.SnapshotInfo{}, err
 	}
-	if err := fsutil.CopyTreeContext(ctx, filepath.Join(v.dir, rootDir), filepath.Join(dir, diskDir)); err != nil {
-		return vmruntime.SnapshotInfo{}, fmt.Errorf("processrt: snapshot disk: %w", err)
-	}
-	size, err := fsutil.TreeSizeContext(ctx, dir)
-	if err != nil {
-		return vmruntime.SnapshotInfo{}, err
-	}
-	return vmruntime.SnapshotInfo{SizeBytes: size}, ctx.Err()
+	return snapshotRoot(ctx, v.dir, dir)
 }
 
 // Delete kills the helper's process group and the process groups of the
@@ -1038,6 +1074,14 @@ func (r *Runtime) Delete(ctx context.Context, sandboxID string) error {
 	if !ok {
 		return r.removeUntracked(sandboxID)
 	}
+	if err := r.stopSandbox(ctx, v); err != nil {
+		return err
+	}
+	return r.removeSandbox(v)
+}
+
+// stopSandbox ends the helper of v and the exec workers below it. See Delete.
+func (r *Runtime) stopSandbox(ctx context.Context, v *vm) error {
 	if !v.hasExited() && !v.exitUnconfirmed() {
 		if err := r.stopHelper(ctx, v); err != nil && !v.exitUnconfirmed() {
 			return err
@@ -1048,14 +1092,14 @@ func (r *Runtime) Delete(ctx context.Context, sandboxID string) error {
 		// helper's recorded identity can show it, and nothing else may
 		// authorize the removal of the files.
 		if err := v.confirmUnconfirmedExit(ctx); err != nil {
-			r.logger.Error("process sandbox cleanup is incomplete; delete can be retried", "sandbox_id", sandboxID, "error", err)
+			r.logger.Error("process sandbox cleanup is incomplete; delete can be retried", "sandbox_id", v.id, "error", err)
 			return err
 		}
 	}
 	if v.hasExited() {
-		r.logger.Info("process sandbox stopped", "sandbox_id", sandboxID)
+		r.logger.Info("process sandbox stopped", "sandbox_id", v.id)
 	}
-	return r.removeSandbox(v)
+	return nil
 }
 
 // socketDirFile is the file in a sandbox directory that records the socket
@@ -1208,15 +1252,14 @@ func (r *Runtime) stopHelper(ctx context.Context, v *vm) error {
 	}
 }
 
-// Running lists the sandboxes whose helper runs.
+// Running lists the sandboxes whose helper runs. A sandbox with a saved memory
+// state has no VM, although its frozen processes still exist.
 func (r *Runtime) Running(context.Context) ([]string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var ids []string
 	for id, v := range r.vms {
-		select {
-		case <-v.exited:
-		default:
+		if !v.hasExited() && !v.suspended() {
 			ids = append(ids, id)
 		}
 	}
@@ -1225,15 +1268,24 @@ func (r *Runtime) Running(context.Context) ([]string, error) {
 
 // Close stops every helper and removes every tracked sandbox, including a
 // sandbox whose helper exited already, so that its files do not outlive the
-// agent process.
+// agent process. The files of a sandbox with a saved memory state stay for the
+// next agent process.
 func (r *Runtime) Close() error {
 	r.mu.Lock()
 	ids := make([]string, 0, len(r.vms))
-	for id := range r.vms {
+	var suspended []*vm
+	for id, v := range r.vms {
+		if v.suspended() {
+			suspended = append(suspended, v)
+			continue
+		}
 		ids = append(ids, id)
 	}
 	r.mu.Unlock()
 	var errs []error
+	for _, v := range suspended {
+		errs = append(errs, r.releaseSuspended(v))
+	}
 	for _, id := range ids {
 		errs = append(errs, r.Delete(context.Background(), id))
 	}

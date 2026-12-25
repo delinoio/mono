@@ -38,8 +38,9 @@ func (c *commandSettlement) record(sandboxID string, applied entryResult) {
 }
 
 // settleSandboxCommand settles the durable pending command ID that a result
-// answers (the caller pause or the automatic billing resume of a sandbox) and
-// reports whether the ID was pending.
+// answers (the caller pause, the automatic billing resume or the resume that
+// reserved the vCPUs and memory of a sandbox) and reports whether the ID was
+// pending.
 //
 // The agent sends a result once, so the settlement of a resume result, of a
 // fence answer and of a late result (one without a command record) retries
@@ -54,7 +55,8 @@ func (c *commandSettlement) record(sandboxID string, applied entryResult) {
 func (s *Service) settleSandboxCommand(ctx context.Context, conn *hub.Conn, res *ownsandv1.AgentCommandResult, info commandInfo, outcome takeOutcome) (bool, error) {
 	commandID := res.GetCommandId()
 	entry, completedWithoutState := res.GetSandbox().GetSandbox(), res.GetError() != nil
-	var callerPause, billingResume bool
+	// resume also covers the reservation, which every resume can hold.
+	var callerPause, resume bool
 	retry := true
 	switch {
 	case res.GetFenceResume() != nil && res.GetError() == nil && (outcome == takeUnknown || info.kind == cmdFenceResume):
@@ -63,13 +65,13 @@ func (s *Service) settleSandboxCommand(ctx context.Context, conn *hub.Conn, res 
 		// after a failed rollback. Release the attempt and keep ownership.
 		commandID, entry = fence.GetResumeCommandId(), fence.GetSandbox()
 		completedWithoutState = entry == nil
-		callerPause, billingResume = true, true
+		callerPause, resume = true, true
 	case outcome == takeUnknown:
-		callerPause, billingResume = true, true
+		callerPause, resume = true, true
 	case info.kind == cmdPauseSandbox:
 		callerPause, retry = true, false
 	case info.kind == cmdResumeSandbox:
-		billingResume = true
+		resume = true
 	default:
 		return false, nil
 	}
@@ -82,10 +84,13 @@ func (s *Service) settleSandboxCommand(ctx context.Context, conn *hub.Conn, res 
 				return err
 			}
 		}
-		if billingResume {
-			return s.settleBillingResume(ctx, conn, commandID, entry, completedWithoutState, &settlement)
+		if !resume {
+			return nil
 		}
-		return nil
+		if err := s.settleBillingResume(ctx, conn, commandID, entry, completedWithoutState, &settlement); err != nil {
+			return err
+		}
+		return s.settleResumeReservation(ctx, conn, commandID, entry, &settlement)
 	}
 	var err error
 	if retry {

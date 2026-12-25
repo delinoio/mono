@@ -19,6 +19,7 @@
   "labels.endReason.organizationDeleted": "Organização excluída",
   "labels.endReason.createFailed": "Falha na criação",
   "labels.endReason.lostOnDevice": "Perdido no dispositivo",
+  "labels.endReason.restoreFailed": "Falha na restauração",
   "labels.deviceState.unspecified": "Desconhecido",
   "labels.deviceState.online": "Online",
   "labels.deviceState.offline": "Offline",

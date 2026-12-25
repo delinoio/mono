@@ -58,5 +58,10 @@ type Options struct {
 	MacOSImage string
 	// VMsDir holds the VM directories (<state>/vms).
 	VMsDir string
-	Logger *slog.Logger
+	// MemoryStatePause offers the memory-state pause: Capabilities reports the
+	// check memory-state-pause and PauseToMemoryState accepts a VM. The agent
+	// contract allows the check only for a runtime whose save and restore were
+	// verified on a real host. A saved state restores regardless of it.
+	MemoryStatePause bool
+	Logger           *slog.Logger
 }

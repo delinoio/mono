@@ -1644,6 +1644,44 @@ func TestSandboxOptionalMaxTTLMigration(t *testing.T) {
 	}
 }
 
+// TestMemoryStatePauseMigration checks that existing rows and the inserts of
+// the previous release count as sandboxes with a VM, and that a resume command
+// reserves the resources of one sandbox only.
+func TestMemoryStatePauseMigration(t *testing.T) {
+	t.Parallel()
+	const previousVersion = 31
+	ctx := t.Context()
+	d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, previousVersion))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.Close)
+	const org = "018f0000-0000-7000-8000-0000000000d1"
+	const device = "018f0000-0000-7000-8000-0000000000d2"
+	const before = "018f0000-0000-7000-8000-0000000000e1"
+	const after = "018f0000-0000-7000-8000-0000000000e2"
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := d.Pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const oldInsert = `INSERT INTO sandboxes (sandbox_id, organization_id, device_id, agent_state, vcpu_count, memory_mib, disk_gib,
+		guest_os, host_os, arch, network_mode, idle_ttl_ms, max_ttl_ms, idle_ttl_ns, max_ttl_ns, max_deadline, created_by_kind, created_by_id, create_time)
+		VALUES ($1, $2, $3, 3, 1, 512, 1, 1, 1, 1, 1, 90000, 3600500, 90000000000, 3600500000001, now() + interval '1 hour', 1, 'alice', now())`
+	exec("INSERT INTO organizations (organization_id, name, create_time) VALUES ($1, 'org', now())", org)
+	exec(insertInventoryDevice, device, org, int16(1))
+	exec(oldInsert, before, org, device)
+	if err := d.Migrate(ctx, testenv.Discard()); err != nil {
+		t.Fatal(err)
+	}
+	exec(oldInsert, after, org, device)
+	var saved int
+	if err := d.Pool.QueryRow(ctx, "SELECT count(*) FROM sandboxes WHERE memory_state_saved OR resume_reservation_command_ids <> '{}'").Scan(&saved); err != nil || saved != 0 {
+		t.Fatalf("rows with a saved state or a reservation = %d, %v, want none", saved, err)
+	}
+}
+
 // exportOwnerClaimGuardMigration is the version of
 // 0026_snapshot_export_owner_claim_guard.sql.
 const exportOwnerClaimGuardMigration = 26

@@ -98,7 +98,7 @@ func newCloseFixture(t *testing.T, id string) *closeFixture {
 		propertiesFn: func(*system) (systemProperties, error) {
 			return systemProperties{RuntimeID: "00000000-0000-0000-0000-000000000001"}, nil
 		},
-		startFn: func(*system) error { return nil },
+		startFn: func(*system, time.Duration) error { return nil },
 	}
 	// The cleanups run last in, first out. This one is registered after the
 	// fake setup above and before a test starts a worker, so it runs before
@@ -275,7 +275,7 @@ func TestCloseWaitsForCreateHeldAtCreateSystem(t *testing.T) {
 func TestCloseWaitsForCreateHeldAtNativeStart(t *testing.T) {
 	f := newCloseFixture(t, "close-held-start")
 	entered, release := make(chan struct{}), f.newGate()
-	f.ops.startFn = func(*system) error {
+	f.ops.startFn = func(*system, time.Duration) error {
 		close(entered)
 		<-release.ch
 		return nil

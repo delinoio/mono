@@ -330,7 +330,10 @@ func (x *DeviceCapabilities) GetOptionalMaxTtlSupported() bool {
 	return false
 }
 
-// Resources that the sandboxes of a device use together.
+// Resources that the sandboxes of a device use together. A PAUSED sandbox
+// whose memory state is saved on the device disk counts no vCPU and no memory,
+// except while a resume reserves them. Its disk is its disk size plus its
+// memory size rounded up to whole GiB.
 type DeviceAllocation struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The allocated vCPUs. It is exact when the value fits in 32 bits and

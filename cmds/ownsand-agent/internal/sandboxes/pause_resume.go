@@ -12,12 +12,15 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
-// Pause runs a pause command.
+// Pause runs a pause command. When the runtime offers the memory-state pause, it
+// saves the VM memory to disk and stops the VM; otherwise it keeps the VM in
+// memory with its vCPUs stopped.
 func (m *Manager) Pause(ctx context.Context, cmd *ownsandv1.PauseSandboxCommand) (*ownsandv1.SandboxStateEntry, error) {
 	return m.pauseResume(ctx, cmd.GetSandboxId(), true)
 }
 
-// Resume runs a resume command. After the resume it sets the guest clock.
+// Resume runs a resume command. A sandbox with a saved memory state gets a new
+// VM from it. After the resume the guest clock is set.
 func (m *Manager) Resume(ctx context.Context, cmd *ownsandv1.ResumeSandboxCommand) (*ownsandv1.SandboxStateEntry, error) {
 	return m.pauseResume(ctx, cmd.GetSandboxId(), false)
 }
@@ -57,17 +60,49 @@ func (m *Manager) pauseResume(ctx context.Context, id string, pause bool) (*owns
 			return nil, err
 		}
 	}
+	if !pause && sb.savePending && sb.vm != nil {
+		// The last pause can have stopped the VM. Settle it first, so that the
+		// resume finds either a running VM or a saved state.
+		vm := sb.vm
+		m.mu.Unlock()
+		if entry, err := m.saveMemoryState(ctx, sb, vm); sb.savePending {
+			return entry, err
+		}
+		m.mu.Lock()
+		if err := m.pauseResumeAdmissionLocked(ctx, sb); err != nil {
+			m.mu.Unlock()
+			return nil, err
+		}
+	}
+	if sb.saveUnfinished && sb.vm != nil && sb.rec.SavedPause() {
+		// The undo of a failed resume left its state on disk. Neither command can
+		// use the VM any more, so finish the state first.
+		vm := sb.vm
+		m.mu.Unlock()
+		m.finishSave(ctx, sb, vm, true)
+		m.mu.Lock()
+		if err := m.pauseResumeAdmissionLocked(ctx, sb); err != nil {
+			m.mu.Unlock()
+			return nil, err
+		}
+		if sb.vm != nil {
+			m.mu.Unlock()
+			return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE, "sandbox VM state could not be confirmed")
+		}
+	}
 	from, to := ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED
 	if !pause {
 		from, to = to, from
 	}
 	state, vm, guest, entry := sb.rec.State, sb.vm, sb.guest, sb.reportedRecordLocked().Entry(m.epoch)
 	uncertain := sb.runtimeStateUncertain
+	savedPause := vm == nil && sb.rec.SavedPause() && !sb.restoreFailed
+	toDisk := pause && state == from && m.pauser != nil && (m.memoryPauseOffered || sb.savePending)
 	switch {
 	case state != from && state != to:
 		m.mu.Unlock()
 		return entry, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "sandbox is %s", state)
-	case vm == nil:
+	case vm == nil && !savedPause:
 		// A record kept live for a pending restart cleanup has no VM.
 		m.mu.Unlock()
 		return entry, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "sandbox VM is not available")
@@ -84,6 +119,18 @@ func (m *Manager) pauseResume(ctx context.Context, id string, pause bool) (*owns
 		return entry, nil
 	}
 	m.mu.Unlock()
+	if savedPause {
+		return m.restoreMemoryState(ctx, sb)
+	}
+	if toDisk {
+		entry, err := m.saveMemoryState(ctx, sb, vm)
+		if !errors.Is(err, vmruntime.ErrUnsupported) {
+			return entry, err
+		}
+		// The runtime cannot save this VM and did not touch it: keep it in
+		// memory, as on a runtime without the memory-state pause.
+		m.logger.Warn("the runtime cannot save the memory state of the sandbox; keeping the paused VM in memory", "sandbox_id", id, "error", err)
+	}
 	if uncertain {
 		// The old entry cannot describe the runtime if this attempt also fails.
 		entry = nil
@@ -124,6 +171,8 @@ func (m *Manager) pauseResume(ctx context.Context, id string, pause bool) (*owns
 		return m.canPublishPauseResumeLocked(sb, m.now())
 	}, func(r *Record) {
 		r.State = to
+		// Only a VM in memory gets here.
+		r.MemoryStateSaved, r.MemoryStateBytes = false, 0
 		if !pause {
 			r.IdleDeadline = m.now().Add(r.IdleTTL)
 		}
@@ -259,7 +308,13 @@ func (m *Manager) recoverRuntimeState(ctx context.Context, sb *sandbox) {
 		return
 	}
 	id, vm, guest, state := sb.rec.SandboxID, sb.vm, sb.guest, sb.rec.State
+	savePending, savedPause := sb.savePending, sb.rec.SavedPause()
 	m.mu.Unlock()
+	if savePending || savedPause {
+		// A pause to disk or the undo of a restore has no definite result.
+		m.finishSave(ctx, sb, vm, savedPause)
+		return
+	}
 	var move func(context.Context, vmruntime.VM) error
 	switch state {
 	case ownsandv1.SandboxState_SANDBOX_STATE_RUNNING:

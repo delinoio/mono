@@ -32,8 +32,27 @@ func (m *Manager) watchVM(sb *sandbox, vm vmruntime.VM) {
 	}
 	sb.cmdMu.Lock()
 	defer sb.cmdMu.Unlock()
+	owned := func() bool {
+		return !m.closed && !m.removing && !sb.ending && sb.vm == vm && sb.rec.Live()
+	}
 	m.mu.Lock()
-	if m.closed || m.removing || sb.ending || sb.vm != vm || !sb.rec.Live() {
+	recorded := sb.rec.SavedPause()
+	finishSave := owned() && (sb.savePending || (recorded && sb.runtimeStateUncertain))
+	m.mu.Unlock()
+	if finishSave {
+		// The pause to disk that had no definite result can have stopped the
+		// VM. When its state is saved, the sandbox is paused and not lost.
+		m.finishSave(context.Background(), sb, vm, recorded)
+	}
+	m.mu.Lock()
+	if !owned() {
+		m.mu.Unlock()
+		return
+	}
+	if finishSave && sb.saveUnfinished {
+		// The state is still on disk. Tick repeats the pause, and
+		// noteSaveError starts this watcher again when the state is lost.
+		sb.exitWatchDeferred = true
 		m.mu.Unlock()
 		return
 	}

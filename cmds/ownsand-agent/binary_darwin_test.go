@@ -190,6 +190,25 @@ exec "$OWNSAND_TEST_REAL_GUEST" "$@"
 			from := cp.Received()
 			restarted := startProcessRuntimeAgent(t, bin, env)
 			report := restarted.waitForReport(t, cp, from)
+			if stage == "paused" {
+				// The saved memory state outlives the agent process.
+				if !slices.ContainsFunc(report.GetSandboxes(), func(s *ownsandv1.SandboxStateEntry) bool {
+					return s.GetSandboxId() == id && s.GetState() == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED && s.GetMemoryStateSaved()
+				}) {
+					t.Fatalf("restart did not report sandbox %s as paused: %v", id, report)
+				}
+				runBinarySandboxCommand(t, cp, &ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_ResumeSandbox{
+					ResumeSandbox: &ownsandv1.ResumeSandboxCommand{SandboxId: id},
+				}}, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+				restoredSocketDir := socketDirCleanup.track(t, sandbox)
+				runBinarySandboxCommand(t, cp, &ownsandv1.AgentCommand{Command: &ownsandv1.AgentCommand_DeleteSandbox{
+					DeleteSandbox: &ownsandv1.DeleteSandboxCommand{SandboxId: id},
+				}}, ownsandv1.SandboxState_SANDBOX_STATE_DELETED)
+				requireProcessRuntimePathsRemoved(t, sandbox, socketDir)
+				requireProcessRuntimePathsRemoved(t, sandbox, restoredSocketDir)
+				stopBinaryAgent(t, restarted)
+				return
+			}
 			requireProcessRuntimePathsRemoved(t, sandbox, socketDir)
 			if !slices.ContainsFunc(report.GetSandboxes(), func(s *ownsandv1.SandboxStateEntry) bool {
 				return s.GetSandboxId() == id && s.GetState() == ownsandv1.SandboxState_SANDBOX_STATE_FAILED &&

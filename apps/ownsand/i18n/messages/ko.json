@@ -19,6 +19,7 @@
   "labels.endReason.organizationDeleted": "조직 삭제됨",
   "labels.endReason.createFailed": "생성 실패",
   "labels.endReason.lostOnDevice": "기기에서 유실됨",
+  "labels.endReason.restoreFailed": "복원 실패",
   "labels.deviceState.unspecified": "알 수 없음",
   "labels.deviceState.online": "온라인",
   "labels.deviceState.offline": "오프라인",

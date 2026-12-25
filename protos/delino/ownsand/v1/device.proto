@@ -90,7 +90,10 @@ message DeviceCapabilities {
   bool optional_max_ttl_supported = 10;
 }
 
-// Resources that the sandboxes of a device use together.
+// Resources that the sandboxes of a device use together. A PAUSED sandbox
+// whose memory state is saved on the device disk counts no vCPU and no memory,
+// except while a resume reserves them. Its disk is its disk size plus its
+// memory size rounded up to whole GiB.
 message DeviceAllocation {
   // The allocated vCPUs. It is exact when the value fits in 32 bits and
   // 2147483647 for a larger value; vcpu_total_count carries the exact value.

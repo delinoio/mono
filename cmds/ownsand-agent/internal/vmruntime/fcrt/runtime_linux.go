@@ -27,6 +27,7 @@ import (
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/guestclient"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/guestsync"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/launcher"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/netpolicy"
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
@@ -209,6 +210,7 @@ func newRuntime(opts Options, hostCleanup func() error) (*Runtime, error) {
 		// Best effort: the clean-up logs each failed resource, and the
 		// agent start does not depend on the result.
 		_ = hostCleanup()
+		holdSavedLinks(opts.Network, opts.VMsDir, opts.Logger)
 	}
 	r := &Runtime{
 		opts: opts, logger: opts.Logger, vms: map[string]*vm{},
@@ -349,6 +351,13 @@ func (r *Runtime) Capabilities(ctx context.Context) vmruntime.Capabilities {
 	} else {
 		check("outbound-network", false, "OUTBOUND sandboxes need CAP_NET_ADMIN, ip and nft: "+problem)
 	}
+	if r.opts.MemoryStatePause {
+		if kvm && fc {
+			check(vmruntime.CheckMemoryStatePause, true, "a pause saves the VM memory to disk and stops the VM")
+		} else {
+			check(vmruntime.CheckMemoryStatePause, false, "a memory-state pause needs KVM and Firecracker")
+		}
+	}
 	if kvm && fc {
 		caps.GuestOSes = []ownsandv1.GuestOs{ownsandv1.GuestOs_GUEST_OS_LINUX}
 		if image {
@@ -373,6 +382,11 @@ type vm struct {
 	mu       sync.Mutex
 	paused   bool
 	attached bool
+	// link is the network link of an OUTBOUND sandbox.
+	link netpolicy.Link
+	// savedDir is the directory of a memory state that is staged for a VM whose
+	// exit is not confirmed. It is guarded by mu.
+	savedDir string
 }
 
 func (v *vm) SandboxID() string                         { return v.id }
@@ -754,7 +768,7 @@ func (r *Runtime) coldBoot(ctx context.Context, v *vm, spec vmruntime.Spec) erro
 		if err != nil {
 			return err
 		}
-		v.attached = true
+		v.attached, v.link = true, link
 		tap = t
 		args += " " + link.KernelIPArg()
 	}
@@ -1163,7 +1177,13 @@ func (r *Runtime) Delete(_ context.Context, sandboxID string) error {
 		v.dirFile.Close()
 	}
 	if r.opts.VMsDir != "" {
-		return r.removeVMDirectory(r.vmDir(sandboxID))
+		if err := r.removeVMDirectory(r.vmDir(sandboxID)); err != nil {
+			return err
+		}
+	}
+	if r.opts.Network != nil {
+		// A paused sandbox held its link for a restore.
+		r.opts.Network.ReleaseLink(sandboxID)
 	}
 	return nil
 }
@@ -1335,7 +1355,8 @@ func (r *Runtime) Running(context.Context) ([]string, error) {
 }
 
 // Close cancels and joins the network policy refresh loop before it stops
-// the microVMs.
+// the microVMs. The files of a sandbox with a saved memory state stay for the
+// next agent process.
 func (r *Runtime) Close() error {
 	if r.stopRefresh != nil {
 		r.stopRefresh()

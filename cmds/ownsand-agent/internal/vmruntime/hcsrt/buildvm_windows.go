@@ -105,7 +105,7 @@ func StartBuildVM(opts BuildVMOptions) (*BuildVM, error) {
 		sys.close()
 		return nil, fmt.Errorf("hcsrt: read the VM runtime ID: %w", err)
 	}
-	if err := sys.start(); err != nil {
+	if err := sys.start(hcsOperationTimeout); err != nil {
 		sys.close()
 		return nil, err
 	}

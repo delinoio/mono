@@ -139,6 +139,11 @@ type Options struct {
 	// GuestMAC is the MAC address of the guest interface, for the static
 	// DHCP lease.
 	GuestMAC net.HardwareAddr
+	// GatewayMAC is the MAC address of the gateway. Nil selects a random one.
+	// A stack that serves a guest restored from a memory state needs the
+	// address of the earlier stack, because the guest still holds it in its
+	// ARP cache.
+	GatewayMAC net.HardwareAddr
 	// Filter decides which destinations the guest may reach. A
 	// *netpolicy.Filter is the production policy.
 	Filter Policy
@@ -459,9 +464,13 @@ func New(opts Options) (*Network, error) {
 		opts.dial = d.DialContext
 	}
 	opts.limits = opts.limits.withDefaults()
-	gatewayMAC, err := RandomMAC()
-	if err != nil {
-		return nil, err
+	gatewayMAC := opts.GatewayMAC
+	if gatewayMAC == nil {
+		mac, err := RandomMAC()
+		if err != nil {
+			return nil, err
+		}
+		gatewayMAC = mac
 	}
 	subnet := netip.PrefixFrom(opts.Link.Gateway, opts.Link.Bits).Masked()
 	pool, err := tap.NewIPPool(subnet.String())

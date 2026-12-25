@@ -221,32 +221,54 @@ func (h DeviceHandler) RevokeEnrollmentToken(ctx context.Context, req *connect.R
 
 // Devices.
 
-// allocatedMemorySQL is the SQL expression of the memory that the active
-// sandboxes of a device reserve. It reads the device as d and the sandbox as s.
-// It matches scheduler.EffectiveMemoryMiB, which saturates at MaxInt64.
-// sum() over bigint values returns numeric, so the sum of several large
-// legacy reservations (the server once admitted them) can exceed MaxInt64 and
-// a plain ::bigint cast would fail with SQLSTATE 22003, breaking every device
-// read and every placement of the organization. LEAST caps the sum at
-// MaxInt64 first, which the scheduler treats as no remaining memory. LEAST
-// ignores NULL, so COALESCE turns the empty sum of a device without
-// reservations into 0 and not into the cap. Keep both
-// allocation queries on this one expression so that they cannot drift.
-const allocatedMemorySQL = `LEAST(COALESCE(sum(s.memory_mib + CASE
+// The SQL expressions below compute what the active sandboxes of a device
+// reserve. They read the device as d and the sandbox as s, and both allocation
+// queries use them, so that the queries cannot drift.
+
+// computeReservedSQL selects the sandboxes that reserve vCPUs and memory: every
+// active one except a PAUSED sandbox whose memory state is saved on the device
+// disk, which has no VM. A resume command in flight reserves them again.
+const computeReservedSQL = `(s.agent_state <> 3 OR NOT s.memory_state_saved OR s.resume_reservation_command_ids <> '{}')`
+
+// effectiveMemorySQL matches scheduler.EffectiveMemoryMiB, which saturates at
+// MaxInt64.
+const effectiveMemorySQL = `(s.memory_mib + CASE
 				WHEN d.host_os = 3 /* HOST_OS_WINDOWS */
 					AND mod(s.memory_mib, 2) = 1 AND s.memory_mib < 9223372036854775807
-				THEN 1 ELSE 0 END), 0), 9223372036854775807::numeric)::bigint`
+				THEN 1 ELSE 0 END)`
 
-// deviceSelect selects a device with its allocation: the resources of its
-// CREATING, RUNNING, PAUSED and DELETING sandboxes by stored agent state.
+// memoryStateGiBSQL is the disk that the saved memory state of a sandbox takes:
+// its effective memory rounded up to whole GiB. Keep it in step with
+// memoryStateGiB of the agent.
+const memoryStateGiBSQL = `CASE WHEN s.agent_state = 3 AND s.memory_state_saved
+				THEN (` + effectiveMemorySQL + ` - 1) / 1024 + 1 ELSE 0 END`
+
+const allocatedVCPUSQL = `COALESCE(sum(s.vcpu_count) FILTER (WHERE ` + computeReservedSQL + `), 0)::bigint`
+
+// allocatedMemorySQL sums the effective memory. sum() over bigint values
+// returns numeric, so the sum of several large legacy reservations (the server
+// once admitted them) can exceed MaxInt64 and a plain ::bigint cast would fail
+// with SQLSTATE 22003, breaking every device read and every placement of the
+// organization. LEAST caps the sum at MaxInt64 first, which the scheduler
+// treats as no remaining memory. LEAST ignores NULL, so COALESCE turns the empty
+// sum of a device without reservations into 0 and not into the cap.
+const allocatedMemorySQL = `LEAST(COALESCE(sum(` + effectiveMemorySQL + `) FILTER (WHERE ` + computeReservedSQL + `), 0), 9223372036854775807::numeric)::bigint`
+
+// allocatedDiskSQL sums the sandbox disks and the saved memory states, with the
+// cap of allocatedMemorySQL.
+const allocatedDiskSQL = `LEAST(COALESCE(sum(s.disk_gib::numeric + ` + memoryStateGiBSQL + `), 0), 9223372036854775807::numeric)::bigint`
+
+// deviceSelect selects a device with its allocation: the resources that its
+// CREATING, RUNNING, PAUSED and DELETING sandboxes reserve, by stored agent
+// state.
 const deviceSelect = `SELECT d.device_id::text, d.organization_id::text, d.name, d.state, d.host_os, d.arch, d.agent_version,
 	d.update_state, d.capabilities, d.limit_vcpu_count, d.limit_memory_mib, d.limit_disk_gib, d.vcpu_overcommit_percent, d.limits_revision,
 	d.create_time, d.last_seen_time, d.pending_idle_since,
 	COALESCE(a.vcpu, 0), COALESCE(a.memory, 0), COALESCE(a.disk, 0), COALESCE(a.macos, 0)
 	FROM devices d LEFT JOIN LATERAL (
-		SELECT sum(s.vcpu_count)::bigint AS vcpu,
+		SELECT ` + allocatedVCPUSQL + ` AS vcpu,
 			` + allocatedMemorySQL + ` AS memory,
-			sum(s.disk_gib)::bigint AS disk,
+			` + allocatedDiskSQL + ` AS disk,
 			count(*) FILTER (WHERE s.guest_os = 2)::int AS macos
 		FROM sandboxes s WHERE s.device_id = d.device_id AND s.agent_state IN (1, 2, 3, 4)
 	) a ON true`
