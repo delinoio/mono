@@ -28,9 +28,10 @@
 #   whose parent is the deployed revision and whose message is the message of
 #   the version commit on `main`;
 # - the version files of that commit (`package.json` with the planned name and
-#   version) and its list of changed paths match the commit on `main`. When
-#   `main` moved during the deployment, `deploy-release.sh` pushed a
-#   cherry-picked copy of the tagged commit, so the commit IDs can differ;
+#   version) and its list of changed paths (except `pnpm-lock.yaml`) match the
+#   commit on `main`. When `main` moved during the deployment,
+#   `deploy-release.sh` pushed a cherry-picked copy of the tagged commit, so
+#   the commit IDs can differ;
 # - no run of the deploy workflow started after this run (a superseding
 #   deployment), checked by `check-pending-changesets.sh` with `RUNS_ONLY`.
 #
@@ -168,6 +169,10 @@ done <<< "$consumed_changesets"
 changed_files() {
   git diff-tree -r --no-renames --no-commit-id --name-only "$1" "$2" | sort
 }
+# The given paths without the root lockfile.
+without_lockfile() {
+  grep -vxF pnpm-lock.yaml <<< "$1" || true
+}
 # Succeeds when a changed `package.json` of the commit has the name and
 # version of the release. The arguments are the commit, the changed files and
 # the release name and version.
@@ -212,8 +217,10 @@ if [[ -n "$tagged_commit" ]]; then
   # meanwhile, and it can change the same path with another status: a changelog
   # that `main` added (empty) during the deployment is added by the tagged
   # commit but only modified by the copy on `main`. Both commits must change
-  # the same paths; the statuses are not compared.
-  if [[ "$tagged_files" != "$main_files" ]]; then
+  # the same paths; the statuses are not compared. The lockfile is left out:
+  # `deploy-release.sh` generates it again for the manifests of `main`, so only
+  # one of the commits may change it.
+  if [[ "$(without_lockfile "$tagged_files")" != "$(without_lockfile "$main_files")" ]]; then
     not_proven "the version commit $main_commit on main and the tagged commit $tagged_commit change different files."
   fi
   for line in "${release_lines[@]}"; do
