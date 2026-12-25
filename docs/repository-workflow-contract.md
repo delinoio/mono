@@ -368,6 +368,15 @@ Provision the shared release environment and release bot before the first binary
 5. Create a Developer ID Application certificate for the Apple Developer team, export it with its private key as a password-protected `.p12` file, and store it base64-encoded with its password. Create an App Store Connect API key with the Developer role for `notarytool`, and store its `.p8` content, key ID and issuer ID.
 6. Install the `delino-release-bot` GitHub App on this repository with `contents: write`, add it as an `always` bypass actor to every `main` ruleset that requires a pull request or a status check, and check that no tag ruleset blocks the `<package>@<version>` tags or the GitHub Releases that `publish-binaries` creates with `GITHUB_TOKEN`.
 
+### DeliDev releases
+
+Recorded decision: [DeliDev](apps-delidev-foundation.md#release-and-distribution) releases will run in `deploy.yml`, for the same reason as the other [binary releases](#binary-releases). They are not implemented. `@apps/delidev` stays in the `ignore` list of Changesets until they are.
+
+- The builds of the app run before the `release` job. A failed build stops the version commit and the tags of every package in the run.
+- The desktop files go to a GitHub Release of the version tag. The TestFlight and Google Play uploads also start after the `release` job.
+- The `releases` environment holds the credentials.
+- The app has its own update manifest and signing key. It does not use the manifest format or the key of the OwnSand device agent.
+
 ### VPS
 
 Every server runs as a container on one shared VPS (Ubuntu 24.04 LTS, `linux/amd64`). The deployment does not depend on a hosting provider: it needs only SSH access to the VPS, a public IPv4 address and an inbound firewall. The VPS also runs the Caddy reverse proxy container, which listens on TCP ports 80 and 443 and UDP port 443, terminates TLS with automatic Let's Encrypt certificates for every route host name and forwards plain HTTP/1.1 (or HTTP/2 without TLS for the `h2c` upstream protocol) to the server containers on the `delino` Docker network. The only other host ports are the UDP ports in `deploy.udpPorts`, which the server container publishes itself: UDP 3478 of `ownsand-api` for STUN. A server that needs another public TCP port needs a change to this contract and to `scripts/ci/vps-deploy.sh` before its first deployment.

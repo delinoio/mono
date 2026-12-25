@@ -56,7 +56,7 @@ The Chromium Embedded Framework (CEF) has no Android or iOS port, so mobile targ
 - Product analytics and error reports are planned for the whole app. The app asks for each one separately at its first start and sends only what the user selects. The [app foundation contract](apps-delidev-foundation.md#product-analytics-and-error-reports) owns the rules.
 - Deviation from repository defaults: the frontend uses Rsbuild instead of Rspress because it is an application. It is not a static site and does not deploy to Cloudflare Pages; it ships inside the native bundles.
 - Changesets ignores `@apps/delidev` until `changeset version` can update the Cargo and Tauri versions together with the npm manifest; see the [deployment workflow](repository-workflow-contract.md#release-selection-with-changesets).
-- Open decisions: release signing, notarization, store distribution, auto-update, the Android and iOS native project generation (`gen/android`, `gen/apple`) and the content security policy. Record each decision in the foundation contract before the implementation that depends on it.
+- The first release covers iOS, Android and every desktop platform. The [app foundation contract](apps-delidev-foundation.md#release-and-distribution) records the decisions for the channels, signing, notarization, automatic updates, the committed mobile projects and the DevTools policy, and lists the decisions that are still open. The [security rules](apps-delidev-foundation.md#security) state when the content security policy is necessary. Record each open decision there before the implementation that depends on it.
 
 ### Service connections
 

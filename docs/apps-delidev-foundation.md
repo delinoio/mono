@@ -20,6 +20,7 @@ This contract owns the `delidev-frontend` and `delidev-shell` components of [`de
   - `icons/`: app icons for every bundle format, generated with `pnpm --filter @apps/delidev tauri icon public/icon.svg -o src-tauri/icons`. `icons/android/` and `icons/ios/` hold the launcher and App Store artwork that the wrapper applies to the generated mobile projects. `icons/ios/AppIcon-512@2x.png` is the 1024x1024 iOS marketing icon and has no alpha channel.
   - `src/`: app shell source and unit tests.
 - `apps/delidev/src-tauri/gen/schemas/`: ignored output that `tauri-build` writes on every build.
+- `apps/delidev/src-tauri/gen/android/` and `apps/delidev/src-tauri/gen/apple/` (planned): the committed Android and iOS host projects. See [Mobile projects](#mobile-projects).
 
 ## Runtime and Language
 
@@ -73,10 +74,10 @@ The scaffold stores no app data other than the selected language tag in the webv
 
 ## Security
 
-- The content security policy is not set (`app.security.csp` is `null`) in the scaffold. Define and validate a policy against the CEF IPC transport before the app loads remote content or user content.
+- The content security policy is not set (`app.security.csp` is `null`) in the scaffold. Before the first release, and before the app loads remote content or user content, define a policy that allows only the origins that the app needs, and validate it against the CEF IPC transport and the system webviews.
 - CEF sandboxing uses the runtime default `SandboxPolicy::Auto`. macOS always sandboxes. Linux sandboxes with unprivileged user namespaces or the setuid `chrome-sandbox` helper that Debian and RPM packages install; AppImages depend on user namespaces. Windows currently runs unsandboxed with every policy.
 - On a Linux host that allows neither (for example a container without user namespaces, or Ubuntu 23.10 and later where AppArmor restricts unprivileged user namespaces for unbundled binaries), Chromium stops at startup with `No usable sandbox!`. `SandboxPolicy::Auto` turns the sandbox off only for an AppImage on such a system. For local diagnosis only, a debug build accepts `--no-sandbox` on its command line; do not ship a build that turns the sandbox off.
-- DevTools open with F12 or Ctrl+Shift+I. Release builds include DevTools because the crate enables the `devtools` feature of `tauri-runtime-cef`; decide the release DevTools policy before the first release.
+- DevTools open with F12 or Ctrl+Shift+I. Release builds include DevTools because the crate enables the `devtools` feature of `tauri-runtime-cef`. Recorded decision: release builds keep DevTools available to users.
 - Do not commit signing certificates, provisioning profiles, keystores or store credentials.
 
 ## Logging
@@ -136,6 +137,68 @@ The CEF notice hook reads the CEF version from `Cargo.lock` with LF or CRLF line
 
 CI runs the Rust checks in the `rust-fmt`, `rust-clippy` and `rust-test` jobs of the [workflow contract](repository-workflow-contract.md#validation) on Ubuntu, and clippy and the tests on the macOS and Windows desktop targets in the `rust-platforms` job. CI type-checks and builds the frontend in the `workspace-packages` job of the [workflow contract](repository-workflow-contract.md#validation). CI does not run `tauri build`, mobile init or builds, or the app; the wrapper tests cover the icon step with a fake CLI. The project has no e2e suite yet. The Android and iOS host projects are not generated in the repository yet.
 
+## Release and Distribution
+
+This section records the decisions for the first release. Nothing in it is implemented yet. The [deployment workflow](repository-workflow-contract.md#delidev-releases) owns the shared release steps.
+
+### Channels
+
+| Target                                             | Channel                                  | Signing                                                                       |
+| -------------------------------------------------- | ---------------------------------------- | ----------------------------------------------------------------------------- |
+| iOS                                                | TestFlight internal testing              | Apple Distribution certificate and an App Store Connect provisioning profile. |
+| Android                                            | Google Play internal testing track       | Play App Signing. The workflow signs the app bundle with the upload key only. |
+| macOS on Apple Silicon and Intel, one app for each | GitHub Release `@apps/delidev@<version>` | Developer ID Application certificate and notarization.                        |
+| Windows x64                                        | The same GitHub Release                  | No code signature in the first releases.                                      |
+| Linux x64                                          | The same GitHub Release                  | No package signature.                                                         |
+
+- The first release covers every target in the table. App Store and Google Play production releases, Windows ARM64 and Linux ARM64 are not part of it.
+- The GitHub Release is a normal release, not a pre-release or a draft. Publish it with `--latest=false`, like the other [binary releases](repository-workflow-contract.md#binary-releases).
+- Windows installers without a code signature cause a Microsoft Defender SmartScreen warning. The download instructions must tell users about it. Record the signing method here before the first signed Windows release.
+- The app uses a personal Google Play developer account, not an organization account. A personal account that was created after November 13, 2023 must run a closed test with at least 12 testers for 14 days in a row before a production release. Internal testing does not have this condition. See the [Google Play testing requirements](https://support.google.com/googleplay/android-developer/answer/14151465).
+
+### Versions and workflow
+
+- A changeset for `@apps/delidev` selects the app, and `.github/workflows/deploy.yml` builds and releases it together with the other packages. DeliDev has no separate release workflow.
+- One version applies to every target. Before `@apps/delidev` leaves the `ignore` list of Changesets, the version step must update `apps/delidev/package.json`, `apps/delidev/src-tauri/Cargo.toml`, the root `Cargo.lock` and `apps/delidev/src-tauri/tauri.conf.json` together.
+- Tauri derives the iOS bundle version and the Android version code from the version in `tauri.conf.json`. Do not set them separately.
+- When a DeliDev build fails, the run creates no version commit and no tag for any package. Servers and static sites that the run already deployed stay deployed.
+- Store uploads and the GitHub Release start after the version commit and the tags exist. Each store upload can be retried separately. A retry must succeed when the store already has the build of that version.
+
+### Mobile projects
+
+- Commit the generated Android and iOS host projects, `src-tauri/gen/android/` and `src-tauri/gen/apple/`, so that signing settings and native changes are reviewed. `src-tauri/gen/schemas/` stays ignored.
+- CI must build both mobile targets without store credentials before the first store upload.
+
+### Automatic updates
+
+- The first desktop release includes automatic updates through the Tauri updater plugin, pinned to an exact Tauri 3 alpha version. Mobile apps receive updates only from the stores.
+- The updater reads a static manifest from the releases R2 bucket, at `https://releases.delino.io/delidev/manifest.json`. The manifest lists macOS on Apple Silicon and Intel, Windows x64 and Linux x64. Its download URLs point to the assets of the GitHub Release. Upload the manifest only after every asset that it lists is available.
+- DeliDev has its own update signing key. Do not use the release key of the OwnSand device agent. The app contains the public key. The updater always verifies the signature, also for Windows installers without a code signature.
+- Keep one offline backup of the private update key. Without the key, installed apps cannot receive another update.
+- The [updater documentation](https://v3.tauri.app/plugin/updater/) lists only AppImage as the Linux update format. Users of a Debian or RPM package install a new version by hand unless a test shows that the pinned plugin updates these packages.
+- Before the first release, test an update from one version to the next with the CEF runtime on every desktop target.
+
+### Credentials
+
+The `releases` GitHub environment holds every release credential of the app. Do not create another environment.
+
+- macOS uses the Developer ID certificate and the notarization key that the environment already has.
+- The TestFlight upload uses an App Store Connect API key with the Developer role. The existing notarization key has this role.
+- New credentials: the Apple Distribution certificate with its password, the provisioning profile, the Android upload keystore with its passwords, the Google Play service account key and the update signing key with its password. Add their secret names to the [environment secrets](repository-workflow-contract.md#deployment-environments) in the change that uses them.
+
+### Setup before the first release
+
+1. Register `io.delino.delidev` in App Store Connect and in the Google Play Console.
+2. Create the Apple Distribution certificate and the App Store Connect provisioning profile.
+3. Create the Android upload key and the update signing key, and store the offline backups.
+4. Create the Google Play service account and give it access to the app.
+5. Upload the first Android app bundle in the Google Play Console by hand. The [Tauri Google Play guide](https://v3.tauri.app/distribute/google-play/) requires this for the first upload. The workflow uploads later versions.
+
+### Open decisions
+
+- The Windows installer formats (MSI, NSIS or both) and the Linux package formats of the release. The Linux formats must include AppImage for automatic updates.
+- The Windows code signing method.
+
 ## Dependencies and Integrations
 
 - npm: `@tauri-apps/api`, `react` and `react-dom`; development: `delino-i18n` (bundled frontend runtime and translation check), `@tauri-apps/cli`, `@rsbuild/core`, `@rsbuild/plugin-react`, `@types/*` and `typescript`, pinned in `apps/delidev/package.json`.
@@ -147,7 +210,7 @@ CI runs the Rust checks in the `rust-fmt`, `rust-clippy` and `rust-test` jobs of
 
 - Update the [service connections contract](apps-delidev-services-contract.md) when the runtime, a command or the content security policy that the feature uses changes.
 - Update [project-delidev.md](project-delidev.md) when paths, component IDs, the runtime per target or the bundle identifier change.
-- Update [repository-workflow-contract.md](repository-workflow-contract.md) when the Rust checks, Linux packages or CI selection for this app change.
+- Update [repository-workflow-contract.md](repository-workflow-contract.md) when the Rust checks, Linux packages, CI selection or release steps for this app change.
 - Update [repository-environment-contract.md](repository-environment-contract.md) when the development server port or host binding changes.
 - Update the root `AGENTS.md` only under the [instruction-update policy](README.md#instruction-update-policy).
 
