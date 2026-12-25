@@ -11,10 +11,14 @@ import { TokenRefreshError } from "./auth.tsx";
 
 export type TokenSource = () => Promise<string | undefined>;
 
-/** The Connect transport to the API with the access token of the user. */
+/**
+ * The Connect transport to the API with the access token of the user. It
+ * reports an ended session, also when the server rejects the token.
+ */
 export function createApiTransport(
   origin: string,
   getAccessToken: TokenSource,
+  onSessionEnd: () => void,
 ): Transport {
   const auth: Interceptor = (next) => async (req) => {
     let token: string | undefined;
@@ -32,10 +36,18 @@ export function createApiTransport(
       );
     }
     if (token === undefined) {
+      onSessionEnd();
       throw new ConnectError("not signed in", Code.Unauthenticated);
     }
     req.header.set("Authorization", `Bearer ${token}`);
-    return next(req);
+    try {
+      return await next(req);
+    } catch (error) {
+      if (ConnectError.from(error).code === Code.Unauthenticated) {
+        onSessionEnd();
+      }
+      throw error;
+    }
   };
   return createConnectTransport({ baseUrl: origin, interceptors: [auth] });
 }

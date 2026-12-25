@@ -92,6 +92,21 @@ test("the state never shows an old or revoked report as serving", () => {
   );
 });
 
+test("an open page marks a lease that expires as expired", async () => {
+  const expiresUnix = BigInt(Math.floor(Date.now() / 1000) + 2);
+  const current = installation({ status: { ...serving, expiresUnix } });
+  open({
+    listInstallations: () => ({ installations: [current] }),
+    getInstallation: () => ({ installation: current }),
+  });
+  await screen.findByText("Serving");
+  click("Details edge-seoul");
+  const details = screen.getByRole("dialog");
+  await within(details).findByText("Lease expired");
+  expect(screen.getAllByText("Lease expired")).toHaveLength(2);
+  expect(screen.queryByText("Serving")).toBeNull();
+});
+
 test("registration shows the credentials once and reloads the list", async () => {
   let installations: Installation[] = [];
   const names: string[] = [];

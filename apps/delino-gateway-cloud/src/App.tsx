@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 import { setHost, SignInTopBar, Workspace } from "@apps/delino-gateway/embed";
-import type { Transport } from "@connectrpc/connect";
+import { Code, ConnectError, type Transport } from "@connectrpc/connect";
 import { TransportProvider } from "@connectrpc/connect-query";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { useSignInOnEntry } from "delino-auth";
 import { type ReactNode, useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import { HOSTED_ACTIONS } from "./actions.ts";
-import { createApiTransport, createQueryClient } from "./api.ts";
+import { createApiTransport, createQueryClient, errorMessage } from "./api.ts";
 import {
   AuthContextProvider,
   CALLBACK_PATH,
@@ -39,9 +39,13 @@ export function Console({ config }: { config: ConsoleConfig }) {
   // Keep the token source stable while the auth state changes identity.
   const [current] = useState(() => ({ auth }));
   current.auth = auth;
+  // The notice of the sign-in screen after a session ended, or undefined.
+  const [ended, setEnded] = useState<string>();
   const [services] = useState(() => {
     const token = () => current.auth.getAccessToken();
-    const transport = createApiTransport(config.apiOrigin, token);
+    const transport = createApiTransport(config.apiOrigin, token, () =>
+      setEnded(errorMessage(new ConnectError("", Code.Unauthenticated))),
+    );
     const queryClient = createQueryClient();
     setHost({
       origin: config.apiOrigin,
@@ -56,7 +60,7 @@ export function Console({ config }: { config: ConsoleConfig }) {
   });
   return (
     <Providers {...services}>
-      <Routes config={config} />
+      <Routes config={config} ended={ended} onEnd={setEnded} />
     </Providers>
   );
 }
@@ -98,13 +102,20 @@ function usePageHidden(): boolean {
   return hidden;
 }
 
-function Routes({ config }: { config: ConsoleConfig }) {
+function Routes({
+  config,
+  ended,
+  onEnd,
+}: {
+  config: ConsoleConfig;
+  ended: string | undefined;
+  onEnd: (notice: string) => void;
+}) {
   const auth = useAuth();
   const hidden = usePageHidden();
   const [callback, setCallback] = useState(
     () => window.location.pathname === CALLBACK_PATH,
   );
-  const [ended, setEnded] = useState<string>();
   const [signingOut, setSigningOut] = useState(false);
   const signingIn = useSignInOnEntry(
     auth,
@@ -114,7 +125,7 @@ function Routes({ config }: { config: ConsoleConfig }) {
   async function signOut() {
     setSigningOut(true);
     // Show the retry screen if this fails. The SDK clears the local session first.
-    setEnded("");
+    onEnd("");
     await auth.signOut();
     // The browser leaves the page after a successful shared sign-out.
     setSigningOut(false);
@@ -139,7 +150,7 @@ function Routes({ config }: { config: ConsoleConfig }) {
     return (
       <Workspace
         session={SESSION}
-        onReset={(notice) => setEnded(notice ?? "")}
+        onReset={(notice) => onEnd(notice ?? "")}
         onSignOut={() => void signOut()}
       />
     );

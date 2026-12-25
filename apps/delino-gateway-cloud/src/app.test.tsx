@@ -217,6 +217,37 @@ test("an ended session returns to sign-in, a refresh outage does not", async () 
   expect(requests).toEqual([]);
 });
 
+test.each(["token", "server"])(
+  "an ended session on Installations opens sign-in (%s)",
+  async (source) => {
+    let ended = false;
+    const api = rs.mocked(globalThis.fetch).getMockImplementation()!;
+    rs.mocked(globalThis.fetch).mockImplementation(async (url, init) => {
+      if (!String(url).includes("CloudService")) return api(url, init);
+      return ended
+        ? Response.json({ code: "unauthenticated" }, { status: 401 })
+        : Response.json({});
+    });
+    open("/#!/installations");
+    await screen.findByText("No installations yet");
+    if (source === "token") {
+      token = async () => {
+        throw new Error("invalid_grant");
+      };
+    }
+    ended = true;
+    fireEvent.click(
+      screen.getByRole("button", { name: "Register installation" }),
+    );
+    fireEvent.change(screen.getByLabelText("Name"), {
+      target: { value: "edge" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Register" }));
+    await screen.findByRole("button", { name: "Sign in with Delino" });
+    expect(screen.getByRole("alert").textContent).toContain("session ended");
+  },
+);
+
 test("a failed shared sign-out stays visible and offers a retry", async () => {
   failSignOut = true;
   open();

@@ -82,6 +82,23 @@ export function installationState(
   return { label: "Serving", tone: BadgeTone.Success };
 }
 
+/** Renders the caller again when the lease of a shown installation expires. */
+function useLeaseExpiry(installations: readonly Installation[]) {
+  const [now, setNow] = useState(Date.now);
+  const next = Math.min(
+    ...installations
+      .map(({ status }) => Number(status?.expiresUnix ?? 0n) * 1000)
+      .filter((expiry) => expiry > now),
+  );
+  useEffect(() => {
+    if (next === Infinity) return;
+    // Longer delays overflow the browser timer. A lease lasts five minutes.
+    const delay = Math.min(Math.max(next - Date.now(), 0), 2 ** 31 - 1);
+    const timer = window.setTimeout(() => setNow(Date.now()), delay);
+    return () => window.clearTimeout(timer);
+  }, [next, now]);
+}
+
 export function InstallationsPage({
   apiOrigin,
   refreshed,
@@ -103,6 +120,7 @@ export function InstallationsPage({
   useEffect(() => reload(), [refreshed]);
 
   const installations = data?.installations ?? [];
+  useLeaseExpiry(installations);
   return (
     <>
       <div className="page-header">
@@ -596,6 +614,7 @@ function Details({ installation }: { installation: Installation }) {
       },
     );
   const latest = data?.pages[0];
+  useLeaseExpiry(latest?.installation ? [latest.installation] : []);
   const status = latest?.installation?.status;
   const usage = data?.pages.flatMap((page) => page.usage) ?? [];
   const facts: [string, string][] = latest?.installation
