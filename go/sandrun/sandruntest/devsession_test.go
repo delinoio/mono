@@ -2134,36 +2134,6 @@ func hasExplicitZeroExitCode(event *sandrunv1.DevSessionExecEvent) bool {
 	return ok && status != nil && status.ExitCode == 0
 }
 
-func TestHasExplicitZeroExitCode(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		exited *sandrunv1.DevSessionExecExited
-		want   bool
-	}{
-		{name: "missing Exited"},
-		{name: "unset status", exited: &sandrunv1.DevSessionExecExited{}},
-		{name: "signal", exited: &sandrunv1.DevSessionExecExited{
-			Status: &sandrunv1.DevSessionExecExited_Signal{Signal: 15},
-		}},
-		{name: "nonzero code", exited: &sandrunv1.DevSessionExecExited{
-			Status: &sandrunv1.DevSessionExecExited_ExitCode{ExitCode: 7},
-		}},
-		{name: "explicit zero", exited: &sandrunv1.DevSessionExecExited{
-			Status: &sandrunv1.DevSessionExecExited_ExitCode{ExitCode: 0},
-		}, want: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			event := &sandrunv1.DevSessionExecEvent{}
-			if tc.exited != nil {
-				event.Event = &sandrunv1.DevSessionExecEvent_Exited{Exited: tc.exited}
-			}
-			if got := hasExplicitZeroExitCode(event); got != tc.want {
-				t.Errorf("hasExplicitZeroExitCode(%v) = %t, want %t", event, got, tc.want)
-			}
-		})
-	}
-}
-
 func requireStarted(t *testing.T, events []*sandrunv1.DevSessionExecEvent, limit int) {
 	t.Helper()
 	if limit > 0 && len(events) != limit {

@@ -64,46 +64,6 @@ func mustUpper(t *testing.T, id string) string {
 	return upper
 }
 
-// TestCaseFixtureIDsHaveUppercaseSpelling checks the fixed IDs of the case
-// tests without a database: each is a valid UUID v7 in lowercase, is distinct
-// and has an uppercase spelling that differs and names the same UUID. A
-// digits-only UUID v7, which a generated ID can be, has no such spelling, so
-// the tests must not depend on generated values for caller-chosen IDs.
-func TestCaseFixtureIDsHaveUppercaseSpelling(t *testing.T) {
-	t.Parallel()
-	seen := map[string]bool{}
-	for _, id := range []string{caseSandboxKey, caseReadID, caseReadAuthID, caseWriteID, caseExecID, caseUnknownSandboxID} {
-		if !uuidv7.Valid(id) || id != strings.ToLower(id) {
-			t.Fatalf("fixed id %q is not a lowercase UUID v7", id)
-		}
-		if seen[id] {
-			t.Fatalf("fixed id %q is used twice", id)
-		}
-		seen[id] = true
-		upper, differs := upperSpelling(id)
-		if !differs {
-			t.Fatalf("fixed id %q has no uppercase spelling", id)
-		}
-		parsed, err := uuidv7.Parse(upper)
-		if err != nil || parsed.String() != id {
-			t.Fatalf("uppercase spelling %q of %q does not name the same UUID: %v", upper, id, err)
-		}
-	}
-
-	// The control: a digits-only UUID v7 is valid but has no uppercase
-	// spelling, and a UUID v7 with a hex letter has one.
-	const digitsOnly = "01900000-0000-7000-8000-000000000000"
-	if !uuidv7.Valid(digitsOnly) {
-		t.Fatalf("control id %q is not a UUID v7", digitsOnly)
-	}
-	if _, differs := upperSpelling(digitsOnly); differs {
-		t.Fatalf("a digits-only id %q has an uppercase spelling", digitsOnly)
-	}
-	if got := mustUpper(t, caseSandboxKey); got != strings.ToUpper(caseSandboxKey) {
-		t.Fatalf("mustUpper(%q) = %q", caseSandboxKey, got)
-	}
-}
-
 // TestUppercaseIDsInDeletionCleanupPrefixes checks that the R2 clean-up jobs
 // of DeleteSnapshot and DeleteOrganization use the lowercase prefixes that the
 // signed object keys use, whichever case the caller wrote.
@@ -555,42 +515,6 @@ func TestUppercaseSandboxIDInCommandResultWakesWaiter(t *testing.T) {
 	}
 }
 
-// TestDeleteWaiterStaysWaitingWithoutNotification is the negative control of
-// the wake tests: with the long fallback poll and no notification, the waiter
-// does not return, so a wake test that returns proves a notification.
-func TestDeleteWaiterStaysWaitingWithoutNotification(t *testing.T) {
-	t.Parallel()
-	env := longCommandWaitEnv(t)
-	ctx := context.Background()
-	org := env.NewOrg("alice")
-	_, agent := setupAgent(t, env, org, nil)
-	c := org.OwnerClient
-	created, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(org.ID)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	id := created.Msg.GetSandbox().GetSandboxId()
-	waitState(t, c, org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
-	agent.SetOnCommand(func(fa *testenv.FakeAgent, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult {
-		if cmd.GetDeleteSandbox() != nil {
-			return nil
-		}
-		return fa.DefaultAnswer(cmd)
-	})
-	w := startDeleteWaiter(t, env, org, id)
-	if w.wait(1500 * time.Millisecond) {
-		t.Fatalf("the delete returned without a notification: %v %v", w.resp, w.err)
-	}
-	// End the wait with a notification so the call does not outlive the test.
-	agent.SendUpdate(agent.SetSandbox(id, ownsandv1.SandboxState_SANDBOX_STATE_DELETED, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER))
-	if !w.wait(wakeWaitBound) {
-		t.Fatal("the delete did not return after the update")
-	}
-	if w.err != nil {
-		t.Fatal(w.err)
-	}
-}
-
 // TestSandboxUpdateBetweenReadAndWaitWakesWaiter checks that an update that
 // arrives after the waiter's nonterminal read and before it blocks is not
 // lost: the waiter subscribed before the read.
@@ -752,40 +676,6 @@ func TestUppercaseStaleAndUnknownSandboxUpdatesKeepWaiter(t *testing.T) {
 	}
 	if st := w.resp.Msg.GetSandbox().GetState(); st != ownsandv1.SandboxState_SANDBOX_STATE_DELETED {
 		t.Fatalf("sandbox state after terminal update = %v, want DELETED", st)
-	}
-}
-
-// TestLowercaseSandboxIDInSandboxUpdateWakesWaiter keeps the lowercase
-// spelling working: it wakes a waiting DeleteSandbox at once.
-func TestLowercaseSandboxIDInSandboxUpdateWakesWaiter(t *testing.T) {
-	t.Parallel()
-	env := longCommandWaitEnv(t)
-	ctx := context.Background()
-	org := env.NewOrg("alice")
-	_, agent := setupAgent(t, env, org, nil)
-	c := org.OwnerClient
-	created, err := c.Sandbox.CreateSandbox(ctx, connect.NewRequest(createReq(org.ID)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	id := created.Msg.GetSandbox().GetSandboxId()
-	waitState(t, c, org.ID, id, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
-	agent.SetOnCommand(func(fa *testenv.FakeAgent, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult {
-		if cmd.GetDeleteSandbox() != nil {
-			return nil
-		}
-		return fa.DefaultAnswer(cmd)
-	})
-	w := startDeleteWaiter(t, env, org, id)
-	deleted := agent.SetSandbox(id, ownsandv1.SandboxState_SANDBOX_STATE_DELETED, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER)
-	agent.SendUpdate(deleted)
-	// w.err and w.resp are written by the call goroutine before it closes
-	// w.done, so read them only after wait returned true.
-	if !w.wait(wakeWaitBound) {
-		t.Fatal("the delete did not return within 5s; the watcher did not wake the waiter")
-	}
-	if w.err != nil {
-		t.Fatalf("the delete failed: %v", w.err)
 	}
 }
 

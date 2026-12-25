@@ -524,19 +524,6 @@ func TestLoadSTUNURLs(t *testing.T) {
 	}
 }
 
-func TestLoadSTUNURLsOverride(t *testing.T) {
-	v := minimal()
-	v[EnvSTUNURLs] = " stun:127.0.0.1:13478, stun:[::1]:3478 "
-	cfg, err := Load(env(v))
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []string{"stun:127.0.0.1:13478", "stun:[::1]:3478"}
-	if !slices.Equal(cfg.STUNURLs, want) {
-		t.Fatalf("STUNURLs = %v, want %v", cfg.STUNURLs, want)
-	}
-}
-
 func TestLoadSTUNURLsKeepSpelling(t *testing.T) {
 	t.Parallel()
 

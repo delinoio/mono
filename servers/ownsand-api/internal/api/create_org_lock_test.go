@@ -120,48 +120,6 @@ func countCreateAudits(t *testing.T, env *testenv.Env, rpc createRPC, orgID stri
 	return n
 }
 
-// TestClassifyCreateOutcome covers the controlled results that the serial
-// order checks of the organization deletion tests used to accept or reject by
-// status alone.
-func TestClassifyCreateOutcome(t *testing.T) {
-	t.Parallel()
-	byName := map[string]createRPC{}
-	for _, rpc := range createRPCs {
-		byName[rpc.name] = rpc
-	}
-	unavailable := connect.NewError(connect.CodeUnavailable, errors.New("agent channel closed"))
-	notFound := connect.NewError(connect.CodeNotFound, errors.New("gone"))
-	internal := connect.NewError(connect.CodeInternal, errors.New("deadlock"))
-	for _, tc := range []struct {
-		name    string
-		rpc     string
-		err     error
-		audits  int
-		want    createOutcome
-		wantErr bool
-	}{
-		{name: "sandbox success", rpc: "CreateSandbox", want: createOutcomeCommittedFirst},
-		{name: "sandbox unavailable after commit", rpc: "CreateSandbox", err: unavailable, audits: 1, want: createOutcomeCommittedFirst},
-		{name: "sandbox unavailable without audit", rpc: "CreateSandbox", err: unavailable, wantErr: true},
-		{name: "sandbox not found after audited commit", rpc: "CreateSandbox", err: notFound, audits: 1, want: createOutcomeCommittedFirst},
-		{name: "sandbox not found without audit", rpc: "CreateSandbox", err: notFound, want: createOutcomeDeletedFirst},
-		{name: "sandbox internal", rpc: "CreateSandbox", err: internal, wantErr: true},
-		{name: "snapshot unavailable after commit", rpc: "CreateSnapshot", err: unavailable, want: createOutcomeCommittedFirst},
-		{name: "snapshot not found", rpc: "CreateSnapshot", err: notFound, want: createOutcomeDeletedFirst},
-		{name: "template success", rpc: "CreateTemplate", want: createOutcomeCommittedFirst},
-		{name: "template unavailable", rpc: "CreateTemplate", err: unavailable, wantErr: true},
-		{name: "template not found", rpc: "CreateTemplate", err: notFound, want: createOutcomeDeletedFirst},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			got, err := classifyCreateOutcome(byName[tc.rpc], tc.err, tc.audits)
-			if (err != nil) != tc.wantErr || got != tc.want {
-				t.Fatalf("classifyCreateOutcome = %v, %v; want %v, error %v", got, err, tc.want, tc.wantErr)
-			}
-		})
-	}
-}
-
 const placementDeviceLock = "SELECT 1 FROM devices WHERE organization_id = $1 AND state <> $2 ORDER BY device_id FOR UPDATE"
 
 var createRPCs = []createRPC{

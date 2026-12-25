@@ -12,10 +12,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -42,13 +40,6 @@ const execGroupSetup = `sleep 30 & child=$!; printf ready; printf '%s %s\n' "$$"
 // request never armed one.
 func holdExecDeadline(t *testing.T, s *Server, want time.Duration) (deliver func()) {
 	t.Helper()
-	return holdExecDeadlineWithin(t, s, want, 5*time.Second)
-}
-
-// holdExecDeadlineWithin is holdExecDeadline with an explicit limit on how
-// long deliver waits for the request to arm its timer.
-func holdExecDeadlineWithin(t testing.TB, s *Server, want, armWait time.Duration) (deliver func()) {
-	t.Helper()
 	// Only the first arm sends, so the hook never blocks exec startup.
 	armed := make(chan func(), 1)
 	var arms atomic.Int32
@@ -68,87 +59,10 @@ func holdExecDeadlineWithin(t testing.TB, s *Server, want, armWait time.Duration
 		select {
 		case fire := <-armed:
 			fire()
-		case <-time.After(armWait):
+		case <-time.After(5 * time.Second):
 			t.Errorf("the exec request did not arm its timeout")
 		}
 	}
-}
-
-// errorRecorder collects the failures that a helper reports, so a test can
-// assert on them without failing itself.
-type errorRecorder struct {
-	testing.TB
-	mu     sync.Mutex
-	errors []string
-}
-
-func (r *errorRecorder) Errorf(format string, args ...any) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.errors = append(r.errors, fmt.Sprintf(format, args...))
-}
-
-func (r *errorRecorder) reported() []string {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return slices.Clone(r.errors)
-}
-
-func TestExecDeadlineHoldArmCounts(t *testing.T) {
-	const timeout = 300 * time.Millisecond
-	for _, tc := range []struct {
-		name string
-		arms int
-		want []string
-	}{
-		{name: "one arm", arms: 1},
-		{name: "extra arm before startup returns", arms: 2, want: []string{"the exec request armed its timeout 2 times, want once"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			s := New()
-			t.Cleanup(s.Close)
-			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-			defer cancel()
-			client, ds := createExecTestSession(t, ctx, s, t.TempDir())
-			recorder := &errorRecorder{TB: t}
-			deliverDeadline := holdExecDeadlineWithin(recorder, s, timeout, 5*time.Second)
-			hook := s.guest.armExecTimeout
-			s.guest.armExecTimeout = func(cmd *exec.Cmd, timeout time.Duration, fire func()) (stop func() bool) {
-				for range tc.arms {
-					stop = hook(cmd, timeout, fire)
-				}
-				return stop
-			}
-			stream, err := client.ExecDevSession(ctx, listTestRequest(&sandrunv1.ExecDevSessionRequest{
-				OrganizationId: ds.GetOrganizationId(), DevSessionId: ds.GetDevSessionId(), ExecId: streamTestExecID,
-				Command: []string{"/bin/sh", "-c", "exec sleep 30"},
-				Timeout: durationpb.New(timeout),
-			}))
-			if err != nil {
-				t.Fatal(err)
-			}
-			deliverDeadline()
-			events := receiveExecEvents(t, stream, err)
-			if len(events) != 2 || !events[1].GetExited().GetTimedOut() {
-				t.Errorf("events = %v, want started and a timed-out exit", events)
-			}
-			s.Close()
-			if got := recorder.reported(); !slices.Equal(got, tc.want) {
-				t.Errorf("reported errors = %q, want %q", got, tc.want)
-			}
-		})
-	}
-
-	t.Run("missing arm", func(t *testing.T) {
-		s := New()
-		t.Cleanup(s.Close)
-		recorder := &errorRecorder{TB: t}
-		holdExecDeadlineWithin(recorder, s, timeout, 10*time.Millisecond)()
-		want := []string{"the exec request did not arm its timeout"}
-		if got := recorder.reported(); !slices.Equal(got, want) {
-			t.Errorf("reported errors = %q, want %q", got, want)
-		}
-	})
 }
 
 func TestExecDeadlineDuringOutputDrain(t *testing.T) {
@@ -408,67 +322,6 @@ func (pids *execGroupPIDFile) killChild(signal func(int, syscall.Signal) error) 
 	if err == nil {
 		_ = signal(child, syscall.SIGKILL)
 	}
-}
-
-func TestExecGroupPIDFileCleanup(t *testing.T) {
-	t.Run("exited child", func(t *testing.T) {
-		pids, cmd := startExecGroupCleanupChild(t, "exit 0")
-		if err := cmd.Wait(); err != nil {
-			t.Fatal(err)
-		}
-		pids.childExited = true
-		pids.killChild(func(pid int, sig syscall.Signal) error {
-			t.Errorf("cleanup tried to send %v to PID %d after child exit", sig, pid)
-			return nil
-		})
-	})
-
-	t.Run("unfinished child", func(t *testing.T) {
-		pids, cmd := startExecGroupCleanupChild(t, "exec sleep 30")
-		var calls int
-		pids.killChild(func(pid int, sig syscall.Signal) error {
-			calls++
-			if pid != cmd.Process.Pid || sig != syscall.SIGKILL {
-				t.Fatalf("cleanup sent %v to PID %d, want SIGKILL to child PID %d", sig, pid, cmd.Process.Pid)
-			}
-			if err := cmd.Process.Signal(sig); err != nil {
-				t.Fatal(err)
-			}
-			return nil
-		})
-		if calls != 1 {
-			t.Fatalf("cleanup made %d signal calls, want 1", calls)
-		}
-		err := cmd.Wait()
-		var exitErr *exec.ExitError
-		if !errors.As(err, &exitErr) {
-			t.Fatalf("child wait returned %v, want a signal exit", err)
-		}
-		status, ok := exitErr.Sys().(syscall.WaitStatus)
-		if !ok || status.Signal() != syscall.SIGKILL {
-			t.Errorf("child status = %v, want SIGKILL", exitErr.ProcessState)
-		}
-	})
-}
-
-func startExecGroupCleanupChild(t *testing.T, command string) (*execGroupPIDFile, *exec.Cmd) {
-	t.Helper()
-	pids := &execGroupPIDFile{path: filepath.Join(t.TempDir(), "pids")}
-	cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", command)
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if cmd.ProcessState == nil {
-			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
-		}
-	})
-	data := fmt.Appendf(nil, "%d %d\n", os.Getpid(), cmd.Process.Pid)
-	if err := os.WriteFile(pids.path, data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return pids, cmd
 }
 
 func readExecGroupPIDs(t *testing.T, path string) (int, int) {

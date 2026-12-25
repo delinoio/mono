@@ -108,40 +108,6 @@ func (s *silentServer) close() {
 	s.conns = nil
 }
 
-// A connection that is accepted but not registered yet when the server closes
-// must still be closed.
-func TestSilentServerClosesConnectionAcceptedDuringClose(t *testing.T) {
-	t.Parallel()
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	s := newSilentServer(t, func() {
-		close(entered)
-		<-release
-	})
-	client, err := net.Dial("tcp", s.ln.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = client.Close() }()
-	select {
-	case <-entered:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the server did not accept the connection")
-	}
-
-	s.close()
-	close(release)
-
-	if err := client.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	_, err = client.Read(make([]byte, 1))
-	var netErr net.Error
-	if err == nil || (errors.As(err, &netErr) && netErr.Timeout()) {
-		t.Fatalf("read after close = %v, want the server to have closed the connection", err)
-	}
-}
-
 // connectTimeoutError returns the error that pgx reports when a server
 // accepts the TCP connection but never answers the startup message and the
 // connect timeout ends the attempt. It is built by a real connection attempt

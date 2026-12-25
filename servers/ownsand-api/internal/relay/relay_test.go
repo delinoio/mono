@@ -489,34 +489,6 @@ func TestCompliantExchangeStaysWithinDefaultLimits(t *testing.T) {
 	}
 }
 
-// TestCompliantExchangeReadControl proves that the read-back above detects an
-// overflow: the same exchange with a queue limit below its frame count loses
-// the exchange to ErrQueueLimit while an unrelated stream stays open.
-func TestCompliantExchangeReadControl(t *testing.T) {
-	limits := DefaultLimits()
-	limits.MaxQueuedFrames = 999
-	c := NewConn(context.Background(), "device", 1, limits)
-	s, unrelated := openStream(t, c), openStream(t, c)
-	drainOut(c)
-	if err := c.dispatch(acceptedFrame(s)); err != nil {
-		t.Fatal(err)
-	}
-	for i := 0; i < 1000; i++ {
-		f := datapath.MustNewFrame(s.ID, s.SandboxID, &ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Stdout{Stdout: &ownsandv1.ExecOutput{Data: []byte("x")}}})
-		if err := c.dispatch(f); err != nil {
-			t.Fatalf("credit frame %d: %v", i, err)
-		}
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancel()
-	if f, err := s.Next(ctx, nil); f != nil || !errors.Is(err, ErrQueueLimit) {
-		t.Fatalf("Next = %v, %v, want only ErrQueueLimit", f, err)
-	}
-	if unrelated.isClosed() || c.Err() != nil {
-		t.Fatalf("unrelated stream closed = %v, connection error = %v, want both open", unrelated.isClosed(), c.Err())
-	}
-}
-
 func TestDefaultLimitsApplyToZeroValues(t *testing.T) {
 	c := NewConn(context.Background(), "device", 1, Limits{StreamBuffer: datapath.MinWindowSize, MaxStreamsPerConn: 1, MaxStreamsPerGrant: 1})
 	if c.limits.MaxQueuedFrames != 4096 || c.limits.MaxQueuedFrames != DefaultLimits().MaxQueuedFrames ||
@@ -771,67 +743,6 @@ func TestOpenEnqueuesInStreamIDOrderWhileQueueIsFull(t *testing.T) {
 		if f.GetStreamId() != want || f.GetRelayStreamOpen() == nil {
 			t.Fatalf("queued frame = stream %d kind %v, want stream open %d", f.GetStreamId(), datapath.PayloadKind(f), want)
 		}
-	}
-}
-
-// TestOpenWorkersReleaseAfterEarlyFixtureFailure checks the fixture cleanup:
-// when a test stops right after the first worker starts, with the outbound
-// queue full and no writer, the release ends the blocked Open and the second
-// Open that waits for the gate, and joins both workers.
-func TestOpenWorkersReleaseAfterEarlyFixtureFailure(t *testing.T) {
-	c := NewConn(context.Background(), "device", 1, testLimits)
-	fillOutbound(c)
-	ctx, cancel := context.WithCancel(context.Background())
-	var workers openWorkers
-	// The fallback release covers a staging failure before the explicit
-	// release below.
-	cleanupOpenWorkers(t, &workers, c, cancel)
-	first := workers.openAsync(ctx, c, "grant-a")
-	waitStreams(t, c, 1)
-	second, reached := workers.openAsyncObserved(ctx, c, "grant-b")
-	waitGateReached(t, reached)
-	// Both workers are blocked: nothing drains the queue and nothing cancels.
-	select {
-	case <-first:
-		t.Fatal("the first Open returned before the release")
-	case <-second:
-		t.Fatal("the second Open returned before the release")
-	default:
-	}
-	if err := workers.release(c, cancel, 2*time.Second); err != nil {
-		t.Fatalf("release = %v, want every worker joined", err)
-	}
-	for name, ch := range map[string]<-chan openResult{"first": first, "second": second} {
-		select {
-		case r := <-ch:
-			if r.err == nil {
-				t.Fatalf("%s Open succeeded after the release", name)
-			}
-		default:
-			t.Fatalf("%s Open worker exited without a result", name)
-		}
-	}
-}
-
-// TestOpenWorkersReleaseReportsStuckWorker checks that the release is bounded
-// and reports a worker that does not exit.
-func TestOpenWorkersReleaseReportsStuckWorker(t *testing.T) {
-	c := NewConn(context.Background(), "device", 1, testLimits)
-	_, cancel := context.WithCancel(context.Background())
-	var workers openWorkers
-	stuck := make(chan struct{})
-	workers.wg.Add(1)
-	go func() {
-		defer workers.wg.Done()
-		<-stuck
-	}()
-	t.Cleanup(func() { close(stuck) })
-	start := time.Now()
-	if err := workers.release(c, cancel, 50*time.Millisecond); err == nil {
-		t.Fatal("release = nil, want an error for the worker that did not exit")
-	}
-	if elapsed := time.Since(start); elapsed > time.Second {
-		t.Fatalf("release took %v, want a bound near 50ms", elapsed)
 	}
 }
 

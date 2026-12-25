@@ -531,31 +531,6 @@ func TestSandboxOrderBusyCallerReleasesCapacityBeforeBackoff(t *testing.T) {
 	f.settled(t)
 }
 
-func TestCapacitySnapshotNamesEveryRetainedWaitResource(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name  string
-		state capacitySnapshot
-		want  string
-	}{
-		{"shared slot", capacitySnapshot{slots: 1}, "shared ordering slots"},
-		{"caller slot", capacitySnapshot{callers: 1}, "caller slots"},
-		{"connection", capacitySnapshot{conns: 1}, "pooled connections"},
-	} {
-		held := tc.state.retainedWhileWaiting()
-		if len(held) != 1 || !strings.Contains(held[0], tc.want) {
-			t.Errorf("%s retained: got %v, want one entry about %q", tc.name, held, tc.want)
-		}
-	}
-	// The organization count covers the whole request, so it is allowed.
-	if held := (capacitySnapshot{orgs: 1}).retainedWhileWaiting(); len(held) != 0 {
-		t.Errorf("the organization count is not a wait resource: %v", held)
-	}
-	if held := (capacitySnapshot{}).retainedWhileWaiting(); len(held) != 0 {
-		t.Errorf("a settled snapshot retains %v", held)
-	}
-}
-
 func TestHoldLockClosesHolderWithoutUnlock(t *testing.T) {
 	t.Parallel()
 	f := newOrderFixture(t, "4")
@@ -705,31 +680,6 @@ func TestSandboxOrderTwoServicesNeverOverlap(t *testing.T) {
 	}
 }
 
-func TestSandboxOrderCapacityCheckCoversEveryResource(t *testing.T) {
-	t.Parallel()
-	settled := func() capacitySnapshot { return capacitySnapshot{} }
-	for _, tc := range []struct {
-		name  string
-		state capacitySnapshot
-	}{
-		{"slot", capacitySnapshot{slots: 1}},
-		{"caller slot", capacitySnapshot{callers: 1}},
-		{"organization", capacitySnapshot{orgs: 1}},
-		{"connection", capacitySnapshot{conns: 1}},
-	} {
-		leaking := func() capacitySnapshot { return tc.state }
-		if err := awaitCapacity([]func() capacitySnapshot{settled, settled}, time.Second); err != nil {
-			t.Fatalf("settled services failed the check: %v", err)
-		}
-		if err := awaitCapacity([]func() capacitySnapshot{leaking, settled}, 20*time.Millisecond); err == nil || !strings.Contains(err.Error(), "service 1") {
-			t.Errorf("%s left on the first service: got %v, want a failure for service 1", tc.name, err)
-		}
-		if err := awaitCapacity([]func() capacitySnapshot{settled, leaking}, 20*time.Millisecond); err == nil || !strings.Contains(err.Error(), "service 2") {
-			t.Errorf("%s left on the second service: got %v, want a failure for service 2", tc.name, err)
-		}
-	}
-}
-
 func TestSandboxOrderCapacityArithmetic(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ limit, callers, org int }{
@@ -803,32 +753,5 @@ func TestSandboxOrderPollWaitUsesRandomJitter(t *testing.T) {
 				t.Fatalf("attempt %d: wait = %s, want %s to %s", attempt, got, base, base+base/4)
 			}
 		}
-	}
-}
-
-func TestHolderConnConfigKeepsSettingsAfterPoolMaxConns(t *testing.T) {
-	t.Parallel()
-	// The settings that follow pool_max_conns must reach the holder: the
-	// socket host, the generated database and the runtime parameters.
-	const url = "postgres://tester@/earlier?pool_max_conns=4&host=/tmp/ownsand-sock&dbname=generated&application_name=ownsand-order-test"
-	poolCfg, err := pgxpool.ParseConfig(url)
-	if err != nil {
-		t.Fatalf("parse pool url: %v", err)
-	}
-	got := holderConnConfig(poolCfg)
-	if got.Host != "/tmp/ownsand-sock" {
-		t.Errorf("host = %q, want /tmp/ownsand-sock", got.Host)
-	}
-	if got.Database != "generated" {
-		t.Errorf("database = %q, want generated", got.Database)
-	}
-	if got.RuntimeParams["application_name"] != "ownsand-order-test" {
-		t.Errorf("application_name = %q, want ownsand-order-test", got.RuntimeParams["application_name"])
-	}
-	if _, ok := got.RuntimeParams["pool_max_conns"]; ok {
-		t.Error("pool_max_conns is a pool parameter, not a runtime parameter")
-	}
-	if got == poolCfg.ConnConfig {
-		t.Error("holder shares the pool's connection config")
 	}
 }

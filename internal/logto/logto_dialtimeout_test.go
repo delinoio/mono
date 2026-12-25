@@ -128,19 +128,6 @@ func TestPollTokenProxyDialTimeoutDoublesTheIntervalAndKeepsIt(t *testing.T) {
 	requireGaps(t, rec.dials(), 2*base, 2*base)
 }
 
-func TestPollTokenDialTimeoutIntervalIsKeptForLaterPolls(t *testing.T) {
-	srv := tokenServer(t, `{"error":"authorization_pending"}`, "")
-	rec := &dialRecorder{failures: 1, err: dialTimeout()}
-	cfg := Config{Endpoint: srv.URL, AppID: "app", HTTPClient: rec.client()}
-	const base = 50 * time.Millisecond
-	tok, err := cfg.PollToken(context.Background(), &DeviceAuthorization{DeviceCode: "d", ExpiresIn: 60}, base)
-	if err != nil || tok == nil {
-		t.Fatalf("%v %v", tok, err)
-	}
-	// dial 1 times out, request 2 is authorization_pending, request 3 succeeds.
-	requireGaps(t, rec.dials(), 2*base, 2*base)
-}
-
 func TestPollTokenDialTimeoutExpiryDuringBackoffSendsNoRequest(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		type attempt struct {

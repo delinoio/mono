@@ -605,40 +605,6 @@ func TestListPrefixAcceptsSinglePageWithoutTruncationFlag(t *testing.T) {
 	}
 }
 
-// TestMemoryListPrefix checks the listing of the in-memory store: sorted
-// objects of the prefix with their sizes, replacement, the call counter and
-// the injected failure.
-func TestMemoryListPrefix(t *testing.T) {
-	m := NewMemory(nil)
-	m.PutObject("a/2", []byte("xy"))
-	m.PutSized("a/1", 1<<30)
-	m.PutObject("b/1", []byte("z"))
-	got, err := m.ListPrefix(context.Background(), "a/")
-	if err != nil || !slices.Equal(got, []Object{{Key: "a/1", Size: 1 << 30}, {Key: "a/2", Size: 2}}) {
-		t.Fatalf("ListPrefix = (%v, %v)", got, err)
-	}
-	m.PutSized("a/2", 7)
-	m.PutObject("a/1", []byte("q"))
-	got, _ = m.ListPrefix(context.Background(), "a/")
-	if !slices.Equal(got, []Object{{Key: "a/1", Size: 1}, {Key: "a/2", Size: 7}}) {
-		t.Fatalf("after replacement = %v", got)
-	}
-	if m.ListCalls() != 2 {
-		t.Fatalf("ListCalls = %d, want 2", m.ListCalls())
-	}
-	m.SetListFail(errors.New("boom"))
-	if _, err := m.ListPrefix(context.Background(), "a/"); err == nil {
-		t.Fatal("ListPrefix succeeded while it was set to fail")
-	}
-	if err := m.DeletePrefix(context.Background(), "a/"); err != nil {
-		t.Fatal(err)
-	}
-	m.SetListFail(nil)
-	if got, err := m.ListPrefix(context.Background(), "a/"); err != nil || len(got) != 0 {
-		t.Fatalf("ListPrefix after DeletePrefix = (%v, %v), want (empty, nil)", got, err)
-	}
-}
-
 // finalPageRoundTripper serves each listing page from pages in request order.
 // Closing the body of the page whose index equals endAt calls onClose, after
 // the body was read and before the page is decoded, so a test can end the

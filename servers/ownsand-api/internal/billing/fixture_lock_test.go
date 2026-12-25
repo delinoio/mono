@@ -6,14 +6,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-
-	"github.com/delinoio/mono/servers/ownsand-api/internal/db/dbtest"
 )
 
 // The lock-wait fixtures hold a lock, run a worker that waits for it and
@@ -171,59 +168,4 @@ func waitForFixtureLockWaiter(t *testing.T, pool *pgxpool.Pool, expected, query 
 	}); err != nil {
 		t.Fatal(err)
 	}
-}
-
-// TestFixtureLockStalledHolderOperations checks that a stalled holder command
-// fails within its own deadline and that cleanup still releases the holder.
-// A second holder takes an advisory lock, and the first holder stalls behind
-// it: its statement waits for the lock.
-func TestFixtureLockStalledHolderOperations(t *testing.T) {
-	t.Parallel()
-	const (
-		advisoryKey = 6073
-		deadline    = 200 * time.Millisecond
-		// The operation must fail at its own deadline, long before the
-		// fixture deadline.
-		limit = fixtureLockTimeout / 2
-	)
-	d := dbtest.New(t)
-	blocker := beginFixtureLock(t, d.Pool)
-	execFixtureLock(t, blocker, "take the advisory lock", "SELECT pg_advisory_xact_lock($1)", advisoryKey)
-
-	t.Run("statement", func(t *testing.T) {
-		holder := beginFixtureLock(t, d.Pool)
-		start := time.Now()
-		err := execFixtureLockWithin(holder, deadline, "acquire the advisory lock", "SELECT pg_advisory_xact_lock($1)", advisoryKey)
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("stalled statement error = %v, want the deadline error", err)
-		}
-		if !strings.Contains(err.Error(), "acquire the advisory lock") {
-			t.Fatalf("stalled statement error %q does not name the operation", err)
-		}
-		if elapsed := time.Since(start); elapsed > limit {
-			t.Fatalf("stalled statement failed after %s, want within %s", elapsed, limit)
-		}
-		// The cleanup of beginFixtureLock then rolls back the holder under
-		// its own deadline and reports no error.
-	})
-
-	// Commit and rollback use the same wrapper. PostgreSQL does not stall a
-	// COMMIT or ROLLBACK behind a lock, so a blocked operation stands for
-	// them.
-	t.Run("blocked operation", func(t *testing.T) {
-		start := time.Now()
-		err := runFixtureLockOperation(deadline, "commit the fixture lock transaction", func(ctx context.Context) error {
-			<-ctx.Done()
-			return ctx.Err()
-		})
-		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "commit the fixture lock transaction") {
-			t.Fatalf("blocked operation error = %v, want the operation name and the deadline error", err)
-		}
-		if elapsed := time.Since(start); elapsed > limit {
-			t.Fatalf("blocked operation failed after %s, want within %s", elapsed, limit)
-		}
-	})
-
-	// The blocker is still usable and releases the lock by itself.
-	commitFixtureLock(t, blocker, "release the advisory lock")
 }

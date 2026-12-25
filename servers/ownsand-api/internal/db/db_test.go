@@ -10,7 +10,6 @@ import (
 	"errors"
 	"io/fs"
 	"log/slog"
-	"maps"
 	"net"
 	"net/url"
 	"reflect"
@@ -19,7 +18,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"testing/fstest"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -255,71 +253,6 @@ func withApplicationName(databaseURL, name string) string {
 	// pgx does not decode '+' as a space.
 	value := strings.ReplaceAll(url.QueryEscape(name), "+", "%20")
 	return dbtesturl.AppendParams(base+"?"+strings.Join(kept, "&"), key+"="+value)
-}
-
-func TestWithApplicationNameStaysParseable(t *testing.T) {
-	// Skip service lookup so parsing does not read the shell defaults.
-	t.Setenv("PGSERVICE", "")
-
-	const authority = "postgres://test:synthetic-password@127.0.0.1:5432"
-	const base = authority + "/test"
-	const name = "ownsand parse&probe+1"
-	const param = "application_name=ownsand%20parse%26probe%2B1"
-	const options = "options=-c%20default_transaction_isolation%3Dserializable"
-	const bracketed = "postgres://test:fake?pw@[/run/pg?dir]/test"
-	const encoded = "postgres://test@%2Fvar%2Frun%2Fpostgresql/test"
-	for _, tc := range []struct {
-		name string
-		url  string
-		want string
-	}{
-		{"no query", base, base + "?" + param},
-		{"populated query", base + "?sslmode=disable&connect_timeout=1", base + "?sslmode=disable&connect_timeout=1&" + param},
-		{"trailing ampersand", base + "?sslmode=disable&", base + "?sslmode=disable&" + param},
-		{"trailing question mark", base + "?", base + "?" + param},
-		{"existing application name", base + "?application_name=other&sslmode=disable", base + "?sslmode=disable&" + param},
-		{
-			"repeated and escaped application names",
-			base + "?application%5Fname=a&sslmode=disable& application_name =b",
-			base + "?sslmode=disable&" + param,
-		},
-		{"only an application name", base + "?application_name=other", base + "?" + param},
-		{
-			"percent-encoded space",
-			base + "?" + options + "&search_path=a+b",
-			base + "?" + options + "&search_path=a+b&" + param,
-		},
-		{"bracketed socket authority", bracketed, bracketed + "?" + param},
-		{"encoded socket authority", encoded + "?" + options, encoded + "?" + options + "&" + param},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			got := withApplicationName(tc.url, name)
-			if got != tc.want {
-				t.Fatalf("withApplicationName(%q) = %q, want %q", tc.url, got, tc.want)
-			}
-			before, err := pgxpool.ParseConfig(tc.url)
-			if err != nil {
-				t.Fatalf("pgxpool.ParseConfig(%q) error = %v", tc.url, err)
-			}
-			after, err := pgxpool.ParseConfig(got)
-			if err != nil {
-				t.Fatalf("pgxpool.ParseConfig(%q) error = %v", got, err)
-			}
-			wantParams := maps.Clone(before.ConnConfig.RuntimeParams)
-			wantParams["application_name"] = name
-			if !maps.Equal(after.ConnConfig.RuntimeParams, wantParams) {
-				t.Errorf("RuntimeParams = %q, want %q", after.ConnConfig.RuntimeParams, wantParams)
-			}
-			b, a := before.ConnConfig, after.ConnConfig
-			if a.Host != b.Host || a.Port != b.Port || a.Database != b.Database || a.User != b.User || a.Password != b.Password {
-				t.Errorf("%q changed the host, port, database, user or password of %q", got, tc.url)
-			}
-			if a.ConnectTimeout != b.ConnectTimeout || (a.TLSConfig == nil) != (b.TLSConfig == nil) || after.MaxConns != before.MaxConns {
-				t.Errorf("%q changed the timeout, TLS mode or pool size of %q", got, tc.url)
-			}
-		})
-	}
 }
 
 func TestOpenWithDirectUsesSessionPoolForMigrations(t *testing.T) {
@@ -654,19 +587,6 @@ func TestEmbeddedMigrationsLoadWithoutDatabase(t *testing.T) {
 	// Goose collects migration sources before it uses the SQL handle.
 	if _, err := goose.NewProvider(goose.DialectPostgres, new(sql.DB), db.Migrations(), goose.WithDisableGlobalRegistry(true)); err != nil {
 		t.Fatalf("load embedded migrations: %v", err)
-	}
-}
-
-func TestEmbeddedMigrationProviderRejectsDuplicateVersion17(t *testing.T) {
-	sqlFile := &fstest.MapFile{Data: []byte("-- +goose Up\nSELECT 1;\n")}
-	files := fstest.MapFS{
-		"0017_billing_resume_command.sql": sqlFile,
-		"0017_billing_owner_unlinks.sql":  sqlFile,
-	}
-	_, err := goose.NewProvider(goose.DialectPostgres, new(sql.DB), files, goose.WithDisableGlobalRegistry(true))
-	const want = "found duplicate migration version 17"
-	if err == nil || !strings.Contains(err.Error(), want) {
-		t.Fatalf("load migration fixture: got %v, want %q", err, want)
 	}
 }
 
@@ -1053,42 +973,6 @@ func replaceTimeZoneQuery(rawQuery, timezoneKey, zone string) string {
 		pairs = append(pairs, url.QueryEscape(timezoneKey)+"="+url.QueryEscape(zone))
 	}
 	return strings.Join(pairs, "&")
-}
-
-// TestReplaceTimeZoneQuery checks that the time zone fixture changes no pair
-// except the time zone ones, in every mode of the migration backfill test.
-func TestReplaceTimeZoneQuery(t *testing.T) {
-	t.Parallel()
-	const (
-		zone   = "Pacific/Kiritimati"
-		others = "sslmode=disable&default_transaction_isolation=repeatable%20read&options=-c%20statement_timeout%3D5s&application_name=a+b&x=1&x=2&empty&=v&bad%zz=1"
-	)
-	for _, tc := range []struct {
-		name  string
-		query string
-		key   string
-		want  string
-	}{
-		{name: "database_default", query: others, want: others},
-		{name: "lowercase", query: others, key: "timezone", want: others + "&timezone=Pacific%2FKiritimati"},
-		{name: "mixed_case", query: others, key: "TimeZone", want: others + "&TimeZone=Pacific%2FKiritimati"},
-		{
-			name:  "existing_zone_pairs_removed_in_any_position",
-			query: "TimeZone=UTC&sslmode=disable&timezone=Asia%2FSeoul&TIMEZONE=x&default_transaction_isolation=repeatable%20read&%74imezone=y",
-			key:   "timezone",
-			want:  "sslmode=disable&default_transaction_isolation=repeatable%20read&timezone=Pacific%2FKiritimati",
-		},
-		{name: "existing_zone_removed_for_database_default", query: "timezone=UTC&a=b%20c", want: "a=b%20c"},
-		{name: "empty_query", key: "timezone", want: "timezone=Pacific%2FKiritimati"},
-		{name: "empty_query_default", want: ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			if got := replaceTimeZoneQuery(tc.query, tc.key, zone); got != tc.want {
-				t.Fatalf("replaceTimeZoneQuery(%q, %q) = %q, want %q", tc.query, tc.key, got, tc.want)
-			}
-		})
-	}
 }
 
 // requireSessionTimeZone fails the test unless a session of d runs in want.

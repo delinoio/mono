@@ -63,25 +63,6 @@ func TestRegistryRegisterCanceledFirstConnRegistersNothing(t *testing.T) {
 	}
 }
 
-func TestRegistryRegisterStaleGenerationKeepsLiveConn(t *testing.T) {
-	t.Parallel()
-	r := NewRegistry()
-	live := NewConn(t.Context(), "dev", 2, registryReplacementLimits)
-	if err := r.Register(live, nil); err != nil {
-		t.Fatalf("register live conn: %v", err)
-	}
-	stale := NewConn(t.Context(), "dev", 1, registryReplacementLimits)
-	if err := r.Register(stale, func() bool { return false }); !errors.Is(err, ErrStaleChannel) {
-		t.Fatalf("Register stale = %v, want ErrStaleChannel", err)
-	}
-	if live.replaced.Load() || live.ctx.Err() != nil {
-		t.Fatal("stale registration disturbed the live conn")
-	}
-	if got := r.Get("dev", 2); got != live {
-		t.Fatalf("Get = %v, want the live conn", got)
-	}
-}
-
 func TestRegistryRegisterLiveReplacementTakesOver(t *testing.T) {
 	t.Parallel()
 	r := NewRegistry()

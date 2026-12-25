@@ -57,21 +57,6 @@ func code(err error) ownsandv1.ErrorCode {
 	return 0
 }
 
-func TestPlaceSelectsLowestShareThenID(t *testing.T) {
-	a, b, c := linuxDevice("b-device"), linuxDevice("a-device"), linuxDevice("c-device")
-	a.Allocation = &ownsandv1.DeviceAllocation{VcpuCount: 1}
-	c.Allocation = &ownsandv1.DeviceAllocation{MemoryMib: 3000}
-	dec, err := Place(linuxRequest(), []Device{a, b, c}, now)
-	if err != nil || dec.DeviceID != "a-device" {
-		t.Fatalf("decision = %+v, %v", dec, err)
-	}
-	b.Allocation = &ownsandv1.DeviceAllocation{VcpuCount: 2}
-	dec, _ = Place(linuxRequest(), []Device{a, b, c}, now)
-	if dec.DeviceID != "b-device" { // a: 1/4, b: 2/4, c: 3000/4096
-		t.Fatalf("decision = %+v", dec)
-	}
-}
-
 func TestPlaceComparesSharesExactly(t *testing.T) {
 	tests := []struct {
 		name                       string

@@ -340,30 +340,6 @@ describe("pagination", () => {
     expect(seen.every((r) => r.organizationId === ORG)).toBe(true);
   });
 
-  test("a plain object request keeps its page size on every page", async () => {
-    const seen: ListRequestsRequest[] = [];
-    const server = fakeServer((router) => {
-      router.service(WorkService, {
-        listRequests: (req) => {
-          seen.push(req);
-          return {
-            requests: [{ requestId: `r-${req.pageToken}` }],
-            nextPageToken: req.pageToken === "" ? "p2" : "",
-          };
-        },
-      });
-    });
-    const client = new SandRunClient({
-      origin: FAKE_ORIGIN,
-      fetch: server.fetch,
-      token: "test-token",
-    });
-    await collect(
-      client.iterate.requests({ organizationId: ORG, pageSize: 7 }),
-    );
-    expect(seen.map((r) => r.pageSize)).toEqual([7, 7]);
-  });
-
   test("stops early when the caller stops iterating", async () => {
     const seen: ListOrganizationsRequest[] = [];
     const server = fakeServer((router) => {

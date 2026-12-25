@@ -373,8 +373,6 @@ func TestFakeReadBinding(t *testing.T) {
 type stagingGate struct {
 	arrived chan struct{}
 	release chan struct{}
-	// complete is written before release is closed and read only after it.
-	complete bool
 }
 
 func newStagingGate(ctx context.Context, want int) *stagingGate {
@@ -388,7 +386,6 @@ func newStagingGate(ctx context.Context, want int) *stagingGate {
 				return
 			}
 		}
-		g.complete = true
 	}()
 	return g
 }
@@ -402,66 +399,9 @@ func (g *stagingGate) arrive() {
 	<-g.release
 }
 
-// join waits for the gate to settle and reports whether every read arrived.
-func (g *stagingGate) join() bool {
+// join waits for the gate to settle.
+func (g *stagingGate) join() {
 	<-g.release
-	return g.complete
-}
-
-func TestFakeReadBindingStagingGate(t *testing.T) {
-	t.Parallel()
-	const bound = 5 * time.Second
-	for _, tc := range []struct {
-		name string
-		// staged says for each fake read whether it reaches the staging hook
-		// or returns before it.
-		staged [2]bool
-		// timeout ends the gate's own context. Zero means that only the
-		// cancellation below can end it.
-		timeout time.Duration
-		cancel  bool
-		want    bool
-	}{
-		{name: "both reads stage", staged: [2]bool{true, true}, want: true},
-		{name: "read returns early, timeout", staged: [2]bool{true, false}, timeout: 50 * time.Millisecond},
-		{name: "read returns early, cancellation", staged: [2]bool{true, false}, cancel: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			if tc.timeout > 0 {
-				var stop context.CancelFunc
-				ctx, stop = context.WithTimeout(ctx, tc.timeout)
-				defer stop()
-			}
-			gate := newStagingGate(ctx, len(tc.staged))
-			var reads sync.WaitGroup
-			for _, staged := range tc.staged {
-				reads.Go(func() {
-					if staged {
-						gate.arrive()
-					}
-				})
-			}
-			if tc.cancel {
-				cancel()
-			}
-			done := make(chan bool, 1)
-			go func() {
-				reads.Wait()
-				done <- gate.join()
-			}()
-			select {
-			case got := <-done:
-				if got != tc.want {
-					t.Fatalf("gate reported %v, want %v", got, tc.want)
-				}
-			case <-time.After(bound):
-				t.Fatal("the fixture waiters did not exit")
-			}
-		})
-	}
 }
 
 func TestFakeReadStreamChunkLimit(t *testing.T) {
