@@ -42,3 +42,10 @@ export function formatNumber(value: number, lang: string, digits = 0) {
     value,
   );
 }
+
+export function formatPercent(value: number, lang: string) {
+  return new Intl.NumberFormat(lang, {
+    style: "percent",
+    maximumFractionDigits: 1,
+  }).format(value);
+}
