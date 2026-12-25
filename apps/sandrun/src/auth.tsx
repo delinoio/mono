@@ -130,7 +130,10 @@ export enum SignInSessionState {
   None = "none",
   /** A readable session names this address, so the SDK completes a redirect. */
   Pending = "pending",
-  /** The stored session cannot be read, so the SDK hook would reject. */
+  /**
+   * The stored session cannot be read, or the browser denies access to the
+   * storage that holds it, so the SDK hook would reject or cannot complete.
+   */
   Invalid = "invalid",
 }
 
@@ -139,6 +142,8 @@ export enum SignInSessionState {
  * there is no redirect to complete. Read the SDK's pending session using
  * the same keys, field checks and URI check as the client. The hook also
  * checks the session outside its error handler and rejects if it is unreadable.
+ * Inaccessible session storage or a failed read of a supported key is also
+ * `Invalid`, because it does not prove that no redirect is pending.
  * Replace this reader when `@logto/react` exposes enough callback state to
  * distinguish idle, pending and unreadable sessions. Remove the unreadable
  * session guard when the hook handles that error itself.
@@ -146,17 +151,20 @@ export enum SignInSessionState {
 export function logtoSignInSessionState(
   appId: string,
   location: Pick<Location, "origin" | "pathname">,
-  storage: Pick<Storage, "getItem"> | undefined = browserSessionStorage(),
+  storage?: Pick<Storage, "getItem">,
 ): SignInSessionState {
   let stored: string | null;
   try {
+    // Without a window there is no browser session to read. With one, a denied
+    // or missing storage object is a read failure, not an empty store.
+    const source = storage ?? browserSessionStorage();
     const key = `logto:${appId}`;
     stored =
-      storage?.getItem(`${key}:${PersistKey.SignInSession}`) ??
-      storage?.getItem(key) ??
+      source?.getItem(`${key}:${PersistKey.SignInSession}`) ??
+      source?.getItem(key) ??
       null;
   } catch {
-    return SignInSessionState.None;
+    return SignInSessionState.Invalid;
   }
   if (stored === null || stored === "") return SignInSessionState.None;
   let session: unknown;
@@ -184,12 +192,14 @@ export function logtoSignInSessionState(
     : SignInSessionState.None;
 }
 
+/** The window's session storage. Throws when the browser denies access. */
 function browserSessionStorage(): Storage | undefined {
-  try {
-    return window.sessionStorage;
-  } catch {
-    return undefined;
+  if (typeof window === "undefined") return undefined;
+  const storage = window.sessionStorage as Storage | null | undefined;
+  if (storage === null || storage === undefined) {
+    throw new Error("Session storage is not available");
   }
+  return storage;
 }
 
 /** The auth state of a build without a Logto registration. */

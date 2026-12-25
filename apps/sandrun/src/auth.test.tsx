@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { LogtoProvider, useLogto } from "@logto/react";
-import { afterEach, describe, expect, test } from "@rstest/core";
+import { afterEach, describe, expect, rstest, test } from "@rstest/core";
 import {
   act,
   cleanup,
@@ -502,13 +502,55 @@ describe("logtoSignInSessionState", () => {
     ).toBe(expected);
   });
 
-  test("treats inaccessible storage as no pending session", () => {
-    expect(
-      logtoSignInSessionState("app", location, {
-        getItem: () => {
-          throw new Error("Storage is inaccessible");
-        },
-      }),
-    ).toBe(SignInSessionState.None);
+  test("treats a throwing read of the current key as unreadable", () => {
+    const getItem = rstest.fn((_key: string): string | null => {
+      throw new Error("Storage is inaccessible");
+    });
+    expect(logtoSignInSessionState("app", location, { getItem })).toBe(
+      SignInSessionState.Invalid,
+    );
+    expect(getItem).toHaveBeenCalledWith(currentKey);
+  });
+
+  test("treats a throwing read of the legacy key after a current-key miss as unreadable", () => {
+    const getItem = rstest.fn((key: string): string | null => {
+      if (key === currentKey) return null;
+      throw new Error("Storage is inaccessible");
+    });
+    expect(logtoSignInSessionState("app", location, { getItem })).toBe(
+      SignInSessionState.Invalid,
+    );
+    expect(getItem.mock.calls).toEqual([[currentKey], [legacyKey]]);
+  });
+
+  describe("with the browser session storage", () => {
+    afterEach(() => {
+      rstest.restoreAllMocks();
+    });
+
+    test("treats a throwing session storage getter as unreadable", () => {
+      rstest.spyOn(window, "sessionStorage", "get").mockImplementation(() => {
+        throw new DOMException("Storage denied", "SecurityError");
+      });
+      expect(logtoSignInSessionState("app", location)).toBe(
+        SignInSessionState.Invalid,
+      );
+    });
+
+    test("treats a missing session storage object as unreadable", () => {
+      rstest
+        .spyOn(window, "sessionStorage", "get")
+        .mockReturnValue(null as unknown as Storage);
+      expect(logtoSignInSessionState("app", location)).toBe(
+        SignInSessionState.Invalid,
+      );
+    });
+
+    test("reads a readable empty session storage as no pending session", () => {
+      window.sessionStorage.clear();
+      expect(logtoSignInSessionState("app", location)).toBe(
+        SignInSessionState.None,
+      );
+    });
   });
 });
