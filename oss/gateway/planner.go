@@ -282,26 +282,17 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 	alias := routing.Alias{Workspace: ws, Name: name, Strategy: a.Strategy, LocalOnly: a.LocalOnly}
 	prices := map[routeIndex]metering.Price{}
 	quotes := map[routeIndex]metering.Quote{}
-	routes, choices, denied := s.planRoutes(ws, sp, a, access, q.Operation)
-	d.Choices = choices
+	permitted, err := routing.Intersect(policies...)
+	if err != nil {
+		return d, err
+	}
+	permitted.LocalOnly = permitted.LocalOnly || a.LocalOnly
 	body := q.Body
 	if len(body) == 0 {
 		body = []byte("{}")
 	}
-	var mock bool
-	for i, planned := range routes {
-		r := planned.route
+	assess := func(r route) (routing.Candidate, metering.Price, metering.Quote, string) {
 		c, price, reason := routeCandidate(s, ws, sp, r, access, q.Operation, now)
-		c.Pooled = planned.Pooled
-		if i == 0 {
-			mock = c.Mock
-		}
-		if mock != c.Mock || len(skip) > 0 && skip[0].Mock != mock {
-			return d, routing.ErrInvalidAlias
-		}
-		if excluded(skip, c) {
-			continue
-		}
 		quote := metering.Estimate(body, d.Request.Output, price)
 		if price.Free && !quote.Known {
 			quote.Known = true
@@ -319,18 +310,34 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 				reason = "quota_exhausted"
 			}
 		}
+		return c, price, quote, reason
+	}
+	routes, choices, denied := s.planRoutes(ws, sp, a, access, q.Operation, func(r route) bool {
+		c, _, _, reason := assess(r)
+		return reason == "" && s.Routing.Eligible(d.Request, c, permitted, now)
+	})
+	d.Choices = choices
+	var mock bool
+	for i, planned := range routes {
+		r := planned.route
+		c, price, quote, reason := assess(r)
+		c.Pooled = planned.Pooled
+		if i == 0 {
+			mock = c.Mock
+		}
+		if mock != c.Mock || len(skip) > 0 && skip[0].Mock != mock {
+			return d, routing.ErrInvalidAlias
+		}
+		if excluded(skip, c) {
+			continue
+		}
 		if reason != "" {
 			denial := routing.Denial{Provider: r.Provider, Key: r.Key, Model: r.Model, Reasons: []string{reason}, Pool: c.Pool}
 			if reason == "quota_exhausted" {
 				// The policy check runs later only for the remaining routes.
-				p, err := routing.Intersect(policies...)
-				if err != nil {
-					return d, err
-				}
-				p.LocalOnly = p.LocalOnly || a.LocalOnly
 				sized := d.Request
 				sized.Input = quote.Input
-				denial.RetryAt = s.Routing.RetryAt(sized, c, p, now)
+				denial.RetryAt = s.Routing.RetryAt(sized, c, permitted, now)
 			}
 			denied = append(denied, denial)
 			continue
@@ -341,12 +348,7 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 		alias.Candidates = append(alias.Candidates, c)
 	}
 	if len(alias.Candidates) == 0 {
-		d.Plan.Denied = denied
-		d.Plan.Policy, err = routing.Intersect(policies...)
-		if err != nil {
-			return d, err
-		}
-		d.Plan.Policy.LocalOnly = d.Plan.Policy.LocalOnly || a.LocalOnly
+		d.Plan.Denied, d.Plan.Policy = denied, permitted
 		return d, routing.ErrNoRoute
 	}
 	for _, rule := range a.Rules {

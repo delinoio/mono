@@ -630,6 +630,53 @@ func TestPoolExpansion(t *testing.T) {
 	}
 }
 
+// One provider of an account can be excluded while another serves the request.
+func TestPoolSelectsAnEligibleProvider(t *testing.T) {
+	p := newPeople(t)
+	p.must(p.alice, "provider.set", provider{Name: "plan-2", BaseURL: planBase + "/2", RequiresKey: true, Operations: []string{chatOp}})
+	p.sync("plan-2", "m")
+	p.account(p.alice, "a", "plan-2")
+	p.must(p.alice, "pool.set", pool{Name: "mine", Members: members("a")})
+	p.alias(route{Pool: "mine", Model: "m"})
+	key := p.issue(p.alice, "")
+	providers := func() []string {
+		t.Helper()
+		d, err := p.planToken(key.Token, chatOp, nil)
+		if err != nil {
+			t.Fatal(err, reasons(d))
+		}
+		var out []string
+		for _, c := range d.Plan.Routes {
+			out = append(out, c.Provider)
+		}
+		if d.Choices[0].Accounts[0].Provider != out[0] {
+			t.Fatalf("%+v", d.Choices)
+		}
+		return out
+	}
+	if got := providers(); !slices.Equal(got, []string{"plan"}) {
+		t.Fatal(got)
+	}
+	grant := func(names ...string) {
+		p.must(p.alice, "policy.set", policy{Key: key.KeyID, Access: routing.Policy{Providers: names}})
+	}
+	grant("plan-2")
+	if got := providers(); !slices.Equal(got, []string{"plan-2"}) {
+		t.Fatal(got)
+	}
+	grant("paid")
+	if d, err := p.planToken(key.Token, chatOp, nil); err == nil || !slices.Equal(reasons(d), []string{"a:provider_denied"}) {
+		t.Fatal(err, reasons(d))
+	}
+	grant()
+	c := p.s.space(p.ws).Credentials["a"].candidate(p.ws)
+	c.Model = "m"
+	p.s.Routing.Observe(c, routing.Failure, 0, p.now, routing.HealthConfig{Failures: 1})
+	if got := providers(); !slices.Equal(got, []string{"plan-2"}) {
+		t.Fatal("an unhealthy provider kept the account", got)
+	}
+}
+
 func TestPoolAndOrdinaryRoutesKeepTheirOrder(t *testing.T) {
 	p := newPeople(t)
 	p.must(p.alice, "credential.set", map[string]any{"Name": "shared", "Provider": "paid", "Secret": "s"})

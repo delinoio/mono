@@ -271,6 +271,11 @@ func (c Candidate) grantDenials(key, user string, p Policy) []string {
 	return reasons
 }
 
+// Eligible reports whether Plan would keep the candidate for the request.
+func (s *State) Eligible(req Request, c Candidate, p Policy, now time.Time) bool {
+	return len(s.reasons(req, c, p, now)) == 0
+}
+
 func (s *State) reasons(req Request, c Candidate, p Policy, now time.Time) []string {
 	var reasons []string
 	if c.Disabled || c.Unverified {

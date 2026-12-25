@@ -315,7 +315,8 @@ type planned struct {
 
 // planRoutes resolves the routes of an alias for one request. Each pool route
 // has its own slot, so routes before and after it keep their listed order.
-func (s *state) planRoutes(ws string, sp *space, a alias, access keys.Access, op string) ([]planned, []choice, []routing.Denial) {
+// usable reports whether nothing excludes a route now.
+func (s *state) planRoutes(ws string, sp *space, a alias, access keys.Access, op string, usable func(route) bool) ([]planned, []choice, []routing.Denial) {
 	var out []planned
 	var choices []choice
 	var denied []routing.Denial
@@ -326,7 +327,7 @@ func (s *state) planRoutes(ws string, sp *space, a alias, access keys.Access, op
 			continue
 		}
 		slot++
-		routes, c, d := s.planPool(ws, sp, r, access, op)
+		routes, c, d := s.planPool(ws, sp, r, access, op, usable)
 		for i := range routes {
 			routes[i].Slot = slot
 		}
@@ -349,7 +350,7 @@ func (s *state) planRoutes(ws string, sp *space, a alias, access keys.Access, op
 	return out, choices, denied
 }
 
-func (s *state) planPool(ws string, sp *space, r route, access keys.Access, op string) ([]planned, choice, []routing.Denial) {
+func (s *state) planPool(ws string, sp *space, r route, access keys.Access, op string, eligible func(route) bool) ([]planned, choice, []routing.Denial) {
 	p := sp.Config.Pools[r.Pool]
 	refuse := func(key, reason string) routing.Denial {
 		return routing.Denial{Pool: r.Pool, Key: key, Model: r.Model, Reasons: []string{reason}}
@@ -366,19 +367,28 @@ func (s *state) planPool(ws string, sp *space, r route, access keys.Access, op s
 	all := s.targets(ws, sp, r)
 	for _, m := range p.Members {
 		reason := reasonNotOffered
+		var endpoints []target
 		for _, t := range all {
 			if t.member.Key != m.Key {
 				continue
 			}
-			// One account has one route, because its providers share the quota.
-			if reason = operationDenial(sp.Config.Providers[t.route.Provider], op); reason == "" {
-				usable = append(usable, t)
-				break
+			if refused := operationDenial(sp.Config.Providers[t.route.Provider], op); refused != "" {
+				reason = refused
+				continue
 			}
+			endpoints = append(endpoints, t)
 		}
-		if reason != "" {
+		if len(endpoints) == 0 {
 			denied = append(denied, refuse(m.Key, reason))
+			continue
 		}
+		// One account has one route, because its providers share the quota. A
+		// grant or a limit can exclude one of the providers and permit another.
+		selected := 0
+		if len(endpoints) > 1 {
+			selected = max(0, slices.IndexFunc(endpoints, func(t target) bool { return eligible(t.route) }))
+		}
+		usable = append(usable, endpoints[selected])
 	}
 	explained := choice{Pool: p.Name, Model: r.Model, Strategy: cmp.Or(p.Strategy, resetSoonest)}
 	explained.Accounts = s.arrange(sp, explained.Strategy, usable)
