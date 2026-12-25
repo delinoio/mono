@@ -201,3 +201,68 @@ func TestCappedLogCompletedWriteOfEarlierOpeningKeepsSequentialCap(t *testing.T)
 		t.Fatalf("file = %d bytes, want the 100000 bytes of the first opening then 50000 of the second", len(got))
 	}
 }
+
+// A write of an earlier opening that returns while the next opening opens the
+// file must not be lost from the budget. The test holds the registry lock so
+// that the opening waits there; the stalled write then completes. The opening
+// must sample the size of the file after that write, not before it, or the
+// stale size would erase the reservation of the finished write and the next
+// opening would spend the same headroom again.
+func TestCappedLogOpeningSamplesTheSizeAfterAnEarlierWriteSettles(t *testing.T) {
+	const limit = 150_000
+	path := filepath.Join(t.TempDir(), "firecracker.log")
+	first, entered, release := openGatedLog(t, path, limit)
+	defer release()
+	writeReturned := make(chan struct{})
+	go func() {
+		defer close(writeReturned)
+		first.Write(bytes.Repeat([]byte("a"), 100_000))
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first write did not reach the file")
+	}
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	logBudgets.Lock()
+	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
+	opened := make(chan *CappedLog, 1)
+	openErr := make(chan error, 1)
+	go func() {
+		second, err := OpenCappedLog(path, limit, logger, "sbx", ConsoleLogKindFirecracker)
+		opened <- second
+		openErr <- err
+	}()
+	// Let the opening run up to the registry lock.
+	time.Sleep(200 * time.Millisecond)
+	release()
+	select {
+	case <-writeReturned:
+	case <-time.After(5 * time.Second):
+		logBudgets.Unlock()
+		t.Fatal("the first write did not return after its release")
+	}
+	logBudgets.Unlock()
+
+	second := <-opened
+	if err := <-openErr; err != nil {
+		t.Fatal(err)
+	}
+	if n, err := second.Write(bytes.Repeat([]byte("b"), 200_000)); n != 200_000 || err != nil {
+		t.Fatalf("second Write = %d, %v", n, err)
+	}
+	if err := second.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := append(bytes.Repeat([]byte("a"), 100_000), bytes.Repeat([]byte("b"), 50_000)...)
+	if !bytes.Equal(got, want) {
+		t.Fatalf("file = %d bytes, want the cap %d: the 100000 bytes of the first opening then 50000 of the second", len(got), limit)
+	}
+}

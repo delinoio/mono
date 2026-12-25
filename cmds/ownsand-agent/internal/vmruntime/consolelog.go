@@ -135,25 +135,40 @@ var logBudgets = struct {
 	byPath map[string]*logBudget
 }{byPath: map[string]*logBudget{}}
 
-// budgetFor returns the budget of the file at key and aligns it with the file
-// that was just opened, whose size is size. With no write in flight, size is
-// exact: it also drops a stale reservation of a file that was removed and
-// recreated without ForgetCappedLog. With a write in flight, the reservation
-// is kept, because the bytes of that write are not in the size yet.
-func budgetFor(key string, size int64) *logBudget {
+// budgetOf returns the budget of the file at key, creating it when the file
+// has none yet.
+func budgetOf(key string) *logBudget {
 	logBudgets.Lock()
+	defer logBudgets.Unlock()
 	b := logBudgets.byPath[key]
 	if b == nil {
 		b = &logBudget{}
 		logBudgets.byPath[key] = b
 	}
-	logBudgets.Unlock()
+	return b
+}
+
+// align aligns the budget with the file that was just opened and returns the
+// resulting reservation. It samples the size of f under the budget lock. A
+// write holds the lock when it settles its reservation, and its bytes are in
+// the file before that, so with no write in flight the sampled size contains
+// every write that returned: it is exact, and it also drops a stale
+// reservation of a file that was removed and recreated without
+// ForgetCappedLog. A sample taken before the lock could miss a write that
+// settled in between and would erase its reservation. With a write in flight,
+// the reservation is kept, because the bytes of that write are not in the size
+// yet.
+func (b *logBudget) align(f *os.File) (int64, error) {
 	b.mu.Lock()
-	if b.inflight == 0 || size > b.reserved {
+	defer b.mu.Unlock()
+	st, err := f.Stat()
+	if err != nil {
+		return 0, err
+	}
+	if size := st.Size(); b.inflight == 0 || size > b.reserved {
 		b.reserved = size
 	}
-	b.mu.Unlock()
-	return b
+	return b.reserved, nil
 }
 
 // CappedLog is a writer that keeps the first limit bytes that a log file
@@ -235,24 +250,20 @@ func OpenCappedLog(path string, limit int64, logger *slog.Logger, sandboxID stri
 			return nil, fmt.Errorf("vmruntime: set the mode of %s: %w", filepath.Base(path), err)
 		}
 	}
-	st, err := f.Stat()
-	if err != nil {
-		f.Close()
-		return nil, fmt.Errorf("vmruntime: stat %s: %w", filepath.Base(path), err)
-	}
-	size := st.Size()
-	if trimmedFrom >= 0 {
-		logger.Warn("oversized "+subject+" trimmed to the cap", "sandbox_id", sandboxID, "size_bytes", trimmedFrom, "limit_bytes", limit)
-	}
 	// The cap event is logged once per file over all openings: an earlier
 	// writer that reached the cap leaves the file at the limit and its entry
 	// in the registry. A file below the cap cannot have reached it, so a stale
 	// entry is dropped.
 	key := capWarnedKey(path)
-	budget := budgetFor(key, size)
-	budget.mu.Lock()
-	reserved := budget.reserved
-	budget.mu.Unlock()
+	budget := budgetOf(key)
+	reserved, err := budget.align(f)
+	if err != nil {
+		f.Close()
+		return nil, fmt.Errorf("vmruntime: stat %s: %w", filepath.Base(path), err)
+	}
+	if trimmedFrom >= 0 {
+		logger.Warn("oversized "+subject+" trimmed to the cap", "sandbox_id", sandboxID, "size_bytes", trimmedFrom, "limit_bytes", limit)
+	}
 	capped := false
 	capWarnedPaths.Lock()
 	if reserved < limit {
