@@ -31,6 +31,9 @@ pub struct RegistrationRecord {
     /// The name that the user confirmed.
     pub name: String,
     pub resource: RegisteredResource,
+    /// The address of the service at the time of the registration. The user can
+    /// give the connection another server later.
+    pub service_url: Url,
     pub created_at_ms: u64,
 }
 
@@ -193,6 +196,7 @@ impl Relay {
             id: Uuid::now_v7(),
             name,
             resource: resource.clone(),
+            service_url: session.endpoint.url.clone(),
             created_at_ms: now_ms(),
         };
         let stored = self
@@ -272,7 +276,7 @@ impl Relay {
         if record.name != name {
             return Err(ErrorCode::ResourceChanged.into());
         }
-        self.remove_at_service(connection_id, record.resource, Secret::new(url?))
+        self.remove_at_service(connection_id, record, Secret::new(url?))
             .await?;
         self.update(move |contents, default| {
             change_registrations(contents, record_id, |registrations| {
@@ -309,7 +313,7 @@ impl Relay {
             let registration = Registration::from(&record);
             let removed = match url {
                 Ok(url) => {
-                    self.remove_at_service(connection_id, record.resource, Secret::new(url))
+                    self.remove_at_service(connection_id, record, Secret::new(url))
                         .await
                 }
                 Err(error) => Err(error),
@@ -327,14 +331,21 @@ impl Relay {
     async fn remove_at_service(
         &self,
         connection_id: Uuid,
-        resource: RegisteredResource,
+        record: RegistrationRecord,
         url: Secret,
     ) -> Result<(), CommandError> {
         self.0
             .core
             .change(
                 service(Operation::NotificationUnregister, connection_id),
-                |session| registration::remove(session, resource, url),
+                |session| async {
+                    // Another server does not have the registration, and a
+                    // missing one would look like a success.
+                    if session.endpoint.url != record.service_url {
+                        return Err(ErrorCode::ResourceChanged.into());
+                    }
+                    registration::remove(session, record.resource, url).await
+                },
             )
             .await
     }

@@ -858,6 +858,38 @@ fn a_registration_is_stored_and_removed_with_the_notifications() {
 }
 
 #[test]
+fn a_registration_at_another_server_is_reported() {
+    let relay = RelayFixture::new();
+    let project = json!({ "id": "1", "slug": "web", "name": "Web" });
+    let old = Fixture::new(vec![ok(project), ok(json!({ "id": 7 }))]);
+    let new = Fixture::new(vec![ok(json!([])), ok(json!([]))]);
+    let device = TestDevice::new(ServiceId::Glitchtip, &old.url, &relay);
+    device.enable(EventSource::Webhook).unwrap();
+    let target = json!({ "type": "issue-project", "organization": "acme", "project": "web" });
+    let target = serde_json::from_value(target).unwrap();
+    let registered = run(device.relay.register(device.id(), target, "Web".to_owned())).unwrap();
+    let moved = json!({
+        "server": { "type": "url", "url": new.url, "acceptInsecureHttp": true },
+        "credential": { "type": "token", "token": "new" },
+    });
+    device
+        .test
+        .core
+        .update_connection(device.id(), serde_json::from_value(moved).unwrap())
+        .unwrap();
+
+    let failure = ErrorCode::ResourceChanged;
+    let id = registered.registrations[0].id;
+    let result = run(device.relay.unregister(device.id(), id, "Web".to_owned()));
+    assert_eq!(result, Err(failure.into()));
+    let deleted = run(device.relay.delete(device.id(), "Fixture".to_owned())).unwrap();
+
+    assert_eq!(deleted.remaining.len(), 1);
+    assert_eq!(deleted.remaining[0].failure.code, failure);
+    assert!(new.received().is_empty());
+}
+
+#[test]
 fn a_registration_of_a_deleted_connection_is_removed() {
     let relay = RelayFixture::new();
     let service = Fixture::new(vec![
