@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -167,6 +168,130 @@ func TestWriteFileTempPath(t *testing.T) {
 	}
 	if _, err := os.Stat(path + ".tmp"); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("temporary file left behind: %v", err)
+	}
+}
+
+// errInvalidTempPathText is the message of an invalid fixed staging path.
+const errInvalidTempPathText = "temporary path must be a different file"
+
+// requireAliasRejected writes through a staging path that aliases path and
+// checks that WriteFile reports an invalid temporary path before it runs
+// BeforeWrite and leaves the destination with its old content.
+func requireAliasRejected(t *testing.T, dir, path, alias string) {
+	t.Helper()
+	hookRan := false
+	before := dirNames(t, dir)
+	err := WriteFile(path, []byte("new"), Options{Perm: 0o600, TempPath: alias, BeforeWrite: func(*os.File) error {
+		hookRan = true
+		return errFake
+	}})
+	if err == nil || errors.Is(err, errFake) || !strings.Contains(err.Error(), errInvalidTempPathText) {
+		t.Fatalf("error = %v, want an invalid temporary path error", err)
+	}
+	if hookRan {
+		t.Fatal("BeforeWrite ran for a staging path that aliases the destination")
+	}
+	if got := readString(t, path); got != "old" {
+		t.Fatalf("destination = %q, want old", got)
+	}
+	// A case variant names the one directory entry of the destination on a
+	// case-insensitive file system, so the check compares the entries before
+	// and after the rejected write instead of counting them.
+	if names := dirNames(t, dir); !slices.Equal(names, before) {
+		t.Fatalf("directory entries = %v, want the entries from before the rejected write: %v", names, before)
+	}
+}
+
+func TestWriteFileTempPathAliasOfDestinationIsRejected(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []string{"hard link", "symbolic link"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			path := filepath.Join(dir, "p")
+			alias := filepath.Join(dir, "p.alias")
+			if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var err error
+			if kind == "hard link" {
+				err = os.Link(path, alias)
+			} else {
+				err = os.Symlink("p", alias)
+			}
+			if err != nil {
+				t.Skipf("cannot create a %s: %v", kind, err)
+			}
+			requireAliasRejected(t, dir, path, alias)
+		})
+	}
+}
+
+func TestWriteFileTempPathDanglingLinkToDestinationIsRejected(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "p")
+	alias := filepath.Join(dir, "p.alias")
+	// The destination does not exist yet: opening the alias would create it.
+	if err := os.Symlink("p", alias); err != nil {
+		t.Skipf("cannot create a symbolic link: %v", err)
+	}
+	err := WriteFile(path, []byte("new"), Options{Perm: 0o600, TempPath: alias})
+	if err == nil || !strings.Contains(err.Error(), errInvalidTempPathText) {
+		t.Fatalf("error = %v, want an invalid temporary path error", err)
+	}
+	if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("the rejected call created the destination: %v", err)
+	}
+}
+
+func TestWriteFileTempPathCaseVariantOfDestinationIsRejected(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "p")
+	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	variant := filepath.Join(dir, "P")
+	if _, err := os.Stat(variant); err != nil {
+		t.Skip("the temporary directory is on a case-sensitive file system")
+	}
+	requireAliasRejected(t, dir, path, variant)
+}
+
+func TestWriteFileTempPathDistinctFixedPathStillPublishes(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "p")
+	tmp := path + ".tmp"
+	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// An abandoned staging file of an interrupted write is reused.
+	if err := os.WriteFile(tmp, []byte("abandoned content that is longer"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteFile(path, []byte("new"), Options{Perm: 0o600, TempPath: tmp}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readString(t, path); got != "new" {
+		t.Fatalf("destination = %q, want new", got)
+	}
+	if names := dirNames(t, dir); len(names) != 1 {
+		t.Fatalf("directory entries = %v, want only the destination", names)
+	}
+
+	// A failure before the publication keeps the old destination and removes
+	// the staging file.
+	err := WriteFile(path, []byte("lost"), Options{Perm: 0o600, TempPath: tmp, BeforeWrite: func(*os.File) error { return errFake }})
+	if !errors.Is(err, errFake) {
+		t.Fatalf("error = %v, want errFake", err)
+	}
+	if got := readString(t, path); got != "new" {
+		t.Fatalf("destination after failure = %q, want new", got)
+	}
+	if names := dirNames(t, dir); len(names) != 1 {
+		t.Fatalf("directory entries after failure = %v, want only the destination", names)
 	}
 }
 
@@ -1290,5 +1415,57 @@ func TestWriteFileTempPathRejectsAliasWhileOwnerObservesPublication(t *testing.T
 	}
 	if got, readErr := os.ReadFile(pathA); readErr != nil || string(got) != "AAAA" {
 		t.Fatalf("destination of the owner after it finished = %q, %v; want AAAA", got, readErr)
+	}
+}
+
+// A destination that is a symbolic link loop cannot be resolved, but the final
+// rename replaces the link entry without resolving it, so a fixed staging path
+// must still publish over it.
+func TestWriteFileTempPathReplacesUnresolvableDestinationSymlink(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "p")
+	tmp := path + ".tmp"
+	if err := os.Symlink("p", path); err != nil {
+		t.Skipf("cannot create a symbolic link: %v", err)
+	}
+	if err := WriteFile(path, []byte("new"), Options{Perm: 0o600, TempPath: tmp}); err != nil {
+		t.Fatalf("write over a symbolic link loop: %v", err)
+	}
+	st, err := os.Lstat(path)
+	if err != nil || !st.Mode().IsRegular() {
+		t.Fatalf("destination after the write: %v, %v; want a regular file", st, err)
+	}
+	if got := readString(t, path); got != "new" {
+		t.Fatalf("destination = %q, want new", got)
+	}
+	if names := dirNames(t, dir); len(names) != 1 {
+		t.Fatalf("directory entries = %v, want only the destination", names)
+	}
+}
+
+// A destination that is a dangling symbolic link to the fixed staging name is
+// replaced by the rename. Opening the staging file creates the link target, but
+// that is not an alias of the destination entry, so the write must succeed.
+func TestWriteFileTempPathReplacesDestinationSymlinkToStagingName(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "p")
+	tmp := path + ".tmp"
+	if err := os.Symlink("p.tmp", path); err != nil {
+		t.Skipf("cannot create a symbolic link: %v", err)
+	}
+	if err := WriteFile(path, []byte("new"), Options{Perm: 0o600, TempPath: tmp}); err != nil {
+		t.Fatalf("write over a dangling symbolic link to the staging name: %v", err)
+	}
+	st, err := os.Lstat(path)
+	if err != nil || !st.Mode().IsRegular() {
+		t.Fatalf("destination after the write: %v, %v; want a regular file", st, err)
+	}
+	if got := readString(t, path); got != "new" {
+		t.Fatalf("destination = %q, want new", got)
+	}
+	if names := dirNames(t, dir); len(names) != 1 {
+		t.Fatalf("directory entries = %v, want only the destination", names)
 	}
 }

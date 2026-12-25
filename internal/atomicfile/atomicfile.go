@@ -185,7 +185,11 @@ type Options struct {
 
 	// TempPath, when set, is the exact temporary file name instead of a
 	// random one in the destination directory. It must be in the directory of
-	// the destination and differ from the destination. The file is created
+	// the destination and name a different file than the destination: a name
+	// that reaches the destination entry (a case variant on a case-folding
+	// file system, a hard link or a symbolic link to it) fails with an invalid
+	// temporary path error before the file is opened, truncated or passed to
+	// BeforeWrite, and the destination stays as it was. The file is created
 	// with mode 0600 and truncated if it exists. A reader that settles
 	// leftovers of a crashed write by name needs a fixed name. A running
 	// WriteFile owns the staging file in its process: another WriteFile that
@@ -360,9 +364,29 @@ func createTemp(path, dir, tempPath string, owner *tempOwner) (*os.File, error) 
 	if afterAcquireTempPath != nil {
 		afterAcquireTempPath(tempPath)
 	}
+	// Reject a staging name that reaches the destination before anything can
+	// create or alter it: a name that only differs in spelling passes
+	// checkTempPath but the file system resolves it to the destination entry.
+	if aliased, err := tempAliasesDestination(path, tempPath); err != nil {
+		return nil, err
+	} else if aliased {
+		return nil, errInvalidTempPath
+	}
 	f, err := os.OpenFile(tempPath, os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return nil, err
+	}
+	// The pre-open check can lose a race with a change of the file system.
+	// Compare the identity of the open file too, still before any truncation.
+	// Read the destination entry itself, as tempAliasesDestination does: a
+	// destination symbolic link whose target is the staging file that the open
+	// just created is replaced by the rename and does not alias the staging
+	// file, while Stat would follow the link to the new staging file.
+	if destInfo, statErr := os.Lstat(path); statErr == nil {
+		if fInfo, err := f.Stat(); err == nil && os.SameFile(fInfo, destInfo) {
+			_ = f.Close()
+			return nil, errInvalidTempPath
+		}
 	}
 	info, err := owner.claimFile(f)
 	if err != nil {
@@ -380,14 +404,56 @@ func createTemp(path, dir, tempPath string, owner *tempOwner) (*os.File, error) 
 	return f, nil
 }
 
+// errInvalidTempPath reports a fixed staging path that is not a different file
+// in the directory of the destination.
+var errInvalidTempPath = errors.New("atomicfile: temporary path must be a different file in the directory of the destination")
+
 func checkTempPath(path, dir, tempPath string) error {
 	if tempPath == "" {
 		return nil
 	}
 	if filepath.Clean(filepath.Dir(tempPath)) != filepath.Clean(dir) || filepath.Clean(tempPath) == filepath.Clean(path) {
-		return fmt.Errorf("atomicfile: temporary path must be a different file in the directory of the destination")
+		return errInvalidTempPath
 	}
 	return nil
+}
+
+// tempAliasesDestination reports whether the fixed staging path tempPath
+// reaches the same file as the destination path. checkTempPath compares only
+// spellings, so it cannot see a case variant on a case-folding file system, a
+// hard link or a symbolic link. The check compares file identity and only reads
+// metadata (the destination entry itself, not the target of a symbolic link). A destination that does not exist yet cannot be aliased by an
+// existing file. A staging path that is a dangling symbolic link would create
+// its target when opened, so it counts when that target is the destination.
+func tempAliasesDestination(path, tempPath string) (bool, error) {
+	// The destination is read without following a symbolic link: the final
+	// rename replaces that entry and never resolves its target, so a
+	// destination symbolic link that cannot be resolved (a loop) must not stop
+	// the write.
+	destInfo, err := os.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		destInfo = nil
+	} else if err != nil {
+		return false, err
+	}
+	tempInfo, err := os.Stat(tempPath)
+	if err == nil {
+		return destInfo != nil && os.SameFile(tempInfo, destInfo), nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return false, err
+	}
+	// The staging path does not exist, or it is a dangling symbolic link.
+	target, linkErr := os.Readlink(tempPath)
+	if linkErr != nil {
+		return false, nil
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(filepath.Dir(tempPath), target)
+	}
+	absTarget, targetErr := filepath.Abs(target)
+	absPath, pathErr := filepath.Abs(path)
+	return targetErr == nil && pathErr == nil && absTarget == absPath, nil
 }
 
 // Replace renames src over dst. On Linux and macOS it renames once. On
