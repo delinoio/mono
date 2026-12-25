@@ -2,7 +2,11 @@
 
 Choose **hosted inference** to send requests through Delino with your own provider credentials. Choose **Hybrid** to run inference at your installation and manage policy from Cloud. Both use the same `delino-gateway` command. In this preview you pay the provider directly. Cloud adds no fees.
 
-## Sign in
+## Web console
+
+Open [gateway.delino.io](https://gateway.delino.io) and sign in with your Delino account. Your private workspace is ready on the first visit. Add a provider, a provider key and an alias, then issue a virtual key. **Overview** shows the SDK base URL. Use **Installations** to manage Hybrid. The sections below describe the same tasks with the command.
+
+## Sign in with the command
 
 Set `DELINO_GATEWAY_LOGTO_ENDPOINT` to the shared Logto tenant origin and `DELINO_GATEWAY_LOGTO_APP_ID` to the Gateway native application ID supplied by your administrator. The application needs device authorization, offline access and the `gateway:manage` permission for `https://gateway.api.delino.io`.
 

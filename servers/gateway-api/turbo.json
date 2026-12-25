@@ -4,8 +4,6 @@
   "tasks": {
     "dev": {
       "passThroughEnv": [
-        "PORTLESS",
-        "PORTLESS_*",
         "TMPDIR",
         "DATABASE_URL",
         "MASTER_KEY",
