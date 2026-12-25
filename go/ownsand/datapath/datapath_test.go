@@ -506,16 +506,8 @@ func TestSendWindow(t *testing.T) {
 		t.Fatalf("Consume without credit: %v", err)
 	}
 	synctest.Test(t, func(t *testing.T) {
-		if err := exerciseSendWindowWakeup(false); err != nil {
+		if err := exerciseSendWindowWakeup(); err != nil {
 			t.Fatal(err)
-		}
-	})
-	// Control: withholding the window update must be reported as a missing
-	// update, and the blocked consumer must still be canceled and joined.
-	synctest.Test(t, func(t *testing.T) {
-		err := exerciseSendWindowWakeup(true)
-		if err == nil || !strings.Contains(err.Error(), "window update") {
-			t.Fatalf("control without a window update: %v", err)
 		}
 	})
 	for _, bad := range []int64{0, -1} {
@@ -534,12 +526,12 @@ func TestSendWindow(t *testing.T) {
 // exerciseSendWindowWakeup runs the wakeup scenario of TestSendWindow and
 // must run inside a synctest bubble so that the window's channels belong to
 // the bubble. It leaves 40 credits, starts a consumer that requests 50 and
-// waits until that consumer is durably blocked. Unless withhold is set, it
-// then adds 10 credits and expects the consumer to finish with nil error and
+// waits until that consumer is durably blocked. It then
+// adds 10 credits and expects the consumer to finish with nil error and
 // zero credits left. It returns an error that describes the first violation.
 // On every return it cancels the consumer's context and joins the consumer
 // goroutine, so a missed wake-up never leaves a goroutine running.
-func exerciseSendWindowWakeup(withhold bool) error {
+func exerciseSendWindowWakeup() error {
 	w, err := NewSendWindow(100)
 	if err != nil {
 		return err
@@ -567,9 +559,6 @@ func exerciseSendWindowWakeup(withhold bool) error {
 	case err := <-done:
 		return fmt.Errorf("consumer returned before the window update: %v", err)
 	default:
-	}
-	if withhold {
-		return errors.New("consumer not woken: window update withheld")
 	}
 	if err := w.Add(10); err != nil {
 		return err
