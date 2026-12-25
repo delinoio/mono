@@ -3804,6 +3804,15 @@ func TestKeepAliveHeadBeyondTheFirstHeadLimit(t *testing.T) {
 		if len(records) != 1 || records[0].Reason != string(RejectionHeaderTooLarge) || records[0].Status != http.StatusRequestHeaderFieldsTooLarge {
 			t.Fatalf("rejected records = %+v, want one request_header_too_large 431: %s", records, logs.String())
 		}
+		// The only completed request is the first one. An http_request record for
+		// /huge (the rejected head), a duplicate /first record or a /missing
+		// record (the request behind the head) each fail this comparison.
+		wantRecords := []requestRecord{
+			{Method: "GET", Path: "/first", Status: http.StatusOK, Bytes: 0},
+		}
+		if got := requestRecords(t, logs); !reflect.DeepEqual(got, wantRecords) {
+			t.Errorf("http_request records = %+v, want only the first request %+v: %s", got, wantRecords, logs.String())
+		}
 		if strings.Contains(logs.String(), `"path":"/missing"`) {
 			t.Errorf("a /missing record was written for a request behind a rejected head: %s", logs.String())
 		}
