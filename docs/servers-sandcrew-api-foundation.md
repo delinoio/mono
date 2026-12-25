@@ -326,7 +326,6 @@ Metrics in the Prometheus format, exported through OpenTelemetry to self-hosted 
 - Embedded: the [bridge](cmds-sandcrew-bridge-foundation.md) binaries of the same commit.
 - Downstream: the [console](apps-sandcrew-console-foundation.md).
 - Runtime order: `sandcrew-api` needs the SandRun delegated authentication and dev session pause and resume in production before its first deployment.
-- Release hold: `@servers/sandcrew-api` is in the `ignore` list of `.changeset/config.json`, so the [deployment workflow](repository-workflow-contract.md#deployment-workflow) does not select it. Without its production configuration, its deployment would fail and stop the releases of all packages. Remove it from the list after the DNS record of `sandcrew.api.delino.io` points to the VPS and the `prod` folder `/servers/sandcrew-api` in Infisical has its [configuration](repository-environment-contract.md#server-production-configuration). Until then, a changeset must not list this package together with a package that is not ignored, because Changesets rejects it.
 - New dependencies (an R2 client, a Web Push library, a PostHog client) need owner approval and a [dependency security](repository-dependency-security-contract.md) review in the change that adds them.
 
 ## Change Triggers
