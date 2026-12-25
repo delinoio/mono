@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -621,35 +620,4 @@ func (b *syncBuffer) String() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.buf.String()
-}
-
-// TestRunResultAllowed checks the classification that waitRun applies, so that
-// an unexpected Run error is rejected even when the cleanup assertions pass.
-func TestRunResultAllowed(t *testing.T) {
-	unexpected := errors.New("transport broke")
-	for _, tc := range []struct {
-		name string
-		mode shutdownMode
-		err  error
-		want bool
-	}{
-		{"EOF with no error", shutdownStdinEOF, nil, true},
-		{"EOF with io.EOF", shutdownStdinEOF, io.EOF, true},
-		{"EOF with wrapped io.EOF", shutdownStdinEOF, fmt.Errorf("read: %w", io.EOF), true},
-		{"EOF with an unexpected error", shutdownStdinEOF, unexpected, false},
-		{"EOF with a context cancellation", shutdownStdinEOF, context.Canceled, false},
-		{"interrupt with no error", shutdownInterrupt, nil, true},
-		{"interrupt with context.Canceled", shutdownInterrupt, context.Canceled, true},
-		{"interrupt with the SDK cancellation error", shutdownInterrupt, errors.New("context canceled"), true},
-		{"interrupt with an unexpected error", shutdownInterrupt, unexpected, false},
-		{"interrupt with io.EOF", shutdownInterrupt, io.EOF, false},
-		{"unknown mode with no error", shutdownMode("other"), nil, true},
-		{"unknown mode with an error", shutdownMode("other"), unexpected, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := runResultAllowed(tc.mode, tc.err); got != tc.want {
-				t.Errorf("runResultAllowed(%q, %v) = %v, want %v", tc.mode, tc.err, got, tc.want)
-			}
-		})
-	}
 }

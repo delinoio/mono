@@ -462,13 +462,7 @@ func TestCursorRequestLifecycle(t *testing.T) {
 	if !ok || workerID != "sandrun-"+req.GetRequestId() {
 		t.Fatalf("claim %q %v", workerID, ok)
 	}
-	var runner *sandrunv1.Runner
-	eventually(t, "runner waits for work", func() bool {
-		r := w.request(t, req.GetRequestId())
-		if r.GetRunnerId() == "" {
-			return false
-		}
-		runner = w.runner(t, r.GetRunnerId())
+	runner := w.eventuallyBoundRunner(t, "runner waits for work", req.GetRequestId(), func(runner *sandrunv1.Runner) bool {
 		return runner.GetState() == sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
 	})
 	sandboxID := runner.GetOwnsandSandboxId()
@@ -546,13 +540,7 @@ func TestCursorClaimEndsWithoutObservedStart(t *testing.T) {
 			w := newCursorWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
 			w.cursor.AddRequest("bc-unobserved", true)
 			req := w.requestBySource(t, "bc-unobserved")
-			var runner *sandrunv1.Runner
-			eventually(t, "runner waits for work", func() bool {
-				r := w.request(t, req.GetRequestId())
-				if r.GetRunnerId() == "" {
-					return false
-				}
-				runner = w.runner(t, r.GetRunnerId())
+			runner := w.eventuallyBoundRunner(t, "runner waits for work", req.GetRequestId(), func(runner *sandrunv1.Runner) bool {
 				return runner.GetState() == sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
 			})
 			if err := w.guest.exitProgram(runner.GetOwnsandSandboxId(), tc.code); err != nil {
@@ -1460,13 +1448,7 @@ func TestCursorFollowUpBeforeRelease(t *testing.T) {
 	w.cursor.AddRequest("bc-follow", true)
 	first := w.requestBySource(t, "bc-follow")
 	workerID := "sandrun-" + first.GetRequestId()
-	var runner *sandrunv1.Runner
-	eventually(t, "runner waits for work", func() bool {
-		r := w.request(t, first.GetRequestId())
-		if r.GetRunnerId() == "" {
-			return false
-		}
-		runner = w.runner(t, r.GetRunnerId())
+	runner := w.eventuallyBoundRunner(t, "runner waits for work", first.GetRequestId(), func(runner *sandrunv1.Runner) bool {
 		return runner.GetState() == sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
 	})
 	w.cursor.Connect(workerID)
@@ -2618,9 +2600,8 @@ func TestCursorOrganizationDeletionReleasesBusyRunnerClaim(t *testing.T) {
 	if !held {
 		t.Fatal("Cursor has no claim for the request")
 	}
-	eventually(t, "runner waits for work", func() bool {
-		runnerID := w.request(t, req.GetRequestId()).GetRunnerId()
-		return runnerID != "" && w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
+	w.eventuallyBoundRunner(t, "runner waits for work", req.GetRequestId(), func(runner *sandrunv1.Runner) bool {
+		return runner.GetState() == sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
 	})
 	w.cursor.Connect(workerID)
 	w.l.Agents.Poll(t.Context())

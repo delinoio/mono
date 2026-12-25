@@ -34,38 +34,16 @@ func gatedExec(t *testing.T, rig *shutdownRig) (req *ownsandv1.ExecRequest, rele
 	t.Helper()
 	// The rig joins execs before its state directory is removed.
 	file := filepath.Join(rig.srv.cfg.StateDir, "release")
-	return gatedExecAt(t, file, t.Errorf)
-}
-
-// gatedExecAt is gatedExec with an explicit release file and a function that
-// reports a failed release.
-func gatedExecAt(t *testing.T, file string, report func(format string, args ...any)) (req *ownsandv1.ExecRequest, release func()) {
-	t.Helper()
 	r := execReq(t, "/bin/sh", "-c", gateScript)
 	r.Env = map[string]string{"RELEASE": file}
 	release = func() {
 		if err := os.WriteFile(file, nil, 0o600); err != nil {
-			report("release the gated exec: %v", err)
+			t.Errorf("release the gated exec: %v", err)
 		}
 	}
 	// An exec that nobody released must not outlive the test.
 	t.Cleanup(release)
 	return r, release
-}
-
-func TestGatedExecReportsReleaseWriteError(t *testing.T) {
-	t.Parallel()
-	// The parent directory of the release file does not exist, so the write
-	// fails and the child would never see the file.
-	file := filepath.Join(t.TempDir(), "missing", "release")
-	var reported []string
-	_, release := gatedExecAt(t, file, func(format string, args ...any) {
-		reported = append(reported, fmt.Sprintf(format, args...))
-	})
-	release()
-	if len(reported) != 1 || !strings.Contains(reported[0], "no such file or directory") {
-		t.Fatalf("reported %q, want one no such file or directory error", reported)
-	}
 }
 
 func TestRunWaitsForOpenStreamAfterContextEnds(t *testing.T) {

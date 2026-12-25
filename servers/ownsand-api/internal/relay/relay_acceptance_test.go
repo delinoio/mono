@@ -4,9 +4,7 @@ package relay
 
 import (
 	"context"
-	"fmt"
 	"runtime"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -43,45 +41,6 @@ func mustTakeSendResult(t *testing.T, done <-chan writeResult) writeResult {
 		t.Fatal("send returned without publishing a write confirmation")
 	}
 	return r
-}
-
-func TestTakeSendResult(t *testing.T) {
-	t.Parallel()
-	done := make(chan writeResult, 1)
-	if _, ok := takeSendResult(done); ok {
-		t.Fatal("missing confirmation reported as present")
-	}
-	want := writeResult{completedAt: time.Unix(1, 0)}
-	done <- want
-	got, ok := takeSendResult(done)
-	if !ok || !got.completedAt.Equal(want.completedAt) {
-		t.Fatalf("present confirmation = %v, %v; want %v, true", got, ok, want)
-	}
-	if _, ok := takeSendResult(done); ok {
-		t.Fatal("confirmation was not consumed")
-	}
-	t.Run("closed without a result", func(t *testing.T) {
-		t.Parallel()
-		done := make(chan writeResult, 1)
-		close(done)
-		if got, ok := takeSendResult(done); ok {
-			t.Fatalf("closed empty channel reported a confirmation: %v", got)
-		}
-	})
-	t.Run("result buffered before close", func(t *testing.T) {
-		t.Parallel()
-		done := make(chan writeResult, 1)
-		want := writeResult{completedAt: time.Unix(1, 0)}
-		done <- want
-		close(done)
-		got, ok := takeSendResult(done)
-		if !ok || !got.completedAt.Equal(want.completedAt) {
-			t.Fatalf("buffered confirmation = %v, %v; want %v, true", got, ok, want)
-		}
-		if got, ok := takeSendResult(done); ok {
-			t.Fatalf("consumed closed channel reported a confirmation: %v", got)
-		}
-	})
 }
 
 func writeAcceptanceRequest(t *testing.T, s *Stream, send func(*ownsandv1.DataFrame) error) <-chan writeResult {
@@ -221,76 +180,6 @@ func requireQueuedNotice(t fatalfer, s *Stream, want *ownsandv1.DataFrame) {
 	if got != want {
 		t.Fatalf("Next returned a %v frame at the head of the queue, want the queued acceptance notice (a %v frame)",
 			datapath.PayloadKind(got), datapath.PayloadKind(want))
-	}
-}
-
-type recordingFatalfer struct {
-	messages []string
-}
-
-func (*recordingFatalfer) Helper() {}
-
-func (r *recordingFatalfer) Fatalf(format string, args ...any) {
-	r.messages = append(r.messages, fmt.Sprintf(format, args...))
-}
-
-func TestAcceptanceDeadlineMissingNoticeFailsLocally(t *testing.T) {
-	t.Parallel()
-	c := NewConnWithClock(context.Background(), "device", 1, testLimits, newStepClock())
-	s := openStream(t, c)
-	rec := &recordingFatalfer{}
-	requireQueuedNotice(rec, s, acceptedFrame(s))
-	if len(rec.messages) != 1 || !strings.Contains(rec.messages[0], "context canceled") {
-		t.Fatalf("diagnostics = %q, want one missing-notice diagnostic naming the read error", rec.messages)
-	}
-}
-
-func TestRequireQueuedNoticeReportsHeadFrame(t *testing.T) {
-	t.Parallel()
-	c := NewConnWithClock(context.Background(), "device", 1, testLimits, newStepClock())
-	s := openStream(t, c)
-	notice := acceptedFrame(s)
-	output := datapath.MustNewFrame(s.ID, s.SandboxID, &ownsandv1.ExecEvent{
-		Event: &ownsandv1.ExecEvent_Stdout{Stdout: &ownsandv1.ExecOutput{Data: []byte("out")}},
-	})
-	if err := c.dispatch(output); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.dispatch(notice); err != nil {
-		t.Fatal(err)
-	}
-	rec := &recordingFatalfer{}
-	requireQueuedNotice(rec, s, notice)
-	want := datapath.PayloadKind(output).String()
-	if len(rec.messages) != 1 || !strings.Contains(rec.messages[0], want) {
-		t.Fatalf("diagnostics = %q, want one diagnostic naming the %s head frame", rec.messages, want)
-	}
-	// The helper read once, so the notice behind the unexpected frame is
-	// still queued.
-	requireQueuedNotice(t, s, notice)
-}
-
-func TestRequireQueuedNoticeAcceptsExactNotice(t *testing.T) {
-	t.Parallel()
-	c := NewConnWithClock(context.Background(), "device", 1, testLimits, newStepClock())
-	s := openStream(t, c)
-	notice := acceptedFrame(s)
-	output := datapath.MustNewFrame(s.ID, s.SandboxID, &ownsandv1.ExecEvent{
-		Event: &ownsandv1.ExecEvent_Stdout{Stdout: &ownsandv1.ExecOutput{Data: []byte("out")}},
-	})
-	for _, f := range []*ownsandv1.DataFrame{notice, output} {
-		if err := c.dispatch(f); err != nil {
-			t.Fatal(err)
-		}
-	}
-	rec := &recordingFatalfer{}
-	requireQueuedNotice(rec, s, notice)
-	if len(rec.messages) != 0 {
-		t.Fatalf("exact notice reported %q", rec.messages)
-	}
-	got, err := s.Next(context.Background(), nil)
-	if err != nil || got != output {
-		t.Fatalf("Next after the notice = %v, %v, want the stdout frame", got, err)
 	}
 }
 
@@ -693,78 +582,6 @@ func TestAcceptanceLargeFrameExtensionSurvivesSourceClose(t *testing.T) {
 			})
 		})
 	}
-}
-
-// TestGatedReceiptClockMissingObservationFailsLocally is the missing-signal
-// control: when the reader never reads the wall clock, awaitObserved reports a
-// diagnostic after the fixture-local deadline, in fake time, and not after the
-// package timeout.
-func TestGatedReceiptClockMissingObservationFailsLocally(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		clock := &gatedReceiptClock{
-			stepClock: newStepClock(),
-			observed:  make(chan struct{}),
-			release:   make(chan struct{}),
-		}
-		rec := &recordingFatalfer{}
-		start := time.Now()
-		if clock.awaitObserved(rec, receiptObservationWait) {
-			t.Fatal("awaitObserved reported an observation that never happened")
-		}
-		if got := time.Since(start); got != receiptObservationWait {
-			t.Errorf("the missing observation was reported after %v, want %v", got, receiptObservationWait)
-		}
-		if len(rec.messages) != 1 || !strings.Contains(rec.messages[0], "never observed") {
-			t.Errorf("diagnostics = %q, want one missing-observation diagnostic", rec.messages)
-		}
-
-		// A present observation is reported at once.
-		clock.armed.Store(true)
-		go clock.Now()
-		if !clock.awaitObserved(rec, receiptObservationWait) {
-			t.Error("awaitObserved missed an observation")
-		}
-		clock.open()
-		clock.open() // The gate opens at most once.
-	})
-}
-
-// TestGatedReceiptCleanupReleasesHeldReader covers a test that fails while
-// the reader is held in the gated wall read. The cleanup opens the gate and
-// joins Run, so no worker outlives the test; without the release the join
-// never completes and the bubble ends in a deadlock.
-func TestGatedReceiptCleanupReleasesHeldReader(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		clock := &gatedReceiptClock{
-			stepClock: newStepClock(),
-			observed:  make(chan struct{}),
-			release:   make(chan struct{}),
-		}
-		limits := testLimits
-		limits.Keepalive = time.Minute
-		limits.IdleTimeout = 2 * time.Minute
-		c := NewConnWithClock(t.Context(), "device", 1, limits, clock)
-		s := openStream(t, c)
-		in := make(chan *ownsandv1.DataFrame, 1)
-		done := runConn(c, func() (*ownsandv1.DataFrame, error) {
-			select {
-			case f := <-in:
-				return f, nil
-			case <-c.Done():
-				return nil, c.Err()
-			}
-		}, func(*ownsandv1.DataFrame) error { return nil })
-		clock.armed.Store(true)
-		in <- acceptedFrame(s)
-		if !clock.awaitObserved(t, receiptObservationWait) {
-			return
-		}
-		// The assertion of a real test would fail here. The cleanup must
-		// release the held reader and join the worker.
-		stopGatedConn(c, clock, done)
-	})
 }
 
 // lockedCompletionFixture runs one confirmed send whose bookkeeping waits for

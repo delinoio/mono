@@ -10,10 +10,12 @@ import (
 	"log/slog"
 	"net/http"
 	"net/netip"
+	"sync"
 	"time"
 
 	"connectrpc.com/connect"
 
+	"github.com/delinoio/mono/oss/delidev/internal/push"
 	"github.com/delinoio/mono/oss/delidev/internal/ratelimit"
 	"github.com/delinoio/mono/oss/delidev/internal/store"
 	"github.com/delinoio/mono/oss/delidev/proto/v1/delidevv1connect"
@@ -24,6 +26,7 @@ const (
 	// app contacts the relay at least once every 30 days.
 	inactiveAfter   = 180 * 24 * time.Hour
 	cleanupInterval = time.Hour
+	expireInterval  = time.Minute
 	// maxMessageBytes limits a request message after decompression.
 	maxMessageBytes = 64 << 10
 	healthTimeout   = 3 * time.Second
@@ -40,12 +43,20 @@ type Relay struct {
 	proxies       []netip.Prefix
 	registrations *ratelimit.Limiter
 	creations     *ratelimit.Limiter
+	events        *ratelimit.Limiter
+	hub           *hub
+	bus           *bus
+	pushes        *push.Queue
+	keepalive     time.Duration
+	writeTime     time.Duration
+	streamTime    time.Duration
+	streamJitter  time.Duration
 }
 
 // Open connects to the database and applies its migrations. Close the relay
 // after use.
 func Open(ctx context.Context, cfg Config) (*Relay, error) {
-	r := &Relay{log: cfg.Logger, now: cfg.now, limits: DefaultLimits(), proxies: cfg.TrustedProxies}
+	r := &Relay{log: cfg.Logger, now: cfg.now, limits: DefaultLimits(), proxies: cfg.TrustedProxies, keepalive: cfg.keepalive, streamTime: cfg.streamTime, streamJitter: streamJitter}
 	if r.log == nil {
 		r.log = slog.New(slog.DiscardHandler)
 	}
@@ -55,9 +66,27 @@ func Open(ctx context.Context, cfg Config) (*Relay, error) {
 	if cfg.Limits != nil {
 		r.limits = *cfg.Limits
 	}
+	if r.keepalive == 0 {
+		r.keepalive = keepaliveInterval
+	}
+	if r.writeTime = cfg.writeTime; r.writeTime == 0 {
+		r.writeTime = writeTimeout
+	}
+	if r.streamTime == 0 {
+		r.streamTime = streamMin
+	}
 	r.registrations = ratelimit.New(r.limits.Registrations, r.now)
 	r.creations = ratelimit.New(r.limits.EndpointCreations, r.now)
-	var err error
+	r.events = ratelimit.New(r.limits.Events, r.now)
+	r.hub = newHub(r.now)
+	senders, err := newSenders(cfg, r.now)
+	if err != nil {
+		return nil, err
+	}
+	r.pushes = push.NewQueue(senders, r.now, r.pushed)
+	if r.bus, err = newBus(r); err != nil {
+		return nil, err
+	}
 	if r.store, err = store.Open(ctx, cfg.DatabaseURL, r.now); err != nil {
 		return nil, err
 	}
@@ -75,7 +104,8 @@ func (r *Relay) Handler() http.Handler {
 		connect.WithInterceptors(&authInterceptor{relay: r}),
 		connect.WithReadMaxBytes(maxMessageBytes))
 	mux.Handle(path, handler)
-	mux.HandleFunc("GET /healthz", r.health)
+	mux.HandleFunc("POST "+hookPrefix+"{secret}", r.webhook)
+	mux.HandleFunc("GET "+string(routeHealth), r.health)
 	return r.accessLog(mux)
 }
 
@@ -90,17 +120,37 @@ func (r *Relay) health(w http.ResponseWriter, req *http.Request) {
 	_, _ = w.Write([]byte("ok\n"))
 }
 
-// Run does the background work until the context is done.
+// Run does the background work until the context is done. It sends the pushes and
+// the check requests, and connects the streams of all processes.
 func (r *Relay) Run(ctx context.Context) {
-	ticker := time.NewTicker(cleanupInterval)
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	wg.Go(func() { r.bus.run(ctx) })
+	wg.Go(func() { r.bus.listen(ctx) })
+	wg.Go(func() { r.pushes.Run(ctx) })
+	wg.Go(func() { every(ctx, checkInterval, r.requestChecks) })
+	wg.Go(func() { every(ctx, expireInterval, r.expire) })
+	wg.Go(func() { every(ctx, cleanupInterval, r.cleanup) })
+}
+
+// every calls run now and after each interval until the context is done.
+func every(ctx context.Context, interval time.Duration, run func(context.Context)) {
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	for {
-		r.cleanup(ctx)
+	for ctx.Err() == nil {
+		run(ctx)
 		select {
 		case <-ctx.Done():
-			return
 		case <-ticker.C:
 		}
+	}
+}
+
+// expire forgets the event keys and the held events whose time is over.
+func (r *Relay) expire(ctx context.Context) {
+	r.hub.expire()
+	if err := r.store.DeleteExpiredKeys(ctx); err != nil && ctx.Err() == nil {
+		r.log.LogAttrs(ctx, slog.LevelError, "relay_expire_failed", errorAttr(err))
 	}
 }
 
@@ -108,11 +158,17 @@ func (r *Relay) cleanup(ctx context.Context) {
 	started := time.Now()
 	deleted, err := r.store.DeleteInactive(ctx, r.now().Add(-inactiveAfter))
 	for _, id := range deleted {
-		r.logDeviceDeleted(ctx, id, deletedInactive)
+		r.deviceDeleted(ctx, id, deletedInactive)
 	}
 	if err != nil && ctx.Err() == nil {
 		r.log.LogAttrs(ctx, slog.LevelError, "relay_cleanup_failed", errorAttr(err), slog.Duration("duration", time.Since(started)))
 	}
+}
+
+// deviceDeleted ends the stream of a deleted device in every process.
+func (r *Relay) deviceDeleted(ctx context.Context, id string, reason deleteReason) {
+	r.bus.removed(id)
+	r.log.LogAttrs(ctx, slog.LevelInfo, "relay_device_deleted", slog.String("device_id", id), slog.Any("reason", reason))
 }
 
 // NewServer returns an HTTP server with the timeouts that the relay needs. It

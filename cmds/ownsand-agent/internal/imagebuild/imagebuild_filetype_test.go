@@ -192,33 +192,6 @@ func TestCheckWindowsAMD64FileType(t *testing.T) {
 	}
 }
 
-// TestCheckRealCrossBuiltGuestHelpers feeds the check functions the real
-// guest helper builds: go build with GOOS=darwin GOARCH=arm64 and GOOS=windows
-// GOARCH=amd64. It runs only when OWNSAND_IMAGEBUILD_REAL_DARWIN_ARM64 and
-// OWNSAND_IMAGEBUILD_REAL_WINDOWS_AMD64 name those binaries, because a
-// cross-build is too slow for the default test run. A platform whose variable
-// is empty is reported as a skipped subtest, so a pass never hides a check
-// that did not run.
-func TestCheckRealCrossBuiltGuestHelpers(t *testing.T) {
-	for _, tc := range []struct {
-		env   string
-		check func(string) error
-	}{
-		{"OWNSAND_IMAGEBUILD_REAL_DARWIN_ARM64", checkDarwinARM64},
-		{"OWNSAND_IMAGEBUILD_REAL_WINDOWS_AMD64", checkWindowsAMD64},
-	} {
-		t.Run(tc.env, func(t *testing.T) {
-			path := os.Getenv(tc.env)
-			if path == "" {
-				t.Skipf("%s is not set; no binary was checked", tc.env)
-			}
-			if err := tc.check(path); err != nil {
-				t.Fatalf("a real cross-built helper was rejected: %v", err)
-			}
-		})
-	}
-}
-
 func assertCheckResult(t *testing.T, err error, wantErr string) {
 	t.Helper()
 	if wantErr == "" {

@@ -15,6 +15,19 @@ export DELINO_GATEWAY_CLOUD_TOKEN
 
 Sign in again after expiry. Run `unset DELINO_GATEWAY_CLOUD_TOKEN` when finished. Manage your account at [Delino Accounts](https://accounts.delino.io).
 
+## Give an agent its own access
+
+The access token from `cloud login` is short-lived. For an AI agent or another program, issue a service token for one workspace. Select only the permissions that the program needs from `view`, `use`, `manage` and `manage_keys`. `ExpiresAt` is optional and at most 365 days away.
+
+```bash
+workspace="$(delino-gateway cloud rpc identity.list --json | jq -er '.Workspaces[0].ID')"
+jq -n --arg scope "$workspace" --arg expires "$(date -u -d '+30 days' +%Y-%m-%dT%H:%M:%SZ)" \
+  '{Name:"agent",Scope:$scope,Role:"admin",Permissions:["view","use","manage","manage_keys"],ExpiresAt:$expires}' |
+  delino-gateway cloud rpc service.create --input - --json > service.json
+```
+
+On macOS, use `date -u -v+30d +%Y-%m-%dT%H:%M:%SZ` for the expiry. The file contains the token. Move `Token` to the secret manager of the agent as `DELINO_GATEWAY_CLOUD_TOKEN` and delete the file. The token works only with `cloud rpc` in the selected workspace. It cannot create teams, workspaces or other service tokens, change Hybrid installations or run inference. Find active service accounts under `Services` in `identity.list`. Revoke one with `service.revoke` and its `ID`. Keys that the account issued for itself stop with it. Revoke keys with another `Owner` separately with `key.revoke`.
+
 ## Hosted inference
 
 The first directory request creates your private workspace. Use the workspace ID on subsequent calls. This example sets up a free Mock route and sends one native request.
@@ -46,7 +59,11 @@ unset issued
 
 Install the OpenAI Python SDK before running this example. For a paid route, follow the [provider setup](README.md#connect-an-authorized-provider) with `cloud rpc` and `--workspace`. Use an approved HTTPS origin and set `RequiresKey` to true. Send your provider credential in the `Secret` field of `credential.set` through stdin. Local secret references are unavailable. Check model prices and limits before issuing keys. Use `cloud rpc usage.get` and `cloud rpc request.list` with the workspace ID to review costs and request IDs.
 
-Run `cloud rpc action.describe` to list the actions with their input schemas. `Available` shows whether hosted inference supports an action. Send `{"Action":"alias.set"}` as input to see one action.
+Run `cloud rpc action.describe` to list the actions with their input schemas. `Available` shows whether the hosted service supports an action. Send `{"Action":"alias.set"}` as input to see one action.
+
+You can also manage the complete workspace document with `config.preview`, `config.apply`, `config.history` and `config.rollback`, as in the [configuration guide](OPERATIONS.md#workspace-configuration-and-migration). Each provider in the document must be Mock or use an approved origin with `RequiresKey`. Set `Health.ProbeInterval` to zero or at least one minute. `config.import` drops endpoints that are not approved and reports a warning.
+
+For alerts, call `monitor.configure` with rules that have no `Destination` and read them with `monitor.get` under `Alerts`. Webhooks and a public status page are unavailable. Use `status.get` for the health of your providers. See [alerts](OPERATIONS.md#alerts-and-delivery) for the rule fields.
 
 ## Hybrid
 

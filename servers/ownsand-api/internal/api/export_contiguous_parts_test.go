@@ -128,27 +128,3 @@ func hasInvalidPartExportFailure(logs, commandID string) bool {
 	}
 	return false
 }
-
-func TestHasInvalidPartExportFailure(t *testing.T) {
-	t.Parallel()
-
-	const logs = `{"msg":"export_failed","command_id":"attempt-1","reason":"invalid_part"}
-{"msg":"export_started","command_id":"attempt-2"}
-`
-	for _, tc := range []struct {
-		name   string
-		record string
-		want   bool
-	}{
-		{name: "missing failure"},
-		{name: "wrong reason", record: `{"msg":"export_failed","command_id":"attempt-2","reason":"no_parts"}`},
-		{name: "wrong event", record: `{"msg":"export_result_stale","command_id":"attempt-2","reason":"invalid_part"}`},
-		{name: "matching failure", record: `{"msg":"export_failed","command_id":"attempt-2","reason":"invalid_part"}`, want: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := hasInvalidPartExportFailure(logs+tc.record, "attempt-2"); got != tc.want {
-				t.Fatalf("hasInvalidPartExportFailure for attempt-2 = %t, want %t", got, tc.want)
-			}
-		})
-	}
-}

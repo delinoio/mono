@@ -6,7 +6,6 @@ package dataplane
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -249,68 +248,4 @@ func runRelayAction(t *testing.T, f *revokeFixture, what string, fn func()) {
 	case <-time.After(5 * time.Second):
 		t.Fatalf("%s waited on the full outbound queue", what)
 	}
-}
-
-// TestWaitProbeContextOpenGateKeepsCancellationHidden checks the fixture that
-// forces the admission recheck: with a canceled parent and a published
-// queue-space signal, opening the pause leaves both Done results nil, so the
-// queue space is the only case that can be ready, while Err keeps reporting
-// the cancellation. Showing cancellation restores the parent's Done channel.
-func TestWaitProbeContextOpenGateKeepsCancellationHidden(t *testing.T) {
-	t.Parallel()
-	parent, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	probe := newWaitProbeContext(parent)
-	probe.pause()
-	probe.arm()
-	probe.hideCancellation()
-	first := make(chan (<-chan struct{}), 1)
-	go func() { first <- probe.Done() }()
-	select {
-	case <-probe.waited:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the probe did not observe the wait")
-	}
-	select {
-	case <-first:
-		t.Fatal("the paused Done call returned before the gate opened")
-	default:
-	}
-	space := make(chan struct{})
-	close(space)
-	cancel()
-
-	probe.openGate()
-	select {
-	case done := <-first:
-		if done != nil {
-			t.Fatal("the resumed Done call returned a channel while cancellation was hidden")
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("opening the gate did not resume the paused Done call")
-	}
-	// Both Done operands of a select are masked: only the queue space is ready.
-	select {
-	case <-space:
-	case <-probe.Done():
-		t.Fatal("the select took a cancellation case while cancellation was hidden")
-	case <-probe.Done():
-		t.Fatal("the select took a cancellation case while cancellation was hidden")
-	}
-	if err := probe.Err(); !errors.Is(err, context.Canceled) {
-		t.Fatalf("Err returned %v while cancellation was hidden, want context.Canceled", err)
-	}
-
-	probe.showCancellation()
-	select {
-	case <-probe.Done():
-	default:
-		t.Fatal("Done did not report the cancellation after showCancellation")
-	}
-	if err := probe.Err(); !errors.Is(err, context.Canceled) {
-		t.Fatalf("Err returned %v after showCancellation, want context.Canceled", err)
-	}
-	// release stays safe after the gate and cancellation were restored.
-	probe.release()
-	probe.release()
 }

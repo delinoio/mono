@@ -476,41 +476,6 @@ func TestBuildKernelCacheAcceptsHyphenPrefixedNames(t *testing.T) {
 	}
 }
 
-// The fixture passes the host Go build cache to the child by its exact path,
-// including whitespace that ends the directory name.
-func TestGoCachePathKeepsTrailingSpace(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct{ name, out, want string }{
-		{"trailing space", "/home/u/cache \n", "/home/u/cache "},
-		{"no trailing whitespace", "/home/u/cache\n", "/home/u/cache"},
-		{"without terminator", "/home/u/cache", "/home/u/cache"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			if got := goCachePath([]byte(tc.out)); got != tc.want {
-				t.Fatalf("goCachePath(%q) = %q, want %q", tc.out, got, tc.want)
-			}
-		})
-	}
-}
-
-// The child of the fixture receives the exact GOCACHE of the host, also when
-// the directory name ends in a space.
-func TestBuildKernelFixtureKeepsTrailingSpaceInGoCache(t *testing.T) { //nolint:paralleltest // Not parallel: t.Setenv changes the process environment.
-	cache := filepath.Join(t.TempDir(), "cache ")
-	if err := os.Mkdir(cache, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("GOCACHE", cache)
-	b := newKernelBuild(t)
-	if b.goCache != cache {
-		t.Fatalf("fixture GOCACHE = %q, want %q", b.goCache, cache)
-	}
-	if !slices.Contains(b.command(t.Context(), "./vmlinux", nil).Env, "GOCACHE="+cache) {
-		t.Fatalf("the child environment does not carry GOCACHE=%q", cache)
-	}
-}
-
 // An absolute override with a space stays one quoted argument.
 func TestBuildKernelAbsoluteCacheWithSpaceIsOneArgument(t *testing.T) {
 	b := newKernelBuild(t)

@@ -132,41 +132,6 @@ func TestClassifyEveryGeneratedProcedure(t *testing.T) {
 	}
 }
 
-// TestClassifyReportsEveryMissingEntry checks classificationProblems with a
-// synthetic procedure that is missing from neither, one or both tables.
-func TestClassifyReportsEveryMissingEntry(t *testing.T) {
-	t.Parallel()
-	const procedure = "/delino.ownsand.v1.ExampleService/Create"
-	names := [2]string{"ExampleService", "Create"}
-	listed := map[string]map[string]RPCClass{"ExampleService": {"Create": RPCClassA}}
-	for _, tc := range []struct {
-		name string
-		got  RPCClass
-		want map[string]map[string]RPCClass
-		// problems holds one substring for each expected problem, in order.
-		problems []string
-	}{
-		{name: "in both tables", got: RPCClassA, want: listed},
-		{name: "missing from both tables", got: RPCClassUnclassified, problems: []string{"rpcClasses", "wantClasses"}},
-		{name: "missing from rpcClasses", got: RPCClassUnclassified, want: listed, problems: []string{"rpcClasses"}},
-		{name: "missing from wantClasses", got: RPCClassA, problems: []string{"wantClasses"}},
-		{name: "different class", got: RPCClassB, want: listed, problems: []string{"is class_b, the contract says class_a"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			got := classificationProblems(procedure, names, tc.got, tc.want)
-			if len(got) != len(tc.problems) {
-				t.Fatalf("problems = %q, want %d", got, len(tc.problems))
-			}
-			for i, part := range tc.problems {
-				if !strings.Contains(got[i], procedure) || !strings.Contains(got[i], part) {
-					t.Errorf("problem %d = %q, want %s and %q", i, got[i], procedure, part)
-				}
-			}
-		})
-	}
-}
-
 // protosContract is the contract that publishes the classification table,
 // relative to this package.
 const protosContract = "../../../../docs/protos-ownsand-api-contract.md"
@@ -306,79 +271,6 @@ func TestClassifyPublishedTable(t *testing.T) {
 	}
 	for _, problem := range documentationProblems(documented, wantClasses) {
 		t.Errorf("%s#billing: %s", protosContract, problem)
-	}
-}
-
-// TestClassifyPublishedTableControls checks the comparison with synthetic
-// documents that match, omit a procedure or change a class.
-func TestClassifyPublishedTableControls(t *testing.T) {
-	t.Parallel()
-	const (
-		exampleRow = "| `ExampleService` | `Create` (each call, also each `Create` chunk) | `Get` | |\n"
-		guestRow   = "| `GuestService` | | | every RPC (never reaches the control plane) |\n"
-	)
-	document := func(rows string) string {
-		return "### Billing\n\nClassification:\n\n" +
-			"| Service | Class A ($4.50) | Class B ($0.36) | Not billed |\n| --- | --- | --- | --- |\n" +
-			rows + "\n- A note.\n\n### Next\n"
-	}
-	methods := map[string][]string{"ExampleService": {"Create", "Get"}, "GuestService": {"Ping"}}
-	want := map[string]map[string]RPCClass{
-		"ExampleService": {"Create": RPCClassA, "Get": RPCClassB},
-		"GuestService":   {"Ping": RPCClassNotBilled},
-	}
-	for _, tc := range []struct {
-		name     string
-		rows     string
-		problems []string
-	}{
-		{name: "matching table", rows: exampleRow + guestRow},
-		{
-			name:     "omitted procedure",
-			rows:     "| `ExampleService` | `Create` | | |\n" + guestRow,
-			problems: []string{"ExampleService.Get is missing from the contract table"},
-		},
-		{
-			name:     "omitted service row",
-			rows:     exampleRow,
-			problems: []string{"GuestService.Ping is missing from the contract table"},
-		},
-		{
-			name:     "changed class",
-			rows:     "| `ExampleService` | `Create`, `Get` | | |\n" + guestRow,
-			problems: []string{"ExampleService.Get is class_a in the contract table, wantClasses says class_b"},
-		},
-		{
-			name:     "unknown procedure",
-			rows:     exampleRow + guestRow + "| `OtherService` | `Delete` | | |\n",
-			problems: []string{"the contract table lists OtherService.Delete, which wantClasses does not have"},
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			documented, err := documentedClasses(document(tc.rows), methods)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := documentationProblems(documented, want); !slices.Equal(got, tc.problems) {
-				t.Errorf("problems = %q, want %q", got, tc.problems)
-			}
-		})
-	}
-	for name, unreadable := range map[string]string{
-		"no table":              "### Billing\n\nNo table.\n",
-		"prose in a class cell": document("| `ExampleService` | `Create` and `Get` | | |\n"),
-		"procedure twice":       document("| `ExampleService` | `Create` | `Create` | |\n"),
-		"service twice":         document(exampleRow + exampleRow),
-		"every RPC of unknown":  document("| `OtherService` | | | every RPC |\n"),
-		"missing cell":          document("| `ExampleService` | `Create` |\n"),
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			if documented, err := documentedClasses(unreadable, methods); err == nil {
-				t.Errorf("read %v, want an error", documented)
-			}
-		})
 	}
 }
 

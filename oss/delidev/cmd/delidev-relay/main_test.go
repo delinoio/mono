@@ -9,11 +9,14 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/delinoio/mono/oss/delidev/internal/testdb"
+	"github.com/delinoio/mono/oss/delidev/relay"
 )
 
 func env(values map[string]string) func(string) string {
@@ -36,6 +39,36 @@ func TestLoadErrorsNameTheVariableOnly(t *testing.T) {
 		values[name] = value
 		_, err := load(env(values))
 		if err == nil || !strings.Contains(err.Error(), name) || strings.Contains(err.Error(), "hunter2") {
+			t.Errorf("%s: got %v", name, err)
+		}
+	}
+}
+
+func TestLoadPush(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "key")
+	if err := os.WriteFile(file, []byte("from file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := load(env(map[string]string{
+		"DATABASE_URL": "postgres://db", "APNS_KEY_FILE": file, "APNS_KEY_ID": "k", "APNS_TEAM_ID": "t", "APNS_TOPIC": "io.example",
+		"APNS_ENVIRONMENT": "sandbox", "FCM_SERVICE_ACCOUNT": "account",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a := c.relay.APNs; a == nil || string(a.Key) != "from file" || a.KeyID != "k" || a.TeamID != "t" || a.Topic != "io.example" || a.Environment != relay.APNsSandbox {
+		t.Error("the APNs configuration is wrong")
+	}
+	if c.relay.FCM == nil || string(c.relay.FCM.ServiceAccount) != "account" {
+		t.Error("the FCM configuration is wrong")
+	}
+	for name, values := range map[string]map[string]string{
+		"APNS_TOPIC":               {"APNS_KEY": "hunter2"},
+		"APNS_KEY_FILE":            {"APNS_KEY": "hunter2", "APNS_KEY_FILE": file},
+		"FCM_SERVICE_ACCOUNT_FILE": {"FCM_SERVICE_ACCOUNT_FILE": file + "/hunter2"},
+	} {
+		values["DATABASE_URL"] = "postgres://db"
+		if _, err := load(env(values)); err == nil || !strings.Contains(err.Error(), name) || strings.Contains(err.Error(), "hunter2") {
 			t.Errorf("%s: got %v", name, err)
 		}
 	}
@@ -87,6 +120,14 @@ func TestServeUntilTheSignal(t *testing.T) {
 	if res.StatusCode != http.StatusOK {
 		t.Errorf("got status %d", res.StatusCode)
 	}
+	health := func() (int, string) {
+		var stderr bytes.Buffer
+		code := run(t.Context(), []string{"healthcheck"}, env(map[string]string{"ADDR": started.Address}), io.Discard, &stderr)
+		return code, stderr.String()
+	}
+	if code, text := health(); code != 0 {
+		t.Errorf("the health check of a running relay failed: %s", text)
+	}
 	stop()
 	select {
 	case code := <-done:
@@ -95,5 +136,8 @@ func TestServeUntilTheSignal(t *testing.T) {
 		}
 	case <-time.After(20 * time.Second):
 		t.Fatal("the relay did not stop")
+	}
+	if code, text := health(); code != 1 || text != "the relay does not answer\n" {
+		t.Errorf("the health check of a stopped relay returned %d %q", code, text)
 	}
 }

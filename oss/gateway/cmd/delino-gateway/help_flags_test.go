@@ -48,6 +48,8 @@ func TestHelpAndVersionFlagsAfterCommand(t *testing.T) {
 		{"login", "user@example.org"},
 		{"bootstrap"},
 		{"bootstrap", "owner@example.org"},
+		{"init"},
+		{"init", "directory", "--port", "8080"},
 		{"serve"},
 		{"version"},
 		{"cloud"},

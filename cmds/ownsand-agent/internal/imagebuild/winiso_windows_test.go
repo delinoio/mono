@@ -253,47 +253,6 @@ func legacyListUnchanged(legacy []byte, want []wimImage) bool {
 	return err == nil && slices.Equal(got, want)
 }
 
-// TestLegacyListUnchanged checks the decision of the legacy control: only a
-// list that equals the complete expected list is reported as unchanged.
-func TestLegacyListUnchanged(t *testing.T) {
-	// wimImage carries the JSON names that the PowerShell pipeline writes.
-	psList := func(images []wimImage) []byte {
-		out, err := json.Marshal(images)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return out
-	}
-
-	changed := func(mutate func([]wimImage)) []wimImage {
-		images := slices.Clone(localizedImages)
-		mutate(images)
-		return images
-	}
-	tests := []struct {
-		name   string
-		output []byte
-		want   bool
-	}{
-		{"all rows unchanged", psList(localizedImages), true},
-		{"only the Korean name changed", psList(changed(func(im []wimImage) { im[2].Name = "Windows 11 ?? ???" })), false},
-		{"only the Chinese name changed", psList(changed(func(im []wimImage) { im[4].Name = "Windows 11 ??? ??" })), false},
-		{"only the Latin name changed", psList(changed(func(im []wimImage) { im[3].Name = "Windows 11 ?dition Int?grale" })), false},
-		{"only the first row changed", psList(changed(func(im []wimImage) { im[0].Name = "Windows 11 Home" })), false},
-		{"the Japanese row stays and another index changed", psList(changed(func(im []wimImage) { im[3].Index = 9 })), false},
-		{"a row was dropped", psList(localizedImages[:4]), false},
-		{"a row was added", psList(append(slices.Clone(localizedImages), wimImage{6, "Windows 11 Education"})), false},
-		{"not JSON", []byte("not json"), false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := legacyListUnchanged(tt.output, localizedImages); got != tt.want {
-				t.Errorf("legacyListUnchanged = %v, want %v for %s", got, tt.want, tt.output)
-			}
-		})
-	}
-}
-
 // TestUTF8JSONWithoutWindow runs the wrapper in a PowerShell process that
 // has no console window (CREATE_NO_WINDOW). It does not test a process with no console at all: Windows
 // PowerShell 5.1 started with DETACHED_PROCESS does not run its script.

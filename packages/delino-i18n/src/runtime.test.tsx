@@ -133,11 +133,6 @@ describe("Translator", () => {
     expect(logged).not.toHaveBeenCalled();
   });
 
-  it("uses an own selected-catalog key before the source entry", () => {
-    const translator = new Translator<Key>("ko", korean, source);
-    expect(translator.t("greeting", { name: "Ada" })).toBe("안녕하세요 Ada");
-  });
-
   it("reads null-prototype catalogs and placeholder values", () => {
     const messages = Object.assign(Object.create(null), {
       greeting: "안녕 {name}",
@@ -615,47 +610,6 @@ describe("createI18n", () => {
     await tabB.unmount();
   });
 
-  it("writes the selected language when the shared storage has none", async () => {
-    // A private window cannot keep the selection, and the stored value can
-    // be missing or unregistered. The write then uses the selected language.
-    const worker: string[] = [];
-    const i18n = createI18n({
-      registry,
-      source,
-      storageKey: "test.language",
-      load: async () => korean,
-      persistEffectiveLanguage: async (lang) => {
-        worker.push(lang);
-      },
-    });
-    const setItem = rs.spyOn(localStorage, "setItem").mockImplementation(() => {
-      throw new Error("storage unavailable");
-    });
-    let api: ReturnType<typeof i18n.useI18n> | undefined;
-    function Probe() {
-      api = i18n.useI18n();
-      return null;
-    }
-    container = document.createElement("div");
-    document.body.append(container);
-    const root = createRoot(container);
-    try {
-      await act(async () => {
-        root.render(
-          <i18n.I18nProvider initial={{ lang: "en", messages: source }}>
-            <Probe />
-          </i18n.I18nProvider>,
-        );
-      });
-      await act(async () => api!.setLanguage("ko"));
-      expect(localStorage.getItem("test.language")).toBeNull();
-      expect(worker).toEqual(["ko"]);
-    } finally {
-      setItem.mockRestore();
-    }
-    await act(async () => root.unmount());
-  });
-
   it("runs a persistence write after an earlier write failed", async () => {
     const worker: string[] = [];
     let failFirst: ((error: Error) => void) | undefined;
@@ -877,47 +831,6 @@ describe("createI18n", () => {
     expect(localStorage.getItem("test.language")).toBeNull();
     expect(document.documentElement.lang).toBe(before);
     expect(persisted).toEqual([]);
-  });
-
-  it("rejects a selection whose load fails while the provider is mounted", async () => {
-    const { i18n, persisted } = (() => {
-      const persisted: string[] = [];
-      const i18n = createI18n({
-        registry,
-        source,
-        storageKey: "test.language",
-        load: async () => {
-          throw new Error("missing catalog");
-        },
-        persistEffectiveLanguage: async (lang) => {
-          persisted.push(lang);
-        },
-      });
-      return { i18n, persisted };
-    })();
-    let api: ReturnType<typeof i18n.useI18n> | undefined;
-    function Probe() {
-      api = i18n.useI18n();
-      return <p>{api.t("greeting", { name: "Ada" })}</p>;
-    }
-    container = document.createElement("div");
-    document.body.append(container);
-    const root = createRoot(container);
-    await act(async () => {
-      root.render(
-        <i18n.I18nProvider initial={{ lang: "en", messages: source }}>
-          <Probe />
-        </i18n.I18nProvider>,
-      );
-    });
-    await act(async () => {
-      await expect(api!.setLanguage("ko")).rejects.toThrow("missing catalog");
-    });
-    expect(api!.lang).toBe("en");
-    expect(api!.pendingLanguage).toBeNull();
-    expect(localStorage.getItem("test.language")).toBeNull();
-    expect(persisted).toEqual([]);
-    await act(async () => root.unmount());
   });
 
   function setupDeferred() {

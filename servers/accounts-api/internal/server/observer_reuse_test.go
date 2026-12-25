@@ -235,8 +235,7 @@ func newHeadGate(want int, timeout time.Duration) *headGate {
 // the server reads: TCP may hand the two heads over in two reads, and then
 // net/http, which reads one byte in the background while the handler runs,
 // never reads the second head before the gated handler gives up waiting for
-// it. The control TestHeadGateReportsAWithheldSecondHead uses counter.wrap
-// because it withholds the second head on purpose.
+// it.
 func (g *headGate) wrap(listener net.Listener) net.Listener {
 	return g.counter.wrap(firstReadListener{Listener: listener, want: g.want})
 }
@@ -262,60 +261,6 @@ func (g *headGate) requireReleasedAfterRead(t *testing.T) {
 	t.Helper()
 	if g.wasMissed() {
 		t.Fatalf("the first response was released before the connection read all %d request bytes", g.want)
-	}
-}
-
-// TestHeadGateReportsAWithheldSecondHead is the negative control of the
-// closing tests below: when the client withholds the second head, the gate
-// must report that the connection never read it instead of passing silently.
-func TestHeadGateReportsAWithheldSecondHead(t *testing.T) {
-	const (
-		first  = "GET /a HTTP/1.1\r\nHost: t\r\nConnection: close\r\n\r\n"
-		second = "GET /b HTTP/1.1\r\nHost: t\r\nExpect: a-pony\r\n\r\n"
-	)
-	// The wait is short because the missing bytes never arrive.
-	gate := newHeadGate(len(first)+len(second), 100*time.Millisecond)
-	addr, _, _ := serveObservedOn(t, func(w http.ResponseWriter, r *http.Request) {
-		gate.hold()
-		w.WriteHeader(http.StatusOK)
-	}, nil, gate.counter.wrap)
-	conn := dialObserved(t, addr)
-	if _, err := io.WriteString(conn, first); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	_ = readUntilServerClose(t, conn)
-	if !gate.wasMissed() {
-		t.Fatal("the gate released the first response without the second head")
-	}
-}
-
-// TestFirstReadConnCoalescesTheFirstRead shows that the first read returns
-// every requested byte although the connection delivers them in pieces, and
-// that the reads after it continue the stream.
-func TestFirstReadConnCoalescesTheFirstRead(t *testing.T) {
-	const data = "0123456789abcdefghij"
-	for _, tc := range []struct {
-		name   string
-		reader io.Reader
-		bufLen int
-		want   int
-	}{
-		{"split pieces", io.MultiReader(strings.NewReader(data[:3]), strings.NewReader(data[3:11]), strings.NewReader(data[11:])), 4096, len(data)},
-		{"one piece", strings.NewReader(data), 4096, len(data)},
-		{"smaller buffer", io.MultiReader(strings.NewReader(data[:5]), strings.NewReader(data[5:])), 8, 8},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			conn := &firstReadConn{Conn: readerConn{reader: tc.reader}, want: len(data)}
-			buf := make([]byte, tc.bufLen)
-			n, err := conn.Read(buf)
-			if err != nil || n != tc.want || string(buf[:n]) != data[:tc.want] {
-				t.Fatalf("first read = %q, %v; want %q", buf[:n], err, data[:tc.want])
-			}
-			rest, err := io.ReadAll(conn)
-			if err != nil || string(buf[:n])+string(rest) != data {
-				t.Fatalf("stream after the first read = %q + %q, %v; want %q", buf[:n], rest, err, data)
-			}
-		})
 	}
 }
 

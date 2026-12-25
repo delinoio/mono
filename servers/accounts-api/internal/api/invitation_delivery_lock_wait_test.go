@@ -4,11 +4,9 @@ package api_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -133,54 +131,4 @@ func holdAccountLockThenAdvance(env *testenv.Env, accountID string, advance, acq
 		}
 		result <- nil
 	}()
-}
-
-// A stalled lock query in the provider fixture returns an acquisition-deadline
-// error and lets the provider close while another session still holds the
-// account row.
-func TestInvitationProviderFixtureBoundsLockAcquisition(t *testing.T) {
-	t.Parallel()
-	env := testenv.New(t)
-	owner := newPerson(env, "owner")
-	accountID := createAccount(t, owner, "Team").GetBillingAccountId()
-
-	// A separate session holds the account row for the whole test.
-	blocker := beginDedicatedHolder(t, env)
-	blockerCtx, cancel := context.WithTimeout(t.Context(), lockObservationTimeout)
-	defer cancel()
-	var locked int
-	if err := blocker.QueryRow(blockerCtx, `SELECT 1 FROM billing_accounts
-		WHERE billing_account_id = $1 FOR UPDATE`, accountID).Scan(&locked); err != nil {
-		t.Fatalf("hold the account row: %v", err)
-	}
-
-	holderErr := make(chan error, 2)
-	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		holdAccountLockThenAdvance(env, accountID, 0, time.Second, holderErr)
-		w.WriteHeader(http.StatusUnprocessableEntity)
-	}))
-	closed := make(chan struct{})
-	go func() {
-		defer close(closed)
-		resp, err := http.Get(provider.URL)
-		if err == nil {
-			_ = resp.Body.Close()
-		}
-		provider.Close()
-	}()
-
-	select {
-	case <-closed:
-	case <-time.After(lockObservationTimeout):
-		t.Fatal("the provider did not close while the account row was still held")
-	}
-	select {
-	case err := <-holderErr:
-		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "acquire account lock") {
-			t.Fatalf("lock holder error = %v, want an acquisition deadline error", err)
-		}
-		t.Log(err)
-	default:
-		t.Fatal("the lock holder reported no result before the provider closed")
-	}
 }

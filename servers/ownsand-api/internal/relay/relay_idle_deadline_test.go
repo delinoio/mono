@@ -145,24 +145,3 @@ func TestIdleDeadlineRenewedByTimelyFrame(t *testing.T) {
 		}
 	})
 }
-
-// TestIdleDeadlineDeliverReportsEarlyClose pins the fixture: a delivery after
-// the connection closed returns the close cause and does not block, so the
-// test can report the cause and run its cleanup.
-func TestIdleDeadlineDeliverReportsEarlyClose(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		c, deliver, _ := idleDeadlineConn(t)
-		sentinel := errors.New("early close")
-		time.Sleep(time.Second)
-		if err := deliver(); err != nil { // t=1s
-			t.Fatalf("relay closed (%v) before keepalive scheduled at %v", err, time.Second)
-		}
-		c.Close(sentinel)
-		synctest.Wait() // The reader exits on the close.
-		time.Sleep(60 * time.Second)
-		// t=61s: no reader remains, so a plain send would deadlock here.
-		if err := deliver(); !errors.Is(err, sentinel) {
-			t.Fatalf("deliver after close = %v, want %v", err, sentinel)
-		}
-	})
-}

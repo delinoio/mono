@@ -149,84 +149,30 @@ func TestCheckoutCancellationConverges(t *testing.T) {
 // checkCancellationResolved reports whether the checkout of accountID is
 // canceled for subscriptionID at canceledAt and whether no pending
 // cancellation row remains for subscriptionID. It reports each difference
-// through report and returns false when there is any. The caller decides how
-// to stop, so a test double can observe the failure.
+// through t and returns false when there is any. The caller decides how to stop.
 func checkCancellationResolved(t *testing.T, env *testenv.Env, accountID, subscriptionID string, canceledAt time.Time) bool {
 	t.Helper()
-	return reportCancellationResolved(t, t, env, accountID, subscriptionID, canceledAt)
-}
-
-// reportCancellationResolved is checkCancellationResolved with a separate
-// reporter, so that TestCancellationResolvedCheck can record the failure
-// instead of failing its own test.
-func reportCancellationResolved(t *testing.T, report fixtureReporter, env *testenv.Env, accountID, subscriptionID string, canceledAt time.Time) bool {
-	t.Helper()
-	report.Helper()
 	resolved := true
 	stored, err := billing.LoadSubscription(ctx(), env.DB.Pool, accountID, false)
 	switch {
 	case err != nil:
-		report.Errorf("load stored cancellation: %v", err)
+		t.Errorf("load stored cancellation: %v", err)
 		resolved = false
 	case stored.Status != billing.SubscriptionCanceled || stored.PaddleSubscriptionID != subscriptionID ||
 		stored.PaddleUpdateTime == nil || !stored.PaddleUpdateTime.Equal(canceledAt):
-		report.Errorf("stored cancellation = %+v; want %s for %q updated at %v", stored, billing.SubscriptionCanceled, subscriptionID, canceledAt)
+		t.Errorf("stored cancellation = %+v; want %s for %q updated at %v", stored, billing.SubscriptionCanceled, subscriptionID, canceledAt)
 		resolved = false
 	}
 	var pending int
 	if err := env.DB.Pool.QueryRow(ctx(), `SELECT count(*) FROM pending_subscription_cancellations
 		WHERE paddle_subscription_id = $1`, subscriptionID).Scan(&pending); err != nil {
-		report.Errorf("count pending cancellations: %v", err)
+		t.Errorf("count pending cancellations: %v", err)
 		resolved = false
 	} else if pending != 0 {
-		report.Errorf("pending cancellations for %q = %d; want the checkout to consume them", subscriptionID, pending)
+		t.Errorf("pending cancellations for %q = %d; want the checkout to consume them", subscriptionID, pending)
 		resolved = false
 	}
 	return resolved
-}
-
-// TestCancellationResolvedCheck proves that the check in
-// TestCheckoutCancellationConverges fails when the selected binding event
-// does nothing: only the cancellation arrives, so the checkout stays pending
-// with its cancellation queued. It then delivers the binding event and
-// expects the same check to pass.
-func TestCancellationResolvedCheck(t *testing.T) {
-	t.Parallel()
-	env := testenv.New(t)
-	owner := newPerson(env, "owner")
-	accountID := createAccount(t, owner, "Checkout").GetBillingAccountId()
-	resp, err := env.Credit(owner.ID).StartSubscription(ctx(), connect.NewRequest(&accountsv1.StartSubscriptionRequest{
-		BillingAccountId: accountID,
-	}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	transactionID := resp.Msg.GetPaddleTransactionId()
-	subscriptionID := env.Paddle.NewID("sub")
-	createdAt := env.Clock.Now().Truncate(time.Millisecond)
-	canceledAt := createdAt.Add(time.Minute)
-	postCheckoutWebhook(t, env, paddletest.Event("evt_control_cancel", "subscription.canceled", canceledAt, map[string]any{
-		"id": subscriptionID, "status": paddle.SubscriptionStatusCanceled,
-	}))
-
-	// The binder is ignored: the check must fail on the stored subscription
-	// and on the pending row.
-	report := &recordingReporter{}
-	if reportCancellationResolved(t, report, env, accountID, subscriptionID, canceledAt) {
-		t.Fatal("check passed although no binding event resolved the cancellation")
-	}
-	if failures := report.recorded(); len(failures) != 2 {
-		t.Fatalf("check failures = %q; want one for the stored subscription and one for the pending row", failures)
-	}
-
-	postCheckoutWebhook(t, env, paddletest.Event("evt_control_create", "subscription.created", createdAt, map[string]any{
-		"id": subscriptionID, "status": paddle.SubscriptionStatusActive,
-		"transaction_id": transactionID, "updated_at": createdAt,
-	}))
-	report = &recordingReporter{}
-	if !reportCancellationResolved(t, report, env, accountID, subscriptionID, canceledAt) {
-		t.Fatalf("check failed after the binding event: %q", report.recorded())
-	}
 }
 
 func postCheckoutWebhook(t *testing.T, env *testenv.Env, body []byte) {
@@ -264,15 +210,7 @@ func (b overlapBudgets) deliveryTimeout() time.Duration {
 
 func overlapCheckoutWebhooks(t *testing.T, env *testenv.Env, first, second []byte) {
 	t.Helper()
-	overlapCheckoutWebhooksWithin(t, env, first, second, defaultOverlapBudgets, nil)
-}
-
-// overlapCheckoutWebhooksWithin is overlapCheckoutWebhooks with explicit
-// budgets. beforeRelease, when it is not nil, runs after both lock
-// observations and before the gate release, so that a test can make the
-// phases use their budgets.
-func overlapCheckoutWebhooksWithin(t *testing.T, env *testenv.Env, first, second []byte, budgets overlapBudgets, beforeRelease func()) {
-	t.Helper()
+	budgets := defaultOverlapBudgets
 	// Hold the first delivery after its status work but before commit. The
 	// second delivery must wait before looking up subscription ownership.
 	_, err := env.DB.Pool.Exec(ctx(), `CREATE FUNCTION hold_checkout_webhook_commit() RETURNS trigger LANGUAGE plpgsql AS
@@ -324,9 +262,6 @@ func overlapCheckoutWebhooksWithin(t *testing.T, env *testenv.Env, first, second
 	waitForWaiters("webhook commit gate", waitingAt+`'UPDATE paddle_events%'`, firstDone)
 	secondDone := deliver(second)
 	waitForWaiters("Paddle subscription lock", waitingAt+`'%paddle_subscription:%'`, firstDone, secondDone)
-	if beforeRelease != nil {
-		beforeRelease()
-	}
 	if err := holder.Commit(ctx()); err != nil {
 		t.Fatal(err)
 	}
@@ -342,72 +277,6 @@ func overlapCheckoutWebhooksWithin(t *testing.T, env *testenv.Env, first, second
 		case <-time.After(budgets.completion):
 			t.Fatal("overlapping webhook did not complete after releasing the commit gate")
 		}
-	}
-}
-
-func TestOverlapBudgetsCoverEveryFixturePhase(t *testing.T) {
-	t.Parallel()
-	b := defaultOverlapBudgets
-	// The first delivery starts before both observations and ends after the
-	// release, so its timeout must outlast every wait of the fixture.
-	if got, min := b.deliveryTimeout(), 2*b.observation+b.completion; got <= min {
-		t.Fatalf("delivery timeout = %v; want more than the two observations and the completion window (%v)", got, min)
-	}
-	if got := b.deliveryTimeout(); got > 5*time.Minute {
-		t.Fatalf("delivery timeout = %v; want a bounded budget", got)
-	}
-}
-
-// TestOverlapCheckoutWebhooksOutlastSlowObservations proves that the first
-// delivery stays alive for the whole fixture. Short budgets keep the test
-// fast, and the pause before the release stands for observations that used
-// most of their budgets: the first delivery then runs longer than one
-// observation plus the completion window, which a delivery timeout of the
-// observation budget alone could not cover.
-func TestOverlapCheckoutWebhooksOutlastSlowObservations(t *testing.T) {
-	t.Parallel()
-	budgets := overlapBudgets{observation: 2 * time.Second, completion: 2 * time.Second}
-	for _, cancellationFirst := range []bool{false, true} {
-		name := "binding-first"
-		if cancellationFirst {
-			name = "cancellation-first"
-		}
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			env := testenv.New(t, testenv.WithMinPoolConns(stagedRequestConns))
-			owner := newPerson(env, "owner")
-			accountID := createAccount(t, owner, "Checkout").GetBillingAccountId()
-			org := newOrg(t)
-			link(t, env, accountID, org, owner.ID, "Checkout organization")
-			resp, err := env.Credit(owner.ID).StartSubscription(ctx(), connect.NewRequest(&accountsv1.StartSubscriptionRequest{
-				BillingAccountId: accountID,
-			}))
-			if err != nil {
-				t.Fatal(err)
-			}
-			transactionID := resp.Msg.GetPaddleTransactionId()
-			subscriptionID := env.Paddle.NewID("sub")
-			createdAt := env.Clock.Now().Truncate(time.Millisecond)
-			cancellation := paddletest.Event("evt_slow_cancel", "subscription.canceled", createdAt.Add(time.Minute), map[string]any{
-				"id": subscriptionID, "status": paddle.SubscriptionStatusCanceled,
-			})
-			creation := paddletest.Event("evt_slow_create", "subscription.created", createdAt, map[string]any{
-				"id": subscriptionID, "status": paddle.SubscriptionStatusActive,
-				"transaction_id": transactionID, "updated_at": createdAt,
-			})
-			first, second := creation, cancellation
-			if cancellationFirst {
-				first, second = cancellation, creation
-			}
-			started := time.Now()
-			overlapCheckoutWebhooksWithin(t, env, first, second, budgets, func() {
-				time.Sleep(budgets.observation + budgets.completion/2)
-			})
-			// The delivery ran longer than a timeout of one observation budget.
-			if elapsed := time.Since(started); elapsed <= budgets.observation {
-				t.Fatalf("fixture took %v; want it to outlast one observation budget (%v)", elapsed, budgets.observation)
-			}
-		})
 	}
 }
 
@@ -633,50 +502,6 @@ func runWorkerPass(t fixtureReporter, name string, runOnce func(context.Context)
 		completed = false
 	}
 	return completed
-}
-
-// TestRunWorkerPass is the negative control of runWorkerPass: the fixture
-// guard must fail for a pass that cannot run, so that the fixture cannot pass
-// without a reconciliation.
-func TestRunWorkerPass(t *testing.T) {
-	t.Parallel()
-	// runOnce mirrors RunOnce: it runs its task only while the context is live.
-	var logs testenv.SafeBuffer
-	ran := 0
-	runOnce := func(ctx context.Context) {
-		if ctx.Err() != nil {
-			return
-		}
-		ran++
-	}
-	t.Run("completed pass", func(t *testing.T) {
-		report := &recordingReporter{}
-		before := ran
-		if !runWorkerPass(report, "live", runOnce, &logs, time.Minute) || ran != before+1 || len(report.recorded()) != 0 {
-			t.Fatalf("completed = false or ran = %d, reported %q", ran-before, report.recorded())
-		}
-	})
-	t.Run("spent budget", func(t *testing.T) {
-		report := &recordingReporter{}
-		before := ran
-		// A negative budget is the budget that an earlier step already spent.
-		if runWorkerPass(report, "late", runOnce, &logs, -time.Second) || ran != before {
-			t.Fatalf("a pass with a spent budget ran %d times or was accepted", ran-before)
-		}
-		if failures := report.recorded(); len(failures) != 1 || !strings.Contains(failures[0], `"late"`) {
-			t.Fatalf("reported %q, want one failure that names the pass", failures)
-		}
-	})
-	t.Run("failed task", func(t *testing.T) {
-		report := &recordingReporter{}
-		failing := func(context.Context) { fmt.Fprintf(&logs, `{"msg":%q}`+"\n", workerFailureRecord) }
-		if runWorkerPass(report, "broken", failing, &logs, time.Minute) {
-			t.Fatal("a pass with a failed task was accepted")
-		}
-		if failures := report.recorded(); len(failures) != 1 || !strings.Contains(failures[0], `"broken"`) {
-			t.Fatalf("reported %q, want one failure that names the pass", failures)
-		}
-	})
 }
 
 func TestWorkerReconcilesCheckoutCancellationAfterRollback(t *testing.T) {

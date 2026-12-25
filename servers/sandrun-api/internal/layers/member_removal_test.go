@@ -228,11 +228,11 @@ func TestMembershipRemovalRacesWarmDispatch(t *testing.T) {
 				parked.Release()
 				w.env.NewReplica(t, testenv.WithLayers(w.fake, &layers.Layers{}))
 			}
-			eventually(t, "original sandbox deleted", func() bool {
+			w.eventuallyRunner(t, "original sandbox deleted", runnerID, func(r *sandrunv1.Runner) bool {
 				sandboxes := w.fake.Sandboxes(w.osOrg)
 				return len(sandboxes) == 1 && sandboxes[0].GetSandboxId() == sandboxID &&
 					sandboxes[0].GetState() == ownsandv1.SandboxState_SANDBOX_STATE_DELETED &&
-					w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
+					r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
 			})
 		})
 	}

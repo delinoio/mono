@@ -4,7 +4,7 @@
 
 Provide DeliDev as one native app and an all-in-one platform for developers, on desktop (Linux, macOS and Windows) and mobile (Android and iOS) devices. Desktop builds render the app with the same Chromium version on every operating system, so that web content behaves the same everywhere and the app can use Chromium features such as the DevTools Protocol, the process sandbox and command-line switches. Mobile builds share the same frontend and Rust core.
 
-A planned feature, the [service connections](#service-connections), lets people check and manage the cloud services that have no official mobile app or only a limited one.
+The [service connections](#service-connections), a feature in development, let people check and manage the cloud services that have no official mobile app or only a limited one.
 
 ## Project ID
 
@@ -56,7 +56,7 @@ The Chromium Embedded Framework (CEF) has no Android or iOS port, so mobile targ
 - DeliDev has no advertisements. It has no paid plan now, but Delino plans to add paid features later. The paid features are not selected yet. Before that change, record the paid features here, use Logto for the accounts that buy them and use `delino-accounts` for billing under the [billing contract](repository-billing-contract.md).
 - Product analytics and error reports are planned for the whole app. The app asks for each one separately at its first start and sends only what the user selects. The [app foundation contract](apps-delidev-foundation.md#product-analytics-and-error-reports) owns the rules.
 - Deviation from repository defaults: the frontend uses Rsbuild instead of Rspress because it is an application. It is not a static site and does not deploy to Cloudflare Pages; it ships inside the native bundles.
-- Changesets ignores `@apps/delidev` until its [release setup](repository-workflow-contract.md#delidev-releases) is complete. `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json` and the root `Cargo.lock` always have the same version; see [native app versions](repository-workflow-contract.md#native-app-versions).
+- Changesets ignores `@apps/delidev` until its [release setup](repository-workflow-contract.md#delidev-releases) is complete. `package.json`, `src-tauri/Cargo.toml`, `src-tauri/tauri.conf.json`, the iOS host project and the root `Cargo.lock` always have the same version; see [native app versions](repository-workflow-contract.md#native-app-versions).
 - The first release covers iOS, Android and every desktop platform. The [app foundation contract](apps-delidev-foundation.md#release-and-distribution) records the decisions for the channels, signing, notarization, automatic updates, the committed mobile projects and the DevTools policy, and lists the decisions that are still open. The [security rules](apps-delidev-foundation.md#security) state when the content security policy is necessary. Record each open decision there before the implementation that depends on it.
 
 ### Service connections

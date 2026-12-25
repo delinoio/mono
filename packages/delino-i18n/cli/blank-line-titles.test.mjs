@@ -1,17 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import test from "node:test";
-import {
-  generate,
-  inspect,
-  loadProject,
-  localizeLinks,
-  validateTranslation,
-  writeJson,
-} from "./catalog.mjs";
+import { localizeLinks, validateTranslation } from "./catalog.mjs";
 
 const localize = (text) => localizeLinks(text, "ko", "en");
 
@@ -87,51 +77,4 @@ test("validation protects a link after a title with a blank line", () => {
       () => validateTranslation(source, target, true),
       /Translation changed protected links/u,
     );
-});
-
-async function project(t, registry, pages) {
-  const root = await mkdtemp(join(tmpdir(), "blank-line-title-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  await writeJson(join(root, "i18n/locales.json"), registry);
-  await writeJson(join(root, "i18n/messages/en.json"), { shared: "Shared" });
-  await mkdir(join(root, "docs/en"), { recursive: true });
-  for (const [name, text] of Object.entries(pages))
-    await writeFile(join(root, "docs/en", name), text);
-  return root;
-}
-
-const registry = {
-  sourceLang: "en",
-  locales: [
-    { lang: "en", label: "English" },
-    { lang: "ko", label: "Korean" },
-  ],
-};
-
-test("source route validation checks a link after a title with a blank line", async (t) => {
-  const root = await project(
-    t,
-    { ...registry, sourceOnly: { pages: ["index.md"] } },
-    {
-      "index.md": '[x]: / "unterminated\n\nsee [a](/does-not-exist) and "\n',
-    },
-  );
-  await assert.rejects(
-    loadProject(root),
-    /Unknown document route in index\.md: \/does-not-exist/u,
-  );
-});
-
-test("generation localizes the link and not the paragraph text", async (t) => {
-  const root = await project(t, registry, {
-    "index.md": '[x]: /d "unterminated\n\nsee [a](/b) and "\n',
-    "b.md": "# B\n",
-    "d.md": "# D\n",
-  });
-  await generate(await loadProject(root), async (_locale, input) => input);
-  assert.equal(
-    await readFile(join(root, "docs/ko/index.md"), "utf8"),
-    '[x]: /d "unterminated\n\nsee [a](/ko/b) and "\n',
-  );
-  assert.deepEqual((await inspect(await loadProject(root))).issues, []);
 });

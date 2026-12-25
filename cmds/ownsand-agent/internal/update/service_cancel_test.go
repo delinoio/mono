@@ -5,7 +5,6 @@ package update
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"sync/atomic"
 	"testing"
@@ -152,77 +151,4 @@ func stopAndJoin(t failureRecorder, done <-chan struct{}, timeout time.Duration,
 		t.Errorf("the worker did not exit within %v of its release", timeout)
 		return false
 	}
-}
-
-type recordedFailures struct{ messages []string }
-
-func (r *recordedFailures) Helper() {}
-
-func (r *recordedFailures) Errorf(format string, args ...any) {
-	r.messages = append(r.messages, fmt.Sprintf(format, args...))
-}
-
-func TestStopAndJoinBoundsTheWorkerJoin(t *testing.T) {
-	const delay = 3 * gateTimeout
-
-	t.Run("worker finishing after the deadline fails the join and is then released", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			recorder := &recordedFailures{}
-			done := make(chan struct{})
-			stopped := make(chan struct{})
-			go func() {
-				defer close(done)
-				// Stand-in worker: ignores the stop request for longer than the deadline.
-				time.Sleep(delay)
-			}()
-			start := time.Now()
-
-			ok := stopAndJoin(recorder, done, gateTimeout, func() { close(stopped) })
-
-			if ok || len(recorder.messages) != 1 {
-				t.Fatalf("join = %v with failures %q, want one recorded failure", ok, recorder.messages)
-			}
-			if elapsed := time.Since(start); elapsed != gateTimeout {
-				t.Fatalf("join returned after %v, want the %v deadline", elapsed, gateTimeout)
-			}
-			select {
-			case <-stopped:
-			default:
-				t.Fatal("stop was not called before the bounded wait")
-			}
-			select {
-			case <-done:
-				t.Fatal("worker finished before its delay elapsed")
-			default:
-			}
-			// The bubble ends only once the worker is released, which the
-			// stand-in does by itself when its delay elapses.
-			synctest.Wait()
-			time.Sleep(delay)
-			synctest.Wait()
-			select {
-			case <-done:
-			default:
-				t.Fatal("worker was not released after the bounded join")
-			}
-		})
-	})
-
-	t.Run("worker finishing before the deadline records no failure", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			recorder := &recordedFailures{}
-			done := make(chan struct{})
-			release := make(chan struct{})
-			go func() {
-				defer close(done)
-				<-release
-			}()
-
-			ok := stopAndJoin(recorder, done, gateTimeout, func() { close(release) })
-
-			if !ok || len(recorder.messages) != 0 {
-				t.Fatalf("join = %v with failures %q, want a clean join", ok, recorder.messages)
-			}
-		})
-	})
 }

@@ -29,6 +29,8 @@ type actionDoc struct {
 	Fields []string
 	// Required fields must be present and must not be empty.
 	Required []string
+	// Help replaces the description of a field that means more in this action.
+	Help map[string]string
 	// Document is the type of the YAML document in the YAML field.
 	Document any
 	Example  string // One valid input. Empty means {}.
@@ -109,12 +111,13 @@ var actionDocs = map[string]actionDoc{
 	"team.transfer": {Destructive: true, Input: identity.Input{}, Fields: []string{"User", "Scope", "Team", "Role"}, Required: []string{"User", "Scope", "Team", "Role"},
 		Description: "Move a person from the team in Scope to the team in Team with a new role.",
 		Example:     `{"User":` + exampleID + `,"Scope":` + exampleScope + `,"Team":"019b5c7e-2a42-7d13-9f25-4c0e8a71b6d2","Role":"member"}`},
-	"service.create": {Input: identity.Input{}, Fields: []string{"Name", "Scope", "Role", "Permissions"}, Required: []string{"Name", "Scope", "Role", "Permissions"},
-		Description: "Create a service account for a program and return its management token. Its permissions cannot exceed its role or the rights of the caller.",
+	"service.create": {Input: identity.Input{}, Fields: []string{"Name", "Scope", "Role", "Permissions", "ExpiresAt"}, Required: []string{"Name", "Scope", "Role", "Permissions"},
+		Description: "Create a service account for a program and return its management token. Its permissions cannot exceed its role or the rights of the caller. Only a person can do this.",
+		Help:        map[string]string{"Scope": "Team, organization or workspace ID. A workspace ID limits the service account to that workspace. Gateway Cloud accepts only a team or a workspace."},
 		Example:     `{"Name":"automation","Scope":` + exampleScope + `,"Role":"admin","Permissions":["view","use","manage"]}`,
 		Discloses:   []string{"Token"}},
 	"service.revoke": {Destructive: true, Input: identity.Input{}, Fields: []string{"ID"}, Required: []string{"ID"},
-		Description: "Delete a service account and its management token.",
+		Description: "Delete a service account and its management token. Only a person can do this.",
 		Example:     `{"ID":` + exampleID + `}`},
 	"session.list": {ReadOnly: true, Description: "List the sessions of the signed-in person."},
 	"session.revoke": {Destructive: true, Input: identity.Input{}, Fields: []string{"ID"}, Required: []string{"ID"},
@@ -292,11 +295,11 @@ var actionDocs = map[string]actionDoc{
 		Example:     `{"From":"2030-01-01T00:00:00Z","To":"2030-02-01T00:00:00Z"}`},
 
 	// Monitoring
-	"monitor.get": {ReadOnly: true, Description: "Show the alert rules, the public status fields and the pending or held webhook deliveries."},
+	"monitor.get": {ReadOnly: true, Description: "Show the alert rules, the public status fields, the pending or held webhook deliveries and the recorded alerts of rules without a webhook."},
 	"status.get":  {ReadOnly: true, Description: "Show the health, availability and incidents of each provider model."},
 	"monitor.configure": {Input: monitor.Config{},
-		Description: "Replace all alert rules and all public status entries of the workspace.",
-		Example:     `{"Rules":[{"Name":"budget","Kind":"budget","Threshold":80,"Destination":"ops","MaxAttempts":5}],"Publish":[{"Provider":"openai","Model":"gpt-example","Label":"Assistant","Fields":["health"]}]}`},
+		Description: "Replace all alert rules and all public status entries of the workspace. A rule without Destination records its alerts for monitor.get. Gateway Cloud supports only such rules and no public status entries.",
+		Example:     `{"Rules":[{"Name":"budget","Kind":"budget","Threshold":80},{"Name":"outage","Kind":"incident","Threshold":3}]}`},
 	"monitor.replay": {Input: monitor.ReplayInput{}, Required: []string{"ID"},
 		Description: "Deliver one held webhook event again.",
 		Example:     `{"ID":` + exampleID + `}`},
@@ -312,7 +315,7 @@ var inputNotes = schema.Notes{
 		reflect.TypeFor[guard.Rule]():          {"ID", "Pattern", "Action"},
 		reflect.TypeFor[ledger.Window]():       {"Period", "Amount", "Reset", "TimeZone", "Action"},
 		reflect.TypeFor[catalog.Selection]():   {"Provider", "ID"},
-		reflect.TypeFor[monitor.Rule]():        {"Name", "Kind", "Threshold", "Destination", "MaxAttempts"},
+		reflect.TypeFor[monitor.Rule]():        {"Name", "Kind", "Threshold"},
 		reflect.TypeFor[monitor.Publication](): {"Provider", "Model", "Label", "Fields"},
 		reflect.TypeFor[grantMapping]():        {"SourceUser", "SourceScope", "User", "Role"},
 	},
@@ -345,6 +348,7 @@ var inputNotes = schema.Notes{
 		"gateway.settings.StoreResults":      "Allow the response cache. Needs a positive CacheSeconds.",
 		"gateway.syncInput.Key":              "Name of the provider credential.",
 		"gateway.videoInput.Key":             "Virtual key ID, not its token.",
+		"identity.input.ExpiresAt":           "Expiry of the token, at most 365 days away. Omit for no expiry.",
 		"identity.input.Scope":               "Team or organization ID.",
 		"keys.Caps.MicroUSD":                 "Cost cap in micro-USD. 1000000 is 1 USD. 0 means no cap at this level.",
 		"keys.Caps.Requests":                 "Request cap. 0 means no cap at this level.",
@@ -364,9 +368,9 @@ var inputNotes = schema.Notes{
 		"metering.StatementInput.Currency":   "Only USD is supported.",
 		"metering.StatementInput.MicroUSD":   "Statement total in micro-USD. 1000000 is 1 USD.",
 		"metering.StatementInput.To":         "Exclusive end of the period.",
-		"monitor.Rule.Destination":           "Name of a WEBHOOKS entry on the gateway host.",
+		"monitor.Rule.Destination":           "Name of a WEBHOOKS entry on the gateway host. Omit it and MaxAttempts to record the alerts without a webhook.",
 		"monitor.Rule.Dimension":             "Only for the kind anomaly.",
-		"monitor.Rule.MaxAttempts":           "Delivery attempts from 1 to 20.",
+		"monitor.Rule.MaxAttempts":           "Delivery attempts from 1 to 20. Required with Destination.",
 		"monitor.Rule.Metric":                "Only for the kind anomaly.",
 		"monitor.Rule.Threshold":             "Budget percentage, days before retirement, consecutive failures, or a multiple above 1 of the anomaly baseline.",
 		"Confirmation":                       "Confirmation value of the preview.",

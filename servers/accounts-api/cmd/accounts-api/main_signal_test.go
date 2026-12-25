@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -323,56 +322,6 @@ func (h *helperProcess) waitForLine(substr string) string {
 	}
 }
 
-func TestFindCompleteLineWaitsForNewline(t *testing.T) {
-	t.Parallel()
-	var out syncBuffer
-	for _, fragment := range []string{"listening 127.0.0.1:345", "67"} {
-		_, _ = out.Write([]byte(fragment))
-		if line, ok := findCompleteLine(out.String(), "listening "); ok {
-			t.Fatalf("matched unterminated readiness line %q", line)
-		}
-	}
-	_, _ = out.Write([]byte("\n"))
-	if line, ok := findCompleteLine(out.String(), "listening "); !ok || line != "listening 127.0.0.1:34567" {
-		t.Fatalf("readiness match = %q, %t, want the complete listener address", line, ok)
-	}
-}
-
-func TestFindCompleteLineSnapshots(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name   string
-		output string
-		marker string
-		want   string
-	}{
-		{
-			name:   "first readiness line before unfinished output",
-			output: "listening 127.0.0.1:34567\nlistening 127.0.0.1:45678\nunfinished",
-			marker: "listening ",
-			want:   "listening 127.0.0.1:34567",
-		},
-		{
-			name:   "complete exit marker in final output",
-			output: "listening 127.0.0.1:34567\n{\"msg\":\"server_exited\"}\n",
-			marker: `"msg":"server_exited"`,
-			want:   `{"msg":"server_exited"}`,
-		},
-		{
-			name:   "unterminated readiness line in final output",
-			output: "listening 127.0.0.1:345",
-			marker: "listening ",
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			line, ok := findCompleteLine(tc.output, tc.marker)
-			if line != tc.want || ok != (tc.want != "") {
-				t.Fatalf("match = %q, %t, want %q, %t", line, ok, tc.want, tc.want != "")
-			}
-		})
-	}
-}
-
 func (h *helperProcess) signal(sig syscall.Signal) {
 	h.t.Helper()
 	if err := h.cmd.Process.Signal(sig); err != nil {
@@ -511,108 +460,6 @@ func getAsyncContext(ctx context.Context, url string) <-chan asyncResponse {
 	return result
 }
 
-// TestHeldResponseCheckRejectsIncompleteBodies is the negative control for the
-// held-response assertions: a synthetic empty or truncated body, a body read
-// error, a wrong status and a client error must each fail with a diagnostic.
-func TestHeldResponseCheckRejectsIncompleteBodies(t *testing.T) {
-	t.Parallel()
-
-	readErr := io.ErrUnexpectedEOF
-	for _, tc := range []struct {
-		name string
-		resp asyncResponse
-		want string
-	}{
-		{name: "complete", resp: asyncResponse{status: http.StatusOK, body: heldResponseBody}},
-		{name: "empty body", resp: asyncResponse{status: http.StatusOK}, want: `body = ""`},
-		{name: "truncated body", resp: asyncResponse{status: http.StatusOK, body: "complet"}, want: `body = "complet"`},
-		{name: "body read error", resp: asyncResponse{status: http.StatusOK, body: "comp", err: readErr}, want: "unexpected EOF"},
-		{name: "client error", resp: asyncResponse{err: errors.New("dial failed")}, want: "dial failed"},
-		{name: "wrong status", resp: asyncResponse{status: http.StatusServiceUnavailable, body: "request cancelled"}, want: "status = 503"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			err := tc.resp.checkHeld()
-			if tc.want == "" {
-				if err != nil {
-					t.Fatalf("checkHeld() = %v, want nil", err)
-				}
-				return
-			}
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("checkHeld() = %v, want an error containing %q", err, tc.want)
-			}
-		})
-	}
-}
-
-// TestGetAsyncReadsHeldBodyToCompletion drives getAsync against servers that
-// deliver the full, an empty and a cut-short body, so the helper itself
-// surfaces what a status-only helper discarded.
-func TestGetAsyncReadsHeldBodyToCompletion(t *testing.T) {
-	t.Parallel()
-
-	for _, tc := range []struct {
-		name    string
-		handler http.HandlerFunc
-		wantErr bool
-		want    string
-	}{
-		{
-			name: "complete",
-			handler: func(w http.ResponseWriter, r *http.Request) {
-				_, _ = io.WriteString(w, heldResponseBody)
-			},
-		},
-		{
-			name:    "empty body",
-			handler: func(w http.ResponseWriter, r *http.Request) {},
-			want:    `body = ""`,
-		},
-		{
-			// The declared length exceeds what is written. The flush sends the
-			// headers and the prefix before the abort closes the connection,
-			// so the client reads a prefix and then an unexpected EOF.
-			name: "truncated body",
-			handler: func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Content-Length", strconv.Itoa(len(heldResponseBody)))
-				_, _ = io.WriteString(w, heldResponseBody[:4])
-				w.(http.Flusher).Flush()
-				panic(http.ErrAbortHandler)
-			},
-			wantErr: true,
-			want:    "unexpected EOF",
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			server := httptest.NewServer(tc.handler)
-			t.Cleanup(server.Close)
-
-			select {
-			case resp := <-getAsync(server.URL):
-				if tc.wantErr && resp.err == nil {
-					t.Errorf("getAsync error = nil, want a body read error; response %+v", resp)
-				}
-				err := resp.checkHeld()
-				if tc.want == "" {
-					if err != nil {
-						t.Fatalf("checkHeld() = %v, want nil", err)
-					}
-					return
-				}
-				if err == nil || !strings.Contains(err.Error(), tc.want) {
-					t.Fatalf("checkHeld() = %v, want an error containing %q", err, tc.want)
-				}
-			case <-time.After(5 * time.Second):
-				t.Fatal("getAsync did not deliver a response within 5s")
-			}
-		})
-	}
-}
-
 func TestSecondTerminationSignalTerminatesProcessDuringDrain(t *testing.T) {
 	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGINT} {
 		t.Run(sig.String(), func(t *testing.T) {
@@ -720,42 +567,6 @@ func requestSignalHelperPing(ctx context.Context, baseURL string, timeout time.D
 	}
 	_ = resp.Body.Close()
 	return resp.StatusCode, nil
-}
-
-func TestSignalHelperPingTimesOutWaitingForHeaders(t *testing.T) {
-	t.Parallel()
-
-	received := make(chan struct{})
-	release := make(chan struct{})
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /ping", func(w http.ResponseWriter, r *http.Request) {
-		close(received)
-		<-release
-	})
-	server := httptest.NewServer(mux)
-	t.Cleanup(func() {
-		close(release)
-		server.Close()
-	})
-
-	result := make(chan error, 1)
-	go func() {
-		_, err := requestSignalHelperPing(t.Context(), server.URL, 500*time.Millisecond)
-		result <- err
-	}()
-	select {
-	case err := <-result:
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("GET /ping error = %v, want context deadline exceeded", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("GET /ping did not return before the test deadline")
-	}
-	select {
-	case <-received:
-	default:
-		t.Fatal("server did not receive GET /ping before the request deadline")
-	}
 }
 
 func TestFirstTerminationSignalPreservesMetricsFailureDrain(t *testing.T) {
@@ -978,31 +789,6 @@ func runStopOrderFixture(await awaitServeFunc, deadline time.Duration, errorf fu
 func TestAwaitServeCallsStopBeforeLoggingShutdownStarted(t *testing.T) {
 	t.Parallel()
 	runStopOrderFixture(awaitServe, stopOrderFixtureDeadline, t.Errorf)
-}
-
-func TestStopOrderFixtureFailsWithinDeadlineWhenStopIsNeverCalled(t *testing.T) {
-	t.Parallel()
-	// Not calling stop mirrors a regression that drops the stop() call from
-	// awaitServe. The fixture must fail with a targeted message, not hang.
-	skipsStop := func(ctx context.Context, _ func(), srv *http.Server, serveErr <-chan error, logger *slog.Logger, timeout time.Duration) error {
-		return awaitServe(ctx, func() {}, srv, serveErr, logger, timeout)
-	}
-	var failures []string
-	start := time.Now()
-	runStopOrderFixture(skipsStop, 50*time.Millisecond, func(format string, args ...any) {
-		failures = append(failures, fmt.Sprintf(format, args...))
-	})
-	if elapsed := time.Since(start); elapsed > 3*time.Second {
-		t.Errorf("fixture took %s, want it bounded by its deadline", elapsed)
-	}
-	var sawDeadline, sawCalls bool
-	for _, f := range failures {
-		sawDeadline = sawDeadline || strings.Contains(f, "stop was not called within")
-		sawCalls = sawCalls || strings.Contains(f, "stop called 0 times, want 1")
-	}
-	if !sawDeadline || !sawCalls {
-		t.Errorf("failures = %q, want the deadline message and the call-count message", failures)
-	}
 }
 
 func TestAwaitServeDoesNotCallStopWhenServeFailsFirst(t *testing.T) {

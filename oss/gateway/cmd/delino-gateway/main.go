@@ -27,6 +27,7 @@ import (
 var version = "dev"
 
 const help = `Delino Gateway
+  delino-gateway init [DIR] [--image REF] [--port PORT] [--dry-run]
   delino-gateway serve
   delino-gateway bootstrap EMAIL
   delino-gateway login EMAIL
@@ -86,7 +87,8 @@ func parse(args []string) (options, error) {
 				info = name
 			}
 		default:
-			if strings.HasPrefix(arg, "-") {
+			// init parses its own options.
+			if strings.HasPrefix(arg, "-") && !(len(o.args) > 0 && o.args[0] == "init") {
 				return o, errors.New("unknown option. Run delino-gateway help")
 			}
 			o.args = append(o.args, arg)
@@ -164,6 +166,8 @@ func run(ctx context.Context, o options, in io.Reader, out io.Writer, bootstrap 
 		return err
 	case command == "version" && len(o.args) == 1:
 		result = map[string]string{"Version": version}
+	case command == "init":
+		return o.initialize(out)
 	case command == "serve" && len(o.args) == 1:
 		if err := gateway.Serve(ctx, console.Handler()); err != nil && !errors.Is(err, context.Canceled) {
 			if errors.Is(err, store.ErrLegacyState) {

@@ -300,12 +300,25 @@ func TestDescribeAvailability(t *testing.T) {
 		}
 	}
 	check(&gateway{}, map[string]bool{"alias.set": true, "key.schedule": true, "action.describe": true, "oidc.login": false, "hybrid.status": false})
-	check(&gateway{managed: true}, map[string]bool{"alias.set": true, "action.describe": true, "key.schedule": false, "login": false, "config.apply": false})
-	// The published value and the boundary of the managed installation agree.
-	c := externalCaller{"subject", func(string) bool { return true }}
+	approved := func(string) bool { return true }
+	managed := &gateway{approved: approved}
+	check(managed, map[string]bool{"alias.set": true, "action.describe": true, "config.apply": true, "monitor.configure": true, "status.get": true, "service.create": true, "key.schedule": false, "login": false, "backup.restore": false})
+	// The published value and the boundary of the managed installation agree. A
+	// service account differs only in the identity actions, where the denial
+	// names the caller and not the deployment.
+	person, service := externalCaller{subject: "subject", approved: approved}, externalCaller{token: "service", approved: approved}
+	personal := []string{"team.create", "workspace.create", "service.create", "service.revoke"}
 	for action := range commands {
-		if available := (&gateway{managed: true}).available(action); available != c.permits(action, "workspace", json.RawMessage(`{"Mock":true}`)) {
-			t.Errorf("%s: availability %v differs from the boundary", action, available)
+		input := actionDocs[action].Example
+		available := managed.available(action)
+		if person.permits(action, "workspace", json.RawMessage(input)) != available {
+			t.Errorf("%s: availability %v differs from the boundary for the example %s", action, available, input)
+		}
+		if service.permits(action, "workspace", json.RawMessage(input)) != (available && !slices.Contains(personal, action)) {
+			t.Errorf("%s: unexpected boundary for a service account", action)
+		}
+		if available && slices.Contains(personal, action) && !errors.Is(service.denial(action, "", nil), identity.ErrPersonRequired) {
+			t.Errorf("%s: the denial does not name the caller", action)
 		}
 	}
 }
@@ -359,6 +372,10 @@ func TestInputProblems(t *testing.T) {
 		{"key.schedule", `{"KeyID":"` + f.keyID + `","Destination":"absent","At":"2090-01-01T00:00:00Z"}`, "invalid_input", "/Destination", "This delivery destination is not configured for the workspace.", "SECRET_STORES"},
 		{"tool.record", `{"RunID":"` + f.runID + `","RequestID":"r","CallID":"c","Name":"n","Outcome":"ok"}`, "invalid_input", "/Outcome", "This value must be one of: success, failed, blocked.", describe},
 		{"service.create", `{"Name":"s","Scope":"` + f.team + `","Role":"viewer"}`, "invalid_input", "/Permissions", "A service account needs at least one permission.", "manage_keys"},
+		{"service.create", `{"Name":"s","Scope":"` + f.team + `","Role":"viewer","Permissions":["view"],"ExpiresAt":"2001-01-01T00:00:00Z"}`, "invalid_input", "/ExpiresAt", "The expiry must be in the future and at most 365 days away.", "Omit ExpiresAt"},
+		{"service.create", `{"Name":"s","Scope":"` + f.team + `","Role":"viewer","Permissions":["view"],"ExpiresAt":"9001-01-01T00:00:00Z"}`, "invalid_input", "/ExpiresAt", "The expiry must be in the future and at most 365 days away.", "Omit ExpiresAt"},
+		{"service.create", `{"Name":"s","Scope":"` + f.team + `","Role":"viewer","Permissions":["view"],"ExpiresAt":"tomorrow"}`, "invalid_input", "/ExpiresAt", "Expected a date and time in RFC 3339 format, such as 2026-01-31T09:00:00Z.", describe},
+		{"service.create", `{"Name":"s","Scope":"absent","Role":"viewer","Permissions":["view"],"ExpiresAt":"2001-01-01T00:00:00Z"}`, "permission_denied", "", "", ""},
 		{"service.create", `{"Name":"s","Scope":"` + f.team + `","Role":"viewer","Permissions":["read"]}`, "permission_denied", "/Permissions/0", "This value must be one of: view, use, manage, manage_keys.", describe},
 		{"service.create", `{"Name":"s","Scope":"` + f.team + `","Role":"viewer","Permissions":["manage"]}`, "permission_denied", "", "", ""},
 		{"team.create", `{"Name":" ","Organization":"o"}`, "invalid_input", "/Name", "The name must have 1 to 128 bytes.", describe},
@@ -369,6 +386,9 @@ func TestInputProblems(t *testing.T) {
 		{"model.set", `{"Provider":"real","ID":"m","InputUSD":"1e-6"}`, "invalid_input", "/InputUSD", "A price must be a nonnegative decimal string in USD per token, without an exponent.", "0.0000025"},
 		{"model.compare", `{"Models":[{"Provider":"p","ID":"m"}]}`, "invalid_input", "/Models", "Select from 2 to 32 models.", describe},
 		{"monitor.configure", `{"Rules":[{"Name":"r","Kind":"budget","Threshold":80,"Destination":"ops","MaxAttempts":5}]}`, "invalid_input", "/Rules/0/Destination", "This webhook destination is not configured for the workspace.", "WEBHOOKS"},
+		{"monitor.configure", `{"Rules":[{"Name":"r","Kind":"budget","Threshold":80,"MaxAttempts":5}]}`, "invalid_input", "/Rules/0/Destination", "Delivery attempts need a webhook destination.", "Omit Destination and MaxAttempts"},
+		{"monitor.configure", `{"Rules":[{"Name":"r","Kind":"budget","Threshold":80,"Destination":"ops"}]}`, "invalid_input", "/Rules/0/MaxAttempts", "This number must be from 1 to 20.", describe},
+		{"monitor.configure", `{"Rules":[{"Name":"r","Kind":"budget","Threshold":800}]}`, "invalid_input", "/Rules/0/Threshold", "A budget threshold is a percentage and must be at most 100.", describe},
 		{"monitor.configure", `{"Publish":[{"Provider":"p","Model":"m","Label":"l","Fields":["health","cost"]}]}`, "invalid_input", "/Publish/0/Fields/1", "This value must be one of: health, availability, incidents, updated.", describe},
 		{"usage.get", `{"GroupBy":"region"}`, "invalid_input", "/GroupBy", "This value must be workspace, user, team, customer, key, providerkey, model, alias, provider, account, run or tag:NAME.", describe},
 		{"billing.set", `{"Account":"a","Currency":"EUR","From":"2030-01-01T00:00:00Z","To":"2030-01-02T00:00:00Z","MicroUSD":0}`, "invalid_input", "/Currency", "The currency must be USD.", describe},
@@ -488,18 +508,30 @@ func TestManagementFailureDetails(t *testing.T) {
 }
 
 func TestManagedDenialExplainsDeployment(t *testing.T) {
+	approved := func(string) bool { return false }
 	for _, tc := range []struct{ action, ws, input, field, message string }{
-		{"config.apply", "w", "{}", "", "This action is not available on this deployment."},
+		{"backup.restore", "w", "{}", "", "This action is not available on this deployment."},
+		{"monitor.configure", "w", `{"Rules":[{"Name":"a","Kind":"budget","Threshold":80},{"Name":"b","Destination":"ops"}],"Publish":[{}]}`, "/Rules/1/Destination", "This deployment does not support webhooks."},
+		{"monitor.configure", "w", `{"Publish":[{"Label":"l"}]}`, "/Publish", "This deployment has no public status page."},
+		{"monitor.configure", "w", `{"Rules":{}}`, "/Rules", "Expected an array."},
 		{"alias.set", "", "{}", "", "This action needs a workspace."},
 		{"credential.set", "w", `{"Name":"c","Provider":"p","Ref":"r"}`, "/Ref", "This deployment does not support secret references."},
 		{"provider.set", "w", `{"Name":"p","BaseURL":"https://a.example"}`, "/BaseURL", "This deployment accepts a Mock provider, or a provider with RequiresKey set to true and an approved HTTPS base URL."},
 		{"provider.set", "w", `{"Name":1}`, "/Name", "Expected a string."},
 		{"secret-action", "w", "{}", "", "This action does not exist."},
 	} {
-		err := managedDenial(tc.action, tc.ws, json.RawMessage(tc.input))
-		var e *schema.Error
-		if !errors.Is(err, errDenied) || !errors.As(err, &e) || e.Field != tc.field || e.Message != tc.message || strings.Contains(e.Hint, "secret-action") {
-			t.Errorf("%s: %v %+v", tc.action, err, e)
+		for _, c := range []externalCaller{{subject: "subject", approved: approved}, {token: "service", approved: approved}} {
+			raw := json.RawMessage(tc.input)
+			err := c.denial(tc.action, tc.ws, raw)
+			var e *schema.Error
+			if c.permits(tc.action, tc.ws, raw) || !errors.Is(err, errDenied) || !errors.As(err, &e) || e.Field != tc.field || e.Message != tc.message || strings.Contains(e.Hint, "secret-action") {
+				t.Errorf("%s: %v %+v", tc.action, err, e)
+			}
 		}
+	}
+	// A caller without exactly one verified identity gets no explanation.
+	var e *schema.Error
+	if err := (externalCaller{approved: approved}).denial("alias.set", "w", json.RawMessage(`{"Name":1}`)); !errors.Is(err, errDenied) || errors.As(err, &e) {
+		t.Errorf("explained the denial of an anonymous caller: %v", err)
 	}
 }

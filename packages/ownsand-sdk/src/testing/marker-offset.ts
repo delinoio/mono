@@ -4,9 +4,7 @@
 // buffered read of the process output, so one event can hold several lines
 // and a line can span two events. The search therefore runs over the
 // concatenated bytes of the events, and the result is a byte offset (the unit
-// of the exec attach offsets), not a string length. It lives apart from the
-// test file so that a unit test can cover it without a control plane (the
-// end-to-end test is skipped unless the OwnSand end-to-end suite starts it).
+// of the exec attach offsets), not a string length.
 
 /**
  * Finds the first occurrence of a marker in stdout, even when the marker is

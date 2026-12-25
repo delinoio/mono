@@ -41,6 +41,9 @@ func (d actionDoc) schema() map[string]any {
 	for _, name := range d.Secrets {
 		properties[name].(map[string]any)["writeOnly"] = true
 	}
+	for name, help := range d.Help {
+		properties[name].(map[string]any)["description"] = help
+	}
 	if d.Document != nil {
 		document := properties["YAML"].(map[string]any)
 		document["contentMediaType"] = "application/yaml"
@@ -82,7 +85,7 @@ func (g *gateway) actionInfo(name string) actionInfo {
 // the caller do not change the result.
 func (g *gateway) available(action string) bool {
 	switch {
-	case g.managed:
+	case g.approved != nil:
 		return managedAction(action)
 	case strings.HasPrefix(action, "oidc."):
 		return g.oidc != nil

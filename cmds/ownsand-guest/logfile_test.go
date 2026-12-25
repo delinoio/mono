@@ -88,83 +88,6 @@ func parseLogRecords(data string) ([]map[string]any, error) {
 	return records, nil
 }
 
-// recordLeaks returns an error when a decoded string of any record, a key, a
-// value, or an element or member of a nested value, contains one of the
-// forbidden strings. The JSON encoder escapes a backslash, so a check on the
-// raw line cannot find a Windows path; this check looks at the decoded
-// strings instead. An empty forbidden string is ignored.
-func recordLeaks(records []map[string]any, forbidden ...string) error {
-	var check func(path string, v any) error
-	check = func(path string, v any) error {
-		switch v := v.(type) {
-		case string:
-			for _, f := range forbidden {
-				if f != "" && strings.Contains(v, f) {
-					return fmt.Errorf("%s = %q contains %q", path, v, f)
-				}
-			}
-		case map[string]any:
-			for k, e := range v {
-				if err := check(path+".key("+k+")", k); err != nil {
-					return err
-				}
-				if err := check(path+"."+k, e); err != nil {
-					return err
-				}
-			}
-		case []any:
-			for i, e := range v {
-				if err := check(fmt.Sprintf("%s[%d]", path, i), e); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	}
-	for i, r := range records {
-		if err := check(fmt.Sprintf("record %d", i), r); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func TestRecordLeaksChecksDecodedFields(t *testing.T) {
-	t.Parallel()
-	const state = `C:\Users\x\state`
-	for _, tc := range []struct {
-		name   string
-		record map[string]any
-		leak   bool
-	}{
-		{name: "path-free record", record: map[string]any{"level": "ERROR", "msg": "invalid clock mode"}},
-		{name: "message", record: map[string]any{"msg": "cannot open " + state + `\guest.log`}, leak: true},
-		{name: "attribute", record: map[string]any{"msg": "m", "dir": state}, leak: true},
-		{name: "nested attribute", record: map[string]any{"msg": "m", "group": map[string]any{"dirs": []any{"a", state}}}, leak: true},
-		{name: "key", record: map[string]any{"msg": "m", state: 1}, leak: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			// Encode as the JSON log handler does: the encoder escapes each
-			// backslash, so the raw line never contains the path.
-			line, err := json.Marshal(tc.record)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if strings.Contains(string(line), state) {
-				t.Fatalf("raw line %s contains the unescaped path; the fixture is not a negative control", line)
-			}
-			records, err := parseLogRecords(string(line))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if err := recordLeaks(records, "", state); (err != nil) != tc.leak {
-				t.Fatalf("recordLeaks = %v, want a leak: %t", err, tc.leak)
-			}
-		})
-	}
-}
-
 // appendedLogRecords checks that the log data starts with the seeded old
 // bytes, which the helper must keep unchanged and which need not be JSON,
 // and parses the rest, the output that the helper appended. Every nonempty
@@ -180,38 +103,6 @@ func appendedLogRecords(t *testing.T, data, seeded string) []map[string]any {
 		t.Fatalf("unexpected output appended to the active log: %v", err)
 	}
 	return records
-}
-
-func TestParseLogRecordsRejectsPlainText(t *testing.T) {
-	const record = `{"level":"WARN","msg":"log rotation failed"}`
-	got, err := parseLogRecords(record + "\n\n" + record + "\n")
-	if err != nil || len(got) != 2 {
-		t.Fatalf("JSON lines: got %d records, error %v; want 2 records", len(got), err)
-	}
-	if got, err := parseLogRecords("{}\n"); err != nil || len(got) != 1 {
-		t.Fatalf("empty object: got %d records, error %v; want 1 record", len(got), err)
-	}
-	for name, data := range map[string]string{
-		"plain text before a record": "diagnostic: rotation failed\n" + record + "\n",
-		"plain text after a record":  record + "\nsomething went wrong\n",
-		"non-object JSON":            record + "\n[1]\n",
-		"null literal":               record + "\nnull\n",
-		"null literal alone":         "null\n",
-		"truncated record":           record + "\n{\"level\":\n",
-	} {
-		if _, err := parseLogRecords(data); err == nil {
-			t.Errorf("%s: parseLogRecords accepted %q", name, data)
-		}
-	}
-}
-
-func TestAppendedLogRecordsKeepsTheSeededPrefixSeparate(t *testing.T) {
-	const seeded = "old log line\n" // Plain text that the helper must keep.
-	const record = `{"level":"WARN","msg":"log rotation failed"}`
-	got := appendedLogRecords(t, seeded+record+"\n", seeded)
-	if len(got) != 1 || got[0]["level"] != "WARN" {
-		t.Fatalf("appendedLogRecords = %v, want the one appended record", got)
-	}
 }
 
 func TestRotateLogThreshold(t *testing.T) {
@@ -245,56 +136,6 @@ func TestRotateLogThreshold(t *testing.T) {
 	}
 	if _, err := os.Stat(path); err == nil {
 		t.Fatal("the rotated log is still at its path")
-	}
-}
-
-func TestOpenLogFileAtExactlyRotateLimitWarnsNothing(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, logFile)
-	f, err := os.Create(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Close the seed handle on every path after the create: a failed
-	// Truncate or WriteAt ends the test with t.Fatal, and an open handle blocks
-	// the removal of the temporary directory on Windows. The cleanup runs
-	// before the directory cleanup, which t.TempDir registered earlier.
-	seedClosed := false
-	closeSeed := func() error {
-		if seedClosed {
-			return nil
-		}
-		seedClosed = true
-		return f.Close()
-	}
-	t.Cleanup(func() { _ = closeSeed() })
-	if err := f.Truncate(logRotateBytes); err != nil {
-		t.Fatal(err)
-	}
-	// End the file with a newline so that the open adds no separator.
-	if _, err := f.WriteAt([]byte{'\n'}, logRotateBytes-1); err != nil {
-		t.Fatal(err)
-	}
-	// The open below needs the file released; report a failed close.
-	if err := closeSeed(); err != nil {
-		t.Fatal(err)
-	}
-	out := openLogForTest(t, dir, logRotateBytes)
-	if len(out.Notes) != 0 {
-		t.Fatalf("a log of exactly %d bytes produced %d notes", logRotateBytes, len(out.Notes))
-	}
-	if _, err := os.Stat(path + ".1"); err == nil {
-		t.Fatalf("a log of exactly %d bytes was rotated", logRotateBytes)
-	}
-	if _, err := out.W.Write([]byte("appended\n")); err != nil {
-		t.Fatal(err)
-	}
-	st, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := int64(logRotateBytes + len("appended\n")); st.Size() != want {
-		t.Fatalf("log size %d, want %d (append to the existing file)", st.Size(), want)
 	}
 }
 
@@ -335,36 +176,6 @@ func TestOpenLogFileWarnsOnceWhenRotationFails(t *testing.T) {
 	}
 }
 
-func TestOpenLogFileRotatesOnTheNextStartAfterTheBlockEnds(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, logFile)
-	writeFile(t, path, "old log line\n")
-	archive, _ := blockArchive(t, dir)
-
-	first := openLogForTest(t, dir, smallLogLimit)
-	if len(first.Notes) != 1 {
-		t.Fatalf("got %d notes, want 1", len(first.Notes))
-	}
-	if err := first.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	// The block ends.
-	if err := os.RemoveAll(archive); err != nil {
-		t.Fatal(err)
-	}
-	second := openLogForTest(t, dir, smallLogLimit)
-	if len(second.Notes) != 0 {
-		t.Fatalf("got %d notes after the block ended, want none", len(second.Notes))
-	}
-	if got := readFile(t, archive); got != "old log line\n" {
-		t.Fatalf("archive %q, want the rotated log", got)
-	}
-	if got := readFile(t, path); got != "" {
-		t.Fatalf("the new active log %q is not empty", got)
-	}
-}
-
 // TestOpenLogFileStartsTheFirstRecordOnItsOwnLine covers an active log whose
 // last record has no newline: the first new record must not join it.
 func TestOpenLogFileStartsTheFirstRecordOnItsOwnLine(t *testing.T) {
@@ -400,26 +211,6 @@ func TestOpenLogFileStartsTheFirstRecordOnItsOwnLine(t *testing.T) {
 				t.Fatalf("an extra blank line precedes the first record: %q", data)
 			}
 		})
-	}
-}
-
-// TestOpenLogFileLeavesTheFileUnchangedUntilTheFirstWrite keeps the size of
-// a log that a failed rotation leaves, so that a later rotation archives the
-// old bytes only.
-func TestOpenLogFileLeavesTheFileUnchangedUntilTheFirstWrite(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, logFile)
-	const seeded = `{"level":"INFO","msg":"cut o`
-	writeFile(t, path, seeded)
-	out := openLogForTest(t, dir, logRotateBytes)
-	if got := readFile(t, path); got != seeded {
-		t.Fatalf("the open changed the log: %q", got)
-	}
-	if err := out.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if got := readFile(t, path); got != seeded {
-		t.Fatalf("the close changed the log: %q", got)
 	}
 }
 

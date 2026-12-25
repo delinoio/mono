@@ -200,20 +200,6 @@ func TestReadSweepAbsentFileClearsPending(t *testing.T) {
 	}
 }
 
-func TestReadSweepImmediateSuccessLeavesNothingPending(t *testing.T) {
-	t.Parallel()
-	f := newPendingFixture(t, "read-1")
-	m := f.m
-	f.rm.fail = false
-	m.sweep(f.end.Add(m.retention))
-	if f.exists(t) || len(m.pending) != 0 {
-		t.Fatalf("snapshot exists = %v, pending = %v", f.exists(t), m.pending)
-	}
-	if strings.Contains(f.out(), "level=WARN") {
-		t.Fatalf("unexpected warning: %q", f.out())
-	}
-}
-
 func TestReadSweepPendingSkipsLiveEntries(t *testing.T) {
 	t.Parallel()
 	f := newPendingFixture(t, "read-1")

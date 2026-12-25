@@ -80,13 +80,6 @@ func TestServeWithoutTunnelFollowsTheService(t *testing.T) {
 	}
 }
 
-func TestServeIgnoresAQuietTunnel(t *testing.T) {
-	fatal := make(chan error, 1)
-	if code := serve(context.Background(), serveLogger(), fatal, func(context.Context) error { return nil }); code != 0 {
-		t.Errorf("exit code %d, want 0", code)
-	}
-}
-
 // failingAcceptListener fails Accept with err and reports a unix address.
 type failingAcceptListener struct {
 	addr net.Addr

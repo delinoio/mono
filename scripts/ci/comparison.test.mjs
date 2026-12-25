@@ -99,6 +99,7 @@ const noChecks = {
   e2eApi: false,
   workspace: false,
   workflows: false,
+  delidev: false,
 };
 
 test("a pull request compares the first parent of its test merge commit", (t) => {

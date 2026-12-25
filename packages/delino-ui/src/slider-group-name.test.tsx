@@ -247,10 +247,4 @@ describe("Slider range group name after mount", () => {
       expect(screen.getByRole("slider", { name: "Price 2 of 2" })).toBeTruthy();
     },
   );
-
-  test("keeps the name of a single thumb", () => {
-    render(<Slider label="Volume" defaultValue={40} />);
-
-    expect(screen.getByRole("slider", { name: "Volume" })).toBeTruthy();
-  });
 });

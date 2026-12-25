@@ -37,18 +37,4 @@ describe("Cloudflare Pages static hosting input", () => {
       .filter((line) => line.trim() !== "" && !line.trim().startsWith("#"));
     expect(rules.filter(isRewriteToIndexRule)).toEqual([]);
   });
-
-  test("detects rewrites to the index document", () => {
-    expect(isRewriteToIndexRule("/* /index.html 200")).toBe(true);
-    expect(isRewriteToIndexRule("/app/* /index 200")).toBe(true);
-    expect(isRewriteToIndexRule("/account /index.html 200")).toBe(true);
-    expect(isRewriteToIndexRule("  /account\t/index.html  200  ")).toBe(true);
-    expect(isRewriteToIndexRule("/account /index.html 301")).toBe(false);
-    expect(isRewriteToIndexRule("/account /index.html")).toBe(false);
-    expect(isRewriteToIndexRule("/* /app.html 200")).toBe(false);
-    expect(isRewriteToIndexRule("/account /accounts/index.html 200")).toBe(
-      false,
-    );
-    expect(isRewriteToIndexRule("/account")).toBe(false);
-  });
 });

@@ -89,10 +89,6 @@ const fixture = {
   raiseLastRowCost() {
     account.usage.at(-1)!.amountUsdMicros = 3_000_000n;
   },
-  emptyContinuation() {
-    account.usage.pop();
-    account.usage[0]!.amountUsdMicros = 4_000_000n;
-  },
   failNextContinuation() {
     api.failContinuation.set(
       usageSummaryMethod,

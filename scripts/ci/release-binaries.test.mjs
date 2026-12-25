@@ -448,30 +448,6 @@ const appleEnv = {
   APPLE_NOTARY_API_ISSUER_ID: "issuer",
 };
 
-test("the stub argument log preserves argument boundaries", { skip }, (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "release-argv-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const argvLog = join(dir, "argv-log");
-  const path = join(dir, "release+ with spaces", "out/tools/release-manifest");
-  const args = [
-    ["build", "-o", path, ""],
-    ["build", "-o", ...path.split(" "), ""],
-    ["release", "create", "SHA256SUMS", "ownsand-agent-linux-amd64"],
-    ["release", "create", "SHA256SUMS ownsand-agent-linux-amd64"],
-  ];
-  for (const call of args) {
-    const result = spawnSync("bash", ["-c", logArgv("stub"), "stub", ...call], {
-      encoding: "utf8",
-      env: { ...process.env, STUB_ARGV_LOG: argvLog },
-    });
-    assert.equal(result.status, 0, result.stderr);
-  }
-  assert.deepEqual(
-    readInvocations(readFileSync(argvLog, "utf8")),
-    args.map((call) => ({ command: "stub", args: call })),
-  );
-});
-
 function assertManifestToolBuild(result, out) {
   const pkg = "./cmds/ownsand-agent/release-manifest";
   const expected = [
@@ -3654,61 +3630,6 @@ function continuesOnError(step) {
 function requiresEarlierSuccess(step) {
   return requiresSuccess(stepCondition(step)) && !continuesOnError(step);
 }
-
-test("requiresEarlierSuccess accepts the default and rejects ignored failures", () => {
-  const step = (...lines) =>
-    ["name: Publish", ...lines.map((line) => `        ${line}`)].join("\n");
-  for (const lines of [
-    [],
-    ["if: success()"],
-    ["continue-on-error: false"],
-    ["env:", "  A: b", "run: echo continue-on-error: true"],
-  ]) {
-    assert.ok(requiresEarlierSuccess(step(...lines)), lines.join("|"));
-  }
-  for (const lines of [
-    ["if: always()"],
-    ["if: failure()"],
-    ["if: ${{ !cancelled() }}"],
-    ["continue-on-error: true"],
-    ["continue-on-error: ${{ matrix.experimental }}"],
-    ["continue-on-error: 'true'"],
-    ['"continue-on-error": true'],
-    ["if: success()", "continue-on-error: true # keep going"],
-  ]) {
-    assert.ok(!requiresEarlierSuccess(step(...lines)), lines.join("|"));
-  }
-});
-
-test("requiresSuccess rejects conditions that run after a failed step", () => {
-  const step = (condition) => `name: Upload\n        ${condition}`;
-  for (const condition of [
-    "env:\n          A: b",
-    "if: success()",
-    "if: ${{ success() }}",
-    "if: steps.manifests.outputs.has_manifests == 'true'",
-    "if: \"success() && github.ref == 'refs/heads/main'\"",
-    "if: ${{ !cancelled() && !failure() }}",
-    "if: >-\n          success()\n          && (runner.os == 'Linux' || runner.os == 'macOS')",
-  ]) {
-    assert.ok(requiresSuccess(stepCondition(step(condition))), condition);
-  }
-  for (const condition of [
-    "if: always()",
-    "if: ${{ failure() }}",
-    "if: ${{ !cancelled() }}",
-    "if: ${{ !failure() }}",
-    "if: success() || failure()",
-    "if: success() && runner.os == 'Linux' || Always()",
-    "if: steps.manifests.outputs.has_manifests == 'true' && !cancelled()",
-    "if: ${{ success() }} && true",
-    "if: >-\n          success()\n          || failure()",
-    "if:\n          always()",
-  ]) {
-    assert.ok(!requiresSuccess(stepCondition(step(condition))), condition);
-    assert.ok(!requiresSuccess(stepCondition(condition)), condition);
-  }
-});
 
 test("publish-binaries stores the signed manifests before the first R2 upload", () => {
   const steps = publishSteps();

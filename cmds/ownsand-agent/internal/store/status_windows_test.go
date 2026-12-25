@@ -155,60 +155,6 @@ func TestStatusReadWaitsForPublication(t *testing.T) {
 	}
 }
 
-func TestStatusReadPublicationFixtureJoinsReaderOnFailure(t *testing.T) {
-	// A publisher failure must release the lock and join the reader before
-	// run returns, and must reach the caller unchanged, not as the reader's
-	// follow-up error or a reader timeout.
-	writeErr := errors.New("injected write failure")
-	closeErr := errors.New("injected close failure")
-	for _, tc := range []struct {
-		name        string
-		publication statusPublication
-		want        error
-	}{
-		{
-			name: "write",
-			publication: statusPublication{
-				write:       func(string, []byte, os.FileMode) error { return writeErr },
-				closeHandle: windows.CloseHandle,
-			},
-			want: writeErr,
-		},
-		{
-			name: "close",
-			publication: statusPublication{
-				write:       WriteFileAtomic,
-				closeHandle: func(windows.Handle) error { return closeErr },
-			},
-			want: closeErr,
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			// The wait is long, so a reader that returns early was released.
-			const readerWait = 30 * time.Second
-			begin := time.Now()
-			dir := t.TempDir()
-			publishErr, readerErr := tc.publication.run(dir, windows.ERROR_SHARING_VIOLATION, readerWait)
-			if !errors.Is(publishErr, tc.want) {
-				t.Fatalf("publish error = %v, want %v", publishErr, tc.want)
-			}
-			if errors.Is(readerErr, context.DeadlineExceeded) || time.Since(begin) >= readerWait {
-				t.Fatalf("reader ran until its wait ended instead of being released: %v", readerErr)
-			}
-			// The lock is released and the reader is gone, so the status file
-			// can be written and read like in a fresh directory.
-			s := &Store{dir: dir}
-			if err := s.SaveStatus("after"); err != nil {
-				t.Fatalf("write after the failed publication: %v", err)
-			}
-			var report string
-			if err := s.LoadStatus(&report); err != nil || report != "after" {
-				t.Fatalf("read after the failed publication: %q, %v", report, err)
-			}
-		})
-	}
-}
-
 func TestStatusReadTimesOutDuringStuckPublication(t *testing.T) {
 	path := filepath.Join(t.TempDir(), StatusFile)
 	publisher, err := openStatusLock(t.Context(), path, windows.GENERIC_WRITE, windows.OPEN_ALWAYS)

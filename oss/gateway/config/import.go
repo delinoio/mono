@@ -42,6 +42,17 @@ func (r *ImportReport) unsupported(path string, settings map[string]any, support
 	}
 }
 
+// Restrict removes proposed endpoints that the installation does not approve.
+// The routes stay editable, so their fallback order survives.
+func (r *ImportReport) Restrict(approved func(string) bool) {
+	for i := range r.Routes {
+		if route := &r.Routes[i]; route.BaseURL != "" && !approved(route.BaseURL) {
+			route.BaseURL = ""
+			r.warn(fmt.Sprintf("/Routes/%d/BaseURL", i), "Removed an endpoint that is not approved here. Use an approved provider origin.")
+		}
+	}
+}
+
 func validName(name string) bool {
 	return name != "" && len(name) <= 512 && !strings.ContainsAny(name, "*?#@\\") && strings.TrimSpace(name) == name && strings.IndexFunc(name, unicode.IsControl) < 0
 }

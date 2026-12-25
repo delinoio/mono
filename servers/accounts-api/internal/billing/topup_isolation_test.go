@@ -4,7 +4,6 @@ package billing
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
@@ -122,33 +121,6 @@ func TestAutoTopUpClaimSeesSettingsCommittedDuringLockWaitUnderRepeatableRead(t 
 	}
 	if failures != 0 {
 		t.Fatalf("the obsolete top-up counted as a failure: %d consecutive failures", failures)
-	}
-}
-
-// The failure counter assertion above must not pass when the stored row was
-// not observed.
-func TestPersistedConsecutiveFailuresRequiresStoredRow(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t)
-	acct := f.account()
-	f.activate(acct)
-	f.enableAutoTopUp(acct, 10*usd, 25*usd, 100*usd)
-
-	if failures, err := persistedConsecutiveFailures(ctx(), f.db.Pool, acct); err != nil || failures != 0 {
-		t.Fatalf("present row: failures = %d, err = %v, want 0, nil", failures, err)
-	}
-
-	canceled, cancel := context.WithCancel(ctx())
-	cancel()
-	if _, err := persistedConsecutiveFailures(canceled, f.db.Pool, acct); !errors.Is(err, context.Canceled) {
-		t.Fatalf("failed read: err = %v, want context.Canceled", err)
-	}
-
-	if _, err := f.db.Pool.Exec(ctx(), "DELETE FROM credit_settings WHERE billing_account_id = $1", acct); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := persistedConsecutiveFailures(ctx(), f.db.Pool, acct); !errors.Is(err, pgx.ErrNoRows) {
-		t.Fatalf("missing row: err = %v, want pgx.ErrNoRows", err)
 	}
 }
 

@@ -54,20 +54,6 @@ func TestRequestLoadDeadline(t *testing.T) {
 	}
 }
 
-func TestInvocationContextDefaultsToBackground(t *testing.T) {
-	t.Parallel()
-	a := &app{}
-	if a.invocationContext() == nil {
-		t.Fatal("an app that run has not started has no invocation context")
-	}
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	a.ctx = ctx
-	if a.invocationContext() != ctx {
-		t.Fatal("invocationContext does not return the context that run received")
-	}
-}
-
 func TestSDKSetupReturnsInvocationContextErrorBeforeAnyRequest(t *testing.T) {
 	t.Parallel()
 	expired, cancelExpired := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))

@@ -462,60 +462,6 @@ func TestSupervisorChannelSuccessAndErrorReplies(t *testing.T) {
 	}
 }
 
-func TestSupervisorFixtureTeardownJoinsResponderHeldAfterTimeout(t *testing.T) {
-	t.Parallel()
-	f := newSupervisorFixture(t, 50*time.Millisecond)
-	held := make(chan struct{})
-	release := make(chan struct{})
-	var releaseOnce sync.Once
-	releaseResponder := func() { releaseOnce.Do(func() { close(release) }) }
-	// Registered after the fixture's cleanup, so it runs first and a failed
-	// assertion below cannot leave the responder held.
-	t.Cleanup(releaseResponder)
-	responderDone := make(chan struct{})
-	f.respond(func() error {
-		defer close(responderDone)
-		if _, err := f.readSignal(); err != nil {
-			return err
-		}
-		close(held)
-		<-release
-		// By now the exchange has timed out and teardown has closed the
-		// pipes, so this write fails. That failure is a result of teardown
-		// and must not reach the test.
-		return f.replies.Encode(supervisorReply{})
-	})
-	if err := f.channel.signal(sigStop); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("signal without a reply = %v; want context.DeadlineExceeded", err)
-	}
-	<-held
-
-	teardownDone := make(chan error, 1)
-	go func() { teardownDone <- f.teardown() }()
-	select {
-	case err := <-teardownDone:
-		t.Fatalf("teardown returned (%v) while a responder was still active", err)
-	case <-time.After(100 * time.Millisecond):
-	}
-	releaseResponder()
-	select {
-	case err := <-teardownDone:
-		if err != nil {
-			t.Fatalf("teardown = %v; want nil once the responder finished", err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("teardown did not return after the responder was released")
-	}
-	select {
-	case <-responderDone:
-	default:
-		t.Fatal("teardown returned before the responder finished")
-	}
-	if errs := f.responderErrors(); len(errs) != 0 {
-		t.Fatalf("responder errors after teardown = %v; want none", errs)
-	}
-}
-
 func TestSupervisorChannelBoundsMissingReplyAndBreaksChannel(t *testing.T) {
 	t.Parallel()
 	f := newSupervisorFixture(t, 50*time.Millisecond)

@@ -564,13 +564,29 @@ func (g *gateway) configure(s *state, actor, ws, action string, raw json.RawMess
 			return nil, errInvalid
 		}
 		var next settings
+		var denied error
 		check := func(doc json.RawMessage) error {
 			if err := decode(doc, &next); err != nil {
 				return schema.At(config.ErrInvalid, "", err)
 			}
+			if denied = g.approvedSettings(next); denied != nil {
+				return denied
+			}
 			return validateSettings(next, sp, ws)
 		}
 		preview, doc, err := sp.Revisions.Execute(ws, action, raw, now, current, check)
+		if denied != nil {
+			// Revisions report each refused document as an invalid input. Keep the
+			// location and restore the denial.
+			if action == "config.rollback" {
+				return nil, schema.New(errDenied, "/Version", "This deployment does not accept a provider or the probe interval of this revision.", "Apply a corrected document with config.apply.")
+			}
+			return nil, schema.At(errDenied, "", err)
+		}
+		if report, ok := preview.(config.ImportReport); ok && g.approved != nil {
+			report.Restrict(g.approved)
+			preview = report
+		}
 		if err != nil || doc == nil {
 			return preview, err
 		}

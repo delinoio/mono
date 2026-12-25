@@ -217,7 +217,7 @@ func (g *gateway) execute(ctx context.Context, req *connect.Request[v1.ExecuteRe
 		raw = json.RawMessage("{}")
 	}
 	if caller != nil && !caller.permits(action, ws, raw) {
-		return nil, managementError(entry.ID, managedDenial(action, ws, raw))
+		return nil, managementError(entry.ID, caller.denial(action, ws, raw))
 	}
 	var verified identity.Verified
 	var verifyErr error
@@ -244,7 +244,7 @@ func (g *gateway) execute(ctx context.Context, req *connect.Request[v1.ExecuteRe
 		}
 		if scope != publicAction {
 			if caller != nil {
-				entry.Actor, rejected = s.Identity.ExternalActor(caller.subject, action == "identity.list", now)
+				entry.Actor, rejected = caller.actor(s, action, now)
 			} else {
 				entry.Actor, rejected = managementActor(s, req.Header(), now)
 			}
@@ -448,7 +448,11 @@ func (g *gateway) dispatchManagement(s *state, actor, ws, action string, raw jso
 	case "key.issue", "key.list", "key.rotate", "key.update", "key.schedule", "key.derive", "key.cancel", "key.revoke", "run.list", "run.start", "run.stop", "run.get", "run.confirm", "tool.record":
 		return g.manageKeys(s, actor, ws, action, raw, now)
 	default:
-		return s.Identity.Execute(actor, action, raw, now)
+		value, err := s.Identity.Execute(actor, action, raw, now)
+		if issued, ok := value.(identity.IssuedService); ok && err == nil && g.approved != nil {
+			err = managedService(s, issued)
+		}
+		return value, err
 	}
 }
 

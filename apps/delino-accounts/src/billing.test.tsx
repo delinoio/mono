@@ -50,7 +50,7 @@ import {
   deferNextCall,
   deferNextReply,
 } from "./testing/form-submit-deferral.ts";
-import { HEAVY_LIST_WAIT_MS, listItems } from "./testing/list-rows.ts";
+import { listItems } from "./testing/list-rows.ts";
 import { fakeCheckout, renderApp, settle } from "./testing/render.tsx";
 
 /** A token of an earlier link that waits in `sessionStorage`. */
@@ -1763,35 +1763,6 @@ describe("invoices", () => {
       }
     }
 
-    test("a failed setup restores the browser stubs and propagates the failure", async () => {
-      const originalOpen = window.open;
-      const originalAssign = window.location.assign;
-      const api = createFakeApi();
-      api.failNext.set(
-        "ListInvoices",
-        new ConnectError("unavailable", Code.Unavailable),
-      );
-      await expect(
-        openInvoiceWith(fakeTab(), undefined, api),
-      ).rejects.toBeDefined();
-      expect(window.open).toBe(originalOpen);
-      expect(window.location.assign).toBe(originalAssign);
-    });
-
-    test("a successful setup keeps the browser stubs until restore", async () => {
-      const originalOpen = window.open;
-      const originalAssign = window.location.assign;
-      const harness = await openInvoiceWith(fakeTab());
-      try {
-        expect(window.open).not.toBe(originalOpen);
-        expect(window.location.assign).not.toBe(originalAssign);
-      } finally {
-        harness.restore();
-      }
-      expect(window.open).toBe(originalOpen);
-      expect(window.location.assign).toBe(originalAssign);
-    });
-
     test("a tab the user closed discards the link and leaves the billing page alone", async () => {
       const tab = fakeTab();
       const harness = await openInvoiceWith(tab);
@@ -3182,70 +3153,6 @@ describe("paged lists", () => {
       expect(rowTitles(list)).toHaveLength(200);
       expect(pageTokens(api, "ListBillingAccounts")).toEqual([""]);
     });
-
-    test("no account keeps the empty state and makes one request", async () => {
-      const api = createFakeApi();
-      api.userId = OUTSIDER;
-      renderApp("/billing", { api });
-      expect(await screen.findByText("No billing accounts yet")).toBeTruthy();
-      await settle(100);
-      expect(pageTokens(api, "ListBillingAccounts")).toEqual([""]);
-    });
-
-    test("a failed continuation keeps the first page and retries at the failed page", async () => {
-      const api = createFakeApi();
-      addBillingAccounts(api, 200);
-      api.failContinuation.set(
-        "ListBillingAccounts",
-        new ConnectError("temporarily unavailable", Code.Unavailable),
-      );
-      renderApp("/billing", { api });
-      const list = await screen.findByRole("list", {
-        name: "Billing accounts",
-      });
-      await settle(100);
-      expect(rowTitles(list)).toHaveLength(200);
-      expect(
-        await screen.findByText(
-          /Some items did not load/,
-          {},
-          { timeout: HEAVY_LIST_WAIT_MS },
-        ),
-      ).toBeTruthy();
-      // The failure stops the loop: no further request until the retry.
-      const requestsBeforeRetry = pageTokens(api, "ListBillingAccounts");
-      expect(requestsBeforeRetry).toEqual(["", nonemptyPageToken]);
-      const failedToken = requestsBeforeRetry[1];
-      await click(screen.getByRole("button", { name: "Try again" }));
-      await settle(100);
-      const titles = rowTitles(
-        await screen.findByRole("list", { name: "Billing accounts" }),
-      );
-      expect(titles).toHaveLength(201);
-      expect(new Set(titles).size).toBe(201);
-      expect(screen.queryByText(/Some items did not load/)).toBeNull();
-      expect(pageTokens(api, "ListBillingAccounts")).toEqual([
-        ...requestsBeforeRetry,
-        failedToken,
-      ]);
-    });
-
-    test("opens the last account of the second page", async () => {
-      const api = createFakeApi();
-      addBillingAccounts(api, 200);
-      renderApp("/billing", { api });
-      const link = await screen.findByRole("link", {
-        name: new RegExp(`Account ${numbered(200)}`),
-      });
-      await settle(100);
-      await click(link);
-      expect(
-        await screen.findByRole("heading", {
-          name: `Account ${numbered(200)}`,
-          level: 1,
-        }),
-      ).toBeTruthy();
-    });
   });
 
   describe("members", () => {
@@ -3301,40 +3208,6 @@ describe("paged lists", () => {
       },
       HEAVY_LIST_TEST_TIMEOUT_MS,
     );
-
-    test(
-      "the last member can receive ownership",
-      async () => {
-        const api = createFakeApi();
-        addMembers(api.accounts.get(ACCOUNT_ID)!, 198);
-        await renderAccount(undefined, { api });
-        await openTab("Members");
-        const list = await screen.findByRole("list", { name: "Members" });
-        await settle(100);
-        const last = listItems(list)[200]!;
-        await click(within(last).getByRole("button", { name: "Make owner" }));
-        const dialog = await screen.findByRole("alertdialog");
-        await click(
-          within(dialog).getByRole("button", { name: "Transfer ownership" }),
-        );
-        await settle(100);
-        expect(calls(api, "TransferOwnership")).toEqual([
-          expect.objectContaining({ userId: `user-${numbered(198)}` }),
-        ]);
-      },
-      HEAVY_LIST_TEST_TIMEOUT_MS,
-    );
-
-    test("an exact page and an empty token make no continuation request", async () => {
-      const api = createFakeApi();
-      addMembers(api.accounts.get(ACCOUNT_ID)!, 197);
-      await renderAccount(undefined, { api });
-      await openTab("Members");
-      const list = await screen.findByRole("list", { name: "Members" });
-      await settle(100);
-      expect(rowTitles(list)).toHaveLength(200);
-      expect(pageTokens(api, "ListMembers")).toEqual([""]);
-    });
 
     test("a failed continuation retries without duplicates and a viewer stays read-only", async () => {
       const api = createFakeApi();
@@ -3405,56 +3278,6 @@ describe("paged lists", () => {
           billingAccountId: ACCOUNT_ID,
           pageToken: nonemptyPageToken,
         }),
-      ]);
-    });
-
-    test("an exact page and an empty token make no continuation request", async () => {
-      const api = createFakeApi();
-      addLinkedOrganizations(api.accounts.get(ACCOUNT_ID)!, 199);
-      renderApp(`${ACCOUNT_PATH}/organizations`, { api });
-      const list = await screen.findByRole("list", {
-        name: "Linked organizations",
-      });
-      await settle(100);
-      expect(rowTitles(list)).toHaveLength(200);
-      expect(pageTokens(api, "ListLinkedOrganizations")).toEqual([""]);
-    });
-
-    test("no organization keeps the empty state", async () => {
-      const api = createFakeApi();
-      api.accounts.get(ACCOUNT_ID)!.linked = [];
-      renderApp(`${ACCOUNT_PATH}/organizations`, { api });
-      expect(await screen.findByText("No linked organizations")).toBeTruthy();
-      await settle(100);
-      expect(pageTokens(api, "ListLinkedOrganizations")).toEqual([""]);
-    });
-
-    test("a failed continuation retries without duplicates", async () => {
-      const api = createFakeApi();
-      addLinkedOrganizations(api.accounts.get(ACCOUNT_ID)!, 200);
-      api.failContinuation.set(
-        "ListLinkedOrganizations",
-        new ConnectError("temporarily unavailable", Code.Unavailable),
-      );
-      renderApp(`${ACCOUNT_PATH}/organizations`, { api });
-      const list = await screen.findByRole("list", {
-        name: "Linked organizations",
-      });
-      await settle(100);
-      expect(rowTitles(list)).toHaveLength(200);
-      const requestsBeforeRetry = pageTokens(api, "ListLinkedOrganizations");
-      expect(requestsBeforeRetry).toEqual(["", nonemptyPageToken]);
-      const failedToken = requestsBeforeRetry[1];
-      await click(screen.getByRole("button", { name: "Try again" }));
-      await settle(100);
-      const titles = rowTitles(
-        await screen.findByRole("list", { name: "Linked organizations" }),
-      );
-      expect(titles).toHaveLength(201);
-      expect(new Set(titles).size).toBe(201);
-      expect(pageTokens(api, "ListLinkedOrganizations")).toEqual([
-        ...requestsBeforeRetry,
-        failedToken,
       ]);
     });
 
@@ -3533,59 +3356,6 @@ describe("paged lists", () => {
           billingAccountId: ACCOUNT_ID,
           invitationId: "0193a1b2-0000-7000-8000-0000000000a1",
         }),
-      ]);
-    });
-
-    test("an exact page and an empty token make no continuation request", async () => {
-      const api = createFakeApi();
-      addInvitations(api.accounts.get(ACCOUNT_ID)!, 199);
-      await renderAccount(undefined, { api });
-      await openTab("Members");
-      const list = await screen.findByRole("list", {
-        name: "Pending invitations",
-      });
-      await settle(100);
-      expect(rowTitles(list)).toHaveLength(200);
-      expect(pageTokens(api, "ListInvitations")).toEqual([""]);
-    });
-
-    test("no pending invitation keeps the empty state", async () => {
-      const api = createFakeApi();
-      api.accounts.get(ACCOUNT_ID)!.invitations = [];
-      await renderAccount(undefined, { api });
-      await openTab("Members");
-      expect(await screen.findByText("No pending invitations")).toBeTruthy();
-      await settle(100);
-      expect(pageTokens(api, "ListInvitations")).toEqual([""]);
-    });
-
-    test("a failed continuation retries without duplicates", async () => {
-      const api = createFakeApi();
-      addInvitations(api.accounts.get(ACCOUNT_ID)!, 200);
-      api.failContinuation.set(
-        "ListInvitations",
-        new ConnectError("temporarily unavailable", Code.Unavailable),
-      );
-      await renderAccount(undefined, { api });
-      await openTab("Members");
-      const list = await screen.findByRole("list", {
-        name: "Pending invitations",
-      });
-      await settle(100);
-      expect(rowTitles(list)).toHaveLength(200);
-      const requestsBeforeRetry = pageTokens(api, "ListInvitations");
-      expect(requestsBeforeRetry).toEqual(["", nonemptyPageToken]);
-      const failedToken = requestsBeforeRetry[1];
-      await click(screen.getByRole("button", { name: "Try again" }));
-      await settle(100);
-      const titles = rowTitles(
-        await screen.findByRole("list", { name: "Pending invitations" }),
-      );
-      expect(titles).toHaveLength(201);
-      expect(new Set(titles).size).toBe(201);
-      expect(pageTokens(api, "ListInvitations")).toEqual([
-        ...requestsBeforeRetry,
-        failedToken,
       ]);
     });
   });

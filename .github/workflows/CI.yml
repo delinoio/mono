@@ -49,6 +49,7 @@ jobs:
       flakyTest: ${{ steps.plan.outputs.flakyTest }}
       flakyRunners: ${{ steps.plan.outputs.flakyRunners }}
       workflows: ${{ steps.plan.outputs.workflows }}
+      delidev: ${{ steps.plan.outputs.delidev }}
       goPlatforms: ${{ steps.plan.outputs.goPlatforms }}
       rustPlatforms: ${{ steps.plan.outputs.rustPlatforms }}
     steps:
@@ -163,6 +164,13 @@ jobs:
     with:
       base: ${{ needs.changes.outputs.base }}
       head: ${{ needs.changes.outputs.head }}
+  delidev:
+    needs: changes
+    if: needs.changes.outputs.delidev == 'true'
+    uses: ./.github/workflows/ci-delidev.yml # zizmor: ignore[self-repository]
+    with:
+      base: ${{ needs.changes.outputs.base }}
+      head: ${{ needs.changes.outputs.head }}
   ci-result:
     if: always()
     needs:
@@ -178,6 +186,7 @@ jobs:
         workspace,
         flaky-test,
         workflows,
+        delidev,
       ]
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -202,7 +211,8 @@ jobs:
             "e2e": {"e2e": "e2e", "e2e-api": "e2eApi"},
             "workspace": {"workspace-packages": "workspace", "workspace-servers": "workspace"},
             "flaky-test": {"flaky-test": "flakyTest"},
-            "workflows": {"workflows": "workflows"}
+            "workflows": {"workflows": "workflows"},
+            "delidev": {"delidev-macos": "delidev", "delidev-windows": "delidev", "delidev-linux": "delidev", "delidev-android": "delidev", "delidev-ios": "delidev"}
           }'
           echo "Validation revision: $VALIDATION_REVISION" >> "$GITHUB_STEP_SUMMARY"
           echo "$NEEDS_RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"' | tee -a "$GITHUB_STEP_SUMMARY"

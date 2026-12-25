@@ -98,7 +98,9 @@ func (w *workWorld) createProfileBeforeRewrite(t *testing.T, p *sandrunv1.Runner
 }
 
 // runner reads a runner once for an assertion. A condition that polls a runner
-// uses runnerCtx so that the wait deadline bounds the RPC.
+// uses runnerCtx, eventuallyRunner or staysRunner so that the wait deadline
+// bounds the RPC: eventually and stays cannot cancel a read that stalls inside
+// their predicate.
 func (w *workWorld) runner(t *testing.T, id string) *sandrunv1.Runner {
 	t.Helper()
 	runner, err := w.runnerCtx(context.Background(), id)
@@ -112,6 +114,59 @@ func (w *workWorld) runner(t *testing.T, id string) *sandrunv1.Runner {
 // error when the observation window ends.
 func (w *workWorld) runnerCtx(ctx context.Context, id string) (*sandrunv1.Runner, error) {
 	return getRunner(ctx, w.env.User(w.org.Owner).Work, w.org.ID, id)
+}
+
+// eventuallyRunner waits until cond holds for the runner and returns the runner
+// of the last observation. Every read runs under the deadline of the wait, so a
+// stalled GetRunner fails the test at that deadline with a timeout that names
+// what.
+func (w *workWorld) eventuallyRunner(t *testing.T, what, id string, cond func(*sandrunv1.Runner) bool) *sandrunv1.Runner {
+	t.Helper()
+	runner, err := waitRunnerCond(observeBudget, w.env.User(w.org.Owner).Work, w.org.ID, id, what, cond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return runner
+}
+
+// staysRunner checks that cond keeps holding for the runner for a while
+// (several dispatcher passes). Every read runs under the window plus a grace
+// period, so a stalled GetRunner fails the test instead of hanging it.
+func (w *workWorld) staysRunner(t *testing.T, what, id string, cond func(*sandrunv1.Runner) bool) {
+	t.Helper()
+	if err := holdRunnerCond(700*time.Millisecond, 5*time.Second, w.env.User(w.org.Owner).Work, w.org.ID, id, what, cond); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// runnerObservation reads the runner id through work under the observation
+// context and reports whether cond holds. It stores the runner of each read in
+// last, which the caller reads after the wait ends.
+func runnerObservation(work sandrunv1connect.WorkServiceClient, orgID, id string, last **sandrunv1.Runner, cond func(*sandrunv1.Runner) bool) observeCondition {
+	return func(ctx context.Context) (bool, error) {
+		runner, err := getRunner(ctx, work, orgID, id)
+		if err != nil {
+			return false, err
+		}
+		*last = runner
+		return cond(runner), nil
+	}
+}
+
+// waitRunnerCond polls the runner id until cond holds or budget ends, and
+// returns the runner of the last read. A GetRunner call that stalls ends with the
+// deadline of the wait, not at the end of the test binary.
+func waitRunnerCond(budget time.Duration, work sandrunv1connect.WorkServiceClient, orgID, id, what string, cond func(*sandrunv1.Runner) bool) (*sandrunv1.Runner, error) {
+	var last *sandrunv1.Runner
+	err := waitObserved(budget, what, runnerObservation(work, orgID, id, &last, cond))
+	return last, err
+}
+
+// holdRunnerCond checks that cond keeps holding for the runner id for duration.
+// A GetRunner call that stalls ends with duration plus grace.
+func holdRunnerCond(duration, grace time.Duration, work sandrunv1connect.WorkServiceClient, orgID, id, what string, cond func(*sandrunv1.Runner) bool) error {
+	var last *sandrunv1.Runner
+	return holdObserved(duration, grace, what, runnerObservation(work, orgID, id, &last, cond))
 }
 
 // getRunner reads one runner through work under ctx.
@@ -622,6 +677,114 @@ func TestObservationDeadlineBoundsStalledRunnerRequests(t *testing.T) {
 			}
 			assertSharedDeadline(t, *deadlines)
 		})
+	}
+}
+
+// runnerSequenceWork is a Work service whose GetRunner answers each call with the
+// next state of states and repeats the last state after that.
+type runnerSequenceWork struct {
+	sandrunv1connect.UnimplementedWorkServiceHandler
+	states []sandrunv1.RunnerState
+
+	mu    sync.Mutex
+	calls int
+}
+
+func (h *runnerSequenceWork) GetRunner(_ context.Context, r *connect.Request[sandrunv1.GetRunnerRequest]) (*connect.Response[sandrunv1.GetRunnerResponse], error) {
+	h.mu.Lock()
+	state := h.states[min(h.calls, len(h.states)-1)]
+	h.calls++
+	h.mu.Unlock()
+	return connect.NewResponse(&sandrunv1.GetRunnerResponse{Runner: &sandrunv1.Runner{RunnerId: r.Msg.GetRunnerId(), State: state}}), nil
+}
+
+// sequenceRunnerWorkClient returns a Work client that answers GetRunner with
+// states in order.
+func sequenceRunnerWorkClient(t *testing.T, states ...sandrunv1.RunnerState) sandrunv1connect.WorkServiceClient {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.Handle(sandrunv1connect.NewWorkServiceHandler(&runnerSequenceWork{states: states}))
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	return sandrunv1connect.NewWorkServiceClient(server.Client(), server.URL)
+}
+
+// TestRunnerWaitFailsByDeadlineWhenGetRunnerStalls: a runner-state wait that
+// reads the runner through GetRunner reports the timeout by its observation
+// deadline when a read stalls after a valid nonmatching answer, and a stalled
+// stability check reports the stalled read.
+func TestRunnerWaitFailsByDeadlineWhenGetRunnerStalls(t *testing.T) {
+	t.Parallel()
+	const budget = 600 * time.Millisecond
+	warm := func(r *sandrunv1.Runner) bool { return r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_WARM }
+	creating := func(r *sandrunv1.Runner) bool { return r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_CREATING }
+
+	t.Run("wait", func(t *testing.T) {
+		t.Parallel()
+		work, handler := stalledRunnerWorkClient(t)
+		start := time.Now()
+		last, err := waitRunnerCond(budget, work, "org", "runner", "runner WARM", warm)
+		if err == nil || !strings.Contains(err.Error(), "timed out waiting for runner WARM") {
+			t.Fatalf("stalled wait error = %v, want a timeout naming the condition", err)
+		}
+		if elapsed := time.Since(start); elapsed > 3*time.Second {
+			t.Fatalf("stalled wait returned after %s, want it near the %s deadline", elapsed, budget)
+		}
+		if calls := handler.requestCount(); calls != 2 {
+			t.Fatalf("%d requests reached the server, want a nonmatching answer and a stalled poll", calls)
+		}
+		if last.GetState() != sandrunv1.RunnerState_RUNNER_STATE_CREATING {
+			t.Fatalf("last observed runner = %v, want the nonmatching CREATING runner", last)
+		}
+	})
+
+	t.Run("stability", func(t *testing.T) {
+		t.Parallel()
+		work, handler := stalledRunnerWorkClient(t)
+		start := time.Now()
+		err := holdRunnerCond(500*time.Millisecond, 300*time.Millisecond, work, "org", "runner", "runner CREATING", creating)
+		if err == nil || !strings.Contains(err.Error(), "observing runner CREATING") {
+			t.Fatalf("stalled stability check error = %v, want an observation error", err)
+		}
+		if elapsed := time.Since(start); elapsed > 3*time.Second {
+			t.Fatalf("stalled stability check returned after %s, want it near the 800ms deadline", elapsed)
+		}
+		if calls := handler.requestCount(); calls < 2 {
+			t.Fatalf("%d requests reached the server, want a timely answer and a stalled poll", calls)
+		}
+	})
+}
+
+// TestRunnerWaitSucceedsWhenRunnerReachesState: a runner that returns an
+// intermediate state and then the expected state inside the window satisfies the
+// wait, and a state that keeps holding satisfies the stability check.
+func TestRunnerWaitSucceedsWhenRunnerReachesState(t *testing.T) {
+	t.Parallel()
+	work := sequenceRunnerWorkClient(t,
+		sandrunv1.RunnerState_RUNNER_STATE_CREATING,
+		sandrunv1.RunnerState_RUNNER_STATE_PREPARING,
+		sandrunv1.RunnerState_RUNNER_STATE_WARM)
+	last, err := waitRunnerCond(5*time.Second, work, "org", "runner-1", "runner WARM", func(r *sandrunv1.Runner) bool {
+		return r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_WARM
+	})
+	if err != nil {
+		t.Fatalf("wait for the expected state = %v, want success", err)
+	}
+	if last.GetRunnerId() != "runner-1" || last.GetState() != sandrunv1.RunnerState_RUNNER_STATE_WARM {
+		t.Fatalf("last observed runner = %v, want runner-1 in WARM", last)
+	}
+
+	err = holdRunnerCond(100*time.Millisecond, time.Second, work, "org", "runner-1", "runner WARM", func(r *sandrunv1.Runner) bool {
+		return r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_WARM
+	})
+	if err != nil {
+		t.Fatalf("stability check of a held state = %v, want success", err)
+	}
+	err = holdRunnerCond(time.Second, time.Second, work, "org", "runner-1", "runner CREATING", func(r *sandrunv1.Runner) bool {
+		return r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_CREATING
+	})
+	if err == nil || !strings.Contains(err.Error(), "runner CREATING changed") {
+		t.Fatalf("stability check of a changed state = %v, want a change report", err)
 	}
 }
 

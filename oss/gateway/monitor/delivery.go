@@ -70,10 +70,13 @@ func validTarget(workspace, destination string, attempts int) bool {
 }
 
 func (w *Workspace) enqueue(rule Rule, e Event, now time.Time) {
+	if rule.recordOnly() {
+		w.record(rule, e, now)
+		return
+	}
 	for _, d := range w.Deliveries {
 		old := d.Event
-		if old.Rule.Name == rule.Name && old.Rule.Kind == rule.Kind && old.Rule.Destination == rule.Destination &&
-			old.Scope == e.Scope && (rule.Kind == RuntimeStop || old.Start.Equal(e.Start)) {
+		if old.Rule.Destination == rule.Destination && old.repeats(rule, e) {
 			return
 		}
 	}

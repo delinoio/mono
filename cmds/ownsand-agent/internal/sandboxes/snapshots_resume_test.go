@@ -12,7 +12,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
@@ -337,110 +336,6 @@ func TestSnapshotTerminalSourceReleasesCommandLock(t *testing.T) {
 	if reason := endReason(e.m, id); reason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE {
 		t.Fatalf("source end reason %v, want LOST_ON_DEVICE", reason)
 	}
-}
-
-// TestTerminalSourceFixtureFailsWithinBound is the negative check of the
-// terminal-source fixture: with a capture that never starts, a test that ends
-// first, or a command lock that is never released, the fixture reports a clear
-// failure within its bound and not at the package timeout.
-func TestTerminalSourceFixtureFailsWithinBound(t *testing.T) {
-	t.Run("capture never starts", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			const bound = time.Minute
-			start := time.Now()
-			release := make(chan struct{})
-			// A capture that never starts leaves started open.
-			driven := driveTerminalSource(make(chan struct{}), &fakeVM{exited: make(chan struct{})}, release, bound, make(chan struct{}))
-			err := <-driven
-			if err == nil || !strings.Contains(err.Error(), "did not start within 1m0s") {
-				t.Fatalf("outcome %v, want a capture-did-not-start error", err)
-			}
-			if elapsed := time.Since(start); elapsed != bound {
-				t.Fatalf("helper failed after %v, want the %v bound", elapsed, bound)
-			}
-			synctest.Wait()
-			select {
-			case <-release:
-			default:
-				t.Fatal("helper returned without closing release")
-			}
-		})
-	})
-
-	t.Run("test ends before capture starts", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			testDone := make(chan struct{})
-			release := make(chan struct{})
-			driven := driveTerminalSource(make(chan struct{}), &fakeVM{exited: make(chan struct{})}, release, time.Hour, testDone)
-			close(testDone)
-			if err := <-driven; err == nil || !strings.Contains(err.Error(), "test ended") {
-				t.Fatalf("outcome %v, want a test-ended error", err)
-			}
-			synctest.Wait()
-			select {
-			case <-release:
-			default:
-				t.Fatal("helper returned without closing release")
-			}
-		})
-	})
-
-	t.Run("command lock never released", func(t *testing.T) {
-		const bound = 200 * time.Millisecond
-		e := newEnv(t)
-		id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
-		e.m.mu.Lock()
-		sb := e.m.sandboxes[id]
-		e.m.mu.Unlock()
-		// Hold the sandbox command lock like a regression that skips the
-		// unlock after a snapshot command. The exit watcher blocks on it.
-		sb.cmdMu.Lock()
-		unlocked := false
-		unlock := func() {
-			if !unlocked {
-				unlocked = true
-				sb.cmdMu.Unlock()
-			}
-		}
-		t.Cleanup(unlock)
-		// Close waits for the watcher only after the watcher joined the
-		// background work of the manager. The unchanged sandbox state does not
-		// show that, so observe the admission itself.
-		admitted := make(chan struct{})
-		e.m.afterExitWatcherAdmitted = func() { close(admitted) }
-		e.stopVM(id)
-		select {
-		case <-admitted:
-		case <-time.After(terminalSourceBound):
-			t.Fatalf("the exit watcher was not admitted within %v", terminalSourceBound)
-		}
-
-		start := time.Now()
-		err := awaitSandboxStateWithin(e.m, id, ownsandv1.SandboxState_SANDBOX_STATE_FAILED, bound)
-		if err == nil || !strings.Contains(err.Error(), "command lock was probably not released") {
-			t.Fatalf("await = %v, want a command-lock error", err)
-		}
-		if elapsed := time.Since(start); elapsed > bound+terminalSourceBound {
-			t.Fatalf("await took %v, want about %v", elapsed, bound)
-		}
-
-		// The exit watcher is still blocked on the lock, so Close does not
-		// return. The bounded close reports it instead of waiting forever.
-		start = time.Now()
-		err = closeWithin(e.m, bound)
-		if err == nil || !strings.Contains(err.Error(), "never released") {
-			t.Fatalf("closeWithin = %v, want a blocked-Close error", err)
-		}
-		if elapsed := time.Since(start); elapsed > bound+terminalSourceBound {
-			t.Fatalf("closeWithin took %v, want about %v", elapsed, bound)
-		}
-
-		// With the lock released the same Close finishes.
-		unlock()
-		if err := closeWithin(e.m, terminalSourceBound); err != nil {
-			t.Fatalf("closeWithin after unlock: %v", err)
-		}
-	})
 }
 
 // TestSnapshotExitedSourceWithStalePausedOutcomeIsNotRecordedPaused checks

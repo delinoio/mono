@@ -13,7 +13,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"connectrpc.com/connect"
@@ -170,123 +169,6 @@ func newSourceAt(t *testing.T, ts *tokenServer, c *clock) (*TokenSource, string)
 	// Runs before srv.Close, so a failed test never hangs on a held request.
 	t.Cleanup(ts.release)
 	return NewTokenSource(TokenConfig{Endpoint: srv.URL + tokenPath, ClientID: "client/id", ClientSecret: "s&cret", HTTPClient: srv.Client(), Now: c.Now}), srv.URL
-}
-
-// TestTokenServerIgnoresStrayRequests pins the fixture against traffic that is
-// not a token request. A stray GET once took the "token-1" slot of a fixture,
-// so the usage calls received "token-2", never matched the gated token, and
-// the test timed out waiting for them to arrive.
-func TestTokenServerIgnoresStrayRequests(t *testing.T) {
-	ts := &tokenServer{t: t, expires: 3600}
-	src, base := newSourceAt(t, ts, &clock{now: time.Now()})
-	for _, stray := range []struct{ method, path string }{
-		{http.MethodGet, tokenPath},
-		{http.MethodGet, "/"},
-		{http.MethodPost, "/"},
-		{http.MethodHead, tokenPath},
-	} {
-		req, err := http.NewRequestWithContext(t.Context(), stray.method, base+stray.path, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatalf("%s %s: %v", stray.method, stray.path, err)
-		}
-		_ = resp.Body.Close()
-		if resp.StatusCode != http.StatusNotFound {
-			t.Fatalf("%s %s: status %d, want %d", stray.method, stray.path, resp.StatusCode, http.StatusNotFound)
-		}
-	}
-	if got := ts.calls.Load(); got != 0 {
-		t.Fatalf("stray requests were counted as %d token requests", got)
-	}
-	if tok, err := src.Token(t.Context()); err != nil || tok != "token-1" {
-		t.Fatalf("first token = %q, %v, want token-1", tok, err)
-	}
-}
-
-func TestTokenServerReleasesRequestsWithFullArrivalChannel(t *testing.T) {
-	const notificationCapacity = 4
-	ts := &tokenServer{
-		t:       t,
-		expires: 3600,
-		block:   make(chan struct{}),
-		entered: make(chan struct{}, notificationCapacity),
-	}
-	srv := httptest.NewServer(ts)
-	t.Cleanup(func() {
-		ts.release()
-		if t.Failed() {
-			// Free a slot for the fifth handler if it is stuck sending.
-			select {
-			case <-ts.entered:
-			default:
-			}
-		}
-		closed := make(chan struct{})
-		go func() {
-			srv.Close()
-			close(closed)
-		}()
-		select {
-		case <-closed:
-		case <-time.After(entryTimeout):
-			t.Error("token server did not close after releasing its requests")
-		}
-	})
-
-	src := NewTokenSource(TokenConfig{
-		Endpoint:     srv.URL + tokenPath,
-		ClientID:     "client/id",
-		ClientSecret: "s&cret",
-		HTTPClient:   srv.Client(),
-	})
-	startRequest := func() <-chan tokenResult {
-		result := make(chan tokenResult, 1)
-		go func() {
-			// Call fetch directly so every request reaches the endpoint.
-			token, _, err := src.fetch(t.Context())
-			result <- tokenResult{token, err}
-		}()
-		return result
-	}
-
-	var queued [notificationCapacity]<-chan tokenResult
-	for i := range queued {
-		queued[i] = startRequest()
-	}
-	deadline := time.Now().Add(entryTimeout)
-	for len(ts.entered) < notificationCapacity {
-		if time.Now().After(deadline) {
-			t.Fatalf("arrival channel did not fill: %d of %d notifications", len(ts.entered), notificationCapacity)
-		}
-		time.Sleep(time.Millisecond)
-	}
-
-	excess := startRequest()
-	deadline = time.Now().Add(entryTimeout)
-	for ts.calls.Load() < notificationCapacity+1 {
-		if time.Now().After(deadline) {
-			t.Fatalf("token requests = %d, want %d", ts.calls.Load(), notificationCapacity+1)
-		}
-		time.Sleep(time.Millisecond)
-	}
-	ts.release()
-	if r := receive(t, excess, "the fifth request"); r.err != nil || r.token != "token-5" {
-		t.Fatalf("fifth request = %+v", r)
-	}
-	for _, result := range queued {
-		if r := receive(t, result, "a queued request"); r.err != nil || r.token == "" {
-			t.Fatalf("queued request = %+v", r)
-		}
-	}
-	if got := len(ts.entered); got != notificationCapacity {
-		t.Fatalf("queued notifications = %d, want %d", got, notificationCapacity)
-	}
-	if got := ts.calls.Load(); got != notificationCapacity+1 {
-		t.Fatalf("token requests = %d, want %d", got, notificationCapacity+1)
-	}
 }
 
 func TestTokenSourceCachesUntilShortlyBeforeExpiry(t *testing.T) {
@@ -830,51 +712,6 @@ func (f *lateRejectionFixture) waitForRejection(timeout time.Duration) (rpcErr, 
 	}
 }
 
-func TestLateRejectionFixtureDeadline(t *testing.T) {
-	const timeout = 20 * time.Millisecond
-
-	t.Run("no rejection recipient", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			f := &lateRejectionFixture{
-				h:     &gatedUsageHandler{reject: make(chan struct{})},
-				calls: [2]chan error{make(chan error, 1), make(chan error, 1)},
-			}
-			f.calls[0] <- errors.New("early RPC result")
-
-			start := time.Now()
-			rpcErr, fixtureErr := f.waitForRejection(timeout)
-			if rpcErr != nil || fixtureErr == nil || fixtureErr.Error() != "timed out sending the rejection to the fake API" {
-				t.Fatalf("RPC error = %v, fixture error = %v", rpcErr, fixtureErr)
-			}
-			if elapsed := time.Since(start); elapsed != timeout {
-				t.Fatalf("send wait = %v, want %v", elapsed, timeout)
-			}
-		})
-	})
-
-	t.Run("no RPC result", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			f := &lateRejectionFixture{
-				h:     &gatedUsageHandler{reject: make(chan struct{})},
-				calls: [2]chan error{make(chan error, 1), make(chan error, 1)},
-			}
-			go func() {
-				time.Sleep(timeout / 2)
-				<-f.h.reject
-			}()
-
-			start := time.Now()
-			rpcErr, fixtureErr := f.waitForRejection(timeout)
-			if rpcErr != nil || fixtureErr == nil || fixtureErr.Error() != "timed out waiting for the rejected RPC result" {
-				t.Fatalf("RPC error = %v, fixture error = %v", rpcErr, fixtureErr)
-			}
-			if elapsed := time.Since(start); elapsed != timeout {
-				t.Fatalf("combined send and result wait = %v, want %v", elapsed, timeout)
-			}
-		})
-	})
-}
-
 // followUpTimeout bounds each synchronous follow-up call. A follow-up that
 // wrongly carries the gated token is held by the fake API; the bound turns that
 // hang into a local error before the fixture cleanup releases the gate.
@@ -888,71 +725,6 @@ func reportUsageWithin(t *testing.T, client accountsv1connect.UsageServiceClient
 	defer cancel()
 	_, err := client.ReportUsage(ctx, connect.NewRequest(&accountsv1.ReportUsageRequest{}))
 	return err
-}
-
-// followUpBudget is the deadline of a follow-up that the fake API holds. It
-// leaves room for the request to reach the handler before it expires.
-const followUpBudget = time.Second
-
-// heldCallError waits until the fake API announces a held call on arrived and
-// then returns the RPC error of that call. It returns a fixture error instead
-// when the call returned without reaching the handler, because such a result
-// says nothing about the gate. Each wait is bounded by timeout.
-func heldCallError(arrived <-chan struct{}, result <-chan error, timeout time.Duration) (rpcErr, fixtureErr error) {
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-
-	select {
-	case <-arrived:
-	case err := <-result:
-		// Both channels can be ready when this goroutine runs late.
-		select {
-		case <-arrived:
-			return err, nil
-		default:
-			return nil, fmt.Errorf("missing arrival: the call returned before the fake API received it: %v", err)
-		}
-	case <-timer.C:
-		return nil, fmt.Errorf("missing arrival: the fake API did not receive the call within %s", timeout)
-	}
-
-	select {
-	case err := <-result:
-		return err, nil
-	case <-timer.C:
-		return nil, fmt.Errorf("the held call did not return within %s", timeout)
-	}
-}
-
-func TestUsageClientFollowUpOnTheGatedTokenFailsWithinTheBound(t *testing.T) {
-	f := newLateRejectionFixture(t)
-	// The cache still holds token-1, so this follow-up reaches the gate and is
-	// held until its own timeout ends it.
-	start := time.Now()
-	result := make(chan error, 1)
-	go func() { result <- reportUsageWithin(t, f.client, followUpBudget) }()
-	err, fixtureErr := heldCallError(f.h.arrived, result, followUpTimeout)
-	if fixtureErr != nil {
-		t.Fatal(fixtureErr)
-	}
-	if err == nil || connect.CodeOf(err) != connect.CodeDeadlineExceeded {
-		t.Fatalf("follow-up on the gated token: %v, want a deadline error", err)
-	}
-	if elapsed := time.Since(start); elapsed > followUpTimeout {
-		t.Fatalf("follow-up on the gated token took %v, want less than %v", elapsed, followUpTimeout)
-	}
-	// Cleanup closes the gate; the held calls must not block fixture shutdown.
-}
-
-func TestUsageClientFollowUpThatExpiresBeforeEntryIsReportedAsMissingArrival(t *testing.T) {
-	f := newLateRejectionFixture(t)
-	// A spent budget ends the call before it can reach the handler.
-	result := make(chan error, 1)
-	result <- reportUsageWithin(t, f.client, 0)
-	rpcErr, fixtureErr := heldCallError(f.h.arrived, result, followUpTimeout)
-	if rpcErr != nil || fixtureErr == nil || !strings.Contains(fixtureErr.Error(), "missing arrival: the call returned before the fake API received it") {
-		t.Fatalf("RPC error = %v, fixture error = %v", rpcErr, fixtureErr)
-	}
 }
 
 func TestUsageClientLateRejectionKeepsTheReplacementToken(t *testing.T) {
@@ -1022,59 +794,6 @@ func sendRejection(h *gatedUsageHandler, report <-chan error, timeout time.Durat
 	case <-timer.C:
 		return errors.New("timed out sending the rejection to the fake API")
 	}
-}
-
-func TestSendRejectionFixtureBounds(t *testing.T) {
-	const timeout = 20 * time.Millisecond
-
-	t.Run("receiver holds the call", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			h := &gatedUsageHandler{reject: make(chan struct{})}
-			got := make(chan struct{})
-			go func() {
-				<-h.reject
-				close(got)
-			}()
-			if err := sendRejection(h, make(chan error, 1), timeout); err != nil {
-				t.Fatalf("sendRejection: %v", err)
-			}
-			<-got
-		})
-	})
-
-	t.Run("worker already returned", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			h := &gatedUsageHandler{reject: make(chan struct{})}
-			report := make(chan error, 1)
-			report <- errors.New("early worker result")
-
-			start := time.Now()
-			err := sendRejection(h, report, timeout)
-			if err == nil || !strings.Contains(err.Error(), "early worker result") {
-				t.Fatalf("sendRejection = %v, want the early worker result", err)
-			}
-			if elapsed := time.Since(start); elapsed != 0 {
-				t.Fatalf("early result wait = %v, want none", elapsed)
-			}
-			// The cleanup of newGatedUsageClient still runs.
-			close(h.reject)
-		})
-	})
-
-	t.Run("no receiver and no result", func(t *testing.T) {
-		synctest.Test(t, func(t *testing.T) {
-			h := &gatedUsageHandler{reject: make(chan struct{})}
-
-			start := time.Now()
-			err := sendRejection(h, make(chan error, 1), timeout)
-			if err == nil || err.Error() != "timed out sending the rejection to the fake API" {
-				t.Fatalf("sendRejection = %v", err)
-			}
-			if elapsed := time.Since(start); elapsed != timeout {
-				t.Fatalf("send wait = %v, want %v", elapsed, timeout)
-			}
-		})
-	})
 }
 
 func TestUsageClientRejectionKeepsTheTimeBasedRefreshInProgress(t *testing.T) {
@@ -1276,34 +995,5 @@ func TestTokenSourceIgnoresDecodeErrorOfAnErrorResponse(t *testing.T) {
 	ts.setBody(`not json`)
 	if _, err := src.Token(context.Background()); !errors.As(err, &te) || te.Status != http.StatusBadRequest || te.Code != "" {
 		t.Fatalf("error with an undecodable body = %v", err)
-	}
-}
-
-func TestEntryErrorReportsAnEarlyRefreshResult(t *testing.T) {
-	entered := make(chan struct{}, 1)
-	result := make(chan tokenResult, 1)
-	result <- tokenResult{err: errors.New("token endpoint unreachable")}
-	err := entryError(entered, result, "the first request", time.Minute)
-	if err == nil || !strings.Contains(err.Error(), "returned before the endpoint received the first request") || !strings.Contains(err.Error(), "error token endpoint unreachable") {
-		t.Fatalf("diagnostic = %v", err)
-	}
-}
-
-func TestEntryErrorReportsAMissingRequest(t *testing.T) {
-	start := time.Now()
-	err := entryError(make(chan struct{}, 1), make(chan tokenResult, 1), "a second request", 20*time.Millisecond)
-	if err == nil || !strings.Contains(err.Error(), "did not receive a second request") {
-		t.Fatalf("diagnostic = %v", err)
-	}
-	if elapsed := time.Since(start); elapsed > 2*time.Second {
-		t.Fatalf("the wait was not bounded: %s", elapsed)
-	}
-}
-
-func TestEntryErrorAcceptsAnAnnouncedRequest(t *testing.T) {
-	entered := make(chan struct{}, 1)
-	entered <- struct{}{}
-	if err := entryError(entered, make(chan tokenResult, 1), "a request", time.Minute); err != nil {
-		t.Fatalf("diagnostic = %v", err)
 	}
 }

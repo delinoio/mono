@@ -30,7 +30,7 @@ The management service exposes `Execute` at `/delino.gateway.v1.ManagementServic
 - `InputSchema`, a JSON Schema (draft 2020-12), and `Example`, one input that the schema accepts. The `YAML` field of `config.preview` and `config.apply` has the schema of the document in `contentSchema`.
 - `ReadOnly` for an action that changes nothing except the audit log. `Destructive` for an action that removes access, settings or data, that stops work, or that replaces the complete configuration.
 - `SecretFields`, the inputs that carry a secret, and `SecretResults`, the result fields that disclose a secret once.
-- `Available`, whether this deployment supports the action. It does not describe the rights of the caller.
+- `Available`, whether this deployment supports the action. It does not describe the rights of the caller. For example, `service.create` is available and always refuses a service account.
 
 Derive each schema from the type that the handler decodes. An optional list, map or pointer also accepts `null`, which means that it has no value. For a policy list, `null` sets no restriction and an empty list denies everything. A required field does not accept `null`. The settings that `config.get` returns are valid for the document schema. Add an action with one entry in `actionDocs`. Tests fail for a missing entry, a field that the handler does not decode or an example that is not valid.
 
@@ -40,7 +40,7 @@ An error for an input that the caller can correct also sets `message`, `field` a
 
 - `field` is a JSON Pointer (RFC 6901) into the input, such as `/Routes/0/Provider`. It continues into a YAML document, such as `/YAML/Aliases/coding/Routes/0/Provider`. An empty value means the complete input.
 - `message` and `hint` are fixed English text. Never include an input value, because it can be a misplaced secret.
-- Check the grants first. Explain a denial only with facts about the input or the deployment. Never state whether an object exists to a caller who may not see it.
+- Check the grants first. Explain a denial only with facts about the input or the deployment. Never state whether an object exists to a caller who may not see it. Give the same answer for an absent object and for an object of another owner.
 
 The `catalog.search` JSON result keeps `ID`, `Name`, `Listings` and `References` for every provider. Entries with a setup guide in `References.Setup` also return `BaseURL`, `RequiresKey` and `Operations` together as editable `provider.set` defaults. Omit these fields for manual entries.
 

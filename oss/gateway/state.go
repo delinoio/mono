@@ -37,9 +37,12 @@ type gateway struct {
 	key                                            []byte
 	oidc                                           *identity.Verifier
 	cloud                                          *hybrid.Client
-	managed                                        bool // The embedding server authenticates callers.
 	stopAttempts                                   int
 	requestTTL, auditTTL, usageTTL, idempotencyTTL time.Duration
+
+	// approved is the provider approval policy of a managed installation. It is
+	// nil for a standalone installation.
+	approved func(string) bool
 }
 
 type state struct {

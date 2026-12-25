@@ -155,8 +155,7 @@ func TestStartFailureWriteRejectedPacing(t *testing.T) {
 				t.Fatal(err)
 			}
 			w.l.Engine.RunnerChanged(runnerID)
-			eventually(t, "runner failed with START_FAILED", func() bool {
-				r := w.runner(t, runnerID)
+			w.eventuallyRunner(t, "runner failed with START_FAILED", runnerID, func(r *sandrunv1.Runner) bool {
 				return r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_FAILED &&
 					r.GetEndReason() == sandrunv1.RunnerEndReason_RUNNER_END_REASON_START_FAILED
 			})
