@@ -78,6 +78,12 @@ function validAttributes(text) {
 const xmlDeclaration =
   /^<\?xml[ \t\r\n]+version[ \t\r\n]*=[ \t\r\n]*(["'])1\.[0-9]+\1(?:[ \t\r\n]+encoding[ \t\r\n]*=[ \t\r\n]*(["'])[A-Za-z][A-Za-z0-9._-]*\2)?(?:[ \t\r\n]+standalone[ \t\r\n]*=[ \t\r\n]*(["'])(?:yes|no)\3)?[ \t\r\n]*\?>$/;
 
+// A document type declaration without an internal subset: a name, then
+// optionally a `SYSTEM` or `PUBLIC` identifier with quoted literals. It is
+// sticky, so `lastIndex` selects where it starts.
+const doctypeDeclaration =
+  /<!DOCTYPE[ \t\r\n]+[A-Za-z_:][A-Za-z0-9_:.-]*(?:[ \t\r\n]+(?:SYSTEM|PUBLIC[ \t\r\n]+(?:"[- \r\nA-Za-z0-9'()+,./:=?;!*#@$_%]*"|'[- \r\nA-Za-z0-9()+,./:=?;!*#@$_%]*'))[ \t\r\n]+(?:"[^"]*"|'[^']*'))?[ \t\r\n]*>/y;
+
 // Checks the text of a scalar element against the form that `plistlib`
 // accepts, so a value that a property list parser rejects fails the check. A
 // `string` takes any text. Returns false for a value that breaks the rule.
@@ -130,6 +136,7 @@ function validScalar(tag, text) {
 // `&` in it is valid. Throws on an unterminated construct.
 function tokenize(source) {
   const tokens = [];
+  let hasDoctype = false;
   let i = 0;
   while (i < source.length) {
     if (source[i] !== "<") {
@@ -165,12 +172,21 @@ function tokenize(source) {
       tokens.push({ text: source.slice(i + 9, end), cdata: true });
       i = end + 3;
     } else if (source.startsWith("<!", i)) {
-      // A doctype. Its internal subset (`[...]`) is not part of a plist.
-      const end = source.indexOf(">", i + 2);
-      if (end === -1 || source.slice(i, end).includes("[")) {
+      // The only other declaration in a plist is the doctype. Its internal
+      // subset (`[...]`) is not part of a plist.
+      if (!source.startsWith("<!DOCTYPE", i)) {
+        throw new Error("unrecognized markup declaration");
+      }
+      doctypeDeclaration.lastIndex = i;
+      if (!doctypeDeclaration.test(source)) {
         throw new Error("unsupported or unterminated doctype");
       }
-      i = end + 1;
+      // XML allows one doctype, before the root element.
+      if (hasDoctype || tokens.some((token) => token.tag !== undefined)) {
+        throw new Error("repeated or misplaced doctype");
+      }
+      hasDoctype = true;
+      i = doctypeDeclaration.lastIndex;
     } else {
       const end = source.indexOf(">", i + 1);
       if (end === -1) throw new Error("unterminated tag");

@@ -3348,6 +3348,63 @@ test("check validates the content of the entitlements plist", async (t) => {
       message: `${prefix}must set com.apple.security.virtualization to <true/>, not <false/>`,
     },
     {
+      name: "no doctype",
+      content: `<?xml version="1.0"?>\n<plist version="1.0"><dict>${key}<true/></dict></plist>\n`,
+    },
+    {
+      name: "doctype with a name only",
+      content: `<?xml version="1.0"?>\n<!DOCTYPE plist><plist version="1.0"><dict>${key}<true/></dict></plist>\n`,
+    },
+    {
+      name: "doctype with a system identifier that contains >",
+      content: `<?xml version="1.0"?>\n<!DOCTYPE plist SYSTEM "a>b"><plist version="1.0"><dict>${key}<true/></dict></plist>\n`,
+    },
+    {
+      name: "unrecognized markup declaration",
+      content: `<?xml version="1.0"?>\n<!unknown><plist version="1.0"><dict>${key}<true/></dict></plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (unrecognized markup declaration)`,
+    },
+    {
+      name: "lowercase doctype",
+      content: `<?xml version="1.0"?>\n<!doctype plist><plist version="1.0"><dict>${key}<true/></dict></plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (unrecognized markup declaration)`,
+    },
+    {
+      name: "element declaration",
+      content: `<?xml version="1.0"?>\n<!ELEMENT plist ANY><plist version="1.0"><dict>${key}<true/></dict></plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (unrecognized markup declaration)`,
+    },
+    {
+      name: "doctype without a name",
+      content: `<?xml version="1.0"?>\n<!DOCTYPE><plist version="1.0"><dict>${key}<true/></dict></plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (unsupported or unterminated doctype)`,
+    },
+    {
+      name: "doctype with an unquoted identifier",
+      content: `<?xml version="1.0"?>\n<!DOCTYPE plist SYSTEM plist.dtd><plist version="1.0"><dict>${key}<true/></dict></plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (unsupported or unterminated doctype)`,
+    },
+    {
+      name: "doctype with an internal subset",
+      content: `<?xml version="1.0"?>\n<!DOCTYPE plist [ ]><plist version="1.0"><dict>${key}<true/></dict></plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (unsupported or unterminated doctype)`,
+    },
+    {
+      name: "repeated doctype",
+      content: `<?xml version="1.0"?>\n<!DOCTYPE plist><!DOCTYPE plist><plist version="1.0"><dict>${key}<true/></dict></plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (repeated or misplaced doctype)`,
+    },
+    {
+      name: "doctype after the root element",
+      content: `<?xml version="1.0"?>\n<plist version="1.0"><dict>${key}<true/></dict></plist><!DOCTYPE plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (repeated or misplaced doctype)`,
+    },
+    {
+      name: "doctype without the entitlement",
+      content: `<!DOCTYPE plist><plist version="1.0"><dict/></plist>`,
+      message: `${prefix}does not set com.apple.security.virtualization`,
+    },
+    {
       name: "binary",
       content: "bplist00\u0000",
       message: `${prefix}a binary property list is not supported; use an XML property list`,
