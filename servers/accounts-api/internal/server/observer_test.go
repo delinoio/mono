@@ -2559,6 +2559,30 @@ func TestLeadingCRLFAfterAPostThenStallIsAHeaderReadTimeout(t *testing.T) {
 	}
 }
 
+// firedTimer is the net/http timer that closes a stalled connection.
+type firedTimer int
+
+const (
+	// idleTimerFires is IdleTimeout, which bounds the wait for the first four
+	// bytes of the next request on a kept-alive connection.
+	idleTimerFires firedTimer = iota + 1
+	// headerTimerFires is ReadHeaderTimeout, which bounds the read of a head
+	// once net/http has four bytes of it or starts to read it on a fresh
+	// connection.
+	headerTimerFires
+)
+
+func (f firedTimer) String() string {
+	switch f {
+	case idleTimerFires:
+		return "IdleTimeout"
+	case headerTimerFires:
+		return "ReadHeaderTimeout"
+	default:
+		return "unknown timer"
+	}
+}
+
 // TestStallWithFewerThanFourHeadBytesIsNotAHeaderReadTimeout stalls a real
 // net/http server after a served request. net/http waits for the first four
 // bytes of the next request under IdleTimeout and arms ReadHeaderTimeout only
@@ -2566,12 +2590,24 @@ func TestLeadingCRLFAfterAPostThenStallIsAHeaderReadTimeout(t *testing.T) {
 // after a POST included) is the keep-alive wait and is not logged, while four
 // bytes or more are a header read timeout. The close time shows which timer
 // fired: IdleTimeout is short and ReadHeaderTimeout six times longer.
+//
+// Each case runs on the real http.Server, handler and observer inside a
+// testing/synctest bubble over a net.Pipe connection. The time from the last
+// byte that the client wrote to the close is virtual time, so it is exactly the
+// timeout of the timer that net/http armed. It does not depend on how fast the
+// host schedules the test or the server goroutines, and a close under the other
+// timer is off by the 1s difference of the two timeouts. A virtual watchdog,
+// which only fires when every goroutine of the bubble is blocked, fails the
+// test with a message when the connection never closes.
 func TestStallWithFewerThanFourHeadBytesIsNotAHeaderReadTimeout(t *testing.T) {
 	const (
 		idleTimeout   = 200 * time.Millisecond
 		headerTimeout = 1200 * time.Millisecond
-		get           = "GET /get HTTP/1.1\r\nHost: t\r\n\r\n"
-		post          = "POST /post HTTP/1.1\r\nHost: t\r\nContent-Length: 0\r\n\r\n"
+		// watchdog is a virtual bound for the close. It is longer than both
+		// timeouts, so a correct server never reaches it.
+		watchdog = 10 * time.Second
+		get      = "GET /get HTTP/1.1\r\nHost: t\r\n\r\n"
+		post     = "POST /post HTTP/1.1\r\nHost: t\r\nContent-Length: 0\r\n\r\n"
 	)
 	for _, tc := range []struct {
 		name string
@@ -2580,6 +2616,8 @@ func TestStallWithFewerThanFourHeadBytesIsNotAHeaderReadTimeout(t *testing.T) {
 		served string
 		// stall is sent after the served request, then the client goes quiet.
 		stall string
+		// timer is the timer that must close the connection.
+		timer firedTimer
 		// wantReason is the reason of the one record that is logged; empty when
 		// the stall is the keep-alive wait and nothing is logged. A partial line
 		// that is not a valid start of a line gets the 400 of net/http when the
@@ -2587,77 +2625,78 @@ func TestStallWithFewerThanFourHeadBytesIsNotAHeaderReadTimeout(t *testing.T) {
 		wantReason string
 		wantStatus int
 	}{
-		{"GET, one byte", get, "G", "", 0},
-		{"GET, two bytes", get, "GE", "", 0},
-		{"GET, three bytes", get, "GET", "", 0},
-		{"GET, four bytes", get, "GET ", string(RejectionMalformedRequest), 400},
-		{"GET, request line at a line boundary", get, "GET / HTTP/1.1\r\n", string(RejectionHeaderReadTimeout), 0},
-		{"POST, one leading CR", post, "\r", "", 0},
-		{"POST, CR LF", post, "\r\n", "", 0},
-		{"POST, CR LF CR", post, "\r\n\r", "", 0},
-		{"POST, four leading CR and LF bytes", post, "\r\n\r\n", string(RejectionHeaderReadTimeout), 0},
-		{"GET, no next byte", get, "", "", 0},
-		{"fresh connection, nothing", "", "", string(RejectionHeaderReadTimeout), 0},
-		{"fresh connection, one byte", "", "G", string(RejectionMalformedRequest), 400},
+		{"GET, one byte", get, "G", idleTimerFires, "", 0},
+		{"GET, two bytes", get, "GE", idleTimerFires, "", 0},
+		{"GET, three bytes", get, "GET", idleTimerFires, "", 0},
+		{"GET, four bytes", get, "GET ", headerTimerFires, string(RejectionMalformedRequest), 400},
+		{"GET, request line at a line boundary", get, "GET / HTTP/1.1\r\n", headerTimerFires, string(RejectionHeaderReadTimeout), 0},
+		{"POST, one leading CR", post, "\r", idleTimerFires, "", 0},
+		{"POST, CR LF", post, "\r\n", idleTimerFires, "", 0},
+		{"POST, CR LF CR", post, "\r\n\r", idleTimerFires, "", 0},
+		{"POST, four leading CR and LF bytes", post, "\r\n\r\n", headerTimerFires, string(RejectionHeaderReadTimeout), 0},
+		{"GET, no next byte", get, "", idleTimerFires, "", 0},
+		{"fresh connection, nothing", "", "", headerTimerFires, string(RejectionHeaderReadTimeout), 0},
+		{"fresh connection, one byte", "", "G", headerTimerFires, string(RejectionMalformedRequest), 400},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			addr, logs, closed := serveObservedClosing(t, func(w http.ResponseWriter, r *http.Request) {
-				_, _ = io.WriteString(w, "ok")
-			}, func(srv *http.Server) {
-				srv.ReadHeaderTimeout = headerTimeout
-				srv.IdleTimeout = idleTimeout
-			}, nil)
-			conn, err := net.Dial("tcp", addr)
-			if err != nil {
-				t.Fatalf("dial: %v", err)
+			var wantAfter time.Duration
+			switch tc.timer {
+			case idleTimerFires:
+				wantAfter = idleTimeout
+			case headerTimerFires:
+				wantAfter = headerTimeout
+			default:
+				t.Fatalf("case has no timer to fire: %d", tc.timer)
 			}
-			defer conn.Close()
-			_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
-			reader := bufio.NewReader(conn)
-			if tc.served != "" {
-				if _, err := io.WriteString(conn, tc.served); err != nil {
-					t.Fatalf("write: %v", err)
+			synctest.Test(t, func(t *testing.T) {
+				dial, logs, closedHooks := virtualObservedServer(t, func(w http.ResponseWriter, r *http.Request) {
+					_, _ = io.WriteString(w, "ok")
+				}, func(srv *http.Server) {
+					srv.ReadHeaderTimeout = headerTimeout
+					srv.IdleTimeout = idleTimeout
+				})
+				conn := dial()
+				wantStatuses := []int{}
+				if tc.served != "" {
+					conn.write(t, tc.served)
+					wantStatuses = append(wantStatuses, http.StatusOK)
+					// Wait until the server answered and went back to waiting
+					// for the next request. No virtual time passes meanwhile, so
+					// this is the instant at which net/http arms IdleTimeout.
+					synctest.Wait()
 				}
-				response, err := http.ReadResponse(reader, nil)
-				if err != nil {
-					t.Fatalf("read response: %v", err)
+				// net/http arms its timer at one of three instants: the end of
+				// the served request (IdleTimeout), the fourth byte of the stall
+				// (ReadHeaderTimeout) or the accept of a fresh connection
+				// (ReadHeaderTimeout). No virtual time passes between them and
+				// the write below, so each is exactly started.
+				started := time.Now()
+				if tc.stall != "" {
+					conn.write(t, tc.stall)
 				}
-				_, _ = io.Copy(io.Discard, response.Body)
-				_ = response.Body.Close()
-			}
-			stalled := time.Now()
-			if tc.stall != "" {
-				if _, err := io.WriteString(conn, tc.stall); err != nil {
-					t.Fatalf("write: %v", err)
+				received := conn.receivedWithin(t, watchdog)
+				<-closedHooks
+				synctest.Wait()
+				if got := time.Since(started); got != wantAfter {
+					t.Errorf("virtual time from the stall to the close = %v, want exactly %v (%v)", got, wantAfter, tc.timer)
 				}
-			}
-			rest := readUntilServerClose(t, reader)
-			if tc.wantStatus == 0 && len(rest) != 0 {
-				t.Fatalf("unexpected bytes after the stall: %q", rest)
-			}
-			if tc.wantStatus != 0 && !strings.HasPrefix(string(rest), "HTTP/1.1 "+strconv.Itoa(tc.wantStatus)+" ") {
-				t.Fatalf("response after the stall = %q, want a %d", rest, tc.wantStatus)
-			}
-			elapsed := time.Since(stalled)
-			// The close hook runs after the client sees EOF; count only once it returned.
-			closed.wait(t)
-			got := countRecords(logs, "http_request_rejected")
-			if tc.wantReason != "" {
-				if elapsed < headerTimeout-200*time.Millisecond {
-					t.Errorf("connection closed after %v, want the ReadHeaderTimeout of %v to have fired", elapsed, headerTimeout)
+				// The reply to the served request is the only response unless
+				// net/http answered the stall. The logged status is the one that
+				// net/http sent to the client: 400 for the malformed request and
+				// 0 for the silent close.
+				wantRest := ""
+				if tc.wantStatus == http.StatusBadRequest {
+					wantRest = badRequestWire
 				}
-				// The logged status is the one that net/http sent to the client:
-				// 400 for the malformed request and 0 for the silent close.
-				requireOneRejection(t, logs, RejectionReason(tc.wantReason), tc.wantStatus)
-				return
-			}
-			if elapsed >= headerTimeout-200*time.Millisecond {
-				t.Errorf("connection closed after %v, want the IdleTimeout of %v to have fired", elapsed, idleTimeout)
-			}
-			if got != 0 {
-				t.Errorf("http_request_rejected records = %d, want none for the keep-alive wait: %s", got, logs.String())
-			}
+				requireWireResponses(t, received, wantStatuses, wantRest)
+				if tc.wantReason != "" {
+					requireOneRejection(t, logs, RejectionReason(tc.wantReason), tc.wantStatus)
+					return
+				}
+				if got := countRecords(logs, "http_request_rejected"); got != 0 {
+					t.Errorf("http_request_rejected records = %d, want none for the keep-alive wait: %s", got, logs.String())
+				}
+			})
 		})
 	}
 }
@@ -2879,6 +2918,20 @@ func (c *virtualClient) received(t *testing.T) []byte {
 		t.Fatalf("read until the server closed the connection: %v after %q", c.readErr, c.response.Bytes())
 	}
 	return c.response.Bytes()
+}
+
+// receivedWithin is received with a watchdog: it fails the test when the
+// connection is still open after bound of virtual time. The watchdog is virtual,
+// so it fires only when no other goroutine of the bubble can make progress
+// before then, which makes it a deadline for completion and not a measurement.
+func (c *virtualClient) receivedWithin(t *testing.T, bound time.Duration) []byte {
+	t.Helper()
+	select {
+	case <-c.eof:
+	case <-time.After(bound):
+		t.Fatalf("the server did not close the connection within %v of virtual time; received %q so far", bound, c.response.String())
+	}
+	return c.received(t)
 }
 
 func (c *virtualClient) write(t *testing.T, s string) {
