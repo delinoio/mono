@@ -43,11 +43,12 @@ describe("guide sections", () => {
     await app.open("/");
 
     // Rspress keys the cards by title, so the titles must differ.
-    await expect(browser.locator(".rp-home-feature__title")).toHaveCount(4);
+    await expect(browser.locator(".rp-home-feature__title")).toHaveCount(5);
     for (const [index, title] of [
       "Delino Gateway",
       "OwnSand",
       "SandRun",
+      "BYOA",
       "Accounts and billing",
     ].entries()) {
       await expect(

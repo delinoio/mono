@@ -1,6 +1,6 @@
 # Introduction
 
-Delino builds developer tools for teams that run AI workloads, sandboxes and CI jobs on hardware that they own. Delino Gateway and OwnSand each work on their own. SandRun uses OwnSand to run its work.
+Delino builds developer tools for teams that run AI workloads, sandboxes and CI jobs on hardware that they own. Delino Gateway, OwnSand and BYOA each work on their own. SandRun uses OwnSand to run its work.
 
 ## Products
 
@@ -9,6 +9,7 @@ Delino builds developer tools for teams that run AI workloads, sandboxes and CI 
 | [Delino Gateway](/guide/gateway)                | Give applications one endpoint for your model providers. You manage the routes, keys and budgets.            |
 | [OwnSand](/guide/ownsand)                       | Turn your Linux, macOS and Windows devices into a private sandbox cloud.                                     |
 | [SandRun](/guide/sandrun)                       | Run GitHub Actions jobs, coding-agent sessions and dev sessions on the devices of your OwnSand organization. |
+| [BYOA](/guide/byoa)                             | Add a coding agent to a desktop application, with the login and the plan of the user.                        |
 | [Accounts and billing](/guide/accounts-billing) | Use one account for the hosted services, and pay for their usage from prepaid credit.                        |
 
 ### Delino Gateway
@@ -27,11 +28,16 @@ Delino hosts the control plane. It selects a device for each sandbox and control
 
 Use SandRun when the devices must do a queue of work: CI jobs, coding agents and builds on another operating system. SandRun creates one OwnSand sandbox for each job or session and deletes it when the work ends.
 
+### BYOA
+
+Use BYOA by Delino ("Bring Your Own Agent") when you develop a desktop application that must run a coding agent, such as Codex or Claude Code. BYOA finds the agent on the computer of the user, starts it and shows its permission requests. It has a command-line tool, a Tauri plugin and React components.
+
 ## How the products work together
 
 - Delino Gateway works on its own. A gateway that you host does not need a Delino account.
 - OwnSand also works on its own. You need a Delino account, an organization, a billing account and at least one device.
 - SandRun uses OwnSand. It keeps one queue for all its work, so a CI job and an agent session can use the same devices.
+- BYOA works on its own. It needs no Delino account.
 
 ### Example: one Linux server and two Macs
 
@@ -52,6 +58,7 @@ At the end of the month, the billing account shows the OwnSand usage of all this
 | Data                                             | Location                                                                                                                                         |
 | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Gateway database, identities, provider keys      | Your Delino Gateway installation.                                                                                                                |
+| Prompts and sessions of an agent in BYOA         | The computer of the user, and the model provider of the agent. Delino receives nothing.                                                          |
 | Sandbox disks and local snapshots                | The device that runs the sandbox.                                                                                                                |
 | Exported snapshots                               | Storage that Delino manages. A snapshot leaves a device only when you export it.                                                                 |
 | Command output and file contents                 | Sent directly between your computer and the device when the network permits it. Otherwise, a Delino relay forwards them and does not store them. |
@@ -66,6 +73,7 @@ The source code is in the [delinoio/mono](https://github.com/delinoio/mono) repo
 | -------------------------------------------------------- | ------------------------------------------ |
 | Delino Gateway                                           | Apache License 2.0                         |
 | OwnSand CLI, SandRun CLI and the SDKs                    | Apache License 2.0                         |
+| BYOA                                                     | Apache License 2.0                         |
 | Web consoles                                             | Apache License 2.0                         |
 | Hosted servers                                           | Functional Source License (`FSL-1.1-ALv2`) |
 | OwnSand device agent and its helper program in a sandbox | Functional Source License (`FSL-1.1-ALv2`) |

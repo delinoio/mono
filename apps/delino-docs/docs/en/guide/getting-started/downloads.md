@@ -4,6 +4,8 @@ The command-line tools and the OwnSand device agent are single executable files 
 
 ## Select a file
 
+This page does not include the `byoa` command. The [BYOA guide](/guide/byoa/command-line) describes its installation.
+
 Each tool has its own releases. The name of a release is the name of the tool, an `@` character and the version, for example `ownsand-cli@<version>`. The label **Latest** on GitHub shows only the newest release of all tools, so select the release of the tool that you need.
 
 | Tool                 | Releases                                                                                   | License                                    |

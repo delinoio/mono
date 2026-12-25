@@ -9,6 +9,7 @@ Select the product for your task, prepare your account and your hardware, and th
 | Send model requests through one endpoint              | [Delino Gateway](/guide/gateway)                                    |
 | Create isolated sandboxes on your devices             | [OwnSand](/guide/ownsand)                                           |
 | Run CI jobs, coding agents or dev sessions on devices | [OwnSand](/guide/ownsand) first, and then [SandRun](/guide/sandrun) |
+| Add a coding agent to a desktop application           | [BYOA](/guide/byoa)                                                 |
 
 ## Check the requirements
 
@@ -17,10 +18,11 @@ Select the product for your task, prepare your account and your hardware, and th
 | Delino Gateway | No             | No              | A Linux host and a PostgreSQL database                                                                |
 | OwnSand        | Yes            | Yes             | A Linux, macOS or Windows computer that supports hardware virtualization                              |
 | SandRun        | Yes            | Through OwnSand | An OwnSand organization with at least one device. For GitHub Actions jobs, a GitHub organization too. |
+| BYOA           | No             | No              | An installed coding agent. For an application, Rust, Node.js and Tauri 3                              |
 
 A billing account needs a subscription of $10 per month. [Accounts and billing](/guide/accounts-billing) describes the billing account, and [Prices and usage](/guide/accounts-billing/prices) lists the prices.
 
-If you selected Delino Gateway, go to the [Delino Gateway guide](/guide/gateway) now. The next sections apply to OwnSand and SandRun.
+If you selected Delino Gateway or BYOA, go to the [Delino Gateway guide](/guide/gateway) or the [BYOA guide](/guide/byoa) now. The next sections apply to OwnSand and SandRun.
 
 ## Sign in {#sign-in}
 
@@ -59,6 +61,7 @@ The consoles do most tasks without a command-line tool. You need a download in t
 1. **OwnSand:** [Add a device and create a sandbox](/guide/ownsand).
 2. **SandRun:** [Link OwnSand and create a runner profile](/guide/sandrun).
 3. **Delino Gateway:** [Start the gateway and send a test request](/guide/gateway).
+4. **BYOA:** [Build a small application that runs an agent](/guide/byoa/quickstart).
 
 ## Get help {#get-help}
 

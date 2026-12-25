@@ -53,6 +53,25 @@
     ]
   },
   {
+    "page": "byoa",
+    "pages": [
+      "quickstart",
+      "tauri",
+      "react-components",
+      "react-hooks",
+      "customization",
+      "runs",
+      "distribution",
+      "command-line",
+      "command-reference",
+      "agents",
+      "protocol",
+      "go",
+      "security",
+      "troubleshooting"
+    ]
+  },
+  {
     "page": "accounts-billing",
     "pages": [
       "account",

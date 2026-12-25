@@ -25,6 +25,9 @@ features:
   - title: SandRun
     details: Run GitHub Actions jobs, coding-agent sessions and dev sessions on the devices of your OwnSand organization.
     link: /guide/sandrun
+  - title: BYOA
+    details: Add a coding agent to your Tauri application. The user runs the agent with their own login and plan.
+    link: /guide/byoa
   - title: Accounts and billing
     details: Manage your Delino account, billing accounts, members, credit and invoices. See the prices and the usage.
     link: /guide/accounts-billing
