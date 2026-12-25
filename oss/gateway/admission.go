@@ -9,7 +9,6 @@ import (
 	"errors"
 	"net"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 
@@ -167,9 +166,7 @@ func (g *gateway) admit(ctx context.Context, r *http.Request, op *call) (dispatc
 				delete(s.Requests, op.id)
 				if hit.JobID != "" {
 					res, e := s.Resources.Prepare(d.grant, "GET", q.Path+"/"+hit.JobID, "", nil, now)
-					// A pool can prefer another account now, but the job stays readable
-					// while a permitted route reaches its own account.
-					if e != nil || !slices.ContainsFunc(dec.Plan.Routes, func(c routing.Candidate) bool { return c.ResourceAccount() == res.Account }) {
+					if e != nil || !s.reaches(sp, a, cfg.Aliases[dec.Request.Model], q.Operation, res.Account, dec.Plan.Policy, now) {
 						return errDenied
 					}
 					hit.Body, _ = json.Marshal(map[string]string{"id": hit.JobID})

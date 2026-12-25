@@ -18,6 +18,7 @@ import (
 	"connectrpc.com/connect"
 	"github.com/delinoio/mono/oss/gateway/catalog"
 	v1 "github.com/delinoio/mono/oss/gateway/proto/v1"
+	"github.com/delinoio/mono/oss/gateway/routing"
 )
 
 func TestConnectAccount(t *testing.T) {
@@ -330,10 +331,24 @@ func TestPooledJobReplay(t *testing.T) {
 	if code, _ := create("b"); code != 200 || !slices.Equal(v.take(), []string{"two /openai" + op}) {
 		t.Fatal(code)
 	}
-	// Without the account, the job is not readable.
-	p.manage(t, "pool.set", pool{Name: "mine", Members: members("two")})
-	if code, _ := create("a"); code == 200 {
-		t.Fatal("replayed a job of an account that left the pool")
+	// A limit of the account does not affect a job that exists.
+	p.update(t, func(s *state) error {
+		c := s.space(p.person.Workspace).Credentials["one"].candidate(p.person.Workspace)
+		s.Routing.ObserveResponse(c, routing.Throttled, http.Header{"Retry-After": {"600"}}, 0, time.Now(), routing.HealthConfig{})
+		return nil
+	})
+	if code, again := create("a"); code != 200 || again != first || len(v.take()) != 0 {
+		t.Fatal("a limit hid the job", code, again)
+	}
+	// The account must still serve the caller.
+	p.update(t, func(s *state) error {
+		c := s.space(p.person.Workspace).Credentials["one"]
+		c.Attestation = nil
+		s.space(p.person.Workspace).Credentials["one"] = c
+		return nil
+	})
+	if code, _ := create("a"); code != http.StatusForbidden || len(v.take()) != 0 {
+		t.Fatal("replayed a job of an account without its owner", code)
 	}
 }
 

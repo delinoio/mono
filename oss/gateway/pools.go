@@ -388,6 +388,17 @@ func (s *state) planPool(ws string, sp *space, r route, access keys.Access, op s
 	return out, explained, denied
 }
 
+// reaches reports whether a caller may use the account of an upstream resource
+// through an alias. A pool can prefer another account now, and the own account
+// can wait for a limit. Neither changes who may read the resource.
+func (s *state) reaches(sp *space, access keys.Access, a alias, op, account string, p routing.Policy, now time.Time) bool {
+	routes, _, _ := s.planRoutes(access.Workspace, sp, a, access, op, now)
+	return slices.ContainsFunc(routes, func(r planned) bool {
+		c := configuredCandidate(access.Workspace, sp, r.route)
+		return c.ResourceAccount() == account && s.ownerDenial(access.Workspace, sp.Credentials[r.Key], access) == "" && c.WithinGrants(access.KeyID, access.Owner, p)
+	})
+}
+
 // nameServing names the provider of each account that serves first. An account
 // that cannot serve now keeps its first provider in the plan or in the pool.
 func nameServing(choices []choice, routes []routing.Candidate) {
