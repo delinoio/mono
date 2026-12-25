@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns the service connections feature of [`delidev`](project-delidev.md): the screens and the Rust code in `apps/delidev/` that let people check and manage third-party cloud services, the encrypted vault and the settings sync. The feature is planned. The [app foundation contract](apps-delidev-foundation.md) owns the app itself: its runtime, build, packaging and process logs.
+This contract owns the service connections feature of [`delidev`](project-delidev.md): the screens and the Rust code in `apps/delidev/` that let people check and manage third-party cloud services, the encrypted vault and the settings sync. The vault, the connections and their [commands](#commands) are implemented. The rest of the feature is planned. The [app foundation contract](apps-delidev-foundation.md) owns the app itself: its runtime, build, packaging and process logs.
 
 ## Runtime and Language
 
@@ -39,6 +39,51 @@ A user can add more than one connection for each service. A connection has a UUI
 - Every action that changes or deletes data at a service asks for confirmation and names the affected resource.
 - A failed connection shows its last successful data with the time and a specific failure. It does not block other connections.
 
+### Commands
+
+The frontend uses the feature only through Tauri commands. Names, fields, enum values and error codes are stable. A later version can add commands, optional fields, enum values and error codes, so the frontend must accept values that it does not know.
+
+- Every command is asynchronous. Argument names and result fields use camelCase. Enum values use kebab-case, except for service IDs.
+- IDs are strings with a UUID v7. Every field with the suffix `Ms` contains milliseconds since the Unix epoch or a duration in milliseconds.
+- No result contains a credential.
+- A failed command rejects with a `CommandError`.
+- A command that changes or deletes data at a service takes the ID and the name of the affected resource, so that the frontend can name it in the confirmation.
+
+| Command             | Arguments                                      | Result          | Purpose                                                   |
+| ------------------- | ---------------------------------------------- | --------------- | --------------------------------------------------------- |
+| `services_list`     | none                                           | `ServiceInfo[]` | List the services and their sign-in methods               |
+| `vault_status`      | none                                           | `VaultState`    | Report whether the app can use the vault                  |
+| `vault_reset`       | none                                           | none            | Move an unreadable vault file away and start an empty one |
+| `connections_list`  | none                                           | `Connection[]`  | List the connections in the order of their creation       |
+| `connection_create` | `input`: `NewConnection`                       | `Connection`    | Create a connection                                       |
+| `connection_update` | `connectionId`, `changes`: `ConnectionChanges` | `Connection`    | Change a connection. An absent field stays unchanged      |
+| `connection_delete` | `connectionId`                                 | `Connection`    | Delete a connection and return what was deleted           |
+
+- `ServiceInfo`: `serviceId`, `server` (`none`, `url` or `region-or-url`) and `signInMethods`, a list of `{ method, available }` in the order in which the frontend offers them. `method` is `token`, `browser` or `device-authorization`. The frontend hides a method when `available` is `false`, because this build has no OAuth client for it.
+- `VaultState`: `ready`, `damaged`, `key-missing`, `unsupported-version`, `secure-storage-unavailable` or `storage-failed`.
+- `Connection`: `id`, `serviceId`, `displayName`, `server` (or `null`), `credentialState` (`stored` or `missing`), `signInMethod` (or `null`), `createdAtMs` and `updatedAtMs`. When the credential is `missing`, the user must sign in on this device.
+- `NewConnection`: `serviceId`, `displayName`, `server` and `credential`. `ConnectionChanges`: optional `displayName`, `server` and `credential`.
+- `server` is `{ type: "region", region: "us" | "eu" }` or `{ type: "url", url, acceptInsecureHttp }`. The app rejects a URL with user information, a query or a fragment, and stores it with one trailing slash. An HTTP URL needs `acceptInsecureHttp: true`, which the frontend sends only after the user accepts the warning. The stored value is always `false` for an HTTPS URL.
+- `credential` is `{ type: "token", token }`. The app removes surrounding white space. A token has at most 8 KiB of visible ASCII characters.
+- A display name has 1 to 80 characters without control characters.
+- A changed `server` needs a `credential` in the same request, so that no request can send the stored credential to another server.
+
+`CommandError` contains `code` and the optional `field`:
+
+| `code`                       | Meaning                                                                                |
+| ---------------------------- | -------------------------------------------------------------------------------------- |
+| `invalid-argument`           | An argument is not valid. `field` is `displayName`, `server` or `credential`           |
+| `insecure-http-not-accepted` | The server URL uses HTTP and `acceptInsecureHttp` is not `true`                        |
+| `credential-required`        | The server changed and the request has no credential                                   |
+| `connection-not-found`       | No connection has the ID                                                               |
+| `vault-damaged`              | The vault file cannot be decrypted or parsed                                           |
+| `vault-key-missing`          | A vault file exists, but secure storage has no key for it                              |
+| `vault-unsupported-version`  | A newer app version wrote the vault file                                               |
+| `vault-not-damaged`          | `vault_reset` found a readable vault and did nothing                                   |
+| `secure-storage-unavailable` | The operating system's secure storage does not exist, is locked or refused the request |
+| `storage-failed`             | A local file cannot be read or written                                                 |
+| `internal`                   | A defect in the app                                                                    |
+
 ### OAuth
 
 Use the system browser and PKCE where the service supports it. Do not embed a client secret and depend on its secrecy. A service whose OAuth flow needs a confidential client uses a user-supplied token instead.
@@ -61,6 +106,12 @@ Use the system browser and PKCE where the service supports it. Do not embed a cl
 ### Vault
 
 - Connections, credentials and settings are in one local vault file, encrypted with XChaCha20-Poly1305 and a random vault key. The operating system's secure storage holds the vault key. On iOS, the key is readable after the first unlock and only on this device, so that a check request works while the screen is locked.
+- The secure storage is the login keychain on macOS, the data protection keychain on iOS, the Android Keystore on Android, the Credential Manager on Windows and the Secret Service on Linux. When it is not available, the app reports the failure and never stores the key in another place. A Linux session without a Secret Service cannot store connections.
+- The vault file is `vault.json` in the data directory of the app. It is a JSON envelope: `format` (`delidev-vault`), `version` (`1`), `keyWraps`, `nonce` and `ciphertext` (both Base64). The cipher authenticates the format and the version. Every write uses a new random nonce, writes a temporary file and renames it. A file lock serializes the app processes.
+- `keyWraps` holds copies of the vault key that are encrypted with another key. Version 1 writes an empty list and keeps entries that it does not know. Settings sync will add an entry for the passphrase, so sync needs no new version.
+- The encrypted content has the device ID of the installation and a list of records. A record has a UUID v7 ID, a scope (`synced` or `device`), an update time, the device ID of the last change and a state: live with a typed body, or a tombstone without content. The app keeps record types and connection fields of a newer version unchanged.
+- A connection and its credential are separate records, so that a new token does not overwrite a new name from another device.
+- The app never overwrites a vault that it cannot read. `vault_reset` renames a damaged file, or a file without a key, to `vault.unreadable-<uuid>.json` in the same directory. It does not change a vault of a newer version.
 - Cached service data stays on the device, is not synced and is deleted with its connection.
 
 ### Settings sync
@@ -69,7 +120,7 @@ Use the system browser and PKCE where the service supports it. Do not embed a cl
 - The user sets a sync passphrase. The app derives a key from it with Argon2id and a random salt, and encrypts the vault key with the derived key. The passphrase and the derived key never leave the device.
 - A lost passphrase cannot be recovered. The user can delete the remote copy and start again from a device that still has the vault.
 - Google refresh tokens, relay device credentials and push tokens belong to one device and are not synced.
-- Every record has an update time and a device ID. Merge records one at a time: the latest update wins and a deletion leaves a tombstone. Check the remote revision before a write; when it changed, read, merge and try again. Never replace a remote copy that the app cannot decrypt.
+- Every record has an update time and a device ID. Merge records one at a time: the latest update wins and a deletion leaves a tombstone. When two update times are equal, a deletion wins, then the higher device ID. A record with the scope `device` never leaves its device. A credential is deleted when another device deleted its connection. Check the remote revision before a write; when it changed, read, merge and try again. Never replace a remote copy that the app cannot decrypt.
 - For users without a Google account, one device can transfer its vault to another with a QR code. The code contains a key that expires after one use or five minutes, and the devices transfer the encrypted data on the local network.
 
 ## Security
@@ -96,6 +147,7 @@ Use `tracing`. Log the service ID, connection ID, operation, duration and failur
 - The frontend uses [`@delino/ui`](packages-delino-ui-foundation.md) and [`delino-i18n`](packages-delino-i18n-foundation.md), and follows the React app rules and languages of the [localization contract](repository-localization-contract.md).
 - Before this feature depends on a Tauri plugin, confirm that the plugin supports the pinned Tauri 3 version on iOS and Android. Write a small native plugin in the app when no maintained plugin does.
 - New dependencies follow the [dependency security contract](repository-dependency-security-contract.md).
+- The vault uses `chacha20poly1305` for encryption and `keyring-core` with one store crate for each operating system. These crates are pinned to exact versions. The Linux store is written in Rust, so the app needs no `libdbus`. On Android, the store uses the application context that Tauri registers when the activity starts; a check request that starts the process without the activity must supply this context itself.
 - Store publication needs an Apple Developer Program membership, a Google Play developer account, a privacy policy and Google's OAuth verification.
 
 ## Change Triggers

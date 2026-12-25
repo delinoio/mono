@@ -17,12 +17,24 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "=3.0.0-alpha.4", features = [] }
 
 [dependencies]
+base64 = "0.22"
+# Encrypts the vault file. The cryptography crates are pinned to exact versions
+# so that an update is always a reviewed change.
+chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["alloc", "zeroize"] }
+getrandom = "0.4"
+# Common interface of the operating system stores that hold the vault key. The
+# target sections below select one store crate per operating system.
+keyring-core = "=1.1.0"
 serde = { version = "1", features = ["derive"] }
 # `tauri::generate_context!` uses this crate for the plugin configuration.
 serde_json = "=1.0.154"
 tauri = { version = "=3.0.0-alpha.6", features = [] }
+thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+url = { version = "2", features = ["serde"] }
+uuid = { version = "1", features = ["serde", "v7"] }
+zeroize = { version = "1", features = ["serde"] }
 
 # Desktop targets run on the Chromium Embedded Framework. Depending on this
 # crate is also how `tauri-build` and the Tauri CLI detect a CEF app, so they
@@ -38,5 +50,22 @@ tauri-runtime-cef = { version = "=3.0.0-alpha.7", features = ["devtools"] }
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
 tauri-runtime-wry = { version = "=3.0.0-alpha.6" }
 
+# The login keychain needs no provisioning profile, which the Developer ID
+# builds do not have. iOS has only the protected data store.
 [target.'cfg(target_os = "macos")'.dependencies]
+apple-native-keyring-store = { version = "=1.0.3", features = ["keychain"] }
 rustix = { version = "1", features = ["fs"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+apple-native-keyring-store = { version = "=1.0.3", features = ["protected"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+android-native-keyring-store = "=2.0.0"
+
+[target.'cfg(windows)'.dependencies]
+windows-native-keyring-store = { version = "=1.1.0", default-features = false }
+
+# This Secret Service client is written in Rust, so Linux builds and packages
+# need no `libdbus`.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus-secret-service-keyring-store = { version = "=1.0.1", features = ["rt-async-io-crypto-rust"] }
