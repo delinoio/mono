@@ -5,6 +5,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -31,10 +32,18 @@ func serviceLauncherSetup(_ bool, _, stderr io.Writer) int {
 
 // runConfigError ends `run` when its configuration does not parse. systemd
 // and launchd read the standard error of the agent, so it only prints the
-// error and returns the usage exit code. It also handles a usage error of the
-// run flags (see usageError), which prints the flag package output.
+// error and returns the usage exit code. An invalid environment setting is
+// reported by name and reason without its value, because the service log keeps
+// the output. This also holds for an interactive `run`, which shares the
+// handler. A usage error of the run flags (see usageError) prints the flag
+// package output, which holds no environment value.
 func runConfigError(cfgErr error, _ string, stderr io.Writer) int {
-	printConfigError(stderr, cfgErr)
+	var usage *usageError
+	if errors.As(cfgErr, &usage) {
+		printConfigError(stderr, cfgErr)
+		return exitUsage
+	}
+	fmt.Fprintln(stderr, "ownsand-agent:", redactedConfigError(cfgErr))
 	return exitUsage
 }
 
