@@ -219,7 +219,7 @@ The gateway records the time and the caller of this statement. An owned account 
 
 #### Connect accounts
 
-You need the `manage_keys` permission for `account.connect` and `pool.set`, `manage` for `alias.set`, and `use` for `key.issue`.
+You need the `manage_keys` permission for `account.connect` and `pool.set`, `manage` for `alias.set`, and `manage` and `use` for `key.issue`.
 
 1. Find the service with `catalog.search`, for example `{"Query":"opencode"}`. Read the page in `References.Policy`. Create a key on the page in `KeyURL`.
 2. Connect the account. The command reads the key without showing it.
