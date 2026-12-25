@@ -42,8 +42,13 @@ type Sender struct {
 	sleep  func(context.Context, time.Duration) error
 }
 
-func New(d *db.DB, c config.Config) *Sender {
-	return &Sender{d, c.Keys, c.VAPID, pushClient(), backoff.Sleep}
+// New returns a sender. A nil client selects the one that refuses private
+// destinations, because subscription URLs come from browsers.
+func New(d *db.DB, c config.Config, client *http.Client) *Sender {
+	if client == nil {
+		client = pushClient()
+	}
+	return &Sender{d, c.Keys, c.VAPID, client, backoff.Sleep}
 }
 
 type subscription struct {

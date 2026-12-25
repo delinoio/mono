@@ -1,0 +1,381 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package app
+
+import (
+	"bytes"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"connectrpc.com/connect"
+
+	pb "github.com/delinoio/mono/protos/delino/sandcrew/v1"
+	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/servers/sandcrew-api/internal/sandrun/sandrunfake"
+)
+
+const maxLine = 4 << 20
+
+// position is what a stdout-only event must not change.
+func (e *env) position(id string) string {
+	e.t.Helper()
+	return scalar[string](e, `SELECT format('%s/%s/%s/%s',last_sequence,log_end_offset,state,(SELECT coalesce(max(sequence),0) FROM transcript_tail t WHERE t.session_id=s.session_id)) FROM sessions s WHERE session_id=$1`, id)
+}
+func (e *env) sequence(id string) int {
+	return scalar[int](e, "SELECT last_sequence FROM sessions WHERE session_id=$1", id)
+}
+func (e *env) offset(id string) int64 {
+	return scalar[int64](e, "SELECT stdout_offset FROM sessions WHERE session_id=$1", id)
+}
+
+// sized returns an agent message whose line has the size.
+func (m manual) sized(t *testing.T, size int) *pb.BridgeEvent {
+	t.Helper()
+	n := size - len(m.g.Next(m.x, says("")))
+	for range 5 {
+		ev := says(strings.Repeat("L", n))
+		got := len(m.g.Next(m.x, ev))
+		if got == size {
+			return ev
+		}
+		n += size - got
+	}
+	t.Fatal("size")
+	return nil
+}
+
+func TestLineLimit(t *testing.T) {
+	for _, path := range []string{"STREAM", "REPLAY"} {
+		for _, kind := range []string{"exact", "LINE_TOO_LONG", "UNPARSABLE"} {
+			t.Run(path+"/"+kind, func(t *testing.T) {
+				e := newEnv(t).setup()
+				c := e.manual()
+				s, m := e.idleSession(c)
+				last := e.sequence(s.SessionId)
+				offset := e.offset(s.SessionId)
+				if path == "REPLAY" {
+					e.stop()
+					// The stream alone would not show the line.
+					offset = scalar[int64](e, "SELECT log_end_offset FROM sessions WHERE session_id=$1", s.SessionId)
+				}
+				var line []byte
+				switch kind {
+				case "exact":
+					m.emit(m.sized(t, maxLine))
+				case "LINE_TOO_LONG":
+					line = m.g.Next(m.x, m.sized(t, maxLine+1))
+				default:
+					line = []byte("canary-garbage {\n")
+				}
+				if line != nil {
+					m.g.Log(line)
+					if path == "STREAM" {
+						m.g.Stdout(m.x, line)
+					}
+				}
+				if path == "REPLAY" {
+					e.start()
+				}
+				if kind == "exact" {
+					e.eventually("the event", func() bool { return e.sequence(s.SessionId) == last+1 })
+					m.emit(says("after"), turnEnded())
+					e.eventually("the next events", func() bool { return e.sequence(s.SessionId) == last+3 })
+					events := e.events(alice, s.SessionId)
+					if got := len(events[last].GetAgentMessageChunk().Content.GetText()); got < maxLine-300 {
+						t.Fatal(got)
+					}
+					return
+				}
+				if got := e.reason(s.SessionId); got != pb.SessionEndReason_SESSION_END_REASON_BRIDGE_UNSUPPORTED {
+					t.Fatal(got)
+				}
+				e.eventually("the dev session end", func() bool {
+					return m.g.State() == sandrunv1.RequestState_REQUEST_STATE_ENDED && !scalar[bool](e, "SELECT dev_cleanup FROM sessions")
+				})
+				e.restart()
+				e.quiet("a second end", func() bool { return e.metric("session_ends", "BRIDGE_UNSUPPORTED") != 1 })
+				if n := e.metric("bridge_unprocessable_lines", kind, path); n != 1 || e.metric("bridge_unprocessable_lines") != 1 {
+					t.Fatal(n)
+				}
+				records := e.logs.records("bridge_line_unprocessable")
+				if len(records) != 1 || records[0]["reason"] != kind || records[0]["source"] != path || records[0]["expected_sequence"].(float64) != float64(last+1) ||
+					records[0]["line_offset"].(float64) != float64(offset) || records[0]["line_size"].(float64) != float64(len(line)) {
+					t.Fatal(records)
+				}
+				if text := e.logs.String(); strings.Contains(text, "canary-garbage") || strings.Contains(text, "LLLL") {
+					t.Fatal("line content in the logs")
+				}
+				if len(e.fake.Calls("DeleteDevSession")) != 1 || len(e.events(alice, s.SessionId)) != last {
+					t.Fatal("end")
+				}
+			})
+		}
+	}
+}
+
+// The bounded form of an oversize bridge event is an ordinary event.
+func TestBoundedEvent(t *testing.T) {
+	for _, path := range []string{"STREAM", "REPLAY"} {
+		t.Run(path, func(t *testing.T) {
+			e := newEnv(t).setup()
+			s, m := e.idleSession(e.manual())
+			last := e.sequence(s.SessionId)
+			if path == "REPLAY" {
+				e.stop()
+			}
+			raw := `{"sandcrew_truncated":{"original_bytes":9000000}}`
+			m.emit(says(strings.Repeat("x", 1<<20-40)+"[sandcrew-bridge: 9000000 bytes omitted]"),
+				&pb.BridgeEvent{Event: &pb.BridgeEvent_ToolCall{ToolCall: &pb.ToolCall{ToolCallId: "t", RawOutput: raw}}}, says("next"))
+			if path == "REPLAY" {
+				e.start()
+			}
+			e.eventually("the events", func() bool { return e.sequence(s.SessionId) == last+3 })
+			events := e.events(alice, s.SessionId)[last:]
+			if !strings.HasSuffix(events[0].GetAgentMessageChunk().Content.GetText(), "bytes omitted]") || events[1].GetToolCall().RawOutput != raw {
+				t.Fatal("bounded form")
+			}
+		})
+	}
+}
+
+func TestPartialLastLine(t *testing.T) {
+	e := newEnv(t).setup()
+	s, m := e.idleSession(e.manual())
+	last, position := e.sequence(s.SessionId), e.position(s.SessionId)
+	line := m.g.Next(m.x, says("late"))
+	half := len(line) / 2
+	m.g.Log(line[:half])
+	m.g.Stdout(m.x, line[:half])
+	e.quiet("an effect of a partial line on the stream", func() bool { return e.position(s.SessionId) != position })
+	e.restart()
+	e.quiet("an effect of a partial line in a replay", func() bool { return e.position(s.SessionId) != position })
+	m.g.Log(line[half:])
+	m.g.Stdout(m.x, line[half:])
+	e.eventually("the completed line", func() bool { return e.sequence(s.SessionId) == last+1 })
+}
+
+func TestEventLogFailure(t *testing.T) {
+	diagnostic := bridgeError(pb.BridgeErrorKind_BRIDGE_ERROR_KIND_EVENT_LOG_WRITE_FAILED)
+	for _, outstanding := range []bool{false, true} {
+		t.Run(fmt.Sprint(outstanding), func(t *testing.T) {
+			e := newEnv(t).setup()
+			s, m := e.idleSession(e.manual())
+			last, position := e.sequence(s.SessionId), e.position(s.SessionId)
+			if outstanding {
+				m.g.Emit(m.x, sandrunfake.LogOnly, says("outstanding"))
+			}
+			m.g.EmitStdoutOnly(m.x, diagnostic)
+			if outstanding {
+				e.eventually("the outstanding event", func() bool { return e.sequence(s.SessionId) == last+1 })
+			} else {
+				e.eventually("the diagnostic", func() bool { return e.metric("bridge_errors") == 1 })
+				e.quiet("a stored diagnostic", func() bool { return e.position(s.SessionId) != position })
+			}
+			// The same position on stdout is the next logged event for a reader
+			// that counted the diagnostic.
+			m.g.Exit(m.x, 3)
+			if got := e.reason(s.SessionId); got != pb.SessionEndReason_SESSION_END_REASON_AGENT_EXITED {
+				t.Fatal(got)
+			}
+			records := e.logs.records("bridge_event_log_failed")
+			if e.metric("bridge_errors", "EVENT_LOG_WRITE_FAILED") != 1 || e.metric("bridge_errors") != 1 || len(records) != 1 || records[0]["log_end_offset"] == nil {
+				t.Fatal(records)
+			}
+			events := e.events(alice, s.SessionId)
+			if want := last + map[bool]int{true: 1}[outstanding]; len(events) != want {
+				t.Fatal(len(events), want)
+			}
+			if strings.Contains(e.logs.String(), "canary-bridge-message") {
+				t.Fatal("message in the logs")
+			}
+		})
+	}
+}
+
+// The diagnostic can be the first line when the log of a new session fails.
+func TestEventLogFailureAtStart(t *testing.T) {
+	e := newEnv(t).setup()
+	c := e.manual()
+	s := e.create(alice, "hi")
+	m := e.next(c)
+	m.g.EmitStdoutOnly(m.x, bridgeError(pb.BridgeErrorKind_BRIDGE_ERROR_KIND_EVENT_LOG_WRITE_FAILED))
+	m.g.Exit(m.x, 3)
+	if got := e.reason(s.SessionId); got != pb.SessionEndReason_SESSION_END_REASON_START_FAILED || e.sequence(s.SessionId) != 0 {
+		t.Fatal(got)
+	}
+}
+
+// watcher collects what one WatchSession stream receives.
+type watcher struct {
+	mu     sync.Mutex
+	events []uint64
+	states []pb.SessionState
+	caught int
+	alive  int
+	done   chan error
+}
+
+func (e *env) watch(user, id string, after uint64) *watcher {
+	e.t.Helper()
+	w := &watcher{done: make(chan error, 1)}
+	stream, err := e.as(user).WatchSession(e.t.Context(), connect.NewRequest(&pb.WatchSessionRequest{OrganizationId: e.org, SessionId: id, AfterSequence: after}))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	go func() {
+		for stream.Receive() {
+			w.mu.Lock()
+			switch v := stream.Msg().Event.(type) {
+			case *pb.WatchSessionResponse_TranscriptEvent:
+				w.events = append(w.events, v.TranscriptEvent.Sequence)
+			case *pb.WatchSessionResponse_Session:
+				w.states = append(w.states, v.Session.State)
+			case *pb.WatchSessionResponse_CaughtUp:
+				w.caught++
+			case *pb.WatchSessionResponse_Keepalive:
+				w.alive++
+			}
+			w.mu.Unlock()
+		}
+		w.done <- stream.Err()
+	}()
+	e.eventually("caught up", func() bool { w.mu.Lock(); defer w.mu.Unlock(); return w.caught == 1 })
+	return w
+}
+func (w *watcher) count() int { w.mu.Lock(); defer w.mu.Unlock(); return len(w.events) }
+
+// One event reaches the log and stdout after the replay read and before the
+// attach. The bridge then stays idle.
+func TestEventBetweenReplayAndAttach(t *testing.T) {
+	for _, late := range []bool{true, false} {
+		t.Run(fmt.Sprint(late), func(t *testing.T) {
+			e := newEnv(t).setup()
+			c := e.manual()
+			s := e.create(alice, "hi")
+			m := e.next(c)
+			boot(m.g, m.x)
+			in := m.g.TakeInput(t.Context())
+			m.emit(accepted(in.InputId), activity(working))
+			last := 8
+			e.eventually("the start", func() bool { return e.sequence(s.SessionId) == last })
+			if state := e.state(s.SessionId); state != running {
+				t.Fatal(state)
+			}
+			e.stop()
+			// This event is in the replay and in the stream.
+			m.emit(says("overlap"))
+			release := make(chan struct{})
+			var once sync.Once
+			e.fake.After("ReadDevSessionFile", func(sandrunfake.Call) error {
+				once.Do(func() {
+					<-release
+					if late {
+						m.emit(turnEnded())
+					}
+				})
+				return nil
+			})
+			e.start()
+			w := e.watch(alice, s.SessionId, uint64(last))
+			close(release)
+			want := last + 1
+			if late {
+				want++
+				e.reach(s.SessionId, waiting)
+			}
+			e.eventually("every event", func() bool {
+				return e.sequence(s.SessionId) == want && w.count() == want-last && e.offset(s.SessionId) == m.g.StdoutSize(m.x)
+			})
+			e.quiet("a repeated event", func() bool { return w.count() != want-last })
+			if got := scalar[int64](e, "SELECT log_end_offset FROM sessions WHERE session_id=$1", s.SessionId); got != int64(len(m.g.File(".sandcrew/events.jsonl"))) {
+				t.Fatal(got)
+			}
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			if late && !slices.Equal(w.states, []pb.SessionState{waiting}) || !late && len(w.states) != 0 {
+				t.Fatal(w.states)
+			}
+			if len(e.events(alice, s.SessionId)) != want || e.metric("collector_recoveries", "RESTART") < 1 {
+				t.Fatal("transcript")
+			}
+		})
+	}
+}
+
+func TestTruncatedStream(t *testing.T) {
+	e := newEnv(t).setup()
+	s, m := e.idleSession(e.manual())
+	last := e.sequence(s.SessionId)
+	stored := e.offset(s.SessionId)
+	e.stop()
+	for i := range 300 {
+		m.emit(says(fmt.Sprint("missed ", i)))
+	}
+	// The retained output starts inside a line.
+	m.g.Truncate(m.x, stored+5000)
+	e.start()
+	e.eventually("the missed events", func() bool {
+		return e.sequence(s.SessionId) == last+300 && e.offset(s.SessionId) == m.g.StdoutSize(m.x)
+	})
+	m.emit(says("live"), turnEnded())
+	e.eventually("the live events", func() bool { return e.sequence(s.SessionId) == last+302 })
+	if len(e.events(alice, s.SessionId)) != last+302 || e.metric("collector_recoveries", "OUTPUT_TRUNCATED") != 1 || e.state(s.SessionId) == ended {
+		t.Fatal("recovery")
+	}
+	attaches := m.g.Attaches(m.x)
+	if !slices.Contains(attaches, stored+5000) {
+		t.Fatal(attaches)
+	}
+}
+
+func TestSequenceGap(t *testing.T) {
+	e := newEnv(t).setup()
+	s, m := e.idleSession(e.manual())
+	last := e.sequence(s.SessionId)
+	m.g.Emit(m.x, sandrunfake.LogOnly, says("only in the log"))
+	m.emit(says("both"))
+	e.eventually("both events", func() bool { return e.sequence(s.SessionId) == last+2 })
+	if e.metric("collector_recoveries", "SEQUENCE_GAP") != 1 || len(e.events(alice, s.SessionId)) != last+2 {
+		t.Fatal("recovery")
+	}
+	// Rotation needs no recovery.
+	n := e.metric("collector_recoveries")
+	for i := range 3 {
+		e.fake.Rotate()
+		m.emit(says("rotated"))
+		e.eventually("the event after a rotation", func() bool { return e.sequence(s.SessionId) == last+3+i })
+	}
+	if e.metric("collector_recoveries") != n {
+		t.Fatal("a rotation recovered")
+	}
+}
+
+func TestProtocolVersions(t *testing.T) {
+	e := newEnv(t).setup()
+	c := e.manual()
+	s := e.create(alice, "hi")
+	m := e.next(c)
+	m.emit(hello(2))
+	if got := e.reason(s.SessionId); got != pb.SessionEndReason_SESSION_END_REASON_BRIDGE_UNSUPPORTED {
+		t.Fatal(got)
+	}
+	// An unknown case of a later minor version keeps the session.
+	s, m = e.idleSession(c)
+	last := e.sequence(s.SessionId)
+	line := bytes.Replace(m.g.Next(m.x, says("x")), []byte("agentMessageChunk"), []byte("futureMessageKind"), 1)
+	m.g.Stdout(m.x, line)
+	m.g.Log(line)
+	e.eventually("the unknown event", func() bool { return e.sequence(s.SessionId) == last+1 })
+	if got := e.events(alice, s.SessionId)[last].GetUnknownUpdate(); got == nil || got.RawJson != "" {
+		t.Fatal(got)
+	}
+	e.quiet("an end", func() bool { return e.state(s.SessionId) == ended })
+	e.eventually("the lag samples", func() bool {
+		return e.metric("collector_lag_events") > 0 && e.metric("collector_event_age_seconds") > 0
+	})
+	time.Sleep(time.Millisecond)
+}

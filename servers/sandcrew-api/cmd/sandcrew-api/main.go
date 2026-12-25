@@ -13,10 +13,10 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/servers/internal/telemetry"
+	"github.com/delinoio/mono/servers/sandcrew-api/internal/app"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/bridgedist"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/config"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/db"
-	"github.com/delinoio/mono/servers/sandcrew-api/internal/metrics"
 	"github.com/delinoio/mono/servers/sandcrew-api/internal/server"
 )
 
@@ -45,10 +45,8 @@ func run(ctx context.Context) error {
 		defer cancel()
 		_ = tel.Shutdown(shutdown)
 	}()
-	if _, err := metrics.New(tel.MeterProvider); err != nil {
-		return errors.New("metric registration failed")
-	}
-	if _, err := bridgedist.Open(); err != nil {
+	bridges, err := bridgedist.Open()
+	if err != nil {
 		return errors.New("bridge verification failed")
 	}
 	startup, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -64,7 +62,21 @@ func run(ctx context.Context) error {
 		}
 		slog.Info("database_migrated")
 	}
-	if err := server.Run(ctx, c.Addr, c.MetricsAddr, server.NewHandler(c.CORSOrigins, nil), tel.MetricsHandler(nil)); err != nil {
+	// The listener stops first and drains its RPCs, so that they still find the
+	// background components.
+	background, stop := context.WithCancel(context.WithoutCancel(ctx))
+	defer stop()
+	control, err := app.New(background, c, database, app.Options{Meter: tel.MeterProvider, Log: tel.Logger, Bridges: bridges})
+	if err != nil {
+		return err
+	}
+	context.AfterFunc(ctx, control.Drain)
+	stopped := make(chan struct{})
+	go func() { defer close(stopped); control.Run(background) }()
+	err = server.Run(ctx, c.Addr, c.MetricsAddr, control.Handler(), tel.MetricsHandler(nil))
+	stop()
+	<-stopped
+	if err != nil {
 		return errors.New("HTTP listener failed")
 	}
 	return nil
