@@ -460,6 +460,30 @@ func TestSkill(t *testing.T) {
 	if setupRead(t, path) != skills.Gateway {
 		t.Fatal("removed a file that the command did not create")
 	}
+	// The record belongs to the directory of the installation. The same skill in
+	// another directory is not ours.
+	other := t.TempDir()
+	copied := filepath.Join(other, "skills/delino-gateway/SKILL.md")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := command(t, "", nil, "skill", "install", "claude-code"); err != nil {
+		t.Fatal(err)
+	}
+	setupWrite(t, copied, skills.Gateway)
+	t.Setenv("CLAUDE_CONFIG_DIR", other)
+	if _, err := command(t, "", nil, "skill", "install", "claude-code"); err == nil || !strings.Contains(err.Error(), path) {
+		t.Fatal("lost the record of the first installation", err)
+	}
+	if _, err := command(t, "", nil, "skill", "install", "claude-code", "--undo"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(path); err == nil || setupRead(t, copied) != skills.Gateway {
+		t.Fatal("the undo removed the wrong file")
+	}
+	if _, err := command(t, "", nil, "skill", "install", "claude-code", "--undo"); err == nil {
+		t.Fatal("kept the record after the undo")
+	}
 	for _, args := range [][]string{{"skill", "x"}, {"skill", "install"}, {"skill", "install", "other"}, {"skill", "install", "codex", "--undo"}} {
 		if _, err := command(t, "", nil, args...); err == nil {
 			t.Error("accepted", args)

@@ -345,10 +345,20 @@ func (o options) skill(out io.Writer) error {
 	// The person can keep the skills in a dotfiles checkout. Keep its link.
 	if target, err := filepath.EvalSymlinks(path); err == nil {
 		path = target
+	} else if directory, err := resolveDirectory(filepath.Dir(path)); err == nil {
+		path = filepath.Join(directory, filepath.Base(path))
 	}
 	state, err := files.load()
 	if err != nil {
 		return err
+	}
+	// The directory of the client can change after the installation. The record
+	// describes only the file that it names.
+	if state != nil && state.Config != path {
+		if !undo {
+			return errors.New("the skill is installed at " + state.Config + ". Run skill install " + string(client) + " --undo first")
+		}
+		path = state.Config
 	}
 	current, mode, err := readConfig(path)
 	if err != nil {

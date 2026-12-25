@@ -58,7 +58,7 @@ The OpenRouter sign-in follows its [documented PKCE flow](https://openrouter.ai/
 
 `mcp install claude-code|codex|opencode` writes one entry to the documented user-level file of the client, with the same rules, undo record and backup as `setup`. The entry contains the command, the level and the selected server, and never a token. Its undo record is separate from the one of `setup`.
 
-`skill` prints `oss/gateway/skills/delino-gateway/SKILL.md`, which the binary contains. `skill install CLIENT` writes it to the user-level skill directory of the client. Never replace or remove a file that the command did not write or that somebody changed. Keep the skill, the tools and the commands consistent.
+`skill` prints `oss/gateway/skills/delino-gateway/SKILL.md`, which the binary contains. `skill install CLIENT` writes it to the user-level skill directory of the client. Never replace or remove a file that the command did not write or that somebody changed. The record names the file. `--undo` removes only that file, also after a change of the directory of the client, and another installation needs the undo first. Keep the skill, the tools and the commands consistent.
 
 ### Saved logins
 
