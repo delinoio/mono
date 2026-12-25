@@ -39,6 +39,8 @@ var (
 	procHcsEnumerateComputeSystems    = modComputeCore.NewProc("HcsEnumerateComputeSystems")
 	procHcsGetComputeSystemProperties = modComputeCore.NewProc("HcsGetComputeSystemProperties")
 	procHcsSetComputeSystemCallback   = modComputeCore.NewProc("HcsSetComputeSystemCallback")
+	procHcsSaveComputeSystem          = modComputeCore.NewProc("HcsSaveComputeSystem")
+	procHcsCreateEmptyRuntimeState    = modComputeCore.NewProc("HcsCreateEmptyRuntimeStateFile")
 )
 
 // HCS_EVENT_TYPE values (ComputeDefs.h).
@@ -171,6 +173,19 @@ func hcsLoad() error {
 	return procHcsSetComputeSystemCallback.Find()
 }
 
+// hcsLoadMemoryState reports whether computecore.dll has the functions of the
+// memory-state pause. Microsoft documents both from Windows 10 version 1809
+// and Windows Server 2019.
+func hcsLoadMemoryState() error {
+	if err := hcsLoad(); err != nil {
+		return err
+	}
+	if err := procHcsSaveComputeSystem.Find(); err != nil {
+		return err
+	}
+	return procHcsCreateEmptyRuntimeState.Find()
+}
+
 // hcsRun runs one asynchronous HCS call: call starts it on a new operation
 // and hcsRun waits for its result document.
 func hcsRun(name string, call func(op uintptr) uintptr) (string, error) {
@@ -277,6 +292,25 @@ var nativeOperations = hcsNative{
 	now: time.Now,
 }
 
+// hcsRunTimeout is hcsRun with its own wait limit, for an operation whose
+// duration grows with the VM memory and can exceed hcsOperationTimeout. The
+// error of a wait that ends without a result matches isOperationTimeout.
+func hcsRunTimeout(name string, timeout time.Duration, call func(op uintptr) uintptr) error {
+	native := nativeOperations
+	op, err := native.create()
+	if err != nil {
+		return err
+	}
+	defer native.close(op)
+	if hr := call(op); failed(hr) {
+		return &hcsError{op: name, hr: uint32(hr)}
+	}
+	if res := native.wait(op, timeout); failed(uintptr(res.hr)) {
+		return &hcsError{op: name, hr: res.hr, result: res.doc, waited: true}
+	}
+	return nil
+}
+
 // hcsRunContext is hcsRun that observes ctx. It starts no native call when ctx
 // ended before the call. Otherwise it waits on the one operation in slices of
 // opWaitInterval and returns the context error when ctx ends between slices,
@@ -377,6 +411,9 @@ type system struct {
 	// to the native wait. They are nil in production.
 	pauseFn  func(deadline time.Time) error
 	resumeFn func(deadline time.Time) error
+	// saveFn replaces HcsSaveComputeSystem in tests. It receives the
+	// SaveOptions document and the wait limit. It is nil in production.
+	saveFn func(options string, timeout time.Duration) error
 	// propertiesFn replaces the HCS property query in tests. It receives the
 	// deadline that properties passes to the native wait.
 	propertiesFn func(deadline time.Time) (systemProperties, error)
@@ -542,9 +579,60 @@ func (s *system) callWithin(name string, proc *windows.LazyProc, options string,
 	})
 }
 
-func (s *system) start() error {
-	_, err := s.call("HcsStartComputeSystem", procHcsStartComputeSystem, "")
-	return err
+// start starts s. timeout bounds the native wait: the start of a system with
+// a RestoreState reads the saved memory, so it takes longer than a boot.
+func (s *system) start(timeout time.Duration) error {
+	return hcsRunTimeout("HcsStartComputeSystem", timeout, func(op uintptr) uintptr {
+		hr, _, _ := procHcsStartComputeSystem.Call(s.handle, op, 0)
+		return hr
+	})
+}
+
+// saveType is SaveType of the HCS schema.
+type saveType string
+
+// saveTypeToFile saves the memory and the device state of the system to the
+// runtime state file.
+const saveTypeToFile saveType = "ToFile"
+
+// saveOptionsDoc is SaveOptions of the HCS schema.
+type saveOptionsDoc struct {
+	SaveType          saveType
+	SaveStateFilePath string
+}
+
+// save writes the memory and the device state of the paused system s to the
+// runtime state file at path. The HCS rejects the save of a running system.
+// The system stays paused afterwards.
+func (s *system) save(path string, timeout time.Duration) error {
+	b, err := json.Marshal(saveOptionsDoc{SaveType: saveTypeToFile, SaveStateFilePath: path})
+	if err != nil {
+		return err
+	}
+	if s.saveFn != nil {
+		return s.saveFn(string(b), timeout)
+	}
+	opts, err := utf16(string(b))
+	if err != nil {
+		return err
+	}
+	return hcsRunTimeout("HcsSaveComputeSystem", timeout, func(op uintptr) uintptr {
+		hr, _, _ := procHcsSaveComputeSystem.Call(s.handle, op, uintptr(unsafe.Pointer(opts)))
+		return hr
+	})
+}
+
+// createRuntimeStateFile creates the empty runtime state file (.vmrs) that
+// HcsSaveComputeSystem writes.
+func createRuntimeStateFile(path string) error {
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return err
+	}
+	if hr, _, _ := procHcsCreateEmptyRuntimeState.Call(uintptr(unsafe.Pointer(p))); failed(hr) {
+		return &hcsError{op: "HcsCreateEmptyRuntimeStateFile", hr: uint32(hr)}
+	}
+	return nil
 }
 
 // pause stops the vCPUs. A non-zero deadline bounds the native wait, so a

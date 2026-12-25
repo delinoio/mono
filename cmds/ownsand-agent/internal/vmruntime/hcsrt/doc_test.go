@@ -151,3 +151,12 @@ func TestWindowsComputeSystemDoc(t *testing.T) {
 		}
 	}
 }
+
+func testLink(t *testing.T) *netpolicy.Link {
+	t.Helper()
+	link, err := netpolicy.LinkFor(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &link
+}

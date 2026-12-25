@@ -77,6 +77,12 @@ type Runtime struct {
 	// flushGuestFn replaces flushGuest in tests, so they need no guest. It is
 	// nil in production.
 	flushGuestFn func(ctx context.Context, v *vm) error
+	// waitGuestFn replaces the wait for the guest helper in tests, so they
+	// need no guest. It is nil in production.
+	waitGuestFn func(ctx context.Context, v *vm, timeout time.Duration) error
+	// setGuestClockFn replaces setGuestClock in tests, so they need no guest.
+	// It is nil in production.
+	setGuestClockFn func(ctx context.Context, v *vm)
 	// checkLinuxBaseDiskFn replaces vmruntime.CheckLinuxBaseDiskSize for the
 	// check in Create, so tests can cover the rejection of a Linux base disk
 	// without a multi-GiB base image file. It is nil in production.
@@ -217,6 +223,15 @@ func (r *Runtime) Capabilities(ctx context.Context) vmruntime.Capabilities {
 	}
 	winImage := win.state == images.ProbePresent
 	check(checkWindowsImage, winImage, win.detail)
+	if r.opts.MemoryStatePause {
+		if err := hcsLoadMemoryStateFunc(); err != nil {
+			check(checkMemoryStatePause, false, fmt.Sprintf("the Host Compute Service cannot save a VM to a file: %v", err))
+		} else if !hv {
+			check(checkMemoryStatePause, false, "the Host Compute Service is not usable; see the "+checkHyperV+" check")
+		} else {
+			check(checkMemoryStatePause, true, "a pause saves the VM memory to disk and stops the VM")
+		}
+	}
 	check(checkNetwork, true, "OUTBOUND Linux sandboxes use the agent's userspace network stack through a Hyper-V socket tunnel; Windows sandboxes run with network mode NONE only")
 	if hv {
 		caps.GuestOSes = []ownsandv1.GuestOs{ownsandv1.GuestOs_GUEST_OS_LINUX}
@@ -248,6 +263,18 @@ type vm struct {
 	restore   ownsandv1.SandboxRestorePath
 	network   ownsandv1.NetworkMode
 	runtimeID guid.GUID
+	// vcpus and memoryMiB are the size of the VM. A saved state restores only
+	// into a VM of the same size.
+	vcpus     int32
+	memoryMiB uint64
+	// gatewayMAC is the MAC address of the gateway of an OUTBOUND sandbox. A
+	// restore sets it to the address that the guest knows; otherwise
+	// attachNetwork chooses it.
+	gatewayMAC net.HardwareAddr
+	// saved is the written memory state of a memory-state pause that has not
+	// finished: the stop of the VM or the commit of the state is outstanding.
+	// It is guarded by mu.
+	saved *pendingSavedState
 	// exited is closed when the compute system ends.
 	exited   chan struct{}
 	exitOnce sync.Once
@@ -509,15 +536,15 @@ type vmCreateOps struct {
 	// startFn and propertiesFn replace the native start and the property
 	// query of the system in tests, so they need no Hyper-V VM. They are nil
 	// in production.
-	startFn      func(*system) error
+	startFn      func(sys *system, timeout time.Duration) error
 	propertiesFn func(*system) (systemProperties, error)
 }
 
-func (o vmCreateOps) start(sys *system) error {
+func (o vmCreateOps) start(sys *system, timeout time.Duration) error {
 	if o.startFn != nil {
-		return o.startFn(sys)
+		return o.startFn(sys, timeout)
 	}
-	return sys.start()
+	return sys.start(timeout)
 }
 
 func (o vmCreateOps) properties(sys *system) (systemProperties, error) {
@@ -525,6 +552,14 @@ func (o vmCreateOps) properties(sys *system) (systemProperties, error) {
 		return o.propertiesFn(sys)
 	}
 	return sys.properties(time.Time{})
+}
+
+// newVM returns the VM of spec without a compute system.
+func newVM(spec vmruntime.Spec) *vm {
+	return &vm{id: spec.SandboxID, dir: spec.Dir, guestOS: spec.GuestOS, network: spec.NetworkMode,
+		vcpus:     spec.Resources.GetVcpuCount(),
+		memoryMiB: vmruntime.EffectiveMemoryMiB(config.RuntimeKindHyperV, spec.Resources.GetMemoryMib()),
+		exited:    make(chan struct{}), stopping: make(chan struct{})}
 }
 
 func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreateOps) (vmruntime.VM, error) {
@@ -538,8 +573,7 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 	defer release()
 	windowsGuest := spec.GuestOS == ownsandv1.GuestOs_GUEST_OS_WINDOWS
 	start := time.Now()
-	v := &vm{id: spec.SandboxID, dir: spec.Dir, guestOS: spec.GuestOS, network: spec.NetworkMode,
-		exited: make(chan struct{}), stopping: make(chan struct{})}
+	v := newVM(spec)
 	// cleanup releases everything of a failed create. When the stop of the VM
 	// is not confirmed, the VM may still run and hold its disk, so cleanup
 	// keeps the registration and the VM directory and only logs: Running,
@@ -592,98 +626,21 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 		cleanup()
 		return nil, err
 	}
-	id := systemID(v.id)
-	if err := ops.grantVM(id, vs.Disk); err != nil {
+	if err := ops.grantVM(systemID(v.id), vs.Disk); err != nil {
 		cleanup()
 		return nil, err
 	}
-	vs.ConsolePipe = consolePipe(v.id)
 	vs.VCPUs, vs.MemoryMiB = spec.Resources.GetVcpuCount(), spec.Resources.GetMemoryMib()
 	diskReady := time.Now()
-	r.mu.Lock()
-	if err := ctx.Err(); err != nil {
-		r.mu.Unlock()
-		cleanup()
-		return nil, err
-	}
-	r.vms[spec.SandboxID] = v
-	r.mu.Unlock()
-
-	if err := ctx.Err(); err != nil {
-		cleanup()
-		return nil, err
-	}
-	sys, err := ops.createSystem(id, newComputeSystemDoc(vs))
-	if err != nil {
-		if sys != nil {
-			// The compute system may exist although its create did not
-			// finish: the exit callback failed or the result of a submitted
-			// create is unconfirmed. Track it, so that the cleanup stops it
-			// and confirms the stop before it unregisters the VM and removes
-			// the disk.
-			v.attachSystem(sys)
-			if cleanupError := cleanupErr(); cleanupError != nil {
-				return nil, errors.Join(err, fmt.Errorf("hcsrt: cleanup of the failed create: %w", cleanupError))
-			}
-			return nil, err
-		}
-		cleanup()
-		return nil, err
-	}
-	v.attachSystem(sys)
-	if err := ctx.Err(); err != nil {
-		cleanup()
-		return nil, err
-	}
-	props, err := ops.properties(sys)
-	if err == nil {
-		v.runtimeID, err = guid.FromString(props.RuntimeID)
-	}
-	if err != nil {
-		cleanup()
-		return nil, fmt.Errorf("hcsrt: read the VM runtime ID: %w", err)
-	}
-	if err := ctx.Err(); err != nil {
-		cleanup()
-		return nil, err
-	}
-	if err := ops.start(sys); err != nil {
-		cleanup()
-		return nil, err
-	}
-	// A create canceled while the native start ran must not launch a console
-	// worker for a VM that the cleanup stops next.
-	if err := ctx.Err(); err != nil {
-		cleanup()
-		return nil, err
-	}
-	if !r.startConsole(v) {
-		cleanup()
-		return nil, errors.New("hcsrt: the VM was stopped before its console started")
-	}
-	booted := time.Now()
-	timeout := readyTimeout
-	if windowsGuest {
-		timeout = windowsReadyTimeout
-	}
-	if err := waitGuest(ctx, v.Dial, v.exited, timeout); err != nil {
-		cleanup()
-		return nil, err
-	}
-	ready := time.Now()
+	launch := vmLaunch{startTimeout: hcsOperationTimeout, readyTimeout: readyTimeout}
 	if windowsGuest {
 		// The guest has no time synchronization with the host and its RTC
 		// need not hold UTC, so the clock is set at every boot.
-		if err := syncGuestClock(ctx, v, r.setGuestClock); err != nil {
-			cleanup()
-			return nil, err
-		}
+		launch.readyTimeout, launch.setClock = windowsReadyTimeout, true
 	}
-	if spec.NetworkMode == ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND {
-		if err := r.attachNetwork(ctx, v); err != nil {
-			cleanup()
-			return nil, err
-		}
+	booted, ready, err := r.launchVM(ctx, v, vs, ops, launch, cleanupErr)
+	if err != nil {
+		return nil, err
 	}
 	if spec.Snapshot != nil {
 		v.restore = ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_DISK_COLD_BOOT
@@ -695,6 +652,113 @@ func (r *Runtime) createVM(ctx context.Context, spec vmruntime.Spec, ops vmCreat
 		"disk_ms", diskReady.Sub(start).Milliseconds(), "create_ms", booted.Sub(diskReady).Milliseconds(),
 		"guest_ready_ms", ready.Sub(booted).Milliseconds(), "total_ms", time.Since(start).Milliseconds())
 	return v, nil
+}
+
+// vmLaunch is what differs between the launch of a create and of a restore.
+type vmLaunch struct {
+	// startTimeout bounds the native start and readyTimeout the wait for the
+	// guest helper after it.
+	startTimeout, readyTimeout time.Duration
+	// setClock sets the guest clock once the guest is ready.
+	setClock bool
+	// beforeStart runs before the native start and started after it. An error
+	// of either fails the launch. Both can be nil.
+	beforeStart func() error
+	started     func(sys *system) error
+}
+
+// launchVM registers v, creates and starts its compute system and returns when
+// the guest helper answers and, for an OUTBOUND sandbox, the network tunnel is
+// connected. booted and ready are the times of the native start and of the
+// first answer. After a failure it runs cleanupErr before it returns.
+func (r *Runtime) launchVM(ctx context.Context, v *vm, vs vmSpec, ops vmCreateOps, launch vmLaunch, cleanupErr func() error) (booted, ready time.Time, err error) {
+	fail := func(err error) (time.Time, time.Time, error) {
+		_ = cleanupErr()
+		return time.Time{}, time.Time{}, err
+	}
+	vs.ConsolePipe = consolePipe(v.id)
+	r.mu.Lock()
+	if err := ctx.Err(); err != nil {
+		r.mu.Unlock()
+		return fail(err)
+	}
+	r.vms[v.id] = v
+	r.mu.Unlock()
+
+	if err := ctx.Err(); err != nil {
+		return fail(err)
+	}
+	sys, err := ops.createSystem(systemID(v.id), newComputeSystemDoc(vs))
+	if err != nil {
+		if sys != nil {
+			// The compute system may exist although its create did not
+			// finish: the exit callback failed or the result of a submitted
+			// create is unconfirmed. Track it, so that the cleanup stops it
+			// and confirms the stop before it unregisters the VM and removes
+			// the disk.
+			v.attachSystem(sys)
+			if cleanupError := cleanupErr(); cleanupError != nil {
+				err = errors.Join(err, fmt.Errorf("hcsrt: cleanup of the failed create: %w", cleanupError))
+			}
+			return time.Time{}, time.Time{}, err
+		}
+		return fail(err)
+	}
+	v.attachSystem(sys)
+	if err := ctx.Err(); err != nil {
+		return fail(err)
+	}
+	props, err := ops.properties(sys)
+	if err == nil {
+		v.runtimeID, err = guid.FromString(props.RuntimeID)
+	}
+	if err != nil {
+		return fail(fmt.Errorf("hcsrt: read the VM runtime ID: %w", err))
+	}
+	if err := ctx.Err(); err != nil {
+		return fail(err)
+	}
+	if launch.beforeStart != nil {
+		if err := launch.beforeStart(); err != nil {
+			return fail(err)
+		}
+	}
+	if err := ops.start(sys, launch.startTimeout); err != nil {
+		return fail(err)
+	}
+	// A create canceled while the native start ran must not launch a console
+	// worker for a VM that the cleanup stops next.
+	if err := ctx.Err(); err != nil {
+		return fail(err)
+	}
+	if !r.startConsole(v) {
+		return fail(errors.New("hcsrt: the VM was stopped before its console started"))
+	}
+	if launch.started != nil {
+		if err := launch.started(sys); err != nil {
+			return fail(err)
+		}
+	}
+	booted = time.Now()
+	if err := r.waitGuestReady(ctx, v, launch.readyTimeout); err != nil {
+		return fail(err)
+	}
+	ready = time.Now()
+	if launch.setClock {
+		setClock := r.setGuestClock
+		if r.setGuestClockFn != nil {
+			setClock = r.setGuestClockFn
+		}
+		if err := syncGuestClock(ctx, v, setClock); err != nil {
+			return fail(err)
+		}
+	}
+	if v.network == ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND {
+		if err := r.attachNetwork(ctx, v); err != nil {
+			return fail(err)
+		}
+	}
+	return booted, ready, nil
 }
 
 // checkLinuxSnapshotDisk rejects a restore of a Linux snapshot whose fixed VHD
@@ -855,6 +919,14 @@ func waitGuest(ctx context.Context, dial guestclient.Dialer, exited <-chan struc
 	return waitGuestResult(done, exited)
 }
 
+// waitGuestReady waits until the guest helper of v answers.
+func (r *Runtime) waitGuestReady(ctx context.Context, v *vm, timeout time.Duration) error {
+	if r.waitGuestFn != nil {
+		return r.waitGuestFn(ctx, v, timeout)
+	}
+	return waitGuest(ctx, v.Dial, v.exited, timeout)
+}
+
 // attachNetwork starts the userspace network stack of v and connects it to
 // the guest's network tunnel. The first connection must succeed; later
 // connection losses redial while the VM runs.
@@ -863,7 +935,12 @@ func (r *Runtime) attachNetwork(ctx context.Context, v *vm) error {
 	if err != nil {
 		return err
 	}
-	stack, err := netstack.New(netstack.Options{SandboxID: v.id, Link: guestLink, GuestMAC: mac, Filter: r.filter, Logger: r.logger})
+	if v.gatewayMAC == nil {
+		if v.gatewayMAC, err = netstack.RandomMAC(); err != nil {
+			return err
+		}
+	}
+	stack, err := netstack.New(netstack.Options{SandboxID: v.id, Link: guestLink, GuestMAC: mac, GatewayMAC: v.gatewayMAC, Filter: r.filter, Logger: r.logger})
 	if err != nil {
 		return err
 	}
@@ -1421,8 +1498,9 @@ func (r *Runtime) Delete(_ context.Context, sandboxID string) error {
 // Inventory tests replace these HCS calls to exercise Running and the
 // Hyper-V check without a Hyper-V host.
 var (
-	hcsLoadFunc          = hcsLoad
-	enumerateSystemsFunc = enumerateSystems
+	hcsLoadFunc            = hcsLoad
+	hcsLoadMemoryStateFunc = hcsLoadMemoryState
+	enumerateSystemsFunc   = enumerateSystems
 )
 
 // Running lists the sandboxes with a running or paused VM, including

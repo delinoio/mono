@@ -1,0 +1,567 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package hcsrt
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+)
+
+// memoryPauseFixture runs a create, a memory-state pause and a restore against
+// a fake HCS. steps records the order of the native and guest calls.
+type memoryPauseFixture struct {
+	*closeFixture
+	stateDir string
+	pauseOps memoryPauseOps
+	steps    []string
+	// docs are the documents of the created compute systems.
+	docs []computeSystemDoc
+	// saveErr fails the save after it wrote a partial state file.
+	saveErr error
+}
+
+func (f *memoryPauseFixture) step(name string) { f.steps = append(f.steps, name) }
+
+// newMemoryPauseSystem returns a fake compute system that records its calls.
+func (f *memoryPauseFixture) newMemoryPauseSystem() *system {
+	sys := fakeSystem(func(s *system) error {
+		f.step("terminate")
+		s.markExited()
+		return nil
+	})
+	sys.id = systemID(f.id)
+	sys.pauseFn = func(time.Time) error { f.step("pause"); return nil }
+	sys.resumeFn = func(time.Time) error { f.step("resume"); return nil }
+	sys.saveFn = func(options string, timeout time.Duration) error {
+		f.step("save")
+		var opts map[string]string
+		if err := json.Unmarshal([]byte(options), &opts); err != nil {
+			f.t.Errorf("save options %q: %v", options, err)
+		}
+		if len(opts) != 2 || opts["SaveType"] != "ToFile" || filepath.Dir(opts["SaveStateFilePath"]) != f.stateDir {
+			f.t.Errorf("save options = %v", opts)
+		}
+		if timeout <= hcsOperationTimeout {
+			f.t.Errorf("save timeout = %v, want more than %v", timeout, hcsOperationTimeout)
+		}
+		writeTestFile(f.t, opts["SaveStateFilePath"], "memory")
+		return f.saveErr
+	}
+	return sys
+}
+
+func newMemoryPauseFixture(t *testing.T) *memoryPauseFixture {
+	t.Helper()
+	f := &memoryPauseFixture{closeFixture: newCloseFixture(t, "sb"), stateDir: filepath.Join(t.TempDir(), "memory-state")}
+	f.spec.Resources = &ownsandv1.Resources{VcpuCount: 2, MemoryMib: 511, DiskGib: 1}
+	f.spec.NetworkMode = ownsandv1.NetworkMode_NETWORK_MODE_NONE
+	f.r.flushGuestFn = func(context.Context, *vm) error { f.step("flush"); return nil }
+	f.r.waitGuestFn = func(context.Context, *vm, time.Duration) error { f.step("guest"); return nil }
+	f.r.setGuestClockFn = func(context.Context, *vm) { f.step("clock") }
+	f.ops.grantVM = func(id, path string) error {
+		if id != systemID(f.id) {
+			t.Errorf("grant for %q", id)
+		}
+		f.step("grant " + strings.TrimLeft(filepath.Ext(path), "."))
+		return nil
+	}
+	f.ops.createSystem = func(_ string, doc any) (*system, error) {
+		f.step("create")
+		f.docs = append(f.docs, doc.(computeSystemDoc))
+		f.sys = f.newMemoryPauseSystem()
+		return f.sys, nil
+	}
+	f.ops.startFn = func(*system, time.Duration) error { f.step("start"); return nil }
+	f.pauseOps = memoryPauseOps{
+		createStateFile: func(path string) error { f.step("create vmrs"); return os.WriteFile(path, nil, 0o600) },
+		grantVM:         f.ops.grantVM,
+	}
+	return f
+}
+
+// create registers a running VM as a finished create leaves it. createVM itself
+// needs a base disk image of a real size.
+func (f *memoryPauseFixture) create() vmruntime.VM {
+	f.t.Helper()
+	v := newVM(f.spec)
+	v.attachSystem(f.newMemoryPauseSystem())
+	f.sys = v.sys
+	f.r.mu.Lock()
+	f.r.vms[f.id] = v
+	f.r.mu.Unlock()
+	writeTestFile(f.t, filepath.Join(f.dir, diskFile), "disk")
+	return v
+}
+
+func (f *memoryPauseFixture) pause(v vmruntime.VM) (vmruntime.SavedStateInfo, error) {
+	return f.r.pauseToMemoryState(f.t.Context(), v, f.stateDir, f.pauseOps)
+}
+
+// paused creates and pauses the sandbox and forgets the steps.
+func (f *memoryPauseFixture) paused() {
+	f.t.Helper()
+	if _, err := f.pause(f.create()); err != nil {
+		f.t.Fatal(err)
+	}
+	f.steps = nil
+}
+
+func (f *memoryPauseFixture) requireSteps(want ...string) {
+	f.t.Helper()
+	if !slices.Equal(f.steps, want) {
+		f.t.Fatalf("steps = %q\nwant    %q", f.steps, want)
+	}
+}
+
+func (f *memoryPauseFixture) requireComplete(want bool) {
+	f.t.Helper()
+	size, ok := f.r.HasCompleteSavedState(f.stateDir)
+	if ok != want || want && size != int64(len("memory")) {
+		f.t.Fatalf("HasCompleteSavedState = %d, %v, want complete %v", size, ok, want)
+	}
+}
+
+func (f *memoryPauseFixture) requireTracked(want bool) {
+	f.t.Helper()
+	if _, err := f.r.lookup(f.id); (err == nil) != want {
+		f.t.Fatalf("lookup = %v, want tracked %v", err, want)
+	}
+}
+
+func (f *memoryPauseFixture) requireDisk() {
+	f.t.Helper()
+	if b, err := os.ReadFile(filepath.Join(f.dir, diskFile)); err != nil || string(b) != "disk" {
+		f.t.Fatalf("the sandbox disk = %q, %v", b, err)
+	}
+}
+
+func TestPauseToMemoryState(t *testing.T) {
+	f := newMemoryPauseFixture(t)
+	v := f.create()
+	info, err := f.pause(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info != (vmruntime.SavedStateInfo{Dir: f.stateDir, SizeBytes: 6}) {
+		t.Fatalf("info = %+v", info)
+	}
+	f.requireSteps("create vmrs", "grant vmrs", "flush", "pause", "save", "terminate")
+	f.requireComplete(true)
+	f.requireTracked(false)
+	f.requireDisk()
+	waitForSignal(t, v.Exited(), "VM exited")
+	s, _, err := readSavedState(f.stateDir)
+	if err != nil || s.checkSpec(f.spec) != nil || s.MemoryMiB != 512 {
+		t.Fatalf("record = %+v, %v", s, err)
+	}
+	// The agent that ends now stops its VMs. The paused sandbox has none, so
+	// its disk and its state stay for the next agent.
+	if err := f.r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f.requireDisk()
+	f.requireComplete(true)
+}
+
+func TestPauseToMemoryStateSaveFailureResumesTheVM(t *testing.T) {
+	saveErr := &hcsError{op: "HcsSaveComputeSystem", hr: 0x80370105, waited: true}
+	t.Run("resumed", func(t *testing.T) {
+		f := newMemoryPauseFixture(t)
+		f.saveErr = saveErr
+		v := f.create()
+		if _, err := f.pause(v); !errors.Is(err, saveErr) || errors.Is(err, vmruntime.ErrStateUncertain) {
+			t.Fatalf("pause = %v, want the certain save error", err)
+		}
+		f.requireSteps("create vmrs", "grant vmrs", "flush", "pause", "save", "resume")
+		f.requireComplete(false)
+		if _, err := os.Stat(f.stateDir); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("the partial state remains: %v", err)
+		}
+		f.requireTracked(true)
+		requireOpenSignal(t, v.Exited(), "VM exited")
+		if pausedFlag(v.(*vm)) {
+			t.Fatal("the VM is recorded as paused")
+		}
+		// The VM is intact, so the next pause succeeds.
+		f.saveErr = nil
+		if _, err := f.pause(v); err != nil {
+			t.Fatalf("second pause = %v", err)
+		}
+		f.requireComplete(true)
+	})
+	t.Run("resume fails", func(t *testing.T) {
+		f := newMemoryPauseFixture(t)
+		f.saveErr = saveErr
+		v := f.create()
+		resumeErr := errors.New("resume rejected")
+		f.sys.resumeFn = func(time.Time) error { return resumeErr }
+		_, err := f.pause(v)
+		if !errors.Is(err, saveErr) || !errors.Is(err, resumeErr) || !errors.Is(err, vmruntime.ErrStateUncertain) {
+			t.Fatalf("pause = %v, want the save error, the resume error and ErrStateUncertain", err)
+		}
+		f.requireComplete(false)
+		f.requireTracked(true)
+		// The next command reads the live state and goes on from it.
+		f.saveErr = nil
+		liveState(v.(*vm), hcsStatePaused, nil)
+		f.steps = nil
+		if _, err := f.pause(v); err != nil {
+			t.Fatalf("second pause = %v", err)
+		}
+		f.requireSteps("create vmrs", "grant vmrs", "save", "terminate")
+		f.requireComplete(true)
+	})
+}
+
+func TestPauseToMemoryStateFailureBeforeTheSave(t *testing.T) {
+	fail := errors.New("failed")
+	for _, tc := range []struct {
+		name  string
+		setup func(f *memoryPauseFixture, cancel func())
+		want  error
+		steps []string
+	}{
+		{"state file", func(f *memoryPauseFixture, _ func()) {
+			f.pauseOps.createStateFile = func(string) error { return fail }
+		}, fail, nil},
+		{"grant", func(f *memoryPauseFixture, _ func()) {
+			f.pauseOps.grantVM = func(string, string) error { return fail }
+		}, fail, []string{"create vmrs"}},
+		{"vCPU pause", func(f *memoryPauseFixture, _ func()) {
+			f.sys.pauseFn = func(time.Time) error { return fail }
+		}, fail, []string{"create vmrs", "grant vmrs", "flush"}},
+		{"canceled during the vCPU pause", func(f *memoryPauseFixture, cancel func()) {
+			f.sys.pauseFn = func(time.Time) error { cancel(); return nil }
+		}, context.Canceled, []string{"create vmrs", "grant vmrs", "flush", "resume"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newMemoryPauseFixture(t)
+			v := f.create()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			tc.setup(f, cancel)
+			if _, err := f.r.pauseToMemoryState(ctx, v, f.stateDir, f.pauseOps); !errors.Is(err, tc.want) {
+				t.Fatalf("pause = %v, want %v", err, tc.want)
+			}
+			f.requireSteps(tc.steps...)
+			f.requireComplete(false)
+			f.requireTracked(true)
+			requireOpenSignal(t, v.Exited(), "VM exited")
+		})
+	}
+}
+
+// A saved state is complete only after the VM stopped, and a later pause
+// command finishes a pause whose stop was not confirmed.
+func TestPauseToMemoryStateUnconfirmedStop(t *testing.T) {
+	shortStopTimeout(t)
+	f := newMemoryPauseFixture(t)
+	v := f.create()
+	f.sys.terminateFn = func() error { return nil }
+	_, err := f.pause(v)
+	if !errors.Is(err, errStopUnconfirmed) || !errors.Is(err, vmruntime.ErrStateUncertain) {
+		t.Fatalf("pause = %v, want errStopUnconfirmed and ErrStateUncertain", err)
+	}
+	f.requireComplete(false)
+	f.requireTracked(true)
+	f.steps = nil
+	// The system is gone when the retry opens it by its ID.
+	info, err := f.pause(v)
+	if err != nil || info.SizeBytes != 6 {
+		t.Fatalf("second pause = %+v, %v", info, err)
+	}
+	f.requireSteps()
+	f.requireComplete(true)
+	f.requireTracked(false)
+}
+
+func TestPauseToMemoryStateNeedsTheOption(t *testing.T) {
+	f := newMemoryPauseFixture(t)
+	v := f.create()
+	if _, err := f.r.PauseToMemoryState(t.Context(), v, f.stateDir); !errors.Is(err, vmruntime.ErrUnsupported) {
+		t.Fatalf("pause = %v, want ErrUnsupported", err)
+	}
+	f.requireSteps()
+}
+
+func TestRestoreFromMemoryState(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		state string
+		extra []string
+	}{
+		{"starts running", hcsStateRunning, nil},
+		{"starts paused", hcsStatePaused, []string{"resume"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newMemoryPauseFixture(t)
+			f.paused()
+			s, _, err := readSavedState(f.stateDir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.ops.propertiesFn = func(*system) (systemProperties, error) {
+				return systemProperties{RuntimeID: "00000000-0000-0000-0000-000000000002", State: tc.state}, nil
+			}
+			f.ops.startFn = func(_ *system, timeout time.Duration) error {
+				f.step("start")
+				if timeout <= hcsOperationTimeout {
+					t.Errorf("start timeout = %v, want more than %v", timeout, hcsOperationTimeout)
+				}
+				// A crash from here on must not leave a complete state: the
+				// guest changes the disk.
+				f.requireComplete(false)
+				return nil
+			}
+			v, err := f.r.restoreFromMemoryState(t.Context(), f.spec, f.stateDir, f.ops)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := append([]string{"grant vhd", "grant vmrs", "create", "start"}, tc.extra...)
+			f.requireSteps(append(want, "guest", "clock")...)
+			rs := f.docs[0].VirtualMachine.RestoreState
+			if len(f.docs) != 1 || rs == nil || rs.SaveStateFilePath != filepath.Join(f.stateDir, s.StateFile) {
+				t.Fatalf("documents = %+v", f.docs)
+			}
+			if _, err := os.Stat(f.stateDir); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("the saved state remains: %v", err)
+			}
+			if got := v.RestorePath(); got != ownsandv1.SandboxRestorePath_SANDBOX_RESTORE_PATH_MEMORY_STATE {
+				t.Fatalf("RestorePath = %v", got)
+			}
+			f.requireTracked(true)
+			f.requireDisk()
+			// The restored VM can pause again.
+			if _, err := f.pause(v); err != nil {
+				t.Fatalf("pause of the restored VM = %v", err)
+			}
+			f.requireComplete(true)
+		})
+	}
+}
+
+func TestRestoreFromMemoryStateFailure(t *testing.T) {
+	fail := errors.New("failed")
+	for _, tc := range []struct {
+		name  string
+		setup func(f *memoryPauseFixture)
+		want  error
+		steps []string
+		// complete reports that the guest never ran, so the state still fits
+		// the disk.
+		complete bool
+	}{
+		{"grant", func(f *memoryPauseFixture) {
+			f.ops.grantVM = func(string, string) error { return fail }
+		}, fail, nil, true},
+		{"create", func(f *memoryPauseFixture) {
+			f.ops.createSystem = func(string, any) (*system, error) { return nil, fail }
+		}, fail, []string{"grant vhd", "grant vmrs"}, true},
+		{"start", func(f *memoryPauseFixture) {
+			f.ops.startFn = func(*system, time.Duration) error { return fail }
+		}, fail, []string{"grant vhd", "grant vmrs", "create", "terminate"}, false},
+		{"guest helper", func(f *memoryPauseFixture) {
+			f.r.waitGuestFn = func(context.Context, *vm, time.Duration) error { return fail }
+		}, fail, []string{"grant vhd", "grant vmrs", "create", "start", "terminate"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newMemoryPauseFixture(t)
+			f.paused()
+			tc.setup(f)
+			v, err := f.r.restoreFromMemoryState(t.Context(), f.spec, f.stateDir, f.ops)
+			if v != nil || !errors.Is(err, tc.want) {
+				t.Fatalf("restore = %v, %v, want %v", v, err, tc.want)
+			}
+			f.requireSteps(tc.steps...)
+			// Every created system restores the state: none boots the disk.
+			for _, doc := range f.docs {
+				if doc.VirtualMachine.RestoreState == nil {
+					t.Error("the failed restore booted the disk")
+				}
+			}
+			f.requireComplete(tc.complete)
+			f.requireTracked(false)
+			f.requireDisk()
+		})
+	}
+}
+
+func TestRestoreFromMemoryStateRejectsWithoutAVM(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T, f *memoryPauseFixture)
+		want  string
+	}{
+		{"partial state", func(t *testing.T, f *memoryPauseFixture) {
+			if err := invalidateSavedState(f.stateDir); err != nil {
+				t.Fatal(err)
+			}
+		}, errIncompleteSavedState.Error()},
+		{"other resources", func(_ *testing.T, f *memoryPauseFixture) { f.spec.Resources.VcpuCount++ }, "vCPUs"},
+		{"missing disk", func(t *testing.T, f *memoryPauseFixture) {
+			if err := os.Remove(filepath.Join(f.dir, diskFile)); err != nil {
+				t.Fatal(err)
+			}
+		}, "disk of the paused sandbox"},
+		{"leftover system of unknown state", func(t *testing.T, _ *memoryPauseFixture) {
+			failOpenSystem(t, &hcsError{op: "HcsOpenComputeSystem", hr: 0x80070005})
+		}, "HcsOpenComputeSystem"},
+		{"live VM", func(_ *testing.T, f *memoryPauseFixture) { f.create() }, "still has a VM"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newMemoryPauseFixture(t)
+			f.paused()
+			tc.setup(t, f)
+			if v, err := f.r.restoreFromMemoryState(t.Context(), f.spec, f.stateDir, f.ops); v != nil || err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("restore = %v, %v, want %q", v, err, tc.want)
+			}
+			f.requireSteps()
+		})
+	}
+}
+
+func TestSnapshotFromSavedState(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		guest ownsandv1.GuestOs
+		files map[string]string
+	}{
+		{"Linux", ownsandv1.GuestOs_GUEST_OS_LINUX, map[string]string{"disk.vhd": "disk"}},
+		{"Windows", ownsandv1.GuestOs_GUEST_OS_WINDOWS, map[string]string{"disk.vhdx": "disk", "image.json": "{}"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newMemoryPauseFixture(t)
+			f.spec.GuestOS = tc.guest
+			for name, content := range tc.files {
+				writeTestFile(t, filepath.Join(f.dir, name), content)
+			}
+			f.paused()
+			dst := filepath.Join(t.TempDir(), "snapshot")
+			info, err := f.r.SnapshotFromSavedState(t.Context(), f.spec, f.stateDir, dst)
+			if err != nil || info.HasMemoryState || info.SizeBytes != int64(len("disk")) {
+				t.Fatalf("snapshot = %+v, %v", info, err)
+			}
+			for name, content := range tc.files {
+				if b, err := os.ReadFile(filepath.Join(dst, name)); err != nil || string(b) != content {
+					t.Errorf("%s = %q, %v, want %q", name, b, err, content)
+				}
+			}
+			// No VM ran, and the sandbox can still resume.
+			f.requireSteps()
+			f.requireTracked(false)
+			f.requireComplete(true)
+		})
+	}
+	t.Run("partial state", func(t *testing.T) {
+		f := newMemoryPauseFixture(t)
+		dst := filepath.Join(t.TempDir(), "snapshot")
+		if _, err := f.r.SnapshotFromSavedState(t.Context(), f.spec, f.stateDir, dst); !errors.Is(err, errIncompleteSavedState) {
+			t.Fatalf("snapshot = %v, want errIncompleteSavedState", err)
+		}
+		if _, err := os.Stat(dst); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("the snapshot directory exists: %v", err)
+		}
+	})
+}
+
+func TestCapabilitiesReportMemoryStatePause(t *testing.T) {
+	loadErr := errors.New("no HcsSaveComputeSystem")
+	for _, tc := range []struct {
+		name     string
+		enabled  bool
+		elevated bool
+		loadErr  error
+		present  bool
+		passed   bool
+	}{
+		{name: "not enabled", elevated: true},
+		{name: "enabled", enabled: true, elevated: true, present: true, passed: true},
+		{name: "HCS not usable", enabled: true, present: true},
+		{name: "no save function", enabled: true, elevated: true, loadErr: loadErr, present: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stubInventory(t, nil, nil, nil)
+			origElevated, origLoad := processElevated, hcsLoadMemoryStateFunc
+			processElevated = func() bool { return tc.elevated }
+			hcsLoadMemoryStateFunc = func() error { return tc.loadErr }
+			t.Cleanup(func() { processElevated, hcsLoadMemoryStateFunc = origElevated, origLoad })
+			r := &Runtime{opts: Options{MemoryStatePause: tc.enabled}}
+			c := capabilityCheck(r.Capabilities(t.Context()), "memory-state-pause")
+			if (c != nil) != tc.present || c.GetPassed() != tc.passed {
+				t.Fatalf("check = %v, want present %v and passed %v", c, tc.present, tc.passed)
+			}
+		})
+	}
+}
+
+// TestHCSRunTimeout checks the wait limit and the classification of the result
+// of a save and a start.
+func TestHCSRunTimeout(t *testing.T) {
+	const limit = 7 * time.Minute
+	for _, tc := range []struct {
+		name          string
+		callHR        uintptr
+		waitHR        uint32
+		wantWaits     int
+		wantErr       bool
+		wantUncertain bool
+	}{
+		{"finished", 0, 0, 1, false, false},
+		{"rejected", 0x80370105, 0, 0, true, false},
+		{"failed", 0, 0x80370105, 1, true, false},
+		{"timed out", 0, hrOperationTimeout, 1, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var waits, closes int
+			orig := nativeOperations
+			nativeOperations = hcsNative{
+				create: func() (uintptr, error) { return 1, nil },
+				close:  func(uintptr) { closes++ },
+				wait: func(_ uintptr, timeout time.Duration) opWaitResult {
+					waits++
+					if timeout != limit {
+						t.Errorf("wait limit = %v, want %v", timeout, limit)
+					}
+					return opWaitResult{hr: tc.waitHR}
+				},
+			}
+			t.Cleanup(func() { nativeOperations = orig })
+			err := hcsRunTimeout("op", limit, func(uintptr) uintptr { return tc.callHR })
+			if (err != nil) != tc.wantErr || isOperationTimeout(err) != tc.wantUncertain {
+				t.Fatalf("hcsRunTimeout = %v", err)
+			}
+			if waits != tc.wantWaits || closes != 1 {
+				t.Fatalf("waits = %d, closes = %d", waits, closes)
+			}
+		})
+	}
+}
+
+// TestCreateRuntimeStateFile calls the real HCS function, which needs no
+// elevated process. The created file is not a complete state on its own.
+func TestCreateRuntimeStateFile(t *testing.T) {
+	if err := hcsLoadMemoryState(); err != nil {
+		t.Skipf("no HCS memory state functions: %v", err)
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "memory-1.vmrs")
+	if err := createRuntimeStateFile(path); err != nil {
+		t.Fatal(err)
+	}
+	if st, err := os.Stat(path); err != nil || st.Size() == 0 {
+		t.Fatalf("state file = %v, %v", st, err)
+	}
+	if _, _, err := readSavedState(dir); !errors.Is(err, errIncompleteSavedState) {
+		t.Fatalf("readSavedState = %v, want errIncompleteSavedState", err)
+	}
+}
