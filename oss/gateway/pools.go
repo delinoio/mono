@@ -150,16 +150,38 @@ func (r route) placeholder() routing.Candidate {
 	return routing.Candidate{Provider: "/" + r.Pool, Model: r.Model, Priority: r.Priority, Context: r.Context}
 }
 
-// foreignPool finds a pool that a document adds or changes for another person.
-// Removing one is not a change of its accounts, so an administrator can do it.
+// foreignPool finds a pool that a document adds, changes or replaces for another
+// person. Removing one is not a change of its accounts, so an administrator can
+// do it.
 func foreignPool(current, next settings, person string) error {
 	for _, name := range slices.Sorted(maps.Keys(next.Pools)) {
 		p := next.Pools[name]
-		if p.Owner != person && !reflect.DeepEqual(p, current.Pools[name]) {
+		previous, exists := current.Pools[name]
+		if (p.Owner != person || exists && previous.Owner != person) && !reflect.DeepEqual(p, previous) {
 			return invalid(schema.Path("Pools", name), "Only the owner of a pool can create or change it.", "Copy the current pool from config.get, or remove it.")
 		}
 	}
 	return nil
+}
+
+// keepForeignPools gives the pools of other people their current state, because
+// nobody can correct an archive. A pool that its owner or an administrator
+// removed after the capture does not return, and its routes go with it.
+func keepForeignPools(current settings, next *settings, person string) {
+	for name, p := range next.Pools {
+		if _, exists := current.Pools[name]; p.Owner != person && !exists {
+			delete(next.Pools, name)
+			removeRoutes(next, func(r route) bool { return r.Pool == name })
+		}
+	}
+	for name, p := range current.Pools {
+		if archived, exists := next.Pools[name]; p.Owner != person || exists && archived.Owner != person {
+			if next.Pools == nil {
+				next.Pools = map[string]pool{}
+			}
+			next.Pools[name] = p
+		}
+	}
 }
 
 func removePoolMember(cfg *settings, key string) {

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -394,8 +395,13 @@ func TestPoolOwnershipOnEveryConfigurationPath(t *testing.T) {
 	if err := apply(p.bob, edit(func(v *pool) { v.Members = v.Members[:1] })); located(err).Field != "/YAML/Pools/mine" {
 		t.Error("an administrator changed a pool", err, located(err))
 	}
-	if err := apply(p.bob, edit(func(v *pool) { v.Owner, v.Members = p.bob, members("a") })); located(err).Field != "/YAML/Pools/mine/Members/0/Key" {
+	if err := apply(p.bob, func(cfg *settings) {
+		cfg.Pools["his"] = pool{Name: "his", Owner: p.bob, Members: members("a")}
+	}); located(err).Field != "/YAML/Pools/his/Members/0/Key" {
 		t.Error("an administrator took an account", err, located(err))
+	}
+	if err := apply(p.bob, edit(func(v *pool) { v.Owner, v.Members = p.bob, nil })); located(err).Field != "/YAML/Pools/mine" {
+		t.Error("an administrator replaced a pool", err, located(err))
 	}
 	if err := apply(p.alice, edit(func(v *pool) { v.Members = append(v.Members, poolMember{Key: "b"}) })); located(err).Field != "/YAML/Pools/mine/Members/2/Key" {
 		t.Error("a document added a strange account", err, located(err))
@@ -421,6 +427,38 @@ func TestPoolOwnershipOnEveryConfigurationPath(t *testing.T) {
 		t.Fatalf("restore kept a revoked account: %+v", cfg)
 	}
 
+	// An administrator restores the settings, but not the pool of another person.
+	p.must(p.alice, "pool.set", pool{Name: "gone", Members: members("a")})
+	a := p.s.space(p.ws).Config.Aliases["coding"]
+	p.alias(append(slices.Clone(a.Routes), route{Pool: "gone", Model: "m"})...)
+	p.must(p.bob, "pool.set", pool{Name: "reused", Members: members("b")})
+	in["Archive"] = p.must(p.alice, "backup.create", map[string]string{"Password": password}).(map[string][]byte)["Archive"]
+	p.must(p.alice, "pool.set", pool{Name: "mine", Strategy: balanced, Members: []poolMember{{Key: "a", Tier: 3}}})
+	p.alias(route{Pool: "mine", Model: "m", Priority: 7})
+	p.must(p.alice, "pool.delete", nameInput{"gone"})
+	p.must(p.bob, "pool.delete", nameInput{"reused"})
+	p.must(p.alice, "pool.set", pool{Name: "reused", Members: members("a")})
+	p.must(p.alice, "pool.set", pool{Name: "later", Members: members("a")})
+	current := p.s.space(p.ws).Config.Pools
+	delete(in, "Confirmation")
+	in["Confirmation"] = p.must(p.bob, "backup.restore", in).(config.Preview).Confirmation
+	p.must(p.bob, "backup.restore", in)
+	cfg = p.s.space(p.ws).Config
+	if !reflect.DeepEqual(cfg.Pools, current) || len(cfg.Aliases["coding"].Routes) != 1 || cfg.Aliases["coding"].Routes[0].Priority != 0 {
+		t.Fatalf("restore changed the pool of another person: %+v", cfg)
+	}
+	// The owner can restore the previous state.
+	delete(in, "Confirmation")
+	in["Confirmation"] = p.must(p.alice, "backup.restore", in).(config.Preview).Confirmation
+	p.must(p.alice, "backup.restore", in)
+	cfg = p.s.space(p.ws).Config
+	if len(cfg.Pools) != 3 || cfg.Pools["reused"].Owner != p.alice || cfg.Pools["mine"].Members[0].Tier != 0 || len(cfg.Pools["gone"].Members) != 1 || len(cfg.Aliases["coding"].Routes) != 2 {
+		t.Fatalf("%+v", cfg)
+	}
+	p.alias(cfg.Aliases["coding"].Routes[0])
+	p.must(p.alice, "pool.delete", nameInput{"gone"})
+	p.must(p.alice, "pool.delete", nameInput{"reused"})
+
 	// Another workspace has neither the accounts nor, for bob, access to it.
 	other := p.must(p.alice, "workspace.create", map[string]string{"Team": p.team, "Name": "Other"}).(identity.Workspace).ID
 	home := p.ws
@@ -428,7 +466,7 @@ func TestPoolOwnershipOnEveryConfigurationPath(t *testing.T) {
 	p.must(p.alice, "pool.list", struct{}{})
 	bobs := pool{Name: "his", Owner: p.bob, Members: members("b")}
 	p.s.space(home).Config.Pools["his"] = bobs
-	a := p.s.space(home).Config.Aliases["coding"]
+	a = p.s.space(home).Config.Aliases["coding"]
 	a.Routes = append(a.Routes, route{Pool: "his", Model: "m"})
 	p.s.space(home).Config.Aliases["coding"] = a
 	in["Archive"] = p.must(p.alice, "backup.create", map[string]string{"Password": password}).(map[string][]byte)["Archive"]

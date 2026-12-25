@@ -258,7 +258,7 @@ To replace the key of an account, call `account.connect` again with the same `Na
 
 An alias can contain the pools of several people. Each person reaches only their own pool, and the routes without a pool serve the others.
 
-`credential.revoke` removes the account from its pools. A pool without accounts stays, and its routes serve no requests. Only the owner can create or change a pool, also with `config.apply` and `config.rollback`. An administrator can remove a pool.
+`credential.revoke` removes the account from its pools. A pool without accounts stays, and its routes serve no requests. Only the owner can create or change a pool, also with `config.apply` and `config.rollback`. An administrator can remove a pool. `backup.restore` keeps the pools of other people as they are now. A pool that they removed after the backup does not return, and its routes stay removed.
 
 #### Denials
 
