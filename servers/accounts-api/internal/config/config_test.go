@@ -5,6 +5,7 @@ package config
 import (
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -188,6 +189,33 @@ var unicodeWhiteSpace = map[string]string{
 	"U+202F": " ",
 	"U+205F": " ",
 	"U+3000": "　",
+}
+
+// requireErrorOmitsValue fails when err formats value into its message. It
+// checks the raw value, the value without ASCII padding, and the quoted
+// forms that strconv.Quote and the %q verb produce, with and without the
+// surrounding quotes (for example "\u00a0" and \u00a0). Marker substring
+// checks cannot see a value that is only white space, because the value
+// has no visible marker and %q renders it as an escape sequence.
+func requireErrorOmitsValue(t *testing.T, err error, value string) {
+	t.Helper()
+	quoted := strconv.Quote(value)
+	forbidden := map[string]string{
+		"raw value":                   value,
+		"value without ASCII pad":     strings.Trim(value, " \t\r\n\v\f"),
+		"strconv.Quote form":          quoted,
+		"%q form":                     fmt.Sprintf("%q", value),
+		"strconv.Quote form unquoted": strings.Trim(quoted, `"`),
+	}
+	for form, needle := range forbidden {
+		// An empty needle matches every message, so it proves nothing.
+		if needle == "" {
+			continue
+		}
+		if strings.Contains(err.Error(), needle) {
+			t.Errorf("error = %q, must not contain the %s %q", err, form, needle)
+		}
+	}
 }
 
 func TestLoadRejectsUnicodeWhiteSpaceAddr(t *testing.T) {
@@ -846,6 +874,7 @@ func TestLoadLogtoAudience(t *testing.T) {
 			if strings.Contains(err.Error(), "example.test") {
 				t.Errorf("error = %q, must not contain the value", err)
 			}
+			requireErrorOmitsValue(t, err, value)
 		})
 	}
 }
@@ -900,6 +929,7 @@ func TestLoadLogtoM2MClientID(t *testing.T) {
 			if strings.Contains(err.Error(), "m2m") {
 				t.Errorf("error = %q, must not contain the value", err)
 			}
+			requireErrorOmitsValue(t, err, value)
 		})
 	}
 }
