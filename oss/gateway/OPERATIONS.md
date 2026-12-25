@@ -172,6 +172,24 @@ Files and video bytes stay with the provider. Keep the authorized workspace, key
 
 Use `X-Delino-Gateway-Session` for provider affinity, `X-Delino-Gateway-Task` for selection rules, `X-Delino-Gateway-Run` for a run and `X-Delino-Gateway-Priority` for a granted class. Only trusted callers may send `X-Delino-Gateway-Customer`. Use `X-Delino-Gateway-Tags` for a JSON object of string cost labels. Keep personal and secret data out of these fields.
 
+#### Session affinity
+
+A session stays on the provider account that served it last, so that the provider can reuse its prompt cache. If that account cannot serve a request, the gateway uses another permitted route and the session moves to the account that succeeds. A routing rule that selects another model keeps the account when it has a route for that model. An affinity ends after 24 hours without a successful request. Affinity never bypasses a grant, limit or cooldown.
+
+Without `X-Delino-Gateway-Session`, the gateway uses the first of these identifiers:
+
+| Client                | Identifier                                                                     |
+| --------------------- | ------------------------------------------------------------------------------ |
+| Claude Code           | `X-Claude-Code-Session-Id` header                                              |
+| OpenCode              | `X-OpenCode-Session` header                                                    |
+| Codex                 | `Session-Id` or `Session_id` header                                            |
+| Claude Code           | `session_id` in the JSON string of `metadata.user_id` in a `/v1/messages` body |
+| Codex, OpenAI clients | `prompt_cache_key` in a `/v1/responses` or `/v1/chat/completions` body         |
+
+A plain `metadata.user_id` names a person and does not select a session. The gateway ignores an identifier longer than 512 bytes and a client header with more than one value. Sessions are separate for each workspace, virtual key and alias. The gateway stores only a hash of the identifier and does not log it.
+
+The gateway does not forward these headers. OpenCode Go rejects inference requests without `x-opencode-session`. For a provider with a base URL at `opencode.ai`, the gateway therefore sends this header with a pseudonym of the session that is different for each account. It sends no header if the request has no session. No other provider receives a session header. Identifiers in the request body stay in the forwarded body.
+
 Use a unique `Idempotency-Key` for a logical request. Reusing it for a different payload causes a conflict. The default retention after completion is 24 hours across APIs. Pending or uncertain work can outlive that period. A repeated request can report status or an unavailable result if no permitted copy exists. Do not replay a disconnected stream or an ambiguous submission. Check the original Request ID before deciding whether a new request is safe.
 
 Read `X-Request-ID`, `X-Delino-Gateway-Code`, `X-Delino-Gateway-Retryable` and any `Retry-After` on native errors. Automatic fallback stops after downstream commitment, including a stream comment. A keepalive does not restart the first-output timer.

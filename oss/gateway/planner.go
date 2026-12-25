@@ -262,7 +262,7 @@ func plan(s *state, access keys.Access, q native.Request, headers http.Header, i
 	}
 	d.Request = routing.Request{
 		ID: id, Workspace: ws, Key: access.KeyID, User: access.Owner, IP: ip, Model: name, Account: account,
-		Task: headers.Get("X-Delino-Gateway-Task"), Session: headers.Get("X-Delino-Gateway-Session"), Features: requirements(q), Output: outputCap(q),
+		Task: headers.Get("X-Delino-Gateway-Task"), Session: native.Session(headers, q), Features: requirements(q), Output: outputCap(q),
 	}
 	if len(a.Rules) > 0 {
 		d.Request.Text = selectionText(q.Body)

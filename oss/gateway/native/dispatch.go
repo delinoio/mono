@@ -52,9 +52,12 @@ func (f Framing) String() string {
 
 type Target struct {
 	BaseURL, Model, Key string
-	Total, First, Idle  time.Duration
-	Mock                *Step
-	Client              *http.Client
+	// OpenCodeSession is a stable pseudonym of the conversation. Set it only
+	// for OpenCode, which documents and requires the header.
+	OpenCodeSession    string
+	Total, First, Idle time.Duration
+	Mock               *Step
+	Client             *http.Client
 	// Framed reports the actual framing of a successful response before the
 	// first call to Filter. The request stream flag does not decide it.
 	Framed func(Framing)
@@ -141,6 +144,9 @@ func upstream(ctx context.Context, q Request, r *http.Request, t Target) (*http.
 	}
 	if q.ContentType != "" {
 		req.Header.Set("Content-Type", q.ContentType)
+	}
+	if t.OpenCodeSession != "" {
+		req.Header.Set("X-Opencode-Session", t.OpenCodeSession)
 	}
 	if t.Key != "" {
 		switch {
