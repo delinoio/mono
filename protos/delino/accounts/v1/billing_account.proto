@@ -36,13 +36,16 @@ option go_package = "github.com/delinoio/mono/protos/delino/accounts/v1;accounts
 // - Times use `google.protobuf.Timestamp`.
 // - Every enum has a zero value `<ENUM>_UNSPECIFIED`. The server rejects
 //   `UNSPECIFIED` in a required enum field with `invalid_argument`.
-// - List RPCs take `page_size` (0 selects the default 50; values above 200
-//   are lowered to 200; a negative value fails with `invalid_argument`) and
-//   an opaque `page_token` from the previous response. Clients must not
-//   construct or modify a token. A token that does not decode, or whose RPC,
-//   caller or billing-account scope or position is not valid for the request,
-//   fails with `invalid_argument`. An empty `next_page_token` means that no
-//   more results exist.
+// - List RPCs, except `ListBillingStatusChanges`, take `page_size` (0 selects
+//   the default 50; values above 200 are lowered to 200; a negative value
+//   fails with `invalid_argument`) and an opaque `page_token` from the
+//   previous response. Clients must not construct or modify a token. A token
+//   that does not decode, or whose RPC, caller or billing-account scope or
+//   position is not valid for the request, fails with `invalid_argument`. An
+//   empty `next_page_token` means that no more results exist.
+//   `ListBillingStatusChanges` takes the same `page_size` but polls with
+//   `after_sequence` and `next_sequence` instead of `page_token` and
+//   `next_page_token`; see `docs/protos-delino-accounts-api-contract.md`.
 // - For a request that names a billing account, a caller that is not a member
 //   of that account gets `not_found`, also when the account exists, so that
 //   callers cannot discover other billing accounts. A member whose role does
