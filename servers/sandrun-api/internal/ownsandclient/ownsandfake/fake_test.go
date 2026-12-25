@@ -1043,16 +1043,24 @@ func TestReadFileEarlyErrorsKeepRequestedOffset(t *testing.T) {
 	scripted := errors.New("scripted file error")
 	for _, tc := range []struct {
 		name     string
-		prepare  func(fake *ownsandfake.Fake)
+		prepare  func(fake *ownsandfake.Fake, sandboxID string)
 		p        ownsand.FileReadParams
 		wantCode connect.Code // zero for the scripted non-wire error
 	}{
 		{
 			name: "scripted file error",
-			prepare: func(fake *ownsandfake.Fake) {
+			prepare: func(fake *ownsandfake.Fake, _ string) {
 				fake.Update(org, func(o *ownsandfake.Org) { o.FileError = scripted })
 			},
 			p: ownsand.FileReadParams{Path: path},
+		},
+		{
+			name: "paused sandbox",
+			prepare: func(fake *ownsandfake.Fake, sandboxID string) {
+				fake.SetSandboxState(org, sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
+			},
+			p:        ownsand.FileReadParams{Path: path},
+			wantCode: connect.CodeFailedPrecondition,
 		},
 		{
 			name:     "missing file",
@@ -1092,7 +1100,7 @@ func TestReadFileEarlyErrorsKeepRequestedOffset(t *testing.T) {
 				}
 			}
 			if tc.prepare != nil {
-				tc.prepare(fake)
+				tc.prepare(fake, sandboxID)
 			}
 			var buf bytes.Buffer
 			offset, err := client.ReadFile(ctx, sandboxID, tc.p, &buf)
@@ -1110,6 +1118,45 @@ func TestReadFileEarlyErrorsKeepRequestedOffset(t *testing.T) {
 				t.Errorf("ReadFile = (%d, %q bytes sent), want offset %d and no bytes", offset, buf.String(), startOffset)
 			}
 		})
+	}
+}
+
+// TestReadFileResumesAfterAdmissionError checks the control of the paused
+// admission case: once the sandbox runs again, the same read returns the
+// complete size and the suffix from the requested offset.
+func TestReadFileResumesAfterAdmissionError(t *testing.T) {
+	t.Parallel()
+
+	const org, key, path = "org", "key", "/work/fixture.txt"
+	const startOffset = 5
+	ctx := t.Context()
+	fake := ownsandfake.New()
+	fake.AddOrg(org, key)
+	client, err := fake.New(org, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sb, err := client.CreateSandbox(ctx, &ownsandv1.CreateSandboxRequest{IdempotencyKey: "sandbox"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sandboxID := sb.GetSandboxId()
+	fake.SetFile(org, sandboxID, path, []byte("0123456789"))
+	p := ownsand.FileReadParams{ReadID: api.NewID(), Path: path, Offset: startOffset}
+
+	fake.SetSandboxState(org, sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
+	var buf bytes.Buffer
+	if offset, err := client.ReadFile(ctx, sandboxID, p, &buf); err == nil || offset != startOffset || buf.Len() != 0 {
+		t.Fatalf("paused ReadFile = (%d, %d bytes, %v), want offset %d, no bytes and an error", offset, buf.Len(), err, startOffset)
+	}
+
+	fake.SetSandboxState(org, sandboxID, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+	size, err := client.ReadFile(ctx, sandboxID, p, &buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if size != 10 || buf.String() != "56789" {
+		t.Errorf("running ReadFile = (%d, %q), want size 10 and %q", size, buf.String(), "56789")
 	}
 }
 
