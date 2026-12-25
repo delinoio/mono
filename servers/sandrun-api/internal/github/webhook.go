@@ -442,7 +442,7 @@ func (l *Layer) jobInProgress(ctx context.Context, tx pgx.Tx, inst *Installation
 	}
 	o.requestID = req.ID
 	if work.RequestTerminal(req.State) {
-		return o.ignore("request already ended")
+		return l.jobInProgressAfterEnd(ctx, tx, inst, req, ev, o)
 	}
 	if req.State == sandrunv1.RequestState_REQUEST_STATE_RUNNING {
 		// A repeated delivery (new delivery ID) must not look up or lock the
@@ -483,6 +483,37 @@ func (l *Layer) jobInProgress(ctx context.Context, tx pgx.Tx, inst *Installation
 		o.detail = "job started after the queue deadline"
 		o.after = append(o.after, func(context.Context) { l.svc.WorkChanged(inst.OrganizationID) })
 	}
+	return nil
+}
+
+// jobInProgressAfterEnd handles an in_progress event whose request already
+// ended (for example, the expiry sweep ended it with MAX_QUEUE_WAIT before
+// the event arrived). GitHub ran the job on the named runner, so a SandRun
+// runner of the request's pool and profile that still waits for work changes
+// to BUSY, as when the event gets the request first. Without it, the runner
+// would count as idle capacity for other queued jobs while it is occupied.
+// The request keeps its terminal state; it records the runner ID when it has
+// none. The program exit and the completed event clean the runner up as for
+// any GitHub job. Any other runner or state leaves the event ignored.
+func (l *Layer) jobInProgressAfterEnd(ctx context.Context, tx pgx.Tx, inst *Installation, req *work.Request, ev *workflowJobEvent, o *outcome) error {
+	r, err := l.sandRunRunner(ctx, tx, inst, ev.WorkflowJob.RunnerName)
+	if err != nil {
+		return err
+	}
+	if r == nil || r.ProfileID != req.ProfileID {
+		return o.ignore("request already ended")
+	}
+	o.runnerID = r.ID
+	if err := l.engine.MarkBusyForEndedRequestTx(ctx, tx, inst.OrganizationID, r.ID, req.ID); err != nil {
+		if connect.CodeOf(err) == connect.CodeFailedPrecondition {
+			// The runner no longer waits for work or already serves a request.
+			return o.ignore("request already ended")
+		}
+		return err
+	}
+	runnerID := r.ID
+	o.after = append(o.after, func(context.Context) { l.engine.RunnerChanged(runnerID) })
+	o.detail = "job started after its request ended"
 	return nil
 }
 
