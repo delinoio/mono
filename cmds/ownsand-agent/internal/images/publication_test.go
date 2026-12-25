@@ -442,7 +442,7 @@ func TestProbeBaseImageReadRunsUnderSharedPublicationAccess(t *testing.T) {
 	t.Parallel()
 	dir := filepath.Join(t.TempDir(), WindowsDir)
 	writeWindowsImage(t, dir, "generation-1")
-	var exclusiveErr error
+	var exclusiveErr, sharedErr error
 	var seen Metadata
 	res := ProbeBaseImageRead(t.Context(), dir, ownsandv1.GuestOs_GUEST_OS_WINDOWS, func(m Metadata) error {
 		seen = m
@@ -453,6 +453,15 @@ func TestProbeBaseImageReadRunsUnderSharedPublicationAccess(t *testing.T) {
 			writer.releaseAndLog()
 		}
 		exclusiveErr = err
+		// A probe that holds an exclusive lock also locks out the writer, so
+		// the writer check alone cannot tell shared access from exclusive
+		// access. A second reader can enter only while the probe holds shared
+		// access.
+		reader, err := tryLock(publicationLockPath(dir), sharedLock)
+		if err == nil {
+			reader.releaseAndLog()
+		}
+		sharedErr = err
 		return nil
 	})
 	if res.State != ProbePresent || res.Err != nil || seen.Source != "generation-1" {
@@ -460,6 +469,9 @@ func TestProbeBaseImageReadRunsUnderSharedPublicationAccess(t *testing.T) {
 	}
 	if !errors.Is(exclusiveErr, ErrLocked) {
 		t.Errorf("exclusive access during the read = %v, want ErrLocked", exclusiveErr)
+	}
+	if sharedErr != nil {
+		t.Errorf("second reader's shared access during the read = %v, want nil", sharedErr)
 	}
 	// The probe released shared access when it returned.
 	writer, err := tryLock(publicationLockPath(dir), exclusiveLock)
