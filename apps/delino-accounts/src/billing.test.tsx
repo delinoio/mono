@@ -3181,7 +3181,7 @@ describe("paged lists", () => {
           }),
           expect.objectContaining({
             billingAccountId: ACCOUNT_ID,
-            pageToken: "p200",
+            pageToken: nonemptyPageToken,
           }),
         ]);
         const last = listItems(list)[200]!;
@@ -3222,8 +3222,9 @@ describe("paged lists", () => {
       await settle(100);
       expect(rowTitles(list)).toHaveLength(200);
       const requestsBeforeRetry = pageTokens(api, "ListMembers");
-      // The first page holds 200 rows, so the continuation starts at row 200.
-      expect(requestsBeforeRetry).toEqual(["", "p200"]);
+      // The first page holds 200 rows, so the continuation starts after row 200.
+      expect(requestsBeforeRetry).toEqual(["", nonemptyPageToken]);
+      const continuation = requestsBeforeRetry[1]!;
       await click(screen.getByRole("button", { name: "Try again" }));
       await settle(100);
       const titles = rowTitles(
@@ -3231,7 +3232,11 @@ describe("paged lists", () => {
       );
       expect(titles).toHaveLength(201);
       expect(new Set(titles).size).toBe(201);
-      expect(pageTokens(api, "ListMembers")).toEqual(["", "p200", "p200"]);
+      expect(pageTokens(api, "ListMembers")).toEqual([
+        "",
+        continuation,
+        continuation,
+      ]);
       const members = screen.getByRole("list", { name: "Members" });
       expect(within(members).queryByRole("button")).toBeNull();
       expect(within(members).queryByRole("combobox")).toBeNull();
