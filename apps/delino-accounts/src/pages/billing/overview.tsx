@@ -74,6 +74,16 @@ function pendingSubscriptionInterval(query: {
 export const ACTIVATION_CREDIT_POLL_MS = 2000;
 export const ACTIVATION_CREDIT_WAIT_MS = 2 * 60 * 1000;
 
+/**
+ * How often the overview reads the balance of the paying account after a
+ * manual top-up was accepted. `CreateTopUp` returns an empty response and the
+ * verified payment webhook posts the credit later, so the read at acceptance
+ * can still return the old balance. No response identifies the credit of one
+ * charge, so the interval has no fixed end: it lasts while the view stays
+ * mounted for that account.
+ */
+export const TOP_UP_CREDIT_POLL_MS = 10_000;
+
 const SUBSCRIPTION_CREDIT_CAP_USD_MICROS = usd(10n);
 
 /** The overview section: balance + subscription hero, credit grants and linked orgs. */
@@ -92,9 +102,32 @@ export function OverviewSection() {
 
 function BalanceCard() {
   const { billingAccountId, role } = useBillingAccount();
-  const balance = useQuery(CreditService.method.getBalance, {
-    billingAccountId,
-  });
+  // The account whose manual top-up was accepted. Another account never
+  // inherits the interval, and it ends when this card unmounts. React Query
+  // pauses it while the tab is in the background.
+  const [topUpAccepted, setTopUpAccepted] = useState<{ accountId: string }>();
+  // A change of account ends the interval for good: coming back to the first
+  // account does not resume it.
+  if (
+    topUpAccepted !== undefined &&
+    topUpAccepted.accountId !== billingAccountId
+  ) {
+    setTopUpAccepted(undefined);
+  }
+  // The result of a top-up that finished after a switch to another account
+  // comes from an unmounted action and starts nothing.
+  const shownAccountId = useRef(billingAccountId);
+  shownAccountId.current = billingAccountId;
+  const balance = useQuery(
+    CreditService.method.getBalance,
+    { billingAccountId },
+    {
+      refetchInterval:
+        topUpAccepted?.accountId === billingAccountId
+          ? TOP_UP_CREDIT_POLL_MS
+          : false,
+    },
+  );
   const subscription = useQuery(CreditService.method.getSubscription, {
     billingAccountId,
   });
@@ -137,6 +170,11 @@ function BalanceCard() {
         canPay={canPay}
         active={active}
         subscriptionLoaded={subscription.data !== undefined}
+        onAccepted={(accountId) => {
+          if (accountId === shownAccountId.current) {
+            setTopUpAccepted({ accountId });
+          }
+        }}
       />
     </section>
   );

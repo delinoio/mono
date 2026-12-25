@@ -106,10 +106,17 @@ export function TopUpActions({
   canPay,
   active,
   subscriptionLoaded,
+  onAccepted,
 }: {
   canPay: boolean;
   active: boolean;
   subscriptionLoaded: boolean;
+  /**
+   * Called once for each accepted charge, for a first submission and for a
+   * retry, with the billing account that paid. A rejected or unresolved
+   * attempt never calls it.
+   */
+  onAccepted?: (billingAccountId: string) => void;
 }) {
   const { t } = useI18n();
   const queryClient = useQueryClient();
@@ -178,6 +185,7 @@ export function TopUpActions({
       throw error;
     }
     finish(AttemptStatus.Accepted);
+    onAccepted?.(attempt.request.billingAccountId);
     // Invalidation reuses an in-flight first balance read, and its response
     // can predate this payment. Cancel that read for the paying account first
     // so the invalidation starts a new request. Other accounts are unaffected.
