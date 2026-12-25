@@ -379,6 +379,32 @@ a.row[aria-current] {
   padding: 24px 0;
 }
 
+.labels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.labels li {
+  padding: 2px 8px;
+  border-radius: 8px;
+  background: var(--dui-color-neutral);
+}
+
+.plain-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding-inline-start: 18px;
+}
+
+.card .list {
+  border: 1px solid var(--dui-color-border-subtle);
+}
+
 /* Forms */
 .dialog-form {
   margin-top: 16px;

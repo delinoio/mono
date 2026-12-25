@@ -79,10 +79,16 @@ export function FailureNotice({
 export function ServiceContent<T>({
   view,
   connection,
+  repeated = false,
   children,
 }: {
   view: ServiceView<T>;
   connection: Connection;
+  /**
+   * The list of the screen shows the same data. A narrow window hides the list
+   * next to an item, and only then the item shows the failure.
+   */
+  repeated?: boolean;
   children: (data: T) => ReactNode;
 }) {
   const { lang, t } = useI18n();
@@ -91,17 +97,19 @@ export function ServiceContent<T>({
   return (
     <>
       {failure ? (
-        <FailureNotice
-          failure={failure}
-          service={serviceName(connection.serviceId)}
-          onRetry={view.refresh}
-          retrying={view.fetching}
-          editHref={hrefOf("c", connection.id, "edit")}
-        >
-          {data !== undefined && fetchedAtMs !== null
-            ? t("common.dataFrom", { time: formatTime(fetchedAtMs, lang) })
-            : null}
-        </FailureNotice>
+        <div data-narrow-only={repeated ? "" : undefined}>
+          <FailureNotice
+            failure={failure}
+            service={serviceName(connection.serviceId)}
+            onRetry={view.refresh}
+            retrying={view.fetching}
+            editHref={hrefOf("c", connection.id, "edit")}
+          >
+            {data !== undefined && fetchedAtMs !== null
+              ? t("common.dataFrom", { time: formatTime(fetchedAtMs, lang) })
+              : null}
+          </FailureNotice>
+        </div>
       ) : null}
       {data === undefined ? null : children(data)}
     </>
