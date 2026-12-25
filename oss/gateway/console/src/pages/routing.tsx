@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useState, type SubmitEvent } from "react";
+import { AccountStatus } from "../accounts";
 import {
   asArray,
   asRecord,
@@ -430,12 +431,14 @@ enum KeyState {
   Active = "Active",
   Cooldown = "Cooldown",
   Error = "Error",
+  Reconnect = "Reconnect needed",
 }
 
 const keyTones: Record<KeyState, BadgeTone> = {
   [KeyState.Active]: BadgeTone.Success,
   [KeyState.Cooldown]: BadgeTone.Warning,
   [KeyState.Error]: BadgeTone.Danger,
+  [KeyState.Reconnect]: BadgeTone.Danger,
 };
 
 /** Why the gateway does not use a key now, by `Block.Reason`. */
@@ -454,8 +457,11 @@ function keyState(row: Values, now: number): KeyState {
   // The gateway records an attempt each time it resolves the secret. A key
   // without an attempt has not failed.
   const { Verified, LastAttempt } = asRecord(row.Status);
-  return !Verified && !isZeroTime(LastAttempt)
-    ? KeyState.Error
+  if (!Verified && !isZeroTime(LastAttempt)) return KeyState.Error;
+  // The same status as on Accounts, for example after the vendor's usage check
+  // rejected the key.
+  return row.AccountStatus === AccountStatus.Reconnect
+    ? KeyState.Reconnect
     : KeyState.Active;
 }
 
@@ -475,7 +481,8 @@ export function ProviderKeysPage({ permissions, data, open }: PageContext) {
   const states = rows.map((row) => keyState(row, now));
   const coolingCount = states.filter((s) => s === KeyState.Cooldown).length;
   const failedCount = states.filter((s) => s === KeyState.Error).length;
-  const activeCount = rows.length - coolingCount - failedCount;
+  const reconnectCount = states.filter((s) => s === KeyState.Reconnect).length;
+  const activeCount = rows.length - coolingCount - failedCount - reconnectCount;
 
   const query = filter.trim().toLowerCase();
   const matches = rows.filter((row) => {
@@ -529,6 +536,8 @@ export function ProviderKeysPage({ permissions, data, open }: PageContext) {
             [
               coolingCount > 0 && `${coolingCount} cooling down`,
               failedCount > 0 && `${failedCount} failed`,
+              reconnectCount > 0 &&
+                `${reconnectCount} ${reconnectCount === 1 ? "needs" : "need"} to reconnect`,
             ]
               .filter(Boolean)
               .join(" · ") || "None in cooldown"

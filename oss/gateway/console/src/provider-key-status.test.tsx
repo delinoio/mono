@@ -101,3 +101,31 @@ test("a cooldown shows its block reason until it ends", async () => {
   expect(status("ended").text).toBe("Active");
   expect(active()).toBe("Active credentials14 cooling down");
 });
+
+test("an account that needs its owner shows Reconnect needed", async () => {
+  await openKeys([
+    {
+      ...key("rejected", true, attempted),
+      AccountStatus: "reconnect_needed",
+    },
+    {
+      ...key("blocked", true, attempted),
+      AccountStatus: "reconnect_needed",
+      CooldownUntil: later,
+      Block: { Reason: "unauthorized", Until: later },
+    },
+    { ...key("unread", false, attempted), AccountStatus: "reconnect_needed" },
+    { ...key("healthy", true, attempted), AccountStatus: "active" },
+  ]);
+  expect(status("rejected")).toEqual({
+    text: "Reconnect needed",
+    tone: "badge badge-danger",
+  });
+  // A cooldown and a failed attempt say more about the cause.
+  expect(status("blocked").text).toBe("CooldownRejected by the provider");
+  expect(status("unread").text).toBe("Error");
+  expect(status("healthy").text).toBe("Active");
+  expect(active()).toBe(
+    "Active credentials11 cooling down · 1 failed · 1 needs to reconnect",
+  );
+});
