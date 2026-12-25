@@ -28,8 +28,9 @@ type Record struct {
 	BaseImage   ownsandv1.BaseImage   `json:"base_image,omitempty"`
 	SnapshotID  string                `json:"snapshot_id,omitempty"`
 	CreateTime  time.Time             `json:"create_time"`
-	MaxDeadline time.Time             `json:"max_deadline"`
-	IdleTTL     time.Duration         `json:"idle_ttl"`
+	// MaxDeadline is the zero time for a sandbox without a maximum lifetime.
+	MaxDeadline time.Time     `json:"max_deadline"`
+	IdleTTL     time.Duration `json:"idle_ttl"`
 	// IdleDeadline is not enforced while the sandbox is paused.
 	IdleDeadline time.Time `json:"idle_deadline"`
 	// InitialIdleDeadline is the control plane's reservation-based idle
@@ -80,6 +81,12 @@ func (r *Record) Entry(epoch string) *ownsandv1.SandboxStateEntry {
 	return e
 }
 
+// deadlinePassed reports whether now is at or after deadline. The zero time
+// means that no deadline exists, so it never passes.
+func deadlinePassed(deadline, now time.Time) bool {
+	return !deadline.IsZero() && !now.Before(deadline)
+}
+
 // ttlReason returns the end reason of the earlier passed deadline at now,
 // or UNSPECIFIED when no deadline passed. MAX_TTL_EXPIRED wins when both
 // deadlines are equal. The idle deadline is suspended while the sandbox is
@@ -99,8 +106,8 @@ func (r *Record) ttlReason(now time.Time) ownsandv1.SandboxEndReason {
 			idleSuspended = r.PausedAtEnd
 		}
 	}
-	maxPassed := !r.MaxDeadline.IsZero() && !now.Before(r.MaxDeadline)
-	idlePassed := !idleSuspended && !r.IdleDeadline.IsZero() && !now.Before(r.IdleDeadline)
+	maxPassed := deadlinePassed(r.MaxDeadline, now)
+	idlePassed := !idleSuspended && deadlinePassed(r.IdleDeadline, now)
 	switch {
 	case maxPassed && idlePassed:
 		if r.IdleDeadline.Before(r.MaxDeadline) {
@@ -129,8 +136,16 @@ func (r *Record) ttlReason(now time.Time) ownsandv1.SandboxEndReason {
 //
 // The deadlines decide when a TTL retry is due. Tick can also retry a failed
 // caller delete before a deadline if the retained VM has signaled its exit.
+//
+// A sandbox without a maximum lifetime that never ran has no deadline at all.
+// A failed end of such a sandbox gets due again when its idle TTL has passed
+// since its creation, so that its VM and its capacity are not kept until a
+// caller deletes it.
 func (r *Record) endReasonAt(now time.Time) ownsandv1.SandboxEndReason {
 	reason := r.ttlReason(now)
+	if r.MaxDeadline.IsZero() && r.IdleDeadline.IsZero() && r.IdleTTL > 0 && deadlinePassed(r.CreateTime.Add(r.IdleTTL), now) {
+		return r.keptEndReason()
+	}
 	if reason != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED {
 		if kept := r.keptEndReason(); kept != ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED {
 			return kept

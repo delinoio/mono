@@ -16,9 +16,21 @@ Operators, authorized workspaces and SDK clients.
 
 Enforce workspace and logical key membership before admission. A request reserves all applicable windows before dispatch. Hold concurrency through stream completion. Recheck grants at dispatch and on every fallback. Treat ambiguous attempts as unresolved and never replay after commitment. Keep original paths and native envelopes for OpenAI, Anthropic, Gemini, media and specialist APIs. Use an outbound Connect connection for Hybrid. Reject expired policy and report only status and aggregate usage.
 
+Fall back in the same request after a definite provider refusal or outage: 401, 402, 403, 429, 5xx or a failed connection. Never retry 400, 404, 422 or another 4xx, an uncertain outcome or a committed response. After 401, 402, 403 or a 429 with verified evidence of exhaustion or of a model outside the plan, never send the request to the same credential again. Settle and record each attempt. Keep resource and account bindings, grants, reservations and Mock isolation on every fallback.
+
+Only verified credential failures affect the shared state of a credential. Block it as `unauthorized` after 401, as `throttled` after 429, and as `exhausted` after 402 or after a 403 or 429 with a documented error type or code for missing balance, quota, subscription or entitlement. Any other 403 denies one request and changes no shared state. Read at most 64 KiB and 2 seconds of an error body, match only documented structured fields and never log, store or return the body.
+
+Prefer the recovery time of the provider, bounded to 24 hours. Without it, back off exponentially from `KeyCooldown` on consecutive refusals: `throttled` up to 1 hour and `exhausted` from 10 times `KeyCooldown` up to 6 hours. Count attempts that started before a block as one refusal. Such an attempt cannot end the block when it succeeds. A later success or a new secret ends it. Admit one trial after an `exhausted` block. A quota counter without a usable reset expires one minute after its first observation.
+
+If every permitted route fails, answer with the most useful failure and the soonest `Retry-After` in the sanitized native envelope. If time alone excludes the permitted routes before the first attempt, answer 429 `rate_limit` with `Retry-After`.
+
 A native `POST` to `/v1/chat/completions`, `/v1/responses`, `/v1/embeddings`, `/v1/messages` or `/v1/audio/speech` can omit `model`. It then routes through the workspace `DefaultAlias` with the same permission, grant, limit, pricing, fallback and shadow rules as a call that names that alias, and the upstream body carries the routed model. When the workspace has no default alias, reject the call as `invalid_request` before any provider call. An empty or null `model` is invalid.
 
 The URL alias is the only model selector of a native Gemini request. A body may repeat it as `models/{alias}` only in an `embedContent` request, in a `batchEmbedContents` item and in the `generateContentRequest` of `countTokens`, where it is required. Reject any other value before a provider call, and rewrite the value to the resolved provider model with the path. `countTokens` accepts `contents` or `generateContentRequest`, never both. Apply the same field rules, guard policies, capability requirements and input estimate to the wrapped request as to top-level fields.
+
+Derive the session of a request from `X-Delino-Gateway-Session`, otherwise from the identifiers that Claude Code, OpenCode and Codex document or publish in their source. Never treat a plain user identifier as a session. Accept at most 512 bytes, hash the value with the workspace, logical key and alias, and never log or store it. Prefer the route that served the session last, then the same account for the model that the request needs. Move the session after a successful fallback and drop it after 24 idle hours. Affinity never overrides eligibility.
+
+Do not forward client session headers. Send `x-opencode-session` only to `opencode.ai`, which requires it, as a pseudonym keyed with the installation key, workspace, logical key and account. Do not invent a session for a request without one, and never send an identifier header to a provider that does not document it.
 
 On SIGTERM or SIGINT, `serve` stops accepting connections and gives requests in flight 15 seconds to finish. A request that finishes in this window settles normally, and an open stream is delivered in full. A request that has not passed admission, including a queued request, answers 503 and releases its hold and idempotency claim. A client disconnect still cancels its request. When the window ends, the gateway cancels the remaining requests and Realtime sessions, records them as uncertain with their holds and claims retained, then closes the database. A clean shutdown exits with status 0. A shutdown that cancels unfinished work exits with a failure status.
 
@@ -78,7 +90,7 @@ Run `pnpm build`, `pnpm lint`, `pnpm typecheck` and `pnpm test` for the workspac
 
 ## Operator diagnostics
 
-Project credential quota and cooldown from the routing state under the same workspace, provider, account and quota group as dispatch. Show provider and model observations separately from key failures. Keep these diagnostics on authenticated management calls. Public status uses only the configured publication fields.
+Project credential quota, cooldown and block reason from the routing state under the same workspace, provider, account and quota group as dispatch. Show provider and model observations separately from key failures. Keep these diagnostics on authenticated management calls. Public status uses only the configured publication fields.
 
 ## Dependencies and Integrations
 

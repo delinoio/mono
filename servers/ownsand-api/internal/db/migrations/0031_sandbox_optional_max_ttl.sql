@@ -1,0 +1,22 @@
+-- SPDX-License-Identifier: FSL-1.1-ALv2
+--
+-- Sandboxes without a maximum lifetime. The owning contract is the TTL section
+-- of docs/servers-ownsand-api-foundation.md.
+--
+--   no_max_ttl   true for a sandbox that was created without max_ttl. The
+--                readers then report neither max_ttl nor max_deadline and
+--                compare no maximum deadline.
+--
+-- The previous release reads max_ttl_ms and max_deadline into types that
+-- cannot hold NULL, and one unreadable row fails a whole ListSandboxes page.
+-- Both columns therefore stay NOT NULL, and a row with no_max_ttl holds
+-- placeholders in them: max_ttl_ms of 100 years of 365 days and max_deadline
+-- of create_time plus that duration, with max_ttl_ns NULL. After a rollback,
+-- the previous release reads such a sandbox as one with a 100-year maximum
+-- lifetime and keeps its macOS machine identifier reserved. Rows that the
+-- previous release inserts get the default false and keep their max_ttl.
+-- Remove the placeholders, and make the two columns nullable instead, only in
+-- a later migration after no release that ignores no_max_ttl can run.
+
+-- +goose Up
+ALTER TABLE sandboxes ADD COLUMN no_max_ttl boolean NOT NULL DEFAULT false;

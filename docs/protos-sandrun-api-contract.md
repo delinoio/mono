@@ -28,7 +28,7 @@ This contract owns the Connect RPC schemas of [`sandrun`](project-sandrun.md) in
 - Every public RPC is unary or server-streaming. SandRun has no client-streaming or bidirectional RPC.
 - Errors use Connect error codes. Detail messages never contain credentials.
 - Stored credential fields exist only in request messages of set operations. Response messages carry `credential_set` (bool) and `credential_set_at` instead. The only exceptions are the two one-time secrets: the personal API key secret in `CreateApiKeyResponse` and the invitation secret in `CreateInvitationResponse`.
-- `DevSessionService` RPCs accept a Logto access token or a personal API key. Every other service accepts only a Logto access token. (Planned: `DevSessionService` RPCs, `OrganizationService.ListOrganizations` and `OrganizationService.GetOrganization` also accept a machine-to-machine access token with the scope `sandrun:act-for-user` and the header `Delino-Acting-User`, according to the [control plane contract](servers-sandrun-api-foundation.md#delegated-authentication).)
+- Every RPC accepts a Logto user access token. Only `DevSessionService` RPCs accept a personal API key. `DevSessionService` RPCs, `OrganizationService.ListOrganizations` and `OrganizationService.GetOrganization` also accept a machine-to-machine access token with the scope `sandrun:act-for-user` and the header `Delino-Acting-User`, according to the [control plane contract](servers-sandrun-api-foundation.md#delegated-authentication).
 - Enum value names follow the buf `STANDARD` lint rule: each value has the upper-snake-case enum name as its prefix (for example `REQUEST_STATE_QUEUED`, `OWN_SAND_LINK_STATE_ACTIVE` and `GIT_HUB_INSTALLATION_STATE_ACTIVE`). The tables below list the values without the prefix.
 - A server-streaming RPC returns a `<Rpc>Response` message that wraps its event, so that every RPC has its own response type.
 
@@ -176,7 +176,7 @@ Each `output_truncated` event gives the next stdout and stderr offsets for resum
 
 ### Audit messages
 
-- `AuditEvent`: `audit_event_id`, `action` (`AuditAction`), `actor_user_id`, `actor_api_key_id` when the actor used a personal API key, `actor_client_id` (planned) when a service called for the actor with a delegated token, `target_kind` (`AuditTargetKind`), `target_id`, `subject_user_id` (the dev session owner for dev session events, the affected member for membership events, and the Logto `sub` of the personal API key owner for `API_KEY_CREATED` and `API_KEY_REVOKED`) and `create_time`.
+- `AuditEvent`: `audit_event_id`, `action` (`AuditAction`), `actor_user_id`, `actor_api_key_id` when the actor used a personal API key, `actor_client_id` when a service called for the actor with a delegated token, `target_kind` (`AuditTargetKind`), `target_id`, `subject_user_id` (the dev session owner for dev session events, the affected member for membership events, and the Logto `sub` of the personal API key owner for `API_KEY_CREATED` and `API_KEY_REVOKED`) and `create_time`.
 - `ListAuditEvents` sorts by descending `create_time` and uses descending `audit_event_id` for events with the same timestamp. The page token resumes after its event in that order. For an authorized request, the server returns `invalid_argument` when the token's event is missing or belongs to another organization.
 - Existing UUID-based page tokens still work while their events are retained. If the previous page used the old UUID-only order, start again with an empty token to traverse the complete list in creation-time order.
 

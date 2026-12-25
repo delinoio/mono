@@ -5,7 +5,6 @@ package api_test
 import (
 	"context"
 	"fmt"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -77,7 +76,7 @@ type deleteWaitReadKey struct{}
 func (tr *deleteWaitTracer) TraceQueryStart(ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryStartData) context.Context {
 	trace := tr.active.Load()
 	principal, _ := auth.PrincipalFrom(ctx)
-	if trace == nil || !principal.IsUser() || !strings.HasSuffix(data.SQL, "FROM sandboxes s LEFT JOIN devices d ON d.device_id = s.device_id WHERE s.organization_id = $1 AND s.sandbox_id = $2") ||
+	if trace == nil || !principal.IsUser() || data.SQL != api.SandboxPointLookupForTest ||
 		data.Args[1] != trace.sandboxID {
 		return ctx
 	}

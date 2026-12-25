@@ -462,13 +462,7 @@ func TestCursorRequestLifecycle(t *testing.T) {
 	if !ok || workerID != "sandrun-"+req.GetRequestId() {
 		t.Fatalf("claim %q %v", workerID, ok)
 	}
-	var runner *sandrunv1.Runner
-	eventually(t, "runner waits for work", func() bool {
-		r := w.request(t, req.GetRequestId())
-		if r.GetRunnerId() == "" {
-			return false
-		}
-		runner = w.runner(t, r.GetRunnerId())
+	runner := w.eventuallyBoundRunner(t, "runner waits for work", req.GetRequestId(), func(runner *sandrunv1.Runner) bool {
 		return runner.GetState() == sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
 	})
 	sandboxID := runner.GetOwnsandSandboxId()
@@ -546,13 +540,7 @@ func TestCursorClaimEndsWithoutObservedStart(t *testing.T) {
 			w := newCursorWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
 			w.cursor.AddRequest("bc-unobserved", true)
 			req := w.requestBySource(t, "bc-unobserved")
-			var runner *sandrunv1.Runner
-			eventually(t, "runner waits for work", func() bool {
-				r := w.request(t, req.GetRequestId())
-				if r.GetRunnerId() == "" {
-					return false
-				}
-				runner = w.runner(t, r.GetRunnerId())
+			runner := w.eventuallyBoundRunner(t, "runner waits for work", req.GetRequestId(), func(runner *sandrunv1.Runner) bool {
 				return runner.GetState() == sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
 			})
 			if err := w.guest.exitProgram(runner.GetOwnsandSandboxId(), tc.code); err != nil {
@@ -1178,10 +1166,11 @@ func TestCursorRetiresUnrecoverableStartBeforeRetry(t *testing.T) {
 			if legacy {
 				// Restore the pre-upgrade schema and make Goose apply the actual
 				// migration to these rows while the old lease worker is stopped.
-				// Version 28 is unused here, and the last migration is 32. A migration that
+				// Version 28 is unused here, and the last migration is 33. A migration that
 				// takes a later version must also be reversed below, with its schema
 				// change, before it merges.
 				if _, err := w.env.DB.Pool.Exec(t.Context(), `
+					ALTER TABLE audit_events DROP COLUMN actor_client_id;
 					DROP TABLE pending_agent_claims;
 					ALTER TABLE webhook_deliveries DROP COLUMN codex_failed_organization_id, DROP COLUMN codex_failed_session_id;
 					ALTER TABLE runners DROP COLUMN pending_program_exec_id, DROP COLUMN legacy_cursor_start;
@@ -1196,7 +1185,7 @@ func TestCursorRetiresUnrecoverableStartBeforeRetry(t *testing.T) {
 					ALTER TABLE organizations DROP COLUMN settings_revision;
 					ALTER TABLE agent_claims DROP COLUMN operator_message_time, DROP COLUMN operator_message_uncertain_time;
 					ALTER TABLE requests DROP COLUMN dev_workspace_path, DROP COLUMN dev_guest_os, DROP COLUMN dev_profile_name;
-					DELETE FROM goose_db_version WHERE version_id IN (17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 29, 30, 31, 32);`); err != nil {
+					DELETE FROM goose_db_version WHERE version_id IN (17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 29, 30, 31, 32, 33);`); err != nil {
 					t.Fatal(err)
 				}
 				if _, err := w.env.DB.Pool.Exec(t.Context(), `
@@ -1459,13 +1448,7 @@ func TestCursorFollowUpBeforeRelease(t *testing.T) {
 	w.cursor.AddRequest("bc-follow", true)
 	first := w.requestBySource(t, "bc-follow")
 	workerID := "sandrun-" + first.GetRequestId()
-	var runner *sandrunv1.Runner
-	eventually(t, "runner waits for work", func() bool {
-		r := w.request(t, first.GetRequestId())
-		if r.GetRunnerId() == "" {
-			return false
-		}
-		runner = w.runner(t, r.GetRunnerId())
+	runner := w.eventuallyBoundRunner(t, "runner waits for work", first.GetRequestId(), func(runner *sandrunv1.Runner) bool {
 		return runner.GetState() == sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
 	})
 	w.cursor.Connect(workerID)
@@ -2617,9 +2600,8 @@ func TestCursorOrganizationDeletionReleasesBusyRunnerClaim(t *testing.T) {
 	if !held {
 		t.Fatal("Cursor has no claim for the request")
 	}
-	eventually(t, "runner waits for work", func() bool {
-		runnerID := w.request(t, req.GetRequestId()).GetRunnerId()
-		return runnerID != "" && w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
+	w.eventuallyBoundRunner(t, "runner waits for work", req.GetRequestId(), func(runner *sandrunv1.Runner) bool {
+		return runner.GetState() == sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
 	})
 	w.cursor.Connect(workerID)
 	w.l.Agents.Poll(t.Context())

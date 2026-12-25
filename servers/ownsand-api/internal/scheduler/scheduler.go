@@ -75,6 +75,8 @@ type Request struct {
 	BaseImage ownsandv1.BaseImage
 	// Snapshot is set for a snapshot or template source.
 	Snapshot *Snapshot
+	// NoMaxTTL is set for a sandbox without a maximum lifetime.
+	NoMaxTTL bool
 	// Filters. DeviceID selects one device and no other.
 	DeviceID string
 	HostOS   ownsandv1.HostOs
@@ -255,6 +257,11 @@ func Evaluate(req Request, d Device, now time.Time) (Outcome, string) {
 		}
 		if req.NetworkMode == ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND && outboundNetworkFailed(caps) {
 			return Permanent, "the device cannot provide outbound networking"
+		}
+		// An agent that predates the capability rejects a create without
+		// max_ttl, which would leave a failed sandbox.
+		if req.NoMaxTTL && !caps.GetOptionalMaxTtlSupported() {
+			return Permanent, "the device agent does not support sandboxes without max_ttl; update the agent"
 		}
 	}
 

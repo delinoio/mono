@@ -19,7 +19,10 @@ export const MAX_LABELS = 32;
 
 export interface TtlInput {
   idleMinutes: number | null;
+  /** Not checked when `noMaxTtl` is true. */
   maxHours: number | null;
+  /** The sandbox has no maximum lifetime, so the request has no `max_ttl`. */
+  noMaxTtl?: boolean;
 }
 
 /** Returns field errors of the TTL inputs, or an empty object. */
@@ -30,11 +33,16 @@ export function ttlErrors(
   const errors: { idle?: string; max?: string } = {};
   if (input.idleMinutes === null || !(input.idleMinutes > 0)) {
     errors.idle = text.t("forms.ttl.idleRequired");
+  } else if (input.noMaxTtl) {
+    if (input.idleMinutes * 60 > MAX_TTL_SECONDS) {
+      errors.idle = text.t("forms.ttl.idleTooLong");
+    }
   } else if (input.idleMinutes === Infinity) {
     // A typed integer too large to parse reads as infinite. It is longer than
     // any maximum TTL, whether or not the maximum is valid.
     errors.idle = text.t("forms.ttl.idleLongerThanMax");
   }
+  if (input.noMaxTtl) return errors;
   if (input.maxHours === null || !(input.maxHours > 0)) {
     errors.max = text.t("forms.ttl.maxRequired");
   } else if (input.maxHours * 3600 > MAX_TTL_SECONDS) {

@@ -9452,6 +9452,102 @@ test(
   },
 );
 
+// A retry after a lost load changes the primary host name and keeps the
+// original one as an alias. The live route still lists only the original, so
+// the routed predecessor must be found through the retained host name.
+const changedPrimaryUdpArgs = [
+  ...udpArgs.slice(0, 3),
+  "relay.example.com,api.example.com",
+  ...udpArgs.slice(4),
+];
+
+test(
+  "vps deploy restores the routed predecessor after a failure when the retry changes the primary host name",
+  { skip: skipVps },
+  (t) => {
+    for (const [label, env, reason] of [
+      ["readiness", { STUB_HEALTHY: "0" }, /did not start or did not pass/],
+      [
+        "rejected switch",
+        { STUB_RELOAD: "1" },
+        /route of api was not switched/,
+      ],
+    ]) {
+      const { setup, retained, retryEnv } = lostUdpLoad(t);
+      const retry = executeVps(setup, changedPrimaryUdpArgs, {
+        ...retryEnv,
+        ...env,
+      });
+      assert.equal(retry.status, 1, label + retry.stderr);
+      assert.match(retry.stderr, reason, label);
+      assert.doesNotMatch(retry.stderr, /UDP recovery incomplete/, label);
+      assert.match(
+        retry.stderr,
+        /previous containers were started again/,
+        label,
+      );
+      // The retained host name routes to the stopped predecessor, which is
+      // the container to restore. The retained replacement stays stopped.
+      assert.ok(retry.calls.includes("docker start old1"), label);
+      assert.ok(!retry.calls.includes(`docker start ${retained}`), label);
+    }
+  },
+);
+
+test(
+  "vps deploy reports an incomplete UDP recovery when no single route serves the changed host names",
+  { skip: skipVps },
+  (t) => {
+    const route = (host, dial) => ({
+      match: [{ host: [host] }],
+      handle: [
+        {
+          handler: "subroute",
+          routes: [
+            {
+              handle: [{ handler: "reverse_proxy", upstreams: [{ dial }] }],
+            },
+          ],
+        },
+      ],
+    });
+    for (const [label, mutate] of [
+      ["unavailable route", (setup) => ({ STUB_ADMIN: "unavailable", setup })],
+      [
+        "two routes",
+        (setup) => {
+          // Another site lists the new primary and a different container.
+          const file = join(setup.dir, "active-caddy.json");
+          const live = JSON.parse(readFileSync(file, "utf8"));
+          live.apps.http.servers.srv0.routes.push(
+            route("relay.example.com", "api-other:8080"),
+          );
+          writeFileSync(file, JSON.stringify(live));
+          return {};
+        },
+      ],
+    ]) {
+      const { setup, retained, retryEnv } = lostUdpLoad(t);
+      const extra = mutate(setup);
+      delete extra.setup;
+      const retry = executeVps(setup, changedPrimaryUdpArgs, {
+        ...retryEnv,
+        STUB_HEALTHY: "0",
+        ...extra,
+      });
+      assert.equal(retry.status, 1, label + retry.stderr);
+      assert.match(
+        retry.stderr.trimEnd().split("\n").at(-1),
+        /UDP recovery incomplete.+routed container/,
+        label,
+      );
+      // The running containers still restart; the stopped one is not guessed.
+      assert.ok(retry.calls.includes(`docker start ${retained}`), label);
+      assert.ok(!retry.calls.includes("docker start old1"), label);
+    }
+  },
+);
+
 // An OwnSand run loses its load result like `lostUdpLoad`: the live route
 // still names the stopped `old1` and the retained replacement runs. Only the
 // preflight checks running containers, so the routed predecessor is checked

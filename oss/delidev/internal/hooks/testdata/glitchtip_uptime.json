@@ -1,0 +1,10 @@
+{
+  "text": "GlitchTip Uptime Alert",
+  "attachments": [
+    {
+      "title": "Homepage",
+      "title_link": "https://glitchtip.example/my-org/uptime-monitors/7",
+      "text": "The monitored site has gone down."
+    }
+  ]
+}

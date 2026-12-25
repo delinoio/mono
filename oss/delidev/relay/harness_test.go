@@ -89,10 +89,21 @@ func startOn(t testing.TB, url string, c *clock, change func(*Config)) *harness 
 		t.Fatal(err)
 	}
 	t.Cleanup(h.relay.Close)
+	ctx, stop := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() { defer close(stopped); h.relay.Run(ctx) }()
+	t.Cleanup(func() { stop(); <-stopped })
+	select {
+	case <-h.relay.bus.listening:
+	case <-time.After(arrival):
+		t.Fatal("the relay does not listen")
+	}
 	h.server = httptest.NewUnstartedServer(nil)
 	h.server.Config = NewServer(h.relay.Handler())
 	h.server.Start()
+	// The server waits for its connections, so the streams must end first.
 	t.Cleanup(h.server.Close)
+	t.Cleanup(h.relay.CloseStreams)
 	h.client = delidevv1connect.NewRelayServiceClient(h.server.Client(), h.server.URL)
 	return h
 }
@@ -203,6 +214,15 @@ func (h *harness) wantNotLogged(texts ...string) {
 		}
 		if strings.Contains(log, text) {
 			h.t.Errorf("the log contains %q", text)
+		}
+	}
+}
+
+func (h *harness) wantLogged(texts ...string) {
+	h.t.Helper()
+	for _, text := range texts {
+		if !strings.Contains(h.log.String(), text) {
+			h.t.Errorf("the log does not contain %q", text)
 		}
 	}
 }
