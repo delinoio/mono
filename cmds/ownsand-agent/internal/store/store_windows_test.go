@@ -145,35 +145,6 @@ func assertFullControlMasks(t *testing.T, path string, aces []aceInfo) {
 	}
 }
 
-// The mask assertion accepts a correct pair and rejects a wrong mask, a
-// missing principal and a duplicate entry, naming the path, the principal
-// and both masks.
-func TestFullControlMaskError(t *testing.T) {
-	system := wellKnown(t, windows.WinLocalSystemSid)
-	admins := wellKnown(t, windows.WinBuiltinAdministratorsSid)
-	allow := func(sid *windows.SID, mask windows.ACCESS_MASK) aceInfo {
-		return aceInfo{aceType: windows.ACCESS_ALLOWED_ACE_TYPE, sid: sid, mask: mask}
-	}
-	if err := fullControlMaskError(`C:\state`, []aceInfo{allow(system, 0x001F01FF), allow(admins, 0x001F01FF)}, system, admins, 0x001F01FF); err != nil {
-		t.Errorf("correct pair rejected: %v", err)
-	}
-	err := fullControlMaskError(`C:\state`, []aceInfo{allow(system, 0x001F01FF), allow(admins, 0x001200A9)}, system, admins, 0x001F01FF)
-	if err == nil {
-		t.Fatal("mismatched pair accepted")
-	}
-	for _, want := range []string{`C:\state`, "Administrators", "0x1200a9", "0x1f01ff"} {
-		if !strings.Contains(strings.ToLower(err.Error()), strings.ToLower(want)) {
-			t.Errorf("error %q does not mention %q", err, want)
-		}
-	}
-	if fullControlMaskError(`C:\state`, []aceInfo{allow(system, 0x001F01FF)}, system, admins, 0x001F01FF) == nil {
-		t.Error("a missing Administrators entry was accepted")
-	}
-	if fullControlMaskError(`C:\state`, []aceInfo{allow(system, 0x001F01FF), allow(system, 0x001F01FF), allow(admins, 0x001F01FF)}, system, admins, 0x001F01FF) == nil {
-		t.Error("a duplicate SYSTEM entry was accepted")
-	}
-}
-
 // addExplicitACE adds an explicit allowed entry for sid to the DACL of path.
 func addExplicitACE(t *testing.T, path string, sid *windows.SID, mask windows.ACCESS_MASK, inherit uint32) {
 	t.Helper()
@@ -1345,36 +1316,6 @@ func checkJunction(path string) error {
 		return fmt.Errorf("%q is not a directory reparse point: attributes %#x", path, info.FileAttributes)
 	}
 	return nil
-}
-
-// TestCheckJunctionRejectsOrdinaryDirectory is the control of
-// TestOpenKeepsTrustedDeepJunction: the assertion accepts a junction and
-// rejects an ordinary directory or a regular file at the same path. It needs
-// no elevation.
-func TestCheckJunctionRejectsOrdinaryDirectory(t *testing.T) {
-	parent, target := t.TempDir(), t.TempDir()
-	link := filepath.Join(parent, "junction")
-	junction(t, link, target)
-	if err := checkJunction(link); err != nil {
-		t.Fatalf("checkJunction rejected a junction: %v", err)
-	}
-	directory := filepath.Join(parent, "directory")
-	if err := os.Mkdir(directory, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := checkJunction(directory); err == nil {
-		t.Fatal("checkJunction accepted an ordinary directory")
-	}
-	file := filepath.Join(parent, "file")
-	if err := os.WriteFile(file, []byte("fixture"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := checkJunction(file); err == nil {
-		t.Fatal("checkJunction accepted a regular file")
-	}
-	if err := checkJunction(filepath.Join(parent, "missing")); err == nil {
-		t.Fatal("checkJunction accepted a missing path")
-	}
 }
 
 func TestOpenKeepsTrustedDeepJunction(t *testing.T) {

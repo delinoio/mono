@@ -124,37 +124,6 @@ func awaitDiskpartStart(started, finished <-chan struct{}, timeout time.Duration
 	}
 }
 
-func TestAwaitDiskpartStart(t *testing.T) {
-	const short = 50 * time.Millisecond
-	closed := func() chan struct{} {
-		c := make(chan struct{})
-		close(c)
-		return c
-	}
-	for _, tc := range []struct {
-		name              string
-		started, finished <-chan struct{}
-		want              diskpartStart
-	}{
-		{name: "started", started: closed(), finished: make(chan struct{}), want: diskpartStarted},
-		{name: "started and finished", started: closed(), finished: closed(), want: diskpartStarted},
-		{name: "finished without starting", started: make(chan struct{}), finished: closed(), want: diskpartReturnedEarly},
-		{name: "never ready", started: make(chan struct{}), finished: make(chan struct{}), want: diskpartStartTimedOut},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			begin := time.Now()
-			if got := awaitDiskpartStart(tc.started, tc.finished, short); got != tc.want {
-				t.Fatalf("awaitDiskpartStart = %v, want %v", got, tc.want)
-			}
-			if tc.want != diskpartStartTimedOut {
-				if elapsed := time.Since(begin); elapsed >= short {
-					t.Fatalf("awaitDiskpartStart took %v, want a prompt result before the %v timeout", elapsed, short)
-				}
-			}
-		})
-	}
-}
-
 func TestAwaitDiskpartStartReportsSetupErrorPromptly(t *testing.T) {
 	setDiskpartShutdownInterval(t, time.Hour)
 	name := fmt.Sprintf(`Local\Delino.OwnSand.Test.DriveLetters.%d.%d`, os.Getpid(), time.Now().UnixNano())

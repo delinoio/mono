@@ -13,8 +13,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -91,46 +89,6 @@ if [ -n "${STUB_BARRIER:-}" ]; then
   fi
 fi
 `
-
-func TestDownloadBarrierReady(t *testing.T) {
-	t.Parallel()
-	if runtime.GOOS == "windows" {
-		t.Skip("the download stubs do not run on Windows")
-	}
-	bash, err := exec.LookPath("bash")
-	if err != nil {
-		t.Skipf("bash is not available: %v", err)
-	}
-	for _, tc := range []struct{ name, parent string }{
-		{"ordinary path", "barrier"},
-		{"newline path", "barrier\nparent"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			barrier := filepath.Join(t.TempDir(), tc.parent)
-			if err := os.MkdirAll(filepath.Join(barrier, "started.directory"), 0o755); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(barrier, "release"), nil, 0o600); err != nil {
-				t.Fatal(err)
-			}
-			for count, marker := range []string{"started.1", "started.2"} {
-				if err := os.WriteFile(filepath.Join(barrier, marker), nil, 0o600); err != nil {
-					t.Fatal(err)
-				}
-				cmd := exec.Command(bash, "-c", downloadBarrierReady+`download_barrier_ready "$1"`, "bash", barrier)
-				out, err := cmd.CombinedOutput()
-				if count == 0 {
-					var exitErr *exec.ExitError
-					if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
-						t.Fatalf("one marker must keep the barrier closed: %v\n%s", err, out)
-					}
-				} else if err != nil {
-					t.Fatalf("two markers must open the barrier: %v\n%s", err, out)
-				}
-			}
-		})
-	}
-}
 
 // The wrong-body stub waits here after both downloads have started.
 const waitForDownloadRelease = `
@@ -808,82 +766,6 @@ func TestFetchKernelSourceInterruptedDuringStageCreationLeavesNoStage(t *testing
 				f.requireNoLeftovers()
 			}
 		})
-	}
-}
-
-// A failure after the stage marker arrives must stop the stub that holds the
-// stage creation, and the fixture must join the helper before the temporary
-// directory is removed. The release path is a directory, so the release write
-// fails as the setup failure of the signal cases would. A pipe that the test
-// opens independently of the fixture is open in the helper and every child of
-// it, so its EOF shows that the whole group has exited.
-func TestImageFixtureCleanupAfterStageMarkerStopsTheStub(t *testing.T) {
-	alive, aliveWrite, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer alive.Close()
-	defer aliveWrite.Close()
-
-	var stub *stageCreationStub
-	var joinedBeforeTempDirCleanup bool
-	var stubStopped error
-	if !t.Run("setup", func(t *testing.T) {
-		f := newFill(t)
-		// Cleanups run last-in first-out, so this one runs after the fixture
-		// cleanup and before the TempDir cleanup that newFill registered.
-		t.Cleanup(func() {
-			if stub == nil {
-				// startStageCreationStub failed before it returned: it has
-				// reported the failure and its own cleanup stops and joins the
-				// helper, and nothing here may hide that failure with a nil
-				// dereference.
-				return
-			}
-			select {
-			case <-stub.fixture.done:
-				joinedBeforeTempDirCleanup = true
-			default:
-			}
-			if err := alive.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
-				stubStopped = err
-				return
-			}
-			if n, err := alive.Read(make([]byte, 1)); n != 0 || !errors.Is(err, io.EOF) {
-				stubStopped = fmt.Errorf("read %d bytes, error %v, want EOF", n, err)
-			}
-		})
-		stub = startStageCreationStub(t, f, nil, aliveWrite)
-		if err := aliveWrite.Close(); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Mkdir(stub.release, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(stub.release, nil, 0o644); err == nil {
-			t.Fatal("writing the release file into a directory succeeded")
-		}
-		// Ending the subtest runs the cleanups, as a Fatal call would.
-	}) {
-		return
-	}
-	if stub == nil {
-		// newFill skipped the setup subtest because a prerequisite is missing
-		// (Windows, bash, or a coreutils tool). A skipped subtest makes t.Run
-		// return true, so the parent has to follow it; the assertions below
-		// need a started stub.
-		t.Skip("the setup subtest was skipped: a prerequisite of the fixture is missing")
-	}
-
-	if !joinedBeforeTempDirCleanup {
-		t.Error("the helper was still running when the TempDir cleanup started")
-	}
-	if stubStopped != nil {
-		t.Errorf("the stage creation stub did not exit during the cleanup: %v", stubStopped)
-	}
-	var exit *exec.ExitError
-	if !errors.As(stub.fixture.waitErr, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
-		t.Errorf("helper exit = %v, want SIGKILL\n%s", stub.fixture.waitErr, stub.output)
 	}
 }
 

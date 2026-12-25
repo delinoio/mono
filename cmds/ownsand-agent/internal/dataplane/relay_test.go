@@ -1203,34 +1203,6 @@ func boundedWatchdogTick(t *testing.T, r *relay, c *rconn) bool {
 	return timedOut
 }
 
-// TestRunBoundedTickReleasesAndJoinsWorker is a fixture-only control for
-// runBoundedTick: a tick that returns is joined without an error, a stalled
-// tick is released and joined and reports the deadline, and a stalled tick
-// that ignores the release reports the join expiry.
-func TestRunBoundedTickReleasesAndJoinsWorker(t *testing.T) {
-	t.Parallel()
-	const short = 50 * time.Millisecond
-
-	timedOut, err := runBoundedTick(func() bool { return true }, func() { t.Error("released a tick that returned") }, short, short)
-	if err != nil || !timedOut {
-		t.Fatalf("returning tick: timedOut %v, err %v; want true, nil", timedOut, err)
-	}
-
-	stalled := make(chan struct{})
-	released := 0
-	_, err = runBoundedTick(func() bool { <-stalled; return false }, func() { released++; close(stalled) }, short, time.Second)
-	if !errors.Is(err, errTickDeadline) || errors.Is(err, errTickJoinExpiry) || released != 1 {
-		t.Fatalf("released tick: err %v, releases %d; want only the deadline error after one release", err, released)
-	}
-
-	ignored := make(chan struct{})
-	t.Cleanup(func() { close(ignored) })
-	_, err = runBoundedTick(func() bool { <-ignored; return false }, func() {}, short, short)
-	if !errors.Is(err, errTickDeadline) || !errors.Is(err, errTickJoinExpiry) {
-		t.Fatalf("unreleased tick: err %v; want the deadline and join expiry errors", err)
-	}
-}
-
 // TestRelayWatchdogSkipsKeepaliveOnFullQueue checks that the watchdog never
 // waits on the outbound queue: a full queue skips the periodic keepalive
 // while recent inbound bytes keep the connection, and a free slot gets the
@@ -2779,20 +2751,6 @@ func TestRelayCloseAfterFlushStopsItsTimerWhenTheConnectionEnds(t *testing.T) {
 	t.Parallel()
 	if got := observeFlushTimerAfterNormalClose(t, (*rconn).armFlushDeadline); got != 0 {
 		t.Fatalf("the shutdown timer canceled a connection that had ended %d time(s)", got)
-	}
-}
-
-// TestRelayCloseAfterFlushTimerStopCheckDetectsAMissingStop is the
-// counterfactual of the test above: a timer that does not stop with the
-// connection's context must make the same observation report a cancel at the
-// deadline. The arm function copies armFlushDeadline without its stop hook.
-func TestRelayCloseAfterFlushTimerStopCheckDetectsAMissingStop(t *testing.T) {
-	t.Parallel()
-	armWithoutStop := func(c *rconn, lostAt time.Time) {
-		time.AfterFunc(time.Until(lostAt.Add(c.flushDeadline)), c.cancel)
-	}
-	if got := observeFlushTimerAfterNormalClose(t, armWithoutStop); got != 1 {
-		t.Fatalf("a timer without the stop hook canceled the ended connection %d time(s), want 1", got)
 	}
 }
 

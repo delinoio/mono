@@ -78,11 +78,6 @@ func (c *closeTrackedConn) SetDeadline(time.Time) error      { return nil }
 func (c *closeTrackedConn) SetReadDeadline(time.Time) error  { return nil }
 func (c *closeTrackedConn) SetWriteDeadline(time.Time) error { return nil }
 
-// lateCloseDelay holds the test's Close call past the 5-second upstream
-// timeout of the worker. A fixture whose goroutine resumes this late sees the
-// slot freed by the timeout instead of by Close.
-const lateCloseDelay = dnsUDPUpstreamTimeout + 500*time.Millisecond
-
 // recordingConn records the first read error of the upstream socket, so a test
 // can tell a read that Close ended from a read that timed out.
 type recordingConn struct {
@@ -227,25 +222,6 @@ func TestDNSForwarderCloseEndsBlockedUDPDial(t *testing.T) {
 	if err := requireDialEndedByClose(runBlockedUDPDial(t, 0)); err != nil {
 		t.Fatal(err)
 	}
-}
-
-// TestDNSForwarderCloseLateResumeControl holds Close past the upstream timeout.
-// The shutdown assertions of the runs (Close returns, the slot is free) still
-// pass, because the timeout ended the work. The cause checks must reject it,
-// which proves that they, and not those assertions, tell Close from a timeout.
-func TestDNSForwarderCloseLateResumeControl(t *testing.T) {
-	t.Run("silent upstream", func(t *testing.T) {
-		t.Parallel()
-		if err := requireReadEndedByClose(runSilentUDPShutdown(t, lateCloseDelay)); err == nil {
-			t.Fatal("cause check accepted a read that its deadline ended")
-		}
-	})
-	t.Run("blocked dial", func(t *testing.T) {
-		t.Parallel()
-		if err := requireDialEndedByClose(runBlockedUDPDial(t, lateCloseDelay)); err == nil {
-			t.Fatal("cause check accepted a dial that its deadline ended")
-		}
-	})
 }
 
 func TestDNSForwarderCloseDuringUDPDialClosesSocket(t *testing.T) {

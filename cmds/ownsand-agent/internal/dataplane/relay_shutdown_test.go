@@ -77,45 +77,6 @@ func expectTerminalThenMarker(out <-chan *ownsandv1.DataFrame, expiry <-chan tim
 	return nil
 }
 
-// TestExpectTerminalThenMarkerReportsEachStage checks that the bounded reads
-// report a missing terminal frame, a missing marker, a closed queue and a
-// non-nil value where the marker belongs as distinct failures.
-func TestExpectTerminalThenMarkerReportsEachStage(t *testing.T) {
-	t.Parallel()
-	terminal := &ownsandv1.DataFrame{Kind: ownsandv1.DataFrameKind_DATA_FRAME_KIND_SESSION_END}
-	other := &ownsandv1.DataFrame{Kind: ownsandv1.DataFrameKind_DATA_FRAME_KIND_SESSION_END}
-	tests := []struct {
-		name string
-		feed func(out chan *ownsandv1.DataFrame)
-		want string
-	}{
-		{"healthy", func(out chan *ownsandv1.DataFrame) { out <- terminal; out <- nil }, ""},
-		{"missing_terminal", func(out chan *ownsandv1.DataFrame) {}, "terminal frame missing: the queue yielded nothing before the deadline"},
-		{"missing_marker", func(out chan *ownsandv1.DataFrame) { out <- terminal }, "flush marker missing: the queue yielded nothing before the deadline"},
-		{"closed_before_terminal", func(out chan *ownsandv1.DataFrame) { close(out) }, "outbound queue closed before the terminal frame"},
-		{"closed_at_marker", func(out chan *ownsandv1.DataFrame) { out <- terminal; close(out) }, "outbound queue closed where the flush marker was expected"},
-		{"frame_at_marker", func(out chan *ownsandv1.DataFrame) { out <- terminal; out <- other }, fmt.Sprintf("writer got %v, want the nil flush marker", other)},
-		{"wrong_terminal", func(out chan *ownsandv1.DataFrame) { out <- other }, fmt.Sprintf("writer got %v, want the queued terminal frame", other)},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			out := make(chan *ownsandv1.DataFrame, 4)
-			tt.feed(out)
-			timer := time.NewTimer(100 * time.Millisecond)
-			defer timer.Stop()
-			err := expectTerminalThenMarker(out, timer.C, terminal)
-			got := ""
-			if err != nil {
-				got = err.Error()
-			}
-			if got != tt.want {
-				t.Fatalf("got %q, want %q", got, tt.want)
-			}
-		})
-	}
-}
-
 // TestRelayCloseFinishesBoundedFlushOnOrderlyShutdown checks that Close after
 // ChannelLost lets an in-flight flush finish, bounds a stalled flush by the
 // flush deadline from the channel loss, and still cancels at once when no

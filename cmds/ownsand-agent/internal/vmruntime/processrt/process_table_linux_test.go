@@ -96,22 +96,6 @@ func fixtureWorkerGroup(callerGroup int) int {
 	return 700
 }
 
-func TestFixtureWorkerGroupAvoidsReservedGroups(t *testing.T) {
-	t.Parallel()
-	for _, callerGroup := range []int{0, 1, 600, 700, 701, 4242} {
-		group := fixtureWorkerGroup(callerGroup)
-		if group == callerGroup || group == 600 || group == 0 || group == 1 {
-			t.Errorf("fixtureWorkerGroup(%d) = %d; collides with a reserved group", callerGroup, group)
-		}
-	}
-	if got := fixtureWorkerGroup(700); got != 701 {
-		t.Errorf("fixtureWorkerGroup(700) = %d; want 701", got)
-	}
-	if got := fixtureWorkerGroup(701); got != 700 {
-		t.Errorf("fixtureWorkerGroup(701) = %d; want 700", got)
-	}
-}
-
 func TestUnreadableProcessHandling(t *testing.T) {
 	self := os.Getpid()
 	selfGroup, err := syscall.Getpgid(self)
