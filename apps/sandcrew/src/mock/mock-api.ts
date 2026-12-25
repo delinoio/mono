@@ -3099,6 +3099,20 @@ export function createMockTransport(
       async getAgentOptions(req) {
         await respond();
         orgFor(req.organizationId);
+        // Like the control plane, the vendor is a required enum: reject the
+        // unspecified vendor (and a value outside the enum) instead of
+        // answering with empty lists, which stay reserved for a supported
+        // vendor that advertised nothing. The organization check comes first,
+        // so a missing organization keeps its not-found error.
+        if (
+          !Object.hasOwn(VENDOR_CREDENTIAL_KINDS, req.vendor) ||
+          VENDOR_CREDENTIAL_KINDS[req.vendor].length === 0
+        ) {
+          throw new ConnectError(
+            "vendor is unspecified or unknown",
+            Code.InvalidArgument,
+          );
+        }
         if (options.failAgentOptions?.()) {
           throw new ConnectError("agent options unavailable", Code.Unavailable);
         }

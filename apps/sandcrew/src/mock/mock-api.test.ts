@@ -3727,6 +3727,24 @@ test("getAgentOptions keeps its validation and fixture hooks", async () => {
     }),
   ).rejects.toMatchObject({ code: Code.NotFound });
 
+  // The vendor is required: the unspecified vendor (also by omission) and a
+  // value outside the enum are invalid arguments, not empty option lists.
+  for (const vendor of [AgentVendor.UNSPECIFIED, 99 as AgentVendor]) {
+    await expect(
+      client.getAgentOptions({ ...request, vendor }),
+    ).rejects.toMatchObject({ code: Code.InvalidArgument });
+  }
+  await expect(
+    client.getAgentOptions({ organizationId: MOCK_IDS.acme }),
+  ).rejects.toMatchObject({ code: Code.InvalidArgument });
+  // The organization is checked first.
+  await expect(
+    client.getAgentOptions({
+      organizationId: "0194c000-0000-7000-8000-0000000000ff",
+      vendor: AgentVendor.UNSPECIFIED,
+    }),
+  ).rejects.toMatchObject({ code: Code.NotFound });
+
   removedMode = "plan";
   const withoutPlan = await client.getAgentOptions(request);
   expect(withoutPlan.availableModes.map((mode) => mode.modeId)).toEqual([
