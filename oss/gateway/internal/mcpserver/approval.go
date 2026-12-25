@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"strings"
 	"sync"
 	"time"
 
@@ -41,9 +40,6 @@ func (p preview) text() string {
 	for _, d := range p.Details {
 		text += "\n- " + d
 	}
-	if len(text) > 4000 {
-		text = strings.ToValidUTF8(text[:4000], "") + "\n(shortened)"
-	}
 	return text
 }
 
@@ -59,7 +55,10 @@ type gated[T any] struct {
 }
 
 const (
-	approvalName    = "approval"
+	approvalName = "approval"
+	// maxQuestion bounds what a person can read in one question. Never shorten
+	// it, because the hidden part could be the one that matters.
+	maxQuestion     = 16_000
 	approvalTimeout = 10 * time.Minute
 	maxApprovals    = 256
 )
@@ -123,6 +122,9 @@ func approve[T any](ctx context.Context, s *Server, req *mcp.CallToolRequest, in
 	target, err := s.cfg.Target(ctx)
 	if err != nil {
 		return nil, out, false, err
+	}
+	if len(p.text()) > maxQuestion {
+		return nil, out, false, errors.New("this change is too large to show to the person in one question. Nothing changed. Make a smaller change, or ask the person to use the command delino-gateway rpc")
 	}
 	raw, err := json.Marshal([]any{req.Params.Name, target, input, state})
 	if err != nil {

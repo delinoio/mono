@@ -289,6 +289,25 @@ func TestApprovalByConfirmation(t *testing.T) {
 	}
 }
 
+// A person must see everything that they approve.
+func TestApprovalIsNeverShortened(t *testing.T) {
+	yes := &mcp.ElicitResult{Action: "accept", Content: object{"approve": true}}
+	for _, answer := range []*mcp.ElicitResult{yes, nil} {
+		f := start(t, Configure, answer, "", nil)
+		f.g.set("policy.set", true)
+		long := func(size int) object {
+			return object{"policy": object{"Access": object{"Models": []string{strings.Repeat("m", size), "last-model"}}}}
+		}
+		if text, failed := f.call("set_policy", long(maxQuestion)); !failed || !strings.Contains(text, "too large") || len(f.asked) != 0 || len(f.g.called("policy.set")) != 0 {
+			t.Fatal(text)
+		}
+		text, failed := f.call("set_policy", long(8000))
+		if failed || answer == nil && !strings.Contains(text, "last-model") || answer != nil && (len(f.asked) != 1 || !strings.Contains(f.asked[0], "last-model")) {
+			t.Fatal(text)
+		}
+	}
+}
+
 func describe(f *fixture, info object) {
 	info["Available"] = true
 	f.g.set("action.describe", info)
