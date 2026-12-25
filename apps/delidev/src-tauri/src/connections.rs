@@ -190,6 +190,9 @@ pub struct Connection {
     /// Whether a sign-in in the browser can register notifications. `null` for
     /// a token.
     pub notification_access: Option<bool>,
+    /// Changes when the user or a sync replaces the credential. The frontend
+    /// only compares it, and then forgets the data of the old credential.
+    pub credential_revision: Option<String>,
     pub created_at_ms: u64,
     pub updated_at_ms: u64,
 }
@@ -221,6 +224,9 @@ impl Connection {
                 Some(Credential::OAuth(grant)) => Some(grant.notifications),
                 _ => None,
             },
+            credential_revision: contents
+                .credential_revision(record.id)
+                .map(|(id, version)| format!("{id}/{version}")),
             created_at_ms: body.created_at_ms,
             updated_at_ms: record.updated_at_ms,
         }
@@ -465,6 +471,7 @@ mod tests {
                 "signInMethod": "token",
                 "access": null,
                 "notificationAccess": null,
+                "credentialRevision": created.credential_revision,
                 "createdAtMs": created.created_at_ms,
                 "updatedAtMs": created.updated_at_ms,
             })

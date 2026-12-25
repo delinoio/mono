@@ -6,6 +6,8 @@ import { loadAppInfo, PlatformFamily, WebviewRuntime } from "../app-info.ts";
 import { useI18n } from "../i18n.ts";
 import { createLatestSelection } from "../latest-selection.ts";
 import { Facts, Screen, Section } from "../ui/screen.tsx";
+import { RelaySettings } from "./relay-settings.tsx";
+import { SyncSettings } from "./sync-settings.tsx";
 
 export function SettingsScreen() {
   const { t } = useI18n();
@@ -13,6 +15,12 @@ export function SettingsScreen() {
     <Screen title={t("settings.title")} back={{ to: "#/", narrowOnly: true }}>
       <Section title={t("settings.general")}>
         <LanguageSelect />
+      </Section>
+      <Section title={t("sync.title")}>
+        <SyncSettings />
+      </Section>
+      <Section title={t("notify.title")}>
+        <RelaySettings />
       </Section>
       <Section title={t("settings.about")}>
         <About />

@@ -6,7 +6,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { call, CommandError, type CommandFailure, failureOf } from "./ipc.ts";
 import type { Connection, ServiceData, ServiceInfo } from "./types.ts";
 
@@ -193,4 +193,25 @@ export function usePageSearch(
     if (searching && !fetching) loadMore?.();
   });
   return view.loading || searching;
+}
+
+/**
+ * Forgets the service data of a credential that a sync replaced, as the Rust
+ * shell does. The data can belong to another account.
+ */
+export function useCredentialChanges(connections: Connection[] | undefined) {
+  const client = useQueryClient();
+  const previous = useRef(new Map<string, string | null>());
+  useEffect(() => {
+    if (!connections) return;
+    for (const { id, credentialRevision } of connections) {
+      const old = previous.current.get(id);
+      if (old !== undefined && old !== credentialRevision) {
+        void client.resetQueries({ queryKey: serviceKey(id) });
+      }
+    }
+    previous.current = new Map(
+      connections.map(({ id, credentialRevision }) => [id, credentialRevision]),
+    );
+  }, [client, connections]);
 }

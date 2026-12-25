@@ -3,7 +3,8 @@ import { useQuery } from "@tanstack/react-query";
 import { ToastRegion } from "delino-ui/toast";
 import { useI18n } from "./i18n.ts";
 import { call, failureOf, hasBackend } from "./ipc.ts";
-import { useConnections } from "./queries.ts";
+import { useCheckTexts } from "./notifications/model.ts";
+import { useConnections, useCredentialChanges } from "./queries.ts";
 import {
   hrefOf,
   Link,
@@ -18,6 +19,7 @@ import {
 } from "./screens/connection-form.tsx";
 import { HomeScreen } from "./screens/home.tsx";
 import { SettingsScreen } from "./screens/settings.tsx";
+import { useSyncedChanges } from "./screens/sync-settings.tsx";
 import { VaultScreen } from "./screens/vault.tsx";
 import { useSummaries } from "./services/summaries.ts";
 import { type Connection, VaultState } from "./types.ts";
@@ -62,6 +64,9 @@ function Shell({ route }: { route: string[] }) {
   });
   const ready = vault.data === VaultState.Ready;
   const connections = useConnections();
+  useCheckTexts(ready);
+  useSyncedChanges();
+  useCredentialChanges(connections.data);
 
   // The settings do not need the vault.
   const content =

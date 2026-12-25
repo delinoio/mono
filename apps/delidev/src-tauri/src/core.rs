@@ -871,12 +871,20 @@ mod tests {
         let fixture = Fixture::new(vec![ok(json!(7))]);
         let test = TestCore::new(ServiceId::Sentry, &fixture.url);
         read(&test).unwrap();
+        let revision = || {
+            test.core.connections().list().unwrap()[0]
+                .credential_revision
+                .clone()
+        };
+        let first = revision();
+        assert!(first.is_some());
 
         let rename = serde_json::from_value(json!({ "displayName": "New" })).unwrap();
         test.core
             .update_connection(test.connection_id, rename)
             .unwrap();
         assert_eq!(cached_files(&test), 1);
+        assert_eq!(revision(), first);
         let credential =
             serde_json::from_value(json!({ "credential": { "type": "token", "token": "b" } }))
                 .unwrap();
@@ -884,6 +892,7 @@ mod tests {
             .update_connection(test.connection_id, credential)
             .unwrap();
         assert_eq!(cached_files(&test), 0);
+        assert_ne!(revision(), first);
     }
 
     #[test]

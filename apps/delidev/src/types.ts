@@ -69,6 +69,8 @@ export interface Connection {
   signInMethod: SignInMethod | null;
   access: Access | null;
   notificationAccess: boolean | null;
+  /** Changes with the credential. It has no other meaning. */
+  credentialRevision: string | null;
   createdAtMs: number;
   updatedAtMs: number;
 }

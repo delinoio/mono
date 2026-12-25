@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns the service connections feature of [`delidev`](project-delidev.md): the screens and the Rust code in `apps/delidev/` that let people check and manage third-party cloud services, the encrypted vault and the settings sync. The vault, the connections, the shared HTTP client, the cached data and the sign-in with OAuth, the first scope of every service, the relay client, the registration of endpoints with the services and the settings sync with Google Drive are implemented. The screens for connections and the screens of each service are implemented. The rest of the feature is planned: the screens for notifications and the settings sync, the transfer with a QR code and the reception of pushes in the native host projects of iOS and Android. The [app foundation contract](apps-delidev-foundation.md) owns the app itself: its runtime, build, packaging and process logs.
+This contract owns the service connections feature of [`delidev`](project-delidev.md): the screens and the Rust code in `apps/delidev/` that let people check and manage third-party cloud services, the encrypted vault and the settings sync. The vault, the connections, the shared HTTP client, the cached data and the sign-in with OAuth, the first scope of every service, the relay client, the registration of endpoints with the services and the settings sync with Google Drive are implemented. The screens of the feature are implemented. The rest of the feature is planned: the transfer with a QR code and the reception of pushes in the native host projects of iOS and Android. The [app foundation contract](apps-delidev-foundation.md) owns the app itself: its runtime, build, packaging and process logs.
 
 ## Runtime and Language
 
@@ -71,7 +71,7 @@ The frontend uses the feature only through Tauri commands. Names, fields, enum v
 - `completedText` is the translated text that the browser shows after the sign-in, with at most 200 characters. The Rust shell has no text of its own.
 - `ServiceInfo`: `serviceId`, `server` (`none`, `region`, `url` or `region-or-url`) and `signInMethods`, a list of `{ method, available }` in the order in which the frontend offers them. `method` is `token`, `browser` or `device-authorization`. The frontend hides a method when `available` is `false`, because this build has no OAuth client for it or the platform does not support it.
 - `VaultState`: `ready`, `damaged`, `key-missing`, `unsupported-version`, `secure-storage-unavailable` or `storage-failed`.
-- `Connection`: `id`, `serviceId`, `displayName`, `server` (or `null`), `credentialState` (`stored` or `missing`), `signInMethod` (or `null`), `access` (`read`, `read-write` or `null` for a token), `notificationAccess` (`true`, `false` or `null` for a token), `createdAtMs` and `updatedAtMs`. A new credential does not change `updatedAtMs`. When the credential is `missing`, the user must sign in on this device.
+- `Connection`: `id`, `serviceId`, `displayName`, `server` (or `null`), `credentialState` (`stored` or `missing`), `signInMethod` (or `null`), `access` (`read`, `read-write` or `null` for a token), `notificationAccess` (`true`, `false` or `null` for a token), `credentialRevision` (or `null`), `createdAtMs` and `updatedAtMs`. A new credential does not change `updatedAtMs`. It changes `credentialRevision`, an opaque value, also when a sync brings it from another device. The frontend then forgets the service data of the old credential. When the credential is `missing`, the user must sign in on this device.
 - `NewConnection`: `serviceId`, `displayName`, `server` and `credential`. `ConnectionChanges`: optional `displayName`, `server` and `credential`.
 - `server` is `{ type: "region", region: "us" | "eu" }` or `{ type: "url", url, acceptInsecureHttp }`. The app rejects a URL with user information, a query or a fragment, and stores it with one trailing slash. An HTTP URL needs `acceptInsecureHttp: true`, which the frontend sends only after the user accepts the warning. The stored value is always `false` for an HTTPS URL.
 - `credential` is `{ type: "token", token }`. The app removes surrounding white space. A token has at most 8 KiB of visible ASCII characters.
@@ -399,7 +399,7 @@ Use the system browser and PKCE where the service supports it. Do not embed a cl
 
 ### Screens
 
-- The routes are fragments: `#/` is the home screen, `#/add` and `#/add/<service ID>` connect a service, `#/settings` opens the settings and `#/c/<connection ID>` opens a connection. The segments after it belong to the screen of the service.
+- The routes are fragments: `#/` is the home screen, `#/add` and `#/add/<service ID>` connect a service, `#/settings` opens the settings and `#/c/<connection ID>` opens a connection. `#/c/<connection ID>/notifications` sets up its notifications. The segments after it belong to the screen of the service.
 - A window that is narrower than 860 pixels shows one screen at a time: home, connection, item. A wider one shows the connections in a sidebar, and the list next to the selected item.
 - The home screen first shows what needs attention: connections without a usable credential, and then the newest 10 problems of all connections. The list of all connections follows.
 - A screen shows placeholders during its first request. After a failure, it shows the last successful data, its time and the reason. A failure that needs another credential links to the form for it.
@@ -415,6 +415,12 @@ Use the system browser and PKCE where the service supports it. Do not embed a cl
 - When a PostHog key cannot list the organizations, the user enters the ID of a project.
 - The periods of the search performance end three days before today in Pacific Time, because Google publishes the data late.
 - An issue shows the frames of the app's own code when the event has them, the newest one first.
+- Before the user turns on notifications, the screen names the relay and says what it does with an event. Every service with webhooks offers the automatic setup and the manual one side by side, except `firebase`, which has only the manual one. `search_console` offers checks and states their limits.
+- The endpoint URL is visible only after the user asks for it.
+- The dialog that deletes a connection with registrations links to the screen that removes them.
+- After `notifications_delete`, the screen lists the registrations of `remaining` with their failures.
+- The settings contain the settings sync and the relay. A new relay needs a confirmation that says that the existing notifications must be set up again.
+- A new passphrase is entered two times.
 - A connection of a service that the frontend does not know shows a notice, because a newer version on another device can add it.
 
 ## Storage
