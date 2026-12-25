@@ -1,9 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ComponentType } from "react";
 import { type Connection, ServiceId } from "../types.ts";
+import {
+  cloudflareList,
+  CloudflareScreen,
+  readCloudflareSummary,
+} from "./cloudflare.tsx";
 import { FirebaseScreen, readFirebaseSummary } from "./firebase.tsx";
 import { GrafanaScreen, readGrafanaSummary } from "./grafana.tsx";
 import { IssuesScreen, readIssueSummary } from "./issues.tsx";
+import { PosthogScreen, readPosthogSummary } from "./posthog.tsx";
+import {
+  readSearchConsoleSummary,
+  SearchConsoleScreen,
+} from "./search-console.tsx";
 import type { SummaryReader } from "./summary.ts";
 import { readSupabaseSummary, SupabaseScreen } from "./supabase.tsx";
 
@@ -43,9 +53,24 @@ export const serviceScreens: Partial<Record<ServiceId, ServiceScreen>> = {
     summary: readGrafanaSummary,
     listOf: itemAt(1),
   },
+  [ServiceId.Cloudflare]: {
+    content: CloudflareScreen,
+    summary: readCloudflareSummary,
+    listOf: cloudflareList,
+  },
+  [ServiceId.Posthog]: {
+    content: PosthogScreen,
+    summary: readPosthogSummary,
+    listOf: itemAt(2),
+  },
   [ServiceId.Supabase]: {
     content: SupabaseScreen,
     summary: readSupabaseSummary,
+    listOf: itemAt(1),
+  },
+  [ServiceId.SearchConsole]: {
+    content: SearchConsoleScreen,
+    summary: readSearchConsoleSummary,
     listOf: itemAt(1),
   },
   [ServiceId.Firebase]: {

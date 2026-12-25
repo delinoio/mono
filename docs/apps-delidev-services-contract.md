@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns the service connections feature of [`delidev`](project-delidev.md): the screens and the Rust code in `apps/delidev/` that let people check and manage third-party cloud services, the encrypted vault and the settings sync. The vault, the connections, the shared HTTP client, the cached data and the sign-in with OAuth, the first scope of every service, the relay client, the registration of endpoints with the services and the settings sync with Google Drive are implemented. The screens for connections and the screens of `sentry`, `glitchtip`, `grafana`, `supabase` and `firebase` are implemented. The rest of the feature is planned: the screens of the other services, the transfer with a QR code and the reception of pushes in the native host projects of iOS and Android. The [app foundation contract](apps-delidev-foundation.md) owns the app itself: its runtime, build, packaging and process logs.
+This contract owns the service connections feature of [`delidev`](project-delidev.md): the screens and the Rust code in `apps/delidev/` that let people check and manage third-party cloud services, the encrypted vault and the settings sync. The vault, the connections, the shared HTTP client, the cached data and the sign-in with OAuth, the first scope of every service, the relay client, the registration of endpoints with the services and the settings sync with Google Drive are implemented. The screens for connections and the screens of each service are implemented. The rest of the feature is planned: the screens for notifications and the settings sync, the transfer with a QR code and the reception of pushes in the native host projects of iOS and Android. The [app foundation contract](apps-delidev-foundation.md) owns the app itself: its runtime, build, packaging and process logs.
 
 ## Runtime and Language
 
@@ -409,6 +409,11 @@ Use the system browser and PKCE where the service supports it. Do not embed a cl
 - The summary of a connection on the home screen uses the first page of each list and at most five organizations or accounts. One that fails does not hide the others.
 - With a sign-in that has read access, the controls for changes are not available. The screen offers a new sign-in with write access next to them.
 - A silence uses all labels of the alert. The dialog shows them.
+- A failed Pages deployment, a broken Supabase project, a firing alert and an unresolved issue need attention on the home screen. A canceled deployment and a paused project do not.
+- The form for a DNS record completes a name with the zone, and the confirmation shows the complete name and the content. The app offers no form for a record that is not `editable`.
+- A chart shows at most five series. Its values are also in a table, and the arrow keys select a position.
+- When a PostHog key cannot list the organizations, the user enters the ID of a project.
+- The periods of the search performance end three days before today in Pacific Time, because Google publishes the data late.
 - An issue shows the frames of the app's own code when the event has them, the newest one first.
 - A connection of a service that the frontend does not know shows a notice, because a newer version on another device can add it.
 
