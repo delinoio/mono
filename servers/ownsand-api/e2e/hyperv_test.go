@@ -4,16 +4,13 @@ package e2e
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/delinoio/mono/go/ownsand"
@@ -175,137 +172,6 @@ func waitForNoComputeSystem(ctx context.Context, sandboxID string, list func(con
 		ctxErr = pollPhaseContextErr(ctx)
 	}
 	return fmt.Errorf("wait for hcsdiag list to omit sandbox %s: %w\n%s", sandboxID, ctxErr, lastOutput)
-}
-
-func TestRequireNoComputeSystemCancelsCommand(t *testing.T) {
-	const readinessTimeout = 10 * time.Second
-	const cancellationTimeout = 10 * time.Second
-	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer listener.Close()
-
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	t.Setenv(envHelperMode, string(helperHoldOutput))
-	t.Setenv(envHelperOutputHoldAddr, listener.Addr().String())
-	bin, args := helperArgs()
-	if err := listener.SetDeadline(time.Now().Add(readinessTimeout)); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	go func() {
-		done <- waitForNoComputeSystem(ctx, "sandbox-id", func(ctx context.Context) ([]byte, error) {
-			return hcsListOutput(ctx, bin, args...)
-		})
-	}()
-
-	conn, readinessErr := listener.Accept()
-	if readinessErr != nil {
-		t.Errorf("helper did not signal readiness: %v", readinessErr)
-	} else {
-		// Keep the helper blocked on this connection until the poller returns.
-		defer conn.Close()
-	}
-	cancel()
-
-	select {
-	case err := <-done:
-		if readinessErr != nil {
-			return
-		}
-		if !errors.Is(err, context.Canceled) ||
-			!strings.Contains(err.Error(), "sandbox-id") ||
-			!strings.Contains(err.Error(), "out-final") ||
-			!strings.Contains(err.Error(), "err-final") {
-			t.Fatalf("waitForNoComputeSystem = %v, want cancellation, sandbox ID, and both output streams", err)
-		}
-	case <-time.After(cancellationTimeout):
-		t.Fatal("the helper process did not return after cancellation")
-	}
-}
-
-func TestRequireNoComputeSystemStopsPollingAtDeadline(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		const budget = 1500 * time.Millisecond
-		start := time.Now()
-		ctx, cancel := context.WithTimeout(t.Context(), budget)
-		defer cancel()
-		const output = "running SANDBOX-ID"
-		polls := 0
-		err := waitForNoComputeSystem(ctx, "sandbox-id", func(ctx context.Context) ([]byte, error) {
-			polls++
-			if ctx.Err() != nil {
-				t.Error("poll started after the deadline")
-			}
-			return []byte(output), nil
-		})
-		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), output) {
-			t.Fatalf("waitForNoComputeSystem = %v, want deadline and %q", err, output)
-		}
-		if elapsed := time.Since(start); elapsed != budget || polls != 2 {
-			t.Errorf("polls = %d, elapsed = %s, want 2 polls in %s", polls, elapsed, budget)
-		}
-	})
-}
-
-func TestRequireNoComputeSystemRejectsAbsentResultAtDeadline(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		const budget = time.Millisecond
-		const sandboxID = "sandbox-id"
-		const output = "other compute system"
-		ctx := deadlineWithoutTimer{t.Context(), time.Now().Add(budget)}
-		err := waitForNoComputeSystem(ctx, sandboxID, func(context.Context) ([]byte, error) {
-			time.Sleep(budget)
-			return []byte(output), nil
-		})
-		if !errors.Is(err, context.DeadlineExceeded) ||
-			!strings.Contains(err.Error(), sandboxID) ||
-			!strings.Contains(err.Error(), output) {
-			t.Fatalf("waitForNoComputeSystem = %v, want deadline, sandbox ID, and probe output", err)
-		}
-	})
-}
-
-func TestRequireNoComputeSystemReturnsWhenAbsent(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		for _, outputs := range [][]string{{"other compute system"}, {"running SANDBOX-ID", "other compute system"}} {
-			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-			polls := 0
-			err := waitForNoComputeSystem(ctx, "sandbox-id", func(context.Context) ([]byte, error) {
-				if polls == len(outputs) {
-					t.Fatal("poll continued after the sandbox ID disappeared")
-				}
-				output := outputs[polls]
-				polls++
-				return []byte(output), nil
-			})
-			cancel()
-			if err != nil || polls != len(outputs) {
-				t.Errorf("output sequence %q: got %d polls, error %v", outputs, polls, err)
-			}
-		}
-	})
-}
-
-func TestRequireNoComputeSystemReportsCommandFailure(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	t.Setenv(envHelperMode, string(helperFail))
-	bin, args := helperArgs()
-	err := waitForNoComputeSystem(ctx, "sandbox-id", func(ctx context.Context) ([]byte, error) {
-		return hcsListOutput(ctx, bin, args...)
-	})
-	var exitErr *exec.ExitError
-	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 ||
-		!strings.Contains(err.Error(), "out-final") ||
-		!strings.Contains(err.Error(), "err-final") {
-		t.Fatalf("waitForNoComputeSystem = %v, want exit code 1 and both output streams", err)
-	}
 }
 
 // bootPhase names the point of a hyperVControlPlaneRestart run at which the

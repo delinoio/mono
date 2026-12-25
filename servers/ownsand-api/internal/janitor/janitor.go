@@ -56,11 +56,17 @@ type ControlCursor func() (id int64, ok bool)
 // retention of 1 hour. $1 is the time of the run and $2 the cursor.
 const controlEventsJob = "DELETE FROM control_events WHERE create_time < $1::timestamptz - interval '1 hour' AND delivery_id <= $2"
 
-// A sandbox record stays while it reserves a macOS machine identifier.
+// A sandbox record stays while it reserves a macOS machine identifier. Without
+// a maximum lifetime, an ended sandbox reserves it only while the removal of
+// its device is unconfirmed (end reasons DEVICE_REMOVED and
+// ORGANIZATION_DELETED with a REMOVED device row). Keep this rule in step with
+// placementDevices in the api package.
 // $1 and $2 are the run time split into whole microseconds and a remainder;
 // $3 is the end time cutoff.
 const endedSandboxesJob = `DELETE FROM sandboxes WHERE end_time IS NOT NULL AND end_time < $3
-	AND (machine_lineage IS NULL OR (max_deadline, max_deadline_ns_remainder) <= ($1, $2))`
+	AND (machine_lineage IS NULL OR CASE WHEN no_max_ttl
+		THEN NOT (COALESCE(end_reason, 0) IN (4, 5) AND EXISTS (SELECT 1 FROM devices d WHERE d.device_id = sandboxes.device_id AND d.state = 3))
+		ELSE (max_deadline, max_deadline_ns_remainder) <= ($1, $2) END)`
 
 // A create idempotency key expires at its exact instant, including the
 // nanosecond remainder. $1 and $2 are the run time split into whole

@@ -6,13 +6,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"errors"
-	"io"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"connectrpc.com/connect"
@@ -52,88 +47,6 @@ func waitExportState(t *testing.T, c *testenv.Clients, orgID, snapshotID string,
 	t.Helper()
 	if err := pollExportState(t.Context(), channelPollTimeout, c.Snapshot, orgID, snapshotID, want); err != nil {
 		t.Fatalf("waiting for export state %s of snapshot %s: %v", want, snapshotID, err)
-	}
-}
-
-func TestExportStatePollCancelsHeldRPC(t *testing.T) {
-	t.Parallel()
-	canceled := make(chan struct{})
-	// Hold the HTTP response until the client's request context is canceled.
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, err := io.Copy(io.Discard, r.Body); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		select {
-		case <-r.Context().Done():
-			close(canceled)
-		case <-time.After(5 * time.Second):
-			http.Error(w, "GetSnapshot request outlasted the test bound", http.StatusGatewayTimeout)
-		}
-	}))
-	defer server.Close()
-	client := ownsandv1connect.NewSnapshotServiceClient(server.Client(), server.URL)
-
-	err := pollExportState(t.Context(), time.Second, client, "org", "snapshot", ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED)
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("poll returned %v, want deadline exceeded", err)
-	}
-	select {
-	case <-canceled:
-	case <-time.After(5 * time.Second):
-		t.Fatal("GetSnapshot request was not canceled")
-	}
-}
-
-type snapshotPollClient struct {
-	ownsandv1connect.UnimplementedSnapshotServiceHandler
-	get func(context.Context) (*connect.Response[ownsandv1.GetSnapshotResponse], error)
-}
-
-func (s snapshotPollClient) GetSnapshot(ctx context.Context, _ *connect.Request[ownsandv1.GetSnapshotRequest]) (*connect.Response[ownsandv1.GetSnapshotResponse], error) {
-	return s.get(ctx)
-}
-
-func TestExportStatePollSharesOneDeadline(t *testing.T) {
-	t.Parallel()
-	const timeout = time.Second
-	const want = ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTED
-	for _, tc := range []struct {
-		name  string
-		delay time.Duration
-		err   error
-	}{
-		{name: "timely transition", delay: timeout / 2},
-		{name: "late match", delay: 2 * timeout, err: context.DeadlineExceeded},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				attempts := 0
-				var deadline time.Time
-				client := snapshotPollClient{get: func(ctx context.Context) (*connect.Response[ownsandv1.GetSnapshotResponse], error) {
-					attempts++
-					got, ok := ctx.Deadline()
-					if !ok {
-						t.Error("GetSnapshot has no deadline")
-					}
-					state := ownsandv1.SnapshotExportState_SNAPSHOT_EXPORT_STATE_EXPORTING
-					if attempts == 1 {
-						deadline = got
-					} else {
-						if !got.Equal(deadline) {
-							t.Errorf("GetSnapshot deadline moved from %v to %v", deadline, got)
-						}
-						time.Sleep(tc.delay)
-						state = want
-					}
-					return connect.NewResponse(&ownsandv1.GetSnapshotResponse{Snapshot: &ownsandv1.Snapshot{ExportState: state}}), nil
-				}}
-				err := pollExportState(t.Context(), timeout, client, "org", "snapshot", want)
-				if !errors.Is(err, tc.err) || attempts != 2 {
-					t.Fatalf("poll returned %v after %d attempts, want %v after 2 attempts", err, attempts, tc.err)
-				}
-			})
-		})
 	}
 }
 

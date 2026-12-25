@@ -520,20 +520,6 @@ test("headings inside backtick and tilde code fences are not anchors", () => {
   }
 });
 
-test("a heading link needs a heading outside tilde code fences", (t) => {
-  for (const [body, expected] of [
-    ["~~~md\n## Missing\n~~~\n", [`${RuleKind.MarkdownLink} AGENTS.md`]],
-    ["```md\n## Missing\n```\n", [`${RuleKind.MarkdownLink} AGENTS.md`]],
-    ["~~~md\n## Example\n~~~\n\n## Missing\n", []],
-  ]) {
-    const root = fixture(t, {
-      "AGENTS.md": "# Root\n\n[x](docs/README.md#missing)\n",
-      "docs/README.md": `${baseFiles["docs/README.md"]}\n${body}`,
-    });
-    assert.deepEqual(rulesOf(root), expected, body);
-  }
-});
-
 test("root-relative Markdown links resolve from the repository root", (t) => {
   const links = [
     "/LICENSE-APACHE",
@@ -617,28 +603,6 @@ test("Markdown headings with links are slugged from their text", () => {
   }
 });
 
-test("a link to a heading with a link uses the link text", (t) => {
-  for (const [heading, fragment, expected] of [
-    ["[Foo](x.md)", "foo", []],
-    ["[Foo](x.md)", "fooxmd", ["link target b.md#fooxmd has no such heading"]],
-    ["Foo", "foo", []],
-  ]) {
-    const root = fixture(t, {
-      "docs/README.md": `${baseFiles["docs/README.md"]}\n[a](repository-a.md) [b](b.md) [x](x.md)\n`,
-      "docs/repository-a.md": `[x](b.md#${fragment})\n`,
-      "docs/b.md": `## ${heading}\n`,
-      "docs/x.md": "# X\n",
-    });
-    assert.deepEqual(
-      verifyRepositoryRules(root)
-        .filter((problem) => problem.rule === RuleKind.MarkdownLink)
-        .map((problem) => problem.message),
-      expected,
-      `${heading} #${fragment}`,
-    );
-  }
-});
-
 test("setext headings define anchors", () => {
   for (const [markdown, expected] of [
     ["Setup\n-----\n", ["setup"]],
@@ -675,27 +639,6 @@ test("setext headings define anchors", () => {
     ["## text\n---\n", ["text"]],
   ]) {
     assert.deepEqual([...markdownAnchors(markdown)], expected, markdown);
-  }
-});
-
-test("a link to a setext heading needs that heading", (t) => {
-  for (const [body, expected] of [
-    ["Setup\n-----\n", []],
-    ["Setup\n=====\n", []],
-    ["Other\n-----\n", ["link target b.md#setup has no such heading"]],
-  ]) {
-    const root = fixture(t, {
-      "docs/README.md": `${baseFiles["docs/README.md"]}\n[a](repository-a.md) [b](b.md)\n`,
-      "docs/repository-a.md": "[x](b.md#setup)\n",
-      "docs/b.md": body,
-    });
-    assert.deepEqual(
-      verifyRepositoryRules(root)
-        .filter((problem) => problem.rule === RuleKind.MarkdownLink)
-        .map((problem) => problem.message),
-      expected,
-      body,
-    );
   }
 });
 

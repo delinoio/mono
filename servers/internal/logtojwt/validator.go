@@ -59,6 +59,8 @@ func invalid(reason RejectReason) error { return &InvalidTokenError{Reason: reas
 
 // Token is a validated Logto access token.
 type Token struct {
+	// Type is the signed typ header, preserved for services that require a specific spelling.
+	Type string
 	// Subject is the Logto `sub`: the user ID for a user token and the
 	// application ID for a machine-to-machine token.
 	Subject string
@@ -160,5 +162,5 @@ func (v *Validator) Validate(ctx context.Context, raw string) (Token, error) {
 	if err := claims.ValidateWithLeeway(expected, clockLeeway); err != nil {
 		return Token{}, invalid(RejectClaims)
 	}
-	return Token{Subject: claims.Subject, ClientID: claims.ClientID, Scopes: strings.Fields(claims.Scope)}, nil
+	return Token{Type: typ, Subject: claims.Subject, ClientID: claims.ClientID, Scopes: strings.Fields(claims.Scope)}, nil
 }

@@ -9,6 +9,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -338,4 +339,44 @@ func TestServiceDefinitionRejectsInvalidUTF8StateDir(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestRunConfigErrorOmitsEnvironmentValues checks the startup path of the
+// systemd unit and the launchd daemon (both run `ownsand-agent run`): the
+// standard error names the invalid setting and holds no environment value, and
+// the exit code stays the usage code.
+func TestRunConfigErrorOmitsEnvironmentValues(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		setting string
+		want    string
+	}{
+		{"runtime", config.EnvRuntime, "ownsand-agent: invalid " + config.EnvRuntime + ": expected firecracker, virtualization, hyperv or process\n"},
+		{"log level", config.EnvLogLevel, "ownsand-agent: invalid " + config.EnvLogLevel + ": expected debug, info, warn or error\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clearAgentEnv(t)
+			const marker = "fixture-secret-marker-6221"
+			t.Setenv(tc.setting, marker)
+			var stdout, stderr bytes.Buffer
+			code := runWithConfigErrorHandler([]string{"run"}, nil, &stdout, &stderr, runConfigError)
+			if code != exitUsage {
+				t.Errorf("exit code = %d, want %d", code, exitUsage)
+			}
+			if strings.Contains(stderr.String(), marker) || stdout.Len() != 0 {
+				t.Errorf("output holds the value: stdout = %q, stderr = %q", stdout.String(), stderr.String())
+			}
+			if stderr.String() != tc.want {
+				t.Errorf("stderr = %q, want %q", stderr.String(), tc.want)
+			}
+		})
+	}
+	t.Run("usage error keeps the flag output", func(t *testing.T) {
+		clearAgentEnv(t)
+		var stderr bytes.Buffer
+		code := runWithConfigErrorHandler([]string{"run", "--unknown-flag"}, nil, io.Discard, &stderr, runConfigError)
+		if code != exitUsage || strings.Count(stderr.String(), "flag provided but not defined: -unknown-flag") != 1 {
+			t.Errorf("run = %d, stderr = %q", code, stderr.String())
+		}
+	})
 }

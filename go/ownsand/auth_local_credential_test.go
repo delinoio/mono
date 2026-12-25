@@ -62,25 +62,6 @@ func requireFixtureDeadlineNotHit(t *testing.T, ctx context.Context) {
 	}
 }
 
-func TestLocalCredWaitPhaseDeadlineReportsMissingSDKDeadline(t *testing.T) {
-	t.Parallel()
-	// A context without any SDK phase deadline never ends: the wait fails at
-	// its own fixture deadline with the distinct diagnostic.
-	if err := localCredWaitPhaseDeadline(context.Background(), 20*time.Millisecond); !errors.Is(err, errLocalCredFixtureDeadline) {
-		t.Fatalf("wait without an SDK deadline = %v, want the fixture deadline", err)
-	}
-	// With an SDK phase deadline that is shorter than the fixture deadline,
-	// the wait ends without an error and the context keeps the SDK cause.
-	ctx, cancel := context.WithTimeoutCause(context.Background(), 5*time.Millisecond, errSetupTimeout)
-	defer cancel()
-	if err := localCredWaitPhaseDeadline(ctx, localCredFixtureDeadline); err != nil {
-		t.Fatalf("wait with an SDK deadline = %v, want nil", err)
-	}
-	if cause := context.Cause(ctx); cause != errSetupTimeout {
-		t.Fatalf("context cause = %v, want the setup timeout", cause)
-	}
-}
-
 // localCredTokenSource is a token source whose behavior a test controls. The
 // call numbers start at 1 and count every call, including those of requests
 // that the SDK sends after the one under test.

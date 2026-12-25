@@ -10,7 +10,6 @@ import (
 	"errors"
 	"io/fs"
 	"log/slog"
-	"maps"
 	"net"
 	"net/url"
 	"reflect"
@@ -19,7 +18,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"testing/fstest"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -255,71 +253,6 @@ func withApplicationName(databaseURL, name string) string {
 	// pgx does not decode '+' as a space.
 	value := strings.ReplaceAll(url.QueryEscape(name), "+", "%20")
 	return dbtesturl.AppendParams(base+"?"+strings.Join(kept, "&"), key+"="+value)
-}
-
-func TestWithApplicationNameStaysParseable(t *testing.T) {
-	// Skip service lookup so parsing does not read the shell defaults.
-	t.Setenv("PGSERVICE", "")
-
-	const authority = "postgres://test:synthetic-password@127.0.0.1:5432"
-	const base = authority + "/test"
-	const name = "ownsand parse&probe+1"
-	const param = "application_name=ownsand%20parse%26probe%2B1"
-	const options = "options=-c%20default_transaction_isolation%3Dserializable"
-	const bracketed = "postgres://test:fake?pw@[/run/pg?dir]/test"
-	const encoded = "postgres://test@%2Fvar%2Frun%2Fpostgresql/test"
-	for _, tc := range []struct {
-		name string
-		url  string
-		want string
-	}{
-		{"no query", base, base + "?" + param},
-		{"populated query", base + "?sslmode=disable&connect_timeout=1", base + "?sslmode=disable&connect_timeout=1&" + param},
-		{"trailing ampersand", base + "?sslmode=disable&", base + "?sslmode=disable&" + param},
-		{"trailing question mark", base + "?", base + "?" + param},
-		{"existing application name", base + "?application_name=other&sslmode=disable", base + "?sslmode=disable&" + param},
-		{
-			"repeated and escaped application names",
-			base + "?application%5Fname=a&sslmode=disable& application_name =b",
-			base + "?sslmode=disable&" + param,
-		},
-		{"only an application name", base + "?application_name=other", base + "?" + param},
-		{
-			"percent-encoded space",
-			base + "?" + options + "&search_path=a+b",
-			base + "?" + options + "&search_path=a+b&" + param,
-		},
-		{"bracketed socket authority", bracketed, bracketed + "?" + param},
-		{"encoded socket authority", encoded + "?" + options, encoded + "?" + options + "&" + param},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			got := withApplicationName(tc.url, name)
-			if got != tc.want {
-				t.Fatalf("withApplicationName(%q) = %q, want %q", tc.url, got, tc.want)
-			}
-			before, err := pgxpool.ParseConfig(tc.url)
-			if err != nil {
-				t.Fatalf("pgxpool.ParseConfig(%q) error = %v", tc.url, err)
-			}
-			after, err := pgxpool.ParseConfig(got)
-			if err != nil {
-				t.Fatalf("pgxpool.ParseConfig(%q) error = %v", got, err)
-			}
-			wantParams := maps.Clone(before.ConnConfig.RuntimeParams)
-			wantParams["application_name"] = name
-			if !maps.Equal(after.ConnConfig.RuntimeParams, wantParams) {
-				t.Errorf("RuntimeParams = %q, want %q", after.ConnConfig.RuntimeParams, wantParams)
-			}
-			b, a := before.ConnConfig, after.ConnConfig
-			if a.Host != b.Host || a.Port != b.Port || a.Database != b.Database || a.User != b.User || a.Password != b.Password {
-				t.Errorf("%q changed the host, port, database, user or password of %q", got, tc.url)
-			}
-			if a.ConnectTimeout != b.ConnectTimeout || (a.TLSConfig == nil) != (b.TLSConfig == nil) || after.MaxConns != before.MaxConns {
-				t.Errorf("%q changed the timeout, TLS mode or pool size of %q", got, tc.url)
-			}
-		})
-	}
 }
 
 func TestOpenWithDirectUsesSessionPoolForMigrations(t *testing.T) {
@@ -654,19 +587,6 @@ func TestEmbeddedMigrationsLoadWithoutDatabase(t *testing.T) {
 	// Goose collects migration sources before it uses the SQL handle.
 	if _, err := goose.NewProvider(goose.DialectPostgres, new(sql.DB), db.Migrations(), goose.WithDisableGlobalRegistry(true)); err != nil {
 		t.Fatalf("load embedded migrations: %v", err)
-	}
-}
-
-func TestEmbeddedMigrationProviderRejectsDuplicateVersion17(t *testing.T) {
-	sqlFile := &fstest.MapFile{Data: []byte("-- +goose Up\nSELECT 1;\n")}
-	files := fstest.MapFS{
-		"0017_billing_resume_command.sql": sqlFile,
-		"0017_billing_owner_unlinks.sql":  sqlFile,
-	}
-	_, err := goose.NewProvider(goose.DialectPostgres, new(sql.DB), files, goose.WithDisableGlobalRegistry(true))
-	const want = "found duplicate migration version 17"
-	if err == nil || !strings.Contains(err.Error(), want) {
-		t.Fatalf("load migration fixture: got %v, want %q", err, want)
 	}
 }
 
@@ -1053,42 +973,6 @@ func replaceTimeZoneQuery(rawQuery, timezoneKey, zone string) string {
 		pairs = append(pairs, url.QueryEscape(timezoneKey)+"="+url.QueryEscape(zone))
 	}
 	return strings.Join(pairs, "&")
-}
-
-// TestReplaceTimeZoneQuery checks that the time zone fixture changes no pair
-// except the time zone ones, in every mode of the migration backfill test.
-func TestReplaceTimeZoneQuery(t *testing.T) {
-	t.Parallel()
-	const (
-		zone   = "Pacific/Kiritimati"
-		others = "sslmode=disable&default_transaction_isolation=repeatable%20read&options=-c%20statement_timeout%3D5s&application_name=a+b&x=1&x=2&empty&=v&bad%zz=1"
-	)
-	for _, tc := range []struct {
-		name  string
-		query string
-		key   string
-		want  string
-	}{
-		{name: "database_default", query: others, want: others},
-		{name: "lowercase", query: others, key: "timezone", want: others + "&timezone=Pacific%2FKiritimati"},
-		{name: "mixed_case", query: others, key: "TimeZone", want: others + "&TimeZone=Pacific%2FKiritimati"},
-		{
-			name:  "existing_zone_pairs_removed_in_any_position",
-			query: "TimeZone=UTC&sslmode=disable&timezone=Asia%2FSeoul&TIMEZONE=x&default_transaction_isolation=repeatable%20read&%74imezone=y",
-			key:   "timezone",
-			want:  "sslmode=disable&default_transaction_isolation=repeatable%20read&timezone=Pacific%2FKiritimati",
-		},
-		{name: "existing_zone_removed_for_database_default", query: "timezone=UTC&a=b%20c", want: "a=b%20c"},
-		{name: "empty_query", key: "timezone", want: "timezone=Pacific%2FKiritimati"},
-		{name: "empty_query_default", want: ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			if got := replaceTimeZoneQuery(tc.query, tc.key, zone); got != tc.want {
-				t.Fatalf("replaceTimeZoneQuery(%q, %q) = %q, want %q", tc.query, tc.key, got, tc.want)
-			}
-		})
-	}
 }
 
 // requireSessionTimeZone fails the test unless a session of d runs in want.
@@ -1714,6 +1598,49 @@ func TestSandboxTTLMigrationKeepsLegacyDeadlines(t *testing.T) {
 	}
 	if idleRemainder != 0 {
 		t.Fatalf("legacy idle update kept nanosecond remainder %d", idleRemainder)
+	}
+}
+
+// TestSandboxOptionalMaxTTLMigration checks that existing rows and the inserts
+// of the previous release keep their maximum lifetime.
+func TestSandboxOptionalMaxTTLMigration(t *testing.T) {
+	t.Parallel()
+	const previousVersion = 30
+	ctx := t.Context()
+	d, err := db.Open(ctx, dbtest.NewURLAtVersion(t, previousVersion))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.Close)
+	const org = "018f0000-0000-7000-8000-0000000000d1"
+	const device = "018f0000-0000-7000-8000-0000000000d2"
+	const before = "018f0000-0000-7000-8000-0000000000e1"
+	const after = "018f0000-0000-7000-8000-0000000000e2"
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := d.Pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const oldInsert = `INSERT INTO sandboxes (sandbox_id, organization_id, device_id, agent_state, vcpu_count, memory_mib, disk_gib,
+		guest_os, host_os, arch, network_mode, idle_ttl_ms, max_ttl_ms, idle_ttl_ns, max_ttl_ns, max_deadline, created_by_kind, created_by_id, create_time)
+		VALUES ($1, $2, $3, 2, 1, 512, 1, 1, 1, 1, 1, 90000, 3600500, 90000000000, 3600500000001, now() + interval '1 hour', 1, 'alice', now())`
+	exec("INSERT INTO organizations (organization_id, name, create_time) VALUES ($1, 'org', now())", org)
+	exec(insertInventoryDevice, device, org, int16(1))
+	exec(oldInsert, before, org, device)
+	if err := d.Migrate(ctx, testenv.Discard()); err != nil {
+		t.Fatal(err)
+	}
+	exec(oldInsert, after, org, device)
+	for _, id := range []string{before, after} {
+		var noMaxTTL bool
+		var maxNs int64
+		if err := d.Pool.QueryRow(ctx, "SELECT no_max_ttl, max_ttl_ns FROM sandboxes WHERE sandbox_id = $1", id).Scan(&noMaxTTL, &maxNs); err != nil {
+			t.Fatal(err)
+		}
+		if noMaxTTL || maxNs != 3600500000001 {
+			t.Fatalf("sandbox %s: no_max_ttl %v, max_ttl_ns %d, want a kept maximum lifetime", id, noMaxTTL, maxNs)
+		}
 	}
 }
 

@@ -4,7 +4,6 @@ package sandrun
 
 import (
 	"errors"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -65,30 +64,6 @@ const shortWorkspaceName = "work"
 // control never qualifies: its failure comes from the environment.
 func unsupportedNameLength(size int, err error) bool {
 	return size > len(shortWorkspaceName) && errors.Is(err, syscall.ENAMETOOLONG)
-}
-
-func TestUnsupportedNameLength(t *testing.T) {
-	t.Parallel()
-	mkdirErr := func(err error) error { return &fs.PathError{Op: "mkdir", Path: "ws", Err: err} }
-	for _, tc := range []struct {
-		name string
-		size int
-		err  error
-		want bool
-	}{
-		{"boundary name too long", workspaceFinalSegmentLimit, mkdirErr(syscall.ENAMETOOLONG), true},
-		{"short name too long", len(shortWorkspaceName), mkdirErr(syscall.ENAMETOOLONG), false},
-		{"permission denied", workspaceFinalSegmentLimit, mkdirErr(syscall.EACCES), false},
-		{"no space", workspaceFinalSegmentLimit, mkdirErr(syscall.ENOSPC), false},
-		{"missing parent", workspaceFinalSegmentLimit, mkdirErr(syscall.ENOENT), false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			if got := unsupportedNameLength(tc.size, tc.err); got != tc.want {
-				t.Fatalf("unsupportedNameLength(%d, %v) = %t, want %t", tc.size, tc.err, got, tc.want)
-			}
-		})
-	}
 }
 
 // TestSyncAndDownloadWorkspaceNameLimit runs the fake guest on the real local

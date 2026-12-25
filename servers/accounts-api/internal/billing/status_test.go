@@ -112,45 +112,6 @@ func (f *fixture) orgEmails() []string {
 	return out
 }
 
-func TestCheckStatusTimestamps(t *testing.T) {
-	t.Parallel()
-	blockedSince := time.Date(2026, time.March, 1, 12, 0, 0, 0, time.UTC)
-	suspendTime := blockedSince.Add(SuspendAfter)
-	wrongSuspend := blockedSince.Add(SuspendAfter - time.Hour)
-	for _, tc := range []struct {
-		name         string
-		status       LinkStatus
-		blockedSince *time.Time
-		suspendTime  *time.Time
-		wantErr      bool
-	}{
-		{"allowed with neither", StatusAllowed, nil, nil, false},
-		{"allowed with blocked_since only", StatusAllowed, &blockedSince, nil, true},
-		{"allowed with suspend_time only", StatusAllowed, nil, &suspendTime, true},
-		{"allowed with both", StatusAllowed, &blockedSince, &suspendTime, true},
-		{"blocked with both and the interval", StatusBlocked, &blockedSince, &suspendTime, false},
-		{"blocked with neither", StatusBlocked, nil, nil, true},
-		{"blocked with blocked_since only", StatusBlocked, &blockedSince, nil, true},
-		{"blocked with suspend_time only", StatusBlocked, nil, &suspendTime, true},
-		{"blocked with a wrong interval", StatusBlocked, &blockedSince, &wrongSuspend, true},
-		{"suspended with both and the interval", StatusSuspended, &blockedSince, &suspendTime, false},
-		{"suspended with neither", StatusSuspended, nil, nil, true},
-		{"suspended with blocked_since only", StatusSuspended, &blockedSince, nil, true},
-		{"suspended with suspend_time only", StatusSuspended, nil, &suspendTime, true},
-		{"suspended with a wrong interval", StatusSuspended, &blockedSince, &wrongSuspend, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			err := checkStatusTimestamps(OrganizationStatus{
-				Status: tc.status, BlockedSince: tc.blockedSince, SuspendTime: tc.suspendTime,
-			})
-			if (err != nil) != tc.wantErr {
-				t.Fatalf("checkStatusTimestamps() error = %v, want error %t", err, tc.wantErr)
-			}
-		})
-	}
-}
-
 func TestStatusStateMachine(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)

@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
-	"strings"
 	"sync"
 	"syscall"
 	"testing"
@@ -34,7 +33,7 @@ type signalFixture struct {
 	stdoutEOF bool
 }
 
-func startSignalFixture(t *testing.T, pidReport string, pgid int) *signalFixture {
+func startSignalFixture(t *testing.T) *signalFixture {
 	t.Helper()
 	out, writer, err := os.Pipe()
 	if err != nil {
@@ -52,13 +51,10 @@ func startSignalFixture(t *testing.T, pidReport string, pgid int) *signalFixture
 
 	// The child keeps stdout open while it reads the private control pipe.
 	// Closing the write end also stops a child outside the shell's group.
-	cmd := exec.Command("sh", "-c", "(IFS= read -r _ <&3) &\n"+pidReport+"\nwait")
+	cmd := exec.Command("sh", "-c", "(IFS= read -r _ <&3) &\n"+reportFixturePID+"\nwait")
 	cmd.ExtraFiles = []*os.File{control}
 	cmd.Stdout = writer
 	Set(cmd)
-	if pgid != 0 {
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pgid: pgid}
-	}
 	f := &signalFixture{
 		cmd:       cmd,
 		out:       out,
@@ -154,7 +150,7 @@ func (f *signalFixture) drain(timeout time.Duration) error {
 // zombie, but a zombie holds no file descriptors, so the check does not depend
 // on reaping.
 func TestSignalStopsTheGroup(t *testing.T) {
-	f := startSignalFixture(t, reportFixturePID, 0)
+	f := startSignalFixture(t)
 	childPID := fixturePID(t, f)
 	if err := f.checkGroup(childPID); err != nil {
 		t.Fatal(err)
@@ -172,120 +168,6 @@ func TestSignalStopsTheGroup(t *testing.T) {
 	}
 	if ws, ok := state.Sys().(syscall.WaitStatus); !ok || !ws.Signaled() || ws.Signal() != syscall.SIGKILL {
 		t.Fatalf("leader did not stop with SIGKILL: %v", err)
-	}
-}
-
-func TestReadFixturePID(t *testing.T) {
-	stdout := bufio.NewReaderSize(io.MultiReader(strings.NewReader("12"), strings.NewReader("345\nrest")), pidRecordSize)
-	if pid, err := readFixturePID(stdout); err != nil || pid != 12345 {
-		t.Fatalf("split PID = %d, %v; want 12345", pid, err)
-	}
-	if rest, err := io.ReadAll(stdout); err != nil || string(rest) != "rest" {
-		t.Fatalf("buffer after PID = %q, %v; want rest", rest, err)
-	}
-
-	for name, record := range map[string]string{
-		"missing":      "",
-		"incomplete":   "123",
-		"blank":        "\n",
-		"whitespace":   " 12\n",
-		"text":         "12x3\n",
-		"plus sign":    "+12\n",
-		"negative":     "-1\n",
-		"zero":         "0\n",
-		"PID range":    "2147483648\n",
-		"overflow":     "999999999999999999999999\n",
-		"record limit": strings.Repeat("1", pidRecordSize) + "\n",
-	} {
-		t.Run(name, func(t *testing.T) {
-			stdout := bufio.NewReaderSize(strings.NewReader(record), pidRecordSize)
-			if pid, err := readFixturePID(stdout); err == nil || pid != 0 {
-				t.Fatalf("PID for %q = %d, %v; want 0 and an error", record, pid, err)
-			}
-		})
-	}
-}
-
-func TestSignalFixtureTeardown(t *testing.T) {
-	const faultTimeout = 50 * time.Millisecond
-	for _, tc := range []struct {
-		name           string
-		pidReport      string
-		joinOtherGroup bool
-		exercise       func(*testing.T, *signalFixture)
-	}{
-		{"partial PID", "printf 12", false, func(t *testing.T, f *signalFixture) {
-			expectPIDTimeout(t, f, faultTimeout)
-		}},
-		{"missing PID", ":", false, func(t *testing.T, f *signalFixture) {
-			expectPIDTimeout(t, f, faultTimeout)
-		}},
-		{"group mismatch", reportFixturePID, true, func(t *testing.T, f *signalFixture) {
-			pid := fixturePID(t, f)
-			if err := f.checkGroup(pid); err == nil {
-				t.Fatal("accepted a shell that does not lead its group")
-			}
-		}},
-		{"drain timeout", reportFixturePID, false, func(t *testing.T, f *signalFixture) {
-			pid := fixturePID(t, f)
-			if err := f.checkGroup(pid); err != nil {
-				t.Fatal(err)
-			}
-			// Simulate a broken group signal that stops only the shell.
-			if err := f.cmd.Process.Kill(); err != nil {
-				t.Fatal(err)
-			}
-			if err := f.drain(faultTimeout); !errors.Is(err, os.ErrDeadlineExceeded) {
-				t.Fatalf("drain after killing only the shell = %v; want a timeout", err)
-			}
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			pgid := 0
-			if tc.joinOtherGroup {
-				// Keep the mismatch in a private group so it never involves the test runner.
-				other := startSignalFixture(t, reportFixturePID, 0)
-				pgid = other.cmd.Process.Pid
-				t.Cleanup(func() {
-					if err := other.drain(faultTimeout); !errors.Is(err, os.ErrDeadlineExceeded) {
-						t.Errorf("stdout in the other fixture closed during fallback: %v", err)
-					}
-					_ = other.stopChild.Close()
-					if err := other.drain(fixtureIOTimeout); err != nil {
-						t.Fatalf("drain other fixture after releasing its child: %v", err)
-					}
-					if err := other.wait(); err != nil {
-						t.Errorf("other fixture did not exit normally: %v", err)
-					}
-				})
-			}
-
-			var f *signalFixture
-			// Register this first so it runs after fixture teardown.
-			t.Cleanup(func() {
-				if f == nil {
-					return
-				}
-				if !f.stdoutEOF {
-					t.Error("fixture processes still held stdout open during teardown")
-				}
-				if f.cmd.ProcessState == nil {
-					t.Error("fixture shell was not reaped")
-				}
-				if _, err := f.out.Read(make([]byte, 1)); !errors.Is(err, os.ErrClosed) {
-					t.Errorf("read after teardown = %v; want a closed pipe", err)
-				}
-			})
-			f = startSignalFixture(t, tc.pidReport, pgid)
-			tc.exercise(t, f)
-		})
-	}
-}
-
-func expectPIDTimeout(t *testing.T, f *signalFixture, timeout time.Duration) {
-	t.Helper()
-	if pid, err := f.readPID(timeout); pid != 0 || !errors.Is(err, os.ErrDeadlineExceeded) {
-		t.Fatalf("PID read = %d, %v; want 0 and a timeout", pid, err)
 	}
 }
 

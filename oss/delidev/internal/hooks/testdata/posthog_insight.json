@@ -1,0 +1,40 @@
+{
+  "version": "4",
+  "groupKey": "0192f3a4-0000-7000-8000-000000000001:x",
+  "truncatedAlerts": 0,
+  "status": "firing",
+  "receiver": "posthog",
+  "groupLabels": {
+    "alertname": "Daily signups"
+  },
+  "commonLabels": {
+    "alertname": "Daily signups",
+    "posthog_configuration_id": "0192f3a4-0000-7000-8000-000000000001",
+    "posthog_source_kind": "insight",
+    "posthog_event_kind": "firing"
+  },
+  "commonAnnotations": {
+    "summary": "Insight alert 'Daily signups' is firing",
+    "description": "The value is 3"
+  },
+  "externalURL": "https://us.posthog.com",
+  "alerts": [
+    {
+      "status": "firing",
+      "labels": {
+        "alertname": "Daily signups",
+        "posthog_configuration_id": "0192f3a4-0000-7000-8000-000000000001",
+        "posthog_source_kind": "insight",
+        "posthog_event_kind": "firing"
+      },
+      "annotations": {
+        "summary": "Insight alert 'Daily signups' is firing",
+        "description": "The value is 3"
+      },
+      "startsAt": "2026-11-05T12:00:00Z",
+      "endsAt": "0001-01-01T00:00:00Z",
+      "generatorURL": "https://us.posthog.com/project/1/insights",
+      "fingerprint": "3f1c9a0b2d4e6f78"
+    }
+  ]
+}

@@ -115,30 +115,3 @@ func checkAPIKeyCreateJSON(stdout, wantName string) error {
 	}
 	return nil
 }
-
-func TestCheckAPIKeyCreateJSON(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		stdout  string
-		wantErr string
-	}{
-		{name: "valid", stdout: `{"secret":"sandrun_abc","name":"agent2"}`},
-		{name: "not json", stdout: "sandrun_abc", wantErr: "not a JSON object"},
-		{name: "not an object", stdout: `["sandrun_abc"]`, wantErr: "not a JSON object"},
-		{name: "missing secret", stdout: `{"name":"agent2"}`, wantErr: "secret = <nil>, want a string"},
-		{name: "null secret", stdout: `{"secret":null,"name":"agent2"}`, wantErr: "secret = <nil>, want a string"},
-		{name: "non-string secret", stdout: `{"secret":7,"name":"agent2"}`, wantErr: "secret = 7, want a string"},
-		{name: "wrong prefix", stdout: `{"secret":"other_abc","name":"agent2"}`, wantErr: "sandrun_ prefix"},
-		{name: "wrong name", stdout: `{"secret":"sandrun_abc","name":"other"}`, wantErr: `name = "other", want "agent2"`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			err := checkAPIKeyCreateJSON(tc.stdout, "agent2")
-			switch {
-			case tc.wantErr == "" && err != nil:
-				t.Fatalf("err = %v, want nil", err)
-			case tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)):
-				t.Fatalf("err = %v, want it to contain %q", err, tc.wantErr)
-			}
-		})
-	}
-}

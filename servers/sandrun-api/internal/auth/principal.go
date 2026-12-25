@@ -14,6 +14,8 @@ const (
 	// PrincipalAPIKey authenticated with a personal API key. It acts as the
 	// key's user in the key's organization only.
 	PrincipalAPIKey
+	// PrincipalDelegated is a machine-to-machine client acting for a user.
+	PrincipalDelegated
 )
 
 // String returns the stable log value of the kind.
@@ -23,22 +25,25 @@ func (k PrincipalKind) String() string {
 		return "user"
 	case PrincipalAPIKey:
 		return "api_key"
+	case PrincipalDelegated:
+		return "delegated"
 	}
 	return "unspecified"
 }
 
-// Principal is an authenticated caller. Every principal acts as a user:
-// a personal API key acts as the user who created it.
+// Principal identifies both the acting user and the credential used.
 type Principal struct {
 	Kind PrincipalKind
-	// UserID is the Logto `sub` of the user, also for a personal API key.
+	// UserID is the acting user's Logto ID for every credential kind.
 	UserID string
+	// ClientID is the Logto application ID only for delegated calls.
+	ClientID string
 	// APIKeyID and OrganizationID are set only for a personal API key.
 	APIKeyID       string
 	OrganizationID string
 }
 
-// IsUser reports whether the principal used a Logto access token.
+// IsUser reports whether the principal used a Logto user access token.
 func (p Principal) IsUser() bool { return p.Kind == PrincipalUser }
 
 // IsAPIKey reports whether the principal used a personal API key.

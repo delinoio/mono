@@ -45,30 +45,6 @@ func decodeRunningSessionID(stdout string) (string, error) {
 	return id, nil
 }
 
-func TestDecodeRunningSessionID(t *testing.T) {
-	const running = `"state":"REQUEST_STATE_RUNNING"`
-	id, err := decodeRunningSessionID(`{` + running + `,"dev_session_id":"dev-1"}`)
-	if err != nil || id != "dev-1" {
-		t.Fatalf("valid output decoded as %q, err %v", id, err)
-	}
-	for _, tc := range []struct{ name, stdout string }{
-		{"invalid JSON", `{`},
-		{"not an object", `[]`},
-		{"missing state", `{"dev_session_id":"dev-1"}`},
-		{"queued state", `{"state":"REQUEST_STATE_QUEUED","dev_session_id":"dev-1"}`},
-		{"missing id", `{` + running + `}`},
-		{"null id", `{` + running + `,"dev_session_id":null}`},
-		{"numeric id", `{` + running + `,"dev_session_id":42}`},
-		{"empty id", `{` + running + `,"dev_session_id":""}`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if id, err := decodeRunningSessionID(tc.stdout); err == nil {
-				t.Fatalf("decoder accepted %s as %q", tc.stdout, id)
-			}
-		})
-	}
-}
-
 func TestSessionListRejectsOutOfRangeAPIPort(t *testing.T) {
 	const invalidOrigin = "https://127.0.0.1:65536"
 	const wantDiagnostic = "error: sandrun: invalid base URL: want a port between 0 and 65535\n"

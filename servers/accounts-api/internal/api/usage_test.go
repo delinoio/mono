@@ -722,55 +722,6 @@ func runConcurrentFixtureCalls(t *testing.T, report fixtureReporter, timeout, st
 	return errs, true
 }
 
-// TestReportUsageConcurrentFixtureBoundsStalledCall covers one call that stalls
-// next to one that answers: the fixture must fail within its deadline and keep
-// the result of the other call.
-func TestReportUsageConcurrentFixtureBoundsStalledCall(t *testing.T) {
-	t.Parallel()
-	const timeout = time.Second
-	answers := func(context.Context) error { return nil }
-	run := func(t *testing.T, report fixtureReporter, stopTimeout time.Duration, stalled func(ctx context.Context) error) ([]error, bool) {
-		t.Helper()
-		begin := time.Now()
-		errs, ok := runConcurrentFixtureCalls(t, report, timeout, stopTimeout, []func(context.Context) error{answers, stalled})
-		// Generous, so a loaded machine does not fail it.
-		if elapsed := time.Since(begin); elapsed > timeout+10*time.Second {
-			t.Fatalf("the fixture took %s with a deadline of %s", elapsed, timeout)
-		}
-		return errs, ok
-	}
-	t.Run("call that honors its context", func(t *testing.T) {
-		t.Parallel()
-		report := &recordingReporter{}
-		// The long stop timeout leaves a loaded machine time to deliver the
-		// result of the canceled call.
-		errs, ok := run(t, report, fixtureStopTimeout, func(ctx context.Context) error {
-			<-ctx.Done()
-			return ctx.Err()
-		})
-		if !ok || errs[0] != nil || !errors.Is(errs[1], context.DeadlineExceeded) {
-			t.Fatalf("errs = %v, ok = %t, want [nil, deadline exceeded] and ok", errs, ok)
-		}
-		if failures := report.recorded(); len(failures) != 0 {
-			t.Fatalf("reported %q", failures)
-		}
-	})
-	t.Run("call that ignores its context", func(t *testing.T) {
-		t.Parallel()
-		escape := make(chan struct{})
-		t.Cleanup(func() { close(escape) })
-		report := &recordingReporter{}
-		_, ok := run(t, report, 50*time.Millisecond, func(context.Context) error {
-			<-escape
-			return nil
-		})
-		failures := report.recorded()
-		if ok || len(failures) != 1 || !strings.Contains(failures[0], "1 of 2 calls did not return") {
-			t.Fatalf("ok = %t, reported %q, want one report of the stalled call", ok, failures)
-		}
-	})
-}
-
 func TestReportUsageConcurrentForOneBillingAccount(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)

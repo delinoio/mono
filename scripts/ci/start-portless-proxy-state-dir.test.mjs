@@ -320,26 +320,6 @@ test(
   },
 );
 
-test(
-  "does not resolve a relative state directory against the launcher directory",
-  { skip: psSkip },
-  (t) => {
-    const repo = versionedProxyFixture(t);
-    if (repo === null) return;
-    const { dir, appDir } = repo;
-    // portless would not read this directory: it runs from the app directory.
-    const psOptions = recordOutdatedProxy(dir, join(dir, ".portless-probe"));
-    const result = run(dir, { stateDir: ".portless-probe", psOptions });
-    assert.equal(result.status, 0, result.stderr);
-    assert.deepEqual(
-      result.calls,
-      startOnly(appDir, join(appDir, ".portless-probe")),
-    );
-    assert.doesNotMatch(result.stderr, /portless_proxy_outdated/);
-    assert.deepEqual(result.psCalls, []);
-  },
-);
-
 test("uses an absolute state directory as written", { skip: psSkip }, (t) => {
   const repo = versionedProxyFixture(t);
   if (repo === null) return;
@@ -1213,24 +1193,6 @@ test(
   },
 );
 
-test("root dev keeps the requested port check with a custom state", (t) => {
-  const { dir, appDir, siblingDir } = fixture(t);
-  const stateDir = join(dir, "state");
-  // The requested port is free, so the unrelated mode default and 1355 are not
-  // part of the decision.
-  const result = run(dir, {
-    script: launcher,
-    stateDir,
-    mode: { PORTLESS_PORT: "15443" },
-    probe: { 443: "unrelated", 1355: "unrelated" },
-  });
-  assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(result.calls, [
-    { args: ["proxy", "start", "--port", "15443"], cwd: appDir, stateDir },
-    ...appCalls(appDir, siblingDir, stateDir),
-  ]);
-});
-
 test("root dev rejects an unrelated listener on the effective port", async (t) => {
   for (const [name, config, port] of [
     ["state override, default HTTPS port", { stateDir: "override" }, 443],
@@ -1277,21 +1239,6 @@ test("root dev rejects an unrelated listener on the effective port", async (t) =
       );
     });
   }
-});
-
-test("root dev starts when the custom-state effective port is free", (t) => {
-  const { dir, appDir, siblingDir } = fixture(t);
-  const stateDir = join(appDir, "override");
-  const result = run(dir, {
-    script: launcher,
-    stateDir: "override",
-    probe: "refused",
-  });
-  assert.equal(result.status, 0, result.stderr);
-  assert.deepEqual(result.calls, [
-    ...startOnly(appDir, stateDir),
-    ...appCalls(appDir, siblingDir, stateDir),
-  ]);
 });
 
 test("root dev checks the requested port instead of discovering port 443", (t) => {

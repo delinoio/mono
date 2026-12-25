@@ -227,6 +227,28 @@ func (s *Store) DeleteDevice(ctx context.Context, id string) error {
 	})
 }
 
+// DeleteDeviceWithToken deletes a device whose push token the platform rejected.
+// It keeps the device when the app replaced the token, and reports whether it
+// deleted the device.
+func (s *Store) DeleteDeviceWithToken(ctx context.Context, id, token string) (bool, error) {
+	deleted := false
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var current *string
+		if err := tx.QueryRow(ctx, "SELECT push_token FROM devices WHERE id = $1 FOR UPDATE", id).Scan(&current); err != nil {
+			return err
+		}
+		if current == nil || *current != token {
+			return nil
+		}
+		deleted = true
+		return deleteLockedDevice(ctx, tx, id)
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return deleted && err == nil, err
+}
+
 func checkLimit(ctx context.Context, tx pgx.Tx, deviceID string, limit int) error {
 	var count int
 	if err := tx.QueryRow(ctx, "SELECT count(*) FROM subscriptions WHERE device_id = $1", deviceID).Scan(&count); err != nil {
@@ -238,8 +260,8 @@ func checkLimit(ctx context.Context, tx pgx.Tx, deviceID string, limit int) erro
 	return nil
 }
 
-func (s *Store) subscribe(ctx context.Context, tx pgx.Tx, deviceID, endpointID string) error {
-	_, err := tx.Exec(ctx, "INSERT INTO subscriptions (device_id, endpoint_id, created_at) VALUES ($1, $2, $3)", deviceID, endpointID, s.now())
+func (s *Store) subscribe(ctx context.Context, tx pgx.Tx, deviceID string, e Endpoint) error {
+	_, err := tx.Exec(ctx, "INSERT INTO subscriptions (device_id, endpoint_id, created_at, next_check_at) VALUES ($1, $2, $3, $4)", deviceID, e.ID, s.now(), s.firstCheck(e))
 	return err
 }
 
@@ -263,7 +285,8 @@ func (s *Store) CreateEndpoint(ctx context.Context, deviceID string, e Endpoint,
 			VALUES ($1, $2, $3, $4, $5, $6, $7)`, id, hash[:], subscriptionHash[:], e.Service, e.ConnectionID, e.Source, s.now()); err != nil {
 			return err
 		}
-		return s.subscribe(ctx, tx, deviceID, id)
+		e.ID = id
+		return s.subscribe(ctx, tx, deviceID, e)
 	})
 	if err != nil {
 		return "", "", "", err
@@ -304,7 +327,7 @@ func (s *Store) Subscribe(ctx context.Context, deviceID, subscriptionSecret stri
 		if err := checkLimit(ctx, tx, deviceID, limit); err != nil {
 			return err
 		}
-		return s.subscribe(ctx, tx, deviceID, e.ID)
+		return s.subscribe(ctx, tx, deviceID, e)
 	})
 	if err != nil {
 		return Endpoint{}, err

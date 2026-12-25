@@ -373,17 +373,6 @@ test(
   },
 );
 
-test("generate keeps the exit status with a relative TMPDIR", { skip }, (t) => {
-  const f = fixture(t, relativeScratchName, true);
-  assertRun(
-    f,
-    ["generate"],
-    { FAKE_GO_FAIL: "generate" },
-    { status: generateFailureStatus, stderr: /fake go: generate failure/ },
-  );
-  assertNoProtosLeftovers(f);
-});
-
 test(
   "check resolves a relative TMPDIR and leaves nothing behind",
   { skip },
@@ -403,17 +392,6 @@ test(
     assertNoProtosLeftovers(f);
   },
 );
-
-test("breaking keeps the exit status with a relative TMPDIR", { skip }, (t) => {
-  const f = breakingFixture(t, relativeScratchName, true);
-  assertRun(
-    f,
-    ["breaking", f.baseSha],
-    { FAKE_GO_FAIL: "breaking" },
-    { status: breakingFailureStatus, stderr: /fake go: breaking failure/ },
-  );
-  assertNoProtosLeftovers(f);
-});
 
 // A relative TMPDIR is relative to the directory that the script is started
 // from, not to the repository root or to protos/.

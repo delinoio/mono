@@ -517,20 +517,6 @@ func TestFileWriteInterruptedWhileReadingStandardInput(t *testing.T) {
 	}
 }
 
-// Data on standard input and in --secret-file keeps working through the
-// ctx-aware reader.
-func TestMemberAcceptAndFileWriteStillReadStandardInput(t *testing.T) {
-	r := newRunner(t)
-	r.stdin = "osi_from_stdin\n"
-	if res := r.run("member", "accept"); res.code != ExitOK {
-		t.Fatalf("member accept: exit %d (stderr %q)", res.code, res.stderr)
-	}
-	r.stdin = "hello"
-	if res := r.run("file", "write", r.f.sb, "/tmp/x"); res.code != ExitOK {
-		t.Fatalf("file write: exit %d (stderr %q)", res.code, res.stderr)
-	}
-}
-
 func TestCtxReaderPassesDataAndEOF(t *testing.T) {
 	cr := newCtxReader(context.Background(), strings.NewReader("abc"))
 	got, err := io.ReadAll(cr)

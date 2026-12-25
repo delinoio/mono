@@ -182,9 +182,12 @@ func (h OrganizationHandler) GetOrganization(ctx context.Context, req *connect.R
 }
 
 func (h OrganizationHandler) ListOrganizations(ctx context.Context, req *connect.Request[sandrunv1.ListOrganizationsRequest]) (*connect.Response[sandrunv1.ListOrganizationsResponse], error) {
-	p, err := h.RequireUser(ctx)
+	p, err := principal(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if !p.IsUser() && p.Kind != auth.PrincipalDelegated {
+		return nil, ErrPermission("this credential cannot list organizations")
 	}
 	limit, after, err := PageArgs(req.Msg.GetPageSize(), req.Msg.GetPageToken())
 	if err != nil {

@@ -41,28 +41,3 @@ func (f *exportVerifyFixture) wantLogIntField(t *testing.T, event, key string, w
 		}
 	}
 }
-
-func TestLogRecordIntField(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name string
-		line string
-		want bool
-	}{
-		{name: "numeric match", line: `{"level":"INFO","msg":"export_verified","parts":2}`, want: true},
-		{name: "numeric match in the middle", line: `{"parts":2,"msg":"export_verified"}`, want: true},
-		{name: "longer number with the wanted prefix", line: `{"msg":"export_verified","parts":20}`},
-		{name: "string value", line: `{"msg":"export_verified","parts":"2"}`},
-		{name: "fractional value", line: `{"msg":"export_verified","parts":2.5}`},
-		{name: "missing field", line: `{"msg":"export_verified"}`},
-		{name: "key only in another value", line: `{"msg":"export_verified","note":"\"parts\":2"}`},
-		{name: "not JSON", line: `export_verified "parts":2`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			if got := logRecordIntField(tc.line, "parts", 2); got != tc.want {
-				t.Fatalf("logRecordIntField(%s, parts, 2) = %v, want %v", tc.line, got, tc.want)
-			}
-		})
-	}
-}

@@ -98,9 +98,3 @@ func (s *stack) requireAPILogMessages(ctx context.Context, t *testing.T, msgs ..
 	t.Helper()
 	s.logs.requireLogMessages(ctx, t, s.api.name, msgs...)
 }
-
-// apiHasLineContaining reports whether the control plane that runs now logged
-// a line that contains text.
-func (s *stack) apiHasLineContaining(text string) bool {
-	return s.logs.hasLineContaining(s.api.name, text)
-}
