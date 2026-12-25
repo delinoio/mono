@@ -156,7 +156,7 @@ delino-gateway rpc request.list
 delino-gateway rpc usage.get --json
 ```
 
-Run `delino-gateway actions` to list the actions that the gateway supports. Run `delino-gateway actions ACTION` to see the input schema and an example. Both need `DELINO_GATEWAY_TOKEN`. Add `--json` for the complete description, including the fields that carry a secret.
+Run `delino-gateway actions` to list the actions that the gateway supports. Run `delino-gateway actions ACTION` to see the input schema and an example. Both need a [saved login](#sign-in) or `DELINO_GATEWAY_TOKEN`. Add `--json` for the complete description, including the fields that carry a secret.
 
 ```sh
 delino-gateway actions

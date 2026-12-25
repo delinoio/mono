@@ -83,7 +83,7 @@ Install the OpenAI Python SDK before running this example. For a paid route, fol
 
 Run `cloud rpc action.describe` to list the actions with their input schemas. `Available` shows whether the hosted service supports an action. Send `{"Action":"alias.set"}` as input to see one action.
 
-To connect Claude Code, Codex or OpenCode 2, run `delino-gateway setup CLIENT --cloud --model ALIAS --issue-key` with the saved login or the token from [Sign in](#sign-in), or with a service token that has `manage_keys`. A key that a service account issued stops with that account. Add `--workspace ID` to select another workspace than the one of the saved login. Without a saved login, add it if you have more than one workspace. See [coding agents](OPERATIONS.md#coding-agents) for the requirements of the alias.
+To connect Claude Code, Codex or OpenCode 2, run `delino-gateway setup CLIENT --cloud --model ALIAS --issue-key` with the saved login or the token from [Sign in](#sign-in), or with a service token that has `manage` and `use`. A key that a service account issued stops with that account. Add `--workspace ID` to select another workspace than the one of the saved login. Without a saved login, add it if you have more than one workspace. See [coding agents](OPERATIONS.md#coding-agents) for the requirements of the alias.
 
 You can also manage the complete workspace document with `config.preview`, `config.apply`, `config.history` and `config.rollback`, as in the [configuration guide](OPERATIONS.md#workspace-configuration-and-migration). Each provider in the document must be Mock or use an approved origin with `RequiresKey`. Set `Health.ProbeInterval` to zero or at least one minute. `config.import` drops endpoints that are not approved and reports a warning.
 
