@@ -2,7 +2,7 @@
 
 The push relay changes an event of a service, such as a Sentry issue or a Grafana alert, into a notification on the devices of a [DeliDev](../../apps/delidev/README.md) user. Delino will host a relay, and you can run your own. The relay is free and uses the Apache-2.0 license.
 
-This version registers devices and manages their endpoints and subscriptions. It does not deliver events yet.
+This version sends events to the desktop app. It does not send pushes to iOS and Android devices yet.
 
 ## Run the relay
 
@@ -17,17 +17,21 @@ The relay applies its migrations when it starts. It listens on `127.0.0.1:8080` 
 
 | Variable          | Purpose                                                                                                  |
 | ----------------- | -------------------------------------------------------------------------------------------------------- |
-| `DATABASE_URL`    | PostgreSQL URL. Required.                                                                                |
+| `DATABASE_URL`    | PostgreSQL URL. Required. It must not name a connection pooler in transaction mode.                      |
 | `ADDR`            | Listen address. The default is `127.0.0.1:8080`.                                                         |
 | `TRUSTED_PROXIES` | Comma-separated networks of your reverse proxies in CIDR form. The relay limits registrations by address |
 | `LOG_LEVEL`       | `debug`, `info`, `warn` or `error`. The default is `info`.                                               |
 
 Set `TRUSTED_PROXIES` when a reverse proxy is in front of the relay. Otherwise, all devices share the registration limit of the proxy address. The proxy must append the client address to `X-Forwarded-For`.
 
-The log contains device, endpoint and service IDs. It never contains credentials, endpoint URLs or push tokens.
+The log contains device, endpoint, event and service IDs. It never contains credentials, endpoint URLs, push tokens, webhook bodies or titles.
+
+The relay reads each webhook in memory to make the title of the notification. It stores no body and no title.
+
+You can run more than one relay process with the same database. Each process counts the rate limits on its own.
 
 ## Use the relay in a server
 
-Import `github.com/delinoio/mono/oss/delidev/relay`. `Open` connects to the database, `Handler` returns the HTTP handler and `Run` does the background work.
+Import `github.com/delinoio/mono/oss/delidev/relay`. `Open` connects to the database, `Handler` returns the HTTP handler and `Run` does the background work. Call `CloseStreams` when the HTTP server shuts down.
 
 The [relay contract](../../docs/servers-delidev-relay-contract.md) defines the behavior.

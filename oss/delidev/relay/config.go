@@ -21,6 +21,9 @@ type Limits struct {
 	Registrations Rate
 	// EndpointCreations of one device.
 	EndpointCreations Rate
+	// Events of one device. The relay drops the events above the rate and
+	// rejects a webhook when every subscribed device is above it.
+	Events Rate
 	// Subscriptions is the maximum number of subscriptions of one device. A
 	// check request names the connections of a device, so this limit also keeps
 	// it below the 4 KiB of a push message.
@@ -32,6 +35,7 @@ func DefaultLimits() Limits {
 	return Limits{
 		Registrations:     Rate{Burst: 20, Period: time.Hour},
 		EndpointCreations: Rate{Burst: 60, Period: time.Hour},
+		Events:            Rate{Burst: 120, Period: time.Hour},
 		Subscriptions:     50,
 	}
 }
@@ -39,6 +43,8 @@ func DefaultLimits() Limits {
 // Config configures a relay.
 type Config struct {
 	// DatabaseURL is the URL of a PostgreSQL database that only the relay uses.
+	// The relay processes use LISTEN and NOTIFY, so it must not name a pooler in
+	// transaction mode.
 	DatabaseURL string
 	// Logger receives the structured events. The default discards them.
 	Logger *slog.Logger
@@ -51,4 +57,8 @@ type Config struct {
 
 	// now replaces the clock in tests.
 	now func() time.Time
+	// keepalive, streamTime and writeTime replace the times of a stream in tests.
+	keepalive  time.Duration
+	streamTime time.Duration
+	writeTime  time.Duration
 }

@@ -34,7 +34,8 @@ Usage:
   delidev-relay help      Print this text
 
 Environment:
-  DATABASE_URL      PostgreSQL URL of a database that only the relay uses (required)
+  DATABASE_URL      PostgreSQL URL of a database that only the relay uses (required).
+                    It must not name a connection pooler in transaction mode.
   ADDR              Listen address (default ` + defaultAddr + `)
   TRUSTED_PROXIES   Comma-separated networks of your reverse proxies, in CIDR form
   LOG_LEVEL         debug, info, warn or error (default info)
@@ -127,6 +128,7 @@ func serve(ctx context.Context, c config, log *slog.Logger) error {
 		return err
 	}
 	server := relay.NewServer(r.Handler())
+	server.RegisterOnShutdown(r.CloseStreams)
 	server.ErrorLog = slog.NewLogLogger(log.Handler(), slog.LevelWarn)
 
 	workerCtx, stopWorker := context.WithCancel(ctx)
