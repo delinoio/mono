@@ -159,6 +159,104 @@ describe("console configuration plugin", () => {
     });
   });
 
+  describe("removed and added declarations across a restart", () => {
+    const API = "import.meta.env.PUBLIC_API_ORIGIN";
+    const ENDPOINT = "import.meta.env.PUBLIC_LOGTO_ENDPOINT";
+    const inheritedOrigin = "https://inherited.example.test";
+
+    test("clears a value that a removed declaration left in the process", async () => {
+      const cwd = writeDotenv(
+        "PUBLIC_API_ORIGIN=https://file.example.test\nPUBLIC_LOGTO_ENDPOINT=$PUBLIC_API_ORIGIN\n",
+      );
+      const env: Record<string, string | undefined> = {
+        PUBLIC_API_ORIGIN: inheritedOrigin,
+      };
+      for (let start = 0; start < 2; start += 1) {
+        const { cleanup, define } = await startWithDotenv(cwd, env);
+        expect(define[ENDPOINT]).toBe(`"${inheritedOrigin}"`);
+        cleanup();
+      }
+      writeFileSync(
+        join(cwd, ".env"),
+        "PUBLIC_API_ORIGIN=https://file.example.test\nPUBLIC_LOGTO_APP_ID=app\n",
+      );
+      const third = await startWithDotenv(cwd, env);
+      expect(third.define[API]).toBe(`"${inheritedOrigin}"`);
+      expect(third.define["import.meta.env.PUBLIC_LOGTO_APP_ID"]).toBe('"app"');
+      expect(env.PUBLIC_LOGTO_ENDPOINT).toBeUndefined();
+      expect(third.define[ENDPOINT]).toBeUndefined();
+      expect(third.define["process.env.PUBLIC_LOGTO_ENDPOINT"]).toBeUndefined();
+    });
+
+    test("restores inherited values after the last dotenv file is removed", async () => {
+      const cwd = writeDotenv("PUBLIC_API_ORIGIN=https://file.example.test\n");
+      const env: Record<string, string | undefined> = {
+        PUBLIC_API_ORIGIN: inheritedOrigin,
+      };
+      const first = await startWithDotenv(cwd, env);
+      expect(first.define[API]).toBe(`"${inheritedOrigin}"`);
+      first.cleanup();
+      rmSync(join(cwd, ".env"));
+      const second = await startWithDotenv(cwd, env);
+      expect(env.PUBLIC_API_ORIGIN).toBe(inheritedOrigin);
+      expect(second.define[API]).toBe(`"${inheritedOrigin}"`);
+      expect(second.define["process.env.PUBLIC_API_ORIGIN"]).toBe(
+        `"${inheritedOrigin}"`,
+      );
+    });
+
+    test("drops a file-supplied value after the last dotenv file is removed", async () => {
+      const cwd = writeDotenv("PUBLIC_API_ORIGIN=https://file.example.test\n");
+      const env: Record<string, string | undefined> = {};
+      const first = await startWithDotenv(cwd, env);
+      expect(first.define[API]).toBe('"https://file.example.test"');
+      first.cleanup();
+      rmSync(join(cwd, ".env"));
+      const second = await startWithDotenv(cwd, env);
+      expect(env.PUBLIC_API_ORIGIN).toBeUndefined();
+      expect(second.define[API]).toBeUndefined();
+    });
+
+    test("keeps an inherited value when a later edit adds a declaration of it", async () => {
+      const cwd = writeDotenv("PUBLIC_LOGTO_APP_ID=app\n");
+      const env: Record<string, string | undefined> = {
+        PUBLIC_API_ORIGIN: inheritedOrigin,
+      };
+      const first = await startWithDotenv(cwd, env);
+      expect(first.define[API]).toBe(`"${inheritedOrigin}"`);
+      first.cleanup();
+      writeFileSync(
+        join(cwd, ".env"),
+        "PUBLIC_API_ORIGIN=https://file.example.test\nPUBLIC_LOGTO_APP_ID=app\n",
+      );
+      const second = await startWithDotenv(cwd, env);
+      expect(second.define[API]).toBe(`"${inheritedOrigin}"`);
+      expect(second.define["import.meta.env.PUBLIC_LOGTO_APP_ID"]).toBe(
+        '"app"',
+      );
+    });
+
+    test("uses a file that appears after a start without one", async () => {
+      const cwd = writeDotenv("");
+      rmSync(join(cwd, ".env"));
+      const env: Record<string, string | undefined> = {
+        PUBLIC_API_ORIGIN: inheritedOrigin,
+      };
+      const first = await startWithDotenv(cwd, env);
+      expect(first.define[API]).toBe(`"${inheritedOrigin}"`);
+      first.cleanup();
+      writeFileSync(
+        join(cwd, ".env"),
+        "PUBLIC_API_ORIGIN=https://file.example.test\nPUBLIC_LOGTO_APP_ID=app\n",
+      );
+      const second = await startWithDotenv(cwd, env);
+      expect(second.define[API]).toBe(`"${inheritedOrigin}"`);
+      expect(second.define["import.meta.env.PUBLIC_LOGTO_APP_ID"]).toBe(
+        '"app"',
+      );
+    });
+  });
+
   describe("run with environment loading disabled", () => {
     test("does not import file values for settings that are unset", async () => {
       const cwd = writeDotenv(
@@ -185,6 +283,34 @@ describe("console configuration plugin", () => {
       expect(define["import.meta.env.PUBLIC_LOGTO_ENDPOINT"]).toBe(
         '"https://login.example.test"',
       );
+    });
+  });
+
+  describe("run with environment loading disabled across evaluations", () => {
+    test("does not import a file that appears after the first evaluation", async () => {
+      const cwd = writeDotenv("");
+      rmSync(join(cwd, ".env"));
+      const env: Record<string, string | undefined> = {
+        PUBLIC_LOGTO_ENDPOINT: "https://login.example.test",
+      };
+      for (const contents of [
+        undefined,
+        "PUBLIC_API_ORIGIN=https://@invalid.example.test\n",
+      ]) {
+        if (contents !== undefined) writeFileSync(join(cwd, ".env"), contents);
+        const rsbuild = await createRsbuild({
+          cwd,
+          rsbuildConfig: {
+            mode: "development",
+            plugins: [pluginConsoleConfig(env)],
+          },
+        });
+        await rsbuild.initConfigs({});
+        const define =
+          rsbuild.getNormalizedConfig().environments.web.source.define;
+        expect(env.PUBLIC_API_ORIGIN).toBeUndefined();
+        expect(define["import.meta.env.PUBLIC_API_ORIGIN"]).toBeUndefined();
+      }
     });
   });
 
