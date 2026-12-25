@@ -43,7 +43,7 @@ import {
   displayNameError,
   MAX_DISPLAY_NAME_BYTES,
 } from "../forms.ts";
-import { useI18n } from "../i18n.ts";
+import { useI18n, useLatestTranslate } from "../i18n.ts";
 import { cancelUncachedList } from "../pagination.ts";
 import { Link, RouteId, routePath, useRouter } from "../router.tsx";
 import {
@@ -101,6 +101,8 @@ export function SnapshotsPage() {
   const { signInError, startAction } = useActionSignInNotice();
   const i18n = useI18n();
   const { t, lang } = i18n;
+  // Feedback after an awaited request uses the language active at that time.
+  const latestT = useLatestTranslate();
   const queryClient = useQueryClient();
   const transport = useTransport();
   const refresh = () => {
@@ -356,7 +358,9 @@ export function SnapshotsPage() {
                                     snapshotId: s.snapshotId,
                                   });
                                   action.reportSuccess();
-                                  toast.success(t("snapshots.exportStarted"));
+                                  toast.success(
+                                    latestT("snapshots.exportStarted"),
+                                  );
                                 } catch (error) {
                                   action.reportActionError(error);
                                 }

@@ -52,7 +52,7 @@ import {
   isTerminalError,
 } from "../components/ui.tsx";
 import { formatTime, labels } from "../format.ts";
-import { useI18n } from "../i18n.ts";
+import { useI18n, useLatestTranslate } from "../i18n.ts";
 import { membersBoundary, useMembers } from "../members.ts";
 import { repeatedLabels } from "../revocation.ts";
 import { can, Permission } from "../roles.ts";
@@ -253,6 +253,8 @@ function AgentPolicy() {
   const { signInError, startAction } = useActionSignInNotice();
   const i18n = useI18n();
   const { t, lang } = i18n;
+  // Feedback after an awaited request uses the language active at that time.
+  const latestT = useLatestTranslate();
   const queryClient = useQueryClient();
   const transport = useTransport();
   const policy = useQuery(DeviceService.method.getAgentVersionPolicy, {
@@ -318,7 +320,7 @@ function AgentPolicy() {
       action.reportSuccess();
       setDraft({});
       setMissingVersion(false);
-      toast.success(t("agentPolicy.saved"));
+      toast.success(latestT("agentPolicy.saved"));
     } catch (error) {
       // The draft stays as the user left it and the form is usable again.
       action.reportActionError(error);
