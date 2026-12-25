@@ -2252,10 +2252,21 @@ function landedRelease(
     emptyChangelog = false,
     multi = false,
     noRelease = false,
+    movedPackage = false,
   } = {},
 ) {
   const fixture = releaseFixture(t, { sandrun: mixed });
   const { dir, remote, work } = fixture;
+  if (movedPackage) {
+    // An earlier release wrote the changelogs. Git reports a conflict for a
+    // new file in a moved directory.
+    for (const pkg of ["a", "b"]) {
+      writeFileSync(
+        join(work, `pkgs/${pkg}/CHANGELOG.md`),
+        `# ${pkg}\n\n## 0.0.0\n\n### Patch Changes\n\n- An earlier change.\n`,
+      );
+    }
+  }
   const name = mixed ? "sandrun-cli" : "a";
   if (mixed) {
     addChangeset(work, "native", { "@apps/delidev": "patch" });
@@ -2293,6 +2304,15 @@ function landedRelease(
   assert.ok(noRelease || release, `the plan releases ${name}`);
   const tag = noRelease ? null : `${name}@${release.version}`;
   if (moved) moveMain(dir, remote, "moved.txt", "moved\n");
+  if (movedPackage) {
+    const other = join(dir, "move-packages");
+    git(dir, "clone", "--quiet", "--branch", "main", remote, other);
+    git(other, "mv", "pkgs/a", "pkgs/new-a");
+    git(other, "mv", "pkgs/b", "pkgs/new-b");
+    updateLockfile(other);
+    commitAll(other, "move the packages");
+    git(other, "push", "--quiet", "origin", "HEAD:refs/heads/main");
+  }
   // `main` adds an empty changelog of the released package during the
   // deployment. The version commit adds the same path, so the tagged commit
   // has status `A` and the cherry-picked copy on `main` has status `M`.
@@ -2383,6 +2403,21 @@ test("recovery accepts a cherry-picked version commit", { skip }, (t) => {
   assert.notEqual(tagged, remoteGit(state.remote, "rev-parse", "main"));
   const result = runRecovery(t, state);
   assert.equal(result.recovered, "recovered=true");
+  assert.ok(result.refsUnchanged);
+});
+
+test("recovery accepts packages that main moved", { skip }, (t) => {
+  const state = landedRelease(t, { movedPackage: true, multi: true });
+  assert.match(
+    remoteGit(state.remote, "show", "main:pkgs/new-a/package.json"),
+    /"version": "0\.0\.1"/,
+  );
+  const result = runRecovery(t, state);
+  assert.equal(
+    result.recovered,
+    "recovered=true",
+    result.stdout + result.stderr,
+  );
   assert.ok(result.refsUnchanged);
 });
 
