@@ -157,12 +157,17 @@ async function main() {
   );
 
   // Turbo receives terminal Ctrl-C directly in the shared process group.
-  // Relay a PID-directed SIGTERM once. In a group SIGTERM, the CLI forwards
-  // at most once and native Turbo counts its direct and relayed signals as one.
+  // Relay a PID-directed SIGTERM or SIGHUP once, as the same signal. Node
+  // removes its default termination when a listener exists, so without the
+  // relay a SIGHUP to the launcher alone leaves Turbo running. In a group
+  // SIGTERM or SIGHUP, the CLI forwards at most once and native Turbo counts
+  // a direct and a relayed signal of the same kind as one. A relayed SIGTERM
+  // for a SIGHUP would count as a second request.
   const signals = ["SIGINT", "SIGTERM", "SIGQUIT", "SIGHUP"];
+  const relayed = new Set(["SIGTERM", "SIGHUP"]);
   const onSignal = (signal) => {
     console.error(JSON.stringify({ event: "root_dev_signal", signal }));
-    if (process.platform !== "win32" && signal === "SIGTERM" && !child.killed) {
+    if (process.platform !== "win32" && relayed.has(signal) && !child.killed) {
       child.kill(signal);
     }
   };
