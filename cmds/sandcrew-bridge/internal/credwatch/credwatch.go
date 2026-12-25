@@ -278,8 +278,11 @@ func (w *Watcher) read() (state, error) {
 	if err != nil {
 		return state{}, err
 	}
-	if info.IsDir() {
-		return state{}, errors.New("credwatch: the credential path is a directory")
+	// A named pipe or a device would block os.Open or io.Copy without a
+	// context, which holds the start path or the stop of the bridge. Stat
+	// follows symlinks, so a link to a regular file stays valid.
+	if !info.Mode().IsRegular() {
+		return state{}, errors.New("credwatch: the credential path is not a regular file")
 	}
 	current := state{exists: true}
 	open := w.open
