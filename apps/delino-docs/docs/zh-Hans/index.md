@@ -15,4 +15,17 @@ hero:
   image:
     src: /icon.svg
     alt: Delino 标志
+features:
+  - title: Delino Gateway
+    details: 在自己的服务器上为各个模型提供商运行统一的端点。配置路由、工作区密钥和预算。
+    link: /zh-Hans/guide/gateway
+  - title: OwnSand
+    details: 将你的 Linux、macOS 和 Windows 设备打造成私有沙箱云。添加设备并创建沙箱。
+    link: /zh-Hans/guide/ownsand
+  - title: SandRun
+    details: 在你的 OwnSand 组织的设备上运行 GitHub Actions 作业、编程智能体会话和开发会话。
+    link: /zh-Hans/guide/sandrun
+  - title: 账户与账单
+    details: 管理你的 Delino 账户、结算账户、成员、额度和发票。查看价格和用量。
+    link: /zh-Hans/guide/accounts-billing
 ---

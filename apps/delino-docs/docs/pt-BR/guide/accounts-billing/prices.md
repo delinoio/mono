@@ -1,0 +1,131 @@
+# Preços e uso
+
+O OwnSand cobra por quatro tipos de uso. Esta página apresenta os preços, as regras de contabilização, exemplos e onde consultar o uso mensal.
+
+## Preços {#prices}
+
+| Uso                         | Preço                           | O que é contabilizado                                                                     |
+| --------------------------- | ------------------------------- | ----------------------------------------------------------------------------------------- |
+| Tráfego de saída do relay   | US$ 0,09 por GiB                | Dados que o relay da Delino envia ao seu computador ou a um dispositivo                   |
+| Armazenamento de snapshots  | US$ 0,03 por GiB por mês        | Snapshots exportados, pelo tempo em que ficam armazenados                                 |
+| Chamadas de API de classe A | US$ 4,50 por milhão de chamadas | Chamadas que iniciam um comando, leem ou gravam um arquivo ou criam ou alteram um recurso |
+| Chamadas de API de classe B | US$ 0,36 por milhão de chamadas | Chamadas que apenas consultam ou listam recursos, como dispositivos e sandboxes           |
+
+Um GiB equivale a 1.073.741.824 bytes. Um mês de armazenamento equivale a 730 horas. Os preços não incluem impostos.
+
+Não há cobrança pelos seguintes itens:
+
+- Dispositivos, membros e tempo de execução dos sandboxes
+- Dados transferidos diretamente entre seu computador e um dispositivo
+- Discos dos sandboxes e snapshots que permanecem em um dispositivo
+- A conexão entre o agente de um dispositivo e o OwnSand
+
+Não há plano gratuito nem período de avaliação. O SandRun não cobra pelo uso nesta versão, mas as chamadas que ele faz à API do OwnSand são contabilizadas como uso da organização do OwnSand vinculada. A Delino não cobra pelo Delino Gateway que você hospeda.
+
+A conta de cobrança também precisa da [assinatura de US$ 10 por mês](/pt-BR/guide/accounts-billing/credit), que adiciona até US$ 10 em créditos a cada pagamento.
+
+## Como o uso é contabilizado
+
+### Tráfego de saída do relay
+
+O OwnSand conecta seu computador diretamente ao dispositivo quando a rede permite. Quando isso não é possível, os dados passam pelo relay. O relay contabiliza os dados que envia:
+
+- Ao seu computador: a saída dos comandos e os arquivos que você lê.
+- Ao dispositivo: os arquivos que você grava.
+
+Os dados de entrada dos comandos não são contabilizados. Uma pequena parte do volume contabilizado corresponde a dados de protocolo. Se você selecionar o relay manualmente com `--transport relay` ou `OWNSAND_TRANSPORT=relay`, todos esses dados serão contabilizados.
+
+### Armazenamento de snapshots
+
+O OwnSand mede o tamanho dos snapshots exportados uma vez a cada período de 5 minutos. Quando você exclui um snapshot exportado, ele deixa de ser contabilizado no período seguinte. O armazenamento de uma organização bloqueada ou suspensa continua sendo contabilizado.
+
+### Chamadas de API
+
+O console do OwnSand, a ferramenta de linha de comando, os SDKs e o SandRun fazem chamadas à API do OwnSand. Somente as chamadas bem-sucedidas são contabilizadas. Não há cobrança por chamadas rejeitadas pelo OwnSand.
+
+| Ação                                                                                                                                               | Chamadas                                                               |
+| -------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Criar, excluir, pausar ou retomar um sandbox                                                                                                       | 1 de classe A por ação                                                 |
+| Criar, excluir ou exportar um snapshot, criar ou excluir um modelo                                                                                 | 1 de classe A por ação                                                 |
+| Registrar ou remover um dispositivo, alterar seus limites, criar ou revogar um token ou uma chave de API, convidar um membro ou alterar uma função | 1 de classe A por ação                                                 |
+| Consultar ou listar sandboxes, snapshots, dispositivos, membros ou chaves                                                                          | 1 de classe B por página de resultados                                 |
+| Abrir uma conexão direta com um sandbox                                                                                                            | 1 de classe A e 1 de classe B                                          |
+| Executar comandos ou transferir arquivos em uma conexão direta aberta                                                                              | Nenhuma                                                                |
+| Executar um comando ou ler um arquivo pelo relay                                                                                                   | 1 de classe A para autorizar a operação e 1 de classe A para iniciá-la |
+| Gravar um arquivo pelo relay                                                                                                                       | 1 de classe A para autorizar a operação e 1 de classe A por MiB        |
+
+- Cada execução de `ownsand sandbox exec`, `ownsand file read` ou `ownsand file write` abre uma nova conexão. Um programa que usa um SDK pode usar uma única conexão para vários comandos.
+- Se uma tentativa de conexão direta falhar e o relay for usado, as chamadas da tentativa malsucedida também serão contabilizadas.
+- Operações demoradas pelo relay geram chamadas adicionais de classe A, pois o OwnSand abre um novo fluxo aproximadamente a cada 14 minutos.
+- Não há cobrança pelas seguintes chamadas: criar uma organização, listar suas organizações, aceitar um convite e consultar ou alterar o vínculo de cobrança.
+
+### Arredondamento
+
+O OwnSand contabiliza os bytes e as chamadas com exatidão em períodos de 5 minutos. Para cada período, calcula o custo de cada tipo de uso e o arredonda para cima uma única vez, para o próximo múltiplo de US$ 0,000001. Em um mês, esse arredondamento acrescenta menos de US$ 0,01 por tipo de uso de cada organização.
+
+## Exemplos
+
+### Uma equipe pequena com um snapshot exportado
+
+Em um mês de 30 dias, uma organização transfere 25 GiB pelo relay, armazena um snapshot de 100 GiB durante todo o mês e faz 200.000 chamadas de classe A e 1.000.000 de chamadas de classe B.
+
+| Uso                         | Cálculo                      | Custo        |
+| --------------------------- | ---------------------------- | ------------ |
+| Tráfego de saída do relay   | 25 × US$ 0,09                | US$ 2,25     |
+| Armazenamento de snapshots  | 100 × (720 ÷ 730) × US$ 0,03 | US$ 2,96     |
+| Chamadas de API de classe A | 0,2 × US$ 4,50               | US$ 0,90     |
+| Chamadas de API de classe B | 1 × US$ 0,36                 | US$ 0,36     |
+| **Total**                   |                              | **US$ 6,47** |
+
+Os US$ 10 em créditos do pagamento da assinatura cobrem esse uso.
+
+### Um arquivo grande transferido pelo relay
+
+Você grava um arquivo de 10 GiB em um sandbox e não é possível estabelecer uma conexão direta.
+
+- Tráfego de saída do relay: 10 × US$ 0,09 = US$ 0,90
+- Chamadas de classe A: cerca de 10.241 chamadas, que custam aproximadamente US$ 0,05
+
+Se for possível estabelecer uma conexão direta, o custo será inferior a US$ 0,00001, pois apenas as chamadas para abrir a conexão serão contabilizadas.
+
+### Um snapshot mantido por 10 dias
+
+Você exporta um snapshot de 100 GiB e o exclui após 10 dias: 100 × (240 ÷ 730) × US$ 0,03 = US$ 0,99.
+
+## Consultar o uso de um mês {#monthly-usage}
+
+Todos os membros da conta de cobrança podem ver o uso de todas as organizações vinculadas:
+
+1. No [Delino Accounts](https://accounts.delino.io), abra a conta de cobrança e, em seguida, **Uso**.
+2. Selecione o mês com as setas. Selecione **Mês atual** para voltar ao mês vigente. Cada mês começa e termina à meia-noite UTC.
+
+A tabela mostra o serviço, a organização, o tipo de uso, a quantidade e o custo, e a página mostra o total do mês. O tráfego de saída do relay é expresso em bytes, e o armazenamento de snapshots, em bytes-segundo. Para converter bytes-segundo em GiB-mês, divida o valor por 2.821.793.513.472.000.
+
+O **Extrato** na mesma página mostra cada alteração do saldo, da mais recente para a mais antiga: cobranças por uso, pagamentos, créditos expirados e reembolsos.
+
+Os proprietários e administradores de uma organização do OwnSand também podem ver o uso da organização no mês atual:
+
+- No [console do OwnSand](https://ownsand.delino.io), abra **Configurações** e, em seguida, **Cobrança e uso**. Essa página mostra os valores em GiB e GiB-mês.
+- O comando `ownsand billing status` mostra se a organização está autorizada, bloqueada ou suspensa. Quando executado com uma chave de API, ele não mostra o saldo nem o uso.
+
+O uso dos últimos 10 minutos, aproximadamente, ainda não está incluído. Os valores são exibidos com 2 casas decimais, e os custos de uso inferiores a US$ 0,01, com até 6. O saldo em si sempre considera o valor exato.
+
+Os mesmos tipos de uso têm nomes diferentes nas ferramentas:
+
+| Delino Accounts                 | Console do OwnSand                   | `ownsand billing status` |
+| ------------------------------- | ------------------------------------ | ------------------------ |
+| **Tráfego de saída do relay**   | **Tráfego de saída do relay**        | `relay egress`           |
+| **Armazenamento de snapshots**  | **Armazenamento de snapshots no R2** | `R2 storage`             |
+| **Chamadas de API de classe A** | **RPCs de classe A**                 | `Class A RPCs`           |
+| **Chamadas de API de classe B** | **RPCs de classe B**                 | `Class B RPCs`           |
+
+## Reduzir o custo
+
+- Permita conexões diretas entre seus computadores e os dispositivos. O [guia do OwnSand](/pt-BR/guide/ownsand) descreve a rede.
+- Exclua os snapshots exportados de que você não precisa. Não há cobrança pelos snapshots que permanecem em um dispositivo.
+- Nos programas, use uma única conexão para vários comandos e evite listar recursos em um loop de alta frequência.
+
+## Próximas etapas
+
+- [Configurar a recarga automática](/pt-BR/guide/accounts-billing/credit#automatic-top-up).
+- [O que acontece quando os créditos acabam](/pt-BR/guide/accounts-billing/non-payment).

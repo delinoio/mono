@@ -1,46 +1,74 @@
-# 使い始める
+# はじめに
 
-目的に合った製品を選択し、アカウントとハードウェアを準備します。
+目的に合った製品を選び、アカウントとハードウェアを準備してから、その製品のガイドに進んでください。
 
-## 製品を選択する
+## 製品を選ぶ
 
-| 目的                                                                     | 製品                                                                   |
-| ------------------------------------------------------------------------ | ---------------------------------------------------------------------- |
-| 1 つのエンドポイントでモデルにリクエストを送信する                       | [Delino Gateway](/ja/guide/gateway)                                    |
-| 所有するデバイスに隔離されたサンドボックスを作成する                     | [OwnSand](/ja/guide/ownsand)                                           |
-| デバイスで CI ジョブ、コーディングエージェント、開発セッションを実行する | 最初に [OwnSand](/ja/guide/ownsand)、次に [SandRun](/ja/guide/sandrun) |
+| 目的                                                                       | 製品                                                                 |
+| -------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| 単一のエンドポイントからモデルにリクエストを送信する                       | [Delino Gateway](/ja/guide/gateway)                                  |
+| 自分のデバイス上に隔離されたサンドボックスを作成する                       | [OwnSand](/ja/guide/ownsand)                                         |
+| デバイス上で CI ジョブ、コーディングエージェント、開発セッションを実行する | まず [OwnSand](/ja/guide/ownsand)、次に [SandRun](/ja/guide/sandrun) |
 
 ## 要件を確認する
 
-| 製品           | Delino アカウント | 請求先アカウント | その他の要件                           |
-| -------------- | ----------------- | ---------------- | -------------------------------------- |
-| Delino Gateway | 不要              | 不要             | Linux ホストと PostgreSQL データベース |
-| OwnSand        | 必要              | 必要             | ハードウェア仮想化に対応するデバイス   |
-| SandRun        | 必要              | OwnSand 経由     | 1 台以上のデバイスがある OwnSand 組織  |
+| 製品           | Delino アカウント | 請求先アカウント | その他の要件                                                                                         |
+| -------------- | ----------------- | ---------------- | ---------------------------------------------------------------------------------------------------- |
+| Delino Gateway | 不要              | 不要             | Linux ホストと PostgreSQL データベース                                                               |
+| OwnSand        | 必要              | 必要             | ハードウェア仮想化に対応した Linux、macOS、Windows のいずれかを搭載したコンピューター                |
+| SandRun        | 必要              | OwnSand 経由     | デバイスが 1 台以上ある OwnSand 組織。GitHub Actions ジョブを実行する場合は、GitHub 組織も必要です。 |
 
-請求先アカウントと料金については、[アカウントと請求](/ja/guide/accounts-billing)を参照してください。
+請求先アカウントには月額 10 ドルのサブスクリプションが必要です。請求先アカウントについては[アカウントと請求](/ja/guide/accounts-billing)で説明しています。料金の一覧は[料金と使用量](/ja/guide/accounts-billing/prices)をご覧ください。
 
-## サインインする
+Delino Gateway を選んだ場合は、ここで [Delino Gateway ガイド](/ja/guide/gateway)に進んでください。以降のセクションは OwnSand と SandRun が対象です。
+
+## サインインする {#sign-in}
 
 1. [OwnSand コンソール](https://ownsand.delino.io)または [SandRun コンソール](https://sandrun.delino.io)を開きます。
-2. **Delino でサインイン**を選択します。どちらのコンソールでも同じアカウントを使用できます。
-3. 組織を作成します。管理者から招待された場合は、代わりに招待リンクを開きます。
+2. サインインページが開かない場合は、**Delino でサインイン**を選択します。
+3. サインインするか、アカウントを作成します。両方のコンソールと [Delino Accounts](https://accounts.delino.io) で同じアカウントを使用できます。
 
-## コマンドラインツールをダウンロードする
+サインインすると、所属する組織がコンソールに表示されます。サインイン方法については、[Delino アカウント](/ja/guide/accounts-billing/account)をご覧ください。
 
-各ツールは GitHub で個別にリリースされます。
+## 組織を作成する、または組織に参加する {#organization}
 
-- [Delino Gateway](https://github.com/delinoio/mono/releases?q=delino-gateway&expanded=true)
-- [OwnSand CLI](https://github.com/delinoio/mono/releases?q=ownsand-cli&expanded=true)
-- [OwnSand デバイスエージェント](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)
-- [SandRun CLI](https://github.com/delinoio/mono/releases?q=sandrun-cli&expanded=true)
+組織では、デバイスまたはランナーと、その組織のメンバーを管理します。OwnSand と SandRun では、組織もメンバーリストも別々です。
 
-同じリリースから、オペレーティングシステムに合ったファイルと `SHA256SUMS` をダウンロードします。Linux では、使用する前にダウンロードしたファイルを確認します。
+- **組織を作成する場合：** **組織を作成**を選択し、名前を入力します。作成者が組織のオーナーになります。
+- **組織に参加する場合：** 管理者から届いた招待リンクを開き、招待を承諾します。コンソールの組織一覧にリンクを貼り付けることもできます。
 
-```sh
-sha256sum --check --ignore-missing SHA256SUMS
-```
+OwnSand では、組織を作成した時点から請求先アカウントが必要です。請求先アカウントがないと、OwnSand では新しいデバイスの追加や、サンドボックスとスナップショットの新規作成が拒否されます。以下の手順で請求先アカウントを準備します。
 
-## サポート
+1. [Delino Accounts](https://accounts.delino.io) で請求先アカウントを作成し、サブスクリプションを開始します。
+2. OwnSand コンソールで**設定**を開き、次に**請求と使用量**を開きます。**請求先アカウントをリンク**を選択します。
 
-問題を報告するには、[GitHub の Issue を作成](https://github.com/delinoio/mono/issues/new)してください。バージョン、期待した結果、実際の結果を記載してください。認証情報や非公開データは含めないでください。
+詳しい手順は、[アカウントと請求](/ja/guide/accounts-billing#set-up-billing)をご覧ください。
+
+## コマンドラインツールをインストールする
+
+ほとんどの操作は、コマンドラインツールを使わずにコンソールで行えます。以下の場合はダウンロードが必要です。
+
+- **OwnSand デバイスエージェント：** サンドボックスを実行する各コンピューターにインストールします。
+- **OwnSand CLI と SandRun CLI：** スクリプト、ファイル転送、開発セッション、SandRun の MCP サーバーに使用します。
+- **Delino Gateway：** ゲートウェイを実行するサーバーにインストールします。
+
+[ダウンロード](/ja/guide/getting-started/downloads)には、ファイルの一覧と、検証、インストール、更新、削除の手順が記載されています。
+
+## 製品別ガイドに進む
+
+1. **OwnSand：** [デバイスを追加してサンドボックスを作成する](/ja/guide/ownsand)。
+2. **SandRun：** [OwnSand をリンクしてランナープロファイルを作成する](/ja/guide/sandrun)。
+3. **Delino Gateway：** [ゲートウェイを起動してテストリクエストを送信する](/ja/guide/gateway)。
+
+## ヘルプを利用する {#get-help}
+
+問題を報告するには、[GitHub で Issue を作成してください](https://github.com/delinoio/mono/issues/new)。GitHub の Issue は一般に公開されます。以下の情報を記載してください。
+
+- 製品名とバージョン、またはコンソール名。
+- コマンドラインツールやエージェントを使用している場合は、オペレーティングシステムとプロセッサーのアーキテクチャ。
+- 再現手順、期待した結果、実際の結果。
+- エラーメッセージの全文。
+
+API キー、トークン、招待リンク、請求書、その他の非公開情報は記載しないでください。
+
+セキュリティ上の問題については、公開 Issue を作成しないでください。代わりに、[GitHub で非公開の報告を送信してください](https://github.com/delinoio/mono/security/advisories/new)。

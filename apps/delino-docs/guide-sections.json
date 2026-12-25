@@ -1,8 +1,18 @@
 [
   { "page": "introduction", "pages": [] },
-  { "page": "getting-started", "pages": [] },
+  { "page": "getting-started", "pages": ["downloads"] },
   { "page": "gateway", "pages": [] },
   { "page": "ownsand", "pages": [] },
   { "page": "sandrun", "pages": [] },
-  { "page": "accounts-billing", "pages": [] }
+  {
+    "page": "accounts-billing",
+    "pages": [
+      "account",
+      "members",
+      "credit",
+      "prices",
+      "non-payment",
+      "troubleshooting"
+    ]
+  }
 ]

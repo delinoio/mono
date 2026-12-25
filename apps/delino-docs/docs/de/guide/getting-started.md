@@ -1,46 +1,74 @@
 # Erste Schritte
 
-Wählen Sie das passende Produkt für Ihre Aufgabe und bereiten Sie dann Ihr Konto und Ihre Hardware vor.
+Wählen Sie das Produkt für Ihre Aufgabe aus, bereiten Sie Ihr Konto und Ihre Hardware vor und fahren Sie dann mit der Anleitung für das Produkt fort.
 
 ## Produkt auswählen
 
-| Aufgabe                                                                  | Produkt                                                                  |
-| ------------------------------------------------------------------------ | ------------------------------------------------------------------------ |
-| Modellanfragen über einen einzigen Endpunkt senden                       | [Delino Gateway](/de/guide/gateway)                                      |
-| Isolierte Sandboxes auf Ihren Geräten erstellen                          | [OwnSand](/de/guide/ownsand)                                             |
-| CI-Jobs, Coding-Agenten oder Entwicklungssitzungen auf Geräten ausführen | Zuerst [OwnSand](/de/guide/ownsand), danach [SandRun](/de/guide/sandrun) |
+| Aufgabe                                                                  | Produkt                                                                |
+| ------------------------------------------------------------------------ | ---------------------------------------------------------------------- |
+| Modellanfragen über einen einzigen Endpunkt senden                       | [Delino Gateway](/de/guide/gateway)                                    |
+| Isolierte Sandboxes auf Ihren Geräten erstellen                          | [OwnSand](/de/guide/ownsand)                                           |
+| CI-Jobs, Coding-Agenten oder Entwicklungssitzungen auf Geräten ausführen | Zuerst [OwnSand](/de/guide/ownsand), dann [SandRun](/de/guide/sandrun) |
 
 ## Voraussetzungen prüfen
 
-| Produkt        | Delino-Konto | Abrechnungskonto | Weitere Voraussetzungen                              |
-| -------------- | ------------ | ---------------- | ---------------------------------------------------- |
-| Delino Gateway | Nein         | Nein             | Ein Linux-Host und eine PostgreSQL-Datenbank         |
-| OwnSand        | Ja           | Ja               | Ein Gerät, das Hardwarevirtualisierung unterstützt   |
-| SandRun        | Ja           | Über OwnSand     | Eine OwnSand-Organisation mit mindestens einem Gerät |
+| Produkt        | Delino-Konto | Abrechnungskonto | Weitere Voraussetzungen                                                                                            |
+| -------------- | ------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------ |
+| Delino Gateway | Nein         | Nein             | Ein Linux-Host und eine PostgreSQL-Datenbank                                                                       |
+| OwnSand        | Ja           | Ja               | Ein Linux-, macOS- oder Windows-Computer, der Hardwarevirtualisierung unterstützt                                  |
+| SandRun        | Ja           | Über OwnSand     | Eine OwnSand-Organisation mit mindestens einem Gerät. Für GitHub-Actions-Jobs zusätzlich eine GitHub-Organisation. |
 
-[Konten und Abrechnung](/de/guide/accounts-billing) beschreibt das Abrechnungskonto und die Preise.
+Für ein Abrechnungskonto ist ein Abonnement für 10 US-Dollar pro Monat erforderlich. Unter [Konten und Abrechnung](/de/guide/accounts-billing) finden Sie eine Beschreibung des Abrechnungskontos und unter [Preise und Nutzung](/de/guide/accounts-billing/prices) eine Übersicht der Preise.
 
-## Anmelden
+Wenn Sie Delino Gateway ausgewählt haben, fahren Sie jetzt mit der [Anleitung für Delino Gateway](/de/guide/gateway) fort. Die nächsten Abschnitte gelten für OwnSand und SandRun.
+
+## Anmelden {#sign-in}
 
 1. Öffnen Sie die [OwnSand-Konsole](https://ownsand.delino.io) oder die [SandRun-Konsole](https://sandrun.delino.io).
-2. Wählen Sie **Mit Delino anmelden**. Dasselbe Konto funktioniert in beiden Konsolen.
-3. Erstellen Sie eine Organisation. Wenn ein Admin Sie eingeladen hat, öffnen Sie stattdessen den Einladungslink.
+2. Wenn sich die Anmeldeseite nicht öffnet, wählen Sie **Mit Delino anmelden** aus.
+3. Melden Sie sich an oder erstellen Sie ein Konto. Dasselbe Konto funktioniert in beiden Konsolen und in [Delino Accounts](https://accounts.delino.io).
 
-## Befehlszeilentools herunterladen
+Nach der Anmeldung zeigt die Konsole Ihre Organisationen an. Informationen zu den Anmeldemethoden finden Sie unter [Delino-Konto](/de/guide/accounts-billing/account).
 
-Jedes Tool hat eigene Releases auf GitHub:
+## Organisation erstellen oder einer Organisation beitreten {#organization}
 
-- [Delino Gateway](https://github.com/delinoio/mono/releases?q=delino-gateway&expanded=true)
-- [OwnSand-CLI](https://github.com/delinoio/mono/releases?q=ownsand-cli&expanded=true)
-- [OwnSand-Geräteagent](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)
-- [SandRun-CLI](https://github.com/delinoio/mono/releases?q=sandrun-cli&expanded=true)
+Eine Organisation umfasst die Geräte oder Runner sowie die zugehörigen Mitglieder. OwnSand und SandRun haben separate Organisationen und Mitgliederlisten.
 
-Laden Sie die Datei für Ihr Betriebssystem und `SHA256SUMS` aus demselben Release herunter. Prüfen Sie den Download unter Linux, bevor Sie ihn verwenden:
+- **Organisation erstellen:** Wählen Sie **Organisation erstellen** aus und geben Sie einen Namen ein. Sie werden Eigentümer der Organisation.
+- **Einer Organisation beitreten:** Öffnen Sie den Einladungslink eines Administrators und nehmen Sie die Einladung an. Sie können den Link auch in die Organisationsliste der Konsole einfügen.
 
-```sh
-sha256sum --check --ignore-missing SHA256SUMS
-```
+Bei OwnSand benötigt die Organisation von Anfang an ein Abrechnungskonto. Ohne ein solches Konto lehnt OwnSand neue Geräte, Sandboxes und Snapshots ab. So richten Sie es ein:
 
-## Hilfe erhalten
+1. Erstellen Sie in [Delino Accounts](https://accounts.delino.io) ein Abrechnungskonto und schließen Sie das Abonnement ab.
+2. Öffnen Sie in der OwnSand-Konsole **Einstellungen** und dann **Abrechnung und Nutzung**. Wählen Sie **Abrechnungskonto verknüpfen** aus.
 
-Um ein Problem zu melden, [erstellen Sie ein GitHub-Issue](https://github.com/delinoio/mono/issues/new). Geben Sie die Version, das erwartete Ergebnis und das tatsächliche Ergebnis an. Fügen Sie keine Zugangsdaten oder privaten Daten hinzu.
+Die vollständige Anleitung finden Sie unter [Konten und Abrechnung](/de/guide/accounts-billing#set-up-billing).
+
+## Befehlszeilentools installieren
+
+Die meisten Aufgaben lassen sich in den Konsolen ohne Befehlszeilentool erledigen. In folgenden Fällen ist ein Download erforderlich:
+
+- **OwnSand-Geräteagent:** Auf jedem Computer, auf dem Sandboxes ausgeführt werden.
+- **OwnSand CLI und SandRun CLI:** Für Skripte, Dateiübertragungen, Entwicklungssitzungen und den MCP-Server von SandRun.
+- **Delino Gateway:** Auf dem Server, auf dem das Gateway ausgeführt wird.
+
+Unter [Downloads](/de/guide/getting-started/downloads) finden Sie eine Liste der Dateien sowie Anleitungen zum Überprüfen, Installieren, Aktualisieren und Entfernen.
+
+## Mit einem Produkt fortfahren
+
+1. **OwnSand:** [Ein Gerät hinzufügen und eine Sandbox erstellen](/de/guide/ownsand).
+2. **SandRun:** [OwnSand verknüpfen und ein Runner-Profil erstellen](/de/guide/sandrun).
+3. **Delino Gateway:** [Das Gateway starten und eine Testanfrage senden](/de/guide/gateway).
+
+## Hilfe erhalten {#get-help}
+
+Um ein Problem zu melden, [erstellen Sie ein GitHub-Issue](https://github.com/delinoio/mono/issues/new). GitHub-Issues sind öffentlich. Geben Sie folgende Informationen an:
+
+- Das Produkt und seine Version oder den Namen der Konsole.
+- Das Betriebssystem und die Prozessorarchitektur, wenn Sie ein Befehlszeilentool oder einen Agenten verwenden.
+- Die ausgeführten Schritte, das erwartete Ergebnis und das tatsächliche Ergebnis.
+- Die vollständige Fehlermeldung.
+
+Geben Sie keine API-Schlüssel, Tokens, Einladungslinks, Rechnungen oder sonstigen privaten Daten an.
+
+Erstellen Sie bei einem Sicherheitsproblem kein öffentliches Issue. [Senden Sie stattdessen eine private Meldung auf GitHub](https://github.com/delinoio/mono/security/advisories/new).

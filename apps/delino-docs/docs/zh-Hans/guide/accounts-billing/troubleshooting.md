@@ -1,0 +1,72 @@
+# 结算问题排查
+
+本页列出了 Delino Accounts 的提示消息和 OwnSand 的结算相关提示消息，以及相应的原因和解决方法。
+
+## 登录
+
+| 消息                                                                | 原因                             | 解决方法                                                 |
+| ------------------------------------------------------------------- | -------------------------------- | -------------------------------------------------------- |
+| `Sign-in is unavailable because your browser blocks local storage.` | 浏览器阻止了登录所需的本地存储。 | 允许该网站存储网站数据，或使用其他浏览器配置文件。       |
+| `Sign-in did not start. Check your connection and try again.`       | 登录服务未响应。                 | 检查网络连接和内容拦截工具，然后重试。                   |
+| `The sign-in could not be completed. Sign in again.`                | 登录过程中断或已超时。           | 再次选择**使用 Delino 登录**。登录后，重新打开邀请链接。 |
+| `Your session ended. Sign in again.`                                | 会话已失效。                     | 重新登录。                                               |
+
+## 邀请
+
+| 消息                                                                                | 原因                                                                  | 解决方法                                                                         |
+| ----------------------------------------------------------------------------------- | --------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `the invitation was sent to another email address`                                  | 你账户的主电子邮件地址与受邀地址不一致。                              | 使用正确的账户登录，或请对方将邀请发送到你的电子邮件地址。                       |
+| `the invitation is no longer valid`                                                 | 邀请已过期、已被撤销或已被使用。                                      | 请所有者或管理员发送新邀请。                                                     |
+| `the caller is already a member of the billing account`                             | 你之前已接受过邀请。                                                  | 打开**结算**，查看结算账户。                                                     |
+| `This page needs the link from an invitation email.`                                | 当前网址中不包含邀请信息。                                            | 打开邮件中的完整链接。                                                           |
+| `a pending invitation for this email address exists`                                | 你已向此地址发送过邀请。                                              | 等待对方接受邀请，或选择**撤销**后重新邀请对方。                                 |
+| `too many invitations; try again later`                                             | 你在 24 小时内发送了超过 30 份邀请，或向同一地址发送了超过 5 份邀请。 | 等到距之前发送邀请的时间满 24 小时后再试。                                       |
+| 发送邀请时出现 `Delino Accounts is not available right now. Try again in a moment.` | 服务器无法确认邮件是否已发送。                                        | 查看**待处理的邀请**。如果其中有该邀请，请对方查收邮件，或撤销该邀请。然后重试。 |
+
+## 订阅和付款
+
+| 消息或问题                                                              | 原因                                                                            | 解决方法                                                           |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| 状态一直为**等待付款**                                                  | 结账页面已关闭，或 Paddle 尚未确认付款。                                        | 选择**继续结账**。如果已付款，请稍候。                             |
+| `the billing account already has a subscription`                        | 页面显示的是旧状态。                                                            | 重新加载页面。                                                     |
+| 订阅状态为**有效**，但没有到账的额度                                    | Paddle 会单独确认额度。                                                         | 等待几分钟后重新加载页面。全额折扣的付款不会增加额度。             |
+| **充值**不可用，出现 `Top-ups need an active subscription.`             | 订阅未生效。                                                                    | 开通订阅，或修正付款方式。                                         |
+| `the payment provider rejected the top-up`                              | Paddle 未能通过该付款方式扣款。距离下次续订开始不足 30 分钟时，充值也会被拒绝。 | 检查付款方式，或在续订后重试。                                     |
+| `The payment result is unknown. Retry this top-up to check its result.` | Paddle 未及时响应。                                                             | 选择**重试充值**。此操作不会重复扣款。                             |
+| `The safe retry period has ended.`                                      | 距首次尝试已超过 24 小时。                                                      | 先查看**发票**。如果其中没有这笔付款，请选择**再次充值**。         |
+| 已开启自动充值，但该功能处于关闭状态                                    | 自动充值连续两次失败。                                                          | 修正付款方式，然后重新开启自动充值。                               |
+| 余额较低，但未自动充值                                                  | 已达到每月上限、订阅未生效，或开启自动充值后尚未产生用量费用。                  | 将**每月上限使用情况**与上限进行比较。现在可通过手动充值增加额度。 |
+| `the transaction has no invoice yet`                                    | Paddle 尚未生成 PDF 文件。                                                      | 请稍后重试。                                                       |
+| `Enter an amount in USD, for example 25.00.`                            | 金额使用了逗号作为小数分隔符，或包含文本。                                      | 使用英文句点作为小数分隔符，例如 `1,000.00`。                      |
+
+## 成员和删除
+
+| 消息                                                                  | 原因                                       | 解决方法                                                                          |
+| --------------------------------------------------------------------- | ------------------------------------------ | --------------------------------------------------------------------------------- |
+| `the caller's role in the billing account does not allow this action` | 你的角色已变更或权限不足。                 | 请联系所有者或管理员。参阅[角色](/zh-Hans/guide/accounts-billing/members#roles)。 |
+| `It was not found, or you no longer have access to it.`               | 结算账户已删除，或你已不再是该账户的成员。 | 请所有者或管理员向你发送邀请。                                                    |
+| `a billing account with a negative balance cannot be deleted`         | 结算账户有欠款。                           | 充值，直至余额达到或超过 $0。                                                     |
+| `a billing account with linked organizations cannot be deleted`       | 仍有关联的组织。                           | 在 OwnSand 控制台中逐一取消关联各组织。                                           |
+| `a top-up payment is still awaiting confirmation`                     | Paddle 尚未确认一笔充值付款。              | 等待付款确认后重试。                                                              |
+
+## OwnSand 组织
+
+如果结算状态不允许执行某项操作，OwnSand 会拒绝该操作并显示以下消息之一。命令行工具和 SDK 显示的消息以第二列中的文本开头，以 Delino Accounts 的网址结尾。在解决结算问题之前，请勿重复发送同一请求。
+
+| 控制台消息的开头                                                       | CLI 和 SDK 消息的开头      | 原因                              | 解决方法                                                                                                          |
+| ---------------------------------------------------------------------- | -------------------------- | --------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `No billing account is linked to this organization.`                   | `billing account required` | 未关联结算账户。                  | 由组织所有者[关联结算账户](/zh-Hans/guide/accounts-billing#set-up-billing)。                                      |
+| `The linked billing account has no active subscription or no balance.` | `billing blocked`          | 订阅未生效，或余额小于或等于 $0。 | [恢复结算账户](/zh-Hans/guide/accounts-billing/non-payment#recover)。                                             |
+| `This organization is suspended`                                       | `billing suspended`        | 限制状态已持续 3 天。             | [恢复结算账户](/zh-Hans/guide/accounts-billing/non-payment#recover)。随后，OwnSand 会恢复运行之前由其暂停的沙箱。 |
+
+在控制台中关联结算账户时，可能会出现以下消息：
+
+| 消息                                                         | 原因                               | 解决方法                                 |
+| ------------------------------------------------------------ | ---------------------------------- | ---------------------------------------- |
+| `You are not an owner or admin of any billing account.`      | 你没有可关联的结算账户。           | 创建结算账户，或申请**管理员**角色。     |
+| `the organization is linked to another billing account`      | 每个组织最多只能关联一个结算账户。 | 先取消关联当前的结算账户。               |
+| `OwnSand is not available right now. Try again in a moment.` | OwnSand 无法确认关联是否成功。     | 等待一分钟，然后重新关联同一个结算账户。 |
+
+如果找不到某个组织的用量，请检查所选月份（UTC），并等待 10 分钟。关联结算账户之前产生的用量不会显示，你也无需为这些用量付费。
+
+如果上述方法均无法解决问题，请[获取帮助](/zh-Hans/guide/getting-started#get-help)。如果遇到付款问题，请提供交易 ID，但不要提供发票或付款详情。
