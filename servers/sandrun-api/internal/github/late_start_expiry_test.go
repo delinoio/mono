@@ -3,6 +3,7 @@
 package github_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -188,5 +189,43 @@ func TestInProgressAfterEnd(t *testing.T) {
 				t.Fatalf("request after the cleanup: %v", final)
 			}
 		})
+	}
+}
+
+// TestInProgressAfterEndDoesNotLockBoundRunner checks the lock order of a
+// repeated in_progress event for an ended request whose runner already serves
+// it. The program-exit cleanup locks such a runner and then its request, so
+// the event path (which holds the request lock) must not wait for the runner
+// lock. A transaction that holds the runner lock stands for that cleanup: the
+// repeated event must return without waiting for it.
+func TestInProgressAfterEndDoesNotLockBoundRunner(t *testing.T) {
+	t.Parallel()
+	w := newGHWorld(t, worldOpts{manualDispatch: true})
+	runnerID, _ := prepareWaitingRunner(t, w)
+	w.env.Clock.Advance(time.Hour + 2*time.Minute)
+	w.l.Engine.Pass(t.Context(), w.org.ID)
+	w.send(t, "workflow_job", job("in_progress", 501, 1, sandRunLinux, "sandrun-"+runnerID))
+	if got := w.runner(t, runnerID); got.GetState() != sandrunv1.RunnerState_RUNNER_STATE_BUSY {
+		t.Fatalf("runner after the first start event: %v", got)
+	}
+
+	tx, err := w.env.DB.Pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.WithoutCancel(t.Context())) }()
+	if _, err := tx.Exec(t.Context(), "SELECT 1 FROM runners WHERE runner_id = $1 FOR UPDATE", runnerID); err != nil {
+		t.Fatal(err)
+	}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		w.send(t, "workflow_job", job("in_progress", 501, 1, sandRunLinux, "sandrun-"+runnerID))
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the repeated start event waits for the lock of a runner that already serves the request")
 	}
 }

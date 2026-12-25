@@ -618,9 +618,20 @@ func (e *Engine) MarkBusyStartedTx(ctx context.Context, tx pgx.Tx, orgID, runner
 // runner is idle and holds no request, so no path that locks a runner and then
 // this request can wait for it. A runner that does not wait for work fails
 // with failed_precondition. After the commit, call RunnerChanged.
+//
+// The runner is checked without a lock first. A runner that already holds a
+// request (the program-exit cleanup locks such a runner and then its request,
+// terminal or not) is never locked here: locking it under the caller's
+// request lock would reverse that order and could deadlock. A runner without
+// a request cannot become bound to this ended request, so no other path
+// holds its lock while it waits for the request lock.
 func (e *Engine) MarkBusyForEndedRequestTx(ctx context.Context, tx pgx.Tx, orgID, runnerID, requestID string) error {
-	if _, err := e.GetRunner(ctx, tx, orgID, runnerID); err != nil {
+	seen, err := e.GetRunner(ctx, tx, orgID, runnerID)
+	if err != nil {
 		return err
+	}
+	if seen.RequestID != "" {
+		return api.ErrPrecondition("the runner already has a request")
 	}
 	cur, err := e.lockRunner(ctx, tx, runnerID)
 	if err != nil {
