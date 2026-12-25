@@ -19,6 +19,7 @@ import (
 	"time"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+	"golang.org/x/sys/unix"
 )
 
 const supported = true
@@ -68,7 +69,12 @@ func signalGroupID(pgid int, sig syscall.Signal) error {
 // the agent's own group and the groups 0 and 1. The result is sorted.
 //
 // When a process in a discovered group is unreadable, its stop cannot be
-// confirmed, so the error is not nil. The groups that the walk found are
+// confirmed, so the error is not nil. The error is also not nil when an
+// unreadable process that can be below the helper (it is in the session of
+// the helper) is the parent of a readable process that the walk did not
+// reach: that parent link is hidden, so the inventory is incomplete. The walk
+// then continues from the unreadable process, so the groups of the workers
+// behind it are returned too. The groups that the walk found are
 // still returned with that error, so that a cleanup can signal them. A caller
 // that must not act on an unconfirmed inventory (a pause) ignores the groups
 // whenever the error is not nil. An unreadable helper PID returns no groups.
@@ -91,14 +97,37 @@ func descendantGroups(ctx context.Context, rootPID int, list func(context.Contex
 	if pgid, err := syscall.Getpgid(os.Getpid()); err == nil {
 		exclude[pgid] = true
 	}
-	groups := groupsBelow(procs, rootPID, exclude)
-	// groupsBelow ignores unreadable entries, because their parent is
-	// unknown. One of them can still be a live member of a discovered group.
+	groupSet, seen := walkGroups(procs, []int{rootPID}, exclude)
+	var errs []error
+	// The walk ignores unreadable entries, because their parent is unknown,
+	// so a readable worker whose parent is unreadable is not reachable from
+	// the helper. Decide for each such parent whether it can be below the
+	// helper and, if so, walk on from it.
+	var roots []int
+	for _, u := range unreachableUnreadableParents(procs, seen) {
+		related, err := unreadableBelowHelper(u.pid, rootPID)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("worker inventory is incomplete: process details of PID %d, the parent of worker PID %d, are unreadable: %w", u.pid, u.worker, err))
+			continue
+		}
+		if !related {
+			continue
+		}
+		errs = append(errs, fmt.Errorf("worker inventory is incomplete: process details of PID %d, the parent of worker PID %d, are unreadable", u.pid, u.worker))
+		roots = append(roots, u.pid)
+	}
+	if len(roots) > 0 {
+		more, _ := walkGroups(procs, roots, exclude)
+		for g := range more {
+			groupSet[g] = true
+		}
+	}
+	groups := sortedGroups(groupSet)
+	// An unreadable entry can still be a live member of a discovered group.
 	tracked := make(map[int]bool, len(groups))
 	for _, g := range groups {
 		tracked[g] = true
 	}
-	var errs []error
 	for _, p := range procs {
 		if !p.unreadable {
 			continue
@@ -108,6 +137,64 @@ func descendantGroups(ctx context.Context, rootPID int, list func(context.Contex
 		}
 	}
 	return groups, errors.Join(errs...)
+}
+
+// unreadableParent is an unreadable process that is the parent of a readable
+// process that the walk from the helper did not reach.
+type unreadableParent struct {
+	pid    int
+	worker int
+}
+
+// unreachableUnreadableParents returns, sorted by PID, the unreadable
+// processes that are the parent of a readable process outside seen. The
+// worker field names the readable child with the lowest PID.
+func unreachableUnreadableParents(procs []process, seen map[int]bool) []unreadableParent {
+	unreadable := map[int]bool{}
+	for _, p := range procs {
+		if p.unreadable {
+			unreadable[p.pid] = true
+		}
+	}
+	found := map[int]int{}
+	for _, p := range procs {
+		if p.unreadable || seen[p.pid] || !unreadable[p.ppid] {
+			continue
+		}
+		if w, ok := found[p.ppid]; !ok || p.pid < w {
+			found[p.ppid] = p.pid
+		}
+	}
+	out := make([]unreadableParent, 0, len(found))
+	for pid, worker := range found {
+		out = append(out, unreadableParent{pid: pid, worker: worker})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].pid < out[j].pid })
+	return out
+}
+
+// getProcessSession looks up the session of a PID. Tests replace it to
+// simulate sessions without real processes.
+var getProcessSession = unix.Getsid
+
+// unreadableBelowHelper reports whether an unreadable process can be an
+// ancestor of the helper's workers. The listing hides its parent, so the
+// process tree cannot tell. The helper leads its own session (see
+// superviseGuest) and its workers inherit it, so a process in that session
+// can be below the helper, while a process of another session (for example a
+// root-owned parent that a restricted /proc mount hides) is unrelated. A
+// process that no longer exists is not related. Another lookup error leaves
+// the relation unknown and is returned, so that the inventory is reported as
+// incomplete.
+func unreadableBelowHelper(pid, helperPID int) (bool, error) {
+	sid, err := getProcessSession(pid)
+	if errors.Is(err, syscall.ESRCH) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("get session of unreadable PID %d: %w", pid, err)
+	}
+	return sid == helperPID, nil
 }
 
 // getProcessGroup looks up the process group of a PID. Tests replace it to
@@ -402,6 +489,15 @@ func parseProcessList(out []byte) ([]process, error) {
 // groupsBelow walks the parent links from rootPID and returns the sorted,
 // distinct process groups of its descendants that are not in exclude.
 func groupsBelow(procs []process, rootPID int, exclude map[int]bool) []int {
+	groups, _ := walkGroups(procs, []int{rootPID}, exclude)
+	return sortedGroups(groups)
+}
+
+// walkGroups walks the parent links of the readable processes from roots. It
+// returns the distinct process groups of the descendants that are not in
+// exclude, and every PID that it reached, the roots included. An unreadable
+// entry has no parent link, so the walk never reaches it.
+func walkGroups(procs []process, roots []int, exclude map[int]bool) (groups, seen map[int]bool) {
 	children := map[int][]process{}
 	for _, p := range procs {
 		if p.unreadable {
@@ -409,9 +505,12 @@ func groupsBelow(procs []process, rootPID int, exclude map[int]bool) []int {
 		}
 		children[p.ppid] = append(children[p.ppid], p)
 	}
-	seen := map[int]bool{rootPID: true}
-	groups := map[int]bool{}
-	queue := []int{rootPID}
+	seen = map[int]bool{}
+	groups = map[int]bool{}
+	for _, r := range roots {
+		seen[r] = true
+	}
+	queue := slices.Clone(roots)
 	for len(queue) > 0 {
 		pid := queue[0]
 		queue = queue[1:]
@@ -426,6 +525,10 @@ func groupsBelow(procs []process, rootPID int, exclude map[int]bool) []int {
 			}
 		}
 	}
+	return groups, seen
+}
+
+func sortedGroups(groups map[int]bool) []int {
 	out := make([]int, 0, len(groups))
 	for g := range groups {
 		out = append(out, g)

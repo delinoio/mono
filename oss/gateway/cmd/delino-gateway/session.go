@@ -12,14 +12,11 @@ import (
 	"strings"
 	"time"
 
+	"github.com/delinoio/mono/oss/gateway/identity"
 	"github.com/delinoio/mono/oss/gateway/internal/login"
 )
 
 var errSaveUsage = errors.New("use --save with login EMAIL or cloud login, and --token --save to save a service token from stdin")
-
-// serviceTokenPrefix marks a service account token of the gateway. Checking it
-// keeps an inference key or a password out of the saved logins.
-const serviceTokenPrefix = "dgsa_"
 
 // cloudPollInterval keeps the default of the sign-in service. Tests shorten it.
 var cloudPollInterval time.Duration
@@ -139,14 +136,16 @@ func (o options) signIn(ctx context.Context, in io.Reader, prompt io.Writer) (lo
 	return l, login.Secret{}, errSaveUsage
 }
 
+// readServiceToken checks the prefix, so that an inference key or a password
+// never becomes a saved login.
 func readServiceToken(in io.Reader) (string, error) {
 	if f, ok := in.(*os.File); ok && terminal(f) {
 		return "", errors.New("pipe the service token to stdin to avoid terminal echo")
 	}
 	raw, err := io.ReadAll(io.LimitReader(in, 1025))
 	token := strings.TrimSpace(string(raw))
-	if err != nil || len(raw) > 1024 || !strings.HasPrefix(token, serviceTokenPrefix) || strings.ContainsFunc(token, func(r rune) bool { return r <= ' ' || r > '~' }) {
-		return "", errors.New("supply exactly one service token that starts with " + serviceTokenPrefix)
+	if err != nil || len(raw) > 1024 || !strings.HasPrefix(token, identity.ServiceTokenPrefix) || strings.ContainsFunc(token, func(r rune) bool { return r <= ' ' || r > '~' }) {
+		return "", errors.New("supply exactly one service token that starts with " + identity.ServiceTokenPrefix)
 	}
 	return token, nil
 }

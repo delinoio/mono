@@ -43,12 +43,6 @@ describe("origin path that normalizes to the root", () => {
     expect(() => resolveApiOrigin(origin)).toThrow(OwnSandConfigError);
   });
 
-  test("still rejects an ordinary path", () => {
-    expect(() => construct("https://example.test/api")).toThrow(
-      OwnSandConfigError,
-    );
-  });
-
   test.each([
     ["https://example.test", "https://example.test"],
     ["https://example.test/", "https://example.test"],

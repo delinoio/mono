@@ -94,17 +94,12 @@ type FakeAgent struct {
 	// stalls holds the read stalls that are armed now, one per stream (see
 	// readStall).
 	stalls map[*readStall]struct{}
-	// beforeReadiness, when set, runs in Connect after the acknowledgement of
-	// the initial state report arrived and before Connect classifies its
-	// channel. It is a test-only synchronization point that lets a test change
-	// the device in that interval.
-	beforeReadiness func()
 	// stallAfter, when set, arms the read stall of the stream whose read loop
 	// received an envelope that it matches (see StallReadsAfter).
 	stallAfter func(*ownsandv1.AgentEnvelope) bool
 	// authorization is the Authorization header of the stream that
-	// OpenChannel opened last. The write observation (WriteInFlight,
-	// HoldServerWrites) identifies the stream by it.
+	// OpenChannel opened last. The write observation (WriteInFlight)
+	// identifies the stream by it.
 	authorization string
 }
 
@@ -121,6 +116,8 @@ func DefaultLinuxCapabilities() *ownsandv1.DeviceCapabilities {
 		LogicalCpuCount: 8, MemoryMib: 16384, FreeDiskBytes: 200 << 30,
 		GuestOses:       []ownsandv1.GuestOs{ownsandv1.GuestOs_GUEST_OS_LINUX},
 		BuiltBaseImages: []ownsandv1.BaseImage{ownsandv1.BaseImage_BASE_IMAGE_LINUX},
+
+		OptionalMaxTtlSupported: true,
 	}
 }
 
@@ -185,9 +182,6 @@ func (a *FakeAgent) Connect() {
 		ack := e.GetStateAck().GetStateReport()
 		return ack != nil && ack.GetReportSequence() == seq
 	}, a.Closed())
-	if a.beforeReadiness != nil {
-		a.beforeReadiness()
-	}
 	// The acknowledgement came over this agent's own stream, so the hub
 	// registered its channel before it. Readiness is a property of that
 	// channel, not of whichever channel is live for the device later.
@@ -306,9 +300,8 @@ func (e *Env) WaitForLeaseT(t testing.TB) {
 	defer cancel()
 	join, err := WaitLease(ctx, e.App.Lease)
 	if err != nil {
-		// A wait that timed out can leave its goroutine blocked behind a
-		// paused admission. Join it when the test cleans up, after the gate
-		// released.
+		// A wait that timed out can leave its goroutine blocked behind the
+		// lease ownership lock. Join it when the test cleans up.
 		e.leaseWaits.Add(1)
 		go func() {
 			defer e.leaseWaits.Done()
@@ -338,45 +331,24 @@ func (e *Env) WaitForChannelAdmissionT(t testing.TB) {
 	if e.baselineReady == nil {
 		return
 	}
-	wait := LeaseWaitTimeout
-	if e.admissionWait > 0 {
-		wait = e.admissionWait
-	}
-	deadline := time.Now().Add(wait)
+	deadline := time.Now().Add(LeaseWaitTimeout)
 	for !e.baselineReady() {
 		if time.Now().After(deadline) {
-			t.Fatalf("the control event baseline was not established within %s", wait)
+			t.Fatalf("the control event baseline was not established within %s", LeaseWaitTimeout)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
 }
 
-// waitForLease waits for l to be held for at most timeout. A timeout is
-// reported as a wrapped context.DeadlineExceeded that names the wait. It
-// joins the wait goroutine before it returns, so use WaitLease when the
-// lease can be blocked behind a paused admission.
-func waitForLease(l *lease.Lease, timeout time.Duration) error {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	join, err := WaitLease(ctx, l)
-	if err != nil {
-		join()
-		return fmt.Errorf("waiting up to %s for the instance lease: %w", timeout, err)
-	}
-	return nil
-}
-
 // WaitLease waits until l is held or ctx ends, and returns the lease error.
-// Lease.Wait takes the ownership lock first, and a paused channel admission
-// (see GateChannelAdmission) holds that lock, so a direct Lease.Wait call
-// cannot observe ctx while the gate is armed. WaitLease runs Lease.Wait in a
+// Lease.Wait takes the ownership lock first, so a direct Lease.Wait call
+// cannot observe ctx while another caller holds that lock. WaitLease runs Lease.Wait in a
 // goroutine and returns when ctx ends even if that goroutine is still
 // blocked.
 //
 // The returned join func is never nil and is safe to call more than once. It
 // blocks until the goroutine ended. After a ctx error, call it only once the
-// blocking condition ended (for example after AdmissionGate.Release),
-// because the goroutine cannot end before.
+// blocking condition ended, because the goroutine cannot end before.
 func WaitLease(ctx context.Context, l *lease.Lease) (join func(), err error) {
 	result := make(chan error, 1)
 	done := make(chan struct{})
@@ -633,24 +605,6 @@ func (a *FakeAgent) WriteInFlight() uint64 {
 	return a.Env.writes.inFlight(key)
 }
 
-// HoldServerWrites delays every response write of the server on the channel
-// of the agent until the returned function runs, which models a writer that
-// the scheduler does not run. A held write is not in flight yet. The hold also
-// ends with the channel's request and when the test ends, so a stream never
-// stays held after cleanup.
-func (a *FakeAgent) HoldServerWrites() (release func()) {
-	a.T.Helper()
-	a.mu.Lock()
-	key := a.authorization
-	a.mu.Unlock()
-	if key == "" {
-		a.T.Fatal("HoldServerWrites needs an opened channel")
-	}
-	release = a.Env.writes.hold(key)
-	a.T.Cleanup(release)
-	return release
-}
-
 // ResumeReads lets a stalled agent read its channel again. It releases the
 // stall of every stream of the agent that is stalled, including a stream that
 // a reconnect superseded, so that no stream stays wedged after the test
@@ -691,9 +645,6 @@ func (a *FakeAgent) releaseStall(s *readStall) {
 	defer a.mu.Unlock()
 	a.releaseStallLocked(s)
 }
-
-// read runs the read loop on the current channel.
-func (a *FakeAgent) read() { a.readChannel(a.channel()) }
 
 // readChannel runs the read loop on ch, whatever the agent replaces later.
 func (a *FakeAgent) readChannel(ch agentStream) {
@@ -904,13 +855,6 @@ func (a *FakeAgent) Sandbox(id string) *ownsandv1.SandboxStateEntry {
 // SendUpdate sends a sandbox update for the agent's current record.
 func (a *FakeAgent) SendUpdate(e *ownsandv1.SandboxStateEntry) {
 	a.Send(&ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_SandboxUpdate{SandboxUpdate: &ownsandv1.SandboxUpdate{Sandbox: e}}})
-}
-
-// commandHook returns the current command hook.
-func (a *FakeAgent) commandHook() func(a *FakeAgent, cmd *ownsandv1.AgentCommand) *ownsandv1.AgentCommandResult {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.OnCommand
 }
 
 // answerOn answers cmd on ch, the stream that received it, with hook, or with

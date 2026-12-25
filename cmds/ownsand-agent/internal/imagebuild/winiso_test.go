@@ -554,9 +554,13 @@ func TestMountISOSerializesBuildsOfOneISOPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A canceled wait returns without touching the attachment.
-	if _, err := mountFixtureISO(t, `C:\ISO\M.iso`, f.run, 20*time.Millisecond); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("overlapping mount = %v, want a deadline error", err)
+	// A build of an overlapping path (the comparison ignores case) waits for
+	// the held lock; canceling that wait returns without touching the
+	// attachment.
+	overlap := startContendedMount(t, context.Background(), `C:\ISO\M.iso`, f.run)
+	overlap.requireContention(t)
+	if m, err := overlap.stop(); m != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("overlapping mount = %v, %v, want a canceled wait", m, err)
 	}
 	if f.count("query") != 1 {
 		t.Fatalf("an overlapping build queried the ISO while another build held it")
@@ -571,33 +575,24 @@ func TestMountISOSerializesBuildsOfOneISOPath(t *testing.T) {
 	o.release(context.Background(), logger)
 
 	ctx, cancel := context.WithTimeout(context.Background(), isoFixtureMountTimeout)
-	var second *mountedISO
-	var secondErr error
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		second, secondErr = mountTestISO(ctx, `C:\iso\m.iso`, f.run)
-	}()
+	defer cancel()
 	// Runs before the cleanup of first, so a failed case cancels the waiting
 	// worker while the path is still held.
-	t.Cleanup(func() {
-		cancel()
-		<-done
-		if second != nil {
-			second.finish(lockTestLogger())
-		}
-	})
+	second := startContendedMount(t, ctx, `C:\iso\m.iso`, f.run)
+	// The second build reached the held lock; it cannot mount before the
+	// release.
+	second.requireContention(t)
 	select {
-	case <-done:
+	case <-second.done:
 		t.Fatal("the second build mounted before the first released the ISO")
-	case <-time.After(50 * time.Millisecond):
+	default:
 	}
 	first.release(context.Background(), logger)
-	<-done // bounded by the deadline of ctx
-	if secondErr != nil {
-		t.Fatalf("the second build did not proceed after the release: %v", secondErr)
+	<-second.done // bounded by the deadline of ctx
+	if second.err != nil {
+		t.Fatalf("the second build did not proceed after the release: %v", second.err)
 	}
-	second.release(context.Background(), logger)
+	second.m.release(context.Background(), logger)
 	isoLocks.Lock()
 	n := len(isoLocks.m)
 	isoLocks.Unlock()
@@ -615,8 +610,14 @@ func TestMountISOFailedDismountKeepsTheLockUntilItSucceeds(t *testing.T) {
 	f.dismountErr = errors.New("detach failed")
 	logger := slog.New(slog.NewTextHandler(&bytes.Buffer{}, nil))
 	m.release(context.Background(), logger)
-	if _, err := mountFixtureISO(t, `C:\iso\o.iso`, f.run, 20*time.Millisecond); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("mount while the ISO stays attached = %v", err)
+	steps := len(f.steps)
+	retry := startContendedMount(t, context.Background(), `C:\iso\o.iso`, f.run)
+	retry.requireContention(t)
+	if m, err := retry.stop(); m != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("mount while the ISO stays attached = %v, %v, want a canceled wait", m, err)
+	}
+	if len(f.steps) != steps {
+		t.Fatalf("a build ran steps while the ISO stayed attached: %v", f.steps[steps:])
 	}
 	f.dismountErr = nil
 	m.release(context.Background(), logger)
@@ -649,22 +650,88 @@ func mountFixtureISO(t *testing.T, path string, run isoRunner, timeout time.Dura
 	return m, err
 }
 
-// The control for the bounded fixture mounts: while the path lock stays held,
-// the mount ends at its own deadline and runs no step.
-func TestMountFixtureISOTimesOutWhileThePathStaysLocked(t *testing.T) {
-	path := `C:\iso\fixture-lock-retained.iso`
-	unlock, err := lockTestISO(context.Background(), path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(unlock)
+// An attempt that no held lock delays does not count as a wait: with an
+// expired context on a free path, the mount fails with the deadline error of
+// that context, the same error that a wait at a held lock ends with, yet the
+// lock reports no contention, so requireContention fails for it.
+func TestMountFixtureISOContentionIsNotObservedOnAFreePath(t *testing.T) {
+	path := `C:\iso\fixture-lock-free.iso`
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
 	host := &fakeISOHost{}
-	if _, err := mountFixtureISO(t, path, host.run, 20*time.Millisecond); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("mount of a locked path = %v, want a deadline error", err)
+	attempt := startContendedMount(t, ctx, path, host.run)
+	if attempt.waitContended(isoFixtureMountTimeout) {
+		t.Fatal("a free path reported contention")
 	}
-	if len(host.steps) != 0 {
-		t.Errorf("steps = %v, want none", host.steps)
+	if m, err := attempt.stop(); m != nil || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("mount with an expired context = %v, %v, want the deadline error", m, err)
 	}
+	assertISOPathUnlocked(t, path)
+}
+
+// contendedMount is a mount attempt in its own goroutine whose lock reports
+// when it finds the ISO path held, so a case can require the contention
+// before it ends the wait or releases the holder. Neither a deadline error
+// nor the absence of a result proves that the attempt reached a held lock.
+type contendedMount struct {
+	cancel    context.CancelFunc
+	contended chan struct{}
+	done      chan struct{} // closed with m and err set
+	m         *mountedISO
+	err       error
+}
+
+// startContendedMount starts the attempt on a context that ends with ctx or
+// with stop. A cleanup stops the attempt and releases an unexpected mount.
+func startContendedMount(t *testing.T, ctx context.Context, path string, run isoRunner) *contendedMount {
+	t.Helper()
+	ctx, cancel := context.WithCancel(ctx)
+	c := &contendedMount{cancel: cancel, contended: make(chan struct{}), done: make(chan struct{})}
+	var once sync.Once
+	lock := lockTestISOObserving(func() { once.Do(func() { close(c.contended) }) })
+	go func() {
+		defer close(c.done)
+		c.m, c.err = mountISOWith(ctx, path, run, lock, isoSettle{logger: lockTestLogger()})
+	}()
+	t.Cleanup(func() {
+		c.stop()
+		if c.m != nil {
+			c.m.finish(lockTestLogger())
+		}
+	})
+	return c
+}
+
+// waitContended reports whether the attempt found the path held within
+// timeout. It reports false at once when the attempt ended without that.
+func (c *contendedMount) waitContended(timeout time.Duration) bool {
+	select {
+	case <-c.contended:
+		return true
+	case <-c.done:
+		select {
+		case <-c.contended:
+			return true
+		default:
+			return false
+		}
+	case <-time.After(timeout):
+		return false
+	}
+}
+
+func (c *contendedMount) requireContention(t *testing.T) {
+	t.Helper()
+	if !c.waitContended(isoFixtureMountTimeout) {
+		t.Fatal("the mount did not wait for the held ISO path lock")
+	}
+}
+
+// stop cancels the attempt, waits for its end, and returns its result.
+func (c *contendedMount) stop() (*mountedISO, error) {
+	c.cancel()
+	<-c.done
+	return c.m, c.err
 }
 
 // isoLocks lets portable fixtures exercise the ISO lifetime with a
@@ -682,6 +749,20 @@ type isoLockEntry struct {
 // lockTestISO waits until no other build holds path, or ctx ends, and returns the
 // function that releases the path.
 func lockTestISO(ctx context.Context, path string) (func(), error) {
+	return lockTestISOObserved(ctx, path, nil)
+}
+
+// lockTestISOObserving returns a lock that calls onContention each time it
+// finds the path held, before it waits. A fixture requires that call before it
+// ends a wait or releases the holder, so a wait that the held lock did not
+// cause is not mistaken for one.
+func lockTestISOObserving(onContention func()) isoLocker {
+	return func(ctx context.Context, path string) (func(), error) {
+		return lockTestISOObserved(ctx, path, onContention)
+	}
+}
+
+func lockTestISOObserved(ctx context.Context, path string, onContention func()) (func(), error) {
 	key := isoLockKey(path)
 	isoLocks.Lock()
 	e := isoLocks.m[key]
@@ -710,6 +791,9 @@ func lockTestISO(ctx context.Context, path string) (func(), error) {
 	case <-e.token:
 		return release, nil
 	default:
+	}
+	if onContention != nil {
+		onContention()
 	}
 	select {
 	case <-e.token:

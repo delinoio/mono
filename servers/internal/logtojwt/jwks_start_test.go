@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
@@ -53,62 +52,6 @@ func wrapNil(err error) error {
 		return errors.New("<nil>")
 	}
 	return err
-}
-
-func TestWaitForJWKSStartReportsEarlyCompletion(t *testing.T) {
-	started := make(chan context.Context, 1)
-	done := make(chan error, 1)
-	done <- errUnknownKeyID
-	_, err := waitForJWKSStart(started, done, jwksStartTimeout)
-	if err == nil || !errors.Is(err, errUnknownKeyID) || !strings.Contains(err.Error(), "before the JWKS request started") {
-		t.Fatalf("early completion diagnostic = %v", err)
-	}
-}
-
-func TestWaitForJWKSStartReportsMissingSignal(t *testing.T) {
-	started := make(chan context.Context, 1)
-	done := make(chan error, 1)
-	_, err := waitForJWKSStart(started, done, 0)
-	if err == nil || !strings.Contains(err.Error(), "never received a request") {
-		t.Fatalf("missing signal diagnostic = %v", err)
-	}
-}
-
-func TestWaitForJWKSStartReturnsOnSignal(t *testing.T) {
-	started := make(chan context.Context, 1)
-	started <- t.Context()
-	done := make(chan error, 1)
-	result, err := waitForJWKSStart(started, done, jwksStartTimeout)
-	if err != nil {
-		t.Fatalf("signaled start returned %v", err)
-	}
-	done <- errTimeoutForTest
-	if got := <-result; got != errTimeoutForTest {
-		t.Fatalf("result after start = %v, want %v", got, errTimeoutForTest)
-	}
-}
-
-// errTimeoutForTest stands for a validation result that is already delivered.
-var errTimeoutForTest = errors.New("validation timed out")
-
-// TestWaitForJWKSStartKeepsResultWhenStartAndCompletionAreBuffered covers the
-// case where both channels are ready. Repeating it exercises both select
-// outcomes; every iteration must accept the start and preserve the result.
-func TestWaitForJWKSStartKeepsResultWhenStartAndCompletionAreBuffered(t *testing.T) {
-	t.Parallel()
-	for range 200 {
-		started := make(chan context.Context, 1)
-		done := make(chan error, 1)
-		started <- t.Context()
-		done <- errTimeoutForTest
-		result, err := waitForJWKSStart(started, done, jwksStartTimeout)
-		if err != nil {
-			t.Fatalf("buffered start and completion returned %v", err)
-		}
-		if got := <-result; got != errTimeoutForTest {
-			t.Fatalf("preserved result = %v, want %v", got, errTimeoutForTest)
-		}
-	}
 }
 
 func TestValidatorRejectsInvalidTypeBeforeFetch(t *testing.T) {

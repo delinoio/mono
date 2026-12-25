@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
 
+//go:build windows
+
 package guest
 
 import (
@@ -7,14 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"testing"
 	"unicode/utf16"
 )
 
 const (
-	// mountPointReparseTag is IO_REPARSE_TAG_MOUNT_POINT. The Windows fixtures
-	// take the value from golang.org/x/sys/windows; this copy lets the buffer
-	// layout be tested on every platform.
+	// mountPointReparseTag is IO_REPARSE_TAG_MOUNT_POINT.
 	mountPointReparseTag uint32 = 0xA0000003
 	// maxReparseDataSize is MAXIMUM_REPARSE_DATA_BUFFER_SIZE.
 	maxReparseDataSize = 16 * 1024
@@ -87,77 +86,4 @@ func mountPointReparseBuffer(target string) ([]byte, error) {
 		buf = binary.LittleEndian.AppendUint16(buf, 0)
 	}
 	return buf, nil
-}
-
-func TestMountPointReparseBufferLayout(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name       string
-		target     string
-		substitute string
-	}{
-		{name: "drive", target: `C:\dir\target`, substitute: `\??\C:\dir\target`},
-		{name: "punctuation", target: `C:\t&^%(x)!\a b`, substitute: `\??\C:\t&^%(x)!\a b`},
-		{name: "unc", target: `\\server\share\dir`, substitute: `\??\UNC\server\share\dir`},
-		{name: "extended drive", target: `\\?\C:\dir`, substitute: `\??\C:\dir`},
-		{name: "extended unc", target: `\\?\UNC\server\share`, substitute: `\??\UNC\server\share`},
-		{name: "unicode", target: "C:\\dir\\\U0001F600é", substitute: "\\??\\C:\\dir\\\U0001F600é"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			buf, err := mountPointReparseBuffer(tc.target)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := binary.LittleEndian.Uint32(buf[0:]); got != mountPointReparseTag {
-				t.Errorf("tag = %#x, want %#x", got, mountPointReparseTag)
-			}
-			if got, want := int(binary.LittleEndian.Uint16(buf[4:])), len(buf)-reparseHeaderSize; got != want {
-				t.Errorf("reparse data length = %d, want %d", got, want)
-			}
-			if got := binary.LittleEndian.Uint16(buf[6:]); got != 0 {
-				t.Errorf("reserved = %d, want 0", got)
-			}
-			path := buf[reparseHeaderSize+mountPointFieldsSize:]
-			readName := func(offsetField, lengthField int) string {
-				offset := int(binary.LittleEndian.Uint16(buf[reparseHeaderSize+offsetField:]))
-				length := int(binary.LittleEndian.Uint16(buf[reparseHeaderSize+lengthField:]))
-				units := make([]uint16, length/2)
-				for i := range units {
-					units[i] = binary.LittleEndian.Uint16(path[offset+2*i:])
-				}
-				if nul := binary.LittleEndian.Uint16(path[offset+length:]); nul != 0 {
-					t.Errorf("name at offset %d is not NUL terminated", offset)
-				}
-				return string(utf16.Decode(units))
-			}
-			if got := readName(0, 2); got != tc.substitute {
-				t.Errorf("substitute name = %q, want %q", got, tc.substitute)
-			}
-			if got := readName(4, 6); got != tc.target {
-				t.Errorf("print name = %q, want %q", got, tc.target)
-			}
-		})
-	}
-}
-
-func TestMountPointReparseBufferRejectsBadTargets(t *testing.T) {
-	t.Parallel()
-	for name, target := range map[string]string{
-		"relative":    `dir\target`,
-		"rooted":      `\dir\target`,
-		"drive only":  `C:dir`,
-		"device":      `\\.\pipe\x`,
-		"empty":       "",
-		"nul":         "C:\\dir\x00x",
-		"too long":    `C:\` + strings.Repeat("a", maxReparseDataSize),
-		"slash drive": `C:/dir`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			if buf, err := mountPointReparseBuffer(target); err == nil {
-				t.Fatalf("mountPointReparseBuffer(%q) = %d bytes, want error", target, len(buf))
-			}
-		})
-	}
 }

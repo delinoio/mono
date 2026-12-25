@@ -1,0 +1,269 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package routing
+
+import (
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// BlockReason explains why a credential is out of selection.
+type BlockReason string
+
+const (
+	BlockThrottled    BlockReason = "throttled"
+	BlockUnauthorized BlockReason = "unauthorized"
+	BlockExhausted    BlockReason = "exhausted"
+)
+
+const (
+	defaultCooldown = time.Minute
+	// maxProviderWait bounds a recovery time that a provider supplies.
+	maxProviderWait = 24 * time.Hour
+	// maxThrottleBackoff and maxExhaustedBackoff bound the exponential backoff
+	// without a provider time. A longer configured KeyCooldown wins.
+	maxThrottleBackoff  = time.Hour
+	maxExhaustedBackoff = 6 * time.Hour
+	// exhaustedFactor makes the first exhausted block longer than a throttle.
+	exhaustedFactor = 10
+	// trialWindow keeps other requests away from an exhausted credential while
+	// one trial runs. It matches the default total timeout of an attempt.
+	trialWindow = 2 * time.Minute
+)
+
+// block explains the entry of a credential in KeyBlockedUntil, which stays the
+// authority for selection. It outlives the exclusion so that consecutive
+// refusals back off, and ends with a success. An entry without a reason marks
+// a replaced credential.
+type block struct {
+	Reason BlockReason `json:",omitempty"`
+	// At is when the current episode started. Only an attempt that started
+	// later is evidence about the state of the credential after the block.
+	At time.Time
+	// Strikes counts consecutive episodes for the same reason.
+	Strikes int `json:",omitempty"`
+}
+
+// Block is the active exclusion of one credential.
+type Block struct {
+	Reason BlockReason
+	Until  time.Time
+}
+
+// Block reports the active exclusion with its reason. It is nil when the
+// credential is available or an older version recorded no reason.
+func (s *State) Block(c Candidate, now time.Time) *Block {
+	until := s.Cooldown(c, now)
+	reason := s.KeyBlocks[c.keyID()].Reason
+	if until == nil || reason == "" {
+		return nil
+	}
+	return &Block{Reason: reason, Until: *until}
+}
+
+// ReplaceCredential ends the exclusion after an operator stores a new secret.
+// Attempts with the previous secret can still be running, so keep the time to
+// ignore their refusals.
+func (s *State) ReplaceCredential(c Candidate, now time.Time) {
+	delete(s.KeyBlockedUntil, c.keyID())
+	if s.KeyBlocks == nil {
+		s.KeyBlocks = map[string]block{}
+	}
+	s.KeyBlocks[c.keyID()] = block{At: now}
+}
+
+// BeginTrial admits one request after an exhausted block ends. Call it in the
+// transaction that selects the candidate. The trial decides the next state: a
+// success ends the block and another refusal extends the backoff. A trial with
+// no such result, for example a disconnect, permits the next one after the
+// window.
+func (s *State) BeginTrial(c Candidate, now time.Time) {
+	key := c.keyID()
+	until, found := s.KeyBlockedUntil[key]
+	if found && s.KeyBlocks[key].Reason == BlockExhausted && !now.Before(until) {
+		s.KeyBlockedUntil[key] = now.Add(trialWindow)
+	}
+}
+
+func (s *State) refuse(c Candidate, reason BlockReason, header http.Header, started, now time.Time, cfg HealthConfig) {
+	key := c.keyID()
+	b, known := s.KeyBlocks[key]
+	fresh := !known || started.After(b.At)
+	if known && !fresh && b.Reason == "" {
+		return // The operator replaced the credential after this attempt started.
+	}
+	next := block{Reason: reason, At: now, Strikes: 1}
+	if b.Reason == reason {
+		next.Strikes = b.Strikes
+		// Concurrent attempts that started before the block belong to the same
+		// episode. Counting each one would multiply the backoff.
+		if fresh {
+			next.Strikes++
+		}
+	}
+	until := now.Add(cooldown(reason, next.Strikes, header, now, cfg))
+	if !fresh {
+		if !until.After(s.KeyBlockedUntil[key]) {
+			return
+		}
+		next.At = b.At
+	}
+	if s.KeyBlockedUntil == nil {
+		s.KeyBlockedUntil = map[string]time.Time{}
+	}
+	if s.KeyBlocks == nil {
+		s.KeyBlocks = map[string]block{}
+	}
+	s.KeyBlockedUntil[key], s.KeyBlocks[key] = until, next
+}
+
+// recover handles a success. An attempt that was admitted before a concurrent
+// attempt established the block does not show that the limit has reset, so it
+// drops only an expired entry from an older version. A model listing succeeds
+// without balance, so a probe confirms only that the credential is accepted.
+func (s *State) recover(c Candidate, probe bool, started, now time.Time) {
+	key := c.keyID()
+	b, known := s.KeyBlocks[key]
+	switch {
+	case !known:
+		if !now.Before(s.KeyBlockedUntil[key]) {
+			delete(s.KeyBlockedUntil, key)
+		}
+	case !started.After(b.At), b.Reason == "", probe && b.Reason != BlockUnauthorized:
+	default:
+		delete(s.KeyBlockedUntil, key)
+		delete(s.KeyBlocks, key)
+	}
+}
+
+func cooldown(reason BlockReason, strikes int, header http.Header, now time.Time, cfg HealthConfig) time.Duration {
+	base := cfg.KeyCooldown
+	if base <= 0 {
+		base = defaultCooldown
+	}
+	switch reason {
+	case BlockThrottled:
+		if wait := throttleWait(header, now); wait > 0 {
+			return wait
+		}
+		return backoff(base, max(base, maxThrottleBackoff), strikes)
+	case BlockExhausted:
+		if wait := retryAfter(header, now); wait > 0 {
+			return wait
+		}
+		limit := max(base, maxExhaustedBackoff)
+		if base < limit {
+			base *= exhaustedFactor
+		}
+		return backoff(base, limit, strikes)
+	}
+	return base
+}
+
+func backoff(base, limit time.Duration, strikes int) time.Duration {
+	for ; strikes > 1 && base < limit; strikes-- {
+		base *= 2
+	}
+	return min(base, limit)
+}
+
+func boundedWait(d time.Duration) time.Duration {
+	if d <= 0 {
+		return 0
+	}
+	return min(max(d, time.Second), maxProviderWait)
+}
+
+// retryAfter reads both forms of RFC 9110: seconds and an HTTP date.
+func retryAfter(h http.Header, now time.Time) time.Duration {
+	value := strings.TrimSpace(h.Get("Retry-After"))
+	if n, err := strconv.ParseFloat(value, 64); err == nil {
+		if n >= maxProviderWait.Seconds() {
+			return maxProviderWait
+		}
+		d, _ := seconds(value, maxProviderWait)
+		return boundedWait(d)
+	}
+	if t, err := http.ParseTime(value); err == nil {
+		return boundedWait(t.Sub(now))
+	}
+	return 0
+}
+
+// throttleWait prefers Retry-After. Otherwise it uses the reset of a counter
+// that the provider reports as empty, then the millisecond epoch time that
+// OpenRouter documents for X-RateLimit-Reset.
+func throttleWait(h http.Header, now time.Time) time.Duration {
+	if wait := retryAfter(h, now); wait > 0 {
+		return wait
+	}
+	var wait time.Duration
+	for _, unit := range []string{"Requests", "Tokens"} {
+		n, reset, assumed := readCounter(h, unit, now)
+		if n != nil && *n == 0 && !assumed {
+			wait = max(wait, reset.Sub(now))
+		}
+	}
+	if wait <= 0 {
+		const firstPlausible = 1_000_000_000_000 // 2001 in milliseconds.
+		if ms, err := strconv.ParseInt(h.Get("X-Ratelimit-Reset"), 10, 64); err == nil && ms >= firstPlausible {
+			wait = time.UnixMilli(ms).Sub(now)
+		}
+	}
+	return boundedWait(wait)
+}
+
+// Recovery reports when a throttled, exhausted or out-of-quota candidate can
+// be selected again for a request of the given size. It is zero when no such
+// limit applies, or when the provider rejected the credential itself.
+func (s *State) Recovery(c Candidate, tokens int64, now time.Time) time.Time {
+	var at time.Time
+	if until := s.Cooldown(c, now); until != nil {
+		b := s.Block(c, now)
+		if b == nil || b.Reason == BlockUnauthorized {
+			return time.Time{}
+		}
+		at = *until
+	}
+	q := s.Quota(c, now)
+	if q.Requests != nil && *q.Requests <= 0 && q.RequestsReset.After(at) {
+		at = q.RequestsReset
+	}
+	if q.Tokens != nil && (*q.Tokens <= 0 || *q.Tokens < tokens) && q.TokensReset.After(at) {
+		at = q.TokensReset
+	}
+	return at
+}
+
+// RetryAt reports when the candidate becomes eligible if time alone separates
+// it from this request. It is zero if any other rule excludes the candidate.
+func (s *State) RetryAt(req Request, c Candidate, p Policy, now time.Time) time.Time {
+	if !p.permitsIP(req.IP) {
+		return time.Time{}
+	}
+	for _, reason := range s.reasons(req, c, p, now) {
+		if reason != reasonKeyBlocked && reason != reasonQuota {
+			return time.Time{}
+		}
+	}
+	return s.Recovery(c, req.Input+req.Output, now)
+}
+
+// RetryAt reports the soonest recovery among the denied candidates.
+func (p Plan) RetryAt() time.Time {
+	var at time.Time
+	for _, d := range p.Denied {
+		at = Sooner(at, d.RetryAt)
+	}
+	return at
+}
+
+// Sooner returns the earlier known time.
+func Sooner(a, b time.Time) time.Time {
+	if a.IsZero() || !b.IsZero() && b.Before(a) {
+		return b
+	}
+	return a
+}

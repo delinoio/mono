@@ -51,9 +51,8 @@ const transport: Transport = {
 };
 
 const fixture = {
-  holdSave(holdConfirmation = false) {
+  holdSave() {
     update = deferNextCall(api, updateMethod);
-    if (holdConfirmation) this.holdConfirmation();
     return this.readCount();
   },
   holdSaveResponse() {
@@ -111,7 +110,7 @@ const fixture = {
     await invalidateServices(queryClient, CreditService);
     return null;
   },
-  async refreshAmount(amountUsdMicros = 40_000_000) {
+  async refreshAmount(amountUsdMicros: number) {
     account.autoTopUp = {
       ...account.autoTopUp,
       amountUsdMicros: BigInt(amountUsdMicros),

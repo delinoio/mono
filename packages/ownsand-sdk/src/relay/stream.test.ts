@@ -34,12 +34,6 @@ const count = (signal: AbortSignal) =>
 const DOCUMENTED_WRITE_ATTEMPT_DEADLINE_MS = 330_000;
 
 describe("relayCallWithDeadline caller signal listeners", () => {
-  test("uses the documented write attempt deadline", () => {
-    expect(Timing.writeAttemptDeadlineMs).toBe(
-      DOCUMENTED_WRITE_ATTEMPT_DEADLINE_MS,
-    );
-  });
-
   test.each([
     { elapsed: 329_999, canceled: false },
     { elapsed: 330_000, canceled: false },

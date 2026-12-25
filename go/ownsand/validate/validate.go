@@ -53,7 +53,8 @@ const (
 	// Windows hosts above it, and the Windows agent rejects the spec before it
 	// copies or grows a disk.
 	MaxHyperVWindowsDiskGiB int64 = 64 << 10
-	// MaxTTL is the largest max_ttl (exactly 7 days is valid).
+	// MaxTTL is the largest max_ttl, and the largest idle_ttl of a sandbox
+	// without max_ttl (exactly 7 days is valid).
 	MaxTTL = 7 * 24 * time.Hour
 	// DefaultPageSize and MaxPageSize apply to every list RPC.
 	DefaultPageSize int32 = 50
@@ -378,17 +379,22 @@ func Labels(labels map[string]string) error {
 	return nil
 }
 
-// TTL checks idle_ttl and max_ttl: both required and greater than zero,
-// idle_ttl not greater than max_ttl and max_ttl at most 7 days.
+// TTL checks idle_ttl and max_ttl. idle_ttl is required and greater than
+// zero. A present max_ttl is greater than zero, at most 7 days and not less
+// than idle_ttl. A nil max_ttl means that the sandbox has no maximum lifetime;
+// idle_ttl is then at most 7 days.
 func TTL(idle, maxTTL *durationpb.Duration) error {
 	if idle == nil {
 		return fail("idle_ttl", "is required")
 	}
-	if maxTTL == nil {
-		return fail("max_ttl", "is required")
-	}
 	if idle.CheckValid() != nil || idle.AsDuration() <= 0 {
 		return fail("idle_ttl", "must be greater than zero")
+	}
+	if maxTTL == nil {
+		if idle.AsDuration() > MaxTTL {
+			return fail("idle_ttl", "must be at most 7 days without max_ttl")
+		}
+		return nil
 	}
 	if maxTTL.CheckValid() != nil || maxTTL.AsDuration() <= 0 {
 		return fail("max_ttl", "must be greater than zero")

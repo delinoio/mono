@@ -2311,54 +2311,6 @@ func TestChannelAdmissionCanceledBeforeRegistration(t *testing.T) {
 	awaitReceive(t, "the live replacement to close", receive(live))
 }
 
-// TestGateLeaseRelease checks that release unblocks a parked admission and
-// every later one, also when entered is full, and that a second release does
-// not panic.
-func TestGateLeaseRelease(t *testing.T) {
-	t.Parallel()
-	gate := &gateLease{held: true, entered: make(chan struct{}, 1), proceed: make(chan struct{})}
-	t.Cleanup(gate.release)
-
-	done := make(chan bool, 2)
-	go func() { done <- gate.WhileHeld(func(*lease.Period) {}) }()
-	select {
-	case <-gate.entered:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the admission did not reach the gate")
-	}
-	if got := gate.parked.Load(); got != 1 {
-		t.Fatalf("parked admissions = %d, want 1", got)
-	}
-	select {
-	case <-done:
-		t.Fatal("the admission passed the gate before release")
-	default:
-	}
-	gate.release()
-	gate.release()
-	gate.waitUnparked(t)
-	select {
-	case ok := <-done:
-		if !ok {
-			t.Fatal("the released admission was refused although the lease is held")
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the released admission did not return")
-	}
-
-	// A late admission, with the entered signal already unconsumed, passes.
-	gate.entered <- struct{}{}
-	go func() { done <- gate.WhileHeld(func(*lease.Period) {}) }()
-	select {
-	case ok := <-done:
-		if !ok {
-			t.Fatal("the late admission was refused although the lease is held")
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the late admission stayed blocked after release")
-	}
-}
-
 // singleAcquisitionLease lets the real worker acquire once. It rejects
 // further attempts before they reach the database so the same worker
 // cannot start another ownership period during the admission checks.

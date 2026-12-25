@@ -16,6 +16,8 @@ Installation owners, people and CI service accounts.
 
 Serve the installation, bootstrap its first owner locally once, then invoke the same versioned management operations as the console. Offer JSON and readable text output. A `-h`, `--help` or `--version` flag that follows a command prints the help or the version and does not run that command: it sends no request, opens no installation database, starts no server and reads no password or input. Unknown options are still rejected.
 
+`init [DIR]` writes a Docker Compose installation without network access: `compose.yaml` with the gateway and PostgreSQL, a `.env` with a random `MASTER_KEY` and database password, and a `.gitignore` for `.env`. Pin the gateway image to the version of the command, and require `--image` for a development build. Publish the gateway only on `127.0.0.1` and publish no PostgreSQL port. Give each installation its own Compose project name, so that two installations never share a volume. Never replace an existing file or key. Keep an existing `.gitignore` that excludes `.env`, and refuse one that does not before any secret is written. Report a complete installation as it is, and refuse a partial one or another Compose project. Support `--dry-run` and `--json`, and never print a secret.
+
 The optional `cloud` commands target the [Cloud API](servers-gateway-api-contract.md). Register a native Logto application with device authorization and offline access. `cloud login` requests `gateway:manage` for `https://gateway.api.delino.io`. It prints the verification instructions on stderr. Without `--save`, it returns the short-lived access token on stdout and discards the refresh token after the resource exchange. Configure the tenant and application with `DELINO_GATEWAY_LOGTO_ENDPOINT` and `DELINO_GATEWAY_LOGTO_APP_ID`.
 
 Use `DELINO_GATEWAY_CLOUD_TOKEN` only for Cloud. Cloud defaults to the resource URL and accepts an explicit `--url`. It ignores local server and token settings. Use `cloud rpc` for hosted management and `cloud register`, `list`, `get`, `publish`, `rotate` and `revoke` for Hybrid. See the [Cloud guide](../oss/gateway/CLOUD.md).
@@ -37,7 +39,7 @@ A saved Cloud login refreshes its access token one minute before the expiry. Log
 
 ## Storage
 
-Read the installation configuration locally for bootstrap and serve. Do not persist personal or service credentials by default. Only `--save` stores a login.
+Read the installation configuration locally for bootstrap and serve. Do not persist personal or service credentials by default. Only `--save` stores a login. `init` stores the installation key and the database password in `.env` with mode 0600.
 
 The index `delino-gateway/logins.json` in the user configuration directory holds the public part of the saved logins. The secret part is in the OS keychain (macOS Keychain, Windows Credential Manager or the Linux Secret Service) under the service `delino-gateway` and an account name that contains the server URL. Each write uses a new random suffix in the account name and then deletes the previous entry, so a keychain call that finishes late cannot change a newer login. When the keychain is missing, refuses the entry or does not answer in 20 seconds, the secret stays in the index and the command says so. `DELINO_GATEWAY_LOGIN_STORE=file` selects the file directly, for a host where the keychain is locked. The directory has mode `0700` and the file has mode `0600`; Windows uses the access rules of the user profile. Replace the file atomically under the lock `logins.lock`.
 
@@ -53,7 +55,7 @@ Use structured stderr events and sanitized request identifiers. Reserve stdout f
 
 ## Build and Test
 
-Run `go test ./...` and exercise bootstrap and management against a clean installation. Follow the [source installation steps](../oss/gateway/README.md#start-a-local-installation) to build the React console and include it with `-tags=gateway_console`. Untagged builds support the CLI and API alone.
+Run `go test ./...` and exercise bootstrap and management against a clean installation. After a change to the files of `init`, start them with Docker Compose and a locally built image, bootstrap an owner and sign in. Follow the [source installation steps](../oss/gateway/README.md#start-a-local-installation) to build the React console and include it with `-tags=gateway_console`. Untagged builds support the CLI and API alone.
 
 ## Dependencies and Integrations
 

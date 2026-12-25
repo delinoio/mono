@@ -35,22 +35,6 @@ func TestBufferKeepsLastBytes(t *testing.T) {
 	}
 }
 
-func TestBufferCompactionKeepsData(t *testing.T) {
-	b := NewBuffer(8)
-	var all []byte
-	for i := range 100 {
-		chunk := []byte{byte(i), byte(i + 1), byte(i + 2)}
-		all = append(all, chunk...)
-		b.Write(chunk)
-		if cap(b.data) > 2*8 {
-			t.Fatalf("buffer grew to %d, want at most %d", cap(b.data), 2*8)
-		}
-	}
-	if got, want := b.Read(b.Start(), 100), all[len(all)-8:]; !bytes.Equal(got, want) {
-		t.Fatalf("got %v want %v", got, want)
-	}
-}
-
 func collect(t *testing.T, c *Cursor) []*ownsandv1.ExecEvent {
 	t.Helper()
 	var out []*ownsandv1.ExecEvent

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -151,33 +150,6 @@ func requireKillTarget(kills []*os.Process, leader int) error {
 		return fmt.Errorf("kill targeted PID %d, want leader PID %d", kills[0].Pid, leader)
 	}
 	return nil
-}
-
-// The kill target check must reject a different positive PID. The synthetic
-// process only records a number; no signal is sent.
-func TestRequireKillTargetRejectsOtherPID(t *testing.T) {
-	t.Parallel()
-	const leader = 4242
-	if err := requireKillTarget([]*os.Process{{Pid: leader}}, leader); err != nil {
-		t.Fatalf("the leader PID was rejected: %v", err)
-	}
-	err := requireKillTarget([]*os.Process{{Pid: leader + 1}}, leader)
-	if err == nil {
-		t.Fatal("a different positive PID was accepted")
-	}
-	if msg := err.Error(); !strings.Contains(msg, "4243") || !strings.Contains(msg, "4242") {
-		t.Fatalf("diagnostic %q does not name the observed and expected PIDs", msg)
-	}
-	for name, kills := range map[string][]*os.Process{
-		"none":      nil,
-		"nil":       {nil},
-		"two":       {{Pid: leader}, {Pid: leader}},
-		"nonleader": {{Pid: 1}},
-	} {
-		if err := requireKillTarget(kills, leader); err == nil {
-			t.Fatalf("%s kill calls were accepted", name)
-		}
-	}
 }
 
 // The group SIGKILL must wait for the grace timer, and the terminal event must

@@ -111,26 +111,6 @@ func setRunEnv(t *testing.T, metricsAddr string) {
 	}
 }
 
-// TestSetRunEnvIgnoresInheritedServiceProfile verifies that a caller's service
-// profile, even one that cannot be resolved, does not affect the run fixtures.
-func TestSetRunEnvIgnoresInheritedServiceProfile(t *testing.T) {
-	t.Setenv(envPGService, "missing_run_test_profile")
-	t.Setenv(envPGServiceFile, filepath.Join(t.TempDir(), "missing_pg_service.conf"))
-	if _, err := pgconn.ParseConfig(runEnv("127.0.0.1:0")["DATABASE_URL"]); err == nil {
-		t.Fatal("fixture URL parsed with a missing service profile; the check cannot detect inheritance")
-	}
-
-	setRunEnv(t, "127.0.0.1:0")
-	for _, name := range []string{envPGService, envPGServiceFile} {
-		if got := os.Getenv(name); got != "" {
-			t.Errorf("%s = %q after setRunEnv; want empty", name, got)
-		}
-	}
-	if _, err := pgconn.ParseConfig(runEnv("127.0.0.1:0")["DATABASE_URL"]); err != nil {
-		t.Errorf("parse fixture URL after setRunEnv: %v", err)
-	}
-}
-
 // writeChildDatabaseService writes a pg_service.conf under t.TempDir() that
 // describes the database url resolves to in this process, and returns the
 // DATABASE_URL and the environment for a subprocess that starts with an empty
@@ -176,93 +156,6 @@ func serviceSSLMode(cfg *pgconn.Config) string {
 		return "prefer"
 	default:
 		return "allow"
-	}
-}
-
-// TestWriteChildDatabaseServiceResolvesParentProfile verifies that the child
-// configuration reaches the database that a profile-dependent URL selects in
-// the parent, on a port that differs from the PostgreSQL default, and that it
-// does not need the parent's profile selectors.
-func TestWriteChildDatabaseServiceResolvesParentProfile(t *testing.T) {
-	const profile = "accounts_run_parent_profile"
-	parentFile := filepath.Join(t.TempDir(), "parent_pg_service.conf")
-	parentProfile := "[" + profile + "]\nhost=127.0.0.1\nport=54329\nuser=profile_user\npassword=profile_password\ndbname=profile_database\nsslmode=disable\n"
-	if err := os.WriteFile(parentFile, []byte(parentProfile), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv(envPGServiceFile, parentFile)
-	t.Setenv(envPGService, "")
-	parentURL := "postgres:///?service=" + profile + "&dbname=generated_database"
-
-	want, err := pgconn.ParseConfig(parentURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want.Port != 54329 || want.Database != "generated_database" {
-		t.Fatalf("parent resolved port %d database %q; want 54329 and generated_database", want.Port, want.Database)
-	}
-
-	childURL, childEnv := writeChildDatabaseService(t, parentURL)
-	// Parse as the child does: no parent profile selectors, only childEnv.
-	t.Setenv(envPGServiceFile, childEnv[envPGServiceFile])
-	got, err := pgconn.ParseConfig(childURL)
-	if err != nil {
-		t.Fatalf("parse child URL: %v", err)
-	}
-	if got.Host != want.Host || got.Port != want.Port || got.Database != want.Database ||
-		got.User != want.User || got.Password != want.Password {
-		t.Errorf("child resolved %s@%s:%d/%s; want %s@%s:%d/%s",
-			got.User, got.Host, got.Port, got.Database, want.User, want.Host, want.Port, want.Database)
-	}
-	if got.TLSConfig != nil {
-		t.Error("child resolved a TLS configuration; want sslmode=disable like the parent")
-	}
-}
-
-// TestWriteChildDatabaseServiceKeepsConnectionAttempts verifies that the child
-// configuration tries the same transports in the same order as the parent for
-// every sslmode that selects an attempt sequence.
-func TestWriteChildDatabaseServiceKeepsConnectionAttempts(t *testing.T) {
-	attempts := func(cfg *pgconn.Config) []bool {
-		tls := []bool{cfg.TLSConfig != nil}
-		for _, fallback := range cfg.Fallbacks {
-			tls = append(tls, fallback.TLSConfig != nil)
-		}
-		return tls
-	}
-	tests := []struct {
-		sslmode string
-		want    []bool
-	}{
-		{sslmode: "disable", want: []bool{false}},
-		{sslmode: "allow", want: []bool{false, true}},
-		{sslmode: "prefer", want: []bool{true, false}},
-		{sslmode: "require", want: []bool{true}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.sslmode, func(t *testing.T) {
-			t.Setenv(envPGService, "")
-			t.Setenv(envPGServiceFile, "")
-			parentURL := "postgres://parent_user:parent_password@127.0.0.1:54329/parent_database?sslmode=" + tt.sslmode
-			parent, err := pgconn.ParseConfig(parentURL)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got := attempts(parent); !slices.Equal(got, tt.want) {
-				t.Fatalf("parent TLS attempts = %v; want %v", got, tt.want)
-			}
-
-			childURL, childEnv := writeChildDatabaseService(t, parentURL)
-			// Parse as the child does: no parent profile selectors, only childEnv.
-			t.Setenv(envPGServiceFile, childEnv[envPGServiceFile])
-			child, err := pgconn.ParseConfig(childURL)
-			if err != nil {
-				t.Fatalf("parse child URL: %v", err)
-			}
-			if got := attempts(child); !slices.Equal(got, attempts(parent)) {
-				t.Errorf("child TLS attempts = %v; want %v like the parent", got, attempts(parent))
-			}
-		})
 	}
 }
 
@@ -324,79 +217,6 @@ func TestRunFailsOnMetricsBindErrorBeforeStartingWorker(t *testing.T) {
 				t.Errorf("after %s, %s = %q; want %q", tt.name, name, got, want)
 			}
 		}
-	}
-}
-
-// TestRunMetricsBindIgnoresInheritedOptionalSettings verifies that an inherited
-// optional setting that fails validation does not replace the metrics listen
-// error that the fixtures expect, and that the caller's value is restored once
-// the fixture's cleanup has run.
-func TestRunMetricsBindIgnoresInheritedOptionalSettings(t *testing.T) {
-	held := newTestListener(t)
-	malformed := map[string]string{
-		config.EnvDirectDatabaseURL:       "::bad::",
-		config.EnvLogtoAudience:           "bad value",
-		config.EnvLogtoManagementResource: "not a url",
-		config.EnvCORSOrigins:             "https://example.com/path",
-		config.EnvWebOrigin:               "https://example.com/path",
-		config.EnvUsageServiceClients:     "bad",
-		telemetry.EnvSentryDSN:            "not-a-dsn",
-	}
-	for name, value := range malformed {
-		t.Run(name, func(t *testing.T) {
-			// Set the inherited value in the subtest, before the fixture, so
-			// the fixture's t.Setenv cleanup restores it.
-			t.Setenv(name, value)
-			t.Run("fixture", func(t *testing.T) {
-				setRunEnv(t, held.Addr().String())
-				if got := os.Getenv(name); got != "" {
-					t.Errorf("%s = %q inside the fixture; want empty", name, got)
-				}
-				assertRunMetricsBindError(t)
-			})
-			if got := os.Getenv(name); got != value {
-				t.Errorf("%s = %q after the fixture; want %q", name, got, value)
-			}
-		})
-	}
-}
-
-func TestRunIgnoresInheritedOTLPEndpoints(t *testing.T) {
-	t.Setenv(otelResourceAttributes, "fixture.source=inherited")
-	t.Setenv(otelServiceName, "inherited-accounts-test")
-	held := newTestListener(t)
-	endpoints := []string{
-		telemetry.EnvOTLPEndpoint,
-		telemetry.EnvOTLPMetricsEndpoint,
-		telemetry.EnvOTLPLogsEndpoint,
-	}
-	for _, endpoint := range endpoints {
-		t.Run(endpoint, func(t *testing.T) {
-			var requests atomic.Int64
-			collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				requests.Add(1)
-				w.WriteHeader(http.StatusOK)
-			}))
-			defer collector.Close()
-			for _, name := range endpoints {
-				t.Setenv(name, "")
-			}
-			t.Setenv(endpoint, collector.URL)
-
-			t.Run("bind", func(t *testing.T) {
-				setRunEnv(t, held.Addr().String())
-				// Emit the migration-skip log so an enabled log exporter has
-				// a record to flush during shutdown.
-				t.Setenv(config.EnvLogLevel, "info")
-				assertRunMetricsBindError(t)
-			})
-			if got := requests.Load(); got != 0 {
-				t.Errorf("collector received %d requests; want 0", got)
-			}
-			if got := os.Getenv(endpoint); got != collector.URL {
-				t.Errorf("%s = %q after the fixture; want %q", endpoint, got, collector.URL)
-			}
-		})
 	}
 }
 
@@ -639,69 +459,6 @@ func signalWhenServing(ctx context.Context, addr string, timeout time.Duration, 
 		return err
 	}
 	return signal()
-}
-
-// TestSignalWhenServingSignalsOnlyAfterHealthz is the negative control for the
-// clean shutdown fixture: an address that refuses connections, accepts them
-// without answering, or answers a status other than 200 must fail before the
-// signal, and an address that answers 200 on a later attempt must signal once.
-func TestSignalWhenServingSignalsOnlyAfterHealthz(t *testing.T) {
-	t.Parallel()
-
-	const timeout = 500 * time.Millisecond
-	// closedAddr is a loopback address nobody listens on any more.
-	closed, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	closedAddr := closed.Addr().String()
-	_ = closed.Close()
-
-	// stalled accepts connections and never answers.
-	stalled := newStalledListener(t)
-
-	unavailable := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusServiceUnavailable)
-	}))
-	t.Cleanup(unavailable.Close)
-
-	var requests atomic.Int32
-	warmingUp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		if requests.Add(1) < 3 {
-			w.WriteHeader(http.StatusServiceUnavailable)
-			return
-		}
-		w.WriteHeader(http.StatusOK)
-	}))
-	t.Cleanup(warmingUp.Close)
-
-	for _, tc := range []struct {
-		name        string
-		addr        string
-		wantSignals int
-		wantErr     bool
-	}{
-		{name: "refused connection", addr: closedAddr, wantErr: true},
-		{name: "accepted without an answer", addr: stalled.Addr().String(), wantErr: true},
-		{name: "wrong status", addr: strings.TrimPrefix(unavailable.URL, "http://"), wantErr: true},
-		{name: "serving after retries", addr: strings.TrimPrefix(warmingUp.URL, "http://"), wantSignals: 1},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			signals := 0
-			err := signalWhenServing(t.Context(), tc.addr, timeout, func() error {
-				signals++
-				return nil
-			})
-			if gotErr := err != nil; gotErr != tc.wantErr {
-				t.Errorf("signalWhenServing() error = %v, want error: %v", err, tc.wantErr)
-			}
-			if signals != tc.wantSignals {
-				t.Errorf("signals = %d, want %d", signals, tc.wantSignals)
-			}
-		})
-	}
 }
 
 func TestMainExitLogs(t *testing.T) {

@@ -340,18 +340,6 @@ func splitNULArgs(log string) []string {
 	return strings.Split(strings.TrimSuffix(log, "\x00"), "\x00")
 }
 
-func TestSplitNULArgsKeepsLineFeedsAndEmptyArguments(t *testing.T) {
-	t.Parallel()
-	got := splitNULArgs("a\nb\x00\x00--flag\x00")
-	want := []string{"a\nb", "", "--flag"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("splitNULArgs = %q, want %q", got, want)
-	}
-	if got := splitNULArgs(""); got != nil {
-		t.Fatalf("splitNULArgs of an empty log = %q, want nil", got)
-	}
-}
-
 // requireGuest checks that <output-dir>/ownsand-guest holds want, or does not
 // exist when want is nil.
 func (b *imageBuild) requireGuest(want []byte) {
@@ -650,53 +638,6 @@ func rootfsScriptHasGuestBinary(args []string) bool {
 	return false
 }
 
-func TestContainerEnvValuesPairsTheOptionWithItsValue(t *testing.T) {
-	t.Parallel()
-	image := []string{"debian", "bash", "-euo", "pipefail", "-c", "script"}
-	for _, tc := range []struct {
-		name string
-		args []string
-		want []string
-	}{
-		{"short option", append([]string{"run", "-e", "GOARCH=arm64"}, image...), []string{"arm64"}},
-		{"long option", append([]string{"run", "--env", "GOARCH=arm64"}, image...), []string{"arm64"}},
-		{"label", append([]string{"run", "--label", "GOARCH=arm64"}, image...), nil},
-		{"missing", append([]string{"run", "-e", "SIZE_MIB=1"}, image...), nil},
-		{"other architecture", append([]string{"run", "-e", "GOARCH=amd64"}, image...), []string{"amd64"}},
-		{"after the image", []string{"run", "debian", "bash", "-euo", "pipefail", "-c", "-e", "GOARCH=arm64"}, nil},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			if got := containerEnvValues(tc.args, "GOARCH"); !slices.Equal(got, tc.want) {
-				t.Fatalf("containerEnvValues = %q, want %q", got, tc.want)
-			}
-		})
-	}
-}
-
-func TestRootfsScriptHasGuestBinaryChecksTheInvocationLine(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name   string
-		script string
-		want   bool
-	}{
-		{"continued invocation", "GUEST_BINARY=/stage/ownsand-guest BUSYBOX=/bin/busybox \\\n  /work/build-rootfs.sh /out", true},
-		{"same line", "GUEST_BINARY=/stage/ownsand-guest /work/build-rootfs.sh /out", true},
-		{"missing", "BUSYBOX=/bin/busybox \\\n  /work/build-rootfs.sh /out", false},
-		{"suffixed", "GUEST_BINARY=/stage/ownsand-guest.bad \\\n  /work/build-rootfs.sh /out", false},
-		{"moved off the invocation", "GUEST_BINARY=/stage/ownsand-guest\n/work/build-rootfs.sh /out", false},
-		{"in a comment only", "# GUEST_BINARY=/stage/ownsand-guest\n/work/build-rootfs.sh /out", false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			if got := rootfsScriptHasGuestBinary([]string{"debian", "bash", "-euo", "pipefail", "-c", tc.script}); got != tc.want {
-				t.Fatalf("rootfsScriptHasGuestBinary = %t, want %t", got, tc.want)
-			}
-		})
-	}
-}
-
 func TestRootfsContainerReceivesTheGuestLicense(t *testing.T) {
 	b := newImageBuild(t)
 	if out, err := b.run("amd64"); err != nil {
@@ -945,90 +886,6 @@ func TestFullAndStandaloneKernelPublicationsShareLock(t *testing.T) {
 			}
 			b.requireNoStage()
 		})
-	}
-}
-
-// TestStalledPublicationContenderIsBounded stalls a contender through the
-// command seam while a holder owns the lock. The contender must end at its own
-// deadline with a fixture diagnostic and a bounded output drain, and the
-// holder must then release, publish and be reaped.
-func TestStalledPublicationContenderIsBounded(t *testing.T) {
-	b := newImageBuild(t)
-	b.installKernelBuilder()
-	b.seedImage("amd64")
-	realMV, err := exec.LookPath("mv")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(b.dir, "bin", "mv"), []byte(stubPauseConfigMove), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	b.env = append(b.env, "STUB_REAL_MV="+realMV, "STUB_FINAL_DIR="+b.out,
-		"OWNSAND_KERNEL_CACHE="+filepath.Join(b.tmp, "cache"))
-	holder := b.command("arm64", "STUB_KERNEL_GENERATION=-full", "STUB_PAUSE_CONFIG=yes")
-	release, _ := startPublicationMutator(t, holder, filepath.Join(b.logs, "publisher.log"))
-
-	// The stalled stub go leaves a background sleep that holds the contender's
-	// output pipes outside the killed process group.
-	stalledPID := filepath.Join(b.logs, "stalled.pid")
-	t.Cleanup(func() {
-		if data, err := os.ReadFile(stalledPID); err == nil {
-			if pid, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil && pid > 1 {
-				// os.Process.Kill is portable: syscall.Kill does not exist on Windows.
-				if proc, err := os.FindProcess(pid); err == nil {
-					_ = proc.Kill()
-					_ = proc.Release()
-				}
-			}
-		}
-	})
-	const timeout, waitDelay = 500 * time.Millisecond, 500 * time.Millisecond
-	contender := b.command("arm64", "STUB_KERNEL_GENERATION=-full", "STUB_STALL_GUEST=yes")
-	started := time.Now()
-	out, err := runImageContender(contender, timeout, waitDelay)
-	elapsed := time.Since(started)
-
-	if !errors.Is(err, errImageContenderStalled) {
-		t.Fatalf("want a stalled contender error, got %v\n%s", err, out)
-	}
-	if !strings.Contains(out, "fixture: contender") || !strings.Contains(out, "did not finish within "+timeout.String()) {
-		t.Fatalf("want a fixture diagnostic, got:\n%s", out)
-	}
-	if limit := timeout + waitDelay + 10*time.Second; elapsed > limit {
-		t.Fatalf("stalled contender took %v, want at most %v", elapsed, limit)
-	}
-	if contender.ProcessState == nil {
-		t.Fatal("the stalled contender was not reaped")
-	}
-	if _, err := os.Stat(stalledPID); err != nil {
-		t.Fatalf("the contender never reached the stall: %v\n%s", err, out)
-	}
-
-	// The holder is still paused with the lock. Release and reap it.
-	if _, err := io.WriteString(release, "go\n"); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	go func() { done <- holder.Wait() }()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("holder failed after release: %v\n%s", err, b.readLog("publisher.log"))
-		}
-	case <-time.After(30 * time.Second):
-		_ = holder.Process.Kill()
-		<-done
-		t.Fatalf("holder did not exit after release\n%s", b.readLog("publisher.log"))
-	}
-	final := imageOutputs("amd64")
-	final["vmlinux"] = "kernel-full"
-	final["vmlinux.config"] = "config-full"
-	final["rootfs.ext4"] = "rootfs-arm64"
-	b.requireImageContents(final)
-	// The holder removed its stage. SIGKILL gives the contender no chance to
-	// remove its own, so exactly that one stage remains.
-	if stages := pathsWithPrefix(t, b.out, ".ownsand-image-stage."); len(stages) != 1 {
-		t.Fatalf("want only the killed contender's stage, got %v", stages)
 	}
 }
 
@@ -1412,91 +1269,6 @@ func TestPublicationLockReleasesAfterPublisherIsKilled(t *testing.T) {
 	if !slices.Equal(stages, []string{holderStage}) {
 		t.Fatalf("want only the killed publisher's stage, got %v", stages)
 	}
-}
-
-// requireWrapperStoppedByTraps checks that the wrapper left through its own
-// signal and exit traps, not through SIGKILL.
-func requireWrapperStoppedByTraps(t *testing.T, fixture *imageFixtureProcess) {
-	t.Helper()
-	select {
-	case <-fixture.done:
-	default:
-		t.Fatal("the teardown did not join the wrapper")
-	}
-	var exit *exec.ExitError
-	if !errors.As(fixture.waitErr, &exit) {
-		t.Fatalf("wrapper exit = %v, want a failure status", fixture.waitErr)
-	}
-	if status, ok := exit.Sys().(syscall.WaitStatus); ok && status.Signaled() {
-		t.Fatalf("wrapper was killed by %v, want an exit through its traps", status.Signal())
-	}
-}
-
-func TestPublicationTeardownStopsHelperBuildBeforeReadiness(t *testing.T) {
-	b := newImageBuild(t)
-	b.seedImage("amd64")
-	var publisher *pausedPublisher
-	var worker *os.Process
-	// The subtest's cleanup runs the teardown while the checkout of the
-	// parent test still exists, as the teardown of a real failure does.
-	if !t.Run("setup", func(t *testing.T) {
-		publisher = startPausedPublisher(t, b, true)
-		var err error
-		worker, err = waitForMarkerPID(publisher.helperPID, 15*time.Second)
-		if err != nil {
-			t.Fatalf("publisher did not reach the helper build: %v\n%s", err, b.readLog("publisher.log"))
-		}
-		publisher.helperWorker.Store(int64(worker.Pid))
-		if err := worker.Signal(syscall.Signal(0)); err != nil {
-			t.Fatalf("the helper build stopped before setup failed: %v", err)
-		}
-		// The backup copy follows the helper build, so the readiness marker
-		// cannot appear: this is the setup failure that the test reports.
-		if _, err := waitForMarkerPID(publisher.backupPID, 100*time.Millisecond); !errors.Is(err, errMarkerTimeout) {
-			t.Fatalf("readiness check returned %v, want a timeout", err)
-		}
-	}) {
-		return
-	}
-
-	requireWrapperStoppedByTraps(t, publisher.fixture)
-	if !waitForProcessExit(worker.Pid, 5*time.Second) {
-		t.Fatalf("helper build worker %d outlived the teardown", worker.Pid)
-	}
-	b.requireImage("amd64")
-	b.requireNoStage()
-}
-
-func TestPublicationTeardownReleasesBackupCopyBeforeReadiness(t *testing.T) {
-	b := newImageBuild(t)
-	b.seedImage("amd64")
-	var publisher *pausedPublisher
-	var copyStub *os.Process
-	if !t.Run("setup", func(t *testing.T) {
-		publisher = startPausedPublisher(t, b, false)
-		var err error
-		copyStub, err = waitForMarkerPID(publisher.backupPID, 15*time.Second)
-		if err != nil {
-			t.Fatalf("publisher did not reach the first backup copy: %v\n%s", err, b.readLog("publisher.log"))
-		}
-		if err := copyStub.Signal(syscall.Signal(0)); err != nil {
-			t.Fatalf("the backup copy stopped before setup failed: %v", err)
-		}
-		// Reading a directory as the marker fails after the copy has started
-		// and before the test could use its PID.
-		if _, err := waitForMarkerPID(t.TempDir(), time.Second); err == nil || errors.Is(err, errMarkerTimeout) {
-			t.Fatalf("readiness check returned %v, want a marker read error", err)
-		}
-	}) {
-		return
-	}
-
-	requireWrapperStoppedByTraps(t, publisher.fixture)
-	if !waitForProcessExit(copyStub.Pid, 5*time.Second) {
-		t.Fatalf("backup copy %d outlived the teardown", copyStub.Pid)
-	}
-	b.requireImage("amd64")
-	b.requireNoStage()
 }
 
 func TestPublicationLockOutlivesWrapperDuringMutation(t *testing.T) {

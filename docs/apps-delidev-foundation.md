@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns the `delidev-frontend` and `delidev-shell` components of [`delidev`](project-delidev.md). The [service connections contract](apps-delidev-services-contract.md) owns the planned service connections feature in the same paths:
+This contract owns the `delidev-frontend` and `delidev-shell` components of [`delidev`](project-delidev.md). The [service connections contract](apps-delidev-services-contract.md) owns the service connections feature in the same paths:
 
 - `apps/delidev/package.json`: workspace package `@apps/delidev` with the frontend scripts and the `tauri` CLI script.
 - `apps/delidev/tauri.mjs`: the Tauri CLI entry point.
@@ -21,13 +21,13 @@ This contract owns the `delidev-frontend` and `delidev-shell` components of [`de
   - `icons/`: app icons for every bundle format, generated with `pnpm --filter @apps/delidev tauri icon public/icon.svg -o src-tauri/icons`. `icons/android/` and `icons/ios/` hold the launcher and App Store artwork that the wrapper applies to the generated mobile projects. `icons/ios/AppIcon-512@2x.png` is the 1024x1024 iOS marketing icon and has no alpha channel.
   - `src/`: app shell source and unit tests.
 - `apps/delidev/src-tauri/gen/schemas/`: ignored output that `tauri-build` writes on every build.
-- `apps/delidev/src-tauri/gen/android/` and `apps/delidev/src-tauri/gen/apple/` (planned): the committed Android and iOS host projects. See [Mobile projects](#mobile-projects).
+- `apps/delidev/src-tauri/gen/android/` and `apps/delidev/src-tauri/gen/apple/`: the committed Android and iOS host projects. See [Mobile projects](#mobile-projects).
 
 ## Runtime and Language
 
 - Frontend: Rsbuild `@rsbuild/core` 2.x with `@rsbuild/plugin-react`, React 19, TypeScript. Node.js from root `.nvmrc`.
 - App shell: Rust, edition 2024, with the toolchain from root `rust-toolchain`. Minimum Rust version 1.95, from Tauri 3.
-- Tauri 3 alpha, pinned to exact versions: `tauri`, `tauri-build`, `tauri-runtime-cef`, `tauri-runtime-wry`, `@tauri-apps/cli` and `@tauri-apps/api`.
+- Tauri 3 alpha, pinned to exact versions: `tauri`, `tauri-build`, `tauri-runtime-cef`, `tauri-runtime-wry`, `tauri-plugin-updater`, `@tauri-apps/cli` and `@tauri-apps/api`.
 - Webview runtime per target:
   - Desktop (Linux, macOS, Windows): Chromium Embedded Framework through `tauri-runtime-cef` with its `devtools` feature.
   - Mobile (Android, iOS): system webview through `tauri-runtime-wry`.
@@ -52,9 +52,10 @@ This contract owns the `delidev-frontend` and `delidev-shell` components of [`de
 | `app_info` | none      | `AppInfo` | Report the app version, webview runtime and platform. |
 
 - `AppInfo` fields, serialized in camelCase: `version` (crate version), `runtime` (`WebviewRuntime`: `cef` or `wry`), `platform` (`PlatformFamily`: `desktop` or `mobile`) and `os` (`std::env::consts::OS`). `src/app-info.ts` mirrors these enums and the command name; change both sides together.
+- The [service connections contract](apps-delidev-services-contract.md#commands) owns the other commands.
 - In a plain browser (the Rsbuild development server opened without the Tauri shell) the frontend does not call commands and shows a browser notice instead.
 - Capabilities: `capabilities/default.json` grants `core:default` to the `main` window only. `capabilities/desktop.json` grants `byoa:default` to the same window on desktop.
-- Business flows with Delino services must use Connect RPC through `@connectrpc/connect-query` and React Query, not new Tauri commands. The planned [service connections](apps-delidev-services-contract.md) are an exception: the Rust shell calls the relay and the third-party services, and the frontend uses Tauri commands, because the frontend never receives their credentials.
+- Business flows with Delino services must use Connect RPC through `@connectrpc/connect-query` and React Query, not new Tauri commands. The [service connections](apps-delidev-services-contract.md) are an exception: the Rust shell calls the relay and the third-party services, and the frontend uses Tauri commands, because the frontend never receives their credentials.
 
 ### BYOA sidecar
 
@@ -82,11 +83,12 @@ The frontend follows the React app rules of the [localization contract](reposito
 
 ## Storage
 
-The scaffold stores no app data other than the selected language tag in the webview's `localStorage` (`delino.language`). CEF keeps its Chromium profile (cookies, cache and persisted permission decisions) in the runtime's default cache directory under the user cache directory. The CEF binary distribution is cached per machine outside the repository: `~/.cache/tauri-cef` on Linux, `~/Library/Caches/tauri-cef` on macOS and `%LOCALAPPDATA%\tauri-cef` on Windows, or `CEF_PATH` when it is set. App icons are below the Git LFS threshold of 512 KiB.
+The app stores the selected language tag in the webview's `localStorage` (`delino.language`) and the [encrypted vault](apps-delidev-services-contract.md#vault) in the Tauri application data directory. CEF keeps its Chromium profile (cookies, cache and persisted permission decisions) in the runtime's default cache directory under the user cache directory. The desktop app keeps a downloaded update in `updates/` in its cache directory until it is installed. The CEF binary distribution is cached per machine outside the repository: `~/.cache/tauri-cef` on Linux, `~/Library/Caches/tauri-cef` on macOS and `%LOCALAPPDATA%\tauri-cef` on Windows, or `CEF_PATH` when it is set. App icons are below the Git LFS threshold of 512 KiB.
 
 ## Security
 
-- The content security policy is not set (`app.security.csp` is `null`) in the scaffold. Before the first release, and before the app loads remote content or user content, define a policy that allows only the origins that the app needs, and validate it against the CEF IPC transport and the system webviews.
+- The content security policy (`app.security.csp` in `tauri.conf.json`) allows scripts, styles and other content only from the app itself. Requests can go only to the app and to the Tauri IPC transport (`ipc:` and `http://ipc.localhost`). Images can also use `data:` URLs. The policy blocks inline scripts, `eval`, frames, plugins and forms. Tauri adds the hashes and nonces of the bundled content.
+- When a feature needs another origin, for example a Delino service, add only that origin to the directive that needs it. Check a policy change in the CEF runtime and in the system webviews of Android and iOS, because they use different origins for the app and for the IPC transport.
 - CEF sandboxing uses the runtime default `SandboxPolicy::Auto`. macOS always sandboxes. Linux sandboxes with unprivileged user namespaces or the setuid `chrome-sandbox` helper that Debian and RPM packages install; AppImages depend on user namespaces. Windows currently runs unsandboxed with every policy.
 - On a Linux host that allows neither (for example a container without user namespaces, or Ubuntu 23.10 and later where AppArmor restricts unprivileged user namespaces for unbundled binaries), Chromium stops at startup with `No usable sandbox!`. `SandboxPolicy::Auto` turns the sandbox off only for an AppImage on such a system. For local diagnosis only, a debug build accepts `--no-sandbox` on its command line; do not ship a build that turns the sandbox off.
 - The `main` window has the permission `byoa:default`, so it must not load remote content. See the [plugin contract](crates-tauri-plugin-byoa-foundation.md#security).
@@ -145,15 +147,17 @@ The wrapper uses the explicit bundle list when present, including an empty list.
 
 On Windows, the published bundler requires `libEGL.dll` and `libGLESv2.dll` for both installers, and the CEF 154 distribution does not contain them. When the effective configuration embeds CEF and selects MSI or NSIS, the wrapper therefore builds the CLI with the Windows portion of the same ANGLE fix, which removes the two files from the MSI and NSIS copy lists. The other CEF files in these lists stay mandatory. This path uses Cargo and the `tar.exe` (bsdtar) of Windows and caches the CLI under `%LOCALAPPDATA%\delidev\tauri-cli`. Its directory names are short because the Microsoft C++ tools fail on paths longer than 260 characters. The first such build compiles the CLI, which takes several minutes.
 
+The pinned bundler creates an AppImage with a script from the `main` branch of `FabianLars/Anylinux-AppImages`. The script compiles two files from the `main` branch of `pkgforge-dev/Anylinux-AppImages`, which moved them, so the published CLI cannot build an AppImage. The patched Linux CLI therefore takes the script, its hooks and both files from one commit of `FabianLars/Anylinux-AppImages`, and `appimagetool` from a fixed release. The downloads have no checksum. The script can use other tools of its authors that are not fixed. Remove the patch when the published CLI pin uses fixed versions.
+
 The wrapper verifies both published source archives and builds with the CLI's published Cargo lockfile. The stock CLI handles other selections, including shared AppImage, MSI and NSIS with a shared CEF, and all macOS bundles. Remove each patch when the published CLI pin includes its fix. [Upstream ANGLE fix](https://github.com/tauri-apps/tauri/commit/6620118f0fe85472abfdccea8d99fd0ec9447c3f)
 
 The CEF notice hook reads the CEF version from `Cargo.lock` with LF or CRLF line endings.
 
-CI runs the Rust checks in the `rust-fmt`, `rust-clippy` and `rust-test` jobs of the [workflow contract](repository-workflow-contract.md#validation) on Ubuntu, and clippy and the tests on the macOS and Windows desktop targets in the `rust-platforms` job. CI type-checks and builds the frontend in the `workspace-packages` job of the [workflow contract](repository-workflow-contract.md#validation). CI does not run `tauri build`, mobile init or builds, or the app; the wrapper tests cover the icon step with a fake CLI. The project has no e2e suite yet. The Android and iOS host projects are not generated in the repository yet.
+CI runs the Rust checks in the `rust-fmt`, `rust-clippy` and `rust-test` jobs of the [workflow contract](repository-workflow-contract.md#validation) on Ubuntu, and clippy and the tests on the macOS and Windows desktop targets in the `rust-platforms` job. CI type-checks and builds the frontend in the `workspace-packages` job of the [workflow contract](repository-workflow-contract.md#validation). The `delidev-*` jobs of the [workflow contract](repository-workflow-contract.md#validation) build the unsigned app for every release target. CI does not run mobile init or the app; the wrapper tests cover the icon step with a fake CLI. The project has no e2e suite yet.
 
 ## Release and Distribution
 
-This section records the decisions for the first release. The version step is implemented. The other parts are not implemented yet. The [deployment workflow](repository-workflow-contract.md#delidev-releases) owns the shared release steps.
+This section records the decisions for the first release. The version step, the automatic updates of the app, the mobile projects and the unsigned CI builds are implemented. The other parts are not implemented yet. The [deployment workflow](repository-workflow-contract.md#delidev-releases) owns the shared release steps.
 
 ### Channels
 
@@ -173,7 +177,7 @@ This section records the decisions for the first release. The version step is im
 ### Versions and workflow
 
 - A changeset for `@apps/delidev` selects the app, and `.github/workflows/deploy.yml` builds and releases it together with the other packages. DeliDev has no separate release workflow.
-- One version applies to every target. The [native version step](repository-workflow-contract.md#native-app-versions) updates `apps/delidev/package.json`, `apps/delidev/src-tauri/Cargo.toml`, the root `Cargo.lock` and `apps/delidev/src-tauri/tauri.conf.json` together.
+- One version applies to every target. The [native version step](repository-workflow-contract.md#native-app-versions) updates `apps/delidev/package.json`, `apps/delidev/src-tauri/Cargo.toml`, the root `Cargo.lock`, `apps/delidev/src-tauri/tauri.conf.json` and the iOS host project together.
 - Tauri derives the iOS bundle version and the Android version code from the version in `tauri.conf.json`. Do not set them separately.
 - When a DeliDev build fails, the run creates no version commit and no tag for any package. Servers and static sites that the run already deployed stay deployed.
 - Store uploads and the GitHub Release start after the version commit and the tags exist. Each store upload can be retried separately. A retry must succeed when the store already has the build of that version.
@@ -181,15 +185,24 @@ This section records the decisions for the first release. The version step is im
 ### Mobile projects
 
 - Commit the generated Android and iOS host projects, `src-tauri/gen/android/` and `src-tauri/gen/apple/`, so that signing settings and native changes are reviewed. `src-tauri/gen/schemas/` stays ignored.
-- CI must build both mobile targets without store credentials before the first store upload.
+- CI builds both mobile targets without store credentials and fails when a build changes a committed project file.
+- `pnpm --filter @apps/delidev tauri ios build --archive-only --no-sign` writes the unsigned archive to `src-tauri/gen/apple/build/`. `pnpm --filter @apps/delidev tauri android build --aab` writes the unsigned app bundle to `src-tauri/gen/android/app/build/outputs/bundle/universalRelease/`. Git ignores both directories.
+- The Android build needs Android NDK 28 or newer in `NDK_HOME`, because Google Play requires native libraries that are aligned to 16 KiB pages. CI uses NDK 29.0.14206865.
+- To update a host project for a new Tauri version, delete it, run the `init` command, and then restore the changes of this repository from the diff. `bindings.h` in the iOS project has an added license header.
 
 ### Automatic updates
 
-- The first desktop release includes automatic updates through the Tauri updater plugin, pinned to an exact Tauri 3 alpha version. Mobile apps receive updates only from the stores.
-- The updater reads a static manifest from the releases R2 bucket, at `https://releases.delino.io/delidev/manifest.json`. The manifest lists macOS on Apple Silicon and Intel, Windows x64 and Linux x64. Its download URLs point to the assets of the GitHub Release. Upload the manifest only after every asset that it lists is available.
-- DeliDev has its own update signing key. Do not use the release key of the OwnSand device agent. The app contains the public key. The updater always verifies the signature, also for Windows installers without a code signature.
+`src/updater.rs` updates the desktop app with the Tauri updater plugin, pinned to an exact Tauri 3 alpha version. Mobile apps receive updates only from the stores.
+
+- After each start, the app reads a static manifest from the releases R2 bucket, at `https://releases.delino.io/delidev/manifest.json`. When the manifest has a newer version, the app downloads the package to `updates/` in its cache directory and verifies the signature. It does not download a verified package again.
+- The app installs the update when it exits, and the next start runs the new version. It never replaces files while it runs, because CEF starts helper processes from the bundle at any time and they must have the same version as the app. The app asks no question and shows no message.
+- These bundles update themselves: the macOS app, the AppImage and the Windows NSIS installer, which runs without a window. Debian and RPM packages do not, because they belong to the package manager and need a password. Users of these packages install a new version by hand.
+- On macOS, the app skips the update when the user cannot write to the app bundle or its directory. Without this check, the plugin would ask for an administrator password during the exit.
+- The app contains the public key (`plugins.updater.pubkey` in `tauri.conf.json`). The value is empty until the maintainer creates the update signing key. A build with an empty key and a development build do not update.
+- DeliDev has its own update signing key. Do not use the release key of the OwnSand device agent. The updater always verifies the signature, also for Windows installers without a code signature. The signature must contain the version that the manifest announces (`requireSignedVersion`), so a changed manifest cannot offer an older package as a new version. Sign with `tauri signer sign --app-version <version>`.
 - Keep one offline backup of the private update key. Without the key, installed apps cannot receive another update.
-- The [updater documentation](https://v3.tauri.app/plugin/updater/) lists only AppImage as the Linux update format. Users of a Debian or RPM package install a new version by hand unless a test shows that the pinned plugin updates these packages.
+- The manifest lists macOS on Apple Silicon and Intel, Windows x64 and Linux x64. Its download URLs point to the assets of the GitHub Release. Upload the manifest only after every asset that it lists is available.
+- A failed update logs a warning, and the app continues to work. The next start tries again.
 - Before the first release, test an update from one version to the next with the CEF runtime on every desktop target.
 
 ### Credentials
@@ -216,7 +229,7 @@ The `releases` GitHub environment holds every release credential of the app. Do 
 ## Dependencies and Integrations
 
 - npm: `@tauri-apps/api`, `react` and `react-dom`; development: `delino-i18n` (bundled frontend runtime and translation check), `@tauri-apps/cli`, `@rsbuild/core`, `@rsbuild/plugin-react`, `@types/*` and `typescript`, pinned in `apps/delidev/package.json`.
-- Cargo: `tauri`, `tauri-build`, `tauri-plugin-byoa` from this repository and `tauri-runtime-cef` (desktop targets), `tauri-runtime-wry` (mobile targets), `serde`, `tracing` and `tracing-subscriber`, and `serde_json` for tests, in `apps/delidev/src-tauri/Cargo.toml`. Root `Cargo.lock` records the resolved versions.
+- Cargo: `tauri`, `tauri-build`, `tauri-plugin-byoa` from this repository, `tauri-plugin-updater` and `tauri-runtime-cef` (desktop targets), `rustix` (macOS), `tauri-runtime-wry` (mobile targets), `serde`, `serde_json`, `tracing` and `tracing-subscriber`, and the crates of the [service connections](apps-delidev-services-contract.md#dependencies-and-integrations), in `apps/delidev/src-tauri/Cargo.toml`. Root `Cargo.lock` records the resolved versions.
 - The Go command `oss/byoa/cmd/byoa`, built from the same revision as the app.
 - CEF binary distribution, downloaded by the `cef` crate build script from the CEF build server on the first build.
 - Tauri crates and packages use `Apache-2.0 OR MIT`. CEF uses a BSD license; the bundles ship its license files. Check bundle notices in the distribution checks of the first release.

@@ -73,9 +73,21 @@ func TestLogtoValidator(t *testing.T) {
 		}
 	}
 	ctx := context.Background()
-	sub, err := v.Validate(ctx, f.sign(t, "at+jwt", base()))
-	if err != nil || sub != "user-1" {
-		t.Fatalf("valid token: %q %v", sub, err)
+	validated, err := v.Validate(ctx, f.sign(t, "at+jwt", base()))
+	if err != nil || validated.Subject != "user-1" {
+		t.Fatalf("valid token: %q %v", validated.Subject, err)
+	}
+	machine := base()
+	machine["sub"] = "app-1"
+	machine["scope"] = "other " + DelegatedScope
+	delegated, err := v.Validate(ctx, f.sign(t, "at+jwt", machine))
+	if err != nil || !delegated.MachineToMachine() || delegated.ClientID != "app-1" {
+		t.Fatalf("delegated token: %+v %v", delegated, err)
+	}
+	for _, typ := range []string{"JWT", "application/at+jwt", "AT+JWT"} {
+		if _, err := v.Validate(ctx, f.sign(t, typ, machine)); err != ErrInvalidToken {
+			t.Errorf("machine typ %q: %v, want ErrInvalidToken", typ, err)
+		}
 	}
 	cases := map[string]func(c map[string]any) (string, map[string]any){
 		"id token type":  func(c map[string]any) (string, map[string]any) { return "JWT", c },
@@ -85,10 +97,16 @@ func TestLogtoValidator(t *testing.T) {
 			c["exp"] = now.Add(-time.Hour).Unix()
 			return "at+jwt", c
 		},
-		"no expiry":          func(c map[string]any) (string, map[string]any) { delete(c, "exp"); return "at+jwt", c },
-		"missing scope":      func(c map[string]any) (string, map[string]any) { c["scope"] = "openid"; return "at+jwt", c },
-		"machine to machine": func(c map[string]any) (string, map[string]any) { c["sub"] = "app-1"; return "at+jwt", c },
-		"empty subject":      func(c map[string]any) (string, map[string]any) { c["sub"] = ""; return "at+jwt", c },
+		"no expiry":               func(c map[string]any) (string, map[string]any) { delete(c, "exp"); return "at+jwt", c },
+		"missing scope":           func(c map[string]any) (string, map[string]any) { c["scope"] = "openid"; return "at+jwt", c },
+		"delegated scope on user": func(c map[string]any) (string, map[string]any) { c["scope"] = DelegatedScope; return "at+jwt", c },
+		"delegated scope substring": func(c map[string]any) (string, map[string]any) {
+			c["sub"] = "app-1"
+			c["scope"] = DelegatedScope + "x"
+			return "at+jwt", c
+		},
+		"machine without delegated scope": func(c map[string]any) (string, map[string]any) { c["sub"] = "app-1"; return "at+jwt", c },
+		"empty subject":                   func(c map[string]any) (string, map[string]any) { c["sub"] = ""; return "at+jwt", c },
 		"not yet valid": func(c map[string]any) (string, map[string]any) {
 			c["nbf"] = now.Add(time.Hour).Unix()
 			return "at+jwt", c
@@ -136,8 +154,8 @@ func TestLogtoValidatorJWKSFile(t *testing.T) {
 		"iss": f.issuer, "aud": []string{"https://sandrun.api.delino.io"}, "sub": "e2e-user",
 		"exp": time.Now().Add(time.Hour).Unix(), "scope": RequiredScope,
 	})
-	if sub, err := v.Validate(context.Background(), token); err != nil || sub != "e2e-user" {
-		t.Fatalf("file jwks: %q %v", sub, err)
+	if validated, err := v.Validate(context.Background(), token); err != nil || validated.Subject != "e2e-user" {
+		t.Fatalf("file jwks: %q %v", validated.Subject, err)
 	}
 }
 
@@ -261,9 +279,9 @@ func TestLogtoValidatorCallerContextEndsDuringKeyLookup(t *testing.T) {
 	expired := newExpiringContext()
 	live := make(chan error, 1)
 	go func() {
-		sub, err := v.Validate(context.Background(), token)
-		if err == nil && sub != "user-1" {
-			err = errors.New("unexpected subject " + sub)
+		validated, err := v.Validate(context.Background(), token)
+		if err == nil && validated.Subject != "user-1" {
+			err = errors.New("unexpected subject " + validated.Subject)
 		}
 		live <- err
 	}()

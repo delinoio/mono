@@ -259,8 +259,7 @@ func (e *Engine) pass(ctx context.Context, orgID string) error {
 	}
 	// The expiry loop ends the remaining requests past their deadline after
 	// their source check. A pass must not wait for that check, so it skips them.
-	now := e.svc.NowUTC()
-	queued = slices.DeleteFunc(queued, func(r *Request) bool { return !now.Before(r.QueueDeadline) })
+	queued = e.liveQueued(queued)
 	runners, err := e.openRunners(ctx, orgID)
 	if err != nil {
 		return err
@@ -549,6 +548,17 @@ func (e *Engine) queueFrom(ctx context.Context, q rowQuerier, orgID string) ([]*
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (*Request, error) {
 		return scanRequest(row)
 	})
+}
+
+// liveQueued drops the requests at or past their queue deadline. A request
+// that is still QUEUED then waits for the expiry loop, which checks its source
+// before it ends the request (see expireQueuedTx), so it is not demand: a pass
+// neither dispatches it nor lets it stop a warm fill or hold a reclamation.
+// Every re-read of the queue that decides on demand applies this filter, so
+// the decisions agree with the pass snapshot. It returns a new slice.
+func (e *Engine) liveQueued(queued []*Request) []*Request {
+	now := e.svc.NowUTC()
+	return slices.DeleteFunc(slices.Clone(queued), func(r *Request) bool { return !now.Before(r.QueueDeadline) })
 }
 
 func (e *Engine) openRunners(ctx context.Context, orgID string) ([]*Runner, error) {
@@ -1269,7 +1279,9 @@ func (e *Engine) reclaimWarmForDemand(ctx context.Context, orgID string, req *Re
 		e.svc.Logger.WarnContext(ctx, "warm_reclaim_skipped", slog.String("request_id", req.ID), slog.String("reason", "runner_read_failed"), slog.Any("error", err))
 		return reclaimNone
 	}
-	if !slices.ContainsFunc(e.uncovered(current, open), func(r *Request) bool { return r.ID == req.ID }) {
+	// An overdue request is not demand, also when the create call that this
+	// reclamation follows pushed it past its deadline: the expiry loop owns it.
+	if !slices.ContainsFunc(e.uncovered(e.liveQueued(current), open), func(r *Request) bool { return r.ID == req.ID }) {
 		e.svc.Logger.InfoContext(ctx, "warm_reclaim_skipped", slog.String("request_id", req.ID), slog.String("reason", "demand_ended"))
 		return reclaimNone
 	}

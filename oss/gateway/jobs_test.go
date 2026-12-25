@@ -149,7 +149,7 @@ func TestJobProbeAndRetirement(t *testing.T) {
 	if err := s.Catalog.Sync("w", "up", []catalog.Update{{ID: "m", RetiresAt: &retires}}, now); err != nil {
 		t.Fatal(err)
 	}
-	s.Monitor.Workspaces = map[string]*monitor.Workspace{"w": {Active: map[string]bool{}, Config: monitor.Config{Rules: []monitor.Rule{{Name: "sunset", Kind: monitor.Retirement, Threshold: 2}}}}}
+	s.Monitor.Workspaces = map[string]*monitor.Workspace{"w": {Active: map[string]bool{}, Config: monitor.Config{Rules: []monitor.Rule{{Name: "sunset", Kind: monitor.Retirement, Threshold: 2, Destination: "ops", MaxAttempts: 1}}}}}
 	for range 2 {
 		if err := g.sweep(&s, now); err != nil {
 			t.Fatal(err)

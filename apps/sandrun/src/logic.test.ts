@@ -90,8 +90,22 @@ describe("configuration", () => {
     "https://ap\ni.test",
     "https://ap\ri.test",
     "https://@api.test",
+    // The URL parser strips these trailing C0 controls, so the written
+    // authority must reject them even after a colon with no port.
+    "https://api.test:\u0000",
+    "https://api.test:\u0001",
+    "https://api.test:\u001f",
+    "https://api.test:\u0001\u0001",
+    "https://api.test\u0001",
+    "https://[::1]:\u0001",
   ];
-  const authorityError = "must use an authority without @, tabs or line breaks";
+  const emptyPorts = [
+    "https://api.test:",
+    "https://api.test:/",
+    "https://[::1]:",
+  ];
+  const authorityError =
+    "must use an authority without @ or control characters";
 
   describe.each([false, true])("production=%s", (production) => {
     test.each([
@@ -139,6 +153,40 @@ describe("configuration", () => {
         readConsoleConfig({ PUBLIC_API_ORIGIN: value }, { production }),
       ).toThrow(new Error(`PUBLIC_API_ORIGIN ${authorityError}`));
     });
+
+    test.each(emptyPorts)(
+      "rejects API origin %j with an empty port",
+      (value) => {
+        expect(() =>
+          readConsoleConfig({ PUBLIC_API_ORIGIN: value }, { production }),
+        ).toThrow(
+          new Error("PUBLIC_API_ORIGIN must specify a port after the colon"),
+        );
+      },
+    );
+
+    test.each(emptyPorts)(
+      "rejects Logto endpoint %j with an empty port",
+      (value) => {
+        expect(() =>
+          readConsoleConfig({ PUBLIC_LOGTO_ENDPOINT: value }, { production }),
+        ).toThrow(
+          new Error(
+            "PUBLIC_LOGTO_ENDPOINT must specify a port after the colon",
+          ),
+        );
+      },
+    );
+
+    test.each(["https://api.test:8443", "https://api.test:8443/"])(
+      "keeps the explicit port of API origin %j",
+      (value) => {
+        expect(
+          readConsoleConfig({ PUBLIC_API_ORIGIN: value }, { production })
+            .apiOrigin,
+        ).toBe("https://api.test:8443");
+      },
+    );
 
     describe.each([undefined, "", "   ", "app"])("app ID %j", (appId) => {
       test.each(malformedAuthorities)("rejects Logto authority %j", (value) => {

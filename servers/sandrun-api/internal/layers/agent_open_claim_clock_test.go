@@ -3,6 +3,7 @@
 package layers_test
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"testing"
@@ -94,13 +95,17 @@ func TestCodexFailureAfterBackwardsClockStep(t *testing.T) {
 	w.expectDelivery(t, "wh_clock_failed_2", body, http.StatusOK, webhook.ResultProcessed)
 	second := w.requestBySource(t, sessionID+":"+environmentID+"#2").GetRequestId()
 	var runnerID string
-	eventually(t, "a bound runner with a sandbox", func() bool {
-		request := w.request(t, second)
+	eventuallyCtx(t, "a bound runner with a sandbox", func(ctx context.Context) (bool, error) {
+		request, err := w.requestCtx(ctx, second)
+		if err != nil {
+			return false, err
+		}
 		runnerID = request.GetRunnerId()
 		if request.GetState() != sandrunv1.RequestState_REQUEST_STATE_STARTING || runnerID == "" {
-			return false
+			return false, nil
 		}
-		return w.runner(t, runnerID).GetOwnsandSandboxId() != ""
+		runner, err := w.runnerCtx(ctx, runnerID)
+		return err == nil && runner.GetOwnsandSandboxId() != "", err
 	})
 
 	w.openai.Update(sessionID, func(s *codexfake.Session) {

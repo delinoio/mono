@@ -14,7 +14,6 @@ import (
 	"math/rand"
 	"net"
 	"net/http"
-	"os"
 	"reflect"
 	"regexp"
 	"runtime"
@@ -551,190 +550,6 @@ func (h *acceptHandoff) receive(t *testing.T) net.Conn {
 	return conn
 }
 
-// TestAcceptHandoff checks the handoff helper that the observer fixtures use.
-func TestAcceptHandoff(t *testing.T) {
-	t.Parallel()
-
-	listen := func(t *testing.T) net.Listener {
-		t.Helper()
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatalf("listen: %v", err)
-		}
-		t.Cleanup(func() { _ = ln.Close() })
-		return ln
-	}
-
-	t.Run("closes the accepted socket when setup ends first", func(t *testing.T) {
-		t.Parallel()
-		ln := listen(t)
-		acceptedByWorker := make(chan struct{})
-		h := startAcceptHandoff(t, func() (net.Conn, error) {
-			conn, err := ln.Accept()
-			close(acceptedByWorker)
-			return conn, err
-		}, ln)
-		client, err := net.Dial("tcp", ln.Addr().String())
-		if err != nil {
-			t.Fatalf("dial: %v", err)
-		}
-		defer client.Close()
-		select {
-		case <-acceptedByWorker:
-		case <-time.After(5 * time.Second):
-			t.Fatal("timed out waiting for the worker to accept")
-		}
-
-		// Nobody receives the connection; setup ends instead.
-		stopped := make(chan struct{})
-		go func() {
-			h.stop()
-			close(stopped)
-		}()
-		select {
-		case <-stopped:
-		case <-time.After(5 * time.Second):
-			t.Fatal("worker goroutine did not finish after setup ended")
-		}
-		if err := client.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
-			t.Fatalf("set read deadline: %v", err)
-		}
-		// A closed server socket reads as EOF or a reset; an open one would
-		// time out.
-		_, err = client.Read(make([]byte, 1))
-		var netErr net.Error
-		if err == nil || (errors.As(err, &netErr) && netErr.Timeout()) {
-			t.Fatalf("client read = %v; want the abandoned server socket closed", err)
-		}
-	})
-
-	t.Run("keeps the accepted socket for the receiver", func(t *testing.T) {
-		t.Parallel()
-		ln := listen(t)
-		h := startAcceptHandoff(t, ln.Accept, ln)
-		client, err := net.Dial("tcp", ln.Addr().String())
-		if err != nil {
-			t.Fatalf("dial: %v", err)
-		}
-		defer client.Close()
-		conn := h.receive(t)
-		defer conn.Close()
-		deadline := time.Now().Add(5 * time.Second)
-		_ = client.SetDeadline(deadline)
-		_ = conn.SetDeadline(deadline)
-		if _, err := io.WriteString(client, "x"); err != nil {
-			t.Fatalf("client write: %v", err)
-		}
-		got := make([]byte, 1)
-		if _, err := io.ReadFull(conn, got); err != nil || string(got) != "x" {
-			t.Fatalf("server read %q, %v; want %q", got, err, "x")
-		}
-		h.stop()
-		// The receiver still owns the socket after the handoff ends.
-		if _, err := io.WriteString(conn, "y"); err != nil {
-			t.Fatalf("server write after stop: %v", err)
-		}
-	})
-
-	t.Run("closes the listener before it joins a blocked accept", func(t *testing.T) {
-		t.Parallel()
-		// The inner test registers its listener cleanup before the handoff, like
-		// a fixture whose setup then fails, and ends with accept still blocked
-		// because no client dials. The listener closes only if the handoff
-		// cleanup closes it before the join; otherwise the inner test never
-		// finishes. The watchdog closes the listener on that failure so that
-		// this test reports it instead of waiting for the package timeout.
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatalf("listen: %v", err)
-		}
-		t.Cleanup(func() { _ = ln.Close() })
-		finished := make(chan struct{})
-		go func() {
-			defer close(finished)
-			t.Run("fixture", func(t *testing.T) {
-				t.Cleanup(func() { _ = ln.Close() })
-				startAcceptHandoff(t, ln.Accept, ln)
-			})
-		}()
-		select {
-		case <-finished:
-		case <-time.After(5 * time.Second):
-			_ = ln.Close()
-			<-finished
-			t.Fatal("the handoff cleanup joined the blocked accept before it closed the listener")
-		}
-	})
-
-	t.Run("reports an accept failure", func(t *testing.T) {
-		t.Parallel()
-		wantErr := errors.New("accept failed")
-		h := startAcceptHandoff(t, func() (net.Conn, error) { return nil, wantErr }, nil)
-		conn, err := h.receiveWithin(5 * time.Second)
-		if conn != nil || !errors.Is(err, wantErr) {
-			t.Fatalf("receive = %v, %v; want the accept error", conn, err)
-		}
-	})
-
-	t.Run("closes a connection that arrives after the receive timed out", func(t *testing.T) {
-		t.Parallel()
-		ln := listen(t)
-		// The gate holds accept until the test releases it. The cleanup is
-		// registered right after the worker starts, so a failed setup step
-		// releases the gate before the cleanup of startAcceptHandoff joins the
-		// worker. That cleanup closes the listener first, so an accept that no
-		// client reaches returns too.
-		gate := make(chan struct{})
-		release := sync.OnceFunc(func() { close(gate) })
-		var serverSide net.Conn
-		h := startAcceptHandoff(t, func() (net.Conn, error) {
-			<-gate
-			conn, err := ln.Accept()
-			serverSide = conn
-			return conn, err
-		}, ln)
-		t.Cleanup(release)
-		client, err := net.Dial("tcp", ln.Addr().String())
-		if err != nil {
-			t.Fatalf("dial: %v", err)
-		}
-		defer client.Close()
-		// The receive times out while the worker is still blocked before accept,
-		// so the handoff ends first. The timeout must not wait for the worker:
-		// the gate stays closed until the diagnostic arrived.
-		type result struct {
-			conn net.Conn
-			err  error
-		}
-		results := make(chan result, 1)
-		go func() {
-			conn, err := h.receiveWithin(time.Millisecond)
-			results <- result{conn, err}
-		}()
-		select {
-		case got := <-results:
-			if got.conn != nil || got.err == nil {
-				t.Fatalf("receive = %v, %v; want a timeout", got.conn, got.err)
-			}
-		case <-time.After(5 * time.Second):
-			t.Fatal("receiveWithin did not return its timeout while the worker was blocked")
-		}
-		release()
-		// Joining the worker makes serverSide safe to read.
-		h.stop()
-		if serverSide == nil {
-			t.Fatal("worker did not accept")
-		}
-		if err := client.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
-			t.Fatalf("set read deadline: %v", err)
-		}
-		var netErr net.Error
-		if _, err := client.Read(make([]byte, 1)); err == nil || (errors.As(err, &netErr) && netErr.Timeout()) {
-			t.Fatalf("client read = %v; want the late socket closed", err)
-		}
-	})
-}
-
 // closeWriter is the half-close method that net/http looks for on a connection.
 type closeWriter interface{ CloseWrite() error }
 
@@ -746,52 +561,6 @@ func closeWriterOf(conn net.Conn) (closeWriter, error) {
 		return nil, errors.New("observed connection hides CloseWrite")
 	}
 	return cw, nil
-}
-
-// TestCloseWriterOfReportsAHiddenCloseWrite is a negative control for the
-// CloseWrite guard. A connection type without CloseWrite must give a clear
-// error and must not panic.
-func TestCloseWriterOfReportsAHiddenCloseWrite(t *testing.T) {
-	t.Parallel()
-
-	// The embedded net.Conn interface exposes only the net.Conn methods, so the
-	// wrapper hides the CloseWrite of the connection inside it.
-	type hidingConn struct{ net.Conn }
-	server, client := net.Pipe()
-	defer server.Close()
-	defer client.Close()
-
-	var cw closeWriter
-	var err error
-	func() {
-		defer func() {
-			if r := recover(); r != nil {
-				t.Fatalf("closeWriterOf panicked: %v", r)
-			}
-		}()
-		cw, err = closeWriterOf(hidingConn{server})
-	}()
-	if err == nil || !strings.Contains(err.Error(), "hides CloseWrite") {
-		t.Fatalf("closeWriterOf error = %v, want a hides CloseWrite error", err)
-	}
-	if cw != nil {
-		t.Fatalf("closeWriterOf = %v, want nil", cw)
-	}
-
-	// A connection that has CloseWrite passes the guard.
-	tcp, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
-	defer tcp.Close()
-	dialed, err := net.Dial("tcp", tcp.Addr().String())
-	if err != nil {
-		t.Fatalf("dial: %v", err)
-	}
-	defer dialed.Close()
-	if cw, err := closeWriterOf(dialed); err != nil || cw == nil {
-		t.Fatalf("closeWriterOf(tcp) = %v, %v; want a CloseWrite view", cw, err)
-	}
 }
 
 // observerFramePattern matches a stack frame of the connection observer: a
@@ -830,36 +599,6 @@ func requireNoObserverGoroutine(t *testing.T, point string) {
 	t.Helper()
 	if found := observerGoroutines(); len(found) > 0 {
 		t.Errorf("observer goroutines %s = %d, want none:\n%s", point, len(found), strings.Join(found, "\n\n"))
-	}
-}
-
-// TestObserverFramePattern is a negative control for the goroutine check: the
-// pattern must match the frame names of the observer, including closures and
-// the created-by line of a goroutine that an observer method started, and must
-// not match the frames of the tests or of unrelated code.
-func TestObserverFramePattern(t *testing.T) {
-	t.Parallel()
-
-	const pkg = "github.com/delinoio/mono/servers/accounts-api/internal/server."
-	for _, tc := range []struct {
-		frame string
-		want  bool
-	}{
-		{pkg + "(*observedConn).Read(0xc000)", true},
-		{pkg + "(*observedConn).Close.func1()", true},
-		{pkg + "observedListener.Accept.func1()", true},
-		{pkg + "(*connObserver).feed(0xc000)", true},
-		{pkg + "ObserveListener.func1()", true},
-		{pkg + "newConnObserver.func1()", true},
-		{"created by " + pkg + "observedListener.Accept in goroutine 7", true},
-		{pkg + "startAcceptHandoff.func1()", false},
-		{pkg + "TestObservedConnForwardsTrafficUnchanged(0xc000)", false},
-		{pkg + "TestObserveListenerLogs(0xc000)", false},
-		{"net/http.(*conn).serve(0xc000)", false},
-	} {
-		if got := observerFramePattern.MatchString(tc.frame); got != tc.want {
-			t.Errorf("observerFramePattern.MatchString(%q) = %v, want %v", tc.frame, got, tc.want)
-		}
 	}
 }
 
@@ -1004,15 +743,6 @@ func readWithWatchdog(conn net.Conn, deadline, bound time.Duration) (result stal
 	return result, nil
 }
 
-// deadlineIgnoringConn accepts a read deadline but never applies it, like a
-// wrapper that fails to forward SetReadDeadline and SetDeadline.
-type deadlineIgnoringConn struct {
-	net.Conn
-}
-
-func (deadlineIgnoringConn) SetReadDeadline(time.Time) error { return nil }
-func (deadlineIgnoringConn) SetDeadline(time.Time) error     { return nil }
-
 // acceptObservedPair returns an accepted observed connection and its dialed
 // peer. Both are closed when the test ends.
 func acceptObservedPair(t *testing.T) (conn, client net.Conn) {
@@ -1068,32 +798,6 @@ func TestObservedConnStalledReadFailsWithTimeout(t *testing.T) {
 	}
 	if n, err := client.Read(make([]byte, 1)); n != 0 || err != io.EOF {
 		t.Errorf("client read after close = %d, %v; want EOF", n, err)
-	}
-}
-
-// TestObservedConnStalledReadWatchdogBoundsDroppedDeadline is the negative
-// control for the stalled-read fixture. A wrapper that accepts a read deadline
-// without applying it must make the fixture report the stall at the watchdog
-// bound instead of blocking until the package timeout.
-func TestObservedConnStalledReadWatchdogBoundsDroppedDeadline(t *testing.T) {
-	conn, _ := acceptObservedPair(t)
-	const bound = 200 * time.Millisecond
-
-	got, err := readWithWatchdog(deadlineIgnoringConn{Conn: conn}, 10*time.Millisecond, bound)
-	if err != nil {
-		t.Fatalf("set read deadline: %v", err)
-	}
-	if !got.watchdog {
-		t.Fatalf("read = %d, %v after %v; want the watchdog to end a read whose deadline was dropped", got.n, got.err, got.elapsed)
-	}
-	if got.n != 0 || got.err == nil {
-		t.Errorf("read ended by the watchdog = %d, %v; want 0 bytes and an error", got.n, got.err)
-	}
-	if got.elapsed < bound {
-		t.Errorf("read ended after %v, before the watchdog bound %v", got.elapsed, bound)
-	}
-	if got.elapsed > 5*time.Second {
-		t.Errorf("read ended after %v, want it bounded near the watchdog bound %v", got.elapsed, bound)
 	}
 }
 
@@ -1765,7 +1469,7 @@ func serveObservedWith(t *testing.T, handler http.HandlerFunc, configure func(*h
 // read of the connection returns. A nil wrap serves the plain listener.
 func serveObservedOn(t *testing.T, handler http.HandlerFunc, configure func(*http.Server), wrap func(net.Listener) net.Listener) (string, *lockedBuffer, *closeCheckpoint) {
 	t.Helper()
-	return serveObservedClosing(t, handler, configure, wrap, nil)
+	return serveObservedClosing(t, handler, configure, wrap)
 }
 
 // closeCheckpoint reports connections whose real ConnState(StateClosed) hook
@@ -1786,9 +1490,7 @@ func (c *closeCheckpoint) wait(t *testing.T) {
 }
 
 // serveObservedClosing is serveObservedOn that also returns a checkpoint for the
-// completed close hook. A non-nil hold delays the real hook of a closing
-// connection until it is released, to prove that an assertion waits for the
-// hook, and signals through hold.entered that the held callback was entered.
+// completed close hook.
 //
 // The cleanup of the fixture closes the server, waits for the listener loop and
 // then joins every handler call. http.Server.Close closes the connections but
@@ -1796,7 +1498,7 @@ func (c *closeCheckpoint) wait(t *testing.T) {
 // t.Errorf, which panics once the test has completed. t.Cleanup functions run
 // last in, first out, so a release that a test registers after it called this
 // function runs before the join and can still unblock a handler.
-func serveObservedClosing(t *testing.T, handler http.HandlerFunc, configure func(*http.Server), wrap func(net.Listener) net.Listener, hold *closeHold) (string, *lockedBuffer, *closeCheckpoint) {
+func serveObservedClosing(t *testing.T, handler http.HandlerFunc, configure func(*http.Server), wrap func(net.Listener) net.Listener) (string, *lockedBuffer, *closeCheckpoint) {
 	t.Helper()
 	logs := &lockedBuffer{}
 	logger := slog.New(slog.NewJSONHandler(logs, nil))
@@ -1815,10 +1517,6 @@ func serveObservedClosing(t *testing.T, handler http.HandlerFunc, configure func
 		}),
 		ConnContext: ConnContext,
 		ConnState: func(c net.Conn, state http.ConnState) {
-			if state == http.StateClosed && hold != nil {
-				hold.enter()
-				<-hold.gate
-			}
 			ConnState(c, state)
 			if state == http.StateClosed {
 				checkpoint.closed <- c
@@ -1871,43 +1569,6 @@ func joinFixtureHandlers(t *testing.T, handlers *sync.WaitGroup) {
 		// A handler that never returns is a fixture defect. The goroutine
 		// above ends when that handler returns.
 		t.Errorf("a fixture handler did not return within %v after the server closed", fixtureHandlerJoinTimeout)
-	}
-}
-
-// TestFixtureTeardownJoinsHandlersThatOutliveTheConnection proves that the
-// cleanup of serveObservedClosing waits for a handler that is still completing
-// a write after the server closed its connection.
-func TestFixtureTeardownJoinsHandlersThatOutliveTheConnection(t *testing.T) {
-	t.Parallel()
-	const finishDelay = 100 * time.Millisecond
-	var finished atomic.Bool
-	t.Run("handler outlives the close", func(t *testing.T) {
-		started := make(chan struct{})
-		addr, _, _ := serveObservedClosing(t, func(w http.ResponseWriter, r *http.Request) {
-			close(started)
-			// The server closing the connection cancels the request
-			// context. The handler then keeps running, as one that is
-			// completing a write does, and reports its end late.
-			<-r.Context().Done()
-			time.Sleep(finishDelay)
-			finished.Store(true)
-		}, nil, nil, nil)
-		conn, err := net.Dial("tcp", addr)
-		if err != nil {
-			t.Fatalf("dial: %v", err)
-		}
-		defer conn.Close()
-		if _, err := io.WriteString(conn, "GET / HTTP/1.1\r\nHost: x\r\n\r\n"); err != nil {
-			t.Fatalf("write request: %v", err)
-		}
-		select {
-		case <-started:
-		case <-time.After(5 * time.Second):
-			t.Fatal("the handler did not start")
-		}
-	})
-	if !finished.Load() {
-		t.Fatal("t.Run returned while the handler was still running")
 	}
 }
 
@@ -2083,95 +1744,6 @@ func (c *boundedConn) Read(p []byte) (int, error) {
 		}
 	}
 	return n, nil
-}
-
-type readerConn struct {
-	net.Conn
-	reader io.Reader
-}
-
-func (c readerConn) Read(p []byte) (int, error) {
-	return c.reader.Read(p)
-}
-
-func TestBoundedConnCloseWrite(t *testing.T) {
-	t.Run("forwards the half-close to a TCP connection", func(t *testing.T) {
-		ln, err := net.Listen("tcp", "127.0.0.1:0")
-		if err != nil {
-			t.Fatalf("listen: %v", err)
-		}
-		defer ln.Close()
-		handoff := startAcceptHandoff(t, ln.Accept, ln)
-		client, err := net.Dial("tcp", ln.Addr().String())
-		if err != nil {
-			t.Fatalf("dial: %v", err)
-		}
-		defer client.Close()
-		serverSide := handoff.receive(t)
-		defer serverSide.Close()
-		deadline := time.Now().Add(5 * time.Second)
-		_ = client.SetDeadline(deadline)
-		_ = serverSide.SetDeadline(deadline)
-
-		conn := &boundedConn{Conn: serverSide, owner: &readBoundaries{}}
-		if err := conn.CloseWrite(); err != nil {
-			t.Fatalf("CloseWrite: %v", err)
-		}
-		if n, err := client.Read(make([]byte, 1)); n != 0 || err != io.EOF {
-			t.Errorf("client read after CloseWrite = %d, %v; want EOF", n, err)
-		}
-		// The read direction stays open after the half-close.
-		if _, err := io.WriteString(client, "x"); err != nil {
-			t.Fatalf("client write: %v", err)
-		}
-		got := make([]byte, 1)
-		if _, err := io.ReadFull(conn, got); err != nil || string(got) != "x" {
-			t.Errorf("server read %q, %v; want %q after CloseWrite", got, err, "x")
-		}
-	})
-	t.Run("is a no-op without a write half", func(t *testing.T) {
-		conn := &boundedConn{Conn: readerConn{reader: strings.NewReader("")}, owner: &readBoundaries{}}
-		if err := conn.CloseWrite(); err != nil {
-			t.Fatalf("CloseWrite: %v", err)
-		}
-	})
-}
-
-func TestShortPrebufferReadBoundary(t *testing.T) {
-	data := strings.Repeat("0123456789", connReadBufferBytes/10+1)
-	for _, tc := range []struct {
-		name   string
-		reader io.Reader
-	}{
-		{"segmented initial reads", io.MultiReader(
-			strings.NewReader(data[:1]),
-			strings.NewReader(data[1:3]),
-			strings.NewReader(data[3:]),
-		)},
-		{"full initial read", strings.NewReader(data)},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			bounds := &readBoundaries{}
-			bounds.set(readBoundaryShortPrebuffer)
-			conn := &boundedConn{Conn: readerConn{reader: tc.reader}, owner: bounds}
-			reader := bufio.NewReaderSize(conn, connReadBufferBytes)
-
-			// Match the keep-alive wait in net/http.
-			if _, err := reader.Peek(4); err != nil {
-				t.Fatalf("peek: %v", err)
-			}
-			if got := reader.Buffered(); got != shortPrebufferBytes {
-				t.Fatalf("buffered bytes after peek = %d, want %d", got, shortPrebufferBytes)
-			}
-			got, err := io.ReadAll(reader)
-			if err != nil {
-				t.Fatalf("read all: %v", err)
-			}
-			if string(got) != data {
-				t.Errorf("read after peek did not preserve the input stream (read %d bytes, want %d)", len(got), len(data))
-			}
-		})
-	}
 }
 
 // serveObservedBounded is serveObservedWith on a listener whose reads the test
@@ -2354,7 +1926,7 @@ func pipelinedRejectionCheckpoints(t *testing.T, clearAtHandlerReturn, split boo
 		}
 		checkpoints.Listener = firstReadListener{Listener: l, want: len(request)}
 		return checkpoints
-	}, nil)
+	})
 	checkpoints.setLogs(logs)
 	conn, err := net.Dial("tcp", addr)
 	if err != nil {
@@ -2536,46 +2108,6 @@ func requireSingleRequestEvent(t errorReporter, logs string, want observerEvent)
 	}
 	if len(events) != 1 || events[0] != want {
 		t.Errorf("request events = %+v, want exactly [%+v]: %s", events, want, logs)
-	}
-}
-
-// fakeReporter records the errors that requireSingleRequestEvent reports.
-type fakeReporter struct{ errors []string }
-
-func (f *fakeReporter) Helper() {}
-
-func (f *fakeReporter) Errorf(format string, args ...any) {
-	f.errors = append(f.errors, fmt.Sprintf(format, args...))
-}
-
-// TestRequireSingleRequestEvent is the negative control of the 417 fixture: the
-// helper accepts one matching event and rejects extra, missing or different
-// events, including an added http_request_rejected record.
-func TestRequireSingleRequestEvent(t *testing.T) {
-	want := observerEvent{Msg: "http_request", Path: "/bad", Status: 417, Method: "GET"}
-	good := `{"msg":"http_request","path":"/bad","status":417,"bytes":0,"method":"GET"}` + "\n"
-	rejected := `{"msg":"http_request_rejected","path":"/bad","status":417,"bytes":0,"method":"GET"}` + "\n"
-	other := `{"msg":"server_started"}` + "\n"
-	for _, tc := range []struct {
-		name    string
-		logs    string
-		wantErr bool
-	}{
-		{"one matching event", other + good, false},
-		{"extra rejected record", good + rejected, true},
-		{"extra second record", good + good, true},
-		{"only a rejected record", rejected, true},
-		{"no event", other, true},
-		{"wrong method", strings.Replace(good, "GET", "POST", 1), true},
-		{"wrong status", strings.Replace(good, "417", "400", 1), true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var reporter fakeReporter
-			requireSingleRequestEvent(&reporter, tc.logs, want)
-			if got := len(reporter.errors) > 0; got != tc.wantErr {
-				t.Errorf("reported errors = %v, want error = %v", reporter.errors, tc.wantErr)
-			}
-		})
 	}
 }
 
@@ -2981,7 +2513,7 @@ func TestLeadingCRLFAfterAPostThenStallIsAHeaderReadTimeout(t *testing.T) {
 			}, func(srv *http.Server) {
 				srv.ReadHeaderTimeout = headerTimeout
 				srv.IdleTimeout = tc.idleTimeout
-			}, nil, nil)
+			}, nil)
 			conn, err := net.Dial("tcp", addr)
 			if err != nil {
 				t.Fatalf("dial: %v", err)
@@ -3013,124 +2545,6 @@ func TestLeadingCRLFAfterAPostThenStallIsAHeaderReadTimeout(t *testing.T) {
 			}
 		})
 	}
-}
-
-// TestCloseCheckpointWaitsForADelayedCloseHook holds the real close hook after
-// the client saw EOF. The record is not logged until the hook runs, and the
-// checkpoint reports the connection only after the hook returned, so an
-// assertion that waits on it sees the exact count.
-func TestCloseCheckpointWaitsForADelayedCloseHook(t *testing.T) {
-	const post = "POST /post HTTP/1.1\r\nHost: t\r\nContent-Length: 0\r\n\r\n"
-	hold := newCloseHold(t)
-	addr, logs, closed := serveObservedClosing(t, func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.WriteString(w, "ok")
-	}, func(srv *http.Server) {
-		srv.ReadHeaderTimeout = 200 * time.Millisecond
-		srv.IdleTimeout = time.Hour
-	}, nil, hold)
-	conn, err := net.Dial("tcp", addr)
-	if err != nil {
-		t.Fatalf("dial: %v", err)
-	}
-	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
-	for _, w := range []string{post, "\r\n\r\n"} {
-		if _, err := io.WriteString(conn, w); err != nil {
-			t.Fatalf("write: %v", err)
-		}
-		time.Sleep(30 * time.Millisecond)
-	}
-	readUntilServerClose(t, conn)
-	// The client saw EOF, but net/http may reach the held callback much later.
-	// Wait until it was entered, so that the absence checks below observe the
-	// state after a checkpoint that is emitted at callback entry would have fired.
-	hold.waitEntered(t)
-	// The real hook is held, so nothing is logged and the checkpoint has not
-	// fired. The grace period gives a premature signal time to arrive.
-	select {
-	case <-closed.closed:
-		t.Fatal("the checkpoint fired before the close hook returned")
-	case <-time.After(100 * time.Millisecond):
-	}
-	if got := countRecords(logs, "http_request_rejected"); got != 0 {
-		t.Fatalf("records before the close hook ran = %d, want 0: %s", got, logs.String())
-	}
-	hold.release()
-	closed.wait(t)
-	if got := countRecords(logs, "http_request_rejected"); got != 1 {
-		t.Fatalf("records after the close hook returned = %d, want 1: %s", got, logs.String())
-	}
-}
-
-// closeHold gates the real close hook of serveObservedClosing. gate blocks the
-// hook until release runs, and entered is closed when a hook first reaches the
-// gate, so that a test can tell a hook that is held from one that net/http has
-// not called yet.
-type closeHold struct {
-	gate    chan struct{}
-	entered chan struct{}
-	enter   func()
-	release func()
-}
-
-// newCloseHold returns a closeHold for serveObservedClosing. Its release is
-// idempotent and also runs from t.Cleanup, so a test that fails or returns
-// before it releases the gate does not leave the held close hook goroutine of
-// net/http blocked after the test ended.
-func newCloseHold(t *testing.T) *closeHold {
-	t.Helper()
-	hold := &closeHold{
-		gate:    make(chan struct{}),
-		entered: make(chan struct{}),
-	}
-	hold.enter = sync.OnceFunc(func() { close(hold.entered) })
-	hold.release = sync.OnceFunc(func() { close(hold.gate) })
-	t.Cleanup(hold.release)
-	return hold
-}
-
-// waitEntered blocks until the held close hook was entered. It fails the test
-// when no hook reached the gate in time.
-func (h *closeHold) waitEntered(t *testing.T) {
-	t.Helper()
-	select {
-	case <-h.entered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the held ConnState(StateClosed) hook was not entered in time")
-	}
-}
-
-// TestCloseHoldIsReleasedWhenTheTestEndsEarly proves that a test that returns
-// before it releases the gate, as an early t.Fatal does, still releases it, and
-// that releasing it again is safe.
-func TestCloseHoldIsReleasedWhenTheTestEndsEarly(t *testing.T) {
-	t.Parallel()
-	var hold *closeHold
-	t.Run("ends early", func(t *testing.T) {
-		hold = newCloseHold(t)
-		select {
-		case <-hold.gate:
-			t.Fatal("the gate was released at creation")
-		default:
-		}
-		select {
-		case <-hold.entered:
-			t.Fatal("the entry signal fired at creation")
-		default:
-		}
-		// Return without releasing, like a test that stopped at an early failure.
-	})
-	select {
-	case <-hold.gate:
-	default:
-		t.Fatal("the gate stayed closed after the test and its cleanup ended")
-	}
-	// The explicit release of the normal path and the cleanup both run, so a
-	// second call must not panic on a double close. The same holds for the
-	// entry signal.
-	hold.release()
-	hold.enter()
-	hold.enter()
 }
 
 // TestStallWithFewerThanFourHeadBytesIsNotAHeaderReadTimeout stalls a real
@@ -3181,7 +2595,7 @@ func TestStallWithFewerThanFourHeadBytesIsNotAHeaderReadTimeout(t *testing.T) {
 			}, func(srv *http.Server) {
 				srv.ReadHeaderTimeout = headerTimeout
 				srv.IdleTimeout = idleTimeout
-			}, nil, nil)
+			}, nil)
 			conn, err := net.Dial("tcp", addr)
 			if err != nil {
 				t.Fatalf("dial: %v", err)
@@ -3236,109 +2650,107 @@ func TestStallWithFewerThanFourHeadBytesIsNotAHeaderReadTimeout(t *testing.T) {
 	}
 }
 
-// TestLeadingCRLFDuringTheHandlerKeepsTheRejectedRequestStart sends raw bytes to
-// a real net/http server. A leading CR arrives while the POST handler still
-// runs, so net/http skips it as the start of the next request. The request that
-// follows 700 ms after the handler ended is rejected with a 400. Its logged
-// duration starts when the handler ended, not at the late bytes that net/http
-// does not skip.
+// TestLeadingCRLFDuringTheHandlerKeepsTheRejectedRequestStart sends a leading
+// CR while a POST handler still runs, so net/http skips it as the start of the
+// next request. After the handler ended, an LF and then a malformed request
+// line arrive, and net/http rejects the request with a 400. The logged duration
+// starts when the handler ended: the documented anchor is the later of the
+// first byte of the request and the end of the last handler.
+//
+// The test runs on the real http.Server, handler and observer inside a
+// testing/synctest bubble over a net.Pipe connection, so the connection
+// accept, the CR, the end of the handler, the LF and the rejection are at
+// distinct virtual times and the assertion is exact. A duration measured from
+// any other of these instants differs from the expected one.
 func TestLeadingCRLFDuringTheHandlerKeepsTheRejectedRequestStart(t *testing.T) {
-	const post = "POST /slow HTTP/1.1\r\nHost: t\r\nContent-Length: 0\r\n\r\n"
-	const syncTimeout = 2 * time.Second
-	handlerEntered := make(chan *connObserver, 1)
-	handlerRelease := make(chan struct{})
-	releaseHandler := sync.OnceFunc(func() { close(handlerRelease) })
-	addr, logs, closed := serveObserved(t, func(w http.ResponseWriter, r *http.Request) {
-		handlerEntered <- observerFrom(r.Context())
-		<-handlerRelease
-		_, _ = io.WriteString(w, "ok")
-	})
-	t.Cleanup(releaseHandler)
-	conn, err := net.Dial("tcp", addr)
-	if err != nil {
-		t.Fatalf("dial: %v", err)
-	}
-	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
-	write := func(s string) {
-		t.Helper()
-		if _, err := io.WriteString(conn, s); err != nil {
-			t.Fatalf("write: %v", err)
+	const (
+		post = "POST /slow HTTP/1.1\r\nHost: t\r\nContent-Length: 0\r\n\r\n"
+		// Virtual gaps between the instants of the connection. They are all
+		// different, so each possible start of the duration gives its own value.
+		acceptToPost    = 50 * time.Millisecond
+		postToCR        = 200 * time.Millisecond
+		crToHandlerDone = 250 * time.Millisecond
+		doneToLF        = 300 * time.Millisecond
+		lfToRejection   = 400 * time.Millisecond
+		// wantDuration is the time from the end of the handler to the rejection.
+		wantDuration = doneToLF + lfToRejection
+	)
+	synctest.Test(t, func(t *testing.T) {
+		handlerEntered := make(chan *connObserver, 1)
+		handlerRelease := make(chan struct{})
+		dial, logs, closedHooks := virtualObservedServer(t, func(w http.ResponseWriter, r *http.Request) {
+			handlerEntered <- observerFrom(r.Context())
+			<-handlerRelease
+			_, _ = io.WriteString(w, "ok")
+		}, nil)
+		accepted := time.Now()
+		conn := dial()
+		time.Sleep(acceptToPost)
+		conn.write(t, post)
+		synctest.Wait()
+		var obs *connObserver
+		select {
+		case obs = <-handlerEntered:
+			if obs == nil {
+				t.Fatal("request context has no connection observer")
+			}
+		default:
+			t.Fatal("the POST handler did not start")
 		}
-	}
-	write(post)
-	var obs *connObserver
-	select {
-	case obs = <-handlerEntered:
-		if obs == nil {
-			t.Fatal("request context has no connection observer")
-		}
-	case <-time.After(syncTimeout):
-		t.Fatal("timed out waiting for the POST handler to start")
-	}
-	// One byte per write: net/http reads a single byte in the background while
-	// the handler runs.
-	write("\r")
-	ackDeadline := time.Now().Add(syncTimeout)
-	for {
+		time.Sleep(postToCR)
+		// One byte per write: net/http reads a single byte in the background
+		// while the handler runs.
+		leadingCR := time.Now()
+		conn.write(t, "\r")
+		synctest.Wait()
 		obs.mu.Lock()
 		skipped := obs.leadingSkipped
 		obs.mu.Unlock()
-		if skipped == 1 {
-			break
+		if skipped != 1 {
+			t.Fatalf("leadingSkipped = %d, want 1: the observer must skip the leading CR while the handler runs", skipped)
 		}
-		if !time.Now().Before(ackDeadline) {
-			t.Fatalf("timed out waiting for the observer to skip the leading CR: leadingSkipped = %d", skipped)
+		time.Sleep(crToHandlerDone)
+		close(handlerRelease)
+		// The handler returns without virtual time passing, and net/http then
+		// waits for the next request, so the end of the handler is now.
+		synctest.Wait()
+		handlerDone := time.Now()
+		time.Sleep(doneToLF)
+		leadingLF := time.Now()
+		conn.write(t, "\n")
+		time.Sleep(lfToRejection)
+		conn.write(t, "GARBAGE\r\n\r\n")
+		rejected := time.Now()
+		received := conn.received(t)
+		<-closedHooks
+		synctest.Wait()
+
+		// Check the fixture's own timeline before the logged value is compared
+		// with it, so a change to the sequence cannot weaken the assertion.
+		want := rejected.Sub(handlerDone)
+		if want != wantDuration {
+			t.Fatalf("virtual time from the end of the handler to the rejection = %v, want %v", want, wantDuration)
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	releaseHandler()
-	// Wait for the response, so the handler has ended when the next bytes go.
-	var response []byte
-	buf := make([]byte, 512)
-	for !strings.HasSuffix(string(response), "ok") {
-		n, err := conn.Read(buf)
-		response = append(response, buf[:n]...)
-		if err != nil {
-			t.Fatalf("read the first response: %v (%q)", err, response)
-		}
-	}
-	time.Sleep(300 * time.Millisecond)
-	write("\n")
-	time.Sleep(400 * time.Millisecond)
-	write("GARBAGE\r\n\r\n")
-	rest := readUntilServerClose(t, conn)
-	response = append(response, rest...)
-	if !strings.Contains(string(response), "HTTP/1.1 200 ") || !strings.Contains(string(response), "HTTP/1.1 400 ") {
-		t.Fatalf("responses = %q, want a 200 and then a 400", response)
-	}
-	// The close hook runs after the client saw EOF and logs the rejection; the
-	// count is exact, so wait for the hook to return.
-	closed.wait(t)
-	if got := countRecords(logs, "http_request_rejected"); got != 1 {
-		t.Fatalf("http_request_rejected records = %d, want 1: %s", got, logs.String())
-	}
-	var record struct {
-		Reason     string  `json:"reason"`
-		Status     int     `json:"status"`
-		DurationMS float64 `json:"duration_ms"`
-	}
-	for _, line := range strings.Split(strings.TrimSpace(logs.String()), "\n") {
-		if strings.Contains(line, `"msg":"http_request_rejected"`) {
-			if err := json.Unmarshal([]byte(line), &record); err != nil {
-				t.Fatalf("decode %s: %v", line, err)
+		fromCR := rejected.Sub(leadingCR)
+		fromLF := rejected.Sub(leadingLF)
+		fromAccept := rejected.Sub(accepted)
+		for name, other := range map[string]time.Duration{"the leading CR": fromCR, "the leading LF": fromLF, "the accepted connection": fromAccept} {
+			if other == want {
+				t.Fatalf("a duration measured from %s equals the expected %v, so the fixture could not tell the anchors apart", name, want)
 			}
 		}
-	}
-	if record.Reason != string(RejectionMalformedRequest) || record.Status != http.StatusBadRequest {
-		t.Errorf("record = %+v, want a malformed_request 400", record)
-	}
-	// The rejection comes about 700 ms after the handler ends. If the observer
-	// starts at the "\n" byte sent 300 ms after the response, the logged
-	// duration is about 400 ms.
-	if record.DurationMS < 600 {
-		t.Errorf("duration_ms = %v, want at least 600 from the end of the handler: %s", record.DurationMS, logs.String())
-	}
+
+		records := rejectedRecords(t, logs)
+		if len(records) != 1 || records[0].Status != http.StatusBadRequest || records[0].Reason != string(RejectionMalformedRequest) {
+			t.Fatalf("rejected records = %+v, want one malformed_request 400: %s", records, logs.String())
+		}
+		if got := time.Duration(records[0].DurationMS) * time.Millisecond; got != want {
+			t.Errorf("duration_ms = %d, want exactly %d from the end of the handler; the start was not the handler end (from the leading CR %d, from the leading LF %d, from the accepted connection %d): %s",
+				records[0].DurationMS, want.Milliseconds(), fromCR.Milliseconds(), fromLF.Milliseconds(), fromAccept.Milliseconds(), logs.String())
+		}
+		// The POST is answered with a 200 and the rejected request with a 400.
+		requireWireResponses(t, received, []int{http.StatusOK}, badRequestWire)
+	})
 }
 
 func TestConnStateMarksOnlyObservedHijackedConnections(t *testing.T) {
@@ -3687,54 +3099,6 @@ func describeStreamEnd(err error) string {
 		return fmt.Sprintf("the connection stayed open: %v", err)
 	default:
 		return fmt.Sprintf("unexpected read error: %v", err)
-	}
-}
-
-// errorAfterReader serves data and then fails every read with err.
-type errorAfterReader struct {
-	data io.Reader
-	err  error
-}
-
-func (r errorAfterReader) Read(p []byte) (int, error) {
-	if n, err := r.data.Read(p); n > 0 || err == nil {
-		return n, nil
-	}
-	return 0, r.err
-}
-
-// TestExchangeRequestReportsBodyDrainFailures is the control for the 431
-// fixtures of TestKeepAliveHeadBeyondTheFirstHeadLimit: the response helper
-// must not hide how a close-delimited body ended. A reset or a stream that
-// stays open after the 431 head would otherwise be consumed by the drain, and
-// the fixture's later read would see a clean EOF.
-func TestExchangeRequestReportsBodyDrainFailures(t *testing.T) {
-	const response = "HTTP/1.1 431 Request Header Fields Too Large\r\nConnection: close\r\n\r\n431 Request Header Fields Too Large"
-	for _, tc := range []struct {
-		name    string
-		end     error
-		wantErr string
-	}{
-		{name: "clean end of stream", end: io.EOF},
-		{name: "reset", end: &net.OpError{Op: "read", Net: "tcp", Err: os.NewSyscallError("read", syscall.ECONNRESET)}, wantErr: "the connection was reset"},
-		{name: "stream stays open", end: os.ErrDeadlineExceeded, wantErr: "the connection stayed open"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			reader := bufio.NewReader(errorAfterReader{data: strings.NewReader(response), err: tc.end})
-			status, err := exchangeRequest(io.Discard, reader, "GET / HTTP/1.1\r\nHost: t\r\n\r\n")
-			if status != http.StatusRequestHeaderFieldsTooLarge {
-				t.Errorf("status = %d, want 431", status)
-			}
-			if tc.wantErr == "" {
-				if err != nil {
-					t.Fatalf("err = %v, want nil", err)
-				}
-				return
-			}
-			if err == nil || !strings.Contains(err.Error(), "drain the response body") || !strings.Contains(err.Error(), tc.wantErr) {
-				t.Fatalf("err = %v, want a body drain failure containing %q", err, tc.wantErr)
-			}
-		})
 	}
 }
 

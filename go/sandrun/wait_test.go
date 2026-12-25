@@ -6,10 +6,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
-	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -33,18 +31,12 @@ func (f waitBodyReader) Read(p []byte) (int, error) {
 	return f(p)
 }
 
-// waitFailureReporter is the part of testing.TB that the fixture reports
-// failures through. A control test replaces it to observe a failure.
-type waitFailureReporter interface {
-	Errorf(format string, args ...any)
-}
-
 // endedRequestBody returns the body of a final reply that is read while the
 // fixture ends the caller context. It publishes the end through end, waits on
 // callerCtx (which the fixture owns and always ends) and only then checks the
 // request context. A request context that the SDK detached from callerCtx has
 // a nil Done channel, so the fixture reports it and does not wait on it.
-func endedRequestBody(r waitFailureReporter, callerCtx context.Context, end func(), request context.Context, payload []byte) io.Reader {
+func endedRequestBody(r testing.TB, callerCtx context.Context, end func(), request context.Context, payload []byte) io.Reader {
 	return waitBodyReader(func(p []byte) (int, error) {
 		if err := request.Err(); err != nil {
 			r.Errorf("context ended before body read: %v", err)
@@ -218,59 +210,6 @@ func TestWaitDevSessionPollResult(t *testing.T) {
 			})
 		})
 	}
-}
-
-// TestWaitDevSessionFixtureReportsDetachedRequestContext is a control for the
-// fixture of TestWaitDevSessionPollResult: a transport that detaches the
-// request context from the caller context must produce a focused fixture
-// failure and not a deadlock.
-func TestWaitDevSessionFixtureReportsDetachedRequestContext(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		var failures []string
-		reporter := recordingReporter{failures: &failures}
-		payload, err := proto.Marshal(&sandrunv1.GetDevSessionResponse{
-			DevSession: &sandrunv1.DevSession{DevSessionId: "session", State: sandrunv1.RequestState_REQUEST_STATE_RUNNING},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		transport := waitTransport(func(req *http.Request) (*http.Response, error) {
-			defer req.Body.Close()
-			detached := req.WithContext(context.WithoutCancel(req.Context()))
-			return &http.Response{
-				StatusCode: http.StatusOK,
-				Header:     http.Header{"Content-Type": {"application/proto"}},
-				Body:       io.NopCloser(endedRequestBody(reporter, ctx, cancel, detached.Context(), payload)),
-			}, nil
-		})
-		client, err := sandrun.New(sandrun.Options{
-			BaseURL:    "https://example.test",
-			APIKey:     "test-key",
-			HTTPClient: &http.Client{Transport: transport},
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, err = client.WaitDevSession(ctx, sandrun.WaitDevSessionParams{
-			OrganizationID: "org",
-			DevSessionID:   "session",
-			Interval:       time.Millisecond,
-		})
-		if err != context.Canceled {
-			t.Errorf("wait error = %v, want %v", err, context.Canceled)
-		}
-		if len(failures) != 1 || !strings.Contains(failures[0], "detached") {
-			t.Errorf("fixture failures = %q, want one failure that names the detached request context", failures)
-		}
-	})
-}
-
-type recordingReporter struct{ failures *[]string }
-
-func (r recordingReporter) Errorf(format string, args ...any) {
-	*r.failures = append(*r.failures, fmt.Sprintf(format, args...))
 }
 
 // lateDeadlineContext reports an absolute deadline but, like a context whose

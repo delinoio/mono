@@ -44,10 +44,6 @@ type FakeRelay struct {
 	window int64
 	// OnRequest serves the first request frame of a stream.
 	OnRequest func(s *RelayStream, f *ownsandv1.DataFrame)
-	// afterReceive is a test seam that read calls once for each received
-	// response, after the receive returns and before the pause check and the
-	// frame admission. It is nil outside the tests of this package.
-	afterReceive func()
 
 	mu         sync.Mutex
 	paused     chan struct{}
@@ -170,7 +166,7 @@ func (r *FakeRelay) waitResumed() {
 	}
 }
 
-// admit records a received frame like observe when reads are not paused. When
+// admit records a received frame when reads are not paused. When
 // they are paused, it records nothing and returns the gate that ResumeReads
 // closes, so the caller waits on it and calls admit again. The pause check and
 // the recording share one hold of r.mu, so a PauseReads call cannot take effect
@@ -183,14 +179,6 @@ func (r *FakeRelay) admit(f *ownsandv1.DataFrame) (gate <-chan struct{}, s *Rela
 	}
 	s, opened, first, ch = r.observeLocked(f)
 	return nil, s, opened, first, ch
-}
-
-// observe records one received frame and updates the per-stream bookkeeping.
-// It does not check the pause gate; read goes through admit.
-func (r *FakeRelay) observe(f *ownsandv1.DataFrame) (s *RelayStream, opened, first bool, ch chan struct{}) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.observeLocked(f)
 }
 
 // observeLocked records one received frame and updates the per-stream
@@ -243,9 +231,6 @@ func (r *FakeRelay) read(receive func() (*ownsandv1.ConnectResponse, error)) {
 			r.receiveErr = err
 			r.mu.Unlock()
 			return
-		}
-		if r.afterReceive != nil {
-			r.afterReceive()
 		}
 		f := resp.GetFrame()
 		var (

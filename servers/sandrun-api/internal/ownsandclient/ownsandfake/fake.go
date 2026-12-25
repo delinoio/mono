@@ -365,6 +365,9 @@ func (c *client) lookupOrg() (*Org, error) {
 	return nil, connect.NewWireError(connect.CodeUnauthenticated, errors.New("invalid API key"))
 }
 
+// ListDevices returns every configured device that is not removed, like the
+// OwnSand handler, which excludes REMOVED devices when the request has no state
+// filter. Devices with an unspecified state stay listed.
 func (c *client) ListDevices(ctx context.Context) ([]*ownsandv1.Device, error) {
 	o, err := c.begin("ListDevices")
 	if err != nil {
@@ -373,6 +376,9 @@ func (c *client) ListDevices(ctx context.Context) ([]*ownsandv1.Device, error) {
 	defer c.f.mu.Unlock()
 	out := make([]*ownsandv1.Device, 0, len(o.Devices))
 	for _, d := range o.Devices {
+		if d.GetState() == ownsandv1.DeviceState_DEVICE_STATE_REMOVED {
+			continue
+		}
 		out = append(out, proto.Clone(d).(*ownsandv1.Device))
 	}
 	return out, nil

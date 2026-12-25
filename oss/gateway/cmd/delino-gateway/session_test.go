@@ -224,6 +224,28 @@ func TestSavedServiceToken(t *testing.T) {
 	}
 }
 
+func TestSavedCloudServiceToken(t *testing.T) {
+	s := newSavedServer(t)
+	s.tokens["dgsa_private-agent"] = "service"
+	if _, _, err := invoke(t, "dgsa_private-unknown", "cloud", "login", "--token", "--save", "--url", s.URL); err == nil {
+		t.Fatal("saved a rejected token")
+	}
+	out, _, err := invoke(t, "dgsa_private-agent\n", "cloud", "login", "--token", "--save", "--url", s.URL, "--json")
+	if a := decodeAccount(t, out); err != nil || a.Account != "agent" || a.Workspace != "ws-1" || a.ExpiresAt.Year() != 2099 || a.Renews {
+		t.Fatalf("login gave %s %v", out, err)
+	}
+	if out, _, err := invoke(t, "", "cloud", "rpc", "status.get", "--url", s.URL, "--json"); err != nil || out != "{\"Workspace\":\"ws-1\"}\n" {
+		t.Fatalf("rpc gave %s %v", out, err)
+	}
+	if out, _, err := invoke(t, "", "cloud", "whoami", "--url", s.URL, "--json"); err != nil || decodeAccount(t, out).Source != login.Saved {
+		t.Fatalf("whoami gave %s %v", out, err)
+	}
+	out, notice, err := invoke(t, "", "cloud", "logout", "--url", s.URL, "--json")
+	if err != nil || !strings.Contains(out, `"Revoked":false`) || !strings.Contains(notice, "service.revoke") {
+		t.Fatalf("logout gave %s %s %v", out, notice, err)
+	}
+}
+
 func TestEnvironmentWinsOverSavedLogin(t *testing.T) {
 	s := newSavedServer(t)
 	s.tokens["env-token"] = "service"

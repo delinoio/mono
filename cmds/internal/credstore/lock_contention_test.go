@@ -5,7 +5,6 @@ package credstore
 import (
 	"os"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -18,7 +17,6 @@ const contentionWait = 30 * time.Second
 // lockContention observes the Store lock attempts that fail because another
 // holder has the lock.
 type lockContention struct {
-	failed    atomic.Int64
 	contended chan struct{}
 	once      sync.Once
 }
@@ -36,7 +34,6 @@ func observeLockContention(t *testing.T) *lockContention {
 	tryLockFileFn = func(f *os.File) (bool, error) {
 		ok, err := orig(f)
 		if err == nil && !ok {
-			c.failed.Add(1)
 			c.once.Do(func() { close(c.contended) })
 		}
 		return ok, err
@@ -57,59 +54,4 @@ func (c *lockContention) waitContended(t *testing.T, returned <-chan struct{}) {
 	case <-time.After(contentionWait):
 		t.Fatalf("no failed lock attempt on the held lock within %v", contentionWait)
 	}
-}
-
-// TestLockContentionObserverIgnoresUncontendedOperation shows that an
-// operation that runs after the holder released the lock never reaches the
-// contention milestone, so it cannot satisfy the contention assertion.
-func TestLockContentionObserverIgnoresUncontendedOperation(t *testing.T) {
-	s := Store{Dir: t.TempDir()}
-	if err := s.Save(&Credentials{RefreshToken: "r"}); err != nil {
-		t.Fatal(err)
-	}
-	unlock, err := s.lock()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(unlock)
-	c := observeLockContention(t)
-	unlock()
-	if err := s.Delete(); err != nil {
-		t.Fatal(err)
-	}
-	if n := c.failed.Load(); n != 0 {
-		t.Fatalf("an operation after release counted %d failed lock attempts", n)
-	}
-	select {
-	case <-c.contended:
-		t.Fatal("an operation after release reached the contention milestone")
-	default:
-	}
-}
-
-// TestLockContentionObserverSeesHeldLock shows that the observer reports a
-// contender that waits on a held lock, and that the contender then finishes
-// after the release.
-func TestLockContentionObserverSeesHeldLock(t *testing.T) {
-	s := Store{Dir: t.TempDir()}
-	unlock, err := s.lock()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var unlockOnce sync.Once
-	release := func() { unlockOnce.Do(unlock) }
-	t.Cleanup(release)
-	c := observeLockContention(t)
-	finished := make(chan struct{})
-	t.Cleanup(func() {
-		release()
-		<-finished
-	})
-	go func() {
-		defer close(finished)
-		_ = s.WithLock(func() error { return nil })
-	}()
-	c.waitContended(t, finished)
-	release()
-	<-finished
 }

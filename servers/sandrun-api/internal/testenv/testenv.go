@@ -27,6 +27,7 @@ import (
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
+	"github.com/delinoio/mono/servers/internal/logtojwt"
 	"github.com/delinoio/mono/servers/internal/ratelimit"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/claude"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
@@ -47,11 +48,11 @@ const UserTokenPrefix = "test-user-token."
 // fakeLogto accepts tokens of the form UserTokenPrefix + sub.
 type fakeLogto struct{}
 
-func (fakeLogto) Validate(_ context.Context, raw string) (string, error) {
+func (fakeLogto) Validate(_ context.Context, raw string) (logtojwt.Token, error) {
 	if sub, ok := strings.CutPrefix(raw, UserTokenPrefix); ok && sub != "" {
-		return sub, nil
+		return logtojwt.Token{Subject: sub}, nil
 	}
-	return "", auth.ErrInvalidToken
+	return logtojwt.Token{}, auth.ErrInvalidToken
 }
 
 // Clock is a settable test clock.

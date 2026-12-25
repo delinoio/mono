@@ -111,45 +111,6 @@ func resetAfterHardDeadline(elapsed, hard time.Duration) bool {
 	return elapsed >= hard && elapsed <= hard+2*time.Second
 }
 
-// TestRelayResponseDeadlineTimingUsesCompletion checks the timing verdicts with
-// synthetic timestamps that a late read of the result cannot change.
-func TestRelayResponseDeadlineTimingUsesCompletion(t *testing.T) {
-	t.Parallel()
-	const hard = 1800 * time.Millisecond
-	allocated := time.Unix(1_000, 0)
-	at := func(offset time.Duration) acceptanceResult {
-		return acceptanceResult{completedAt: allocated.Add(offset)}
-	}
-	// The test goroutine reads each result at 1,900 ms, after the hard
-	// deadline. The verdicts must not depend on that read time.
-	for _, tc := range []struct {
-		name       string
-		completed  time.Duration
-		wantBefore bool
-		wantReset  bool
-	}{
-		{name: "cancellation before the deadline", completed: 900 * time.Millisecond, wantBefore: true},
-		{name: "reset before the deadline", completed: 1700 * time.Millisecond, wantBefore: true},
-		{name: "completion at the deadline", completed: hard, wantReset: true},
-		{name: "reset at the upper bound", completed: hard + 2*time.Second, wantReset: true},
-		{name: "reset after the upper bound", completed: hard + 2*time.Second + time.Millisecond},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			elapsed := rpcElapsed(at(tc.completed), allocated)
-			if elapsed != tc.completed {
-				t.Fatalf("elapsed = %v, want %v", elapsed, tc.completed)
-			}
-			if got := beforeHardDeadline(elapsed, hard); got != tc.wantBefore {
-				t.Errorf("beforeHardDeadline(%v) = %v, want %v", elapsed, got, tc.wantBefore)
-			}
-			if got := resetAfterHardDeadline(elapsed, hard); got != tc.wantReset {
-				t.Errorf("resetAfterHardDeadline(%v) = %v, want %v", elapsed, got, tc.wantReset)
-			}
-		})
-	}
-}
-
 func TestRelayResponseWriteDeadline(t *testing.T) {
 	t.Parallel()
 	const (

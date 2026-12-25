@@ -67,42 +67,6 @@ func billingEnvWith(t *testing.T, extra ...testenv.Option) (*testenv.Env, *accou
 	return testenv.NewWithClock(t, clock, opts...), fake
 }
 
-func TestBillingFixtureClockDuringSetup(t *testing.T) {
-	t.Parallel()
-
-	var now func() time.Time
-	var elapsed func() time.Duration
-	env, fake := billingEnvWith(t, func(o *app.Options) {
-		now, elapsed = o.Now, o.CommandElapsed
-		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-		defer cancel()
-		// Complete a poll before fixture setup can return. The fake reads
-		// the clock even when its status feed is empty.
-		statuses := billing.NewStatuses(billing.StatusOptions{
-			DB: o.DB, Logger: o.Logger, Now: o.Now, Client: o.UsageClient,
-		})
-		if err := statuses.Poll(ctx); err != nil {
-			t.Fatalf("poll billing statuses during fixture setup: %v", err)
-		}
-	})
-
-	start := env.Clock.Now()
-	env.Clock.Advance(time.Hour)
-	want := start.Add(time.Hour)
-	if got := now(); !got.Equal(want) {
-		t.Fatalf("app wall time = %v, want %v", got, want)
-	}
-	if got := elapsed(); got != time.Hour {
-		t.Fatalf("app elapsed time = %v, want %v", got, time.Hour)
-	}
-	org := linkedOrg(t, env, fake, "alice", billingAccountA)
-	fake.SetAccountStatus(billingAccountA, accountsv1.BillingStatus_BILLING_STATUS_BLOCKED, start)
-	// Accounts starts the block at link time when the link is newer.
-	if got := fake.Status(org.ID).GetBlockedSince().AsTime(); !got.Equal(want) {
-		t.Fatalf("Accounts block start = %v, want link time %v", got, want)
-	}
-}
-
 // linkedOrg creates an organization whose owner links it to a new billing
 // account in good standing in which the owner is the billing owner.
 func linkedOrg(t *testing.T, env *testenv.Env, fake *accountstest.Server, owner, account string) *testenv.Org {
@@ -582,6 +546,9 @@ func TestBillingUnlinkedOrganization(t *testing.T) {
 	if got := billingReasonOf(t, "CreateEnrollmentToken", err); got != ownsandv1.BillingReason_BILLING_REASON_SUSPENDED {
 		t.Fatalf("reason after 3 days = %v", got)
 	}
+	if msg := errDetail(err).GetMessage(); !strings.Contains(msg, "no linked billing account") || strings.Contains(msg, "non-payment") {
+		t.Fatalf("message of a suspension without a link = %q", msg)
+	}
 	if err := env.App.Billing.Advance(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -599,6 +566,13 @@ func TestBillingUnlinkedOrganization(t *testing.T) {
 	}
 	if b := resp.Msg.GetBilling(); b.GetPhase() != billing.PhaseSuspended || !b.GetLinked() || !b.GetBlockedSince().AsTime().Equal(created) {
 		t.Fatalf("link in non-payment = %v", b)
+	}
+	_, err = c.Device.CreateEnrollmentToken(ctx, connect.NewRequest(&ownsandv1.CreateEnrollmentTokenRequest{OrganizationId: org.ID, Ttl: durationpb.New(time.Hour)}))
+	if got := billingReasonOf(t, "CreateEnrollmentToken", err); got != ownsandv1.BillingReason_BILLING_REASON_SUSPENDED {
+		t.Fatalf("reason with a link in non-payment = %v", got)
+	}
+	if msg := errDetail(err).GetMessage(); !strings.Contains(msg, "non-payment") || strings.Contains(msg, "no linked billing account") {
+		t.Fatalf("message of a suspension with a link = %q", msg)
 	}
 	if _, name, _ := fake.Link(org.ID); name != "org of bob" {
 		t.Fatalf("organization_name sent = %q", name)

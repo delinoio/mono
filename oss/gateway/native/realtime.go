@@ -33,10 +33,10 @@ func realtime(ctx context.Context, w http.ResponseWriter, r *http.Request, q Req
 	if err != nil {
 		if resp != nil {
 			if resp.Body != nil {
-				resp.Body.Close()
+				defer resp.Body.Close()
 			}
 			if resp.StatusCode >= 400 {
-				return failure(resp.StatusCode, "upstream_failure", resp.StatusCode == 429 || resp.StatusCode >= 500)
+				return refuse(resp)
 			}
 		}
 		return Result{Status: 502, Code: "uncertain", Uncertain: true}

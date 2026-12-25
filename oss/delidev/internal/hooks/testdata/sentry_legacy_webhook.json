@@ -1,0 +1,27 @@
+{
+  "id": "1117540176",
+  "project": "front-end",
+  "project_name": "Front End",
+  "project_slug": "front-end",
+  "logger": null,
+  "level": "error",
+  "culprit": "?(runner)",
+  "message": "heck is not defined",
+  "url": "https://sentry.io/organizations/test-org/issues/1117540176/?referrer=webhooks_plugin",
+  "triggering_rules": [
+    "Very Important Alert!"
+  ],
+  "event": {
+    "event_id": "e4874d664c3540c1a32eab185f12c5ab",
+    "title": "ReferenceError: heck is not defined",
+    "culprit": "?(runner)",
+    "level": "error",
+    "id": "e4874d664c3540c1a32eab185f12c5ab",
+    "tags": [
+      [
+        "level",
+        "error"
+      ]
+    ]
+  }
+}

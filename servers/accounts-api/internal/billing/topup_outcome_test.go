@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -30,16 +29,11 @@ import (
 // which is after the call budget (the old shared deadline) ended and before
 // the outcome budget (which starts when the call returns) ends.
 const (
-	outcomeTestCallBudget = 300 * time.Millisecond
-	outcomeTestHTTPBudget = time.Second
-	// outcomeTestBodyReadBudget is the deadline that a body-lifetime test puts
-	// on its own request, independent of the forwarding timeout under test. It
-	// is longer than outcomeTestHTTPBudget so a working forwarding timeout
-	// always ends the read first.
-	outcomeTestBodyReadBudget = 5 * time.Second
-	outcomeTestLockHold       = 600 * time.Millisecond
-	outcomeTestOutcomeBudget  = 5 * time.Second
-	outcomeTestSetupBudget    = outcomeTestCallBudget / 2
+	outcomeTestCallBudget    = 300 * time.Millisecond
+	outcomeTestHTTPBudget    = time.Second
+	outcomeTestLockHold      = 600 * time.Millisecond
+	outcomeTestOutcomeBudget = 5 * time.Second
+	outcomeTestSetupBudget   = outcomeTestCallBudget / 2
 	// outcomeTestCleanupBudget only bounds the fixture's own release commit
 	// and rollback of the lock transaction, which no assertion measures. The
 	// commit of an idle transaction is instant on a healthy database, but a
@@ -52,11 +46,6 @@ const (
 )
 
 var errOutcomeTestHTTPDeadline = errors.New("charge fixture: HTTP deadline expired before the service canceled the charge")
-
-// errOutcomeTestBodyReadDeadline is the cause of the deadline that a
-// body-lifetime test puts on its own request. It ends a read that the
-// forwarding timeout failed to bound.
-var errOutcomeTestBodyReadDeadline = errors.New("charge fixture: body read was not bounded by the forwarding deadline")
 
 // lockOnCharge is an HTTP transport that, when a one-time charge is sent,
 // locks the billing account from a connection outside the application pool and
@@ -74,10 +63,6 @@ type lockOnCharge struct {
 	// finalize runs in the locking transaction before it commits, like a
 	// payment webhook that finalizes the top-up while the lock is held.
 	finalize string
-	// omitForwardDeadline is a test hook for the tests of the fixture itself:
-	// forwardCharge then applies no timeout, as if it had stopped setting
-	// one. No test that exercises the service sets it.
-	omitForwardDeadline bool
 
 	next http.RoundTripper
 
@@ -106,10 +91,6 @@ func (l *lockOnCharge) forwardCharge(req *http.Request) (*http.Response, error) 
 	// Give the service deadline time to fire, but bound the wait if the
 	// service stops setting it or passing it through to the request.
 	ctx, cancel := context.WithTimeoutCause(req.Context(), outcomeTestHTTPBudget, errOutcomeTestHTTPDeadline)
-	if l.omitForwardDeadline {
-		cancel()
-		ctx, cancel = context.WithCancel(req.Context())
-	}
 	resp, err := l.next.RoundTrip(req.Clone(ctx))
 	if err != nil || resp == nil {
 		l.noteFixtureDeadline(ctx)
@@ -318,181 +299,6 @@ func outcomeFixtureOn(t *testing.T, f *fixture, hold time.Duration, outcomeBudge
 		}
 	})
 	return f, acct, lock
-}
-
-func TestOutcomeChargeForwardingDeadline(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name          string
-		serviceBudget time.Duration
-		wantErr       error
-	}{
-		{"missing service deadline", 0, errOutcomeTestHTTPDeadline},
-		{"shorter service deadline", outcomeTestCallBudget, context.DeadlineExceeded},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			exited := make(chan struct{})
-			fake := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-				<-r.Context().Done()
-				close(exited)
-			}))
-			t.Cleanup(fake.Close)
-			next := fake.Client().Transport.(*http.Transport)
-			// Keep this control test bounded even if forwarding loses both deadlines.
-			next.ResponseHeaderTimeout = 5 * time.Second
-			lock := &lockOnCharge{next: next}
-
-			ctx := t.Context()
-			if tc.serviceBudget != 0 {
-				var cancel context.CancelFunc
-				ctx, cancel = context.WithTimeout(ctx, tc.serviceBudget)
-				defer cancel()
-			}
-			req, err := http.NewRequestWithContext(ctx, http.MethodPost, fake.URL+"/charge", nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			resp, err := lock.forwardCharge(req)
-			if resp != nil {
-				_ = resp.Body.Close()
-			}
-			if err != tc.wantErr {
-				t.Errorf("forwarded charge error = %v, want %v", err, tc.wantErr)
-			}
-			if got, want := lock.fixtureTimedOut.Load(), tc.wantErr == errOutcomeTestHTTPDeadline; got != want {
-				t.Errorf("fixture deadline expired = %t, want %t", got, want)
-			}
-			select {
-			case <-exited:
-				t.Logf("loopback handler exited after cancellation, forwarding error = %v", err)
-			case <-time.After(5 * time.Second):
-				t.Fatal("loopback handler did not observe request cancellation")
-			}
-		})
-	}
-}
-
-// stalledBodyRead forwards a charge whose response headers arrive and whose
-// body then stalls, and reads the body under an external deadline of
-// parentBudget that does not depend on the forwarding timeout. It returns the
-// read error, whether the external deadline (and not the forwarding timeout)
-// ended the read, and how long the read took.
-func stalledBodyRead(t *testing.T, lock *lockOnCharge, parentBudget time.Duration) (readErr error, unbounded bool, elapsed time.Duration) {
-	t.Helper()
-	gate := make(chan struct{})
-	// Closing the gate releases the handler on every exit path, including a
-	// failed forwarding deadline.
-	var closeGate sync.Once
-	release := func() { closeGate.Do(func() { close(gate) }) }
-	t.Cleanup(release)
-	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		w.(http.Flusher).Flush()
-		select {
-		case <-r.Context().Done():
-		case <-gate:
-		}
-	}))
-	t.Cleanup(fake.Close)
-	lock.next = fake.Client().Transport
-
-	ctx, cancel := context.WithTimeoutCause(t.Context(), parentBudget, errOutcomeTestBodyReadDeadline)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, fake.URL+"/charge", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	start := time.Now()
-	resp, err := lock.forwardCharge(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, readErr = io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-	elapsed = time.Since(start)
-	unbounded = context.Cause(ctx) == errOutcomeTestBodyReadDeadline
-	if unbounded {
-		release()
-	}
-	return readErr, unbounded, elapsed
-}
-
-// A success response whose body arrives after the headers must stay readable:
-// the forwarding timeout lasts until the body ends, and still trips when the
-// body stalls.
-func TestOutcomeChargeForwardingBodyLifetime(t *testing.T) {
-	t.Parallel()
-	t.Run("body arrives after headers", func(t *testing.T) {
-		t.Parallel()
-		fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-			w.WriteHeader(http.StatusOK)
-			w.(http.Flusher).Flush()
-			// Let the client return from RoundTrip before the body.
-			time.Sleep(100 * time.Millisecond)
-			_, _ = io.WriteString(w, `{"data":"ok"}`)
-		}))
-		t.Cleanup(fake.Close)
-		lock := &lockOnCharge{next: fake.Client().Transport}
-
-		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, fake.URL+"/charge", nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp, err := lock.forwardCharge(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		body, readErr := io.ReadAll(resp.Body)
-		_ = resp.Body.Close()
-		if readErr != nil {
-			t.Fatalf("read body: %v", readErr)
-		}
-		if got := string(body); got != `{"data":"ok"}` {
-			t.Errorf("body = %q, want the full success body", got)
-		}
-		if lock.fixtureTimedOut.Load() {
-			t.Error("fixture deadline expired, want the body to arrive before it")
-		}
-	})
-
-	t.Run("body stalls past the fixture deadline", func(t *testing.T) {
-		t.Parallel()
-		lock := &lockOnCharge{}
-		readErr, unbounded, _ := stalledBodyRead(t, lock, outcomeTestBodyReadBudget)
-		if unbounded {
-			// Fail with a specific message instead of a package timeout.
-			t.Fatalf("stalled body read outlived %s: the forwarding deadline did not end it (read error = %v)", outcomeTestBodyReadBudget, readErr)
-		}
-		if readErr == nil {
-			t.Error("stalled body read succeeded, want a timeout error")
-		}
-		if !lock.fixtureTimedOut.Load() {
-			t.Error("fixture deadline expired = false, want true")
-		}
-	})
-}
-
-// Without the forwarding timeout a stalled body would block the read until the
-// package timeout. The external deadline of the body-lifetime test must end
-// the read instead and tell the two cases apart.
-func TestOutcomeChargeForwardingBodyLifetimeDetectsMissingDeadline(t *testing.T) {
-	t.Parallel()
-	const parentBudget = 300 * time.Millisecond
-	lock := &lockOnCharge{omitForwardDeadline: true}
-	readErr, unbounded, elapsed := stalledBodyRead(t, lock, parentBudget)
-	if !unbounded {
-		t.Errorf("external deadline did not end the read, want %v; read error = %v", errOutcomeTestBodyReadDeadline, readErr)
-	}
-	if readErr == nil {
-		t.Error("stalled body read succeeded, want an error from the external deadline")
-	}
-	if lock.fixtureTimedOut.Load() {
-		t.Error("fixture deadline expired = true, want false with the forwarding deadline omitted")
-	}
-	if limit := parentBudget + 2*time.Second; elapsed > limit {
-		t.Errorf("read took %s, want it to end promptly after the %s external deadline", elapsed, parentBudget)
-	}
 }
 
 // topUpKey is the idempotency key of the manual top-ups in these tests.

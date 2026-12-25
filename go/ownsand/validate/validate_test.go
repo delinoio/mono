@@ -352,11 +352,23 @@ func TestTTL(t *testing.T) {
 		t.Fatalf("equal TTLs rejected: %v", err)
 	}
 	wantInvalid(t, "missing idle", TTL(nil, d(time.Hour)), "idle_ttl")
-	wantInvalid(t, "missing max", TTL(d(time.Hour), nil), "max_ttl")
 	wantInvalid(t, "zero idle", TTL(d(0), d(time.Hour)), "idle_ttl")
 	wantInvalid(t, "negative max", TTL(d(time.Hour), d(-time.Hour)), "max_ttl")
 	wantInvalid(t, "over 7 days", TTL(d(time.Hour), d(7*24*time.Hour+time.Nanosecond)), "max_ttl")
 	wantInvalid(t, "idle over max", TTL(d(2*time.Hour), d(time.Hour)), "idle_ttl")
+	wantInvalid(t, "zero max", TTL(d(time.Hour), d(0)), "max_ttl")
+
+	// Without max_ttl, idle_ttl has the 7-day limit.
+	for _, idle := range []time.Duration{time.Nanosecond, time.Hour, 7 * 24 * time.Hour} {
+		if err := TTL(d(idle), nil); err != nil {
+			t.Fatalf("idle_ttl %v without max_ttl rejected: %v", idle, err)
+		}
+	}
+	wantInvalid(t, "missing both", TTL(nil, nil), "idle_ttl")
+	wantInvalid(t, "zero idle without max", TTL(d(0), nil), "idle_ttl")
+	wantInvalid(t, "negative idle without max", TTL(d(-time.Nanosecond), nil), "idle_ttl")
+	wantInvalid(t, "idle over 7 days without max", TTL(d(7*24*time.Hour+time.Nanosecond), nil), "idle_ttl")
+	wantInvalid(t, "malformed idle without max", TTL(&durationpb.Duration{Seconds: 1, Nanos: -1}, nil), "idle_ttl")
 }
 
 func TestResourcesSourceNetwork(t *testing.T) {
@@ -424,7 +436,12 @@ func TestCreateSandboxRequest(t *testing.T) {
 	wantInvalid(t, "idempotency key", CreateSandboxRequest(r), "idempotency_key")
 	r = valid()
 	r.MaxTtl = nil
-	wantInvalid(t, "no TTL", CreateSandboxRequest(r), "max_ttl")
+	if err := CreateSandboxRequest(r); err != nil {
+		t.Fatalf("no max_ttl: %v", err)
+	}
+	r = valid()
+	r.IdleTtl = nil
+	wantInvalid(t, "no idle_ttl", CreateSandboxRequest(r), "idle_ttl")
 	r = valid()
 	unspecified := ownsandv1.Arch_ARCH_UNSPECIFIED
 	r.Placement = &ownsandv1.Placement{Arch: &unspecified}

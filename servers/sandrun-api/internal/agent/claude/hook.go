@@ -52,6 +52,12 @@ type hookRequest struct {
 	SpawnReason string `json:"spawn_reason,omitempty"`
 	// WorkOrder is the single-use work order JWT, a secret.
 	WorkOrder string `json:"work_order"`
+	// HookElapsedMillis is how long the hook ran before it sent the request.
+	// Claude Code gives the hook no time of the orchestrator's receipt of the
+	// spawn request, so the start of the hook is the earliest measurable
+	// point of the lease. The hook sends a duration and not a time, so
+	// sandrun-api needs no agreement with the hook's clock.
+	HookElapsedMillis int64 `json:"hook_elapsed_ms,omitempty"`
 }
 
 // identityRejection returns a diagnostic safe to report without request data.
@@ -125,6 +131,15 @@ func SocketPath(getenv func(string) string, arg0 string) string {
 // orchestrator logs it and shows its last 512 characters as the spawn
 // error.
 func RunHook(getenv func(string) string, arg0 string, stderr io.Writer) int {
+	start := time.Now()
+	return RunHookElapsed(func() time.Duration { return time.Since(start) }, getenv, arg0, stderr)
+}
+
+// RunHookElapsed is RunHook with the clock of the hook: elapsed returns the
+// time since the hook started, and the hook reads it when it sends the
+// request. A test uses it to model a hook that ran for a time before it sent
+// the request.
+func RunHookElapsed(elapsed func() time.Duration, getenv func(string) string, arg0 string, stderr io.Writer) int {
 	fail := func(code int, format string, args ...any) int {
 		fmt.Fprintf(stderr, "sandrun spawn-runner: "+format+"\n", args...)
 		return code
@@ -153,6 +168,7 @@ func RunHook(getenv func(string) string, arg0 string, stderr io.Writer) int {
 	if req.WorkOrder == "" {
 		return fail(HookRetry.ExitCode(), "the work order file is empty")
 	}
+	req.HookElapsedMillis = elapsed().Milliseconds()
 	reply, err := exchange(SocketPath(getenv, arg0), req)
 	if err != nil {
 		// sandrun-api is not reachable (for example, it is restarting):

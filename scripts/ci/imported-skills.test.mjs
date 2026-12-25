@@ -6,6 +6,7 @@ import fs, {
   cpSync,
   mkdirSync,
   mkdtempSync,
+  lstatSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -751,6 +752,116 @@ test("the repository copy test reads the checked-in tree unchanged", (t) => {
 // Creating a symbolic link needs a privilege or developer mode on Windows, so
 // the link fixtures run on other platforms only.
 const symlinkTest = process.platform === "win32" ? test.skip : test;
+
+function runWriteManifest(root) {
+  return spawnSync(
+    process.execPath,
+    [script, "--root", root, "--write-manifest"],
+    {
+      encoding: "utf8",
+    },
+  );
+}
+
+symlinkTest(
+  "--write-manifest rejects a symlinked manifest and keeps the link target",
+  (t) => {
+    const f = fixture(t);
+    const sentinel = `${JSON.stringify({ keep: 1 })}\n`;
+    f.write("target.json", sentinel);
+    f.remove(ManifestFile);
+    symlinkSync("../../target.json", join(f.root, ManifestFile));
+    const lock = f.read(LockFile);
+    const result = runWriteManifest(f.root);
+    assert.equal(result.status, 2, result.stderr);
+    assert.match(
+      result.stderr,
+      /^imported_skills_error scripts\/ci\/imported-skills\.manifest\.json is a symbolic link/mu,
+    );
+    assert.equal(result.stdout, "");
+    assert.equal(f.read("target.json"), sentinel);
+    assert.ok(lstatSync(join(f.root, ManifestFile)).isSymbolicLink());
+    assert.equal(f.read(LockFile), lock);
+  },
+);
+
+symlinkTest(
+  "--write-manifest rejects a dangling symlinked manifest without creating the target",
+  (t) => {
+    const f = fixture(t);
+    f.remove(ManifestFile);
+    symlinkSync("../../created.json", join(f.root, ManifestFile));
+    const result = runWriteManifest(f.root);
+    assert.equal(result.status, 2, result.stderr);
+    assert.match(
+      result.stderr,
+      /^imported_skills_error .* is a symbolic link/mu,
+    );
+    assert.throws(() => lstatSync(join(f.root, "created.json")), /ENOENT/u);
+  },
+);
+
+symlinkTest(
+  "--write-manifest rejects a symlinked parent directory and writes nothing",
+  (t) => {
+    const f = fixture(t);
+    const outside = mkdtempSync(join(tmpdir(), "imported-skills-outside-"));
+    t.after(() => rmSync(outside, { recursive: true, force: true }));
+    const manifest = f.read(ManifestFile);
+    writeFileSync(join(outside, "imported-skills.manifest.json"), "outside\n");
+    rmSync(join(f.root, "scripts/ci"), { recursive: true, force: true });
+    symlinkSync(outside, join(f.root, "scripts/ci"));
+    const result = runWriteManifest(f.root);
+    assert.equal(result.status, 2, result.stderr);
+    assert.match(
+      result.stderr,
+      /^imported_skills_error scripts\/ci is a symbolic link/mu,
+    );
+    assert.equal(
+      readFileSync(join(outside, "imported-skills.manifest.json"), "utf8"),
+      "outside\n",
+    );
+    assert.notEqual(manifest, "outside\n");
+  },
+);
+
+test("--write-manifest rejects a directory at the manifest path", (t) => {
+  const f = fixture(t);
+  f.remove(ManifestFile);
+  mkdirSync(join(f.root, ManifestFile));
+  f.write(`${ManifestFile}/keep.txt`, "keep\n");
+  const result = runWriteManifest(f.root);
+  assert.equal(result.status, 2, result.stderr);
+  assert.match(
+    result.stderr,
+    /^imported_skills_error scripts\/ci\/imported-skills\.manifest\.json is not a regular file/mu,
+  );
+  assert.equal(result.stdout, "");
+  assert.equal(f.read(`${ManifestFile}/keep.txt`), "keep\n");
+  assert.ok(lstatSync(join(f.root, ManifestFile)).isDirectory());
+});
+
+test("--write-manifest reports a missing manifest directory instead of throwing", (t) => {
+  const f = fixture(t);
+  rmSync(join(f.root, "scripts"), { recursive: true, force: true });
+  const result = runWriteManifest(f.root);
+  assert.equal(result.status, 2, result.stderr);
+  assert.match(result.stderr, /^imported_skills_error cannot write /mu);
+  assert.doesNotMatch(result.stderr, /\n\s+at /u);
+});
+
+test("--write-manifest creates an absent manifest and leaves the lock file alone", (t) => {
+  const f = fixture(t);
+  const lock = f.read(LockFile);
+  const manifest = f.read(ManifestFile);
+  f.remove(ManifestFile);
+  const result = runWriteManifest(f.root);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^imported_skills_manifest_written /u);
+  assert.equal(f.read(ManifestFile), manifest);
+  assert.equal(f.read(LockFile), lock);
+  assert.deepEqual(verifyImportedSkills(f.root), []);
+});
 
 for (const [targetKind, target] of [
   ["directory", "rules"],

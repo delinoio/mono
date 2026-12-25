@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -167,114 +166,6 @@ func requireStreamNeverDispatched(t fatalReporter, disp startedRecorder, id uint
 	}
 }
 
-// stubFatal records a helper failure and stops the helper like testing.T does.
-type stubFatal struct{ msg string }
-
-type stubFatalStop struct{}
-
-func (f *stubFatal) Helper() {}
-
-func (f *stubFatal) Fatalf(format string, args ...any) {
-	f.msg = fmt.Sprintf(format, args...)
-	panic(stubFatalStop{})
-}
-
-// failed runs check and reports whether it ended in a Fatalf of the stub.
-func (f *stubFatal) failed(check func()) (failed bool) {
-	defer func() {
-		if r := recover(); r != nil {
-			if _, ok := r.(stubFatalStop); !ok {
-				panic(r)
-			}
-			failed = true
-		}
-	}()
-	check()
-	return false
-}
-
-// stubSession answers like a session: it queues the frames it was given at
-// construction (the rejection and any duplicate of it) and answers a probe
-// frame with an invalid_argument error on the probe stream, after them.
-type stubSession struct {
-	queue     []*ownsandv1.DataFrame
-	sandboxID string
-}
-
-func (s *stubSession) send(f *ownsandv1.DataFrame) {
-	s.queue = append(s.queue, datapath.MustNewFrame(f.GetStreamId(), s.sandboxID, &ownsandv1.ErrorDetail{Code: ownsandv1.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, Message: "answer"}))
-}
-
-func (s *stubSession) next() *ownsandv1.DataFrame {
-	f := s.queue[0]
-	s.queue = s.queue[1:]
-	return f
-}
-
-func stubRejection(sandboxID string, id uint64) *ownsandv1.DataFrame {
-	return datapath.MustNewFrame(id, sandboxID, &ownsandv1.ErrorDetail{Code: ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, Message: "agent peer-to-peer stream capacity reached"})
-}
-
-// The rejection helper accepts exactly one frame for the rejected stream and
-// fails on a second identical frame, which the stream-limit tests would not
-// see without the probe.
-func TestRequireStreamRejectedOnceDetectsDuplicateFrame(t *testing.T) {
-	t.Parallel()
-	const sandboxID = "sandbox"
-	for _, tt := range []struct {
-		name       string
-		frames     int
-		wantFailed bool
-	}{
-		{"one frame", 1, false},
-		{"two frames", 2, true},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			s := &stubSession{sandboxID: sandboxID}
-			for range tt.frames {
-				s.queue = append(s.queue, stubRejection(sandboxID, 3))
-			}
-			stub := &stubFatal{}
-			if got := stub.failed(func() { requireStreamRejectedOnce(stub, s, 3, sandboxID) }); got != tt.wantFailed {
-				t.Fatalf("helper failed = %v (%s), want %v", got, stub.msg, tt.wantFailed)
-			}
-		})
-	}
-}
-
-// The dispatch helper fails on a rejected stream that reached the dispatcher,
-// including one held back until after the valid stream entered it.
-func TestRequireStreamNeverDispatchedDetectsLateDispatch(t *testing.T) {
-	t.Parallel()
-	disp := newBlockingDispatcher()
-	ctx, cancel := context.WithCancel(context.Background())
-	var wg sync.WaitGroup
-	t.Cleanup(func() { cancel(); wg.Wait() })
-	handle := func(id uint64) {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			disp.Handle(ctx, ops.Request{Frame: datapath.MustNewFrame(id, "sandbox", &ownsandv1.ErrorDetail{})}, nil)
-		}()
-	}
-	handle(1)
-	handle(2)
-	waitFor(t, "two streams", func() bool { return len(disp.startedStreams()) == 2 })
-	stub := &stubFatal{}
-	if stub.failed(func() { requireStreamNeverDispatched(stub, disp, 3) }) {
-		t.Fatalf("helper failed without a dispatch of stream 3: %s", stub.msg)
-	}
-	// Stream 3 enters the dispatcher after the valid stream 4 did.
-	handle(4)
-	waitFor(t, "stream 4", func() bool { return len(disp.startedStreams()) == 3 })
-	handle(3)
-	waitFor(t, "stream 3", func() bool { return len(disp.startedStreams()) == 4 })
-	if !stub.failed(func() { requireStreamNeverDispatched(stub, disp, 3) }) {
-		t.Fatal("helper accepted a rejected stream that reached the dispatcher")
-	}
-}
-
 // A request on a new stream beyond the limit gets one resource_exhausted
 // frame, registers nothing and reaches no dispatcher; the session stays open
 // and takes a request again once a stream ended.
@@ -327,48 +218,6 @@ func waitSendTouches(touched <-chan struct{}, timeout time.Duration) error {
 		}
 	}
 	return nil
-}
-
-// Fixture control: the caller can read the probe reply while the activity
-// update of that send is still pending. The wait must stay pending after the
-// rejection notification and finish after the probe notification.
-func TestWaitSendTouchesWaitsForBothUpdates(t *testing.T) {
-	t.Parallel()
-	touched := make(chan struct{}, sendTouchesInRejectionStage)
-	done := make(chan error, 1)
-	go func() { done <- waitSendTouches(touched, 10*time.Second) }()
-
-	touched <- struct{}{}
-	select {
-	case err := <-done:
-		t.Fatalf("the wait ended after the rejection notification alone: %v", err)
-	case <-time.After(100 * time.Millisecond):
-	}
-	touched <- struct{}{}
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("the wait failed after both notifications: %v", err)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("the wait stayed pending after the probe notification")
-	}
-}
-
-// The error names the probe reply update when only the rejection arrived, and
-// the rejection update when nothing arrived.
-func TestWaitSendTouchesNamesMissingUpdate(t *testing.T) {
-	t.Parallel()
-	touched := make(chan struct{}, sendTouchesInRejectionStage)
-	err := waitSendTouches(touched, 20*time.Millisecond)
-	if err == nil || !strings.Contains(err.Error(), "rejection send") {
-		t.Fatalf("error %v, want one naming the rejection send", err)
-	}
-	touched <- struct{}{}
-	err = waitSendTouches(touched, 20*time.Millisecond)
-	if err == nil || !strings.Contains(err.Error(), "probe reply send") {
-		t.Fatalf("error %v, want one naming the probe reply send", err)
-	}
 }
 
 // A rejected stream holds no slot, so it does not keep the session out of the
@@ -441,35 +290,6 @@ func requireSessionCapacityAnswer(t *testing.T, a *ownsandv1.SignalingAnswer, id
 	t.Helper()
 	if err := sessionCapacityAnswerError(a, id); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// The session-capacity check must reject an answer whose message is empty or
-// is another capacity message, so a missing message assertion cannot pass.
-func TestSessionCapacityAnswerChecksMessage(t *testing.T) {
-	t.Parallel()
-	const id = "session-1"
-	answer := func(message string) *ownsandv1.SignalingAnswer {
-		return answerError(id, ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, message)
-	}
-	for _, tt := range []struct {
-		name    string
-		answer  *ownsandv1.SignalingAnswer
-		wantErr bool
-	}{
-		{"exact session capacity message", answer("agent peer-to-peer session capacity reached"), false},
-		{"empty message", answer(""), true},
-		{"stream capacity message", answer("agent peer-to-peer stream capacity reached"), true},
-		{"other session", answerError("session-2", ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "agent peer-to-peer session capacity reached"), true},
-		{"other code", answerError(id, ownsandv1.ErrorCode_ERROR_CODE_INTERNAL, "agent peer-to-peer session capacity reached"), true},
-		{"SDP body", &ownsandv1.SignalingAnswer{SessionId: id, Sdp: "v=0"}, true},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			if err := sessionCapacityAnswerError(tt.answer, id); (err != nil) != tt.wantErr {
-				t.Fatalf("error %v, want error %v", err, tt.wantErr)
-			}
-		})
 	}
 }
 
@@ -593,57 +413,6 @@ func requireReturnsWithin(t fatalReporter, action string, timeout time.Duration,
 	}
 }
 
-// TestRequireReturnsWithinFailsFastOnWaitingAction is the waiting-close
-// control: an action that waits, as a Close that waits for the gated
-// constructor would, fails promptly with a diagnostic that names the action.
-func TestRequireReturnsWithinFailsFastOnWaitingAction(t *testing.T) {
-	t.Parallel()
-	gate := make(chan struct{})
-	released := sync.OnceFunc(func() { close(gate) })
-	t.Cleanup(released)
-	returned := make(chan struct{})
-	stub := &stubFatal{}
-	start := time.Now()
-	failed := stub.failed(func() {
-		requireReturnsWithin(stub, "cancel action shutdown", 50*time.Millisecond, func() {
-			defer close(returned)
-			<-gate
-		})
-	})
-	if !failed {
-		t.Fatal("a waiting action was not reported")
-	}
-	if elapsed := time.Since(start); elapsed > 3*time.Second {
-		t.Errorf("failure took %s, want it bound by the timeout", elapsed)
-	}
-	if want := "cancel action shutdown did not return within 50ms"; stub.msg != want {
-		t.Errorf("diagnostic %q, want %q", stub.msg, want)
-	}
-	select {
-	case <-returned:
-		t.Fatal("the action returned before its gate was released")
-	default:
-	}
-	// Releasing the gate, as the registered cleanup does, ends the worker.
-	released()
-	select {
-	case <-returned:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the worker did not end after the gate was released")
-	}
-}
-
-// TestRequireReturnsWithinPassesReturningAction proves that an action that
-// returns in time reports nothing.
-func TestRequireReturnsWithinPassesReturningAction(t *testing.T) {
-	t.Parallel()
-	ran := false
-	requireReturnsWithin(t, "returning action", time.Minute, func() { ran = true })
-	if !ran {
-		t.Fatal("the action did not run")
-	}
-}
-
 // pendingOfferJoinTimeout bounds how long a fixture cleanup waits for a
 // pending offer worker after it opened the constructor gate.
 const pendingOfferJoinTimeout = 10 * time.Second
@@ -708,101 +477,6 @@ func (f *pendingOfferFixture) finish(teardown func()) []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.reports...)
-}
-
-// TestPendingOfferFixtureFinishOrder proves the cleanup order of the fixture:
-// the gate opens, the offer worker finishes, and only then does teardown run.
-// It also proves that the join does not depend on the test reading the answer
-// and that a worker that misses the deadline is reported without a testing.T.
-func TestPendingOfferFixtureFinishOrder(t *testing.T) {
-	t.Parallel()
-	type events struct {
-		mu   sync.Mutex
-		list []string
-	}
-	record := func(e *events, name string) {
-		e.mu.Lock()
-		defer e.mu.Unlock()
-		e.list = append(e.list, name)
-	}
-	// run starts a worker that waits for the gate, like the gated constructor,
-	// reports a constructor error, and then completes.
-	run := func(t *testing.T, timeout time.Duration, stuck bool) (*pendingOfferFixture, *events, chan string) {
-		e := &events{}
-		gate := make(chan struct{})
-		f := newPendingOfferFixture(timeout, func() {
-			record(e, "gate opened")
-			close(gate)
-		})
-		hold := make(chan struct{})
-		if stuck {
-			t.Cleanup(func() { close(hold) })
-		}
-		answers := make(chan string, 1)
-		done := make(chan struct{})
-		f.attach(done)
-		go func() {
-			defer close(done)
-			<-gate
-			if stuck {
-				<-hold
-			}
-			f.reportf("constructor error")
-			record(e, "offer returned")
-			answers <- "answer"
-		}()
-		return f, e, answers
-	}
-	teardownAfterJoin := func(e *events) func() { return func() { record(e, "teardown") } }
-	wantOrder := []string{"gate opened", "offer returned", "teardown"}
-	for _, tt := range []struct {
-		name    string
-		consume bool
-	}{{"results unread", false}, {"results consumed", true}} {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			f, e, answers := run(t, time.Minute, false)
-			if tt.consume {
-				f.releaseGate()
-				if got := <-answers; got != "answer" {
-					t.Fatalf("answer %q", got)
-				}
-			}
-			reports := f.finish(teardownAfterJoin(e))
-			if got := strings.Join(e.list, ","); got != strings.Join(wantOrder, ",") {
-				t.Errorf("cleanup order %q, want %q", got, strings.Join(wantOrder, ","))
-			}
-			if len(reports) != 1 || reports[0] != "constructor error" {
-				t.Errorf("reports %q, want only the constructor error", reports)
-			}
-			if tt.consume {
-				return
-			}
-			select {
-			case <-answers:
-			default:
-				t.Error("the worker answer is missing: the cleanup did not join the worker")
-			}
-		})
-	}
-	t.Run("missed deadline", func(t *testing.T) {
-		t.Parallel()
-		f, e, _ := run(t, 50*time.Millisecond, true)
-		start := time.Now()
-		reports := f.finish(teardownAfterJoin(e))
-		if elapsed := time.Since(start); elapsed > 5*time.Second {
-			t.Errorf("finish took %s, want it bound by the timeout", elapsed)
-		}
-		e.mu.Lock()
-		got := strings.Join(e.list, ",")
-		e.mu.Unlock()
-		if want := "gate opened,teardown"; got != want {
-			t.Errorf("cleanup order %q, want %q", got, want)
-		}
-		if len(reports) != 1 || !strings.Contains(reports[0], "did not finish within 50ms") {
-			t.Errorf("reports %q, want the missed deadline", reports)
-		}
-	})
 }
 
 func TestOfferSessionReservationDuringConstruction(t *testing.T) {

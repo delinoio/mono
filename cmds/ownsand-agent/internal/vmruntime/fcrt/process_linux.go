@@ -47,7 +47,8 @@ const (
 	// case for a VM of an agent version that did not write records.
 	skipRecordMissing launchSkipReason = "launch_record_missing"
 	// skipRecordUnreadable: the record cannot be read or parsed, or its
-	// version is unknown.
+	// version is unknown. Delete does not treat this as a skip: it returns
+	// an error and keeps the VM state (see errRecordUninterpretable).
 	skipRecordUnreadable launchSkipReason = "launch_record_unreadable"
 	// skipRecordForeign: the record or its directory is not private to this
 	// agent (a link, another owner, group or world access) or names another
@@ -73,6 +74,14 @@ var errVerifyIO = errors.New("fcrt: cannot inspect the process")
 
 // verifyIOError wraps err so that errors.Is reports errVerifyIO.
 func verifyIOError(err error) error { return fmt.Errorf("%w: %w", errVerifyIO, err) }
+
+// errRecordUninterpretable marks a launch record that exists but cannot be
+// decoded or has an unsupported shape. The record is then neither proof of
+// ownership nor proof that the process ended, so the VM may still run. Delete
+// treats it as an inspection failure and keeps the VM directory and the
+// record; an inventory (Running) only logs it, so that one damaged record
+// does not stop the restart reconciliation of every other sandbox.
+var errRecordUninterpretable = errors.New("fcrt: launch record cannot be interpreted")
 
 // procHandle is a stable reference to one verified process. It stays bound
 // to that process even when its PID is reused after the process exits.
@@ -276,10 +285,10 @@ func readLaunchRecord(dir, sandboxID string) (launchRecord, launchSkipReason, er
 	}
 	var rec launchRecord
 	if err := json.Unmarshal(raw, &rec); err != nil {
-		return launchRecord{}, skipRecordUnreadable, err
+		return launchRecord{}, skipRecordUnreadable, fmt.Errorf("%w: decode %s: %w", errRecordUninterpretable, path, err)
 	}
 	if rec.Version != launchRecordVersion || rec.PID <= 0 || rec.BootID == "" {
-		return launchRecord{}, skipRecordUnreadable, fmt.Errorf("launch record has an unsupported shape (version %d)", rec.Version)
+		return launchRecord{}, skipRecordUnreadable, fmt.Errorf("%w: %s has an unsupported shape (version %d)", errRecordUninterpretable, path, rec.Version)
 	}
 	if rec.SandboxID != sandboxID {
 		return launchRecord{}, skipRecordForeign, fmt.Errorf("launch record names sandbox %q, its directory is of %q", rec.SandboxID, sandboxID)

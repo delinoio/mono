@@ -2,6 +2,19 @@
 
 Run `delino-gateway help` for the command list and `delino-gateway version` for the installed version. If you add `-h`, `--help` or `--version` after a command, the CLI prints the help or the version and does not run the command. The CLI writes results to standard output and diagnostics to standard error. A failed command exits with status 1.
 
+## Create a Docker Compose installation
+
+`delino-gateway init [DIR]` writes `compose.yaml`, `.env` and `.gitignore` to `DIR`, which defaults to `delino-gateway`. It needs no database, network or Docker. All files are new and only their owner can read them. The output never contains the secrets in `.env`. Follow the [installation steps](../../README.md#install-with-docker-compose) to start the gateway and create the owner.
+
+| Option        | Behavior                                                                                                                                                                                     |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--image REF` | Gateway image. Defaults to the published image of the version of the command. A development build has no published image, so you must supply one, for example an image that you built.       |
+| `--port PORT` | Port on `127.0.0.1`. Defaults to 8080.                                                                                                                                                       |
+| `--dry-run`   | Print the file names, image and URL without writing a file.                                                                                                                                  |
+| `--json`      | Print `Directory`, `Image`, `URL` and `Files`. Each file has a `Name` and a `Status` of `created`, `exists` or `planned`. `Image` and `URL` are absent when the installation already exists. |
+
+The command never replaces a file. For an existing installation it reports the files and exits with status 0. It fails when only one of `compose.yaml` and `.env` is present, when the directory contains another Compose project, or when an existing `.gitignore` does not exclude `.env`.
+
 ## Start an installation
 
 Configure the database and installation key on the gateway host. Run the bootstrap command on that host once. Supply the password from a secret manager through a pipe or set `DELINO_GATEWAY_PASSWORD` in the process environment.
@@ -44,7 +57,7 @@ For a remote gateway, set `DELINO_GATEWAY_URL` to the HTTPS base URL. The follow
 
 ```bash
 export DELINO_GATEWAY_URL=https://gateway.example.org
-read -rs -p 'Password: ' password
+IFS= read -rs -p 'Password: ' password
 printf '\n'
 session="$(printf '%s\n' "$password" | delino-gateway login owner@example.org --json)"
 unset password

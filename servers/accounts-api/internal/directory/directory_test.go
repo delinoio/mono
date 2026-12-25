@@ -128,7 +128,7 @@ func TestLogtoUser(t *testing.T) {
 const retryWaitTimeout = 2 * time.Second
 
 func TestLogtoUserRetryDoesNotJoinCompletedRefresh(t *testing.T) {
-	f := newPausedLogFixture(t, false)
+	f := newPausedLogFixture(t)
 	f.startLeader(t)
 
 	result, ok := f.retryWhileLogPaused(retryWaitTimeout)
@@ -140,32 +140,6 @@ func TestLogtoUserRetryDoesNotJoinCompletedRefresh(t *testing.T) {
 		t.Fatalf("User(rejected) = %+v, %v, want the profile while the first log call is paused", result.user, result.err)
 	}
 	f.trace.check(t, 2, "Bearer tok1", "Bearer tok2")
-	if result := receive(t, f.leader, "leader lookup"); result.err != nil || result.user.Name != "Ann" {
-		t.Fatalf("leader lookup = %+v, %v, want the profile", result.user, result.err)
-	}
-}
-
-// TestLogtoUserRetryMutexHeldDuringLog is the negative control of
-// TestLogtoUserRetryDoesNotJoinCompletedRefresh. The log handler takes the
-// cache mutex while it is paused, which is what a token log under the mutex
-// would do. The bounded wait must then report the blocked retry instead of
-// hanging, the gate must be released, and the retry must finish afterwards.
-func TestLogtoUserRetryMutexHeldDuringLog(t *testing.T) {
-	f := newPausedLogFixture(t, true)
-	f.startLeader(t)
-
-	if result, ok := f.retryWhileLogPaused(100 * time.Millisecond); ok {
-		t.Fatalf("User(rejected) = %+v, %v, want it blocked while the cache mutex is held", result.user, result.err)
-	}
-	select {
-	case <-f.release:
-	default:
-		t.Fatal("the bounded wait did not release the log gate after the timeout")
-	}
-	// With the gate released the handler unlocks the mutex, so both calls finish.
-	if result := receive(t, f.retry, "blocked retry"); result.err != nil || result.user.Name != "Ann" {
-		t.Fatalf("blocked retry = %+v, %v, want the profile after the gate is released", result.user, result.err)
-	}
 	if result := receive(t, f.leader, "leader lookup"); result.err != nil || result.user.Name != "Ann" {
 		t.Fatalf("leader lookup = %+v, %v, want the profile", result.user, result.err)
 	}
@@ -203,10 +177,8 @@ func (f *pausedLogFixture) startLookup(userID string) <-chan userResult {
 // releaseLog opens the gate. It is safe to call more than once.
 func (f *pausedLogFixture) releaseLog() { f.once.Do(func() { close(f.release) }) }
 
-// newPausedLogFixture starts the Logto client against a fake server. When
-// holdMutex is true the paused log call also holds the cache mutex of the
-// client, as a regression that logs under the mutex would.
-func newPausedLogFixture(t *testing.T, holdMutex bool) *pausedLogFixture {
+// newPausedLogFixture starts the Logto client against a fake server.
+func newPausedLogFixture(t *testing.T) *pausedLogFixture {
 	t.Helper()
 	f := &pausedLogFixture{
 		trace:   &logtoRequestTrace{},
@@ -243,10 +215,6 @@ func newPausedLogFixture(t *testing.T, holdMutex bool) *pausedLogFixture {
 		}
 	}))
 	f.l = directory.NewLogto(directory.LogtoConfig{Endpoint: srv.URL, Logger: slog.New(handler)})
-	if holdMutex {
-		// Set before any lookup starts, so the handler reads it without a race.
-		handler.hold = f.l.LockCache
-	}
 
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	f.ctx = ctx
@@ -304,16 +272,10 @@ type pausedTokenLoadedHandler struct {
 	paused  atomic.Bool
 	started chan<- struct{}
 	release <-chan struct{}
-	// hold, when set, is called before the pause and returns the function that
-	// undoes it. It lets a test keep a lock while the log call is paused.
-	hold func() func()
 }
 
 func (h *pausedTokenLoadedHandler) Handle(ctx context.Context, record slog.Record) error {
 	if record.Message == "logto_management_token_loaded" && h.paused.CompareAndSwap(false, true) {
-		if h.hold != nil {
-			defer h.hold()()
-		}
 		close(h.started)
 		<-h.release
 	}

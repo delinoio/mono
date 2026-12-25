@@ -2962,6 +2962,87 @@ test("check validates the content of the entitlements plist", async (t) => {
       message: `${prefix}is not a well-formed XML property list (invalid <data> value "AAE")`,
     },
     {
+      name: "valid escaped text, entities and character references",
+      content: wrap(
+        `<dict>${key}<true/><key>a &amp; b &lt;&gt;&quot;&apos;</key><string>A &amp; B &#65;&#x42;&#x1F600;&#9;</string></dict>`,
+      ),
+    },
+    {
+      name: "escaped text without the entitlement",
+      content: wrap("<dict><key>other</key><string>A &amp; B</string></dict>"),
+      message: `${prefix}does not set com.apple.security.virtualization`,
+    },
+    {
+      name: "bare ampersand in a string",
+      content: wrap(
+        `<dict>${key}<true/><key>s</key><string>A & B</string></dict>`,
+      ),
+      message: `${prefix}is not a well-formed XML property list (bare ampersand; write &amp;)`,
+    },
+    {
+      name: "bare ampersand in a key",
+      content: wrap(
+        `<dict>${key}<true/><key>a & b</key><string>x</string></dict>`,
+      ),
+      message: `${prefix}is not a well-formed XML property list (bare ampersand; write &amp;)`,
+    },
+    {
+      name: "ampersand without a terminating semicolon",
+      content: wrap(
+        `<dict>${key}<true/><key>s</key><string>&amp B</string></dict>`,
+      ),
+      message: `${prefix}is not a well-formed XML property list (bare ampersand; write &amp;)`,
+    },
+    {
+      name: "undeclared entity",
+      content: wrap(
+        `<dict>${key}<true/><key>s</key><string>&author;</string></dict>`,
+      ),
+      message: `${prefix}is not a well-formed XML property list (undeclared entity &author;)`,
+    },
+    {
+      name: "entity name that is a property of Object",
+      content: wrap(
+        `<dict>${key}<true/><key>s</key><string>&constructor;</string></dict>`,
+      ),
+      message: `${prefix}is not a well-formed XML property list (undeclared entity &constructor;)`,
+    },
+    {
+      name: "predefined entity in the wrong case",
+      content: wrap(
+        `<dict>${key}<true/><key>s</key><string>&AMP;</string></dict>`,
+      ),
+      message: `${prefix}is not a well-formed XML property list (undeclared entity &AMP;)`,
+    },
+    {
+      name: "character reference to NUL",
+      content: wrap(
+        `<dict>${key}<true/><key>s</key><string>&#0;</string></dict>`,
+      ),
+      message: `${prefix}is not a well-formed XML property list (character reference &#0; is not an XML character)`,
+    },
+    {
+      name: "hexadecimal character reference to a control character",
+      content: wrap(
+        `<dict>${key}<true/><key>s</key><string>&#x1F;</string></dict>`,
+      ),
+      message: `${prefix}is not a well-formed XML property list (character reference &#x1F; is not an XML character)`,
+    },
+    {
+      name: "character reference to a surrogate",
+      content: wrap(
+        `<dict>${key}<true/><key>s</key><string>&#xD800;</string></dict>`,
+      ),
+      message: `${prefix}is not a well-formed XML property list (character reference &#xD800; is not an XML character)`,
+    },
+    {
+      name: "character reference past the last code point",
+      content: wrap(
+        `<dict>${key}<true/><key>s</key><string>&#x110000;</string></dict>`,
+      ),
+      message: `${prefix}is not a well-formed XML property list (character reference &#x110000; is not an XML character)`,
+    },
+    {
       name: "binary",
       content: "bplist00\u0000",
       message: `${prefix}a binary property list is not supported; use an XML property list`,

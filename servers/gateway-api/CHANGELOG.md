@@ -1,5 +1,15 @@
 # @servers/gateway-api
 
+## 0.3.0
+
+### Minor Changes
+
+- 0eb3aa7: Let the Gateway Cloud console at `https://gateway.delino.io` call the management services from a browser. Set `CORS_ORIGINS` to replace the allowed origins.
+
+### Patch Changes
+
+- f8aa85e: Return the caller's own cancellation or deadline status when its context ends during a shared Logto signing-key lookup, even when the shared fetch has already failed, so the request no longer logs a false `auth_rejected` record.
+
 ## 0.2.1
 
 ### Patch Changes

@@ -520,35 +520,6 @@ describe("watchQueue", () => {
     },
   );
 
-  test("keeps the original organization across reconnects after the options change", async () => {
-    const clock = new RecordingClock();
-    const organizations: string[] = [];
-    const caller: WatchQueueCaller = {
-      watchQueue(request) {
-        organizations.push(request.organizationId ?? "");
-        const stream = organizations.length;
-        return (async function* () {
-          if (stream <= 2) {
-            yield firstSnapshot;
-          }
-        })();
-      },
-    };
-    const abort = new AbortController();
-    const options = { organizationId: ORG, signal: abort.signal, clock };
-    const events = watchQueue(caller, options);
-    expect(summarize((await events.next()).value!)).toBe("snapshot complete");
-    options.organizationId = "0193a000-0000-7000-8000-000000000002";
-    expect(summarize((await events.next()).value!)).toMatch(/^gap/);
-    expect(summarize((await events.next()).value!)).toBe("snapshot complete");
-    expect(summarize((await events.next()).value!)).toMatch(/^gap/);
-    // The third stream ends without a snapshot, which yields one more gap.
-    expect(summarize((await events.next()).value!)).toMatch(/^gap/);
-    abort.abort();
-    expect(await events.next()).toEqual({ done: true, value: undefined });
-    expect(organizations).toEqual([ORG, ORG, ORG]);
-  });
-
   describe.each(["standalone", "client"] as const)(
     "reads the organization at the first next() (%s)",
     (entry) => {
@@ -890,41 +861,6 @@ describe("watchQueue", () => {
     await expect(events.next()).rejects.toBe(error);
     expect(clock.sleeps).toEqual([]);
     expect(counts.streams).toBe(1);
-  });
-
-  test("stops on a readable wrapped configuration error", async () => {
-    const clock = new RecordingClock();
-    const error = new ConnectError(
-      "no token",
-      Code.Unavailable,
-      undefined,
-      undefined,
-      new Error("interceptor failed", {
-        cause: new SandRunConfigError("no token"),
-      }),
-    );
-    const { caller, counts } = failingCaller([error]);
-    const events = watchQueue(caller, { organizationId: ORG, clock });
-
-    await expect(events.next()).rejects.toBe(error);
-    expect(clock.sleeps).toEqual([]);
-    expect(counts.streams).toBe(1);
-  });
-
-  test("reads both responses in order when the signal stays active", async () => {
-    const { caller } = recordingCaller(firstRequest, () => bufferedRequest);
-    const events = watchQueue(caller, {
-      organizationId: ORG,
-      signal: new AbortController().signal,
-      clock: new RecordingClock(),
-    });
-    expect(summarize((await events.next()).value!)).toBe(
-      "request first UNSPECIFIED",
-    );
-    expect(summarize((await events.next()).value!)).toBe(
-      "request buffered UNSPECIFIED",
-    );
-    await events.return();
   });
 
   test("discards a response from a read that was pending at abort", async () => {

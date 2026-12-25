@@ -17,6 +17,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/delinoio/mono/oss/gateway"
 	"github.com/delinoio/mono/oss/gateway/monitor"
@@ -28,15 +29,25 @@ import (
 
 const resource = "https://gateway.api.delino.io"
 
+// defaultCORSOrigin is the production console origin.
+const defaultCORSOrigin = "https://gateway.delino.io"
+
 type config struct {
 	addr, database, issuer string
 	key                    []byte
 	providers              map[string]bool
+	corsOrigins            []string
 }
 
 func validOrigin(value string) bool {
+	return strings.HasPrefix(value, "https://") && canonicalOrigin(value)
+}
+
+// canonicalOrigin reports whether value is written exactly as a browser sends
+// it in the Origin header.
+func canonicalOrigin(value string) bool {
 	u, err := url.Parse(value)
-	if err != nil || u.Scheme != "https" {
+	if err != nil {
 		return false
 	}
 	origin, ok := weborigin.Canonical(u)
@@ -70,6 +81,21 @@ func load(get func(string) string, dev bool) (config, error) {
 			return config{}, errors.New("invalid provider origin")
 		}
 		c.providers[origin] = true
+	}
+	cors := get("CORS_ORIGINS")
+	if cors == "" {
+		cors = defaultCORSOrigin
+		if dev {
+			cors += ",https://gateway.delino.localhost,http://127.0.0.1:13900"
+		}
+	}
+	for origin := range strings.SplitSeq(cors, ",") {
+		origin = strings.TrimSpace(origin)
+		// A browser sends an internationalized host in Punycode.
+		if !canonicalOrigin(origin) || strings.ContainsFunc(origin, func(r rune) bool { return r > unicode.MaxASCII }) {
+			return config{}, errors.New("invalid CORS origin")
+		}
+		c.corsOrigins = append(c.corsOrigins, origin)
 	}
 	return c, nil
 }
@@ -134,7 +160,7 @@ func run(ctx context.Context, c config) error {
 	stopped := make(chan struct{})
 	go func() { defer close(stopped); engine.RunWorkers(workerCtx) }()
 	defer func() { cancel(); <-stopped }()
-	srv := http.Server{Handler: api.handler(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 2 * time.Minute, IdleTimeout: 90 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
+	srv := http.Server{Handler: cors(c.corsOrigins, api.handler()), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 2 * time.Minute, IdleTimeout: 90 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
 	done := make(chan error, 1)
 	go func() { done <- srv.Serve(listener) }()
 	slog.Info("gateway_server_started")

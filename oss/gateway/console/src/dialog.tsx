@@ -13,7 +13,9 @@ import {
   execute,
   friendly,
   inputFor,
+  getHost,
   ManagementError,
+  operationFor,
   operations,
   type Action,
   type Field,
@@ -517,7 +519,7 @@ function CredentialForm({
       const formData = new FormData(event.currentTarget);
       if (sourceMode === "secret") formData.delete("Ref?");
       else formData.delete("Secret?");
-      const params = inputFor(operations["credential.set"], formData);
+      const params = inputFor(operationFor("credential.set"), formData);
       onSubmitParams(params);
     } catch (error) {
       setLocalError(
@@ -528,7 +530,7 @@ function CredentialForm({
 
   return (
     <form autoComplete="off" onSubmit={handleSubmit}>
-      <p className="dialog-help">{operations["credential.set"].help}</p>
+      <p className="dialog-help">{operationFor("credential.set").help}</p>
       <div className="form-grid-2">
         <Input
           field={["Provider", "Provider name"]}
@@ -536,32 +538,34 @@ function CredentialForm({
         />
         <Input field={["Name", "Name"]} initial={initial?.Name} />
       </div>
-      <div
-        className="segmented-inline"
-        role="group"
-        aria-label="Credential source"
-      >
-        <button
-          type="button"
-          className={
-            sourceMode === "secret" ? "seg-btn seg-btn-active" : "seg-btn"
-          }
-          aria-pressed={sourceMode === "secret"}
-          onClick={() => setSourceMode("secret")}
+      {!getHost() && (
+        <div
+          className="segmented-inline"
+          role="group"
+          aria-label="Credential source"
         >
-          Direct secret
-        </button>
-        <button
-          type="button"
-          className={
-            sourceMode === "ref" ? "seg-btn seg-btn-active" : "seg-btn"
-          }
-          aria-pressed={sourceMode === "ref"}
-          onClick={() => setSourceMode("ref")}
-        >
-          Secret reference
-        </button>
-      </div>
+          <button
+            type="button"
+            className={
+              sourceMode === "secret" ? "seg-btn seg-btn-active" : "seg-btn"
+            }
+            aria-pressed={sourceMode === "secret"}
+            onClick={() => setSourceMode("secret")}
+          >
+            Direct secret
+          </button>
+          <button
+            type="button"
+            className={
+              sourceMode === "ref" ? "seg-btn seg-btn-active" : "seg-btn"
+            }
+            aria-pressed={sourceMode === "ref"}
+            onClick={() => setSourceMode("ref")}
+          >
+            Secret reference
+          </button>
+        </div>
+      )}
       {sourceMode === "secret" ? (
         <label>
           <span>New secret</span>
@@ -1146,7 +1150,7 @@ export function OperationDialog({
   function submit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!("action" in view)) return;
-    const op = operations[view.action];
+    const op = operationFor(view.action);
     try {
       const params = inputFor(op, new FormData(event.currentTarget));
       void perform(op.action ?? view.action, params);
@@ -1224,10 +1228,10 @@ export function OperationDialog({
             />
           ) : (
             <form key={view.action} autoComplete="off" onSubmit={submit}>
-              {operations[view.action].help && (
-                <p className="dialog-help">{operations[view.action].help}</p>
+              {operationFor(view.action).help && (
+                <p className="dialog-help">{operationFor(view.action).help}</p>
               )}
-              {operations[view.action].fields.map((field) => (
+              {operationFor(view.action).fields.map((field) => (
                 <Input
                   key={field[0]}
                   field={field}

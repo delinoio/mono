@@ -87,8 +87,26 @@ if [[ "$(git rev-parse HEAD)" != "$SHA" ]]; then
   not_proven "HEAD is not the deployed revision $SHA."
 fi
 
-mapfile -t tags < <(jq -r '.[] | "\(.name)@\(.version)"' <<< "$RELEASES")
-mapfile -t release_lines < <(jq -r '.[] | [.name, .version] | @tsv' <<< "$RELEASES")
+# A process substitution would hide a failed `jq`, and a short list would skip
+# the proof of the missing tags and versions. Read each list with a command
+# substitution, check its status, and compare its length with the plan.
+if ! expected_releases="$(jq 'length' <<< "$RELEASES")" \
+  || ! tag_list="$(jq -r '.[] | "\(.name)@\(.version)"' <<< "$RELEASES")" \
+  || ! release_list="$(jq -r '.[] | [.name, .version] | @tsv' <<< "$RELEASES")"; then
+  not_proven "could not list the planned tags and versions from RELEASES."
+fi
+tags=()
+release_lines=()
+# A here-string of an empty list would still read one empty line.
+if [[ -n "$tag_list" ]]; then
+  mapfile -t tags <<< "$tag_list"
+fi
+if [[ -n "$release_list" ]]; then
+  mapfile -t release_lines <<< "$release_list"
+fi
+if [[ "${#tags[@]}" != "$expected_releases" || "${#release_lines[@]}" != "$expected_releases" ]]; then
+  not_proven "listed ${#tags[@]} tags and ${#release_lines[@]} versions from RELEASES, expected $expected_releases."
+fi
 
 # Read-only proof: only fetches into the local checkout. A failing fetch (for
 # example a tag that is not on the remote) proves nothing.

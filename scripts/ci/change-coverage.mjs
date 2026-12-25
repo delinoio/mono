@@ -33,7 +33,7 @@ export const CoverageProblem = Object.freeze({
 });
 
 const TestPathPattern =
-  /(_test\.go|\.test\.[cm]?[jt]sx?|\.spec\.[cm]?[jt]sx?)$|(^|\/)(e2e|testdata|__tests__|tests?)\//;
+  /(_test\.go|\.test\.[cm]?[jt]sx?|\.spec\.[cm]?[jt]sx?)$|(^|\/)(e2e(-api)?|testdata|__tests__|tests?)\//;
 
 export function isTestPath(path) {
   return TestPathPattern.test(path);

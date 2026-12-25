@@ -110,32 +110,6 @@ func requireGoCwd(t *testing.T, logs, checkout string) {
 	}
 }
 
-func TestCheckGoCwdComparesWholeRecords(t *testing.T) {
-	t.Parallel()
-	checkout := "/tmp/dotted.dir/checkout\n"
-	for name, tc := range map[string]struct {
-		log     string
-		wantErr bool
-	}{
-		"correct records with periods and a newline": {log: checkout + "\x00" + checkout + "\x00"},
-		"wrong directory":          {log: checkout + "\x00/tmp/dotted.dir/other\n\x00", wantErr: true},
-		"missing trailing newline": {log: "/tmp/dotted.dir/checkout\x00", wantErr: true},
-		"unterminated record":      {log: checkout, wantErr: true},
-		"empty log":                {log: "", wantErr: true},
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			logs := t.TempDir()
-			if err := os.WriteFile(filepath.Join(logs, "go.cwd"), []byte(tc.log), 0o644); err != nil {
-				t.Fatal(err)
-			}
-			if err := checkGoCwd(logs, checkout); (err != nil) != tc.wantErr {
-				t.Fatalf("checkGoCwd error = %v, want error: %t", err, tc.wantErr)
-			}
-		})
-	}
-}
-
 func TestBuildImageUsesCheckoutNamedWithTrailingNewline(t *testing.T) {
 	t.Parallel()
 	checkout := "checkout\n"

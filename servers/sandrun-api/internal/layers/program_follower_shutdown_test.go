@@ -128,8 +128,8 @@ func testReconcilerJoinsProgramFollower(t *testing.T, pending bool) {
 		case <-time.After(15 * time.Second):
 			t.Fatal("the program did not start")
 		}
-		eventually(t, "WAITING_FOR_WORK", func() bool {
-			return w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
+		w.eventuallyRunner(t, "WAITING_FOR_WORK", runnerID, func(r *sandrunv1.Runner) bool {
+			return r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
 		})
 		if err := l.Engine.MarkBusy(ctx, w.org.ID, runnerID, ""); err != nil {
 			t.Fatal(err)

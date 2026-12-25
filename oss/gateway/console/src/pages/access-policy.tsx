@@ -17,6 +17,7 @@ import {
   canOperate,
   execute,
   friendly,
+  pageDefinition,
   secretMask,
   type Values,
 } from "../operations";
@@ -475,6 +476,7 @@ export function PoliciesPage({
 
   useEffect(() => {
     if (!session.Workspace || !permissions.includes("view")) return;
+    if (!pageDefinition("Virtual keys")) return;
     const controller = new AbortController();
     execute(session, "key.list", {}, controller.signal)
       .then((res) => {
@@ -587,13 +589,15 @@ export function PoliciesPage({
         </div>
         {canManage && (
           <div className="page-primary-action">
-            <button
-              type="button"
-              className="danger-subtle"
-              onClick={() => open({ action: "cache.invalidate" })}
-            >
-              Clear cache
-            </button>
+            {canOperate("cache.invalidate", permissions) && (
+              <button
+                type="button"
+                className="danger-subtle"
+                onClick={() => open({ action: "cache.invalidate" })}
+              >
+                Clear cache
+              </button>
+            )}
             <button
               type="button"
               className="primary"

@@ -10,11 +10,21 @@ Go with the [embedded Gateway](servers-delino-gateway-contract.md#embedding) and
 
 ## Users and Operators
 
-Logto users manage their own workspaces through Connect. Programs use a virtual key with the native SDK for their provider.
+Logto users manage their own workspaces through Connect. An AI agent or another program can manage them with a [service token](#service-tokens) that the user issues. Programs use a virtual key with the native SDK for their provider.
 
 ## Interfaces and Contracts
 
-Use the [Gateway v1 management service](protos-delino-gateway-contract.md). Call `identity.list` first to provision or discover the caller's workspace. Users can create teams and workspaces, register providers and encrypted credentials, manage aliases, keys and policies, inspect models, requests, budgets, usage and audits, and run estimates, simulations and Playground. Local login, installation administration, bulk imports, scheduled secret delivery and webhooks are unavailable.
+Use the [Gateway v1 management service](protos-delino-gateway-contract.md). Call `identity.list` first to provision or discover the caller's workspace. Users can create teams and workspaces, register providers and encrypted credentials, manage aliases, keys and policies, inspect models, requests, budgets, usage, status and audits, and run estimates, simulations and Playground. They can preview, apply, roll back and list workspace configurations, convert a LiteLLM file with `config.import`, and record alerts with `monitor.configure`. Local login, installation administration, workspace archives, scheduled secret delivery, webhooks and a public status page are unavailable.
+
+`config.preview`, `config.apply` and `config.rollback` check the complete resulting document. Each provider must pass the same approval as `provider.set`: a Mock provider, or an approved HTTPS origin with a required key that is not marked local. A document with another provider fails with `permission_denied` and changes nothing. This also applies to a rollback to a revision from before an origin was removed. `Health.ProbeInterval` must be zero or at least one minute, because all workspaces share the probe worker. `config.import` only returns a proposal. It removes each proposed endpoint that is not approved and adds a warning.
+
+`monitor.configure` accepts only rules without a `Destination`. Their alerts appear in `Alerts` of `monitor.get`. A destination or a `Publish` entry fails with `permission_denied`. The service never calls a URL that a user supplies for an alert.
+
+### Service tokens
+
+A Logto user creates a [service account](servers-delino-gateway-contract.md#service-accounts) with `service.create` for one of their teams or workspaces and removes it with `service.revoke`. `Scope` cannot be an organization. The issued `dgsa_` token is a bearer credential only for `ManagementService/Execute`. It has the permissions that the user selected, within the workspaces of its scope, and gets the same restrictions as the user: approved provider origins, no secret references, no local providers and required keys. It cannot create teams or workspaces, manage services, roles or sessions, reach `CloudService` or the Hybrid service, or run inference.
+
+The service checks the token, its expiry and the current grants of its owner in the transaction of each call. A token stops when the user revokes it, when it expires, or when its owner has no more access to the scope. The service does not learn when a Logto account is suspended, so an administrator who suspends a user must also account for the tokens and virtual keys of that user. An unknown token is rejected before the audited transaction, so an anonymous caller cannot add audit entries.
 
 Send inference to `/v1/`, `/v1beta/` or `/api/v1/` with a virtual key. The [native protocol and limits](../oss/gateway/OPERATIONS.md) apply. The server maintains reservations and recovers interrupted requests in background workers. Use `GET /healthz` to check database connectivity.
 
@@ -34,9 +44,11 @@ Use a dedicated database and the same 32-byte encryption key on all replicas. Th
 
 ## Security
 
-Register the Logto API resource `https://gateway.api.delino.io` with the user scope `gateway:manage`. Validate each access token with the shared validator. Reject machine tokens, delegated identity headers and local console sessions. Use the Logto subject as the foreign identity. Never trust an actor ID from the body.
+Register the Logto API resource `https://gateway.api.delino.io` with the user scope `gateway:manage`. Validate each access token with the shared validator. Accept a [service token](#service-tokens) only on `ManagementService/Execute`. Reject Logto machine tokens on every call. Also reject delegated identity headers and local console sessions. Use the Logto subject as the foreign identity. Never trust an actor ID from the body.
 
 Configure `DATABASE_URL`, base64 `MASTER_KEY` and HTTPS `LOGTO_ISSUER` (tenant origin plus `/oidc`) through Infisical at `/servers/gateway-api`. The deployment supplies `ADDR`. Set `PROVIDER_ORIGINS` to a comma-separated list of trusted public HTTPS origins for real providers. It defaults to `https://api.openai.com`. Use the same list on every replica. Removing an origin prevents new registrations. Remove existing routes and credentials before retiring an origin. Only Mock can run without a provider key. Supply `Secret` in `credential.set`. Keep keys out of command arguments, logs and configuration documents.
+
+Browsers can call the Connect services only from the origins in `CORS_ORIGINS`. The default is the console origin `https://gateway.delino.io`. The development listener also allows `https://gateway.delino.localhost` and `http://127.0.0.1:13900`. A comma-separated list replaces the default. Write each HTTP or HTTPS origin exactly as a browser sends it. The server stops at startup on any other form. A preflight from another origin gets 403. Responses expose `X-Request-ID`, allow no cookies and carry `Vary: Origin`. Inference paths return no CORS headers. An allowed origin grants no access without a valid token.
 
 ## Logging
 

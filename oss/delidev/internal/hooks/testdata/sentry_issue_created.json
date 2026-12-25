@@ -1,0 +1,23 @@
+{
+  "action": "created",
+  "installation": {
+    "uuid": "24b397fc-a86e-43ef-9297-949e21b82480"
+  },
+  "data": {
+    "issue": {
+      "url": "https://sentry.io/api/0/organizations/example-org/issues/1234567890/",
+      "web_url": "https://example-org.sentry.io/issues/1234567890/",
+      "id": "1234567890",
+      "shareId": null,
+      "shortId": "PYTHON-Y",
+      "title": "Error generated with event_id",
+      "status": "unresolved",
+      "substatus": "new"
+    }
+  },
+  "actor": {
+    "type": "application",
+    "id": "sentry",
+    "name": "Sentry"
+  }
+}

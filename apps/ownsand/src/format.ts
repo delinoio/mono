@@ -5,7 +5,7 @@ import {
   timestampDate,
 } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
-import { billingReasonOf } from "./api.ts";
+import { billingReasonOf, sandboxEnded } from "./api.ts";
 import {
   BillingAccountRole,
   BillingMeter,
@@ -16,6 +16,7 @@ import {
   ApiKeyState,
   Arch,
   BaseImage,
+  BillingReason,
   DeviceState,
   EnrollmentTokenState,
   GuestOs,
@@ -367,6 +368,30 @@ export function formatTime(
   });
 }
 
+/** The maximum TTL of a sandbox. It is absent without a maximum lifetime. */
+export function maxTtlText(
+  sandbox: { maxTtl?: Duration | undefined },
+  text: Text = sourceText,
+): string {
+  return sandbox.maxTtl === undefined
+    ? text.t("format.noLimit")
+    : formatDuration(sandbox.maxTtl, text);
+}
+
+/**
+ * The maximum deadline of a sandbox. An ended sandbox shows no deadline, and a
+ * running one without a maximum lifetime has no limit.
+ */
+export function maxDeadlineText(
+  sandbox: { state: SandboxState; maxDeadline?: Timestamp | undefined },
+  text: Text = sourceText,
+): string {
+  if (sandboxEnded(sandbox)) return "—";
+  return sandbox.maxDeadline === undefined
+    ? text.t("format.noLimit")
+    : formatTime(sandbox.maxDeadline, text.lang);
+}
+
 /**
  * The text of a Device option in the Create sandbox dialog: the device name
  * and its state. It is one string, because the select derives the text of its
@@ -404,9 +429,32 @@ export function deviceSelectLabels(
 }
 
 /**
+ * The text of a billing rejection in the selected language. The error detail
+ * carries the reason, so the text does not need the English message of the
+ * control plane. A reason that this console does not know (a newer control
+ * plane) shows that message as received.
+ */
+function billingErrorMessage(
+  error: ConnectError,
+  text: Pick<Text, "t">,
+): string {
+  const url = ACCOUNTS_URL;
+  switch (billingReasonOf(error)) {
+    case BillingReason.ACCOUNT_REQUIRED:
+      return text.t("errors.billingAccountRequired", { url });
+    case BillingReason.BLOCKED:
+      return text.t("errors.billingBlocked", { url });
+    case BillingReason.SUSPENDED:
+      return text.t("errors.billingSuspended", { url });
+    default:
+      return error.rawMessage || text.t("errors.billing", { url });
+  }
+}
+
+/**
  * A short, plain message for an RPC error. It never includes request data
- * or credentials, only the server's message for validation errors, which is
- * shown as received.
+ * or credentials. A validation error has no machine-readable reason, so its
+ * server message is shown as received.
  */
 export function errorMessage(
   error: unknown,
@@ -427,12 +475,10 @@ export function errorMessage(
     case Code.Unavailable:
       return text.t("errors.unavailable");
     case Code.ResourceExhausted:
-      // A billing rejection is terminal: show the server's message, which
-      // names the reason and links to the billing site.
+      // A billing rejection is terminal: its text names the reason and links
+      // to the billing site.
       if (billingReasonOf(error) !== undefined) {
-        return (
-          error.rawMessage || text.t("errors.billing", { url: ACCOUNTS_URL })
-        );
+        return billingErrorMessage(error, text);
       }
       return text.t("errors.resourceExhausted");
     case Code.InvalidArgument:

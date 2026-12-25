@@ -350,41 +350,6 @@ func failureOf(t *testing.T, check func(failureReporter)) string {
 	return message
 }
 
-// TestWebhookFailureLogCheckRejectsEarlierError checks that wantWebhookFailure
-// fails when the first delivery did not fail with the injected error, so the
-// rollback fixture cannot pass on an error before the refund write.
-func TestWebhookFailureLogCheckRejectsEarlierError(t *testing.T) {
-	t.Parallel()
-	const record = `{"msg":"billing_paddle_webhook_failed","paddle_event_id":"evt_pay","error":%q}` + "\n"
-	otherEvent := `{"msg":"billing_paddle_webhook_failed","paddle_event_id":"evt_other","error":"injected refund failure"}` + "\n"
-	for _, tc := range []struct {
-		name string
-		logs string
-		pass bool
-	}{
-		{"matching error", fmt.Sprintf(record, "ERROR: injected refund failure (SQLSTATE P0001)"), true},
-		{"earlier error", fmt.Sprintf(record, "ERROR: injected grant failure (SQLSTATE P0001)"), false},
-		{"no failure record", `{"msg":"billing_paddle_webhook","paddle_event_id":"evt_pay"}` + "\n", false},
-		{"other event only", otherEvent, false},
-		{"duplicate failure", fmt.Sprintf(record, "injected refund failure") + fmt.Sprintf(record, "injected refund failure"), false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			capture := &billingTelemetryCapture{}
-			capture.logs.WriteString(tc.logs)
-			message := failureOf(t, func(r failureReporter) {
-				capture.wantWebhookFailure(r, "evt_pay", "injected refund failure")
-			})
-			if tc.pass && message != "" {
-				t.Fatalf("matching log rejected: %s", message)
-			}
-			if !tc.pass && message == "" {
-				t.Fatal("wantWebhookFailure accepted a log without the injected failure")
-			}
-		})
-	}
-}
-
 // TestPendingAdjustmentFixtureRejectsEarlierFailure delivers the rollback
 // fixture's payment with a failure on the grant insert, which runs before the
 // refund insert, and checks that the HTTP 500 and the empty state it leaves

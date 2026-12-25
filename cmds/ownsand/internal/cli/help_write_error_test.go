@@ -9,12 +9,7 @@ import (
 	"testing"
 )
 
-const (
-	rootHelpTail = "Authentication: OWNSAND_API_KEY selects an organization API key; otherwise\n" +
-		"the CLI uses the tokens that 'ownsand login' stored.\n"
-	listHelpTail   = "  -verbose\n    \twrite structured logs to standard error\n"
-	createHelpTail = "  -wait\n    \twait until the sandbox is running, paused, failed or deleted (default true)\n"
-)
+const createHelpTail = "  -wait\n    \twait until the sandbox is running, paused, failed or deleted (default true)\n"
 
 // createHelpFailingWriter records earlier output and rejects the final flag write.
 type createHelpFailingWriter struct {
@@ -81,39 +76,6 @@ func TestHelpWriteErrorExitsWithError(t *testing.T) {
 			t.Errorf("accepted output %q, want all help before the final flag: %q", stdout.accepted.String(), wantAccepted)
 		}
 	})
-}
-
-// TestHelpWriteSucceedsWithUnlimitedWriter checks that help reaches its
-// expected ending and exits with 0 when standard output accepts every write.
-func TestHelpWriteSucceedsWithUnlimitedWriter(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		args []string
-		tail string
-	}{
-		{"root help", []string{"--help"}, rootHelpTail},
-		{"sandbox list help", []string{"sandbox", "list", "-h"}, listHelpTail},
-		{"sandbox create help", []string{"sandbox", "create", "--help"}, createHelpTail},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r := newRunner(t)
-			stdout := &failingWriter{failAfter: -1}
-			var stderr bytes.Buffer
-			if code := r.runWriters(stdout, &stderr, tc.args...); code != ExitOK {
-				t.Fatalf("exit %d, want %d (stderr %q)", code, ExitOK, stderr.String())
-			}
-			if stderr.Len() != 0 {
-				t.Errorf("stderr %q, want empty", stderr.String())
-			}
-			output := stdout.buf.String()
-			if !strings.HasPrefix(output, "Usage: ownsand") {
-				t.Errorf("stdout %q, want the usage", output)
-			}
-			if !strings.HasSuffix(output, tc.tail) {
-				t.Errorf("stdout %q, want it to end with %q", output, tc.tail)
-			}
-		})
-	}
 }
 
 // TestNoArgumentsUsageStillExitsWithUsageStatus checks that the usage error

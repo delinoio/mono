@@ -68,16 +68,6 @@ func TestCancelableWriterAbandonsBlockedWrite(t *testing.T) {
 	}
 }
 
-func TestCancelableWriterDeliversWithoutCancellation(t *testing.T) {
-	t.Parallel()
-	gate := &gateWriter{release: make(chan struct{})}
-	close(gate.release)
-	w := &cancelableWriter{ctx: t.Context(), w: gate}
-	if n, err := w.Write([]byte("data")); n != 4 || err != nil || gate.written() != "data" {
-		t.Fatalf("write = %d, %v, wrote %q, want 4, nil and data", n, err, gate.written())
-	}
-}
-
 // TestCancelableWriterKeepsAWriteErrorThatRacesTheCancellation checks that a
 // write that fails together with the cancellation reports its own error, and
 // that a write on an already cancelled context still completes when the

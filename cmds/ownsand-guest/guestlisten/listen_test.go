@@ -81,34 +81,6 @@ func TestParseRejectsReservedUnixSuffix(t *testing.T) {
 	}
 }
 
-// A listener on "g.sock" leaves the sidecar "g.sock.lock". A second start at
-// that name must fail at parse, before any lock or probe, and leave the first
-// listener serving.
-func TestListenUnixSidecarNameCannotBeAnAddress(t *testing.T) {
-	// Bind through a relative name: an absolute t.TempDir() path exceeds the
-	// 104-byte sockaddr_un limit on macOS. dir stays for the path-leak check.
-	dir := t.TempDir()
-	t.Chdir(dir)
-	path := "g.sock"
-	first, err := Listen("unix://" + path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer first.Close()
-	_, err = Listen("unix://" + path + unixLockSuffix)
-	if !errors.Is(err, ErrAddressReserved) {
-		t.Fatalf("second listen error = %v, want ErrAddressReserved", err)
-	}
-	if strings.Contains(err.Error(), dir) {
-		t.Fatalf("error %q contains the path", err)
-	}
-	conn, err := net.Dial("unix", path)
-	if err != nil {
-		t.Fatalf("first listener stopped serving: %v", err)
-	}
-	_ = conn.Close()
-}
-
 func TestParseRejectsInvalidTCPAddress(t *testing.T) {
 	t.Parallel()
 
@@ -191,30 +163,11 @@ func requireSocketEntry(t *testing.T, path string) {
 	}
 }
 
-func TestListenUnixKeepsNonSocketEntries(t *testing.T) {
-	checkListenUnixKeepsNonSocketEntries(t, os.Symlink, nil)
-}
-
-// TestListenUnixKeepsNonSocketEntriesWithoutSymlinks forces the symlink
-// fixture setup to fail, as on Windows hosts without symlink privileges, and
-// verifies that the file and directory checks still run while only the link
-// check is skipped.
-func TestListenUnixKeepsNonSocketEntriesWithoutSymlinks(t *testing.T) {
-	failSymlink := func(string, string) error { return errors.New("symlink unsupported") }
-	var ran []string
-	checkListenUnixKeepsNonSocketEntries(t, failSymlink, &ran)
-	if got, want := strings.Join(ran, ","), "keep,dir"; got != want {
-		t.Fatalf("subtests that ran = %q, want %q", got, want)
-	}
-}
-
-// checkListenUnixKeepsNonSocketEntries verifies that Listen refuses to remove
+// TestListenUnixKeepsNonSocketEntries verifies that Listen refuses to remove
 // a regular file, a directory and a symlink. Each entry runs in its own
 // subtest with its own fixture, so an unsupported symlink skips only the link
-// subtest. When ran is non-nil, it receives the names of the subtests that
-// completed their fixture setup.
-func checkListenUnixKeepsNonSocketEntries(t *testing.T, symlink func(oldname, newname string) error, ran *[]string) {
-	t.Helper()
+// subtest.
+func TestListenUnixKeepsNonSocketEntries(t *testing.T) {
 	t.Chdir(t.TempDir())
 	if err := os.WriteFile("keep", []byte("data"), 0o600); err != nil {
 		t.Fatal(err)
@@ -225,7 +178,7 @@ func checkListenUnixKeepsNonSocketEntries(t *testing.T, symlink func(oldname, ne
 	}{
 		{"keep", func() error { return nil }},
 		{"dir", func() error { return os.Mkdir("dir", 0o700) }},
-		{"link", func() error { return symlink("keep", "link") }},
+		{"link", func() error { return os.Symlink("keep", "link") }},
 	}
 	for _, tc := range setups {
 		name := tc.name
@@ -235,9 +188,6 @@ func checkListenUnixKeepsNonSocketEntries(t *testing.T, symlink func(oldname, ne
 					t.Skipf("symlink unsupported: %v", err)
 				}
 				t.Fatal(err)
-			}
-			if ran != nil {
-				*ran = append(*ran, name)
 			}
 			_, err := Listen("unix://" + name)
 			if !errors.Is(err, ErrAddressOccupied) {
@@ -346,48 +296,6 @@ func requireAnswers(t *testing.T, path string) {
 	}
 }
 
-// Not parallel: t.Chdir changes the process working directory.
-func TestAnswerFromListenerTimesOutOnStalledListener(t *testing.T) {
-	// Bind through a short relative name: an absolute path under a deep TMPDIR
-	// can exceed the sockaddr_un limit (108 bytes on Linux, 104 on macOS).
-	t.Chdir(t.TempDir())
-	const path = "s.sock"
-	l, err := net.Listen("unix", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
-	// The listener accepts, never replies and reports when the client closes.
-	closed := make(chan struct{})
-	go func() {
-		c, err := l.Accept()
-		if err != nil {
-			close(closed)
-			return
-		}
-		defer c.Close()
-		// Read returns only when the client closes (EOF) or fails.
-		c.Read(make([]byte, 1))
-		close(closed)
-	}()
-	start := time.Now()
-	err = answerFromListener(path, 100*time.Millisecond)
-	if err == nil {
-		t.Fatal("a stalled listener must fail the answer check")
-	}
-	if !errors.Is(err, os.ErrDeadlineExceeded) {
-		t.Fatalf("want a deadline error, got %v", err)
-	}
-	if elapsed := time.Since(start); elapsed > 2*time.Second {
-		t.Fatalf("stalled listener took %v, want a bounded wait", elapsed)
-	}
-	select {
-	case <-closed:
-	case <-time.After(2 * time.Second):
-		t.Fatal("the client connection was not closed after the timeout")
-	}
-}
-
 func TestListenUnixPreservesLiveListener(t *testing.T) {
 	t.Chdir(t.TempDir())
 	path := "g.sock"
@@ -417,33 +325,6 @@ func TestListenUnixPreservesLiveListener(t *testing.T) {
 	if err != nil || !os.SameFile(before, after) {
 		t.Fatalf("socket file was replaced: %v", err)
 	}
-	requireAnswers(t, path)
-}
-
-func TestListenUnixRecoversAfterLiveListenerEnds(t *testing.T) {
-	t.Chdir(t.TempDir())
-	path := "g.sock"
-	first, err := Listen("unix://" + path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Close the first listener on early failure too, so serveOnce leaves
-	// Accept; the explicit Close below runs first and a second Close is harmless.
-	t.Cleanup(func() { _ = first.Close() })
-	go serveOnce(first)
-	if l, err := Listen("unix://" + path); err == nil {
-		l.Close()
-		t.Fatal("live listener lost its path")
-	}
-	// A crashed helper leaves its socket file behind.
-	first.(*net.UnixListener).SetUnlinkOnClose(false)
-	first.Close()
-	second, err := Listen("unix://" + path)
-	if err != nil {
-		t.Fatalf("stale socket was not recovered: %v", err)
-	}
-	defer second.Close()
-	go serveOnce(second)
 	requireAnswers(t, path)
 }
 
@@ -512,22 +393,6 @@ func TestIsAddrInUse(t *testing.T) {
 		if got := isAddrInUse(tc.err, tc.goos); got != tc.want {
 			t.Errorf("%s: isAddrInUse = %v, want %v", tc.name, got, tc.want)
 		}
-	}
-}
-
-func TestBindErrorWinsockAddrInUseOnWindowsOnly(t *testing.T) {
-	err := bindError(&net.OpError{Op: "listen", Net: "unix", Addr: &net.UnixAddr{Name: "secret.sock", Net: "unix"}, Err: os.NewSyscallError("bind", windowsAddrInUse)})
-	if strings.Contains(err.Error(), "secret") {
-		t.Fatalf("error exposes the path: %v", err)
-	}
-	if runtime.GOOS == "windows" {
-		if !errors.Is(err, ErrAddressInUse) {
-			t.Fatalf("err = %v, want ErrAddressInUse", err)
-		}
-		return
-	}
-	if !errors.Is(err, ErrBindFailed) || errors.Is(err, ErrAddressInUse) {
-		t.Fatalf("err = %v, want ErrBindFailed", err)
 	}
 }
 

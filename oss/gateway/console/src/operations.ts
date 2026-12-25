@@ -1,4 +1,34 @@
 // SPDX-License-Identifier: Apache-2.0
+import type { ReactNode } from "react";
+
+/** A hosted service that embeds the console and supplies its own sign-in. */
+export interface Host {
+  /** Origin of the management and inference APIs. */
+  origin: string;
+  /** The current access token, or undefined after the session ended. */
+  token: () => Promise<string | undefined>;
+  /**
+   * Every management action that this service offers in the console. It must
+   * contain `identity.list` and `usage.get`, which every session needs to load
+   * the directory and Overview.
+   */
+  actions: ReadonlySet<string>;
+  /** Settings of the signed-in account. */
+  accountUrl: string;
+  /** The Installations page. The value changes on each refresh. */
+  installations: (refreshed: unknown) => ReactNode;
+}
+
+// One document shows one console, so the host never changes after startup.
+// Without a host, the console belongs to the installation that serves it.
+let host: Host | undefined;
+export function setHost(next: Host | undefined) {
+  host = next;
+}
+export function getHost() {
+  return host;
+}
+
 export interface Session {
   ID: string;
   Token?: string;
@@ -546,7 +576,45 @@ const definitions = {
 export type Action = keyof typeof definitions;
 export const operations: Record<Action, Operation> = definitions;
 
+/** Reports whether the service behind this console offers an action. */
+export function supports(action: Action) {
+  return !host || host.actions.has(operations[action].action ?? action);
+}
+
+// Inputs that only a self-hosted installation accepts.
+const installationInputs: Partial<Record<Action, string[]>> = {
+  "provider.set": ["Local?", "RequiresKey?"],
+  "credential.set": ["Ref?"],
+  "key.issue": ["Owner?"],
+};
+
+/** The form of an action, without the inputs that the service rejects. */
+export function operationFor(action: Action): Operation {
+  const op = operations[action];
+  const hidden = host && installationInputs[action];
+  if (!hidden) return op;
+  const hosted = {
+    ...op,
+    fields: op.fields.filter(([key]) => !hidden.includes(key)),
+  };
+  switch (action) {
+    case "provider.set":
+      hosted.help =
+        "Choose a new name and an HTTPS address that this service approves. Every provider needs a provider key.";
+      hosted.build = (data) => ({
+        ...data,
+        RequiresKey: true,
+        CreateOnly: true,
+      });
+      break;
+    case "credential.set":
+      hosted.help = "Use the same name to rotate a key.";
+  }
+  return hosted;
+}
+
 export function canOperate(action: Action, permissions: string[]) {
+  if (!supports(action)) return false;
   const required = operations[action].permission || "manage";
   if (!permissions.includes(required)) return false;
   if (["backup.restore", "config.rollback"].includes(action))
@@ -566,6 +634,7 @@ export function confirmationAction(method: string, params: Values) {
 }
 
 export function canAccess(action: Action, directory: Directory) {
+  if (!supports(action)) return false;
   if (!directory.Users?.some((user) => user.ID === directory.Actor))
     return false;
   const has = (scopes: Scope[] | undefined, permission: string) =>
@@ -720,21 +789,32 @@ export async function execute<T = unknown>(
     "Connect-Protocol-Version": "1",
   };
   const selector = action === "login" ? "login" : session.ID;
-  if (session.Token) headers.Authorization = "Bearer " + session.Token;
+  if (host) {
+    const token = await host.token();
+    if (!token)
+      throw new ManagementError(
+        "unauthenticated",
+        "Your session ended. Sign in again.",
+      );
+    headers.Authorization = "Bearer " + token;
+  } else if (session.Token) headers.Authorization = "Bearer " + session.Token;
   else if (selector) headers["X-Delino-Gateway-Console"] = selector;
-  const response = await fetch("/delino.gateway.v1.ManagementService/Execute", {
-    method: "POST",
-    headers,
-    body: JSON.stringify({
-      action,
-      workspace: session.Workspace || "",
-      inputJson: JSON.stringify(input),
-    }),
-    cache: "no-store",
-    credentials: headers["X-Delino-Gateway-Console"] ? "same-origin" : "omit",
-    redirect: "error",
-    signal,
-  });
+  const response = await fetch(
+    (host?.origin ?? "") + "/delino.gateway.v1.ManagementService/Execute",
+    {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        action,
+        workspace: session.Workspace || "",
+        inputJson: JSON.stringify(input),
+      }),
+      cache: "no-store",
+      credentials: headers["X-Delino-Gateway-Console"] ? "same-origin" : "omit",
+      redirect: "error",
+      signal,
+    },
+  );
   const body: {
     code?: string;
     requestId?: string;
@@ -908,5 +988,48 @@ const navigation = {
     ],
   ],
 } satisfies Record<string, PageDefinition>;
-export type Page = keyof typeof navigation;
-export const pages: Record<Page, PageDefinition> = navigation;
+type SharedPage = keyof typeof navigation;
+export type Page = SharedPage | "Installations";
+export const pages: Record<SharedPage, PageDefinition> = navigation;
+
+// Only a host can manage other installations. The directory request keeps the
+// session and workspace list current. The host loads the page content.
+const installations: PageDefinition = [
+  "identity.list",
+  "Manage policy for self-hosted Gateways that connect through Hybrid.",
+  "M4 4h16v6H4zM4 14h16v6H4zM7 7h1M7 17h1",
+];
+
+// The actions behind the tabs and forms that a page always shows, in addition
+// to its own request. Other buttons check their action on their own.
+const pageNeeds: Record<SharedPage, Action[]> = {
+  Overview: [],
+  Providers: ["catalog.search"],
+  "Provider keys": [],
+  Models: ["model.compare", "model.retirements", "model.status"],
+  Aliases: ["simulate", "estimate"],
+  "Virtual keys": [],
+  Policies: ["policy.get"],
+  Usage: ["usage.get", "usage.list"],
+  Requests: ["request.get", "playground", "estimate", "shadow.compare"],
+  "Agent runs": ["run.get"],
+  Health: ["monitor.get", "budget.alerts", "audit.list"],
+  Access: [],
+  Configuration: [
+    "config.history",
+    "config.preview",
+    "config.import",
+    "backup.create",
+    "backup.restore",
+  ],
+};
+
+/** The definition of a page, or undefined if this console does not offer it. */
+export function pageDefinition(page: Page): PageDefinition | undefined {
+  if (page === "Installations") return host && installations;
+  const definition = pages[page];
+  return !host ||
+    (host.actions.has(definition[0]) && pageNeeds[page].every(supports))
+    ? definition
+    : undefined;
+}

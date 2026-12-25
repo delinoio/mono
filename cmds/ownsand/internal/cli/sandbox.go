@@ -66,7 +66,7 @@ func (a *app) sandboxCreate(ctx context.Context, name string, args []string) err
 	snapshot := fs.String("snapshot", "", "source snapshot ID")
 	template := fs.String("template", "", "source template ID")
 	idle := fs.String("idle-ttl", "", "idle TTL, for example 30m (required)")
-	maxTTL := fs.String("max-ttl", "", "maximum TTL, at most 7d (required)")
+	maxTTL := fs.String("max-ttl", "", "maximum TTL, at most 7d; without it the sandbox has no maximum lifetime")
 	vcpu := int32Var(fs, "vcpu", 0, "vCPU count (required)")
 	memory := fs.Int64("memory", 0, "memory in MiB (required)")
 	disk := fs.Int64("disk", 0, "disk in GiB (required)")
@@ -97,8 +97,15 @@ func (a *app) sandboxCreate(ctx context.Context, name string, args []string) err
 		}
 		p.BaseImage = img
 	}
-	if *idle == "" || *maxTTL == "" {
-		return usageErr("--idle-ttl and --max-ttl are required; there is no default TTL")
+	if *idle == "" {
+		return usageErr("--idle-ttl is required; there is no default idle TTL")
+	}
+	// Only an absent flag means no maximum lifetime. An empty value, for example
+	// from an unset shell variable, must not remove the limit.
+	maxSet := false
+	fs.Visit(func(f *flag.Flag) { maxSet = maxSet || f.Name == "max-ttl" })
+	if maxSet && *maxTTL == "" {
+		return usageErr("--max-ttl must not be empty; omit it for a sandbox without a maximum lifetime")
 	}
 	if *vcpu <= 0 || *memory <= 0 || *disk <= 0 {
 		return usageErr("--vcpu, --memory (MiB) and --disk (GiB) are required and must be greater than zero")
@@ -107,8 +114,14 @@ func (a *app) sandboxCreate(ctx context.Context, name string, args []string) err
 	if p.IdleTTL, err = parseDuration("idle-ttl", *idle); err != nil {
 		return err
 	}
-	if p.MaxTTL, err = parseDuration("max-ttl", *maxTTL); err != nil {
-		return err
+	if maxSet {
+		if p.MaxTTL, err = parseDuration("max-ttl", *maxTTL); err != nil {
+			return err
+		}
+		// The SDK reads a zero MaxTTL as no maximum lifetime.
+		if p.MaxTTL <= 0 {
+			return usageErr("--max-ttl must be greater than zero; omit it for a sandbox without a maximum lifetime")
+		}
 	}
 	p.Resources = ownsand.Resources{VCPUCount: *vcpu, MemoryMiB: *memory, DiskGiB: *disk}
 	if *hostOS != "" {
