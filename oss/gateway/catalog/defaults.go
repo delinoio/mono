@@ -48,6 +48,8 @@ type setup struct {
 	// modelsDev is the models.dev provider whose prices measure the use of this
 	// key. Leave it empty when models.dev has no such provider.
 	modelsDev string
+	// alternates are other documented bases of the same metered API.
+	alternates []string
 	// keyURL is the documented page where a person creates the key.
 	keyURL string
 	// service joins the presets that accept the same key. An empty value means
@@ -100,6 +102,7 @@ var setups = map[string]setup{
 		kind: Metered, baseURL: "https://api.deepseek.com/anthropic",
 		guide:       "https://api-docs.deepseek.com/guides/anthropic_api",
 		modelsDev:   "deepseek",
+		alternates:  []string{"https://api.deepseek.com"},
 		keyURL:      "https://platform.deepseek.com/api_keys",
 		requiresKey: true,
 		operations:  []string{messages},
@@ -251,6 +254,7 @@ var setups = map[string]setup{
 		kind: Metered, baseURL: "https://api.together.ai",
 		guide:       "https://docs.together.ai/docs/openai-api-compatibility",
 		modelsDev:   "togetherai",
+		alternates:  []string{"https://api.together.xyz"},
 		keyURL:      "https://api.together.ai/settings/projects/~current/api-keys",
 		requiresKey: true,
 		operations:  []string{chat},
@@ -287,6 +291,7 @@ var setups = map[string]setup{
 		kind: Metered, baseURL: "https://api.grok.com",
 		guide:       "https://docs.x.ai/docs/overview",
 		modelsDev:   "xai",
+		alternates:  []string{"https://api.x.ai"},
 		keyURL:      "https://console.x.ai/team/default/api-keys",
 		requiresKey: true,
 		operations:  []string{responses},

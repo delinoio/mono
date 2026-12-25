@@ -175,6 +175,8 @@ const (
 	ManagementAction_MANAGEMENT_ACTION_RUN_CONFIRM         ManagementAction = 78
 	ManagementAction_MANAGEMENT_ACTION_AUDIT_LIST          ManagementAction = 79
 	ManagementAction_MANAGEMENT_ACTION_ACTION_DESCRIBE     ManagementAction = 80
+	ManagementAction_MANAGEMENT_ACTION_MODEL_REVIEW        ManagementAction = 81
+	ManagementAction_MANAGEMENT_ACTION_MODEL_RESOLVE       ManagementAction = 82
 )
 
 // Enum value maps for ManagementAction.
@@ -261,6 +263,8 @@ var (
 		78: "MANAGEMENT_ACTION_RUN_CONFIRM",
 		79: "MANAGEMENT_ACTION_AUDIT_LIST",
 		80: "MANAGEMENT_ACTION_ACTION_DESCRIBE",
+		81: "MANAGEMENT_ACTION_MODEL_REVIEW",
+		82: "MANAGEMENT_ACTION_MODEL_RESOLVE",
 	}
 	ManagementAction_value = map[string]int32{
 		"MANAGEMENT_ACTION_UNSPECIFIED":         0,
@@ -344,6 +348,8 @@ var (
 		"MANAGEMENT_ACTION_RUN_CONFIRM":         78,
 		"MANAGEMENT_ACTION_AUDIT_LIST":          79,
 		"MANAGEMENT_ACTION_ACTION_DESCRIBE":     80,
+		"MANAGEMENT_ACTION_MODEL_REVIEW":        81,
+		"MANAGEMENT_ACTION_MODEL_RESOLVE":       82,
 	}
 )
 
@@ -694,7 +700,7 @@ const file_delino_gateway_v1_management_proto_rawDesc = "" +
 	"GRANT_VIEW\x10\x04\x12\r\n" +
 	"\tGRANT_USE\x10\x05\x12\x10\n" +
 	"\fGRANT_MANAGE\x10\x06\x12\x15\n" +
-	"\x11GRANT_MANAGE_KEYS\x10\a*\xff#\n" +
+	"\x11GRANT_MANAGE_KEYS\x10\a*\xf5$\n" +
 	"\x10ManagementAction\x12!\n" +
 	"\x1dMANAGEMENT_ACTION_UNSPECIFIED\x10\x00\x12*\n" +
 	"\x17MANAGEMENT_ACTION_LOGIN\x10\x01\x1a\r\xc2\xf3\x18\t\n" +
@@ -875,7 +881,11 @@ const file_delino_gateway_v1_management_proto_rawDesc = "" +
 	"\n" +
 	"audit.list\x10\x06\x12>\n" +
 	"!MANAGEMENT_ACTION_ACTION_DESCRIBE\x10P\x1a\x17\xc2\xf3\x18\x13\n" +
-	"\x0faction.describe\x10\x022e\n" +
+	"\x0faction.describe\x10\x02\x128\n" +
+	"\x1eMANAGEMENT_ACTION_MODEL_REVIEW\x10Q\x1a\x14\xc2\xf3\x18\x10\n" +
+	"\fmodel.review\x10\x04\x12:\n" +
+	"\x1fMANAGEMENT_ACTION_MODEL_RESOLVE\x10R\x1a\x15\xc2\xf3\x18\x11\n" +
+	"\rmodel.resolve\x10\x062e\n" +
 	"\x11ManagementService\x12P\n" +
 	"\aExecute\x12!.delino.gateway.v1.ExecuteRequest\x1a\".delino.gateway.v1.ExecuteResponse:c\n" +
 	"\vaction_spec\x12!.google.protobuf.EnumValueOptions\x18\xb8\x8e\x03 \x01(\v2\x1d.delino.gateway.v1.ActionSpecR\n" +

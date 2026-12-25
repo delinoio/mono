@@ -38,7 +38,15 @@ On SIGTERM or SIGINT, `serve` stops accepting connections and gives requests in 
 
 Price a request at one set of token rates. Select the highest price tier whose threshold the total input exceeds, including cache reads and writes, and apply it to all tokens of the request. Price a cache read or write without its own rate at the input rate. An estimate uses the same tier rule and the dearer of the input and cache-write rates. A route rate wins over a catalog rate, also in the tiers of the catalog. A tier whose rates are all replaced still ends the tier below it. Cache rates and tiers never combine with an input rate from a different, higher source.
 
-Resolve each catalog field by source. A manual value wins over a provider value until `model.set` clears it, and a sync never replaces it. Retain the replaced provider values so that a cleared field returns to them at once.
+Resolve each catalog field by source in the order `manual`, `provider`, `models.dev`. A manual value wins until `model.set` clears it, and a sync never replaces it. Retain the replaced provider values so that a cleared field returns to them at once. Record the source and refresh time of each field.
+
+Map a provider to models.dev only by the `ModelsDevID` of the preset that owns its base URL, never by its name. models.dev does not add a model to a provider that has its own successful index. Do not let a models.dev price of zero set `Free`. Treat it as a known rate of zero for a `subscription` preset. Leave a first price of zero unknown for a `metered` preset.
+
+A sync must not apply a price change that sets a nonzero rate to zero or changes a rate by more than a factor of 4 in either direction. Compare the effective rates, so that a cache read or write without its own rate has the input rate. Keep the current rates and one pending review for the model. `model.review` lists the reviews. `model.resolve` accepts or keeps one and must name the proposal that the person read. A kept proposal stays silent until it changes. A first price, the end of a zero price and a manual edit of any rate or tier need no review.
+
+Download the documented models.dev catalog at most once a day for each installation. Claim the attempt in the state row before the request, and retry with an increasing delay after a failure. Send a conditional request with a generic user agent and no installation data. Validate the size, media type, field types and decimals, convert prices without floating-point arithmetic and keep the last good data. Embed a reviewed snapshot in the executable for offline use. `MODELS_DEV_URL` selects an HTTPS mirror or `off`.
+
+Refresh a provider's own index daily and after a new credential, only if the provider allows `/v1/models`. Do not hold the state lock during the request. Never use a credential that is restricted to users or keys. Recheck the provider, the credential and the Hybrid policy lease after the secret lookup, before the request. Unlike a manual sync, a scheduled failure does not make the index stale.
 
 For `catalog.search`, match original listings and aliases against the canonical provider ID. A query equal to an alias name, such as `together-ai`, returns that canonical provider. Return providers with curated setup defaults first, then manual entries, ordered by ID within each group. Only suggest documented API roots, key requirements, connection requirements and explicit native operation paths. Every preset with setup defaults names its `Kind`, and every remote one the vendor's `KeyURL`. Add a `subscription` preset only when the vendor's documentation permits use outside its own list of tools, and link its rules in `References.Policy`. Presets that share a key have the same `Service`. Never infer an endpoint from a listing URL or grant locality, model capabilities, prices or access from a preset.
 
@@ -67,6 +75,8 @@ For a Hybrid publisher, validate the structure of the complete settings map befo
 ## Storage
 
 Use `delino_gateway_state` for installation state. Refuse initialization if the previous `openproxy_state` table is visible. The new installation ID, encryption contexts and authenticated backup header require a separate installation. Follow the [transition guide](../oss/gateway/OPERATIONS.md#moving-from-openproxy) before changing traffic.
+
+Store bulk data that replicas share, such as the models.dev catalog, in `delino_gateway_documents`, never in the state row. Each document has a kind, a schema version and a content version, and is encrypted and authenticated with the installation key. In workspace state, store models.dev facts only for models that a route uses or an operator edited. `model.list` adds the other models when it reads them. Both modes create the table at startup.
 
 Use UUID v7 internally. Commit budget, queue, revocation, request identity and settlement transitions under PostgreSQL transactions across replicas. Avoid remote I/O in transactions. Keep media at its originating provider. R2 migration does not apply because the proxy has no copy. Recheck workspace grants, account and expiry on each reference.
 
@@ -102,7 +112,7 @@ If `DATABASE_URL` or `MASTER_KEY` is missing or blank after this step, the works
 
 Both tasks use [Portless](repository-environment-contract.md#frontend-development-urls) for the API and console at `https://gateway.oss.localhost`. With `PORTLESS=0` or direct `dev:app`, the listener defaults to `127.0.0.1:13800`. The standalone executable keeps its installation default. Turbo builds the [console bundle](apps-delino-gateway-contract.md#build-and-test) before launching the Gateway. If you call `dev:app` directly, run `pnpm --filter @apps/delino-gateway build` first.
 
-Run `pnpm build`, `pnpm lint`, `pnpm typecheck` and `pnpm test` for the workspace. Run `go generate ./oss/gateway/catalog` to refresh the inventory at candidate time and review changes against the source catalogs. Use pinned OpenAI, Anthropic and Gemini clients against two local replicas for native request and response checks. Follow the [SDK rehearsal](../oss/gateway/acceptance/README.md) and [packaging checks](../oss/gateway/packaging/README.md) on a clean revision.
+Run `pnpm build`, `pnpm lint`, `pnpm typecheck` and `pnpm test` for the workspace. Run `go generate ./oss/gateway/catalog` to refresh the inventory and the models.dev snapshot at candidate time and review changes against the source catalogs. Tests must use a local server instead of models.dev. Use pinned OpenAI, Anthropic and Gemini clients against two local replicas for native request and response checks. Follow the [SDK rehearsal](../oss/gateway/acceptance/README.md) and [packaging checks](../oss/gateway/packaging/README.md) on a clean revision.
 
 ## Operator diagnostics
 

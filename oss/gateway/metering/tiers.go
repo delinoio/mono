@@ -48,8 +48,8 @@ func CheckTiers(cause error, tiers []PriceTier, rate func(path, value string) er
 	return nil
 }
 
-// at returns the rates of a request with the given total input tokens.
-func (p Price) at(input int64) Price {
+// At returns the rates of a request with the given total input tokens.
+func (p Price) At(input int64) Price {
 	var tier PriceTier
 	for _, t := range p.Tiers {
 		if input > t.AboveInput && t.AboveInput > tier.AboveInput {
@@ -74,7 +74,7 @@ func (p Price) at(input int64) Price {
 // writesCostMore reports whether a cache write exceeds the input rate for a
 // request of this size. An unknown rate is not comparable.
 func (p Price) writesCostMore(input int64) bool {
-	p = p.at(input)
+	p = p.At(input)
 	write, known := amount(p.CacheWriteUSD)
 	ordinary, ok := amount(p.InputUSD)
 	return known && ok && write.Cmp(ordinary) > 0

@@ -3,6 +3,7 @@
 package catalog
 
 import (
+	"cmp"
 	"fmt"
 	"testing"
 	"time"
@@ -19,7 +20,7 @@ func rateLayer(r Rates) Layer {
 }
 
 func resolved(layers map[Source]Layer) Model {
-	return Model{Update: Update{ID: "m"}}.resolve(layers, pricedAt)
+	return Model{Update: Update{ID: "m"}}.resolve(layers)
 }
 
 func (r Rates) route() metering.Price {
@@ -63,7 +64,7 @@ func TestHigherCacheRatesApplyInTiers(t *testing.T) {
 	// Clearing the manual rate restores the tier of the provider.
 	lower := rateLayer(Rates{InputUSD: micro, Tiers: []metering.PriceTier{{AboveInput: 10, CachedUSD: "0.000002"}}})
 	m := resolved(map[Source]Layer{Manual: rateLayer(Rates{CachedUSD: "0"}), Provider: lower})
-	m = m.resolve(map[Source]Layer{Provider: m.layer(Provider)}, pricedAt)
+	m = m.resolve(map[Source]Layer{Provider: m.layer(Provider)})
 	if m.Tiers[0].CachedUSD != "0.000002" || m.CachedUSD != "" || m.Hidden != nil {
 		t.Fatalf("%+v", m)
 	}
@@ -171,6 +172,106 @@ func TestRateCombinations(t *testing.T) {
 				in, _ := metering.Cost(metering.Usage{Input: size}, metering.Price{InputUSD: want.InputUSD})
 				out, _ := metering.Cost(metering.Usage{Output: 1}, metering.Price{OutputUSD: want.OutputUSD})
 				combinedCost(t, fmt.Sprintf("output above=%04b tier=%04b size=%d", above, inTier, size), top, lower, metering.Usage{Input: size, Output: 1}, in+out)
+			}
+		}
+	}
+}
+
+// Four sources can price a request. Give each of them every combination of an
+// input rate with an output or cache-read rate, and give one of them a tier with
+// the same rates. The expected price follows only from the documented rules.
+func TestFourSourcePrecedence(t *testing.T) {
+	const sources = 4 // route, manual, provider, models.dev
+	type side struct{ input, output, cached bool }
+	rate := func(source, kind int, tier bool) string {
+		n := 1000 + source*10 + kind
+		if tier {
+			n += 500
+		}
+		return fmt.Sprintf("0.00%04d", n)
+	}
+	size := map[bool]int64{false: 10, true: 11}
+	// The output side does not depend on the cache rates. Vary one of them.
+	for bits := range 2 << (2 * sources) {
+		var has [sources]side
+		for i := range has {
+			b := bits >> (2 * i)
+			has[i] = side{b&1 != 0, b&2 != 0, false}
+			if bits>>(2*sources) != 0 {
+				has[i].output, has[i].cached = false, has[i].output
+			}
+		}
+		first := func(limit int, set func(side) bool) int {
+			for i := range min(limit, sources) {
+				if set(has[i]) {
+					return i
+				}
+			}
+			return -1
+		}
+		input, output, cached := func(s side) bool { return s.input }, func(s side) bool { return s.output }, func(s side) bool { return s.cached }
+		for tiered := range has {
+			if has[tiered] == (side{}) {
+				continue
+			}
+			rates := func(i int) Rates {
+				var r Rates
+				tier := metering.PriceTier{AboveInput: 10}
+				if has[i].input {
+					r.InputUSD, tier.InputUSD = rate(i, 0, false), rate(i, 0, true)
+				}
+				if has[i].output {
+					r.OutputUSD, tier.OutputUSD = rate(i, 1, false), rate(i, 1, true)
+				}
+				if has[i].cached {
+					r.CachedUSD, tier.CachedUSD = rate(i, 2, false), rate(i, 2, true)
+				}
+				if i == tiered {
+					r.Tiers = []metering.PriceTier{tier}
+				}
+				return r
+			}
+			p := resolved(map[Source]Layer{Manual: rateLayer(rates(1)), Provider: rateLayer(rates(2)), ModelsDev: rateLayer(rates(3))}).Rates().Fill(rates(0).route())
+			if p.Validate() != nil {
+				t.Fatalf("%v tier=%d: %+v", has, tiered, p)
+			}
+			for _, large := range []bool{false, true} {
+				var want Rates
+				owner := first(sources, input)
+				if owner >= 0 {
+					want.InputUSD = rate(owner, 0, false)
+				}
+				// Cache rates below the owner of the input rate do not apply.
+				limit := sources
+				if owner >= 0 {
+					limit = owner + 1
+				}
+				want.CachedUSD = want.InputUSD
+				if i := first(limit, cached); i >= 0 {
+					want.CachedUSD = rate(i, 2, false)
+				}
+				if i := first(sources, output); i >= 0 {
+					want.OutputUSD = rate(i, 1, false)
+				}
+				if large && first(tiered, input) < 0 {
+					if has[tiered].input {
+						want.InputUSD = rate(tiered, 0, true)
+					}
+					if first(tiered, cached) < 0 {
+						if has[tiered].cached {
+							want.CachedUSD = rate(tiered, 2, true)
+						} else if has[tiered].input {
+							want.CachedUSD = rate(tiered, 0, true)
+						}
+					}
+				}
+				if large && has[tiered].output && first(tiered, output) < 0 {
+					want.OutputUSD = rate(tiered, 1, true)
+				}
+				got := p.At(size[large])
+				if g := (Rates{InputUSD: got.InputUSD, OutputUSD: got.OutputUSD, CachedUSD: cmp.Or(got.CachedUSD, got.InputUSD)}); !g.equal(want) {
+					t.Fatalf("%+v tier=%d large=%t: %+v, want %+v", has, tiered, large, g, want)
+				}
 			}
 		}
 	}

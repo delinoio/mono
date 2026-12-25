@@ -56,6 +56,9 @@ func Open[T any](ctx context.Context, url, name string, key []byte) (*DB[T], err
 		if _, err := tx.Exec(ctx, "CREATE TABLE IF NOT EXISTS delino_gateway_state (installation text PRIMARY KEY, schema_version integer NOT NULL, payload bytea NOT NULL)"); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(ctx, documentTable); err != nil {
+			return err
+		}
 		_, err := tx.Exec(ctx, "INSERT INTO delino_gateway_state VALUES ($1,1,$2) ON CONFLICT DO NOTHING", name, d.encode([]byte("{}")))
 		return err
 	})

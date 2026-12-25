@@ -114,10 +114,12 @@ func (g *gateway) syncModels(ctx context.Context, actor, ws, name, key string) (
 		if inv := s.Catalog.Workspaces[ws][name]; inv != nil && inv.Status.LastAttempt.After(refreshed) {
 			return catalog.ErrUnavailable
 		}
+		g.attachCatalog(s)
 		syncErr = s.Catalog.Sync(ws, name, updates, time.Now())
 		if inv := s.Catalog.Workspaces[ws][name]; inv != nil {
 			status = inv.Status
 		}
+		g.adoptModels(s, ws)
 		s.Privacy.Invalidate(ws)
 		return nil
 	})

@@ -607,6 +607,7 @@ func (g *gateway) configure(s *state, actor, ws, action string, raw json.RawMess
 	sp.Config = cfg
 	sp.Epoch++
 	s.Privacy.Invalidate(ws)
+	g.adoptModels(s, ws)
 	if action == "provider.set" {
 		delete(sp.Cursors, result.(provider).Name)
 	}

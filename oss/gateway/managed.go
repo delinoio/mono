@@ -39,6 +39,11 @@ func OpenManaged(ctx context.Context, databaseURL string, key []byte, approved f
 	return &Managed{g}, nil
 }
 
+// UseModelsDev selects the source of the daily models.dev download from the
+// value of MODELS_DEV_URL. Without this call, only the embedded snapshot and
+// the data that another replica stored are in use.
+func (m *Managed) UseModelsDev(value string) error { return m.g.configureModelsDev(value) }
+
 func (m *Managed) Close()                                       { m.g.db.Close() }
 func (m *Managed) Ping(ctx context.Context) error               { return m.g.db.Ping(ctx) }
 func (m *Managed) RunWorkers(ctx context.Context)               { m.g.workers(ctx) }
@@ -138,7 +143,7 @@ func managedAction(action string) bool {
 		// provider in it, including the document that a rollback restores.
 		"config.preview", "config.apply", "config.history", "config.rollback", "config.import",
 		"key.issue", "key.list", "key.rotate", "key.revoke", "key.derive", "key.update",
-		"catalog.search", "model.list", "model.status", "model.set", "model.sync", "model.compare", "model.retirements",
+		"catalog.search", "model.list", "model.status", "model.set", "model.sync", "model.compare", "model.retirements", "model.review", "model.resolve",
 		"usage.get", "usage.list", "usage.reconcile", "request.list", "request.get", "audit.list", "budget.alerts",
 		"monitor.get", "monitor.configure", "status.get",
 		"estimate", "simulate", "playground", "shadow.compare":

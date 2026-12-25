@@ -149,7 +149,8 @@ func parseModels(raw []byte) ([]Update, error) {
 		u := Update{ID: row.ID, Context: row.Context}
 		row.Pricing.apply(&u)
 		if row.Parameters != nil {
-			u.Features = []string{}
+			// OpenRouter documents streaming for every model.
+			u.Features = []string{"streaming"}
 			for _, name := range []string{"tools", "structured_outputs", "reasoning"} {
 				if slices.Contains(row.Parameters, name) {
 					u.Features = append(u.Features, name)

@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 	"time"
 
 	"github.com/google/uuid"
@@ -31,13 +32,18 @@ import (
 
 type gateway struct {
 	// drain ends when the server starts to shut down. It is nil outside serve.
-	drain                                          context.Context
-	billing                                        []billingSource
-	db                                             *store.DB[state]
-	key                                            []byte
-	oidc                                           *identity.Verifier
-	cloud                                          *hybrid.Client
-	stopAttempts                                   int
+	drain        context.Context
+	billing      []billingSource
+	db           *store.DB[state]
+	key          []byte
+	oidc         *identity.Verifier
+	cloud        *hybrid.Client
+	stopAttempts int
+	reference    referenceData
+	// modelsDev is the source of the daily download. It is empty when the
+	// download is off. client is nil outside tests.
+	modelsDev                                      string
+	client                                         *http.Client
 	requestTTL, auditTTL, usageTTL, idempotencyTTL time.Duration
 
 	// approved is the provider approval policy of a managed installation. It is

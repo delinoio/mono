@@ -207,6 +207,19 @@ const definitions = {
     ["Days", "Days ahead (0–3650)", "number", "30"],
     ["Provider?", "Provider name"],
   ]),
+  "model.review": read("Price changes to review", [
+    ["Provider?", "Provider name"],
+    ["All?", "Include kept prices", "check"],
+  ]),
+  "model.resolve": {
+    title: "Decide a price change",
+    fields: [
+      provider,
+      ["ID", "Upstream model ID"],
+      ["Proposal", "Proposal ID"],
+      ["Decision", "Decision", ["accept", "keep"]],
+    ],
+  },
   "model.set": {
     title: "Update model",
     fields: [
@@ -923,6 +936,8 @@ const navigation = {
       "model.set",
       "model.compare",
       "model.retirements",
+      "model.review",
+      "model.resolve",
     ],
     ["Provider", "ID", "Context", "InputUSD", "OutputUSD", "Stale"],
   ],

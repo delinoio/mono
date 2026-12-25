@@ -92,7 +92,7 @@ func failureCode(err error) (code connect.Code, name string, retry bool) {
 		code, name = connect.CodeUnauthenticated, "authentication_required"
 	case errors.Is(err, errDenied), errors.Is(err, identity.ErrDenied), errors.Is(err, keys.ErrDenied):
 		code, name = connect.CodePermissionDenied, "permission_denied"
-	case errors.Is(err, errProviderExists), errors.Is(err, identity.ErrConflict), errors.Is(err, keys.ErrConflict), errors.Is(err, metering.ErrConflict):
+	case errors.Is(err, errProviderExists), errors.Is(err, identity.ErrConflict), errors.Is(err, keys.ErrConflict), errors.Is(err, metering.ErrConflict), errors.Is(err, catalog.ErrReviewChanged):
 		code, name = connect.CodeAlreadyExists, "conflict"
 	case errors.Is(err, config.ErrConfirmation):
 		code, name = connect.CodeFailedPrecondition, "preview_required"
@@ -427,12 +427,13 @@ func (g *gateway) dispatchManagement(s *state, actor, ws, action string, raw jso
 		return s.Resources.CancelVideo(resources.Grant{Workspace: ws, Key: in.Key}, in.ID, now)
 	case "monitor.get", "status.get", "monitor.configure", "monitor.replay":
 		return s.Monitor.Execute(ws, action, raw, now)
-	case "catalog.search", "model.list", "model.status", "model.set", "model.compare", "model.retirements":
+	case "catalog.search", "model.list", "model.status", "model.set", "model.compare", "model.retirements", "model.review", "model.resolve":
+		g.attachCatalog(s)
 		result, err := s.Catalog.Execute(ws, action, raw, now)
 		if err == nil && action == "model.retirements" {
 			return s.retirementImpact(ws, result.([]catalog.Model), now)
 		}
-		if err == nil && action == "model.set" {
+		if err == nil && (action == "model.set" || action == "model.resolve") {
 			s.Privacy.Invalidate(ws)
 		}
 		return result, err

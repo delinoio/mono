@@ -39,6 +39,7 @@ type config struct {
 	key                    []byte
 	providers              map[string]bool
 	corsOrigins            []string
+	modelsDev              string
 }
 
 func validOrigin(value string) bool {
@@ -77,7 +78,7 @@ func (c config) approves(baseURL string) bool {
 }
 
 func load(get func(string) string, dev bool) (config, error) {
-	c := config{addr: get("ADDR"), database: get("DATABASE_URL"), issuer: get("LOGTO_ISSUER"), providers: map[string]bool{}}
+	c := config{addr: get("ADDR"), database: get("DATABASE_URL"), issuer: get("LOGTO_ISSUER"), modelsDev: get("MODELS_DEV_URL"), providers: map[string]bool{}}
 	if dev {
 		c.addr = "127.0.0.1:18800"
 	}
@@ -168,6 +169,9 @@ func run(ctx context.Context, c config) error {
 		return errors.New("database")
 	}
 	defer engine.Close()
+	if err := engine.UseModelsDev(c.modelsDev); err != nil {
+		return errors.New("MODELS_DEV_URL")
+	}
 	control, err := openControl(ctx, c.database, c.key)
 	if err != nil {
 		return errors.New("hybrid database")
