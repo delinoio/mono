@@ -271,6 +271,29 @@ pub async fn project(
     session.get(url).await?.json()
 }
 
+/// Reads all projects of an organization. A missing organization is
+/// `resource-changed`, because it can have another slug now.
+pub async fn all_projects(
+    session: &Session,
+    organization: &str,
+) -> Result<Vec<Project>, CommandError> {
+    let url = url(session, &["organizations", organization, "projects"])?;
+    all_pages(session, &url).await.map_err(renamed)
+}
+
+/// Rejects with `resource-changed` when the organization has another slug now.
+pub async fn check_organization(session: &Session, organization: &str) -> Result<(), CommandError> {
+    let url = url(session, &["organizations", organization])?;
+    session.get(url).await.map(drop).map_err(renamed)
+}
+
+fn renamed(error: CommandError) -> CommandError {
+    match error.code {
+        ErrorCode::ResourceNotFound => ErrorCode::ResourceChanged.into(),
+        _ => error,
+    }
+}
+
 /// Reads a list completely.
 pub async fn all_pages<T: DeserializeOwned>(
     session: &Session,

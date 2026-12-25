@@ -111,7 +111,8 @@ pub enum RegisteredResource {
     },
     ProjectAlert {
         organization: String,
-        project: String,
+        /// The ID, because the user can change the slug.
+        project_id: String,
         alert_id: u64,
     },
     ContactPoint {
@@ -231,13 +232,19 @@ pub async fn remove(
                 "hooks",
                 hook_id,
             ];
-            delete(&session, session.endpoint.directory(&path)?).await
+            let result = delete(&session, session.endpoint.directory(&path)?).await;
+            if is_missing(&result) {
+                // Sentry also answers this way for an organization with another
+                // slug, whose hook still exists.
+                issues::check_organization(&session, organization).await?;
+            }
+            result
         }
         RegisteredResource::ProjectAlert {
             organization,
-            project,
+            project_id,
             alert_id,
-        } => remove_project_alert(&session, organization, project, *alert_id, &url).await,
+        } => remove_project_alert(&session, organization, project_id, *alert_id, &url).await,
         RegisteredResource::ContactPoint {
             namespace,
             name,
@@ -294,10 +301,11 @@ async fn delete(session: &Session, url: url::Url) -> Result<(), CommandError> {
 
 /// Something that does not exist any more needs no cleanup.
 fn ignore_missing(result: Result<(), CommandError>) -> Result<(), CommandError> {
-    match result {
-        Err(error) if error.code == ErrorCode::ResourceNotFound => Ok(()),
-        result => result,
-    }
+    if is_missing(&result) { Ok(()) } else { result }
+}
+
+fn is_missing(result: &Result<(), CommandError>) -> bool {
+    matches!(result, Err(error) if error.code == ErrorCode::ResourceNotFound)
 }
 
 fn confirm(actual: &str, confirmed: &str) -> Result<(), CommandError> {
@@ -398,7 +406,7 @@ async fn create_project_alert(
         .json()?;
     Ok(RegisteredResource::ProjectAlert {
         organization,
-        project,
+        project_id: current.id,
         alert_id: created.id,
     })
 }
@@ -407,11 +415,24 @@ async fn create_project_alert(
 async fn remove_project_alert(
     session: &Session,
     organization: &str,
-    project: &str,
+    project_id: &str,
     alert_id: u64,
     url: &Secret,
 ) -> Result<(), CommandError> {
-    let path = ["api", "0", "projects", organization, project, "alerts"];
+    // GlitchTip takes only the slug, and returns an empty list of alerts for
+    // the old slug of a renamed project.
+    let projects = issues::all_projects(session, organization).await?;
+    let Some(project) = projects.iter().find(|project| project.id == project_id) else {
+        return Ok(());
+    };
+    let path = [
+        "api",
+        "0",
+        "projects",
+        organization,
+        &project.slug,
+        "alerts",
+    ];
     let alerts: Vec<ProjectAlert> =
         issues::all_pages(session, &session.endpoint.directory(&path)?).await?;
     let Some(alert) = alerts.into_iter().find(|alert| alert.id == alert_id) else {
@@ -885,6 +906,9 @@ mod tests {
             respond(201, &[], r#"{ "id": "h1", "secret": "x" }"#),
             respond(204, &[], ""),
             respond(404, &[], ""),
+            ok(json!({ "slug": "acme" })),
+            respond(404, &[], ""),
+            respond(404, &[], ""),
             respond(403, &[], r#"{ "detail": "no permission" }"#),
         ]);
 
@@ -892,6 +916,11 @@ mod tests {
         unregister(ServiceId::Sentry, &fixture, &hook).unwrap();
         // The user already deleted it.
         unregister(ServiceId::Sentry, &fixture, &hook).unwrap();
+        // The organization has another slug, so the hook can still exist.
+        assert_eq!(
+            unregister(ServiceId::Sentry, &fixture, &hook),
+            Err(ErrorCode::ResourceChanged.into())
+        );
         assert_eq!(
             unregister(ServiceId::Sentry, &fixture, &hook),
             Err(ErrorCode::PermissionDenied.into())
@@ -933,33 +962,50 @@ mod tests {
         let alert = |recipients: Value| json!({ "id": 5, "alertRecipients": recipients });
         let own = json!({ "recipientType": "webhook", "url": URL });
         let next = r#"Link: <https://x/>; rel="next"; results="true"; cursor="1:0:0""#;
+        let projects = |slug: &str| ok(json!([{ "id": "7", "slug": slug, "name": "Web" }]));
         let fixture = Fixture::new(vec![
             project(),
             respond(201, &[], &alert(json!([own])).to_string()),
+            projects("web"),
             ok(json!([alert(
                 json!([own, { "recipientType": "email", "url": "" }])
             )])),
+            projects("renamed"),
             respond(200, &[next], r#"[{ "id": 4 }]"#),
             ok(json!([alert(json!([own]))])),
             respond(204, &[], ""),
+            projects("renamed"),
             ok(json!([])),
+            // The user deleted the project, and then renamed the organization.
+            ok(json!([])),
+            respond(404, &[], ""),
         ]);
 
         let created = register(ServiceId::Glitchtip, &fixture, project_target(), "Web").unwrap();
         is_in_use(unregister(ServiceId::Glitchtip, &fixture, &created));
-        unregister(ServiceId::Glitchtip, &fixture, &created).unwrap();
-        unregister(ServiceId::Glitchtip, &fixture, &created).unwrap();
+        for _ in 0..3 {
+            unregister(ServiceId::Glitchtip, &fixture, &created).unwrap();
+        }
+        assert_eq!(
+            unregister(ServiceId::Glitchtip, &fixture, &created),
+            Err(ErrorCode::ResourceChanged.into())
+        );
 
         assert_eq!(body(&fixture, 1)["alertRecipients"], json!([own]));
         assert_eq!(body(&fixture, 1)["quantity"], 1);
         assert_eq!(
             fixture.lines()[2..],
             [
+                "GET /api/0/organizations/acme/projects/",
                 "GET /api/0/projects/acme/web/alerts/",
-                "GET /api/0/projects/acme/web/alerts/",
-                "GET /api/0/projects/acme/web/alerts/?cursor=1%3A0%3A0",
-                "DELETE /api/0/projects/acme/web/alerts/5/",
-                "GET /api/0/projects/acme/web/alerts/",
+                "GET /api/0/organizations/acme/projects/",
+                "GET /api/0/projects/acme/renamed/alerts/",
+                "GET /api/0/projects/acme/renamed/alerts/?cursor=1%3A0%3A0",
+                "DELETE /api/0/projects/acme/renamed/alerts/5/",
+                "GET /api/0/organizations/acme/projects/",
+                "GET /api/0/projects/acme/renamed/alerts/",
+                "GET /api/0/organizations/acme/projects/",
+                "GET /api/0/organizations/acme/projects/",
             ]
         );
     }
