@@ -252,6 +252,14 @@ func (a *app) mcpClientFactory() func(context.Context) (*sandrun.Client, error) 
 		if err != nil {
 			return nil, err
 		}
+		// A credential file that holds an empty JSON object decodes without
+		// error to a record with no values. It carries no session, so it
+		// counts as no stored credential, like a missing file.
+		if *creds == (credstore.Credentials{}) {
+			a.logger.Debug("sandrun mcp ignores a stored credential record that has no values")
+			client = nil
+			return nil, errNoCredential
+		}
 		if client != nil && creds.SessionID == sessionID {
 			return client, nil
 		}
