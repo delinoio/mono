@@ -1,5 +1,44 @@
 # @servers/accounts-api
 
+## 0.2.1
+
+### Patch Changes
+
+- 4c3fb25: Add `Vary: Origin` to the server-wide `OPTIONS *` response.
+- fb1857f: Isolate the Paddle test fake's stored transactions from the seed value and from returned snapshots, including items, payments, billing period and billed time.
+- 6f69e5e: Skip the billing worker, metrics and the public server when a shutdown signal arrives between the last startup check and the start of the background tasks. The server now exits without a drain.
+- f3e96ac: Count the lifetime of the Logto Management API token from the start of the token request, so a delayed token response cannot extend its reuse beyond the one-minute refresh margin.
+- b6a7e87: Replace email-shaped text in billing account and organization link names with `[redacted-email]` in billing audit event details. The stored display names do not change.
+- a941f53: Return the context error of a canceled directory lookup when the shared Logto token refresh fails at the same time.
+- 7b16e4e: Refuse a redirect of the Logto Management token and profile requests to another scheme, host name or port than the configured endpoint, so the client secret and the access token never leave the configured origin. The refusal fails with the fixed status error and logs `logto_management_redirect_refused` without the redirect target.
+- 596fda7: Log the actual Connect code of an early JSON error even when the bounded capture ends inside a later member.
+- 9fbeb27: Keep the order of billing settings changes when the server clock moves backward. `UpdateAutoTopUpSettings` and `UpdateAlertSettings` no longer store a settings or audit time earlier than that of a previous settings change on the same billing account.
+- e39fcb1: Use the clock sample that the handler takes after the billing account lock for the local writes of `StartSubscription`, `CancelSubscription` and `ResumeSubscription`, so the checkout, subscription rows and audit event of one mutation share one time. Provider timestamps and no-op paths are unchanged.
+- be60f39: The billing worker now stops a slow list of saved subscription cancellations when the time budget of that task ends, so later billing tasks can start.
+- 000aa68: Group HTTP server error reports from scoped IPv6 clients (for example `[fe80::1%eth0]:51234`) into one issue by replacing the address and port with `<addr>` in the grouping key.
+- 52dcebe: Leave the `user_id` of the Accounts API `rpc` log record empty for a machine-to-machine caller, so an application ID is not logged as a user ID.
+- 0106365: Keep every log attribute in error reports, with the value that the log shows. Attributes whose names contain a dot no longer overwrite grouped attributes (the report key now writes such a dot as `\.` and a backslash as `\\`), durations, times, lists and objects keep their JSON form, and a value such as NaN no longer removes all attributes from the report.
+- f00c0d2: Give a new link to an unpaid billing account the full three-day grace period when the clock of the instance that creates it is behind the recorded billing decision. Before this change, the link could start suspended.
+- 651d31c: Keep a chargeback reversal that the previous release stores while the upgrade moves pending reversals (migration 00018). Startup migrations now run at the Repeatable Read isolation level.
+- e26b86f: Keep server telemetry shutdown bounded when standard output stops taking data. A failed shutdown now waits for its `telemetry_shutdown_failed` record only until the shutdown deadline, plus at most 100 milliseconds, instead of waiting for as long as the write is blocked.
+- b8d7bc5: Write the `rpc` log record of an Accounts API call whose handler panics, with the code `internal`.
+- 0671e6a: Log the `internal` code in the one `rpc` record of a unary call whose response connect-go fails to serialize, instead of `ok`.
+- 931b077: Log the actual status code in the `rpc` record of a native gRPC request that connect-go rejects before the interceptors run, such as an oversized or undecodable message. The mount logger now reads the status from the trailer representation of the response, so the record no longer shows `unknown`. The response to the client is unchanged.
+- 3960e20: Log `billing_paddle_cancel_unconfirmed` when Paddle answers an immediate subscription cancellation with a success status but no decodable subscription, instead of `billing_paddle_call_failed`.
+- 390d7d3: Starting a new subscription checkout now immediately applies billing status changes that are due for the linked organizations, such as a suspension.
+- 13f2071: Record an error report delivery that ends with any non-2xx response, and give a
+  delivery that gets no response the `transport` error class.
+- c3ca470: Stop at startup when `OTEL_RESOURCE_ATTRIBUTES` has an empty attribute key or a value that is not valid UTF-8 after percent decoding. Before, the server started and silently lost the entry or the resource metadata series.
+- 05610d7: Reject a configured browser origin that has an IPv6 address without brackets (for example `https://2001:db8::1:8443`), even with `GODEBUG=urlstrictcolons=0`, instead of reading the last group as a port. Write the address in brackets.
+- 52aadc0: Report the number of pending adjustments that a billing reconciliation actually cleared.
+- e2f5f65: Return an empty usage summary for a UTC month that is later than the current month of the API clock. Before this change, the summary could show usage that was stored for that month, for example after a clock correction.
+- 24a69db: Return no deadline error when server telemetry shuts down again after the error
+  reports were sent. A repeated or overlapping shutdown with time left no longer
+  writes a `telemetry_shutdown_failed` record with the `deadline_exceeded` class
+  for them.
+- 665942a: Stop error reports when server telemetry shuts down. A shutdown that reaches its deadline or is canceled now cancels the report request in flight and sends no other report, and loggers that the server created earlier no longer submit reports after the shutdown starts.
+- 7be5e64: Stop continuous profiling once when server telemetry shuts down more than one time. A repeated shutdown no longer waits for its whole deadline on the stopped profiler or leaves a goroutine behind, and overlapping shutdown calls no longer crash the server.
+
 ## 0.2.0
 
 ### Minor Changes

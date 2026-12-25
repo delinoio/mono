@@ -1,5 +1,12 @@
 # @delino/sandrun-protos
 
+## 0.0.3
+
+### Patch Changes
+
+- c1896b7: Document that the `WatchQueue` keepalive interval is an idle interval that request, runner and `snapshot_complete` events restart.
+- 27e1756: State in the runner profile field comments that `idle_ttl`, `max_ttl` and `max_queue_wait` must be whole milliseconds.
+
 ## 0.0.2
 
 ### Patch Changes

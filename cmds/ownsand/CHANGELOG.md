@@ -1,5 +1,41 @@
 # ownsand-cli
 
+## 0.1.2
+
+### Patch Changes
+
+- 76d2522: Exit with status `2` and the usage hint when `--api-url` or `OWNSAND_API_URL` is not a valid API origin. Before, the CLI exited with status `1`.
+- 6fb2ed0: Continue a `file read` on the relay when the data channel fails after an earlier agent capacity rejection and a later served attempt that stayed quiet. The Go SDK `ReadFile` and `ReadFileFrom` no longer fail with the stale `resource_exhausted` error of that rejection.
+- dc9410a: Copy `sandbox exec` output before a write that can be abandoned after an interrupt, so that the unfinished write never reads a buffer that the caller reuses.
+- d000c64: Count the circled M with the emoji presentation selector (`U+24C2 U+FE0F`) as two cells in text tables, so the next column aligns. The plain circled M keeps one cell.
+- 6e5358f: The `sandbox create` help now says that Windows sources (image, and Windows-backed snapshots and templates) require an explicit `--network none`.
+- 0d3f11f: Fail `file read` with `short write` when standard output accepts fewer bytes than given without an error. The Go SDK `ReadFile` now returns `io.ErrShortWrite` in that case and counts only the bytes that the writer accepted.
+- d40dde9: Fail with exit status 1 and a `short write` diagnostic when standard output accepts only part of a record, a JSON result or a `billing status` result (text fields and notes), and write nothing more of that result.
+- beb9ad1: Keep the deadline error and exit status `1` when a command deadline expires during `sandbox exec` or `file write`, instead of reporting an interruption with status `130`. Ctrl-C still exits with status `130`, and a guest exec timeout still exits with status `124` in text mode.
+- 428d798: Keep the deadline error and exit status `1` when a command deadline expires while `member accept` waits for the invitation secret. Ctrl-C still exits with status `130`.
+- 2179eb8: On Windows, when both the replacement of a file and the removal of its temporary file fail, the error message no longer shows the path of the temporary file.
+- df2da15: Finish `ownsand sandbox exec` on the first Ctrl-C while standard error is blocked, instead of waiting for a warning, an interrupt diagnostic or a `--verbose` record to be written.
+- 5fea3bd: On macOS, `ownsand file read --to` now keeps the extended access control list of the file that it replaces. The new file no longer gets the inherited entries of the directory when the replaced file had no access control list.
+- 2c9617e: In text mode, `member invite`, `enrollment-token create` and `api-key create` now write the one-time secret to standard output before they write the other fields and the warning to standard error. A stalled writer of standard error no longer delays the secret.
+- f83f42d: On Windows, `file read --to` over an existing file now creates its temporary file with the access control list of that file. A local user whom the file denies can no longer open the temporary file while the download prepares it.
+- c1bf49e: Keep the effective access of a replaced file on Windows when its access control list has an Owner Rights entry. `file read --to` now gives the temporary file the owner of the replaced file before it writes any content, and fails without replacing the file when it cannot assign that owner.
+- 494d643: Say in the `billing status` suspension note that OwnSand pauses running sandboxes automatically and that a pause can still be pending, instead of stating that sandboxes are already paused.
+- 7a606e2: The CLI now reports a billing error and does not retry when the server sends the billing reason in an error detail after a detail that has no reason.
+- 10a2c12: Reject an explicitly empty `--to` for `file read` and `--from` for `file write` with a usage error (exit status `2`) instead of using standard output or standard input. Omitting the flag still selects the standard stream.
+- 5d2b0fe: Reject an API origin with an empty explicit port, such as `http://example.test:` or `http://[::1]:`, in the Go SDK client constructor. It now returns an error that wraps `ErrInvalidBaseURL`, and the CLI reports it as a usage error.
+- ea7dbce: Reject an explicitly empty `--secret-file` value in `member accept` with a usage error instead of reading standard input.
+- 4159f33: Reject an explicitly empty `--format` value (`--format=` or `--format ""`) with exit status `2` and an `unknown format ""` diagnostic, also when the command asks for help. Before, the empty value fell back to the text format. An omitted `--format` still defaults to text.
+- b146445: Fail a file read with a data path error when a chunk has a negative offset or an end offset that overflows an `int64`. The Go SDK `ReadFile` and `ReadFileFrom` no longer write the bytes of such a chunk at the wrong position or drop them as a duplicate.
+- d437f24: Reject an unsupported `--format` value even when a later occurrence is valid, so help no longer succeeds after an earlier invalid format.
+- 26f0ab6: `ownsand login` and `ownsand logout` now reject an operand that accompanies `-h` or `--help` (for example `ownsand login --help -- extra`) with a usage error and exit status 2, and they write no help. Help without an operand still exits with 0.
+- 40ebfe8: The Go SDK no longer delivers a peer-to-peer frame that it handles at or after the caller's deadline. A peer receive returns `context.DeadlineExceeded` and no frame, even when the context has not yet reported the deadline, so no exec callback, file bytes or terminal result comes from that frame.
+- 6028dba: The Go SDK no longer accepts a file write acknowledgement that it handles at or after the caller's deadline. `WriteFile`, `WriteChunk` and `Finish` return `context.DeadlineExceeded` and do not count the chunk as written, even when the context has not yet reported the deadline.
+- 50ced2a: Reject a Windows root device path with no rooted suffix, such as `\??\foo`, as `invalid_argument` before a file read or write sends a request.
+- 085eeba: Fail `sandbox exec` with exit status 1 and `short write` when a writer takes fewer bytes of the raw guest output than given, without an error.
+- e3592c8: Exit with status `1` when the standard error writer accepts only part of a text confirmation of `org delete`, `org transfer`, `member remove`, `snapshot delete` or `template delete`. The server operation stays in effect.
+- 53fc9bc: Exit with status 1 when the stderr writer accepts only part of the text confirmation of `file write`. The upload stays committed.
+- 8855c95: Exit with status `130` and `error: interrupted` when Ctrl-C cancels the automatic Logto token refresh or the wait for a rotated refresh token, instead of status `1` and a credential diagnostic. A refresh failure with an active command context keeps status `1`.
+
 ## 0.1.1
 
 ### Patch Changes

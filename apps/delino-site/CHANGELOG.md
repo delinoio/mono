@@ -1,5 +1,19 @@
 # @apps/delino-site
 
+## 0.1.2
+
+### Patch Changes
+
+- f9ce836: Expose the hero headline of every home page as its level 1 heading and put the hero and the feature cards in one `main` landmark. The page looks the same.
+- 4239970: Keep the URL fragment, together with the query, when switching the documentation or site language.
+- de032a4: Keep the selected language in the links of home feature cards. A feature card that links to the sibling site now opens the same-language home page in the browser and in the page Markdown and `llms-full.txt`. Explicit language URLs, relative URLs, other origins and unlinked cards are unchanged.
+- dfdf8c0: Keep the medium navigation popup open when a link opens another tab or window.
+- a7910f6: Keep link navigation, such as a language switch, working when the query has a literal `%`.
+- 365a34f: Keep keyboard activation of the medium navigation button working after a canceled touch.
+- dfdf8c0: Restore keyboard focus to the navigation trigger after Enter selects a language in the medium popup.
+- f9ce836: Keep keyboard focus on the navigation button after Enter selects a language in the small navigation menu.
+- c1abb1f: Keep the Dark mode button in agreement with the page after the appearance changes in another tab or with the system preference.
+
 ## 0.1.1
 
 ### Patch Changes

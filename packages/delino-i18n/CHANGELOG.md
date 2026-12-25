@@ -1,5 +1,28 @@
 # delino-i18n
 
+## 0.1.2
+
+### Patch Changes
+
+- 803b324: Accept every path-safe BCP 47 locale tag that `Intl.getCanonicalLocales` accepts in the language registry, such as `fr-u-ca-gregory`. The registry previously rejected tags with a one-character extension subtag.
+- 8104671: Check own catalog keys and placeholder values with `Object.prototype.hasOwnProperty.call` instead of `Object.hasOwn`, so apps that bundle the runtime render their first screen on iOS 15.0 to 15.3, where WebKit lacks `Object.hasOwn`.
+- 4a0e3ee: Answer a sign-in callback request with a malformed target with `400`, and keep the sign-in pending. Before, such a request ended the `login` process and left the `operation.lock` directory behind.
+- ef9f7e9: Read an inline link whose destination, title or closing parenthesis continues on the next line of a block quote or list item as a link. The tool now skips the quote markers and list indentation at that line break, so the destination gets the locale prefix, a changed or removed destination fails validation, an unknown route fails the source-only check, and backticks and heading IDs inside such a link are classified as in an unquoted link.
+- bbac424: Stop reading a GFM table that is directly followed by `---` or `===` as a Setext heading, so that a faithful translation is no longer rejected for a changed heading structure.
+- 1dc9c1f: Keep the token reply out of the `localization_failed` message when a login or refresh cannot read or decode a successful reply. The message is now fixed text, because the JSON decoder error could quote credential values.
+- eebcd71: Drop a pending language selection and its queued persistence write in the commit that removes its provider, not only after React runs the provider's passive cleanup. A load that resolves in between no longer changes the document language, the saved preference or the persistence callback of a replacement provider. A provider that a Suspense boundary only hides keeps its pending selection.
+- 7b666b0: Deliver the `translations_up_to_date` status line to captured standard output when `translate` has no work. A forced exit could discard the line on a slow pipe while the command reported success.
+- dc4ffe7: Pair backticks in frontmatter only within one YAML value. A backtick in one value and a backtick in another no longer hide the `link` field between them, so the link gets the language prefix and the source-only route check rejects an unknown route.
+- ae1a0a4: Stop `translate` before it sends a request when a generated page would be written outside the app, for example through a linked `docs/` directory.
+- eebcd71: Store the selected language and its generation as one `localStorage` record (`<storageKey>.selection`), so a failed write cannot pair an older language with a newer generation. Startup and the queued persistence re-read read both values together. The plain language key stays as a best-effort mirror, and the plain language with the numeric `<storageKey>.generation` of earlier versions still loads when no valid record exists.
+- bf3a385: Stop `check` and `translate` from appearing to hang on a Markdown page whose link label wraps over many indented or quoted lines. Scanning such a label took exponential time; it now grows with the length of the page, with the same results.
+- 3f99754: Keep the latest selected notification language when the preference writes of two tabs overlap, also when both selections get the same generation.
+- 49558bf: Treat a reference-like line whose bare destination has an unmatched unescaped parenthesis, such as `[guide]: /guide)`, as paragraph text. The tool no longer localizes or route-checks it, as CommonMark renders it as prose.
+- d353370: Localize, protect and route-check a reference definition that follows another definition and is indented by four or more columns or by a tab.
+- ae1a0a4: Reject a symbolic link at a documentation root (`docs/<lang>/`) as a translation input, as `check` and `translate` already do for links below it.
+- b97298f: Read a double-quoted YAML frontmatter `link` value by its decoded text, so an absolute link whose leading slash is a YAML escape (`"\/guide"`, `"\x2fguide"`) is localized and route-checked like the literal spelling.
+- fbefee0: Treat a reference definition or inline link whose title holds a blank line as paragraph text, as the Markdown parser does. The tool no longer localizes its destination, and it now localizes, protects and route-checks the links that follow it.
+
 ## 0.1.1
 
 ### Patch Changes

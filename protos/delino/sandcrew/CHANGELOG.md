@@ -1,5 +1,11 @@
 # @delino/sandcrew-protos
 
+## 0.0.2
+
+### Patch Changes
+
+- 63a02f3: Send a `client_request_id` with a new session and with a restart from a transcript, and keep it when you retry the same request, so that the service can recognize the retry.
+
 ## 0.0.1
 
 ### Patch Changes

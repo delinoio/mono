@@ -1,5 +1,18 @@
 # sandrun-sdk
 
+## 0.0.3
+
+### Patch Changes
+
+- 5b98856: Give each pagination page its own copy of the captured list request, so writes by the page callback or a client interceptor do not change later pages.
+- d44fd2b: Keep the transport diagnostic of a failed call when the name of the error cannot be read.
+- 2c1cc1a: Open a raw server stream at its first read. A stream that the caller returns before the first read now sends no request, so it no longer leaves an open HTTP call.
+- 98b1a94: Unlock a custom fetch response body as soon as a call is aborted or its body is canceled, without waiting for the source cancellation to finish.
+- 54f357d: Decide whether to report an exec stream cleanup failure by the abort signal that the call started with, even if the caller clears or replaces `input.signal` later.
+- Updated dependencies [c1896b7]
+- Updated dependencies [27e1756]
+  - @delino/sandrun-protos@0.0.3
+
 ## 0.0.2
 
 ### Patch Changes

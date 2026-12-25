@@ -1,5 +1,69 @@
 # @servers/sandrun-api
 
+## 0.2.1
+
+### Patch Changes
+
+- be2c123: Use the processing time when a GitHub job update has a `started_at` value that is not a string, instead of rejecting the delivery.
+- 96d246c: Ignore only ASCII white space around `SANDRUN_SECRET_KEYS` entries, as the configuration contract requires. An entry padded with other white space, such as U+00A0, is now invalid.
+- d464a05: Answer an OpenAI Codex webhook delivery that has a timestamp and a signature but no `webhook-id` with HTTP 400 and the `invalid_payload` result, as the contract requires, and no longer with HTTP 401 and `invalid_signature`.
+- 5387dd9: Bound closing the GitHub surplus check session so a blocked connection cannot stall the worker.
+- 248cfea: A Devin claim release no longer follows a redirect that changes its POST into a GET, so SandRun keeps the claim held and retries the release.
+- dff4a46: A metrics collection no longer publishes the work gauges of a lease that ends or changes while the collection reads its sample.
+- 6deec62: Evict the cached OwnSand client when the reply to the `COMMIT` of an API key replacement is lost, so the instance does not keep a client of the previous key.
+- 27088ac: Wait for a still pending unlink `COMMIT` before reconciling the OwnSand client cache after a lost reply, so the instance does not keep the client of a removed link.
+- 000aa68: Group HTTP server error reports from scoped IPv6 clients (for example `[fe80::1%eth0]:51234`) into one issue by replacing the address and port with `<addr>` in the grouping key.
+- 607c722: Record a GitHub runner removal that GitHub confirmed even when the unlink request is canceled or times out, so SandRun replaces the runner's capacity without another unlink.
+- 0106365: Keep every log attribute in error reports, with the value that the log shows. Attributes whose names contain a dot no longer overwrite grouped attributes (the report key now writes such a dot as `\.` and a backslash as `\\`), durations, times, lists and objects keep their JSON form, and a value such as NaN no longer removes all attributes from the report.
+- e3f6518: Keep a GitHub runner pending under its reserved exec ID when OwnSand acknowledges the program start without a start time.
+- 4a02f2b: Report a plain HTTP 401 from an intermediary during OwnSand link validation as OwnSand being unavailable, instead of saying that OwnSand rejected the API key.
+- 0643dac: Check the Cursor worker binding before releasing an ended claim, so that a retried release does not end a later assignment of the same request.
+- fb7ce9e: Apply the cold runner startup deadline only to a `CREATING` runner and a bound `WARM` runner, so a temporary `UNREACHABLE` status after the creation deadline no longer fails a `PREPARING` runner.
+- 2ef8707: Keep every request reachable when a request ends while you load more of a list that has open and ended requests.
+- e26b86f: Keep server telemetry shutdown bounded when standard output stops taking data. A failed shutdown now waits for its `telemetry_shutdown_failed` record only until the shutdown deadline, plus at most 100 milliseconds, instead of waiting for as long as the write is blocked.
+- d21c6bc: Keep GitHub runner cleanup pending when a `403` body is too long to classify.
+- 6a5268f: Fix a database deadlock that could return `internal` when an owner or admin created a dev session while they updated or deleted its runner profile.
+- 5585573: Log failed claim lookups and integration reads of the agent `STARTING` request check.
+- 10c2f41: Added an optional wait timer factory to the runner driver, wired through the layer options, so that integration tests can observe and deliver the driver wait timers. The default factory still uses `time.NewTimer`, so the sandbox poll interval, the runner wake and the cancellation behavior do not change.
+- 89cd15a: Keep the requested read offset in the OwnSand test fake when it rejects a file read before the sandbox runs, so a resumed read no longer sees the offset rewind to zero.
+- d76c844: Return `deadline_exceeded` or `canceled` from `GetCapacity` when the caller's own deadline expires or the caller cancels during the OwnSand device lookup, instead of reporting OwnSand as unavailable.
+- 13f2071: Record an error report delivery that ends with any non-2xx response, and give a
+  delivery that gets no response the `transport` error class.
+- 4dbf053: Name an invalid `SANDRUN_SECRET_KEYS` entry only by its position, so startup errors and logs contain no part of the entry.
+- 8729b5f: Reject invitation and personal API key text that contains line breaks before the database lookup.
+- 73a9fdb: Make the OwnSand test fake return `not_found` for a sandbox create request whose explicit organization differs from the client organization, as the OwnSand API does.
+- c3ca470: Stop at startup when `OTEL_RESOURCE_ATTRIBUTES` has an empty attribute key or a value that is not valid UTF-8 after percent decoding. Before, the server started and silently lost the entry or the resource metadata series.
+- d21c6bc: Request no GitHub webhook redelivery from a scan in which a delivery page is `null`.
+- 05610d7: Reject a configured browser origin that has an IPv6 address without brackets (for example `https://2001:db8::1:8443`), even with `GODEBUG=urlstrictcolons=0`, instead of reading the last group as a port. Write the address in brackets.
+- 70fb6b4: Answer `ListRequests` with `invalid_argument` when a `q1:` or `m1:` page token carries a priority that is not a defined request priority, such as `0` or `32767`. The server previously accepted any 16-bit value and could return an empty page while queued requests remained.
+- 9110dce: Ignore GitHub jobs whose `sandrun-<profile name>` or `self-hosted` label has surrounding whitespace, instead of trimming the label and creating a runner request.
+- 100c48b: Release the Cursor claim of a completed request whose start no status poll observed, instead of reporting it as failed.
+- 2b398ce: The Codex bootstrap now reports a guest without `sha256sum` or `shasum` as a missing prerequisite instead of a Node.js archive checksum mismatch.
+- 6be68cb: Cap the workspace path of a macOS dev session profile at 959 UTF-8 bytes on create and update, so the sync files next to the workspace fit the 1,024-byte pathname limit of the macOS guest. The console form and mock report the same limit. Linux and Windows keep 1,024 bytes, and an administrator can replace a saved over-limit macOS path in one update.
+- 1d30927: Resolve a Windows path that starts with `\??\` and has no rooted drive against the dev session workspace for file reads, file writes and command working directories.
+- 24a69db: Return no deadline error when server telemetry shuts down again after the error
+  reports were sent. A repeated or overlapping shutdown with time left no longer
+  writes a `telemetry_shutdown_failed` record with the `deadline_exceeded` class
+  for them.
+- ce138f8: Return the stored `create_time` and `update_time` from `CreateRunnerProfile` and `UpdateRunnerProfile`, so the responses equal what `GetRunnerProfile` and `ListRunnerProfiles` return.
+- 3860cac: Run dispatcher passes of different organizations concurrently, so that a slow queued claim check of one organization does not delay dispatch for the others.
+- 4142e65: Reject a recovered OwnSand sandbox whose network mode, idle lifetime or maximum lifetime differs from the stored runner create request, so recovery stays unresolved instead of binding the runner to it.
+- ce655c6: A successful sandbox creation reply without a sandbox ID is now logged as a missing ID, not as a runner storage failure. The runner stays pending and SandRun replays the original create request.
+- 9b7e6c2: A deleted runner no longer blocks a rollback to an image without start reservations: completed deletion clears its program start marks, and the rollback check ignores the marks of ended runners without pending sandbox cleanup.
+- 913f795: Keep acting on the open agent request after the server clock steps backwards: a pending Cursor or Devin entry renews the open claim instead of queueing a second request, a lost claim settles the open request, and an OpenAI Codex session failure ends the open request and retires its runner.
+- c32c62a: Give every organization with overdue queued requests a queue expiry round: free slots now go to the organizations that have waited the longest, so eight continuously busy organizations no longer keep a ninth one out.
+- d3f9773: Keep the usable GitHub runner when the surplus check finds an idle runner whose registration was removed before its runner ID was stored.
+- a3c62bb: Keep the only eligible warm GitHub runner when a job queues during a warm reclaim. An idle runner registered in a former runner group or with a former profile label no longer counts as spare capacity.
+- 0192d16: Defer warm runner reclamation for the dispatcher pass when a profile priority cannot be read, so that a temporary read error no longer makes SandRun delete a higher priority warm runner first.
+- 695e1ab: Send the final exec event and the file read end message before logging the completion, so a stalled log write no longer loses a known result when the stream rotates and OwnSand stops retaining it.
+- 64e1baa: Skip a matching Devin outpost row that has no ID and keep reading outpost pages, so an incomplete row no longer stops SandRun from watching the outpost.
+- 9244fba: Do not start a Claude Code orchestrator when its watcher stops during local setup.
+- 665942a: Stop error reports when server telemetry shuts down. A shutdown that reaches its deadline or is canceled now cancels the report request in flight and sends no other report, and loggers that the server created earlier no longer submit reports after the shutdown starts.
+- 9cae566: Stop `WatchQueue` from sending `snapshot_complete` or any other event after the stream context is canceled. A ready initial read result can win the select over cancellation, so the send boundary now returns the context error. Rotation still ends the stream with an OK status.
+- ef726c3: `WatchQueue` no longer starts an event write at or after the stream rotation cutoff when the deadline timer has not fired yet.
+- 7be5e64: Stop continuous profiling once when server telemetry shuts down more than one time. A repeated shutdown no longer waits for its whole deadline on the stopped profiler or leaves a goroutine behind, and overlapping shutdown calls no longer crash the server.
+- 3642186: Reserve the runner program exec ID for Claude Code and OpenAI Codex runners, so a paused attach that only admits the exec no longer marks the runner ready before the guest starts the program. Apply database migration `00032_claude_codex_program_start.sql` after the old lease workers stop.
+
 ## 0.2.0
 
 ### Minor Changes
