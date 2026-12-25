@@ -96,7 +96,7 @@ assert.deepEqual(process.argv.slice(2, 4), ["run", "dev"]);
 assert.match(process.argv[4], /^--concurrency=[0-9]+$/);
 assert.deepEqual(process.argv.slice(5), ["--filter=web"]);
 assert.equal(process.env.PORTLESS, "0");
-for (const signal of ["SIGTERM", "SIGINT"]) {
+for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) {
   process.on(signal, () => console.log(signal));
 }
 process.stdin.on("end", () => { process.exitCode = 42; });
@@ -1672,6 +1672,7 @@ for (const { command, signal, group, status } of [
 
 for (const { signal, group } of [
   { signal: "SIGTERM", group: false },
+  { signal: "SIGHUP", group: false },
   { signal: "SIGINT", group: true },
 ]) {
   test(
