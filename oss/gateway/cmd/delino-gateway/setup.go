@@ -169,6 +169,24 @@ func newSetupFiles(client setupClient) (setupFiles, error) {
 	return setupFiles{dir, name + ".key", name + ".json", name + ".backup"}, nil
 }
 
+// keyUsed reports whether a setting mentions the key file. It compares only the
+// end of the path, because people also write the start as ~ or a variable.
+func (f setupFiles) keyUsed(setting any) bool {
+	switch v := setting.(type) {
+	case string:
+		return strings.Contains(v, filepath.Join("delino-gateway", "setup", filepath.Base(f.key)))
+	case []any:
+		return slices.ContainsFunc(v, f.keyUsed)
+	case map[string]any:
+		for _, value := range v {
+			if f.keyUsed(value) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (f setupFiles) load() (*setupState, error) {
 	data, err := os.ReadFile(f.state)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -667,7 +685,7 @@ func undoSetup(spec clientSpec, files setupFiles, dryRun bool) (setupResult, err
 	if err != nil {
 		return result, err
 	}
-	kept := false
+	kept, keyUsed := false, false
 	if current != nil {
 		edit, err := newEditor(spec.format, current)
 		if err != nil {
@@ -709,6 +727,11 @@ func undoSetup(spec clientSpec, files setupFiles, dryRun bool) (setupResult, err
 				return result, errors.New("could not read the backup " + files.backup)
 			}
 		}
+		settings, err := spec.format.decode(restored)
+		if err != nil {
+			return result, fmt.Errorf("could not read the restored settings: %w", err)
+		}
+		keyUsed = files.keyUsed(settings)
 		if !dryRun {
 			if state.Created && len(edit.want) == 0 {
 				err = os.Remove(state.Config)
@@ -723,13 +746,20 @@ func undoSetup(spec clientSpec, files setupFiles, dryRun bool) (setupResult, err
 	if kept {
 		result.Notes = append(result.Notes, "Settings that changed after setup were kept.")
 	}
+	if keyUsed {
+		result.KeyFile = files.key
+		result.Notes = append(result.Notes, "The configuration still reads the key file, so the file was kept. Delete it when no setting uses it.")
+	}
 	if state.KeyID != "" {
 		result.Notes = append(result.Notes, "The gateway still accepts the key "+state.KeyID+". Revoke it with rpc key.revoke.")
 	}
 	if dryRun {
 		return result, nil
 	}
-	remove := []string{files.key, files.state}
+	remove := []string{files.state}
+	if !keyUsed {
+		remove = append(remove, files.key)
+	}
 	if kept && !state.Created {
 		result.Backup = files.backup
 	} else {

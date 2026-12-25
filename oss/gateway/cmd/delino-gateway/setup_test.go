@@ -322,6 +322,44 @@ func TestSetupUndoKeepsLaterChanges(t *testing.T) {
 	}
 }
 
+func TestSetupUndoKeepsReferencedKey(t *testing.T) {
+	for _, tt := range []struct {
+		name, client, path, old, new string
+		used                         bool
+	}{
+		{"changed helper", "claude-code", ".claude/settings.json", `"cat '`, `"exec cat '`, true},
+		{"changed model", "claude-code", ".claude/settings.json", `"ANTHROPIC_MODEL": "coding"`, `"ANTHROPIC_MODEL": "mine"`, false},
+		{"changed table", "codex", ".codex/config.toml", `name = "Delino Gateway"`, `name = "Mine"`, true},
+		{"renamed table", "codex", ".codex/config.toml", "[model_providers.delino-gateway", "[model_providers.mine", true},
+		{"changed provider", "opencode", ".config/opencode/opencode.jsonc", `"name": "coding"`, `"name": "Mine"`, true},
+		{"renamed provider", "opencode", ".config/opencode/opencode.jsonc", `"delino-gateway": {`, `"mine": {`, true},
+		{"other key", "opencode", ".config/opencode/opencode.jsonc", "KEYFILE", "/other", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(setupHome(t), tt.path)
+			keyFile := setupRun(t, setupTestKey, tt.client, "--model", "coding").KeyFile
+			data := setupRead(t, path)
+			changed := strings.ReplaceAll(data, strings.ReplaceAll(tt.old, "KEYFILE", keyFile), tt.new)
+			if changed == data {
+				t.Fatalf("no change:\n%s", data)
+			}
+			setupWrite(t, path, changed)
+			for _, args := range [][]string{{tt.client, "--undo", "--dry-run"}, {tt.client, "--undo"}} {
+				result := setupRun(t, "", args...)
+				if (result.KeyFile == keyFile) != tt.used || strings.Contains(strings.Join(result.Notes, " "), "key file") != tt.used {
+					t.Errorf("%v: unexpected result %+v", args, result)
+				}
+			}
+			if _, err := os.Lstat(keyFile); (err == nil) != tt.used {
+				t.Errorf("key file: %v", err)
+			}
+			if tt.used && setupRead(t, keyFile) != setupTestKey+"\n" {
+				t.Error("undo changed the key")
+			}
+		})
+	}
+}
+
 func TestSetupIssuesKey(t *testing.T) {
 	home := setupHome(t)
 	var actions []string
