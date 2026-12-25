@@ -342,6 +342,14 @@ export class PeerSession {
     }
   }
 
+  /**
+   * The number of streams that the session still tracks. A diagnostic for
+   * tests and logs: a finished or cancelled operation must not stay counted.
+   */
+  get openStreamCount(): number {
+    return this.#streams.size;
+  }
+
   /** Closes the session. */
   close(): void {
     this.#terminate(new PeerUnavailableError("session closed"));
@@ -420,7 +428,15 @@ export class PeerSession {
     const streamId = this.#nextStreamId++;
     const queue = new AsyncQueue<DataFrame>();
     this.#streams.set(streamId, queue);
-    const onAbort = () => queue.fail(signal?.reason);
+    const onAbort = () => {
+      // Release the stream here and not only in the `finally` block below: a
+      // caller can abort after a chunk and never resume this generator, which
+      // is then suspended at its `yield` and never reaches `finally`. The
+      // queued frames are dropped too; a resumed generator rejects with the
+      // abort reason through the `throwIfAborted` call after its `yield`.
+      queue.discard(signal?.reason);
+      this.#streams.delete(streamId);
+    };
     signal?.addEventListener("abort", onAbort, { once: true });
     try {
       const kind = KIND_OF_REQUEST[payload.case as string];

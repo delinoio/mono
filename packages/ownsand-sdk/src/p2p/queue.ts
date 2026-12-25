@@ -48,6 +48,21 @@ export class AsyncQueue<T> implements AsyncIterable<T> {
     this.#wake();
   }
 
+  /**
+   * Fails the queue and drops every queued item at once. Use it when the
+   * consumer is gone or must not see more data: `fail` alone keeps the queued
+   * items so that the consumer drains them first, and an abandoned consumer
+   * would then pin them until it resumes.
+   */
+  discard(error: unknown): void {
+    if (this.#done || this.#failed) {
+      return;
+    }
+    this.#items.length = 0;
+    this.#bytes = 0;
+    this.fail(error);
+  }
+
   #wake(): void {
     const waiter = this.#waiter;
     this.#waiter = undefined;
