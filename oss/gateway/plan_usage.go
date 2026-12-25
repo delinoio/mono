@@ -85,6 +85,22 @@ func (c credential) use(arrived, now time.Time) credential {
 	return c
 }
 
+// began returns the start of the window of a reading.
+func (c credential) began(r plans.Reading, now time.Time) time.Time {
+	if c.Plan != nil {
+		for _, w := range c.Plan.Windows {
+			if w.Kind != r.Kind {
+				continue
+			}
+			if from, to, known := c.Plan.Bounds(w, c.Starts, now); known && to.Equal(*r.ResetsAt) {
+				return from
+			}
+			return w.Began(*r.ResetsAt)
+		}
+	}
+	return plans.Window{Kind: r.Kind}.Began(*r.ResetsAt)
+}
+
 // since returns when the present owner added the account. An account from before
 // that record has only the time of its confirmation.
 func (c credential) since() time.Time {

@@ -101,7 +101,7 @@ func (s *state) accountStatus(ws string, c credential, now time.Time) (accountSt
 	if block != nil && block.Reason != routing.BlockThrottled && !s.Routing.RecoveryKnown(candidate, now) {
 		return accountExhausted, at
 	}
-	if at := s.Routing.Recovery(candidate, 0, now); !at.IsZero() {
+	if !at.IsZero() {
 		return accountWaiting, at
 	}
 	if c.LastUsed.IsZero() && len(c.Usage.Reports) == 0 {
@@ -230,7 +230,7 @@ func depletionOf(kind plans.Kind, accounts []credential, now time.Time) time.Tim
 		if i < 0 {
 			return time.Time{} // This window does not limit the account.
 		}
-		elapsed := kind.Length() - list[i].ResetsAt.Sub(now)
+		elapsed := now.Sub(c.began(list[i], now))
 		if elapsed < minBurnTime {
 			return time.Time{}
 		}

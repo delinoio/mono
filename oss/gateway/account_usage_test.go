@@ -461,6 +461,26 @@ func TestRecoveryOfABlockAndAQuota(t *testing.T) {
 	}
 }
 
+// Months do not have 30 days.
+func TestDepletionInAShortMonth(t *testing.T) {
+	now := time.Date(2026, 2, 3, 0, 0, 0, 0, time.UTC)
+	reset := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	for name, w := range map[string]plans.Window{
+		"calendar":             {Kind: plans.Monthly, Anchor: plans.Calendar},
+		"cycle":                {Kind: plans.Monthly, Anchor: plans.Cycle},
+		"cycle without a date": {Kind: plans.Monthly, Anchor: plans.Cycle},
+	} {
+		plan := plans.Plan{Windows: []plans.Window{w}}
+		if name == "cycle" {
+			plan.CycleStart = reset
+		}
+		c := credential{Plan: &plan, Usage: planUsage{Reports: []plans.Reading{reading(plans.Monthly, 80, reset, now)}}}
+		if got := depletion([]credential{c}, now).Sub(now); got != 12*time.Hour {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
+
 func TestDepletionWithBlockedAccounts(t *testing.T) {
 	const day = 24 * time.Hour
 	for _, tc := range []struct {

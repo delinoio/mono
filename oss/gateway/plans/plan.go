@@ -172,6 +172,25 @@ func (k Kind) Length() time.Duration {
 	return 30 * day
 }
 
+// Began returns the start of the window that ends at a time. Months, and days
+// with a change of the clock, do not have a fixed length.
+func (w Window) Began(end time.Time) time.Time {
+	if w.Anchor == Calendar || w.Anchor == Cycle {
+		if zone, err := w.location(); err == nil {
+			local := end.In(zone)
+			switch w.Kind {
+			case Daily:
+				return local.AddDate(0, 0, -1)
+			case Weekly:
+				return local.AddDate(0, 0, -7)
+			case Monthly:
+				return addMonths(local, -1)
+			}
+		}
+	}
+	return end.Add(-w.Kind.Length())
+}
+
 // Starts records the start of each window that begins with a request.
 type Starts map[Kind]time.Time
 

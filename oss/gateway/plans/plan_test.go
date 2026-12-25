@@ -104,6 +104,31 @@ func TestCalendarWindows(t *testing.T) {
 	}
 }
 
+func TestBegan(t *testing.T) {
+	seoul, err := time.LoadLocation("Asia/Seoul")
+	if err != nil {
+		t.Fatal(err)
+	}
+	york, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		window    Window
+		end, want time.Time
+	}{
+		"month in a zone":   {Window{Kind: Monthly, Anchor: Calendar, TimeZone: "Asia/Seoul"}, time.Date(2026, 3, 1, 0, 0, 0, 0, seoul), time.Date(2026, 2, 1, 0, 0, 0, 0, seoul)},
+		"cycle":             {Window{Kind: Monthly, Anchor: Cycle}, time.Date(2026, 3, 15, 0, 0, 0, 0, time.UTC), time.Date(2026, 2, 15, 0, 0, 0, 0, time.UTC)},
+		"day of 23 hours":   {Window{Kind: Daily, Anchor: Calendar, TimeZone: "America/New_York"}, time.Date(2026, 3, 9, 0, 0, 0, 0, york), time.Date(2026, 3, 8, 0, 0, 0, 0, york)},
+		"week":              {Window{Kind: Weekly, Anchor: Calendar}, time.Date(2026, 3, 9, 0, 0, 0, 0, time.UTC), time.Date(2026, 3, 2, 0, 0, 0, 0, time.UTC)},
+		"30 days after use": {Window{Kind: Monthly, Anchor: FirstUse}, time.Date(2026, 3, 31, 0, 0, 0, 0, time.UTC), time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)},
+	} {
+		if got := tc.window.Began(tc.end.UTC()); !got.Equal(tc.want) {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
+
 func TestFirstUseWindows(t *testing.T) {
 	p := Plan{Windows: []Window{{Kind: FiveHour, Anchor: FirstUse}, {Kind: Weekly, Anchor: Rolling}}}
 	w, now := p.Windows[0], at(t, "2026-12-25T10:00:00Z")
