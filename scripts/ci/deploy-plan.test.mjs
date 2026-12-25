@@ -3091,6 +3091,103 @@ test("check validates the content of the entitlements plist", async (t) => {
       message: `${prefix}does not set com.apple.security.virtualization`,
     },
     {
+      name: "valid CDATA string with an ampersand",
+      content: wrap(
+        `<dict>${key}<true/><key>fixture</key><string><![CDATA[VM & guest]]></string></dict>`,
+      ),
+    },
+    {
+      name: "valid CDATA with markup and an undeclared entity as literal text",
+      content: wrap(
+        `<dict>${key}<true/><key>s</key><string><![CDATA[<b>&author; &#0; & ]]]></string></dict>`,
+      ),
+    },
+    {
+      name: "valid CDATA mixed with escaped text and a comment",
+      content: wrap(
+        `<dict>${key}<true/><key>s</key><string>A &amp; <![CDATA[B & C]]><!-- c --> &#65;<![CDATA[]]></string></dict>`,
+      ),
+    },
+    {
+      name: "valid CDATA in a key and a scalar",
+      content: wrap(
+        `<dict><key><![CDATA[com.apple.security.virtualization]]></key><true/><key><![CDATA[a & b]]></key><integer><![CDATA[42]]></integer></dict>`,
+      ),
+    },
+    {
+      name: "CDATA string without the entitlement",
+      content: wrap(
+        "<dict><key>fixture</key><string><![CDATA[VM & guest]]></string></dict>",
+      ),
+      message: `${prefix}does not set com.apple.security.virtualization`,
+    },
+    {
+      name: "CDATA string with the entitlement set to false",
+      content: wrap(
+        `<dict>${key}<false/><key>fixture</key><string><![CDATA[VM & guest]]></string></dict>`,
+      ),
+      message: `${prefix}must set com.apple.security.virtualization to <true/>, not <false/>`,
+    },
+    {
+      name: "CDATA string with the entitlement set to a string",
+      content: wrap(
+        `<dict>${key}<string>true</string><key>fixture</key><string><![CDATA[VM & guest]]></string></dict>`,
+      ),
+      message: `${prefix}must set com.apple.security.virtualization to <true/>, not <string>`,
+    },
+    {
+      name: "CDATA string with the entitlement nested",
+      content: wrap(
+        `<dict><key>nested</key><dict>${key}<true/></dict><key>fixture</key><string><![CDATA[VM & guest]]></string></dict>`,
+      ),
+      message: `${prefix}does not set com.apple.security.virtualization`,
+    },
+    {
+      name: "unterminated CDATA section",
+      content: wrap(
+        `<dict>${key}<true/><key>s</key><string><![CDATA[VM & guest</string></dict>`,
+      ),
+      message: `${prefix}is not a well-formed XML property list (unterminated CDATA section)`,
+    },
+    {
+      name: "CDATA section closed by a partial terminator",
+      content: wrap(
+        `<dict>${key}<true/><key>s</key><string><![CDATA[x]]</string></dict>`,
+      ),
+      message: `${prefix}is not a well-formed XML property list (unterminated CDATA section)`,
+    },
+    {
+      name: "invalid scalar value in CDATA",
+      content: wrap(
+        `<dict>${key}<true/><key>n</key><integer><![CDATA[four]]></integer></dict>`,
+      ),
+      message: `${prefix}is not a well-formed XML property list (invalid <integer> value "four")`,
+    },
+    {
+      name: "entity reference split by CDATA",
+      content: wrap(
+        `<dict>${key}<true/><key>s</key><string>&am<![CDATA[p;]]></string></dict>`,
+      ),
+      message: `${prefix}is not a well-formed XML property list (bare ampersand; write &amp;)`,
+    },
+    {
+      name: "entity reference split by a comment",
+      content: wrap(
+        `<dict>${key}<true/><key>s</key><string>&am<!-- c -->p;</string></dict>`,
+      ),
+      message: `${prefix}is not a well-formed XML property list (bare ampersand; write &amp;)`,
+    },
+    {
+      name: "CDATA between dictionary entries",
+      content: wrap(`<dict>${key}<true/><![CDATA[ ]]></dict>`),
+      message: `${prefix}is not a well-formed XML property list (expected <key> in <dict>)`,
+    },
+    {
+      name: "CDATA outside the root element",
+      content: `<?xml version="1.0"?>\n<![CDATA[ ]]><plist version="1.0"><dict>${key}<true/></dict></plist>\n`,
+      message: `${prefix}is not a well-formed XML property list (expected a <plist> root element)`,
+    },
+    {
       name: "bare ampersand in a string",
       content: wrap(
         `<dict>${key}<true/><key>s</key><string>A & B</string></dict>`,
