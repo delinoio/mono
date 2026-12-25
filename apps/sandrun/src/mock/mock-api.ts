@@ -986,6 +986,21 @@ function requestPageToken({
   return `q1:${priority}:${queuedAt?.seconds ?? 0n}:${queuedAt?.nanos ?? 0}:${requestId}`;
 }
 
+/** Builds the timestamp of a page token, which must be in protobuf range. */
+function pageTokenTimestamp(seconds: string, nanos: string): Timestamp {
+  const secondsValue = BigInt(seconds);
+  if (
+    secondsValue < TIMESTAMP_MIN_SECONDS ||
+    secondsValue > TIMESTAMP_MAX_SECONDS
+  ) {
+    throw invalidPageToken();
+  }
+  return create(TimestampSchema, {
+    seconds: secondsValue,
+    nanos: Number(nanos),
+  });
+}
+
 function requestPageBoundary(token: string): QueuePosition {
   const match = /^q1:([0-9]+):(-?[0-9]{1,19}):([0-9]{1,9}):(.+)$/s.exec(token);
   if (match === null) throw invalidPageToken();
@@ -994,10 +1009,7 @@ function requestPageBoundary(token: string): QueuePosition {
   if (PrioritySchema.value[priority] === undefined) throw invalidPageToken();
   return {
     priority,
-    queuedAt: create(TimestampSchema, {
-      seconds: BigInt(seconds),
-      nanos: Number(nanos),
-    }),
+    queuedAt: pageTokenTimestamp(seconds, nanos),
     requestId,
   };
 }
@@ -1053,10 +1065,7 @@ function requestsAfter(token: string): (request: Request) => boolean {
   if (match === null) throw invalidPageToken();
   const [, seconds, nanos, requestId] = match;
   const boundary: EndedPosition = {
-    endedAt: create(TimestampSchema, {
-      seconds: BigInt(seconds),
-      nanos: Number(nanos),
-    }),
+    endedAt: pageTokenTimestamp(seconds, nanos),
     requestId,
   };
   return (r) =>
