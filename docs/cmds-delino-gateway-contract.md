@@ -16,6 +16,8 @@ Installation owners, people and CI service accounts.
 
 Serve the installation, bootstrap its first owner locally once, then invoke the same versioned management operations as the console. Offer JSON and readable text output. A `-h`, `--help` or `--version` flag that follows a command prints the help or the version and does not run that command: it sends no request, opens no installation database, starts no server and reads no password or input. Unknown options are still rejected.
 
+`actions [ACTION]` prints the result of [`action.describe`](protos-delino-gateway-contract.md#action-descriptions). Without `ACTION`, the text output has one line for each action. For a failed management call, print `message`, `field` and `hint` of the typed `Failure` detail next to the code in text and JSON diagnostics. Never print the untyped message of a response, because an intermediary can repeat the input in it.
+
 The optional `cloud` commands target the [Cloud API](servers-gateway-api-contract.md). Register a native Logto application with device authorization and offline access. `cloud login` requests `gateway:manage` for `https://gateway.api.delino.io`. It prints the verification instructions on stderr and returns the short-lived access token on stdout. Discard the refresh token after the resource exchange. Configure the tenant and application with `DELINO_GATEWAY_LOGTO_ENDPOINT` and `DELINO_GATEWAY_LOGTO_APP_ID`.
 
 Use `DELINO_GATEWAY_CLOUD_TOKEN` only for Cloud. Cloud defaults to the resource URL and accepts an explicit `--url`. It ignores local server and token settings. Use `cloud rpc` for hosted management and `cloud register`, `list`, `get`, `publish`, `rotate` and `revoke` for Hybrid. See the [Cloud guide](../oss/gateway/CLOUD.md).

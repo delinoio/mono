@@ -31,6 +31,7 @@ const help = `Delino Gateway
   delino-gateway bootstrap EMAIL
   delino-gateway login EMAIL
   delino-gateway rpc ACTION [--input FILE|-]
+  delino-gateway actions [ACTION]
   delino-gateway cloud login
   delino-gateway cloud rpc ACTION [--input FILE|-]
   delino-gateway cloud register NAME
@@ -130,7 +131,7 @@ func main() {
 		attrs := []any{"reason", err.Error()}
 		var rpcErr *rpcFailure
 		if errors.As(err, &rpcErr) {
-			attrs = append(attrs, "code", rpcErr.code, "request_id", rpcErr.requestID)
+			attrs = append(attrs, rpcErr.attrs()...)
 		}
 		var handler slog.Handler = slog.NewTextHandler(os.Stderr, nil)
 		if o.json {
@@ -195,6 +196,8 @@ func run(ctx context.Context, o options, in io.Reader, out io.Writer, bootstrap 
 			return err
 		}
 		return o.execute(ctx, out, o.args[1], input)
+	case command == "actions" && len(o.args) <= 2:
+		return o.actions(ctx, out)
 	default:
 		return errors.New("invalid command or argument count. Run delino-gateway help")
 	}
