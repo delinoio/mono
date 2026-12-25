@@ -21,8 +21,6 @@ export default mergeRsbuildConfig(consoleConfig, {
     entry: {
       index: "./src/index.tsx",
       "auth-storage": "./e2e/auth-storage-fixture.tsx",
-      "credential-replacement-fixture":
-        "./e2e/credential-replacement-fixture.ts",
       "github-setup-visit-fixture": "./e2e/github-setup-visit-fixture.tsx",
       "invitation-visit-fixture": "./e2e/invitation-visit-fixture.tsx",
       "work-source-refresh-fixture": "./e2e/work-source-refresh-fixture.tsx",
@@ -32,9 +30,6 @@ export default mergeRsbuildConfig(consoleConfig, {
       "roster-recheck-fixture": "./e2e/roster-recheck-fixture.tsx",
       "runner-group-fixture": "./e2e/runner-group-fixture.tsx",
       "cached-list-actions-fixture": "./e2e/cached-list-actions-fixture.tsx",
-      "runner-profile-update-mask-fixture":
-        "./e2e/runner-profile-update-mask-fixture.ts",
-      "work-pagination-fixture": "./e2e/work-pagination-fixture.ts",
       "toast-viewport-fixture": "./e2e/toast-viewport-fixture.tsx",
     },
   },
