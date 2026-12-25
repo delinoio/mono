@@ -96,11 +96,10 @@ func (s *state) accountStatus(ws string, c credential, now time.Time) (accountSt
 		!c.ExpiresAt.IsZero() && !now.Before(c.ExpiresAt) || block != nil && block.Reason == routing.BlockUnauthorized {
 		return accountReconnect, time.Time{}
 	}
-	if block != nil {
-		if block.Reason == routing.BlockThrottled || s.Routing.RecoveryKnown(candidate, now) {
-			return accountWaiting, block.Until
-		}
-		return accountExhausted, block.Until
+	// An empty quota counter can outlast the block.
+	at := s.Routing.Recovery(candidate, 0, now)
+	if block != nil && block.Reason != routing.BlockThrottled && !s.Routing.RecoveryKnown(candidate, now) {
+		return accountExhausted, at
 	}
 	if at := s.Routing.Recovery(candidate, 0, now); !at.IsZero() {
 		return accountWaiting, at

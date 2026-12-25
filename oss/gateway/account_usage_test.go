@@ -439,6 +439,28 @@ func TestOpeningRequestCounts(t *testing.T) {
 	check(25, next)
 }
 
+func TestRecoveryOfABlockAndAQuota(t *testing.T) {
+	p := newPeople(t)
+	p.account(p.alice, "a")
+	p.account(p.alice, "a2")
+	p.must(p.alice, "pool.set", pool{Name: "mine", Members: members("a", "a2")})
+	// The available account runs out after 12 hours.
+	p.edit("a", func(c *credential) {
+		c.Usage.Reports = []plans.Reading{reading(plans.Weekly, 80, p.now.Add(5*24*time.Hour), p.now)}
+	})
+	c := p.s.space(p.ws).Credentials["a2"].candidate(p.ws)
+	p.s.Routing.ObserveResponse(c, routing.Throttled, http.Header{"Retry-After": {"600"}}, 0, p.now, routing.HealthConfig{})
+	p.s.Routing.UpdateQuota(c, http.Header{"X-Ratelimit-Remaining-Tokens": {"0"}, "X-Ratelimit-Reset-Tokens": {"20h"}}, p.now)
+	want := p.now.Add(20 * time.Hour)
+	out := p.overview(p.alice)
+	if a := out.Accounts[1]; a.Status != accountWaiting || a.Until == nil || !a.Until.Equal(want) {
+		t.Fatalf("%+v", a)
+	}
+	if out.Pools[0].DepletedAt == nil {
+		t.Fatalf("the end of the block hid the depletion: %+v", out.Pools[0])
+	}
+}
+
 func TestDepletionWithBlockedAccounts(t *testing.T) {
 	const day = 24 * time.Hour
 	for _, tc := range []struct {
