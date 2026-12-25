@@ -309,7 +309,10 @@ func writeProtectiveMBR(f io.WriterAt, sectors uint64) error {
 // entry size of t, and each header points at
 // its own entry array (the primary array where t has it and the backup array
 // at the location that Write uses), so a backup header that points at the
-// primary array does not pass as an independent copy.
+// primary array does not pass as an independent copy. Both headers also
+// declare the first usable sector of t and end the usable range right before
+// the backup entry array, so a range that disagrees with the other header or
+// overlaps the backup array does not pass.
 func (t *Table) verify(r io.ReaderAt) error {
 	last := t.sectors - 1
 	backupEntries, err := t.backupEntriesLBA()
@@ -344,6 +347,18 @@ func (t *Table) verify(r io.ReaderAt) error {
 		if h.EntriesLBA != c.entriesLBA {
 			return fmt.Errorf("gpt: the %s header places its entry array at sector %d, not at sector %d",
 				c.name, h.EntriesLBA, c.entriesLBA)
+		}
+		// The usable range must be the one of t and must end right before
+		// the backup entry array. A header whose range ends later overlaps
+		// the backup array, and one that disagrees with the other header
+		// describes another disk layout.
+		if h.FirstUsableLBA != t.hdr.FirstUsableLBA {
+			return fmt.Errorf("gpt: the %s header declares sector %d as the first usable sector but the partition table has sector %d",
+				c.name, h.FirstUsableLBA, t.hdr.FirstUsableLBA)
+		}
+		if h.LastUsableLBA != backupEntries-1 {
+			return fmt.Errorf("gpt: the %s header declares sector %d as the last usable sector, not sector %d before the backup entry array",
+				c.name, h.LastUsableLBA, backupEntries-1)
 		}
 		// Compare the two fields one by one: a header can declare another
 		// entry layout with the same product, which would read as the right
