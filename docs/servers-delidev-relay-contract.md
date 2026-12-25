@@ -90,7 +90,7 @@ Only callers that cannot use Connect RPC use plain HTTP:
 
 ### Push messages
 
-The title of an event is the title of the notification. The app reads the other values from the `delidev` object of an iOS push and from the data of an Android message. All values are text.
+iOS shows the title of an event as the notification. The app reads the other values from the `delidev` object of the push. An Android message contains only data, and the app shows the notification from `title`. Firebase Cloud Messaging can replace a waiting message that contains a notification with a newer one, so an offline device would lose events. All values are text.
 
 | Key              | Messages | Value                                                                     |
 | ---------------- | -------- | ------------------------------------------------------------------------- |

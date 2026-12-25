@@ -94,16 +94,9 @@ type fcmMessage struct {
 }
 
 type fcmAndroid struct {
-	CollapseKey  string           `json:"collapse_key,omitempty"`
-	Priority     string           `json:"priority"`
-	TTL          string           `json:"ttl"`
-	Notification *fcmNotification `json:"notification,omitempty"`
-}
-
-type fcmNotification struct {
-	Title string `json:"title"`
-	// Tag replaces a notification with the same tag.
-	Tag string `json:"tag,omitempty"`
+	CollapseKey string `json:"collapse_key,omitempty"`
+	Priority    string `json:"priority"`
+	TTL         string `json:"ttl"`
 }
 
 // Send makes one attempt.
@@ -111,10 +104,11 @@ func (f *FCM) Send(ctx context.Context, token string, m Message) error {
 	ttl := max(0, m.Expires.Sub(f.now()))
 	android := fcmAndroid{Priority: "NORMAL", TTL: strconv.FormatInt(int64(ttl/time.Second), 10) + "s"}
 	if m.Title != "" {
-		// FCM keeps at most 4 collapse keys for one device, so an event does not
-		// use one. The tag prevents a second notification for one event.
+		// The data contains the title, and the app shows the notification. FCM can
+		// replace a waiting message that has a notification with a newer one, so an
+		// offline device would lose events:
+		// https://firebase.google.com/docs/cloud-messaging/customize-messages/collapsible-message-types
 		android.Priority = "HIGH"
-		android.Notification = &fcmNotification{Title: m.Title, Tag: m.Collapse}
 	} else {
 		android.CollapseKey = m.Collapse
 	}

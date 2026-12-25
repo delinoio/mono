@@ -50,15 +50,14 @@ func received(t testing.TB, s *pushfixture.Server) pushMessage {
 			}
 			Delidev map[string]string
 			Message struct {
-				Data    map[string]string
-				Android struct{ Notification struct{ Title string } }
+				Data map[string]string
 			}
 		}
 		must(t, json.Unmarshal(r.Body, &body))
 		if body.Delidev != nil {
 			return pushMessage{r.Token, body.APS.Alert.Title, body.Delidev}
 		}
-		return pushMessage{r.Token, body.Message.Android.Notification.Title, body.Message.Data}
+		return pushMessage{r.Token, body.Message.Data["title"], body.Message.Data}
 	case <-time.After(arrival):
 		t.Fatal("no push arrived")
 		return pushMessage{}

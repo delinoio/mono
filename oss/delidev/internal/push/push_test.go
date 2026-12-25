@@ -209,7 +209,7 @@ func TestFCMMessages(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := <-s.Requests
-	wantJSON(t, r.Body, `{"message":{"token":"token-1","data":{"kind":"event"},"android":{"priority":"HIGH","ttl":"3600s","notification":{"title":"It broke","tag":"event-1"}}}}`)
+	wantJSON(t, r.Body, `{"message":{"token":"token-1","data":{"kind":"event"},"android":{"priority":"HIGH","ttl":"3600s"}}}`)
 	if err := f.Send(t.Context(), "token-1", silent); err != nil {
 		t.Fatal(err)
 	}
