@@ -241,14 +241,6 @@ const (
 	zeroWidthJoiner        = '\u200d'
 	variationSelectorText  = '\ufe0e'
 	variationSelectorEmoji = '\ufe0f'
-	// emojiBaseMin is the first code point of the symbol blocks whose narrow
-	// characters (for example U+2708) become wide with U+FE0F. It keeps ASCII
-	// and Latin letters from widening.
-	emojiBaseMin = 0x203c
-	// copyrightSign and registeredSign are narrow emoji bases below
-	// emojiBaseMin that U+FE0F widens to two cells.
-	copyrightSign  = '\u00a9'
-	registeredSign = '\u00ae'
 	// combiningEnclosingKeycap closes a fully qualified keycap sequence: a
 	// digit, # or * followed by U+FE0F and this mark. Terminals draw it as
 	// one two-cell emoji.
@@ -258,10 +250,11 @@ const (
 // isKeycapBase reports the characters that start a keycap sequence.
 func isKeycapBase(r rune) bool { return (r >= '0' && r <= '9') || r == '#' || r == '*' }
 
-// isNarrowEmojiBase reports a narrow base that U+FE0F widens to two cells.
-func isNarrowEmojiBase(r rune) bool {
-	return r >= emojiBaseMin || r == copyrightSign || r == registeredSign
-}
+// isNarrowEmojiBase reports a narrow base that U+FE0F widens to two cells:
+// a character with a registered emoji variation sequence. Other characters,
+// such as U+2801, keep their width because U+FE0F does not change how
+// terminals draw them.
+func isNarrowEmojiBase(r rune) bool { return unicode.Is(emojiVariationBases, r) }
 
 func isEmojiModifier(r rune) bool { return r >= 0x1f3fb && r <= 0x1f3ff }
 
@@ -279,8 +272,8 @@ func isHangulSyllable(r rune) bool { return r >= 0xac00 && r <= 0xd7a3 }
 // displayWidth counts terminal cells in text that has already been escaped.
 // It measures clusters without a segmentation library: combining marks, emoji
 // modifiers, zero-width joiners and the element joined by one add no cells,
-// U+FE0F widens a narrow emoji base (including U+00A9 and U+00AE) to two
-// cells, a fully qualified keycap (a digit, # or * with U+FE0F and U+20E3)
+// U+FE0F widens a narrow character with a registered emoji variation sequence
+// (including U+00A9 and U+00AE) to two cells, a fully qualified keycap (a digit, # or * with U+FE0F and U+20E3)
 // takes two cells, and vowel or trailing jamo
 // that continue a Hangul syllable add no cells (a lone one takes one cell).
 func displayWidth(text string) int {

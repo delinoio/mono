@@ -146,6 +146,24 @@ func TestPrintTableAlignsDisplayCells(t *testing.T) {
 				"4   ✈️      member\n",
 		},
 		{
+			// U+2801 has no emoji variation sequence, so U+FE0F keeps it at one
+			// cell; U+2708 has one, so U+FE0F widens it to two cells.
+			name: "non-emoji base with presentation selector",
+			rows: [][]string{
+				{"1", "AAAAAA", "owner"},
+				{"2", "\u2801", "member"},
+				{"3", "\u2801\ufe0f", "admin"},
+				{"4", "\u2708", "member"},
+				{"5", "\u2708\ufe0f", "admin"},
+			},
+			want: "ID  NAME    ROLE\n" +
+				"1   AAAAAA  owner\n" +
+				"2   \u2801       member\n" +
+				"3   \u2801\ufe0f       admin\n" +
+				"4   \u2708       member\n" +
+				"5   \u2708\ufe0f      admin\n",
+		},
+		{
 			// safeText escapes U+200D before the table measures the cell, so the
 			// cell is measured as the emitted escape text: 2+6+2+6+2 = 18 cells.
 			name: "zero-width joiner sequence is escaped before measuring",
@@ -314,6 +332,14 @@ func TestDisplayWidth(t *testing.T) {
 		{"Latin letter with presentation selector", "e\ufe0f", 1},
 		{"trademark with presentation selector", "\u2122\ufe0f", 2},
 		{"lone presentation selector", "\ufe0f", 0},
+		{"Braille without selector", "\u2801", 1},
+		{"Braille with presentation selector", "\u2801\ufe0f", 1},
+		{"Braille with text selector", "\u2801\ufe0e", 1},
+		{"Braille then airplane with selector", "\u2801\ufe0f\u2708\ufe0f", 3},
+		{"narrow non-emoji symbol with selector", "\u2022\ufe0f", 1},
+		{"narrow Latin Extended letter with selector", "\u2c7e\ufe0f", 1},
+		{"astral emoji base with selector", "\U0001f321\ufe0f", 2},
+		{"astral non-emoji with selector", "\U00010000\ufe0f", 1},
 		{"precomposed Hangul", "한", 2},
 		{"two-jamo syllable", "\u1112\u1161", 2},
 		{"three-jamo syllable", "\u1112\u1161\u11ab", 2},
