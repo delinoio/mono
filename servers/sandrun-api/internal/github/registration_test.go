@@ -16,12 +16,14 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/delinoio/mono/go/ownsand"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/api"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/app"
+	appdb "github.com/delinoio/mono/servers/sandrun-api/internal/db"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/github"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/githubapi/githubfake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/jobs"
@@ -492,15 +494,28 @@ func TestRateLimitedRegistrationCleanup(t *testing.T) {
 
 func TestJITRegistrationCleanupAfterStartFailure(t *testing.T) {
 	t.Parallel()
+	// The environment clock starts at the current time and the job time is
+	// about 31 days later. This POSIX zone rule keeps daylight saving time from
+	// 29 days ago to 21 days from now, so the clock falls back between the
+	// boundary row and the job time on every test date.
+	julian := func(days int) string {
+		return fmt.Sprintf("J%d", min(time.Now().UTC().AddDate(0, 0, days).YearDay(), 365))
+	}
+	dstZone := "XST0XDT," + julian(-29) + "," + julian(21)
 	for _, tc := range []struct {
 		initialStatus  int
 		recoveryStatus int
+		timeZone       string
+		crossesDST     bool
 	}{
-		{http.StatusForbidden, http.StatusNoContent},
-		{http.StatusServiceUnavailable, http.StatusNotFound},
+		{http.StatusForbidden, http.StatusNoContent, "UTC", false},
+		{http.StatusServiceUnavailable, http.StatusNotFound, dstZone, true},
 	} {
 		t.Run(http.StatusText(tc.recoveryStatus), func(t *testing.T) {
 			nextRetention := make(chan struct{})
+			// The application pool, which the retention job uses, with the
+			// session time zone of this case.
+			var appPool *pgxpool.Pool
 			// The gated JIT request keeps one application connection while the test
 			// needs another.
 			w := newGHWorld(t, worldOpts{}, func(o *app.Options) {
@@ -518,7 +533,16 @@ func TestJITRegistrationCleanupAfterStartFailure(t *testing.T) {
 					}})
 					return nil
 				})
-			}, testenv.WithPoolCapacityAtLeast(t, 2))
+			}, testenv.WithPoolCapacityAtLeast(t, 2), func(o *app.Options) {
+				cfg := o.DB.Pool.Config()
+				cfg.ConnConfig.RuntimeParams["timezone"] = tc.timeZone
+				pool, err := pgxpool.NewWithConfig(t.Context(), cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(pool.Close)
+				appPool, o.DB = pool, &appdb.DB{Pool: pool}
+			})
 			runNextRetention := func() {
 				t.Helper()
 				select {
@@ -617,8 +641,14 @@ func TestJITRegistrationCleanupAfterStartFailure(t *testing.T) {
 			}
 			jobTime := endedAt.AsTime().Add(31 * 24 * time.Hour)
 			w.env.Clock.Advance(jobTime.Sub(w.env.Clock.Now()))
-			db := w.env.DB.Pool
+			// The fixture uses the retention job's session time zone. Its hour
+			// intervals give each row the same elapsed age in every zone.
+			db := appPool
 			ctx := t.Context()
+			var crosses bool
+			if err := db.QueryRow(ctx, "SELECT $1::timestamptz - interval '30 days' <> $1::timestamptz - interval '720 hours'", jobTime).Scan(&crosses); err != nil || crosses != tc.crossesDST {
+				t.Fatalf("session %q: daylight-saving transition in the retention window = %v, want %v, err = %v", tc.timeZone, crosses, tc.crossesDST, err)
+			}
 			older, boundary, younger, active, expiredRequest := api.NewID(), api.NewID(), api.NewID(), api.NewID(), api.NewID()
 			// The active control uses the existing fake sandbox so the reconciler
 			// does not end it before the first retention pass.
@@ -630,9 +660,9 @@ func TestJITRegistrationCleanupAfterStartFailure(t *testing.T) {
 					control.id, r.create_request, CASE WHEN control.end_time IS NULL THEN r.ownsand_sandbox_id END,
 					r.create_time, control.end_time, r.update_time
 				FROM runners r CROSS JOIN (VALUES
-					($2::uuid, $6::timestamptz - interval '31 days'),
-					($3::uuid, $6::timestamptz - interval '30 days'),
-					($4::uuid, $6::timestamptz - interval '29 days'),
+					($2::uuid, $6::timestamptz - interval '744 hours'),
+					($3::uuid, $6::timestamptz - interval '720 hours'),
+					($4::uuid, $6::timestamptz - interval '696 hours'),
 					($5::uuid, NULL)
 				) control(id, end_time)
 				WHERE r.runner_id = $1`, runnerID, older, boundary, younger, active, jobTime,
