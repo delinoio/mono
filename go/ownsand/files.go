@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"time"
 
 	"connectrpc.com/connect"
@@ -22,6 +23,10 @@ import (
 
 // errReadGap reports a chunk that starts after the next undelivered offset.
 var errReadGap = errors.New("ownsand: file chunk skipped bytes")
+
+// errReadInvalidOffset reports a chunk whose offset is negative or whose end
+// offset does not fit in an int64.
+var errReadInvalidOffset = errors.New("ownsand: file chunk has an invalid offset")
 
 // canonicalFileID matches the control plane's spelling before the SDK binds
 // the ID to a relay grant. Request validation still handles invalid IDs.
@@ -281,6 +286,16 @@ func (op *readOp) handleEvent(ev *ownsandv1.FileReadEvent, at *readAttempt) bool
 	case *ownsandv1.FileReadEvent_Keepalive:
 	case *ownsandv1.FileReadEvent_Chunk:
 		off, data := e.Chunk.GetOffset(), e.Chunk.GetData()
+		// The offset is a file byte position that the peer or relay chose, so
+		// validate it before it takes part in any arithmetic. A negative
+		// offset would pass the gap check below and write bytes of another
+		// position, and an end offset past math.MaxInt64 would wrap around and
+		// be dropped as a duplicate. The error is terminal and no byte of the
+		// chunk reaches the writer.
+		if off < 0 || off > math.MaxInt64-int64(len(data)) {
+			at.err = fmt.Errorf("%w: chunk at %d with %d bytes", errReadInvalidOffset, off, len(data))
+			return true
+		}
 		end := off + int64(len(data))
 		if end <= op.next {
 			return false
