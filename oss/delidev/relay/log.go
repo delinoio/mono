@@ -21,6 +21,7 @@ type deleteReason string
 const (
 	deletedByDevice deleteReason = "device_request"
 	deletedInactive deleteReason = "inactive"
+	deletedToken    deleteReason = "push_token_invalid"
 )
 
 // errorClass is the part of an unexpected error that the log contains. The text

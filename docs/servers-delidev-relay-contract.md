@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns two components of [`delidev`](project-delidev.md): `delidev-relay`, the relay source in `oss/delidev/`, and `delidev-api`, the planned server in `servers/delidev-api/` that Delino hosts. `delidev-api` will run the relay and has no other feature now. The relay registers devices, accepts [webhooks](#plain-http-routes) and sends events to desktop devices. The [check requests](#check-requests) and the [pushes](#events-and-delivery) to iOS and Android are planned. The relay changes an event from a service into a notification on the user's devices. It starts every notification of the [service connections](apps-delidev-services-contract.md) and supports every service ID of the [project index](project-delidev.md#service-connections).
+This contract owns two components of [`delidev`](project-delidev.md): `delidev-relay`, the relay source in `oss/delidev/`, and `delidev-api`, the planned server in `servers/delidev-api/` that Delino hosts. `delidev-api` will run the relay and has no other feature now. The relay registers devices, accepts [webhooks](#plain-http-routes) and sends events to devices. The [check requests](#check-requests) are planned. The relay changes an event from a service into a notification on the user's devices. It starts every notification of the [service connections](apps-delidev-services-contract.md) and supports every service ID of the [project index](project-delidev.md#service-connections).
 
 ## Runtime and Language
 
@@ -81,10 +81,29 @@ Only callers that cannot use Connect RPC use plain HTTP:
 ### Events and delivery
 
 - The relay sends an event to every device that subscribes to the endpoint. An event contains an event ID, the service ID, connection ID, event type, a title of at most 120 characters and an optional resource ID. `EventType` in the schema lists the event types. The app reads the details from the service. The relay removes line breaks, control characters and characters that change the text direction from a title.
-- Send Android pushes through Firebase Cloud Messaging and iOS pushes through Apple Push Notification service. Send events to desktop devices through `WatchEvents`, also when another relay process holds the stream.
+- Send Android pushes through the HTTP v1 API of Firebase Cloud Messaging and iOS pushes through Apple Push Notification service with a token signing key. The platforms keep an event for an offline device for 24 hours and a check request for one hour. Send events to desktop devices through `WatchEvents`, also when another relay process holds the stream.
 - The relay processes that share a database tell each other about events with PostgreSQL notifications, which no table stores. `LISTEN` needs a session of its own, so the database URL must not name a pooler in transaction mode. For PlanetScale Postgres, use the direct port 5432 and not the PgBouncer port 6432.
 - A device can receive an event more than one time, for example when a stream breaks. The app ignores an event ID that it already handled.
 - Delivery is best effort. The relay removes duplicate deliveries, retries temporary push failures for at most five minutes, holds an event for a desktop device without a stream in memory for at most five minutes and deletes a device when the platform reports that its push token is no longer valid.
+- The relay waits at least 10 seconds before it repeats an FCM push, follows a `Retry-After` header and waits longer after each attempt. It does not repeat an APNs push after a 5XX response, because Apple allows that only after 15 minutes. It repeats an APNs push after a connection failure, a rate limit or an expired provider token.
+- The relay deletes a device after the FCM error `UNREGISTERED` or the APNs status 410. Other errors about a token, such as the APNs reason `BadDeviceToken`, can also come from a wrong setting of the operator, so the relay only logs them.
+
+### Push messages
+
+The title of an event is the title of the notification. The app reads the other values from the `delidev` object of an iOS push and from the data of an Android message. All values are text.
+
+| Key              | Messages | Value                                                                     |
+| ---------------- | -------- | ------------------------------------------------------------------------- |
+| `kind`           | both     | `event` or `check`                                                        |
+| `event_id`       | event    | UUID v7                                                                   |
+| `service_id`     | event    | Service ID of the [project index](project-delidev.md#service-connections) |
+| `connection_id`  | event    | UUID v7 of the connection                                                 |
+| `event_type`     | event    | Name of the `EventType` value, such as `EVENT_TYPE_ISSUE_ALERT`           |
+| `title`          | event    | Title of the event                                                        |
+| `resource_id`    | event    | Only when the event has one                                               |
+| `received_at`    | event    | Time in the RFC 3339 format                                               |
+| `check_id`       | check    | UUID v7                                                                   |
+| `connection_ids` | check    | UUIDs of the connections to check, separated by commas                    |
 
 ## Storage
 
@@ -100,11 +119,11 @@ Only callers that cannot use Connect RPC use plain HTTP:
 - Never accept or store a credential of a third-party service.
 - Limit a webhook body to 1 MiB. Limit registrations for each source address, and endpoints and events for each device. An IPv6 source address counts as its /64 network. The relay reads `X-Forwarded-For` only from the reverse proxies that the operator lists. By default, a source address can register 20 devices each hour, and a device can create 60 endpoints each hour and have 50 subscriptions. The rates count in the memory of each relay process. Reject RPCs over a limit with `resource_exhausted`, webhooks over a rate limit with HTTP 429 and larger webhook bodies with HTTP 413. By default, a device receives at most 120 events each hour. The relay rejects a webhook when every subscribed device is over this limit, and otherwise sends the event to the other devices.
 - An unknown or deleted endpoint returns the same HTTP 404 response.
-- Push platform keys are secrets and follow the [environment contract](repository-environment-contract.md). A self-hosted relay needs its own platform keys and an app build signed for them, because the push platforms bind keys to an app.
+- Push platform keys are secrets and follow the [environment contract](repository-environment-contract.md). The command reads them from the variables in the [relay guide](../oss/delidev/README.md#send-pushes). A relay without the keys of a platform drops the pushes for that platform. A self-hosted relay needs its own platform keys and an app build signed for them, because the push platforms bind keys to an app.
 
 ## Logging
 
-Use `log/slog`. Log the device ID, endpoint ID, service ID, result and duration. Never log credentials, endpoint URLs, push tokens, event bodies or titles. The HTTP access log replaces the endpoint secret in the path with a fixed value.
+Use `log/slog`. Log the device ID, endpoint ID, event ID, service ID, result and duration, and the error code of a push platform. Never log credentials, endpoint URLs, push tokens, event bodies or titles. The HTTP access log replaces the endpoint secret in the path with a fixed value.
 
 ## Build and Test
 

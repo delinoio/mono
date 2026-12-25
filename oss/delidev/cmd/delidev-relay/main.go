@@ -39,6 +39,15 @@ Environment:
   ADDR              Listen address (default ` + defaultAddr + `)
   TRUSTED_PROXIES   Comma-separated networks of your reverse proxies, in CIDR form
   LOG_LEVEL         debug, info, warn or error (default info)
+
+Pushes to iOS devices, with a token signing key of your Apple developer team:
+  APNS_KEY or APNS_KEY_FILE   Text or path of the .p8 file
+  APNS_KEY_ID, APNS_TEAM_ID   Key ID and team ID
+  APNS_TOPIC                  Bundle ID of your app
+  APNS_ENVIRONMENT            production or sandbox (default production)
+
+Pushes to Android devices, with a service account of your Firebase project:
+  FCM_SERVICE_ACCOUNT or FCM_SERVICE_ACCOUNT_FILE   Text or path of the JSON key
 `
 
 // version is set with -ldflags "-X main.version=...".
@@ -77,7 +86,49 @@ func load(get func(string) string) (config, error) {
 		}
 		c.relay.TrustedProxies = append(c.relay.TrustedProxies, prefix)
 	}
-	return c, nil
+	return c, loadPush(&c.relay, get)
+}
+
+// secret reads a value from a variable or from the file that NAME_FILE names.
+func secret(get func(string) string, name string) ([]byte, error) {
+	value, path := get(name), get(name+"_FILE")
+	if value != "" && path != "" {
+		return nil, fmt.Errorf("set %s or %s_FILE, not both", name, name)
+	}
+	if path == "" {
+		return []byte(value), nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || len(data) == 0 {
+		return nil, fmt.Errorf("%s_FILE names no readable file", name)
+	}
+	return data, nil
+}
+
+func loadPush(c *relay.Config, get func(string) string) error {
+	key, err := secret(get, "APNS_KEY")
+	if err != nil {
+		return err
+	}
+	apns := &relay.APNsConfig{
+		Key: key, KeyID: get("APNS_KEY_ID"), TeamID: get("APNS_TEAM_ID"), Topic: get("APNS_TOPIC"),
+		Environment: relay.APNsEnvironment(get("APNS_ENVIRONMENT")),
+	}
+	switch set := [...]bool{len(key) > 0, apns.KeyID != "", apns.TeamID != "", apns.Topic != ""}; set {
+	case [4]bool{true, true, true, true}:
+		c.APNs = apns
+	case [4]bool{}:
+	default:
+		return errors.New("set APNS_KEY, APNS_KEY_ID, APNS_TEAM_ID and APNS_TOPIC together")
+	}
+	account, err := secret(get, "FCM_SERVICE_ACCOUNT")
+	if err != nil {
+		return err
+	}
+	if len(account) > 0 {
+		c.FCM = &relay.FCMConfig{ServiceAccount: account}
+	}
+	return nil
 }
 
 func main() {
@@ -139,7 +190,7 @@ func serve(ctx context.Context, c config, log *slog.Logger) error {
 
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(listener) }()
-	log.Info("relay_started", "address", listener.Addr().String(), "version", version)
+	log.Info("relay_started", "address", listener.Addr().String(), "version", version, "apns", c.relay.APNs != nil, "fcm", c.relay.FCM != nil)
 	select {
 	case err := <-served:
 		return err
