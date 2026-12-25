@@ -97,7 +97,7 @@ func TestPush(t *testing.T) {
 	if _, err := encrypt(keys, make([]byte, 3994)); err == nil {
 		t.Fatal("accepted oversized payload")
 	}
-	if err := New(nil, config.Config{}).Send(t.Context(), "session", TurnEnded); err != nil {
+	if err := New(nil, config.Config{}, nil).Send(t.Context(), "session", TurnEnded); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -125,7 +125,7 @@ func TestDelivery(t *testing.T) {
 		w.WriteHeader(int(status.Load()))
 	}))
 	defer srv.Close()
-	s := New(d, config.Config{VAPID: &config.VAPID{PrivateKey: key}, Keys: ring})
+	s := New(d, config.Config{VAPID: &config.VAPID{PrivateKey: key}, Keys: ring}, nil)
 	s.client = srv.Client()
 	delays := []time.Duration{}
 	s.sleep = func(_ context.Context, d time.Duration) error { delays = append(delays, d); return nil }
