@@ -418,11 +418,15 @@ func checkTempPath(path, dir, tempPath string) error {
 // reaches the same file as the destination path. checkTempPath compares only
 // spellings, so it cannot see a case variant on a case-folding file system, a
 // hard link or a symbolic link. The check compares file identity and only reads
-// metadata. A destination that does not exist yet cannot be aliased by an
+// metadata (the destination entry itself, not the target of a symbolic link). A destination that does not exist yet cannot be aliased by an
 // existing file. A staging path that is a dangling symbolic link would create
 // its target when opened, so it counts when that target is the destination.
 func tempAliasesDestination(path, tempPath string) (bool, error) {
-	destInfo, err := os.Stat(path)
+	// The destination is read without following a symbolic link: the final
+	// rename replaces that entry and never resolves its target, so a
+	// destination symbolic link that cannot be resolved (a loop) must not stop
+	// the write.
+	destInfo, err := os.Lstat(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		destInfo = nil
 	} else if err != nil {

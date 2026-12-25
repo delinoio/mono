@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -179,6 +180,7 @@ const errInvalidTempPathText = "temporary path must be a different file"
 func requireAliasRejected(t *testing.T, dir, path, alias string) {
 	t.Helper()
 	hookRan := false
+	before := dirNames(t, dir)
 	err := WriteFile(path, []byte("new"), Options{Perm: 0o600, TempPath: alias, BeforeWrite: func(*os.File) error {
 		hookRan = true
 		return errFake
@@ -192,8 +194,11 @@ func requireAliasRejected(t *testing.T, dir, path, alias string) {
 	if got := readString(t, path); got != "old" {
 		t.Fatalf("destination = %q, want old", got)
 	}
-	if names := dirNames(t, dir); len(names) != 2 {
-		t.Fatalf("directory entries = %v, want only the destination and the alias", names)
+	// A case variant names the one directory entry of the destination on a
+	// case-insensitive file system, so the check compares the entries before
+	// and after the rejected write instead of counting them.
+	if names := dirNames(t, dir); !slices.Equal(names, before) {
+		t.Fatalf("directory entries = %v, want the entries from before the rejected write: %v", names, before)
 	}
 }
 
@@ -1410,5 +1415,31 @@ func TestWriteFileTempPathRejectsAliasWhileOwnerObservesPublication(t *testing.T
 	}
 	if got, readErr := os.ReadFile(pathA); readErr != nil || string(got) != "AAAA" {
 		t.Fatalf("destination of the owner after it finished = %q, %v; want AAAA", got, readErr)
+	}
+}
+
+// A destination that is a symbolic link loop cannot be resolved, but the final
+// rename replaces the link entry without resolving it, so a fixed staging path
+// must still publish over it.
+func TestWriteFileTempPathReplacesUnresolvableDestinationSymlink(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "p")
+	tmp := path + ".tmp"
+	if err := os.Symlink("p", path); err != nil {
+		t.Skipf("cannot create a symbolic link: %v", err)
+	}
+	if err := WriteFile(path, []byte("new"), Options{Perm: 0o600, TempPath: tmp}); err != nil {
+		t.Fatalf("write over a symbolic link loop: %v", err)
+	}
+	st, err := os.Lstat(path)
+	if err != nil || !st.Mode().IsRegular() {
+		t.Fatalf("destination after the write: %v, %v; want a regular file", st, err)
+	}
+	if got := readString(t, path); got != "new" {
+		t.Fatalf("destination = %q, want new", got)
+	}
+	if names := dirNames(t, dir); len(names) != 1 {
+		t.Fatalf("directory entries = %v, want only the destination", names)
 	}
 }
