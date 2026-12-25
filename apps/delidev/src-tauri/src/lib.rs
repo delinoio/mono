@@ -130,6 +130,8 @@ pub fn run() {
             commands::search_console::search_console_sites_list,
             commands::search_console::search_console_performance_read,
             commands::search_console::search_console_sitemaps_list,
+            commands::firebase::firebase_projects_list,
+            commands::firebase::firebase_apps_list,
         ])
         .build(tauri::generate_context!())
         .expect("error while building the delidev app");

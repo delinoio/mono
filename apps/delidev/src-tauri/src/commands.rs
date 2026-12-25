@@ -4,6 +4,7 @@
 //! contract documents their names, arguments, results and errors.
 
 pub mod cloudflare;
+pub mod firebase;
 pub mod grafana;
 pub mod posthog;
 pub mod search_console;

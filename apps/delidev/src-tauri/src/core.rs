@@ -36,6 +36,7 @@ pub struct Endpoints {
     pub posthog_eu: Endpoint,
     pub supabase: Endpoint,
     pub search_console: Endpoint,
+    pub firebase: Endpoint,
 }
 
 impl Default for Endpoints {
@@ -50,6 +51,7 @@ impl Default for Endpoints {
             posthog_eu: Endpoint::https("https://eu.posthog.com/"),
             supabase: Endpoint::https("https://api.supabase.com/"),
             search_console: Endpoint::https("https://searchconsole.googleapis.com/"),
+            firebase: Endpoint::https("https://firebase.googleapis.com/"),
         }
     }
 }
@@ -237,6 +239,7 @@ impl Core {
             (ServiceId::Cloudflare, _) => self.endpoints.cloudflare.clone(),
             (ServiceId::Supabase, _) => self.endpoints.supabase.clone(),
             (ServiceId::SearchConsole, _) => self.endpoints.search_console.clone(),
+            (ServiceId::Firebase, _) => self.endpoints.firebase.clone(),
             (ServiceId::Posthog, Some(Server::Region { region })) => match region {
                 Region::Us => self.endpoints.posthog_us.clone(),
                 Region::Eu => self.endpoints.posthog_eu.clone(),
@@ -605,7 +608,8 @@ pub mod testing {
                     posthog_us: endpoint.clone(),
                     posthog_eu: endpoint.clone(),
                     supabase: endpoint.clone(),
-                    search_console: endpoint,
+                    search_console: endpoint.clone(),
+                    firebase: endpoint,
                 },
                 OAuthConfig::fixture(url),
             );

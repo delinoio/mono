@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns the service connections feature of [`delidev`](project-delidev.md): the screens and the Rust code in `apps/delidev/` that let people check and manage third-party cloud services, the encrypted vault and the settings sync. The vault, the connections, the shared HTTP client, the cached data and the sign-in with OAuth, and the services `sentry`, `glitchtip`, `grafana`, `cloudflare`, `posthog`, `supabase` and `search_console` are implemented. The rest of the feature is planned. The [app foundation contract](apps-delidev-foundation.md) owns the app itself: its runtime, build, packaging and process logs.
+This contract owns the service connections feature of [`delidev`](project-delidev.md): the screens and the Rust code in `apps/delidev/` that let people check and manage third-party cloud services, the encrypted vault and the settings sync. The vault, the connections, the shared HTTP client, the cached data and the sign-in with OAuth and the first scope of every service are implemented. The rest of the feature is planned. The [app foundation contract](apps-delidev-foundation.md) owns the app itself: its runtime, build, packaging and process logs.
 
 ## Runtime and Language
 
@@ -196,6 +196,17 @@ The frontend uses the feature only through Tauri commands. Names, fields, enum v
 - `PerformanceRow`: `key` (the value of the dimension, or `null`), `clicks`, `impressions`, `ctr` (from 0 to 1) and `position`.
 - `Sitemap`: `url`, `webUrl`, `submittedAt`, `downloadedAt`, `pending`, `isIndex`, `errors` and `warnings`.
 
+#### Firebase
+
+| Command                  | Arguments                 | Result                            | Purpose                                          |
+| ------------------------ | ------------------------- | --------------------------------- | ------------------------------------------------ |
+| `firebase_projects_list` | `pageToken?`              | `ServiceData<TokenPage<Project>>` | List the Firebase projects of the Google account |
+| `firebase_apps_list`     | `projectId`, `pageToken?` | `ServiceData<TokenPage<App>>`     | List the apps of a project                       |
+
+- `TokenPage<T>`: `items` and `nextPageToken` (or `null` on the last page).
+- `Project`: `id`, `name` and `webUrl`.
+- `App`: `id`, `name`, `platform` (`ios`, `android`, `web` or `unknown`) and `namespace`, which is the bundle ID or the package name.
+
 #### Errors
 
 `CommandError` contains `code` and the optional `field` and `retryAfterMs`:
@@ -340,6 +351,7 @@ Use `tracing`. Log the service ID, connection ID, operation, duration and failur
 - [PostHog API](https://posthog.com/docs/api)
 - [PostHog result types](https://github.com/PostHog/posthog/blob/master/frontend/src/types.ts)
 - [Search Console API](https://developers.google.com/webmaster-tools/v1/api_reference_index)
+- [Firebase Management API](https://firebase.google.com/docs/reference/firebase-management/rest)
 - [Supabase Management API](https://supabase.com/docs/reference/api/introduction)
 - [Supabase access tokens](https://supabase.com/docs/guides/platform/access-tokens)
 - [Cloudflare OAuth clients](https://developers.cloudflare.com/fundamentals/oauth/create-an-oauth-client/)

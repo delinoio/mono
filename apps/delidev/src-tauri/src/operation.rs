@@ -52,6 +52,8 @@ pub enum Operation {
     SearchConsoleSitesList,
     SearchConsolePerformanceRead,
     SearchConsoleSitemapsList,
+    FirebaseProjectsList,
+    FirebaseAppsList,
 }
 
 /// Writes one event for a finished operation.
