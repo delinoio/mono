@@ -2,7 +2,7 @@
 
 Un grupo reúne varias cuentas de proveedor que te pertenecen, por ejemplo, dos suscripciones. Un solo alias las usa todas. Si una cuenta alcanza un límite, la puerta de enlace continúa con otra cuenta del grupo.
 
-Las funciones de esta página requieren una versión posterior a la 0.3.0. Funcionan en tu propia instalación y en [Gateway Cloud](/es/guide/gateway/cloud). Para Gateway Cloud, añade `--cloud` a los comandos `account` y usa `cloud rpc` en lugar de `rpc`.
+Las funciones de esta página requieren una versión posterior a la 0.4.0. Funcionan en tu propia instalación y en [Gateway Cloud](/es/guide/gateway/cloud). Para Gateway Cloud, añade `--cloud` a los comandos `account` y usa `cloud rpc` en lugar de `rpc`.
 
 ## Reglas para una cuenta {#rules}
 

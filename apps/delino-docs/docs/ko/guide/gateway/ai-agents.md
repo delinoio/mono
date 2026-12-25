@@ -4,7 +4,7 @@ Claude Code, Codex, OpenCode 같은 AI 에이전트가 게이트웨이를 대신
 
 이 페이지는 게이트웨이를 관리하는 에이전트를 다룹니다. 에이전트의 모델 요청을 게이트웨이로 보내려면 [코딩 에이전트를 연결](/ko/guide/gateway/applications#coding-agents)하세요. 에이전트의 실행 하나를 제한하려면 [에이전트 실행](/ko/guide/gateway/agent-runs)을 사용하세요.
 
-이 페이지의 기능을 사용하려면 0.3.0보다 높은 버전이 필요합니다. 직접 설치한 게이트웨이와 [Gateway Cloud](/ko/guide/gateway/cloud)에서 모두 작동합니다.
+이 페이지의 기능을 사용하려면 0.4.0보다 높은 버전이 필요합니다. 직접 설치한 게이트웨이와 [Gateway Cloud](/ko/guide/gateway/cloud)에서 모두 작동합니다.
 
 ## MCP 서버 연결 {#mcp}
 

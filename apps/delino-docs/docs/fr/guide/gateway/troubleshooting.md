@@ -45,7 +45,7 @@ Deux outils répondent à la plupart des questions concernant les requêtes refu
 | `refresh the current state before submitting changes`                         | L’objet existe déjà ou la configuration a changé depuis l’aperçu. Consultez l’état actuel, puis réessayez.                                                                                                                                                                                                                                                                                |
 | `input must be one JSON object`                                               | L’entrée est vide, n’est pas au format JSON ou est une liste.                                                                                                                                                                                                                                                                                                                             |
 
-Dans une version ultérieure à la 0.3.0, une erreur `invalid_argument` indique le champ et le problème si vous pouvez corriger l’entrée. Voici les causes fréquentes :
+Dans une version ultérieure à la 0.4.0, une erreur `invalid_argument` indique le champ et le problème si vous pouvez corriger l’entrée. Voici les causes fréquentes :
 
 - `provider.set` : l’URL de base utilise HTTP pour un hôte non local ou contient une chaîne de requête. Il se peut aussi que vous ayez modifié l’URL de base alors que le fournisseur possède une clé.
 - `provider.delete` : une route ou une clé de fournisseur utilise encore le fournisseur.

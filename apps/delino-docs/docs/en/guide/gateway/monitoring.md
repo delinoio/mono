@@ -81,7 +81,7 @@ This operation replaces all rules and all public status entries. Read them first
 
 For `anomaly`, also set `Dimension` (`workspace`, `key`, `provider` or `model`) and `Metric` (`requests`, `tokens`, `cost` or `error_rate`). Without data from the previous weeks, the rule sends nothing.
 
-The kinds `pool`, `credential` and `renewal` watch [your own accounts](/guide/gateway/account-pools#alerts). They need a version after 0.3.0.
+The kinds `pool`, `credential` and `renewal` watch [your own accounts](/guide/gateway/account-pools#alerts). They need a version after 0.4.0.
 
 ### Receive a webhook {#receive}
 

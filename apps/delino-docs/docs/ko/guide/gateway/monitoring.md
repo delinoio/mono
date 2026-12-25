@@ -81,7 +81,7 @@ printf '%s\n' '{"ID":"<request-id>"}' |
 
 `anomaly`의 경우 `Dimension`(`workspace`, `key`, `provider` 또는 `model`)과 `Metric`(`requests`, `tokens`, `cost` 또는 `error_rate`)도 설정합니다. 이전 주의 데이터가 없으면 규칙은 알림을 보내지 않습니다.
 
-`pool`, `credential`, `renewal` 종류는 [본인 계정](/ko/guide/gateway/account-pools#alerts)을 감시합니다. 0.3.0보다 높은 버전이 필요합니다.
+`pool`, `credential`, `renewal` 종류는 [본인 계정](/ko/guide/gateway/account-pools#alerts)을 감시합니다. 0.4.0보다 높은 버전이 필요합니다.
 
 ### 웹훅 수신하기 {#receive}
 

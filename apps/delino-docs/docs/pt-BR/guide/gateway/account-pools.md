@@ -2,7 +2,7 @@
 
 Um pool reúne várias contas de provedor que pertencem a você, por exemplo, duas assinaturas. Um único alias usa todas elas. Se uma conta atingir um limite, o gateway continuará com outra conta do pool.
 
-Os recursos desta página exigem uma versão posterior à 0.3.0. Eles funcionam na sua própria instalação e no [Gateway Cloud](/pt-BR/guide/gateway/cloud). Para o Gateway Cloud, adicione `--cloud` aos comandos `account` e use `cloud rpc` em vez de `rpc`.
+Os recursos desta página exigem uma versão posterior à 0.4.0. Eles funcionam na sua própria instalação e no [Gateway Cloud](/pt-BR/guide/gateway/cloud). Para o Gateway Cloud, adicione `--cloud` aos comandos `account` e use `cloud rpc` em vez de `rpc`.
 
 ## Regras para uma conta {#rules}
 

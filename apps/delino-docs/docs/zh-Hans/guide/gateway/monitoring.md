@@ -81,7 +81,7 @@ printf '%s\n' '{"ID":"<request-id>"}' |
 
 对于 `anomaly`，还需设置 `Dimension`（`workspace`、`key`、`provider` 或 `model`）和 `Metric`（`requests`、`tokens`、`cost` 或 `error_rate`）。如果没有前几周的数据，此规则不会发送任何告警。
 
-`pool`、`credential` 和 `renewal` 类型用于监控[你的自有账号](/zh-Hans/guide/gateway/account-pools#alerts)，需要使用高于 0.3.0 的版本。
+`pool`、`credential` 和 `renewal` 类型用于监控[你的自有账号](/zh-Hans/guide/gateway/account-pools#alerts)，需要使用高于 0.4.0 的版本。
 
 ### 接收 Webhook {#receive}
 

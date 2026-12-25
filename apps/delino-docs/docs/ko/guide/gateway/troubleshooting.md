@@ -45,7 +45,7 @@
 | `refresh the current state before submitting changes`                         | 객체가 이미 존재하거나 미리보기 이후 구성이 변경되었습니다. 현재 상태를 조회한 다음 다시 시도하세요.                                                                                                                                                                                                                  |
 | `input must be one JSON object`                                               | 입력이 비어 있거나 JSON이 아니거나 목록 형식입니다.                                                                                                                                                                                                                                                                   |
 
-0.3.0보다 높은 버전에서는 입력을 수정하여 해결할 수 있는 경우 `invalid_argument` 오류가 필드와 문제를 알려 줍니다. 자주 발생하는 원인은 다음과 같습니다.
+0.4.0보다 높은 버전에서는 입력을 수정하여 해결할 수 있는 경우 `invalid_argument` 오류가 필드와 문제를 알려 줍니다. 자주 발생하는 원인은 다음과 같습니다.
 
 - `provider.set`: 기본 URL이 로컬이 아닌 호스트에 HTTP를 사용하거나 쿼리를 포함합니다. 또는 공급자에 키가 있는 상태에서 기본 URL을 변경했습니다.
 - `provider.delete`: 경로나 공급자 키가 아직 해당 공급자를 사용하고 있습니다.

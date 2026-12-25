@@ -1,6 +1,6 @@
 # Command reference
 
-`delino-gateway` is the server and the management tool in one executable. `init` and the field `ExpiresAt` of `service.create` are in version 0.3.0. These functions need a version after 0.3.0: `setup`, `account`, `mcp`, `skill`, `actions`, `whoami`, `logout`, the options `--save` and `--token`, the actions for accounts, pools and price reviews, and the fields `CachedUSD`, `CacheWriteUSD`, `Tiers` and `Clear`.
+`delino-gateway` is the server and the management tool in one executable. `init` and the field `ExpiresAt` of `service.create` are in version 0.3.0. These functions need version 0.4.0 or later: `setup`, `whoami`, `logout`, the options `--save` and `--token`, the actions for price reviews, and the fields `CachedUSD`, `CacheWriteUSD`, `Tiers` and `Clear`. These functions need a version after 0.4.0: `account`, `mcp`, `skill`, `actions`, and the actions for accounts and pools.
 
 ## Commands
 

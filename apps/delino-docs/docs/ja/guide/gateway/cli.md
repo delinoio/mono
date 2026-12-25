@@ -1,6 +1,6 @@
 # コマンドリファレンス
 
-`delino-gateway` は、サーバーと管理ツールを 1 つの実行ファイルにまとめたものです。`init` と、`service.create` のフィールド `ExpiresAt` はバージョン 0.3.0 で使用できます。次の機能には 0.3.0 より新しいバージョンが必要です。`setup`、`account`、`mcp`、`skill`、`actions`、`whoami`、`logout`、オプションの `--save` と `--token`、アカウント、プール、料金確認のアクション、フィールド `CachedUSD`、`CacheWriteUSD`、`Tiers`、`Clear`。
+`delino-gateway` は、サーバーと管理ツールを 1 つの実行ファイルにまとめたものです。`init` と、`service.create` のフィールド `ExpiresAt` はバージョン 0.3.0 で使用できます。次の機能にはバージョン 0.4.0 以降が必要です。`setup`、`whoami`、`logout`、オプションの `--save` と `--token`、料金確認のアクション、フィールド `CachedUSD`、`CacheWriteUSD`、`Tiers`、`Clear`。次の機能には 0.4.0 より新しいバージョンが必要です。`account`、`mcp`、`skill`、`actions`、アカウントとプールのアクション。
 
 ## コマンド
 

@@ -4,7 +4,7 @@ Um agente de IA como o Claude Code, o Codex ou o OpenCode pode operar o gateway 
 
 Esta página trata de um agente que gerencia o gateway. Para enviar as solicitações de modelo de um agente pelo gateway, [conecte o agente de programação](/pt-BR/guide/gateway/applications#coding-agents). Para limitar uma execução de um agente, use as [execuções de agentes](/pt-BR/guide/gateway/agent-runs).
 
-Os recursos desta página exigem uma versão posterior à 0.3.0. Eles funcionam com a sua própria instalação e com o [Gateway Cloud](/pt-BR/guide/gateway/cloud).
+Os recursos desta página exigem uma versão posterior à 0.4.0. Eles funcionam com a sua própria instalação e com o [Gateway Cloud](/pt-BR/guide/gateway/cloud).
 
 ## Conectar o servidor MCP {#mcp}
 

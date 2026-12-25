@@ -2,7 +2,7 @@
 
 풀은 구독 두 개처럼 본인이 소유한 여러 제공업체 계정을 하나로 묶습니다. 별칭 하나로 풀의 모든 계정을 사용할 수 있습니다. 한 계정이 한도에 도달하면 게이트웨이는 풀의 다른 계정으로 계속 처리합니다.
 
-이 페이지의 기능을 사용하려면 0.3.0보다 높은 버전이 필요합니다. 직접 설치한 게이트웨이와 [Gateway Cloud](/ko/guide/gateway/cloud)에서 모두 작동합니다. Gateway Cloud에서는 `account` 명령어에 `--cloud`를 추가하고, `rpc` 대신 `cloud rpc`를 사용하세요.
+이 페이지의 기능을 사용하려면 0.4.0보다 높은 버전이 필요합니다. 직접 설치한 게이트웨이와 [Gateway Cloud](/ko/guide/gateway/cloud)에서 모두 작동합니다. Gateway Cloud에서는 `account` 명령어에 `--cloud`를 추가하고, `rpc` 대신 `cloud rpc`를 사용하세요.
 
 ## 계정에 관한 규칙 {#rules}
 

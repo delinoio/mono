@@ -45,7 +45,7 @@ Two tools answer most questions about a refused request:
 | `refresh the current state before submitting changes`                         | The object exists, or the configuration changed after the preview. Read it, and try again.                                                                                                                                                                                                                                                                            |
 | `input must be one JSON object`                                               | The input is empty, is not JSON, or is a list.                                                                                                                                                                                                                                                                                                                        |
 
-In a version after 0.3.0, an `invalid_argument` error names the field and the problem, if you can correct the input. These are frequent causes:
+In a version after 0.4.0, an `invalid_argument` error names the field and the problem, if you can correct the input. These are frequent causes:
 
 - `provider.set`: The base URL uses HTTP for a host that is not local, or contains a query. Or the provider has a key, and you changed the base URL.
 - `provider.delete`: A route or a provider key still uses the provider.

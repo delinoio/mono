@@ -4,7 +4,7 @@ Claude Code、Codex 或 OpenCode 等 AI 智能体可以替你运维网关。它�
 
 本页介绍用于管理网关的智能体。要让智能体的模型请求经过网关，请[连接编码智能体](/zh-Hans/guide/gateway/applications#coding-agents)。要限制智能体的单次执行，请使用[智能体运行](/zh-Hans/guide/gateway/agent-runs)。
 
-本页的功能需要高于 0.3.0 的版本，适用于你自己的安装实例和 [Gateway Cloud](/zh-Hans/guide/gateway/cloud)。
+本页的功能需要高于 0.4.0 的版本，适用于你自己的安装实例和 [Gateway Cloud](/zh-Hans/guide/gateway/cloud)。
 
 ## 连接 MCP 服务器 {#mcp}
 

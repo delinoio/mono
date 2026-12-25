@@ -4,7 +4,7 @@ Un agente de IA como Claude Code, Codex u OpenCode puede operar la puerta de enl
 
 Esta página trata de un agente que administra la puerta de enlace. Para enviar las solicitudes de modelos de un agente a través de la puerta de enlace, [conecta el agente de programación](/es/guide/gateway/applications#coding-agents). Para limitar una ejecución de un agente, usa las [ejecuciones de agentes](/es/guide/gateway/agent-runs).
 
-Las funciones de esta página requieren una versión posterior a la 0.3.0. Funcionan con tu propia instalación y con [Gateway Cloud](/es/guide/gateway/cloud).
+Las funciones de esta página requieren una versión posterior a la 0.4.0. Funcionan con tu propia instalación y con [Gateway Cloud](/es/guide/gateway/cloud).
 
 ## Conectar el servidor MCP {#mcp}
 

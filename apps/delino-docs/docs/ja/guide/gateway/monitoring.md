@@ -81,7 +81,7 @@ printf '%s\n' '{"ID":"<request-id>"}' |
 
 `anomaly` では、`Dimension`（`workspace`、`key`、`provider`、`model` のいずれか）と `Metric`（`requests`、`tokens`、`cost`、`error_rate` のいずれか）も設定します。過去の週のデータがない場合、このルールは何も送信しません。
 
-`pool`、`credential`、`renewal` は、[自分のアカウント](/ja/guide/gateway/account-pools#alerts)を監視します。0.3.0 より新しいバージョンが必要です。
+`pool`、`credential`、`renewal` は、[自分のアカウント](/ja/guide/gateway/account-pools#alerts)を監視します。0.4.0 より新しいバージョンが必要です。
 
 ### Webhook を受信する {#receive}
 

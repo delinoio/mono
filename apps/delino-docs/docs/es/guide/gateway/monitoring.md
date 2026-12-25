@@ -81,7 +81,7 @@ Esta operación sustituye todas las reglas y todas las entradas de estado públi
 
 Para `anomaly`, configura también `Dimension` (`workspace`, `key`, `provider` o `model`) y `Metric` (`requests`, `tokens`, `cost` o `error_rate`). Sin datos de las semanas anteriores, la regla no envía nada.
 
-Los tipos `pool`, `credential` y `renewal` vigilan [tus propias cuentas](/es/guide/gateway/account-pools#alerts). Requieren una versión posterior a la 0.3.0.
+Los tipos `pool`, `credential` y `renewal` vigilan [tus propias cuentas](/es/guide/gateway/account-pools#alerts). Requieren una versión posterior a la 0.4.0.
 
 ### Recibir un webhook {#receive}
 

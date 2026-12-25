@@ -1,6 +1,6 @@
 # 명령어 참조
 
-`delino-gateway`는 하나의 실행 파일로 서버와 관리 도구 역할을 모두 합니다. `init`과 `service.create`의 `ExpiresAt` 필드는 0.3.0 버전에 있습니다. 다음 기능을 사용하려면 0.3.0보다 최신 버전이 필요합니다. `setup`, `account`, `mcp`, `skill`, `actions`, `whoami`, `logout` 명령어, `--save`와 `--token` 옵션, 계정·풀·가격 검토 작업, `CachedUSD`, `CacheWriteUSD`, `Tiers`, `Clear` 필드.
+`delino-gateway`는 하나의 실행 파일로 서버와 관리 도구 역할을 모두 합니다. `init`과 `service.create`의 `ExpiresAt` 필드는 0.3.0 버전에 있습니다. 다음 기능을 사용하려면 0.4.0 이상의 버전이 필요합니다. `setup`, `whoami`, `logout` 명령어, `--save`와 `--token` 옵션, 가격 검토 작업, `CachedUSD`, `CacheWriteUSD`, `Tiers`, `Clear` 필드. 다음 기능을 사용하려면 0.4.0보다 최신 버전이 필요합니다. `account`, `mcp`, `skill`, `actions` 명령어, 계정·풀 작업.
 
 ## 명령어
 

@@ -45,7 +45,7 @@ Duas ferramentas respondem à maioria das dúvidas sobre uma solicitação recus
 | `refresh the current state before submitting changes`                         | O objeto já existe ou a configuração mudou após a prévia. Consulte o estado atual e tente novamente.                                                                                                                                                                                                                                                                      |
 | `input must be one JSON object`                                               | A entrada está vazia, não está em formato JSON ou é uma lista.                                                                                                                                                                                                                                                                                                            |
 
-Em uma versão posterior à 0.3.0, um erro `invalid_argument` indica o campo e o problema quando você pode corrigir a entrada. Estas são as causas frequentes:
+Em uma versão posterior à 0.4.0, um erro `invalid_argument` indica o campo e o problema quando você pode corrigir a entrada. Estas são as causas frequentes:
 
 - `provider.set`: a URL base usa HTTP para um host que não é local ou contém uma string de consulta. Outra possibilidade é que o provedor tenha uma chave e você tenha alterado a URL base.
 - `provider.delete`: uma rota ou uma chave de provedor ainda usa o provedor.

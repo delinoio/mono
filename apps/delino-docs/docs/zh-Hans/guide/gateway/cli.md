@@ -1,6 +1,6 @@
 # 命令参考
 
-`delino-gateway` 将服务器和管理工具集成在一个可执行文件中。`init` 以及 `service.create` 的 `ExpiresAt` 字段在 0.3.0 版本中即可使用。以下功能需要使用高于 0.3.0 的版本：`setup`、`account`、`mcp`、`skill`、`actions`、`whoami`、`logout`，选项 `--save` 和 `--token`，用于账号、账号池和价格审核的操作，以及 `CachedUSD`、`CacheWriteUSD`、`Tiers` 和 `Clear` 字段。
+`delino-gateway` 将服务器和管理工具集成在一个可执行文件中。`init` 以及 `service.create` 的 `ExpiresAt` 字段在 0.3.0 版本中即可使用。以下功能需要使用 0.4.0 或更高版本：`setup`、`whoami`、`logout`，选项 `--save` 和 `--token`，用于价格审核的操作，以及 `CachedUSD`、`CacheWriteUSD`、`Tiers` 和 `Clear` 字段。以下功能需要使用高于 0.4.0 的版本：`account`、`mcp`、`skill`、`actions`，以及用于账号和账号池的操作。
 
 ## 命令
 

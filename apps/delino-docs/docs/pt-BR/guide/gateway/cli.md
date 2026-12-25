@@ -1,6 +1,6 @@
 # Referência de comandos
 
-O `delino-gateway` reúne o servidor e a ferramenta de gerenciamento em um único executável. O comando `init` e o campo `ExpiresAt` de `service.create` estão disponíveis na versão 0.3.0. Estes recursos exigem uma versão posterior à 0.3.0: `setup`, `account`, `mcp`, `skill`, `actions`, `whoami`, `logout`, as opções `--save` e `--token`, as ações para contas, pools e análises de preços e os campos `CachedUSD`, `CacheWriteUSD`, `Tiers` e `Clear`.
+O `delino-gateway` reúne o servidor e a ferramenta de gerenciamento em um único executável. O comando `init` e o campo `ExpiresAt` de `service.create` estão disponíveis na versão 0.3.0. Estes recursos exigem a versão 0.4.0 ou posterior: `setup`, `whoami`, `logout`, as opções `--save` e `--token`, as ações para análises de preços e os campos `CachedUSD`, `CacheWriteUSD`, `Tiers` e `Clear`. Estes recursos exigem uma versão posterior à 0.4.0: `account`, `mcp`, `skill`, `actions` e as ações para contas e pools.
 
 ## Comandos
 

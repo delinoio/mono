@@ -4,7 +4,7 @@ Un agent d’IA tel que Claude Code, Codex ou OpenCode peut exploiter la passere
 
 Cette page concerne un agent qui gère la passerelle. Pour faire passer les requêtes de modèle d’un agent par la passerelle, [connectez l’agent de programmation](/fr/guide/gateway/applications#coding-agents). Pour limiter une exécution d’un agent, utilisez les [exécutions d’agents](/fr/guide/gateway/agent-runs).
 
-Les fonctions de cette page nécessitent une version ultérieure à la 0.3.0. Elles fonctionnent avec votre propre installation et avec [Gateway Cloud](/fr/guide/gateway/cloud).
+Les fonctions de cette page nécessitent une version ultérieure à la 0.4.0. Elles fonctionnent avec votre propre installation et avec [Gateway Cloud](/fr/guide/gateway/cloud).
 
 ## Connecter le serveur MCP {#mcp}
 

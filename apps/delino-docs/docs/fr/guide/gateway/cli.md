@@ -1,6 +1,6 @@
 # Référence des commandes
 
-`delino-gateway` regroupe le serveur et l’outil de gestion dans un seul exécutable. `init` et le champ `ExpiresAt` de `service.create` sont disponibles dans la version 0.3.0. Ces fonctions nécessitent une version ultérieure à la 0.3.0 : `setup`, `account`, `mcp`, `skill`, `actions`, `whoami`, `logout`, les options `--save` et `--token`, les actions relatives aux comptes, aux pools et à l’examen des tarifs, ainsi que les champs `CachedUSD`, `CacheWriteUSD`, `Tiers` et `Clear`.
+`delino-gateway` regroupe le serveur et l’outil de gestion dans un seul exécutable. `init` et le champ `ExpiresAt` de `service.create` sont disponibles dans la version 0.3.0. Ces fonctions nécessitent la version 0.4.0 ou une version ultérieure : `setup`, `whoami`, `logout`, les options `--save` et `--token`, les actions relatives à l’examen des tarifs, ainsi que les champs `CachedUSD`, `CacheWriteUSD`, `Tiers` et `Clear`. Ces fonctions nécessitent une version ultérieure à la 0.4.0 : `account`, `mcp`, `skill`, `actions`, ainsi que les actions relatives aux comptes et aux pools.
 
 ## Commandes
 

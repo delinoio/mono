@@ -45,7 +45,7 @@ Zwei Hilfsmittel beantworten die meisten Fragen zu abgelehnten Anfragen:
 | `refresh the current state before submitting changes`                         | Das Objekt existiert bereits oder die Konfiguration hat sich seit der Vorschau geändert. Lesen Sie den aktuellen Stand aus und versuchen Sie es erneut.                                                                                                                                                                                                                              |
 | `input must be one JSON object`                                               | Die Eingabe ist leer, kein JSON oder eine Liste.                                                                                                                                                                                                                                                                                                                                     |
 
-In einer neueren Version als 0.3.0 nennt ein `invalid_argument`-Fehler das Feld und das Problem, wenn Sie die Eingabe korrigieren können. Häufige Ursachen sind:
+In einer neueren Version als 0.4.0 nennt ein `invalid_argument`-Fehler das Feld und das Problem, wenn Sie die Eingabe korrigieren können. Häufige Ursachen sind:
 
 - `provider.set`: Die Basis-URL verwendet HTTP für einen nicht lokalen Host oder enthält einen Abfragestring. Oder der Anbieter hat einen Schlüssel und Sie haben die Basis-URL geändert.
 - `provider.delete`: Eine Route oder ein Anbieterschlüssel verwendet den Anbieter noch.

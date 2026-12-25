@@ -45,7 +45,7 @@
 | `refresh the current state before submitting changes`                         | 对象已存在，或配置在预览后发生了变化。请读取当前状态，然后重试。                                                                                                                                                                                |
 | `input must be one JSON object`                                               | 输入为空、不是 JSON，或是一个列表。                                                                                                                                                                                                             |
 
-在高于 0.3.0 的版本中，如果你可以通过修改输入来解决问题，`invalid_argument` 错误会指明字段和问题。常见原因如下：
+在高于 0.4.0 的版本中，如果你可以通过修改输入来解决问题，`invalid_argument` 错误会指明字段和问题。常见原因如下：
 
 - `provider.set`：基础 URL 对非本地主机使用了 HTTP，或包含查询参数。也可能是提供商已有密钥，而你更改了基础 URL。
 - `provider.delete`：仍有路由或提供商密钥在使用该提供商。

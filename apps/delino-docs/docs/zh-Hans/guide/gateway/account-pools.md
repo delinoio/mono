@@ -2,7 +2,7 @@
 
 账号池将属于你的多个提供商账号合并在一起，例如两个订阅。一个别名即可使用池中的所有账号。如果某个账号达到限制，网关会改用池中的其他账号继续处理。
 
-本页的功能需要高于 0.3.0 的版本，适用于你自己的安装实例和 [Gateway Cloud](/zh-Hans/guide/gateway/cloud)。对于 Gateway Cloud，请在 `account` 命令中添加 `--cloud`，并用 `cloud rpc` 代替 `rpc`。
+本页的功能需要高于 0.4.0 的版本，适用于你自己的安装实例和 [Gateway Cloud](/zh-Hans/guide/gateway/cloud)。对于 Gateway Cloud，请在 `account` 命令中添加 `--cloud`，并用 `cloud rpc` 代替 `rpc`。
 
 ## 账号规则 {#rules}
 

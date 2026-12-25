@@ -45,7 +45,7 @@ Dos herramientas responden a la mayoría de las preguntas sobre una solicitud re
 | `refresh the current state before submitting changes`                         | El objeto ya existe o la configuración cambió después de la vista previa. Consulta el estado actual y vuelve a intentarlo.                                                                                                                                                                                                                                                                     |
 | `input must be one JSON object`                                               | La entrada está vacía, no es JSON o es una lista.                                                                                                                                                                                                                                                                                                                                              |
 
-En una versión posterior a la 0.3.0, el error `invalid_argument` indica el campo y el problema si puedes corregir la entrada. Estas son algunas causas frecuentes:
+En una versión posterior a la 0.4.0, el error `invalid_argument` indica el campo y el problema si puedes corregir la entrada. Estas son algunas causas frecuentes:
 
 - `provider.set`: La URL base usa HTTP para un host que no es local o contiene una cadena de consulta. También puede ocurrir si el proveedor tiene una clave y has cambiado la URL base.
 - `provider.delete`: Una ruta o una clave de proveedor sigue usando el proveedor.

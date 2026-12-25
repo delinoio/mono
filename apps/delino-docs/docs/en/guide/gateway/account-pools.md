@@ -2,7 +2,7 @@
 
 A pool joins several provider accounts that belong to you, for example two subscriptions. One alias uses all of them. If one account reaches a limit, the gateway continues with another account of the pool.
 
-The functions on this page need a version after 0.3.0. They work in your own installation and in [Gateway Cloud](/guide/gateway/cloud). For Gateway Cloud, add `--cloud` to the `account` commands, and use `cloud rpc` instead of `rpc`.
+The functions on this page need a version after 0.4.0. They work in your own installation and in [Gateway Cloud](/guide/gateway/cloud). For Gateway Cloud, add `--cloud` to the `account` commands, and use `cloud rpc` instead of `rpc`.
 
 ## Rules for an account {#rules}
 

@@ -4,7 +4,7 @@ Ein KI-Agent wie Claude Code, Codex oder OpenCode kann das Gateway für Sie betr
 
 Auf dieser Seite geht es um einen Agenten, der das Gateway verwaltet. Um die Modellanfragen eines Agenten über das Gateway zu senden, [verbinden Sie den Coding-Agenten](/de/guide/gateway/applications#coding-agents). Um eine einzelne Ausführung eines Agenten zu begrenzen, verwenden Sie [Agentenausführungen](/de/guide/gateway/agent-runs).
 
-Die Funktionen auf dieser Seite erfordern eine neuere Version als 0.3.0. Sie funktionieren mit Ihrer eigenen Installation und mit [Gateway Cloud](/de/guide/gateway/cloud).
+Die Funktionen auf dieser Seite erfordern eine neuere Version als 0.4.0. Sie funktionieren mit Ihrer eigenen Installation und mit [Gateway Cloud](/de/guide/gateway/cloud).
 
 ## MCP-Server verbinden {#mcp}
 
