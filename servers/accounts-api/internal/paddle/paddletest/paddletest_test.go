@@ -547,6 +547,105 @@ func TestTransactionSnapshotIsolation(t *testing.T) {
 	}
 }
 
+func TestTransactionSeedAndSnapshotIsolation(t *testing.T) {
+	start := time.Date(2026, 2, 3, 4, 5, 6, 0, time.UTC)
+	newSeed := func() paddle.Transaction {
+		billed := start.Add(time.Hour)
+		return paddle.Transaction{
+			ID:         "txn_seeded",
+			Status:     paddle.TransactionStatusCompleted,
+			CustomData: map[string]any{"nested": map[string]any{"list": []any{"original"}}},
+			Items: []paddle.TransactionItem{
+				{Price: paddle.Price{ID: "pri_one", CustomData: map[string]any{"top_up_id": "one", "nested": []any{"a"}}}, Quantity: 1},
+				{Price: paddle.Price{ID: "pri_two"}, Quantity: 2},
+			},
+			Payments:      json.RawMessage(`[{"status":"captured"}]`),
+			BillingPeriod: &paddle.Period{StartsAt: start, EndsAt: start.AddDate(0, 1, 0)},
+			BilledAt:      &billed,
+		}
+	}
+	want := newSeed()
+
+	// mutate edits every mutable field of txn in place.
+	mutate := func(txn *paddle.Transaction) {
+		txn.CustomData["nested"].(map[string]any)["list"].([]any)[0] = "edited"
+		txn.CustomData["added"] = true
+		txn.Items[0].Price.CustomData["top_up_id"] = "edited"
+		txn.Items[0].Price.CustomData["nested"].([]any)[0] = "edited"
+		txn.Items[0].Price.CustomData["added"] = true
+		txn.Items[0].Quantity = 99
+		txn.Items[1].Price.ID = "edited"
+		txn.Items[1] = paddle.TransactionItem{}
+		txn.Payments[len(txn.Payments)-2] = 'X'
+		txn.BillingPeriod.StartsAt = start.AddDate(1, 0, 0)
+		*txn.BilledAt = start.AddDate(1, 0, 0)
+	}
+
+	assertUnchanged := func(t *testing.T, fake *Server) {
+		t.Helper()
+		first, ok := fake.Transaction("txn_seeded")
+		if !ok || !reflect.DeepEqual(first, want) {
+			t.Errorf("snapshot = %#v, found = %t, want %#v", first, ok, want)
+		}
+		second, _ := fake.Transaction("txn_seeded")
+		if !reflect.DeepEqual(second, want) {
+			t.Errorf("second snapshot = %#v, want %#v", second, want)
+		}
+		fetched := transactionResponse(t, fake, http.MethodGet, "/transactions/txn_seeded", "", http.StatusOK)
+		if !reflect.DeepEqual(fetched, want) {
+			t.Errorf("GET response = %#v, want %#v", fetched, want)
+		}
+	}
+
+	t.Run("Seed", func(t *testing.T) {
+		fake := New(t)
+		seed := newSeed()
+		fake.SetTransaction(seed)
+		mutate(&seed)
+		assertUnchanged(t, fake)
+	})
+
+	t.Run("Snapshot", func(t *testing.T) {
+		fake := New(t)
+		fake.SetTransaction(newSeed())
+		snapshot, ok := fake.Transaction("txn_seeded")
+		if !ok {
+			t.Fatal("seeded transaction not found")
+		}
+		mutate(&snapshot)
+		assertUnchanged(t, fake)
+	})
+
+	t.Run("Empty optional fields", func(t *testing.T) {
+		fake := New(t)
+		seed := paddle.Transaction{ID: "txn_empty", Payments: json.RawMessage{}, Items: []paddle.TransactionItem{}}
+		fake.SetTransaction(seed)
+		got, _ := fake.Transaction("txn_empty")
+		if got.Items == nil || len(got.Items) != 0 || got.Payments == nil || len(got.Payments) != 0 {
+			t.Errorf("empty items = %#v and payments = %#v, want both empty and not nil", got.Items, got.Payments)
+		}
+		if got.CustomData != nil || got.BillingPeriod != nil || got.BilledAt != nil {
+			t.Errorf("optional fields = %#v, %#v, %#v, want nil", got.CustomData, got.BillingPeriod, got.BilledAt)
+		}
+
+		fake.SetTransaction(paddle.Transaction{ID: "txn_nil"})
+		got, _ = fake.Transaction("txn_nil")
+		if !reflect.DeepEqual(got, paddle.Transaction{ID: "txn_nil"}) {
+			t.Errorf("transaction without optional fields = %#v, want only the ID", got)
+		}
+	})
+
+	t.Run("Replacement", func(t *testing.T) {
+		fake := New(t)
+		fake.SetTransaction(newSeed())
+		replacement := paddle.Transaction{ID: "txn_seeded", Status: paddle.TransactionStatusCanceled}
+		fake.SetTransaction(replacement)
+		if got, _ := fake.Transaction("txn_seeded"); !reflect.DeepEqual(got, replacement) {
+			t.Errorf("replaced transaction = %#v, want %#v", got, replacement)
+		}
+	})
+}
+
 func TestChargeSnapshotIsolation(t *testing.T) {
 	const path = "/subscriptions/sub_test/charge"
 	fake := New(t)

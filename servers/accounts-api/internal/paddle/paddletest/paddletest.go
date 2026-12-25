@@ -186,8 +186,8 @@ func (s *Server) SetTransactionStatus(id, status string) {
 func (s *Server) SetTransaction(txn paddle.Transaction) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	txn.CustomData = cloneJSONObject(txn.CustomData)
-	s.transactions[txn.ID] = &txn
+	stored := cloneTransaction(txn)
+	s.transactions[txn.ID] = &stored
 }
 
 // InvoiceableTransaction returns a transaction that Paddle can produce an
@@ -247,9 +247,34 @@ func (s *Server) Transaction(id string) (paddle.Transaction, bool) {
 	if !ok {
 		return paddle.Transaction{}, false
 	}
-	snapshot := *txn
-	snapshot.CustomData = cloneJSONObject(txn.CustomData)
-	return snapshot, true
+	return cloneTransaction(*txn), true
+}
+
+// cloneTransaction returns a copy of txn that shares no slice, map or pointer
+// with it, so that a caller cannot change the stored state through a seed
+// value or a snapshot and the fake cannot change a value that a caller holds.
+// It keeps a nil field nil and an empty field empty.
+func cloneTransaction(txn paddle.Transaction) paddle.Transaction {
+	txn.CustomData = cloneJSONObject(txn.CustomData)
+	if txn.Items != nil {
+		items := slices.Clone(txn.Items)
+		for i := range items {
+			items[i].Price.CustomData = cloneJSONObject(items[i].Price.CustomData)
+		}
+		txn.Items = items
+	}
+	if txn.Payments != nil {
+		txn.Payments = slices.Clone(txn.Payments)
+	}
+	if txn.BillingPeriod != nil {
+		period := *txn.BillingPeriod
+		txn.BillingPeriod = &period
+	}
+	if txn.BilledAt != nil {
+		billed := *txn.BilledAt
+		txn.BilledAt = &billed
+	}
+	return txn
 }
 
 // FailCharges makes every following one-time charge fail with f; nil
