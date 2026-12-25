@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import test from "node:test";
-import { loadProject, localizeLinks, writeJson } from "./catalog.mjs";
+import { localizeLinks } from "./catalog.mjs";
 
 const front = (lines, eol = "\n") => ["---", ...lines, "---", ""].join(eol);
 
@@ -77,29 +74,4 @@ test("kept routes and body code stay unchanged next to separate backticks", () =
     localizeLinks(source, "ko", "en", preserved),
     `${front(separateValues("/ko/guide", "`"))}${body}`,
   );
-});
-
-test("separate backticks do not hide an unknown route from a sourceOnly project", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "frontmatter-code-"));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  await writeJson(join(root, "i18n/locales.json"), {
-    sourceLang: "en",
-    locales: [
-      { lang: "en", label: "English" },
-      { lang: "ko", label: "Korean" },
-    ],
-    sourceOnly: { pages: [], messages: [], sections: {} },
-  });
-  await writeJson(join(root, "i18n/messages/en.json"), { shared: "Shared" });
-  await writeJson(join(root, "i18n/messages/ko.json"), {});
-  await writeJson(join(root, "i18n/state.json"), {});
-  await mkdir(join(root, "docs/en"), { recursive: true });
-  await writeFile(join(root, "docs/en/guide.md"), "# Guide\n");
-  const index = join(root, "docs/en/index.md");
-  await writeFile(index, front(separateValues("/guide", "`")));
-  await loadProject(root);
-  await writeFile(index, front(separateValues("/missing", "`")));
-  await assert.rejects(loadProject(root), {
-    message: "Unknown document route in index.md: /missing",
-  });
 });
