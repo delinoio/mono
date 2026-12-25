@@ -413,7 +413,11 @@ export function buildTranscript(
         result.configOptionsSeen = true;
         break;
       case "sessionState":
-        result.activity = e.value.state;
+        // A state of a newer protocol minor, or an unset one, keeps its
+        // sequence but leaves the last known activity in effect. Replacing
+        // that activity would end a running turn in the console, and with it
+        // the Stop button, while the session still runs.
+        if (isKnownActivity(e.value.state)) result.activity = e.value.state;
         break;
       case "bridgeError":
         if (INSTALL_FAILURES.has(e.value.kind)) {
@@ -463,6 +467,17 @@ export function buildTranscript(
     .filter((p) => p.response === undefined)
     .map((p) => p.permissionRequestId);
   return result;
+}
+
+/**
+ * Whether the console recognizes an activity that the bridge reported. The
+ * unset value and a value that a newer protocol minor added are not known.
+ */
+function isKnownActivity(activity: AgentActivity): boolean {
+  return (
+    activity !== AgentActivity.UNSPECIFIED &&
+    AgentActivity[activity] !== undefined
+  );
 }
 
 /** Whether the agent works on a turn that the user can stop. */
