@@ -411,7 +411,7 @@ const registrationRemovalTimeout = 30 * time.Second
 
 // removeKnownRegistrationWithin is removeKnownRegistration with the deadline of the provider call.
 func (l *Layer) removeKnownRegistrationWithin(ctx context.Context, q db.Querier, inst *Installation, runnerID string, reg *registration, timeout time.Duration) (bool, error) {
-	refused, err := l.deleteRegistration(ctx, inst, runnerID, reg, timeout)
+	refused, err := l.deleteRegistration(ctx, inst, runnerID, reg, timeout, false)
 	if err != nil || refused {
 		return refused, err
 	}
@@ -421,11 +421,13 @@ func (l *Layer) removeKnownRegistrationWithin(ctx context.Context, q db.Querier,
 // deleteRegistration makes the GitHub DELETE of a registration. A nil error
 // with refused=false confirms the removal; the caller then records it with
 // markRegistrationRemoved. A GitHub failure is wrapped in
-// *providerRemovalError.
-func (l *Layer) deleteRegistration(ctx context.Context, inst *Installation, runnerID string, reg *registration, timeout time.Duration) (bool, error) {
+// *providerRemovalError. With confirmBusy, refused=true needs GitHub to report
+// the runner busy after its refusal (see deleteRunnerByIDWith); any other
+// refusal is a failure.
+func (l *Layer) deleteRegistration(ctx context.Context, inst *Installation, runnerID string, reg *registration, timeout time.Duration, confirmBusy bool) (bool, error) {
 	deleteCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	err := l.deleteRunnerByID(deleteCtx, inst, reg.githubRunnerID)
+	err := l.deleteRunnerByIDWith(deleteCtx, inst, reg.githubRunnerID, confirmBusy)
 	if errors.Is(err, githubapi.ErrRunnerRefused) {
 		l.svc.Logger.InfoContext(ctx, "github_runner_removal_refused", slog.String("organization_id", inst.OrganizationID), slog.String("runner_id", runnerID),
 			slog.Int64("github_runner_id", reg.githubRunnerID))

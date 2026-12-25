@@ -57,6 +57,14 @@ func (l *Layer) listsRunner(ctx context.Context, inst *Installation, login strin
 	return false, nil
 }
 
+// errRunnerRefusalUnconfirmed is the answer for a removal that GitHub refused
+// with 422 while the runner is not confirmed busy: GitHub documents 422 for
+// other validation failures and for endpoint spam too, and the runner can have
+// finished its job or left the organization since. It is neither a confirmed
+// removal nor a confirmed busy runner, so the removal stays pending and a retry
+// decides again. It never matches githubapi.ErrRunnerRefused.
+var errRunnerRefusalUnconfirmed = errors.New("github refused the runner removal and did not confirm that the runner is busy")
+
 // deleteRunnerByID removes the registration with the exact ID. It returns nil
 // only when GitHub accepted the removal or when absence is confirmed, so a
 // caller can advance its removal marker. A runner endpoint 404 under the stored
@@ -65,10 +73,27 @@ func (l *Layer) listsRunner(ctx context.Context, inst *Installation, login strin
 // now. SandRun therefore resolves the current login of the installation, tries
 // the removal under it, and confirms an absence that remains with an
 // authenticated organization listing. GitHub's refusal of the removal returns
-// githubapi.ErrRunnerRefused, as DeleteRunner does. Any other result leaves the
-// removal pending.
+// githubapi.ErrRunnerRefused, as DeleteRunner does, and is not read as proof
+// that the runner took a job. Any other result leaves the removal pending.
 func (l *Layer) deleteRunnerByID(ctx context.Context, inst *Installation, runnerID int64) error {
-	err := l.gh.DeleteRunner(ctx, inst.GitHubID, inst.Login, runnerID)
+	return l.deleteRunnerByIDWith(ctx, inst, runnerID, false)
+}
+
+// deleteRunnerByIDWith is deleteRunnerByID. When confirmBusy is true, a refusal
+// returns githubapi.ErrRunnerRefused only after GitHub's documented busy flag
+// of the runner (GET /orgs/{org}/actions/runners/{runner_id}) confirms that
+// the runner took a job, under the same login as the refused DELETE. A refusal
+// that this read does not confirm, or whose read fails, returns an error
+// that is not githubapi.ErrRunnerRefused, so the removal stays pending.
+func (l *Layer) deleteRunnerByIDWith(ctx context.Context, inst *Installation, runnerID int64, confirmBusy bool) error {
+	remove := func(login string) error {
+		err := l.gh.DeleteRunner(ctx, inst.GitHubID, login, runnerID)
+		if confirmBusy && errors.Is(err, githubapi.ErrRunnerRefused) {
+			return l.confirmRunnerBusy(ctx, inst, login, runnerID)
+		}
+		return err
+	}
+	err := remove(inst.Login)
 	if !errors.Is(err, githubapi.ErrRunnerNotFound) {
 		return err
 	}
@@ -79,7 +104,7 @@ func (l *Layer) deleteRunnerByID(ctx context.Context, inst *Installation, runner
 	if !strings.EqualFold(login, inst.Login) {
 		l.svc.Logger.InfoContext(ctx, "github_runner_login_resolved", slog.String("organization_id", inst.OrganizationID),
 			slog.Int64("github_installation_id", inst.GitHubID))
-		err = l.gh.DeleteRunner(ctx, inst.GitHubID, login, runnerID)
+		err = remove(login)
 		if !errors.Is(err, githubapi.ErrRunnerNotFound) {
 			return err
 		}
@@ -92,6 +117,23 @@ func (l *Layer) deleteRunnerByID(ctx context.Context, inst *Installation, runner
 		return errRunnerAbsenceUnconfirmed
 	}
 	return nil
+}
+
+// confirmRunnerBusy decides what a 422 from the runner DELETE means. It returns
+// githubapi.ErrRunnerRefused only when GitHub reports the runner busy.
+func (l *Layer) confirmRunnerBusy(ctx context.Context, inst *Installation, login string, runnerID int64) error {
+	runner, err := l.gh.GetRunner(ctx, inst.GitHubID, login, runnerID)
+	if err != nil {
+		l.svc.Logger.WarnContext(ctx, "github_runner_busy_check_failed", slog.String("organization_id", inst.OrganizationID),
+			slog.Int64("github_runner_id", runnerID), slog.Any("error", err))
+		return fmt.Errorf("confirm the busy runner after GitHub refused its removal: %w", err)
+	}
+	if runner == nil || !runner.Busy {
+		l.svc.Logger.WarnContext(ctx, "github_runner_removal_refused_not_busy", slog.String("organization_id", inst.OrganizationID),
+			slog.Int64("github_runner_id", runnerID), slog.Bool("runner_listed", runner != nil))
+		return errRunnerRefusalUnconfirmed
+	}
+	return githubapi.ErrRunnerRefused
 }
 
 // runnerRegistered reports whether GitHub still has the registration with the

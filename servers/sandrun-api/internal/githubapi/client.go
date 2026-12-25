@@ -140,8 +140,11 @@ func IsUnclassifiedForbidden(err error) bool {
 
 // ErrRunnerRefused is the answer of DeleteRunner when GitHub refuses the
 // removal with 422. GitHub documents only 204 and 422 for this endpoint and
-// does not document the answer for a runner that runs a job, so SandRun treats
-// every 422 as "the runner took a job" without reading the message.
+// does not document the answer for a runner that runs a job, and it documents
+// 422 for other validation failures and for endpoint spam as well. SandRun
+// reads no message. A caller that needs the cause reads the documented busy
+// flag of the runner (GetRunner) before it treats the refusal as "the runner
+// took a job".
 var ErrRunnerRefused = errors.New("github refused the runner removal")
 
 // IsNotFound reports a 404 answer.
@@ -525,26 +528,36 @@ func (c *Client) ListRunners(ctx context.Context, installationID int64, org stri
 	return nil, errors.New("github list_runners: the organization has more runners than SandRun lists")
 }
 
-// RunnerExists checks whether GitHub has the specified registration under the
-// organization login. A false answer proves absence only under the login that
-// GitHub currently gives the organization: the former login of a renamed
-// organization answers 404 as well.
-func (c *Client) RunnerExists(ctx context.Context, installationID int64, org string, runnerID int64) (bool, error) {
+// GetRunner reads one runner of the organization with
+// GET /orgs/{org}/actions/runners/{runner_id}, including its documented busy
+// flag. It returns nil with a nil error when GitHub answers 404. A 404 proves
+// absence only under the login that GitHub currently gives the organization:
+// the former login of a renamed organization answers 404 as well.
+func (c *Client) GetRunner(ctx context.Context, installationID int64, org string, runnerID int64) (*Runner, error) {
 	const op = "get_runner"
 	var out Runner
 	_, err := c.installationRequest(ctx, installationID, request{op: op, method: http.MethodGet,
 		url: c.api(orgPath(org) + "/runners/" + strconv.FormatInt(runnerID, 10)), ok: []int{http.StatusOK}, out: &out})
 	var apiErr *Error
 	if errors.As(err, &apiErr) && apiErr.Op == op && apiErr.Status == http.StatusNotFound {
-		return false, nil
+		return nil, nil
 	}
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	if out.ID != runnerID {
-		return false, errors.New("github get_runner: response identifies another runner")
+		return nil, errors.New("github get_runner: response identifies another runner")
 	}
-	return true, nil
+	return &out, nil
+}
+
+// RunnerExists checks whether GitHub has the specified registration under the
+// organization login. A false answer proves absence only under the login that
+// GitHub currently gives the organization: the former login of a renamed
+// organization answers 404 as well.
+func (c *Client) RunnerExists(ctx context.Context, installationID int64, org string, runnerID int64) (bool, error) {
+	runner, err := c.GetRunner(ctx, installationID, org, runnerID)
+	return runner != nil, err
 }
 
 const deleteRunnerOp = "delete_runner"
