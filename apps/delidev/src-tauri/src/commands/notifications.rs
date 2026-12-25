@@ -6,7 +6,11 @@ use uuid::Uuid;
 use super::Result;
 use crate::{
     connections::ServerInput,
-    relay::{ConnectionNotifications, EventSource, NotificationTexts, Relay, RelayInfo},
+    relay::{
+        ConnectionNotifications, DeletedNotifications, EventSource, NotificationTexts, Relay,
+        RelayInfo, WebhookUrl,
+    },
+    services::registration::RegistrationTarget,
 };
 
 #[tauri::command]
@@ -49,8 +53,38 @@ pub async fn notifications_delete(
     relay: State<'_, Relay>,
     connection_id: Uuid,
     connection_name: String,
-) -> Result<()> {
+) -> Result<DeletedNotifications> {
     relay.delete(connection_id, connection_name).await
+}
+
+#[tauri::command]
+pub async fn notification_url_read(
+    relay: State<'_, Relay>,
+    connection_id: Uuid,
+) -> Result<WebhookUrl> {
+    relay.url(connection_id).await
+}
+
+#[tauri::command]
+pub async fn notification_register(
+    relay: State<'_, Relay>,
+    connection_id: Uuid,
+    target: RegistrationTarget,
+    resource_name: String,
+) -> Result<ConnectionNotifications> {
+    relay.register(connection_id, target, resource_name).await
+}
+
+#[tauri::command]
+pub async fn notification_unregister(
+    relay: State<'_, Relay>,
+    connection_id: Uuid,
+    registration_id: Uuid,
+    registration_name: String,
+) -> Result<ConnectionNotifications> {
+    relay
+        .unregister(connection_id, registration_id, registration_name)
+        .await
 }
 
 #[tauri::command]

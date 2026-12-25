@@ -83,6 +83,13 @@ pub enum ErrorCode {
     NotificationsExist,
     /// The connection has no notifications.
     NotificationsNotFound,
+    /// The service does not offer the registration for this resource. The user
+    /// can add the endpoint URL without the app.
+    RegistrationUnavailable,
+    /// The connection has no registration with the ID.
+    RegistrationNotFound,
+    /// Something that the user made at the service uses the resource.
+    ResourceInUse,
     /// A defect in the app.
     Internal,
 }
@@ -127,6 +134,7 @@ pub enum Field {
     Urls,
     CompletedText,
     EventSource,
+    AlertTypes,
     /// The translated texts of the notifications.
     Texts,
 }

@@ -14,7 +14,7 @@ use uuid::Uuid;
 use crate::{
     connections::Server,
     oauth::Grant,
-    relay::{EventSource, RelayAddress},
+    relay::{EventSource, RegistrationRecord, RelayAddress},
     secret::Secret,
     service::ServiceId,
 };
@@ -131,6 +131,10 @@ pub struct NotificationEndpointBody {
     pub endpoint_secret: Secret,
     /// Lets another device subscribe.
     pub subscription_secret: Secret,
+    /// What the app created at the service for this endpoint. The app changes
+    /// and deletes nothing else there.
+    #[serde(default)]
+    pub registrations: Vec<RegistrationRecord>,
     pub created_at_ms: u64,
     /// Fields of a newer app version. An update keeps them.
     #[serde(flatten)]
@@ -734,6 +738,7 @@ mod tests {
             event_source: EventSource::Webhook,
             endpoint_secret: Secret::new("endpoint-secret"),
             subscription_secret: Secret::new("subscription-secret"),
+            registrations: Vec::new(),
             created_at_ms: 1,
             extra: Map::new(),
         }))

@@ -12,6 +12,7 @@ use super::{
 use crate::{
     http::testing::{Fixture, ok, respond},
     operation::testing::capture_logs,
+    services::registration::RegistrationTarget,
     vault::record::Record,
 };
 
@@ -791,4 +792,112 @@ fn logs_contain_no_secret_and_no_text() {
         assert!(!logs.contains(private), "{private} in {logs}");
     }
     assert!(!logs.contains(relay.url.as_str()), "{logs}");
+}
+
+fn supabase_project() -> String {
+    ok(json!([{ "ref": "abc", "name": "Shop", "status": "ACTIVE_HEALTHY" }]))
+}
+
+fn supabase_target() -> RegistrationTarget {
+    serde_json::from_value(json!({ "type": "supabase-project", "projectId": "abc" })).unwrap()
+}
+
+#[test]
+fn a_registration_is_stored_and_removed_with_the_notifications() {
+    let relay = RelayFixture::new();
+    let created = |id: &str| respond(201, &[], &json!({ "data": { "id": id } }).to_string());
+    let service = Fixture::new(vec![
+        supabase_project(),
+        created("e1"),
+        supabase_project(),
+        created("e2"),
+        ok(json!({})),
+        respond(403, &[], "{}"),
+    ]);
+    let device = TestDevice::new(ServiceId::Supabase, &service.url, &relay);
+    let register = || {
+        run(device
+            .relay
+            .register(device.id(), supabase_target(), "Shop".to_owned()))
+    };
+    assert_eq!(register(), Err(ErrorCode::NotificationsNotFound.into()));
+    device.enable(EventSource::Webhook).unwrap();
+    register().unwrap();
+    let both = register().unwrap();
+
+    let url = run(device.relay.url(device.id())).unwrap().url;
+    assert!(url.starts_with(&format!("{}v1/hooks/endpoint-", relay.url)));
+    assert!(service.received()[1].body.contains(&url));
+    // Only the manual path returns the URL.
+    let json = serde_json::to_string(&both).unwrap();
+    assert!(!json.contains("endpoint-"), "{json}");
+
+    let [first, second] = &both.registrations[..] else {
+        panic!("{both:?}");
+    };
+    let unregister =
+        |id: Uuid, name: &str| run(device.relay.unregister(device.id(), id, name.to_owned()));
+    assert_eq!(
+        unregister(first.id, "Other"),
+        Err(ErrorCode::ResourceChanged.into())
+    );
+    assert_eq!(unregister(first.id, "Shop").unwrap().registrations.len(), 1);
+    assert_eq!(
+        unregister(first.id, "Shop"),
+        Err(ErrorCode::RegistrationNotFound.into())
+    );
+
+    let deleted = run(device.relay.delete(device.id(), "Fixture".to_owned())).unwrap();
+    assert_eq!(deleted.remaining.len(), 1);
+    assert_eq!(deleted.remaining[0].registration, *second);
+    assert_eq!(
+        deleted.remaining[0].failure.code,
+        ErrorCode::PermissionDenied
+    );
+    assert!(run(device.relay.list()).unwrap().is_empty());
+}
+
+#[test]
+fn supabase_without_webhooks_changes_to_check_requests() {
+    let relay = RelayFixture::new();
+    let service = Fixture::new(vec![
+        supabase_project(),
+        respond(403, &[], r#"{ "error": { "code": "access_disabled" } }"#),
+        // The first check.
+        supabase_project(),
+    ]);
+    let device = TestDevice::new(ServiceId::Supabase, &service.url, &relay);
+    device.enable(EventSource::Webhook).unwrap();
+
+    let result = run(device
+        .relay
+        .register(device.id(), supabase_target(), "Shop".to_owned()))
+    .unwrap();
+
+    assert_eq!(result.event_source, EventSource::CheckRequest);
+    assert_eq!(result.state, NotificationState::Active);
+    assert!(result.registrations.is_empty());
+    assert_eq!(relay.endpoint_count(), 1);
+    // A check request has no URL.
+    assert_eq!(
+        run(device.relay.url(device.id())).err(),
+        Some(ErrorCode::NotificationsExist.into())
+    );
+}
+
+#[test]
+fn another_service_without_a_registration_keeps_its_endpoint() {
+    let relay = RelayFixture::new();
+    let service = Fixture::new(vec![ok(json!({}))]);
+    let device = TestDevice::new(ServiceId::Grafana, &service.url, &relay);
+    device.enable(EventSource::Webhook).unwrap();
+    let target = serde_json::from_value(json!({ "type": "grafana-contact-point" })).unwrap();
+
+    let result = run(device
+        .relay
+        .register(device.id(), target, "DeliDev".to_owned()));
+
+    assert_eq!(result, Err(ErrorCode::RegistrationUnavailable.into()));
+    assert_eq!(device.state(), NotificationState::Active);
+    assert!(run(device.relay.url(device.id())).is_ok());
 }

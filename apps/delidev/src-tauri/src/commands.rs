@@ -23,7 +23,9 @@ use crate::{
     operation::Operation,
     relay::Relay,
     service::{self, ServiceInfo},
-    services::issues::{self, Issue, IssueChange, IssueEvent, IssuePage, OrganizationPage},
+    services::issues::{
+        self, Issue, IssueChange, IssueEvent, IssuePage, OrganizationPage, ProjectPage,
+    },
     vault::VaultState,
 };
 
@@ -119,6 +121,20 @@ pub async fn issue_organizations_list(
     let target = issue_target(Operation::IssueOrganizationsList, connection_id);
     core.read(target, json!([cursor]), |session| {
         issues::organizations(session, cursor)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn issue_projects_list(
+    core: State<'_, Core>,
+    connection_id: Uuid,
+    organization: String,
+    cursor: Option<String>,
+) -> Result<ServiceData<ProjectPage>> {
+    let target = issue_target(Operation::IssueProjectsList, connection_id);
+    core.read(target, json!([organization, cursor]), |session| {
+        issues::projects(session, organization, cursor)
     })
     .await
 }

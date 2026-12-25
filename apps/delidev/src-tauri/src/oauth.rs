@@ -47,9 +47,32 @@ pub enum Access {
     ReadWrite,
 }
 
+/// What a sign-in asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Permissions {
+    pub access: Access,
+    /// The registration of notifications.
+    pub notifications: bool,
+}
+
 /// The narrowest scopes for the commands of a service. `None` means that the
 /// app has no command that needs the access.
-fn scopes(service_id: ServiceId, access: Access) -> Option<&'static str> {
+fn scopes(service_id: ServiceId, permissions: Permissions) -> Option<String> {
+    let access = access_scopes(service_id, permissions.access)?;
+    match (service_id, permissions.notifications) {
+        (_, false) => Some(access.to_owned()),
+        // The deletion of a service hook needs `project:admin`, which can also
+        // delete projects. The app does not ask for it, so the user deletes the
+        // hook in Sentry.
+        (ServiceId::Sentry, true) => Some(format!("{access} project:read project:write")),
+        // Cloudflare lists its scopes only for accounts, and its documentation
+        // does not name the one for `Notifications Write`. A connection with a
+        // token has the registration.
+        _ => None,
+    }
+}
+
+fn access_scopes(service_id: ServiceId, access: Access) -> Option<&'static str> {
     match (service_id, access) {
         (ServiceId::Sentry, Access::Read) => Some("org:read event:read"),
         (ServiceId::Sentry, Access::ReadWrite) => Some("org:read event:read event:write"),
@@ -246,8 +269,8 @@ impl Provider {
         }
     }
 
-    pub fn has_access(&self, access: Access) -> bool {
-        scopes(self.service_id, access).is_some()
+    pub fn has_access(&self, permissions: Permissions) -> bool {
+        scopes(self.service_id, permissions).is_some()
     }
 
     async fn request_token(
@@ -301,15 +324,23 @@ impl Provider {
     }
 
     /// Prepares a sign-in and returns what the user needs to finish it.
-    pub async fn start(&self, http: &HttpClient, access: Access) -> Result<Flow, CommandError> {
-        let scope = scopes(self.service_id, access).ok_or(ErrorCode::SignInUnavailable)?;
+    pub async fn start(
+        &self,
+        http: &HttpClient,
+        permissions: Permissions,
+    ) -> Result<Flow, CommandError> {
+        let scope = scopes(self.service_id, permissions).ok_or(ErrorCode::SignInUnavailable)?;
         match self.method() {
-            SignInMethod::DeviceAuthorization => self.start_device(http, scope, access).await,
-            _ => self.start_browser(scope, access).await,
+            SignInMethod::DeviceAuthorization => self.start_device(http, &scope, permissions).await,
+            _ => self.start_browser(&scope, permissions).await,
         }
     }
 
-    async fn start_browser(&self, scope: &str, access: Access) -> Result<Flow, CommandError> {
+    async fn start_browser(
+        &self,
+        scope: &str,
+        permissions: Permissions,
+    ) -> Result<Flow, CommandError> {
         let listener = bind_loopback(self.ports).await?;
         let port = listener
             .local_addr()
@@ -332,7 +363,7 @@ impl Provider {
 
         Ok(Flow {
             provider: self.clone(),
-            access,
+            permissions,
             page,
             user_code: None,
             expires_at_ms: now_ms() + BROWSER_SIGN_IN_TIME.as_millis() as u64,
@@ -349,7 +380,7 @@ impl Provider {
         &self,
         http: &HttpClient,
         scope: &str,
-        access: Access,
+        permissions: Permissions,
     ) -> Result<Flow, CommandError> {
         #[derive(Deserialize)]
         struct DeviceResponse {
@@ -382,7 +413,7 @@ impl Provider {
 
         Ok(Flow {
             provider: self.clone(),
-            access,
+            permissions,
             page,
             user_code: Some(device.user_code),
             expires_at_ms: now_ms().saturating_add(device.expires_in.saturating_mul(1000)),
@@ -407,6 +438,9 @@ pub struct Grant {
     /// Identifies the sign-in. A refresh keeps it.
     pub id: Uuid,
     pub access: Access,
+    /// The sign-in can register notifications.
+    #[serde(default)]
+    pub notifications: bool,
     pub access_token: Secret,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refresh_token: Option<Secret>,
@@ -426,7 +460,7 @@ impl Grant {
 /// A started sign-in.
 pub struct Flow {
     provider: Provider,
-    access: Access,
+    permissions: Permissions,
     /// The page that the user opens.
     pub page: Url,
     pub user_code: Option<String>,
@@ -456,7 +490,10 @@ impl Flow {
         completed_text: &str,
     ) -> Result<Credential, CommandError> {
         let remaining = Duration::from_millis(self.expires_at_ms.saturating_sub(now_ms()));
-        let access = self.access;
+        let Permissions {
+            access,
+            notifications,
+        } = self.permissions;
         let tokens = timeout(remaining, self.tokens(http, completed_text))
             .await
             .map_err(|_| ErrorCode::SignInExpired)??;
@@ -464,6 +501,7 @@ impl Flow {
         Ok(Credential::OAuth(Grant {
             id: Uuid::now_v7(),
             access,
+            notifications,
             access_token: tokens.access_token,
             refresh_token: tokens.refresh_token,
             expires_at_ms: expires_at_ms(tokens.expires_in),
@@ -699,6 +737,15 @@ mod tests {
         HttpClient::new(Limits::default()).unwrap()
     }
 
+    const READ: Permissions = Permissions {
+        access: Access::Read,
+        notifications: false,
+    };
+    const READ_WRITE: Permissions = Permissions {
+        access: Access::ReadWrite,
+        notifications: false,
+    };
+
     fn provider(service_id: ServiceId, fixture: &Fixture) -> Provider {
         OAuthConfig::fixture(&fixture.url)
             .provider(service_id)
@@ -721,8 +768,7 @@ mod tests {
         queries: &[&str],
     ) -> (Url, Result<Credential, CommandError>, Vec<String>) {
         let http = http();
-        let flow =
-            block_on(provider(ServiceId::Firebase, fixture).start(&http, Access::Read)).unwrap();
+        let flow = block_on(provider(ServiceId::Firebase, fixture).start(&http, READ)).unwrap();
         let page = flow.page.clone();
         let queries: Vec<_> = queries.iter().map(|query| (*query).to_owned()).collect();
         let visited = page.clone();
@@ -796,12 +842,12 @@ mod tests {
         let fixture = Fixture::new(vec![]);
         for (access, expected) in [
             (
-                Access::Read,
+                READ,
                 "account-settings.read zone.read dns.read page.read workers-scripts.metadata_read \
                  offline_access",
             ),
             (
-                Access::ReadWrite,
+                READ_WRITE,
                 "account-settings.read zone.read dns.read dns.write cache.purge page.read \
                  workers-scripts.metadata_read offline_access",
             ),
@@ -858,8 +904,8 @@ mod tests {
         });
         let http = http();
 
-        let flow = block_on(provider(ServiceId::Sentry, &fixture).start(&http, Access::ReadWrite))
-            .unwrap();
+        let flow =
+            block_on(provider(ServiceId::Sentry, &fixture).start(&http, READ_WRITE)).unwrap();
         assert_eq!(flow.user_code.as_deref(), Some("ABCD-EFGH"));
         let credential = block_on(flow.finish(&http, "")).unwrap();
 
@@ -879,7 +925,7 @@ mod tests {
     fn device_sign_in_opens_no_foreign_page() {
         let fixture = Fixture::new(vec![ok(device_response("https://evil.test/"))]);
 
-        let result = block_on(provider(ServiceId::Sentry, &fixture).start(&http(), Access::Read));
+        let result = block_on(provider(ServiceId::Sentry, &fixture).start(&http(), READ));
 
         assert_eq!(
             result.err().map(|error| error.code),
@@ -899,6 +945,7 @@ mod tests {
         let grant = Grant {
             id: Uuid::now_v7(),
             access: Access::Read,
+            notifications: false,
             access_token: Secret::new("a1"),
             refresh_token: Some(Secret::new("r1")),
             expires_at_ms: Some(1),
@@ -943,8 +990,24 @@ mod tests {
 
     #[test]
     fn google_services_have_no_write_access() {
-        assert!(scopes(ServiceId::Firebase, Access::ReadWrite).is_none());
-        assert!(scopes(ServiceId::SearchConsole, Access::ReadWrite).is_none());
-        assert!(scopes(ServiceId::Cloudflare, Access::ReadWrite).is_some());
+        assert!(scopes(ServiceId::Firebase, READ_WRITE).is_none());
+        assert!(scopes(ServiceId::SearchConsole, READ_WRITE).is_none());
+        assert!(scopes(ServiceId::Cloudflare, READ_WRITE).is_some());
+    }
+
+    #[test]
+    fn only_sentry_asks_for_the_registration_of_notifications() {
+        let notifications = |permissions| Permissions {
+            notifications: true,
+            ..permissions
+        };
+
+        assert_eq!(
+            scopes(ServiceId::Sentry, notifications(READ)).as_deref(),
+            Some("org:read event:read project:read project:write")
+        );
+        for service_id in [ServiceId::Cloudflare, ServiceId::Firebase] {
+            assert!(scopes(service_id, notifications(READ)).is_none());
+        }
     }
 }

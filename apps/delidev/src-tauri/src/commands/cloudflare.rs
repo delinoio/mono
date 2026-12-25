@@ -11,8 +11,8 @@ use crate::{
     services::{
         Page,
         cloudflare::{
-            self, Account, DnsRecord, DnsRecordIdentity, DnsRecordInput, PagesDeployment,
-            PagesProject, PurgeScope, Worker, WorkerDeployment, Zone,
+            self, Account, AlertType, DnsRecord, DnsRecordIdentity, DnsRecordInput,
+            PagesDeployment, PagesProject, PurgeScope, Worker, WorkerDeployment, Zone,
         },
     },
 };
@@ -180,6 +180,19 @@ pub async fn cloudflare_cache_purge(
     let target = target(Operation::CloudflareCachePurge, connection_id);
     core.change(target, |session| {
         cloudflare::purge_cache(session, zone_id, zone_name, scope)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn cloudflare_alert_types_list(
+    core: State<'_, Core>,
+    connection_id: Uuid,
+    account_id: String,
+) -> Result<ServiceData<Vec<AlertType>>> {
+    let target = target(Operation::CloudflareAlertTypesList, connection_id);
+    core.read(target, json!([account_id]), |session| {
+        cloudflare::alert_types(session, account_id)
     })
     .await
 }
