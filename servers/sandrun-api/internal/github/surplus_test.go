@@ -833,6 +833,66 @@ func TestSurplusLockedChecksDoNotStarveLaterPools(t *testing.T) {
 	}
 }
 
+// TestSurplusLockedChecksBeyondDeferralMemoryDoNotStarveLaterPools keeps more
+// earlier checks unsettled than the deferral memory holds. The checks that fall
+// off the memory must not outrank a later due pool that no pass attempted yet.
+func TestSurplusLockedChecksBeyondDeferralMemoryDoNotStarveLaterPools(t *testing.T) {
+	t.Parallel()
+	// The memory holds 1,024 checks; one more batch of them and the last pool
+	// make 1,041 due checks.
+	const held = 1040
+	w := newGHWorld(t, worldOpts{manualDispatch: true})
+	w.link(t, 501, "acme")
+	healthy := w.createProfile(t, ghProfile("late", 0))
+	w.send(t, "workflow_job", job("completed", 501, 1, []string{"self-hosted", "sandrun-late"}, ""))
+	if got := surplusPendingProfiles(t, w); len(got) != 1 || !got[healthy] {
+		t.Fatalf("pending pools = %v, want only the healthy pool %s", got, healthy)
+	}
+
+	// Seed due checks whose due time is earlier than the one of the healthy
+	// pool, with a fixed order. The pools need no profile row: another session
+	// holds their worker locks, so a pass never reads them.
+	var installationID string
+	if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT installation_id::text FROM github_surplus_checks").Scan(&installationID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.env.DB.Pool.Exec(t.Context(), `INSERT INTO github_surplus_checks (installation_id, runner_profile_id, organization_id, generation, check_after)
+		SELECT $1::uuid, gen_random_uuid(), $2::uuid, gen_random_uuid(), now() - interval '1 hour' + i * interval '1 second'
+		FROM generate_series(1, $3::int) AS i`, installationID, w.org.ID, held); err != nil {
+		t.Fatal(err)
+	}
+	holder, err := w.env.DB.ConnectSession(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = holder.Close(context.Background()) })
+	var locked int
+	if err := holder.QueryRow(t.Context(), `SELECT count(*) FROM github_surplus_checks
+		WHERE runner_profile_id <> $1::uuid AND pg_try_advisory_lock(
+			hashtextextended('sandrun.github-surplus-worker:' || installation_id::text || ':' || runner_profile_id::text, 0))`,
+		healthy).Scan(&locked); err != nil {
+		t.Fatal(err)
+	}
+	if locked != held {
+		t.Fatalf("locked worker pools = %d, want %d", locked, held)
+	}
+
+	// The batches first fill the deferral memory, and then the evicted checks
+	// compete with the healthy pool. It needs about 65 batches to reach the
+	// healthy pool; allow double that before the test fails.
+	passes := 0
+	for ; passes < 130 && surplusPendingProfiles(t, w)[healthy]; passes++ {
+		w.l.GitHub.CheckSurplusOnce(t.Context())
+	}
+	if surplusPendingProfiles(t, w)[healthy] {
+		t.Fatalf("the healthy pool still waits behind %d locked pools after %d passes", held, passes)
+	}
+	t.Logf("the healthy pool was reached after %d passes", passes)
+	if got := surplusPendingProfiles(t, w); len(got) != held {
+		t.Fatalf("pending pools = %d, want only the %d locked pools", len(got), held)
+	}
+}
+
 func TestSurplusLocksOrganizationBeforeInstallation(t *testing.T) {
 	t.Parallel()
 	sessions := &surplusSessionRecorder{pid: make(chan uint32, 1)}

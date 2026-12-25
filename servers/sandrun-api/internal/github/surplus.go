@@ -24,8 +24,9 @@ const (
 	surplusBatchSize    = 16
 	surplusCheckTimeout = 30 * time.Second
 	// surplusDeferredLimit bounds the memory of unacknowledged checks. A
-	// check that falls off the oldest end only loses its place at the back
-	// of the queue.
+	// check that falls off the oldest end loses its place behind the other
+	// checks, and the sweep cursor of surplusDeferrals keeps such checks from
+	// outranking checks that no pass has attempted yet.
 	surplusDeferredLimit = 1024
 )
 
@@ -38,28 +39,68 @@ const (
 // The state lives in memory: a lease holder that starts without it only repeats
 // the attempts. The key includes the generation, so a new delivery makes the
 // check ordinary again.
+//
+// The memory holds surplusDeferredLimit keys. When more checks stay unsettled,
+// the oldest keys fall off, and their rows would sort ahead of due rows that no
+// pass has attempted, because they keep an earlier due position. The
+// deferrals therefore also keep a sweep cursor, the due position of the last
+// check that came from the non-deferred part of the queue. While the memory
+// is full, that part is served round-robin from the cursor and wraps to the
+// start after the last row, so every due check gets an attempt even if more
+// than surplusDeferredLimit checks stay unsettled. Below the limit no key has
+// to fall off, and the plain due order applies.
 type surplusDeferrals struct {
-	mu   sync.Mutex
+	mu        sync.Mutex
+	keys      []string
+	cursor    surplusPosition
+	cursorSet bool
+}
+
+// surplusPosition is the due order of a check: its due time, then its
+// generation.
+type surplusPosition struct {
+	checkAfter time.Time
+	generation string
+}
+
+// surplusOrder is the snapshot that a pass uses to select its batch.
+type surplusOrder struct {
+	// keys are the deferred checks, least recently attempted first.
 	keys []string
+	// sweep reports that the non-deferred checks come in rotation from after
+	// cursor, wrapping around to the earliest due check.
+	sweep  bool
+	cursor surplusPosition
 }
 
 func surplusDeferralKey(check surplusCheck) string {
 	return check.installationID + ":" + check.profileID + ":" + check.generation
 }
 
-// order returns the deferred keys, least recently attempted first.
-func (d *surplusDeferrals) order() []string {
+// order returns the deferred keys, least recently attempted first, and the
+// sweep of the non-deferred checks.
+func (d *surplusDeferrals) order() surplusOrder {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return slices.Clone(d.keys)
+	order := surplusOrder{keys: slices.Clone(d.keys)}
+	if d.cursorSet && len(d.keys) >= surplusDeferredLimit {
+		order.sweep = true
+		order.cursor = d.cursor
+	}
+	return order
 }
 
 // record moves the check to the back of the queue when it was deferred and
-// forgets it otherwise.
+// forgets it otherwise. A check that came from the non-deferred part of the
+// queue also moves the sweep cursor to its due position.
 func (d *surplusDeferrals) record(check surplusCheck, deferred bool) {
 	key := surplusDeferralKey(check)
 	d.mu.Lock()
 	defer d.mu.Unlock()
+	if !slices.Contains(d.keys, key) {
+		d.cursor = surplusPosition{checkAfter: check.checkAfter, generation: check.generation}
+		d.cursorSet = true
+	}
 	d.keys = slices.DeleteFunc(d.keys, func(k string) bool { return k == key })
 	if !deferred {
 		return
@@ -75,6 +116,7 @@ type surplusCheck struct {
 	profileID      string
 	organizationID string
 	generation     string
+	checkAfter     time.Time
 	trimSurplus    bool
 }
 
@@ -106,17 +148,27 @@ func (l *Layer) runSurplusChecks(ctx context.Context) error {
 
 // CheckSurplusOnce processes a bounded batch of due pool checks. Checks that an
 // earlier pass could not settle come after all other due checks, so they
-// cannot fill every batch. Only the lease component calls it in production.
+// cannot fill every batch. When more checks stay unsettled than the memory of
+// surplusDeferrals holds, the other due checks come in rotation, so a later
+// check still gets its attempt. Only the lease component calls it in
+// production.
 func (l *Layer) CheckSurplusOnce(ctx context.Context) {
-	rows, err := l.svc.DB.Pool.Query(ctx, `SELECT installation_id::text, runner_profile_id::text, organization_id::text, generation::text, trim_surplus
+	order := l.surplusDeferred.order()
+	// The zero position is only a placeholder while the sweep is off.
+	cursor := order.cursor
+	if !order.sweep {
+		cursor = surplusPosition{generation: "00000000-0000-0000-0000-000000000000"}
+	}
+	rows, err := l.svc.DB.Pool.Query(ctx, `SELECT installation_id::text, runner_profile_id::text, organization_id::text, generation::text, check_after, trim_surplus
 		FROM github_surplus_checks WHERE check_after <= now()
 		ORDER BY array_position($2::text[], installation_id::text || ':' || runner_profile_id::text || ':' || generation::text) NULLS FIRST,
-			check_after, generation LIMIT $1`, surplusBatchSize, l.surplusDeferred.order())
+			($3::boolean AND (check_after, generation) <= ($4::timestamptz, $5::uuid)),
+			check_after, generation LIMIT $1`, surplusBatchSize, order.keys, order.sweep, cursor.checkAfter, cursor.generation)
 	if err == nil {
 		var checks []surplusCheck
 		checks, err = pgx.CollectRows(rows, func(row pgx.CollectableRow) (surplusCheck, error) {
 			var check surplusCheck
-			err := row.Scan(&check.installationID, &check.profileID, &check.organizationID, &check.generation, &check.trimSurplus)
+			err := row.Scan(&check.installationID, &check.profileID, &check.organizationID, &check.generation, &check.checkAfter, &check.trimSurplus)
 			return check, err
 		})
 		if err == nil {
