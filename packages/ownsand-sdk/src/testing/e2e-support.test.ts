@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
+import { Code, ConnectError } from "@connectrpc/connect";
 import { describe, expect, rs, test } from "@rstest/core";
 import {
   CLEANUP_STEP_TIMEOUT_MS,
   type CleanupStep,
+  type ListedSnapshot,
   runCleanup,
   type SnapshotStatus,
+  trackSnapshotCleanup,
   waitForSnapshotReady,
   withCleanup,
 } from "./e2e-support.ts";
+import { SnapshotState } from "@delino/ownsand-protos/v1/common_pb";
 import { VirtualClock } from "./virtual-clock.ts";
 
 describe("runCleanup", () => {
@@ -303,5 +307,221 @@ describe("withCleanup", () => {
       { stepTimeoutMs: 1_000, clock },
     );
     await expect(clock.run(wait)).rejects.toBeInstanceOf(AggregateError);
+  });
+});
+
+describe("trackSnapshotCleanup", () => {
+  const SANDBOX = "sandbox";
+
+  /** Runs the lifecycle of the fixture with a scripted create request. */
+  async function runLifecycle(options: {
+    request: (signal: AbortSignal) => Promise<{ snapshotId: string }>;
+    pages: Record<
+      string,
+      { snapshots: ListedSnapshot[]; nextPageToken: string }
+    >;
+    listError?: Error;
+    removeError?: (snapshotId: string) => Error | undefined;
+    bodyError?: Error;
+    afterBody?: () => Promise<void>;
+    pollState?: SnapshotState;
+  }) {
+    const clock = new VirtualClock();
+    const listed: string[] = [];
+    const removed: string[] = [];
+    const reported: unknown[] = [];
+    const ran: string[] = [];
+    const snapshot = trackSnapshotCleanup({
+      sandboxId: SANDBOX,
+      list: async (pageToken) => {
+        listed.push(pageToken);
+        if (options.listError !== undefined) throw options.listError;
+        return options.pages[pageToken] ?? { snapshots: [], nextPageToken: "" };
+      },
+      remove: async (snapshotId) => {
+        removed.push(snapshotId);
+        const error = options.removeError?.(snapshotId);
+        if (error !== undefined) throw error;
+      },
+    });
+    const wait = withCleanup(
+      async ({ signal }) => {
+        if (options.bodyError !== undefined) throw options.bodyError;
+        await waitForSnapshotReady(
+          async () => ({ state: options.pollState ?? SnapshotState.READY }),
+          {
+            clock,
+            signal,
+            timeoutMs: 60_000,
+            pollMs: 200,
+            creation: snapshot.creation(options.request),
+          },
+        );
+      },
+      [
+        snapshot.cleanup,
+        () => void ran.push("deleteSandbox"),
+        () => void ran.push("close"),
+      ],
+      {
+        bodyDeadline: 1_000,
+        stepTimeoutMs: CLEANUP_STEP_TIMEOUT_MS,
+        clock,
+        onCleanupError: (error) => reported.push(error),
+      },
+    );
+    const outcome = await clock.run(
+      wait.then(
+        () => undefined,
+        (error: unknown) => error,
+      ),
+    );
+    await options.afterBody?.();
+    return { outcome, listed, removed, reported, ran, snapshot };
+  }
+
+  const mine = (snapshotId: string): ListedSnapshot => ({
+    snapshotId,
+    sourceSandboxId: SANDBOX,
+  });
+  const other = (snapshotId: string): ListedSnapshot => ({
+    snapshotId,
+    sourceSandboxId: "other sandbox",
+  });
+
+  test("deletes the snapshot of a committed create whose reply never arrives", async () => {
+    const lost = Promise.withResolvers<{ snapshotId: string }>();
+    const result = await runLifecycle({
+      request: () => lost.promise,
+      pages: {
+        "": {
+          snapshots: [other("unrelated"), mine("committed")],
+          nextPageToken: "",
+        },
+      },
+      afterBody: async () => {
+        // A reply that arrives after the abort changes nothing.
+        lost.resolve({ snapshotId: "late reply" });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      },
+    });
+    expect(result.outcome).toEqual(new Error("fixture body deadline exceeded"));
+    expect(result.removed).toEqual(["committed"]);
+    expect(result.snapshot.snapshotId()).toBe("");
+    expect(result.reported).toEqual([]);
+    expect(result.ran).toEqual(["deleteSandbox", "close"]);
+  });
+
+  test("deletes the snapshots of every page of the fixture sandbox", async () => {
+    const lost = Promise.withResolvers<{ snapshotId: string }>();
+    const result = await runLifecycle({
+      request: () => lost.promise,
+      pages: {
+        "": { snapshots: [mine("one")], nextPageToken: "next" },
+        next: {
+          snapshots: [other("unrelated"), mine("two")],
+          nextPageToken: "",
+        },
+      },
+    });
+    expect(result.listed).toEqual(["", "next"]);
+    expect(result.removed).toEqual(["one", "two"]);
+    expect(result.reported).toEqual([]);
+  });
+
+  test("reports an unresolved snapshot when the lookup finds none", async () => {
+    const lost = Promise.withResolvers<{ snapshotId: string }>();
+    const result = await runLifecycle({
+      request: () => lost.promise,
+      pages: { "": { snapshots: [other("unrelated")], nextPageToken: "" } },
+    });
+    expect(result.outcome).toEqual(new Error("fixture body deadline exceeded"));
+    expect(result.removed).toEqual([]);
+    expect(result.reported).toHaveLength(1);
+    expect((result.reported[0] as Error).message).toContain(
+      "snapshot creation unresolved",
+    );
+    expect(result.ran).toEqual(["deleteSandbox", "close"]);
+  });
+
+  test("reports a failed lookup and keeps the body failure", async () => {
+    const lost = Promise.withResolvers<{ snapshotId: string }>();
+    const listError = new Error("list failed");
+    const result = await runLifecycle({
+      request: () => lost.promise,
+      pages: {},
+      listError,
+    });
+    expect(result.outcome).toEqual(new Error("fixture body deadline exceeded"));
+    expect(result.removed).toEqual([]);
+    expect(result.reported).toEqual([listError]);
+    expect(result.ran).toEqual(["deleteSandbox", "close"]);
+  });
+
+  test("reports a failed delete of a listed snapshot and still deletes the others", async () => {
+    const lost = Promise.withResolvers<{ snapshotId: string }>();
+    const deleteError = new Error("delete failed");
+    const result = await runLifecycle({
+      request: () => lost.promise,
+      pages: {
+        "": { snapshots: [mine("one"), mine("two")], nextPageToken: "" },
+      },
+      removeError: (id) => (id === "one" ? deleteError : undefined),
+    });
+    expect(result.removed).toEqual(["one", "two"]);
+    expect(result.reported).toEqual([deleteError]);
+  });
+
+  test("lists the snapshots when the create call ends with a transient code", async () => {
+    const result = await runLifecycle({
+      request: () =>
+        Promise.reject(new ConnectError("unavailable", Code.Unavailable)),
+      pages: { "": { snapshots: [mine("committed")], nextPageToken: "" } },
+    });
+    expect((result.outcome as ConnectError).code).toBe(Code.Unavailable);
+    expect(result.removed).toEqual(["committed"]);
+  });
+
+  test("deletes only the known ID when the reply arrived before the abort", async () => {
+    const result = await runLifecycle({
+      // The reply carries the ID, and the deadline passes during polling.
+      request: async () => ({ snapshotId: "known" }),
+      pollState: SnapshotState.CREATING,
+      pages: { "": { snapshots: [mine("other of mine")], nextPageToken: "" } },
+    });
+    expect(result.outcome).toEqual(new Error("fixture body deadline exceeded"));
+    expect(result.snapshot.snapshotId()).toBe("known");
+    expect(result.listed).toEqual([]);
+    expect(result.removed).toEqual(["known"]);
+    expect(result.reported).toEqual([]);
+    expect(result.ran).toEqual(["deleteSandbox", "close"]);
+  });
+
+  test("deletes nothing after a definite rejection of the create", async () => {
+    const rejection = new ConnectError("bad request", Code.InvalidArgument);
+    const result = await runLifecycle({
+      request: () => Promise.reject(rejection),
+      pages: { "": { snapshots: [mine("unrelated")], nextPageToken: "" } },
+    });
+    expect(result.outcome).toBe(rejection);
+    expect(result.listed).toEqual([]);
+    expect(result.removed).toEqual([]);
+    expect(result.reported).toEqual([]);
+    expect(result.ran).toEqual(["deleteSandbox", "close"]);
+  });
+
+  test("deletes nothing when the create never started", async () => {
+    const bodyError = new Error("startup failed");
+    const request = rs.fn(async () => ({ snapshotId: "never" }));
+    const result = await runLifecycle({
+      request,
+      pages: { "": { snapshots: [mine("unrelated")], nextPageToken: "" } },
+      bodyError,
+    });
+    expect(result.outcome).toBe(bodyError);
+    expect(request).not.toHaveBeenCalled();
+    expect(result.listed).toEqual([]);
+    expect(result.removed).toEqual([]);
+    expect(result.reported).toEqual([]);
   });
 });

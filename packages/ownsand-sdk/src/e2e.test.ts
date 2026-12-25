@@ -25,6 +25,7 @@ import {
   BillingControlStatus,
   CLEANUP_STEP_TIMEOUT_MS,
   createSandboxWithinBudget,
+  trackSnapshotCleanup,
   transitionBilling,
   waitForSandboxStartup,
   waitForSnapshotReady,
@@ -181,9 +182,26 @@ async function expectSuspended(
           env: {},
         });
         const sandbox = await createFixtureSandbox(client, bodyDeadline);
-        // Created once the snapshot call returns, so that the cleanup
-        // deletes it also when its poll fails or times out.
-        let snapshotId = "";
+        // The cleanup deletes the snapshot also when its poll fails or
+        // times out. If the create reply is lost, it lists the snapshots of
+        // this sandbox and deletes them.
+        const snapshot = trackSnapshotCleanup({
+          sandboxId: sandbox.sandboxId,
+          list: (pageToken, signal) =>
+            client.snapshots.listSnapshots(
+              {
+                organizationId: org,
+                sandboxId: sandbox.sandboxId,
+                pageToken,
+              },
+              { signal },
+            ),
+          remove: (snapshotId, signal) =>
+            client.snapshots.deleteSnapshot(
+              { organizationId: org, snapshotId },
+              { signal },
+            ),
+        });
         await withCleanup(
           async (body) => {
             const { signal, checkDeadline } = body;
@@ -275,7 +293,7 @@ async function expectSuspended(
                 checkDeadline();
                 return client.snapshots
                   .getSnapshot(
-                    { organizationId: org, snapshotId },
+                    { organizationId: org, snapshotId: snapshot.snapshotId() },
                     { signal: snapshotSignal },
                   )
                   .then((res) => required(res.snapshot));
@@ -284,23 +302,14 @@ async function expectSuspended(
                 timeoutMs: SNAPSHOT_TIMEOUT_MS,
                 pollMs: 200,
                 signal,
-                creation: {
-                  request: (snapshotSignal) => sandbox.snapshot(snapshotSignal),
-                  recordId: (id) => {
-                    snapshotId = id;
-                  },
-                },
+                creation: snapshot.creation((snapshotSignal) =>
+                  sandbox.snapshot(snapshotSignal),
+                ),
               },
             );
           },
           [
-            (signal) =>
-              snapshotId === ""
-                ? undefined
-                : client.snapshots.deleteSnapshot(
-                    { organizationId: org, snapshotId },
-                    { signal },
-                  ),
+            snapshot.cleanup,
             async (signal) => {
               const deleted = await sandbox.delete(signal);
               expect([SandboxState.DELETING, SandboxState.DELETED]).toContain(
