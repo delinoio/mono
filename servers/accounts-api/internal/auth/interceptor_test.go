@@ -256,6 +256,124 @@ func TestInterceptorKeepsCallerStatusWhileWaitingForKeyRefresh(t *testing.T) {
 	}
 }
 
+// endingContext runs end inside the first Done call. The key lookup makes that
+// call when it starts to wait for the shared key set fetch.
+type endingContext struct {
+	context.Context
+	once sync.Once
+	end  func()
+}
+
+func (c *endingContext) Done() <-chan struct{} {
+	c.once.Do(c.end)
+	return c.Context.Done()
+}
+
+func TestInterceptorKeepsCallerStatusWhenSharedFetchFailureIsReady(t *testing.T) {
+	t.Parallel()
+	// The key lookup picks at random when the context of the caller and the
+	// shared fetch result are both ready, so each case repeats to cover both
+	// picks.
+	const repetitions = 10
+	for _, tc := range []struct {
+		name string
+		want connect.Code
+	}{
+		{"canceled", connect.CodeCanceled},
+		{"deadline", connect.CodeDeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			for range repetitions {
+				iss := authtest.NewIssuer(t)
+				fetchBegan := make(chan struct{})
+				var markBegan sync.Once
+				release := make(chan struct{})
+				fetched := make(chan struct{}, 16)
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					markBegan.Do(func() { close(fetchBegan) })
+					select {
+					case <-release:
+					case <-r.Context().Done():
+						return
+					}
+					w.WriteHeader(http.StatusServiceUnavailable)
+					fetched <- struct{}{}
+				}))
+				releaseFetch := sync.OnceFunc(func() { close(release) })
+				t.Cleanup(server.Close)
+				t.Cleanup(releaseFetch)
+
+				logs := &lockedBuffer{}
+				logger := slog.New(slog.NewJSONHandler(logs, nil))
+				validator := auth.NewLogtoValidator(auth.LogtoConfig{
+					Issuer: iss.URL, Audience: authtest.Audience, JWKSURL: server.URL,
+					Logger: slog.New(slog.NewJSONHandler(io.Discard, nil)),
+				})
+				o := newOutcomes("live", "waiter")
+				o.hooks["waiter"] = func(ctx context.Context) context.Context {
+					var end func()
+					if tc.want == connect.CodeDeadlineExceeded {
+						var cancelDeadline context.CancelFunc
+						ctx, cancelDeadline = context.WithTimeout(ctx, 50*time.Millisecond)
+						t.Cleanup(cancelDeadline)
+						end = func() { <-ctx.Done() }
+					} else {
+						var cancel context.CancelFunc
+						ctx, cancel = context.WithCancel(ctx)
+						t.Cleanup(cancel)
+						end = cancel
+					}
+					return &endingContext{Context: ctx, end: func() {
+						// The live caller started the fetch. End the waiter,
+						// finish the fetch with a failure and let the result
+						// reach the waiters before the waiter resumes.
+						<-fetchBegan
+						end()
+						releaseFetch()
+						<-fetched
+						time.Sleep(50 * time.Millisecond)
+					}}
+				}
+				client := newProbeClient(t, validator, logger, o)
+				token := iss.MachineToken(t, "app-1", auth.ScopeReportUsage)
+
+				liveErr := make(chan error, 1)
+				go func() {
+					_, err := client.CallUnary(context.Background(), probeRequest("live", token))
+					liveErr <- err
+				}()
+				select {
+				case <-fetchBegan:
+				case err := <-liveErr:
+					t.Fatalf("live call returned before the key set fetch started: %v", err)
+				case <-time.After(10 * time.Second):
+					t.Fatal("the key set fetch did not start")
+				}
+				waiterErr := make(chan error, 1)
+				go func() {
+					_, err := client.CallUnary(context.Background(), probeRequest("waiter", token))
+					waiterErr <- err
+				}()
+				if got := codeOf(t, o.wait(t, "waiter")); got != tc.want {
+					t.Fatalf("waiter code = %v, want %v", got, tc.want)
+				}
+				<-waiterErr
+				// The live caller keeps the ordinary authentication failure
+				// of the shared fetch.
+				if got := codeOf(t, o.wait(t, "live")); got != connect.CodeUnauthenticated {
+					t.Fatalf("live code = %v, want %v", got, connect.CodeUnauthenticated)
+				}
+				<-liveErr
+				// Only the live caller has a rejection record.
+				if got := strings.Count(logs.String(), "auth_rejected"); got != 1 {
+					t.Fatalf("auth_rejected records = %d, want 1:\n%s", got, logs.String())
+				}
+			}
+		})
+	}
+}
+
 func TestInterceptorRejectsInvalidTokensWithUnauthenticated(t *testing.T) {
 	t.Parallel()
 	iss := authtest.NewIssuer(t)

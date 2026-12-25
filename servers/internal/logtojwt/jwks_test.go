@@ -213,6 +213,107 @@ func TestCanceledWaitLeavesFetchRunning(t *testing.T) {
 	}
 }
 
+// endingContext runs end inside the Done call that the key lookup makes when
+// it starts to wait for the shared fetch, so the test controls what is ready
+// when the waiter resumes.
+type endingContext struct {
+	context.Context
+	once sync.Once
+	end  func()
+}
+
+func (c *endingContext) Done() <-chan struct{} {
+	c.once.Do(c.end)
+	return c.Context.Done()
+}
+
+// waitForFetchEnd blocks until the shared fetch has recorded its outcome and
+// the result has had time to reach the waiters of the fetch.
+func waitForFetchEnd(t *testing.T, v *Validator) {
+	t.Helper()
+	deadline := time.Now().Add(jwksStartTimeout)
+	for {
+		v.mu.Lock()
+		fetching := v.fetching
+		v.mu.Unlock()
+		if !fetching {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for the shared fetch to end")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	// The singleflight group sends the result after the fetch function
+	// returns. The wait lets that send finish before the waiter resumes.
+	time.Sleep(20 * time.Millisecond)
+}
+
+func TestCallerContextEndWinsOverReadySharedFailure(t *testing.T) {
+	t.Parallel()
+	// The select in key picks at random when the context of the caller and the
+	// shared result are both ready, so each case repeats to cover both picks.
+	const repetitions = 20
+	cases := []struct {
+		name string
+		// context returns the context of the waiter and a function that ends it.
+		context func(t *testing.T) (context.Context, func())
+		want    error
+	}{
+		{"canceled", func(t *testing.T) (context.Context, func()) {
+			ctx, cancel := context.WithCancel(t.Context())
+			t.Cleanup(cancel)
+			return ctx, cancel
+		}, context.Canceled},
+		{"deadline", func(t *testing.T) (context.Context, func()) {
+			ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+			t.Cleanup(cancel)
+			return ctx, func() { <-ctx.Done() }
+		}, context.DeadlineExceeded},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			for range repetitions {
+				key := newEdKey(t, "key")
+				f := newCacheFixture(t, key.Public())
+				v := NewValidator(f.config)
+				raw := signToken(t, jose.EdDSA, key, "at+jwt", testClaims(f.now))
+				release := make(chan struct{})
+				releaseFetch := sync.OnceFunc(func() { close(release) })
+				started := make(chan struct{}, 1)
+				handler := func(w http.ResponseWriter, _ *http.Request) {
+					started <- struct{}{}
+					<-release
+					w.WriteHeader(http.StatusServiceUnavailable)
+				}
+				f.response.Store(&handler)
+				t.Cleanup(releaseFetch)
+
+				// The live caller starts the shared fetch and keeps waiting.
+				live := validateAsync(v, t.Context(), raw)
+				waitFor(t, started)
+				base, end := tc.context(t)
+				waiter := &endingContext{Context: base, end: func() {
+					end()
+					releaseFetch()
+					waitForFetchEnd(t, v)
+				}}
+				got := waitFor(t, validateAsync(v, waiter, raw))
+				assertReason(t, got, RejectUnknownKey, tc.want)
+
+				// The live caller still gets the ordinary failure of the fetch.
+				liveErr := waitFor(t, live)
+				assertReason(t, liveErr, RejectUnknownKey, nil)
+				if errors.Is(liveErr, context.Canceled) || errors.Is(liveErr, context.DeadlineExceeded) {
+					t.Fatalf("live caller error = %v, want the fetch failure", liveErr)
+				}
+				assertRequests(t, f, 1)
+			}
+		})
+	}
+}
+
 func TestAlreadyCanceledCallerUsesOnlyCachedKeys(t *testing.T) {
 	t.Parallel()
 	key := newEdKey(t, "key")
