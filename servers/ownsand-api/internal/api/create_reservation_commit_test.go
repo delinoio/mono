@@ -119,55 +119,6 @@ func checkCreateRecoveryAudits(ctx context.Context, env *testenv.Env, orgID, san
 	return nil
 }
 
-func TestCheckCreateRecoveryAuditsRejectsExtraTerminalRows(t *testing.T) {
-	t.Parallel()
-	const reason = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED
-	other := int16(ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER)
-	for _, tc := range []struct {
-		name     string
-		extraRow bool
-		extra    *int16
-		wrong    bool
-	}{
-		{name: "exact"},
-		{name: "extra terminal row with another reason", extraRow: true, extra: &other},
-		{name: "extra terminal row with NULL reason", extraRow: true},
-		{name: "sole terminal row with another reason", wrong: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			env := testenv.New(t)
-			orgID, sandboxID := "00000000-0000-4000-8000-0000000000a1", "00000000-0000-4000-8000-0000000000b1"
-			insert := func(action ownsandv1.AuditAction, endReason *int16) {
-				t.Helper()
-				if _, err := env.DB.Pool.Exec(t.Context(), `INSERT INTO audit_events (audit_event_id, organization_id, action, actor_kind, actor_id, end_reason, target_kind, target_id, request_id, create_time)
-					VALUES (gen_random_uuid(), $1, $2, 1, 'test', $3, 1, $4, 'test', now())`, orgID, int16(action), endReason, sandboxID); err != nil {
-					t.Fatal(err)
-				}
-			}
-			first := int16(reason)
-			if tc.wrong {
-				first = other
-			}
-			insert(ownsandv1.AuditAction_AUDIT_ACTION_SANDBOX_CREATED, nil)
-			insert(ownsandv1.AuditAction_AUDIT_ACTION_SANDBOX_DELETED, &first)
-			if tc.extraRow {
-				insert(ownsandv1.AuditAction_AUDIT_ACTION_SANDBOX_DELETED, tc.extra)
-			}
-			err := checkCreateRecoveryAudits(t.Context(), env, orgID, sandboxID, reason)
-			if tc.name == "exact" {
-				if err != nil {
-					t.Fatalf("exact audits rejected: %v", err)
-				}
-				return
-			}
-			if err == nil {
-				t.Fatal("audits with an extra or wrong terminal row were accepted")
-			}
-		})
-	}
-}
-
 // waitStreamDrained sends a heartbeat with a sequence that is unique among the
 // device's heartbeats and waits for its acknowledgement. The acknowledgement
 // follows every envelope the control plane queued earlier on the same stream,

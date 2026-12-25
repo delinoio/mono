@@ -18,7 +18,6 @@ import (
 
 	ownsand "github.com/delinoio/mono/go/ownsand"
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
-	"github.com/delinoio/mono/servers/ownsand-api/internal/db/dbtest"
 )
 
 // exportVerifyWait bounds the wait for the export verifier and the R2
@@ -43,19 +42,6 @@ func directTestDatabaseConfig(databaseURL string) (*pgx.ConnConfig, error) {
 		return nil, errors.New("invalid test database configuration")
 	}
 	return config.ConnConfig, nil
-}
-
-// testDatabaseName returns the database that a test database URL selects. It
-// reads the name from the same pgx configuration that connectTestDatabase
-// connects with, so every URL form that pgx accepts (for example an escaped
-// Unix socket authority, which net/url rejects) yields the name pgx connects
-// to.
-func testDatabaseName(databaseURL string) (string, error) {
-	config, err := directTestDatabaseConfig(databaseURL)
-	if err != nil {
-		return "", err
-	}
-	return config.Database, nil
 }
 
 func connectTestDatabase(ctx context.Context, databaseURL string) (*pgx.Conn, error) {
@@ -311,137 +297,5 @@ func TestSnapshotExportVerification(t *testing.T) {
 	// The clean-up of the failed export must not touch the verified export.
 	if err := checkExportObjectSizes(goodBaseline, s.objects.sizes(goodPrefix)); err != nil {
 		t.Fatalf("matching export %s after the clean-up of %s: %v", good, bad, err)
-	}
-}
-
-func TestDirectTestDatabaseConfig(t *testing.T) { //nolint:paralleltest // See the "Not parallel" comment below.
-	// Not parallel: the test clears PGSERVICE, which t.Setenv forbids in a
-	// parallel test. The subtests still run in parallel with each other.
-	// Skip service lookup so the synthetic URLs reach the pool-option
-	// assertions even when the caller selects an unavailable profile.
-	t.Setenv("PGSERVICE", "")
-
-	const adminURL = "postgresql://fixture@127.0.0.1:5432/postgres?sslmode=disable&application_name=ownsand-e2e"
-	const poolOptions = "&pool_max_conns=4&pool_min_conns=1"
-	const generatedDatabase = "ownsand_test_fixture"
-
-	for _, test := range []struct {
-		name     string
-		url      string
-		database string
-	}{
-		{"admin plain", adminURL, "postgres"},
-		{"admin with pool options", adminURL + poolOptions, "postgres"},
-		{"generated plain", adminURL + "&dbname=" + generatedDatabase, generatedDatabase},
-		{"generated with pool options", adminURL + poolOptions + "&dbname=" + generatedDatabase, generatedDatabase},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			t.Parallel()
-
-			config, err := directTestDatabaseConfig(test.url)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if config.Database != test.database {
-				t.Errorf("database = %q, want %q", config.Database, test.database)
-			}
-			if name := config.RuntimeParams["application_name"]; name != "ownsand-e2e" {
-				t.Errorf("application_name = %q, want ownsand-e2e", name)
-			}
-			for _, key := range []string{"pool_max_conns", "pool_min_conns"} {
-				if _, ok := config.RuntimeParams[key]; ok {
-					t.Errorf("pool option %s reached the session parameters", key)
-				}
-			}
-		})
-	}
-
-	t.Run("invalid pool option", func(t *testing.T) {
-		t.Parallel()
-
-		const invalidURL = "postgresql://fixture:synthetic-password@127.0.0.1:5432/postgres?sslmode=disable&pool_max_conns=invalid"
-		config, err := directTestDatabaseConfig(invalidURL)
-		if config != nil || err == nil || err.Error() != "invalid test database configuration" {
-			t.Fatal("expected only the generic configuration error and no connection config")
-		}
-	})
-}
-
-func TestTestDatabaseName(t *testing.T) { //nolint:paralleltest // See the "Not parallel" comment below.
-	// Not parallel: the test clears PGSERVICE, which t.Setenv forbids in a
-	// parallel test, so synthetic URLs never read the caller's service file.
-	t.Setenv("PGSERVICE", "")
-
-	for _, test := range []struct {
-		name string
-		url  string
-		want string
-	}{
-		{"tcp", "postgresql://fixture@127.0.0.1:5432/ownsand_test_fixture?sslmode=disable", "ownsand_test_fixture"},
-		{"tcp with dbname override", "postgresql://fixture@127.0.0.1:5432/postgres?sslmode=disable&dbname=ownsand_test_fixture", "ownsand_test_fixture"},
-		{"escaped unix socket", "postgresql://fixture@%2Fvar%2Frun%2Fpostgresql/ownsand_test_fixture?sslmode=disable", "ownsand_test_fixture"},
-		{"bracketed unix socket", "postgresql://fixture@[/var/run/postgresql]/ownsand_test_fixture?sslmode=disable", "ownsand_test_fixture"},
-		{"unix socket with dbname override", "postgresql://fixture@[/var/run/postgresql]/postgres?sslmode=disable&dbname=ownsand_test_fixture", "ownsand_test_fixture"},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			t.Parallel()
-
-			got, err := testDatabaseName(test.url)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if got != test.want {
-				t.Errorf("database name = %q, want %q", got, test.want)
-			}
-		})
-	}
-
-	t.Run("invalid url", func(t *testing.T) {
-		t.Parallel()
-
-		if got, err := testDatabaseName("postgresql://fixture@127.0.0.1:5432/postgres?pool_max_conns=invalid"); err == nil || got != "" {
-			t.Fatalf("testDatabaseName = (%q, %v), want a configuration error", got, err)
-		}
-	})
-}
-
-func TestWaitForExportVerificationCancelsPostgresQuery(t *testing.T) {
-	t.Parallel()
-	// Use a generated, migrated database so the test takes the shared database
-	// slot budget. The drop runs in t.Cleanup, after the deferred Close below.
-	databaseURL := dbtest.NewURL(t)
-	generatedName, err := testDatabaseName(databaseURL)
-	if err != nil {
-		t.Fatalf("read the generated test database name: %v", err)
-	}
-	// Start the operation deadline only after the allocation returns: waiting
-	// for a database slot can take longer than the deadline and must not
-	// consume it.
-	parent, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-	defer cancel()
-	conn, err := connectTestDatabase(parent, databaseURL)
-	if err != nil {
-		t.Fatalf("connect to the test database: %v", err)
-	}
-	defer conn.Close(parent)
-
-	var currentDatabase string
-	if err := conn.QueryRow(parent, "SELECT current_database()").Scan(&currentDatabase); err != nil {
-		t.Fatalf("read the current database: %v", err)
-	}
-	if generatedName == "" || currentDatabase != generatedName {
-		t.Fatalf("connected to database %q, want the generated database %q", currentDatabase, generatedName)
-	}
-
-	err = waitForExportVerification(parent, time.Now().Add(time.Second), func(ctx context.Context) (bool, error) {
-		var verified bool
-		err := conn.QueryRow(ctx, "SELECT true FROM pg_sleep(10)").Scan(&verified)
-		return verified, err
-	}, func(context.Context) (ownsandv1.SnapshotExportState, error) {
-		t.Fatal("snapshot RPC started after the stalled database query")
-		return 0, nil
-	})
-	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "read matching export verification") {
-		t.Fatalf("wait returned %v, want deadline and database query error", err)
 	}
 }

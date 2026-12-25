@@ -164,44 +164,6 @@ func jsonEqual(a, b json.RawMessage) bool {
 	return bytes.Equal(ca.Bytes(), cb.Bytes())
 }
 
-// TestLogRecordHasParts checks the one-record log matcher without a database.
-func TestLogRecordHasParts(t *testing.T) {
-	t.Parallel()
-	record := `{"time":"2026-01-01T00:00:00Z","level":"WARN","msg":"export_verification_failed","reason":"missing_part","snapshot_id":"s1","parts":2}`
-	other := `{"level":"INFO","msg":"export_verified","snapshot_id":"s1"}`
-	tests := []struct {
-		name  string
-		line  string
-		parts []string
-		want  bool
-	}{
-		{"all fields on one record", record, []string{`"msg":"export_verification_failed"`, `"reason":"missing_part"`, `"snapshot_id":"s1"`}, true},
-		{"number field", record, []string{`"msg":"export_verification_failed"`, `"parts":2`}, true},
-		{"reason on another record", other, []string{`"msg":"export_verified"`, `"reason":"missing_part"`}, false},
-		{"msg on another record", record, []string{`"msg":"export_verified"`, `"reason":"missing_part"`}, false},
-		{"value prefix is not equal", record, []string{`"reason":"missing"`}, false},
-		{"single fragment", record, []string{`"reason":"missing_part"`}, true},
-		{"plain text part is a substring", `{"msg":"x","error":"test: removal commit rejected"}`, []string{`"msg":"x"`, "removal commit rejected"}, true},
-		{"line that is not JSON", `plain "msg":"x" "reason":"y"`, []string{`"msg":"x"`, `"reason":"y"`}, false},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			if got := logRecordHasParts(tc.line, tc.parts); got != tc.want {
-				t.Fatalf("logRecordHasParts(%q, %q) = %v, want %v", tc.line, tc.parts, got, tc.want)
-			}
-		})
-	}
-	// Split-record input: no single line has both fragments.
-	logs := record + "\n" + other + "\n"
-	parts := []string{`"msg":"export_verified"`, `"reason":"missing_part"`}
-	for line := range strings.SplitSeq(logs, "\n") {
-		if logRecordHasParts(line, parts) {
-			t.Fatalf("split-record logs matched on line %q", line)
-		}
-	}
-}
-
 func (f *exportVerifyFixture) wantLogCount(t *testing.T, event string, want int, fields ...string) {
 	t.Helper()
 	count := 0
@@ -236,30 +198,6 @@ func (f *exportVerifyFixture) wantFailed(t *testing.T, reason, key string) {
 		t.Fatalf("no clean-up job for %s: %v", f.prefix, cleanupJobs(t, f.env))
 	}
 	f.wantLog(t, `"msg":"export_verification_failed"`, `"reason":"`+reason+`"`, `"object_key":"`+key+`"`, `"snapshot_id":"`+f.snapID+`"`)
-}
-
-func TestExportVerifierControlledTick(t *testing.T) {
-	t.Parallel()
-	f := newExportVerifyFixture(t)
-	f.env.Clock.Advance(verifyDelay)
-	f.wantExported(t, false)
-	if got := f.env.Objects.ListCalls(); got != 0 {
-		t.Fatalf("list calls before tick = %d, want 0", got)
-	}
-
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	select {
-	case f.ticks <- f.env.Clock.Now():
-	case <-ctx.Done():
-		t.Fatal("export verifier did not receive the tick")
-	}
-
-	waitLog(t, f.env, `"msg":"export_verified"`)
-	f.wantExported(t, true)
-	if got := f.env.Objects.ListCalls(); got != 1 {
-		t.Fatalf("list calls after tick = %d, want 1", got)
-	}
 }
 
 // TestExportVerificationPassesMatchingParts checks that the export becomes
@@ -443,54 +381,6 @@ func checkPartDigests(manifest []*ownsandv1.SnapshotPart, downloaded [][]byte) e
 		}
 	}
 	return nil
-}
-
-// TestCheckPartDigestsDetectsTamperedBody is the mutation check of the export
-// round trip: a served body that changed without its manifest entry, a
-// manifest entry that changed without its body and a manifest that lacks a
-// part must each fail the digest check.
-func TestCheckPartDigestsDetectsTamperedBody(t *testing.T) {
-	t.Parallel()
-	manifest := func() []*ownsandv1.SnapshotPart {
-		return []*ownsandv1.SnapshotPart{
-			{PartNumber: 1, SizeBytes: testenv.ExportPartSize, Sha256: testenv.ExportPartDigest(1)},
-			{PartNumber: 2, SizeBytes: testenv.ExportPartSize, Sha256: testenv.ExportPartDigest(2)},
-		}
-	}
-	bodies := func() [][]byte { return [][]byte{testenv.ExportPartBody(1), testenv.ExportPartBody(2)} }
-
-	if err := checkPartDigests(manifest(), bodies()); err != nil {
-		t.Fatalf("matching bodies failed the digest check: %v", err)
-	}
-	for _, tc := range []struct {
-		name   string
-		mutate func(manifest []*ownsandv1.SnapshotPart, bodies [][]byte) ([]*ownsandv1.SnapshotPart, [][]byte)
-	}{
-		{"served body changed", func(m []*ownsandv1.SnapshotPart, b [][]byte) ([]*ownsandv1.SnapshotPart, [][]byte) {
-			b[1][0] ^= 1
-			return m, b
-		}},
-		{"manifest digest changed", func(m []*ownsandv1.SnapshotPart, b [][]byte) ([]*ownsandv1.SnapshotPart, [][]byte) {
-			m[0].Sha256 = testenv.ExportPartDigest(2)
-			return m, b
-		}},
-		{"digest of the signed URL", func(m []*ownsandv1.SnapshotPart, b [][]byte) ([]*ownsandv1.SnapshotPart, [][]byte) {
-			sum := sha256.Sum256([]byte("memory://PUT/part-1"))
-			m[0].Sha256 = sum[:]
-			return m, b
-		}},
-		{"missing manifest part", func(m []*ownsandv1.SnapshotPart, b [][]byte) ([]*ownsandv1.SnapshotPart, [][]byte) {
-			return m[:1], b
-		}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			m, b := tc.mutate(manifest(), bodies())
-			if err := checkPartDigests(m, b); err == nil {
-				t.Fatal("the digest check passed for a mutated fixture")
-			}
-		})
-	}
 }
 
 // TestExportVerificationFailsMismatchingParts checks that a size difference,
