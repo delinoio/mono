@@ -35,6 +35,7 @@ import {
   ExecRequestSchema,
   FileReadEventSchema,
   type ReadFileRequest,
+  ReadFileRequestSchema,
 } from "@delino/ownsand-protos/v1/data_frame_pb";
 import { RelayService } from "@delino/ownsand-protos/v1/relay_pb";
 import {
@@ -3379,6 +3380,64 @@ describe("peer-to-peer data path", () => {
       expect(await p.h.clock.run(done)).toBe(reason);
       // Only the chunk that was delivered before the abort.
       expect(chunks).toHaveLength(1);
+    });
+
+    test("a read cancelled after a chunk releases its stream while the iterator stays suspended", async () => {
+      // Three chunks and the end frame are queued behind the first chunk.
+      const file = source(3 << 10, 1 << 10);
+      const { h, rtc } = p2pSetup(readAgent(file, 1 << 10));
+      const session = await h.clock.run(
+        PeerSession.open(
+          {
+            clock: h.clock,
+            ids: new UuidV7Generator(() => h.clock.wallNow()),
+            dataPath: h.client.dataPath,
+            apiOrigin: h.client.origin,
+            relayFor: () => h.client.relay,
+            sandboxes: h.client.sandboxes,
+            activity: new ActivityRegistry(),
+            logger: undefined,
+            organizationId: ORG,
+            sandboxId: SANDBOX,
+          },
+          rtc.RTCPeerConnection,
+          undefined,
+        ),
+      );
+      const request = (path: string) =>
+        create(ReadFileRequestSchema, { readId: "r", path });
+      const controller = new AbortController();
+      const reason = new Error("caller cancelled");
+      const iterator = session
+        .readFile(request("/big"), controller.signal)
+        [Symbol.asyncIterator]();
+      const first = await h.clock.run(iterator.next());
+      expect(first.done).toBe(false);
+      // The frames behind the first chunk arrived while the caller held it.
+      await h.clock.settle();
+      expect(session.openStreamCount).toBe(1);
+
+      controller.abort(reason);
+      // No iterator call follows; the session alone releases the stream.
+      expect(session.openStreamCount).toBe(0);
+
+      // Another read on the same session keeps working.
+      const other: Uint8Array[] = [];
+      for await (const event of session.readFile(request("/big"), undefined)) {
+        if (event.event.case === "chunk") other.push(event.event.value.data);
+      }
+      expect(Buffer.compare(concat(other), file)).toBe(0);
+      expect(session.openStreamCount).toBe(0);
+
+      // Resuming the cancelled iterator rejects with the caller's reason, and
+      // it delivers none of the frames that were queued at the abort.
+      await expect(h.clock.run(iterator.next())).rejects.toBe(reason);
+      expect(await h.clock.run(iterator.next())).toEqual({
+        done: true,
+        value: undefined,
+      });
+      expect(session.openStreamCount).toBe(0);
+      session.close();
     });
 
     test("a transport failure still lets the consumer drain the buffered chunks and continues the read on the relay", async () => {
