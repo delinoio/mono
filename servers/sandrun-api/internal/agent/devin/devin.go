@@ -84,9 +84,9 @@ type Vendor struct {
 	hub  *agent.Hub
 	opts Options
 	log  *slog.Logger
-	// unstored remembers confirmed operator messages that the database did not
-	// store, so that a retried release does not send them again.
-	unstored unstoredConfirmations
+	// unstored remembers operator messages that the database did not record,
+	// so that a retried release does not send them again.
+	unstored unstoredMessages
 }
 
 var _ agent.Vendor = (*Vendor)(nil)
@@ -499,8 +499,8 @@ func operatorMessage(req *work.Request) string {
 // release shows no second message. An uncertain reply (no status or a 3xx
 // answer) may have delivered the message, so SandRun stores that attempt on the
 // claim too, and a retry after a failed release does not send it again. When
-// the write of a confirmed message fails, the Vendor remembers the request in
-// memory and later attempts skip the message and write again. A 429 or 5xx answer to the message keeps the
+// either write fails, the Vendor remembers the request in memory and later
+// attempts skip the message and write again. A 429 or 5xx answer to the message keeps the
 // claim held for a retry until the release grace has passed since the request
 // ended; other failures do not hold the release.
 // The release returns the session to the queue at once. Devin documents no
@@ -549,15 +549,14 @@ func (v *Vendor) Release(ctx context.Context, in integration.Integration, cl *ag
 		// message) stores the attempt in a separate field from the confirmed
 		// time, so a retry of a failed release sends no second message.
 		//
-		// If Devin confirms the message but the write that stores the
-		// confirmation fails, the claim still shows no message. The Vendor
-		// then remembers the request in memory, skips the message call on
-		// every later release attempt and tries the write again, so a
-		// retryable release answer cannot show the message twice. The release
-		// itself goes on at once, because a failing database must not hold
-		// the claim.
-		if v.unstored.has(req.ID) {
-			v.storeConfirmedMessage(ctx, cl, req)
+		// If the write that records a confirmed or uncertain message fails,
+		// the claim still shows no message. The Vendor then remembers the
+		// request in memory, skips the message call on every later release
+		// attempt and tries the write again, so a retryable release answer
+		// cannot show the message twice. The release itself goes on at once,
+		// because a failing database must not hold the claim.
+		if outcome, ok := v.unstored.get(req.ID); ok {
+			v.recordMessage(ctx, cl, req, outcome)
 		} else if err := c.Do(ctx, "operator_message", http.MethodPost, base+"/operator-message", nil, map[string]string{"message": operatorMessage(req)}, nil); err != nil {
 			st := vendorhttp.Status(err)
 			transient := st == http.StatusTooManyRequests || st >= 500
@@ -574,13 +573,10 @@ func (v *Vendor) Release(ctx context.Context, in integration.Integration, cl *ag
 			// may not have left, and the release below fails too, so a later
 			// attempt still sends the message.
 			if !transient && (st == 0 || (st >= 300 && st < 400)) && ctx.Err() == nil {
-				if err := v.hub.MarkOperatorMessageUncertain(ctx, cl); err != nil {
-					// Without the stored mark a retry can send one more message.
-					v.log.WarnContext(ctx, "devin_operator_message_uncertain_mark_failed", slog.String("request_id", req.ID), slog.Any("error", err))
-				}
+				v.recordMessage(ctx, cl, req, messageUncertain)
 			}
 		} else {
-			v.storeConfirmedMessage(ctx, cl, req)
+			v.recordMessage(ctx, cl, req, messageConfirmed)
 		}
 	}
 	// Only a success of the release POST confirms the release, so a redirect
@@ -599,14 +595,22 @@ func (v *Vendor) Release(ctx context.Context, in integration.Integration, cl *ag
 	return true, nil
 }
 
-// storeConfirmedMessage stores the confirmed operator message on the claim.
-// When the write fails, it remembers the request in memory, so that a retried
-// release neither sends the message again nor gives up on storing it: every
-// later release attempt writes again until the write succeeds.
-func (v *Vendor) storeConfirmedMessage(ctx context.Context, cl *agent.Claim, req *work.Request) {
-	if err := v.hub.MarkOperatorMessageSent(ctx, cl); err != nil {
-		v.unstored.add(req.ID)
-		v.log.WarnContext(ctx, "devin_operator_message_mark_failed", slog.String("request_id", req.ID), slog.Bool("remembered_in_memory", true), slog.Any("error", err))
+// recordMessage records a confirmed or uncertain operator message on the
+// claim. When the write fails, it remembers the request in memory, so that a
+// retried release neither sends the message again nor gives up on recording
+// it: every later release attempt writes again until the write succeeds.
+func (v *Vendor) recordMessage(ctx context.Context, cl *agent.Claim, req *work.Request, outcome messageOutcome) {
+	var err error
+	var failure string
+	switch outcome {
+	case messageConfirmed:
+		err, failure = v.hub.MarkOperatorMessageSent(ctx, cl), "devin_operator_message_mark_failed"
+	case messageUncertain:
+		err, failure = v.hub.MarkOperatorMessageUncertain(ctx, cl), "devin_operator_message_uncertain_mark_failed"
+	}
+	if err != nil {
+		v.unstored.add(req.ID, outcome)
+		v.log.WarnContext(ctx, failure, slog.String("request_id", req.ID), slog.Bool("remembered_in_memory", true), slog.Any("error", err))
 		return
 	}
 	v.unstored.remove(req.ID)

@@ -2202,20 +2202,23 @@ func TestDevinOperatorMessageSurvivesReleaseRetry(t *testing.T) {
 	}
 }
 
-// TestDevinConfirmedOperatorMessageSurvivesFailedStore: Devin confirms the
-// operator message, the write that stores the confirmation fails, and the
-// release answers with a retryable error. The retries must not send the
-// message again, and the claim must still release once the release recovers,
-// whether or not the write recovers.
-func TestDevinConfirmedOperatorMessageSurvivesFailedStore(t *testing.T) {
+// TestDevinOperatorMessageSurvivesFailedStore: Devin receives the operator
+// message and confirms it or loses the reply, the write that records it on the
+// claim fails, and the release answers with a retryable error. The retries
+// must not send the message again, and the claim must still release once the
+// release recovers, whether or not the write recovers.
+func TestDevinOperatorMessageSurvivesFailedStore(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name           string
-		restoreStore   bool
-		wantStoredTime bool
+		name         string
+		dropReply    bool
+		column       string
+		restoreStore bool
 	}{
-		{name: "store recovers", restoreStore: true, wantStoredTime: true},
-		{name: "store keeps failing"},
+		{name: "confirmed, store recovers", column: "operator_message_time", restoreStore: true},
+		{name: "confirmed, store keeps failing", column: "operator_message_time"},
+		{name: "uncertain, store recovers", dropReply: true, column: "operator_message_uncertain_time", restoreStore: true},
+		{name: "uncertain, store keeps failing", dropReply: true, column: "operator_message_uncertain_time"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -2225,9 +2228,9 @@ func TestDevinConfirmedOperatorMessageSurvivesFailedStore(t *testing.T) {
 			w.devin.AddSession(sid, true)
 			req := w.requestBySource(t, sid)
 			pool := w.env.DB.Pool
-			// The trigger fails the update that stores the confirmed message
-			// and nothing else on agent_claims.
-			if _, err := pool.Exec(t.Context(), `
+			// The trigger fails the update that records the message and
+			// nothing else on agent_claims.
+			if _, err := pool.Exec(t.Context(), fmt.Sprintf(`
 				CREATE FUNCTION fail_devin_message_store() RETURNS trigger LANGUAGE plpgsql AS $$
 				BEGIN
 					RAISE EXCEPTION 'injected operator message store failure';
@@ -2235,10 +2238,11 @@ func TestDevinConfirmedOperatorMessageSurvivesFailedStore(t *testing.T) {
 				$$;
 				CREATE TRIGGER fail_devin_message_store
 					BEFORE UPDATE ON agent_claims
-					FOR EACH ROW WHEN (OLD.operator_message_time IS NULL AND NEW.operator_message_time IS NOT NULL)
-					EXECUTE FUNCTION fail_devin_message_store();`); err != nil {
+					FOR EACH ROW WHEN (OLD.%[1]s IS NULL AND NEW.%[1]s IS NOT NULL)
+					EXECUTE FUNCTION fail_devin_message_store();`, tc.column)); err != nil {
 				t.Fatal(err)
 			}
+			w.devin.DropMessageReplies(tc.dropReply)
 			w.devin.FailReleases(true)
 			w.env.Clock.Advance(2 * time.Hour)
 			w.waitRequest(t, req.GetRequestId(), sandrunv1.RequestState_REQUEST_STATE_EXPIRED)
@@ -2259,8 +2263,8 @@ func TestDevinConfirmedOperatorMessageSurvivesFailedStore(t *testing.T) {
 				t.Fatal("the injected store failure never ran, so the test proves nothing")
 			}
 			cl, err := w.l.Agents.Claim(ctx, req.GetRequestId())
-			if err != nil || cl.OperatorMessageTime != nil {
-				t.Fatalf("claim %+v %v: the failed store must leave no confirmed time", cl, err)
+			if err != nil || cl.OperatorMessageTime != nil || cl.OperatorMessageUncertainTime != nil {
+				t.Fatalf("claim %+v %v: the failed store must leave no message time", cl, err)
 			}
 			if n := w.devin.MessageAttempts(sid); n != 1 {
 				t.Fatalf("message attempts during the release failures = %d, want 1", n)
@@ -2287,8 +2291,14 @@ func TestDevinConfirmedOperatorMessageSurvivesFailedStore(t *testing.T) {
 				t.Fatalf("operator messages after the release = %q, want one", m)
 			}
 			cl, err = w.l.Agents.Claim(ctx, req.GetRequestId())
-			if err != nil || (cl.OperatorMessageTime != nil) != tc.wantStoredTime {
-				t.Fatalf("claim %+v %v: confirmed time stored = %v, want %v", cl, err, cl != nil && cl.OperatorMessageTime != nil, tc.wantStoredTime)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantConfirmed := tc.restoreStore && !tc.dropReply
+			wantUncertain := tc.restoreStore && tc.dropReply
+			if (cl.OperatorMessageTime != nil) != wantConfirmed || (cl.OperatorMessageUncertainTime != nil) != wantUncertain {
+				t.Fatalf("claim %+v: confirmed time stored = %v, want %v; uncertain time stored = %v, want %v",
+					cl, cl.OperatorMessageTime != nil, wantConfirmed, cl.OperatorMessageUncertainTime != nil, wantUncertain)
 			}
 		})
 	}
