@@ -7,7 +7,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { connection, FakeBackend } from "../testing/fake-backend.ts";
+import { connection, FakeBackend, stale } from "../testing/fake-backend.ts";
 import { renderApp } from "../testing/render.tsx";
 import { ServiceId } from "../types.ts";
 import type { SyncStatus } from "./sync-settings.tsx";
@@ -126,6 +126,27 @@ test("a sync in the background shows the connections of other devices", async ()
   expect((await screen.findAllByText("From my phone")).length).toBeGreaterThan(
     0,
   );
+});
+
+test("a sync that replaces a token drops the data of the old one", async () => {
+  let syncedAt = 1;
+  const lab = connection(ServiceId.Grafana, "Lab");
+  const backend = new FakeBackend([lab])
+    .on("sync_read", () => status({ state: "on", lastSyncedAtMs: syncedAt }))
+    .on("grafana_alerts_list", () => stale([], "credential-expired"));
+  renderApp(backend);
+  await screen.findByRole("list", { name: "Needs attention" });
+
+  // The new token works, but Grafana does not answer yet.
+  backend.connections = [{ ...lab, credentialRevision: "2" }];
+  backend.on("grafana_alerts_list", () => stale(null, "unreachable"));
+  syncedAt = 2;
+  await act(async () => {
+    window.dispatchEvent(new Event("visibilitychange"));
+  });
+  const main = within(screen.getByRole("main"));
+  expect(await main.findByText("Not available")).toBeTruthy();
+  expect(main.queryByRole("list", { name: "Needs attention" })).toBeNull();
 });
 
 describe("the relay", () => {

@@ -171,6 +171,7 @@ export function connection(
     signInMethod: SignInMethod.Token,
     access: null,
     notificationAccess: null,
+    credentialRevision: "1",
     createdAtMs: 0,
     updatedAtMs: 0,
     ...fields,

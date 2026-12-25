@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { ButtonVariant } from "delino-ui/button";
+import { Button, ButtonVariant } from "delino-ui/button";
 import { Checkbox, CheckboxGroup } from "delino-ui/checkbox";
 import { RadioGroup, RadioGroupItem } from "delino-ui/radio-group";
 import { TextField } from "delino-ui/text-field";
@@ -17,7 +17,6 @@ import { serviceName } from "../services/catalog.ts";
 import { type Account, useAccounts } from "../services/cloudflare.tsx";
 import { type Organization, organizationPaging } from "../services/issues.tsx";
 import {
-  cannotList,
   type Named,
   ProjectForm,
   ProjectPicker,
@@ -162,10 +161,10 @@ function IssueProjectSetup({ connection, onDone }: SetupProps) {
     {},
     organizationPaging,
   );
-  const [organization, choose] = useChoice<Organization>(
+  const { selected: organization, select: choose } = useChoice<Organization>(
     connection.id,
     "organization",
-    organizations.data,
+    organizations,
     ({ slug }) => slug,
   );
   const projects = useServicePages(
@@ -309,10 +308,10 @@ interface AlertType {
 function CloudflareSetup({ connection, onDone }: SetupProps) {
   const { t } = useI18n();
   const accounts = useAccounts(connection);
-  const [account, choose] = useChoice<Account>(
+  const { selected: account, select: choose } = useChoice<Account>(
     connection.id,
     "account",
-    accounts.data,
+    accounts,
     ({ id }) => id,
   );
   return (
@@ -492,8 +491,7 @@ interface PosthogAlert extends Named {
 function PosthogSetup({ connection, onDone }: SetupProps) {
   const { t } = useI18n();
   const state = useProject(connection);
-  const [entered, setEntered] = useState<string | null>(null);
-  const projectId = entered ?? state.project?.id;
+  const { projectId } = state;
   const alerts = useServicePages(
     connection.id,
     "posthog_alerts_list",
@@ -533,15 +531,24 @@ function PosthogSetup({ connection, onDone }: SetupProps) {
       />
     </>
   );
-  if (cannotList(state)) {
-    return entered === null ? (
+  if (state.cannotList) {
+    return projectId === undefined ? (
       <>
         <ProjectPicker connection={connection} state={state} />
-        <ProjectForm onOpen={setEntered} />
+        <ProjectForm onOpen={state.selectProject} />
       </>
     ) : (
       <>
-        <p>{t("posthog.enteredProject", { id: entered })}</p>
+        <p>{t("posthog.enteredProject", { id: projectId })}</p>
+        <Button
+          variant={ButtonVariant.Secondary}
+          onClick={() => {
+            setAlertId(null);
+            state.selectProject(null);
+          }}
+        >
+          {t("posthog.otherProject")}
+        </Button>
         {content}
       </>
     );

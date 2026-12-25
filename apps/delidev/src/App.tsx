@@ -4,7 +4,7 @@ import { ToastRegion } from "delino-ui/toast";
 import { useI18n } from "./i18n.ts";
 import { call, failureOf, hasBackend } from "./ipc.ts";
 import { useCheckTexts } from "./notifications/model.ts";
-import { useConnections } from "./queries.ts";
+import { useConnections, useCredentialChanges } from "./queries.ts";
 import {
   hrefOf,
   Link,
@@ -66,6 +66,7 @@ function Shell({ route }: { route: string[] }) {
   const connections = useConnections();
   useCheckTexts(ready);
   useSyncedChanges();
+  useCredentialChanges(connections.data);
 
   // The settings do not need the vault.
   const content =
