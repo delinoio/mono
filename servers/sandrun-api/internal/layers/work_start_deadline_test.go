@@ -339,8 +339,7 @@ func TestStartTimeoutWriteRetry(t *testing.T) {
 				t.Fatal(err)
 			}
 			w.l.Engine.RunnerChanged(runnerID)
-			eventually(t, "runner failed with START_FAILED", func() bool {
-				r := w.runner(t, runnerID)
+			w.eventuallyRunner(t, "runner failed with START_FAILED", runnerID, func(r *sandrunv1.Runner) bool {
 				return r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_FAILED &&
 					r.GetEndReason() == sandrunv1.RunnerEndReason_RUNNER_END_REASON_START_FAILED
 			})
@@ -625,8 +624,8 @@ func TestRunnerTransitionWriteRetry(t *testing.T) {
 			if ev := timers.mustNext(t, "a status step after the successful write"); ev.kind != waitStatus {
 				t.Fatalf("after the successful write the driver continued with %v, want a status step before any timer", ev)
 			}
-			eventually(t, "runner to reach WARM", func() bool {
-				return w.runner(t, runnerID).GetState() == warm
+			w.eventuallyRunner(t, "runner to reach WARM", runnerID, func(r *sandrunv1.Runner) bool {
+				return r.GetState() == warm
 			})
 		})
 	}

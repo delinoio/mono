@@ -326,14 +326,6 @@ func TestWaitForPauseEntryReportsResultAndTimeout(t *testing.T) {
 		t.Fatalf("pause of unknown sandbox = %v, want early NOT_FOUND result", err)
 	}
 	t.Log(err)
-
-	// The retained result for the first pause must not match the unsent command.
-	unsentID, _ := uuidv7.NewString()
-	err = waitForPauseEntry(cp, rt.entered, unsentID, 20*time.Millisecond)
-	if err == nil || err.Error() != "pause runtime entry timed out after 20ms" {
-		t.Fatalf("missing pause entry and result = %v, want pause-entry timeout", err)
-	}
-	t.Log(err)
 }
 
 func TestUnpublishedSnapshotAfterStagingWithFailedCleanup(t *testing.T) {

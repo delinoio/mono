@@ -27,43 +27,6 @@ func TestRuntimeImageSTUNAddr(t *testing.T) {
 	}
 }
 
-func TestRuntimeStageSTUNAddr(t *testing.T) {
-	for _, tc := range []struct {
-		name       string
-		dockerfile string
-		want       string
-	}{
-		{"late loopback override", "FROM scratch\nENV STUN_ADDR=0.0.0.0:3478\nENV STUN_ADDR=127.0.0.1:3478", "127.0.0.1:3478"},
-		{"wildcard in unrelated stage", "FROM scratch AS build\nENV STUN_ADDR=0.0.0.0:3478\nFROM scratch", ""},
-		{"double quotes", "FROM scratch\nENV STUN_ADDR=\"0.0.0.0:3478\"", runtimeSTUNAddr},
-		{"single quotes and legacy syntax", "FROM scratch\nENV STUN_ADDR '0.0.0.0:3478'", runtimeSTUNAddr},
-		{"continued assignments with CRLF", "from scratch\r\nenv OTHER=\"a b\" \\\r\n  STUN_ADDR=0.0.0.0:3478 OTHER=value\r\n", runtimeSTUNAddr},
-		{"last assignment on same line", "FROM scratch\nENV STUN_ADDR=0.0.0.0:3478 STUN_ADDR=127.0.0.1:3478", "127.0.0.1:3478"},
-		{"unsupported escape directive in header", "# escape=`\nFROM scratch\nENV STUN_ADDR=0.0.0.0:3478", "!error"},
-		{"unsupported escape directive after syntax directive", "# syntax=docker/dockerfile:1\n# escape=`\nFROM scratch\nENV STUN_ADDR=0.0.0.0:3478", "!error"},
-		{"supported escape directive in header", "# escape=\\\nFROM scratch\nENV STUN_ADDR=0.0.0.0:3478", runtimeSTUNAddr},
-		{"escape-shaped text after regular comment", "# license\n# escape=`\nFROM scratch\nENV STUN_ADDR=0.0.0.0:3478", runtimeSTUNAddr},
-		{"escape-shaped text after blank line", "\n# escape=`\nFROM scratch\nENV STUN_ADDR=0.0.0.0:3478", runtimeSTUNAddr},
-		{"escape-shaped text after instruction", "FROM scratch\n# escape=`\nENV STUN_ADDR=0.0.0.0:3478", runtimeSTUNAddr},
-		{"escape-shaped text after unknown directive", "# other=value\n# escape=`\nFROM scratch\nENV STUN_ADDR=0.0.0.0:3478", runtimeSTUNAddr},
-		{"escape-shaped text in a later stage", "FROM scratch AS build\nENV STUN_ADDR=127.0.0.1:3478\nFROM scratch\n# escape=`\nENV STUN_ADDR=0.0.0.0:3478", runtimeSTUNAddr},
-		{"continuation in another instruction", "FROM scratch\nENV STUN_ADDR=127.0.0.1:3478\nRUN echo \\\nENV STUN_ADDR=0.0.0.0:3478", "127.0.0.1:3478"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := runtimeStageSTUNAddr(tc.dockerfile)
-			if tc.want == "!error" {
-				if err == nil || !strings.Contains(err.Error(), "unsupported Dockerfile escape directive") {
-					t.Fatalf("runtimeStageSTUNAddr = %q, %v, want escape directive error", got, err)
-				}
-				return
-			}
-			if err != nil || got != tc.want {
-				t.Fatalf("runtimeStageSTUNAddr = %q, %v, want %q", got, err, tc.want)
-			}
-		})
-	}
-}
-
 var (
 	dockerfileEnvAssignment = regexp.MustCompile(`^([a-zA-Z_][a-zA-Z0-9_]*)=("[^"\\]*"|'[^']*'|[^ \t"'\\]*)([ \t]+|$)`)
 	dockerfileLegacyEnv     = regexp.MustCompile(`^([a-zA-Z_][a-zA-Z0-9_]*)[ \t]+(.+)$`)

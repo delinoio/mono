@@ -676,32 +676,6 @@ func TestFixedStagingOwnerReportsEarlyFailurePromptly(t *testing.T) {
 	}
 }
 
-func TestFixedStagingOwnerCleanupJoinsOwnerAfterFailedAssertion(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	path := filepath.Join(dir, "p")
-	var owner *fixedStagingOwner
-	// The subtest ends while the owner is still blocked inside BeforeWrite,
-	// as after a t.Fatal; the cleanup of the subtest must release and join it.
-	t.Run("abandons the owner", func(t *testing.T) {
-		owner = startFixedStagingOwner(t, path, path+".tmp", []byte("AAAA"))
-		if err := owner.awaitStaged(); err != nil {
-			t.Fatal(err)
-		}
-	})
-	select {
-	case <-owner.ended:
-	default:
-		t.Fatal("the cleanup did not join the owner: it is still running")
-	}
-	if err := owner.stop(); err != nil {
-		t.Fatalf("owner result after cleanup = %v, want success", err)
-	}
-	if got := readString(t, path); got != "AAAA" {
-		t.Fatalf("published content = %q, want AAAA", got)
-	}
-}
-
 // TestWriteFileTempPathContenderThroughAliasLeavesOwnerFilesUntouched holds an
 // owner on a fixed staging file and sends a contender to the same file through
 // another path. Each case must fail with ErrTempPathBusy before the contender

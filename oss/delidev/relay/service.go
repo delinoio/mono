@@ -112,11 +112,10 @@ func (r *Relay) internal(ctx context.Context, err error) error {
 	return connect.NewError(connect.CodeInternal, errors.New("internal error"))
 }
 
-// service implements the RPCs. WatchEvents is not implemented yet.
-type service struct {
-	delidevv1connect.UnimplementedRelayServiceHandler
-	relay *Relay
-}
+// service implements the RPCs.
+type service struct{ relay *Relay }
+
+var _ delidevv1connect.RelayServiceHandler = (*service)(nil)
 
 func invalid(message string) error {
 	return connect.NewError(connect.CodeInvalidArgument, errors.New(message))
@@ -199,7 +198,7 @@ func (s *service) DeleteDevice(ctx context.Context, _ *connect.Request[delidevv1
 	if err := s.relay.store.DeleteDevice(ctx, id); err != nil {
 		return nil, s.storeError(ctx, err)
 	}
-	s.relay.logDeviceDeleted(ctx, id, deletedByDevice)
+	s.relay.deviceDeleted(ctx, id, deletedByDevice)
 	return connect.NewResponse(&delidevv1.DeleteDeviceResponse{}), nil
 }
 
@@ -218,7 +217,7 @@ func supports(service delidevv1.Service, source delidevv1.EventSource) bool {
 	case delidevv1.EventSource_EVENT_SOURCE_WEBHOOK:
 		return serviceIDs[service] != "" && service != delidevv1.Service_SERVICE_SEARCH_CONSOLE
 	case delidevv1.EventSource_EVENT_SOURCE_CHECK_REQUEST:
-		return service == delidevv1.Service_SERVICE_SEARCH_CONSOLE || service == delidevv1.Service_SERVICE_SUPABASE
+		return store.CheckInterval(service) > 0
 	default:
 		return false
 	}

@@ -80,7 +80,9 @@ func (w *workWorld) createProfile(t *testing.T, p *sandrunv1.RunnerProfile) stri
 }
 
 // runner reads a runner once for an assertion. A condition that polls a runner
-// uses runnerCtx so that the wait deadline bounds the RPC.
+// uses runnerCtx, eventuallyRunner or staysRunner so that the wait deadline
+// bounds the RPC: eventually and stays cannot cancel a read that stalls inside
+// their predicate.
 func (w *workWorld) runner(t *testing.T, id string) *sandrunv1.Runner {
 	t.Helper()
 	runner, err := w.runnerCtx(context.Background(), id)
@@ -94,6 +96,59 @@ func (w *workWorld) runner(t *testing.T, id string) *sandrunv1.Runner {
 // error when the observation window ends.
 func (w *workWorld) runnerCtx(ctx context.Context, id string) (*sandrunv1.Runner, error) {
 	return getRunner(ctx, w.env.User(w.org.Owner).Work, w.org.ID, id)
+}
+
+// eventuallyRunner waits until cond holds for the runner and returns the runner
+// of the last observation. Every read runs under the deadline of the wait, so a
+// stalled GetRunner fails the test at that deadline with a timeout that names
+// what.
+func (w *workWorld) eventuallyRunner(t *testing.T, what, id string, cond func(*sandrunv1.Runner) bool) *sandrunv1.Runner {
+	t.Helper()
+	runner, err := waitRunnerCond(observeBudget, w.env.User(w.org.Owner).Work, w.org.ID, id, what, cond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return runner
+}
+
+// staysRunner checks that cond keeps holding for the runner for a while
+// (several dispatcher passes). Every read runs under the window plus a grace
+// period, so a stalled GetRunner fails the test instead of hanging it.
+func (w *workWorld) staysRunner(t *testing.T, what, id string, cond func(*sandrunv1.Runner) bool) {
+	t.Helper()
+	if err := holdRunnerCond(700*time.Millisecond, 5*time.Second, w.env.User(w.org.Owner).Work, w.org.ID, id, what, cond); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// runnerObservation reads the runner id through work under the observation
+// context and reports whether cond holds. It stores the runner of each read in
+// last, which the caller reads after the wait ends.
+func runnerObservation(work sandrunv1connect.WorkServiceClient, orgID, id string, last **sandrunv1.Runner, cond func(*sandrunv1.Runner) bool) observeCondition {
+	return func(ctx context.Context) (bool, error) {
+		runner, err := getRunner(ctx, work, orgID, id)
+		if err != nil {
+			return false, err
+		}
+		*last = runner
+		return cond(runner), nil
+	}
+}
+
+// waitRunnerCond polls the runner id until cond holds or budget ends, and
+// returns the runner of the last read. A GetRunner call that stalls ends with the
+// deadline of the wait, not at the end of the test binary.
+func waitRunnerCond(budget time.Duration, work sandrunv1connect.WorkServiceClient, orgID, id, what string, cond func(*sandrunv1.Runner) bool) (*sandrunv1.Runner, error) {
+	var last *sandrunv1.Runner
+	err := waitObserved(budget, what, runnerObservation(work, orgID, id, &last, cond))
+	return last, err
+}
+
+// holdRunnerCond checks that cond keeps holding for the runner id for duration.
+// A GetRunner call that stalls ends with duration plus grace.
+func holdRunnerCond(duration, grace time.Duration, work sandrunv1connect.WorkServiceClient, orgID, id, what string, cond func(*sandrunv1.Runner) bool) error {
+	var last *sandrunv1.Runner
+	return holdObserved(duration, grace, what, runnerObservation(work, orgID, id, &last, cond))
 }
 
 // getRunner reads one runner through work under ctx.

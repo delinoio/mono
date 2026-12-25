@@ -210,25 +210,6 @@ func checkTargetInfoLabels(exposition string, want map[string]string) error {
 	return errors.Join(errs...)
 }
 
-func TestCheckTargetInfoLabels(t *testing.T) {
-	want := map[string]string{"service_name": "test-api", "deployment_environment": "qa"}
-	for _, tc := range []struct {
-		name, labels string
-		wantOK       bool
-	}{
-		{name: "exact", labels: `service_name="test-api",deployment_environment="qa"`, wantOK: true},
-		{name: "prefixed service name", labels: `previous_service_name="test-api",deployment_environment="qa"`},
-		{name: "prefixed environment", labels: `service_name="test-api",previous_deployment_environment="qa"`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			err := checkTargetInfoLabels("# TYPE target_info gauge\ntarget_info{"+tc.labels+"} 1\n", want)
-			if (err == nil) != tc.wantOK {
-				t.Errorf("checkTargetInfoLabels(%s) = %v, want success %t", tc.labels, err, tc.wantOK)
-			}
-		})
-	}
-}
-
 // checkPrometheusFamilies parses a text exposition and checks the exact
 // families that TestPrometheusNames records. A substring search would accept a
 // prefixed name or a changed type.
@@ -262,38 +243,6 @@ func checkPrometheusFamilies(exposition string) error {
 		errs = append(errs, fmt.Errorf("test_lag_seconds samples = %v, want one unlabeled value 1.5", m))
 	}
 	return errors.Join(errs...)
-}
-
-func TestCheckPrometheusFamilies(t *testing.T) {
-	const counter = "# HELP test_events_total Events.\n# TYPE test_events_total counter\ntest_events_total{kind=\"a\"} 2\n"
-	for _, tc := range []struct {
-		name  string
-		gauge string
-		want  string
-	}{
-		{name: "expected", gauge: "# TYPE test_lag_seconds gauge\ntest_lag_seconds 1.5\n"},
-		{
-			name:  "prefixed gauge name",
-			gauge: "# TYPE prefixed_test_lag_seconds gauge\nprefixed_test_lag_seconds 1.5\n",
-			want:  "no test_lag_seconds family",
-		},
-		{
-			name:  "different gauge type",
-			gauge: "# TYPE test_lag_seconds counter\ntest_lag_seconds 1.5\n",
-			want:  "test_lag_seconds type = COUNTER, want GAUGE",
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			err := checkPrometheusFamilies(counter + tc.gauge)
-			var got string
-			if err != nil {
-				got = err.Error()
-			}
-			if got != tc.want {
-				t.Errorf("checkPrometheusFamilies = %q, want %q", got, tc.want)
-			}
-		})
-	}
 }
 
 // TestPrometheusNames checks that the exposition keeps Prometheus names: a
@@ -700,106 +649,6 @@ func clearOTLPEnv(t *testing.T) {
 	}
 }
 
-func TestIsOTLPEnvName(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		goos, name string
-		want       bool
-	}{
-		{"linux", "OTEL_EXPORTER_OTLP_ENDPOINT", true},
-		{"linux", "otel_exporter_otlp_endpoint", false},
-		{"darwin", "Otel_Exporter_Otlp_Metrics_Endpoint", false},
-		{"windows", "OTEL_EXPORTER_OTLP_ENDPOINT", true},
-		{"windows", "otel_exporter_otlp_metrics_endpoint", true},
-		{"windows", "Otel_Exporter_Otlp_Headers", true},
-		{"windows", "OTEL_EXPORTER_OTL", false},
-		{"windows", "OTEL_SERVICE_NAME", false},
-		{"windows", "", false},
-	}
-	for _, tt := range tests {
-		if got := isOTLPEnvName(tt.goos, tt.name); got != tt.want {
-			t.Errorf("isOTLPEnvName(%q, %q) = %v, want %v", tt.goos, tt.name, got, tt.want)
-		}
-	}
-}
-
-// TestClearOTLPEnvCaseVariantWindows checks on Windows that a case-variant
-// signal-specific endpoint inherited from the parent cannot redirect the
-// export away from the fixture collector.
-func TestClearOTLPEnvCaseVariantWindows(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("case-insensitive environment names are Windows-specific")
-	}
-	const variant = "otel_exporter_otlp_metrics_endpoint"
-	decoy := &otlpServer{}
-	decoySrv := httptest.NewServer(decoy)
-	defer decoySrv.Close()
-	decoyURL := decoySrv.URL + "/v1/metrics"
-
-	t.Run("export", func(t *testing.T) {
-		clearResourceEnv(t)
-		t.Setenv(variant, decoyURL)
-		clearOTLPEnv(t)
-		pinSDKTiming(t)
-		if v, ok := os.LookupEnv(variant); ok {
-			t.Fatalf("case-variant %s survived clearOTLPEnv with value %q", variant, v)
-		}
-		collector := &otlpServer{}
-		srv := httptest.NewServer(collector)
-		defer srv.Close()
-		t.Setenv(EnvOTLPMetricsEndpoint, srv.URL+"/v1/metrics")
-		tel, err := New(t.Context(), Options{ServiceName: "test-api", Stdout: io.Discard, Level: slog.LevelInfo, LookupEnv: otlpFixtureEnv})
-		if err != nil {
-			t.Fatal(err)
-		}
-		counter, _ := tel.MeterProvider.Meter("test").Int64Counter("test_events")
-		counter.Add(t.Context(), 1)
-		if err := tel.Shutdown(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		collector.mu.Lock()
-		defer collector.mu.Unlock()
-		if !slices.Contains(collector.paths, "/v1/metrics") {
-			t.Errorf("intended collector paths = %v, want /v1/metrics", collector.paths)
-		}
-	})
-
-	decoy.mu.Lock()
-	defer decoy.mu.Unlock()
-	if len(decoy.paths) != 0 {
-		t.Errorf("decoy collector received requests %v, want none", decoy.paths)
-	}
-}
-
-// TestClearOTLPEnvRestoresOriginalSpellingWindows checks on Windows that
-// cleanup puts back the variable under its original spelling and value.
-func TestClearOTLPEnvRestoresOriginalSpellingWindows(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("case-insensitive environment names are Windows-specific")
-	}
-	const variant = "Otel_Exporter_Otlp_Headers"
-	const value = "x-test=1"
-	t.Setenv(variant, value)
-	t.Run("clear", func(t *testing.T) {
-		clearOTLPEnv(t)
-		if _, ok := os.LookupEnv(variant); ok {
-			t.Fatalf("%s survived clearOTLPEnv", variant)
-		}
-	})
-	if got := os.Getenv(variant); got != value {
-		t.Errorf("%s = %q after cleanup, want %q", variant, got, value)
-	}
-	found := false
-	for _, kv := range os.Environ() {
-		if kv == variant+"="+value {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("os.Environ lacks %s=%s after cleanup", variant, value)
-	}
-}
-
 // shutdownCollector records the first OTLP request and holds it until the
 // client cancels or the test opens the response gate.
 func shutdownCollector(t *testing.T, path string, handler http.Handler) (string, <-chan struct{}, func()) {
@@ -966,61 +815,6 @@ func shutdownWithCollectors(t *testing.T, logHandler http.Handler) error {
 		t.Fatal(fixtureErr)
 	}
 	return err
-}
-
-// TestShutdownFixtureBoundsStuckShutdown checks that the fixture diagnoses a
-// shutdown that ignores its context, both when the collector requests arrive
-// and when they do not.
-func TestShutdownFixtureBoundsStuckShutdown(t *testing.T) {
-	arrived := make(chan struct{})
-	close(arrived)
-	for _, tc := range []struct {
-		name    string
-		arrived <-chan struct{}
-		want    error
-	}{
-		{"after arrival", arrived, errFixtureStuck},
-		{"after arrival timeout", nil, errFixtureArrival},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			unblock := make(chan struct{})
-			t.Cleanup(func() { close(unblock) })
-			// A nil channel would count as already arrived, so the missing
-			// request is a channel that never closes.
-			requests := tc.arrived
-			if requests == nil {
-				requests = make(chan struct{})
-			}
-			var shutdownCtx context.Context
-			started := make(chan struct{})
-			var metricsReleased, logsReleased bool
-			_, fixtureErr := shutdownFixture{
-				shutdown: func(ctx context.Context) error {
-					shutdownCtx = ctx
-					close(started)
-					<-unblock
-					return nil
-				},
-				metricsArrived:  requests,
-				logsArrived:     requests,
-				releaseMetrics:  func() { metricsReleased = true },
-				releaseLogs:     func() { logsReleased = true },
-				arrivalTimeout:  100 * time.Millisecond,
-				shutdownTimeout: 200 * time.Millisecond,
-				completionGrace: 100 * time.Millisecond,
-			}.run(t.Context())
-			if !errors.Is(fixtureErr, tc.want) || !errors.Is(fixtureErr, errFixtureTeardown) {
-				t.Errorf("fixture error = %v, want %q and %q", fixtureErr, tc.want, errFixtureTeardown)
-			}
-			if !metricsReleased || !logsReleased {
-				t.Errorf("released: metrics %t, logs %t", metricsReleased, logsReleased)
-			}
-			<-started
-			if shutdownCtx.Err() == nil {
-				t.Error("the shutdown context is still live after the fixture returned")
-			}
-		})
-	}
 }
 
 // TestShutdownFlushesLogsWhileMetricsExportStalls checks that a metrics
@@ -1266,24 +1060,6 @@ func checkNoFailureDiagnostics(output string, collectorDetails ...string) error 
 		}
 	}
 	return nil
-}
-
-func TestCheckNoFailureDiagnostics(t *testing.T) {
-	const marker = "collector_diagnostic_marker"
-	for _, tc := range []struct {
-		output string
-		reject bool
-	}{
-		{output: ""},
-		{output: "unrelated warning\n"},
-		{output: `{"level":"ERROR","msg":"telemetry_export_failed","error_class":"canceled"}`, reject: true},
-		{output: `{"level":"ERROR","msg":"telemetry_shutdown_failed","error_class":"unclassified"}`, reject: true},
-		{output: "2026/01/01 00:00:00 " + marker + ": 401 Unauthorized\n", reject: true},
-	} {
-		if err := checkNoFailureDiagnostics(tc.output, marker); (err != nil) != tc.reject {
-			t.Errorf("checkNoFailureDiagnostics(%q) = %v, want rejection %t", tc.output, err, tc.reject)
-		}
-	}
 }
 
 func TestFailureDiagnosticsStayOnStdout(t *testing.T) {

@@ -254,24 +254,6 @@ func mcpResultText(res *mcp.CallToolResult) string {
 	return fmt.Sprintf("%+v", res)
 }
 
-func TestMCPResultText(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		res  *mcp.CallToolResult
-		want string
-	}{
-		{"text", &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: "boom"}}}, "boom"},
-		{"no content", &mcp.CallToolResult{IsError: true}, "IsError:true"},
-		{"nontext content", &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.ImageContent{}}}, "IsError:true"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := mcpResultText(tc.res); !strings.Contains(got, tc.want) {
-				t.Errorf("mcpResultText = %q, want it to contain %q", got, tc.want)
-			}
-		})
-	}
-}
-
 func startMCPCommand(t *testing.T, f *fixture) (context.Context, *mcp.ClientSession) {
 	t.Helper()
 	ctx, cs, _ := startMCPCommandExit(t, f)

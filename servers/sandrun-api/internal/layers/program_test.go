@@ -341,8 +341,8 @@ func testRunnerProgramExit(t *testing.T, tc runnerProgramCase) {
 	case <-time.After(15 * time.Second):
 		t.Fatal("the program did not start")
 	}
-	eventually(t, "WAITING_FOR_WORK", func() bool {
-		return w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
+	w.eventuallyRunner(t, "WAITING_FOR_WORK", runnerID, func(r *sandrunv1.Runner) bool {
+		return r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
 	})
 	if err := l.Engine.MarkBusy(ctx, w.org.ID, runnerID, ""); err != nil {
 		t.Fatal(err)
@@ -381,8 +381,8 @@ func testRunnerProgramExit(t *testing.T, tc runnerProgramCase) {
 	case attachIntermediaryNotFound:
 		eventually(t, "the retried attach", func() bool { return fake.Calls("AttachExec") >= 2 })
 	case attachNotFound:
-		stays(t, "busy runner with one attach after not_found", func() bool {
-			return fake.Calls("AttachExec") == 1 && w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_BUSY
+		w.staysRunner(t, "busy runner with one attach after not_found", runnerID, func(r *sandrunv1.Runner) bool {
+			return fake.Calls("AttachExec") == 1 && r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_BUSY
 		})
 		if err := targets.check(); err != nil {
 			t.Fatal(err)
@@ -442,13 +442,14 @@ func testRunnerProgramExit(t *testing.T, tc runnerProgramCase) {
 			ResultKind: ownsand.ExecResultExited.String(), RunnerState: "DELETING", ExitCode: &tc.exitCode,
 		}
 		eventuallyProgramExitSettled(t, env.Logs.String, wantExit)
-		stays(t, "the user's deletion", func() bool {
-			r := w.runner(t, runnerID)
+		w.staysRunner(t, "the user's deletion", runnerID, func(r *sandrunv1.Runner) bool {
 			return r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETING && r.GetEndReason() == tc.runnerReason
 		})
 		fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.DeleteError = nil })
 	}
-	eventually(t, "runner deleted", func() bool { return w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED })
+	w.eventuallyRunner(t, "runner deleted", runnerID, func(r *sandrunv1.Runner) bool {
+		return r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
+	})
 	r := w.runner(t, runnerID)
 	got, err = l.Engine.GetRequest(ctx, env.DB.Pool, w.org.ID, req.ID)
 	if err != nil || r.GetEndReason() != tc.runnerReason || got.State != tc.requestEnd.State || got.EndReason != tc.requestEnd.Reason || fake.Active(w.osOrg) != 0 {

@@ -1,0 +1,10 @@
+{
+  "id": "019f3c9c-c758-766d-acb2-94eb089b3f69",
+  "type": "v1.organization.secrets.leaked",
+  "timestamp": "2026-07-07T12:45:35.449Z",
+  "payload": {
+    "organization_slug": "my-org",
+    "project_ref": null,
+    "actor": null
+  }
+}

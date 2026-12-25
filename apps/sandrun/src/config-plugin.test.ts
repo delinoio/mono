@@ -32,7 +32,62 @@ async function readMockDefine(mode: RsbuildMode, value: string | undefined) {
   ];
 }
 
+async function readDefines(
+  env: ConsoleBuildEnv,
+  define?: Record<string, string>,
+) {
+  const rsbuild = await createRsbuild({
+    rsbuildConfig: {
+      mode: "development",
+      plugins: [pluginConsoleConfig(env)],
+      source: { define },
+    },
+  });
+  await rsbuild.initConfigs({});
+  return rsbuild.getNormalizedConfig().environments.web.source.define;
+}
+
 describe("console configuration plugin", () => {
+  test("inlines the explicit public settings when Rsbuild defines none", async () => {
+    const define = await readDefines({
+      PUBLIC_API_ORIGIN: " https://api.example.test ",
+      PUBLIC_LOGTO_ENDPOINT: "https://login.example.test",
+      PUBLIC_LOGTO_APP_ID: "app-id",
+      PUBLIC_LOGTO_SCOPES: "scope:a scope:b",
+      PUBLIC_SANDRUN_MOCK_API: "false",
+    });
+    expect(define).toMatchObject({
+      "import.meta.env.PUBLIC_API_ORIGIN": '" https://api.example.test "',
+      "import.meta.env.PUBLIC_LOGTO_ENDPOINT": '"https://login.example.test"',
+      "import.meta.env.PUBLIC_LOGTO_APP_ID": '"app-id"',
+      "import.meta.env.PUBLIC_LOGTO_SCOPES": '"scope:a scope:b"',
+      "import.meta.env.PUBLIC_SANDRUN_MOCK_API": '"false"',
+    });
+  });
+
+  test("leaves unset public settings undefined and keeps the mock flag", async () => {
+    const define = await readDefines({});
+    for (const name of [
+      "PUBLIC_API_ORIGIN",
+      "PUBLIC_LOGTO_ENDPOINT",
+      "PUBLIC_LOGTO_APP_ID",
+      "PUBLIC_LOGTO_SCOPES",
+    ]) {
+      expect(define[`import.meta.env.${name}`]).toBeUndefined();
+    }
+    expect(define["import.meta.env.PUBLIC_SANDRUN_MOCK_API"]).toBe('""');
+  });
+
+  test("keeps the definitions that Rsbuild already made", async () => {
+    const define = await readDefines(
+      { PUBLIC_API_ORIGIN: "https://process.example.test" },
+      { "import.meta.env.PUBLIC_API_ORIGIN": '"https://file.example.test"' },
+    );
+    expect(define["import.meta.env.PUBLIC_API_ORIGIN"]).toBe(
+      '"https://file.example.test"',
+    );
+  });
+
   test("skips the mock definition in a production-mode preview", async () => {
     const rsbuild = await initConsoleConfig(
       "production",

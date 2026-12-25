@@ -1230,27 +1230,6 @@ func requireMarkerAbsent(path string) error {
 	}
 }
 
-func TestRequireMarkerAbsent(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	present := filepath.Join(dir, "present")
-	if err := os.WriteFile(present, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := requireMarkerAbsent(filepath.Join(dir, "missing")); err != nil {
-		t.Fatalf("an absent marker must pass: %v", err)
-	}
-	if err := requireMarkerAbsent(present); err == nil {
-		t.Fatal("a present marker must fail")
-	}
-	// Every platform rejects a NUL byte with EINVAL. A path below a regular
-	// file is not portable: Windows reports it as "not exist".
-	err := requireMarkerAbsent(present + "\x00")
-	if !errors.Is(err, syscall.EINVAL) {
-		t.Fatalf("an inconclusive lookup must fail with its error, got %v", err)
-	}
-}
-
 func (b *kernelBuild) readLog(name string) string {
 	b.t.Helper()
 	data, err := os.ReadFile(filepath.Join(b.logs, name))

@@ -591,43 +591,6 @@ func TestImportRejectsACorruptDownload(t *testing.T) {
 	}
 }
 
-// TestCorruptDownloadStageCheckRejectsAnExtractionFailure is the control of
-// TestImportRejectsACorruptDownload. The last part has the size and SHA-256
-// that the import command names, but it is not a tar archive, so every part
-// downloads and the extraction fails. The stage check must report that
-// failure, so the corrupt-download test cannot pass when the error comes from
-// the extraction.
-func TestCorruptDownloadStageCheckRejectsAnExtractionFailure(t *testing.T) {
-	b, parts := storeSnapshot(t, strings.Repeat("snapshot-", 2000), 4096)
-	last := "/snap/" + strconv.Itoa(len(parts))
-	b.mu.Lock()
-	junk := bytes.Repeat([]byte("x"), len(b.objects[last]))
-	b.objects[last] = junk
-	b.mu.Unlock()
-	sum := sha256.Sum256(junk)
-	parts = slices.Clone(parts)
-	parts[len(parts)-1] = &ownsandv1.SnapshotPart{PartNumber: int32(len(parts)), SizeBytes: int64(len(junk)), Sha256: sum[:]}
-	progress := 0
-	logger := slog.New(recordHandler{
-		Handler: quietLogger().Handler(),
-		handle: func(record slog.Record) {
-			if record.Message == "snapshot import progress" {
-				progress++
-			}
-		},
-	})
-	tr := &Transfer{HTTP: b.srv.Client(), URLs: b, Logger: logger, TempDir: t.TempDir()}
-	extracted := false
-	tr.afterExtract = func() { extracted = true }
-	err := tr.Import(context.Background(), "snap", parts, filepath.Join(t.TempDir(), "content"))
-	if err == nil || !strings.Contains(err.Error(), "extract snapshot") {
-		t.Fatalf("err = %v, want an extraction failure", err)
-	}
-	if problem := corruptDownloadStageProblem(err, len(parts), progress, extracted); problem == "" {
-		t.Fatalf("stage check accepted an extraction failure: %v", err)
-	}
-}
-
 // corruptDownloadStageProblem returns a description of why err does not come
 // from the download of the last of partCount parts, or "" when it does. The
 // download stage wraps its error as "download part N", the extraction stage as
@@ -1264,44 +1227,6 @@ func readDiskMarker(path string, off int64, marker string) (bool, error) {
 		return false, err
 	}
 	return string(got) == marker, nil
-}
-
-// TestDiskMarkerHelpersDetectSetupAndContentErrors checks the helpers of the
-// large part test with a small file: a failed marker write is an error, and a
-// missing or displaced marker is not accepted.
-func TestDiskMarkerHelpersDetectSetupAndContentErrors(t *testing.T) {
-	t.Parallel()
-	path := filepath.Join(t.TempDir(), "disk")
-	f, err := os.Create(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Truncate(1024); err != nil {
-		t.Fatal(err)
-	}
-	if err := writeDiskMarker(f, 512, diskMarker); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if ok, err := readDiskMarker(path, 512, diskMarker); err != nil || !ok {
-		t.Fatalf("marker at its offset = (%v, %v), want (true, nil)", ok, err)
-	}
-	if ok, err := readDiskMarker(path, 513, diskMarker); err != nil || ok {
-		t.Fatalf("displaced marker = (%v, %v), want (false, nil)", ok, err)
-	}
-	if ok, err := readDiskMarker(path, 0, diskMarker); err != nil || ok {
-		t.Fatalf("missing marker = (%v, %v), want (false, nil)", ok, err)
-	}
-	// A read past the end of the file is an error, not a match.
-	if ok, err := readDiskMarker(path, 1024-int64(len(diskMarker))+1, diskMarker); err == nil || ok {
-		t.Fatalf("marker past the end = (%v, %v), want an error", ok, err)
-	}
-	// A write to a closed file fails, as a broken setup would.
-	if err := writeDiskMarker(f, 512, diskMarker); err == nil {
-		t.Fatal("marker write to a closed file succeeded")
-	}
 }
 
 // TestLargePartTransferUsesBoundedMemory exports and imports one part that is

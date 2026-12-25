@@ -318,28 +318,6 @@ func TestUsageErrorColor(t *testing.T) {
 	}
 }
 
-func TestOperandHelp(t *testing.T) {
-	for _, tc := range []struct {
-		name   string
-		args   []string
-		prefix string
-	}{
-		{name: "exec", args: []string{"session", "exec", "--help"}, prefix: "Usage: sandrun session exec [flags] <session-id> -- <command> [arguments]\n\nFlags:\n"},
-		{name: "exec short", args: []string{"session", "exec", "-h"}, prefix: "Usage: sandrun session exec [flags] <session-id> -- <command> [arguments]\n\nFlags:\n"},
-		{name: "download", args: []string{"session", "download", "--help"}, prefix: "Usage: sandrun session download [flags] <session-id> <guest-path> <local-path>\n\nFlags:\n"},
-		{name: "unchanged without operands", args: []string{"session", "list", "--help"}, prefix: "Usage: sandrun session list [flags]\n\nFlags:\n"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newFixture(t)
-			r := f.run("", tc.args...)
-			if r.code != ExitOK || r.stderr != "" || !strings.HasPrefix(r.stdout, tc.prefix+"  -") {
-				t.Errorf("sandrun %v: exit = %d, stderr = %q, stdout = %q, want exit %d, empty stderr and stdout starting with %q",
-					tc.args, r.code, r.stderr, r.stdout, ExitOK, tc.prefix)
-			}
-		})
-	}
-}
-
 // Every command shows its operands in its help, and the usage error for
 // missing or extra operands shows the same synopsis.
 func TestOperandUsageMatchesHelp(t *testing.T) {

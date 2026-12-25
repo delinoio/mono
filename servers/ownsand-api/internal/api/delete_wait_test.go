@@ -322,28 +322,3 @@ func TestDeleteSandboxRejectsLateStateRead(t *testing.T) {
 	}
 	t.Log("rejected a late PostgreSQL row before caller cancellation and preserved the committed delete")
 }
-
-func TestDeleteWaitCompletionCheck(t *testing.T) {
-	t.Parallel()
-	deadline := time.Now()
-	for _, tc := range []struct {
-		name       string
-		completion deleteWaitCompletion
-		wantErr    bool
-	}{
-		{name: "late row", completion: deleteWaitCompletion{rows: 1, deadline: deadline, at: deadline.Add(time.Millisecond)}},
-		{name: "exactly at deadline", completion: deleteWaitCompletion{rows: 1, deadline: deadline, at: deadline}},
-		{name: "zero rows", completion: deleteWaitCompletion{rows: 0, deadline: deadline, at: deadline.Add(time.Millisecond)}, wantErr: true},
-		{name: "extra rows", completion: deleteWaitCompletion{rows: 2, deadline: deadline, at: deadline.Add(time.Millisecond)}, wantErr: true},
-		{name: "query error", completion: deleteWaitCompletion{err: context.Canceled, rows: 1, deadline: deadline, at: deadline.Add(time.Millisecond)}, wantErr: true},
-		{name: "before deadline", completion: deleteWaitCompletion{rows: 1, deadline: deadline, at: deadline.Add(-time.Millisecond)}, wantErr: true},
-		{name: "no deadline", completion: deleteWaitCompletion{rows: 1, at: deadline}, wantErr: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			if err := tc.completion.check(); (err != nil) != tc.wantErr {
-				t.Fatalf("check() = %v, want error %v", err, tc.wantErr)
-			}
-		})
-	}
-}

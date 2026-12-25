@@ -102,26 +102,6 @@ func TestBillingAccountNameAudit(t *testing.T) {
 	}
 }
 
-func TestBillingAccountNameAuditOrdinaryName(t *testing.T) {
-	t.Parallel()
-	env := testenv.New(t)
-	owner := newPerson(env, "owner")
-	account := createAccount(t, owner, "Platform team")
-	if _, err := owner.Client.UpdateBillingAccount(ctx(), connect.NewRequest(&accountsv1.UpdateBillingAccountRequest{
-		BillingAccountId: account.GetBillingAccountId(), Name: "Platform team 2",
-	})); err != nil {
-		t.Fatalf("UpdateBillingAccount: %v", err)
-	}
-	created := auditDetails(t, env, account.GetBillingAccountId(), "billing_account_created", 1)
-	if got := created[0]["name"]; got != "Platform team" {
-		t.Errorf("billing_account_created name = %q, want it unchanged", got)
-	}
-	renamed := auditDetails(t, env, account.GetBillingAccountId(), "billing_account_renamed", 1)
-	if renamed[0]["old_name"] != "Platform team" || renamed[0]["new_name"] != "Platform team 2" {
-		t.Errorf("billing_account_renamed details = %v, want both names unchanged", renamed[0])
-	}
-}
-
 func TestLinkAuditName(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)

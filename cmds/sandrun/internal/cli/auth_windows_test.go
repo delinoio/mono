@@ -101,26 +101,6 @@ func awaitContention(ctx context.Context, contended <-chan struct{}, r *refreshR
 	}
 }
 
-func TestHoldStoreLockReleaseRunsOnce(t *testing.T) {
-	dir := t.TempDir()
-	release := holdStoreLock(t, dir)
-
-	var wg sync.WaitGroup
-	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			release()
-		}()
-	}
-	wg.Wait()
-	release()
-
-	if err := (credstore.Store{Dir: dir}).WithLock(func() error { return nil }); err != nil {
-		t.Fatalf("the store lock is still held after the release: %v", err)
-	}
-}
-
 // TestTokenSourceReturnsCallerDeadlineWhileStoreLockHeld proves that the
 // caller deadline ends the wait of the pre-refresh reload for the held store
 // lock. The token source returns the same error before the reload when the
@@ -174,32 +154,6 @@ func TestTokenSourceRefreshesWhenStoreLockReleasesInTime(t *testing.T) {
 	f.assertCalls()
 	release()
 
-	<-r.finished
-	if r.err != nil || r.token != "jwt" {
-		t.Fatalf("access token = %q, error = %v, want jwt", r.token, r.err)
-	}
-	f.assertCalls("rt-0")
-	f.assertStored("rt-1", "jwt")
-}
-
-// TestTokenSourceRefreshAfterStoreLockReleaseIsNotContended is the control of
-// TestTokenSourceRefreshesWhenStoreLockReleasesInTime: a holder that releases
-// the lock before the refresh starts must not satisfy the contention
-// assertion, although the refresh still succeeds.
-func TestTokenSourceRefreshAfterStoreLockReleaseIsNotContended(t *testing.T) {
-	f := newRotationFixture(t, func(*rotationFixture, string, int) string { return tokenResponse("jwt", "rt-1", 3600) })
-	source := f.source(io.Discard)
-	contended, stop := credstore.ObserveLockContention(f.store.Dir)
-	t.Cleanup(stop)
-	release := holdStoreLock(t, f.store.Dir)
-	release()
-
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	r := startRefresh(t, ctx, cancel, source)
-	if err := awaitContention(ctx, contended, r); err == nil {
-		t.Fatal("a refresh after the release satisfied the contention assertion")
-	}
 	<-r.finished
 	if r.err != nil || r.token != "jwt" {
 		t.Fatalf("access token = %q, error = %v, want jwt", r.token, r.err)

@@ -233,9 +233,6 @@ type fakeCP struct {
 
 	expiresIn   time.Duration
 	clockOffset time.Duration // added to expire_time: a server clock that differs from the caller's
-	// now is the clock of the fake control plane; nil means time.Now. A test
-	// sets it, before the first request, to advance time in a controlled way.
-	now         func() time.Time
 	grants      map[string]*fakeGrant
 	byAuthID    map[string]string
 	authReqs    []*ownsandv1.AuthorizeRelayRequest
@@ -893,9 +890,6 @@ func (f *fakeDataPath) AuthorizeRelay(ctx context.Context, req *connect.Request[
 		cp.byAuthID[req.Msg.GetAuthorizationId()] = id
 	}
 	now := time.Now()
-	if cp.now != nil {
-		now = cp.now()
-	}
 	g := cp.grants[id]
 	if g.expiry.IsZero() {
 		g.expiry = now.Add(cp.expiresIn + cp.clockOffset)

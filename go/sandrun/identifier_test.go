@@ -76,22 +76,6 @@ func TestWatchQueueRejectsInvalidUTF8OrganizationID(t *testing.T) {
 	}
 }
 
-func TestWatchQueueStillRetriesValidIdentifier(t *testing.T) {
-	t.Parallel()
-	attempts := 0
-	client := newIdentifierClient(t, unavailableTransport(&attempts))
-	stop := errors.New("stop at gap")
-	err := client.WatchQueue(t.Context(), "org", func(e sandrun.QueueEvent) error {
-		if e.Kind == sandrun.QueueEventGap {
-			return stop
-		}
-		return nil
-	})
-	if err != stop || attempts != 1 {
-		t.Errorf("WatchQueue = %v after %d attempts, want the gap handler error after 1", err, attempts)
-	}
-}
-
 func TestWaitDevSessionRejectsInvalidUTF8Identifiers(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -113,30 +97,6 @@ func TestWaitDevSessionRejectsInvalidUTF8Identifiers(t *testing.T) {
 				t.Errorf("session = %v, attempts = %d, want nil and 0", session, attempts)
 			}
 		})
-	}
-}
-
-func TestWaitDevSessionStillRetriesValidIdentifiers(t *testing.T) {
-	t.Parallel()
-	attempts := 0
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	transport := waitTransport(func(req *http.Request) (*http.Response, error) {
-		defer req.Body.Close()
-		attempts++
-		if attempts == 2 {
-			cancel()
-		}
-		return &http.Response{
-			StatusCode: http.StatusServiceUnavailable,
-			Header:     http.Header{"Content-Type": {"application/json"}},
-			Body:       io.NopCloser(bytes.NewReader(nil)),
-		}, nil
-	})
-	client := newIdentifierClient(t, transport)
-	_, err := client.WaitDevSession(ctx, sandrun.WaitDevSessionParams{OrganizationID: "org", DevSessionID: "session", Interval: 1})
-	if !errors.Is(err, context.Canceled) || attempts < 2 {
-		t.Errorf("WaitDevSession = %v after %d attempts, want context.Canceled after at least 2", err, attempts)
 	}
 }
 

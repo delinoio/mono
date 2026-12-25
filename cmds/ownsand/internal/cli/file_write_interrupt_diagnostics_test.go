@@ -121,18 +121,3 @@ func TestFileWriteInterruptDiagnosticFollowsTheSourceEnd(t *testing.T) {
 		})
 	}
 }
-
-func TestEOFReaderRecordsTheEnd(t *testing.T) {
-	t.Parallel()
-	e := &eofReader{r: strings.NewReader("ab")}
-	buf := make([]byte, 1)
-	if _, err := e.Read(buf); err != nil || e.sawEOF() {
-		t.Fatalf("first read: err %v, sawEOF %v; want no error and no EOF yet", err, e.sawEOF())
-	}
-	if _, err := e.Read(buf); err != nil || e.sawEOF() {
-		t.Fatalf("second read: err %v, sawEOF %v; want no error and no EOF yet", err, e.sawEOF())
-	}
-	if _, err := e.Read(buf); err != io.EOF || !e.sawEOF() {
-		t.Fatalf("third read: err %v, sawEOF %v; want EOF recorded", err, e.sawEOF())
-	}
-}

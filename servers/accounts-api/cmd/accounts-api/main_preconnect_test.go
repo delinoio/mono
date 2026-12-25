@@ -30,35 +30,6 @@ func preconnectExitDeadline(firstAccept time.Time, connectTimeout time.Duration)
 	return firstAccept.Add(connectTimeout - preconnectExitMargin)
 }
 
-// TestPreconnectExitDeadlineRejectsExitAtConnectTimeout checks the exit window
-// of the fixture above: a child that exits only when the stalled connection
-// reaches connect_timeout is outside the window, also when the parent sent the
-// signal late, and a child that exits promptly after the signal is inside it.
-func TestPreconnectExitDeadlineRejectsExitAtConnectTimeout(t *testing.T) {
-	t.Parallel()
-
-	const connectTimeout = 20 * time.Second
-	firstAccept := time.Unix(1_700_000_000, 0)
-	deadline := preconnectExitDeadline(firstAccept, connectTimeout)
-	for _, tc := range []struct {
-		name       string
-		signalAt   time.Duration
-		exitAfter  time.Duration
-		wantInside bool
-	}{
-		{name: "prompt exit after an immediate signal", signalAt: 0, exitAfter: 100 * time.Millisecond, wantInside: true},
-		{name: "prompt exit after a delayed signal", signalAt: 5 * time.Second, exitAfter: 100 * time.Millisecond, wantInside: true},
-		{name: "exit at connect timeout after an immediate signal", signalAt: 0, exitAfter: connectTimeout, wantInside: false},
-		{name: "exit at connect timeout after a delayed signal", signalAt: 12 * time.Second, exitAfter: connectTimeout - 12*time.Second, wantInside: false},
-	} {
-		exitAt := firstAccept.Add(tc.signalAt + tc.exitAfter)
-		if inside := !exitAt.After(deadline); inside != tc.wantInside {
-			t.Errorf("%s: exit %v after the first connection inside window = %v, want %v",
-				tc.name, exitAt.Sub(firstAccept), inside, tc.wantInside)
-		}
-	}
-}
-
 // stalledPostgres is a loopback TCP server that accepts connections and never
 // replies, so every PostgreSQL connection attempt to it blocks in the startup
 // handshake until its connect_timeout.

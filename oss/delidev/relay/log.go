@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -20,11 +21,8 @@ type deleteReason string
 const (
 	deletedByDevice deleteReason = "device_request"
 	deletedInactive deleteReason = "inactive"
+	deletedToken    deleteReason = "push_token_invalid"
 )
-
-func (r *Relay) logDeviceDeleted(ctx context.Context, id string, reason deleteReason) {
-	r.log.LogAttrs(ctx, slog.LevelInfo, "relay_device_deleted", slog.String("device_id", id), slog.Any("reason", reason))
-}
 
 // errorClass is the part of an unexpected error that the log contains. The text
 // of an error can contain request data, so the relay never logs it.
@@ -61,6 +59,7 @@ type route string
 
 const (
 	routeHealth  route = "/healthz"
+	routeWebhook route = "/v1/hooks/{endpoint_secret}"
 	routeUnknown route = "unknown"
 )
 
@@ -82,6 +81,8 @@ func routeOf(path string) route {
 		return route(path)
 	case path == string(routeHealth):
 		return routeHealth
+	case strings.HasPrefix(path, hookPrefix):
+		return routeWebhook
 	default:
 		return routeUnknown
 	}

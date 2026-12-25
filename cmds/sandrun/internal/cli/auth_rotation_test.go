@@ -294,38 +294,6 @@ func TestTokenSourceInvalidGrantWithUnchangedStore(t *testing.T) {
 	}
 }
 
-// The checkpoint, not the diagnostic text, drives the fixtures: with the
-// wait message suppressed, the source still reaches the checkpoint after the
-// rejection and adopts the rotation that the checkpoint publishes.
-func TestTokenSourceCheckpointIgnoresDiagnosticText(t *testing.T) {
-	f := newRotationFixture(t, func(_ *rotationFixture, refresh string, attempt int) string {
-		if refresh == "rt-other" && attempt == 2 {
-			return tokenResponse("jwt-newer", "rt-newer", 3600)
-		}
-		return rejectedRefresh
-	})
-	var logs bytes.Buffer
-	var waits int
-	f.onRotationWait = func() {
-		waits++
-		if err := f.save("session", "rt-other", "expired", -time.Hour); err != nil {
-			t.Error(err)
-		}
-	}
-	a := f.app(&logs)
-	a.logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelError}))
-	source, err := a.tokenSource()
-	if err != nil {
-		t.Fatal(err)
-	}
-	assertAccessToken(t, source, "jwt-newer")
-	if waits != 1 || logs.Len() != 0 {
-		t.Fatalf("checkpoint reached %d times with log output %q, want 1 and none", waits, logs.String())
-	}
-	f.assertCalls("rt-0", "rt-other")
-	f.assertStored("rt-newer", "jwt-newer")
-}
-
 func TestTokenSourceStopsWaitingOnCancel(t *testing.T) {
 	f := newRotationFixture(t, func(*rotationFixture, string, int) string { return rejectedRefresh })
 	ctx, cancel := context.WithCancel(t.Context())

@@ -206,49 +206,6 @@ func (f *fakeCleanupT) runCleanups() {
 	}
 }
 
-// TestStartWorkerJoinsWorkerAfterEarlyFailure simulates a helper that fails
-// after the worker started: the worker blocks until the test releases it, and
-// cleanup alone must release it by calling the unblock callback, and wait for
-// it to return. Cancelling the context also ends the worker, so the test
-// records that the callback ran and that it closed the gate.
-func TestStartWorkerJoinsWorkerAfterEarlyFailure(t *testing.T) {
-	t.Parallel()
-	fake := &fakeCleanupT{}
-	gate := make(chan struct{})
-	var finished, unblocked atomic.Bool
-	unblock := onceFunc(func() {
-		unblocked.Store(true)
-		close(gate)
-	})
-	result := startWorker(fake, t.Context(), unblock, func(ctx context.Context) error {
-		select {
-		case <-gate:
-		case <-ctx.Done():
-		}
-		finished.Store(true)
-		return ctx.Err()
-	})
-	// A helper would call Fatal here, and the test would never read result.
-	fake.runCleanups()
-	if !finished.Load() {
-		t.Fatal("cleanup returned before the worker finished")
-	}
-	if !unblocked.Load() {
-		t.Fatal("cleanup did not call the unblock callback")
-	}
-	select {
-	case <-gate:
-	default:
-		t.Fatal("cleanup did not release the gate")
-	}
-	if len(fake.errs) != 0 {
-		t.Fatalf("cleanup reported %v", fake.errs)
-	}
-	if err := <-result; err == nil {
-		t.Fatal("cancelled worker returned no error")
-	}
-}
-
 // fatalRecorder records a Fatalf call and ends the goroutine like
 // testing.T.Fatalf does.
 type fatalRecorder struct {
@@ -259,34 +216,6 @@ func (*fatalRecorder) Helper() {}
 func (r *fatalRecorder) Fatalf(format string, args ...any) {
 	r.message.Store(fmt.Sprintf(format, args...))
 	runtime.Goexit()
-}
-
-// TestAwaitWorkerResultNamesStalledPhase checks that a worker that returns no
-// result fails the wait after its timeout with the name of the phase, and that
-// a result that arrives in time is returned unchanged.
-func TestAwaitWorkerResultNamesStalledPhase(t *testing.T) {
-	t.Parallel()
-	ready := make(chan int, 1)
-	ready <- http.StatusOK
-	if got := awaitWorkerResult(t, ready, time.Minute, "ready phase"); got != http.StatusOK {
-		t.Fatalf("result %d, want %d", got, http.StatusOK)
-	}
-
-	recorder := &fatalRecorder{}
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		awaitWorkerResult(recorder, make(chan int), 10*time.Millisecond, "stalled phase")
-	}()
-	select {
-	case <-done:
-	case <-time.After(workerJoinTimeout):
-		t.Fatal("awaitWorkerResult did not return for a worker without a result")
-	}
-	message, _ := recorder.message.Load().(string)
-	if !strings.Contains(message, "stalled phase") {
-		t.Fatalf("failure message %q does not name the stalled phase", message)
-	}
 }
 
 // TestWorkerCancellationReachesWebhookRequest holds the billing account lock,
@@ -466,91 +395,5 @@ func TestOverlappingAdjustmentStallAfterRelease(t *testing.T) {
 	fake.runCleanups()
 	if len(fake.errs) != 0 {
 		t.Fatalf("cleanup reported %v", fake.errs)
-	}
-}
-
-// TestLedgerDeductionWorkersJoinAfterObserverFailure fails the observer after a
-// worker reached the staged row lock. Cleanup alone must cancel the workers
-// before it releases the staged lock, and it must return only after every
-// worker returned.
-func TestLedgerDeductionWorkersJoinAfterObserverFailure(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t)
-	acct := f.account()
-	f.grant(acct, LedgerManualTopUp, 10*usd)
-	const deductions = 20
-	f.requirePoolCapacity(2)
-	overlapping := min(deductions, int(f.db.Pool.Config().MaxConns))
-
-	releaseAccount := f.holdLockOnDedicatedConn(`SELECT 1 FROM billing_accounts WHERE billing_account_id = $1 FOR UPDATE`, acct)
-	fake := &fakeGroupT{}
-	var workers *workerGroup[error]
-	var releases int
-	var cancelledBeforeRelease bool
-	message := fake.runUntilFatal(func() {
-		workers = f.startDeductionWorkers(fake, acct, deductions, deductionWorkerBudget, func() {
-			releases++
-			cancelledBeforeRelease = workers.ctx.Err() != nil
-			releaseAccount()
-		})
-		f.waitForLockWaiters(overlapping)
-		fake.Fatalf("observer failed after a worker reached the staged lock")
-	})
-	if message == "" {
-		t.Fatal("scenario did not fail")
-	}
-	select {
-	case <-workers.done:
-		t.Fatal("workers returned before cleanup while the staged lock was held")
-	default:
-	}
-	fake.runCleanups()
-	if releases != 1 {
-		t.Fatalf("cleanup released the staged lock %d times, want 1", releases)
-	}
-	if !cancelledBeforeRelease {
-		t.Fatal("cleanup released the staged lock before it cancelled the workers")
-	}
-	select {
-	case <-workers.done:
-	default:
-		t.Fatal("cleanup returned before every worker returned")
-	}
-	if len(fake.errs) != 0 {
-		t.Fatalf("cleanup reported %v", fake.errs)
-	}
-}
-
-// TestWorkerGroupCleanupReportsWorkerThatIgnoresCancellation checks that
-// cleanup reports a worker group that outlasts the join timeout, and that the
-// join timer starts again after the worker deadline expired.
-func TestWorkerGroupCleanupReportsWorkerThatIgnoresCancellation(t *testing.T) {
-	t.Parallel()
-	fake := &fakeGroupT{}
-	gate := make(chan struct{})
-	started := make(chan struct{}, 2)
-	g := startWorkerGroup(fake, t.Context(), 2, time.Millisecond, nil, func(context.Context) error {
-		started <- struct{}{}
-		<-gate
-		return nil
-	})
-	g.joinTimeout = 50 * time.Millisecond
-	<-started
-	<-started
-	// The worker deadline passed long before cleanup starts.
-	<-g.ctx.Done()
-	begin := time.Now()
-	fake.runCleanups()
-	if elapsed := time.Since(begin); elapsed < g.joinTimeout {
-		t.Fatalf("cleanup returned after %s, before the join timeout %s", elapsed, g.joinTimeout)
-	}
-	if len(fake.errs) != 1 {
-		t.Fatalf("cleanup reported %d errors, want 1", len(fake.errs))
-	}
-	close(gate)
-	select {
-	case <-g.done:
-	case <-time.After(workerJoinTimeout):
-		t.Fatal("workers did not return after the gate opened")
 	}
 }

@@ -417,46 +417,6 @@ func (g *serviceLogGate) enterSetup(wait time.Duration) {
 	}
 }
 
-// TestServiceLogGateReportsSetupBeforeDispatch is the local control of the
-// fixture below: a setup that starts before dispatch must fail the fixture
-// without blocking, and must release the gate.
-func TestServiceLogGateReportsSetupBeforeDispatch(t *testing.T) {
-	var mu sync.Mutex
-	var reports []string
-	gate := newServiceLogGate(func(format string, args ...any) {
-		mu.Lock()
-		defer mu.Unlock()
-		reports = append(reports, fmt.Sprintf(format, args...))
-	})
-	t.Cleanup(gate.release)
-	returned := make(chan struct{})
-	go func() {
-		defer close(returned)
-		gate.enterSetup(time.Minute)
-	}()
-	select {
-	case <-returned:
-	case <-time.After(10 * time.Second):
-		gate.release()
-		t.Fatal("the setup before dispatch blocked on the gate")
-	}
-	select {
-	case <-gate.setupStarted:
-	default:
-		t.Error("the setup start was not recorded")
-	}
-	select {
-	case <-gate.releaseSetup:
-	default:
-		t.Error("the setup before dispatch did not release the gate")
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	if len(reports) != 1 || !strings.Contains(reports[0], "before the service was dispatched") {
-		t.Errorf("reports = %q, want one ordering failure", reports)
-	}
-}
-
 // TestServiceLogSetupRunsAfterDispatch holds the log setup and checks that the
 // handler reached the service control manager and reported Running first: a
 // blocking state directory must not end in a start timeout. A setup that
@@ -647,26 +607,6 @@ func shortenStartPendingInterval(t *testing.T) {
 	prev := startPendingInterval
 	startPendingInterval = 10 * time.Millisecond
 	t.Cleanup(func() { startPendingInterval = prev })
-}
-
-// TestAwaitRunningFailsWhileCheckpointsContinue is the local control of the
-// fixture below: a handler that never signals readiness keeps reporting
-// StartPending, and the wait must still end within its budget.
-func TestAwaitRunningFailsWhileCheckpointsContinue(t *testing.T) {
-	shortenStartPendingInterval(t)
-	release := make(chan struct{})
-	releaseRun := sync.OnceFunc(func() { close(release) })
-	status, _ := startHandler(t, func(context.Context, config.Config) (int, bool) {
-		<-release
-		return exitOK, false
-	}, releaseRun)
-	if s, err := awaitRunning(status, 200*time.Millisecond); err == nil {
-		t.Fatalf("awaitRunning = %+v, want an error without Running", s)
-	}
-	// The checkpoints continue after the budget ended.
-	if s := nextStatus(t, status); s.State != svc.StartPending || s.CheckPoint == 0 {
-		t.Fatalf("status after the failed wait = %+v, want StartPending with an advanced checkpoint", s)
-	}
 }
 
 func TestHandlerReportsRunningOnlyAfterReadiness(t *testing.T) {

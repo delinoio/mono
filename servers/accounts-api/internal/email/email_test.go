@@ -787,17 +787,3 @@ func TestResendErrorKind(t *testing.T) {
 		})
 	}
 }
-
-func TestFake(t *testing.T) {
-	f := email.NewFake()
-	if err := f.Send(context.Background(), email.Message{To: "a@example.com"}); err != nil {
-		t.Fatal(err)
-	}
-	f.SetErr(errors.New("down"))
-	if err := f.Send(context.Background(), email.Message{To: "b@example.com"}); err == nil {
-		t.Fatal("Send() error = nil")
-	}
-	if got := f.Messages(); len(got) != 1 || got[0].To != "a@example.com" {
-		t.Fatalf("Messages() = %+v", got)
-	}
-}

@@ -3,7 +3,8 @@
 // Keeps one version for each native app. `changeset version` changes only the
 // `package.json` of an app, but a Tauri app (an app package with
 // `src-tauri/tauri.conf.json`) also has a version in its Cargo manifest, in
-// the root `Cargo.lock` and in its Tauri configuration.
+// the root `Cargo.lock`, in its Tauri configuration and in its iOS host
+// project, when the repository has one.
 //
 //   native-version.mjs check                 fail when the versions differ
 //   native-version.mjs sync                  copy each `package.json` version
@@ -15,7 +16,7 @@
 //
 // The commands work on the current directory, which must be the repository
 // root. They print one JSON record and change only the version values.
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isWorkspaceCli } from "./workspace-node.mjs";
 import { readWorkspacePackages } from "./workspace-packages.mjs";
@@ -76,6 +77,44 @@ function lockVersion(file, text, crate) {
   return { value, start: offset + 'version = "'.length };
 }
 
+// The Tauri CLI writes the app version to both bundle version keys of the
+// `Info.plist` in each iOS build, and XcodeGen writes them from `project.yml`.
+const bundleVersionKeys = ["CFBundleShortVersionString", "CFBundleVersion"];
+
+function bundleVersion(key, pattern) {
+  return (file, text) => {
+    const matches = [...text.matchAll(pattern)];
+    if (matches.length !== 1) fail(file, `expected one ${key} value`);
+    const [match] = matches;
+    return {
+      value: match[1],
+      start: match.index + match[0].lastIndexOf(match[1]),
+    };
+  };
+}
+
+// The version values of a committed iOS host project.
+function appleVersions(root, dir) {
+  const host = `${dir}/src-tauri/gen/apple`;
+  if (!existsSync(join(root, host, "project.yml"))) return [];
+  const plists = readdirSync(join(root, host))
+    .map((name) => `${host}/${name}/Info.plist`)
+    .filter((file) => existsSync(join(root, file)));
+  return bundleVersionKeys.flatMap((key) => [
+    [
+      `${host}/project.yml`,
+      bundleVersion(key, new RegExp(`^ *${key}: "?([^"\\s]+)"?$`, "gm")),
+    ],
+    ...plists.map((file) => [
+      file,
+      bundleVersion(
+        key,
+        new RegExp(`<key>${key}</key>\\s*<string>([^<]+)</string>`, "g"),
+      ),
+    ]),
+  ]);
+}
+
 function locate(match, base = 0) {
   return {
     value: match[1],
@@ -89,7 +128,8 @@ function readText(root, file) {
   return readFileSync(path, "utf8");
 }
 
-// Lists the native apps with the current version of every version file.
+// Lists the native apps. Each entry of `files` has the current value of one
+// version and the function that finds it, and the first one is `package.json`.
 export function readNativeApps(root) {
   return readWorkspacePackages(root)
     .filter(({ dir }) =>
@@ -97,21 +137,22 @@ export function readNativeApps(root) {
     )
     .map(({ dir, manifest }) => {
       const cargoFile = `${dir}/src-tauri/Cargo.toml`;
-      const cargoText = readText(root, cargoFile);
-      const section = cargoPackageSection(cargoFile, cargoText);
-      const crate = cargoString(cargoFile, section, "name").value;
-      const read = (file, find) => {
-        const text = readText(root, file);
-        return { file, ...find(file, text) };
-      };
+      const cargoValue = (key) => (file, text) =>
+        cargoString(file, cargoPackageSection(file, text), key);
+      const crate = cargoValue("name")(cargoFile, readText(root, cargoFile));
       return {
         name: manifest.name,
         files: [
-          read(`${dir}/package.json`, jsonVersion),
-          { file: cargoFile, ...cargoString(cargoFile, section, "version") },
-          read(`${dir}/src-tauri/tauri.conf.json`, jsonVersion),
-          read("Cargo.lock", (file, text) => lockVersion(file, text, crate)),
-        ],
+          [`${dir}/package.json`, jsonVersion],
+          [cargoFile, cargoValue("version")],
+          [`${dir}/src-tauri/tauri.conf.json`, jsonVersion],
+          ["Cargo.lock", (file, text) => lockVersion(file, text, crate.value)],
+          ...appleVersions(root, dir),
+        ].map(([file, find]) => ({
+          file,
+          find,
+          value: find(file, readText(root, file)).value,
+        })),
       };
     });
 }
@@ -126,23 +167,19 @@ function checkVersion(name, version) {
 
 function writeVersion(root, app, version) {
   checkVersion(app.name, version);
-  const changed = [];
-  for (const { file, value, start } of app.files) {
+  const changed = new Set();
+  for (const { file, find } of app.files) {
+    // Find the position again: an earlier write to the same file can move it.
+    const text = readText(root, file);
+    const { value, start } = find(file, text);
     if (value === version) continue;
-    const path = join(root, file);
-    // Read again: two apps share `Cargo.lock`, so an earlier write can have
-    // moved the position.
-    const text = readFileSync(path, "utf8");
-    if (text.slice(start, start + value.length) !== value) {
-      fail(file, "the version moved while the versions were written");
-    }
     writeFileSync(
-      path,
+      join(root, file),
       text.slice(0, start) + version + text.slice(start + value.length),
     );
-    changed.push(file);
+    changed.add(file);
   }
-  return changed;
+  return [...changed];
 }
 
 export function check(root) {
@@ -163,12 +200,13 @@ export function check(root) {
 }
 
 export function sync(root) {
-  // Read one app at a time, because each write can move a later position in
-  // the shared `Cargo.lock`.
-  return readNativeApps(root).map(({ name }) => {
-    const app = readNativeApps(root).find((other) => other.name === name);
+  return readNativeApps(root).map((app) => {
     const version = app.files[0].value;
-    return { name, version, changed: writeVersion(root, app, version) };
+    return {
+      name: app.name,
+      version,
+      changed: writeVersion(root, app, version),
+    };
   });
 }
 

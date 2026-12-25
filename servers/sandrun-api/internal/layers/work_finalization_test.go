@@ -75,8 +75,8 @@ func deleteWarmRunnerByUser(t *testing.T, w *workWorld) (profileID, runnerID str
 
 func requireEndedByUser(t *testing.T, w *workWorld, runnerID string) {
 	t.Helper()
-	eventually(t, "runner ends", func() bool {
-		return w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
+	w.eventuallyRunner(t, "runner ends", runnerID, func(r *sandrunv1.Runner) bool {
+		return r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
 	})
 	if r := w.runner(t, runnerID); r.GetEndReason() != sandrunv1.RunnerEndReason_RUNNER_END_REASON_DELETED_BY_USER {
 		t.Fatalf("runner end reason = %v, want DELETED_BY_USER", r.GetEndReason())

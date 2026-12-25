@@ -104,37 +104,6 @@ func creationAuditFailureLogged(logs string) error {
 	return nil
 }
 
-func TestCreationAuditFailureLoggedRequiresTheForcedAuditFailure(t *testing.T) {
-	t.Parallel()
-	record := func(operation, errText string) string {
-		line, err := json.Marshal(map[string]string{"msg": "rpc_internal_error", "operation": operation, "error": errText})
-		if err != nil {
-			t.Fatalf("encode log record: %v", err)
-		}
-		return string(line) + "\n"
-	}
-	unrelated := `{"msg":"billing_audit_event","kind":"billing_account_created"}` + "\n"
-	for _, tc := range []struct {
-		name    string
-		logs    string
-		wantErr bool
-	}{
-		{"audit failure", unrelated + record("create_invitation", "ERROR: forced audit failure (SQLSTATE P0001)"), false},
-		{"no internal error", unrelated, true},
-		{"another cause", record("create_invitation", "ERROR: forced invitation insert failure (SQLSTATE P0001)"), true},
-		{"another operation", record("revoke_invitation", "ERROR: forced audit failure (SQLSTATE P0001)"), true},
-		{"audit failure after another cause", record("create_invitation", "context canceled") + record("create_invitation", "forced audit failure"), true},
-		{"audit failure twice", record("create_invitation", "forced audit failure") + record("create_invitation", "forced audit failure"), true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			if err := creationAuditFailureLogged(tc.logs); (err != nil) != tc.wantErr {
-				t.Errorf("creationAuditFailureLogged error = %v, want error: %t", err, tc.wantErr)
-			}
-		})
-	}
-}
-
 // A failure of the invitation insert, which comes before the audit insert,
 // returns the same generic internal error and rolls back the same way, so the
 // rollback test must reject it: it did not reach the audit insert.

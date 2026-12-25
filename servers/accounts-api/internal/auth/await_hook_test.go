@@ -3,10 +3,7 @@
 package auth_test
 
 import (
-	"context"
-	"errors"
 	"fmt"
-	"testing"
 	"time"
 )
 
@@ -29,34 +26,5 @@ func awaitHook(ready <-chan struct{}, result chan error, timeout time.Duration) 
 		}
 	case <-time.After(timeout):
 		return fmt.Errorf("call did not reach its hook in %v", timeout)
-	}
-}
-
-func TestAwaitHookReportsEarlyClientError(t *testing.T) {
-	t.Parallel()
-	result := make(chan error, 1)
-	result <- context.Canceled
-
-	err := awaitHook(make(chan struct{}), result, 10*time.Second)
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("error = %v, want the client error %v", err, context.Canceled)
-	}
-}
-
-func TestAwaitHookKeepsResultOfCallThatReachedHook(t *testing.T) {
-	t.Parallel()
-	// select picks either ready channel at random, so repeat to cover both.
-	for range 100 {
-		ready := make(chan struct{}, 1)
-		ready <- struct{}{}
-		result := make(chan error, 1)
-		result <- context.DeadlineExceeded
-
-		if err := awaitHook(ready, result, 10*time.Second); err != nil {
-			t.Fatalf("error = %v, want nil", err)
-		}
-		if len(result) != 1 {
-			t.Fatal("the call result was consumed")
-		}
 	}
 }

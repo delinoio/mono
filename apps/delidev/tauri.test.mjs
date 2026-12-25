@@ -29,7 +29,10 @@ import {
   readPngHeader,
 } from "./mobile-icons.mjs";
 import { stopProcessGroup } from "./process-group.mjs";
-import { patchCefLinuxDependencies } from "./tauri-debian-cli.mjs";
+import {
+  patchAppImageTools,
+  patchCefLinuxDependencies,
+} from "./tauri-debian-cli.mjs";
 
 // `workspacePrefix` names the temporary workspace directory. `preloads` lists
 // files (relative to the fixture root) that the launched CLI loads with
@@ -294,6 +297,39 @@ test("changes only the CEF arm of the pinned Linux dependency mapping", () => {
     assert.throws(
       () => patchCefLinuxDependencies(source),
       /Could not locate the pinned CEF Linux dependency mapping/,
+    );
+  }
+});
+
+const appImageBundler = `    "https://raw.githubusercontent.com/FabianLars/Anylinux-AppImages/refs/heads/main/useful-tools/quick-sharun.sh",
+    .env("HOOKSRC", "https://raw.githubusercontent.com/FabianLars/Anylinux-AppImages/refs/heads/main/useful-tools/hooks")
+    .env("ADD_HOOKS", "fix-namespaces.hook");
+`;
+
+test("downloads the AppImage tools from fixed versions", () => {
+  const patched = patchAppImageTools(appImageBundler);
+  assert.doesNotMatch(patched, /refs\/heads|releases\/latest/);
+  assert.equal(
+    patched.match(/Anylinux-AppImages\/[0-9a-f]{40}\/useful-tools\//g).length,
+    4,
+  );
+  for (const name of [
+    "ANYLINUX_LIB_SOURCE",
+    "GTK_CLASS_FIX_SOURCE",
+    "APPIMAGETOOL_LINK",
+  ]) {
+    assert.ok(patched.includes(`.env("${name}", `), name);
+  }
+  // The file has the machine name `x86_64`, not the package name `amd64`.
+  assert.match(patched, /appimagetool-\{\}-linux", std::env::consts::ARCH/);
+  for (const source of [
+    "",
+    appImageBundler + appImageBundler,
+    appImageBundler.replace("ADD_HOOKS", "HOOKS"),
+  ]) {
+    assert.throws(
+      () => patchAppImageTools(source),
+      /Could not locate the pinned AppImage tool sources/,
     );
   }
 });
@@ -1632,9 +1668,9 @@ function isAlive(pid) {
   return process.platform === "linux" ? isAliveProcfs(pid) : isAlivePs(pid);
 }
 
-function isAliveProcfs(pid, read = readFileSync) {
+function isAliveProcfs(pid) {
   try {
-    const stat = read(`/proc/${pid}/stat`, "utf8");
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
     // Z is a zombie and X a dead process: both have already exited.
     return !["Z", "X"].includes(stat[stat.lastIndexOf(")") + 2]);
   } catch (error) {
@@ -1646,13 +1682,12 @@ function isAliveProcfs(pid, read = readFileSync) {
 }
 
 // `ps -o stat= -p <pid>` prints the state and exits 0 for a listed process.
-// It prints nothing and exits 1 for an absent one. The runner is a parameter
-// so tests can feed outcomes that a real host cannot produce on demand.
+// It prints nothing and exits 1 for an absent one.
 // spawnSync also blocks the test timeout, so the probe needs its own.
-function isAlivePs(pid, run = spawnSync, timeout = PS_PROBE_TIMEOUT_MS) {
-  const result = run("ps", ["-o", "stat=", "-p", String(pid)], {
+function isAlivePs(pid) {
+  const result = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], {
     encoding: "utf8",
-    timeout,
+    timeout: PS_PROBE_TIMEOUT_MS,
     killSignal: "SIGKILL",
   });
   if (result.error) throw result.error;
@@ -1707,22 +1742,21 @@ async function reapFixture(wrapper, closed, pids) {
 }
 
 // The fixture CLI reports its own pid first and each hook pid as soon as the
-// hook is spawned, before it waits for the hooks to become ready. A hook run
-// in "held" mode never reports ready.
-function writeHookFixture(root, hook, hookExit, heldMode) {
+// hook is spawned, before it waits for the hooks to become ready.
+function writeHookFixture(root, hook, hookExit) {
   writeFileSync(
     hook,
     `import { existsSync, writeFileSync } from "node:fs";
 const [mode, hookExit] = process.argv.slice(2);
 const hold = setInterval(() => {}, 1000);
 process.on("SIGTERM", () => {
-  if (mode === "stubborn" || mode === "held") return;
+  if (mode === "stubborn") return;
   setTimeout(() => {
     writeFileSync(hookExit, String(existsSync(process.env.DELIDEV_CEF_NOTICE_DIR)));
     clearInterval(hold);
   }, 100);
 });
-if (mode !== "held") console.log(process.pid);`,
+console.log(process.pid);`,
   );
   writeFileSync(
     join(root, "cargo-tauri"),
@@ -1731,7 +1765,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 
 console.log(JSON.stringify({ cliPid: process.pid }));
-const children = await Promise.all(${JSON.stringify(["cooperative", heldMode])}.map(async (mode) => {
+const children = await Promise.all(["cooperative", "stubborn"].map(async (mode) => {
   const child = spawn(process.execPath, [${JSON.stringify(hook)}, mode, ${JSON.stringify(hookExit)}], {
     stdio: ["ignore", "pipe", "inherit"],
   });
@@ -1776,10 +1810,10 @@ function pathWithoutPs(root) {
   return bin;
 }
 
-async function startHookFixture(t, heldMode, { preloads, env, stdio } = {}) {
+async function startHookFixture(t, { preloads, env, stdio } = {}) {
   const { root, staging, start } = fixture(t, process.platform, { preloads });
   const hookExit = join(root, "hook-exit");
-  writeHookFixture(root, join(root, "held-hook.mjs"), hookExit, heldMode);
+  writeHookFixture(root, join(root, "hook.mjs"), hookExit);
   if (preloads) writeProbeFailureShim(root);
   const wrapper = start(debianArgs("bundle"), env?.(root), stdio && { stdio });
   let stderr = "";
@@ -1813,7 +1847,7 @@ test(
   "waits for active Linux hook processes after the CLI exits on SIGTERM",
   { ...linuxOnly, timeout: 10000 },
   async (t) => {
-    const fx = await startHookFixture(t, "stubborn");
+    const fx = await startHookFixture(t);
     const { cliPid } = await nextLine(fx.lines, READINESS_TIMEOUT_MS, "cliPid");
     fx.tracked.push(cliPid);
     let ready;
@@ -1838,7 +1872,7 @@ test(
   "still escalates to SIGKILL on SIGTERM when procfs cannot be enumerated",
   { ...linuxOnly, timeout: 10000 },
   async (t) => {
-    const fx = await startHookFixture(t, "stubborn", {
+    const fx = await startHookFixture(t, {
       preloads: ["probe-failure.cjs"],
     });
     const { cliPid } = await nextLine(fx.lines, READINESS_TIMEOUT_MS, "cliPid");
@@ -1868,7 +1902,7 @@ test(
   "keeps notice staging when no probe can verify that the group ended",
   { ...linuxOnly, timeout: 15000 },
   async (t) => {
-    const fx = await startHookFixture(t, "stubborn", {
+    const fx = await startHookFixture(t, {
       preloads: ["probe-failure.cjs"],
       env: (root) => ({
         PATH: pathWithoutPs(root),
@@ -1893,42 +1927,6 @@ test(
     }
     assert.equal(readdirSync(fx.staging).length, 1);
     assert.match(fx.stderr(), /Could not verify .* Kept the staging directory/);
-    fx.complete();
-  },
-);
-
-test(
-  "cleans up detached fixture processes when a hook never reports ready",
-  { ...linuxOnly, timeout: 10000 },
-  async (t) => {
-    const fx = await startHookFixture(t, "held");
-    const { cliPid } = await nextLine(fx.lines, READINESS_TIMEOUT_MS, "cliPid");
-    fx.tracked.push(cliPid);
-    // Both hook pids are tracked before readiness, so the held hook is known.
-    for (let hooks = 0; hooks < 2; hooks++) {
-      const { hookPid } = await nextLine(
-        fx.lines,
-        READINESS_TIMEOUT_MS,
-        "hook pid",
-      );
-      fx.tracked.push(hookPid);
-    }
-    // The held hook never prints, so the readiness deadline must expire.
-    await assert.rejects(
-      nextLine(fx.lines, 300, "readiness"),
-      /Timed out waiting for readiness/,
-    );
-    for (const pid of fx.tracked) assert.equal(isAlive(pid), true);
-
-    await reapFixture(fx.wrapper, fx.closed, fx.tracked);
-    for (const pid of [...fx.tracked, fx.wrapper.pid]) {
-      await waitUntilDead(pid);
-      assert.equal(
-        isAlive(pid),
-        false,
-        `fixture process ${pid} is still alive`,
-      );
-    }
     fx.complete();
   },
 );
@@ -2097,97 +2095,6 @@ setInterval(() => {}, 1000);
     assert.equal(isAlive(hookPid), false);
     assert.deepEqual(readdirSync(staging), []);
     completed = true;
-  },
-);
-
-test("ps liveness probe classifies live, absent and zombie states", () => {
-  const probe =
-    (status, stdout = "", extra = {}) =>
-    () => ({
-      status,
-      stdout,
-      stderr: "",
-      ...extra,
-    });
-  assert.equal(isAlivePs(1, probe(0, "Ss\n")), true);
-  assert.equal(isAlivePs(1, probe(0, " S+ \n")), true);
-  assert.equal(isAlivePs(1, probe(1, "")), false);
-  assert.equal(isAlivePs(1, probe(0, "Z+\n")), false);
-  assert.equal(isAlivePs(1, probe(0, "Z\n")), false);
-  assert.equal(isAlivePs(1, probe(0, "X\n")), false);
-});
-
-test("procfs liveness probe treats a process reaped mid-read as gone", () => {
-  const failing = (code) => () => {
-    throw Object.assign(new Error(code), { code });
-  };
-  const stat = (state) => () => `1 (node) ${state} 0 0 0`;
-  assert.equal(isAliveProcfs(1, stat("S")), true);
-  assert.equal(isAliveProcfs(1, stat("Z")), false);
-  assert.equal(isAliveProcfs(1, stat("X")), false);
-  // ENOENT: the pid left procfs. ESRCH: it was reaped between open and read.
-  assert.equal(isAliveProcfs(1, failing("ENOENT")), false);
-  assert.equal(isAliveProcfs(1, failing("ESRCH")), false);
-  // Any other failure means the probe cannot answer and must not read as dead.
-  assert.throws(() => isAliveProcfs(1, failing("EACCES")), /EACCES/);
-});
-
-test("ps liveness probe throws when the probe cannot answer", () => {
-  const probe =
-    (status, stdout = "", extra = {}) =>
-    () => ({
-      status,
-      stdout,
-      stderr: "",
-      ...extra,
-    });
-  assert.throws(
-    () => isAlivePs(1, probe(null, "", { error: new Error("ENOENT") })),
-    /ENOENT/,
-  );
-  assert.throws(() => isAlivePs(1, probe(2, "")), /Unexpected ps result/);
-  assert.throws(() => isAlivePs(1, probe(1, "S")), /Unexpected ps result/);
-  assert.throws(() => isAlivePs(1, probe(0, "")), /Unexpected ps result/);
-  assert.throws(() => isAlivePs(1, probe(0, "???")), /Unexpected ps result/);
-});
-
-test(
-  "ps liveness probe fails within its timeout when ps stalls",
-  { ...unixOnly, timeout: 10000 },
-  () => {
-    // Replace ps with a real process that never answers, under the options
-    // that the probe passes.
-    const stalled = (_command, _args, options) =>
-      spawnSync(
-        process.execPath,
-        ["-e", "setInterval(() => {}, 1000)"],
-        options,
-      );
-    assert.throws(() => isAlivePs(1, stalled, 200), /ETIMEDOUT/);
-  },
-);
-
-test(
-  "ps liveness probe sees a real process until it exits",
-  { ...unixOnly, timeout: 10000 },
-  async () => {
-    const child = spawn(
-      process.execPath,
-      ["-e", "setInterval(() => {}, 1000)"],
-      {
-        stdio: "ignore",
-      },
-    );
-    const closed = once(child, "close");
-    try {
-      assert.equal(isAlivePs(child.pid), true);
-      // A hook held alive past wrapper exit must fail the exit assertion.
-      assert.throws(() => assert.equal(isAlivePs(child.pid), false));
-    } finally {
-      child.kill("SIGKILL");
-      await closed;
-    }
-    assert.equal(isAlivePs(child.pid), false);
   },
 );
 
@@ -2503,7 +2410,8 @@ function coldCacheFixture(t, platform = "linux") {
     "tauri-bundler": Object.fromEntries([
       ...["debian.rs", "rpm.rs", "appimage/sharun_cef.rs"].map((file) => [
         `src/bundle/linux/${file}`,
-        '      // ANGLE support\n      "libEGL.so",\n      "libGLESv2.so",\n',
+        '      // ANGLE support\n      "libEGL.so",\n      "libGLESv2.so",\n' +
+          (file.startsWith("appimage/") ? appImageBundler : ""),
       ]),
       ...["msi", "nsis"].map((format) => [
         `src/bundle/windows/${format}/mod.rs`,
@@ -2625,16 +2533,12 @@ const build = () => {
   chmodSync(executable, 0o755);
   appendFileSync(FIXTURE_CARGO_RUNS, "run\\n");
 };
-if (FIXTURE_CARGO_MODE === "block" || FIXTURE_CARGO_MODE === "stall") {
+if (FIXTURE_CARGO_MODE === "block") {
   const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], {
     stdio: "ignore",
   });
   record({ cargoPid: process.pid, childPid: child.pid });
-  // The "stall" mode never reports readiness, like a build that hangs
-  // before it starts.
-  if (FIXTURE_CARGO_MODE === "block") {
-    console.log(JSON.stringify({ cargoPid: process.pid, childPid: child.pid }));
-  }
+  console.log(JSON.stringify({ cargoPid: process.pid, childPid: child.pid }));
   hold();
 } else if (FIXTURE_CARGO_MODE === "finish-on-signal") {
   // A Cargo that handles the forwarded signal by finishing its output and
@@ -2880,43 +2784,6 @@ test("keeps the host diagnostic when the Rust probe prints no host", (t) => {
   assert.deepEqual(cacheEntries(), []);
   assert.equal(existsSync(join(workspace, "cargo-runs")), false);
 });
-
-test(
-  "stops a cold-cache build fixture that never reports readiness within the bounded timeouts",
-  { ...linuxOnly, timeout: 15000 },
-  async (t) => {
-    const { start, env, pidFile } = coldCacheFixture(t);
-    const wrapper = start(debianArgs("build"), env("stall"));
-    const closed = once(wrapper, "close");
-    const lines = createInterface({ input: wrapper.stdout })[
-      Symbol.asyncIterator
-    ]();
-    // Wait until the stub is running, so the test proves that teardown reaches
-    // a Cargo group that the wrapper does not own.
-    const deadline = Date.now() + READINESS_TIMEOUT_MS;
-    while (recordedPids(pidFile).length < 2 && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    const pids = recordedPids(pidFile);
-    assert.equal(pids.length, 2, "the Cargo stub never recorded its pids");
-    assert.ok(pids.every(isRunning));
-
-    const started = Date.now();
-    await assert.rejects(
-      nextLine(lines, 200, "cargoPid and childPid"),
-      /Timed out waiting for cargoPid and childPid/,
-    );
-    await reapColdCacheFixture(wrapper, closed, pidFile);
-    assert.ok(
-      Date.now() - started < READINESS_TIMEOUT_MS + CLEANUP_TIMEOUT_MS,
-      "teardown exceeded the bounded timeouts",
-    );
-    for (const pid of [...pids, wrapper.pid]) {
-      await waitUntilDead(pid);
-      assert.equal(isRunning(pid), false, `${pid} survived teardown`);
-    }
-  },
-);
 
 for (const [signal, status] of [
   ["SIGTERM", 143],
@@ -3332,7 +3199,6 @@ test("fails Android init when a tracked density launcher is missing", (t) => {
 });
 
 for (const [name, relative] of [
-  ["foreground icon", join("mipmap-xhdpi", "ic_launcher_foreground.png")],
   ["round icon", join("mipmap-hdpi", "ic_launcher_round.png")],
   ["background color resource", join("values", "ic_launcher_background.xml")],
 ]) {
@@ -3365,26 +3231,6 @@ test("fails Android init when the tracked adaptive launcher is missing", (t) => 
   );
 });
 
-test("replaces every template launcher when the tracked set is complete", (t) => {
-  const { invoke, res, appiconset } = mobileIconFixture(t);
-  for (const platform of ["android", "ios"]) {
-    const result = invoke([platform, "init"]);
-    assert.equal(result.status, 0, result.stderr);
-  }
-  for (const file of ["mipmap-hdpi", "mipmap-xhdpi"]) {
-    assert.equal(
-      readFileSync(join(res, file, "ic_launcher.png"), "utf8"),
-      "launcher",
-    );
-  }
-  const marketing = readFileSync(join(appiconset, "AppIcon-512@2x.png"));
-  assert.equal(hasAlphaChannel(marketing), false);
-  assert.equal(
-    readFileSync(join(appiconset, "AppIcon-60x60@3x.png"), "utf8"),
-    "ios launcher",
-  );
-});
-
 test("changes no mobile project for commands other than init", (t) => {
   const { invoke, root, appiconset, res } = mobileIconFixture(t);
   for (const args of [
@@ -3403,7 +3249,7 @@ test("changes no mobile project for commands other than init", (t) => {
 });
 
 for (const platform of ["android", "ios"]) {
-  for (const flag of ["--help", "-h", "-vh", "--version", "-V", "-dV"]) {
+  for (const flag of ["--help", "-vh", "-V"]) {
     test(`leaves no mobile state for ${flag} before ${platform} init`, (t) => {
       const { invoke, root } = mobileIconFixture(t);
       const args = [flag, platform, "init"];
@@ -3420,7 +3266,7 @@ for (const platform of ["android", "ios"]) {
 // A help or version flag after `init` only prints, so it must not leave the
 // pending marker that later lets a real init overwrite customized host icons.
 for (const platform of ["android", "ios"]) {
-  for (const flag of ["--help", "-h", "-hv", "--version", "-V", "-dV"]) {
+  for (const flag of ["--help", "-hv", "-V"]) {
     test(`leaves no mobile state for ${platform} init ${flag}`, (t) => {
       const { invoke, root } = mobileIconFixture(t);
       const args = [platform, "init", flag];

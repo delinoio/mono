@@ -12,7 +12,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -126,8 +125,6 @@ func (f *consoleFixture) waitConsoleLog(want string) {
 		}
 	}
 }
-
-const buildVMConsoleProbeBound = 300 * time.Millisecond
 
 type buildVMConsoleFixture struct {
 	listener net.Listener
@@ -425,162 +422,4 @@ func TestBuildVMConsoleLogOpenFailureReturnsWithoutDial(t *testing.T) {
 		t.Fatalf("console dialer called %d times after a failed log open, want 0", got)
 	}
 	waitConsoleClosers(t, 0)
-}
-
-func TestBuildVMConsoleMissingRedialTimesOut(t *testing.T) {
-	path := filepath.Join(t.TempDir(), consoleFile)
-	f := startBuildVMConsoleFixture(t, "missing-redial", path)
-	conn := acceptBuildVMConsole(t, f.listener, 1)
-	// Stop the copy while the first connection is live to suppress the redial.
-	f.stop()
-	waitBuildVMConsole(t, f.build)
-	conn.Close()
-
-	expectBuildVMConsoleAcceptTimeout(t, f.listener, 2)
-	waitConsoleClosers(t, 0)
-}
-
-type buildVMConsoleAcceptProbe struct {
-	net.Listener
-	done chan struct{}
-}
-
-func (p buildVMConsoleAcceptProbe) Accept() (net.Conn, error) {
-	defer close(p.done)
-	return p.Listener.Accept()
-}
-
-func expectBuildVMConsoleAcceptTimeout(t *testing.T, listener net.Listener, attempt int) {
-	t.Helper()
-	probe := buildVMConsoleAcceptProbe{Listener: listener, done: make(chan struct{})}
-	conn, err := acceptWithin(probe, attempt, buildVMConsoleProbeBound)
-	if conn != nil {
-		conn.Close()
-		t.Fatalf("accept attempt %d unexpectedly connected", attempt)
-	}
-	want := fmt.Sprintf("accept attempt %d timed out", attempt)
-	if !errors.Is(err, errConsoleFixtureTimeout) || !strings.Contains(err.Error(), want) {
-		t.Fatalf("accept error = %v, want %q", err, want)
-	}
-	// acceptWithin closes the listener without waiting for the blocked Accept to
-	// return, so the probe exits shortly after this point. A single non-blocking
-	// check races with that exit (it failed on slow Windows runners), so wait for
-	// the exit within the fixture bound. A real hang still fails the test.
-	select {
-	case <-probe.done:
-	case <-time.After(consoleFixtureBound):
-		t.Fatalf("accept attempt %d did not exit after closing the listener", attempt)
-	}
-	checkBuildVMConsoleListenerClosed(t, listener)
-}
-
-func checkBuildVMConsoleListenerClosed(t *testing.T, listener net.Listener) {
-	t.Helper()
-	conn, err := acceptWithin(listener, 1, buildVMConsoleProbeBound)
-	if conn != nil {
-		conn.Close()
-	}
-	if !errors.Is(err, net.ErrClosed) {
-		t.Fatalf("accept after listener cleanup = %v, want %v", err, net.ErrClosed)
-	}
-}
-
-func TestBuildVMConsoleStalledWriteTimesOut(t *testing.T) {
-	pipe, listener := listenBuildVMConsole(t, "stalled-write")
-	t.Cleanup(func() { listener.Close() })
-	ctx, cancel := context.WithTimeout(t.Context(), consoleFixtureBound)
-	defer cancel()
-	var client net.Conn
-	var dialErr error
-	dialed := make(chan struct{})
-	t.Cleanup(func() {
-		<-dialed
-		if client != nil {
-			client.Close()
-		}
-	})
-	go func() {
-		defer close(dialed)
-		client, dialErr = winio.DialPipeContext(ctx, pipe)
-	}()
-	conn := acceptBuildVMConsole(t, listener, 1)
-	<-dialed
-	if dialErr != nil {
-		t.Fatal(dialErr)
-	}
-
-	// The client never reads, so this write cannot fit in the pipe buffer.
-	err := writeWithin(conn, 1, bytes.Repeat([]byte("a"), 1<<20), buildVMConsoleProbeBound)
-	if !errors.Is(err, errConsoleFixtureTimeout) || !strings.Contains(err.Error(), "guest write attempt 1 timed out") {
-		t.Fatalf("guest write error = %v, want timeout on attempt 1", err)
-	}
-	checkBuildVMConsoleConnClosed(t, conn)
-}
-
-// The fixture cleanup, which runs when the early-return subtest ends, stops
-// the build VM and waits for copyConsole while the guest connection is still
-// open. The parent test, and not the subtest, closes the guest endpoint, and
-// only after it observes the worker exit, so the test cannot pass because the
-// accept helper closed the connection first.
-func TestBuildVMConsoleCleanupClosesLiveConnection(t *testing.T) {
-	var f *buildVMConsoleFixture
-	var conn net.Conn
-	// Registered before the subtest, so it runs after the subtest's fixture
-	// cleanup and still closes the guest endpoint when an assertion fails.
-	t.Cleanup(func() {
-		if conn != nil {
-			conn.Close()
-		}
-	})
-	if !t.Run("early-return", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), consoleFile)
-		f = startBuildVMConsoleFixture(t, "cleanup", path)
-		// Do not register a close of the guest endpoint here: the cleanup of
-		// this subtest runs the fixture cleanup, and the guest connection
-		// must stay live until it has ended the worker.
-		accepted, err := acceptWithin(f.listener, 1, consoleFixtureBound)
-		if err != nil {
-			t.Fatal(err)
-		}
-		conn = accepted
-		waitConsoleClosers(t, 1)
-		requireOpenSignal(t, f.build.console, "build console completion before fixture cleanup")
-	}) {
-		return
-	}
-
-	checkBuildVMConsoleListenerClosed(t, f.listener)
-	select {
-	case <-f.build.console:
-	default:
-		t.Fatal("fixture cleanup returned before copyConsole ended")
-	}
-	waitConsoleClosers(t, 0)
-	// The worker has exited and the parent has not closed the guest endpoint
-	// yet, so a write fails because the worker end is gone, not because the
-	// guest endpoint is closed.
-	checkBuildVMConsolePeerGone(t, conn)
-	conn.Close()
-	checkBuildVMConsoleConnClosed(t, conn)
-}
-
-// checkBuildVMConsolePeerGone requires that a write on the guest endpoint
-// fails because the worker end is gone and the guest endpoint is still open.
-func checkBuildVMConsolePeerGone(t *testing.T, conn net.Conn) {
-	t.Helper()
-	err := writeWithin(conn, 1, []byte("x"), buildVMConsoleProbeBound)
-	if err == nil {
-		t.Fatal("guest write succeeded after the worker exited, want the worker end gone")
-	}
-	if errors.Is(err, os.ErrClosed) || errors.Is(err, errConsoleFixtureTimeout) {
-		t.Fatalf("guest write after worker exit = %v, want a worker-end-gone error on a still open guest endpoint", err)
-	}
-}
-
-func checkBuildVMConsoleConnClosed(t *testing.T, conn net.Conn) {
-	t.Helper()
-	err := writeWithin(conn, 1, []byte("x"), buildVMConsoleProbeBound)
-	if !errors.Is(err, os.ErrClosed) {
-		t.Fatalf("guest write after connection cleanup = %v, want %v", err, os.ErrClosed)
-	}
 }

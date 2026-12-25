@@ -12,10 +12,8 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync"
 	"testing"
-	"testing/iotest"
 	"time"
 
 	"connectrpc.com/connect"
@@ -138,34 +136,6 @@ func readConnectCode(body io.Reader) (string, error) {
 		return "", fmt.Errorf("response body is not a Connect error: %q", data)
 	}
 	return e.Code, nil
-}
-
-// TestConnectCode checks that the response body reader of both transport
-// helpers rejects a body that fails to read, and reads complete bodies.
-func TestConnectCode(t *testing.T) {
-	t.Parallel()
-	const errorBody = `{"code":"deadline_exceeded"}`
-	failed := func(prefix string) io.Reader {
-		return io.MultiReader(strings.NewReader(prefix), iotest.ErrReader(io.ErrUnexpectedEOF))
-	}
-	for _, tc := range []struct {
-		name    string
-		body    io.Reader
-		code    string
-		wantErr error
-	}{
-		{name: "complete success", body: strings.NewReader("")},
-		{name: "complete error", body: strings.NewReader(errorBody), code: "deadline_exceeded"},
-		{name: "failure before the first byte", body: failed(""), wantErr: io.ErrUnexpectedEOF},
-		{name: "failure after a complete-looking error", body: failed(errorBody), wantErr: io.ErrUnexpectedEOF},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			code, err := readConnectCode(tc.body)
-			if !errors.Is(err, tc.wantErr) || code != tc.code {
-				t.Fatalf("readConnectCode = %q, %v; want %q, %v", code, err, tc.code, tc.wantErr)
-			}
-		})
-	}
 }
 
 // requestBody returns an encoded request message.

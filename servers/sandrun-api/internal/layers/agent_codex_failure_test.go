@@ -115,14 +115,20 @@ func TestCodexSessionFailedReleasesComputeAfterAcknowledgment(t *testing.T) {
 			}
 			requestID := w.requestBySource(t, sessionID+":ccarenv_ack").GetRequestId()
 			var runnerID string
-			eventually(t, "bound runner with a sandbox", func() bool {
-				request := w.request(t, requestID)
+			eventuallyCtx(t, "bound runner with a sandbox", func(ctx context.Context) (bool, error) {
+				request, err := w.requestCtx(ctx, requestID)
+				if err != nil {
+					return false, err
+				}
 				runnerID = request.GetRunnerId()
 				if request.GetState() != sandrunv1.RequestState_REQUEST_STATE_STARTING || runnerID == "" {
-					return false
+					return false, nil
 				}
-				runner := w.runner(t, runnerID)
-				return runner.GetState() == sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK && runner.GetOwnsandSandboxId() != ""
+				runner, err := w.runnerCtx(ctx, runnerID)
+				if err != nil {
+					return false, err
+				}
+				return runner.GetState() == sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK && runner.GetOwnsandSandboxId() != "", nil
 			})
 
 			ctx := t.Context()
@@ -441,11 +447,9 @@ func TestCodexSessionFailedReleasesComputeAfterRedelivery(t *testing.T) {
 		t.Fatal(code)
 	}
 	id := w.requestBySource(t, sid+":ccarenv_rollback").GetRequestId()
-	var runnerID string
-	eventually(t, "runner waits for work", func() bool {
-		runnerID = w.request(t, id).GetRunnerId()
-		return runnerID != "" && w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
-	})
+	runnerID := w.eventuallyBoundRunner(t, "runner waits for work", id, func(runner *sandrunv1.Runner) bool {
+		return runner.GetState() == sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
+	}).GetRunnerId()
 	w.openai.Update(sid, func(s *codexfake.Session) { s.Status, s.NeedsConnection = "failed", false })
 	_, err := w.env.DB.Pool.Exec(ctx, fmt.Sprintf(`
 		CREATE FUNCTION fail_codex_deletion() RETURNS trigger LANGUAGE plpgsql AS $$

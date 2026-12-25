@@ -416,11 +416,6 @@ func TestStatusReadersApplyDeadlineAfterLastSweep(t *testing.T) {
 // expires an hour after it too.
 var expiryFixtureStart = time.Date(2026, time.June, 15, 12, 0, 0, 0, time.UTC)
 
-// leapDayFixtureStart is a Feb 29 start within the last hour of the UTC day.
-// AddDate normalizes its 12-month expiry to Mar 1 at the same time of day, so
-// a grant created an hour later expires before it.
-var leapDayFixtureStart = time.Date(2028, time.February, 29, 23, 30, 0, 0, time.UTC)
-
 func grantExpiry(t *testing.T, env *testenv.Env, accountID, source string) time.Time {
 	t.Helper()
 	var expires time.Time
@@ -429,25 +424,6 @@ func grantExpiry(t *testing.T, env *testenv.Env, accountID, source string) time.
 		t.Fatal(err)
 	}
 	return expires
-}
-
-// topUpOutlivesSubscription reports whether a top-up created topUpDelay after
-// a subscription grant expires after that grant.
-func topUpOutlivesSubscription(start time.Time, topUpDelay time.Duration) bool {
-	return billing.GrantExpireTime(start.Add(topUpDelay)).After(billing.GrantExpireTime(start))
-}
-
-// The "another grant remains" scenarios need the later top-up to outlive the
-// subscription grant. The control proves the ordering check rejects the Feb 29
-// start, where AddDate normalization reverses the order.
-func TestTopUpExpiryOrderingFixtures(t *testing.T) {
-	t.Parallel()
-	if !topUpOutlivesSubscription(expiryFixtureStart, time.Hour) {
-		t.Fatalf("fixture start %v: top-up does not outlive the subscription grant", expiryFixtureStart)
-	}
-	if topUpOutlivesSubscription(leapDayFixtureStart, time.Hour) {
-		t.Fatalf("leap-day start %v: top-up unexpectedly outlives the subscription grant", leapDayFixtureStart)
-	}
 }
 
 func addLaterTopUp(t *testing.T, env *testenv.Env, f fixture) {

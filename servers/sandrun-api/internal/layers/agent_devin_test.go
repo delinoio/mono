@@ -131,13 +131,7 @@ func TestDevinSessionLifecycle(t *testing.T) {
 	if phase != "claimed" || acceptor != "sandrun-"+req.GetRequestId() {
 		t.Fatalf("queue entry %s %s", phase, acceptor)
 	}
-	var runner *sandrunv1.Runner
-	eventually(t, "runner waits for work", func() bool {
-		r := w.request(t, req.GetRequestId())
-		if r.GetRunnerId() == "" {
-			return false
-		}
-		runner = w.runner(t, r.GetRunnerId())
+	runner := w.eventuallyBoundRunner(t, "runner waits for work", req.GetRequestId(), func(runner *sandrunv1.Runner) bool {
 		return runner.GetState() == sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
 	})
 	sandboxID := runner.GetOwnsandSandboxId()
@@ -417,9 +411,17 @@ func TestDevinClaimLossBeforeDispatchWins(t *testing.T) {
 			dispatch.commit()
 
 			tc.lost(w.devin, sid)
-			stays(t, "the canceled request and the unassigned warm runner", func() bool {
-				return proto.Equal(w.request(t, id), canceled) &&
-					w.runner(t, warm.GetRunnerId()).GetState() == sandrunv1.RunnerState_RUNNER_STATE_WARM
+			staysCtx(t, "the canceled request and the unassigned warm runner", func(ctx context.Context) (bool, error) {
+				request, err := w.requestCtx(ctx, id)
+				if err != nil {
+					return false, err
+				}
+				runner, err := w.runnerCtx(ctx, warm.GetRunnerId())
+				if err != nil {
+					return false, err
+				}
+				return proto.Equal(request, canceled) &&
+					runner.GetState() == sandrunv1.RunnerState_RUNNER_STATE_WARM, nil
 			})
 			w.assertNoRelease(t, sid)
 		})
@@ -991,13 +993,7 @@ func testDevinStartCheckPartialFailure(t *testing.T, failLookup func(*devinfake.
 	w := newDevinWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX)
 	waiting := func(sid string) *sandrunv1.Runner {
 		req := w.requestBySource(t, sid)
-		var runner *sandrunv1.Runner
-		eventually(t, sid+" runner waits for work", func() bool {
-			r := w.request(t, req.GetRequestId())
-			if r.GetRunnerId() == "" {
-				return false
-			}
-			runner = w.runner(t, r.GetRunnerId())
+		runner := w.eventuallyBoundRunner(t, sid+" runner waits for work", req.GetRequestId(), func(runner *sandrunv1.Runner) bool {
 			return runner.GetState() == sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
 		})
 		return runner

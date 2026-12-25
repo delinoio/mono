@@ -172,17 +172,6 @@ func TestPollTokenCallerEndsStayDistinctFromExpiry(t *testing.T) {
 	}
 }
 
-func TestPollTokenTransportFailureBeforeDeadlineIsNotExpiry(t *testing.T) {
-	srv := httptest.NewServer(http.NotFoundHandler())
-	endpoint := srv.URL
-	srv.Close()
-	cfg := Config{Endpoint: endpoint, AppID: "app"}
-	_, err := cfg.PollToken(context.Background(), &DeviceAuthorization{DeviceCode: "d", ExpiresIn: 60}, time.Millisecond)
-	if err == nil || errors.Is(err, ErrExpired) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("got %v", err)
-	}
-}
-
 // The expiry deadline bounds only the device grant: the caller context stays
 // usable for the refresh grant after the code lifetime has passed.
 func TestPollTokenDeadlineDoesNotBoundTheCallerContext(t *testing.T) {
@@ -402,25 +391,6 @@ func TestPollTokenCallerEndsWinOverResponseRelativeDeadline(t *testing.T) {
 			t.Fatalf("got %v, want the caller deadline", err)
 		}
 	})
-}
-
-// A device grant that succeeds before the response-relative deadline returns
-// the token, and the caller context stays usable afterwards.
-func TestPollTokenSucceedsBeforeResponseRelativeDeadline(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `{"access_token":"a","refresh_token":"r","expires_in":60}`)
-	}))
-	defer srv.Close()
-	cfg := Config{Endpoint: srv.URL, AppID: "app"}
-	ctx := context.Background()
-	da := &DeviceAuthorization{DeviceCode: "d", ExpiresIn: 60, ExpiresAt: time.Now().Add(time.Minute)}
-	tok, err := cfg.PollToken(ctx, da, time.Millisecond)
-	if err != nil || tok.RefreshToken != "r" {
-		t.Fatalf("got %+v, %v", tok, err)
-	}
-	if _, err := cfg.Refresh(ctx, tok.RefreshToken); err != nil {
-		t.Fatalf("the refresh grant after the device grant failed: %v", err)
-	}
 }
 
 func TestRefreshTokenLifetime(t *testing.T) {

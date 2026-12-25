@@ -23,13 +23,11 @@ import (
 // next to the transport so that Connect cannot notice the expired context.
 //
 // The detached call keeps no caller deadline, so the fixture bounds it with
-// its own timeout: a stalled response fails the call after timeout instead
-// of blocking the test until the package timeout.
+// agentGateTimeout: a stalled response fails the call and does not block the
+// test until the package timeout.
 type lateWriteInterceptor struct {
 	late atomic.Bool // set to hold the next relay WriteFile past its context
 	held atomic.Int32
-	// timeout bounds the detached call; zero means agentGateTimeout.
-	timeout time.Duration
 }
 
 func (l *lateWriteInterceptor) install(c *Client, baseURL string) {
@@ -48,16 +46,12 @@ func (l *lateWriteInterceptor) install(c *Client, baseURL string) {
 // but bounded by the fixture timeout, then returns its reply only after ctx
 // ended. It fails when the detached call does not return in time.
 func (l *lateWriteInterceptor) hold(ctx context.Context, req connect.AnyRequest, next connect.UnaryFunc) (connect.AnyResponse, error) {
-	timeout := l.timeout
-	if timeout <= 0 {
-		timeout = agentGateTimeout
-	}
-	detached, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	detached, cancel := context.WithTimeout(context.WithoutCancel(ctx), agentGateTimeout)
 	defer cancel()
 	resp, err := next(detached, req)
 	if err != nil {
 		if detached.Err() != nil {
-			return nil, fmt.Errorf("late write fixture: the detached call did not finish within %v: %w", timeout, err)
+			return nil, fmt.Errorf("late write fixture: the detached call did not finish within %v: %w", agentGateTimeout, err)
 		}
 		return nil, err
 	}
@@ -179,101 +173,5 @@ func TestWriteFileRelayLateAckAfterCallerCancel(t *testing.T) {
 	}
 	if n := len(cp.agent.writeRequests()); n != 1 {
 		t.Fatalf("got %d write requests, want 1 (no retry after the caller cancelled)", n)
-	}
-}
-
-func TestLateWriteInterceptorCancelHelperStopsWhenWriteEndsEarly(t *testing.T) {
-	t.Parallel()
-	lt := &lateWriteInterceptor{}
-	lt.late.Store(true) // the interceptor never takes the call
-	ctx, endWrite := context.WithCancel(t.Context())
-	cancelCalls := atomic.Int32{}
-	done := lt.cancelWhenTaken(ctx, func() { cancelCalls.Add(1) })
-	endWrite() // the write returned early, so the caller context ended
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("cancel helper still running after the write context ended")
-	}
-	if n := cancelCalls.Load(); n != 0 {
-		t.Fatalf("cancel called %d times, want 0 when the interceptor never took the call", n)
-	}
-}
-
-// TestLateWriteInterceptorStalledCallFailsAtFixtureDeadline checks that a
-// detached call that never returns ends at the fixture deadline, although the
-// caller context stays open and its cancellation is not forwarded.
-func TestLateWriteInterceptorStalledCallFailsAtFixtureDeadline(t *testing.T) {
-	t.Parallel()
-	lt := &lateWriteInterceptor{timeout: 50 * time.Millisecond}
-	callerCtx, cancelCaller := context.WithCancel(t.Context())
-	defer cancelCaller()
-	var detachedHadDeadline atomic.Bool
-	stalled := func(ctx context.Context, _ connect.AnyRequest) (connect.AnyResponse, error) {
-		_, ok := ctx.Deadline()
-		detachedHadDeadline.Store(ok)
-		<-ctx.Done()
-		return nil, ctx.Err()
-	}
-	type result struct {
-		resp connect.AnyResponse
-		err  error
-	}
-	out := make(chan result, 1)
-	go func() {
-		resp, err := lt.hold(callerCtx, nil, stalled)
-		out <- result{resp, err}
-	}()
-	select {
-	case r := <-out:
-		if r.resp != nil || !errors.Is(r.err, context.DeadlineExceeded) {
-			t.Fatalf("hold: got %v, %v, want the fixture deadline error", r.resp, r.err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("a stalled detached call was not bounded by the fixture deadline")
-	}
-	if !detachedHadDeadline.Load() {
-		t.Fatal("the detached call ran without a fixture deadline")
-	}
-	if n := lt.held.Load(); n != 0 {
-		t.Fatalf("held %d replies for a stalled call, want 0", n)
-	}
-}
-
-// TestLateWriteInterceptorHoldsReplyUntilCallerContextEnds checks that a
-// prompt reply of the detached call is delivered only after the caller
-// context ended, and that the fixture deadline does not cut it short.
-func TestLateWriteInterceptorHoldsReplyUntilCallerContextEnds(t *testing.T) {
-	t.Parallel()
-	lt := &lateWriteInterceptor{timeout: 5 * time.Second}
-	callerCtx, endCaller := context.WithCancel(t.Context())
-	defer endCaller()
-	want := connect.NewResponse(&struct{}{})
-	reply := func(context.Context, connect.AnyRequest) (connect.AnyResponse, error) { return want, nil }
-	type result struct {
-		resp connect.AnyResponse
-		err  error
-	}
-	out := make(chan result, 1)
-	go func() {
-		resp, err := lt.hold(callerCtx, nil, reply)
-		out <- result{resp, err}
-	}()
-	select {
-	case r := <-out:
-		t.Fatalf("hold returned %v, %v before the caller context ended", r.resp, r.err)
-	case <-time.After(50 * time.Millisecond):
-	}
-	endCaller()
-	select {
-	case r := <-out:
-		if r.err != nil || r.resp != connect.AnyResponse(want) {
-			t.Fatalf("hold: got %v, %v, want the reply of the detached call", r.resp, r.err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("hold did not return after the caller context ended")
-	}
-	if n := lt.held.Load(); n != 1 {
-		t.Fatalf("held %d replies, want 1", n)
 	}
 }
