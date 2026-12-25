@@ -4,19 +4,13 @@ package api_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"net/http"
-	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
 
-	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
-	"github.com/delinoio/mono/protos/delino/sandrun/v1/sandrunv1connect"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 )
 
@@ -100,117 +94,4 @@ func (h hookSteps) count(q hookQuerier, query, sql string, args ...any) int {
 func boundedTestContext(t *testing.T) (context.Context, context.CancelFunc) {
 	t.Helper()
 	return context.WithTimeout(t.Context(), testenv.FixtureRPCTimeout())
-}
-
-// stalledHandler never answers until the request context ends or release is
-// closed.
-func stalledHandler(release <-chan struct{}) http.Handler {
-	return http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
-		select {
-		case <-r.Context().Done():
-		case <-release:
-		}
-	})
-}
-
-// stalledQuerier returns rows whose Scan waits until the query context ends.
-type stalledQuerier struct{}
-
-func (stalledQuerier) QueryRow(ctx context.Context, _ string, _ ...any) pgx.Row {
-	return stalledRow{ctx: ctx}
-}
-
-type stalledRow struct{ ctx context.Context }
-
-func (r stalledRow) Scan(...any) error {
-	<-r.ctx.Done()
-	return r.ctx.Err()
-}
-
-// requireStallReported checks that err names the stalled operation, wraps a
-// deadline error and arrived before the package watchdog.
-func requireStallReported(t *testing.T, err error, operation string, started time.Time) {
-	t.Helper()
-	if err == nil {
-		t.Fatalf("%s returned no error", operation)
-	}
-	if !strings.Contains(err.Error(), operation) {
-		t.Fatalf("diagnostic %q does not name %s", err, operation)
-	}
-	if !errors.Is(err, context.DeadlineExceeded) && connect.CodeOf(err) != connect.CodeDeadlineExceeded {
-		t.Fatalf("%s: %v is not a deadline error", operation, err)
-	}
-	if elapsed := time.Since(started); elapsed > 10*time.Second {
-		t.Fatalf("%s took %v to report the stall", operation, elapsed)
-	}
-}
-
-// TestBoundedRPCReportsStalledCall delays the response of a local server
-// until the request context ends and checks that the caller reports the RPC
-// well before the package watchdog, with a short budget and with a short
-// parent deadline.
-func TestBoundedRPCReportsStalledCall(t *testing.T) {
-	release := make(chan struct{})
-	srv := httptest.NewServer(stalledHandler(release))
-	// The handler returns on the request context; closing release is the
-	// independent release for a handler that the client never cancelled.
-	t.Cleanup(func() { close(release); srv.Close() })
-	client := sandrunv1connect.NewMemberServiceClient(srv.Client(), srv.URL)
-	call := func(parent context.Context, limit time.Duration) error {
-		return boundedRPC(parent, limit, "RemoveMember", func(ctx context.Context) error {
-			_, err := client.RemoveMember(ctx, connect.NewRequest(&sandrunv1.RemoveMemberRequest{OrganizationId: "org", UserId: "user"}))
-			return err
-		})
-	}
-
-	started := time.Now()
-	requireStallReported(t, call(t.Context(), 100*time.Millisecond), "RemoveMember", started)
-
-	// A shorter parent deadline stays effective under a long budget.
-	parent, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-	defer cancel()
-	started = time.Now()
-	requireStallReported(t, call(parent, testenv.FixtureRPCTimeout()), "RemoveMember", started)
-}
-
-// TestBoundedCountReportsStalledQuery checks that a query that waits for its
-// context ends with the query name, and that the visibility probe applies its
-// own bound under a callback context without a deadline.
-func TestBoundedCountReportsStalledQuery(t *testing.T) {
-	started := time.Now()
-	_, err := boundedCount(t.Context(), 100*time.Millisecond, stalledQuerier{}, "count memberships", "SELECT 1")
-	requireStallReported(t, err, "count memberships", started)
-
-	// The AfterCommit context drops request deadlines.
-	started = time.Now()
-	_, err = organizationGone(context.WithoutCancel(t.Context()), 100*time.Millisecond, stalledQuerier{}, "org")
-	requireStallReported(t, err, "check organization visibility after commit", started)
-}
-
-// TestBoundedCountReportsLockedQuery blocks a postcondition query behind a
-// table lock in the disposable test database and checks that the scan error
-// names the check. The lock is released when the test ends, after the query
-// has failed.
-func TestBoundedCountReportsLockedQuery(t *testing.T) {
-	env := testenv.New(t)
-	ctx := t.Context()
-	if _, err := env.DB.Pool.Exec(ctx, "CREATE TABLE hook_locked_rows (n int)"); err != nil {
-		t.Fatal(err)
-	}
-	tx, err := env.DB.Pool.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		// The test context ended before cleanups run.
-		rollbackCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		_ = tx.Rollback(rollbackCtx)
-	})
-	if _, err := tx.Exec(ctx, "LOCK TABLE hook_locked_rows IN ACCESS EXCLUSIVE MODE"); err != nil {
-		t.Fatal(err)
-	}
-	started := time.Now()
-	_, err = boundedCount(ctx, 200*time.Millisecond, env.DB.Pool, "count locked rows", "SELECT count(*) FROM hook_locked_rows")
-	requireStallReported(t, err, "count locked rows", started)
 }

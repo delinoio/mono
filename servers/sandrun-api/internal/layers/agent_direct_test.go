@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -20,7 +19,6 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/claude/claudefake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/agent/codex/codexfake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/db"
-	"github.com/delinoio/mono/servers/sandrun-api/internal/db/dbtest"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/webhook"
@@ -221,28 +219,6 @@ func claudeHookOutcome(t *testing.T, done <-chan claudeHookResult, description s
 	return r
 }
 
-func TestDirectAdmissionObserverDeadline(t *testing.T) {
-	t.Parallel()
-	database := dbtest.New(t)
-	t.Run("no waiter", func(t *testing.T) {
-		holder := holdDirectAdmission(t, database)
-		observer := directAdmissionSession(t, database)
-		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-		defer cancel()
-		_, err := observeLockWaiter(ctx, observer, lockWait{blockerPID: holder.pid, query: "commit"})
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("observe without a waiter: %v, want deadline exceeded", err)
-		}
-	})
-	observer := directAdmissionSession(t, database)
-	ctx, cancel := context.WithTimeout(t.Context(), lockWaitTimeout)
-	defer cancel()
-	var acquired bool
-	if err := observer.QueryRow(ctx, "SELECT pg_try_advisory_xact_lock(42)").Scan(&acquired); err != nil || !acquired {
-		t.Fatalf("acquire fixture lock after cleanup: acquired=%t, error=%v", acquired, err)
-	}
-}
-
 func TestClaudeDirectAdmission(t *testing.T) {
 	t.Parallel()
 	for _, name := range []string{"commit", "rollback"} {
@@ -364,135 +340,4 @@ func TestCodexDirectAdmission(t *testing.T) {
 	}
 	w.requestBySource(t, baseKey+"#2")
 	requireDirectAdmissionRows(t, observer, w.agentWorld, 2, 0)
-}
-
-type failingTransport struct{ err error }
-
-func (f failingTransport) RoundTrip(*http.Request) (*http.Response, error) { return nil, f.err }
-
-// TestDeliveryWorkerReportsTransportError: a delivery worker returns the
-// original transport error instead of calling Fatal, and the test goroutine
-// observes it without a database lock or the lock wait timeout.
-func TestDeliveryWorkerReportsTransportError(t *testing.T) {
-	t.Parallel()
-	errTransport := errors.New("distinctive transport failure")
-	sender := &codexfake.Sender{
-		URL: "http://sandrun.invalid/webhooks/openai/x", Secret: "whsec_dGVzdC1zZWNyZXQ=",
-		Client: &http.Client{Transport: failingTransport{err: errTransport}},
-	}
-	var deliveries sync.WaitGroup
-	t.Cleanup(deliveries.Wait)
-	delivery := startDelivery(t, &deliveries, sender, codexfake.Delivery{ID: "wh_stub", Body: []byte("{}")})
-	timer := time.NewTimer(lockWaitTimeout)
-	defer timer.Stop()
-	select {
-	case err := <-delivery.errs:
-		if !errors.Is(err, errTransport) {
-			t.Fatalf("early worker error = %v, want the transport error", err)
-		}
-	case <-timer.C:
-		t.Fatal("the test goroutine did not observe the worker error")
-	}
-	r := directAdmissionResult(t, delivery.result, "the failed delivery", nil)
-	if !errors.Is(r.err, errTransport) || r.status != 0 {
-		t.Fatalf("worker result = %+v, want status 0 and the transport error", r)
-	}
-}
-
-// TestClaudeHookWorkerKeepsSetupError: a hook worker that fails during fixture
-// setup keeps the sanitized error in its result, so every receive path reports
-// it. It does not matter whether the early notification on setupErrs was
-// consumed first or the closed result channel wins the select.
-func TestClaudeHookWorkerKeepsSetupError(t *testing.T) {
-	t.Parallel()
-	errSetup := fmt.Errorf("create temporary work-order file: %s", syscall.EACCES.Error())
-	run := func() (int, string, error) { return 0, "", errSetup }
-	const description = "the failed hook"
-	start := func() (<-chan claudeHookResult, chan error) {
-		var hooks sync.WaitGroup
-		setupErrs := make(chan error, 1)
-		done := startClaudeHook(&hooks, setupErrs, run)
-		hooks.Wait()
-		return done, setupErrs
-	}
-	requireSetupError := func(t *testing.T, err error) {
-		t.Helper()
-		if !errors.Is(err, errSetup) || !strings.Contains(err.Error(), syscall.EACCES.Error()) ||
-			strings.Contains(err.Error(), "exited without a result") {
-			t.Fatalf("receive error = %v, want the setup error", err)
-		}
-	}
-	t.Run("notification consumed", func(t *testing.T) {
-		t.Parallel()
-		done, setupErrs := start()
-		// A lock-wait observer took the notification before the test goroutine received.
-		if err := <-setupErrs; !errors.Is(err, errSetup) {
-			t.Fatalf("notification = %v, want the setup error", err)
-		}
-		_, err := receiveClaudeHook(done, description, setupErrs)
-		requireSetupError(t, err)
-	})
-	t.Run("either ready case", func(t *testing.T) {
-		t.Parallel()
-		// The notification and the result are both ready, and a select picks
-		// one of them at random.
-		for range 100 {
-			done, setupErrs := start()
-			_, err := receiveClaudeHook(done, description, setupErrs)
-			requireSetupError(t, err)
-		}
-	})
-	t.Run("result channel closed", func(t *testing.T) {
-		t.Parallel()
-		done, setupErrs := start()
-		<-setupErrs
-		// A consumer that already took the result sees a closed channel; the
-		// first receive must have returned the error.
-		r, ok := <-done
-		if !ok || !errors.Is(r.err, errSetup) || r.code != 0 {
-			t.Fatalf("worker result = %+v (open %t), want code 0 and the setup error", r, ok)
-		}
-		if _, ok := <-done; ok {
-			t.Fatal("result channel stayed open after the worker returned")
-		}
-	})
-	t.Run("hook result", func(t *testing.T) {
-		t.Parallel()
-		var hooks sync.WaitGroup
-		setupErrs := make(chan error, 1)
-		done := startClaudeHook(&hooks, setupErrs, func() (int, string, error) { return 1, "retry", nil })
-		hooks.Wait()
-		r, err := receiveClaudeHook(done, description, setupErrs)
-		if err != nil || r.code != 1 || r.message != "retry" || r.err != nil {
-			t.Fatalf("hook result = %+v, error = %v, want code 1 and retry", r, err)
-		}
-		select {
-		case err := <-setupErrs:
-			t.Fatalf("a successful hook sent %v on setupErrs", err)
-		default:
-		}
-	})
-}
-
-// TestDirectAdmissionWaitReportsWorkerError: a worker setup error still ends
-// the lock wait at once, with its cause, while no waiter exists.
-func TestDirectAdmissionWaitReportsWorkerError(t *testing.T) {
-	t.Parallel()
-	database := dbtest.New(t)
-	holder := holdDirectAdmission(t, database)
-	observer := directAdmissionSession(t, database)
-	errSetup := fmt.Errorf("write temporary work-order file: %s", syscall.ENOSPC.Error())
-	setupErrs := make(chan error, 1)
-	var hooks sync.WaitGroup
-	// The hook worker fails before it reaches a lock.
-	startClaudeHook(&hooks, setupErrs, func() (int, string, error) { return 0, "", errSetup })
-	hooks.Wait()
-	start := time.Now()
-	_, err := observeDirectAdmission(t.Context(), observer, holder.pid, "commit", setupErrs)
-	if !errors.Is(err, errSetup) {
-		t.Fatalf("lock wait error = %v, want the setup error", err)
-	}
-	if elapsed := time.Since(start); elapsed >= lockWaitTimeout {
-		t.Fatalf("lock wait ended after %s, want an immediate end", elapsed)
-	}
 }

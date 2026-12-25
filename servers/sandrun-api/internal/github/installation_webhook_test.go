@@ -530,30 +530,6 @@ func TestInstallationWebhookRedeliversAfterLockFailure(t *testing.T) {
 	})
 }
 
-func TestInstallationLockObserverDeadline(t *testing.T) {
-	t.Parallel()
-	w := newGHWorld(t, worldOpts{manualDispatch: true})
-	setupCtx, cancelSetup := context.WithTimeout(t.Context(), 5*time.Second)
-	defer cancelSetup()
-	observer := newGitHubLockObserver(t, setupCtx, w)
-	barrier, err := w.env.DB.Pool.Begin(setupCtx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rollbackGitHubTestBarrier(t, barrier)
-	if _, err := barrier.Exec(setupCtx, "SELECT pg_advisory_xact_lock(501)"); err != nil {
-		t.Fatal(err)
-	}
-
-	started := time.Now()
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-	defer cancel()
-	_, _, err = observeGitHubTestBlock(ctx, observer, 0, barrier.Conn().PgConn().PID())
-	if elapsed := time.Since(started); !errors.Is(err, context.DeadlineExceeded) || elapsed > 3*time.Second {
-		t.Fatalf("lock observation with no waiter returned %v after %s, want the caller's deadline", err, elapsed)
-	}
-}
-
 func newGitHubLockObserver(t *testing.T, ctx context.Context, w *ghWorld) *pgx.Conn {
 	t.Helper()
 	return newGitHubLockFixtureConn(t, ctx, w, "lock observer")

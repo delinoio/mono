@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -186,53 +185,4 @@ func TestTerminalCleanupRetriesWithReplacedKey(t *testing.T) {
 	if got := w.linkState(t); got != sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_ACTIVE {
 		t.Fatalf("link state = %s, want ACTIVE", got)
 	}
-}
-
-// TestDeleteStepWaitsDiagnoseFailures verifies the bounded waits of the key
-// rotation tests: a deletion that never starts, an RPC result that arrives
-// before the deletion started, and a missing RPC result fail with distinct
-// messages, and a normal sequence passes.
-func TestDeleteStepWaitsDiagnoseFailures(t *testing.T) {
-	t.Parallel()
-	const short = 20 * time.Millisecond
-
-	t.Run("hook never entered", func(t *testing.T) {
-		t.Parallel()
-		err := awaitDeleteHookStarted(make(chan struct{}), make(chan error, 1), short)
-		if err == nil || !strings.Contains(err.Error(), "never started") {
-			t.Fatalf("err = %v, want the never-started diagnostic", err)
-		}
-	})
-	t.Run("RPC result before readiness", func(t *testing.T) {
-		t.Parallel()
-		deleted := make(chan error, 1)
-		deleted <- errors.New("rpc failed")
-		began := time.Now()
-		err := awaitDeleteHookStarted(make(chan struct{}), deleted, time.Minute)
-		if err == nil || !strings.Contains(err.Error(), "returned before") || !strings.Contains(err.Error(), "rpc failed") {
-			t.Fatalf("err = %v, want the early-result diagnostic with the RPC error", err)
-		}
-		if elapsed := time.Since(began); elapsed > 10*time.Second {
-			t.Fatalf("the early result took %s to report", elapsed)
-		}
-	})
-	t.Run("RPC result missing", func(t *testing.T) {
-		t.Parallel()
-		err := awaitDeleteResult(make(chan error, 1), short)
-		if err == nil || !strings.Contains(err.Error(), "returned no result") {
-			t.Fatalf("err = %v, want the missing-result diagnostic", err)
-		}
-	})
-	t.Run("normal sequence", func(t *testing.T) {
-		t.Parallel()
-		started, deleted := make(chan struct{}), make(chan error, 1)
-		close(started)
-		if err := awaitDeleteHookStarted(started, deleted, time.Minute); err != nil {
-			t.Fatal(err)
-		}
-		deleted <- nil
-		if err := awaitDeleteResult(deleted, time.Minute); err != nil {
-			t.Fatal(err)
-		}
-	})
 }

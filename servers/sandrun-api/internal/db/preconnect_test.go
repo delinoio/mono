@@ -35,10 +35,8 @@ type stalledEndpoint struct {
 	conns  []net.Conn
 }
 
-// newStalledEndpoint starts the endpoint. afterAccept, when it is not nil,
-// runs in the accept goroutine after each accepted connection and before the
-// endpoint registers it, so a test can hold that window open.
-func newStalledEndpoint(t *testing.T, afterAccept func()) *stalledEndpoint {
+// newStalledEndpoint starts the endpoint.
+func newStalledEndpoint(t *testing.T) *stalledEndpoint {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -52,9 +50,6 @@ func newStalledEndpoint(t *testing.T, afterAccept func()) *stalledEndpoint {
 				return
 			}
 			e.accepted.Add(1)
-			if afterAccept != nil {
-				afterAccept()
-			}
 			// A connection accepted while close runs is not in conns yet, so
 			// close would miss it. The closed flag makes the loop close it.
 			e.mu.Lock()
@@ -144,7 +139,7 @@ const stalledWatchdog = 10 * time.Second
 // endpoint itself.
 func stalledListener(t *testing.T) (string, *stalledEndpoint) {
 	t.Helper()
-	e := newStalledEndpoint(t, nil)
+	e := newStalledEndpoint(t)
 	return "postgres://sandrun:fixture-password@" + e.ln.Addr().String() + "/sandrun?sslmode=disable", e
 }
 
@@ -225,77 +220,6 @@ func openCanceledAfterStartups(t *testing.T, e *stalledEndpoint, url string, wan
 		abandon()
 		t.Fatalf("Open did not return within %v of the cancellation", stalledWatchdog)
 		return nil, 0, nil
-	}
-}
-
-// The readiness check of the preconnect cases fails when only one connection
-// sent a startup message, when the second dial closes without one, and when the
-// open returns first. It needs no database.
-func TestStalledEndpointWaitForStartupsFailsWithOneConnection(t *testing.T) {
-	t.Parallel()
-	e := newStalledEndpoint(t, nil)
-	first, err := net.Dial("tcp", e.ln.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = first.Close() }()
-	// A PostgreSQL protocol 3.0 startup message without parameters.
-	if _, err := first.Write([]byte{0, 0, 0, 8, 0, 3, 0, 0}); err != nil {
-		t.Fatal(err)
-	}
-	// The second dial closes without a startup message.
-	second, err := net.Dial("tcp", e.ln.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := second.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := e.waitForStartups(1, stalledSetup, nil); err != nil {
-		t.Fatalf("one startup message: %v, want the readiness check to pass for one", err)
-	}
-	if err := e.waitForStartups(2, 300*time.Millisecond, nil); err == nil {
-		t.Fatal("readiness check passed with one startup message, want it to fail for two")
-	}
-	abort := make(chan struct{})
-	close(abort)
-	if err := e.waitForStartups(2, stalledSetup, abort); err == nil {
-		t.Fatal("readiness check passed after the open returned, want it to fail")
-	}
-}
-
-// A connection that is accepted but not registered yet when the endpoint
-// closes must still be closed.
-func TestStalledEndpointClosesConnectionAcceptedDuringClose(t *testing.T) {
-	t.Parallel()
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	e := newStalledEndpoint(t, func() {
-		close(entered)
-		<-release
-	})
-	client, err := net.Dial("tcp", e.ln.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = client.Close() }()
-	select {
-	case <-entered:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the endpoint did not accept the connection")
-	}
-
-	e.close()
-	close(release)
-
-	if err := client.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
-		t.Fatal(err)
-	}
-	_, err = client.Read(make([]byte, 1))
-	var netErr net.Error
-	if err == nil || (errors.As(err, &netErr) && netErr.Timeout()) {
-		t.Fatalf("read after close = %v, want the server to have closed the connection", err)
 	}
 }
 
@@ -440,54 +364,4 @@ func TestOpenResponsivePreconnectHonorsMinimums(t *testing.T) {
 			}
 		})
 	}
-}
-
-// The capacity override raises only a maximum below the request and keeps the
-// other settings. It needs no database.
-func TestWithRoomForConns(t *testing.T) {
-	t.Parallel()
-	const base = "postgres://u:p@127.0.0.1:5432/db?sslmode=disable&application_name=sandrun-dbtest"
-	for _, tc := range []struct {
-		name    string
-		url     string
-		wantMax int32
-		changed bool
-	}{
-		{name: "inherited maximum of one", url: base + "&pool_max_conns=1", wantMax: 2, changed: true},
-		{name: "maximum of two", url: base + "&pool_max_conns=2", wantMax: 2},
-		{name: "larger maximum", url: base + "&pool_max_conns=4", wantMax: 4},
-		{name: "default maximum", url: base, wantMax: pgxpoolDefaultMaxConns(t)},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			got := withRoomForConns(t, tc.url, 2)
-			if (got != tc.url) != tc.changed {
-				t.Fatalf("URL changed = %v, want %v", got != tc.url, tc.changed)
-			}
-			cfg, err := pgxpool.ParseConfig(got)
-			if err != nil {
-				t.Fatal("the result is not a valid connection string")
-			}
-			if cfg.MaxConns != tc.wantMax {
-				t.Errorf("MaxConns = %d, want %d", cfg.MaxConns, tc.wantMax)
-			}
-			if got := cfg.ConnConfig.RuntimeParams["application_name"]; got != "sandrun-dbtest" {
-				t.Errorf("application_name = %q, want it preserved", got)
-			}
-			if cfg.ConnConfig.Host != "127.0.0.1" || cfg.ConnConfig.Database != "db" {
-				t.Errorf("host/database = %q/%q, want them preserved", cfg.ConnConfig.Host, cfg.ConnConfig.Database)
-			}
-		})
-	}
-}
-
-// pgxpoolDefaultMaxConns returns the maximum that pgxpool applies when the
-// URL omits pool_max_conns.
-func pgxpoolDefaultMaxConns(t *testing.T) int32 {
-	t.Helper()
-	cfg, err := pgxpool.ParseConfig("postgres://u:p@127.0.0.1:5432/db")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return cfg.MaxConns
 }

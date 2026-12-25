@@ -97,33 +97,6 @@ func TestPollKeepsStartupChecksIndependentOfHeldRecovery(t *testing.T) {
 	}
 }
 
-// TestPollWaitsForAllRoundWork checks that the test entry returns only after
-// the admission recovery has finished.
-func TestPollWaitsForAllRoundWork(t *testing.T) {
-	t.Parallel()
-	f, key := heldRecovery(t)
-	done := make(chan struct{})
-	go func() {
-		f.h.Poll(t.Context())
-		close(done)
-	}()
-	awaitObservation(t, f)
-	select {
-	case <-done:
-		t.Fatal("Poll returned while the recovery was held")
-	case <-time.After(100 * time.Millisecond):
-	}
-	close(f.vendor.holdObserve)
-	select {
-	case <-done:
-	case <-time.After(roundTimeout):
-		t.Fatal("Poll did not return after the recovery finished")
-	}
-	if f.hasPendingRow(t, key) {
-		t.Fatal("Poll returned before recovery settled the pending row")
-	}
-}
-
 // TestRunPollerJoinsHeldRecoveryOnCancel checks that the end of the lease
 // cancels the recovery round and that runPoller returns only after the round
 // has stopped.

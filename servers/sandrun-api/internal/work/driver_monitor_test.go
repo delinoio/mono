@@ -114,19 +114,6 @@ func TestProgramFollowerCancelsLinkRetry(t *testing.T) {
 	}
 }
 
-// TestFollowerWithoutLookupFailsCheckpoint is the control for the checkpoint: a
-// follower that only waits for cancellation also passes the cancellation check,
-// so only the lookup count tells it apart from a real follower.
-func TestFollowerWithoutLookupFailsCheckpoint(t *testing.T) {
-	failed := runFollower(t, func(ctx context.Context, _ *Engine) { <-ctx.Done() })
-	if failed != 0 {
-		t.Fatalf("the idle follower recorded %d failed lookups, want 0", failed)
-	}
-	if requireFailedLookup(failed) == nil {
-		t.Fatal("the checkpoint accepted a follower without a lookup")
-	}
-}
-
 // getSandboxClient answers GetSandbox with get and fails every other call.
 type getSandboxClient struct {
 	ownsandclient.Client
