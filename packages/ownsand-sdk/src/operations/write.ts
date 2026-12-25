@@ -264,10 +264,12 @@ export async function runWriteFile(
     controller.signal.throwIfAborted();
     const salt = newBindingSalt();
     // The agent admits an operation ID only while its UUID v7 timestamp is
-    // within 15 minutes, so the ID is allocated when the first chunk is ready
-    // to send and not before the source is read: a source that needs that long
-    // for its first chunk (or for the end of the stream after a full chunk)
-    // must not use up the admission window.
+    // within 15 minutes, so the ID is allocated when the first request is
+    // ready to send: not before the source is read, and not before the first
+    // transport is selected. A source that needs that long for its first chunk
+    // (or for the end of the stream after a full chunk), and a peer setup
+    // (`GetIceServers`, `OpenSession`) that needs that long before it succeeds
+    // or falls back to the relay, must not use up the admission window.
     let writeId: string | undefined;
     let grants: GrantKeeper | undefined;
     let offset = 0n;
@@ -278,7 +280,19 @@ export async function runWriteFile(
       controller.signal,
     )) {
       controller.signal.throwIfAborted();
-      writeId ??= ctx.ids.next();
+      if (writeId === undefined) {
+        // Wait for the first transport (a peer session, or the relay after a
+        // failed or forced-relay setup) before the ID exists. `sendChunk`
+        // selects again and gets the same live session or the relay at once,
+        // so its retry rules are unchanged. The wait keeps the abort and
+        // handle-closure behavior of the first selection in `sendChunk`, and
+        // no request or relay authorization exists yet when it ends early.
+        signal?.throwIfAborted();
+        await selector.select(signal);
+        signal?.throwIfAborted();
+        controller.signal.throwIfAborted();
+        writeId = ctx.ids.next();
+      }
       const request = create(WriteFileRequestSchema, {
         organizationId: ctx.organizationId,
         sandboxId: ctx.sandboxId,
