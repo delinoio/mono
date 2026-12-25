@@ -94,3 +94,99 @@ func TestInProgressAtQueueDeadline(t *testing.T) {
 		})
 	}
 }
+
+// TestInProgressAfterEnd checks the ordering that TestInProgressAtQueueDeadline
+// leaves out: the request already ended (the expiry sweep took the request
+// lock first, or the completed event came first) when the in_progress event
+// arrives. GitHub ran the job on the named runner, so the runner must change
+// to BUSY and cannot cover another queued job as idle capacity. The request
+// keeps its terminal state, and the normal cleanup follows the program exit.
+func TestInProgressAfterEnd(t *testing.T) {
+	t.Parallel()
+	const queueWait = time.Hour
+	cases := []struct {
+		name string
+		// end brings request 1 to its terminal state.
+		end       func(t *testing.T, w *ghWorld, runnerID string)
+		wantState sandrunv1.RequestState
+		wantEnd   sandrunv1.RequestEndReason
+	}{
+		{
+			name: "expiry sweep first",
+			end: func(t *testing.T, w *ghWorld, _ string) {
+				w.env.Clock.Advance(queueWait + 2*time.Minute)
+				w.l.Engine.Pass(t.Context(), w.org.ID)
+			},
+			wantState: sandrunv1.RequestState_REQUEST_STATE_EXPIRED,
+			wantEnd:   sandrunv1.RequestEndReason_REQUEST_END_REASON_MAX_QUEUE_WAIT,
+		},
+		{
+			name: "completed event first",
+			end: func(t *testing.T, w *ghWorld, _ string) {
+				w.send(t, "workflow_job", job("completed", 501, 1, sandRunLinux, ""))
+			},
+			wantState: sandrunv1.RequestState_REQUEST_STATE_CANCELED,
+			wantEnd:   sandrunv1.RequestEndReason_REQUEST_END_REASON_CANCELED_BY_SOURCE,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			w := newGHWorld(t, worldOpts{manualDispatch: true})
+			runnerID, _ := prepareWaitingRunner(t, w)
+			tc.end(t, w, runnerID)
+			ended := w.requestOfJob(t, 1)
+			if ended.GetState() != tc.wantState || ended.GetEndReason() != tc.wantEnd || ended.GetRunnerId() != "" {
+				t.Fatalf("request before the start event: %v", ended)
+			}
+
+			// A second job queues. The idle runner still covers it, so the
+			// dispatcher starts no runner for it.
+			w.send(t, "workflow_job", job("queued", 501, 2, sandRunLinux, ""))
+			w.l.Engine.Pass(t.Context(), w.org.ID)
+			if got := len(w.runners(t)); got != 1 {
+				t.Fatalf("runners while the idle runner covers the second job: %d", got)
+			}
+
+			// GitHub reports that the runner took the first job.
+			w.send(t, "workflow_job", job("in_progress", 501, 1, sandRunLinux, "sandrun-"+runnerID))
+			runner := w.runner(t, runnerID)
+			req := w.requestOfJob(t, 1)
+			if runner.GetState() != sandrunv1.RunnerState_RUNNER_STATE_BUSY || runner.GetRequestId() != req.GetRequestId() {
+				t.Fatalf("runner after the start event: %v", runner)
+			}
+			if req.GetState() != tc.wantState || req.GetEndReason() != tc.wantEnd || req.GetRunnerId() != runnerID || req.GetStartedAt() != nil {
+				t.Fatalf("request after the start event: %v", req)
+			}
+
+			// A repeated delivery changes nothing.
+			w.send(t, "workflow_job", job("in_progress", 501, 1, sandRunLinux, "sandrun-"+runnerID))
+			if again := w.runner(t, runnerID); again.GetState() != sandrunv1.RunnerState_RUNNER_STATE_BUSY || again.GetRequestId() != req.GetRequestId() {
+				t.Fatalf("runner after the repeated event: %v", again)
+			}
+
+			// The busy runner no longer covers the second job: the dispatcher
+			// starts another runner for it.
+			w.l.Engine.Pass(t.Context(), w.org.ID)
+			eventually(t, "a second runner for the queued job", func() bool {
+				w.l.Engine.Pass(t.Context(), w.org.ID)
+				return len(w.runners(t)) == 2
+			})
+			if second := w.requestOfJob(t, 2); second.GetState() != sandrunv1.RequestState_REQUEST_STATE_QUEUED {
+				t.Fatalf("second request: %v", second)
+			}
+
+			// The program exit cleans the busy runner up as for any GitHub job.
+			eventually(t, "the busy runner deleted after its program exit", func() bool {
+				got := w.runner(t, runnerID)
+				if got.GetState() == sandrunv1.RunnerState_RUNNER_STATE_BUSY {
+					w.progs.exit(got.GetOwnsandSandboxId())
+				}
+				return got.GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED && got.GetEndReason() == sandrunv1.RunnerEndReason_RUNNER_END_REASON_WORK_DONE
+			})
+			if final := w.requestOfJob(t, 1); final.GetState() != tc.wantState || final.GetEndReason() != tc.wantEnd {
+				t.Fatalf("request after the cleanup: %v", final)
+			}
+		})
+	}
+}
