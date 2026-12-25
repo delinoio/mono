@@ -773,13 +773,13 @@ describe("runner profile form", () => {
   });
 
   test.each([
-    ["idleTtlMinutes", "idleTtl", 1.001, 60_060],
-    ["maxTtlHours", "maxTtl", 1.001, 3_603_600],
-    ["maxQueueWaitMinutes", "maxQueueWait", 1.001, 60_060],
-    ["idleTtlMinutes", "idleTtl", 1, 60_000],
+    ["idleTtlMinutes", "idleTtl", "idle_ttl", 1.001, 60_060],
+    ["maxTtlHours", "maxTtl", "max_ttl", 1.001, 3_603_600],
+    ["maxQueueWaitMinutes", "maxQueueWait", "max_queue_wait", 1.001, 60_060],
+    ["idleTtlMinutes", "idleTtl", "idle_ttl", 1, 60_000],
   ] as const)(
     "serializes whole milliseconds for %s",
-    (field, duration, value, ms) => {
+    (field, duration, maskPath, value, ms) => {
       const form = {
         ...emptyProfileForm(),
         name: "linux-build",
@@ -800,12 +800,15 @@ describe("runner profile form", () => {
           toBinary(CreateRunnerProfileRequestSchema, createRequest),
         ).profile?.[duration],
       ).toEqual(durationFromMs(ms));
-      expect(
-        fromBinary(
-          UpdateRunnerProfileRequestSchema,
-          toBinary(UpdateRunnerProfileRequestSchema, updateRequest),
-        ).profile?.[duration],
-      ).toEqual(durationFromMs(ms));
+      const decodedUpdate = fromBinary(
+        UpdateRunnerProfileRequestSchema,
+        toBinary(UpdateRunnerProfileRequestSchema, updateRequest),
+      );
+      expect(decodedUpdate.profile?.[duration]).toEqual(durationFromMs(ms));
+      // The server applies only masked fields, so the duration is saved only
+      // when the mask selects its field. Only this field and the name differ
+      // from the empty form.
+      expect(decodedUpdate.updateMask?.paths).toEqual(["name", maskPath]);
     },
   );
 
