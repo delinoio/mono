@@ -1274,3 +1274,99 @@ func TestPaymentActivatesPendingRowWithoutCheckoutTransaction(t *testing.T) {
 		t.Fatalf("paddle_subscriptions has %d rows for the unbound subscription", n)
 	}
 }
+
+// TestWebhookDuplicateLogKeepsIdentifiers checks that the record of a
+// redelivered event carries the billing account and transaction IDs of the
+// first delivery, while the redelivery stays acknowledged and changes no
+// money.
+func TestWebhookDuplicateLogKeepsIdentifiers(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	acct := f.account()
+	logs := f.captureLogs()
+
+	deliver := func(eventID, eventType string, data any) {
+		t.Helper()
+		body := paddletest.Event(eventID, eventType, f.clock.Now(), data)
+		if code := f.deliver(body, paddle.SignatureHeaderValue(whSecret, f.clock.Now(), body)); code != http.StatusOK {
+			t.Fatalf("%s: status %d, want %d", eventID, code, http.StatusOK)
+		}
+	}
+	webhookRecord := func(eventID string) map[string]any {
+		t.Helper()
+		var found []map[string]any
+		for _, e := range loggedEvents(t, logs, "billing_paddle_webhook") {
+			if e["paddle_event_id"] == eventID {
+				found = append(found, e)
+			}
+		}
+		if len(found) != 2 {
+			t.Fatalf("%s: %d billing_paddle_webhook records, want 2: %v", eventID, len(found), found)
+		}
+		first, dup := found[0], found[1]
+		if dup["result"] != webhookDuplicate || first["result"] == webhookDuplicate {
+			t.Fatalf("%s: results %v then %v, want a first delivery and then a duplicate", eventID, first["result"], dup["result"])
+		}
+		for _, key := range []string{"event_type", "billing_account_id", "paddle_transaction_id"} {
+			if first[key] != dup[key] {
+				t.Errorf("%s: %s = %v on the first delivery and %v on the duplicate", eventID, key, first[key], dup[key])
+			}
+		}
+		return dup
+	}
+
+	// An attributed transaction.completed event.
+	data := paddletest.Transaction(paddletest.TransactionData{
+		ID: "txn_dup_attributed", Origin: paddle.OriginSubscriptionRecurring, BillingAccountID: acct,
+		PriceID: priceID, SubtotalCents: 1000,
+	})
+	deliver("evt_dup_attributed", paddle.EventTransactionCompleted, data)
+	deliver("evt_dup_attributed", paddle.EventTransactionCompleted, data)
+	dup := webhookRecord("evt_dup_attributed")
+	if dup["billing_account_id"] != acct || dup["paddle_transaction_id"] != "txn_dup_attributed" {
+		t.Errorf("duplicate record = %v, want billing_account_id %s and paddle_transaction_id txn_dup_attributed", dup, acct)
+	}
+	f.wantLedger(acct, wantEntry{LedgerSubscriptionCredit, 10 * usd, 10 * usd})
+	if got := f.balance(acct); got != 10*usd {
+		t.Errorf("balance after the duplicate = %d, want %d", got, 10*usd)
+	}
+
+	// A transaction that no billing account owns keeps an empty account ID.
+	unmatched := paddletest.Transaction(paddletest.TransactionData{
+		ID: "txn_dup_unmatched", Origin: paddle.OriginWeb, PriceID: priceID, SubtotalCents: 1000,
+	})
+	deliver("evt_dup_unmatched", paddle.EventTransactionCompleted, unmatched)
+	deliver("evt_dup_unmatched", paddle.EventTransactionCompleted, unmatched)
+	dup = webhookRecord("evt_dup_unmatched")
+	if dup["billing_account_id"] != "" || dup["paddle_transaction_id"] != "txn_dup_unmatched" {
+		t.Errorf("unmatched duplicate record = %v, want an empty billing_account_id and paddle_transaction_id txn_dup_unmatched", dup)
+	}
+
+	// The records never carry the payload, the secret or the signature.
+	for _, secret := range []string{whSecret, "ctm_", "custom_data", paddle.SignatureHeader} {
+		if strings.Contains(logs.String(), secret) {
+			t.Errorf("webhook logs contain %q", secret)
+		}
+	}
+	f.wantLedger(acct, wantEntry{LedgerSubscriptionCredit, 10 * usd, 10 * usd})
+}
+
+func TestEventTransactionID(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, eventType, data, want string
+	}{
+		{"completed", paddle.EventTransactionCompleted, `{"id":"txn_1"}`, "txn_1"},
+		{"payment failed", paddle.EventTransactionPaymentFailed, `{"id":"txn_2"}`, "txn_2"},
+		{"subscription", "subscription.updated", `{"id":"sub_1","transaction_id":"txn_3"}`, "txn_3"},
+		{"adjustment created", paddle.EventAdjustmentCreated, `{"id":"adj_1","transaction_id":"txn_4"}`, "txn_4"},
+		{"adjustment updated", paddle.EventAdjustmentUpdated, `{"id":"adj_1","transaction_id":"txn_5"}`, "txn_5"},
+		{"unparsable", paddle.EventTransactionCompleted, `[1]`, ""},
+		{"unknown type", "customer.created", `{"id":"ctm_1"}`, ""},
+	} {
+		got := eventTransactionID(paddle.Event{EventType: tc.eventType, Data: []byte(tc.data)})
+		if got != tc.want {
+			t.Errorf("%s: eventTransactionID = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
