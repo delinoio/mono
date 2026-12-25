@@ -132,8 +132,12 @@ type execWriter struct {
 	a              *app
 	ctx            context.Context // Ends the wait for a blocked write; nil waits without limit.
 	stdout, stderr utf8Stream
-	writeErr       error
-	outW, errW     io.Writer
+	// flushedStdout and flushedStderr report that, during the event in
+	// progress, the replacement record of that stream was written completely.
+	// They are reset at the start of every event.
+	flushedStdout, flushedStderr bool
+	writeErr                     error
+	outW, errW                   io.Writer
 }
 
 func newExecWriter(ctx context.Context, a *app) *execWriter {
@@ -172,6 +176,7 @@ func (w *execWriter) stderrWriter() io.Writer {
 
 func (w *execWriter) event(ev sandrun.ExecEvent) error {
 	stdout, stderr := w.stdout.snapshot(), w.stderr.snapshot()
+	w.flushedStdout, w.flushedStderr = false, false
 	err := w.writeEvent(ev)
 	if errors.Is(err, errOutputAbandoned) {
 		// The interrupt ended the wait for a blocked write. Do not record it as
@@ -179,6 +184,18 @@ func (w *execWriter) event(ev sandrun.ExecEvent) error {
 		// not acknowledged: restore the decoder state so the resume offsets
 		// stay at the last acknowledged byte. The SDK wraps the error in
 		// ExecStreamError to retain its own offsets.
+		//
+		// A replacement record that the event wrote completely before the
+		// abandoned write is delivered output. Its pending bytes stay cleared,
+		// so the resume offset of that stream does not rewind over bytes that
+		// the record already represents. The SDK keeps the offset of the last
+		// acknowledged event, which is where the remaining bytes begin.
+		if w.flushedStdout {
+			stdout.clearFlushed()
+		}
+		if w.flushedStderr {
+			stderr.clearFlushed()
+		}
 		w.stdout, w.stderr = stdout, stderr
 		return err
 	}
@@ -268,7 +285,15 @@ func (w *execWriter) flush(kind sandrun.ExecEventKind, execID string) error {
 	}
 	offset := stream.resumeOffset(stream.next)
 	stream.pending = stream.pending[:0]
-	return w.writeOutput(kind, execID, offset, string(utf8.RuneError))
+	if err := w.writeOutput(kind, execID, offset, string(utf8.RuneError)); err != nil {
+		return err
+	}
+	if kind == sandrun.ExecEventStderr {
+		w.flushedStderr = true
+	} else {
+		w.flushedStdout = true
+	}
+	return nil
 }
 
 func (w *execWriter) flushAll(execID string) error {
@@ -290,6 +315,14 @@ type utf8Stream struct {
 func (u utf8Stream) snapshot() utf8Stream {
 	u.pending = append([]byte(nil), u.pending...)
 	return u
+}
+
+// clearFlushed drops the pending bytes and the malformed run that a completed
+// replacement record already represents. It keeps next, so that the offsets of
+// the stream stay those of the last acknowledged byte.
+func (u *utf8Stream) clearFlushed() {
+	u.pending = u.pending[:0]
+	u.invalidRun = false
 }
 
 func (u *utf8Stream) decode(offset int64, data []byte) (int64, string) {
