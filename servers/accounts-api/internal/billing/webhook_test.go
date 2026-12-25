@@ -278,8 +278,32 @@ func TestWebhookRefundAndChargeback(t *testing.T) {
 		t.Fatalf("balance %d", f.balance(acct))
 	}
 	// The approval removes the credit, and the balance becomes negative.
-	f.webhook(paddle.EventAdjustmentUpdated, paddletest.Adjustment("adj_1", "refund", "approved", "txn_buy", 1000))
-	f.webhook(paddle.EventAdjustmentUpdated, paddletest.Adjustment("adj_1", "refund", "approved", "txn_buy", 1000))
+	// The first delivery must succeed and apply the refund. The replay uses a
+	// fresh event ID, so it exercises adjustment-ID deduplication and must be
+	// acknowledged without a second refund. Checking both results keeps the
+	// test from passing when the first delivery fails and the replay applies
+	// the refund.
+	approved := paddletest.Adjustment("adj_1", "refund", "approved", "txn_buy", 1000)
+	refunded := []wantEntry{
+		{LedgerSubscriptionCredit, 10 * usd, 10 * usd},
+		{LedgerUsage, -4 * usd, 6 * usd},
+		{LedgerRefund, -10 * usd, -4 * usd},
+	}
+	if got := f.webhookResult(paddle.EventAdjustmentUpdated, approved); got != webhookApplied {
+		t.Fatalf("approved refund result = %q, want %q", got, webhookApplied)
+	}
+	f.wantLedger(acct, refunded...)
+	if f.balance(acct) != -4*usd {
+		t.Fatalf("balance after approved refund = %d, want %d", f.balance(acct), -4*usd)
+	}
+	f.clock.Advance(time.Second)
+	if got := f.webhookResult(paddle.EventAdjustmentUpdated, approved); got != webhookIgnored {
+		t.Fatalf("approved refund replay result = %q, want %q", got, webhookIgnored)
+	}
+	f.wantLedger(acct, refunded...)
+	if f.balance(acct) != -4*usd {
+		t.Fatalf("balance after approved refund replay = %d, want %d", f.balance(acct), -4*usd)
+	}
 
 	type chargebackRecord struct {
 		TransactionID   string
@@ -305,11 +329,7 @@ func TestWebhookRefundAndChargeback(t *testing.T) {
 		}
 		return record
 	}
-	want := []wantEntry{
-		{LedgerSubscriptionCredit, 10 * usd, 10 * usd},
-		{LedgerUsage, -4 * usd, 6 * usd},
-		{LedgerRefund, -10 * usd, -4 * usd},
-	}
+	want := refunded
 	// Record the chargeback even though the full refund leaves no credit to reverse.
 	chargeback := paddletest.Adjustment("adj_2", "chargeback", "approved", "txn_buy", 1000)
 	if got := f.webhookResult(paddle.EventAdjustmentCreated, chargeback); got != webhookApplied {
