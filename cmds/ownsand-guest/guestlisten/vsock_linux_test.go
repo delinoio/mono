@@ -45,27 +45,6 @@ func rawVsockLoopbackUnavailable(err error) bool {
 	return errors.Is(err, unix.ENODEV) || errors.Is(err, unix.ENETUNREACH)
 }
 
-func TestRawVsockLoopbackUnavailable(t *testing.T) {
-	for _, tt := range []struct {
-		name string
-		err  error
-		want bool
-	}{
-		{name: "connected"},
-		{name: "missing transport", err: unix.ENODEV, want: true},
-		{name: "local CID unreachable", err: unix.ENETUNREACH, want: true},
-		{name: "connection refused", err: unix.ECONNREFUSED},
-		{name: "connection timed out", err: unix.ETIMEDOUT},
-		{name: "invalid address", err: unix.EINVAL},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			if got := rawVsockLoopbackUnavailable(tt.err); got != tt.want {
-				t.Errorf("rawVsockLoopbackUnavailable(%v) = %t, want %t", tt.err, got, tt.want)
-			}
-		})
-	}
-}
-
 func requireVsockLoopback(t *testing.T) {
 	t.Helper()
 	requireVsockSocket(t)

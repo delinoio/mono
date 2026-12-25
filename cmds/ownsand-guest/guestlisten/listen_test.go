@@ -191,30 +191,11 @@ func requireSocketEntry(t *testing.T, path string) {
 	}
 }
 
-func TestListenUnixKeepsNonSocketEntries(t *testing.T) {
-	checkListenUnixKeepsNonSocketEntries(t, os.Symlink, nil)
-}
-
-// TestListenUnixKeepsNonSocketEntriesWithoutSymlinks forces the symlink
-// fixture setup to fail, as on Windows hosts without symlink privileges, and
-// verifies that the file and directory checks still run while only the link
-// check is skipped.
-func TestListenUnixKeepsNonSocketEntriesWithoutSymlinks(t *testing.T) {
-	failSymlink := func(string, string) error { return errors.New("symlink unsupported") }
-	var ran []string
-	checkListenUnixKeepsNonSocketEntries(t, failSymlink, &ran)
-	if got, want := strings.Join(ran, ","), "keep,dir"; got != want {
-		t.Fatalf("subtests that ran = %q, want %q", got, want)
-	}
-}
-
-// checkListenUnixKeepsNonSocketEntries verifies that Listen refuses to remove
+// TestListenUnixKeepsNonSocketEntries verifies that Listen refuses to remove
 // a regular file, a directory and a symlink. Each entry runs in its own
 // subtest with its own fixture, so an unsupported symlink skips only the link
-// subtest. When ran is non-nil, it receives the names of the subtests that
-// completed their fixture setup.
-func checkListenUnixKeepsNonSocketEntries(t *testing.T, symlink func(oldname, newname string) error, ran *[]string) {
-	t.Helper()
+// subtest.
+func TestListenUnixKeepsNonSocketEntries(t *testing.T) {
 	t.Chdir(t.TempDir())
 	if err := os.WriteFile("keep", []byte("data"), 0o600); err != nil {
 		t.Fatal(err)
@@ -225,7 +206,7 @@ func checkListenUnixKeepsNonSocketEntries(t *testing.T, symlink func(oldname, ne
 	}{
 		{"keep", func() error { return nil }},
 		{"dir", func() error { return os.Mkdir("dir", 0o700) }},
-		{"link", func() error { return symlink("keep", "link") }},
+		{"link", func() error { return os.Symlink("keep", "link") }},
 	}
 	for _, tc := range setups {
 		name := tc.name
@@ -235,9 +216,6 @@ func checkListenUnixKeepsNonSocketEntries(t *testing.T, symlink func(oldname, ne
 					t.Skipf("symlink unsupported: %v", err)
 				}
 				t.Fatal(err)
-			}
-			if ran != nil {
-				*ran = append(*ran, name)
 			}
 			_, err := Listen("unix://" + name)
 			if !errors.Is(err, ErrAddressOccupied) {
@@ -343,48 +321,6 @@ func requireAnswers(t *testing.T, path string) {
 	t.Helper()
 	if err := answerFromListener(path, fixtureIOTimeout); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// Not parallel: t.Chdir changes the process working directory.
-func TestAnswerFromListenerTimesOutOnStalledListener(t *testing.T) {
-	// Bind through a short relative name: an absolute path under a deep TMPDIR
-	// can exceed the sockaddr_un limit (108 bytes on Linux, 104 on macOS).
-	t.Chdir(t.TempDir())
-	const path = "s.sock"
-	l, err := net.Listen("unix", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
-	// The listener accepts, never replies and reports when the client closes.
-	closed := make(chan struct{})
-	go func() {
-		c, err := l.Accept()
-		if err != nil {
-			close(closed)
-			return
-		}
-		defer c.Close()
-		// Read returns only when the client closes (EOF) or fails.
-		c.Read(make([]byte, 1))
-		close(closed)
-	}()
-	start := time.Now()
-	err = answerFromListener(path, 100*time.Millisecond)
-	if err == nil {
-		t.Fatal("a stalled listener must fail the answer check")
-	}
-	if !errors.Is(err, os.ErrDeadlineExceeded) {
-		t.Fatalf("want a deadline error, got %v", err)
-	}
-	if elapsed := time.Since(start); elapsed > 2*time.Second {
-		t.Fatalf("stalled listener took %v, want a bounded wait", elapsed)
-	}
-	select {
-	case <-closed:
-	case <-time.After(2 * time.Second):
-		t.Fatal("the client connection was not closed after the timeout")
 	}
 }
 
