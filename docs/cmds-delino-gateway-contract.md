@@ -26,6 +26,23 @@ Use `DELINO_GATEWAY_CLOUD_TOKEN` only for Cloud. Cloud defaults to the resource 
 
 `setup claude-code|codex|opencode` points a coding agent at a gateway alias. It supports Linux and macOS. Use only configuration that the client documents, in its user-level file. Refuse a directory inside a Git repository. Keep unrelated settings, comments and formatting, compare the decoded result with the intended change before a write, replace the file atomically and never write over a concurrent change. Store the virtual key with mode 0600 in a separate file that the client reads through its documented helper or file reference. Store the undo record and the first backup next to it. Do not replace the private files when another setup finished meanwhile, or when another setting reads the key file for a different gateway. When a write fails, restore the previous key file, undo record and backup. Name an issued key that is not in use. `--undo` restores only values that still equal what the command wrote. It keeps the key file while a remaining setting refers to it, the backup when the configuration file no longer exists, and a link that replaced the file. A repeated `--undo` completes an interrupted one. `--issue-key` calls `key.issue` once per client and address, with a name from the client and the host. It takes the address, token and workspace from the [saved login](#saved-logins) rules and sends a token only to its own server. A repeated command for a known address needs no login. `--dry-run` changes no client configuration and issues no key. With `--issue-key` it checks the login, which can refresh a saved Cloud login. Never print a key or a previous value.
 
+### Own upstream accounts
+
+`account connect SERVICE --name NAME --pool POOL` is the single step to add an upstream account of the caller. It resolves the server with `login.Resolve` and works the same for an installation and, with `--cloud`, for Gateway Cloud. `oss/gateway/internal/connect` owns the steps, so that other client surfaces reuse them.
+
+- Read the key from `DELINO_GATEWAY_PROVIDER_KEY`, standard input, a terminal prompt without echo, the local page or the OpenRouter sign-in. Never accept it as an argument, print it, log it or write it to disk. Send it in exactly one `account.connect` or `credential.set` call. Never repeat an unknown option or a bad line, because a person can paste the key in the wrong place.
+- Require an explicit statement of the person that the account is their own and that the provider's terms allow the use. Accept `--own-account`, the answer in a terminal or the check box on the local page. Never set it for the person. `reconnect` keeps the recorded statement. It sends a new one only for `--own-account` or the check box on the local page.
+- Validate the name, the pool, the tier and the plan of the options before any other step, because the OpenRouter sign-in creates a key.
+- `--batch` validates all lines before the first call: the form and size of each key, the name, the tier, the plan, duplicate names and the number of accounts. The gateway owns these rules, and `account.connect` applies the same `ValidateAccount`. An error names the line and the field, and never a value. After the first call, only a reason that depends on the workspace can refuse an account, such as a name of another person or a full pool. Each account succeeds or fails completely, and the result has one entry for each.
+- `account connect` needs only `manage_keys`. Without `view`, take the facts of the service from the catalog of the command, let the gateway decide about an unknown service, and report the account as saved without a status.
+- After the call, wait for the usage report and the model index that the scheduler of the gateway reads with the new key. A list that the provider returned for another key is not evidence, so read `ModelListAt` of the account. Do not call `model.sync` for the check, because a wrong key would mark the index of the provider as stale for the other accounts. A model index that the vendor shows without a key is not evidence. Poll with increasing pauses, because each call adds an audit entry.
+- Send a real test request only for `--test`, and say that it can cost money. Use a temporary alias with a route to exactly this account and a virtual key for one request that expires after ten minutes. Remove both in every case. Report each one whose removal the gateway did not confirm. Without a selected model, use the text model with the lowest known price, also one with the zero rates of a plan. When the provider refuses the key, report `rejected` with the step `reconnect`.
+- Report a typed status and typed next steps with commands. Offer a model sync only for a provider that permits `/v1/models`, and `model.set` for the others. Quote the text of a provider, such as a model ID, in each command.
+
+The local page listens on a random port of `127.0.0.1` at a path with 256 random bits. It accepts one submission and closes after it, after 10 minutes or with the command. Accept a request only with the exact `Host`, and a submission only with the exact `Origin`, without a cross-site `Sec-Fetch-Site`, and with the token of the page. Send `no-store` and a content security policy that permits no script, no external resource and no frame. Do not log requests.
+
+The OpenRouter sign-in follows its [documented PKCE flow](https://openrouter.ai/docs/guides/overview/auth/oauth) with `S256`. The verifier stays in the process. The callback uses `localhost`, because OpenRouter documents only that name, on the same server and with a random path and `state`. `--no-callback` omits the callback and asks for the code. No other provider has a sign-in flow. Never reuse the login of another tool.
+
 ### Saved logins
 
 Saving a login is opt-in. `login EMAIL --save`, `cloud login --save` and, for a service token on stdin, `login --token --save` and `cloud login --token --save` keep a login for later commands. `--token` accepts only a `dgsa_` token, never as an argument. Before it stores a login, the command identifies the account with `identity.list`. It stores nothing when the server rejects the token or when the account cannot see the selected workspace, and then revokes the new session. The result shows the server, account, workspace, expiry and storage. No command prints a saved token.
@@ -51,7 +68,7 @@ The Gateway has its own store. The Go visibility rules keep `cmds/internal/creds
 
 ## Security
 
-Read secrets outside command arguments. Do not send inference credentials as management authority.
+Read secrets outside command arguments. The local page of `account connect` protects a provider key from other web sites, from other computers and from the agent that runs the command. It does not protect the key from other programs of the same user. Do not send inference credentials as management authority.
 
 ## Logging
 
@@ -63,7 +80,7 @@ Run `go test ./...` and exercise bootstrap and management against a clean instal
 
 ## Dependencies and Integrations
 
-Gateway, embedded console, Connect client, `internal/logto` for the Cloud sign-in and `github.com/zalando/go-keyring` (MIT) for the OS keychain.
+Gateway, embedded console, Connect client, `internal/logto` for the Cloud sign-in, `github.com/zalando/go-keyring` (MIT) for the OS keychain and `golang.org/x/term` (BSD-3-Clause) for the hidden prompt.
 
 ## Change Triggers
 

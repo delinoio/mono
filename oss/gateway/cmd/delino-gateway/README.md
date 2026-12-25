@@ -96,6 +96,54 @@ delino-gateway setup codex --undo
 
 The command keeps other settings, comments and formatting. It refuses a configuration directory inside a Git repository and a file that it cannot edit safely. It stores the key, the undo record and the backup with mode 0600 in `delino-gateway/setup` below your user configuration directory, for example `~/.config/delino-gateway/setup/codex.key`. The directory excludes itself from Git. Restart running sessions of the client after a change.
 
+## Connect your own AI accounts
+
+`delino-gateway account connect SERVICE` adds one of your own subscriptions or API accounts to your pool in one step. You need a [login](#sign-in) with the `manage_keys` permission. The free check, the status and the other `account` commands also need `view`. Add `--cloud` for Gateway Cloud.
+
+```sh
+delino-gateway account connect opencode-go --name go-1 --pool plans
+delino-gateway account list
+```
+
+`SERVICE` is a service from `catalog.search`, such as `opencode-go`, `kimi-code` or `openrouter`. The command creates the missing providers, sends the key to the gateway in one `account.connect` call, waits up to 30 seconds for a free check and prints the status with the next steps. If the gateway refuses the call, nothing changes. A repeated command with the same `--name` replaces the key.
+
+You must state that the account is your own and that the provider's terms allow you to use it through a gateway. Read the provider's policy first. Add `--own-account`, answer the question in the terminal or select the statement on the local page. Without the statement, the command saves nothing.
+
+### Supply the key
+
+The command never prints the key, never writes it to a file and never accepts it as an argument. The first available way in this table is the default. An option selects another way.
+
+| Way                                                        | Behavior                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DELINO_GATEWAY_PROVIDER_KEY`                              | One key in the environment.                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| Terminal, or `--open`                                      | Prints the page where you create the key and reads the key without echo. `--open` also opens the page.                                                                                                                                                                                                                                                                                                                                                                                        |
+| Standard input, or `--stdin`                               | One key from a pipe. Without data for 20 seconds, the command continues with the next way. `--stdin` waits.                                                                                                                                                                                                                                                                                                                                                                                   |
+| `--oauth` (for `openrouter`)                               | Opens a local page and then OpenRouter, where you approve a new key. Set defaults for that key with `--key-limit USD` and `--key-expiration 30-days`. With `--no-callback`, you enter the code that OpenRouter shows, for example on a remote host. If OpenRouter created a key that the gateway did not save, the command tells you to delete it at OpenRouter.                                                                                                                              |
+| `--local-form`, when this computer has a graphical session | Prints and opens a page on `127.0.0.1` where you paste the key. The page has a random address, accepts one submission and closes after 10 minutes. An AI agent that runs the command does not see the key.                                                                                                                                                                                                                                                                                    |
+| `--batch`                                                  | Several accounts of one service on standard input, one per line: `NAME=KEY`, or a JSON object with `Name`, `Secret` and the optional `Tier`, `Plan` and `ExpiresAt`. Needs `--own-account`. The command checks all lines first. If a line is not valid, it names that line and saves nothing. It then connects each account separately. The gateway can still refuse one of them, for example because the pool is full, and the others stay connected. With `--json`, the result is an array. |
+
+Add `--no-browser` to print an address without opening it.
+
+### Other options
+
+| Option                                                          | Behavior                                                                                                                                                                                                                                                                                                                                       |
+| --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--tier N`                                                      | [Tier](../../OPERATIONS.md#pool-settings) in the pool. The default is 0 for a subscription and 1 for a metered key.                                                                                                                                                                                                                            |
+| `--plan NAME`, `--fee USD`, `--renews DATE`, `--cycle-months N` | [Plan](../../OPERATIONS.md#describe-a-plan) of the account, for its windows, renewal date and value.                                                                                                                                                                                                                                           |
+| `--key-expires DATE`                                            | Date when the provider key expires, for alerts.                                                                                                                                                                                                                                                                                                |
+| `--test`, `--test-model ID`                                     | Send one short real request with this account. It can cost money. This needs the `manage` and `use` permissions. The command uses a temporary alias and a temporary virtual key and then removes both. If it cannot confirm that, the step `clean_up` names what can remain. Without a model ID, it uses the text model with the lowest price. |
+| `--no-check`                                                    | Do not wait for the free check.                                                                                                                                                                                                                                                                                                                |
+| `--json`                                                        | Print the result as JSON. `NextSteps` contains `Code`, `Text` and, when possible, `Command`.                                                                                                                                                                                                                                                   |
+
+`Status` in the JSON result is `connected`, `unverified`, `rejected` or `failed`. `CheckedBy` names the reason: `provider_sign_in`, `usage_report`, `model_list`, `test_request` or `none`. An unverified account is saved, but nothing shows yet that the provider accepts its key. A failed account with the step `retry` has an unknown outcome, for example after a lost connection. List the accounts before you repeat the command. The command exits with status 1 when an account is rejected or not saved.
+
+### Manage connected accounts
+
+- `delino-gateway account list` shows your accounts with their status, pools and most important next step. A person with the `manage` permission also sees the accounts of others.
+- `delino-gateway account status [NAME]` shows the plan windows, models, aliases and all next steps. Add `--test` to send one test request with the account.
+- `delino-gateway account reconnect NAME` replaces the key of an account and ends its block. It accepts the same ways to supply the key, except `--batch`. Add `--own-account` if the gateway asks you to confirm the account again.
+- `delino-gateway account remove NAME` deletes the key from the gateway and the account from its pools. It asks first, or needs `--yes`. The key stays valid at the provider until you delete it there.
+
 ## Run a management operation
 
 Use `delino-gateway rpc ACTION` for any v1 management action available to your account. The gateway checks permissions and audits the action. Without `--input`, the CLI sends an empty object. Pass one UTF-8 JSON object using `--input FILE` or `--input -` for standard input. Pipe secret values directly from a trusted source. Do not put credentials in shell history or CI logs.
@@ -108,7 +156,7 @@ delino-gateway rpc request.list
 delino-gateway rpc usage.get --json
 ```
 
-Run `delino-gateway actions` to list the actions that the gateway supports. Run `delino-gateway actions ACTION` to see the input schema and an example. Both need `DELINO_GATEWAY_TOKEN`. Add `--json` for the complete description, including the fields that carry a secret.
+Run `delino-gateway actions` to list the actions that the gateway supports. Run `delino-gateway actions ACTION` to see the input schema and an example. Both need a [saved login](#sign-in) or `DELINO_GATEWAY_TOKEN`. Add `--json` for the complete description, including the fields that carry a secret.
 
 ```sh
 delino-gateway actions
@@ -125,6 +173,7 @@ Issuing a key changes the workspace. Store the returned token securely at issuan
 | `--workspace ID`, `DELINO_GATEWAY_WORKSPACE` | Current workspace. Defaults to empty for actions outside a workspace.                                                                                                                  |
 | `DELINO_GATEWAY_TOKEN`                       | Session or service account bearer token for protected RPCs.                                                                                                                            |
 | `DELINO_GATEWAY_KEY`                         | Virtual key for `setup`. If empty, `setup` reads the key from standard input.                                                                                                          |
+| `DELINO_GATEWAY_PROVIDER_KEY`                | Provider key for `account connect` and `account reconnect`.                                                                                                                            |
 | `DELINO_GATEWAY_PASSWORD`                    | Password for bootstrap and login. If empty, pipe one line of at most 4096 bytes including its optional trailing newline. The CLI refuses interactive input with echo.                  |
 | `--save`, `--token`                          | Save a login, and read a service token from standard input in place of a sign-in. Only for `login` and `cloud login`.                                                                  |
 | `DELINO_GATEWAY_LOGIN_STORE`                 | `keychain` (default, with the file as a fallback) or `file`. Selects where `--save` keeps the token.                                                                                   |

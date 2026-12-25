@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,6 +22,7 @@ import (
 
 	gateway "github.com/delinoio/mono/oss/gateway"
 	console "github.com/delinoio/mono/oss/gateway/console"
+	"github.com/delinoio/mono/oss/gateway/internal/connect"
 	"github.com/delinoio/mono/oss/gateway/internal/login"
 	"github.com/delinoio/mono/oss/gateway/store"
 )
@@ -38,6 +40,9 @@ const help = `Delino Gateway
   delino-gateway rpc ACTION [--input FILE|-]
   delino-gateway actions [ACTION]
   delino-gateway setup claude-code|codex|opencode --model ALIAS | --undo
+  delino-gateway account connect SERVICE --name NAME --pool POOL [--cloud]
+  delino-gateway account list|status|reconnect|remove [NAME] [--cloud]
+  delino-gateway account help
   delino-gateway cloud login [--save]
   delino-gateway cloud login --token --save
   delino-gateway cloud whoami
@@ -52,6 +57,7 @@ const help = `Delino Gateway
   delino-gateway version
 
 Options: --json, --url URL, --workspace ID
+Account commands read a provider key from DELINO_GATEWAY_PROVIDER_KEY, stdin or a local page.
 Use DELINO_GATEWAY_PASSWORD or pipe a password for bootstrap and login.
 Add --save to keep a login in the OS keychain, or in a private file without one.
 Use --token to read a service token from stdin in place of a sign-in.
@@ -71,13 +77,19 @@ type options struct {
 	flags login.Request
 }
 
+// globalOption lists the options that every command shares. A command that
+// parses its own options gets the others.
+func globalOption(arg string) bool {
+	return slices.Contains([]string{"--json", "--save", "--token", "--input", "--url", "--workspace", "-h", "--help", "--version"}, arg)
+}
+
 func parse(args []string) (options, error) {
 	var o options
 	var info string
 	for len(args) > 0 {
 		arg := args[0]
 		args = args[1:]
-		if len(o.args) > 0 && o.args[0] == "setup" && setupOption(arg) {
+		if len(o.args) > 0 && (o.args[0] == "setup" && setupOption(arg) || o.args[0] == "account" && !globalOption(arg)) {
 			o.args = append(o.args, arg)
 			continue
 		}
@@ -144,7 +156,7 @@ func parse(args []string) (options, error) {
 func main() {
 	o, err := parse(os.Args[1:])
 	ctx := context.Background()
-	if len(o.args) > 0 && o.args[0] == "serve" {
+	if len(o.args) > 0 && (o.args[0] == "serve" || o.args[0] == "account") {
 		var stop context.CancelFunc
 		ctx, stop = signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 		defer stop()
@@ -158,6 +170,13 @@ func main() {
 		var rpcErr *rpcFailure
 		if errors.As(err, &rpcErr) {
 			attrs = append(attrs, rpcErr.attrs()...)
+		}
+		var refused *connect.Problem
+		if errors.As(err, &refused) {
+			attrs = append(attrs, "code", refused.Code)
+			if refused.RequestID != "" {
+				attrs = append(attrs, "request_id", refused.RequestID)
+			}
 		}
 		var handler slog.Handler = slog.NewTextHandler(os.Stderr, nil)
 		if o.json {
@@ -237,6 +256,8 @@ func run(ctx context.Context, o options, in io.Reader, out io.Writer, bootstrap 
 		return o.actions(ctx, out)
 	case command == "setup":
 		return o.setup(ctx, in, out)
+	case command == "account":
+		return o.account(ctx, in, out, os.Stderr)
 	default:
 		return errors.New("invalid command or argument count. Run delino-gateway help")
 	}

@@ -332,6 +332,18 @@ func TestScheduledModelSync(t *testing.T) {
 	if m, _ := lookup(); m.Context != 100 || m.Fields["ID"].Source != catalog.Provider {
 		t.Fatalf("%+v", m)
 	}
+	// The list is evidence only for the key that read it.
+	listed := func(want bool) {
+		t.Helper()
+		g.must(t, func(s *state) {
+			for name, c := range s.space(ws).Credentials {
+				if got := !c.Usage.ModelListAt.IsZero(); got != (want && name == "shared") {
+					t.Errorf("%s: %v", name, c.Usage.ModelListAt)
+				}
+			}
+		})
+	}
+	listed(true)
 	run(false)
 	// A new secret refreshes at once. A bad answer does not stop the routes.
 	for _, body := range []string{"", `{"data":[]}`, `{"data":[{"id":"m"},{"id":"m"}]}`, "not JSON"} {
@@ -344,6 +356,7 @@ func TestScheduledModelSync(t *testing.T) {
 		if m, status := lookup(); m.Stale || m.Context != 100 || status.Failed {
 			t.Fatalf("%q made the model stale: %+v %+v", body, m, status)
 		}
+		listed(false)
 		run(false)
 	}
 	g.must(t, func(s *state) {
@@ -364,6 +377,13 @@ func TestScheduledModelSync(t *testing.T) {
 	if m, _ := lookup(); m.Context != 200 {
 		t.Fatalf("%+v", m)
 	}
+	listed(true)
+	configure("credential.set", `{"Name":"shared","Provider":"p","Secret":"manual"}`)
+	listed(false)
+	if _, err := g.operation(ctx, person.Actor, ws, "model.sync", json.RawMessage(`{"Provider":"p","Key":"shared"}`)); err != nil || <-keys != "Bearer manual" {
+		t.Fatal(err)
+	}
+	listed(true)
 	// A key that becomes restricted no longer serves the schedule.
 	configure("credential.set", `{"Name":"shared","Provider":"p","Secret":"shared","Users":["u"]}`)
 	run(false)

@@ -116,6 +116,9 @@ func (g *gateway) syncModels(ctx context.Context, actor, ws, name, key string) (
 		}
 		g.attachCatalog(s)
 		syncErr = s.Catalog.Sync(ws, name, updates, time.Now())
+		if syncErr == nil {
+			s.recordModelList(ws, key, time.Now())
+		}
 		if inv := s.Catalog.Workspaces[ws][name]; inv != nil {
 			status = inv.Status
 		}

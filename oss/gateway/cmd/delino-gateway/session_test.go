@@ -21,6 +21,9 @@ import (
 
 // Tests must never read or change the logins of the developer.
 func TestMain(m *testing.M) {
+	if runOther() {
+		return
+	}
 	if os.Getenv("DELINO_GATEWAY_CLI_TEST_CHILD") == "1" {
 		// TestCLIProcess supplies a complete environment to this process.
 		os.Exit(m.Run())

@@ -35,6 +35,28 @@ type connectResult struct {
 	Replaced bool
 }
 
+// ValidateAccount checks the parts of an account.connect input that do not
+// depend on the workspace. The gateway and its command run the same check, so
+// the command can refuse a wrong input before its first call. The error is a
+// schema.Error, which contains no part of the input.
+func ValidateAccount(name, pool string, tier *int, plan *plans.Plan) error {
+	if !settingName(name) {
+		return invalid("/Name", invalidName, "")
+	}
+	if !settingName(pool) {
+		return invalid("/Pool", invalidName, "")
+	}
+	if tier != nil {
+		if err := validTier("/Tier", *tier); err != nil {
+			return err
+		}
+	}
+	if plan != nil {
+		return schema.At(errInvalid, "/Plan", plan.Validate())
+	}
+	return nil
+}
+
 // connectAccount registers the providers of a service, one credential for all
 // of them and its place in a pool. The caller saves the returned settings. Any
 // error discards the complete transaction, so no partial setup remains.
@@ -54,10 +76,11 @@ func (g *gateway) connectAccount(s *state, actor, ws string, raw json.RawMessage
 	switch {
 	case len(presets) == 0:
 		return cfg, out, invalid("/Service", "This service has no setup defaults.", "Call catalog.search, and use the Service or the ID of a result with a KeyURL. For another provider, use provider.set, credential.set and pool.set.")
-	case !settingName(in.Pool):
-		return cfg, out, invalid("/Pool", invalidName, "")
 	case !in.OwnAccount:
 		return cfg, out, invalid("/OwnAccount", "Confirm that this is your own account.", "Set OwnAccount to true if the account belongs to you and the provider's terms allow this use.")
+	}
+	if err := ValidateAccount(in.Name, in.Pool, in.Tier, in.Plan); err != nil {
+		return cfg, out, err
 	}
 	cfg.Providers, cfg.Pools = copySettings(cfg.Providers), copySettings(cfg.Pools)
 	old, replaced := sp.Credentials[in.Name]

@@ -221,8 +221,16 @@ The gateway records the time and the caller of this statement. An owned account 
 
 You need the `manage_keys` permission for `account.connect` and `pool.set`, `manage` for `alias.set`, and `manage` and `use` for `key.issue`.
 
-1. Find the service with `catalog.search`, for example `{"Query":"opencode"}`. Read the page in `References.Policy`. Create a key on the page in `KeyURL`.
-2. Connect the account. The command reads the key without showing it.
+1. Find the service with `catalog.search`, for example `{"Query":"opencode"}`. Read the page in `References.Policy`.
+2. Connect the account. The command opens the page where you create the key, reads the key without showing it and checks it.
+
+   ```sh
+   delino-gateway account connect opencode-go --name go-1 --pool plans --open
+   ```
+
+   On a computer without a terminal session, for example when an AI agent runs the command, a one-time local page asks for the key. The agent does not see it. The [command reference](cmd/delino-gateway/README.md#connect-your-own-ai-accounts) describes the other ways, the import of several accounts and the OpenRouter sign-in.
+
+   A program can also call `account.connect` directly:
 
    ```bash
    read -rs provider_key
@@ -245,7 +253,7 @@ You need the `manage_keys` permission for `account.connect` and `pool.set`, `man
 
 5. Check the accounts with `pool.list` and [`account.usage`](#plan-windows-and-usage). Check the selected account of a request with `simulate`. `Choices` lists the accounts in order, with the reason.
 
-In the console, **Accounts** connects a subscription and edits a pool. In the form of an alias, select **Account pool** in **Route to** to use a pool. To replace the key of an account, select **Reconnect** or call `account.connect` again with the same `Name`. The account keeps its providers, also when another provider has the same base URL. For a provider without a preset, use `provider.set`, then `credential.set` with `OwnAccount: true`, then `pool.set`. If one key works at several API bases of the vendor, name the further providers in `Endpoints` of `credential.set`. They must have the same host.
+In the console, **Accounts** connects a subscription and edits a pool. In the form of an alias, select **Account pool** in **Route to** to use a pool. Run `delino-gateway account status` to see what an account needs. To replace the key of an account and end its block, select **Reconnect**, run `delino-gateway account reconnect NAME` or call `account.connect` again with the same `Name`. The account keeps its providers, also when another provider has the same base URL. For a provider without a preset, use `provider.set`, then `credential.set` with `OwnAccount: true`, then `pool.set`. If one key works at several API bases of the vendor, name the further providers in `Endpoints` of `credential.set`. They must have the same host.
 
 #### Pool settings
 
@@ -277,13 +285,13 @@ An alias can contain the pools of several people. Each person reaches only their
 
 Open **Accounts** in the console or call `account.usage` to see your accounts and pools. For each account, it shows the status, the last use and, in `Details`, the plan windows, the fee, the renewal date and the value of your use at list prices. A person with the `manage` permission also sees the other accounts of the workspace with their status, without `Details`. `credential.list` shows the same status in `AccountStatus`.
 
-| `Status`            | Meaning                                                                                                                                                                                            |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `active`            | The account can serve.                                                                                                                                                                             |
-| `waiting_for_reset` | A limit ends at the time in `Until`.                                                                                                                                                               |
-| `exhausted`         | The account has no allowance, and the vendor named no time. The gateway tries again at `Until`.                                                                                                    |
-| `reconnect_needed`  | The vendor rejected the key, the key expired, a secret reference failed, or the account needs a new confirmation or the owner's access. Call `account.connect` with the same `Name` for a new key. |
-| `unknown`           | The account was not used yet, and no vendor report exists.                                                                                                                                         |
+| `Status`            | Meaning                                                                                                                                                                              |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `active`            | The account can serve.                                                                                                                                                               |
+| `waiting_for_reset` | A limit ends at the time in `Until`.                                                                                                                                                 |
+| `exhausted`         | The account has no allowance, and the vendor named no time. The gateway tries again at `Until`.                                                                                      |
+| `reconnect_needed`  | The vendor rejected the key, the key expired, a secret reference failed, or the account needs a new confirmation or the owner's access. Run `account reconnect NAME` with a new key. |
+| `unknown`           | The account was not used yet, and no vendor report exists.                                                                                                                           |
 
 #### Describe a plan
 
