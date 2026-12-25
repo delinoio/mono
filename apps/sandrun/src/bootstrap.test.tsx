@@ -8,6 +8,7 @@ import {
   test,
 } from "@rstest/core";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import type { QueryClient } from "@tanstack/react-query";
 import { createI18n } from "delino-i18n/react";
 import registry from "../i18n/locales.json";
 import source from "../i18n/messages/en.json";
@@ -60,6 +61,63 @@ function heldCatalog() {
 let roots: { unmount: () => void }[] = [];
 let containers: HTMLElement[] = [];
 
+/**
+ * The query clients that the current test created through `loadMock`. React
+ * Query keeps an unused query or mutation for its `gcTime` (5 minutes by
+ * default) behind a pending timer. The timer keeps the entry, its cached
+ * responses and, through the query functions, the mock transport reachable
+ * after the render unmounts, so `clearQueryClients` must run in teardown.
+ */
+const queryClients = new Set<QueryClient>();
+
+function trackQueryClient(queryClient: QueryClient): QueryClient {
+  queryClients.add(queryClient);
+  return queryClient;
+}
+
+/** Creates a mock query client that the teardown disposes of. */
+function createTrackedMockQueryClient(): QueryClient {
+  return trackQueryClient(createMockQueryClient());
+}
+
+async function clearQueryClients() {
+  const clients = [...queryClients];
+  queryClients.clear();
+  for (const queryClient of clients) {
+    // A read that is still in flight (a held catalog or a fixture that ended
+    // on an early assertion failure) schedules a new gc timer for its query
+    // in its finalizer when it settles, even after `clear` destroyed the
+    // query. Cancel and settle every active read first, so that nothing
+    // settles after the cache is cleared.
+    await queryClient.cancelQueries();
+    // `MutationCache.clear` drops mutations without cancelling their gc
+    // timers, so destroy each mutation first.
+    for (const mutation of queryClient.getMutationCache().getAll()) {
+      mutation.destroy();
+    }
+    // `QueryCache.clear` destroys each query, which cancels its gc timer.
+    queryClient.clear();
+  }
+}
+
+/**
+ * Unmounts the roots, removes the containers and disposes of the query
+ * clients of the current test. The clients are disposed of even when an
+ * unmount throws, and a second call has nothing left to do.
+ */
+async function disposeFixtures() {
+  const mounted = roots;
+  const attached = containers;
+  roots = [];
+  containers = [];
+  try {
+    for (const root of mounted) act(() => root.unmount());
+  } finally {
+    for (const container of attached) container.remove();
+    await clearQueryClients();
+  }
+}
+
 function startConsole(
   url: string,
   loadInitialLanguage: () => Promise<{
@@ -70,7 +128,7 @@ function startConsole(
   transport = createMockTransport(),
   loadMock = async () => ({
     transport,
-    queryClient: createMockQueryClient(),
+    queryClient: createTrackedMockQueryClient(),
   }),
 ) {
   window.history.replaceState(null, "", url);
@@ -138,14 +196,48 @@ beforeEach(() => {
   window.localStorage.clear();
 });
 
-afterEach(() => {
-  for (const root of roots) act(() => root.unmount());
-  for (const container of containers) container.remove();
-  roots = [];
-  containers = [];
-  window.sessionStorage.clear();
-  window.localStorage.clear();
-  rstest.restoreAllMocks();
+afterEach(async () => {
+  try {
+    await disposeFixtures();
+  } finally {
+    window.sessionStorage.clear();
+    window.localStorage.clear();
+    rstest.restoreAllMocks();
+  }
+});
+
+describe("bootstrap fixture teardown", () => {
+  test("disposes of the mock query client that served a read", async () => {
+    let queryClient: QueryClient | undefined;
+    const { started } = startConsole(
+      "/",
+      () => loadSourceLanguage(["en-US"]),
+      true,
+      createMockTransport(),
+      async () => ({
+        transport: createMockTransport(),
+        queryClient: (queryClient = createTrackedMockQueryClient()),
+      }),
+    );
+    await act(async () => {
+      await started;
+    });
+    // The organization list is a mock read: it filled the client's cache.
+    await screen.findByRole("link", { name: /Acme Robotics/ });
+    expect(queryClient).toBeDefined();
+    const client = queryClient as QueryClient;
+    expect(client.getQueryCache().getAll().length).toBeGreaterThan(0);
+    const cancel = rstest.spyOn(client, "cancelQueries");
+
+    await disposeFixtures();
+
+    expect(cancel).toHaveBeenCalled();
+    expect(client.getQueryCache().getAll()).toEqual([]);
+    expect(client.getMutationCache().getAll()).toEqual([]);
+    expect(client.isFetching()).toBe(0);
+    // The set is empty again, so the teardown of this test has nothing left.
+    expect(queryClients.size).toBe(0);
+  });
 });
 
 describe("bootstrap entry address", () => {
@@ -310,7 +402,7 @@ describe("bootstrap entry address", () => {
           await gate;
           return {
             transport: createMockTransport(),
-            queryClient: createMockQueryClient(),
+            queryClient: createTrackedMockQueryClient(),
           };
         },
       );
