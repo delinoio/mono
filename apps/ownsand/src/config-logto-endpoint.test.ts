@@ -67,6 +67,58 @@ describe("Logto endpoint validation", () => {
     });
   });
 
+  test.each([
+    "app\u0000id",
+    "app\tid",
+    "app\nid",
+    "app\rid",
+    "app\u007fid",
+    "app\u0080id",
+    "\u00e4pp",
+    "app\u{1f600}",
+    "app\u2028id",
+  ])("rejects the malformed application ID %j", (appId) => {
+    for (const production of [true, false]) {
+      for (const endpoint of [undefined, "https://login.example"]) {
+        expect(() =>
+          readConsoleConfig(
+            { PUBLIC_LOGTO_ENDPOINT: endpoint, PUBLIC_LOGTO_APP_ID: appId },
+            { production },
+          ),
+        ).toThrow(
+          new Error(
+            "PUBLIC_LOGTO_APP_ID must be a valid OAuth client identifier: printable ASCII characters only",
+          ),
+        );
+      }
+    }
+  });
+
+  test.each([
+    "abcdefghijklmnopqrstu",
+    "app-1_2.3~4",
+    "a b",
+    "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~",
+  ])("accepts the valid application ID %j unchanged", (appId) => {
+    expect(
+      readConsoleConfig(
+        {
+          PUBLIC_LOGTO_ENDPOINT: "https://login.example",
+          PUBLIC_LOGTO_APP_ID: appId,
+        },
+        { production: true },
+      ).logto?.appId,
+    ).toBe(appId);
+  });
+
+  test("the mock API keeps priority over a malformed application ID", () => {
+    const config = readConsoleConfig(
+      { PUBLIC_OWNSAND_MOCK_API: "true", PUBLIC_LOGTO_APP_ID: "\u00e4pp" },
+      { production: false },
+    );
+    expect(config.authMode).toBe(AuthMode.Mock);
+  });
+
   test("the mock API keeps priority over a malformed endpoint", () => {
     const env = {
       PUBLIC_OWNSAND_MOCK_API: "true",
