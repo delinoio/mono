@@ -21,7 +21,11 @@ import {
 import { describe, expect, test } from "@rstest/core";
 import {
   ACCOUNT_ID,
+  ADMIN,
+  addBillingAccounts,
+  addInvitations,
   addInvoices,
+  addLedgerEntries,
   addLinkedOrganizations,
   addMembers,
   addUsageRows,
@@ -307,6 +311,171 @@ describe("fake list continuation", () => {
       const members = await readers.members!("", 1);
       const other = await rejection(readers.invoices!(members.token, 1));
       expect(other.code).toBe(Code.InvalidArgument);
+    });
+  });
+
+  describe("token scope", () => {
+    /** Every paged list, with the scope that its tokens bind. */
+    function scoped() {
+      const { api, account } = setup();
+      const accounts = createClient(BillingAccountService, api.transport);
+      const credit = createClient(CreditService, api.transport);
+      const usage = createClient(BillingUsageService, api.transport);
+      addBillingAccounts(api, 1);
+      const other = [...api.accounts.keys()].find((id) => id !== ACCOUNT_ID)!;
+      // At least two rows in each list of both accounts, so that a page of
+      // one row has a token and the other account could accept it.
+      for (const target of [account, api.accounts.get(other)!]) {
+        addMembers(target, 2);
+        addInvitations(target, 2);
+        addLinkedOrganizations(target, 2);
+        addLedgerEntries(target, 2);
+        addInvoices(target, 2);
+        addUsageRows(target, 2);
+      }
+      type Lister = (
+        billingAccountId: string,
+        pageToken: string,
+        month?: number,
+      ) => Promise<string>;
+      const listers: Record<string, Lister> = {
+        members: async (billingAccountId, pageToken) =>
+          (
+            await accounts.listMembers({
+              billingAccountId,
+              pageToken,
+              pageSize: 1,
+            })
+          ).nextPageToken,
+        invitations: async (billingAccountId, pageToken) =>
+          (
+            await accounts.listInvitations({
+              billingAccountId,
+              pageToken,
+              pageSize: 1,
+            })
+          ).nextPageToken,
+        invoices: async (billingAccountId, pageToken) =>
+          (
+            await credit.listInvoices({
+              billingAccountId,
+              pageToken,
+              pageSize: 1,
+            })
+          ).nextPageToken,
+        ledger: async (billingAccountId, pageToken) =>
+          (
+            await credit.listLedgerEntries({
+              billingAccountId,
+              pageToken,
+              pageSize: 1,
+            })
+          ).nextPageToken,
+        linked: async (billingAccountId, pageToken) =>
+          (
+            await usage.listLinkedOrganizations({
+              billingAccountId,
+              pageToken,
+              pageSize: 1,
+            })
+          ).nextPageToken,
+        usage: async (billingAccountId, pageToken, month = 11) =>
+          (
+            await usage.listUsageSummary({
+              billingAccountId,
+              year: 2026,
+              month,
+              pageToken,
+              pageSize: 1,
+            })
+          ).nextPageToken,
+      };
+      return { api, other, listers };
+    }
+
+    test("continue the list of the same RPC and scope", async () => {
+      const { listers } = scoped();
+      for (const [name, list] of Object.entries(listers)) {
+        const first = await list(ACCOUNT_ID, "");
+        expect(first, name).not.toBe("");
+        // The same request, with the token, reaches the next page.
+        const second = await list(ACCOUNT_ID, first);
+        expect(second, name).not.toBe(first);
+        // An empty token starts a new traversal.
+        expect(await list(ACCOUNT_ID, ""), name).toBe(first);
+      }
+    });
+
+    test("reject a token of another RPC", async () => {
+      const { listers } = scoped();
+      for (const [from, source] of Object.entries(listers)) {
+        const token = await source(ACCOUNT_ID, "");
+        for (const [to, target] of Object.entries(listers)) {
+          if (from === to) continue;
+          const error = await rejection(target(ACCOUNT_ID, token));
+          expect(error.code, `${from} to ${to}`).toBe(Code.InvalidArgument);
+        }
+      }
+    });
+
+    test("reject a token of another billing account", async () => {
+      const { listers, other } = scoped();
+      for (const [name, list] of Object.entries(listers)) {
+        // Both accounts hold at least two rows of the list, so the other
+        // account would continue at its second row if it accepted the token.
+        expect(await list(other, ""), name).not.toBe("");
+        const token = await list(ACCOUNT_ID, "");
+        const error = await rejection(list(other, token));
+        expect(error.code, name).toBe(Code.InvalidArgument);
+      }
+    });
+
+    test("reject a usage token of another year and month", async () => {
+      const { listers } = scoped();
+      const token = await listers.usage!(ACCOUNT_ID, "");
+      const error = await rejection(listers.usage!(ACCOUNT_ID, token, 10));
+      expect(error.code).toBe(Code.InvalidArgument);
+    });
+
+    test("reject a billing account token of another RPC or caller", async () => {
+      const { api, listers } = scoped();
+      const accounts = createClient(BillingAccountService, api.transport);
+      const first = await accounts.listBillingAccounts({ pageSize: 1 });
+      expect(first.nextPageToken).not.toBe("");
+      // The same caller continues the list; an empty token restarts it.
+      const second = await accounts.listBillingAccounts({
+        pageSize: 1,
+        pageToken: first.nextPageToken,
+      });
+      expect(second.billingAccounts[0]?.billingAccountId).not.toBe(
+        first.billingAccounts[0]?.billingAccountId,
+      );
+      const restarted = await accounts.listBillingAccounts({ pageSize: 1 });
+      expect(restarted.billingAccounts[0]?.billingAccountId).toBe(
+        first.billingAccounts[0]?.billingAccountId,
+      );
+
+      // A token of another RPC does not continue the account list, and an
+      // account list token does not continue another RPC.
+      for (const list of Object.values(listers)) {
+        const token = await list(ACCOUNT_ID, "");
+        const error = await rejection(
+          accounts.listBillingAccounts({ pageSize: 1, pageToken: token }),
+        );
+        expect(error.code).toBe(Code.InvalidArgument);
+        const reverse = await rejection(list(ACCOUNT_ID, first.nextPageToken));
+        expect(reverse.code).toBe(Code.InvalidArgument);
+      }
+
+      // Another caller may not continue the list of the first caller.
+      api.userId = ADMIN;
+      const error = await rejection(
+        accounts.listBillingAccounts({
+          pageSize: 1,
+          pageToken: first.nextPageToken,
+        }),
+      );
+      expect(error.code).toBe(Code.InvalidArgument);
     });
   });
 });
