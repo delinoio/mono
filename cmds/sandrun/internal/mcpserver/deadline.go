@@ -98,6 +98,10 @@ type toolOutcome[Out any] struct {
 //   - A completed result is returned, including one that completed at the
 //     tool deadline, unless the caller's own context ended first. Then the
 //     caller's error wins.
+//   - A result that completed strictly after the tool deadline returns the
+//     deadline error, because the call was still pending at the deadline.
+//     The wrapper can receive such a result before it observes the end of
+//     ctx.
 //   - A call that is still pending when ctx ends returns the context error
 //     at once.
 func awaitToolOutcome[Out any](ctx, caller context.Context, done <-chan toolOutcome[Out], handoff *toolDeadlineHandoff) (*mcp.CallToolResult, Out, error) {
@@ -130,6 +134,13 @@ func awaitToolOutcome[Out any](ctx, caller context.Context, done <-chan toolOutc
 	if err := callerEnded(caller, result.completed); err != nil {
 		var zero Out
 		return nil, zero, toolError(err)
+	}
+	// A handler that completed after the tool deadline was still pending at
+	// the deadline, even when its result is ready before the select above
+	// observes the end of ctx. A result at the deadline stays timely.
+	if tool, ok := ctx.Value(toolDeadlineKey{}).(time.Time); ok && result.completed.After(tool) {
+		var zero Out
+		return nil, zero, toolError(context.DeadlineExceeded)
 	}
 	return result.result, result.output, result.err
 }
