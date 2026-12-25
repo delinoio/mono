@@ -521,6 +521,49 @@ func TestHybridPools(t *testing.T) {
 	}
 }
 
+// A key with several providers needs no pool. The publication cannot see the
+// real providers and owners of the keys, so the installation checks them.
+func TestHybridKeyWithSeveralProviders(t *testing.T) {
+	p := newPeople(t)
+	p.must(p.alice, "credential.set", map[string]any{"Name": "shared", "Provider": "plan", "Secret": "s", "Endpoints": []string{"plan-messages"}})
+	p.must(p.alice, "credential.set", map[string]any{"Name": "single", "Provider": "plan", "Secret": "s"})
+	p.account(p.alice, "own", "plan-messages")
+	base := p.s.space(p.ws).Config
+	for name, tc := range map[string]struct {
+		key, other      string
+		published, used bool
+	}{
+		"shared key":           {"shared", "plan-messages", true, true},
+		"own account":          {"own", "plan-messages", true, true},
+		"key of one provider":  {"single", "plan-messages", true, false},
+		"absent key":           {"absent", "plan-messages", true, false},
+		"key for two vendors":  {"shared", "paid", false, false},
+		"key without provider": {"shared", "absent", false, false},
+	} {
+		cfg := base
+		cfg.Aliases = map[string]alias{"coding": {Name: "coding", Routes: []route{{Provider: tc.other, Key: tc.key, Model: "m"}, {Provider: "plan", Key: tc.key, Model: "m"}}}}
+		raw, _ := json.Marshal(map[string]settings{p.ws: cfg})
+		if err := ValidateHybridConfiguration(raw); (err == nil) != tc.published {
+			t.Errorf("%s: publication: %v", name, err)
+		}
+		p.s.Hybrid = hybrid.State{}
+		err := applyPolicy(p.s, hybrid.Revision{InstallationID: "i", Configuration: raw, Version: 1, Expires: p.now.Add(time.Minute)}, p.now)
+		if (err == nil) != tc.used {
+			t.Errorf("%s: installation: %v", name, err)
+		}
+		if name != "own account" {
+			continue
+		}
+		// The published route does not open the account to another person.
+		if d, err := p.planToken(p.issue(p.alice, "").Token, messagesOp, nil); err != nil || !slices.Equal(names(d), []string{"own"}) {
+			t.Error(err, reasons(d))
+		}
+		if d, err := p.planToken(p.issue(p.bob, "").Token, messagesOp, nil); err == nil || !slices.Contains(reasons(d), "own:"+reasonNotOwner) {
+			t.Error("another person used the account", names(d), reasons(d))
+		}
+	}
+}
+
 func TestPoolRouteValidation(t *testing.T) {
 	p := newPeople(t)
 	p.account(p.alice, "a")

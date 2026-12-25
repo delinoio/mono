@@ -90,7 +90,7 @@ A server can open a separate managed installation with an explicit database URL 
 
 The managed interface exposes native inference, maintenance and an explicit subset of management actions. It excludes local authentication, installation management, secret references, webhooks, public status labels and workspace archives. A real provider requires a credential and an HTTPS base URL approved by the embedding server. The approval receives the complete base URL, including its path. Apply this approval to `provider.set` and to every provider of a document that `config.preview`, `config.apply` or `config.rollback` would activate. Remove unapproved endpoints from a `config.import` proposal. `ExecuteAs` takes a subject that the embedding server verified. `ExecuteService` takes the bearer of a [service account](#service-accounts) and no other credential. Both use the same grant checks, restrictions and audit trail, and only a subject can create teams, workspaces and services. The standalone command does not select this mode or accept external subjects.
 
-For a Hybrid publisher, validate the structure of the complete settings map before publication. Credential names can refer only to one provider per workspace. The installation remains authoritative for the actual bindings, workspace membership and exact provider registry.
+For a Hybrid publisher, validate the structure of the complete settings map before publication. One credential name can refer to several providers of a workspace only if they have the same origin, with or without a pool. The installation remains authoritative for the actual bindings, workspace membership and exact provider registry.
 
 ## Storage
 

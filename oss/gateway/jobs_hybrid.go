@@ -95,19 +95,21 @@ func ValidateHybridConfiguration(raw []byte) error {
 				if r.Key == "" {
 					continue
 				}
-				previous, ok := sp.Credentials[r.Key]
-				// An account of a pool can have more than one provider.
-				if ok && previous.Provider != "" && previous.Provider != r.Provider {
-					if previous.Owner == "" {
-						return errInvalid
-					}
-					if !previous.serves(r.Provider) {
-						previous.Endpoints = append(previous.Endpoints, r.Provider)
-					}
-				} else {
-					previous.Provider = r.Provider
+				// One key can work at several providers of a vendor. Only the
+				// installation knows for which of them it registered the key.
+				c := sp.Credentials[r.Key]
+				if c.Provider == "" {
+					c.Provider = r.Provider
+				} else if !c.serves(r.Provider) {
+					c.Endpoints = append(c.Endpoints, r.Provider)
 				}
-				sp.Credentials[r.Key] = previous
+				sp.Credentials[r.Key] = c
+			}
+		}
+		for _, c := range sp.Credentials {
+			// No installation can register one key for two vendors.
+			if validEndpoints(*cfg, c) != nil {
+				return errInvalid
 			}
 		}
 		if validateSettings(*cfg, &sp, ws) != nil {
