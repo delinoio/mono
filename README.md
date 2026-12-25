@@ -4,6 +4,17 @@ Delino is the monorepo for Delino services. It contains web apps, a desktop and 
 
 [Delino Gateway](oss/gateway/README.md) is a self-hosted AI gateway. Its Apache-2.0 executable includes the operator command and web console. See the [operator guide](oss/gateway/OPERATIONS.md) for installation settings and compatibility.
 
+## Releases
+
+GitHub Releases of all products share one list. Each release has the tag `<name>@<version>`. Use these links to see the releases of one product:
+
+| Product              | Releases                                                                                     | Changelog                                                |
+| -------------------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| Delino Gateway       | [`delino-gateway`](https://github.com/delinoio/mono/releases?q=delino-gateway&expanded=true) | [Changelog](oss/gateway/cmd/delino-gateway/CHANGELOG.md) |
+| OwnSand CLI          | [`ownsand-cli`](https://github.com/delinoio/mono/releases?q=ownsand-cli&expanded=true)       | [Changelog](cmds/ownsand/CHANGELOG.md)                   |
+| OwnSand device agent | [`ownsand-agent`](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true)   | [Changelog](cmds/ownsand-agent/CHANGELOG.md)             |
+| SandRun CLI          | [`sandrun-cli`](https://github.com/delinoio/mono/releases?q=sandrun-cli&expanded=true)       | [Changelog](cmds/sandrun/CHANGELOG.md)                   |
+
 ## Repository contents
 
 | Path             | Contents                                                                                                                                                                                                                                                                                                                                                                                         |
