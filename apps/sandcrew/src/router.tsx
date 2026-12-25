@@ -10,7 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { isOpenChatMessage } from "./push-click.ts";
+import { isOpenChatMessage, OPEN_CHAT_PROTOCOL } from "./push-click.ts";
 
 /** Stable route IDs of the console contract. */
 export enum RouteId {
@@ -191,18 +191,41 @@ export function RouterProvider({ children }: { children: ReactNode }) {
       }
       // Answer ready without navigating. The worker commits only the tab that
       // it selects in time; a stale tab never gets the commit and stays put.
-      // After the commit, this tab navigates and answers `committed`.
+      // After the commit, this tab claims the click without navigating. The
+      // worker answers a claim with `go` only while the claim is current, and
+      // this tab navigates only then. This way a tab that navigated can never
+      // look like a tab that closed, so the worker never opens a second
+      // destination when the confirmation is late.
+      // A worker of an earlier release, which can still control this page
+      // while an update waits, sends `commit` without a protocol and expects
+      // the navigation and `committed` right away. Only a commit that declares
+      // the protocol starts the claim.
       port.onmessage = (commitEvent) => {
-        if ((commitEvent.data as { commit?: unknown } | null)?.commit !== true)
+        const commit = commitEvent.data as {
+          commit?: unknown;
+          protocol?: unknown;
+        } | null;
+        if (commit?.commit !== true) return;
+        if (commit.protocol !== OPEN_CHAT_PROTOCOL) {
+          port.onmessage = null;
+          if (path !== current()) navigate(path);
+          port.postMessage({ committed: true });
+          port.close();
           return;
-        port.onmessage = null;
-        if (path !== current()) navigate(path);
-        // Confirm the navigation. The worker falls back to another tab or a
-        // new window when it receives no confirmation.
-        port.postMessage({ committed: true });
-        port.close();
+        }
+        port.onmessage = (goEvent) => {
+          if ((goEvent.data as { go?: unknown } | null)?.go !== true) return;
+          port.onmessage = null;
+          if (path !== current()) navigate(path);
+          // Confirm the navigation. The worker has already stopped looking for
+          // another destination; the confirmation only lets it release the
+          // channel.
+          port.postMessage({ committed: true });
+          port.close();
+        };
+        port.postMessage({ claimed: true });
       };
-      port.postMessage({ ready: true });
+      port.postMessage({ ready: true, protocol: OPEN_CHAT_PROTOCOL });
     };
     container.addEventListener("message", onMessage);
     return () => container.removeEventListener("message", onMessage);

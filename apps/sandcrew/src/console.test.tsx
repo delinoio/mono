@@ -7422,15 +7422,45 @@ describe("notification click routing in the router", () => {
     const before = window.history.length;
     const { port, events } = deliver(CHAT);
     await tick();
-    expect(events).toEqual([{ ready: true }]);
+    expect(events).toEqual([{ ready: true, protocol: 2 }]);
     expect(window.location.pathname).toBe(SETTINGS);
     expect(window.history.length).toBe(before);
-    port.postMessage({ commit: true });
+    port.postMessage({ commit: true, protocol: 2 });
+    await tick();
+    // A claim does not navigate: only `go` does.
+    expect(events).toEqual([{ ready: true, protocol: 2 }, { claimed: true }]);
+    expect(window.location.pathname).toBe(SETTINGS);
+    expect(window.history.length).toBe(before);
+    port.postMessage({ go: true });
     await tick();
     expect(window.location.pathname).toBe(CHAT);
     expect(window.history.length).toBe(before + 1);
-    // The tab confirms the navigation so the worker does not open a window.
-    expect(events).toEqual([{ ready: true }, { committed: true }]);
+    // The tab confirms the navigation so the worker releases the channel.
+    expect(events).toEqual([
+      { ready: true, protocol: 2 },
+      { claimed: true },
+      { committed: true },
+    ]);
+  });
+
+  test("a tab that claimed but never receives go keeps its route and history", async () => {
+    window.history.replaceState(null, "", SETTINGS);
+    render(
+      <RouterProvider>
+        <Probe />
+      </RouterProvider>,
+    );
+    const before = window.history.length;
+    const { port, events } = deliver(CHAT);
+    await tick();
+    port.postMessage({ commit: true, protocol: 2 });
+    await tick();
+    // The worker gave up on this claim and closed the channel.
+    port.close();
+    await tick();
+    expect(events).toEqual([{ ready: true, protocol: 2 }, { claimed: true }]);
+    expect(window.location.pathname).toBe(SETTINGS);
+    expect(window.history.length).toBe(before);
   });
 
   test("a tab on the sign-in callback declines and keeps its route and history", async () => {
@@ -7444,8 +7474,9 @@ describe("notification click routing in the router", () => {
     const { port, events } = deliver(CHAT);
     await tick();
     expect(events).toEqual([{ ready: false }]);
-    // A late commit must not navigate the callback tab either.
-    port.postMessage({ commit: true });
+    // A late commit or go must not navigate the callback tab either.
+    port.postMessage({ commit: true, protocol: 2 });
+    port.postMessage({ go: true });
     await tick();
     expect(window.location.pathname).toBe("/callback");
     expect(window.location.search).toBe("?code=abc&state=xyz");
@@ -7480,10 +7511,36 @@ describe("notification click routing in the router", () => {
     const before = window.history.length;
     const { port, events } = deliver(CHAT);
     await tick();
-    port.postMessage({ commit: true });
+    port.postMessage({ commit: true, protocol: 2 });
+    await tick();
+    port.postMessage({ go: true });
     await tick();
     expect(window.location.pathname).toBe(CHAT);
     expect(window.history.length).toBe(before);
-    expect(events).toEqual([{ ready: true }, { committed: true }]);
+    expect(events).toEqual([
+      { ready: true, protocol: 2 },
+      { claimed: true },
+      { committed: true },
+    ]);
+  });
+
+  test("a worker of an earlier release commits without a protocol and the tab navigates at once", async () => {
+    window.history.replaceState(null, "", SETTINGS);
+    render(
+      <RouterProvider>
+        <Probe />
+      </RouterProvider>,
+    );
+    const before = window.history.length;
+    const { port, events } = deliver(CHAT);
+    await tick();
+    expect(window.location.pathname).toBe(SETTINGS);
+    // The earlier worker sends no protocol and waits for `committed`; it never
+    // sends `go`.
+    port.postMessage({ commit: true });
+    await tick();
+    expect(window.location.pathname).toBe(CHAT);
+    expect(window.history.length).toBe(before + 1);
+    expect(events).toEqual([{ ready: true, protocol: 2 }, { committed: true }]);
   });
 });
