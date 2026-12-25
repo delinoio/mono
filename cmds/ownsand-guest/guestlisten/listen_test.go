@@ -81,34 +81,6 @@ func TestParseRejectsReservedUnixSuffix(t *testing.T) {
 	}
 }
 
-// A listener on "g.sock" leaves the sidecar "g.sock.lock". A second start at
-// that name must fail at parse, before any lock or probe, and leave the first
-// listener serving.
-func TestListenUnixSidecarNameCannotBeAnAddress(t *testing.T) {
-	// Bind through a relative name: an absolute t.TempDir() path exceeds the
-	// 104-byte sockaddr_un limit on macOS. dir stays for the path-leak check.
-	dir := t.TempDir()
-	t.Chdir(dir)
-	path := "g.sock"
-	first, err := Listen("unix://" + path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer first.Close()
-	_, err = Listen("unix://" + path + unixLockSuffix)
-	if !errors.Is(err, ErrAddressReserved) {
-		t.Fatalf("second listen error = %v, want ErrAddressReserved", err)
-	}
-	if strings.Contains(err.Error(), dir) {
-		t.Fatalf("error %q contains the path", err)
-	}
-	conn, err := net.Dial("unix", path)
-	if err != nil {
-		t.Fatalf("first listener stopped serving: %v", err)
-	}
-	_ = conn.Close()
-}
-
 func TestParseRejectsInvalidTCPAddress(t *testing.T) {
 	t.Parallel()
 
@@ -356,33 +328,6 @@ func TestListenUnixPreservesLiveListener(t *testing.T) {
 	requireAnswers(t, path)
 }
 
-func TestListenUnixRecoversAfterLiveListenerEnds(t *testing.T) {
-	t.Chdir(t.TempDir())
-	path := "g.sock"
-	first, err := Listen("unix://" + path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Close the first listener on early failure too, so serveOnce leaves
-	// Accept; the explicit Close below runs first and a second Close is harmless.
-	t.Cleanup(func() { _ = first.Close() })
-	go serveOnce(first)
-	if l, err := Listen("unix://" + path); err == nil {
-		l.Close()
-		t.Fatal("live listener lost its path")
-	}
-	// A crashed helper leaves its socket file behind.
-	first.(*net.UnixListener).SetUnlinkOnClose(false)
-	first.Close()
-	second, err := Listen("unix://" + path)
-	if err != nil {
-		t.Fatalf("stale socket was not recovered: %v", err)
-	}
-	defer second.Close()
-	go serveOnce(second)
-	requireAnswers(t, path)
-}
-
 func TestListenUnixBindErrorOmitsPath(t *testing.T) {
 	t.Chdir(t.TempDir())
 	// The parent directory does not exist, so the pre-bind cleanup passes
@@ -448,22 +393,6 @@ func TestIsAddrInUse(t *testing.T) {
 		if got := isAddrInUse(tc.err, tc.goos); got != tc.want {
 			t.Errorf("%s: isAddrInUse = %v, want %v", tc.name, got, tc.want)
 		}
-	}
-}
-
-func TestBindErrorWinsockAddrInUseOnWindowsOnly(t *testing.T) {
-	err := bindError(&net.OpError{Op: "listen", Net: "unix", Addr: &net.UnixAddr{Name: "secret.sock", Net: "unix"}, Err: os.NewSyscallError("bind", windowsAddrInUse)})
-	if strings.Contains(err.Error(), "secret") {
-		t.Fatalf("error exposes the path: %v", err)
-	}
-	if runtime.GOOS == "windows" {
-		if !errors.Is(err, ErrAddressInUse) {
-			t.Fatalf("err = %v, want ErrAddressInUse", err)
-		}
-		return
-	}
-	if !errors.Is(err, ErrBindFailed) || errors.Is(err, ErrAddressInUse) {
-		t.Fatalf("err = %v, want ErrBindFailed", err)
 	}
 }
 

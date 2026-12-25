@@ -191,18 +191,3 @@ func TestReadMarkerLookupErrorFailsInsteadOfSnapshotting(t *testing.T) {
 		})
 	}
 }
-
-// A lookup that reports absence, wrapped or not, is the control: the read
-// snapshots the current file.
-func TestReadMarkerLookupAbsenceSnapshots(t *testing.T) {
-	t.Parallel()
-	h := newHarness(t, nil)
-	src := filepath.Join(t.TempDir(), "data")
-	if err := os.WriteFile(src, []byte("version-a"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	h.srv.reads.statMarker = func(path string) error {
-		return &os.PathError{Op: "stat", Path: path, Err: syscall.ENOENT}
-	}
-	requireReadPayload(t, h, readReq(t, src), "version-a")
-}

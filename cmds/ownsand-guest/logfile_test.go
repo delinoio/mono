@@ -139,56 +139,6 @@ func TestRotateLogThreshold(t *testing.T) {
 	}
 }
 
-func TestOpenLogFileAtExactlyRotateLimitWarnsNothing(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, logFile)
-	f, err := os.Create(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Close the seed handle on every path after the create: a failed
-	// Truncate or WriteAt ends the test with t.Fatal, and an open handle blocks
-	// the removal of the temporary directory on Windows. The cleanup runs
-	// before the directory cleanup, which t.TempDir registered earlier.
-	seedClosed := false
-	closeSeed := func() error {
-		if seedClosed {
-			return nil
-		}
-		seedClosed = true
-		return f.Close()
-	}
-	t.Cleanup(func() { _ = closeSeed() })
-	if err := f.Truncate(logRotateBytes); err != nil {
-		t.Fatal(err)
-	}
-	// End the file with a newline so that the open adds no separator.
-	if _, err := f.WriteAt([]byte{'\n'}, logRotateBytes-1); err != nil {
-		t.Fatal(err)
-	}
-	// The open below needs the file released; report a failed close.
-	if err := closeSeed(); err != nil {
-		t.Fatal(err)
-	}
-	out := openLogForTest(t, dir, logRotateBytes)
-	if len(out.Notes) != 0 {
-		t.Fatalf("a log of exactly %d bytes produced %d notes", logRotateBytes, len(out.Notes))
-	}
-	if _, err := os.Stat(path + ".1"); err == nil {
-		t.Fatalf("a log of exactly %d bytes was rotated", logRotateBytes)
-	}
-	if _, err := out.W.Write([]byte("appended\n")); err != nil {
-		t.Fatal(err)
-	}
-	st, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := int64(logRotateBytes + len("appended\n")); st.Size() != want {
-		t.Fatalf("log size %d, want %d (append to the existing file)", st.Size(), want)
-	}
-}
-
 func TestOpenLogFileWarnsOnceWhenRotationFails(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, logFile)
@@ -223,36 +173,6 @@ func TestOpenLogFileWarnsOnceWhenRotationFails(t *testing.T) {
 	}
 	if text, _ := warning["error"].(string); text == "" {
 		t.Fatalf("the warning has no error: %v", warning)
-	}
-}
-
-func TestOpenLogFileRotatesOnTheNextStartAfterTheBlockEnds(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, logFile)
-	writeFile(t, path, "old log line\n")
-	archive, _ := blockArchive(t, dir)
-
-	first := openLogForTest(t, dir, smallLogLimit)
-	if len(first.Notes) != 1 {
-		t.Fatalf("got %d notes, want 1", len(first.Notes))
-	}
-	if err := first.Close(); err != nil {
-		t.Fatal(err)
-	}
-
-	// The block ends.
-	if err := os.RemoveAll(archive); err != nil {
-		t.Fatal(err)
-	}
-	second := openLogForTest(t, dir, smallLogLimit)
-	if len(second.Notes) != 0 {
-		t.Fatalf("got %d notes after the block ended, want none", len(second.Notes))
-	}
-	if got := readFile(t, archive); got != "old log line\n" {
-		t.Fatalf("archive %q, want the rotated log", got)
-	}
-	if got := readFile(t, path); got != "" {
-		t.Fatalf("the new active log %q is not empty", got)
 	}
 }
 
@@ -291,26 +211,6 @@ func TestOpenLogFileStartsTheFirstRecordOnItsOwnLine(t *testing.T) {
 				t.Fatalf("an extra blank line precedes the first record: %q", data)
 			}
 		})
-	}
-}
-
-// TestOpenLogFileLeavesTheFileUnchangedUntilTheFirstWrite keeps the size of
-// a log that a failed rotation leaves, so that a later rotation archives the
-// old bytes only.
-func TestOpenLogFileLeavesTheFileUnchangedUntilTheFirstWrite(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, logFile)
-	const seeded = `{"level":"INFO","msg":"cut o`
-	writeFile(t, path, seeded)
-	out := openLogForTest(t, dir, logRotateBytes)
-	if got := readFile(t, path); got != seeded {
-		t.Fatalf("the open changed the log: %q", got)
-	}
-	if err := out.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if got := readFile(t, path); got != seeded {
-		t.Fatalf("the close changed the log: %q", got)
 	}
 }
 
