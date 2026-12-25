@@ -121,7 +121,8 @@ pub struct Core {
     oauth: Arc<OAuthConfig>,
     sign_ins: Arc<SignIns>,
     /// One refresh at a time. Two refreshes with the same refresh token would
-    /// end the sign-in at a service that rotates it.
+    /// end the sign-in at a service that rotates it. A file lock does the same
+    /// for several app processes.
     refresh: Arc<tokio::sync::Mutex<()>>,
 }
 
@@ -299,7 +300,11 @@ impl Core {
         http: &HttpClient,
     ) -> Result<(Resolved, Secret), CommandError> {
         let _one_at_a_time = self.refresh.lock().await;
-        // Another command can have refreshed the token in the meantime.
+        let _one_process = self
+            .blocking(|core| Ok(core.connections.vault().lock_refresh()?))
+            .await?;
+        // Another command or app process can have refreshed the token in the
+        // meantime.
         let resolved = self.blocking(move |core| core.resolve(target)).await?;
         let old = match &resolved.credential {
             Credential::Token { token } => {
@@ -977,31 +982,37 @@ mod tests {
             ok(json!({ "access_token": "new", "refresh_token": "r2", "expires_in": 3600 })),
             ok(json!(1)),
             ok(json!(1)),
+            ok(json!(1)),
         ]);
         let fetch = |session: Session| async move {
             let url = session.endpoint.path(&["number"])?;
             session.get(url).await?.json::<u32>()
         };
+        // Another app process shares only the files.
+        let other = Core {
+            refresh: Arc::default(),
+            ..test.core.clone()
+        };
 
-        let (first, second) = tauri::async_runtime::block_on(async {
+        let (first, second, third) = tauri::async_runtime::block_on(async {
             tokio::join!(
                 test.core.read(cloudflare_target(&test), json!([1]), fetch),
                 test.core.read(cloudflare_target(&test), json!([2]), fetch),
+                other.read(cloudflare_target(&test), json!([3]), fetch),
             )
         });
 
-        assert_eq!(
-            (first.unwrap().data, second.unwrap().data),
-            (Some(1), Some(1))
-        );
+        for result in [first, second, third] {
+            assert_eq!(result.unwrap().data, Some(1));
+        }
         let received = fixture.received();
         assert_eq!(received[0].line, "POST /token");
-        assert_eq!(received.len(), 3);
+        assert_eq!(received.len(), 4);
         for request in &received[1..] {
             assert_eq!(request.authorization.as_deref(), Some("Bearer new"));
         }
-        // The refresh kept the sign-in, so both results stay in the cache.
-        assert_eq!(cached_files(&test), 2);
+        // The refresh kept the sign-in, so all results stay in the cache.
+        assert_eq!(cached_files(&test), 3);
     }
 
     #[test]

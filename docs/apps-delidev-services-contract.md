@@ -268,7 +268,7 @@ Use the system browser and PKCE where the service supports it. Do not embed a cl
 - Browser sign-in is not available on Android and iOS. Google does not support loopback and custom scheme redirects there and requires its platform libraries, which need a native plugin in the mobile host projects. Users of `cloudflare` can use a token on these platforms. Until the plugin exists, `search_console` and `firebase` work only on desktop.
 - The loopback server accepts only a request with the random `state` of the current sign-in. It answers with plain text and stops after the sign-in.
 - The tokens of a sign-in belong to one device and are not synced, because a refresh on one device can end the refresh token of another one. Sentry replaces the refresh token on each refresh. After settings sync, the user signs in again on the other device. A connection with a token works without another step.
-- The app refreshes an access token one minute before it expires, one refresh at a time. When the service rejects the refresh, the connection reports `credential-expired` and the user signs in again.
+- The app refreshes an access token one minute before it expires, one refresh at a time, also when several app processes run. When the service rejects the refresh, the connection reports `credential-expired` and the user signs in again.
 - Deleting a connection deletes its tokens on the device and does not revoke them at the service. A revocation at Google would end the sign-ins of all devices and of both Google services.
 
 ### Notifications
