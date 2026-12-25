@@ -96,6 +96,7 @@ const noChecks = {
   go: false,
   rust: false,
   e2e: false,
+  e2eApi: false,
   workspace: false,
   workflows: false,
 };

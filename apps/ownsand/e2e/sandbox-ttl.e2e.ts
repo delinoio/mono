@@ -128,6 +128,32 @@ describe("sandbox create TTLs", () => {
     },
   );
 
+  testCreateForm(
+    "creates a sandbox without a maximum TTL",
+    async ({ app, browser, screen, creates }) => {
+      const dialog = screen.getByRole("dialog", "Create a sandbox");
+      await dialog.getByRole("checkbox", "No maximum TTL").tap();
+      await expect(dialog.getByLabel(MAX_TTL)).toBeDisabled();
+      await app.screenshot("sandbox-create-without-maximum-ttl");
+      await dialog.getByRole("button", "Create").tap();
+
+      await expect(browser).toHaveURL(/\/sandboxes\/[0-9a-f-]+$/);
+      const [recordedCreate] = await creates();
+      assert(recordedCreate, "The fixture did not record CreateSandbox");
+      const { idleTtl, maxTtl } = fromJsonString(
+        CreateSandboxRequestSchema,
+        recordedCreate.request,
+      );
+      expect(idleTtl?.seconds, "Idle TTL seconds").toBe(3_600n);
+      expect(maxTtl, "Maximum TTL").toBeUndefined();
+      for (const term of ["Maximum TTL", "Maximum deadline"]) {
+        await expect(browser.locator(`dt:text-is("${term}") + dd`)).toHaveText(
+          "No limit",
+        );
+      }
+    },
+  );
+
   const invalidTtls = [
     {
       label: IDLE_TTL,

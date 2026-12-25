@@ -1432,6 +1432,21 @@ describe("mock idempotent createSandbox", () => {
     }
   });
 
+  test("creates a sandbox without a maximum TTL", async () => {
+    const client = createClient(SandboxService, createMockTransport());
+    const { sandbox } = await client.createSandbox({
+      ...request(uuidV7()),
+      idleTtl: { seconds: 604_800n },
+      maxTtl: undefined,
+    });
+
+    expect(sandbox!.maxTtl).toBeUndefined();
+    expect(sandbox!.maxDeadline).toBeUndefined();
+    expect(
+      timestampNs(sandbox!.idleDeadline!) - timestampNs(sandbox!.createTime!),
+    ).toBe(604_800_000_000_000n);
+  });
+
   test("accepts a maximum TTL of exactly seven days", async () => {
     const client = createClient(SandboxService, createMockTransport());
     const { sandbox } = await client.createSandbox({
@@ -1450,7 +1465,10 @@ describe("mock idempotent createSandbox", () => {
 
   test.each([
     ["missing idle TTL", { idleTtl: undefined }],
-    ["missing maximum TTL", { maxTtl: undefined }],
+    [
+      "idle TTL above seven days without a maximum TTL",
+      { idleTtl: { seconds: 604_800n, nanos: 1 }, maxTtl: undefined },
+    ],
     ["zero idle TTL", { idleTtl: { seconds: 0n } }],
     ["zero maximum TTL", { maxTtl: { seconds: 0n } }],
     ["negative idle TTL", { idleTtl: { seconds: 0n, nanos: -1 } }],

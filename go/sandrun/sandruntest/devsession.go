@@ -644,7 +644,7 @@ func readSnapshotFile(path string) ([]byte, error) {
 	return data, nil
 }
 
-func (d *devSessionService) WriteDevSessionFile(_ context.Context, req *connect.Request[sandrunv1.WriteDevSessionFileRequest]) (*connect.Response[sandrunv1.WriteDevSessionFileResponse], error) {
+func (d *devSessionService) WriteDevSessionFile(ctx context.Context, req *connect.Request[sandrunv1.WriteDevSessionFileRequest]) (*connect.Response[sandrunv1.WriteDevSessionFileResponse], error) {
 	ds, err := d.s.runningSession(req.Msg.GetOrganizationId(), req.Msg.GetDevSessionId())
 	if err != nil {
 		return nil, err
@@ -680,15 +680,36 @@ func (d *devSessionService) WriteDevSessionFile(_ context.Context, req *connect.
 	}
 	path := guestPath(ds, m.GetPath())
 	g := d.s.guest
+	// Like sandrun-api, a chunk whose request ended is not admitted, before it
+	// binds a new write ID or while it waits for an earlier chunk of the write.
+	if err := writeContextError(ctx); err != nil {
+		return nil, err
+	}
 	g.mu.Lock()
-	defer g.mu.Unlock()
 	w := g.writes[key]
 	if w == nil {
-		w = &pendingWrite{path: path}
+		w = newPendingWrite(path)
 		g.writes[key] = w
 	} else if w.path != path {
+		g.mu.Unlock()
 		return nil, connect.NewError(connect.CodeInvalidArgument, errors.New("every chunk of a write_id must name the same path"))
 	}
+	g.mu.Unlock()
+	// Wait for an earlier chunk of the same write outside guest.mu, so other
+	// guest calls proceed and the wait ends with the request.
+	select {
+	case w.busy <- struct{}{}:
+	case <-ctx.Done():
+		return nil, writeContextError(ctx)
+	}
+	defer func() { <-w.busy }()
+	// The select can pick the busy channel when the request ended at the same
+	// time. The chunk must not stage in that case.
+	if err := writeContextError(ctx); err != nil {
+		return nil, err
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	if completed := w.completed; completed != nil {
 		if !m.GetFinal() || m.GetMode() != completed.mode ||
 			m.GetOffset() != completed.response.GetOffset() || chunkSize != completed.response.GetLength() ||
@@ -775,9 +796,33 @@ type writeKey struct {
 }
 
 type pendingWrite struct {
-	path      string
+	path string
+	// busy is a one-slot semaphore. A chunk holds a slot from its admission
+	// until it returns, so one chunk of a write is active at a time while
+	// chunks of other writes and other guest calls are not blocked. A chunk
+	// guards ranges and completed while it holds the slot.
+	busy      chan struct{}
 	ranges    []writeRange // Sorted by offset, with touching ranges merged.
 	completed *completedWrite
+}
+
+func newPendingWrite(path string) *pendingWrite {
+	return &pendingWrite{path: path, busy: make(chan struct{}, 1)}
+}
+
+// writeContextError maps an ended request context to the Connect code that
+// sandrun-api returns: canceled or deadline_exceeded. It returns nil while the
+// request is live.
+func writeContextError(ctx context.Context) error {
+	err := ctx.Err()
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, context.DeadlineExceeded):
+		return connect.NewError(connect.CodeDeadlineExceeded, err)
+	default:
+		return connect.NewError(connect.CodeCanceled, err)
+	}
 }
 
 type writeRange struct {

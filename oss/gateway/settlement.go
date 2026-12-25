@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,12 +24,25 @@ import (
 
 // A disconnected client cannot cancel the accounting transaction. The original
 // durable reservation remains in force if the database fails during settlement.
-func (g *gateway) settle(ctx context.Context, id string, a keys.Access, req routing.Request, c routing.Candidate, price metering.Price, quote metering.Quote, result native.Result, retention privacy.Request, resource resources.Request, tags map[string]string, now time.Time) error {
+// It returns the soonest time at which a tried route ends its provider limit.
+func (g *gateway) settle(ctx context.Context, id string, a keys.Access, req routing.Request, c routing.Candidate, price metering.Price, quote metering.Quote, result native.Result, retention privacy.Request, resource resources.Request, tags map[string]string, now time.Time, tried ...routing.Candidate) (time.Time, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	return g.db.Update(ctx, func(s *state) error {
-		return g.finishAttempt(s, id, a, req, c, price, quote, result, retention, resource, tags, now)
+	var recovery time.Time
+	err := g.db.Update(ctx, func(s *state) error {
+		if err := g.finishAttempt(s, id, a, req, c, price, quote, result, retention, resource, tags, now); err != nil {
+			return err
+		}
+		recovery = time.Time{}
+		for _, prior := range append(slices.Clone(tried), c) {
+			// A marker for a refused credential names no route.
+			if prior.Model != "" {
+				recovery = routing.Sooner(recovery, s.Routing.Recovery(prior, 0, now))
+			}
+		}
+		return nil
 	})
+	return recovery, err
 }
 
 func (g *gateway) finishAttempt(s *state, id string, a keys.Access, req routing.Request, c routing.Candidate, price metering.Price, quote metering.Quote, result native.Result, retention privacy.Request, resource resources.Request, tags map[string]string, now time.Time) error {
@@ -112,10 +126,10 @@ func (g *gateway) finishAttempt(s *state, id string, a keys.Access, req routing.
 
 	outcome := providerOutcome(result)
 	if outcome != "" {
-		s.Routing.Observe(c, outcome, latency, now, s.space(t.Workspace).Config.Health)
+		s.Routing.ObserveResponse(c, outcome, result.Header, latency, now, s.space(t.Workspace).Config.Health)
 	}
 	s.Routing.UpdateQuota(c, result.Header, now)
-	s.Monitor.Observe(monitor.Sample{Workspace: t.Workspace, Key: t.Key, Provider: c.Provider, Model: c.Model, Tokens: t.Tokens, MicroUSD: t.MicroUSD, Failed: failed, Mock: t.Mock, KeyFailure: outcome == routing.Unauthorized || outcome == routing.Throttled || outcome == "", Latency: latency}, now)
+	s.Monitor.Observe(monitor.Sample{Workspace: t.Workspace, Key: t.Key, Provider: c.Provider, Model: c.Model, Tokens: t.Tokens, MicroUSD: t.MicroUSD, Failed: failed, Mock: t.Mock, KeyFailure: outcome == routing.Unauthorized || outcome == routing.Throttled || outcome == routing.Exhausted || outcome == "", Latency: latency}, now)
 	return nil
 }
 
@@ -126,10 +140,19 @@ func providerOutcome(result native.Result) routing.Outcome {
 		return ""
 	case result.Code == "" && !result.Uncertain && result.Status < 300:
 		return routing.Success
+	case result.Code == "policy_denied" || result.Cause == native.CauseModelDenied:
+		// A local policy or the plan refused this request, not the credential.
+		return ""
+	case result.Cause == native.CauseExhausted || result.Status == http.StatusPaymentRequired:
+		return routing.Exhausted
 	case result.Status == http.StatusTooManyRequests:
 		return routing.Throttled
-	case result.Status == http.StatusUnauthorized || result.Status == http.StatusForbidden && result.Code != "policy_denied":
+	case result.Status == http.StatusUnauthorized:
 		return routing.Unauthorized
+	case result.Status == http.StatusForbidden:
+		// Without provider evidence, a 403 denies one request. It does not
+		// show that the shared credential is invalid.
+		return ""
 	case result.Code == "timeout" || result.Status == http.StatusGatewayTimeout:
 		return routing.Timeout
 	case result.Status >= 500:

@@ -168,6 +168,24 @@ describe("sandbox transitions", () => {
     );
 
     sandboxPage(
+      `shows ${nextAction} when ${action} is unconfirmed but finishes`,
+      async ({ app, openSandbox, screen }) => {
+        await openSandbox(sandboxId, SandboxTransitionOutcome.Unconfirmed);
+        await screen.getByRole("button", action).tap();
+
+        await expect(
+          screen.getByText(
+            "OwnSand is not available right now. Try again in a moment.",
+          ),
+        ).toBeVisible();
+        await expect(screen.getByText(finalState)).toBeVisible();
+        await expect(screen.getByRole("button", nextAction)).toBeVisible();
+        await expect(screen.getByRole("button", action)).toBeHidden();
+        await app.screenshot(`sandbox-${evidence}-unconfirmed`);
+      },
+    );
+
+    sandboxPage(
       `waits for the response and refresh when ${action} returns the previous state`,
       async ({ app, browser, openSandbox, screen }) => {
         await openSandbox(sandboxId, SandboxTransitionOutcome.Pending);

@@ -37,6 +37,7 @@ import {
   OutputReason,
   SCHEDULE_EVENT,
   e2eWorkspacePackages,
+  isE2eApiInput,
   isMainPush,
   isScheduledMain,
   main,
@@ -176,6 +177,7 @@ test("planner skips empty comparisons and non-validation paths", (t) => {
     go: false,
     rust: false,
     e2e: false,
+    e2eApi: false,
     workspace: false,
     workflows: false,
   });
@@ -188,6 +190,7 @@ test("planner skips empty comparisons and non-validation paths", (t) => {
     go: false,
     rust: false,
     e2e: false,
+    e2eApi: false,
     workspace: false,
     workflows: false,
   });
@@ -210,6 +213,7 @@ test("documentation changes select formatting without fixtures", (t) => {
     go: false,
     rust: false,
     e2e: false,
+    e2eApi: false,
     workspace: false,
     workflows: false,
   });
@@ -232,6 +236,7 @@ test("documentation and source paths select formatting in any extension case", (
       go: false,
       rust: false,
       e2e: false,
+      e2eApi: false,
       workspace: false,
       workflows: false,
     });
@@ -411,6 +416,7 @@ test("VPS validation selects fixtures for provisioning inputs", async (t) => {
         go: false,
         rust: false,
         e2e: false,
+        e2eApi: false,
         workspace: false,
         workflows: false,
       });
@@ -1303,6 +1309,7 @@ test("Go sources, module files, protobuf inputs and OwnSand end-to-end inputs se
     "servers/ownsand-api/internal/db/migrations/0001_initial.sql",
     "servers/accounts-api/internal/db/migrations/00001_billing_accounts.sql",
     "servers/gateway-api/internal/db/migrations/00001_hybrid.sql",
+    "oss/delidev/internal/store/migrations/00001_devices.sql",
     "servers/sandrun-api/internal/db/migrations/00001_core.sql",
     "go/ownsand/relaybinding/testdata/request-digest-vectors.json",
     "servers/ownsand-api/scripts/dev.mjs",
@@ -1563,6 +1570,47 @@ test("app paths and shared workspace inputs select e2e suites", async (t) => {
   assert.equal(plan(f.cwd, f.base, f.commit()).e2e, false);
 });
 
+test("console, control plane and agent paths select the real API suite", () => {
+  for (const path of [
+    "apps/ownsand/src/App.tsx",
+    "apps/ownsand/e2e-api/console.e2e.ts",
+    "packages/delino-ui/src/dialog.tsx",
+    "protos/delino/ownsand/v1/common_pb.ts",
+    "servers/ownsand-api/internal/api/sandboxes.go",
+    "servers/ownsand-api/internal/db/migrations/00001_init.sql",
+    "servers/internal/weborigin/weborigin.go",
+    "cmds/ownsand-agent/main.go",
+    "cmds/ownsand-guest/guest/exec.go",
+    "go/ownsand/client.go",
+    "internal/procgroup/procgroup.go",
+    ".github/workflows/ci-e2e.yml",
+    "go.mod",
+    "pnpm-lock.yaml",
+    "patches/example.patch",
+  ]) {
+    assert.equal(isE2eApiInput(path), true, path);
+  }
+  for (const path of [
+    "apps/sandrun/src/App.tsx",
+    "servers/sandrun-api/internal/api/work.go",
+    "cmds/ownsandbox/main.go",
+    "docs/project-ownsand.md",
+    "patches/README.md",
+  ]) {
+    assert.equal(isE2eApiInput(path), false, path);
+  }
+});
+
+test("the real API suite selection covers the packages of the OwnSand console", () => {
+  const packages = readWorkspacePackages(root);
+  const { manifest } = packages.find(({ dir }) => dir === "apps/ownsand");
+  for (const [name, spec] of Object.entries(manifest.dependencies)) {
+    if (!spec.startsWith("workspace:")) continue;
+    const dependency = packages.find((entry) => entry.manifest.name === name);
+    assert.ok(isE2eApiInput(`${dependency.dir}/package.json`), dependency.dir);
+  }
+});
+
 function assertE2eWorkspacePackages(packages, plannerPackages) {
   const packageDirs = new Map(
     packages.map(({ dir, manifest }) => [manifest.name, dir]),
@@ -1773,10 +1821,12 @@ test("CI workflow changes select only their own suites and wiring tests", (t) =>
         go: false,
         rust: false,
         e2e: false,
+        e2eApi: false,
         workspace: false,
         workflows: true,
       };
       if (suite) expected[suite] = true;
+      if (suite === "e2e") expected.e2eApi = true;
       if (name === "ci-tooling") expected.fixtureTests = [];
       assert.deepEqual(plan(f.cwd, base, head), expected, path);
       base = head;
@@ -1842,6 +1892,7 @@ test("the actionlint config selects fixtures and workflow lint", async (t) => {
         go: false,
         rust: false,
         e2e: false,
+        e2eApi: false,
         workspace: false,
         workflows: selected,
       });
@@ -1867,6 +1918,7 @@ test("the workflow contract selects fixtures but not the workflow lint", async (
         go: false,
         rust: false,
         e2e: false,
+        e2eApi: false,
         workspace: false,
         workflows: false,
       });
@@ -1913,6 +1965,7 @@ test("deleted inputs and renamed paths still select affected fixtures", (t) => {
     go: false,
     rust: false,
     e2e: false,
+    e2eApi: false,
     workspace: false,
     workflows: false,
   });
@@ -1931,6 +1984,7 @@ test("deleted documentation has no remaining formatting input", (t) => {
     go: false,
     rust: false,
     e2e: false,
+    e2eApi: false,
     workspace: false,
     workflows: false,
   });
@@ -1960,7 +2014,7 @@ test("planner publishes booleans and records exact comparison and checkout", (t)
   );
   assert.equal(
     readFileSync(output, "utf8"),
-    "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
+    "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\ne2eApi=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
   );
   const record = JSON.parse(
     readFileSync(summary, "utf8").slice("CI plan: ".length),
@@ -2006,6 +2060,7 @@ test("planner accepts more than 1 MiB of changed paths", (t) => {
     go: false,
     rust: false,
     e2e: false,
+    e2eApi: false,
     workspace: false,
     workflows: false,
   });
@@ -2043,7 +2098,7 @@ test("planner CLI runs through physical and symlinked script paths", (t) => {
     assert.match(result.stdout, /"event":"ci_plan"/, script);
     assert.equal(
       readFileSync(output, "utf8"),
-      "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
+      "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\ne2eApi=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
       script,
     );
   }
@@ -2131,13 +2186,14 @@ for (const row of eventMatrix) {
     const scheduled = row.schedule === true;
     assert.equal(
       readFileSync(output, "utf8"),
-      `format=true\nfixtures=${mainPush}\nfixtureTests=\nchangesets=${mainPush}\ngo=${mainPush}\nrust=${mainPush}\ne2e=${mainPush}\nworkspace=${mainPush}\nworkflows=${mainPush}\ngoPlatforms=${scheduled}\nrustPlatforms=${scheduled}\nflakyTest=false\nflakyRunners=\n`,
+      `format=true\nfixtures=${mainPush}\nfixtureTests=\nchangesets=${mainPush}\ngo=${mainPush}\nrust=${mainPush}\ne2e=${mainPush}\ne2eApi=${mainPush}\nworkspace=${mainPush}\nworkflows=${mainPush}\ngoPlatforms=${scheduled}\nrustPlatforms=${scheduled}\nflakyTest=false\nflakyRunners=\n`,
     );
     const record = JSON.parse(logged.join(""));
     assert.equal(record.go, mainPush);
     assert.equal(record.rust, mainPush);
     assert.equal(record.fixtures, mainPush);
     assert.equal(record.e2e, mainPush);
+    assert.equal(record.e2eApi, mainPush);
     assert.equal(record.workspace, mainPush);
     assert.equal(record.workflows, mainPush);
     const reason = mainPush ? OutputReason.MainPush : OutputReason.Diff;
@@ -2146,6 +2202,7 @@ for (const row of eventMatrix) {
     assert.equal(record.fixturesReason, reason);
     assert.equal(record.changesetsReason, reason);
     assert.equal(record.e2eReason, reason);
+    assert.equal(record.e2eApiReason, reason);
     assert.equal(record.workspaceReason, reason);
     assert.equal(record.workflowsReason, reason);
     const platformReason = scheduled
@@ -2178,6 +2235,7 @@ test("a later documentation-only main push still selects the fixtures and e2e of
     go: false,
     rust: false,
     e2e: false,
+    e2eApi: false,
     workspace: false,
     workflows: false,
   });
@@ -2201,11 +2259,11 @@ test("a later documentation-only main push still selects the fixtures and e2e of
   };
   assert.equal(
     run(MAIN_PUSH_EVENT, MAIN_REF),
-    "format=true\nfixtures=true\nfixtureTests=\nchangesets=true\ngo=true\nrust=true\ne2e=true\nworkspace=true\nworkflows=true\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
+    "format=true\nfixtures=true\nfixtureTests=\nchangesets=true\ngo=true\nrust=true\ne2e=true\ne2eApi=true\nworkspace=true\nworkflows=true\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
   );
   assert.equal(
     run("pull_request", "refs/pull/1/merge"),
-    "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
+    "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\ne2eApi=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
   );
 });
 
@@ -2453,7 +2511,7 @@ test("main push selects every whole-suite check for an empty comparison", (t) =>
   );
   assert.equal(
     readFileSync(output, "utf8"),
-    "format=false\nfixtures=true\nfixtureTests=\nchangesets=true\ngo=true\nrust=true\ne2e=true\nworkspace=true\nworkflows=true\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
+    "format=false\nfixtures=true\nfixtureTests=\nchangesets=true\ngo=true\nrust=true\ne2e=true\ne2eApi=true\nworkspace=true\nworkflows=true\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
   );
 });
 
@@ -2475,7 +2533,7 @@ test("scheduled main run selects only the platform jobs for an empty comparison"
   );
   assert.equal(
     readFileSync(output, "utf8"),
-    "format=false\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=true\nrustPlatforms=true\nflakyTest=false\nflakyRunners=\n",
+    "format=false\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\ne2eApi=false\nworkspace=false\nworkflows=false\ngoPlatforms=true\nrustPlatforms=true\nflakyTest=false\nflakyRunners=\n",
   );
   const record = JSON.parse(logged.at(-1));
   assert.equal(record.goPlatformsReason, OutputReason.Schedule);
@@ -2538,7 +2596,7 @@ test("planner CLI forces whole-suite checks for a main push and keeps pull reque
     assert.equal(result.status, 0, result.stderr);
     assert.equal(
       readFileSync(output, "utf8"),
-      `format=true\nfixtures=${forced}\nfixtureTests=\nchangesets=${forced}\ngo=${forced}\nrust=${forced}\ne2e=${forced}\nworkspace=${forced}\nworkflows=${forced}\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n`,
+      `format=true\nfixtures=${forced}\nfixtureTests=\nchangesets=${forced}\ngo=${forced}\nrust=${forced}\ne2e=${forced}\ne2eApi=${forced}\nworkspace=${forced}\nworkflows=${forced}\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n`,
       event,
     );
   }
@@ -2587,7 +2645,7 @@ test("planner CLI ignores GIT_* variables set after the suite loaded", (t) => {
   assert.equal(result.status, 0, result.stderr);
   assert.equal(
     readFileSync(output, "utf8"),
-    "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
+    "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\ne2eApi=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
   );
 });
 
@@ -2654,7 +2712,7 @@ test("planner CLI fixtures ignore inherited mixed-case runner variables", (t) =>
   assert.equal(documentation.result.status, 0, documentation.result.stderr);
   assert.equal(
     readFileSync(documentation.output, "utf8"),
-    "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
+    "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\ne2eApi=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
   );
 
   const missingBase = run({});
@@ -2959,6 +3017,7 @@ test("planner selects formatting for non-UTF-8 names whether or not Rstack exclu
       go: false,
       rust: false,
       e2e: false,
+      e2eApi: false,
       workspace: false,
       workflows: false,
     });
@@ -3228,7 +3287,7 @@ test("planner CLI still exits 0 with one ci_plan record and no error record on s
   assert.match(result.stdout, /"event":"ci_plan"/u);
   assert.equal(
     readFileSync(output, "utf8"),
-    "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
+    "format=true\nfixtures=false\nfixtureTests=\nchangesets=false\ngo=false\nrust=false\ne2e=false\ne2eApi=false\nworkspace=false\nworkflows=false\ngoPlatforms=false\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
   );
 });
 
@@ -3439,7 +3498,7 @@ for (const relative of [true, false]) {
     const fromRoot = run(f.cwd, "root");
     assert.equal(
       fromRoot.output,
-      "format=false\nfixtures=true\nfixtureTests=\nchangesets=true\ngo=true\nrust=false\ne2e=true\nworkspace=true\nworkflows=false\ngoPlatforms=true\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
+      "format=false\nfixtures=true\nfixtureTests=\nchangesets=true\ngo=true\nrust=false\ne2e=true\ne2eApi=true\nworkspace=true\nworkflows=false\ngoPlatforms=true\nrustPlatforms=false\nflakyTest=false\nflakyRunners=\n",
     );
     for (const directory of startDirectories) {
       assert.deepEqual(

@@ -606,6 +606,51 @@ func (e *Engine) MarkBusyStartedTx(ctx context.Context, tx pgx.Tx, orgID, runner
 	return false, e.startRequestTx(ctx, tx, requestID, r.ID, []sandrunv1.RequestState{reqQueued, reqStarting}, reqRunning)
 }
 
+// MarkBusyForEndedRequestTx changes a runner that waits for work to BUSY for
+// a request that already ended, because the source reports that the runner
+// took the work after the request ended (for example, a GitHub job whose
+// queue wait the expiry sweep ended before the start event arrived). The
+// source runs the work on the runner, so the dispatcher must not count it as
+// idle capacity for other requests; the runner's normal cleanup follows the
+// work, as when the start event gets the request first (MarkBusyStartedTx).
+// The request keeps its terminal state and times. It records the runner ID
+// when the request has none. The caller already holds the request lock; the
+// runner is idle and holds no request, so no path that locks a runner and then
+// this request can wait for it. A runner that does not wait for work fails
+// with failed_precondition. After the commit, call RunnerChanged.
+//
+// The runner is checked without a lock first. A runner that already holds a
+// request (the program-exit cleanup locks such a runner and then its request,
+// terminal or not) is never locked here: locking it under the caller's
+// request lock would reverse that order and could deadlock. A runner without
+// a request cannot become bound to this ended request, so no other path
+// holds its lock while it waits for the request lock.
+func (e *Engine) MarkBusyForEndedRequestTx(ctx context.Context, tx pgx.Tx, orgID, runnerID, requestID string) error {
+	seen, err := e.GetRunner(ctx, tx, orgID, runnerID)
+	if err != nil {
+		return err
+	}
+	if seen.RequestID != "" {
+		return api.ErrPrecondition("the runner already has a request")
+	}
+	cur, err := e.lockRunner(ctx, tx, runnerID)
+	if err != nil {
+		return err
+	}
+	if cur.RequestID != "" {
+		return api.ErrPrecondition("the runner already has a request")
+	}
+	r, err := e.setRunnerTx(ctx, tx, cur.ID, []sandrunv1.RunnerState{runWaiting, runPrep, runWarm}, runBusy, "request_id = $4", requestID)
+	if err != nil {
+		return err
+	}
+	if r == nil {
+		return api.ErrPrecondition("the runner does not wait for work")
+	}
+	_, err = tx.Exec(ctx, "UPDATE requests SET runner_id = $2 WHERE request_id = $1 AND runner_id IS NULL", requestID, r.ID)
+	return err
+}
+
 // RunnerChanged wakes the driver of a runner on this instance after a
 // change that a transaction of another layer made (MarkBusyTx,
 // DeleteRunnerTx). On another instance, the next reconciler step picks the

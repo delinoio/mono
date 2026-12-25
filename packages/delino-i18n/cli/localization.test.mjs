@@ -2926,6 +2926,102 @@ test("YAML block scalar prose is not rewritten or validated as a link field", ()
   validateTranslation(localized, localized, true);
 });
 
+// A quote opens a YAML quoted scalar only where a scalar starts. A literal
+// quote inside a plain scalar must not hide the link fields after it.
+const PLAIN_QUOTE_DESCRIPTIONS = [
+  "The symbol shows a single quote '",
+  'The symbol shows a double quote "',
+  "It's a 'plain' scalar with 'quotes'",
+  "Mixed \" and ' marks",
+  "Quote at end of text '",
+];
+
+test("a literal quote in a plain YAML scalar keeps later link fields localized", () => {
+  for (const description of PLAIN_QUOTE_DESCRIPTIONS) {
+    const source = `---\ndescription: ${description}\nlink: /guide\n---\n# Home\n`;
+    // The input is valid YAML that reads the description as plain text.
+    assert.equal(yaml.load(source.split("---\n")[1]).description, description);
+    const localized = localizeLinks(source, "ko", "en");
+    assert.equal(
+      localized,
+      source.replace("link: /guide", "link: /ko/guide"),
+      description,
+    );
+    const after = yaml.load(localized.split("---\n")[1]);
+    assert.equal(after.description, description);
+    assert.equal(after.link, "/ko/guide");
+  }
+  // The same holds in sequence entries, nested mappings and flow mappings.
+  const nested = [
+    "---",
+    "hero:",
+    "  actions:",
+    "    - text: Plain",
+    "      description: The symbol shows a single quote '",
+    "      link: /guide",
+    "    - { text: Flow ', link: /guide }",
+    "    - - nested ' item",
+    "  link: /guide",
+    "---",
+    "",
+  ].join("\n");
+  const localizedNested = localizeLinks(nested, "ko", "en");
+  assert.equal(
+    localizedNested,
+    nested.replaceAll("link: /guide", "link: /ko/guide"),
+  );
+  const parsed = yaml.load(localizedNested.split("---\n")[1]);
+  assert.equal(parsed.hero.actions[0].link, "/ko/guide");
+  assert.equal(parsed.hero.actions[1].link, "/ko/guide");
+  assert.equal(parsed.hero.link, "/ko/guide");
+});
+
+test("actual quoted YAML scalars still hide link-like text and keep their links", () => {
+  const source = [
+    "---",
+    "single: 'it''s a quote",
+    "  link: /single-multiline",
+    "  end'",
+    'double: "multi',
+    "  link: /double-multiline",
+    '  end"',
+    "tagged: !!str 'link: /tagged'",
+    'anchored: &anchor "link: /anchored"',
+    "list:",
+    "  - 'link: /entry'",
+    '  - "link: /entry-double"',
+    "flow: ['a, link: /flow', \"b\", { k: 'link: /flow-map' }]",
+    "'quoted key': 'link: /quoted-key'",
+    "description: A plain value without a quote",
+    "link: /guide",
+    "---",
+    "[Guide](/guide)",
+    "",
+  ].join("\n");
+  assert.equal(
+    localizeLinks(source, "ko", "en"),
+    source
+      .replace("link: /guide\n---", "link: /ko/guide\n---")
+      .replace("[Guide](/guide)", "[Guide](/ko/guide)"),
+  );
+});
+
+test("the controls without a literal quote keep localizing a following link", () => {
+  // The control without the literal quote and the actual quoted value.
+  for (const description of [
+    "The symbol shows a single quote",
+    "'The symbol shows a single quote'",
+    '"The symbol shows a single quote"',
+  ]) {
+    const source = `---\ndescription: ${description}\nlink: /guide\n---\n`;
+    assert.equal(
+      localizeLinks(source, "ko", "en"),
+      source.replace("link: /guide", "link: /ko/guide"),
+      description,
+    );
+  }
+});
+
 test("Markdown frontmatter preserves sequence and mapping shapes", () => {
   const source = `---
 features:

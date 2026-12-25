@@ -81,19 +81,27 @@ func (s *Service) checkBilling(ctx context.Context, q db.Querier, orgID string, 
 		reason := billing.ReasonOf(phase, st.Linked())
 		s.Logger.InfoContext(ctx, "billing_rpc_rejected", slog.String("organization_id", orgID), slog.String("phase", billing.PhaseName(phase)),
 			slog.String("reason", reason.String()))
-		return errBilling(reason)
+		return errBilling(reason, st.Linked())
 	}
 	return nil
 }
 
-// billingMessage returns the message of a billing error.
-func billingMessage(reason ownsandv1.BillingReason) string {
+// billingMessage returns the message of a billing error. linked reports
+// whether the organization has a billing account link: SUSPENDED covers both
+// an organization without a link and one whose linked account did not pay, and
+// only the message tells them apart.
+func billingMessage(reason ownsandv1.BillingReason, linked bool) string {
 	switch reason {
 	case ownsandv1.BillingReason_BILLING_REASON_ACCOUNT_REQUIRED:
 		return "billing account required: the organization has no linked billing account; the organization owner links one in the organization settings, and billing is managed at " + billing.AccountsWebURL
 	case ownsandv1.BillingReason_BILLING_REASON_BLOCKED:
 		return "billing blocked: the linked billing account has no active subscription or a balance of 0 or less; manage billing at " + billing.AccountsWebURL
 	case ownsandv1.BillingReason_BILLING_REASON_SUSPENDED:
+		if !linked {
+			// The block can start before an unlink, so the message does not say
+			// that the link was missing for all 3 days.
+			return "billing suspended: the organization has no linked billing account and was blocked for 3 days, so running sandboxes are paused and the data path is blocked; the organization owner links one in the organization settings, and billing is managed at " + billing.AccountsWebURL
+		}
 		return "billing suspended: non-payment continued for 3 days, so running sandboxes are paused and the data path is blocked; manage billing at " + billing.AccountsWebURL
 	}
 	return "billing restriction; manage billing at " + billing.AccountsWebURL
@@ -102,8 +110,8 @@ func billingMessage(reason ownsandv1.BillingReason) string {
 // errBilling returns the resource_exhausted error of a call that billing
 // enforcement rejected. Its ErrorDetail carries the billing reason and no
 // retry delay: callers must not retry it.
-func errBilling(reason ownsandv1.BillingReason) error {
-	msg := billingMessage(reason)
+func errBilling(reason ownsandv1.BillingReason, linked bool) error {
+	msg := billingMessage(reason, linked)
 	e := connect.NewError(connect.CodeResourceExhausted, errors.New(msg))
 	if d, err := connect.NewErrorDetail(&ownsandv1.ErrorDetail{
 		Code:          ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED,

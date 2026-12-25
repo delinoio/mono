@@ -296,7 +296,7 @@ type credentialInput struct {
 	Limits                      *ledger.Limits
 }
 
-func (g *gateway) register(sp *space, ws string, raw json.RawMessage, now time.Time) (any, error) {
+func (g *gateway) register(sp *space, ws string, raw json.RawMessage, now time.Time) (*credentialInfo, error) {
 	var in credentialInput
 	if err := decode(raw, &in); err != nil {
 		return nil, err
@@ -362,7 +362,8 @@ func (g *gateway) register(sp *space, ws string, raw json.RawMessage, now time.T
 		sp.Credentials = map[string]credential{}
 	}
 	sp.Credentials[in.Name] = c
-	return masked(c), nil
+	info := masked(c)
+	return &info, nil
 }
 
 func disableAlias(cfg *settings, name string) {
@@ -480,9 +481,10 @@ func (g *gateway) configure(s *state, actor, ws, action string, raw json.RawMess
 		if err != nil {
 			return nil, err
 		}
+		s.Routing.ReplaceCredential(sp.Credentials[v.Name].candidate(ws), now)
 		sp.Epoch++
 		s.Privacy.Invalidate(ws)
-		return v, nil
+		return *v, nil
 	case "credential.revoke":
 		if err := decode(raw, &target); err != nil {
 			return nil, err

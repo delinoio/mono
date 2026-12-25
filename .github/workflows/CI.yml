@@ -44,6 +44,7 @@ jobs:
       go: ${{ steps.plan.outputs.go }}
       rust: ${{ steps.plan.outputs.rust }}
       e2e: ${{ steps.plan.outputs.e2e }}
+      e2eApi: ${{ steps.plan.outputs.e2eApi }}
       workspace: ${{ steps.plan.outputs.workspace }}
       flakyTest: ${{ steps.plan.outputs.flakyTest }}
       flakyRunners: ${{ steps.plan.outputs.flakyRunners }}
@@ -123,7 +124,7 @@ jobs:
       rustPlatforms: ${{ needs.changes.outputs.rustPlatforms == 'true' }}
   e2e:
     needs: changes
-    if: needs.changes.outputs.e2e == 'true'
+    if: needs.changes.outputs.e2e == 'true' || needs.changes.outputs.e2eApi == 'true'
     permissions:
       contents: read
       id-token: write
@@ -131,6 +132,8 @@ jobs:
     with:
       base: ${{ needs.changes.outputs.base }}
       head: ${{ needs.changes.outputs.head }}
+      e2e: ${{ needs.changes.outputs.e2e == 'true' }}
+      e2eApi: ${{ needs.changes.outputs.e2eApi == 'true' }}
     secrets:
       AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
   workspace:
@@ -196,7 +199,7 @@ jobs:
             "changesets": {"changesets": "changesets"},
             "go": {"go-vet": "go", "go-test": "go", "protos": "go", "go-platforms": "goPlatforms"},
             "rust": {"rust-clippy": "rust", "rust-test": "rust", "rust-platforms": "rustPlatforms"},
-            "e2e": {"e2e": "e2e"},
+            "e2e": {"e2e": "e2e", "e2e-api": "e2eApi"},
             "workspace": {"workspace-packages": "workspace", "workspace-servers": "workspace"},
             "flaky-test": {"flaky-test": "flakyTest"},
             "workflows": {"workflows": "workflows"}

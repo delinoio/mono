@@ -1,5 +1,15 @@
 # @servers/sandrun-api
 
+## 0.2.2
+
+### Patch Changes
+
+- 8273586: Stop an overdue queued request from blocking warm runner creation or holding a warm runner reclamation while the expiry loop checks its source. The warm reservation recheck and the reclamation demand check now skip requests at or past their queue deadline, as the dispatcher pass already does.
+- f8aa85e: Return the caller's own cancellation or deadline status when its context ends during a shared Logto signing-key lookup, even when the shared fetch has already failed, so the request no longer logs a false `auth_rejected` record.
+- 1e476fb: Report the explicit Connect code in the RPC log, the OwnSand call log and the `sandrun_ownsand_calls` metric when the cause of the error wraps a context error. Before, an `unavailable` error that wrapped a context deadline was recorded as `deadline_exceeded`, which did not match the status that the client received.
+- de81cb1: Reapply the mask of `UpdateRunnerProfile` to the current profile when a concurrent update changed the profile after the API read it and the mask failed validation on the earlier read. The API no longer returns `invalid_argument` for a mask that is valid on the current profile. A mask that the current profile still rejects keeps `invalid_argument`, and the three-attempt limit with `failed_precondition` is unchanged.
+- 19337f1: Count the lifetime of a Claude Code work order from the start of the spawn-runner hook, not from the insert of the request. A work order whose lease ended while the request waited in the hook or in admission now ends with `EXPIRED` and `MAX_QUEUE_WAIT` before any runner receives it. The hook now sends the time that it ran as `hook_elapsed_ms`.
+
 ## 0.2.1
 
 ### Patch Changes

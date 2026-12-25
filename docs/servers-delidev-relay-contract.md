@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns two planned components of [`delidev`](project-delidev.md): `delidev-relay`, the relay source in `oss/delidev/`, and `delidev-api`, the server in `servers/delidev-api/` that Delino hosts. `delidev-api` runs the relay and has no other feature now. The relay changes an event from a service into a notification on the user's devices. It starts every notification of the [service connections](apps-delidev-services-contract.md) and supports every service ID of the [project index](project-delidev.md#service-connections).
+This contract owns two components of [`delidev`](project-delidev.md): `delidev-relay`, the relay source in `oss/delidev/`, and `delidev-api`, the planned server in `servers/delidev-api/` that Delino hosts. `delidev-api` will run the relay and has no other feature now. The relay registers devices and manages their endpoints and subscriptions. The [event stream](#relay-service), [webhooks](#plain-http-routes), [check requests](#check-requests) and [pushes](#events-and-delivery) are planned. The relay changes an event from a service into a notification on the user's devices. It starts every notification of the [service connections](apps-delidev-services-contract.md) and supports every service ID of the [project index](project-delidev.md#service-connections).
 
 ## Runtime and Language
 
@@ -36,7 +36,10 @@ The app calls the relay with Connect RPC. `oss/delidev/proto/v1/relay.proto` def
 - A device can delete only an endpoint that it subscribes to. The relay deletes an endpoint that has no subscription.
 - `WatchEvents` is server-streaming. The relay sends a keepalive at least every 30 seconds and ends the stream before 14 minutes. The app then connects again.
 - Send the device credential as a bearer token in the `Authorization` header.
-- Commit the Go bindings next to the schema, as the [Gateway API](protos-delino-gateway-contract.md) does. The Rust shell of the app calls the service, because the frontend never receives the device credential. Confirm the Rust client library before implementation.
+- `CreateEndpoint` names the event source: a webhook or a check request. The relay accepts only the sources of the [event sources](#event-sources) table. An endpoint for check requests accepts no webhook.
+- The error for an endpoint that the device does not subscribe to is the same as for an endpoint that does not exist.
+- An iOS or Android device can register without a push token and set it later. One device owns a push token: a registration or an update with a token removes it from the device that had it before, so that a reinstalled app receives each event one time.
+- Commit the Go bindings next to the schema, as the [Gateway API](protos-delino-gateway-contract.md) does. `scripts/protos.sh` generates and checks them under the logical schema path `delino/delidev/v1/`. The Rust shell of the app calls the service, because the frontend never receives the device credential. Confirm the Rust client library before implementation.
 - Preserve existing field numbers and RPC names after the first release. Installed app versions keep calling the hosted relay.
 
 ### Plain HTTP routes
@@ -91,7 +94,7 @@ Only callers that cannot use Connect RPC use plain HTTP:
 - The [authentication contract](repository-auth-contract.md#documented-exceptions) lists the credentials. Generate the device credential, the endpoint secret and the subscription secret from 32 random bytes each, return them once and store only their SHA-256 hashes.
 - The relay reads webhook bodies in memory to make the title. The app tells the user this before it creates an endpoint.
 - Never accept or store a credential of a third-party service.
-- Limit a webhook body to 1 MiB. Limit registrations for each source address, and endpoints and events for each device. Reject RPCs over a limit with `resource_exhausted` and webhooks over a limit with HTTP 429.
+- Limit a webhook body to 1 MiB. Limit registrations for each source address, and endpoints and events for each device. An IPv6 source address counts as its /64 network. The relay reads `X-Forwarded-For` only from the reverse proxies that the operator lists. By default, a source address can register 20 devices each hour, and a device can create 60 endpoints each hour and have 50 subscriptions. The rates count in the memory of each relay process. Reject RPCs over a limit with `resource_exhausted` and webhooks over a limit with HTTP 429.
 - An unknown or deleted endpoint returns the same HTTP 404 response.
 - Push platform keys are secrets and follow the [environment contract](repository-environment-contract.md). A self-hosted relay needs its own platform keys and an app build signed for them, because the push platforms bind keys to an app.
 
@@ -102,6 +105,7 @@ Use `log/slog`. Log the device ID, endpoint ID, service ID, result and duration.
 ## Build and Test
 
 - Tests cover each event source, authorization between devices, shared endpoints, duplicates, limits, expired push tokens, stream reconnection, check schedules and log redaction, with local fixtures for both push platforms.
+- Run the tests with `go test -race -count=1 ./oss/delidev/...`. `DELIDEV_RELAY_TEST_DATABASE_URL` is the URL of a disposable PostgreSQL server where the tests can create databases. Without it, the database tests are skipped.
 - Run `pnpm check:changed` before each commit.
 
 ## Dependencies and Integrations

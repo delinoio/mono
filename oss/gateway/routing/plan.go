@@ -74,7 +74,15 @@ type Request struct {
 type Denial struct {
 	Provider, Key, Model string
 	Reasons              []string
+	// RetryAt is set when only a cooldown or an empty quota counter excludes
+	// the candidate.
+	RetryAt time.Time `json:",omitzero"`
 }
+
+const (
+	reasonKeyBlocked = "key_unavailable"
+	reasonQuota      = "quota_exhausted"
+)
 
 type Plan struct {
 	Routes   []Candidate
@@ -195,6 +203,9 @@ func weightScore(req Request, c Candidate) float64 {
 type preference struct {
 	Route string
 	At    time.Time
+	// Account and Model keep the session on its account when the exact route
+	// cannot serve a request. Older entries do not have them.
+	Account, Model string `json:",omitempty"`
 }
 
 // Success records affinity only after a successful response. Dispatch and
@@ -208,7 +219,7 @@ func (s *State) Success(req Request, c Candidate, now time.Time) {
 	}
 	key := req.sessionID()
 	if !now.Before(s.Sessions[key].At) {
-		s.Sessions[key] = preference{c.routeID(), now}
+		s.Sessions[key] = preference{Route: c.routeID(), At: now, Account: c.accountID(), Model: c.Model}
 	}
 }
 
@@ -216,6 +227,12 @@ func (s *State) Prune(before time.Time) {
 	for k, v := range s.Sessions {
 		if v.At.Before(before) {
 			delete(s.Sessions, k)
+		}
+	}
+	for k, v := range s.KeyBlocks {
+		if v.At.Before(before) && s.KeyBlockedUntil[k].Before(before) {
+			delete(s.KeyBlocks, k)
+			delete(s.KeyBlockedUntil, k)
 		}
 	}
 }
@@ -270,10 +287,10 @@ func (s *State) reasons(req Request, c Candidate, p Policy, now time.Time) []str
 		reasons = append(reasons, "provider_unhealthy")
 	}
 	if now.Before(s.KeyBlockedUntil[c.keyID()]) {
-		reasons = append(reasons, "key_unavailable")
+		reasons = append(reasons, reasonKeyBlocked)
 	}
 	if s.Quota(c, now).exhausted(req.Input + req.Output) {
-		reasons = append(reasons, "quota_exhausted")
+		reasons = append(reasons, reasonQuota)
 	}
 	return reasons
 }
@@ -302,22 +319,22 @@ func (s *State) Plan(req Request, a Alias, policies []Policy, now time.Time) (Pl
 		plan.Denied = []Denial{{Reasons: []string{"ip_denied"}}}
 		return plan, ErrNoRoute
 	}
-	var preferred string
+	var preferred preference
 	if req.Session != "" {
-		preferred = s.Sessions[req.sessionID()].Route
+		preferred = s.session(req, now)
 	}
 	var options []rank
 	type tier struct{ provider, key int }
 	weighted := map[tier]bool{}
 	for _, c := range a.Candidates {
 		if reasons := s.reasons(req, c, p, now); len(reasons) > 0 {
-			plan.Denied = append(plan.Denied, Denial{c.Provider, c.Key, c.Model, reasons})
+			plan.Denied = append(plan.Denied, Denial{c.Provider, c.Key, c.Model, reasons, s.RetryAt(req, c, p, now)})
 			continue
 		}
 		if c.Weight > 0 {
 			weighted[tier{c.Priority, c.KeyPriority}] = true
 		}
-		options = append(options, rank{c, c.routeID() == preferred, s.Health(c), s.Quota(c, now), 0})
+		options = append(options, rank{c: c, health: s.Health(c), quota: s.Quota(c, now)})
 	}
 	if len(options) == 0 {
 		return plan, ErrNoRoute
@@ -336,20 +353,23 @@ func (s *State) Plan(req Request, a Alias, policies []Policy, now time.Time) (Pl
 			break
 		}
 	}
+	for i := range options {
+		options[i].affinity = preferred.affinity(options[i].c, model)
+	}
 	slices.SortStableFunc(options, func(l, r rank) int { return compare(l, r, a.Strategy, model) })
 	for _, option := range options {
 		plan.Routes = append(plan.Routes, option.c)
 	}
-	plan.Affinity = options[0].sticky
+	plan.Affinity = options[0].affinity != noAffinity
 	return plan, nil
 }
 
 type rank struct {
-	c      Candidate
-	sticky bool
-	health Health
-	quota  Quota
-	score  float64
+	c        Candidate
+	affinity affinity
+	health   Health
+	quota    Quota
+	score    float64
 }
 
 func prefer(a, b bool) int {
@@ -365,7 +385,7 @@ func prefer(a, b bool) int {
 // Explicit candidate order breaks ties. A positive weight opts the priority tier into
 // weighted selection, with unspecified candidates receiving unit weight.
 func compare(l, r rank, strategy Strategy, model string) int {
-	if v := cmp.Or(prefer(l.c.Model == model, r.c.Model == model), prefer(l.sticky, r.sticky),
+	if v := cmp.Or(prefer(l.c.Model == model, r.c.Model == model), cmp.Compare(r.affinity, l.affinity),
 		cmp.Compare(l.c.Priority, r.c.Priority), cmp.Compare(l.c.KeyPriority, r.c.KeyPriority)); v != 0 {
 		return v
 	}

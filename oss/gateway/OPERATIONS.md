@@ -111,6 +111,22 @@ Inspect a provider under **Providers** or call `provider.list`. Each configured 
 
 Inspect **Provider keys** or call `credential.list` to see the active cooldown and remaining requests and tokens. Credentials in a shared quota group report the same counters. Zero means exhausted. A null counter means that no current value is available. Check the observation and reset times before you retry.
 
+Some providers report a remaining count without a reset time that the gateway can read. The gateway accepts a duration such as `20s`, an RFC 3339 time and a bare number of seconds. For any other value, the counter limits dispatch for one minute after the first observation and then becomes unknown. The route recovers without a new request or an operator action. `RequestsResetAssumed` or `TokensResetAssumed` is true while `RequestsReset` or `TokensReset` shows this assumed end.
+
+#### Blocked credentials
+
+`CooldownUntil` shows when a blocked credential returns to selection. `Block` gives the same time in `Until` and the cause in `Reason`. It is null for an available credential.
+
+| `Reason`       | Provider response                                                                                                                                                            | Time out of selection                                                                                                                                            |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `throttled`    | 429                                                                                                                                                                          | `Retry-After`, or the reset header of an empty counter or `X-RateLimit-Reset`. Without these, `KeyCooldown`, doubled for each consecutive throttle up to 1 hour. |
+| `unauthorized` | 401                                                                                                                                                                          | `KeyCooldown`                                                                                                                                                    |
+| `exhausted`    | 402, or a 403 or 429 with a documented error code for an empty balance, a used quota or spending limit, an expired subscription or a subscription that the key does not have | `Retry-After`. Without it, 10 times `KeyCooldown`, doubled for each consecutive refusal up to 6 hours.                                                           |
+
+The gateway uses at most 24 hours from a provider time. A `KeyCooldown` above a limit in the table replaces that limit. When an `exhausted` block ends, one request tries the credential while others wait for up to 2 minutes. A successful request ends the block and resets the backoff. To end a block after you add balance or renew a subscription, call `credential.set` for the same name. A successful model listing does not end a `throttled` or `exhausted` block.
+
+Any other 403, and a 429 for a model outside the subscription, denies one request. It does not block the credential.
+
 ### Secret references
 
 Use a separate binding for each workspace and purpose. For example, the following value for `SECRET_STORES` names a local token environment variable. Obtain that token from a secret manager.
@@ -175,9 +191,31 @@ Files and video bytes stay with the provider. Keep the authorized workspace, key
 
 Use `X-Delino-Gateway-Session` for provider affinity, `X-Delino-Gateway-Task` for selection rules, `X-Delino-Gateway-Run` for a run and `X-Delino-Gateway-Priority` for a granted class. Only trusted callers may send `X-Delino-Gateway-Customer`. Use `X-Delino-Gateway-Tags` for a JSON object of string cost labels. Keep personal and secret data out of these fields.
 
+#### Session affinity
+
+A session stays on the provider account that served it last, so that the provider can reuse its prompt cache. If that account cannot serve a request, the gateway uses another permitted route and the session moves to the account that succeeds. A routing rule that selects another model keeps the account when it has a route for that model. An affinity ends after 24 hours without a successful request. Affinity never bypasses a grant, limit or cooldown.
+
+Without `X-Delino-Gateway-Session`, the gateway uses the first of these identifiers:
+
+| Client                | Identifier                                                                     |
+| --------------------- | ------------------------------------------------------------------------------ |
+| Claude Code           | `X-Claude-Code-Session-Id` header                                              |
+| OpenCode              | `X-OpenCode-Session` header                                                    |
+| Codex                 | `Session-Id` or `Session_id` header                                            |
+| Claude Code           | `session_id` in the JSON string of `metadata.user_id` in a `/v1/messages` body |
+| Codex, OpenAI clients | `prompt_cache_key` in a `/v1/responses` or `/v1/chat/completions` body         |
+
+A plain `metadata.user_id` names a person and does not select a session. The gateway ignores an identifier longer than 512 bytes and a client header with more than one value. Sessions are separate for each workspace, virtual key and alias. The gateway stores only a hash of the identifier and does not log it.
+
+The gateway does not forward these headers. OpenCode Go rejects inference requests without `x-opencode-session`. For a provider with a base URL at `opencode.ai`, the gateway therefore sends this header with a pseudonym of the session that is different for each account. It sends no header if the request has no session. No other provider receives a session header. Identifiers in the request body stay in the forwarded body.
+
 Use a unique `Idempotency-Key` for a logical request. Reusing it for a different payload causes a conflict. The default retention after completion is 24 hours across APIs. Pending or uncertain work can outlive that period. A repeated request can report status or an unavailable result if no permitted copy exists. Do not replay a disconnected stream or an ambiguous submission. Check the original Request ID before deciding whether a new request is safe.
 
 Read `X-Request-ID`, `X-Delino-Gateway-Code`, `X-Delino-Gateway-Retryable` and any `Retry-After` on native errors. Automatic fallback stops after downstream commitment, including a stream comment. A keepalive does not restart the first-output timer.
+
+The gateway tries the other permitted routes of the alias in the same request after a connection failure, 401, 402, 403, 429 or 5xx from the provider. After 401, 402, 403 or an exhausted 429, it never uses the same credential again for that request. After another 429 or a 5xx, it can use a different model on the same credential. It does not retry other 4xx errors. A request that refers to a stored response, file, batch or video stays on the account that owns it.
+
+If every permitted route fails, the response has the status that helps the client most: a rate limit, then an outage, then an exhausted account, then a denial, then a rejected credential. For a rate limit or an exhausted account, `Retry-After` gives the seconds until the first route recovers. A request also answers 429 `rate_limit` with `Retry-After`, without a provider call, while every route that permits it waits for such a limit. The code `credential_exhausted` means that the provider account has no balance, quota or subscription. `budget_exhausted` is a limit that you set in the gateway.
 
 ## Workspace configuration and migration
 
@@ -259,7 +297,7 @@ Run `model.retirements` with `Days` from 0 to 3650 (default 0) and an optional `
 
 1. **Find the decision.** Use `request.get` with `ID` to inspect attempts, selected credentials, outcomes, timing and estimates. Check `audit.list` for recent management changes. Verify membership, key expiry, parent grants and CIDRs before changing a policy.
 2. **Investigate saturation.** Compare per-minute limits, active streams, key quotas and queue deadlines. Check `credential.list` and `model.status` before changing a route. For a stale catalog, verify upstream access and repeat `model.sync`. Review `model.list`, `model.compare` and `model.retirements` before reassigning aliases. Unknown quota does not imply zero capacity.
-3. **Check outages.** `Health.Failures` and `Health.Recoveries` default to 3 and 1. `KeyCooldown` defaults to one minute. Set a positive `ProbeInterval` and explicitly allow `/v1/models` for compatible background probes. Both duration fields use nanoseconds. Keep user-restricted credentials out of probes.
+3. **Check outages.** `Health.Failures` and `Health.Recoveries` default to 3 and 1. `KeyCooldown` defaults to one minute and is the base for [blocked credentials](#blocked-credentials). Set a positive `ProbeInterval` and explicitly allow `/v1/models` for compatible background probes. Both duration fields use nanoseconds. Keep user-restricted credentials out of probes.
 4. **Reconcile charges.** Check `budget.alerts`, `usage.list` and `usage.get`. Group by `GroupBy` such as `provider`, `model`, `alias`, `customer`, `key`, `run` or `tag:project`. Reservations use expected cost. An overage can block later calls. Verify unsettled requests against provider records before calling `usage.reconcile` with `ID`, decimal string `ChargeUSD` and optional token counts `Input, Output`. Never infer zero charge from a disconnect. Supply `billing.set` with `Account, From, To, Currency, MicroUSD` and optional `Provider`. Use USD and RFC 3339 times. Compare via `billing.get` for the same period. Investigate off-proxy traffic, missing rates and price changes. For automatic OpenAI statements, see [daily billing](#daily-billing). Enter other statements manually.
 5. **Contain credential exposure.** Revoke the affected key, session, service token or role immediately. Rotate exposed upstream credentials at the provider. Inspect audit entries and outstanding calls. Reissue only the necessary grants. A blocked run can still incur charges until its runtime stops.
 

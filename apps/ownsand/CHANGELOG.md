@@ -1,5 +1,14 @@
 # @apps/ownsand
 
+## 0.2.2
+
+### Patch Changes
+
+- 06daf71: Link a console that runs on a `.delino.localhost` host to the local Delino Accounts, not to production.
+- 716cf54: Show billing errors in the selected language of the console.
+- 68602c5: Read the sandbox once after Pause or Resume fails with `unavailable`, so the detail page shows a state change that the control plane stored after the response and keeps the original error visible.
+- 0997b9b: Use one Korean word, "기기", for devices everywhere in the console.
+
 ## 0.2.1
 
 ### Patch Changes

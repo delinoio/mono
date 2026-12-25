@@ -96,6 +96,9 @@ func TestUsageErrors(t *testing.T) {
 		{"sandbox", "create", "--image", "linux", "--idle-ttl", "10m", "--max-ttl", "1h"},                                                                  // no resources
 		{"sandbox", "create", "--image", "linux", "--snapshot", "x", "--idle-ttl", "1m", "--max-ttl", "1h", "--vcpu", "1", "--memory", "1", "--disk", "1"}, // two sources
 		{"sandbox", "create", "--image", "linux", "--idle-ttl", "2h", "--max-ttl", "1h", "--vcpu", "1", "--memory", "1", "--disk", "1"},                    // idle above max
+		{"sandbox", "create", "--image", "linux", "--idle-ttl", "169h", "--vcpu", "1", "--memory", "1", "--disk", "1"},                                     // idle above 7 days without max
+		{"sandbox", "create", "--image", "linux", "--idle-ttl", "1h", "--max-ttl", "", "--vcpu", "1", "--memory", "1", "--disk", "1"},                      // empty max
+		{"sandbox", "create", "--image", "linux", "--idle-ttl", "1h", "--max-ttl", "0s", "--vcpu", "1", "--memory", "1", "--disk", "1"},                    // zero max
 		{"sandbox", "exec", "not-an-id", "--", "ls"},
 		{"sandbox", "exec", r.f.sb},
 		{"member", "accept", "osi_secret_as_argument"},
@@ -1607,6 +1610,21 @@ func TestSandboxCreateWaitsAndSendsFlags(t *testing.T) {
 	}
 	if req.GetMaxTtl().AsDuration() != 7*24*time.Hour || req.GetNetwork().GetMode().String() != "NETWORK_MODE_NONE" || req.GetLabels()["team"] != "ci" || len(req.GetIdempotencyKey()) != 36 {
 		t.Fatalf("request %v", req)
+	}
+}
+
+// TestSandboxCreateWithoutMaxTTL checks that an omitted --max-ttl sends no
+// max_ttl.
+func TestSandboxCreateWithoutMaxTTL(t *testing.T) {
+	r := newRunner(t)
+	res := r.run("--format", "json", "sandbox", "create", "--image", "linux", "--idle-ttl", "7d", "--vcpu", "1", "--memory", "512", "--disk", "5")
+	if res.code != ExitOK || strings.Contains(res.stdout, "max_ttl") {
+		t.Fatalf("%+v", res)
+	}
+	r.f.mu.Lock()
+	defer r.f.mu.Unlock()
+	if len(r.f.creat) != 1 || r.f.creat[0].MaxTtl != nil || r.f.creat[0].GetIdleTtl().AsDuration() != 7*24*time.Hour {
+		t.Fatalf("requests %v, want one with idle_ttl of 7 days and no max_ttl", r.f.creat)
 	}
 }
 

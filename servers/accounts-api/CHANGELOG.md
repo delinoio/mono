@@ -1,5 +1,11 @@
 # @servers/accounts-api
 
+## 0.2.2
+
+### Patch Changes
+
+- f8aa85e: Return the caller's own cancellation or deadline status when its context ends during a shared Logto signing-key lookup, even when the shared fetch has already failed, so the request no longer logs a false `auth_rejected` record.
+
 ## 0.2.1
 
 ### Patch Changes

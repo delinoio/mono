@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package sandboxes
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
+	"github.com/delinoio/mono/go/uuidv7"
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+)
+
+// TestSnapshotPauseLostToVMExitKeepsEndReasonAcrossRestart checks that the
+// tentative PAUSED record of a snapshot pause does not survive on disk when
+// the source VM exits while that record is saved. The paused record suspends
+// the idle deadline, so after a failed termination save and a restart the end
+// reason would turn from IDLE_TTL_EXPIRED into LOST_ON_DEVICE. The control
+// case lets the pause complete: a real paused source keeps the suspended idle
+// deadline.
+func TestSnapshotPauseLostToVMExitKeepsEndReasonAcrossRestart(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		exits     bool
+		wantState ownsandv1.SandboxState
+		want      ownsandv1.SandboxEndReason
+	}{
+		{"VM exits during the pause save", true, ownsandv1.SandboxState_SANDBOX_STATE_DELETED, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED},
+		{"pause completes", false, ownsandv1.SandboxState_SANDBOX_STATE_FAILED, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			id := e.create(10*time.Minute, 2*time.Hour).GetSandboxId()
+			snapID, err := uuidv7.NewString()
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.rt.mu.Lock()
+			e.rt.snapshotErr = errors.New("resume after snapshot: rejected")
+			e.rt.snapshotSourceState = ownsandv1.SandboxState_SANDBOX_STATE_PAUSED
+			e.rt.paused[id] = true
+			e.rt.mu.Unlock()
+			vm := e.vm(id)
+			// The idle deadline passes while the pause record is saved; the
+			// maximum deadline stays live.
+			e.m.afterSnapshotPauseSave = func() {
+				e.clk.Advance(11 * time.Minute)
+				if tc.exits {
+					vm.stop()
+				}
+			}
+			var restoreRecord func()
+			if tc.exits {
+				// The exit watcher fails to save its DELETING record, like an
+				// agent that cannot persist the termination before it restarts.
+				e.m.beforeEndCommit = func() {
+					restoreRecord = breakFile(t, e.st.Path(store.SandboxesDir, id+".json"))
+				}
+			}
+
+			entry, err := e.m.CreateSnapshot(context.Background(), &ownsandv1.CreateSnapshotCommand{SnapshotId: snapID, SandboxId: id})
+			// The snapshot still reports its original failure.
+			requireSnapshotFailedClean(t, e, snapID, entry, err)
+
+			if tc.exits {
+				waitFor(t, func() bool {
+					e.m.mu.Lock()
+					defer e.m.mu.Unlock()
+					return restoreRecord != nil && !e.m.sandboxes[id].ending
+				})
+				restoreRecord()
+				if stored := loadStoredSandbox(t, e, id); stored.State != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
+					t.Fatalf("stored record state %v after the failed end, want RUNNING", stored.State)
+				}
+			}
+			for _, state := range e.out.states(id) {
+				if tc.exits && state == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
+					t.Fatalf("outbox history %v holds a PAUSED update for an exited source", e.out.states(id))
+				}
+			}
+			if !tc.exits {
+				if got := e.sandboxState(id); got != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
+					t.Fatalf("source state %v, want PAUSED", got)
+				}
+			}
+
+			e.restart()
+			if s, _ := e.m.State(id); s != tc.wantState {
+				t.Fatalf("state after restart %v, want %v", s, tc.wantState)
+			}
+			if reason := endReason(e.m, id); reason != tc.want {
+				t.Fatalf("end reason after restart %v, want %v", reason, tc.want)
+			}
+		})
+	}
+}

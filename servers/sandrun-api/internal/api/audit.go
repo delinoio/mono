@@ -47,9 +47,9 @@ func (s *Service) WriteAudit(ctx context.Context, q db.Querier, e AuditEvent) er
 	if id == "" {
 		id = NewID()
 	}
-	_, err := q.Exec(ctx, `INSERT INTO audit_events (audit_event_id, organization_id, action, actor_user_id, actor_api_key_id, target_kind, target_id, subject_user_id, rpc_id, create_time)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-		id, e.OrganizationID, int16(e.Action), e.Actor.UserID, actorKey, int16(e.TargetKind), e.TargetID, e.SubjectUserID, RPCID(ctx), s.NowUTC())
+	_, err := q.Exec(ctx, `INSERT INTO audit_events (audit_event_id, organization_id, action, actor_user_id, actor_api_key_id, target_kind, target_id, subject_user_id, rpc_id, create_time, actor_client_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NULLIF($11, ''))`,
+		id, e.OrganizationID, int16(e.Action), e.Actor.UserID, actorKey, int16(e.TargetKind), e.TargetID, e.SubjectUserID, RPCID(ctx), s.NowUTC(), e.Actor.ClientID)
 	return err
 }
 
@@ -134,7 +134,7 @@ func (h AuditHandler) ListAuditEvents(ctx context.Context, req *connect.Request[
 		return nil, err
 	}
 	var q db.Querier = h.DB.Pool
-	query := `SELECT audit_event_id::text, action, actor_user_id, COALESCE(actor_api_key_id::text, ''), target_kind, target_id, subject_user_id, create_time
+	query := `SELECT audit_event_id::text, action, actor_user_id, COALESCE(actor_api_key_id::text, ''), COALESCE(actor_client_id, ''), target_kind, target_id, subject_user_id, create_time
 		FROM audit_events WHERE organization_id = $1`
 	args := []any{c.OrganizationID, limit}
 	if after != "" {
@@ -170,7 +170,7 @@ func (h AuditHandler) ListAuditEvents(ctx context.Context, req *connect.Request[
 		e := &sandrunv1.AuditEvent{OrganizationId: c.OrganizationID}
 		var action, kind int16
 		var created time.Time
-		if err := rows.Scan(&e.AuditEventId, &action, &e.ActorUserId, &e.ActorApiKeyId, &kind, &e.TargetId, &e.SubjectUserId, &created); err != nil {
+		if err := rows.Scan(&e.AuditEventId, &action, &e.ActorUserId, &e.ActorApiKeyId, &e.ActorClientId, &kind, &e.TargetId, &e.SubjectUserId, &created); err != nil {
 			return nil, h.Internal(ctx, "list audit events", err)
 		}
 		e.Action = sandrunv1.AuditAction(action)

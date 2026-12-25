@@ -121,6 +121,8 @@ func DefaultLinuxCapabilities() *ownsandv1.DeviceCapabilities {
 		LogicalCpuCount: 8, MemoryMib: 16384, FreeDiskBytes: 200 << 30,
 		GuestOses:       []ownsandv1.GuestOs{ownsandv1.GuestOs_GUEST_OS_LINUX},
 		BuiltBaseImages: []ownsandv1.BaseImage{ownsandv1.BaseImage_BASE_IMAGE_LINUX},
+
+		OptionalMaxTtlSupported: true,
 	}
 }
 

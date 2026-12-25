@@ -258,11 +258,17 @@ func (s *sdkClient) OpenFileWrite(sandboxID string, p ownsand.FileWriteParams) (
 }
 
 // Code returns the Connect code of an OwnSand call result as the metric and
-// log value ("ok" for nil).
+// log value ("ok" for nil). An error that carries an explicit Connect code
+// reports that code, even when its cause wraps a context error. Only an error
+// without a Connect code maps a context cancellation or deadline to canceled
+// or deadline_exceeded. Keep this in step with api.codeString.
 func Code(err error) string {
+	var connectErr *connect.Error
 	switch {
 	case err == nil:
 		return "ok"
+	case errors.As(err, &connectErr):
+		return connectErr.Code().String()
 	case errors.Is(err, context.Canceled):
 		return connect.CodeCanceled.String()
 	case errors.Is(err, context.DeadlineExceeded):

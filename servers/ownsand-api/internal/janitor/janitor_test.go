@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
@@ -531,6 +532,72 @@ func TestSandboxTTLRetentionUsesExactLineageCutoff(t *testing.T) {
 		}
 		if exists != tc.want {
 			t.Fatalf("record exists at %v = %t, want %t", tc.now, exists, tc.want)
+		}
+	}
+}
+
+// TestSandboxWithoutMaxTTLRetention checks that an ended sandbox without a
+// maximum lifetime keeps its record past the retention only while the removal
+// of its device is unconfirmed, because its maximum deadline column holds a
+// placeholder that never passes.
+func TestSandboxWithoutMaxTTLRetention(t *testing.T) {
+	t.Parallel()
+	d := dbtest.New(t)
+	ctx := t.Context()
+	const org = "018f0000-0000-7000-8000-0000000000d1"
+	const removed = "018f0000-0000-7000-8000-0000000000d2"
+	const live = "018f0000-0000-7000-8000-0000000000d3"
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := d.Pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("INSERT INTO organizations (organization_id, name, create_time) VALUES ($1, 'org', $2)", org, now)
+	exec(`INSERT INTO devices (device_id, organization_id, public_key, name, host_os, arch, agent_version, state, create_time, remove_time, tombstone_expire_time)
+		VALUES ($1, $2, '\x00', '', 0, 0, '', 3, $3, $3, $4), ($5, $2, '\x00', 'host', 2, 2, '1.0.0', 1, $3, NULL, NULL)`,
+		removed, org, now, now.Add(24*time.Hour), live)
+	insert := func(id, device string, reason ownsandv1.SandboxEndReason, macOS bool) {
+		t.Helper()
+		var lineage *string
+		if macOS {
+			lineage = &id
+		}
+		exec(`INSERT INTO sandboxes (sandbox_id, organization_id, device_id, agent_state, end_reason, vcpu_count, memory_mib, disk_gib,
+			guest_os, host_os, arch, network_mode, idle_ttl_ms, max_ttl_ms, no_max_ttl, max_deadline,
+			machine_lineage, created_by_kind, created_by_id, create_time, end_time)
+			VALUES ($1, $2, $3, 5, $4, 1, 512, 1, 2, 2, 2, 1, 90000, 3153600000000, true, $5, $6, 1, 'alice', $7, $7)`,
+			id, org, device, int16(reason), now.AddDate(100, 0, 0), lineage, now.AddDate(0, 0, -31))
+	}
+	const (
+		reserved = "018f0000-0000-7000-8000-0000000000e1"
+		deleted  = "018f0000-0000-7000-8000-0000000000e2"
+		linux    = "018f0000-0000-7000-8000-0000000000e3"
+	)
+	insert(reserved, removed, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DEVICE_REMOVED, true)
+	insert(deleted, live, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER, true)
+	insert(linux, removed, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DEVICE_REMOVED, false)
+
+	for _, tc := range []struct {
+		name string
+		now  time.Time
+		want []string
+	}{
+		{"unconfirmed removal", now, []string{reserved}},
+		{"expired tombstone", now.Add(24 * time.Hour), nil},
+	} {
+		janitor.RunOnce(ctx, d, testenv.Discard(), tc.now, nil)
+		rows, err := d.Pool.Query(ctx, "SELECT sandbox_id::text FROM sandboxes ORDER BY 1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Fatalf("%s: records = %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }

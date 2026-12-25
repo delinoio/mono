@@ -4,12 +4,15 @@ package github_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
@@ -135,8 +138,61 @@ func TestSurplusRetryIgnoresDeregisteredRunner(t *testing.T) {
 		t.Fatalf("claimed runner = %v, want it retained", r)
 	}
 	var claim *string
-	if err := w.env.DB.Pool.QueryRow(t.Context(), "SELECT claimed_runner_id::text FROM github_surplus_checks WHERE organization_id = $1", w.org.ID).Scan(&claim); err == nil && claim != nil {
-		t.Fatalf("the claim of %s stayed after the failed capacity recheck", *claim)
+	err = w.env.DB.Pool.QueryRow(t.Context(), "SELECT claimed_runner_id::text FROM github_surplus_checks WHERE organization_id = $1", w.org.ID).Scan(&claim)
+	if cleared := surplusClaimCleared(claim, err); cleared != nil {
+		t.Fatalf("the claim did not clear after the failed capacity recheck: %v", cleared)
+	}
+}
+
+// surplusClaimCleared classifies the read of a surplus claim after a retry that
+// gave the claimed registration up. It returns nil for the two cleared
+// outcomes: a successfully read NULL claim, and no row at all because the
+// acknowledgment deleted it. Any other read error, and a claim that stayed,
+// return a diagnostic. A read error must not pass as a cleared claim.
+func surplusClaimCleared(claim *string, err error) error {
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return nil
+	case err != nil:
+		return fmt.Errorf("read the surplus claim: %w", err)
+	case claim != nil:
+		return fmt.Errorf("the claim of %s stayed", *claim)
+	default:
+		return nil
+	}
+}
+
+func TestSurplusClaimCleared(t *testing.T) {
+	t.Parallel()
+	retained := "runner-1"
+	readFailure := errors.New("connection reset")
+	tests := []struct {
+		name    string
+		claim   *string
+		err     error
+		wantErr string
+	}{
+		{name: "NULL claim"},
+		{name: "no row", err: pgx.ErrNoRows},
+		{name: "wrapped no row", err: fmt.Errorf("scan: %w", pgx.ErrNoRows)},
+		{name: "retained claim", claim: &retained, wantErr: "the claim of runner-1 stayed"},
+		{name: "read error", err: readFailure, wantErr: "read the surplus claim: connection reset"},
+		{name: "read error with a stale claim", claim: &retained, err: readFailure, wantErr: "read the surplus claim: connection reset"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			err := surplusClaimCleared(tt.claim, tt.err)
+			switch {
+			case tt.wantErr == "" && err != nil:
+				t.Fatalf("surplusClaimCleared = %v, want nil", err)
+			case tt.wantErr != "" && (err == nil || err.Error() != tt.wantErr):
+				t.Fatalf("surplusClaimCleared = %v, want %q", err, tt.wantErr)
+			}
+			if tt.err != nil && err != nil && !errors.Is(err, tt.err) {
+				t.Fatalf("surplusClaimCleared = %v, want it to wrap %v", err, tt.err)
+			}
+		})
 	}
 }
 

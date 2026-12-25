@@ -1065,8 +1065,10 @@ func (r *Runtime) Delete(ctx context.Context, sandboxID string) error {
 const socketDirFile = "socket-dir"
 
 // socketDirPrefix is the name prefix of the socket directories that newSocket
-// creates. removeUntracked refuses to remove a recorded directory without it,
-// so a damaged record cannot make Delete remove an unrelated directory.
+// creates. recordedSocketDir ignores a recorded directory without it. The
+// prefix only checks the name: removeUntracked also requires proof that the
+// sandbox owns the directory (see socketOwnerFile), so a damaged record cannot
+// make Delete remove an unrelated directory.
 const socketDirPrefix = "osb-"
 
 // recordSocketDir records socketDir in the sandbox directory dir. It does
@@ -1077,6 +1079,10 @@ func recordSocketDir(dir, socketDir string) error {
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("processrt: create sandbox directory: %w", err)
+	}
+	// Mark the directory first, so that no record names an unmarked one.
+	if err := writeSocketDirOwner(dir, socketDir); err != nil {
+		return err
 	}
 	if err := os.WriteFile(filepath.Join(dir, socketDirFile), []byte(socketDir), 0o600); err != nil {
 		return fmt.Errorf("processrt: record guest helper socket directory: %w", err)
@@ -1125,7 +1131,7 @@ func (r *Runtime) removeUntracked(sandboxID string) error {
 		return err
 	}
 	if socketDir != "" {
-		if err := os.RemoveAll(socketDir); err != nil {
+		if err := removeRecordedSocketDir(r.logger, sandboxID, socketDir); err != nil {
 			return err
 		}
 	}
