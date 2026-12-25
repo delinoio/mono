@@ -85,6 +85,77 @@ func TestDefaults(t *testing.T) {
 	}
 }
 
+// TestLoadBooleanSettings checks that each boolean setting accepts the Go
+// strconv.ParseBool spellings that the contract and the sample configuration
+// document, trims ASCII white space, keeps its default when unset or empty,
+// and rejects other values with a diagnostic that lists the accepted spellings.
+func TestLoadBooleanSettings(t *testing.T) {
+	settings := []struct {
+		name string
+		def  bool
+		get  func(Config) bool
+	}{
+		{EnvRunMigrations, true, func(c Config) bool { return c.RunMigrations }},
+		{EnvReclaimLegacyOwnSandRemovals, false, func(c Config) bool { return c.ReclaimLegacyOwnSandRemovals }},
+		{EnvTrustProxyClientAddress, false, func(c Config) bool { return c.TrustProxyClientAddress }},
+		{EnvAllowDirectClientAddress, false, func(c Config) bool { return c.AllowDirectClientAddress }},
+	}
+	for _, setting := range settings {
+		t.Run(setting.name, func(t *testing.T) {
+			for _, tc := range []struct {
+				value string
+				set   bool
+				want  bool
+			}{
+				{set: false, want: setting.def},
+				{value: "", set: true, want: setting.def},
+				{value: " \t", set: true, want: setting.def},
+				{value: "true", set: true, want: true},
+				{value: "false", set: true, want: false},
+				{value: "1", set: true, want: true},
+				{value: "0", set: true, want: false},
+				{value: "t", set: true, want: true},
+				{value: "T", set: true, want: true},
+				{value: "TRUE", set: true, want: true},
+				{value: "True", set: true, want: true},
+				{value: "f", set: true, want: false},
+				{value: "F", set: true, want: false},
+				{value: "FALSE", set: true, want: false},
+				{value: "False", set: true, want: false},
+				{value: " true\n", set: true, want: true},
+				{value: "\t0 ", set: true, want: false},
+			} {
+				env := baseEnv(t)
+				if tc.set {
+					env[setting.name] = tc.value
+				}
+				cfg, err := Load(lookup(env))
+				if err != nil {
+					t.Errorf("%s=%q: %v", setting.name, tc.value, err)
+					continue
+				}
+				if got := setting.get(cfg); got != tc.want {
+					t.Errorf("%s=%q (set %v): got %v, want %v", setting.name, tc.value, tc.set, got, tc.want)
+				}
+			}
+			for _, value := range []string{"maybe", "yes", "no", "on", "2", "tRuE"} {
+				env := baseEnv(t)
+				env[setting.name] = value
+				_, err := Load(lookup(env))
+				if err == nil {
+					t.Errorf("%s=%q: Load succeeded, want an error", setting.name, value)
+					continue
+				}
+				for _, want := range []string{setting.name, "true or false", "1, t, T, TRUE, true, True, 0, f, F, FALSE, false, False"} {
+					if !strings.Contains(err.Error(), want) {
+						t.Errorf("%s=%q: err = %q, want it to contain %q", setting.name, value, err, want)
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestOverrides(t *testing.T) {
 	env := baseEnv(t)
 	env[EnvAddr] = ":8080"

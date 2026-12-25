@@ -468,13 +468,16 @@ func parseOrigin(name, value, example string) (string, error) {
 	return strings.TrimSuffix(value, "/"), nil
 }
 
+// parseBool reads a boolean setting. It accepts exactly the spellings of Go
+// strconv.ParseBool, and the error names all of them so that the diagnostic
+// matches the accepted inputs. An empty value selects def.
 func parseBool(name, value string, def bool) (bool, error) {
 	if value == "" {
 		return def, nil
 	}
 	b, err := strconv.ParseBool(value)
 	if err != nil {
-		return false, fmt.Errorf("%s must be true or false", name)
+		return false, fmt.Errorf("%s must be true or false (the Go boolean spellings 1, t, T, TRUE, true, True, 0, f, F, FALSE, false, False)", name)
 	}
 	return b, nil
 }
