@@ -164,12 +164,18 @@ interface FrameDecodeResult {
 }
 
 /**
- * Reassembles frames from data channel messages. It rejects a declared
- * length above MAX_FRAME_SIZE before it buffers the body and stays failed
+ * Reassembles frames from data channel messages. It reads the length prefix
+ * byte by byte and rejects a declared length above MAX_FRAME_SIZE before it
+ * copies any body byte of that frame into its own buffer. It stays failed
  * after any error.
  */
 export class FrameDecoder {
-  #buffer = new Uint8Array(0);
+  /** The number and the value of the length prefix bytes read so far. */
+  #prefixLength = 0;
+  #prefixValue = 0;
+  /** The body of the frame being read; undefined while the prefix is read. */
+  #body: Uint8Array | undefined;
+  #bodyFilled = 0;
   #failed: FrameCodecError | undefined;
 
   /** Returns the completed frames in wire order and any subsequent codec error. */
@@ -177,68 +183,87 @@ export class FrameDecoder {
     if (this.#failed) {
       return { frames: [], error: this.#failed };
     }
-    const joined = new Uint8Array(this.#buffer.length + message.length);
-    joined.set(this.#buffer, 0);
-    joined.set(message, this.#buffer.length);
-    this.#buffer = joined;
     const frames: DataFrame[] = [];
     try {
+      let at = 0;
       for (;;) {
-        const header = readVarint(this.#buffer);
-        if (header === undefined) {
+        if (this.#body === undefined) {
+          if (at >= message.length) {
+            break;
+          }
+          at += this.#readPrefix(message, at);
+          if (this.#body === undefined) {
+            break;
+          }
+        }
+        const n = Math.min(
+          message.length - at,
+          this.#body.length - this.#bodyFilled,
+        );
+        this.#body.set(message.subarray(at, at + n), this.#bodyFilled);
+        this.#bodyFilled += n;
+        at += n;
+        if (this.#bodyFilled < this.#body.length) {
           break;
         }
-        const [length, used] = header;
-        if (length > MAX_FRAME_SIZE) {
-          throw new FrameCodecError(
-            "declared frame length exceeds the frame size limit",
-          );
-        }
-        if (this.#buffer.length < used + length) {
-          break;
-        }
-        const body = this.#buffer.subarray(used, used + length);
-        let frame: DataFrame;
-        try {
-          frame = fromBinary(DataFrameSchema, body);
-        } catch {
-          throw new FrameCodecError("frame body is not a valid DataFrame");
-        }
-        frames.push(frame);
-        this.#buffer = this.#buffer.slice(used + length);
+        frames.push(this.#decodeBody(this.#body));
+        this.#resetFrame();
       }
     } catch (error) {
       this.#failed =
         error instanceof FrameCodecError
           ? error
           : new FrameCodecError(String(error));
-      this.#buffer = new Uint8Array(0);
+      this.#resetFrame();
       return { frames, error: this.#failed };
     }
     return { frames };
   }
-}
 
-// sizeDelimitedPeek truncates the prefix to 32 bits. Read the full value
-// so the frame size check can reject oversized lengths.
-function readVarint(buf: Uint8Array): [number, number] | undefined {
-  let value = 0;
-  let shift = 0;
-  for (let i = 0; i < buf.length; i++) {
-    if (i >= MAX_VARINT_LENGTH) {
-      throw new FrameCodecError("frame length prefix is too long");
+  /**
+   * Reads length prefix bytes from `message` starting at `at` until the
+   * prefix is complete or the message ends, and returns the number of bytes
+   * used. When the prefix completes, it validates the declared length and
+   * allocates the body buffer of exactly that size.
+   */
+  #readPrefix(message: Uint8Array, at: number): number {
+    let used = 0;
+    while (at + used < message.length) {
+      const byte = message[at + used]!;
+      used++;
+      // Lengths above 2^53 are rejected by the size check, so floating point
+      // arithmetic is exact for every accepted value.
+      this.#prefixValue += (byte & 0x7f) * 2 ** (7 * this.#prefixLength);
+      this.#prefixLength++;
+      if ((byte & 0x80) === 0) {
+        if (this.#prefixValue > MAX_FRAME_SIZE) {
+          throw new FrameCodecError(
+            "declared frame length exceeds the frame size limit",
+          );
+        }
+        this.#body = new Uint8Array(this.#prefixValue);
+        this.#bodyFilled = 0;
+        return used;
+      }
+      if (this.#prefixLength >= MAX_VARINT_LENGTH) {
+        throw new FrameCodecError("frame length prefix is too long");
+      }
     }
-    const byte = buf[i]!;
-    // Lengths above 2^53 are rejected by the size check, so floating point
-    // arithmetic is exact for every accepted value.
-    value += (byte & 0x7f) * 2 ** shift;
-    shift += 7;
-    if ((byte & 0x80) === 0) {
-      return [value, i + 1];
+    return used;
+  }
+
+  #decodeBody(body: Uint8Array): DataFrame {
+    try {
+      return fromBinary(DataFrameSchema, body);
+    } catch {
+      throw new FrameCodecError("frame body is not a valid DataFrame");
     }
   }
-  if (buf.length >= MAX_VARINT_LENGTH) {
-    throw new FrameCodecError("frame length prefix is too long");
+
+  #resetFrame(): void {
+    this.#prefixLength = 0;
+    this.#prefixValue = 0;
+    this.#body = undefined;
+    this.#bodyFilled = 0;
   }
-  return undefined;
 }
