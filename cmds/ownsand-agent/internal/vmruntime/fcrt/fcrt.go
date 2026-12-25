@@ -38,6 +38,7 @@ const (
 	snapState     = "vm.state"
 	snapMemory    = "memory"
 	snapDisk      = "disk.ext4"
+	linkFile      = "saved-link"
 	idPrefix      = "ownsand-"
 	maxSocketPath = 100
 )
@@ -53,5 +54,10 @@ type Options struct {
 	VMsDir string
 	// Network attaches OUTBOUND sandboxes; nil disables OUTBOUND.
 	Network *netpolicy.Manager
-	Logger  *slog.Logger
+	// MemoryStatePause offers the memory-state pause: Capabilities reports the
+	// check memory-state-pause and PauseToMemoryState accepts a VM. The agent
+	// contract allows the check only for a runtime whose save and restore were
+	// verified on a real host. A saved state restores regardless of it.
+	MemoryStatePause bool
+	Logger           *slog.Logger
 }
