@@ -289,6 +289,17 @@ impl SettingsSync {
     /// holds the gate.
     async fn drive(&self) -> Result<(SettingsSyncBody, Drive), CommandError> {
         let mut settings = self.settings().await?.ok_or(ErrorCode::SyncNotSetUp)?;
+        let mut _one_process = None;
+        if !settings.grant.is_fresh(now_ms()) {
+            _one_process = Some(
+                self.0
+                    .core
+                    .blocking(|core| Ok(core.connections().vault().lock_refresh()?))
+                    .await?,
+            );
+            // Another app process can have refreshed the token in the meantime.
+            settings = self.settings().await?.ok_or(ErrorCode::SyncNotSetUp)?;
+        }
         if !settings.grant.is_fresh(now_ms()) {
             let provider = self
                 .0
