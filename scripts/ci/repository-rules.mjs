@@ -820,8 +820,12 @@ export function markdownAnchors(text) {
     counts.set(anchor, 0);
     anchors.add(anchor);
   }
-  for (const match of body.matchAll(/<a\s+(?:name|id)="([^"]+)"/g)) {
-    anchors.add(match[1]);
+  // HTML tag and attribute names ignore case, and either quote can hold the
+  // value.
+  for (const match of body.matchAll(
+    /<a\s+(?:name|id)=(?:"([^"]+)"|'([^']+)')/gi,
+  )) {
+    anchors.add(match[1] ?? match[2]);
   }
   return anchors;
 }
