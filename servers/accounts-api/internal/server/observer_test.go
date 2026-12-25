@@ -2808,6 +2808,10 @@ func TestLeadingCRLFAfterAPostKeepsTheConnectionObserved(t *testing.T) {
 		// order; rejected is the number of http_request_rejected records.
 		records  []string
 		rejected int
+		// rejectedReason and rejectedStatus are the reason and the status of the
+		// one http_request_rejected record, when rejected is 1.
+		rejectedReason RejectionReason
+		rejectedStatus int
 	}{
 		{
 			name:     "POST, CRLF, unsupported expectation",
@@ -2835,6 +2839,9 @@ func TestLeadingCRLFAfterAPostKeepsTheConnectionObserved(t *testing.T) {
 			statuses: []string{"200", "400"},
 			records:  []string{`"path":"/post"`},
 			rejected: 1,
+
+			rejectedReason: RejectionMalformedRequest,
+			rejectedStatus: http.StatusBadRequest,
 		},
 		{
 			// net/http rejects the empty request line at once.
@@ -2842,6 +2849,9 @@ func TestLeadingCRLFAfterAPostKeepsTheConnectionObserved(t *testing.T) {
 			writes:   []string{"\r\n"},
 			statuses: []string{"400"},
 			rejected: 1,
+
+			rejectedReason: RejectionMalformedRequest,
+			rejectedStatus: http.StatusBadRequest,
 		},
 		{
 			// net/http waits for four bytes before it reads the request that
@@ -2853,6 +2863,9 @@ func TestLeadingCRLFAfterAPostKeepsTheConnectionObserved(t *testing.T) {
 			statuses: []string{"200", "400"},
 			records:  []string{`"path":"/get"`},
 			rejected: 1,
+
+			rejectedReason: RejectionMalformedRequest,
+			rejectedStatus: http.StatusBadRequest,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2916,6 +2929,9 @@ func TestLeadingCRLFAfterAPostKeepsTheConnectionObserved(t *testing.T) {
 			closed.wait(t)
 			if got := countRecords(logs, "http_request_rejected"); got != tc.rejected {
 				t.Errorf("http_request_rejected records = %d, want %d: %s", got, tc.rejected, logs.String())
+			}
+			if tc.rejected == 1 {
+				requireOneRejection(t, logs, tc.rejectedReason, tc.rejectedStatus)
 			}
 		})
 	}
@@ -2986,9 +3002,7 @@ func TestLeadingCRLFAfterAPostThenStallIsAHeaderReadTimeout(t *testing.T) {
 			closed.wait(t)
 			got := countRecords(logs, "http_request_rejected")
 			if tc.wantLogged {
-				if got != 1 || !strings.Contains(logs.String(), `"reason":"header_read_timeout"`) {
-					t.Errorf("want one header_read_timeout record, got %d: %s", got, logs.String())
-				}
+				requireOneRejection(t, logs, RejectionHeaderReadTimeout, 0)
 			} else if got != 0 {
 				t.Errorf("http_request_rejected records = %d, want none for the keep-alive wait: %s", got, logs.String())
 			}
@@ -3167,9 +3181,9 @@ func TestStallWithFewerThanFourHeadBytesIsNotAHeaderReadTimeout(t *testing.T) {
 				if elapsed < headerTimeout-200*time.Millisecond {
 					t.Errorf("connection closed after %v, want the ReadHeaderTimeout of %v to have fired", elapsed, headerTimeout)
 				}
-				if got != 1 || !strings.Contains(logs.String(), `"reason":"`+tc.wantReason+`"`) {
-					t.Errorf("want one %s record, got %d: %s", tc.wantReason, got, logs.String())
-				}
+				// The logged status is the one that net/http sent to the client:
+				// 400 for the malformed request and 0 for the silent close.
+				requireOneRejection(t, logs, RejectionReason(tc.wantReason), tc.wantStatus)
 				return
 			}
 			if elapsed >= headerTimeout-200*time.Millisecond {
@@ -3333,6 +3347,21 @@ func rejectedRecords(t *testing.T, logs *lockedBuffer) []rejectedRecord {
 		}
 	}
 	return records
+}
+
+// requireOneRejection requires exactly one http_request_rejected record in logs
+// and compares its reason and its numeric status with the documented pair, so a
+// record with the right reason and the wrong status fails.
+func requireOneRejection(t *testing.T, logs *lockedBuffer, reason RejectionReason, status int) {
+	t.Helper()
+	records := rejectedRecords(t, logs)
+	if len(records) != 1 {
+		t.Errorf("http_request_rejected records = %d, want one %s record with status %d: %s", len(records), reason, status, logs.String())
+		return
+	}
+	if got := records[0]; got.Reason != string(reason) || got.Status != status {
+		t.Errorf("http_request_rejected record = {reason %q, status %d}, want {reason %q, status %d}: %s", got.Reason, got.Status, reason, status, logs.String())
+	}
 }
 
 // virtualListener hands the server ends of net.Pipe connections to the real
