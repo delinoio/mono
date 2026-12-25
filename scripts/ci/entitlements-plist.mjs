@@ -120,7 +120,9 @@ function validScalar(tag, text) {
 }
 
 // Splits the document into tags and text, dropping the XML declaration, the
-// doctype and comments. Throws on an unterminated construct.
+// doctype and comments. A CDATA section becomes a text token with `cdata`
+// set: its content is literal, so `decodeTokens` does not decode it and an
+// `&` in it is valid. Throws on an unterminated construct.
 function tokenize(source) {
   const tokens = [];
   let i = 0;
@@ -138,6 +140,11 @@ function tokenize(source) {
       const end = source.indexOf("?>", i + 2);
       if (end === -1) throw new Error("unterminated processing instruction");
       i = end + 2;
+    } else if (source.startsWith("<![CDATA[", i)) {
+      const end = source.indexOf("]]>", i + 9);
+      if (end === -1) throw new Error("unterminated CDATA section");
+      tokens.push({ text: source.slice(i + 9, end), cdata: true });
+      i = end + 3;
     } else if (source.startsWith("<!", i)) {
       // A doctype. Its internal subset (`[...]`) is not part of a plist.
       const end = source.indexOf(">", i + 2);
@@ -164,6 +171,23 @@ function tokenize(source) {
     }
   }
   return tokens;
+}
+
+// Takes the text tokens (plain text and CDATA sections) at the current
+// position. A comment between two of them leaves them separate tokens.
+function takeText(state) {
+  const tokens = [];
+  while (state.peek()?.text !== undefined) tokens.push(state.next());
+  return tokens;
+}
+
+// Joins text tokens into their value. Each plain token is decoded alone, so a
+// reference cannot span a comment or a CDATA section, and a CDATA section is
+// used as written.
+function decodeTokens(tokens) {
+  return tokens
+    .map((token) => (token.cdata ? token.text : decodeText(token.text)))
+    .join("");
 }
 
 const scalarTags = new Set(["string", "integer", "real", "date", "data"]);
@@ -194,10 +218,9 @@ function parseValue(state) {
       }
       return { type: tag };
     }
-    let text = "";
-    while (state.peek()?.text !== undefined) text += state.next().text;
+    const textTokens = takeText(state);
     expectClose(state, tag, "open");
-    const value = decodeText(text);
+    const value = decodeTokens(textTokens);
     if (!validScalar(tag, value)) {
       throw new Error(`invalid <${tag}> value ${JSON.stringify(value.trim())}`);
     }
@@ -226,11 +249,10 @@ function parseValue(state) {
       if (key?.tag !== "key" || key.kind !== "open") {
         throw new Error("expected <key> in <dict>");
       }
-      let name = "";
-      while (state.peek()?.text !== undefined) name += state.next().text;
+      const nameTokens = takeText(state);
       expectClose(state, "key", "open");
       skipSpace(state);
-      entries.set(decodeText(name), parseValue(state));
+      entries.set(decodeTokens(nameTokens), parseValue(state));
       skipSpace(state);
     }
     state.next();
@@ -249,8 +271,15 @@ function expectClose(state, tag, kind) {
   if (!isClose(token, tag)) throw new Error(`expected </${tag}>`);
 }
 
+// Skips whitespace between elements. A CDATA section is not skipped here: XML
+// allows it only inside an element, and this reader takes it only as the text
+// of a `<key>` or a scalar element.
 function skipSpace(state) {
-  while (state.peek()?.text !== undefined && state.peek().text.trim() === "") {
+  while (
+    state.peek()?.text !== undefined &&
+    !state.peek().cdata &&
+    state.peek().text.trim() === ""
+  ) {
     state.next();
   }
 }
