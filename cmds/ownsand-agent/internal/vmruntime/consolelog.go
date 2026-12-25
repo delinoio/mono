@@ -198,8 +198,27 @@ func NewCappedLog(f *os.File, limit int64, logger *slog.Logger, sandboxID string
 // write is stalled; that write then ends with the file's closed error, which
 // is not a failure of the file and is not logged.
 func (c *CappedLog) Write(p []byte) (int, error) {
+	return c.WriteUnless(p, nil)
+}
+
+// WriteUnless is Write with a gate that cannot be raced. canceled runs after
+// the write holds its place in the write order and before the write counts or
+// writes any byte. When canceled reports true, WriteUnless consumes p, writes
+// nothing and leaves the cap unchanged. A nil canceled never cancels.
+//
+// A producer that gives up its output (for example a console drain that was
+// detached) uses it so that a write which is still waiting behind another
+// write cannot reach the file later, after the producer detached, and cannot
+// use up the cap of a later producer. canceled must not block or call into
+// the log: it runs while the write order is held. A write that already passed
+// the gate is not canceled.
+func (c *CappedLog) WriteUnless(p []byte, canceled func() bool) (int, error) {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
+
+	if canceled != nil && canceled() {
+		return len(p), nil
+	}
 
 	c.mu.Lock()
 	keep := c.limit - c.written

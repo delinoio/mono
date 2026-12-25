@@ -12,7 +12,9 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // logRecords collects the JSON records of a test logger.
@@ -531,5 +533,150 @@ func TestForgetCappedLogAfterCloseIsFinal(t *testing.T) {
 	log.Write([]byte("late"))
 	if capWarned(path) {
 		t.Fatal("a closed writer added an entry")
+	}
+}
+
+// stalledPipeLog returns a CappedLog whose file is the write end of a pipe
+// that nobody reads, and a function that starts collecting what the log wrote.
+// A write larger than the pipe buffer stalls in the file write until collect
+// runs. collect returns the bytes that reached the pipe once the log closed.
+func stalledPipeLog(t *testing.T, limit int64) (log *CappedLog, collect func() func() []byte) {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	log, err = NewCappedLog(w, limit, newTestLogger(io.Discard), "sbx", ConsoleLogKindConsole)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = log.Close(); _ = r.Close() })
+	return log, func() func() []byte {
+		var got bytes.Buffer
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_, _ = io.Copy(&got, r)
+		}()
+		return func() []byte {
+			_ = log.Close()
+			<-done
+			return got.Bytes()
+		}
+	}
+}
+
+// TestCappedLogWriteUnlessEvaluatesTheGateInTheWriteOrder blocks one write in
+// the file and queues a second write behind it. The gate flips while the
+// second write waits; it must see the flip when it gets its turn, write
+// nothing and leave the cap to the next writer.
+func TestCappedLogWriteUnlessEvaluatesTheGateInTheWriteOrder(t *testing.T) {
+	const limit = 1 << 20
+	log, collect := stalledPipeLog(t, limit)
+	stalled := make([]byte, 200_000)
+	firstDone := make(chan struct{})
+	go func() {
+		defer close(firstDone)
+		_, _ = log.Write(stalled)
+	}()
+	// Wait until the first write holds the write order and blocks in the file.
+	waitFor(t, "the first write holds the write order", func() bool {
+		if !log.writeMu.TryLock() {
+			return true
+		}
+		log.writeMu.Unlock()
+		return false
+	})
+
+	var canceled atomic.Bool
+	var gateCalls atomic.Int32
+	secondDone := make(chan struct{})
+	go func() {
+		defer close(secondDone)
+		n, err := log.WriteUnless([]byte("late"), func() bool {
+			gateCalls.Add(1)
+			return canceled.Load()
+		})
+		if n != 4 || err != nil {
+			t.Errorf("WriteUnless = (%d, %v), want (4, nil)", n, err)
+		}
+	}()
+	// The gate has not run yet: the second write waits for its turn.
+	time.Sleep(50 * time.Millisecond)
+	if got := gateCalls.Load(); got != 0 {
+		t.Fatalf("the gate ran %d times before the write got its turn, want 0", got)
+	}
+	canceled.Store(true)
+
+	read := collect()
+	for _, c := range []chan struct{}{firstDone, secondDone} {
+		select {
+		case <-c:
+		case <-time.After(10 * time.Second):
+			t.Fatal("a write did not return after the file write was released")
+		}
+	}
+	if got := gateCalls.Load(); got != 1 {
+		t.Fatalf("the gate ran %d times, want once", got)
+	}
+	// The cap is untouched: the next writer still gets its bytes.
+	if _, err := log.Write([]byte("boot")); err != nil {
+		t.Fatal(err)
+	}
+	got := read()
+	want := append(append([]byte(nil), stalled...), "boot"...)
+	if !bytes.Equal(got, want) {
+		t.Fatalf("log bytes = %d, ends %q; want the stalled write and %q only", len(got), tail(got, 8), "boot")
+	}
+}
+
+// TestCappedLogWriteUnlessWritesWhenTheGateStaysOpen is the control: a gate that
+// never cancels leaves the log identical to Write, and a nil gate is allowed.
+func TestCappedLogWriteUnlessWritesWhenTheGateStaysOpen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "console.log")
+	log, err := OpenCappedLog(path, 8, newTestLogger(io.Discard), "sbx", ConsoleLogKindConsole)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := log.WriteUnless([]byte("abc"), func() bool { return false }); n != 3 || err != nil {
+		t.Fatalf("open gate = (%d, %v), want (3, nil)", n, err)
+	}
+	if n, err := log.WriteUnless([]byte("def"), nil); n != 3 || err != nil {
+		t.Fatalf("nil gate = (%d, %v), want (3, nil)", n, err)
+	}
+	if n, err := log.WriteUnless([]byte("skipped"), func() bool { return true }); n != 7 || err != nil {
+		t.Fatalf("canceled = (%d, %v), want (7, nil)", n, err)
+	}
+	if n, err := log.WriteUnless([]byte("ghijkl"), nil); n != 6 || err != nil {
+		t.Fatalf("over the cap = (%d, %v), want (6, nil)", n, err)
+	}
+	if err := log.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The canceled write took none of the 8 bytes of the cap.
+	if string(got) != "abcdefgh" {
+		t.Fatalf("console.log = %q, want %q", got, "abcdefgh")
+	}
+}
+
+func tail(b []byte, n int) []byte {
+	if len(b) > n {
+		return b[len(b)-n:]
+	}
+	return b
+}
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting until %s", what)
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
