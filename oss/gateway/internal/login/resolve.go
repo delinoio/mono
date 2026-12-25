@@ -125,10 +125,12 @@ func (c *Connection) load(ctx context.Context, kind Kind) error {
 		return nil
 	}
 	secret, err := r.secret()
-	if err != nil {
+	if err != nil && !errors.Is(err, errKeychainMissing) {
 		return err
 	}
-	if secret.RefreshToken != "" && !secret.fresh(time.Now()) {
+	// This read holds no lock. Another process can replace the keychain entry
+	// between the index and the secret, so look again under the lock.
+	if err != nil || secret.RefreshToken != "" && !secret.fresh(time.Now()) {
 		if r, secret, err = s.refresh(ctx, r.Login); err != nil {
 			return err
 		}

@@ -10,6 +10,7 @@ package login
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -75,8 +76,14 @@ type Secret struct {
 type record struct {
 	Login
 	Storage Storage
-	Secret  *Secret `json:",omitempty"`
+	// Generation is a random part of the keychain account name. Each write
+	// uses a new one, so a call that the keychain finishes too late cannot
+	// change or delete a newer secret.
+	Generation string  `json:",omitempty"`
+	Secret     *Secret `json:",omitempty"`
 }
+
+func (r record) account() string { return r.key() + "|" + r.Generation }
 
 type index struct {
 	Version int
@@ -93,8 +100,8 @@ var (
 	ErrNotSaved = errors.New("no saved login for this server")
 )
 
-// key binds a secret to its server. The keychain uses it as the account name,
-// so a changed index cannot redirect a stored token to another server.
+// key binds a secret to its server. The keychain account name contains it, so
+// a changed index cannot redirect a stored token to another server.
 func (l Login) key() string { return string(l.Kind) + "|" + l.URL + "|" + l.Resource }
 
 // Store holds the saved logins of the current user.
@@ -206,7 +213,13 @@ func (s *Store) lock(ctx context.Context) (func(), error) {
 // unlock it. An agent without a display must not hang there.
 var keychainWait = 20 * time.Second
 
-var errKeychainBusy = errors.New("the OS keychain did not answer")
+var (
+	errKeychainBusy    = errors.New("the OS keychain did not answer")
+	errKeychainMissing = errors.New("the OS keychain no longer has this login. Sign in again with --save")
+)
+
+// keychainGet is a variable so that a test can interleave a write.
+var keychainGet = keyring.Get
 
 func withKeychain[T any](call func() (T, error)) (T, error) {
 	type result struct {
@@ -227,17 +240,17 @@ func withKeychain[T any](call func() (T, error)) (T, error) {
 	}
 }
 
-func setKeychain(key string, secret Secret) error {
+func setKeychain(account string, secret Secret) error {
 	raw, err := json.Marshal(secret)
 	if err != nil {
 		return err
 	}
-	_, err = withKeychain(func() (struct{}, error) { return struct{}{}, keyring.Set(program, key, string(raw)) })
+	_, err = withKeychain(func() (struct{}, error) { return struct{}{}, keyring.Set(program, account, string(raw)) })
 	return err
 }
 
-func deleteKeychain(key string) error {
-	_, err := withKeychain(func() (struct{}, error) { return struct{}{}, keyring.Delete(program, key) })
+func deleteKeychain(account string) error {
+	_, err := withKeychain(func() (struct{}, error) { return struct{}{}, keyring.Delete(program, account) })
 	if errors.Is(err, keyring.ErrNotFound) {
 		return nil
 	}
@@ -248,9 +261,9 @@ func (r record) secret() (Secret, error) {
 	if r.Storage == File && r.Secret != nil {
 		return *r.Secret, nil
 	}
-	raw, err := withKeychain(func() (string, error) { return keyring.Get(program, r.key()) })
+	raw, err := withKeychain(func() (string, error) { return keychainGet(program, r.account()) })
 	if errors.Is(err, keyring.ErrNotFound) {
-		return Secret{}, errors.New("the OS keychain no longer has this login. Sign in again with --save")
+		return Secret{}, errKeychainMissing
 	}
 	if err != nil {
 		return Secret{}, errors.New("cannot read the OS keychain. Unlock it, or sign in again with --save and " + StorageVariable + "=file")
@@ -267,26 +280,29 @@ func (r record) secret() (Secret, error) {
 func (s *Store) put(x index, l Login, secret Secret, storage Storage) (Storage, error) {
 	key := l.key()
 	previous := x.Logins[key]
-	if storage == Keychain && setKeychain(key, secret) != nil {
-		storage = File
-	}
 	r := record{Login: l, Storage: storage}
-	if storage == File {
+	if storage == Keychain {
+		r.Generation = rand.Text()
+		if setKeychain(r.account(), secret) != nil {
+			r.Storage, r.Generation = File, ""
+		}
+	}
+	if r.Storage == File {
 		r.Secret = &secret
 	}
 	x.Logins[key] = r
 	if err := s.write(x); err != nil {
-		if storage == Keychain && previous.Storage != Keychain {
-			_ = deleteKeychain(key)
+		if r.Storage == Keychain {
+			_ = deleteKeychain(r.account())
 		}
 		return "", err
 	}
-	if storage == File && previous.Storage == Keychain {
+	if previous.Storage == Keychain {
 		// The old keychain entry is unreachable now. It must not outlive the
 		// login, but a locked keychain cannot stop the new one.
-		_ = deleteKeychain(key)
+		_ = deleteKeychain(previous.account())
 	}
-	return storage, nil
+	return r.Storage, nil
 }
 
 // Save stores a login for its exact server and reports where the secret is.
@@ -343,7 +359,7 @@ func (s *Store) Remove(ctx context.Context, kind Kind, url string, revoke func(c
 		removed.Revoked = revoke(call, r.Login, secret) == nil
 		cancel()
 	}
-	if r.Storage == Keychain && deleteKeychain(r.key()) != nil {
+	if r.Storage == Keychain && deleteKeychain(r.account()) != nil {
 		return removed, errors.New("cannot delete the login from the OS keychain. Unlock it and try again")
 	}
 	delete(x.Logins, r.key())

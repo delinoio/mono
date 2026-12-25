@@ -161,6 +161,7 @@ func TestStorage(t *testing.T) {
 	if got := save(t, s, l, Secret{Token: token}); got != Keychain || contains(s) {
 		t.Fatalf("stored in %s", got)
 	}
+	old := keychainAccount(t, s, l)
 	t.Setenv(StorageVariable, string(File))
 	file, err := Open()
 	if err != nil {
@@ -169,7 +170,7 @@ func TestStorage(t *testing.T) {
 	if got := save(t, file, l, Secret{Token: token}); got != File || !contains(s) {
 		t.Fatalf("stored in %s", got)
 	}
-	if _, err := keyring.Get(program, l.key()); !errors.Is(err, keyring.ErrNotFound) {
+	if _, err := keyring.Get(program, old); !errors.Is(err, keyring.ErrNotFound) {
 		t.Fatal("the keychain kept a replaced login")
 	}
 	if runtime.GOOS != "windows" {
@@ -201,6 +202,53 @@ func TestStuckKeychain(t *testing.T) {
 	}
 }
 
+func keychainAccount(t *testing.T, s *Store, l Login) string {
+	t.Helper()
+	x, err := s.read()
+	if err != nil || x.Logins[l.key()].Generation == "" {
+		t.Fatalf("no keychain entry: %v", err)
+	}
+	return x.Logins[l.key()].account()
+}
+
+// The keychain can finish a call after the caller gave up and released the
+// lock. That call must not touch the secret of a newer login.
+func TestLateKeychainCallsLeaveNewLogin(t *testing.T) {
+	s := setup(t, "")
+	l := Login{Kind: Installation, URL: server}
+	save(t, s, l, Secret{Token: "old"})
+	late := keychainAccount(t, s, l)
+	save(t, s, l, Secret{Token: "new"})
+	if err := keyring.Set(program, late, `{"Token":"old"}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := keyring.Delete(program, late); err != nil {
+		t.Fatal(err)
+	}
+	if c := resolve(t, Request{}); c.Token != "new" {
+		t.Fatalf("a late call replaced the login: %+v", c)
+	}
+}
+
+// Another process can replace the entry between the index and the secret.
+func TestReadDuringReplacement(t *testing.T) {
+	s := setup(t, "")
+	l := Login{Kind: Installation, URL: server}
+	save(t, s, l, Secret{Token: "saved"})
+	replaced := false
+	keychainGet = func(service, account string) (string, error) {
+		if !replaced {
+			replaced = true
+			save(t, s, l, Secret{Token: "replacement"})
+		}
+		return keyring.Get(service, account)
+	}
+	t.Cleanup(func() { keychainGet = keyring.Get })
+	if c := resolve(t, Request{}); c.Token != "replacement" {
+		t.Fatalf("read gave %+v", c)
+	}
+}
+
 func TestUnusableLogins(t *testing.T) {
 	s := setup(t, "")
 	l := Login{Kind: Installation, URL: server}
@@ -209,7 +257,7 @@ func TestUnusableLogins(t *testing.T) {
 		t.Fatalf("expired login: %v", err)
 	}
 	save(t, s, l, Secret{Token: "private-token"})
-	if err := keyring.Delete(program, l.key()); err != nil {
+	if err := keyring.Delete(program, keychainAccount(t, s, l)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Resolve(t.Context(), Request{}); err == nil || !strings.Contains(err.Error(), "Sign in again") {
@@ -249,6 +297,7 @@ func TestRemove(t *testing.T) {
 		if _, err := s.Remove(t.Context(), Installation, "https://other.example.org", revoke("", nil)); !errors.Is(err, ErrNotSaved) {
 			t.Fatalf("another server: %v", err)
 		}
+		account := keychainAccount(t, s, l)
 		removed, err := s.Remove(t.Context(), Installation, "", revoke("saved", failed))
 		if err != nil || removed.Revoked != (failed == nil) || removed.URL != server {
 			t.Fatalf("removed %+v, %v", removed, err)
@@ -256,7 +305,7 @@ func TestRemove(t *testing.T) {
 		if c := resolve(t, Request{}); c.Token != "" || c.URL != DefaultURL {
 			t.Fatalf("login survived: %+v", c)
 		}
-		if _, err := keyring.Get(program, l.key()); !errors.Is(err, keyring.ErrNotFound) {
+		if _, err := keyring.Get(program, account); !errors.Is(err, keyring.ErrNotFound) {
 			t.Fatal("the keychain kept a removed login")
 		}
 	}
