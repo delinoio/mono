@@ -265,11 +265,10 @@ function parseValue(state) {
       const key = state.next();
       if (key === undefined) throw new Error("unexpected end of document");
       if (key.kind === "close") throw new Error("expected </dict>");
-      if (key?.tag !== "key" || key.kind !== "open") {
-        throw new Error("expected <key> in <dict>");
-      }
-      const nameTokens = takeText(state);
-      expectClose(state, "key", "open");
+      if (key.tag !== "key") throw new Error("expected <key> in <dict>");
+      // `<key/>` is the same empty key as `<key></key>`.
+      const nameTokens = key.kind === "empty" ? [] : takeText(state);
+      expectClose(state, "key", key.kind);
       skipSpace(state);
       entries.set(decodeTokens(nameTokens), parseValue(state));
       skipSpace(state);

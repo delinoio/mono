@@ -3323,6 +3323,31 @@ test("check validates the content of the entitlements plist", async (t) => {
       message: `${prefix}is not a well-formed XML property list (invalid or misplaced XML declaration)`,
     },
     {
+      name: "self-closing empty key",
+      content: wrap(`<dict><key/><string>value</string>${key}<true/></dict>`),
+    },
+    {
+      name: "expanded empty key",
+      content: wrap(
+        `<dict><key></key><string>value</string>${key}<true/></dict>`,
+      ),
+    },
+    {
+      name: "self-closing empty key without a value",
+      content: wrap(`<dict>${key}<true/><key/></dict>`),
+      message: `${prefix}is not a well-formed XML property list (unexpected </dict>)`,
+    },
+    {
+      name: "self-closing empty key without the entitlement",
+      content: wrap(`<dict><key/><true/></dict>`),
+      message: `${prefix}does not set com.apple.security.virtualization`,
+    },
+    {
+      name: "self-closing empty key with the entitlement set to false",
+      content: wrap(`<dict><key/><true/>${key}<false/></dict>`),
+      message: `${prefix}must set com.apple.security.virtualization to <true/>, not <false/>`,
+    },
+    {
       name: "binary",
       content: "bplist00\u0000",
       message: `${prefix}a binary property list is not supported; use an XML property list`,
