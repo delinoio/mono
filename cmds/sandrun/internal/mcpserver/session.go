@@ -250,6 +250,16 @@ func (s *Server) clientBeforeDeadline(ctx context.Context) (*sandrun.Client, err
 	if err := ctx.Err(); err != nil {
 		return nil, toolError(err)
 	}
+	// The context timer can run after the effective deadline (the tool wait or
+	// an earlier caller deadline) has passed, so ctx.Err() can still be nil when
+	// setup returns at or after that deadline. Compare the clock with the
+	// deadline, so that an expired call sends no lookup. A factory error keeps
+	// its own classification.
+	if acquired.err == nil {
+		if effective, ok := ctx.Deadline(); ok && !time.Now().Before(effective) {
+			return nil, toolError(context.DeadlineExceeded)
+		}
+	}
 	return acquired.client, acquired.err
 }
 
