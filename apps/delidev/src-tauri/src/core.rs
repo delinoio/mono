@@ -15,14 +15,14 @@ use crate::{
     connections::{Connection, ConnectionChanges, Connections, Region, Server},
     error::{CommandError, ErrorCode, Field},
     http::{AnyResponse, Body, Endpoint, HttpClient, Request, Response},
-    oauth::{Grant, OAuthConfig},
+    oauth::{Grant, OAuthConfig, Permissions},
     operation::{Operation, log_result},
     secret::Secret,
     service::ServiceId,
-    sign_in::{SignIn, SignInInput, SignIns, validate_completed_text},
+    sign_in::{Purpose, SignIn, SignInInput, SignIns, validate_completed_text},
     vault::{
         now_ms,
-        record::{Credential, RecordScope},
+        record::{Contents, Credential, Record, RecordScope},
     },
 };
 
@@ -39,6 +39,8 @@ pub struct Endpoints {
     pub firebase: Endpoint,
     /// The relay that Delino hosts.
     pub relay: Endpoint,
+    /// Google Drive.
+    pub google: Endpoint,
 }
 
 impl Default for Endpoints {
@@ -55,6 +57,7 @@ impl Default for Endpoints {
             search_console: Endpoint::https("https://searchconsole.googleapis.com/"),
             firebase: Endpoint::https("https://firebase.googleapis.com/"),
             relay: Endpoint::https("https://delidev.api.delino.io/"),
+            google: Endpoint::https("https://www.googleapis.com/"),
         }
     }
 }
@@ -385,7 +388,14 @@ impl Core {
             .blocking(move |core| core.connections.sign_in_service(&connection))
             .await;
         let result = match service_id {
-            Ok(service_id) => self.prepare_sign_in(service_id, input).await,
+            Ok(service_id) => {
+                let permissions = input.permissions();
+                let purpose = Purpose::Connection {
+                    service_id,
+                    connection: input.connection,
+                };
+                self.prepare_sign_in(purpose, permissions).await
+            }
             Err(error) => Err(error),
         };
         log_result(
@@ -398,25 +408,27 @@ impl Core {
         result
     }
 
-    async fn prepare_sign_in(
+    pub async fn prepare_sign_in(
         &self,
-        service_id: ServiceId,
-        input: SignInInput,
+        purpose: Purpose,
+        permissions: Permissions,
     ) -> Result<SignIn, CommandError> {
-        let provider = self
-            .oauth
-            .provider(service_id)
-            .filter(|provider| self.oauth.supports(service_id, provider.method()))
-            .filter(|provider| provider.has_access(input.permissions()))
-            .ok_or(ErrorCode::SignInUnavailable)?;
+        let provider = match purpose.service_id() {
+            Some(service_id) => self
+                .oauth
+                .provider(service_id)
+                .filter(|provider| self.oauth.supports(service_id, provider.method())),
+            None => self
+                .oauth
+                .settings_sync()
+                .filter(|_| self.oauth.supports_settings_sync()),
+        }
+        .filter(|provider| provider.has_access(permissions))
+        .ok_or(ErrorCode::SignInUnavailable)?;
         // The previous sign-in can hold the loopback port that this one needs.
         self.sign_ins.cancel_current();
-        let flow = provider
-            .start(&self.http.clone()?, input.permissions())
-            .await?;
-        Ok(self
-            .sign_ins
-            .insert(service_id, provider.method(), input.connection, flow))
+        let flow = provider.start(&self.http.clone()?, permissions).await?;
+        Ok(self.sign_ins.insert(purpose, provider.method(), flow))
     }
 
     pub async fn finish_sign_in(
@@ -425,17 +437,13 @@ impl Core {
         completed_text: String,
     ) -> Result<Connection, CommandError> {
         let started = Instant::now();
-        validate_completed_text(&completed_text)?;
-        let waiting = self.sign_ins.wait(id)?;
-        let http = self.http.clone()?;
-        let answer = tokio::select! {
-            answer = waiting.flow.finish(&http, &completed_text) => answer,
-            () = waiting.canceled.notified() => Err(ErrorCode::SignInCanceled.into()),
-        };
-        self.sign_ins.cancel(id);
-        let result = match answer {
-            Ok(credential) => {
-                let connection = waiting.connection;
+        let is_expected = |purpose: &Purpose| matches!(purpose, Purpose::Connection { .. });
+        let (purpose, answer) = self
+            .wait_for_sign_in(id, &completed_text, is_expected)
+            .await?;
+        let service_id = purpose.service_id();
+        let result = match (answer, purpose) {
+            (Ok(credential), Purpose::Connection { connection, .. }) => {
                 self.blocking(move |core| {
                     let saved = core.connections.save_sign_in(connection, credential)?;
                     // The new sign-in can belong to another account.
@@ -444,16 +452,76 @@ impl Core {
                 })
                 .await
             }
-            Err(error) => Err(error),
+            (Ok(_), Purpose::SettingsSync) => Err(ErrorCode::Internal.into()),
+            (Err(error), _) => Err(error),
         };
         log_result(
             Operation::SignInWait,
-            Some(waiting.service_id),
+            service_id,
             result.as_ref().ok().map(|connection| connection.id),
             started,
             &result,
         );
         result
+    }
+
+    /// Waits for the sign-in of settings sync and returns its tokens.
+    pub async fn wait_for_sync_sign_in(
+        &self,
+        id: Uuid,
+        completed_text: &str,
+    ) -> Result<Credential, CommandError> {
+        let is_expected = |purpose: &Purpose| *purpose == Purpose::SettingsSync;
+        self.wait_for_sign_in(id, completed_text, is_expected)
+            .await?
+            .1
+    }
+
+    /// The outer result fails when there is no such sign-in to wait for.
+    async fn wait_for_sign_in(
+        &self,
+        id: Uuid,
+        completed_text: &str,
+        is_expected: impl FnOnce(&Purpose) -> bool,
+    ) -> Result<(Purpose, Result<Credential, CommandError>), CommandError> {
+        validate_completed_text(completed_text)?;
+        let waiting = self.sign_ins.wait(id, is_expected)?;
+        let http = self.http.clone()?;
+        let answer = tokio::select! {
+            answer = waiting.flow.finish(&http, completed_text) => answer,
+            () = waiting.canceled.notified() => Err(ErrorCode::SignInCanceled.into()),
+        };
+        self.sign_ins.cancel(id);
+        Ok((waiting.purpose, answer))
+    }
+
+    /// Merges the records of another copy into the vault and returns the
+    /// result. Data that belongs to a deleted connection or an old credential
+    /// is deleted, as after a change on this device.
+    pub fn merge_records(&self, records: Vec<Record>) -> Result<Contents, CommandError> {
+        let vault = self.connections.vault();
+        let current = vault.read()?;
+        let mut merged = current.clone();
+        merged.merge(records.iter().cloned());
+        // Without a difference, no write to the file and to secure storage is
+        // necessary.
+        if merged.records == current.records {
+            return Ok(current);
+        }
+        let (before, after) = vault.update(|contents| {
+            let before = contents.clone();
+            contents.merge(records);
+            Ok::<_, CommandError>((before, contents.clone()))
+        })?;
+        for (record, _) in before.connections() {
+            let id = record.id;
+            if after.connection(id).is_none()
+                || after.credential_revision(id) != before.credential_revision(id)
+            {
+                self.remove_cached(id)?;
+            }
+        }
+        Ok(after)
     }
 
     /// The key of cached data. It names the credential, so that requests with
@@ -647,8 +715,9 @@ pub mod testing {
                     firebase: endpoint.clone(),
                     relay: Endpoint {
                         url: relay.clone(),
-                        ..endpoint
+                        ..endpoint.clone()
                     },
+                    google: endpoint,
                 },
                 OAuthConfig::fixture(url),
             );

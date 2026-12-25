@@ -7,6 +7,7 @@
 
 mod envelope;
 pub mod key_store;
+pub mod passphrase;
 pub mod record;
 
 use std::{
@@ -18,6 +19,7 @@ use std::{
 };
 
 use serde::Serialize;
+use tokio::sync::Notify;
 use uuid::Uuid;
 
 use self::{
@@ -104,6 +106,8 @@ pub struct Vault {
     /// Serializes the threads of this process. The file lock serializes
     /// processes.
     gate: Mutex<()>,
+    /// Wakes settings sync after a change of a synced record.
+    synced_change: Arc<Notify>,
 }
 
 /// Both locks of one operation.
@@ -120,7 +124,13 @@ impl Vault {
             directory,
             keys,
             gate: Mutex::new(()),
+            synced_change: Arc::default(),
         }
+    }
+
+    /// Tells a waiter that a synced record of this process changed.
+    pub fn synced_change(&self) -> Arc<Notify> {
+        self.synced_change.clone()
     }
 
     pub fn read(&self) -> Result<Contents, VaultError> {
@@ -150,8 +160,12 @@ impl Vault {
                 },
             ),
         };
+        let before = opened.contents.synced_records();
         let result = change(&mut opened.contents)?;
         self.write(&envelope::seal(&key, &opened)?)?;
+        if opened.contents.synced_records() != before {
+            self.synced_change.notify_one();
+        }
         Ok(result)
     }
 

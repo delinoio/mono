@@ -75,6 +75,13 @@ pub enum Operation {
     NotificationShow,
     /// Reads a service because the relay asked for it.
     NotificationCheck,
+    SyncSignInStart,
+    SyncSignInWait,
+    SyncSetUp,
+    SyncUnlock,
+    SyncRun,
+    SyncTurnOff,
+    SyncCopyDelete,
 }
 
 /// Writes one event for a finished operation.

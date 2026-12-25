@@ -4,8 +4,11 @@
 
 use std::{fmt, sync::Arc};
 
+use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
 use keyring_core::{CredentialStore, Entry};
 use zeroize::Zeroizing;
+
+use crate::secret::Secret;
 
 /// Length of an XChaCha20-Poly1305 key.
 pub const KEY_BYTES: usize = 32;
@@ -32,6 +35,15 @@ impl VaultKey {
 
     pub fn as_bytes(&self) -> &[u8; KEY_BYTES] {
         &self.0
+    }
+
+    /// The key as text for a record in the encrypted vault.
+    pub fn to_secret(&self) -> Secret {
+        Secret::new(BASE64.encode(self.as_bytes()))
+    }
+
+    pub fn from_secret(text: &Secret) -> Option<Self> {
+        Self::from_slice(&Zeroizing::new(BASE64.decode(text.expose()).ok()?))
     }
 }
 

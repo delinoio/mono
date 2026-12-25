@@ -22,9 +22,9 @@ const NONCE_BYTES: usize = 24;
 struct Envelope {
     format: String,
     version: u32,
-    /// Copies of the vault key, each encrypted with another key. Settings sync
-    /// will add one that a passphrase opens. This version reads none of them
-    /// and writes them back unchanged.
+    /// Copies of the key, each encrypted with another key. The copy of settings
+    /// sync has one that a passphrase opens. The local file has none. A write
+    /// keeps the entries of a newer version.
     #[serde(default)]
     key_wraps: Vec<Value>,
     nonce: String,
@@ -86,6 +86,13 @@ pub fn check_header(bytes: &[u8]) -> Result<(), VaultError> {
     } else {
         Ok(())
     }
+}
+
+/// Reads the encrypted keys without a key.
+pub fn key_wraps(bytes: &[u8]) -> Result<Vec<Value>, VaultError> {
+    check_header(bytes)?;
+    let envelope: Envelope = serde_json::from_slice(bytes).map_err(|_| VaultError::Damaged)?;
+    Ok(envelope.key_wraps)
 }
 
 /// Decrypts an envelope. A wrong key and changed data give the same error,
