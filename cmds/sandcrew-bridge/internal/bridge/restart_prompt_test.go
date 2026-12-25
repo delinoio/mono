@@ -4,6 +4,7 @@ package bridge
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -488,5 +489,52 @@ func TestPromptLedgerReadsDropRecords(t *testing.T) {
 	reread.ApplyDrops(func(id string) bool { return id == cancelOK || id == cancelTorn })
 	if !reread.Consumed(a) || reread.Consumed(b) || reread.Consumed(c) {
 		t.Fatalf("drops applied wrongly: a=%v b=%v c=%v", reread.Consumed(a), reread.Consumed(b), reread.Consumed(c))
+	}
+}
+
+// TestPromptLedgerReadsALargeDropRecord checks that a drop record of a
+// cancel_turn with a long queue, which is longer than the 64 KiB token limit
+// of a bufio.Scanner, is read in full, and that the records around it
+// survive: a record that the bridge wrote must always be readable.
+func TestPromptLedgerReadsALargeDropRecord(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ConsumedFileName)
+	const (
+		before = "01950000-0000-7000-8000-000000000030"
+		after  = "01950000-0000-7000-8000-000000000031"
+		cancel = "01950000-0000-7000-8000-000000000032"
+	)
+	// 2,000 IDs of 36 bytes and a space each: about 74 KB, over 64 KiB.
+	dropped := make([]string, 0, 2000)
+	for i := range 2000 {
+		dropped = append(dropped, fmt.Sprintf("01950000-0000-7000-8000-%012d", 1000+i))
+	}
+	l := openPromptLedger(path, slog.New(slog.DiscardHandler))
+	l.Consume(before)
+	l.RecordDrop(cancel, dropped)
+	l.Consume(after)
+	l.Close()
+	if info, err := os.Stat(path); err != nil || info.Size() <= 64*1024 {
+		t.Fatalf("the record must exceed the old token limit: %v %v", info, err)
+	}
+
+	reread := openPromptLedger(path, slog.New(slog.DiscardHandler))
+	defer reread.Close()
+	if reread.unreadable {
+		t.Fatal("the ledger is unreadable after a large drop record")
+	}
+	if !reread.Consumed(before) || !reread.Consumed(after) {
+		t.Fatal("the ledger lost an ID around the large drop record")
+	}
+	if reread.Consumed(dropped[0]) {
+		t.Fatal("a dropped prompt is consumed before the drop is applied")
+	}
+	reread.ApplyDrops(func(id string) bool { return id == cancel })
+	for _, id := range []string{dropped[0], dropped[1000], dropped[len(dropped)-1]} {
+		if !reread.Consumed(id) {
+			t.Fatalf("%s of the large drop record is not consumed", id)
+		}
+	}
+	if reread.Consumed("01950000-0000-7000-8000-999999999999") {
+		t.Fatal("an unrelated prompt counts as consumed")
 	}
 }

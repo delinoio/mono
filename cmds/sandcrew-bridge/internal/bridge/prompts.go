@@ -5,6 +5,7 @@ package bridge
 import (
 	"bufio"
 	"errors"
+	"io"
 	"log/slog"
 	"os"
 	"strings"
@@ -109,23 +110,40 @@ func openPromptLedger(path string, logger *slog.Logger) *promptLedger {
 		return l
 	}
 	defer f.Close()
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
-		fields := strings.Fields(scanner.Text())
-		switch {
-		case len(fields) == 1 && canonicalID(fields[0]):
-			l.consumed[fields[0]] = struct{}{}
-		case len(fields) > 1:
-			if record, ok := parseDropRecord(fields); ok {
-				l.drops = append(l.drops, record)
-			}
+	// A bufio.Scanner would stop at its token limit (64 KiB by default), and
+	// a drop record of a cancel_turn with a long queue is longer: the queue
+	// has no size limit. A Reader reads a line of any length, so a record
+	// that the bridge wrote is always readable.
+	reader := bufio.NewReader(f)
+	for {
+		line, err := reader.ReadString('\n')
+		if line != "" {
+			l.readLine(line)
+		}
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			logger.Error("prompt ledger cannot be read; accepted prompts are not recovered", "error", err)
+			l.unreadable = true
+			break
 		}
 	}
-	if err := scanner.Err(); err != nil {
-		logger.Error("prompt ledger cannot be read; accepted prompts are not recovered", "error", err)
-		l.unreadable = true
-	}
 	return l
+}
+
+// readLine reads one line of the file. Any line that is not a canonical input
+// ID or a complete drop record is ignored.
+func (l *promptLedger) readLine(line string) {
+	fields := strings.Fields(line)
+	switch {
+	case len(fields) == 1 && canonicalID(fields[0]):
+		l.consumed[fields[0]] = struct{}{}
+	case len(fields) > 1:
+		if record, ok := parseDropRecord(fields); ok {
+			l.drops = append(l.drops, record)
+		}
+	}
 }
 
 // Consumed reports whether the prompt of id needs no delivery.
