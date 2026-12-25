@@ -29,18 +29,29 @@ const (
 )
 
 type Config struct {
-	Addr, MetricsAddr                                            string
-	LogLevel                                                     slog.Level
-	DatabaseURL                                                  string
-	RunMigrations                                                bool
-	LogtoIssuer, LogtoJWKSURL, LogtoAudience, LogtoTokenEndpoint string
-	SandRunM2MClientID, SandRunM2MClientSecret, SandRunAPIOrigin string
-	CORSOrigins                                                  []string
-	Keys                                                         *secrets.Keyring
-	R2Endpoint, R2Bucket, R2AccessKeyID, R2SecretAccessKey       string
-	VAPID                                                        *VAPID
-	PostHogAPIKey, PostHogHost                                   string
+	Addr                   string
+	MetricsAddr            string
+	LogLevel               slog.Level
+	DatabaseURL            string
+	RunMigrations          bool
+	LogtoIssuer            string
+	LogtoJWKSURL           string
+	LogtoAudience          string
+	LogtoTokenEndpoint     string
+	SandRunM2MClientID     string
+	SandRunM2MClientSecret string
+	SandRunAPIOrigin       string
+	CORSOrigins            []string
+	Keys                   *secrets.Keyring
+	R2Endpoint             string
+	R2Bucket               string
+	R2AccessKeyID          string
+	R2SecretAccessKey      string
+	VAPID                  *VAPID
+	PostHogAPIKey          string
+	PostHogHost            string
 }
+
 type VAPID struct {
 	PublicKey, Subject string
 	PrivateKey         *ecdsa.PrivateKey
@@ -50,7 +61,9 @@ func invalid(name string) error { return fmt.Errorf("missing or invalid %s", nam
 func unsafeChar(r rune) bool    { return unicode.IsSpace(r) || unicode.IsControl(r) }
 func httpURL(value string) (*url.URL, bool) {
 	u, err := url.Parse(value)
-	if err != nil || u.Hostname() == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") || strings.Contains(value, "#") || strings.ContainsFunc(value, unsafeChar) || strings.ContainsFunc(u.Host, unsafeChar) || strings.HasSuffix(u.Host, ":") {
+	if err != nil || u.Hostname() == "" || u.User != nil ||
+		(u.Scheme != "https" && u.Scheme != "http") || strings.Contains(value, "#") ||
+		strings.ContainsFunc(value, unsafeChar) || strings.ContainsFunc(u.Host, unsafeChar) || strings.HasSuffix(u.Host, ":") {
 		return nil, false
 	}
 	if u.Port() != "" {
@@ -62,7 +75,8 @@ func httpURL(value string) (*url.URL, bool) {
 }
 func origin(value string, allowSlash bool) (string, bool) {
 	u, ok := httpURL(value)
-	if !ok || u.RawQuery != "" || u.ForceQuery || (u.EscapedPath() != "" && (!allowSlash || u.EscapedPath() != "/")) || weborigin.HasNonASCIIHost(u) {
+	if !ok || u.RawQuery != "" || u.ForceQuery ||
+		(u.EscapedPath() != "" && (!allowSlash || u.EscapedPath() != "/")) || weborigin.HasNonASCIIHost(u) {
 		return "", false
 	}
 	return weborigin.Canonical(u)
@@ -103,11 +117,22 @@ func parseVAPID(public, private, subject string) (*VAPID, error) {
 func Load(lookup func(string) (string, bool)) (Config, error) {
 	get := func(name string) string { v, _ := lookup(name); return strings.Trim(v, white) }
 	c := Config{
-		Addr: get("ADDR"), MetricsAddr: get("METRICS_ADDR"), DatabaseURL: get("DATABASE_URL"), RunMigrations: true,
-		LogtoIssuer: get("LOGTO_ISSUER"), LogtoJWKSURL: get("LOGTO_JWKS_URL"), LogtoAudience: get("LOGTO_AUDIENCE"), LogtoTokenEndpoint: get("LOGTO_TOKEN_ENDPOINT"),
-		SandRunM2MClientID: get("SANDRUN_M2M_CLIENT_ID"), SandRunM2MClientSecret: get("SANDRUN_M2M_CLIENT_SECRET"), SandRunAPIOrigin: get("SANDRUN_API_ORIGIN"),
-		R2Bucket: get("R2_BUCKET"), R2AccessKeyID: get("R2_ACCESS_KEY_ID"), R2SecretAccessKey: get("R2_SECRET_ACCESS_KEY"),
-		PostHogAPIKey: get("POSTHOG_API_KEY"), PostHogHost: get("POSTHOG_HOST"),
+		Addr:                   get("ADDR"),
+		MetricsAddr:            get("METRICS_ADDR"),
+		DatabaseURL:            get("DATABASE_URL"),
+		RunMigrations:          true,
+		LogtoIssuer:            get("LOGTO_ISSUER"),
+		LogtoJWKSURL:           get("LOGTO_JWKS_URL"),
+		LogtoAudience:          get("LOGTO_AUDIENCE"),
+		LogtoTokenEndpoint:     get("LOGTO_TOKEN_ENDPOINT"),
+		SandRunM2MClientID:     get("SANDRUN_M2M_CLIENT_ID"),
+		SandRunM2MClientSecret: get("SANDRUN_M2M_CLIENT_SECRET"),
+		SandRunAPIOrigin:       get("SANDRUN_API_ORIGIN"),
+		R2Bucket:               get("R2_BUCKET"),
+		R2AccessKeyID:          get("R2_ACCESS_KEY_ID"),
+		R2SecretAccessKey:      get("R2_SECRET_ACCESS_KEY"),
+		PostHogAPIKey:          get("POSTHOG_API_KEY"),
+		PostHogHost:            get("POSTHOG_HOST"),
 	}
 	c.R2Endpoint, _ = lookup("R2_ENDPOINT")
 	if c.Addr == "" {
@@ -115,6 +140,9 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	}
 	if c.LogtoAudience == "" {
 		c.LogtoAudience = DefaultAudience
+	}
+	if _, ok := httpURL(c.LogtoIssuer); !ok || strings.Contains(c.LogtoIssuer, "?") {
+		return Config{}, invalid("LOGTO_ISSUER")
 	}
 	if c.LogtoJWKSURL == "" {
 		c.LogtoJWKSURL = strings.TrimSuffix(c.LogtoIssuer, "/") + "/jwks"
@@ -143,7 +171,11 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 	if c.MetricsAddr != "" && listenaddr.Validate("METRICS_ADDR", c.MetricsAddr) != nil {
 		return Config{}, invalid("METRICS_ADDR")
 	}
-	switch strings.ToLower(get("LOG_LEVEL")) {
+	level := get("LOG_LEVEL")
+	if strings.ContainsFunc(level, func(r rune) bool { return r > unicode.MaxASCII }) {
+		return Config{}, invalid("LOG_LEVEL")
+	}
+	switch strings.ToLower(level) {
 	case "debug":
 		c.LogLevel = slog.LevelDebug
 	case "", "info":
@@ -163,15 +195,15 @@ func Load(lookup func(string) (string, bool)) (Config, error) {
 		}
 	}
 	u, err := url.Parse(c.DatabaseURL)
-	if err != nil || u.Scheme != "postgres" && u.Scheme != "postgresql" || u.Fragment != "" {
+	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") || u.Opaque != "" || strings.Contains(c.DatabaseURL, "#") {
 		return Config{}, invalid("DATABASE_URL")
 	}
 	pool, err := pgxpool.ParseConfig(c.DatabaseURL)
 	if err != nil || pool.HealthCheckPeriod <= 0 {
 		return Config{}, invalid("DATABASE_URL")
 	}
-	for name, v := range map[string]string{"LOGTO_ISSUER": c.LogtoIssuer, "LOGTO_JWKS_URL": c.LogtoJWKSURL, "LOGTO_TOKEN_ENDPOINT": c.LogtoTokenEndpoint} {
-		if _, ok := httpURL(v); !ok || name == "LOGTO_ISSUER" && strings.Contains(v, "?") {
+	for name, v := range map[string]string{"LOGTO_JWKS_URL": c.LogtoJWKSURL, "LOGTO_TOKEN_ENDPOINT": c.LogtoTokenEndpoint} {
+		if _, ok := httpURL(v); !ok {
 			return Config{}, invalid(name)
 		}
 	}
