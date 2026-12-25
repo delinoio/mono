@@ -2538,6 +2538,9 @@ export function createMockTransport(
           createTime: ts(),
           updateTime: ts(),
         });
+        // profile() gives seeded profiles a default maximum lifetime. A created
+        // profile without one has no maximum lifetime.
+        p.maxTtl = input.maxTtl;
         org.profiles.push(p);
         audit(
           org,
