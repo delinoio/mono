@@ -465,7 +465,12 @@ function keyState(row: Values, now: number): KeyState {
     : KeyState.Active;
 }
 
-export function ProviderKeysPage({ permissions, data, open }: PageContext) {
+export function ProviderKeysPage({
+  directory,
+  permissions,
+  data,
+  open,
+}: PageContext) {
   const [filter, setFilter] = useState("");
   const [providerFilter, setProviderFilter] = useState("all");
   const rows = asArray<Values>(data);
@@ -723,6 +728,11 @@ export function ProviderKeysPage({ permissions, data, open }: PageContext) {
                                     initial: {
                                       Provider: provider,
                                       Name: name,
+                                      // The owner confirms their own account
+                                      // again with each new key.
+                                      ...(safe.Owner === directory.Actor && {
+                                        OwnAccount: "true",
+                                      }),
                                     },
                                   })
                                 }

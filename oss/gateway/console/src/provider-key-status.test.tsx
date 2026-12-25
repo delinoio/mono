@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, expect, rs, test } from "@rstest/core";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
 import { Console } from "./console";
 import { rememberSession, type Values } from "./operations";
 
@@ -30,7 +36,7 @@ async function openKeys(rows: Values[]) {
     "identity.list": {
       Actor: "owner",
       Workspaces: [{ ID: "w", Name: "Workspace one" }],
-      Permissions: { w: ["view"] },
+      Permissions: { w: ["view", "manage_keys"] },
     },
     "credential.list": rows,
   };
@@ -128,4 +134,20 @@ test("an account that needs its owner shows Reconnect needed", async () => {
   expect(active()).toBe(
     "Active credentials11 cooling down · 1 failed · 1 needs to reconnect",
   );
+});
+
+test("Rotate asks the owner to confirm an own account", async () => {
+  await openKeys([
+    { ...key("mine", true, attempted), Owner: "owner" },
+    { ...key("theirs", true, attempted), Owner: "bob" },
+    key("shared", true, attempted),
+  ]);
+  const rotate = screen.getAllByRole("button", { name: "Rotate" });
+  for (const [index, count] of [1, 0, 0].entries()) {
+    fireEvent.click(rotate[index]);
+    expect(screen.queryAllByLabelText(/^This is my own account/)).toHaveLength(
+      count,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  }
 });

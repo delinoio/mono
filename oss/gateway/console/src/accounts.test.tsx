@@ -471,7 +471,8 @@ test("Reconnect asks only for the new key", async () => {
 });
 
 test("an account of an uncurated provider reconnects with a provider key", async () => {
-  openAccounts({
+  const { calls } = openAccounts({
+    "credential.set": {},
     "account.usage": {
       Accounts: [
         account("own-1", {
@@ -490,6 +491,22 @@ test("an account of an uncurated provider reconnects with a provider key", async
   ).toBe("custom");
   expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe(
     "own-1",
+  );
+  // The gateway rejects a new key after a password recovery without it.
+  const own = screen.getByLabelText(/^This is my own account/);
+  expect((own as HTMLInputElement).required).toBe(true);
+  fireEvent.click(own);
+  enter("New secret", "new-key");
+  fireEvent.submit(button("Save provider key").closest("form")!);
+  await waitFor(() =>
+    expect(sent(calls, "credential.set")).toEqual([
+      {
+        Provider: "custom",
+        Name: "own-1",
+        Secret: "new-key",
+        OwnAccount: true,
+      },
+    ]),
   );
 });
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useLayoutEffect, useRef, useState, type SubmitEvent } from "react";
-import { ConnectAccountForm, PoolForm } from "./account-forms";
+import { ConnectAccountForm, OwnAccountCheck, PoolForm } from "./account-forms";
 import {
   asArray,
   asRecord,
@@ -575,6 +575,7 @@ function AliasRouteBuilder({
   );
 }
 
+/** `initial.OwnAccount` asks for the confirmation of a person's own account. */
 function CredentialForm({
   initial,
   pending,
@@ -599,6 +600,7 @@ function CredentialForm({
       if (sourceMode === "secret") formData.delete("Ref?");
       else formData.delete("Secret?");
       const params = inputFor(operationFor("credential.set"), formData);
+      if (initial?.OwnAccount) params.OwnAccount = true;
       onSubmitParams(params);
     } catch (error) {
       setLocalError(
@@ -701,6 +703,7 @@ function CredentialForm({
           />
         </div>
       </details>
+      {initial?.OwnAccount && <OwnAccountCheck />}
       {localError && (
         <p className="notice" role="alert">
           {localError}

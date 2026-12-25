@@ -366,6 +366,7 @@ export function AccountsPage({
         initial: {
           Provider: account.Providers?.[0] ?? "",
           Name: account.Key,
+          OwnAccount: "true",
         },
       });
     show({

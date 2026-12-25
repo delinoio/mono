@@ -47,6 +47,18 @@ function ExternalLink({
   );
 }
 
+/** The statement that the gateway records with each new key of an own account. */
+export function OwnAccountCheck() {
+  return (
+    <label className="field-check">
+      <span>
+        This is my own account, and the provider's terms allow this use
+      </span>
+      <input name="OwnAccount" type="checkbox" required />
+    </label>
+  );
+}
+
 /**
  * Connects an account, or replaces the key of the account in
  * `initial.Reconnect`. The key exists only in its input until the submission.
@@ -256,12 +268,7 @@ export function ConnectAccountForm({
         </details>
       )}
       <div className="field-group">
-        <label className="field-check">
-          <span>
-            This is my own account, and the provider's terms allow this use
-          </span>
-          <input name="OwnAccount" type="checkbox" required />
-        </label>
+        <OwnAccountCheck />
         {preset && (
           <ExternalLink href={preset.References?.Policy}>
             Read the terms of {preset.Name}
