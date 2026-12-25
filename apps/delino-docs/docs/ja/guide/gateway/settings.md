@@ -6,21 +6,22 @@
 
 ## サーバー
 
-| 変数                                           | デフォルト       | 説明                                                                                                                                                    |
-| ---------------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DATABASE_URL`                                 | 必須             | PostgreSQL の接続 URL。リモートサーバーの場合は `sslmode=verify-full` を追加します。                                                                    |
-| `MASTER_KEY`                                   | 必須             | [インストールキー](/ja/guide/gateway/installation#master-key)。32 バイトのランダムな値を Base64 でエンコードしたものです。                              |
-| `ADDR`                                         | `127.0.0.1:8080` | 待ち受けアドレス。コンテナイメージでは `:8080` に設定されています。                                                                                     |
-| `REQUEST_TTL`                                  | `720h`           | リクエストの詳細と実行トレースの保持期間。                                                                                                              |
-| `USAGE_TTL`                                    | `8760h`          | 使用量レコード、明細書、予算アラートの保持期間。                                                                                                        |
-| `AUDIT_TTL`                                    | `8760h`          | 監査ログの保持期間。                                                                                                                                    |
-| `IDEMPOTENCY_TTL`                              | `24h`            | リクエスト終了後の [`Idempotency-Key`](/ja/guide/gateway/inference-api#idempotency) の保持期間。                                                        |
-| `OIDC_ISSUER`, `OIDC_CLIENT_ID`                | 無効             | [OpenID Connect によるサインイン](/ja/guide/gateway/access#oidc)。両方を設定します。発行者は HTTPS を使用し、起動時にアクセス可能である必要があります。 |
-| `SECRET_STORES`                                | なし             | [シークレットストア](#secret-stores)の JSON 配列。                                                                                                      |
-| `WEBHOOKS`                                     | なし             | [Webhook の送信先](#webhooks)の JSON 配列。                                                                                                             |
-| `STOP_ATTEMPTS`                                | `1`              | [エージェント実行](/ja/guide/gateway/agent-runs#stop)の停止通知の配信試行回数。1～20 の範囲で指定します。                                               |
-| `OPENAI_BILLING`                               | なし             | [OpenAI のコストのインポート](/ja/guide/gateway/usage#openai-billing)に使用する JSON 配列。                                                             |
-| `HYBRID`, `HYBRID_TOKEN`, `HYBRID_SIGNING_KEY` | 無効             | [Gateway Cloud](/ja/guide/gateway/cloud#hybrid) への接続。3 つすべてを設定します。                                                                      |
+| 変数                                           | デフォルト                    | 説明                                                                                                                                                    |
+| ---------------------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                                 | 必須                          | PostgreSQL の接続 URL。リモートサーバーの場合は `sslmode=verify-full` を追加します。                                                                    |
+| `MASTER_KEY`                                   | 必須                          | [インストールキー](/ja/guide/gateway/installation#master-key)。32 バイトのランダムな値を Base64 でエンコードしたものです。                              |
+| `ADDR`                                         | `127.0.0.1:8080`              | 待ち受けアドレス。コンテナイメージでは `:8080` に設定されています。                                                                                     |
+| `REQUEST_TTL`                                  | `720h`                        | リクエストの詳細と実行トレースの保持期間。                                                                                                              |
+| `USAGE_TTL`                                    | `8760h`                       | 使用量レコード、明細書、予算アラートの保持期間。                                                                                                        |
+| `AUDIT_TTL`                                    | `8760h`                       | 監査ログの保持期間。                                                                                                                                    |
+| `IDEMPOTENCY_TTL`                              | `24h`                         | リクエスト終了後の [`Idempotency-Key`](/ja/guide/gateway/inference-api#idempotency) の保持期間。                                                        |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`                | 無効                          | [OpenID Connect によるサインイン](/ja/guide/gateway/access#oidc)。両方を設定します。発行者は HTTPS を使用し、起動時にアクセス可能である必要があります。 |
+| `SECRET_STORES`                                | なし                          | [シークレットストア](#secret-stores)の JSON 配列。                                                                                                      |
+| `WEBHOOKS`                                     | なし                          | [Webhook の送信先](#webhooks)の JSON 配列。                                                                                                             |
+| `STOP_ATTEMPTS`                                | `1`                           | [エージェント実行](/ja/guide/gateway/agent-runs#stop)の停止通知の配信試行回数。1～20 の範囲で指定します。                                               |
+| `OPENAI_BILLING`                               | なし                          | [OpenAI のコストのインポート](/ja/guide/gateway/usage#openai-billing)に使用する JSON 配列。                                                             |
+| `MODELS_DEV_URL`                               | `https://models.dev/api.json` | 毎日更新される[モデルカタログ](/ja/guide/gateway/providers#models)の取得元。ミラーの HTTPS URL、またはダウンロードを停止する場合は `off` を設定します。 |
+| `HYBRID`, `HYBRID_TOKEN`, `HYBRID_SIGNING_KEY` | 無効                          | [Gateway Cloud](/ja/guide/gateway/cloud#hybrid) への接続。3 つすべてを設定します。                                                                      |
 
 保持期間の値は、`720h` のように `h`、`m`、`s` を単位とする Go の期間形式で指定します。日を単位として指定することはできません。ゲートウェイは、処理中のリクエストと精算が済んでいないリクエストをこれらの期間より長く保持します。
 

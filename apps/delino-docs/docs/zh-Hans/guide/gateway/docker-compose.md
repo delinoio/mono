@@ -5,7 +5,7 @@
 ## 开始之前
 
 - 安装带有 Compose 2 或更高版本的 Docker，以及 Bash。
-- [安装可执行文件](/zh-Hans/guide/gateway/installation#archive)，或按照下一节的说明使用容器镜像。你需要使用高于 0.2.1 的版本。
+- [安装可执行文件](/zh-Hans/guide/gateway/installation#archive)，或按照下一节的说明使用容器镜像。你需要使用 0.3.0 或更高版本。
 
 ## 创建安装配置 {#create}
 
@@ -84,3 +84,5 @@ AI 智能体可以执行前两个步骤，但不得读取 `.env` 文件。密码
 
 - 按照[快速入门](/zh-Hans/guide/gateway/quickstart)配置模拟模型并发送第一个请求。从控制台或 CLI 对应的章节开始。
 - 按照[提供商和密钥](/zh-Hans/guide/gateway/providers)连接真实的提供商。
+- 通过[自有账号池](/zh-Hans/guide/gateway/account-pools)连接你的 AI 订阅。
+- [使用 AI 智能体运维](/zh-Hans/guide/gateway/ai-agents)让智能体管理安装实例。

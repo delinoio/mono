@@ -45,7 +45,9 @@ L’estimation repose sur 4 octets par jeton d’entrée et un maximum de 256 je
 { "stream": true, "stream_options": { "include_usage": true } }
 ```
 
-Les décomptes des jetons d’entrée et de sortie incluent les jetons mis en cache et les jetons de raisonnement. Si une route ne définit pas de tarif `CachedUSD`, `CacheWriteUSD` ou `ReasoningUSD`, la passerelle leur applique le tarif normal.
+Les décomptes des jetons d’entrée et de sortie incluent les jetons mis en cache et les jetons de raisonnement. `CacheWrite` compte les jetons que le fournisseur a écrits dans son cache. Si ni la route ni le [catalogue de modèles](/fr/guide/gateway/providers#models) ne contiennent `CachedUSD` ou `CacheWriteUSD`, la passerelle leur applique le tarif d’entrée normal. Sans `ReasoningUSD`, elle applique le tarif de sortie.
+
+Pour un abonnement, le coût est la valeur de l’utilisation aux tarifs publics, et non un montant facturé par le fournisseur. [Pools de vos propres comptes](/fr/guide/gateway/account-pools#usage) explique comment le comparer au prix du forfait.
 
 ## Régulariser une requête au coût incertain {#settle}
 

@@ -90,6 +90,7 @@ El documento debe cumplir estas reglas:
 | ------------------------------ | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `Providers`                    | Ninguno              | [Proveedores](/es/guide/gateway/providers#fields) por nombre.                                                                                     |
 | `Aliases`                      | Ninguno              | [Alias](/es/guide/gateway/routing#route-fields) por nombre.                                                                                       |
+| `Pools`                        | Ninguno              | [Grupos de cuentas propias](/es/guide/gateway/account-pools#pool) por nombre. No puedes añadir ni cambiar el grupo de otra persona.               |
 | `DefaultAlias`                 | Ninguno              | Alias para solicitudes [sin modelo](/es/guide/gateway/inference-api#model).                                                                       |
 | `Policy`                       | Ninguna              | [Política](/es/guide/gateway/policies) del espacio de trabajo.                                                                                    |
 | `Keys`, `Customers`            | Ninguna              | Políticas por ID de clave virtual y por ID de cliente.                                                                                            |

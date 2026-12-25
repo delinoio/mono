@@ -38,6 +38,8 @@ The result contains `KeyID`, `VersionID` and `Token`. The gateway stores only a 
 
 A key works only while its owner has the `use` permission in the workspace. If the owner leaves the team, the requests of the key get status 403. For applications, use a [service account](/guide/gateway/access#service-accounts) as the owner. The service account needs the `use` permission.
 
+To use your [own accounts](/guide/gateway/account-pools), issue and rotate the key yourself. If another person issued, rotated or derived the key for you, it cannot use them.
+
 ## Change a key
 
 In the row of the key, select **Edit**. With the CLI, send the `KeyID` and the fields to change:

@@ -10,7 +10,7 @@ Send exactly one virtual key, in one of these places:
 - `X-Api-Key: <virtual-key>`, for Anthropic clients
 - `X-Goog-Api-Key: <virtual-key>`, for Gemini clients
 
-A request with two credentials gets status 401. The gateway also accepts the `key` query parameter of Gemini clients. Do not use it, because proxies can write URLs to their logs. It is removed before the request goes to the provider.
+A request with two different credentials gets status 401. The same key in two headers works in versions after 0.3.0. The gateway also accepts the `key` query parameter of Gemini clients. Do not use it, because proxies can write URLs to their logs. It is removed before the request goes to the provider.
 
 ## Operations {#operations}
 
@@ -33,7 +33,7 @@ A provider must permit an operation in its `Operations`. Use the paths from this
 
 The Gemini methods are `generateContent`, `streamGenerateContent`, `countTokens`, `embedContent`, `batchEmbedContents` and `predict`.
 
-The gateway forwards the request in its native format. Check with the documentation of the provider that it supports the operation. The gateway knows the top-level fields of each format. It refuses an unknown field, an unknown query parameter and a duplicate field with status 400, so a very new provider feature may not work.
+The gateway forwards the request in its native format. Check with the documentation of the provider that it supports the operation. The gateway knows the top-level fields of each format. It refuses an unknown field, an unknown query parameter and a duplicate field with status 400, so a very new provider feature may not work. For the Anthropic operations, it accepts the query parameter `beta=true`.
 
 ## Select the model {#model}
 
@@ -56,17 +56,17 @@ If a Gemini body repeats the model, it must be `models/<alias>`. The gateway per
 | `X-Delino-Gateway-Priority` | Priority class for the [queue](/guide/gateway/policies#queue).                                                    |
 | `X-Delino-Gateway-Run`      | [Run ID](/guide/gateway/agent-runs).                                                                              |
 
-To the provider, the gateway sends only `Accept`, `Range`, `Content-Type`, `Anthropic-Version`, `Anthropic-Beta` and `OpenAI-Beta`, and its own credential. It removes cookies and all other headers.
+To the provider, the gateway sends only `Accept`, `Range`, `Content-Type`, `Anthropic-Version`, `Anthropic-Beta` and `OpenAI-Beta`, and its own credential. It removes cookies and all other headers. Two [provider fields](/guide/gateway/providers#fields) make an exception: `SessionHeader` sends a pseudonym of the session, and `ForwardUserAgent` sends the `User-Agent` of the client.
 
 ## Response headers
 
-| Header                       | Meaning                                                                     |
-| ---------------------------- | --------------------------------------------------------------------------- |
-| `X-Request-ID`               | ID of the request in the gateway.                                           |
-| `X-Delino-Gateway-Code`      | Error code. Only on an error from the gateway.                              |
-| `X-Delino-Gateway-Retryable` | `true` if the same request can succeed later without a risk of double work. |
-| `X-Delino-Gateway-Cache`     | `hit` if the response comes from the result cache.                          |
-| `Retry-After`                | Waiting time from the provider, if the provider sent it.                    |
+| Header                       | Meaning                                                                                  |
+| ---------------------------- | ---------------------------------------------------------------------------------------- |
+| `X-Request-ID`               | ID of the request in the gateway.                                                        |
+| `X-Delino-Gateway-Code`      | Error code. Only on an error from the gateway.                                           |
+| `X-Delino-Gateway-Retryable` | `true` if the same request can succeed later without a risk of double work.              |
+| `X-Delino-Gateway-Cache`     | `hit` if the response comes from the result cache.                                       |
+| `Retry-After`                | Seconds until the first route is available again, or the waiting time from the provider. |
 
 The other headers of the provider are not forwarded.
 

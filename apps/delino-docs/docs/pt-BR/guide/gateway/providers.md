@@ -22,7 +22,9 @@ Para alterar provedores e chaves de provedor, você precisa da permissão `manag
 
 4. Selecione **Adicionar provedor**.
 
-Uma predefinição é apenas um conjunto de valores sugeridos. Ela não comprova que sua conta pode usar a API e não contém preços.
+Uma predefinição é apenas um conjunto de valores sugeridos. Ela não comprova que sua conta pode usar a API. O [catálogo de modelos](#models) fornece os preços.
+
+Uma predefinição do tipo `subscription` serve para um plano com valor fixo. Para um plano desse tipo, leia primeiro as regras do provedor e depois siga [Pools das suas próprias contas](/pt-BR/guide/gateway/account-pools). Essas predefinições exigem uma versão posterior à 0.3.0.
 
 O console só adiciona provedores com um nome novo. Se o nome já existir, ele exibirá `That provider already exists. Choose a new name.` Para alterar um provedor, use a CLI.
 
@@ -33,8 +35,10 @@ O console só adiciona provedores com um nome novo. Se o nome já existir, ele e
    ```bash
    printf '%s\n' '{"Query":"openai"}' |
      delino-gateway rpc catalog.search --input - --json |
-     jq '.[] | select(.BaseURL) | {ID, BaseURL, RequiresKey, Operations}'
+     jq '.[] | select(.BaseURL) | {ID, Kind, BaseURL, RequiresKey, Operations, Auth, SessionHeader, ForwardUserAgent, KeyURL}'
    ```
+
+   Se `Auth`, `SessionHeader` ou `ForwardUserAgent` tiver um valor, copie-o também. `KeyURL` é a página em que você cria uma chave.
 
 2. Registre o provedor:
 
@@ -52,22 +56,25 @@ O console só adiciona provedores com um nome novo. Se o nome já existir, ele e
 
 ### Campos do provedor {#fields}
 
-| Campo         | Padrão                    | Significado                                                                                                                                    |
-| ------------- | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Name`        | Obrigatório               | Nome de até 512 bytes, sem `/`.                                                                                                                |
-| `BaseURL`     | Obrigatório               | Origem HTTPS, com um prefixo de caminho opcional. Não pode conter nome de usuário, consulta ou fragmento.                                      |
-| `RequiresKey` | `false`                   | Recusa rotas sem uma chave de provedor.                                                                                                        |
-| `Operations`  | Apenas conclusões de chat | [Caminhos de operação](/pt-BR/guide/gateway/inference-api#operations) permitidos. Sem esse campo, apenas `/v1/chat/completions` funciona.      |
-| `Local`       | `false`                   | As solicitações permanecem nos seus próprios sistemas. Defina esse campo somente depois de verificar onde o provedor processa as solicitações. |
-| `Limits`      | Nenhum                    | [Limites](/pt-BR/guide/gateway/policies#limits) para todas as solicitações do espaço de trabalho a esse provedor.                              |
-| `Mock`        | `false`                   | Cria um [provedor simulado](#mock). Ele não tem `BaseURL` nem chave.                                                                           |
-| `Steps`       | Nenhum                    | Respostas programadas de um provedor simulado.                                                                                                 |
+| Campo              | Padrão                    | Significado                                                                                                                                    |
+| ------------------ | ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Name`             | Obrigatório               | Nome de até 512 bytes, sem `/`.                                                                                                                |
+| `BaseURL`          | Obrigatório               | Origem HTTPS, com um prefixo de caminho opcional. Não pode conter nome de usuário, consulta ou fragmento.                                      |
+| `RequiresKey`      | `false`                   | Recusa rotas sem uma chave de provedor.                                                                                                        |
+| `Operations`       | Apenas conclusões de chat | [Caminhos de operação](/pt-BR/guide/gateway/inference-api#operations) permitidos. Sem esse campo, apenas `/v1/chat/completions` funciona.      |
+| `Local`            | `false`                   | As solicitações permanecem nos seus próprios sistemas. Defina esse campo somente depois de verificar onde o provedor processa as solicitações. |
+| `Limits`           | Nenhum                    | [Limites](/pt-BR/guide/gateway/policies#limits) para todas as solicitações do espaço de trabalho a esse provedor.                              |
+| `Auth`             | Cabeçalho da API nativa   | `bearer` envia a chave como token Bearer em todas as operações.                                                                                |
+| `SessionHeader`    | Nenhum                    | `x-opencode-session` envia um pseudônimo da [sessão](/pt-BR/guide/gateway/routing#sessions). O OpenCode Go precisa dele.                       |
+| `ForwardUserAgent` | `false`                   | Envia ao provedor o `User-Agent` do cliente.                                                                                                   |
+| `Mock`             | `false`                   | Cria um [provedor simulado](#mock). Ele não tem `BaseURL` nem chave.                                                                           |
+| `Steps`            | Nenhum                    | Respostas programadas de um provedor simulado.                                                                                                 |
 
 O HTTP sem criptografia funciona apenas com `localhost` e endereços IP de loopback, como no caso do Ollama, do LM Studio ou do vLLM no host do gateway. Em um contêiner, um endereço de loopback aponta para o próprio contêiner.
 
 Escreva as operações do Gemini com o texto literal `{model}`, por exemplo, `/v1beta/models/{model}:generateContent`.
 
-O gateway envia a chave de provedor no cabeçalho da API nativa: `X-Api-Key` para `/v1/messages`, `X-Goog-Api-Key` para os caminhos do Gemini e `Authorization: Bearer` para todos os outros caminhos. Ele não oferece suporte a outros esquemas de autenticação, como solicitações assinadas.
+O gateway envia a chave de provedor no cabeçalho da API nativa: `X-Api-Key` para `/v1/messages`, `X-Goog-Api-Key` para os caminhos do Gemini e `Authorization: Bearer` para todos os outros caminhos. Com `"Auth": "bearer"`, ele usa `Authorization: Bearer` para todos os caminhos. Ele não oferece suporte a outros esquemas de autenticação, como solicitações assinadas.
 
 ## Adicionar uma chave de provedor {#keys}
 
@@ -87,14 +94,16 @@ O gateway criptografa o segredo com a chave de instalação. Nenhum comando ou p
 
 ### Restringir uma chave de provedor {#restrict}
 
-| Campo        | Significado                                                                                                                                               |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Account`    | Um nome para a conta no provedor upstream. Chaves com o mesmo `Account` contam como uma única conta nas métricas de uso. Não é possível alterá-lo depois. |
-| `QuotaGroup` | Um nome para as chaves que compartilham uma mesma cota no provedor upstream.                                                                              |
-| `Users`      | IDs dos usuários e das contas de serviço cujas chaves virtuais podem usar esta chave.                                                                     |
-| `Keys`       | IDs das chaves virtuais que podem usar esta chave.                                                                                                        |
-| `Models`     | Modelos upstream que esta chave pode chamar.                                                                                                              |
-| `Limits`     | [Limites](/pt-BR/guide/gateway/policies#limits) para esta chave.                                                                                          |
+| Campo        | Significado                                                                                                                                                                                     |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Account`    | Um nome para a conta no provedor upstream. Chaves com o mesmo `Account` contam como uma única conta nas métricas de uso. Não é possível alterá-lo depois.                                       |
+| `QuotaGroup` | Um nome para as chaves que compartilham uma mesma cota no provedor upstream.                                                                                                                    |
+| `Users`      | IDs dos usuários e das contas de serviço cujas chaves virtuais podem usar esta chave.                                                                                                           |
+| `Keys`       | IDs das chaves virtuais que podem usar esta chave.                                                                                                                                              |
+| `Models`     | Modelos upstream que esta chave pode chamar.                                                                                                                                                    |
+| `Limits`     | [Limites](/pt-BR/guide/gateway/policies#limits) para esta chave.                                                                                                                                |
+| `OwnAccount` | `true` declara que a conta é sua. Nesse caso, somente suas próprias chaves virtuais podem usar esta chave. Consulte [Pools das suas próprias contas](/pt-BR/guide/gateway/account-pools#rules). |
+| `Endpoints`  | Outros provedores no mesmo host que aceitam esta chave, por exemplo, para outro formato de API. Eles compartilham uma cota.                                                                     |
 
 Se você omitir uma lista, ela não adicionará nenhuma restrição. Uma lista vazia não permite nada.
 
@@ -126,11 +135,19 @@ printf '%s\n' '{"Name":"service"}' |
 
 **Aviso:** Esse comando também remove todas as rotas que usam a chave. Um alias que não tenha outra rota é excluído. Se você salvar uma chave com o mesmo nome posteriormente, precisará vincular as rotas novamente.
 
-## Sincronizar o catálogo de modelos {#models}
+## Catálogo de modelos e preços {#models}
 
 O catálogo de um espaço de trabalho armazena o tamanho do contexto, os preços, os recursos e a data de desativação dos modelos. O gateway usa esses valores para as rotas que não os especificam.
 
-Para ler a lista de modelos de um provedor, abra **Modelos** e selecione **Sincronizar modelos** ou use a CLI:
+Para cada valor, o gateway usa a primeira destas fontes que o contém:
+
+1. **Seu valor:** Você o define no console ou com `model.set`.
+2. **O provedor:** O gateway lê a lista de modelos do provedor uma vez por dia e também logo depois que você salva uma nova chave de provedor. As `Operations` do provedor devem conter `/v1/models`.
+3. **models.dev:** O catálogo público do [models.dev](https://models.dev) tem preços, tamanhos de contexto e recursos. O gateway o usa para um provedor cuja URL base é igual à de uma predefinição.
+
+O gateway baixa o catálogo do models.dev no máximo uma vez por dia. A solicitação não contém dados sobre a sua instalação. Sem acesso à internet, o gateway usa a cópia incluída na versão dele. Com a [configuração `MODELS_DEV_URL`](/pt-BR/guide/gateway/settings), você pode selecionar um espelho ou interromper o download. As atualizações diárias exigem uma versão posterior à 0.3.0.
+
+Para ler imediatamente a lista de modelos de um provedor, abra **Modelos** e selecione **Sincronizar modelos** ou use a CLI:
 
 ```bash
 printf '%s\n' '{"Provider":"openai","Key":"service"}' |
@@ -139,8 +156,9 @@ delino-gateway rpc model.list
 ```
 
 - A sincronização lê `<BaseURL>/v1/models` com um token Bearer e espera uma lista no formato da OpenAI. Ela não funciona com as listas de modelos nativas da Anthropic e do Gemini.
-- A maioria dos provedores retorna apenas os IDs dos modelos. O OpenRouter também retorna preços, tamanhos de contexto e recursos. Para os outros provedores, adicione esses valores ao modelo ou à rota.
-- Se uma sincronização falhar, o gateway marcará todos os modelos desse provedor como desatualizados e recusará as rotas para eles com o motivo `stale_model`. Corrija o problema e sincronize novamente. Os modelos que não estão no catálogo não são afetados.
+- A maioria dos provedores retorna apenas os IDs dos modelos. O OpenRouter também retorna preços, tamanhos de contexto e recursos. Para um provedor que consta no models.dev, o gateway adiciona esses valores. Para os outros provedores, adicione-os ao modelo ou à rota.
+- Se uma sincronização iniciada por você falhar, o gateway marcará todos os modelos desse provedor como desatualizados e recusará as rotas para eles com o motivo `stale_model`. Corrija o problema e sincronize novamente. Os modelos que não estão no catálogo não são afetados. Se a sincronização diária falhar, a última lista continuará em uso.
+- A sincronização diária nunca usa uma chave de provedor compartilhada que tenha uma restrição `Users` ou `Keys`. Se um provedor tiver apenas chaves desse tipo, inicie a sincronização você mesmo.
 
 Para adicionar ou corrigir valores, selecione **+ Atualizar modelo** ou use a CLI. Os preços são expressos em USD por token, como strings decimais. Por exemplo, USD 2,50 por milhão de tokens corresponde a `0.0000025`.
 
@@ -155,14 +173,44 @@ printf '%s\n' '{
 }' | delino-gateway rpc model.set --input -
 ```
 
-Você também pode definir `CachedUSD`, `CacheWriteUSD` e [`Tiers`](/pt-BR/guide/gateway/routing#price-tiers). Um valor que você definir será mantido mesmo que uma sincronização posterior informe outro valor. Para voltar a usar o valor do provedor, indique o nome do campo em `Clear`:
+Você também pode definir `CachedUSD`, `CacheWriteUSD` e [`Tiers`](/pt-BR/guide/gateway/routing#price-tiers). Se você definir `InputUSD`, defina também os preços de cache, porque os das outras fontes deixarão de se aplicar. Um valor que você definir será mantido mesmo que uma sincronização posterior informe outro valor. Para voltar ao valor da próxima fonte, indique o nome do campo em `Clear`:
 
 ```bash
 printf '%s\n' '{"Provider":"openai","ID":"<upstream-model>","Clear":["InputUSD"]}' |
   delino-gateway rpc model.set --input -
 ```
 
-`model.list` mostra a origem de cada valor em `Fields` e os valores do provedor substituídos pelos seus em `Hidden`. Esse comportamento requer uma versão posterior à 0.2.1.
+`model.list` mostra a origem de cada valor em `Fields` e os valores que não estão em uso em `Hidden`. Esse comportamento requer uma versão posterior à 0.3.0.
+
+### Analisar grandes alterações de preço {#price-review}
+
+Uma sincronização aplica imediatamente o primeiro preço de um modelo e as pequenas alterações de preço. Uma alteração aguarda a sua decisão se zerar um preço, se multiplicá-lo por mais de 4 ou se reduzi-lo a menos de um quarto. Até lá, o preço atual continua em uso.
+
+No console, abra **Modelos**. Se houver uma alteração pendente, a tabela **Price changes to review** mostrará o preço atual e o novo por um milhão de tokens. Compare o novo preço com a página de preços do provedor e selecione **Accept** ou **Keep current**.
+
+Com a CLI:
+
+```bash
+delino-gateway rpc model.review --json |
+  jq '.[] | {Provider, Model, Current, Proposed, Source, Proposal}'
+printf '%s\n' '{
+  "Provider": "openai",
+  "ID": "<upstream-model>",
+  "Proposal": "<proposal>",
+  "Decision": "accept"
+}' | delino-gateway rpc model.resolve --input -
+```
+
+- Com a decisão `keep`, o gateway só pergunta novamente quando o novo preço muda.
+- Se o novo preço tiver mudado depois que você o leu, o comando falhará com o código `already_exists`. Leia a lista novamente.
+- Um preço que você mesmo define é aplicado imediatamente e encerra a análise.
+
+### Preços zerados {#zero-prices}
+
+O gateway nunca marca uma rota como gratuita porque o preço no catálogo é zero.
+
+- Em uma predefinição do tipo `subscription`, um preço zero do models.dev é um preço conhecido. As solicitações funcionam e contam para os limites de tokens e de solicitações, mas não para um orçamento.
+- Em uma predefinição do tipo `metered`, um primeiro preço zero do models.dev também pode significar que o preço está ausente. Nesse caso, o preço continua desconhecido e o gateway recusa a rota. Se o modelo for gratuito, defina `Free` na rota.
 
 ### Desativação de modelos {#retirement}
 
@@ -209,3 +257,4 @@ Não é possível excluir um provedor que tenha uma rota ou uma chave de provedo
 ## Próximas etapas
 
 - [Aliases e roteamento](/pt-BR/guide/gateway/routing) mostra como disponibilizar o provedor para os aplicativos.
+- [Pools das suas próprias contas](/pt-BR/guide/gateway/account-pools) mostra como conectar várias assinaturas com um único comando.

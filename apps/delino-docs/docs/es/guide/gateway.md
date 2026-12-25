@@ -9,6 +9,7 @@ Delino Gateway es una puerta de enlace de IA autoalojada. Tus aplicaciones enví
 - **Los desarrolladores de aplicaciones** llaman a un único endpoint con el SDK de OpenAI, Anthropic o Gemini. No tienen que gestionar las credenciales de los proveedores.
 - **Los equipos de plataforma** cambian el modelo, el proveedor o la credencial asociados a un nombre sin modificar las aplicaciones.
 - **Los responsables de presupuestos** establecen límites para un espacio de trabajo, un cliente, una clave o una ejecución de agente y consultan el coste de cada solicitud.
+- **Las personas con suscripciones** usan varias de sus propias suscripciones de IA con un solo nombre de modelo y ven cuánto queda en cada una.
 
 ## Cómo funciona
 
@@ -34,6 +35,7 @@ La puerta de enlace reenvía las solicitudes en el formato nativo del proveedor.
 | **Clave de proveedor** | La credencial de una cuenta del proveedor. Permanece en la puerta de enlace.                                                             |
 | **Alias**              | El nombre del modelo que envían las aplicaciones. Tiene una o varias rutas.                                                              |
 | **Ruta**               | Un proveedor, una clave de proveedor y un modelo del proveedor, con su precio y sus características.                                     |
+| **Grupo**              | Varias cuentas de proveedor de una misma persona. Una ruta puede usar un grupo en lugar de una única clave de proveedor.                 |
 | **Clave virtual**      | El token que usa una aplicación para la inferencia. Funciona en un único espacio de trabajo.                                             |
 | **Política**           | Reglas de acceso, límites y reglas de contenido para un espacio de trabajo, una clave virtual o un cliente.                              |
 | **Ejecución**          | Una ejecución de un agente. Las solicitudes con su ID comparten sus límites y puedes detener la ejecución.                               |
@@ -62,6 +64,7 @@ Configurar la puerta de enlace:
 - [Inicio rápido](/es/guide/gateway/quickstart): desde una base de datos vacía hasta la primera solicitud, sin una cuenta de proveedor
 - [Proveedores y claves](/es/guide/gateway/providers): conectar un proveedor real
 - [Alias y enrutamiento](/es/guide/gateway/routing): precios, rutas alternativas, estado y reglas de enrutamiento
+- [Grupos de tus propias cuentas](/es/guide/gateway/account-pools): varias suscripciones con un solo alias
 
 Conceder acceso y establecer límites:
 
@@ -72,13 +75,14 @@ Conceder acceso y establecer límites:
 
 Usar y examinar la puerta de enlace:
 
-- [Conectar una aplicación](/es/guide/gateway/applications)
+- [Conectar una aplicación](/es/guide/gateway/applications) o un agente de programación como Claude Code, Codex u OpenCode
 - [API de inferencia](/es/guide/gateway/inference-api)
 - [Uso y costes](/es/guide/gateway/usage)
 - [Solicitudes y monitorización](/es/guide/gateway/monitoring)
 
 Administrar la puerta de enlace:
 
+- [Operar con un agente de IA](/es/guide/gateway/ai-agents): servidor MCP, permisos y aprobaciones
 - [Configuración del espacio de trabajo](/es/guide/gateway/configuration): YAML, reversión, caché y tráfico en sombra
 - [Despliegue](/es/guide/gateway/deployment)
 - [Copias de seguridad y actualización](/es/guide/gateway/backup-upgrade)

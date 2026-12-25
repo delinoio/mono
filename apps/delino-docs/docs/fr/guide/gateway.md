@@ -9,6 +9,7 @@ Delino Gateway est une passerelle d’IA auto-hébergée. Vos applications envoi
 - **Les développeurs d’applications** appellent un point de terminaison unique avec le SDK d’OpenAI, d’Anthropic ou de Gemini. Ils n’ont pas à gérer les identifiants des fournisseurs.
 - **Les équipes plateforme** changent le modèle, le fournisseur ou les identifiants associés à un nom, sans modifier les applications.
 - **Les responsables budgétaires** définissent des limites pour un espace de travail, un client, une clé ou une exécution d’agent et consultent le coût de chaque requête.
+- **Les abonnés** utilisent plusieurs de leurs propres abonnements d’IA avec un seul nom de modèle et voient ce qu’il reste dans chacun d’eux.
 
 ## Fonctionnement
 
@@ -34,6 +35,7 @@ La passerelle transmet les requêtes dans le format natif du fournisseur. Elle n
 | **Clé du fournisseur** | L’identifiant d’un compte auprès d’un fournisseur en amont. Il reste dans la passerelle.                                                                  |
 | **Alias**              | Le nom du modèle que les applications envoient. Il possède une ou plusieurs routes.                                                                       |
 | **Route**              | Un fournisseur, une clé de fournisseur et un modèle en amont, avec son tarif et ses fonctionnalités.                                                      |
+| **Pool**               | Plusieurs comptes de fournisseur d’une même personne. Une route peut utiliser un pool au lieu d’une seule clé de fournisseur.                             |
 | **Clé virtuelle**      | Le jeton qu’une application utilise pour l’inférence. Il fonctionne dans un seul espace de travail.                                                       |
 | **Politique**          | Des règles d’accès, des limites et des règles de contenu pour un espace de travail, une clé virtuelle ou un client.                                       |
 | **Exécution**          | Une exécution d’agent. Les requêtes portant son identifiant partagent ses limites et vous pouvez arrêter l’exécution.                                     |
@@ -62,6 +64,7 @@ Configurer la passerelle :
 - [Démarrage rapide](/fr/guide/gateway/quickstart) : d’une base de données vide à la première requête, sans compte fournisseur
 - [Fournisseurs et clés](/fr/guide/gateway/providers) : connecter un fournisseur réel
 - [Alias et routage](/fr/guide/gateway/routing) : tarifs, basculement, état et règles de routage
+- [Pools de vos propres comptes](/fr/guide/gateway/account-pools) : plusieurs abonnements derrière un seul alias
 
 Accorder des accès et définir des limites :
 
@@ -72,13 +75,14 @@ Accorder des accès et définir des limites :
 
 Utiliser la passerelle et examiner son activité :
 
-- [Connecter une application](/fr/guide/gateway/applications)
+- [Connecter une application](/fr/guide/gateway/applications) ou un agent de programmation tel que Claude Code, Codex ou OpenCode
 - [API d’inférence](/fr/guide/gateway/inference-api)
 - [Utilisation et coûts](/fr/guide/gateway/usage)
 - [Requêtes et surveillance](/fr/guide/gateway/monitoring)
 
 Exploiter la passerelle :
 
+- [Exploiter avec un agent d’IA](/fr/guide/gateway/ai-agents) : serveur MCP, autorisations et approbations
 - [Configuration de l’espace de travail](/fr/guide/gateway/configuration) : YAML, retour à une version antérieure, cache et trafic miroir
 - [Déploiement](/fr/guide/gateway/deployment)
 - [Sauvegarde et mise à niveau](/fr/guide/gateway/backup-upgrade)

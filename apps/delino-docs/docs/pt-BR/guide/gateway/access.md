@@ -12,13 +12,13 @@ Um espaço de trabalho não tem funções próprias. Para separar os acessos, us
 
 ## Funções {#roles}
 
-| Permissão      | `viewer` | `member` | `admin` | `owner` | Permite                                                                                       |
-| -------------- | -------- | -------- | ------- | ------- | --------------------------------------------------------------------------------------------- |
-| `view`         | Sim      | Sim      | Sim     | Sim     | Consultar a configuração, as solicitações, o uso e a integridade.                             |
-| `use`          | Não      | Sim      | Sim     | Sim     | Ter uma chave virtual funcional, fazer simulações, usar o Playground e iniciar execuções.     |
-| `manage`       | Não      | Não      | Sim     | Sim     | Alterar aliases, políticas, chaves virtuais, modelos e alertas. Consultar o log de auditoria. |
-| `manage_keys`  | Não      | Não      | Sim     | Sim     | Alterar provedores e chaves de provedores, criar e restaurar backups.                         |
-| `manage_roles` | Não      | Não      | Sim     | Sim     | Convidar pessoas e atribuir funções.                                                          |
+| Permissão      | `viewer` | `member` | `admin` | `owner` | Permite                                                                                                                  |
+| -------------- | -------- | -------- | ------- | ------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `view`         | Sim      | Sim      | Sim     | Sim     | Consultar a configuração, as solicitações, o uso e a integridade.                                                        |
+| `use`          | Não      | Sim      | Sim     | Sim     | Ter uma chave virtual funcional, fazer simulações, usar o Playground e iniciar execuções.                                |
+| `manage`       | Não      | Não      | Sim     | Sim     | Alterar aliases, políticas, chaves virtuais, modelos e alertas. Consultar o log de auditoria.                            |
+| `manage_keys`  | Não      | Não      | Sim     | Sim     | Alterar provedores e chaves de provedores, conectar contas próprias e alterar pools próprios, criar e restaurar backups. |
+| `manage_roles` | Não      | Não      | Sim     | Sim     | Convidar pessoas e atribuir funções.                                                                                     |
 
 Um administrador só pode atribuir as funções `viewer` e `member`. Um proprietário pode atribuir todas as funções. Você não pode alterar sua própria função, e uma organização deve manter pelo menos um proprietário.
 
@@ -70,7 +70,7 @@ Quando uma pessoa perde a permissão `use`, as chaves virtuais que pertencem a e
 
 ## Contas de serviço {#service-accounts}
 
-Use uma conta de serviço para CI, automação e aplicações.
+Use uma conta de serviço para CI, automação, [agentes de IA](/pt-BR/guide/gateway/ai-agents) e aplicações.
 
 1. Na aba **Contas de serviço**, selecione **+ Criar conta de serviço**. Com a CLI:
 
@@ -96,7 +96,7 @@ Use uma conta de serviço para CI, automação e aplicações.
 
 - Uma sessão pessoal dura 12 horas. Recarregar a página do console não prolonga a sessão. Após o login com senha, o console mantém a sessão quando a página é recarregada. Após um convite, uma redefinição de senha ou um login com OIDC, recarregar a página abre novamente a página de login.
 - A aba **Minhas sessões** lista suas sessões. Selecione **Revogar** para encerrar uma delas. As ações da CLI são `session.list` e `session.revoke`.
-- Não é possível alterar uma senha diretamente. O proprietário da instalação cria um token de recuperação com **Recuperar** ou `recover`, e o token começa com `dgr_`. Em até 15 minutos, a pessoa deve selecionar **Redefinir senha com token de recuperação** na página de login. A redefinição encerra todas as sessões da pessoa e remove o vínculo com o OIDC.
+- Não é possível alterar uma senha diretamente. O proprietário da instalação cria um token de recuperação com **Recuperar** ou `recover`, e o token começa com `dgr_`. Em até 15 minutos, a pessoa deve selecionar **Redefinir senha com token de recuperação** na página de login. A redefinição encerra todas as sessões da pessoa e remove o vínculo com o OIDC. Depois disso, a pessoa deve [confirmar novamente as próprias contas](/pt-BR/guide/gateway/account-pools#manage).
 - O proprietário da instalação também pode criar um token de recuperação para a própria conta enquanto estiver conectado. Sem uma sessão e sem a senha, não há como recuperar a conta. Guarde essa senha em um gerenciador de senhas.
 
 ## Entrar com OpenID Connect {#oidc}

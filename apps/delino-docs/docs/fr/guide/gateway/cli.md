@@ -1,43 +1,60 @@
 # Référence des commandes
 
-`delino-gateway` regroupe le serveur et l’outil de gestion dans un seul exécutable. `init`, `whoami`, `logout`, les options `--save` et `--token`, ainsi que les champs `ExpiresAt`, `CachedUSD`, `CacheWriteUSD`, `Tiers` et `Clear` des actions nécessitent une version ultérieure à la 0.2.1. Les autres commandes sont disponibles dans la version 0.2.1.
+`delino-gateway` regroupe le serveur et l’outil de gestion dans un seul exécutable. `init` et le champ `ExpiresAt` de `service.create` sont disponibles dans la version 0.3.0. Ces fonctions nécessitent une version ultérieure à la 0.3.0 : `setup`, `account`, `mcp`, `skill`, `actions`, `whoami`, `logout`, les options `--save` et `--token`, les actions relatives aux comptes, aux pools et à l’examen des tarifs, ainsi que les champs `CachedUSD`, `CacheWriteUSD`, `Tiers` et `Clear`.
 
 ## Commandes
 
-| Commande                                                              | Fonction                                                                                                               |
-| --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `delino-gateway serve`                                                | Démarre le serveur. Lit les [paramètres](/fr/guide/gateway/settings).                                                  |
-| `delino-gateway bootstrap <email>`                                    | Crée le compte propriétaire d’une nouvelle installation, une seule fois. Se connecte directement à la base de données. |
-| `delino-gateway init [<directory>]`                                   | Écrit les fichiers d’une [installation Docker Compose](/fr/guide/gateway/docker-compose).                              |
-| `delino-gateway login <email>`                                        | Ouvre une session personnelle et en affiche les informations.                                                          |
-| `delino-gateway whoami`                                               | Vérifie la [connexion enregistrée](#saved-login) et affiche le compte et l’espace de travail associés.                 |
-| `delino-gateway logout`                                               | Met fin à la session et supprime la connexion enregistrée.                                                             |
-| `delino-gateway rpc <action> [--input <file>]`                        | Exécute une [action de gestion](#actions).                                                                             |
-| `delino-gateway cloud login`                                          | Se connecte à [Gateway Cloud](/fr/guide/gateway/cloud) et affiche un jeton d’accès.                                    |
-| `delino-gateway cloud whoami`                                         | Vérifie la connexion enregistrée à Gateway Cloud.                                                                      |
-| `delino-gateway cloud logout`                                         | Révoque et supprime la connexion enregistrée à Gateway Cloud.                                                          |
-| `delino-gateway cloud rpc <action> [--input <file>]`                  | Exécute une action de gestion dans Gateway Cloud.                                                                      |
-| `delino-gateway cloud register <name>`                                | Enregistre une installation pour le mode hybride.                                                                      |
-| `delino-gateway cloud list`                                           | Répertorie vos installations.                                                                                          |
-| `delino-gateway cloud get <id> [<before-unix>]`                       | Affiche la politique, l’état et l’utilisation d’une installation.                                                      |
-| `delino-gateway cloud publish <id> <expected-version> --input <file>` | Publie une politique.                                                                                                  |
-| `delino-gateway cloud rotate <id>`                                    | Remplace les identifiants d’une installation.                                                                          |
-| `delino-gateway cloud revoke <id>`                                    | Met définitivement fin à un enregistrement.                                                                            |
-| `delino-gateway version`                                              | Affiche la version.                                                                                                    |
-| `delino-gateway help`                                                 | Affiche la liste des commandes.                                                                                        |
+| Commande                                                               | Fonction                                                                                                               |
+| ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `delino-gateway serve`                                                 | Démarre le serveur. Lit les [paramètres](/fr/guide/gateway/settings).                                                  |
+| `delino-gateway bootstrap <email>`                                     | Crée le compte propriétaire d’une nouvelle installation, une seule fois. Se connecte directement à la base de données. |
+| `delino-gateway init [<directory>]`                                    | Écrit les fichiers d’une [installation Docker Compose](/fr/guide/gateway/docker-compose).                              |
+| `delino-gateway login <email>`                                         | Ouvre une session personnelle et en affiche les informations.                                                          |
+| `delino-gateway whoami`                                                | Vérifie la [connexion enregistrée](#saved-login) et affiche le compte et l’espace de travail associés.                 |
+| `delino-gateway logout`                                                | Met fin à la session et supprime la connexion enregistrée.                                                             |
+| `delino-gateway rpc <action> [--input <file>]`                         | Exécute une [action de gestion](#actions).                                                                             |
+| `delino-gateway actions [<action>]`                                    | Répertorie les actions de gestion, ou affiche le schéma d’entrée et un exemple d’une action.                           |
+| `delino-gateway setup <client> --model <alias>`                        | Configure [Claude Code, Codex ou OpenCode](/fr/guide/gateway/applications#coding-agents) pour un alias.                |
+| `delino-gateway account connect <service> --name <name> --pool <pool>` | Connecte l’un de [vos propres comptes](/fr/guide/gateway/account-pools#connect).                                       |
+| `delino-gateway account list`                                          | Répertorie les comptes avec leur état et l’étape suivante.                                                             |
+| `delino-gateway account status [<name>]`                               | Affiche le forfait, les fenêtres d’utilisation et toutes les étapes suivantes.                                         |
+| `delino-gateway account reconnect <name>`                              | Remplace la clé d’un compte.                                                                                           |
+| `delino-gateway account remove <name>`                                 | Supprime un compte de la passerelle.                                                                                   |
+| `delino-gateway account help`                                          | Affiche toutes les options des commandes `account`.                                                                    |
+| `delino-gateway mcp [--allow <level>]`                                 | Exécute le [serveur MCP](/fr/guide/gateway/ai-agents) pour un agent d’IA.                                              |
+| `delino-gateway mcp install <client>`                                  | Enregistre le serveur MCP dans Claude Code, Codex ou OpenCode.                                                         |
+| `delino-gateway skill`                                                 | Affiche la [compétence pour agents](/fr/guide/gateway/ai-agents#skill).                                                |
+| `delino-gateway skill install <client>`                                | Installe la compétence pour agents dans un client.                                                                     |
+| `delino-gateway cloud login`                                           | Se connecte à [Gateway Cloud](/fr/guide/gateway/cloud) et affiche un jeton d’accès.                                    |
+| `delino-gateway cloud whoami`                                          | Vérifie la connexion enregistrée à Gateway Cloud.                                                                      |
+| `delino-gateway cloud logout`                                          | Révoque et supprime la connexion enregistrée à Gateway Cloud.                                                          |
+| `delino-gateway cloud rpc <action> [--input <file>]`                   | Exécute une action de gestion dans Gateway Cloud.                                                                      |
+| `delino-gateway cloud register <name>`                                 | Enregistre une installation pour le mode hybride.                                                                      |
+| `delino-gateway cloud list`                                            | Répertorie vos installations.                                                                                          |
+| `delino-gateway cloud get <id> [<before-unix>]`                        | Affiche la politique, l’état et l’utilisation d’une installation.                                                      |
+| `delino-gateway cloud publish <id> <expected-version> --input <file>`  | Publie une politique.                                                                                                  |
+| `delino-gateway cloud rotate <id>`                                     | Remplace les identifiants d’une installation.                                                                          |
+| `delino-gateway cloud revoke <id>`                                     | Met définitivement fin à un enregistrement.                                                                            |
+| `delino-gateway version`                                               | Affiche la version.                                                                                                    |
+| `delino-gateway help`                                                  | Affiche la liste des commandes.                                                                                        |
 
 Après une commande, `-h`, `--help` et `--version` affichent uniquement l’aide ou la version. La commande n’est pas exécutée.
 
+`<client>` est `claude-code`, `codex` ou `opencode`. Pour Gateway Cloud, ajoutez `--cloud` à `setup`, `account`, `mcp` et `mcp install`.
+
 ## Options
 
-| Option             | Valeur par défaut                               | Signification                                                                                                                             |
-| ------------------ | ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `--input <file>`   | `{}`                                            | Fichier contenant un seul objet JSON de 32 Mio maximum. `-` lit l’entrée standard. Uniquement pour `rpc`, `cloud rpc` et `cloud publish`. |
-| `--save`           | Désactivée                                      | Enregistre la connexion. Uniquement pour `login` et `cloud login`.                                                                        |
-| `--token`          | Désactivée                                      | Lit le jeton d’un compte de service depuis l’entrée standard. Uniquement pour `login` et `cloud login`, avec `--save`.                    |
-| `--json`           | Désactivée                                      | Affiche le résultat et les erreurs au format JSON.                                                                                        |
-| `--url <url>`      | `DELINO_GATEWAY_URL` ou `http://127.0.0.1:8080` | Adresse de la passerelle. Pour les commandes `cloud`, la valeur par défaut est `https://gateway.api.delino.io`.                           |
-| `--workspace <id>` | `DELINO_GATEWAY_WORKSPACE`                      | Espace de travail de l’action. Pour `cloud rpc`, seule l’option fonctionne.                                                               |
+| Option             | Valeur par défaut                                                                       | Signification                                                                                                                             |
+| ------------------ | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `--input <file>`   | `{}`                                                                                    | Fichier contenant un seul objet JSON de 32 Mio maximum. `-` lit l’entrée standard. Uniquement pour `rpc`, `cloud rpc` et `cloud publish`. |
+| `--save`           | Désactivée                                                                              | Enregistre la connexion. Uniquement pour `login` et `cloud login`.                                                                        |
+| `--token`          | Désactivée                                                                              | Lit le jeton d’un compte de service depuis l’entrée standard. Uniquement pour `login` et `cloud login`, avec `--save`.                    |
+| `--cloud`          | Désactivée                                                                              | Utilise Gateway Cloud et sa connexion. Uniquement pour `setup`, `account`, `mcp` et `mcp install`.                                        |
+| `--dry-run`        | Désactivée                                                                              | Affiche les modifications sans rien écrire. Uniquement pour `init`, `setup`, `mcp install` et `skill install`.                            |
+| `--undo`           | Désactivée                                                                              | Rétablit l’état précédent. Uniquement pour `setup`, `mcp install` et `skill install`.                                                     |
+| `--json`           | Désactivée                                                                              | Affiche le résultat et les erreurs au format JSON.                                                                                        |
+| `--url <url>`      | `DELINO_GATEWAY_URL`, le serveur de la connexion enregistrée ou `http://127.0.0.1:8080` | Adresse de la passerelle. Pour les commandes `cloud` et avec `--cloud`, la valeur par défaut est `https://gateway.api.delino.io`.         |
+| `--workspace <id>` | `DELINO_GATEWAY_WORKSPACE` ou l’espace de travail de la connexion enregistrée           | Espace de travail de l’action. Les commandes `cloud` n’utilisent pas la variable.                                                         |
 
 L’adresse doit utiliser HTTPS. HTTP fonctionne uniquement avec une adresse IP de bouclage, telle que `127.0.0.1`. Le nom `localhost` est refusé.
 
@@ -49,6 +66,8 @@ L’adresse doit utiliser HTTPS. HTTP fonctionne uniquement avec une adresse IP 
 | `DELINO_GATEWAY_TOKEN`          | Jeton d’une session personnelle ou d’un compte de service pour `rpc`.                                                |
 | `DELINO_GATEWAY_WORKSPACE`      | Identifiant de l’espace de travail pour `rpc`.                                                                       |
 | `DELINO_GATEWAY_PASSWORD`       | Mot de passe pour `bootstrap` et `login`. Si la variable n’est pas définie, transmettez le mot de passe par un tube. |
+| `DELINO_GATEWAY_KEY`            | Clé virtuelle pour `setup`.                                                                                          |
+| `DELINO_GATEWAY_PROVIDER_KEY`   | Clé de fournisseur pour `account connect` et `account reconnect`.                                                    |
 | `DELINO_GATEWAY_CLOUD_TOKEN`    | Jeton d’accès pour les commandes `cloud`.                                                                            |
 | `DELINO_GATEWAY_LOGTO_ENDPOINT` | Point de terminaison de connexion pour `cloud login`.                                                                |
 | `DELINO_GATEWAY_LOGTO_APP_ID`   | Identifiant de l’application pour `cloud login`.                                                                     |
@@ -100,6 +119,7 @@ La session expire au bout de 12 heures. `login` sélectionne votre premier espac
 
 - Les résultats sont écrits sur la sortie standard et les erreurs sur la sortie d’erreur standard.
 - Sans `--json`, la sortie commence par le `Request ID` de l’opération et affiche un champ par ligne. Une liste vide affiche `No results.`
+- Si une entrée est incorrecte, l’erreur contient un `message`, le `field` et souvent un `hint`. Le champ est un chemin dans l’entrée, tel que `/Routes/0/Provider`.
 - Le code de sortie est 0 en cas de réussite et 1 pour toute erreur.
 - Chaque appel est limité à deux minutes. La commande ne répète jamais un appel.
 
@@ -111,23 +131,39 @@ Envoyez les champs dans un seul objet JSON. Les noms des champs commencent par u
 
 La colonne **Autorisation** indique l’[autorisation](/fr/guide/gateway/access#roles) requise dans l’espace de travail.
 
+La passerelle décrit elle-même ses actions. La première commande répertorie toutes les actions avec leur autorisation, et la seconde affiche le schéma d’entrée et un exemple d’une action :
+
+```bash
+delino-gateway actions
+delino-gateway actions alias.set
+```
+
+Avec `--json`, la description indique aussi les champs qui contiennent un secret, et si une action est disponible et destructrice.
+
 ### Fournisseurs et modèles
 
-| Action              | Autorisation  | Entrée                                                                                                                                       |
-| ------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `catalog.search`    | `view`        | `Query`                                                                                                                                      |
-| `provider.list`     | `view`        | Aucune                                                                                                                                       |
-| `provider.set`      | `manage_keys` | [Champs du fournisseur](/fr/guide/gateway/providers#fields), `CreateOnly`                                                                    |
-| `provider.delete`   | `manage_keys` | `Name`                                                                                                                                       |
-| `credential.list`   | `view`        | Aucune                                                                                                                                       |
-| `credential.set`    | `manage_keys` | `Name`, `Provider`, `Secret` ou `Ref`, et [restrictions](/fr/guide/gateway/providers#restrict)                                               |
-| `credential.revoke` | `manage_keys` | `Name`                                                                                                                                       |
-| `model.sync`        | `manage_keys` | `Provider`, `Key`                                                                                                                            |
-| `model.list`        | `view`        | `Provider`                                                                                                                                   |
-| `model.status`      | `view`        | `Provider`                                                                                                                                   |
-| `model.set`         | `manage`      | `Provider`, `ID`, `InputUSD`, `OutputUSD`, `CachedUSD`, `CacheWriteUSD`, `Tiers`, `Context`, `Features`, `RetiresAt`, `Replacement`, `Clear` |
-| `model.compare`     | `view`        | `Models` : liste de 2 à 32 objets contenant `Provider` et `ID`                                                                               |
-| `model.retirements` | `view`        | `Days` de 0 à 3650, `Provider`                                                                                                               |
+| Action              | Autorisation  | Entrée                                                                                                                                                                                                        |
+| ------------------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `catalog.search`    | `view`        | `Query`                                                                                                                                                                                                       |
+| `provider.list`     | `view`        | Aucune                                                                                                                                                                                                        |
+| `provider.set`      | `manage_keys` | [Champs du fournisseur](/fr/guide/gateway/providers#fields), `CreateOnly`                                                                                                                                     |
+| `provider.delete`   | `manage_keys` | `Name`                                                                                                                                                                                                        |
+| `credential.list`   | `view`        | Aucune                                                                                                                                                                                                        |
+| `credential.set`    | `manage_keys` | `Name`, `Provider`, `Secret` ou `Ref`, et [restrictions](/fr/guide/gateway/providers#restrict). Pour [votre propre compte](/fr/guide/gateway/account-pools#plan), également `OwnAccount`, `Plan`, `ExpiresAt` |
+| `credential.revoke` | `manage_keys` | `Name`                                                                                                                                                                                                        |
+| `account.connect`   | `manage_keys` | `Service`, `Name`, `Pool`, `Secret` ou `Ref`, `OwnAccount`, `Tier`, `Plan`, `ExpiresAt`                                                                                                                       |
+| `account.usage`     | `view`        | Aucune                                                                                                                                                                                                        |
+| `pool.list`         | `view`        | Aucune                                                                                                                                                                                                        |
+| `pool.set`          | `manage_keys` | `Name`, `Strategy`, `Members`, `Models`                                                                                                                                                                       |
+| `pool.delete`       | `manage_keys` | `Name`                                                                                                                                                                                                        |
+| `model.sync`        | `manage_keys` | `Provider`, `Key`                                                                                                                                                                                             |
+| `model.list`        | `view`        | `Provider`                                                                                                                                                                                                    |
+| `model.status`      | `view`        | `Provider`                                                                                                                                                                                                    |
+| `model.set`         | `manage`      | `Provider`, `ID`, `InputUSD`, `OutputUSD`, `CachedUSD`, `CacheWriteUSD`, `Tiers`, `Context`, `Features`, `RetiresAt`, `Deprecated`, `Replacement`, `Clear`                                                    |
+| `model.review`      | `view`        | `Provider`, `All`. Répertorie les [changements de tarif](/fr/guide/gateway/providers#price-review) en attente                                                                                                 |
+| `model.resolve`     | `manage`      | `Provider`, `ID`, `Proposal`, `Decision` : `accept` ou `keep`                                                                                                                                                 |
+| `model.compare`     | `view`        | `Models` : liste de 2 à 32 objets contenant `Provider` et `ID`                                                                                                                                                |
+| `model.retirements` | `view`        | `Days` de 0 à 3650, `Provider`                                                                                                                                                                                |
 
 ### Alias, politiques et configuration
 
@@ -196,6 +232,7 @@ Ces actions ne nécessitent pas d’espace de travail. La passerelle vérifie vo
 | `oidc.login`                    | Toute personne disposant d’un compte associé              | `Token`                                             |
 | `oidc.link`                     | Votre compte                                              | `Token`                                             |
 | `identity.list`, `session.list` | Votre compte                                              | Aucune                                              |
+| `action.describe`               | Toute personne connectée                                  | `Action`                                            |
 | `session.revoke`                | Votre compte                                              | `ID`                                                |
 | `organization.create`           | Propriétaire de l’installation                            | `Name`                                              |
 | `team.create`                   | `manage` sur l’organisation                               | `Name`, `Organization`                              |
@@ -210,7 +247,7 @@ Ces actions ne nécessitent pas d’espace de travail. La passerelle vérifie vo
 | `hybrid.status`                 | Propriétaire de l’installation                            | Aucune                                              |
 | `hybrid.replay`                 | Propriétaire de l’installation                            | `ID`                                                |
 
-Un compte de service peut utiliser `identity.list`, mais pas les autres actions de ce tableau.
+Un compte de service peut utiliser `identity.list` et `action.describe`, mais pas les autres actions de ce tableau.
 
 ## Appeler directement l’API de gestion {#api}
 
@@ -227,6 +264,7 @@ curl https://gateway.example.org/delino.gateway.v1.ManagementService/Execute \
 - `inputJson` est l’objet d’entrée sous forme de chaîne JSON. Un message peut atteindre 16 Mio.
 - Une réponse en cas de réussite contient `requestId` et `resultJson`. Décodez `resultJson` au format JSON.
 - En cas d’erreur, `code` contient un code [Connect](https://connectrpc.com/docs/protocol/#error-codes) et `message` contient le code de la passerelle. L’en-tête `X-Request-ID` contient l’identifiant de la requête.
+- Si une entrée est incorrecte, les détails de l’erreur contiennent un texte, le `field` et souvent un `hint`.
 
 | `code`                | `message`                 | Signification                                                                     |
 | --------------------- | ------------------------- | --------------------------------------------------------------------------------- |

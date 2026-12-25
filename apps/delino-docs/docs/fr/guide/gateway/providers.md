@@ -22,7 +22,9 @@ Pour modifier les fournisseurs et leurs clés, vous devez disposer de l’autori
 
 4. Sélectionnez **Ajouter un fournisseur**.
 
-Un préréglage n’est qu’un ensemble de valeurs suggérées. Il ne garantit pas que votre compte peut utiliser l’API et ne contient aucun tarif.
+Un préréglage n’est qu’un ensemble de valeurs suggérées. Il ne garantit pas que votre compte peut utiliser l’API. Le [catalogue de modèles](#models) fournit les tarifs.
+
+Un préréglage de type `subscription` correspond à un forfait à prix fixe. Pour un tel forfait, lisez d’abord les règles du fournisseur, puis suivez [Pools de vos propres comptes](/fr/guide/gateway/account-pools). Ces préréglages nécessitent une version ultérieure à la version 0.3.0.
 
 La console ne permet d’ajouter que des fournisseurs dont le nom est nouveau. Si le nom existe déjà, elle affiche `That provider already exists. Choose a new name.` Pour modifier un fournisseur, utilisez la CLI.
 
@@ -33,8 +35,10 @@ La console ne permet d’ajouter que des fournisseurs dont le nom est nouveau. S
    ```bash
    printf '%s\n' '{"Query":"openai"}' |
      delino-gateway rpc catalog.search --input - --json |
-     jq '.[] | select(.BaseURL) | {ID, BaseURL, RequiresKey, Operations}'
+     jq '.[] | select(.BaseURL) | {ID, Kind, BaseURL, RequiresKey, Operations, Auth, SessionHeader, ForwardUserAgent, KeyURL}'
    ```
+
+   Si `Auth`, `SessionHeader` ou `ForwardUserAgent` contient une valeur, copiez-la également. `KeyURL` est la page où vous créez une clé.
 
 2. Enregistrez le fournisseur :
 
@@ -52,22 +56,25 @@ La console ne permet d’ajouter que des fournisseurs dont le nom est nouveau. S
 
 ### Champs du fournisseur {#fields}
 
-| Champ         | Valeur par défaut              | Signification                                                                                                                        |
-| ------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
-| `Name`        | Obligatoire                    | Nom de 512 octets maximum, sans `/`.                                                                                                 |
-| `BaseURL`     | Obligatoire                    | Origine HTTPS, avec un préfixe de chemin facultatif. Elle ne peut contenir ni nom d’utilisateur, ni chaîne de requête, ni fragment.  |
-| `RequiresKey` | `false`                        | Refuser toute route sans clé de fournisseur.                                                                                         |
-| `Operations`  | Complétions de chat uniquement | [Chemins d’opérations](/fr/guide/gateway/inference-api#operations) autorisés. Sans ce champ, seul `/v1/chat/completions` fonctionne. |
-| `Local`       | `false`                        | Les requêtes restent sur vos propres systèmes. N’activez cette option qu’après avoir vérifié où le fournisseur traite les requêtes.  |
-| `Limits`      | Aucune                         | [Limites](/fr/guide/gateway/policies#limits) applicables à toutes les requêtes de l’espace de travail adressées à ce fournisseur.    |
-| `Mock`        | `false`                        | Créer un [fournisseur simulé](#mock). Il n’a ni `BaseURL` ni clé.                                                                    |
-| `Steps`       | Aucune                         | Réponses prédéfinies d’un fournisseur simulé.                                                                                        |
+| Champ              | Valeur par défaut              | Signification                                                                                                                        |
+| ------------------ | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `Name`             | Obligatoire                    | Nom de 512 octets maximum, sans `/`.                                                                                                 |
+| `BaseURL`          | Obligatoire                    | Origine HTTPS, avec un préfixe de chemin facultatif. Elle ne peut contenir ni nom d’utilisateur, ni chaîne de requête, ni fragment.  |
+| `RequiresKey`      | `false`                        | Refuser toute route sans clé de fournisseur.                                                                                         |
+| `Operations`       | Complétions de chat uniquement | [Chemins d’opérations](/fr/guide/gateway/inference-api#operations) autorisés. Sans ce champ, seul `/v1/chat/completions` fonctionne. |
+| `Local`            | `false`                        | Les requêtes restent sur vos propres systèmes. N’activez cette option qu’après avoir vérifié où le fournisseur traite les requêtes.  |
+| `Limits`           | Aucune                         | [Limites](/fr/guide/gateway/policies#limits) applicables à toutes les requêtes de l’espace de travail adressées à ce fournisseur.    |
+| `Auth`             | En-tête de l’API native        | `bearer` envoie la clé comme jeton Bearer pour toutes les opérations.                                                                |
+| `SessionHeader`    | Aucun                          | `x-opencode-session` envoie un pseudonyme de la [session](/fr/guide/gateway/routing#sessions). OpenCode Go en a besoin.              |
+| `ForwardUserAgent` | `false`                        | Envoie au fournisseur le `User-Agent` du client.                                                                                     |
+| `Mock`             | `false`                        | Créer un [fournisseur simulé](#mock). Il n’a ni `BaseURL` ni clé.                                                                    |
+| `Steps`            | Aucune                         | Réponses prédéfinies d’un fournisseur simulé.                                                                                        |
 
 Le HTTP non chiffré ne fonctionne que pour `localhost` et les adresses IP de bouclage, par exemple pour Ollama, LM Studio ou vLLM sur l’hôte de la passerelle. Dans un conteneur, une adresse de bouclage désigne le conteneur lui-même.
 
 Écrivez les opérations Gemini en utilisant le texte littéral `{model}`, par exemple `/v1beta/models/{model}:generateContent`.
 
-La passerelle envoie la clé de fournisseur dans l’en-tête de l’API native : `X-Api-Key` pour `/v1/messages`, `X-Goog-Api-Key` pour les chemins Gemini et `Authorization: Bearer` pour tous les autres chemins. Elle ne prend pas en charge les autres mécanismes d’authentification, tels que les requêtes signées.
+La passerelle envoie la clé de fournisseur dans l’en-tête de l’API native : `X-Api-Key` pour `/v1/messages`, `X-Goog-Api-Key` pour les chemins Gemini et `Authorization: Bearer` pour tous les autres chemins. Avec `"Auth": "bearer"`, elle utilise `Authorization: Bearer` pour tous les chemins. Elle ne prend pas en charge les autres mécanismes d’authentification, tels que les requêtes signées.
 
 ## Ajouter une clé de fournisseur {#keys}
 
@@ -87,14 +94,16 @@ La passerelle chiffre le secret avec la clé d’installation. Aucune commande n
 
 ### Restreindre l’utilisation d’une clé de fournisseur {#restrict}
 
-| Champ        | Signification                                                                                                                                                                             |
-| ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Account`    | Nom du compte en amont. Les clés ayant la même valeur `Account` comptent comme un seul compte dans les statistiques d’utilisation. Vous ne pouvez pas modifier cette valeur par la suite. |
-| `QuotaGroup` | Nom désignant les clés qui partagent un même quota en amont.                                                                                                                              |
-| `Users`      | Identifiants des utilisateurs et des comptes de service dont les clés virtuelles peuvent utiliser cette clé.                                                                              |
-| `Keys`       | Identifiants des clés virtuelles qui peuvent utiliser cette clé.                                                                                                                          |
-| `Models`     | Modèles en amont que cette clé peut appeler.                                                                                                                                              |
-| `Limits`     | [Limites](/fr/guide/gateway/policies#limits) applicables à cette clé.                                                                                                                     |
+| Champ        | Signification                                                                                                                                                                                    |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Account`    | Nom du compte en amont. Les clés ayant la même valeur `Account` comptent comme un seul compte dans les statistiques d’utilisation. Vous ne pouvez pas modifier cette valeur par la suite.        |
+| `QuotaGroup` | Nom désignant les clés qui partagent un même quota en amont.                                                                                                                                     |
+| `Users`      | Identifiants des utilisateurs et des comptes de service dont les clés virtuelles peuvent utiliser cette clé.                                                                                     |
+| `Keys`       | Identifiants des clés virtuelles qui peuvent utiliser cette clé.                                                                                                                                 |
+| `Models`     | Modèles en amont que cette clé peut appeler.                                                                                                                                                     |
+| `Limits`     | [Limites](/fr/guide/gateway/policies#limits) applicables à cette clé.                                                                                                                            |
+| `OwnAccount` | `true` déclare que le compte est le vôtre. Seules vos propres clés virtuelles peuvent alors utiliser cette clé. Consultez [Pools de vos propres comptes](/fr/guide/gateway/account-pools#rules). |
+| `Endpoints`  | Autres fournisseurs du même hôte qui acceptent cette clé, par exemple pour un autre format d’API. Ils partagent un même quota.                                                                   |
 
 Si vous omettez une liste, elle n’ajoute aucune restriction. Une liste vide n’autorise rien.
 
@@ -126,11 +135,19 @@ printf '%s\n' '{"Name":"service"}' |
 
 **Avertissement :** Cette commande supprime également toutes les routes qui utilisent la clé. Tout alias qui ne possède aucune autre route est supprimé. Si vous enregistrez ultérieurement une clé sous le même nom, vous devrez de nouveau associer les routes.
 
-## Synchroniser le catalogue de modèles {#models}
+## Catalogue de modèles et tarifs {#models}
 
 Le catalogue d’un espace de travail contient la taille du contexte, les tarifs, les fonctionnalités et la date de retrait des modèles. La passerelle utilise ces valeurs pour les routes qui ne les précisent pas.
 
-Pour lire la liste des modèles d’un fournisseur, ouvrez **Modèles** et sélectionnez **Synchroniser les modèles**, ou utilisez la CLI :
+Pour chaque valeur, la passerelle utilise la première de ces sources qui la contient :
+
+1. **Votre valeur :** Celle que vous définissez dans la console ou avec `model.set`.
+2. **Le fournisseur :** La passerelle lit la liste des modèles du fournisseur une fois par jour, ainsi que peu après l’enregistrement d’une nouvelle clé de fournisseur. Les `Operations` du fournisseur doivent contenir `/v1/models`.
+3. **models.dev :** Le catalogue public de [models.dev](https://models.dev) contient des tarifs, des tailles de contexte et des fonctionnalités. La passerelle l’utilise pour un fournisseur dont l’URL de base est celle d’un préréglage.
+
+La passerelle télécharge le catalogue de models.dev au maximum une fois par jour. La requête ne contient aucune donnée sur votre installation. Sans accès à Internet, la passerelle utilise la copie incluse dans sa version. Le [paramètre `MODELS_DEV_URL`](/fr/guide/gateway/settings) vous permet de choisir un miroir ou d’arrêter le téléchargement. Les mises à jour quotidiennes nécessitent une version ultérieure à la version 0.3.0.
+
+Pour lire immédiatement la liste des modèles d’un fournisseur, ouvrez **Modèles** et sélectionnez **Synchroniser les modèles**, ou utilisez la CLI :
 
 ```bash
 printf '%s\n' '{"Provider":"openai","Key":"service"}' |
@@ -139,8 +156,9 @@ delino-gateway rpc model.list
 ```
 
 - La synchronisation lit `<BaseURL>/v1/models` avec un jeton Bearer et attend une liste au format OpenAI. Elle ne fonctionne pas avec les listes de modèles natives d’Anthropic et de Gemini.
-- La plupart des fournisseurs ne renvoient que les identifiants des modèles. OpenRouter renvoie également les tarifs, les tailles de contexte et les fonctionnalités. Pour les autres fournisseurs, ajoutez ces valeurs au modèle ou à la route.
-- Si une synchronisation échoue, la passerelle marque tous les modèles de ce fournisseur comme obsolètes et refuse les routes vers ces modèles avec le motif `stale_model`. Corrigez le problème et relancez la synchronisation. Les modèles absents du catalogue ne sont pas concernés.
+- La plupart des fournisseurs ne renvoient que les identifiants des modèles. OpenRouter renvoie également les tarifs, les tailles de contexte et les fonctionnalités. Pour un fournisseur présent dans models.dev, la passerelle ajoute ces valeurs. Pour les autres fournisseurs, ajoutez-les au modèle ou à la route.
+- Si une synchronisation que vous avez lancée échoue, la passerelle marque tous les modèles de ce fournisseur comme obsolètes et refuse les routes vers ces modèles avec le motif `stale_model`. Corrigez le problème et relancez la synchronisation. Les modèles absents du catalogue ne sont pas concernés. Si la synchronisation quotidienne échoue, la dernière liste reste utilisée.
+- La synchronisation quotidienne n’utilise jamais une clé de fournisseur partagée soumise à une restriction `Users` ou `Keys`. Si un fournisseur ne possède que de telles clés, lancez vous-même la synchronisation.
 
 Pour ajouter ou corriger des valeurs, sélectionnez **+ Mettre à jour un modèle** ou utilisez la CLI. Les tarifs sont exprimés en USD par jeton, sous forme de chaînes de caractères représentant des nombres décimaux. Par exemple, 2,50 USD par million de jetons correspond à `0.0000025`.
 
@@ -155,14 +173,44 @@ printf '%s\n' '{
 }' | delino-gateway rpc model.set --input -
 ```
 
-Vous pouvez également définir `CachedUSD`, `CacheWriteUSD` et [`Tiers`](/fr/guide/gateway/routing#price-tiers). Une valeur que vous définissez est conservée même si une synchronisation ultérieure indique une autre valeur. Pour rétablir la valeur du fournisseur, indiquez le nom du champ dans `Clear` :
+Vous pouvez également définir `CachedUSD`, `CacheWriteUSD` et [`Tiers`](/fr/guide/gateway/routing#price-tiers). Si vous définissez `InputUSD`, définissez aussi les tarifs du cache, car ceux des autres sources ne s’appliquent alors plus. Une valeur que vous définissez est conservée même si une synchronisation ultérieure indique une autre valeur. Pour revenir à la valeur de la source suivante, indiquez le nom du champ dans `Clear` :
 
 ```bash
 printf '%s\n' '{"Provider":"openai","ID":"<upstream-model>","Clear":["InputUSD"]}' |
   delino-gateway rpc model.set --input -
 ```
 
-`model.list` affiche la source de chaque valeur dans `Fields` et les valeurs du fournisseur que vos valeurs remplacent dans `Hidden`. Ce comportement nécessite une version ultérieure à la version 0.2.1.
+`model.list` affiche la source de chaque valeur dans `Fields` et les valeurs qui ne sont pas utilisées dans `Hidden`. Ce comportement nécessite une version ultérieure à la version 0.3.0.
+
+### Examiner les changements de tarif importants {#price-review}
+
+Une synchronisation applique immédiatement le premier tarif d’un modèle et les petits changements de tarif. Un changement attend votre décision s’il ramène un tarif à zéro, s’il le multiplie par plus de 4 ou s’il le divise par plus de 4. En attendant, le tarif actuel reste en vigueur.
+
+Dans la console, ouvrez **Modèles**. Si un changement est en attente, le tableau **Price changes to review** affiche le tarif actuel et le nouveau tarif par million de jetons. Comparez le nouveau tarif à la page de tarifs du fournisseur, puis sélectionnez **Accept** ou **Keep current**.
+
+Avec la CLI :
+
+```bash
+delino-gateway rpc model.review --json |
+  jq '.[] | {Provider, Model, Current, Proposed, Source, Proposal}'
+printf '%s\n' '{
+  "Provider": "openai",
+  "ID": "<upstream-model>",
+  "Proposal": "<proposal>",
+  "Decision": "accept"
+}' | delino-gateway rpc model.resolve --input -
+```
+
+- Avec la décision `keep`, la passerelle ne vous interroge de nouveau que si le nouveau tarif change.
+- Si le nouveau tarif a changé après votre lecture, la commande échoue avec le code `already_exists`. Relisez la liste.
+- Un tarif que vous définissez vous-même s’applique immédiatement et met fin à l’examen.
+
+### Tarifs nuls {#zero-prices}
+
+La passerelle ne marque jamais une route comme gratuite au motif que son tarif dans le catalogue est nul.
+
+- Pour un préréglage de type `subscription`, un tarif nul de models.dev est un tarif connu. Les requêtes fonctionnent et comptent dans les limites de jetons et de requêtes, mais pas dans un budget.
+- Pour un préréglage de type `metered`, un premier tarif nul de models.dev peut aussi signifier que le tarif est absent. Le tarif reste alors inconnu et la passerelle refuse la route. Si le modèle est gratuit, définissez `Free` sur la route.
 
 ### Retrait des modèles {#retirement}
 
@@ -209,3 +257,4 @@ Un fournisseur qui possède une route ou une clé de fournisseur ne peut pas êt
 ## Étapes suivantes
 
 - [Alias et routage](/fr/guide/gateway/routing) explique comment rendre le fournisseur accessible aux applications.
+- [Pools de vos propres comptes](/fr/guide/gateway/account-pools) explique comment connecter plusieurs abonnements avec une seule commande.

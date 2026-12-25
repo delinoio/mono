@@ -22,7 +22,9 @@
 
 4. 选择**添加提供商**。
 
-预设只是一组建议值。它不能证明你的账户可以使用该 API，也不包含价格信息。
+预设只是一组建议值。它不能证明你的账户可以使用该 API。价格由[模型目录](#models)提供。
+
+类型为 `subscription` 的预设适用于固定费用的套餐。对于这类套餐，请先阅读提供商的规则，然后按照[自有账号池](/zh-Hans/guide/gateway/account-pools)中的说明操作。这些预设需要使用高于 0.3.0 的版本。
 
 控制台只能添加名称尚未使用的提供商。如果名称已存在，控制台会显示 `That provider already exists. Choose a new name.`。要更改提供商，请使用 CLI。
 
@@ -33,8 +35,10 @@
    ```bash
    printf '%s\n' '{"Query":"openai"}' |
      delino-gateway rpc catalog.search --input - --json |
-     jq '.[] | select(.BaseURL) | {ID, BaseURL, RequiresKey, Operations}'
+     jq '.[] | select(.BaseURL) | {ID, Kind, BaseURL, RequiresKey, Operations, Auth, SessionHeader, ForwardUserAgent, KeyURL}'
    ```
+
+   如果 `Auth`、`SessionHeader` 或 `ForwardUserAgent` 有值，请一并复制。`KeyURL` 是创建密钥的页面。
 
 2. 注册提供商：
 
@@ -52,22 +56,25 @@
 
 ### 提供商字段 {#fields}
 
-| 字段          | 默认值       | 含义                                                                                                                    |
-| ------------- | ------------ | ----------------------------------------------------------------------------------------------------------------------- |
-| `Name`        | 必填         | 名称最长为 512 字节，不能包含 `/`。                                                                                     |
-| `BaseURL`     | 必填         | HTTPS 源地址，可带路径前缀。不能包含用户名、查询字符串或片段。                                                          |
-| `RequiresKey` | `false`      | 拒绝没有提供商密钥的路由。                                                                                              |
-| `Operations`  | 仅限聊天补全 | 允许的[操作路径](/zh-Hans/guide/gateway/inference-api#operations)。如果省略此字段，则只有 `/v1/chat/completions` 可用。 |
-| `Local`       | `false`      | 请求始终在你自己的系统内处理。请先确认提供商在哪里处理请求，再设置此字段。                                              |
-| `Limits`      | 无           | 工作区向此提供商发送的所有请求的[限额](/zh-Hans/guide/gateway/policies#limits)。                                        |
-| `Mock`        | `false`      | 创建[模拟提供商](#mock)。它没有 `BaseURL`，也没有密钥。                                                                 |
-| `Steps`       | 无           | 模拟提供商按脚本返回的响应。                                                                                            |
+| 字段               | 默认值            | 含义                                                                                                                      |
+| ------------------ | ----------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `Name`             | 必填              | 名称最长为 512 字节，不能包含 `/`。                                                                                       |
+| `BaseURL`          | 必填              | HTTPS 源地址，可带路径前缀。不能包含用户名、查询字符串或片段。                                                            |
+| `RequiresKey`      | `false`           | 拒绝没有提供商密钥的路由。                                                                                                |
+| `Operations`       | 仅限聊天补全      | 允许的[操作路径](/zh-Hans/guide/gateway/inference-api#operations)。如果省略此字段，则只有 `/v1/chat/completions` 可用。   |
+| `Local`            | `false`           | 请求始终在你自己的系统内处理。请先确认提供商在哪里处理请求，再设置此字段。                                                |
+| `Limits`           | 无                | 工作区向此提供商发送的所有请求的[限额](/zh-Hans/guide/gateway/policies#limits)。                                          |
+| `Auth`             | 原生 API 的请求头 | 设为 `bearer` 时，对所有操作都以 Bearer 令牌的形式发送密钥。                                                              |
+| `SessionHeader`    | 无                | 设为 `x-opencode-session` 时，会发送[会话](/zh-Hans/guide/gateway/routing#sessions)的化名标识符。OpenCode Go 需要此设置。 |
+| `ForwardUserAgent` | `false`           | 将客户端的 `User-Agent` 发送给提供商。                                                                                    |
+| `Mock`             | `false`           | 创建[模拟提供商](#mock)。它没有 `BaseURL`，也没有密钥。                                                                   |
+| `Steps`            | 无                | 模拟提供商按脚本返回的响应。                                                                                              |
 
 仅 `localhost` 和回环 IP 地址支持明文 HTTP，例如在网关主机上运行的 Ollama、LM Studio 或 vLLM。在容器中，回环地址指向容器本身。
 
 编写 Gemini 操作路径时，请使用字面文本 `{model}`，例如 `/v1beta/models/{model}:generateContent`。
 
-网关通过原生 API 的请求头发送提供商密钥：`/v1/messages` 使用 `X-Api-Key`，Gemini 路径使用 `X-Goog-Api-Key`，所有其他路径使用 `Authorization: Bearer`。网关不支持签名请求等其他身份验证方案。
+网关通过原生 API 的请求头发送提供商密钥：`/v1/messages` 使用 `X-Api-Key`，Gemini 路径使用 `X-Goog-Api-Key`，所有其他路径使用 `Authorization: Bearer`。设置 `"Auth": "bearer"` 后，所有路径都使用 `Authorization: Bearer`。网关不支持签名请求等其他身份验证方案。
 
 ## 添加提供商密钥 {#keys}
 
@@ -87,14 +94,16 @@ unset secret
 
 ### 限制提供商密钥的使用 {#restrict}
 
-| 字段         | 含义                                                                                       |
-| ------------ | ------------------------------------------------------------------------------------------ |
-| `Account`    | 上游账户的名称。在用量统计中，`Account` 相同的密钥视为属于同一个账户。此名称之后无法更改。 |
-| `QuotaGroup` | 共享同一上游配额的一组密钥的名称。                                                         |
-| `Users`      | 用户和服务账户的 ID，这些用户和服务账户的虚拟密钥可以使用此密钥。                          |
-| `Keys`       | 可以使用此密钥的虚拟密钥 ID。                                                              |
-| `Models`     | 此密钥可以调用的上游模型。                                                                 |
-| `Limits`     | 此密钥的[限额](/zh-Hans/guide/gateway/policies#limits)。                                   |
+| 字段         | 含义                                                                                                                                    |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `Account`    | 上游账户的名称。在用量统计中，`Account` 相同的密钥视为属于同一个账户。此名称之后无法更改。                                              |
+| `QuotaGroup` | 共享同一上游配额的一组密钥的名称。                                                                                                      |
+| `Users`      | 用户和服务账户的 ID，这些用户和服务账户的虚拟密钥可以使用此密钥。                                                                       |
+| `Keys`       | 可以使用此密钥的虚拟密钥 ID。                                                                                                           |
+| `Models`     | 此密钥可以调用的上游模型。                                                                                                              |
+| `Limits`     | 此密钥的[限额](/zh-Hans/guide/gateway/policies#limits)。                                                                                |
+| `OwnAccount` | `true` 表示你声明该账号属于你。此后只有你自己的虚拟密钥可以使用此密钥。请参阅[自有账号池](/zh-Hans/guide/gateway/account-pools#rules)。 |
+| `Endpoints`  | 同一主机上接受此密钥的其他提供商，例如用于另一种 API 格式。它们共用同一配额。                                                           |
 
 省略某个列表表示不施加相应限制。空列表表示一律不允许。
 
@@ -126,11 +135,19 @@ printf '%s\n' '{"Name":"service"}' |
 
 **警告：** 此命令还会移除所有使用该密钥的路由。如果某个别名没有其他路由，该别名也会被删除。如果之后保存了同名密钥，则必须重新绑定路由。
 
-## 同步模型目录 {#models}
+## 模型目录和价格 {#models}
 
 工作区的模型目录保存模型的上下文大小、价格、功能和退役日期。如果路由未指定这些值，网关就会使用目录中的值。
 
-要读取提供商的模型列表，请打开**模型**并选择**同步模型**，或使用 CLI：
+对于每个值，网关会使用以下来源中第一个提供该值的来源：
+
+1. **你设置的值：** 你在控制台中或使用 `model.set` 设置的值。
+2. **提供商：** 网关每天读取一次提供商的模型列表，并在你保存新的提供商密钥后不久再次读取。提供商的 `Operations` 必须包含 `/v1/models`。
+3. **models.dev：** [models.dev](https://models.dev) 的公开目录包含价格、上下文大小和功能。如果提供商的基础 URL 与某个预设相同，网关就会使用该目录。
+
+网关每天最多下载一次 models.dev 的目录。该请求不包含有关你的安装实例的任何数据。如果无法访问互联网，网关会使用其发行版中附带的副本。你可以通过 [`MODELS_DEV_URL` 设置](/zh-Hans/guide/gateway/settings)选择镜像或停止下载。每日更新需要使用高于 0.3.0 的版本。
+
+要立即读取提供商的模型列表，请打开**模型**并选择**同步模型**，或使用 CLI：
 
 ```bash
 printf '%s\n' '{"Provider":"openai","Key":"service"}' |
@@ -139,8 +156,9 @@ delino-gateway rpc model.list
 ```
 
 - 同步时，网关使用 Bearer 令牌读取 `<BaseURL>/v1/models`，并要求返回 OpenAI 格式的列表。不支持 Anthropic 和 Gemini 的原生模型列表。
-- 大多数提供商只返回模型 ID。OpenRouter 还会返回价格、上下文大小和功能。对于其他提供商，请将这些值添加到模型或路由中。
-- 如果同步失败，网关会将该提供商的所有模型标记为已过期，并以 `stale_model` 为由拒绝指向这些模型的路由。请解决问题后重新同步。不在目录中的模型不受影响。
+- 大多数提供商只返回模型 ID。OpenRouter 还会返回价格、上下文大小和功能。对于 models.dev 中收录的提供商，网关会补充这些值。对于其他提供商，请将这些值添加到模型或路由中。
+- 如果你手动启动的同步失败，网关会将该提供商的所有模型标记为已过期，并以 `stale_model` 为由拒绝指向这些模型的路由。请解决问题后重新同步。不在目录中的模型不受影响。如果每日同步失败，则继续使用最近一次的列表。
+- 每日同步绝不会使用带有 `Users` 或 `Keys` 限制的共享提供商密钥。如果某个提供商只有这类密钥，请自行启动同步。
 
 要添加或更正各项值，请选择 **+ 更新模型**，或使用 CLI。价格以每个词元的美元费用表示，格式为十进制字符串。例如，每百万个词元 2.50 美元应写为 `0.0000025`。
 
@@ -155,14 +173,44 @@ printf '%s\n' '{
 }' | delino-gateway rpc model.set --input -
 ```
 
-你还可以设置 `CachedUSD`、`CacheWriteUSD` 和 [`Tiers`](/zh-Hans/guide/gateway/routing#price-tiers)。即使后续同步返回了不同的值，你设置的值也会保留。要恢复提供商的值，请在 `Clear` 中指定字段名称：
+你还可以设置 `CachedUSD`、`CacheWriteUSD` 和 [`Tiers`](/zh-Hans/guide/gateway/routing#price-tiers)。如果你设置了 `InputUSD`，其他来源的缓存价格将不再适用，因此请同时设置缓存价格。即使后续同步返回了不同的值，你设置的值也会保留。要恢复为下一个来源的值，请在 `Clear` 中指定字段名称：
 
 ```bash
 printf '%s\n' '{"Provider":"openai","ID":"<upstream-model>","Clear":["InputUSD"]}' |
   delino-gateway rpc model.set --input -
 ```
 
-`model.list` 在 `Fields` 中显示各项值的来源，在 `Hidden` 中显示被你设置的值覆盖的提供商原始值。此功能需要使用 0.2.1 之后的版本。
+`model.list` 在 `Fields` 中显示各项值的来源，在 `Hidden` 中显示当前未使用的值。此功能需要使用高于 0.3.0 的版本。
+
+### 审核大幅价格变更 {#price-review}
+
+同步时，模型的首个价格和小幅价格变更会立即生效。如果变更会使价格变为零、涨到原来的 4 倍以上或降到原来的四分之一以下，则会等待你的决定。在此之前，当前价格继续有效。
+
+在控制台中，打开**模型**。如果有变更等待处理，**Price changes to review** 表格会显示每一百万令牌的当前价格和新价格。请将新价格与提供商的价格页面进行比较，然后选择 **Accept** 或 **Keep current**。
+
+使用 CLI：
+
+```bash
+delino-gateway rpc model.review --json |
+  jq '.[] | {Provider, Model, Current, Proposed, Source, Proposal}'
+printf '%s\n' '{
+  "Provider": "openai",
+  "ID": "<upstream-model>",
+  "Proposal": "<proposal>",
+  "Decision": "accept"
+}' | delino-gateway rpc model.resolve --input -
+```
+
+- 选择 `keep` 后，只有当新价格再次变化时，网关才会重新询问。
+- 如果新价格在你读取后发生了变化，命令会失败并返回错误码 `already_exists`。请重新读取列表。
+- 你自己设置的价格会立即生效，并结束审核。
+
+### 价格为零 {#zero-prices}
+
+网关绝不会因为目录中的价格为零而将路由标记为免费。
+
+- 对于类型为 `subscription` 的预设，来自 models.dev 的零价格是已知价格。请求可以正常执行，会计入令牌和请求限额，但不计入预算。
+- 对于类型为 `metered` 的预设，来自 models.dev 的首个价格为零也可能意味着缺少价格。此时价格仍为未知，网关会拒绝该路由。如果模型是免费的，请在路由上设置 `Free`。
 
 ### 模型退役 {#retirement}
 
@@ -209,3 +257,4 @@ printf '%s\n' '{
 ## 后续步骤
 
 - 通过[别名和路由](/zh-Hans/guide/gateway/routing)让应用程序可以使用该提供商。
+- [自有账号池](/zh-Hans/guide/gateway/account-pools)介绍如何用一条命令连接多个订阅。

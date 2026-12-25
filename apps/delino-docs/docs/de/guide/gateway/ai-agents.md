@@ -1,0 +1,133 @@
+# Mit einem KI-Agenten betreiben
+
+Ein KI-Agent wie Claude Code, Codex oder OpenCode kann das Gateway für Sie betreiben. Er findet heraus, warum Anfragen fehlschlagen, zeigt Ihre Konten und Kosten, ändert Aliasse und hilft Ihnen beim Verbinden eines Kontos. Einen Anbieterschlüssel erhält er nie.
+
+Auf dieser Seite geht es um einen Agenten, der das Gateway verwaltet. Um die Modellanfragen eines Agenten über das Gateway zu senden, [verbinden Sie den Coding-Agenten](/de/guide/gateway/applications#coding-agents). Um eine einzelne Ausführung eines Agenten zu begrenzen, verwenden Sie [Agentenausführungen](/de/guide/gateway/agent-runs).
+
+Die Funktionen auf dieser Seite erfordern eine neuere Version als 0.3.0. Sie funktionieren mit Ihrer eigenen Installation und mit [Gateway Cloud](/de/guide/gateway/cloud).
+
+## MCP-Server verbinden {#mcp}
+
+`delino-gateway mcp` ist ein lokaler Server für das Model Context Protocol (MCP). Er verwendet Ihre [gespeicherte Anmeldung](/de/guide/gateway/cli#saved-login) und ruft dieselben Verwaltungsaktionen auf wie die CLI.
+
+1. Speichern Sie eine Anmeldung. Verwenden Sie für den Agenten nach Möglichkeit [ein eigenes Dienstkonto](#access).
+2. Sehen Sie sich die Änderung an und registrieren Sie dann den Server:
+
+   ```bash
+   delino-gateway mcp install claude-code --dry-run
+   delino-gateway mcp install claude-code
+   ```
+
+   Verwenden Sie `codex` oder `opencode` für die anderen Clients. Fügen Sie für Gateway Cloud `--cloud` hinzu.
+
+3. Starten Sie den Client neu. Fragen Sie dann zum Beispiel: „Warum schlagen meine Anfragen über das Gateway fehl?“
+
+| Client      | Geänderte Datei                     |
+| ----------- | ----------------------------------- |
+| Claude Code | `~/.claude.json`                    |
+| Codex       | `~/.codex/config.toml`              |
+| OpenCode 2  | `~/.config/opencode/opencode.jsonc` |
+
+- `mcp install` funktioniert unter Linux und macOS. Der Befehl ändert nur seinen eigenen Eintrag, behält eine Sicherung und schreibt kein Token in die Datei. Um den Eintrag zu entfernen, verwenden Sie `--undo`. Die Releases enthalten nur ausführbare Dateien für Linux. [Erstellen Sie den Befehl](/de/guide/gateway/installation#build) unter macOS daher aus dem Quellcode.
+- Registrieren Sie für einen anderen Client den Befehl `delino-gateway` mit dem Argument `mcp`. Der Server verwendet die Standardeingabe und die Standardausgabe.
+- `--url` und `--workspace` wählen ein anderes Gateway oder einen anderen Arbeitsbereich. Der Eintrag behält diese Optionen bei.
+
+## Festlegen, was der Agent tun darf {#levels}
+
+`--allow` legt die Stufe des Servers fest. Um sie zu ändern, führen Sie `mcp install` erneut aus.
+
+| Stufe             | Der Agent kann                                                                                                                                                                |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `read` (Standard) | Den Zustand ansehen: Probleme und ihre Ursachen, Konten, Pools, Aliasse, Modelle, Preisänderungen, Nutzung und Konfiguration.                                                 |
+| `configure`       | Zusätzlich Einstellungen ändern, die Sie zurücksetzen können: Pools, Aliasse, Preise, Warnregeln, Richtlinien und die Konfiguration. Die Anbieter kann er nicht ändern.       |
+| `manage`          | Zusätzlich Konten verbinden, neu verbinden und entfernen, einen Coding-Agenten mit einem neuen virtuellen Schlüssel einrichten und die übrigen Verwaltungsaktionen ausführen. |
+
+Beginnen Sie mit `read`. Wählen Sie eine höhere Stufe nur, wenn die Aufgabe sie erfordert.
+
+Die Stufe begrenzt nur den MCP-Server. Die [Berechtigungen](/de/guide/gateway/access#roles) der Anmeldung begrenzen jeden Aufruf. Ein Agent, der Befehle unter Ihrem Benutzer ausführen kann, kann Ihre gespeicherte Anmeldung auch direkt verwenden.
+
+## Dem Agenten eine eigene Anmeldung geben {#access}
+
+Eine persönliche Sitzung endet nach 12 Stunden und hat alle Ihre Berechtigungen. Erstellen Sie für einen Agenten ein [Dienstkonto](/de/guide/gateway/access#service-accounts) mit einem Ablaufdatum und nur den nötigen Berechtigungen:
+
+```bash
+expires="$(date -u -d '+90 days' +%Y-%m-%dT%H:%M:%SZ)"
+jq -n --arg scope "<workspace-id>" --arg expires "$expires" \
+  '{Name:"agent",Scope:$scope,Role:"admin",Permissions:["view"],ExpiresAt:$expires}' |
+  delino-gateway rpc service.create --input - --json > service.json
+```
+
+Verwenden Sie unter macOS `date -u -v+90d +%Y-%m-%dT%H:%M:%SZ` für die erste Zeile. Speichern Sie das Token danach auf dem Computer und unter dem Benutzerkonto des Agenten und löschen Sie die Datei:
+
+```bash
+jq -er '.Token' service.json |
+  delino-gateway login --token --save --url https://gateway.example.org
+```
+
+| Stufe       | Nötige Berechtigungen                  |
+| ----------- | -------------------------------------- |
+| `read`      | `view`                                 |
+| `configure` | `view`, `manage`, `manage_keys`        |
+| `manage`    | `view`, `use`, `manage`, `manage_keys` |
+
+- Das gespeicherte Token ersetzt Ihre eigene gespeicherte Anmeldung für dasselbe Gateway. Wenn Sie beide benötigen, führen Sie den Agenten unter einem separaten Benutzerkonto des Computers aus.
+- Ein Dienstkonto handelt für die Person, die es erstellt hat. Es kann Ihre [eigenen Konten](/de/guide/gateway/account-pools) nutzen und verbinden.
+- Um den Zugriff zu beenden, verwenden Sie `service.revoke`. Die virtuellen Schlüssel, die das Dienstkonto für sich selbst ausgestellt hat, werden gleichzeitig ungültig.
+- Folgen Sie für Gateway Cloud der Anleitung [Einem Programm eigenen Zugriff gewähren](/de/guide/gateway/cloud#service-tokens).
+
+## Genehmigungen {#approvals}
+
+Der Agent benötigt Ihre Genehmigung, bevor er Folgendes tut:
+
+- Etwas entfernen, zum Beispiel ein Konto.
+- Einen virtuellen Schlüssel ausstellen oder Zugriff gewähren.
+- Eine Richtlinie, die Warnregeln oder die gesamte Konfiguration ersetzen.
+- Eine Verwaltungsaktion ausführen, die zur Stufe `manage` gehört.
+
+Kann der Client einen Dialog anzeigen, zeigt er Ihnen die Änderung und fragt Sie. Andernfalls erhält der Agent eine Vorschau und einen Bestätigungswert. Der Wert gilt einmalig, 10 Minuten lang und nur für genau diese Änderung. Der Agent muss Ihnen zuerst die Vorschau zeigen.
+
+**Warnung:** Ohne Dialog kann das Gateway nicht prüfen, ob der Agent Sie gefragt hat. Nutzen Sie für Werkzeuge, die etwas ändern, die Berechtigungsabfragen Ihres Clients.
+
+Diese Aufgaben bleiben immer bei Ihnen:
+
+- Erklären, dass ein Konto Ihnen gehört und dass die Bedingungen des Anbieters die Nutzung über ein Gateway erlauben.
+- Sich anmelden, einen Tarif kaufen und Bedingungen akzeptieren.
+- Über höhere Limits und über kostenpflichtige Anfragen entscheiden.
+
+## Wie ein Schlüssel aus der Unterhaltung herausgehalten wird {#keys}
+
+Wenn ein Agent ein Konto verbindet, gelangt der Schlüssel von Ihrem Browser zum Gateway. Der Agent sieht ihn nie:
+
+1. Der Agent wählt den Dienst, den Namen und den Pool. Auf Ihrem Computer öffnet sich eine Seite mit einer zufälligen Adresse auf `127.0.0.1`.
+2. Sie erstellen beim Anbieter einen Schlüssel, fügen ihn auf der Seite ein und bestätigen die Erklärung zum Konto.
+3. Das Gateway speichert den Schlüssel verschlüsselt. Der Agent erhält nur das Ergebnis der Prüfung und die nächsten Schritte.
+
+Die Seite nimmt eine einzige Übermittlung an und schließt sich nach 10 Minuten. Sie ist nur auf dem Computer erreichbar, auf dem der MCP-Server läuft.
+
+- Bei OpenRouter kann der Agent eine Anmeldung starten. Sie genehmigen dann einen neuen Schlüssel und kopieren keinen.
+- Richtet der Agent einen Coding-Agenten ein, wird der virtuelle Schlüssel in einer privaten Datei gespeichert. Der Agent erhält nur dessen ID.
+- Der Server lehnt eine Eingabe mit einem Geheimnis ab und maskiert Geheimnisse in Ergebnissen.
+
+Senden Sie keinen Schlüssel in der Unterhaltung. Falls doch, löschen Sie den Schlüssel beim Anbieter und erstellen Sie einen neuen.
+
+## Agenten-Skill installieren {#skill}
+
+Der Skill vermittelt einem Agenten die üblichen Abläufe, die Regeln für Geheimnisse und die Aufgaben, für die Sie gebraucht werden. Er hilft auch einem Agenten, der nur die CLI verwendet. Der erste Befehl installiert ihn, der zweite gibt ihn aus:
+
+```bash
+delino-gateway skill install claude-code
+delino-gateway skill
+```
+
+Verwenden Sie `--undo`, um den Skill zu entfernen, und `--dry-run`, um die Datei vorher anzusehen. Der Befehl ersetzt keinen anderen Skill mit demselben Namen.
+
+## Anderes Programm verwenden {#api}
+
+- `delino-gateway actions --json` liefert jede Verwaltungsaktion mit ihrer Berechtigung, ihrem Eingabeschema und einem Beispiel. Ein anderes Programm kann [`action.describe`](/de/guide/gateway/cli#actions) aufrufen. `Destructive` kennzeichnet eine Aktion, die die Genehmigung einer Person erfordert.
+- `GET /llms.txt` auf dem Gateway ist ein kurzer öffentlicher Text für Agenten. Er enthält keine Daten über Ihre Installation.
+
+## Nächste Schritte
+
+- [Pools aus eigenen Konten](/de/guide/gateway/account-pools) beschreibt die Konten, die ein Agent verbinden kann.
+- [Benutzer und Zugriff](/de/guide/gateway/access) beschreibt Dienstkonten und das Audit-Protokoll.
+- [Befehlsreferenz](/de/guide/gateway/cli) führt alle Befehle auf.

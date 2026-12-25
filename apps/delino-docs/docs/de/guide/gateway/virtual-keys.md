@@ -38,6 +38,8 @@ Das Ergebnis enthält `KeyID`, `VersionID` und `Token`. Das Gateway speichert nu
 
 Ein Schlüssel funktioniert nur, solange sein Inhaber im Arbeitsbereich die Berechtigung `use` hat. Verlässt der Inhaber das Team, erhalten Anfragen mit diesem Schlüssel den Status 403. Verwenden Sie für Anwendungen ein [Dienstkonto](/de/guide/gateway/access#service-accounts) als Inhaber. Das Dienstkonto benötigt die Berechtigung `use`.
 
+Um Ihre [eigenen Konten](/de/guide/gateway/account-pools) zu nutzen, stellen Sie den Schlüssel selbst aus und rotieren Sie ihn selbst. Hat eine andere Person den Schlüssel für Sie ausgestellt, rotiert oder abgeleitet, kann er sie nicht nutzen.
+
 ## Schlüssel ändern
 
 Wählen Sie in der Zeile des Schlüssels **Bearbeiten**. Über die CLI senden Sie die `KeyID` und die zu ändernden Felder:

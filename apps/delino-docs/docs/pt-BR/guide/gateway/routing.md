@@ -41,7 +41,7 @@ printf '%s\n' '{
 }' | delino-gateway rpc alias.set --input -
 ```
 
-`alias.set` substitui o alias inteiro. O formulário do console mostra apenas parte das configurações e mantém as que não exibe.
+`alias.set` substitui o alias inteiro. O formulário do console mostra apenas parte das configurações e mantém as que não exibe. Ele não consegue salvar um alias com uma rota para um pool: use a CLI para esse alias.
 
 Nos caminhos do Gemini, o nome do alias faz parte da URL. Use apenas letras, dígitos, `.`, `_` e `-` nesse nome.
 
@@ -49,9 +49,10 @@ Nos caminhos do Gemini, o nome do alias faz parte da URL. Use apenas letras, dí
 
 | Campo                                          | Significado                                                                                                                                                                                       |
 | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Provider`                                     | Nome do provedor. Obrigatório.                                                                                                                                                                    |
+| `Provider`                                     | Nome do provedor. Obrigatório, exceto em uma rota com `Pool`.                                                                                                                                     |
 | `Model`                                        | ID do modelo no provedor. Obrigatório.                                                                                                                                                            |
 | `Key`                                          | Nome da chave do provedor. Obrigatório se o provedor exigir uma chave.                                                                                                                            |
+| `Pool`                                         | Nome de um [pool das suas próprias contas](/pt-BR/guide/gateway/account-pools#pool). Ele substitui `Provider` e `Key`.                                                                            |
 | `Context`                                      | Tamanho do contexto em tokens. Para um provedor real, defina o valor aqui ou no catálogo de modelos. Sem um valor, o gateway recusa a rota com `context_limit`. Uma rota simulada usa 8192.       |
 | `Features`                                     | Recursos compatíveis com o modelo: `streaming`, `tools`, `structured_outputs`, `images`, `reasoning`. Se uma solicitação precisar de um recurso que não esteja na lista, o gateway recusa a rota. |
 | `InputUSD`, `OutputUSD`                        | Preço em USD por token.                                                                                                                                                                           |
@@ -66,7 +67,7 @@ Nos caminhos do Gemini, o nome do alias faz parte da URL. Use apenas letras, dí
 | `Version`                                      | Nome da versão do modelo. O [cache de resultados](/pt-BR/guide/gateway/configuration#cache) exige esse valor.                                                                                     |
 | `ExpectedOutput`, `BytesPerToken`              | Valores para a estimativa de custo. Os padrões são 256 tokens de saída e 4 bytes por token.                                                                                                       |
 
-**Uma rota sem preço conhecido não funciona.** O gateway não pode verificar um orçamento sem um preço, por isso responde com `price_unknown`. Defina os preços ou marque a rota como gratuita. Um administrador pode permitir preços desconhecidos com `AllowUnknownPrice` nas [configurações do espaço de trabalho](/pt-BR/guide/gateway/configuration#settings).
+**Uma rota sem preço conhecido não funciona.** O gateway não pode verificar um orçamento sem um preço, por isso responde com `price_unknown`. Para muitos provedores, o [catálogo de modelos](/pt-BR/guide/gateway/providers#models) fornece os preços. Para os outros, defina os preços ou marque a rota como gratuita. Um administrador pode permitir preços desconhecidos com `AllowUnknownPrice` nas [configurações do espaço de trabalho](/pt-BR/guide/gateway/configuration#settings).
 
 Você é responsável pelas informações de `Free` e da lista de recursos. Confira-as na documentação do provedor.
 
@@ -94,7 +95,7 @@ Alguns modelos têm preços mais altos acima de determinado tamanho de entrada. 
 - Uma rota pode ter no máximo 16 faixas, com valores crescentes de `AboveInput`.
 - Uma faixa sem `InputUSD` ou `OutputUSD` mantém o preço normal da entrada ou da saída, respectivamente. Uma faixa com preço de entrada, mas sem preço de cache, usa o preço de entrada para o cache.
 - `CacheWriteUSD` define um preço único para todos os tempos de vida do cache. Se seus aplicativos usarem um tempo de vida mais longo com um preço mais alto, insira o preço mais alto.
-- `CacheWriteUSD` e `Tiers` exigem uma versão posterior à 0.2.1.
+- `CacheWriteUSD` e `Tiers` exigem uma versão posterior à 0.3.0.
 
 Os preços de uma rota têm prioridade sobre os preços do catálogo de modelos. Se uma rota definir `InputUSD`, o gateway não usará os preços de cache nem as faixas do catálogo para essa rota.
 
@@ -143,6 +144,8 @@ Para enviar aproximadamente 10% das solicitações a um novo modelo, atribua a m
 
 Se os limites da primeira rota se esgotarem, por exemplo, o orçamento do provedor, o gateway usará a próxima rota na ordem.
 
+Uma rota para um pool pode usar várias contas. A [estratégia do pool](/pt-BR/guide/gateway/account-pools#pool) define a ordem delas, e as rotas anteriores e posteriores mantêm seu lugar na lista.
+
 ### Sessões {#sessions}
 
 Uma sessão é uma conversa de um cliente. O gateway mantém a sessão na chave do provedor que a atendeu por último para que o provedor possa reutilizar o cache de prompts. Se essa chave não puder atender a uma solicitação, o gateway usará outra rota permitida, e a sessão passará para a chave que atender à solicitação com sucesso. Uma sessão termina após 24 horas sem uma solicitação bem-sucedida.
@@ -161,7 +164,7 @@ O gateway usa o primeiro destes identificadores:
 - As sessões são separadas por espaço de trabalho, chave virtual e alias. O gateway armazena apenas um hash do identificador.
 - O gateway ignora identificadores com mais de 512 bytes. Um valor simples de `metadata.user_id` não seleciona uma sessão.
 - Uma sessão nunca se sobrepõe a uma política, a um limite ou ao bloqueio de uma chave de provedor.
-- O gateway não encaminha esses cabeçalhos. Para um provedor em `opencode.ai`, que exige um cabeçalho de sessão, ele envia um pseudônimo da sessão.
+- O gateway não encaminha esses cabeçalhos. Se um provedor tiver um [`SessionHeader`](/pt-BR/guide/gateway/providers#fields) ou estiver em `opencode.ai`, o gateway enviará a ele um pseudônimo da sessão.
 
 ### Regras de roteamento {#rules}
 

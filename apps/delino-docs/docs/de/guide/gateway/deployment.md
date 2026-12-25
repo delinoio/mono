@@ -20,6 +20,7 @@ Geben Sie nur diese Pfade frei:
 | `/`, `/console/`                        | Personen, die die Konsole verwenden                                                       |
 | `/delino.gateway.v1.ManagementService/` | Konsole, CLI und Dienstkonten                                                             |
 | `/status`                               | Alle, wenn Sie einen [Status veröffentlichen](/de/guide/gateway/monitoring#public-status) |
+| `/llms.txt`                             | KI-Agenten. Ein fester öffentlicher Text ohne Daten über Ihre Installation                |
 
 Halten Sie `/metrics`, `/livez` und `/readyz` privat. Sie erfordern keine Authentifizierung.
 
@@ -43,7 +44,7 @@ Konfigurieren Sie den Proxy nach diesen Regeln:
 
 Die Verwaltungs-API und die Inferenz-API können unterschiedliche Hostnamen oder Netzwerke verwenden. Geben Sie beispielsweise die Inferenzpfade für Ihre Anwendungen und die anderen Pfade nur in Ihrem Büronetzwerk frei.
 
-Das Gateway benötigt ausgehende HTTPS-Verbindungen zu den Anbietern sowie zu den von Ihnen konfigurierten Secret-Stores, Webhooks und dem Identitätsanbieter.
+Das Gateway benötigt ausgehende HTTPS-Verbindungen zu den Anbietern sowie zu den von Ihnen konfigurierten Secret-Stores, Webhooks und dem Identitätsanbieter. Außerdem liest es den öffentlichen [Modellkatalog](/de/guide/gateway/providers#models) von `https://models.dev`, sofern Sie `MODELS_DEV_URL` nicht setzen.
 
 ## Als Dienst ausführen
 

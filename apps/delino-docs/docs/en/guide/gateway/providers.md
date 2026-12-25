@@ -22,7 +22,9 @@ To change providers and provider keys, you need the `manage_keys` permission in 
 
 4. Select **Add provider**.
 
-A preset is only a set of suggested values. It does not prove that your account can use the API, and it contains no prices.
+A preset is only a set of suggested values. It does not prove that your account can use the API. The [model catalog](#models) supplies the prices.
+
+A preset of the kind `subscription` is for a plan with a fixed fee. For such a plan, follow [Pools of your own accounts](/guide/gateway/account-pools), and read the rules of the provider first. These presets need a version after 0.3.0.
 
 The console only adds providers with a new name. If the name exists, it shows `That provider already exists. Choose a new name.` To change a provider, use the CLI.
 
@@ -33,8 +35,10 @@ The console only adds providers with a new name. If the name exists, it shows `T
    ```bash
    printf '%s\n' '{"Query":"openai"}' |
      delino-gateway rpc catalog.search --input - --json |
-     jq '.[] | select(.BaseURL) | {ID, BaseURL, RequiresKey, Operations}'
+     jq '.[] | select(.BaseURL) | {ID, Kind, BaseURL, RequiresKey, Operations, Auth, SessionHeader, ForwardUserAgent, KeyURL}'
    ```
+
+   If `Auth`, `SessionHeader` or `ForwardUserAgent` has a value, copy it too. `KeyURL` is the page where you create a key.
 
 2. Register the provider:
 
@@ -52,22 +56,25 @@ The console only adds providers with a new name. If the name exists, it shows `T
 
 ### Provider fields {#fields}
 
-| Field         | Default               | Meaning                                                                                                                    |
-| ------------- | --------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `Name`        | Required              | Name of up to 512 bytes, without `/`.                                                                                      |
-| `BaseURL`     | Required              | HTTPS origin, with an optional path prefix. It cannot contain a user name, a query or a fragment.                          |
-| `RequiresKey` | `false`               | Refuse a route without a provider key.                                                                                     |
-| `Operations`  | Chat completions only | Allowed [operation paths](/guide/gateway/inference-api#operations). Without this field, only `/v1/chat/completions` works. |
-| `Local`       | `false`               | Requests stay on your own systems. Set it only after you check where the provider processes requests.                      |
-| `Limits`      | None                  | [Limits](/guide/gateway/policies#limits) for all requests of the workspace to this provider.                               |
-| `Mock`        | `false`               | Make a [mock provider](#mock). It has no `BaseURL` and no key.                                                             |
-| `Steps`       | None                  | Scripted responses of a mock provider.                                                                                     |
+| Field              | Default                  | Meaning                                                                                                                    |
+| ------------------ | ------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| `Name`             | Required                 | Name of up to 512 bytes, without `/`.                                                                                      |
+| `BaseURL`          | Required                 | HTTPS origin, with an optional path prefix. It cannot contain a user name, a query or a fragment.                          |
+| `RequiresKey`      | `false`                  | Refuse a route without a provider key.                                                                                     |
+| `Operations`       | Chat completions only    | Allowed [operation paths](/guide/gateway/inference-api#operations). Without this field, only `/v1/chat/completions` works. |
+| `Local`            | `false`                  | Requests stay on your own systems. Set it only after you check where the provider processes requests.                      |
+| `Limits`           | None                     | [Limits](/guide/gateway/policies#limits) for all requests of the workspace to this provider.                               |
+| `Auth`             | Header of the native API | `bearer` sends the key as a bearer token for every operation.                                                              |
+| `SessionHeader`    | None                     | `x-opencode-session` sends a pseudonym of the [session](/guide/gateway/routing#sessions). OpenCode Go needs it.            |
+| `ForwardUserAgent` | `false`                  | Send the `User-Agent` of the client to the provider.                                                                       |
+| `Mock`             | `false`                  | Make a [mock provider](#mock). It has no `BaseURL` and no key.                                                             |
+| `Steps`            | None                     | Scripted responses of a mock provider.                                                                                     |
 
 Plain HTTP works only for `localhost` and loopback IP addresses, such as Ollama, LM Studio or vLLM on the gateway host. In a container, a loopback address is the container itself.
 
 Write Gemini operations with the literal text `{model}`, for example `/v1beta/models/{model}:generateContent`.
 
-The gateway sends the provider key in the header of the native API: `X-Api-Key` for `/v1/messages`, `X-Goog-Api-Key` for the Gemini paths, and `Authorization: Bearer` for all other paths. It does not support other authentication schemes, such as signed requests.
+The gateway sends the provider key in the header of the native API: `X-Api-Key` for `/v1/messages`, `X-Goog-Api-Key` for the Gemini paths, and `Authorization: Bearer` for all other paths. With `"Auth": "bearer"`, it uses `Authorization: Bearer` for all paths. It does not support other authentication schemes, such as signed requests.
 
 ## Add a provider key {#keys}
 
@@ -87,14 +94,16 @@ The gateway encrypts the secret with the installation key. No command and no pag
 
 ### Restrict a provider key {#restrict}
 
-| Field        | Meaning                                                                                                                  |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| `Account`    | A name for the upstream account. Keys with the same `Account` count as one account in usage. You cannot change it later. |
-| `QuotaGroup` | A name for keys that share one upstream quota.                                                                           |
-| `Users`      | IDs of the users and service accounts whose virtual keys can use this key.                                               |
-| `Keys`       | IDs of the virtual keys that can use this key.                                                                           |
-| `Models`     | Upstream models that this key can call.                                                                                  |
-| `Limits`     | [Limits](/guide/gateway/policies#limits) for this key.                                                                   |
+| Field        | Meaning                                                                                                                                                             |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Account`    | A name for the upstream account. Keys with the same `Account` count as one account in usage. You cannot change it later.                                            |
+| `QuotaGroup` | A name for keys that share one upstream quota.                                                                                                                      |
+| `Users`      | IDs of the users and service accounts whose virtual keys can use this key.                                                                                          |
+| `Keys`       | IDs of the virtual keys that can use this key.                                                                                                                      |
+| `Models`     | Upstream models that this key can call.                                                                                                                             |
+| `Limits`     | [Limits](/guide/gateway/policies#limits) for this key.                                                                                                              |
+| `OwnAccount` | `true` states that the account is your own. Then only your own virtual keys can use this key. See [Pools of your own accounts](/guide/gateway/account-pools#rules). |
+| `Endpoints`  | Other providers on the same host that accept this key, for example for another API format. They share one quota.                                                    |
 
 If you omit a list, it adds no restriction. An empty list permits nothing.
 
@@ -126,11 +135,19 @@ printf '%s\n' '{"Name":"service"}' |
 
 **Warning:** This command also removes every route that uses the key. An alias that has no other route is deleted. If you save a key with the same name later, you must bind the routes again.
 
-## Sync the model catalog {#models}
+## Model catalog and prices {#models}
 
 The catalog of a workspace holds the context size, the prices, the features and the retirement date of models. The gateway uses these values for a route that does not specify them.
 
-To read the model list of a provider, open **Models** and select **Sync models**, or use the CLI:
+For each value, the gateway uses the first of these sources that has it:
+
+1. **Your value:** You set it in the console or with `model.set`.
+2. **The provider:** The gateway reads the model list of the provider once a day, and also soon after you save a new provider key. The `Operations` of the provider must contain `/v1/models`.
+3. **models.dev:** The public catalog of [models.dev](https://models.dev) has prices, context sizes and features. The gateway uses it for a provider that has the base URL of a preset.
+
+The gateway downloads the catalog of models.dev at most once a day. The request contains no data about your installation. Without internet access, the gateway uses the copy in its release. With the [`MODELS_DEV_URL` setting](/guide/gateway/settings), you can select a mirror or stop the download. The daily updates need a version after 0.3.0.
+
+To read the model list of a provider immediately, open **Models** and select **Sync models**, or use the CLI:
 
 ```bash
 printf '%s\n' '{"Provider":"openai","Key":"service"}' |
@@ -139,8 +156,9 @@ delino-gateway rpc model.list
 ```
 
 - The sync reads `<BaseURL>/v1/models` with a bearer token, and expects a list in the OpenAI format. It does not work with the native model lists of Anthropic and Gemini.
-- Most providers return only model IDs. OpenRouter also returns prices, context sizes and features. For the other providers, add these values to the model or to the route.
-- If a sync fails, the gateway marks all models of that provider as stale, and refuses routes to them with the reason `stale_model`. Correct the problem, and sync again. Models that are not in the catalog are not affected.
+- Most providers return only model IDs. OpenRouter also returns prices, context sizes and features. For a provider that is in models.dev, the gateway adds these values. For the other providers, add them to the model or to the route.
+- If a sync that you started fails, the gateway marks all models of that provider as stale, and refuses routes to them with the reason `stale_model`. Correct the problem, and sync again. Models that are not in the catalog are not affected. If the daily sync fails, the last list stays in use.
+- The daily sync never uses a shared provider key that has a `Users` or `Keys` restriction. If a provider has only such keys, start the sync yourself.
 
 To add or correct values, select **+ Update model**, or use the CLI. Prices are in USD per token, as decimal strings. For example, USD 2.50 per million tokens is `0.0000025`.
 
@@ -155,14 +173,44 @@ printf '%s\n' '{
 }' | delino-gateway rpc model.set --input -
 ```
 
-You can also set `CachedUSD`, `CacheWriteUSD` and [`Tiers`](/guide/gateway/routing#price-tiers). A value that you set stays when a later sync reports another value. To return to the value of the provider, name the field in `Clear`:
+You can also set `CachedUSD`, `CacheWriteUSD` and [`Tiers`](/guide/gateway/routing#price-tiers). If you set `InputUSD`, also set the cache prices, because the cache prices of the other sources then do not apply. A value that you set stays when a later sync reports another value. To return to the value of the next source, name the field in `Clear`:
 
 ```bash
 printf '%s\n' '{"Provider":"openai","ID":"<upstream-model>","Clear":["InputUSD"]}' |
   delino-gateway rpc model.set --input -
 ```
 
-`model.list` shows the source of each value in `Fields`, and the provider values that your values replace in `Hidden`. This behavior needs a version after 0.2.1.
+`model.list` shows the source of each value in `Fields`, and the values that are not in use in `Hidden`. This behavior needs a version after 0.3.0.
+
+### Review large price changes {#price-review}
+
+A sync applies the first price of a model and small price changes immediately. A change waits for your decision if it sets a price to zero, or if it increases or decreases a price by more than a factor of 4. Until then, the current price stays in use.
+
+In the console, open **Models**. If a change waits, the table **Price changes to review** shows the current and the new price for one million tokens. Compare the new price with the price page of the provider, and select **Accept** or **Keep current**.
+
+With the CLI:
+
+```bash
+delino-gateway rpc model.review --json |
+  jq '.[] | {Provider, Model, Current, Proposed, Source, Proposal}'
+printf '%s\n' '{
+  "Provider": "openai",
+  "ID": "<upstream-model>",
+  "Proposal": "<proposal>",
+  "Decision": "accept"
+}' | delino-gateway rpc model.resolve --input -
+```
+
+- With the decision `keep`, the gateway asks again only when the new price changes.
+- If the new price changed after you read it, the command fails with the code `already_exists`. Read the list again.
+- A price that you set yourself applies immediately, and ends the review.
+
+### Prices of zero {#zero-prices}
+
+The gateway never marks a route as free because a price in the catalog is zero.
+
+- For a preset of the kind `subscription`, a zero price from models.dev is a known price. The requests work, and count in the token and request limits, but not in a budget.
+- For a preset of the kind `metered`, a first zero price from models.dev can also mean that the price is missing. The price then stays unknown, and the gateway refuses the route. If the model is free, set `Free` on the route.
 
 ### Model retirement {#retirement}
 
@@ -209,3 +257,4 @@ A provider that has a route or a provider key cannot be deleted. Delete its alia
 ## Next steps
 
 - [Aliases and routing](/guide/gateway/routing) makes the provider available to applications.
+- [Pools of your own accounts](/guide/gateway/account-pools) connects several subscriptions with one command.

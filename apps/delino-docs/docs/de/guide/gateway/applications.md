@@ -74,7 +74,7 @@ message = client.messages.create(
 print(message.content[0].text)
 ```
 
-Die Methoden unter `client.beta` funktionieren nicht. Sie fügen den Abfrageparameter `beta=true` hinzu, woraufhin das Gateway die Anfrage mit dem Status 400 ablehnt. Das Gateway leitet die Header `Anthropic-Version` und `Anthropic-Beta` weiter.
+Die Methoden unter `client.beta` funktionieren für Nachrichten und für die Tokenzählung. Das Gateway leitet ihren Abfrageparameter `beta=true` sowie die Header `Anthropic-Version` und `Anthropic-Beta` weiter. Version 0.3.0 und frühere Versionen lehnen `beta=true` mit dem Status 400 ab.
 
 ## Google Gen AI SDK
 
@@ -90,6 +90,53 @@ client = genai.Client(
 response = client.models.generate_content(model="gemini", contents="Hello")
 print(response.text)
 ```
+
+## Coding-Agenten verbinden {#coding-agents}
+
+`delino-gateway setup` richtet Claude Code, Codex oder OpenCode 2 für einen Alias ein. Der Befehl funktioniert unter Linux und macOS und erfordert eine neuere Version als 0.3.0. Die Releases enthalten nur ausführbare Dateien für Linux. [Erstellen Sie den Befehl](/de/guide/gateway/installation#build) unter macOS daher aus dem Quellcode.
+
+1. Bereiten Sie den Alias vor. Sein Anbieter muss die Operation des Clients zulassen, und seine Routen benötigen die Funktionen `streaming`, `tools` und `reasoning`:
+
+   | Client      | Argument      | Operation              | Geänderte Datei                     |
+   | ----------- | ------------- | ---------------------- | ----------------------------------- |
+   | Claude Code | `claude-code` | `/v1/messages`         | `~/.claude/settings.json`           |
+   | Codex       | `codex`       | `/v1/responses`        | `~/.codex/config.toml`              |
+   | OpenCode 2  | `opencode`    | `/v1/chat/completions` | `~/.config/opencode/opencode.jsonc` |
+
+2. [Speichern Sie eine Anmeldung](/de/guide/gateway/cli#saved-login). Sehen Sie sich dann die Änderungen an und übernehmen Sie sie:
+
+   ```bash
+   delino-gateway setup claude-code --model coding --issue-key --dry-run
+   delino-gateway setup claude-code --model coding --issue-key
+   ```
+
+3. Starten Sie die laufenden Sitzungen des Clients neu.
+
+Der Befehl ändert nur die Einstellungen Ihres Benutzers und behält Ihre übrigen Einstellungen sowie eine Sicherung. `--issue-key` stellt einen virtuellen Schlüssel mit dem Namen des Clients und des Computers aus und schreibt ihn in eine private Datei, die nur Sie lesen können. Um einen vorhandenen Schlüssel zu verwenden, setzen Sie `DELINO_GATEWAY_KEY` oder übergeben Sie den Schlüssel dem Befehl per Pipe.
+
+| Option               | Bedeutung                                                                                                                                                |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--model <alias>`    | Alias für die gesamte Arbeit des Clients, einschließlich der Hintergrundarbeit.                                                                          |
+| `--context <tokens>` | Kontextgröße des Alias. Ohne diese Option verwendet der Client seinen eigenen Wert für ein unbekanntes Modell. Claude Code verwendet eine Million Token. |
+| `--issue-key`        | Stellt mit Ihrer Anmeldung einen virtuellen Schlüssel aus. Bei einer Wiederholung des Befehls bleibt der ausgestellte Schlüssel erhalten.                |
+| `--cloud`            | Verwendet [Gateway Cloud](/de/guide/gateway/cloud) und die zugehörige Anmeldung.                                                                         |
+| `--url <url>`        | Adresse des Gateways. Mit `--issue-key` ist der Server Ihrer gespeicherten Anmeldung der Standardwert.                                                   |
+| `--dry-run`          | Zeigt die Änderungen an. Der Befehl schreibt keine Datei und stellt keinen Schlüssel aus.                                                                |
+| `--undo`             | Stellt die vorherigen Einstellungen wieder her. Eine Einstellung, die Sie danach geändert haben, bleibt erhalten.                                        |
+
+So machen Sie die Änderungen rückgängig:
+
+```bash
+delino-gateway setup claude-code --undo
+```
+
+- Der virtuelle Schlüssel funktioniert nach `--undo` weiterhin. Der Befehl zeigt seine ID an, damit Sie [ihn widerrufen](/de/guide/gateway/virtual-keys) können.
+- Lange Antworten benötigen ein höheres [Zeitlimit](/de/guide/gateway/inference-api#limits). Setzen Sie `TimeoutSeconds` im Arbeitsbereich und in jeder Route, zum Beispiel auf `1800`.
+- Claude Code verwendet adaptives Denken (adaptive thinking). Wählen Sie ein Modell, das dies unterstützt.
+- Aktivieren Sie die Modellerkennung eines Clients nicht, da `GET /v1/models` die Aliasse nicht auflistet. Codex fragt diese Liste von selbst ab und arbeitet weiter, wenn das Gateway die Anfrage ablehnt.
+- Der Befehl ändert kein Konfigurationsverzeichnis in einem Git-Repository. Hat eine Variable in Ihrem Terminal Vorrang vor den Einstellungen, zum Beispiel `ANTHROPIC_AUTH_TOKEN`, nennt die Ausgabe ihren Namen.
+
+Wenn der Agent auch das Gateway verwalten soll, lesen Sie [Mit einem KI-Agenten betreiben](/de/guide/gateway/ai-agents).
 
 ## Streaming
 

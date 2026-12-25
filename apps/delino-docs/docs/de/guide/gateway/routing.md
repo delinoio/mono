@@ -41,7 +41,7 @@ printf '%s\n' '{
 }' | delino-gateway rpc alias.set --input -
 ```
 
-`alias.set` ersetzt den gesamten Alias. Das Formular in der Konsole zeigt nur einen Teil der Einstellungen an und behält die nicht angezeigten Einstellungen bei.
+`alias.set` ersetzt den gesamten Alias. Das Formular in der Konsole zeigt nur einen Teil der Einstellungen an und behält die nicht angezeigten Einstellungen bei. Einen Alias mit einer Route zu einem Pool kann es nicht speichern. Verwenden Sie dafür die CLI.
 
 Bei den Gemini-Pfaden ist der Aliasname Teil der URL. Verwenden Sie in einem solchen Namen nur Buchstaben, Ziffern, `.`, `_` und `-`.
 
@@ -49,9 +49,10 @@ Bei den Gemini-Pfaden ist der Aliasname Teil der URL. Verwenden Sie in einem sol
 
 | Feld                                           | Bedeutung                                                                                                                                                                                                 |
 | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Provider`                                     | Name des Anbieters. Erforderlich.                                                                                                                                                                         |
+| `Provider`                                     | Name des Anbieters. Erforderlich, außer bei einer Route mit `Pool`.                                                                                                                                       |
 | `Model`                                        | Modell-ID beim Anbieter. Erforderlich.                                                                                                                                                                    |
 | `Key`                                          | Name des Anbieterschlüssels. Erforderlich, wenn der Anbieter einen Schlüssel verlangt.                                                                                                                    |
+| `Pool`                                         | Name eines [Pools aus eigenen Konten](/de/guide/gateway/account-pools#pool). Er ersetzt `Provider` und `Key`.                                                                                             |
 | `Context`                                      | Kontextgröße in Token. Legen Sie sie bei einem echten Anbieter hier oder im Modellkatalog fest. Ohne Angabe lehnt das Gateway die Route mit `context_limit` ab. Eine Mock-Route verwendet 8192.           |
 | `Features`                                     | Vom Modell unterstützte Funktionen: `streaming`, `tools`, `structured_outputs`, `images`, `reasoning`. Benötigt eine Anfrage eine Funktion, die nicht in der Liste steht, lehnt das Gateway die Route ab. |
 | `InputUSD`, `OutputUSD`                        | Preis in USD pro Token.                                                                                                                                                                                   |
@@ -66,7 +67,7 @@ Bei den Gemini-Pfaden ist der Aliasname Teil der URL. Verwenden Sie in einem sol
 | `Version`                                      | Bezeichnung der Modellversion. Der [Ergebnis-Cache](/de/guide/gateway/configuration#cache) benötigt sie.                                                                                                  |
 | `ExpectedOutput`, `BytesPerToken`              | Werte für die Kostenschätzung. Die Standardwerte sind 256 Ausgabetoken und 4 Byte pro Token.                                                                                                              |
 
-**Eine Route ohne bekannten Preis funktioniert nicht.** Ohne Preis kann das Gateway kein Budget prüfen und antwortet daher mit `price_unknown`. Legen Sie die Preise fest oder kennzeichnen Sie die Route als kostenlos. Ein Administrator kann unbekannte Preise mit `AllowUnknownPrice` in der [Konfiguration des Arbeitsbereichs](/de/guide/gateway/configuration#settings) zulassen.
+**Eine Route ohne bekannten Preis funktioniert nicht.** Ohne Preis kann das Gateway kein Budget prüfen und antwortet daher mit `price_unknown`. Für viele Anbieter liefert der [Modellkatalog](/de/guide/gateway/providers#models) die Preise. Legen Sie für die anderen die Preise fest oder kennzeichnen Sie die Route als kostenlos. Ein Administrator kann unbekannte Preise mit `AllowUnknownPrice` in der [Konfiguration des Arbeitsbereichs](/de/guide/gateway/configuration#settings) zulassen.
 
 `Free` und die Funktionsliste beruhen auf Ihren Angaben. Gleichen Sie sie mit der Dokumentation des Anbieters ab.
 
@@ -94,7 +95,7 @@ Bei einigen Modellen gelten ab einer bestimmten Eingabegröße höhere Preise. `
 - Eine Route kann höchstens 16 Preisstufen mit aufsteigenden Werten für `AboveInput` haben.
 - Fehlt in einer Preisstufe `InputUSD` oder `OutputUSD`, bleibt für die jeweilige Seite der übliche Preis bestehen. Bei einer Preisstufe mit Eingabepreis, aber ohne Cache-Preis gilt der Eingabepreis auch für den Cache.
 - `CacheWriteUSD` legt einen einheitlichen Preis für alle Cache-Laufzeiten fest. Wenn Ihre Anwendungen eine längere Laufzeit mit einem höheren Preis verwenden, geben Sie den höheren Preis ein.
-- `CacheWriteUSD` und `Tiers` erfordern eine neuere Version als 0.2.1.
+- `CacheWriteUSD` und `Tiers` erfordern eine neuere Version als 0.3.0.
 
 Die Preise einer Route haben Vorrang vor den Preisen im Modellkatalog. Wenn eine Route `InputUSD` festlegt, verwendet das Gateway für diese Route weder die Cache-Preise noch die Preisstufen des Katalogs.
 
@@ -143,6 +144,8 @@ Um etwa 10 % der Anfragen an ein neues Modell zu senden, geben Sie zwei Routen d
 
 Sind die Limits der ersten Route ausgeschöpft, beispielsweise das Budget ihres Anbieters, verwendet das Gateway die nächste Route in der Reihenfolge.
 
+Eine Route zu einem Pool kann mehrere Konten nutzen. Die [Strategie des Pools](/de/guide/gateway/account-pools#pool) bestimmt ihre Reihenfolge, und die Routen davor und danach behalten ihren Platz in der Liste.
+
 ### Sitzungen {#sessions}
 
 Eine Sitzung entspricht einer Unterhaltung eines Clients. Das Gateway behält für eine Sitzung den Anbieterschlüssel bei, der sie zuletzt bedient hat, damit der Anbieter seinen Prompt-Cache wiederverwenden kann. Kann dieser Schlüssel eine Anfrage nicht bedienen, verwendet das Gateway eine andere zulässige Route. Die Sitzung wechselt zu dem Schlüssel, mit dem die Anfrage erfolgreich ist. Eine Sitzung endet nach 24 Stunden ohne erfolgreiche Anfrage.
@@ -161,7 +164,7 @@ Das Gateway verwendet die erste der folgenden Kennungen:
 - Sitzungen sind für jeden Arbeitsbereich, jeden virtuellen Schlüssel und jeden Alias getrennt. Das Gateway speichert nur einen Hash der Kennung.
 - Das Gateway ignoriert Kennungen mit mehr als 512 Byte. Ein einfacher Wert für `metadata.user_id` wählt keine Sitzung aus.
 - Eine Sitzung setzt niemals eine Richtlinie, ein Limit oder die Sperre eines Anbieterschlüssels außer Kraft.
-- Das Gateway leitet diese Header nicht weiter. Bei einem Anbieter unter `opencode.ai`, der einen Sitzungsheader erfordert, sendet es ein Pseudonym für die Sitzung.
+- Das Gateway leitet diese Header nicht weiter. Hat ein Anbieter einen [`SessionHeader`](/de/guide/gateway/providers#fields) oder befindet er sich unter `opencode.ai`, sendet das Gateway ihm ein Pseudonym für die Sitzung.
 
 ### Routing-Regeln {#rules}
 

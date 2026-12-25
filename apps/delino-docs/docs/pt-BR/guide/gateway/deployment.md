@@ -20,6 +20,7 @@ Publique apenas estes caminhos:
 | `/`, `/console/`                        | Pessoas que usam o console                                                                   |
 | `/delino.gateway.v1.ManagementService/` | O console, a CLI e as contas de serviço                                                      |
 | `/status`                               | Qualquer pessoa, se você [publicar um status](/pt-BR/guide/gateway/monitoring#public-status) |
+| `/llms.txt`                             | Agentes de IA. Um texto público fixo sem dados sobre a sua instalação                        |
 
 Mantenha `/metrics`, `/livez` e `/readyz` privados. Eles não exigem autenticação.
 
@@ -43,7 +44,7 @@ Configure o proxy com estas regras:
 
 A API de gerenciamento e a API de inferência podem usar nomes de host ou redes diferentes. Por exemplo, publique os caminhos de inferência para suas aplicações e os demais caminhos apenas na rede do escritório.
 
-O gateway precisa de acesso de saída via HTTPS aos provedores e aos armazenamentos de segredos, webhooks e provedor de identidade que você configurar.
+O gateway precisa de acesso de saída via HTTPS aos provedores e aos armazenamentos de segredos, webhooks e provedor de identidade que você configurar. Ele também lê o [catálogo de modelos](/pt-BR/guide/gateway/providers#models) público de `https://models.dev`, a menos que você defina `MODELS_DEV_URL`.
 
 ## Execute o gateway como serviço
 

@@ -12,13 +12,13 @@ Un espace de travail n’a pas de rôles propres. Pour séparer les accès, util
 
 ## Rôles {#roles}
 
-| Autorisation   | `viewer` | `member` | `admin` | `owner` | Permet de                                                                                                            |
-| -------------- | -------- | -------- | ------- | ------- | -------------------------------------------------------------------------------------------------------------------- |
-| `view`         | Oui      | Oui      | Oui     | Oui     | Consulter la configuration, les requêtes, l’utilisation et l’état de santé.                                          |
-| `use`          | Non      | Oui      | Oui     | Oui     | Détenir une clé virtuelle fonctionnelle, effectuer des simulations, utiliser le Playground et lancer des exécutions. |
-| `manage`       | Non      | Non      | Oui     | Oui     | Modifier les alias, les politiques, les clés virtuelles, les modèles et les alertes. Consulter le journal d’audit.   |
-| `manage_keys`  | Non      | Non      | Oui     | Oui     | Modifier les fournisseurs et leurs clés, créer et restaurer des sauvegardes.                                         |
-| `manage_roles` | Non      | Non      | Oui     | Oui     | Inviter des utilisateurs et attribuer des rôles.                                                                     |
+| Autorisation   | `viewer` | `member` | `admin` | `owner` | Permet de                                                                                                                                 |
+| -------------- | -------- | -------- | ------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `view`         | Oui      | Oui      | Oui     | Oui     | Consulter la configuration, les requêtes, l’utilisation et l’état de santé.                                                               |
+| `use`          | Non      | Oui      | Oui     | Oui     | Détenir une clé virtuelle fonctionnelle, effectuer des simulations, utiliser le Playground et lancer des exécutions.                      |
+| `manage`       | Non      | Non      | Oui     | Oui     | Modifier les alias, les politiques, les clés virtuelles, les modèles et les alertes. Consulter le journal d’audit.                        |
+| `manage_keys`  | Non      | Non      | Oui     | Oui     | Modifier les fournisseurs et leurs clés, connecter ses propres comptes et modifier ses propres pools, créer et restaurer des sauvegardes. |
+| `manage_roles` | Non      | Non      | Oui     | Oui     | Inviter des utilisateurs et attribuer des rôles.                                                                                          |
 
 Un administrateur peut uniquement attribuer les rôles `viewer` et `member`. Un propriétaire peut attribuer tous les rôles. Vous ne pouvez pas modifier votre propre rôle, et une organisation doit conserver au moins un propriétaire.
 
@@ -70,7 +70,7 @@ Lorsqu’une personne perd l’autorisation `use`, les clés virtuelles dont ell
 
 ## Comptes de service {#service-accounts}
 
-Utilisez un compte de service pour l’intégration continue, l’automatisation et les applications.
+Utilisez un compte de service pour l’intégration continue, l’automatisation, les [agents d’IA](/fr/guide/gateway/ai-agents) et les applications.
 
 1. Dans l’onglet **Comptes de service**, sélectionnez **+ Créer un compte de service**. Avec la CLI :
 
@@ -96,7 +96,7 @@ Utilisez un compte de service pour l’intégration continue, l’automatisation
 
 - Une session personnelle dure 12 heures. Le rechargement de la page de la console ne prolonge pas sa durée. Après une connexion par mot de passe, la console conserve la session lors d’un rechargement. Après une invitation, une réinitialisation du mot de passe ou une connexion OIDC, un rechargement ouvre à nouveau la page de connexion.
 - L’onglet **Mes sessions** répertorie vos sessions. Sélectionnez **Révoquer** pour mettre fin à une session. Les actions de la CLI sont `session.list` et `session.revoke`.
-- Vous ne pouvez pas modifier directement un mot de passe. Le propriétaire de l’installation crée un jeton de récupération avec **Récupérer** ou `recover`. Le jeton commence par `dgr_`. Dans les 15 minutes, la personne doit sélectionner **Réinitialiser le mot de passe avec un jeton de récupération** sur la page de connexion. La réinitialisation met fin à toutes les sessions de la personne et supprime l’association OIDC.
+- Vous ne pouvez pas modifier directement un mot de passe. Le propriétaire de l’installation crée un jeton de récupération avec **Récupérer** ou `recover`. Le jeton commence par `dgr_`. Dans les 15 minutes, la personne doit sélectionner **Réinitialiser le mot de passe avec un jeton de récupération** sur la page de connexion. La réinitialisation met fin à toutes les sessions de la personne et supprime l’association OIDC. La personne doit ensuite [confirmer de nouveau ses propres comptes](/fr/guide/gateway/account-pools#manage).
 - Le propriétaire de l’installation peut également créer un jeton de récupération pour son propre compte tant qu’il est connecté. Sans session ni mot de passe, aucune récupération n’est possible. Conservez ce mot de passe dans un gestionnaire de mots de passe.
 
 ## Se connecter avec OpenID Connect {#oidc}

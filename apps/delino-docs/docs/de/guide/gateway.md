@@ -9,6 +9,7 @@ Delino Gateway ist ein selbst gehostetes KI-Gateway. Ihre Anwendungen senden Mod
 - **Anwendungsentwickler** rufen mit dem SDK von OpenAI, Anthropic oder Gemini einen einzigen Endpunkt auf. Sie müssen sich nicht um die Zugangsdaten der Anbieter kümmern.
 - **Plattformteams** ändern das Modell, den Anbieter oder die Zugangsdaten hinter einem Namen, ohne die Anwendungen zu ändern.
 - **Budgetverantwortliche** legen Limits für einen Arbeitsbereich, einen Kunden, einen Schlüssel oder einen Agentenlauf fest und sehen die Kosten jeder Anfrage.
+- **Abonnenten** nutzen mehrere ihrer eigenen KI-Abonnements über einen einzigen Modellnamen und sehen, wie viel in jedem noch übrig ist.
 
 ## Funktionsweise
 
@@ -34,6 +35,7 @@ Das Gateway leitet Anfragen im nativen Format des Anbieters weiter. Es wandelt e
 | **Anbieterschlüssel**    | Die Zugangsdaten eines Kontos beim vorgelagerten Anbieter. Sie verbleiben im Gateway.                                                   |
 | **Alias**                | Der Modellname, den Anwendungen senden. Er hat eine oder mehrere Routen.                                                                |
 | **Route**                | Ein Anbieter, ein Anbieterschlüssel und ein vorgelagertes Modell mit seinem Preis und seinen Funktionen.                                |
+| **Pool**                 | Mehrere Anbieterkonten einer Person. Eine Route kann statt eines einzelnen Anbieterschlüssels einen Pool verwenden.                     |
 | **Virtueller Schlüssel** | Das Token, das eine Anwendung für die Inferenz verwendet. Es gilt in einem Arbeitsbereich.                                              |
 | **Richtlinie**           | Zugriffsregeln, Limits und Inhaltsregeln für einen Arbeitsbereich, einen virtuellen Schlüssel oder einen Kunden.                        |
 | **Lauf**                 | Eine einzelne Ausführung eines Agenten. Für Anfragen mit der ID des Laufs gelten gemeinsame Limits. Sie können den Lauf stoppen.        |
@@ -62,6 +64,7 @@ Gateway einrichten:
 - [Schnellstart](/de/guide/gateway/quickstart): von einer leeren Datenbank zur ersten Anfrage, ohne Konto bei einem Anbieter
 - [Anbieter und Schlüssel](/de/guide/gateway/providers): einen echten Anbieter anbinden
 - [Aliasse und Routing](/de/guide/gateway/routing): Preise, Fallback, Zustandsprüfungen und Routingregeln
+- [Pools aus eigenen Konten](/de/guide/gateway/account-pools): mehrere Abonnements hinter einem Alias
 
 Zugriff gewähren und Limits festlegen:
 
@@ -72,13 +75,14 @@ Zugriff gewähren und Limits festlegen:
 
 Gateway nutzen und untersuchen:
 
-- [Eine Anwendung anbinden](/de/guide/gateway/applications)
+- [Eine Anwendung anbinden](/de/guide/gateway/applications) oder einen Coding-Agenten wie Claude Code, Codex oder OpenCode
 - [Inferenz-API](/de/guide/gateway/inference-api)
 - [Nutzung und Kosten](/de/guide/gateway/usage)
 - [Anfragen und Überwachung](/de/guide/gateway/monitoring)
 
 Gateway betreiben:
 
+- [Mit einem KI-Agenten betreiben](/de/guide/gateway/ai-agents): MCP-Server, Berechtigungen und Genehmigungen
 - [Arbeitsbereichskonfiguration](/de/guide/gateway/configuration): YAML, Rollback, Cache und Shadow Traffic
 - [Bereitstellung](/de/guide/gateway/deployment)
 - [Sicherung und Upgrade](/de/guide/gateway/backup-upgrade)

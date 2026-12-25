@@ -14,6 +14,7 @@ Você precisa de uma [conta Delino](/pt-BR/guide/accounts-billing/account).
 1. Abra o [console do Gateway Cloud](https://gateway.delino.io) e entre com sua conta Delino. Seu espaço de trabalho privado já está pronto no primeiro acesso.
 2. Adicione um provedor, uma chave de provedor e um alias. As páginas são as mesmas do console da sua própria instalação, sem as funções que [não estão disponíveis no Gateway Cloud](#differences).
 3. Emita uma chave virtual. A página **Visão geral** mostra a URL base para os SDKs.
+4. Para usar várias das suas próprias assinaturas, abra **Accounts**. **Models** mostra as grandes alterações de preço que aguardam a sua decisão.
 
 Na página **Instalações**, você registra e gerencia as instalações do [modo híbrido](#hybrid). O console está disponível apenas em inglês.
 
@@ -43,7 +44,7 @@ As próximas seções descrevem como realizar as mesmas tarefas pela linha de co
 
 O comando [salva o login](/pt-BR/guide/gateway/cli#saved-login) e seu primeiro espaço de trabalho para os próximos comandos `cloud`. Ele renova o token de acesso automaticamente. Para revogar e excluir o login, execute `delino-gateway cloud logout`.
 
-A opção `--save` exige uma versão posterior à 0.2.1. Para manter o token apenas no terminal atual, use este comando:
+A opção `--save` exige uma versão posterior à 0.3.0. Para manter o token apenas no terminal atual, use este comando:
 
 ```bash
 export DELINO_GATEWAY_CLOUD_TOKEN="$(delino-gateway cloud login)"
@@ -81,11 +82,17 @@ Esse token é válido por pouco tempo. Quando um comando retornar `unauthenticat
 
 Para usar um provedor real, siga as instruções de [Provedores e chaves](/pt-BR/guide/gateway/providers) com `cloud rpc` e `--workspace`. Defina os [limites](/pt-BR/guide/gateway/policies) antes de emitir chaves. Nos aplicativos, use a URL base `https://gateway.api.delino.io/v1` para os SDKs da OpenAI e `https://gateway.api.delino.io` para os SDKs da Anthropic e do Google.
 
+Estes comandos também funcionam com o Gateway Cloud:
+
+- `delino-gateway account connect <service> --name <name> --pool <pool> --cloud` conecta [suas próprias assinaturas](/pt-BR/guide/gateway/account-pools).
+- `delino-gateway setup <client> --model <alias> --issue-key --cloud` configura o [Claude Code, o Codex ou o OpenCode](/pt-BR/guide/gateway/applications#coding-agents).
+- `delino-gateway mcp install <client> --cloud` permite que um [agente de IA](/pt-BR/guide/gateway/ai-agents) opere o seu espaço de trabalho.
+
 A CLI não usa `DELINO_GATEWAY_WORKSPACE`, `DELINO_GATEWAY_TOKEN` nem `DELINO_GATEWAY_URL` nos comandos `cloud`. Especifique o espaço de trabalho com `--workspace` ou use o espaço de trabalho do login salvo.
 
 ### Diferenças em relação à sua própria instalação {#differences}
 
-- Um provedor real deve exigir uma chave, e sua URL base deve ser uma origem HTTPS aprovada pela Delino. Para outras origens, `provider.set` falha com `permission_denied`. Por padrão, a origem aprovada é `https://api.openai.com`.
+- Um provedor real deve exigir uma chave, e sua URL base deve estar em uma origem HTTPS aprovada pela Delino. Para outras origens, `provider.set` falha com `permission_denied`. Por padrão, as origens de todas as predefinições com uma URL base pública estão aprovadas. Não é possível usar um provedor na sua própria rede.
 - Forneça a chave do provedor em `Secret`. Não é possível usar referências a repositórios de segredos.
 - Você pode criar equipes, espaços de trabalho e [tokens de serviço](#service-tokens), mas não pode convidar pessoas nem atribuir funções.
 - As seguintes funções não estão disponíveis: backup e restauração, execuções de agentes, rotação programada de chaves, webhooks, status público, extratos de provedores e login via OIDC.
@@ -112,8 +119,8 @@ O arquivo `service.json` contém o token. Transfira o valor de `Token` para o ge
 
 - Se o programa tiver sua própria conta de usuário em um computador, ele poderá, como alternativa, [salvar o token](/pt-BR/guide/gateway/cli#saved-login) com `delino-gateway cloud login --token --save`.
 - `Scope` é o ID de uma equipe ou de um espaço de trabalho. O campo `ExpiresAt` é opcional e pode indicar uma data de até 365 dias no futuro.
-- `Permissions` pode conter `view`, `use`, `manage` e `manage_keys`.
-- O token funciona apenas com `cloud rpc`. Ele não permite executar inferências, alterar instalações híbridas nem criar equipes, espaços de trabalho ou outros tokens de serviço.
+- `Permissions` pode conter `view`, `use`, `manage` e `manage_keys`. Um programa que conecta contas ou altera pools precisa de `manage_keys`.
+- O token funciona com `cloud rpc` e com os comandos `account`, `setup` e `mcp` e a opção `--cloud` deles. Ele não permite executar inferências, alterar instalações híbridas nem criar equipes, espaços de trabalho ou outros tokens de serviço.
 - `identity.list` mostra as contas de serviço ativas em `Services`. Para revogar uma delas, use `service.revoke` com o respectivo `ID`. As chaves virtuais que a conta emitiu para si mesma deixam de funcionar ao mesmo tempo.
 
 ## Gerenciar sua instalação com o modo híbrido {#hybrid}

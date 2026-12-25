@@ -20,6 +20,7 @@ Publica solo estas rutas:
 | `/`, `/console/`                        | Personas que usan la consola                                                           |
 | `/delino.gateway.v1.ManagementService/` | La consola, la CLI y las cuentas de servicio                                           |
 | `/status`                               | Cualquier persona, si [publicas el estado](/es/guide/gateway/monitoring#public-status) |
+| `/llms.txt`                             | Agentes de IA. Un texto público fijo sin datos sobre tu instalación                    |
 
 Mantén `/metrics`, `/livez` y `/readyz` en la red privada. No requieren autenticación.
 
@@ -43,7 +44,7 @@ Configura el proxy con estas reglas:
 
 La API de gestión y la API de inferencia pueden tener nombres de host distintos o estar en redes diferentes. Por ejemplo, publica las rutas de inferencia para tus aplicaciones y las demás rutas solo en la red de tu oficina.
 
-La puerta de enlace necesita conexiones HTTPS salientes a los proveedores y a los almacenes de secretos, los webhooks y el proveedor de identidad que configures.
+La puerta de enlace necesita conexiones HTTPS salientes a los proveedores y a los almacenes de secretos, los webhooks y el proveedor de identidad que configures. También lee el [catálogo de modelos](/es/guide/gateway/providers#models) público de `https://models.dev`, salvo que definas `MODELS_DEV_URL`.
 
 ## Ejecución como servicio
 

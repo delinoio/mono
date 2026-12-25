@@ -6,21 +6,22 @@
 
 ## 服务器
 
-| 变量                                           | 默认值           | 含义                                                                                                                     |
-| ---------------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `DATABASE_URL`                                 | 必填             | PostgreSQL 连接 URL。对于远程服务器，请添加 `sslmode=verify-full`。                                                      |
-| `MASTER_KEY`                                   | 必填             | [安装密钥](/zh-Hans/guide/gateway/installation#master-key)：以 Base64 编码的 32 个随机字节。                             |
-| `ADDR`                                         | `127.0.0.1:8080` | 监听地址。容器镜像将其设为 `:8080`。                                                                                     |
-| `REQUEST_TTL`                                  | `720h`           | 请求详情和运行跟踪数据的保留时间。                                                                                       |
-| `USAGE_TTL`                                    | `8760h`          | 用量记录、账单和预算告警的保留时间。                                                                                     |
-| `AUDIT_TTL`                                    | `8760h`          | 审计日志的保留时间。                                                                                                     |
-| `IDEMPOTENCY_TTL`                              | `24h`            | 请求结束后 [`Idempotency-Key`](/zh-Hans/guide/gateway/inference-api#idempotency) 的保留时间。                            |
-| `OIDC_ISSUER`, `OIDC_CLIENT_ID`                | 关闭             | [使用 OpenID Connect 登录](/zh-Hans/guide/gateway/access#oidc)。两者都需设置。颁发者必须使用 HTTPS，并且在启动时可访问。 |
-| `SECRET_STORES`                                | 无               | [密钥存储](#secret-stores)的 JSON 数组。                                                                                 |
-| `WEBHOOKS`                                     | 无               | [Webhook 目标](#webhooks)的 JSON 数组。                                                                                  |
-| `STOP_ATTEMPTS`                                | `1`              | 发送[智能体运行](/zh-Hans/guide/gateway/agent-runs#stop)停止通知的尝试次数，范围为 1 到 20。                             |
-| `OPENAI_BILLING`                               | 无               | 用于[导入 OpenAI 费用](/zh-Hans/guide/gateway/usage#openai-billing)的 JSON 数组。                                        |
-| `HYBRID`, `HYBRID_TOKEN`, `HYBRID_SIGNING_KEY` | 关闭             | 连接到 [Gateway Cloud](/zh-Hans/guide/gateway/cloud#hybrid)。三者都需设置。                                              |
+| 变量                                           | 默认值                        | 含义                                                                                                                       |
+| ---------------------------------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                                 | 必填                          | PostgreSQL 连接 URL。对于远程服务器，请添加 `sslmode=verify-full`。                                                        |
+| `MASTER_KEY`                                   | 必填                          | [安装密钥](/zh-Hans/guide/gateway/installation#master-key)：以 Base64 编码的 32 个随机字节。                               |
+| `ADDR`                                         | `127.0.0.1:8080`              | 监听地址。容器镜像将其设为 `:8080`。                                                                                       |
+| `REQUEST_TTL`                                  | `720h`                        | 请求详情和运行跟踪数据的保留时间。                                                                                         |
+| `USAGE_TTL`                                    | `8760h`                       | 用量记录、账单和预算告警的保留时间。                                                                                       |
+| `AUDIT_TTL`                                    | `8760h`                       | 审计日志的保留时间。                                                                                                       |
+| `IDEMPOTENCY_TTL`                              | `24h`                         | 请求结束后 [`Idempotency-Key`](/zh-Hans/guide/gateway/inference-api#idempotency) 的保留时间。                              |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`                | 关闭                          | [使用 OpenID Connect 登录](/zh-Hans/guide/gateway/access#oidc)。两者都需设置。颁发者必须使用 HTTPS，并且在启动时可访问。   |
+| `SECRET_STORES`                                | 无                            | [密钥存储](#secret-stores)的 JSON 数组。                                                                                   |
+| `WEBHOOKS`                                     | 无                            | [Webhook 目标](#webhooks)的 JSON 数组。                                                                                    |
+| `STOP_ATTEMPTS`                                | `1`                           | 发送[智能体运行](/zh-Hans/guide/gateway/agent-runs#stop)停止通知的尝试次数，范围为 1 到 20。                               |
+| `OPENAI_BILLING`                               | 无                            | 用于[导入 OpenAI 费用](/zh-Hans/guide/gateway/usage#openai-billing)的 JSON 数组。                                          |
+| `MODELS_DEV_URL`                               | `https://models.dev/api.json` | 每日更新的[模型目录](/zh-Hans/guide/gateway/providers#models)的来源。可设置为镜像的 HTTPS URL，或设置为 `off` 以停止下载。 |
+| `HYBRID`, `HYBRID_TOKEN`, `HYBRID_SIGNING_KEY` | 关闭                          | 连接到 [Gateway Cloud](/zh-Hans/guide/gateway/cloud#hybrid)。三者都需设置。                                                |
 
 保留时间使用 Go 时长格式，单位为 `h`、`m` 和 `s`，例如 `720h`。不支持以天为单位。对于仍在进行中和尚未结算的请求，网关的保留时间会更长。
 

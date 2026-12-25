@@ -86,3 +86,4 @@ printf '%s\n' '{
 
 - [사용량 및 비용](/ko/guide/gateway/usage)에서는 실행별로 비용을 집계합니다.
 - [요청 및 모니터링](/ko/guide/gateway/monitoring)에서는 웹훅을 설명합니다.
+- [AI 에이전트로 운영](/ko/guide/gateway/ai-agents)에서는 에이전트가 게이트웨이 자체를 관리하게 합니다.

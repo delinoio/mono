@@ -34,18 +34,18 @@
 
 ## CLI 오류
 
-| 메시지                                                                        | 원인 및 해결 방법                                                                                                                                                                                          |
-| ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `gateway connection failed. Check the URL and action outcome before retrying` | 주소가 잘못되었거나, 서버가 실행 중이 아니거나, 호출에 2분 넘게 걸렸습니다. 변경 작업을 다시 시도하기 전에 변경 사항이 저장되었는지 확인하세요.                                                            |
-| `use HTTPS or a local HTTP URL with a loopback IP address`                    | `http://localhost:8080` 대신 `http://127.0.0.1:8080`을 사용하세요. 다른 호스트에는 HTTPS를 사용하세요.                                                                                                     |
-| `pipe a password or set DELINO_GATEWAY_PASSWORD to avoid terminal echo`       | 이 명령은 비밀번호 입력을 요청하지 않습니다. [파이프로 전달하세요](/ko/guide/gateway/cli#session).                                                                                                         |
-| `sign in again or check the service account token`                            | 12시간이 지나 세션이 만료되었거나, `DELINO_GATEWAY_TOKEN`이 비어 있거나, 토큰이 폐기되었습니다.                                                                                                            |
-| `access denied. Check the workspace and role grants`                          | 현재 [역할](/ko/guide/gateway/access#roles)에 작업을 수행할 권한이 없거나 `DELINO_GATEWAY_WORKSPACE`가 누락되었거나 잘못되었습니다. Hybrid가 활성화된 동안에는 로컬에서 정책을 변경하는 작업도 거부됩니다. |
-| `check the action name and input fields`                                      | 작업이 존재하지 않거나, 필드 이름이나 값이 잘못되었거나, JSON이 존재하지 않는 객체를 참조합니다. 필드 이름은 대문자로 시작합니다.                                                                          |
-| `refresh the current state before submitting changes`                         | 객체가 이미 존재하거나 미리보기 이후 구성이 변경되었습니다. 현재 상태를 조회한 다음 다시 시도하세요.                                                                                                       |
-| `input must be one JSON object`                                               | 입력이 비어 있거나 JSON이 아니거나 목록 형식입니다.                                                                                                                                                        |
+| 메시지                                                                        | 원인 및 해결 방법                                                                                                                                                                                                                                                                                                     |
+| ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `gateway connection failed. Check the URL and action outcome before retrying` | 주소가 잘못되었거나, 서버가 실행 중이 아니거나, 호출에 2분 넘게 걸렸습니다. 변경 작업을 다시 시도하기 전에 변경 사항이 저장되었는지 확인하세요.                                                                                                                                                                       |
+| `use HTTPS or a local HTTP URL with a loopback IP address`                    | `http://localhost:8080` 대신 `http://127.0.0.1:8080`을 사용하세요. 다른 호스트에는 HTTPS를 사용하세요.                                                                                                                                                                                                                |
+| `pipe a password or set DELINO_GATEWAY_PASSWORD to avoid terminal echo`       | 이 명령은 비밀번호 입력을 요청하지 않습니다. [파이프로 전달하세요](/ko/guide/gateway/cli#session).                                                                                                                                                                                                                    |
+| `sign in again or check the service account token`                            | 12시간이 지나 세션이 만료되었거나, `DELINO_GATEWAY_TOKEN`이 비어 있거나, 토큰이 폐기되었습니다.                                                                                                                                                                                                                       |
+| `access denied. Check the workspace and role grants`                          | 현재 [역할](/ko/guide/gateway/access#roles)에 작업을 수행할 권한이 없거나 `DELINO_GATEWAY_WORKSPACE`가 누락되었거나 잘못되었습니다. Hybrid가 활성화된 동안에는 로컬에서 정책을 변경하는 작업도 거부됩니다.                                                                                                            |
+| `check the action name and input fields`                                      | 작업이 존재하지 않거나, 필드 이름이나 값이 잘못되었거나, JSON이 존재하지 않는 객체를 참조합니다. 필드 이름은 대문자로 시작합니다. 같은 줄의 `message`, `field`, `hint`가 문제를 설명합니다. `field`는 `/Routes/0/Provider`와 같은 입력 내 경로입니다. `delino-gateway actions <action>`은 허용되는 필드를 표시합니다. |
+| `refresh the current state before submitting changes`                         | 객체가 이미 존재하거나 미리보기 이후 구성이 변경되었습니다. 현재 상태를 조회한 다음 다시 시도하세요.                                                                                                                                                                                                                  |
+| `input must be one JSON object`                                               | 입력이 비어 있거나 JSON이 아니거나 목록 형식입니다.                                                                                                                                                                                                                                                                   |
 
-`invalid_argument`는 어떤 필드가 잘못되었는지 알려 주지 않습니다. 자주 발생하는 원인은 다음과 같습니다.
+0.3.0보다 높은 버전에서는 입력을 수정하여 해결할 수 있는 경우 `invalid_argument` 오류가 필드와 문제를 알려 줍니다. 자주 발생하는 원인은 다음과 같습니다.
 
 - `provider.set`: 기본 URL이 로컬이 아닌 호스트에 HTTP를 사용하거나 쿼리를 포함합니다. 또는 공급자에 키가 있는 상태에서 기본 URL을 변경했습니다.
 - `provider.delete`: 경로나 공급자 키가 아직 해당 공급자를 사용하고 있습니다.
@@ -58,12 +58,12 @@
 
 ### 400 `invalid_request`
 
-게이트웨이는 각 API에 정의된 필드만 허용하고 나머지는 거부합니다. 해당 API에서 기본적으로 지원하지 않는 필드와 쿼리 매개변수를 제거하세요. 자주 발생하는 두 가지 원인은 기본 별칭이 없는 워크스페이스에서 `model` 없이 요청을 보내는 경우와 [Anthropic SDK](/ko/guide/gateway/applications)의 `client.beta` 메서드를 사용하는 경우입니다.
+게이트웨이는 각 API에 정의된 필드만 허용하고 나머지는 거부합니다. 해당 API에서 기본적으로 지원하지 않는 필드와 쿼리 매개변수를 제거하세요. 자주 발생하는 원인은 기본 별칭이 없는 워크스페이스에서 `model` 없이 요청을 보내는 경우입니다. 0.3.0 이하의 버전에서는 [Anthropic SDK](/ko/guide/gateway/applications)의 `client.beta` 메서드를 사용하는 것도 원인이 됩니다.
 
 ### 401 `authentication`
 
 - 가상 키가 잘못되었거나 만료 또는 폐기되었습니다. 발급된 토큰은 `dgv_` 또는 `dge_`로 시작합니다.
-- 애플리케이션이 `Authorization`과 `X-Api-Key`처럼 두 개의 인증 정보를 전송합니다.
+- 애플리케이션이 `Authorization`과 `X-Api-Key` 등에 서로 다른 인증 정보 두 개를 전송합니다.
 - 실행의 임시 키를 사용하려면 `X-Delino-Gateway-Run` 헤더가 필요합니다. 중지된 실행은 요청을 받지 않습니다.
 - 관리 토큰(`dgs_` 또는 `dgsa_`)은 추론에 사용할 수 없습니다.
 
@@ -90,22 +90,27 @@
 
 별칭이 존재하지 않거나 요청을 처리할 수 있는 경로가 없습니다. 요청을 시뮬레이션하고 `Denied`에서 거부 사유를 확인하세요.
 
-| 사유                                              | 해결 방법                                                                                                                               |
-| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `Denied`에 항목이 없음                            | 별칭 이름이 잘못되었거나 요청에 모델이 없고 기본 별칭도 없습니다.                                                                       |
-| `unsupported:/v1/...`                             | 공급자의 `Operations`에 해당 경로를 추가하세요.                                                                                         |
-| `unsupported:streaming`, `unsupported:tools` 등   | 모델이 해당 기능을 지원한다면 경로의 `Features`에 추가하세요.                                                                           |
-| `context_limit`                                   | 경로의 `Context`를 설정하세요. 이미 설정되어 있다면 입력과 최대 출력의 합이 너무 큽니다.                                                |
-| `model_denied`, `provider_denied`                 | 정책 또는 가상 키가 해당 경로를 허용하지 않습니다. `Models`에는 별칭이 아닌 공급자의 모델 ID가 포함되어야 합니다.                       |
-| `region_denied`, `retention_denied`, `local_only` | 접근 규칙이 `Region`, `RetentionDays` 또는 공급자와 맞지 않습니다.                                                                      |
-| `ip_denied`                                       | 클라이언트 주소가 `CIDRs`에 없습니다. 프록시 뒤에서는 이 주소가 프록시의 주소입니다.                                                    |
-| `credential_grant_denied`                         | 해당 공급자 키는 다른 사용자, 가상 키 또는 모델만 사용할 수 있도록 제한되어 있습니다.                                                   |
-| `credential_unavailable`                          | 공급자 키가 없거나 해당 시크릿 저장소가 지난 30초 동안 응답하지 않았습니다.                                                             |
-| `key_unavailable`                                 | 공급자 키가 [차단되었습니다](/ko/guide/gateway/routing#blocked-keys). `credential.list`의 `Block`에 차단 원인과 종료 시점이 표시됩니다. |
-| `quota_exhausted`                                 | 공급자가 할당량이 소진되었다고 보고했습니다. **공급자 키**에 표시된 초기화 시점까지 기다리세요.                                         |
-| `provider_unhealthy`                              | 모델에서 여러 차례 연속으로 오류가 발생했습니다. [상태 확인](/ko/guide/gateway/routing#health)에 성공해야 합니다.                       |
-| `stale_model`                                     | 마지막 모델 목록 동기화에 실패했거나 해당 모델이 더 이상 목록에 없습니다. 다시 [동기화하세요](/ko/guide/gateway/providers#models).      |
-| `retired_model`                                   | 지원 종료일이 지났습니다. 다른 모델을 연결하세요.                                                                                       |
+| 사유                                              | 해결 방법                                                                                                                                                       |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Denied`에 항목이 없음                            | 별칭 이름이 잘못되었거나 요청에 모델이 없고 기본 별칭도 없습니다.                                                                                               |
+| `unsupported:/v1/...`                             | 공급자의 `Operations`에 해당 경로를 추가하세요.                                                                                                                 |
+| `unsupported:streaming`, `unsupported:tools` 등   | 모델이 해당 기능을 지원한다면 경로의 `Features`에 추가하세요.                                                                                                   |
+| `context_limit`                                   | 경로의 `Context`를 설정하세요. 이미 설정되어 있다면 입력과 최대 출력의 합이 너무 큽니다.                                                                        |
+| `model_denied`, `provider_denied`                 | 정책 또는 가상 키가 해당 경로를 허용하지 않습니다. `Models`에는 별칭이 아닌 공급자의 모델 ID가 포함되어야 합니다.                                               |
+| `region_denied`, `retention_denied`, `local_only` | 접근 규칙이 `Region`, `RetentionDays` 또는 공급자와 맞지 않습니다.                                                                                              |
+| `ip_denied`                                       | 클라이언트 주소가 `CIDRs`에 없습니다. 프록시 뒤에서는 이 주소가 프록시의 주소입니다.                                                                            |
+| `credential_grant_denied`                         | 해당 공급자 키는 다른 사용자, 가상 키 또는 모델만 사용할 수 있도록 제한되어 있습니다.                                                                           |
+| `credential_unavailable`                          | 공급자 키가 없거나 해당 시크릿 저장소가 지난 30초 동안 응답하지 않았습니다.                                                                                     |
+| `pool_owner_denied`, `account_owner_denied`       | 가상 키의 소유자가 [풀이나 계정](/ko/guide/gateway/account-pools#rules)의 소유자와 다릅니다.                                                                    |
+| `key_holder_denied`                               | 다른 사람이 가상 키를 발급, 교체 또는 파생했거나 이전 버전에서 발급한 키입니다. 직접 [키를 교체](/ko/guide/gateway/virtual-keys#rotate)하세요.                  |
+| `account_owner_unavailable`                       | 소유자에게 워크스페이스의 `use` 권한이 없거나 소유자가 비밀번호를 복구했습니다. 복구한 후에는 [계정을 다시 확인](/ko/guide/gateway/account-pools#manage)하세요. |
+| `model_not_offered`                               | 계정의 공급자가 이 모델을 제공하지 않습니다. `model.list`를 확인하거나 [풀](/ko/guide/gateway/account-pools#pool)의 `Models`에 이름을 추가하세요.               |
+| `pool_without_accounts`                           | 풀이 비어 있습니다. [계정을 연결](/ko/guide/gateway/account-pools#connect)하세요.                                                                               |
+| `key_unavailable`                                 | 공급자 키가 [차단되었습니다](/ko/guide/gateway/routing#blocked-keys). `credential.list`의 `Block`에 차단 원인과 종료 시점이 표시됩니다.                         |
+| `quota_exhausted`                                 | 공급자가 할당량이 소진되었다고 보고했습니다. **공급자 키**에 표시된 초기화 시점까지 기다리세요.                                                                 |
+| `provider_unhealthy`                              | 모델에서 여러 차례 연속으로 오류가 발생했습니다. [상태 확인](/ko/guide/gateway/routing#health)에 성공해야 합니다.                                               |
+| `stale_model`                                     | 마지막 모델 목록 동기화에 실패했거나 해당 모델이 더 이상 목록에 없습니다. 다시 [동기화하세요](/ko/guide/gateway/providers#models).                              |
+| `retired_model`                                   | 지원 종료일이 지났습니다. 다른 모델을 연결하세요.                                                                                                               |
 
 시뮬레이션에서 경로를 찾았지만 `Denial`에 `budget exhausted` 또는 `rate limit reached`와 같은 문구가 표시된다면 한도 때문에 요청이 거부된 것입니다.
 
@@ -121,7 +126,7 @@
 
 ### 503 `price_unknown`
 
-경로에 입력 또는 출력 가격이 설정되어 있지 않거나 요청에 비용을 추정할 수 없는 파일이 포함되어 있습니다. 경로나 모델 카탈로그에서 가격을 설정하세요.
+경로에 입력 또는 출력 가격이 설정되어 있지 않거나 요청에 비용을 추정할 수 없는 파일이 포함되어 있습니다. 경로나 모델 카탈로그에서 가격을 설정하세요. 무료 모델인 경우 [가격이 0인 경우](/ko/guide/gateway/providers#zero-prices)를 참조하세요.
 
 ### 503 `verification_failed`
 
@@ -144,6 +149,18 @@
 2. 전송 내역이 없다면 조건이 충족되지 않았거나 조건이 충족된 후에 규칙이 적용되기 시작한 것입니다. 예산 규칙은 예산 기간마다 이벤트를 한 번 전송합니다.
 3. 모든 프로세스에서 `WEBHOOKS`가 동일한지 확인하세요.
 4. 수신 측은 10초 이내에 200~299 범위의 상태 코드로 응답해야 합니다.
+
+## 본인 계정과 AI 에이전트 {#accounts}
+
+| 문제                                              | 원인 및 해결 방법                                                                                                                                                                                      |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `account connect` 후 `Result: unverified` 표시    | 키는 저장되었지만 공급자가 키를 수락하는지는 아직 확인되지 않았습니다. 나중에 `delino-gateway account status`를 확인하거나, `--test`를 추가하여 비용이 발생할 수 있는 실제 요청을 하나 보내세요.       |
+| `Result: rejected` 또는 `reconnect_needed` 상태   | 공급자가 키를 거부했거나 키가 만료되었습니다. 새 키를 만들고 `delino-gateway account reconnect <name>`을 사용하세요.                                                                                   |
+| 명령어가 확인을 요구하고 아무것도 저장하지 않음   | 공급자의 약관을 읽으세요. 확인할 내용이 본인 계정에 해당하면 `--own-account`를 추가하세요.                                                                                                             |
+| 로컬 페이지가 열리지 않음                         | 이 페이지는 명령어를 실행하는 컴퓨터에서만 10분 동안 열 수 있습니다. 원격 컴퓨터에서는 터미널이나 `--stdin`을 사용하세요.                                                                              |
+| 본인 계정에 금액이나 사용 비율이 표시되지 않음    | 모델에 가격이 없거나 플랜에 요금 및 `LimitUSD`가 없습니다. [플랜 정보를 입력](/ko/guide/gateway/account-pools#plan)하세요.                                                                             |
+| 에이전트에 게이트웨이의 도구가 표시되지 않음      | `mcp install`을 실행한 후 클라이언트를 다시 시작하세요. `delino-gateway whoami`로 로그인 정보를 확인하세요. 서버는 저장된 로그인 정보를 사용하며, 환경 변수는 클라이언트가 전달하는 경우에만 받습니다. |
+| `this action needs a server with --allow <level>` | MCP 서버의 [수준](/ko/guide/gateway/ai-agents#levels)이 너무 낮습니다. 변경에 동의하면 이 수준으로 `mcp install`을 다시 실행하세요.                                                                    |
 
 ## 도움 받기
 

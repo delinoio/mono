@@ -10,7 +10,7 @@ Envía exactamente una clave virtual en uno de estos lugares:
 - `X-Api-Key: <virtual-key>`, para clientes de Anthropic
 - `X-Goog-Api-Key: <virtual-key>`, para clientes de Gemini
 
-Una solicitud con dos credenciales recibe el estado 401. La puerta de enlace también acepta el parámetro de consulta `key` de los clientes de Gemini. No lo uses, porque los proxies pueden guardar las URL en sus registros. Se elimina antes de enviar la solicitud al proveedor.
+Una solicitud con dos credenciales distintas recibe el estado 401. En las versiones posteriores a la 0.3.0, se puede enviar la misma clave en dos encabezados. La puerta de enlace también acepta el parámetro de consulta `key` de los clientes de Gemini. No lo uses, porque los proxies pueden guardar las URL en sus registros. Se elimina antes de enviar la solicitud al proveedor.
 
 ## Operaciones {#operations}
 
@@ -33,7 +33,7 @@ El proveedor debe permitir la operación en su configuración de `Operations`. U
 
 Los métodos de Gemini son `generateContent`, `streamGenerateContent`, `countTokens`, `embedContent`, `batchEmbedContents` y `predict`.
 
-La puerta de enlace reenvía la solicitud en su formato nativo. Consulta la documentación del proveedor para comprobar que admite la operación. La puerta de enlace reconoce los campos de nivel superior de cada formato. Rechaza con el estado 400 los campos desconocidos, los parámetros de consulta desconocidos y los campos duplicados, por lo que es posible que una función muy reciente del proveedor no funcione.
+La puerta de enlace reenvía la solicitud en su formato nativo. Consulta la documentación del proveedor para comprobar que admite la operación. La puerta de enlace reconoce los campos de nivel superior de cada formato. Rechaza con el estado 400 los campos desconocidos, los parámetros de consulta desconocidos y los campos duplicados, por lo que es posible que una función muy reciente del proveedor no funcione. En las operaciones de Anthropic, acepta el parámetro de consulta `beta=true`.
 
 ## Seleccionar el modelo {#model}
 
@@ -56,17 +56,17 @@ Si el cuerpo de una solicitud de Gemini vuelve a especificar el modelo, debe usa
 | `X-Delino-Gateway-Priority` | Clase de prioridad para la [cola](/es/guide/gateway/policies#queue).                                                                                 |
 | `X-Delino-Gateway-Run`      | [ID de ejecución](/es/guide/gateway/agent-runs).                                                                                                     |
 
-La puerta de enlace solo envía al proveedor `Accept`, `Range`, `Content-Type`, `Anthropic-Version`, `Anthropic-Beta` y `OpenAI-Beta`, además de su propia credencial. Elimina las cookies y todos los demás encabezados.
+La puerta de enlace solo envía al proveedor `Accept`, `Range`, `Content-Type`, `Anthropic-Version`, `Anthropic-Beta` y `OpenAI-Beta`, además de su propia credencial. Elimina las cookies y todos los demás encabezados. Dos [campos del proveedor](/es/guide/gateway/providers#fields) son una excepción: `SessionHeader` envía un seudónimo de la sesión y `ForwardUserAgent` envía el `User-Agent` del cliente.
 
 ## Encabezados de respuesta
 
-| Encabezado                   | Significado                                                                                               |
-| ---------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `X-Request-ID`               | ID de la solicitud en la puerta de enlace.                                                                |
-| `X-Delino-Gateway-Code`      | Código de error. Solo aparece en los errores de la puerta de enlace.                                      |
-| `X-Delino-Gateway-Retryable` | `true` si la misma solicitud puede completarse correctamente más tarde sin riesgo de duplicar el trabajo. |
-| `X-Delino-Gateway-Cache`     | `hit` si la respuesta procede de la caché de resultados.                                                  |
-| `Retry-After`                | Tiempo de espera indicado por el proveedor, si lo envió.                                                  |
+| Encabezado                   | Significado                                                                                                    |
+| ---------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `X-Request-ID`               | ID de la solicitud en la puerta de enlace.                                                                     |
+| `X-Delino-Gateway-Code`      | Código de error. Solo aparece en los errores de la puerta de enlace.                                           |
+| `X-Delino-Gateway-Retryable` | `true` si la misma solicitud puede completarse correctamente más tarde sin riesgo de duplicar el trabajo.      |
+| `X-Delino-Gateway-Cache`     | `hit` si la respuesta procede de la caché de resultados.                                                       |
+| `Retry-After`                | Segundos hasta que la primera ruta vuelva a estar disponible, o el tiempo de espera indicado por el proveedor. |
 
 Los demás encabezados del proveedor no se reenvían.
 

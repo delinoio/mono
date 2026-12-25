@@ -90,6 +90,7 @@ Queue:
 | ------------------------------ | --------- | ------------------------------------------------------------------------------------------------------------------- |
 | `Providers`                    | 无        | 按名称组织的[提供商](/zh-Hans/guide/gateway/providers#fields)。                                                     |
 | `Aliases`                      | 无        | 按名称组织的[别名](/zh-Hans/guide/gateway/routing#route-fields)。                                                   |
+| `Pools`                        | 无        | 按名称组织的[自有账号池](/zh-Hans/guide/gateway/account-pools#pool)。你不能添加或更改他人的账号池。                 |
 | `DefaultAlias`                 | 无        | 用于[未指定模型的请求](/zh-Hans/guide/gateway/inference-api#model)的别名。                                          |
 | `Policy`                       | 无        | 工作区[策略](/zh-Hans/guide/gateway/policies)。                                                                     |
 | `Keys`, `Customers`            | 无        | 分别按虚拟密钥 ID 和客户 ID 组织的策略。                                                                            |

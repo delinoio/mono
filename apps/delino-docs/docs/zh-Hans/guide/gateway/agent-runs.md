@@ -86,3 +86,4 @@ printf '%s\n' '{
 
 - [用量和费用](/zh-Hans/guide/gateway/usage)按运行对费用进行分组。
 - [请求和监控](/zh-Hans/guide/gateway/monitoring)介绍了 Webhook。
+- [使用 AI 智能体运维](/zh-Hans/guide/gateway/ai-agents)介绍如何让智能体管理网关本身。

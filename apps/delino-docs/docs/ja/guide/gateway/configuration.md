@@ -90,6 +90,7 @@ Queue:
 | ------------------------------ | ---------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | `Providers`                    | なし       | 名前別の[プロバイダー](/ja/guide/gateway/providers#fields)。                                                                       |
 | `Aliases`                      | なし       | 名前別の[エイリアス](/ja/guide/gateway/routing#route-fields)。                                                                     |
+| `Pools`                        | なし       | 名前別の[自分のアカウントのプール](/ja/guide/gateway/account-pools#pool)。ほかの人のプールは追加も変更もできません。               |
 | `DefaultAlias`                 | なし       | [モデルが指定されていない](/ja/guide/gateway/inference-api#model)リクエストに使用するエイリアス。                                  |
 | `Policy`                       | なし       | ワークスペースの[ポリシー](/ja/guide/gateway/policies)。                                                                           |
 | `Keys`, `Customers`            | なし       | 仮想キー ID 別および顧客 ID 別のポリシー。                                                                                         |

@@ -5,7 +5,7 @@
 ## 시작하기 전에
 
 - Docker Compose 2 이상이 포함된 Docker와 Bash를 설치하세요.
-- [실행 파일을 설치](/ko/guide/gateway/installation#archive)하거나 다음 섹션에 설명된 대로 컨테이너 이미지를 사용하세요. 0.2.1보다 높은 버전이 필요합니다.
+- [실행 파일을 설치](/ko/guide/gateway/installation#archive)하거나 다음 섹션에 설명된 대로 컨테이너 이미지를 사용하세요. 0.3.0 이상의 버전이 필요합니다.
 
 ## 설치 환경 만들기 {#create}
 
@@ -84,3 +84,5 @@
 
 - [빠른 시작](/ko/guide/gateway/quickstart)에서는 모의 모델을 구성하고 첫 요청을 보냅니다. 콘솔 또는 CLI에 해당하는 섹션부터 시작하세요.
 - [제공업체 및 키](/ko/guide/gateway/providers)에서는 실제 제공업체를 연결합니다.
+- [본인 계정 풀](/ko/guide/gateway/account-pools)에서는 AI 구독을 연결합니다.
+- [AI 에이전트로 운영](/ko/guide/gateway/ai-agents)에서는 에이전트가 설치 인스턴스를 관리하게 합니다.

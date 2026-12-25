@@ -6,21 +6,22 @@
 
 ## 서버
 
-| 변수                                           | 기본값           | 설명                                                                                                                                                                          |
-| ---------------------------------------------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DATABASE_URL`                                 | 필수             | PostgreSQL 연결 URL입니다. 원격 서버의 경우 `sslmode=verify-full`을 추가하세요.                                                                                               |
-| `MASTER_KEY`                                   | 필수             | [설치 키](/ko/guide/gateway/installation#master-key)입니다. 32바이트의 무작위 데이터를 Base64로 인코딩한 값입니다.                                                            |
-| `ADDR`                                         | `127.0.0.1:8080` | 수신 대기 주소입니다. 컨테이너 이미지에서는 `:8080`으로 설정됩니다.                                                                                                           |
-| `REQUEST_TTL`                                  | `720h`           | 요청 세부 정보 및 실행 트레이스의 보존 기간입니다.                                                                                                                            |
-| `USAGE_TTL`                                    | `8760h`          | 사용량 기록, 명세서 및 예산 알림의 보존 기간입니다.                                                                                                                           |
-| `AUDIT_TTL`                                    | `8760h`          | 감사 로그의 보존 기간입니다.                                                                                                                                                  |
-| `IDEMPOTENCY_TTL`                              | `24h`            | 요청 종료 후 [`Idempotency-Key`](/ko/guide/gateway/inference-api#idempotency)의 보존 기간입니다.                                                                              |
-| `OIDC_ISSUER`, `OIDC_CLIENT_ID`                | 비활성화         | [OpenID Connect로 로그인](/ko/guide/gateway/access#oidc)하기 위한 설정입니다. 두 변수를 모두 설정하세요. 발급자는 HTTPS를 사용해야 하며 서버 시작 시 접근할 수 있어야 합니다. |
-| `SECRET_STORES`                                | 없음             | [시크릿 저장소](#secret-stores)의 JSON 배열입니다.                                                                                                                            |
-| `WEBHOOKS`                                     | 없음             | [웹훅 대상](#webhooks)의 JSON 배열입니다.                                                                                                                                     |
-| `STOP_ATTEMPTS`                                | `1`              | [에이전트 실행](/ko/guide/gateway/agent-runs#stop)의 중지 알림 전송 시도 횟수입니다. 1~20으로 설정할 수 있습니다.                                                             |
-| `OPENAI_BILLING`                               | 없음             | [OpenAI 비용 가져오기](/ko/guide/gateway/usage#openai-billing)를 위한 JSON 배열입니다.                                                                                        |
-| `HYBRID`, `HYBRID_TOKEN`, `HYBRID_SIGNING_KEY` | 비활성화         | [Gateway Cloud](/ko/guide/gateway/cloud#hybrid)에 연결하기 위한 설정입니다. 세 변수를 모두 설정하세요.                                                                        |
+| 변수                                           | 기본값                        | 설명                                                                                                                                                                          |
+| ---------------------------------------------- | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                                 | 필수                          | PostgreSQL 연결 URL입니다. 원격 서버의 경우 `sslmode=verify-full`을 추가하세요.                                                                                               |
+| `MASTER_KEY`                                   | 필수                          | [설치 키](/ko/guide/gateway/installation#master-key)입니다. 32바이트의 무작위 데이터를 Base64로 인코딩한 값입니다.                                                            |
+| `ADDR`                                         | `127.0.0.1:8080`              | 수신 대기 주소입니다. 컨테이너 이미지에서는 `:8080`으로 설정됩니다.                                                                                                           |
+| `REQUEST_TTL`                                  | `720h`                        | 요청 세부 정보 및 실행 트레이스의 보존 기간입니다.                                                                                                                            |
+| `USAGE_TTL`                                    | `8760h`                       | 사용량 기록, 명세서 및 예산 알림의 보존 기간입니다.                                                                                                                           |
+| `AUDIT_TTL`                                    | `8760h`                       | 감사 로그의 보존 기간입니다.                                                                                                                                                  |
+| `IDEMPOTENCY_TTL`                              | `24h`                         | 요청 종료 후 [`Idempotency-Key`](/ko/guide/gateway/inference-api#idempotency)의 보존 기간입니다.                                                                              |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`                | 비활성화                      | [OpenID Connect로 로그인](/ko/guide/gateway/access#oidc)하기 위한 설정입니다. 두 변수를 모두 설정하세요. 발급자는 HTTPS를 사용해야 하며 서버 시작 시 접근할 수 있어야 합니다. |
+| `SECRET_STORES`                                | 없음                          | [시크릿 저장소](#secret-stores)의 JSON 배열입니다.                                                                                                                            |
+| `WEBHOOKS`                                     | 없음                          | [웹훅 대상](#webhooks)의 JSON 배열입니다.                                                                                                                                     |
+| `STOP_ATTEMPTS`                                | `1`                           | [에이전트 실행](/ko/guide/gateway/agent-runs#stop)의 중지 알림 전송 시도 횟수입니다. 1~20으로 설정할 수 있습니다.                                                             |
+| `OPENAI_BILLING`                               | 없음                          | [OpenAI 비용 가져오기](/ko/guide/gateway/usage#openai-billing)를 위한 JSON 배열입니다.                                                                                        |
+| `MODELS_DEV_URL`                               | `https://models.dev/api.json` | 매일 갱신되는 [모델 카탈로그](/ko/guide/gateway/providers#models)의 출처입니다. 미러의 HTTPS URL을 설정하거나, 다운로드를 중지하려면 `off`를 설정하세요.                      |
+| `HYBRID`, `HYBRID_TOKEN`, `HYBRID_SIGNING_KEY` | 비활성화                      | [Gateway Cloud](/ko/guide/gateway/cloud#hybrid)에 연결하기 위한 설정입니다. 세 변수를 모두 설정하세요.                                                                        |
 
 보존 기간은 `720h`와 같이 `h`, `m`, `s` 단위를 사용하는 Go 기간 형식으로 지정합니다. 일 단위는 사용할 수 없습니다. 게이트웨이는 진행 중인 요청과 정산되지 않은 요청을 지정된 기간보다 오래 보관합니다.
 

@@ -10,7 +10,7 @@ Envie exatamente uma chave virtual, em um destes locais:
 - `X-Api-Key: <virtual-key>`, para clientes da Anthropic
 - `X-Goog-Api-Key: <virtual-key>`, para clientes do Gemini
 
-Uma solicitação com duas credenciais recebe o status 401. O gateway também aceita o parâmetro de consulta `key` dos clientes do Gemini. Não o use, pois os proxies podem registrar URLs em seus logs. O parâmetro é removido antes que a solicitação seja enviada ao provedor.
+Uma solicitação com duas credenciais diferentes recebe o status 401. Nas versões posteriores à 0.3.0, a mesma chave pode estar em dois cabeçalhos. O gateway também aceita o parâmetro de consulta `key` dos clientes do Gemini. Não o use, pois os proxies podem registrar URLs em seus logs. O parâmetro é removido antes que a solicitação seja enviada ao provedor.
 
 ## Operações {#operations}
 
@@ -33,7 +33,7 @@ O provedor deve permitir a operação em `Operations`. Use os caminhos desta tab
 
 Os métodos do Gemini são `generateContent`, `streamGenerateContent`, `countTokens`, `embedContent`, `batchEmbedContents` e `predict`.
 
-O gateway encaminha a solicitação em seu formato nativo. Consulte a documentação do provedor para verificar se ele oferece suporte à operação. O gateway reconhece os campos de nível superior de cada formato. Ele rejeita campos desconhecidos, parâmetros de consulta desconhecidos e campos duplicados com o status 400. Por isso, um recurso muito recente do provedor pode não funcionar.
+O gateway encaminha a solicitação em seu formato nativo. Consulte a documentação do provedor para verificar se ele oferece suporte à operação. O gateway reconhece os campos de nível superior de cada formato. Ele rejeita campos desconhecidos, parâmetros de consulta desconhecidos e campos duplicados com o status 400. Por isso, um recurso muito recente do provedor pode não funcionar. Nas operações da Anthropic, ele aceita o parâmetro de consulta `beta=true`.
 
 ## Selecionar o modelo {#model}
 
@@ -56,17 +56,17 @@ Se o corpo de uma solicitação do Gemini repetir o modelo, o valor deverá ser 
 | `X-Delino-Gateway-Priority` | Classe de prioridade para a [fila](/pt-BR/guide/gateway/policies#queue).                                                                  |
 | `X-Delino-Gateway-Run`      | [ID da execução](/pt-BR/guide/gateway/agent-runs).                                                                                        |
 
-O gateway envia ao provedor apenas `Accept`, `Range`, `Content-Type`, `Anthropic-Version`, `Anthropic-Beta` e `OpenAI-Beta`, além de sua própria credencial. Ele remove os cookies e todos os outros cabeçalhos.
+O gateway envia ao provedor apenas `Accept`, `Range`, `Content-Type`, `Anthropic-Version`, `Anthropic-Beta` e `OpenAI-Beta`, além de sua própria credencial. Ele remove os cookies e todos os outros cabeçalhos. Dois [campos do provedor](/pt-BR/guide/gateway/providers#fields) são uma exceção: `SessionHeader` envia um pseudônimo da sessão, e `ForwardUserAgent` envia o `User-Agent` do cliente.
 
 ## Cabeçalhos da resposta
 
-| Cabeçalho                    | Significado                                                                                |
-| ---------------------------- | ------------------------------------------------------------------------------------------ |
-| `X-Request-ID`               | ID da solicitação no gateway.                                                              |
-| `X-Delino-Gateway-Code`      | Código de erro. Presente apenas em caso de erro do gateway.                                |
-| `X-Delino-Gateway-Retryable` | `true` se a mesma solicitação puder ter êxito mais tarde sem risco de duplicar o trabalho. |
-| `X-Delino-Gateway-Cache`     | `hit` se a resposta vier do cache de resultados.                                           |
-| `Retry-After`                | Tempo de espera indicado pelo provedor, se ele o tiver enviado.                            |
+| Cabeçalho                    | Significado                                                                                             |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `X-Request-ID`               | ID da solicitação no gateway.                                                                           |
+| `X-Delino-Gateway-Code`      | Código de erro. Presente apenas em caso de erro do gateway.                                             |
+| `X-Delino-Gateway-Retryable` | `true` se a mesma solicitação puder ter êxito mais tarde sem risco de duplicar o trabalho.              |
+| `X-Delino-Gateway-Cache`     | `hit` se a resposta vier do cache de resultados.                                                        |
+| `Retry-After`                | Segundos até que a primeira rota volte a ficar disponível, ou o tempo de espera indicado pelo provedor. |
 
 Os demais cabeçalhos do provedor não são encaminhados.
 

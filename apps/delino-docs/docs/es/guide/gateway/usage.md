@@ -45,7 +45,9 @@ La estimación utiliza 4 bytes por token de entrada y un máximo de 256 tokens d
 { "stream": true, "stream_options": { "include_usage": true } }
 ```
 
-Los recuentos de entrada y salida incluyen los tokens en caché y los de razonamiento. Si una ruta no tiene `CachedUSD`, `CacheWriteUSD` o `ReasoningUSD`, la puerta de enlace aplica el precio normal a esos tokens.
+Los recuentos de entrada y salida incluyen los tokens en caché y los de razonamiento. `CacheWrite` indica los tokens que el proveedor escribió en su caché. Si ni la ruta ni el [catálogo de modelos](/es/guide/gateway/providers#models) tienen `CachedUSD` o `CacheWriteUSD`, la puerta de enlace aplica a esos tokens el precio de entrada normal. Sin `ReasoningUSD`, aplica el precio de salida.
+
+En una suscripción, el coste es el valor del uso a precios de catálogo y no un cargo del proveedor. [Grupos de tus propias cuentas](/es/guide/gateway/account-pools#usage) explica cómo compararlo con la cuota del plan.
 
 ## Liquidar una solicitud de coste incierto {#settle}
 

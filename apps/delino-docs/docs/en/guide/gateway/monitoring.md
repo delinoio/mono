@@ -69,14 +69,19 @@ This page describes real requests. The decision to stop the use of a route has o
 
 This operation replaces all rules and all public status entries. Read them first with `monitor.get`. You need the `manage` permission.
 
-| Kind         | `Threshold`                                                                                     |
-| ------------ | ----------------------------------------------------------------------------------------------- |
-| `budget`     | Percentage of a budget, up to 100. It applies to each budget and budget window.                 |
-| `incident`   | Number of failures of a model in sequence. The rule sends one event for each incident.          |
-| `retirement` | Days before the retirement date of a model that an alias uses.                                  |
-| `anomaly`    | Factor greater than 1. Compares the current hour with the same hour in the previous four weeks. |
+| Kind         | `Threshold`                                                                                                                         |
+| ------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `budget`     | Percentage of a budget, up to 100. It applies to each budget and budget window.                                                     |
+| `incident`   | Number of failures of a model in sequence. The rule sends one event for each incident.                                              |
+| `retirement` | Days before the retirement date of a model that an alias uses.                                                                      |
+| `anomaly`    | Factor greater than 1. Compares the current hour with the same hour in the previous four weeks.                                     |
+| `pool`       | Percentage of the accounts of a pool that cannot answer. With `"Metric": "depletion"`: hours before the allowance of the pool ends. |
+| `credential` | Days before a provider key expires. The rule also sends an event when an account needs a new key.                                   |
+| `renewal`    | Days before the end of the billing cycle. The rule sends one event for each cycle.                                                  |
 
 For `anomaly`, also set `Dimension` (`workspace`, `key`, `provider` or `model`) and `Metric` (`requests`, `tokens`, `cost` or `error_rate`). Without data from the previous weeks, the rule sends nothing.
+
+The kinds `pool`, `credential` and `renewal` watch [your own accounts](/guide/gateway/account-pools#alerts). They need a version after 0.3.0.
 
 ### Receive a webhook {#receive}
 
@@ -110,7 +115,7 @@ If a delivery fails, the gateway waits 1 second, then 2 seconds, then 4 seconds,
 
 ### Record alerts without a webhook {#recorded-alerts}
 
-Omit `Destination` and `MaxAttempts` to keep the alerts of a rule in the gateway. The gateway then makes no outbound call for the rule. This needs a version after 0.2.1.
+Omit `Destination` and `MaxAttempts` to keep the alerts of a rule in the gateway. The gateway then makes no outbound call for the rule. This needs version 0.3.0 or later.
 
 ```bash
 printf '%s\n' '{"Rules":[{"Name":"budget","Kind":"budget","Threshold":80}]}' |

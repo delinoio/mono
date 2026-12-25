@@ -20,6 +20,7 @@ N’exposez que les chemins suivants :
 | `/`, `/console/`                        | Utilisateurs de la console                                                                      |
 | `/delino.gateway.v1.ManagementService/` | La console, la CLI et les comptes de service                                                    |
 | `/status`                               | Tout le monde, si vous [publiez un état du service](/fr/guide/gateway/monitoring#public-status) |
+| `/llms.txt`                             | Agents d’IA. Un texte public fixe, sans données sur votre installation                          |
 
 Gardez `/metrics`, `/livez` et `/readyz` privés. Ils ne nécessitent aucune authentification.
 
@@ -43,7 +44,7 @@ Configurez le proxy selon les règles suivantes :
 
 L’API de gestion et l’API d’inférence peuvent utiliser des noms d’hôte ou des réseaux différents. Par exemple, exposez les chemins d’inférence à vos applications et les autres chemins uniquement sur le réseau de votre entreprise.
 
-La passerelle a besoin de connexions HTTPS sortantes vers les fournisseurs, ainsi que vers les coffres de secrets, les webhooks et le fournisseur d’identité que vous configurez.
+La passerelle a besoin de connexions HTTPS sortantes vers les fournisseurs, ainsi que vers les coffres de secrets, les webhooks et le fournisseur d’identité que vous configurez. Elle lit aussi le [catalogue de modèles](/fr/guide/gateway/providers#models) public sur `https://models.dev`, sauf si vous définissez `MODELS_DEV_URL`.
 
 ## Exécuter la passerelle en tant que service
 

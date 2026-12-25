@@ -36,6 +36,35 @@ describe("guide sections", () => {
     });
   }
 
+  for (const { prefix, pools, agents } of [
+    {
+      prefix: "",
+      pools: "Pools of your own accounts",
+      agents: "Operate with an AI agent",
+    },
+    { prefix: "/ko", pools: "본인 계정 풀", agents: "AI 에이전트로 운영" },
+  ]) {
+    test(`opens the Gateway pages for own accounts and AI agents on ${prefix || "/"}`, async ({
+      app,
+      browser,
+    }) => {
+      await browser.setViewport({ width: 1440, height: 900 });
+      const link = (page: string) =>
+        browser.locator(`${sidebar} a[href="${prefix}/guide/${page}"]`);
+
+      await app.open(`${prefix}/guide/gateway`);
+      for (const [page, title] of [
+        ["gateway/account-pools", pools],
+        ["gateway/ai-agents", agents],
+      ]) {
+        await link(page).click();
+        await expect(browser).toHaveURL(`${prefix}/guide/${page}`);
+        await expect(link(page)).toHaveText(title);
+        await expect(browser.locator(".rp-doc h1")).toContainText(title);
+      }
+    });
+  }
+
   test("shows one home page card for each product section", async ({
     app,
     browser,

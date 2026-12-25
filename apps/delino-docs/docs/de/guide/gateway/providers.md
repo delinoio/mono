@@ -22,7 +22,9 @@ Um Anbieter und Anbieterschlüssel zu ändern, benötigen Sie die Berechtigung `
 
 4. Wählen Sie **Anbieter hinzufügen**.
 
-Eine Vorlage enthält lediglich Vorschläge für die Werte. Sie bestätigt nicht, dass Ihr Konto die API nutzen kann, und enthält keine Preise.
+Eine Vorlage enthält lediglich Vorschläge für die Werte. Sie bestätigt nicht, dass Ihr Konto die API nutzen kann. Die Preise liefert der [Modellkatalog](#models).
+
+Eine Vorlage der Art `subscription` ist für einen Tarif mit fester Gebühr gedacht. Lesen Sie für einen solchen Tarif zuerst die Regeln des Anbieters und folgen Sie dann [Pools aus eigenen Konten](/de/guide/gateway/account-pools). Diese Vorlagen setzen eine neuere Version als 0.3.0 voraus.
 
 Über die Konsole können Sie nur Anbieter mit einem neuen Namen hinzufügen. Wenn der Name bereits vorhanden ist, wird `That provider already exists. Choose a new name.` angezeigt. Verwenden Sie die CLI, um einen Anbieter zu ändern.
 
@@ -33,8 +35,10 @@ Eine Vorlage enthält lediglich Vorschläge für die Werte. Sie bestätigt nicht
    ```bash
    printf '%s\n' '{"Query":"openai"}' |
      delino-gateway rpc catalog.search --input - --json |
-     jq '.[] | select(.BaseURL) | {ID, BaseURL, RequiresKey, Operations}'
+     jq '.[] | select(.BaseURL) | {ID, Kind, BaseURL, RequiresKey, Operations, Auth, SessionHeader, ForwardUserAgent, KeyURL}'
    ```
+
+   Wenn `Auth`, `SessionHeader` oder `ForwardUserAgent` einen Wert hat, übernehmen Sie ihn ebenfalls. `KeyURL` ist die Seite, auf der Sie einen Schlüssel erstellen.
 
 2. Registrieren Sie den Anbieter:
 
@@ -52,22 +56,25 @@ Eine Vorlage enthält lediglich Vorschläge für die Werte. Sie bestätigt nicht
 
 ### Anbieterfelder {#fields}
 
-| Feld          | Standardwert                | Bedeutung                                                                                                                                       |
-| ------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Name`        | Erforderlich                | Name mit bis zu 512 Byte, ohne `/`.                                                                                                             |
-| `BaseURL`     | Erforderlich                | HTTPS-Ursprung mit optionalem Pfadpräfix. Er darf keinen Benutzernamen, keine Abfrage und kein Fragment enthalten.                              |
-| `RequiresKey` | `false`                     | Routen ohne Anbieterschlüssel ablehnen.                                                                                                         |
-| `Operations`  | Nur Chatvervollständigungen | Zulässige [Operationspfade](/de/guide/gateway/inference-api#operations). Ohne dieses Feld funktioniert nur `/v1/chat/completions`.              |
-| `Local`       | `false`                     | Anfragen bleiben auf Ihren eigenen Systemen. Aktivieren Sie diese Option erst, nachdem Sie geprüft haben, wo der Anbieter Anfragen verarbeitet. |
-| `Limits`      | Keine                       | [Limits](/de/guide/gateway/policies#limits) für alle Anfragen des Arbeitsbereichs an diesen Anbieter.                                           |
-| `Mock`        | `false`                     | Einen [Mock-Anbieter](#mock) erstellen. Er hat keine `BaseURL` und keinen Schlüssel.                                                            |
-| `Steps`       | Keine                       | Vordefinierte Antworten eines Mock-Anbieters.                                                                                                   |
+| Feld               | Standardwert                | Bedeutung                                                                                                                                       |
+| ------------------ | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Name`             | Erforderlich                | Name mit bis zu 512 Byte, ohne `/`.                                                                                                             |
+| `BaseURL`          | Erforderlich                | HTTPS-Ursprung mit optionalem Pfadpräfix. Er darf keinen Benutzernamen, keine Abfrage und kein Fragment enthalten.                              |
+| `RequiresKey`      | `false`                     | Routen ohne Anbieterschlüssel ablehnen.                                                                                                         |
+| `Operations`       | Nur Chatvervollständigungen | Zulässige [Operationspfade](/de/guide/gateway/inference-api#operations). Ohne dieses Feld funktioniert nur `/v1/chat/completions`.              |
+| `Local`            | `false`                     | Anfragen bleiben auf Ihren eigenen Systemen. Aktivieren Sie diese Option erst, nachdem Sie geprüft haben, wo der Anbieter Anfragen verarbeitet. |
+| `Limits`           | Keine                       | [Limits](/de/guide/gateway/policies#limits) für alle Anfragen des Arbeitsbereichs an diesen Anbieter.                                           |
+| `Auth`             | Header der nativen API      | `bearer` sendet den Schlüssel bei jeder Operation als Bearer-Token.                                                                             |
+| `SessionHeader`    | Keine                       | `x-opencode-session` sendet ein Pseudonym der [Sitzung](/de/guide/gateway/routing#sessions). OpenCode Go benötigt es.                           |
+| `ForwardUserAgent` | `false`                     | Sendet den `User-Agent` des Clients an den Anbieter.                                                                                            |
+| `Mock`             | `false`                     | Einen [Mock-Anbieter](#mock) erstellen. Er hat keine `BaseURL` und keinen Schlüssel.                                                            |
+| `Steps`            | Keine                       | Vordefinierte Antworten eines Mock-Anbieters.                                                                                                   |
 
 Unverschlüsseltes HTTP funktioniert nur für `localhost` und Loopback-IP-Adressen, etwa für Ollama, LM Studio oder vLLM auf dem Gateway-Host. In einem Container verweist eine Loopback-Adresse auf den Container selbst.
 
 Schreiben Sie Gemini-Operationen mit dem wörtlichen Text `{model}`, zum Beispiel `/v1beta/models/{model}:generateContent`.
 
-Das Gateway sendet den Anbieterschlüssel im Header der nativen API: `X-Api-Key` für `/v1/messages`, `X-Goog-Api-Key` für die Gemini-Pfade und `Authorization: Bearer` für alle anderen Pfade. Andere Authentifizierungsverfahren wie signierte Anfragen werden nicht unterstützt.
+Das Gateway sendet den Anbieterschlüssel im Header der nativen API: `X-Api-Key` für `/v1/messages`, `X-Goog-Api-Key` für die Gemini-Pfade und `Authorization: Bearer` für alle anderen Pfade. Mit `"Auth": "bearer"` verwendet es `Authorization: Bearer` für alle Pfade. Andere Authentifizierungsverfahren wie signierte Anfragen werden nicht unterstützt.
 
 ## Anbieterschlüssel hinzufügen {#keys}
 
@@ -87,14 +94,16 @@ Das Gateway verschlüsselt das Geheimnis mit dem Installationsschlüssel. Kein B
 
 ### Anbieterschlüssel einschränken {#restrict}
 
-| Feld         | Bedeutung                                                                                                                                                             |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Account`    | Ein Name für das Konto beim Anbieter. Schlüssel mit demselben `Account` zählen in der Nutzungsstatistik als ein Konto. Sie können den Namen später nicht mehr ändern. |
-| `QuotaGroup` | Ein Name für Schlüssel, die sich ein Kontingent beim Anbieter teilen.                                                                                                 |
-| `Users`      | IDs der Benutzer und Dienstkonten, deren virtuelle Schlüssel diesen Schlüssel verwenden dürfen.                                                                       |
-| `Keys`       | IDs der virtuellen Schlüssel, die diesen Schlüssel verwenden dürfen.                                                                                                  |
-| `Models`     | Modelle beim Anbieter, die mit diesem Schlüssel aufgerufen werden dürfen.                                                                                             |
-| `Limits`     | [Limits](/de/guide/gateway/policies#limits) für diesen Schlüssel.                                                                                                     |
+| Feld         | Bedeutung                                                                                                                                                                                          |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Account`    | Ein Name für das Konto beim Anbieter. Schlüssel mit demselben `Account` zählen in der Nutzungsstatistik als ein Konto. Sie können den Namen später nicht mehr ändern.                              |
+| `QuotaGroup` | Ein Name für Schlüssel, die sich ein Kontingent beim Anbieter teilen.                                                                                                                              |
+| `Users`      | IDs der Benutzer und Dienstkonten, deren virtuelle Schlüssel diesen Schlüssel verwenden dürfen.                                                                                                    |
+| `Keys`       | IDs der virtuellen Schlüssel, die diesen Schlüssel verwenden dürfen.                                                                                                                               |
+| `Models`     | Modelle beim Anbieter, die mit diesem Schlüssel aufgerufen werden dürfen.                                                                                                                          |
+| `Limits`     | [Limits](/de/guide/gateway/policies#limits) für diesen Schlüssel.                                                                                                                                  |
+| `OwnAccount` | `true` erklärt, dass das Konto Ihnen gehört. Danach können nur Ihre eigenen virtuellen Schlüssel diesen Schlüssel nutzen. Siehe [Pools aus eigenen Konten](/de/guide/gateway/account-pools#rules). |
+| `Endpoints`  | Weitere Anbieter auf demselben Host, die diesen Schlüssel akzeptieren, zum Beispiel für ein anderes API-Format. Sie teilen sich ein Kontingent.                                                    |
 
 Wenn Sie eine Liste weglassen, gelten dadurch keine zusätzlichen Einschränkungen. Eine leere Liste lässt nichts zu.
 
@@ -126,11 +135,19 @@ printf '%s\n' '{"Name":"service"}' |
 
 **Warnung:** Dieser Befehl entfernt auch alle Routen, die den Schlüssel verwenden. Ein Alias ohne weitere Route wird gelöscht. Wenn Sie später einen Schlüssel mit demselben Namen speichern, müssen Sie die Routen erneut binden.
 
-## Modellkatalog synchronisieren {#models}
+## Modellkatalog und Preise {#models}
 
 Der Katalog eines Arbeitsbereichs enthält die Kontextgröße, die Preise, die Funktionen und das Außerbetriebnahmedatum der Modelle. Das Gateway verwendet diese Werte für Routen, bei denen sie nicht angegeben sind.
 
-Um die Modellliste eines Anbieters abzurufen, öffnen Sie **Modelle** und wählen Sie **Modelle synchronisieren** oder verwenden Sie die CLI:
+Für jeden Wert verwendet das Gateway die erste dieser Quellen, die ihn enthält:
+
+1. **Ihr Wert:** Sie legen ihn in der Konsole oder mit `model.set` fest.
+2. **Der Anbieter:** Das Gateway liest die Modellliste des Anbieters einmal täglich und außerdem kurz nachdem Sie einen neuen Anbieterschlüssel gespeichert haben. Die `Operations` des Anbieters müssen `/v1/models` enthalten.
+3. **models.dev:** Der öffentliche Katalog von [models.dev](https://models.dev) enthält Preise, Kontextgrößen und Funktionen. Das Gateway verwendet ihn für einen Anbieter, dessen Basis-URL mit der einer Vorlage übereinstimmt.
+
+Das Gateway lädt den Katalog von models.dev höchstens einmal täglich herunter. Die Anfrage enthält keine Daten über Ihre Installation. Ohne Internetzugang verwendet das Gateway die Kopie in seinem Release. Mit der [Einstellung `MODELS_DEV_URL`](/de/guide/gateway/settings) können Sie einen Spiegelserver wählen oder das Herunterladen abschalten. Die täglichen Aktualisierungen setzen eine neuere Version als 0.3.0 voraus.
+
+Um die Modellliste eines Anbieters sofort abzurufen, öffnen Sie **Modelle** und wählen Sie **Modelle synchronisieren** oder verwenden Sie die CLI:
 
 ```bash
 printf '%s\n' '{"Provider":"openai","Key":"service"}' |
@@ -139,8 +156,9 @@ delino-gateway rpc model.list
 ```
 
 - Die Synchronisierung ruft `<BaseURL>/v1/models` mit einem Bearer-Token ab und erwartet eine Liste im OpenAI-Format. Mit den nativen Modelllisten von Anthropic und Gemini funktioniert sie nicht.
-- Die meisten Anbieter geben nur Modell-IDs zurück. OpenRouter liefert zusätzlich Preise, Kontextgrößen und Funktionen. Bei den anderen Anbietern fügen Sie diese Werte dem Modell oder der Route hinzu.
-- Wenn eine Synchronisierung fehlschlägt, kennzeichnet das Gateway alle Modelle dieses Anbieters als veraltet und lehnt Routen zu ihnen mit der Begründung `stale_model` ab. Beheben Sie das Problem und synchronisieren Sie erneut. Modelle, die nicht im Katalog enthalten sind, sind davon nicht betroffen.
+- Die meisten Anbieter geben nur Modell-IDs zurück. OpenRouter liefert zusätzlich Preise, Kontextgrößen und Funktionen. Ist ein Anbieter in models.dev enthalten, ergänzt das Gateway diese Werte. Bei den anderen Anbietern fügen Sie sie dem Modell oder der Route hinzu.
+- Wenn eine von Ihnen gestartete Synchronisierung fehlschlägt, kennzeichnet das Gateway alle Modelle dieses Anbieters als veraltet und lehnt Routen zu ihnen mit der Begründung `stale_model` ab. Beheben Sie das Problem und synchronisieren Sie erneut. Modelle, die nicht im Katalog enthalten sind, sind davon nicht betroffen. Schlägt die tägliche Synchronisierung fehl, bleibt die letzte Liste in Gebrauch.
+- Die tägliche Synchronisierung verwendet nie einen gemeinsam genutzten Anbieterschlüssel mit einer Einschränkung durch `Users` oder `Keys`. Hat ein Anbieter nur solche Schlüssel, starten Sie die Synchronisierung selbst.
 
 Um Werte hinzuzufügen oder zu korrigieren, wählen Sie **+ Modell aktualisieren** oder verwenden Sie die CLI. Preise werden in USD pro Token als Dezimalzahlen in Zeichenketten angegeben. Beispielsweise entsprechen 2,50 USD pro Million Token dem Wert `0.0000025`.
 
@@ -155,14 +173,44 @@ printf '%s\n' '{
 }' | delino-gateway rpc model.set --input -
 ```
 
-Sie können auch `CachedUSD`, `CacheWriteUSD` und [`Tiers`](/de/guide/gateway/routing#price-tiers) festlegen. Ein von Ihnen festgelegter Wert bleibt erhalten, wenn eine spätere Synchronisierung einen anderen Wert liefert. Um zum Wert des Anbieters zurückzukehren, geben Sie das Feld in `Clear` an:
+Sie können auch `CachedUSD`, `CacheWriteUSD` und [`Tiers`](/de/guide/gateway/routing#price-tiers) festlegen. Wenn Sie `InputUSD` festlegen, legen Sie auch die Cachepreise fest, da die Cachepreise der anderen Quellen dann nicht mehr gelten. Ein von Ihnen festgelegter Wert bleibt erhalten, wenn eine spätere Synchronisierung einen anderen Wert liefert. Um zum Wert der nächsten Quelle zurückzukehren, geben Sie das Feld in `Clear` an:
 
 ```bash
 printf '%s\n' '{"Provider":"openai","ID":"<upstream-model>","Clear":["InputUSD"]}' |
   delino-gateway rpc model.set --input -
 ```
 
-`model.list` zeigt in `Fields` die Quelle jedes Werts und in `Hidden` die Anbieterwerte an, die Sie durch eigene Werte ersetzt haben. Dieses Verhalten setzt eine neuere Version als 0.2.1 voraus.
+`model.list` zeigt in `Fields` die Quelle jedes Werts und in `Hidden` die nicht verwendeten Werte an. Dieses Verhalten setzt eine neuere Version als 0.3.0 voraus.
+
+### Große Preisänderungen prüfen {#price-review}
+
+Eine Synchronisierung übernimmt den ersten Preis eines Modells und kleine Preisänderungen sofort. Eine Änderung wartet auf Ihre Entscheidung, wenn sie einen Preis auf null setzt, auf mehr als das Vierfache erhöht oder auf weniger als ein Viertel senkt. Bis dahin gilt der aktuelle Preis weiter.
+
+Öffnen Sie in der Konsole **Modelle**. Wartet eine Änderung, zeigt die Tabelle **Price changes to review** den aktuellen und den neuen Preis für eine Million Token. Vergleichen Sie den neuen Preis mit der Preisseite des Anbieters und wählen Sie **Accept** oder **Keep current**.
+
+Mit der CLI:
+
+```bash
+delino-gateway rpc model.review --json |
+  jq '.[] | {Provider, Model, Current, Proposed, Source, Proposal}'
+printf '%s\n' '{
+  "Provider": "openai",
+  "ID": "<upstream-model>",
+  "Proposal": "<proposal>",
+  "Decision": "accept"
+}' | delino-gateway rpc model.resolve --input -
+```
+
+- Bei der Entscheidung `keep` fragt das Gateway erst wieder, wenn sich der neue Preis ändert.
+- Hat sich der neue Preis geändert, nachdem Sie ihn gelesen haben, schlägt der Befehl mit dem Code `already_exists` fehl. Lesen Sie die Liste erneut.
+- Ein Preis, den Sie selbst festlegen, gilt sofort und beendet die Prüfung.
+
+### Preise von null {#zero-prices}
+
+Das Gateway kennzeichnet eine Route nie als kostenlos, weil ein Preis im Katalog null ist.
+
+- Bei einer Vorlage der Art `subscription` ist ein Nullpreis von models.dev ein bekannter Preis. Die Anfragen funktionieren und zählen für die Token- und Anfragelimits, aber nicht für ein Budget.
+- Bei einer Vorlage der Art `metered` kann ein erster Nullpreis von models.dev auch bedeuten, dass der Preis fehlt. Der Preis bleibt dann unbekannt und das Gateway lehnt die Route ab. Ist das Modell kostenlos, setzen Sie `Free` in der Route.
 
 ### Außerbetriebnahme von Modellen {#retirement}
 
@@ -209,3 +257,4 @@ Ein Anbieter mit einer Route oder einem Anbieterschlüssel kann nicht gelöscht 
 ## Nächste Schritte
 
 - Unter [Aliase und Routing](/de/guide/gateway/routing) erfahren Sie, wie Sie den Anbieter für Anwendungen verfügbar machen.
+- Unter [Pools aus eigenen Konten](/de/guide/gateway/account-pools) erfahren Sie, wie Sie mehrere Abonnements mit einem Befehl verbinden.

@@ -41,7 +41,7 @@ printf '%s\n' '{
 }' | delino-gateway rpc alias.set --input -
 ```
 
-`alias.set` replaces the complete alias. The console form shows only a part of the settings, and keeps the settings that it does not show.
+`alias.set` replaces the complete alias. The console form shows only a part of the settings, and keeps the settings that it does not show. It cannot save an alias with a route to a pool: use the CLI for such an alias.
 
 For the Gemini paths, the alias name is part of the URL. Use only letters, digits, `.`, `_` and `-` in such a name.
 
@@ -49,9 +49,10 @@ For the Gemini paths, the alias name is part of the URL. Use only letters, digit
 
 | Field                                          | Meaning                                                                                                                                                                          |
 | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Provider`                                     | Provider name. Required.                                                                                                                                                         |
+| `Provider`                                     | Provider name. Required, except for a route with `Pool`.                                                                                                                         |
 | `Model`                                        | Model ID at the provider. Required.                                                                                                                                              |
 | `Key`                                          | Provider key name. Required if the provider requires a key.                                                                                                                      |
+| `Pool`                                         | Name of a [pool of your own accounts](/guide/gateway/account-pools#pool). It replaces `Provider` and `Key`.                                                                      |
 | `Context`                                      | Context size in tokens. For a real provider, set it here or in the model catalog. Without a value, the gateway refuses the route with `context_limit`. A mock route uses 8192.   |
 | `Features`                                     | What the model supports: `streaming`, `tools`, `structured_outputs`, `images`, `reasoning`. If a request needs a feature that is not in the list, the gateway refuses the route. |
 | `InputUSD`, `OutputUSD`                        | Price in USD per token.                                                                                                                                                          |
@@ -66,7 +67,7 @@ For the Gemini paths, the alias name is part of the URL. Use only letters, digit
 | `Version`                                      | A name for the model version. The [result cache](/guide/gateway/configuration#cache) needs it.                                                                                   |
 | `ExpectedOutput`, `BytesPerToken`              | Values for the cost estimate. The defaults are 256 output tokens and 4 bytes per token.                                                                                          |
 
-**A route without a known price does not work.** The gateway cannot check a budget without a price, so it answers `price_unknown`. Set the prices, or mark the route as free. An administrator can permit unknown prices with `AllowUnknownPrice` in the [workspace configuration](/guide/gateway/configuration#settings).
+**A route without a known price does not work.** The gateway cannot check a budget without a price, so it answers `price_unknown`. For many providers, the [model catalog](/guide/gateway/providers#models) supplies the prices. For the others, set the prices, or mark the route as free. An administrator can permit unknown prices with `AllowUnknownPrice` in the [workspace configuration](/guide/gateway/configuration#settings).
 
 `Free` and the feature list are your statements. Check them with the documentation of the provider.
 
@@ -94,7 +95,7 @@ Some models have higher prices above an input size. `Tiers` describes these pric
 - A route can have at most 16 tiers, with increasing values of `AboveInput`.
 - A tier without `InputUSD` or `OutputUSD` keeps the usual price for that side. A tier with an input price but without a cache price uses its input price for the cache.
 - `CacheWriteUSD` is one price for all cache lifetimes. If your applications use a longer lifetime with a higher price, enter the higher price.
-- `CacheWriteUSD` and `Tiers` need a version after 0.2.1.
+- `CacheWriteUSD` and `Tiers` need a version after 0.3.0.
 
 The prices of a route have priority over the prices of the model catalog. If a route sets `InputUSD`, the gateway does not use the cache prices and tiers of the catalog for the route.
 
@@ -143,6 +144,8 @@ To send approximately 10% of the requests to a new model, give two routes the sa
 
 If the limits of the first route are exhausted, for example the budget of its provider, the gateway uses the next route in the order.
 
+A route to a pool can use several accounts. The [strategy of the pool](/guide/gateway/account-pools#pool) sets their order, and the routes before and after it keep their place in the list.
+
 ### Sessions {#sessions}
 
 A session is one conversation of a client. The gateway keeps a session on the provider key that served it last, so that the provider can reuse its prompt cache. If this key cannot serve a request, the gateway uses another permitted route, and the session moves to the key that succeeds. A session ends after 24 hours without a successful request.
@@ -161,7 +164,7 @@ The gateway uses the first of these identifiers:
 - Sessions are separate for each workspace, virtual key and alias. The gateway stores only a hash of the identifier.
 - The gateway ignores an identifier of more than 512 bytes. A plain `metadata.user_id` does not select a session.
 - A session never overrides a policy, a limit or a blocked provider key.
-- The gateway does not forward these headers. For a provider at `opencode.ai`, which requires a session header, it sends a pseudonym of the session.
+- The gateway does not forward these headers. If a provider has a [`SessionHeader`](/guide/gateway/providers#fields) or is at `opencode.ai`, the gateway sends it a pseudonym of the session.
 
 ### Routing rules {#rules}
 

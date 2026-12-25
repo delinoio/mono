@@ -10,7 +10,7 @@
 - `X-Api-Key: <virtual-key>`，适用于 Anthropic 客户端
 - `X-Goog-Api-Key: <virtual-key>`，适用于 Gemini 客户端
 
-携带两个凭据的请求会收到状态码 401。网关也接受 Gemini 客户端的 `key` 查询参数。请勿使用该参数，因为代理可能会将 URL 写入日志。网关会在将请求发送给提供商之前移除该参数。
+携带两个不同凭据的请求会收到状态码 401。在高于 0.3.0 的版本中，可以在两个请求头中使用同一个密钥。网关也接受 Gemini 客户端的 `key` 查询参数。请勿使用该参数，因为代理可能会将 URL 写入日志。网关会在将请求发送给提供商之前移除该参数。
 
 ## 操作 {#operations}
 
@@ -33,7 +33,7 @@
 
 Gemini 方法包括 `generateContent`、`streamGenerateContent`、`countTokens`、`embedContent`、`batchEmbedContents` 和 `predict`。
 
-网关按原生格式转发请求。请查阅提供商的文档，确认其支持相应操作。网关可识别每种格式的顶级字段。如果请求中存在未知字段、未知查询参数或重复字段，网关会拒绝请求并返回状态码 400，因此提供商刚推出的功能可能无法使用。
+网关按原生格式转发请求。请查阅提供商的文档，确认其支持相应操作。网关可识别每种格式的顶级字段。如果请求中存在未知字段、未知查询参数或重复字段，网关会拒绝请求并返回状态码 400，因此提供商刚推出的功能可能无法使用。对于 Anthropic 操作，网关接受查询参数 `beta=true`。
 
 ## 选择模型 {#model}
 
@@ -56,7 +56,7 @@ Gemini 方法包括 `generateContent`、`streamGenerateContent`、`countTokens`�
 | `X-Delino-Gateway-Priority` | [队列](/zh-Hans/guide/gateway/policies#queue)的优先级类别。                                        |
 | `X-Delino-Gateway-Run`      | [运行 ID](/zh-Hans/guide/gateway/agent-runs)。                                                     |
 
-网关仅向提供商发送 `Accept`、`Range`、`Content-Type`、`Anthropic-Version`、`Anthropic-Beta` 和 `OpenAI-Beta`，以及网关自己的凭据。网关会移除 Cookie 和所有其他请求头。
+网关仅向提供商发送 `Accept`、`Range`、`Content-Type`、`Anthropic-Version`、`Anthropic-Beta` 和 `OpenAI-Beta`，以及网关自己的凭据。网关会移除 Cookie 和所有其他请求头。有两个[提供商字段](/zh-Hans/guide/gateway/providers#fields)例外：`SessionHeader` 会发送会话的化名标识符，`ForwardUserAgent` 会发送客户端的 `User-Agent`。
 
 ## 响应头
 
@@ -66,7 +66,7 @@ Gemini 方法包括 `generateContent`、`streamGenerateContent`、`countTokens`�
 | `X-Delino-Gateway-Code`      | 错误代码。仅在网关发生错误时返回。                              |
 | `X-Delino-Gateway-Retryable` | 如果稍后重试同一请求可能成功且没有重复执行的风险，则为 `true`。 |
 | `X-Delino-Gateway-Cache`     | 如果响应来自结果缓存，则为 `hit`。                              |
-| `Retry-After`                | 提供商指定的等待时间（如果提供商发送了该响应头）。              |
+| `Retry-After`                | 距第一条路由恢复可用的秒数，或提供商指定的等待时间。            |
 
 网关不会转发提供商的其他响应头。
 

@@ -34,18 +34,18 @@
 
 ## CLI 错误
 
-| 消息                                                                          | 原因和解决方法                                                                                                                                              |
-| ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `gateway connection failed. Check the URL and action outcome before retrying` | 地址不正确、服务器未运行，或调用耗时超过两分钟。再次提交更改之前，请检查更改是否已保存。                                                                    |
-| `use HTTPS or a local HTTP URL with a loopback IP address`                    | 请使用 `http://127.0.0.1:8080`，而不是 `http://localhost:8080`。对于其他主机，请使用 HTTPS。                                                                |
-| `pipe a password or set DELINO_GATEWAY_PASSWORD to avoid terminal echo`       | 该命令不会提示输入密码。请[通过管道传入密码](/zh-Hans/guide/gateway/cli#session)。                                                                          |
-| `sign in again or check the service account token`                            | 会话已在 12 小时后过期、`DELINO_GATEWAY_TOKEN` 为空，或令牌已被撤销。                                                                                       |
-| `access denied. Check the workspace and role grants`                          | 你的[角色](/zh-Hans/guide/gateway/access#roles)无权执行该操作，或 `DELINO_GATEWAY_WORKSPACE` 缺失或不正确。启用 Hybrid 时，在本地更改策略的操作也会被拒绝。 |
-| `check the action name and input fields`                                      | 操作不存在、字段名或值不正确，或 JSON 引用了不存在的对象。字段名以大写字母开头。                                                                            |
-| `refresh the current state before submitting changes`                         | 对象已存在，或配置在预览后发生了变化。请读取当前状态，然后重试。                                                                                            |
-| `input must be one JSON object`                                               | 输入为空、不是 JSON，或是一个列表。                                                                                                                         |
+| 消息                                                                          | 原因和解决方法                                                                                                                                                                                                                                  |
+| ----------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `gateway connection failed. Check the URL and action outcome before retrying` | 地址不正确、服务器未运行，或调用耗时超过两分钟。再次提交更改之前，请检查更改是否已保存。                                                                                                                                                        |
+| `use HTTPS or a local HTTP URL with a loopback IP address`                    | 请使用 `http://127.0.0.1:8080`，而不是 `http://localhost:8080`。对于其他主机，请使用 HTTPS。                                                                                                                                                    |
+| `pipe a password or set DELINO_GATEWAY_PASSWORD to avoid terminal echo`       | 该命令不会提示输入密码。请[通过管道传入密码](/zh-Hans/guide/gateway/cli#session)。                                                                                                                                                              |
+| `sign in again or check the service account token`                            | 会话已在 12 小时后过期、`DELINO_GATEWAY_TOKEN` 为空，或令牌已被撤销。                                                                                                                                                                           |
+| `access denied. Check the workspace and role grants`                          | 你的[角色](/zh-Hans/guide/gateway/access#roles)无权执行该操作，或 `DELINO_GATEWAY_WORKSPACE` 缺失或不正确。启用 Hybrid 时，在本地更改策略的操作也会被拒绝。                                                                                     |
+| `check the action name and input fields`                                      | 操作不存在、字段名或值不正确，或 JSON 引用了不存在的对象。字段名以大写字母开头。同一行中的 `message`、`field` 和 `hint` 会说明问题。`field` 是输入中的路径，例如 `/Routes/0/Provider`。`delino-gateway actions <action>` 会显示允许使用的字段。 |
+| `refresh the current state before submitting changes`                         | 对象已存在，或配置在预览后发生了变化。请读取当前状态，然后重试。                                                                                                                                                                                |
+| `input must be one JSON object`                                               | 输入为空、不是 JSON，或是一个列表。                                                                                                                                                                                                             |
 
-`invalid_argument` 不会指明哪个字段不正确。常见原因如下：
+在高于 0.3.0 的版本中，如果你可以通过修改输入来解决问题，`invalid_argument` 错误会指明字段和问题。常见原因如下：
 
 - `provider.set`：基础 URL 对非本地主机使用了 HTTP，或包含查询参数。也可能是提供商已有密钥，而你更改了基础 URL。
 - `provider.delete`：仍有路由或提供商密钥在使用该提供商。
@@ -58,12 +58,12 @@
 
 ### 400 `invalid_request`
 
-网关只接受各 API 定义的字段，其他字段会被拒绝。请移除原生 API 不支持的字段和查询参数。两个常见原因是：工作区没有默认别名，而请求未指定 `model`；使用了 [Anthropic SDK](/zh-Hans/guide/gateway/applications) 的 `client.beta` 方法。
+网关只接受各 API 定义的字段，其他字段会被拒绝。请移除原生 API 不支持的字段和查询参数。常见原因是工作区没有默认别名，而请求未指定 `model`。在 0.3.0 及更早版本中，使用 [Anthropic SDK](/zh-Hans/guide/gateway/applications) 的 `client.beta` 方法也是原因之一。
 
 ### 401 `authentication`
 
 - 虚拟密钥不正确、已过期或已被撤销。签发的令牌以 `dgv_` 或 `dge_` 开头。
-- 应用程序发送了两份凭据，例如同时发送了 `Authorization` 和 `X-Api-Key`。
+- 应用程序发送了两份不同的凭据，例如分别放在 `Authorization` 和 `X-Api-Key` 中。
 - 使用运行实例的临时密钥时，需要提供 `X-Delino-Gateway-Run` 标头。已停止的运行实例不接受任何请求。
 - 管理令牌（`dgs_` 或 `dgsa_`）不能用于推理。
 
@@ -90,22 +90,27 @@
 
 别名不存在，或没有路由可以处理该请求。请模拟请求，并在 `Denied` 中查找原因：
 
-| 原因                                              | 解决方法                                                                                                                 |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `Denied` 中没有条目                               | 别名不正确，或请求未指定模型且没有默认别名。                                                                             |
-| `unsupported:/v1/...`                             | 将该路径添加到提供商的 `Operations` 中。                                                                                 |
-| `unsupported:streaming`、`unsupported:tools` 等   | 如果模型支持该功能，请将其添加到路由的 `Features` 中。                                                                   |
-| `context_limit`                                   | 设置路由的 `Context`。如果已设置，则说明输入和最大输出的总量过大。                                                       |
-| `model_denied`、`provider_denied`                 | 策略或虚拟密钥不允许使用该路由。`Models` 必须包含提供商的模型 ID，而不是别名。                                           |
-| `region_denied`、`retention_denied`、`local_only` | 访问规则与 `Region`、`RetentionDays` 或提供商不匹配。                                                                    |
-| `ip_denied`                                       | 客户端地址不在 `CIDRs` 中。使用代理时，此地址为代理的地址。                                                              |
-| `credential_grant_denied`                         | 提供商密钥仅限其他用户、虚拟密钥或模型使用。                                                                             |
-| `credential_unavailable`                          | 提供商密钥缺失，或其密钥存储服务在过去 30 秒内未响应。                                                                   |
-| `key_unavailable`                                 | 提供商密钥[已被阻止](/zh-Hans/guide/gateway/routing#blocked-keys)。`credential.list` 中的 `Block` 会显示原因和结束时间。 |
-| `quota_exhausted`                                 | 提供商报告配额已用尽。请等待**提供商密钥**中显示的重置时间。                                                             |
-| `provider_unhealthy`                              | 模型连续多次调用失败。需要一次成功的[健康探测](/zh-Hans/guide/gateway/routing#health)。                                  |
-| `stale_model`                                     | 上次同步模型列表失败，或模型已不在列表中。请重新[同步](/zh-Hans/guide/gateway/providers#models)。                        |
-| `retired_model`                                   | 已过停用日期。请绑定其他模型。                                                                                           |
+| 原因                                              | 解决方法                                                                                                                         |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `Denied` 中没有条目                               | 别名不正确，或请求未指定模型且没有默认别名。                                                                                     |
+| `unsupported:/v1/...`                             | 将该路径添加到提供商的 `Operations` 中。                                                                                         |
+| `unsupported:streaming`、`unsupported:tools` 等   | 如果模型支持该功能，请将其添加到路由的 `Features` 中。                                                                           |
+| `context_limit`                                   | 设置路由的 `Context`。如果已设置，则说明输入和最大输出的总量过大。                                                               |
+| `model_denied`、`provider_denied`                 | 策略或虚拟密钥不允许使用该路由。`Models` 必须包含提供商的模型 ID，而不是别名。                                                   |
+| `region_denied`、`retention_denied`、`local_only` | 访问规则与 `Region`、`RetentionDays` 或提供商不匹配。                                                                            |
+| `ip_denied`                                       | 客户端地址不在 `CIDRs` 中。使用代理时，此地址为代理的地址。                                                                      |
+| `credential_grant_denied`                         | 提供商密钥仅限其他用户、虚拟密钥或模型使用。                                                                                     |
+| `credential_unavailable`                          | 提供商密钥缺失，或其密钥存储服务在过去 30 秒内未响应。                                                                           |
+| `pool_owner_denied`、`account_owner_denied`       | 虚拟密钥的所有者与[账号池或账号](/zh-Hans/guide/gateway/account-pools#rules)的所有者不同。                                       |
+| `key_holder_denied`                               | 虚拟密钥由他人签发、轮换或派生，或者由旧版本签发。请自行[轮换密钥](/zh-Hans/guide/gateway/virtual-keys#rotate)。                 |
+| `account_owner_unavailable`                       | 所有者在工作区中没有 `use` 权限，或者进行过密码恢复。恢复后，请[重新确认账号](/zh-Hans/guide/gateway/account-pools#manage)。     |
+| `model_not_offered`                               | 账号的提供商未提供该模型。请查看 `model.list`，或将名称添加到[账号池](/zh-Hans/guide/gateway/account-pools#pool)的 `Models` 中。 |
+| `pool_without_accounts`                           | 账号池为空。请[连接账号](/zh-Hans/guide/gateway/account-pools#connect)。                                                         |
+| `key_unavailable`                                 | 提供商密钥[已被阻止](/zh-Hans/guide/gateway/routing#blocked-keys)。`credential.list` 中的 `Block` 会显示原因和结束时间。         |
+| `quota_exhausted`                                 | 提供商报告配额已用尽。请等待**提供商密钥**中显示的重置时间。                                                                     |
+| `provider_unhealthy`                              | 模型连续多次调用失败。需要一次成功的[健康探测](/zh-Hans/guide/gateway/routing#health)。                                          |
+| `stale_model`                                     | 上次同步模型列表失败，或模型已不在列表中。请重新[同步](/zh-Hans/guide/gateway/providers#models)。                                |
+| `retired_model`                                   | 已过停用日期。请绑定其他模型。                                                                                                   |
 
 如果模拟找到了路由，但 `Denial` 中包含 `budget exhausted` 或 `rate limit reached` 等文本，则说明请求因触及限额而被拒绝。
 
@@ -121,7 +126,7 @@
 
 ### 503 `price_unknown`
 
-路由未设置输入或输出价格，或请求包含无法估算费用的文件。请在路由或模型目录中设置价格。
+路由未设置输入或输出价格，或请求包含无法估算费用的文件。请在路由或模型目录中设置价格。对于免费模型，请参阅[价格为零](/zh-Hans/guide/gateway/providers#zero-prices)。
 
 ### 503 `verification_failed`
 
@@ -144,6 +149,18 @@
 2. 如果没有投递记录，则说明触发条件未满足，或规则在条件满足后才开始生效。预算规则在每个预算周期发送一次事件。
 3. 确保所有进程的 `WEBHOOKS` 设置相同。
 4. 接收端必须在 10 秒内返回 200 至 299 之间的状态码。
+
+## 自有账号和 AI 智能体 {#accounts}
+
+| 问题                                               | 原因和解决方法                                                                                                                                 |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| 执行 `account connect` 后显示 `Result: unverified` | 密钥已保存，但尚无法确认提供商是否接受。请稍后查看 `delino-gateway account status`，或添加 `--test` 发送一个真实请求（可能会产生费用）。       |
+| `Result: rejected`，或状态为 `reconnect_needed`    | 提供商拒绝了密钥，或密钥已过期。请创建新密钥，并使用 `delino-gateway account reconnect <name>`。                                               |
+| 命令要求作出声明，且未保存任何内容                 | 请阅读提供商的条款。如果声明符合你的账号情况，请添加 `--own-account`。                                                                         |
+| 本地页面无法打开                                   | 该页面只能在运行命令的计算机上打开，有效时间为 10 分钟。在远程计算机上，请使用终端或 `--stdin`。                                               |
+| 自有账号未显示金额或已用比例                       | 模型没有价格，或套餐没有费用和 `LimitUSD`。请[填写套餐信息](/zh-Hans/guide/gateway/account-pools#plan)。                                       |
+| 智能体看不到网关的工具                             | 执行 `mcp install` 后请重启客户端。使用 `delino-gateway whoami` 检查登录信息。服务器使用已保存的登录信息，只有在客户端转发时才能获得环境变量。 |
+| `this action needs a server with --allow <level>`  | MCP 服务器的[级别](/zh-Hans/guide/gateway/ai-agents#levels)过低。如果你同意该更改，请以此级别重新运行 `mcp install`。                          |
 
 ## 获取帮助
 

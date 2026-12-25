@@ -45,7 +45,9 @@ Eine Schätzung geht von 4 Byte pro Eingabetoken und höchstens 256 Ausgabetoken
 { "stream": true, "stream_options": { "include_usage": true } }
 ```
 
-Die Eingabe- und Ausgabezahlen enthalten auch zwischengespeicherte Token und Reasoning-Token. Wenn für eine Route `CachedUSD`, `CacheWriteUSD` oder `ReasoningUSD` nicht angegeben ist, verwendet das Gateway für die jeweiligen Token den normalen Preis.
+Die Eingabe- und Ausgabezahlen enthalten auch zwischengespeicherte Token und Reasoning-Token. `CacheWrite` zählt die Token, die der Anbieter in seinen Cache geschrieben hat. Wenn weder die Route noch der [Modellkatalog](/de/guide/gateway/providers#models) `CachedUSD` oder `CacheWriteUSD` enthält, verwendet das Gateway für diese Token den normalen Eingabepreis. Ohne `ReasoningUSD` verwendet es den Ausgabepreis.
+
+Bei einem Abonnement sind die Kosten der Wert der Nutzung zu Listenpreisen und keine Forderung des Anbieters. [Pools aus eigenen Konten](/de/guide/gateway/account-pools#usage) zeigt, wie Sie diesen Wert mit der Tarifgebühr vergleichen.
 
 ## Eine Anfrage mit ungewissen Kosten abrechnen {#settle}
 

@@ -69,14 +69,19 @@ Diese Seite beschreibt echte Anfragen. Für die Entscheidung, eine Route nicht m
 
 Dieser Vorgang ersetzt alle Regeln und alle öffentlichen Statuseinträge. Lesen Sie diese zuerst mit `monitor.get` aus. Sie benötigen die Berechtigung `manage`.
 
-| Art          | `Threshold`                                                                                        |
-| ------------ | -------------------------------------------------------------------------------------------------- |
-| `budget`     | Prozentsatz eines Budgets, höchstens 100. Er gilt für jedes Budget und jedes Budgetzeitfenster.    |
-| `incident`   | Anzahl aufeinanderfolgender Fehler eines Modells. Die Regel sendet für jeden Vorfall ein Ereignis. |
-| `retirement` | Anzahl der Tage bis zur Außerbetriebnahme eines Modells, das ein Alias verwendet.                  |
-| `anomaly`    | Faktor größer als 1. Vergleicht die aktuelle Stunde mit derselben Stunde der vier Vorwochen.       |
+| Art          | `Threshold`                                                                                                                                          |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `budget`     | Prozentsatz eines Budgets, höchstens 100. Er gilt für jedes Budget und jedes Budgetzeitfenster.                                                      |
+| `incident`   | Anzahl aufeinanderfolgender Fehler eines Modells. Die Regel sendet für jeden Vorfall ein Ereignis.                                                   |
+| `retirement` | Anzahl der Tage bis zur Außerbetriebnahme eines Modells, das ein Alias verwendet.                                                                    |
+| `anomaly`    | Faktor größer als 1. Vergleicht die aktuelle Stunde mit derselben Stunde der vier Vorwochen.                                                         |
+| `pool`       | Prozentsatz der Konten eines Pools, die nicht antworten können. Mit `"Metric": "depletion"`: Stunden, bis das Kontingent des Pools aufgebraucht ist. |
+| `credential` | Tage bis zum Ablauf eines Anbieterschlüssels. Die Regel sendet auch ein Ereignis, wenn ein Konto einen neuen Schlüssel benötigt.                     |
+| `renewal`    | Tage bis zum Ende des Abrechnungszeitraums. Die Regel sendet pro Zeitraum ein Ereignis.                                                              |
 
 Legen Sie für `anomaly` auch `Dimension` (`workspace`, `key`, `provider` oder `model`) und `Metric` (`requests`, `tokens`, `cost` oder `error_rate`) fest. Ohne Daten aus den Vorwochen sendet die Regel nichts.
+
+Die Arten `pool`, `credential` und `renewal` überwachen [Ihre eigenen Konten](/de/guide/gateway/account-pools#alerts). Sie erfordern eine neuere Version als 0.3.0.
 
 ### Einen Webhook empfangen {#receive}
 
@@ -110,7 +115,7 @@ Wenn eine Zustellung fehlschlägt, wartet das Gateway 1 Sekunde, dann 2 Sekunden
 
 ### Warnmeldungen ohne Webhook aufzeichnen {#recorded-alerts}
 
-Lassen Sie `Destination` und `MaxAttempts` weg, um die Warnmeldungen einer Regel im Gateway zu speichern. Das Gateway sendet dann für diese Regel keine ausgehenden Anfragen. Hierfür benötigen Sie eine neuere Version als 0.2.1.
+Lassen Sie `Destination` und `MaxAttempts` weg, um die Warnmeldungen einer Regel im Gateway zu speichern. Das Gateway sendet dann für diese Regel keine ausgehenden Anfragen. Hierfür benötigen Sie Version 0.3.0 oder höher.
 
 ```bash
 printf '%s\n' '{"Rules":[{"Name":"budget","Kind":"budget","Threshold":80}]}' |

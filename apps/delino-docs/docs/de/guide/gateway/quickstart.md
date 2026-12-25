@@ -168,4 +168,5 @@ Die Antwort enthält jetzt `"model":"demo-v2"`.
 
 - Unter [Anbieter und Schlüssel](/de/guide/gateway/providers) erfahren Sie, wie Sie einen echten Anbieter anbinden.
 - Unter [Anwendung verbinden](/de/guide/gateway/applications) finden Sie die SDK-Einstellungen.
+- [Coding-Agenten verbinden](/de/guide/gateway/applications#coding-agents) richtet Claude Code, Codex oder OpenCode ein.
 - Unter [Richtlinien und Budgets](/de/guide/gateway/policies) erfahren Sie, wie Sie Limits festlegen, bevor Kosten entstehen.

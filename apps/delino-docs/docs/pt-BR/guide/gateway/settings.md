@@ -6,21 +6,22 @@ As configurações de um espaço de trabalho, como aliases e orçamentos, não s
 
 ## Servidor
 
-| Variável                                       | Padrão           | Significado                                                                                                                                             |
-| ---------------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DATABASE_URL`                                 | Obrigatória      | URL de conexão com o PostgreSQL. Para um servidor remoto, adicione `sslmode=verify-full`.                                                               |
-| `MASTER_KEY`                                   | Obrigatória      | [Chave da instalação](/pt-BR/guide/gateway/installation#master-key): 32 bytes aleatórios em Base64.                                                     |
-| `ADDR`                                         | `127.0.0.1:8080` | Endereço de escuta. A imagem do contêiner define `:8080`.                                                                                               |
-| `REQUEST_TTL`                                  | `720h`           | Retenção dos detalhes das solicitações e dos rastreamentos de execuções.                                                                                |
-| `USAGE_TTL`                                    | `8760h`          | Retenção dos registros de uso, extratos e alertas de orçamento.                                                                                         |
-| `AUDIT_TTL`                                    | `8760h`          | Retenção do log de auditoria.                                                                                                                           |
-| `IDEMPOTENCY_TTL`                              | `24h`            | Retenção de uma chave [`Idempotency-Key`](/pt-BR/guide/gateway/inference-api#idempotency) após o término da solicitação.                                |
-| `OIDC_ISSUER`, `OIDC_CLIENT_ID`                | Desativado       | [Login com OpenID Connect](/pt-BR/guide/gateway/access#oidc). Defina ambas as variáveis. O emissor deve usar HTTPS e estar disponível na inicialização. |
-| `SECRET_STORES`                                | Nenhum           | Array JSON de [armazenamentos de segredos](#secret-stores).                                                                                             |
-| `WEBHOOKS`                                     | Nenhum           | Array JSON de [destinos de webhooks](#webhooks).                                                                                                        |
-| `STOP_ATTEMPTS`                                | `1`              | Tentativas de entrega da notificação de parada de uma [execução de agente](/pt-BR/guide/gateway/agent-runs#stop), de 1 a 20.                            |
-| `OPENAI_BILLING`                               | Nenhum           | Array JSON para a [importação dos custos da OpenAI](/pt-BR/guide/gateway/usage#openai-billing).                                                         |
-| `HYBRID`, `HYBRID_TOKEN`, `HYBRID_SIGNING_KEY` | Desativada       | Conexão com o [Gateway Cloud](/pt-BR/guide/gateway/cloud#hybrid). Defina as três variáveis.                                                             |
+| Variável                                       | Padrão                        | Significado                                                                                                                                             |
+| ---------------------------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                                 | Obrigatória                   | URL de conexão com o PostgreSQL. Para um servidor remoto, adicione `sslmode=verify-full`.                                                               |
+| `MASTER_KEY`                                   | Obrigatória                   | [Chave da instalação](/pt-BR/guide/gateway/installation#master-key): 32 bytes aleatórios em Base64.                                                     |
+| `ADDR`                                         | `127.0.0.1:8080`              | Endereço de escuta. A imagem do contêiner define `:8080`.                                                                                               |
+| `REQUEST_TTL`                                  | `720h`                        | Retenção dos detalhes das solicitações e dos rastreamentos de execuções.                                                                                |
+| `USAGE_TTL`                                    | `8760h`                       | Retenção dos registros de uso, extratos e alertas de orçamento.                                                                                         |
+| `AUDIT_TTL`                                    | `8760h`                       | Retenção do log de auditoria.                                                                                                                           |
+| `IDEMPOTENCY_TTL`                              | `24h`                         | Retenção de uma chave [`Idempotency-Key`](/pt-BR/guide/gateway/inference-api#idempotency) após o término da solicitação.                                |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`                | Desativado                    | [Login com OpenID Connect](/pt-BR/guide/gateway/access#oidc). Defina ambas as variáveis. O emissor deve usar HTTPS e estar disponível na inicialização. |
+| `SECRET_STORES`                                | Nenhum                        | Array JSON de [armazenamentos de segredos](#secret-stores).                                                                                             |
+| `WEBHOOKS`                                     | Nenhum                        | Array JSON de [destinos de webhooks](#webhooks).                                                                                                        |
+| `STOP_ATTEMPTS`                                | `1`                           | Tentativas de entrega da notificação de parada de uma [execução de agente](/pt-BR/guide/gateway/agent-runs#stop), de 1 a 20.                            |
+| `OPENAI_BILLING`                               | Nenhum                        | Array JSON para a [importação dos custos da OpenAI](/pt-BR/guide/gateway/usage#openai-billing).                                                         |
+| `MODELS_DEV_URL`                               | `https://models.dev/api.json` | Origem do [catálogo de modelos](/pt-BR/guide/gateway/providers#models) diário. Defina a URL HTTPS de um espelho ou `off` para interromper o download.   |
+| `HYBRID`, `HYBRID_TOKEN`, `HYBRID_SIGNING_KEY` | Desativada                    | Conexão com o [Gateway Cloud](/pt-BR/guide/gateway/cloud#hybrid). Defina as três variáveis.                                                             |
 
 Os valores de retenção são durações do Go com as unidades `h`, `m` e `s`, como `720h`. Dias não são uma unidade válida. O gateway mantém as solicitações ativas e as que têm liquidação pendente por mais tempo do que esses prazos.
 

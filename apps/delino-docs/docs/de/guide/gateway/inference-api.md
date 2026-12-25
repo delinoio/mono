@@ -10,7 +10,7 @@ Senden Sie genau einen virtuellen Schlüssel an einer der folgenden Stellen:
 - `X-Api-Key: <virtual-key>` für Anthropic-Clients
 - `X-Goog-Api-Key: <virtual-key>` für Gemini-Clients
 
-Eine Anfrage mit zwei Anmeldedaten erhält den Status 401. Das Gateway akzeptiert auch den Abfrageparameter `key` von Gemini-Clients. Verwenden Sie ihn nicht, da Proxys URLs in ihren Protokollen speichern können. Er wird entfernt, bevor die Anfrage an den Anbieter geht.
+Eine Anfrage mit zwei verschiedenen Anmeldedaten erhält den Status 401. In neueren Versionen als 0.3.0 darf derselbe Schlüssel in zwei Headern stehen. Das Gateway akzeptiert auch den Abfrageparameter `key` von Gemini-Clients. Verwenden Sie ihn nicht, da Proxys URLs in ihren Protokollen speichern können. Er wird entfernt, bevor die Anfrage an den Anbieter geht.
 
 ## Operationen {#operations}
 
@@ -33,7 +33,7 @@ Ein Anbieter muss eine Operation in seinen `Operations` zulassen. Verwenden Sie 
 
 Die Gemini-Methoden sind `generateContent`, `streamGenerateContent`, `countTokens`, `embedContent`, `batchEmbedContents` und `predict`.
 
-Das Gateway leitet die Anfrage in ihrem nativen Format weiter. Prüfen Sie in der Dokumentation des Anbieters, ob er die Operation unterstützt. Das Gateway kennt die Felder der obersten Ebene jedes Formats. Es lehnt unbekannte Felder, unbekannte Abfrageparameter und doppelte Felder mit dem Status 400 ab. Daher funktionieren ganz neue Funktionen eines Anbieters möglicherweise noch nicht.
+Das Gateway leitet die Anfrage in ihrem nativen Format weiter. Prüfen Sie in der Dokumentation des Anbieters, ob er die Operation unterstützt. Das Gateway kennt die Felder der obersten Ebene jedes Formats. Es lehnt unbekannte Felder, unbekannte Abfrageparameter und doppelte Felder mit dem Status 400 ab. Daher funktionieren ganz neue Funktionen eines Anbieters möglicherweise noch nicht. Bei den Anthropic-Operationen akzeptiert es den Abfrageparameter `beta=true`.
 
 ## Modell auswählen {#model}
 
@@ -56,7 +56,7 @@ Wenn der Anfragetext bei Gemini das Modell erneut angibt, muss der Wert `models/
 | `X-Delino-Gateway-Priority` | Prioritätsklasse für die [Warteschlange](/de/guide/gateway/policies#queue).                                                                  |
 | `X-Delino-Gateway-Run`      | [Ausführungs-ID](/de/guide/gateway/agent-runs).                                                                                              |
 
-An den Anbieter sendet das Gateway nur `Accept`, `Range`, `Content-Type`, `Anthropic-Version`, `Anthropic-Beta` und `OpenAI-Beta` sowie seine eigenen Anmeldedaten. Es entfernt Cookies und alle anderen Header.
+An den Anbieter sendet das Gateway nur `Accept`, `Range`, `Content-Type`, `Anthropic-Version`, `Anthropic-Beta` und `OpenAI-Beta` sowie seine eigenen Anmeldedaten. Es entfernt Cookies und alle anderen Header. Zwei [Anbieterfelder](/de/guide/gateway/providers#fields) bilden eine Ausnahme: `SessionHeader` sendet ein Pseudonym für die Sitzung und `ForwardUserAgent` den `User-Agent` des Clients.
 
 ## Antwortheader
 
@@ -66,7 +66,7 @@ An den Anbieter sendet das Gateway nur `Accept`, `Range`, `Content-Type`, `Anthr
 | `X-Delino-Gateway-Code`      | Fehlercode. Nur bei einem Fehler des Gateways vorhanden.                                           |
 | `X-Delino-Gateway-Retryable` | `true`, wenn dieselbe Anfrage später ohne Risiko einer doppelten Ausführung erfolgreich sein kann. |
 | `X-Delino-Gateway-Cache`     | `hit`, wenn die Antwort aus dem Ergebniscache stammt.                                              |
-| `Retry-After`                | Wartezeit des Anbieters, sofern dieser sie übermittelt hat.                                        |
+| `Retry-After`                | Sekunden, bis die erste Route wieder verfügbar ist, oder die Wartezeit des Anbieters.              |
 
 Die anderen Header des Anbieters werden nicht weitergeleitet.
 

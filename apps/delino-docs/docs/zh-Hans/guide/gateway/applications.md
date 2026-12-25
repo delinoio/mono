@@ -74,7 +74,7 @@ message = client.messages.create(
 print(message.content[0].text)
 ```
 
-`client.beta` 下的方法无法使用。这些方法会添加查询参数 `beta=true`，网关会拒绝请求并返回状态码 400。网关会转发 `Anthropic-Version` 和 `Anthropic-Beta` 请求头。
+`client.beta` 下的方法可用于消息和令牌计数。网关会转发这些方法的查询参数 `beta=true`，以及 `Anthropic-Version` 和 `Anthropic-Beta` 请求头。0.3.0 及更早版本会拒绝 `beta=true` 并返回状态码 400。
 
 ## Google Gen AI SDK
 
@@ -90,6 +90,53 @@ client = genai.Client(
 response = client.models.generate_content(model="gemini", contents="Hello")
 print(response.text)
 ```
+
+## 连接编码智能体 {#coding-agents}
+
+`delino-gateway setup` 可将 Claude Code、Codex 或 OpenCode 2 配置为使用某个别名。它适用于 Linux 和 macOS，需要高于 0.3.0 的版本。发行版只包含 Linux 可执行文件，因此在 macOS 上请[从源代码构建该命令](/zh-Hans/guide/gateway/installation#build)。
+
+1. 准备别名。其提供商必须允许客户端所用的操作，且其路由需要具有 `streaming`、`tools` 和 `reasoning` 功能：
+
+   | 客户端      | 参数          | 操作                   | 更改的文件                          |
+   | ----------- | ------------- | ---------------------- | ----------------------------------- |
+   | Claude Code | `claude-code` | `/v1/messages`         | `~/.claude/settings.json`           |
+   | Codex       | `codex`       | `/v1/responses`        | `~/.codex/config.toml`              |
+   | OpenCode 2  | `opencode`    | `/v1/chat/completions` | `~/.config/opencode/opencode.jsonc` |
+
+2. [保存登录信息](/zh-Hans/guide/gateway/cli#saved-login)。然后查看更改并应用：
+
+   ```bash
+   delino-gateway setup claude-code --model coding --issue-key --dry-run
+   delino-gateway setup claude-code --model coding --issue-key
+   ```
+
+3. 重启客户端正在运行的会话。
+
+该命令只更改你的用户设置，并保留其他设置和一份备份。`--issue-key` 会签发一个以客户端和计算机命名的虚拟密钥，并将其写入只有你能读取的私有文件。要使用已有的密钥，请设置 `DELINO_GATEWAY_KEY`，或通过管道将密钥传给该命令。
+
+| 选项                 | 含义                                                                                           |
+| -------------------- | ---------------------------------------------------------------------------------------------- |
+| `--model <alias>`    | 客户端所有工作（包括后台工作）使用的别名。                                                     |
+| `--context <tokens>` | 别名的上下文大小。如果不指定，客户端会使用自己对未知模型的设定值。Claude Code 使用一百万令牌。 |
+| `--issue-key`        | 使用你的登录信息签发虚拟密钥。如果重复执行该命令，则保留已签发的密钥。                         |
+| `--cloud`            | 使用 [Gateway Cloud](/zh-Hans/guide/gateway/cloud) 及其登录信息。                              |
+| `--url <url>`        | 网关的地址。使用 `--issue-key` 时，默认值为已保存登录信息中的服务器。                          |
+| `--dry-run`          | 显示更改。命令不会写入文件，也不会签发密钥。                                                   |
+| `--undo`             | 恢复以前的设置。你之后自行更改的设置会保留。                                                   |
+
+要恢复原状：
+
+```bash
+delino-gateway setup claude-code --undo
+```
+
+- 执行 `--undo` 后，虚拟密钥仍然有效。命令会显示其 ID，方便你[撤销该密钥](/zh-Hans/guide/gateway/virtual-keys)。
+- 较长的回答需要更长的[时间限制](/zh-Hans/guide/gateway/inference-api#limits)。请在工作区和每条路由中设置 `TimeoutSeconds`，例如 `1800`。
+- Claude Code 使用自适应思考（adaptive thinking）。请选择支持该功能的模型。
+- 请勿开启客户端的模型发现功能，因为 `GET /v1/models` 不会列出别名。Codex 会自行请求该列表，网关拒绝后它仍会继续工作。
+- 该命令不会更改位于 Git 仓库中的配置目录。如果终端中的某个变量（例如 `ANTHROPIC_AUTH_TOKEN`）优先于这些设置，输出中会显示其名称。
+
+如果还想让智能体管理网关，请参阅[使用 AI 智能体运维](/zh-Hans/guide/gateway/ai-agents)。
 
 ## 流式传输
 
