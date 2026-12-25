@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns the service connections feature of [`delidev`](project-delidev.md): the screens and the Rust code in `apps/delidev/` that let people check and manage third-party cloud services, the encrypted vault and the settings sync. The vault, the connections, the shared HTTP client, the cached data and the sign-in with OAuth, the first scope of every service, the relay client, the registration of endpoints with the services and the settings sync with Google Drive are implemented. The screens for connections and the screens of each service are implemented. The rest of the feature is planned: the screens for notifications and the settings sync, the transfer with a QR code and the reception of pushes in the native host projects of iOS and Android. The [app foundation contract](apps-delidev-foundation.md) owns the app itself: its runtime, build, packaging and process logs.
+This contract owns the service connections feature of [`delidev`](project-delidev.md): the screens and the Rust code in `apps/delidev/` that let people check and manage third-party cloud services, the encrypted vault and the settings sync. The vault, the connections, the shared HTTP client, the cached data and the sign-in with OAuth, the first scope of every service, the relay client, the registration of endpoints with the services and the settings sync with Google Drive are implemented. The screens of the feature are implemented. The rest of the feature is planned: the transfer with a QR code and the reception of pushes in the native host projects of iOS and Android. The [app foundation contract](apps-delidev-foundation.md) owns the app itself: its runtime, build, packaging and process logs.
 
 ## Runtime and Language
 
@@ -399,7 +399,7 @@ Use the system browser and PKCE where the service supports it. Do not embed a cl
 
 ### Screens
 
-- The routes are fragments: `#/` is the home screen, `#/add` and `#/add/<service ID>` connect a service, `#/settings` opens the settings and `#/c/<connection ID>` opens a connection. The segments after it belong to the screen of the service.
+- The routes are fragments: `#/` is the home screen, `#/add` and `#/add/<service ID>` connect a service, `#/settings` opens the settings and `#/c/<connection ID>` opens a connection. `#/c/<connection ID>/notifications` sets up its notifications. The segments after it belong to the screen of the service.
 - A window that is narrower than 860 pixels shows one screen at a time: home, connection, item. A wider one shows the connections in a sidebar, and the list next to the selected item.
 - The home screen first shows what needs attention: connections without a usable credential, and then the newest 10 problems of all connections. The list of all connections follows.
 - A screen shows placeholders during its first request. After a failure, it shows the last successful data, its time and the reason. A failure that needs another credential links to the form for it.
@@ -415,6 +415,12 @@ Use the system browser and PKCE where the service supports it. Do not embed a cl
 - When a PostHog key cannot list the organizations, the user enters the ID of a project.
 - The periods of the search performance end three days before today in Pacific Time, because Google publishes the data late.
 - An issue shows the frames of the app's own code when the event has them, the newest one first.
+- Before the user turns on notifications, the screen names the relay and says what it does with an event. Every service with webhooks offers the automatic setup and the manual one side by side, except `firebase`, which has only the manual one. `search_console` offers checks and states their limits.
+- The endpoint URL is visible only after the user asks for it.
+- The dialog that deletes a connection with registrations links to the screen that removes them.
+- After `notifications_delete`, the screen lists the registrations of `remaining` with their failures.
+- The settings contain the settings sync and the relay. A new relay needs a confirmation that says that the existing notifications must be set up again.
+- A new passphrase is entered two times.
 - A connection of a service that the frontend does not know shows a notice, because a newer version on another device can add it.
 
 ## Storage

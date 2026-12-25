@@ -84,6 +84,23 @@ export class FakeBackend implements Backend {
       },
       sign_in_cancel: () => null,
       link_open: () => null,
+      notifications_list: () => [],
+      notification_texts_set: () => null,
+      relay_read: () => ({
+        url: "https://relay.test/",
+        acceptInsecureHttp: false,
+        isDefault: true,
+        connection: "idle",
+        failure: null,
+      }),
+      sync_read: () => ({
+        available: false,
+        state: "off",
+        account: null,
+        copyExists: null,
+        lastSyncedAtMs: null,
+        failure: null,
+      }),
     };
   }
 }

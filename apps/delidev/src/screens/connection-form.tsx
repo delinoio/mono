@@ -110,7 +110,7 @@ enum ServerChoice {
 }
 
 /** Whether the credential would travel without encryption. */
-function isInsecure(url: string): boolean {
+export function isInsecure(url: string): boolean {
   return /^\s*http:/i.test(url);
 }
 

@@ -10,7 +10,8 @@ import {
   useConnectionsChanged,
   useServiceChanged,
 } from "../queries.ts";
-import { hrefOf, navigate } from "../router.tsx";
+import { useNotifications } from "../notifications/model.ts";
+import { hrefOf, Link, navigate } from "../router.tsx";
 import { serviceName } from "../services/catalog.ts";
 import { serviceScreens } from "../services/screens.ts";
 import type { Connection } from "../types.ts";
@@ -19,9 +20,11 @@ import { forgetChoices } from "../ui/choice.ts";
 import { FailureNotice } from "../ui/data.tsx";
 import { Screen } from "../ui/screen.tsx";
 import { EditConnectionScreen } from "./connection-form.tsx";
+import { NotificationsScreen } from "./notifications.tsx";
 
 enum MenuAction {
   Refresh = "refresh",
+  Notifications = "notifications",
   Edit = "edit",
   Delete = "delete",
 }
@@ -29,6 +32,7 @@ enum MenuAction {
 /** Screens of one connection that do not depend on its service. */
 enum ConnectionRoute {
   Edit = "edit",
+  Notifications = "notifications",
 }
 
 export function ConnectionScreen({
@@ -40,6 +44,9 @@ export function ConnectionScreen({
 }) {
   if (route[0] === ConnectionRoute.Edit) {
     return <EditConnectionScreen connection={connection} />;
+  }
+  if (route[0] === ConnectionRoute.Notifications) {
+    return <NotificationsScreen connection={connection} route={route[1]} />;
   }
   return <ServiceScreen connection={connection} route={route} />;
 }
@@ -60,6 +67,12 @@ function ServiceScreen({
   const Content = service?.content;
   const list = service?.listOf(route) ?? null;
   const editHref = hrefOf("c", connection.id, ConnectionRoute.Edit);
+  const notifyHref = hrefOf("c", connection.id, ConnectionRoute.Notifications);
+  // Without the connection, the app cannot remove its webhooks any more.
+  const registered = useNotifications().data?.some(
+    ({ connectionId, registrations }) =>
+      connectionId === connection.id && registrations.length > 0,
+  );
 
   return (
     <Screen
@@ -82,6 +95,7 @@ function ServiceScreen({
           <Menu
             onAction={(value) => {
               if (value === MenuAction.Refresh) void refresh();
+              if (value === MenuAction.Notifications) navigate(notifyHref);
               if (value === MenuAction.Edit) navigate(editHref);
               if (value === MenuAction.Delete) setDeleting(true);
             }}
@@ -95,6 +109,9 @@ function ServiceScreen({
                 data-narrow-only=""
               >
                 {t("common.refresh")}
+              </MenuItem>
+              <MenuItem value={MenuAction.Notifications}>
+                {t("notify.title")}
               </MenuItem>
               <MenuItem value={MenuAction.Edit}>
                 {t("connection.edit")}
@@ -122,7 +139,21 @@ function ServiceScreen({
         open={deleting}
         onClose={() => setDeleting(false)}
         title={t("connection.deleteTitle", { name: connection.displayName })}
-        description={t("connection.deleteText")}
+        description={
+          <>
+            <p>{t("connection.deleteText")}</p>
+            {registered ? (
+              <p>
+                {t("connection.deleteWebhooks", {
+                  service: serviceName(connection.serviceId),
+                })}{" "}
+                <Link className="text-link" to={notifyHref}>
+                  {t("connection.openNotifications")}
+                </Link>
+              </p>
+            ) : null}
+          </>
+        }
         confirmLabel={t("common.delete")}
         danger
         service="DeliDev"

@@ -22,7 +22,7 @@ import { serviceName } from "./catalog.ts";
 import type { ServiceScreenProps } from "./screens.ts";
 import { type AttentionItem, oldest, type SummaryReader } from "./summary.ts";
 
-interface Organization {
+export interface Organization {
   slug: string;
   name: string;
 }
@@ -81,7 +81,7 @@ const filters = [
   [IssueFilter.Resolved, "issues.resolved"],
 ] as const;
 
-const organizationPaging: Paging<OrganizationPage, Organization> = {
+export const organizationPaging: Paging<OrganizationPage, Organization> = {
   argument: "cursor",
   items: (page) => page.organizations,
   next: (page) => page.nextCursor,
