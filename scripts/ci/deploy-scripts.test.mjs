@@ -9585,6 +9585,123 @@ test(
 );
 
 test(
+  "vps deploy keeps the live predecessor as the rollback target after a partial state write",
+  { skip: skipVps },
+  (t) => {
+    // A is the saved current deployment. The route already serves B after an
+    // unresolved switch whose state write never ran. Deploying C publishes B
+    // as the previous deployment, and then the write of the current
+    // deployment fails. Retrying C must keep B, not fall back to A.
+    const hostnames = "api.example.com,relay.example.com";
+    const a = `${olderImage}\n`;
+    const older = `${oldestImage}\n`;
+    const b = snapshotArgs();
+    b[3] = hostnames;
+    b[5] = udpArgs[5];
+    const nextEnv = "LOG_LEVEL=trace\n";
+    const c = [...b];
+    c[6] = `sha256:${envDigest(nextEnv)}`;
+    const bRecord = `${b[1]}\n${b[6]}\n`;
+    const cRecord = `${c[1]}\n${c[6]}\n`;
+    const snapshot = (setup, args) =>
+      join(setup.deployRoot, "env", "api", `${args[6].slice(7)}.env`);
+    const setup = setupVps(t, b, {
+      old: ["old1"],
+      route: oldApiRoute,
+      state: a,
+      previous: older,
+      stubs: {
+        // Fails only the rename that publishes the current deployment.
+        mv: `if [[ "\${STUB_FAIL_CURRENT:-}" == 1 && "\${*: -1}" == */state/api.current ]]; then exit 1; fi
+exec "$(command -v -p mv)" "$@"`,
+      },
+    });
+    const created = (result) =>
+      result.calls
+        .find((call) => call.startsWith("docker create "))
+        .split(" ")[3];
+
+    const lost = executeVps(
+      setup,
+      b,
+      { STUB_RELOAD: "lost-applied", STUB_ADMIN: "unavailable" },
+      undefined,
+      snapshotEnv,
+    );
+    assert.equal(lost.status, 1, lost.stderr);
+    assert.match(lost.stderr, /route switch for api is unresolved/);
+    assert.equal(lost.read("state/api.current"), a);
+    assert.equal(lost.read("state/api.previous"), older);
+    const replacementB = created(lost);
+
+    writeFileSync(join(setup.dir, "id-source"), "c".repeat(32));
+    const failed = executeVps(
+      setup,
+      c,
+      {
+        STUB_OLD_IDS: `old1 ${replacementB}`,
+        STUB_RUNNING_IDS: replacementB,
+        STUB_FAIL_CURRENT: "1",
+      },
+      undefined,
+      nextEnv,
+    );
+    assert.equal(failed.status, 1, failed.stderr);
+    assert.match(failed.stderr, /state files .* were not updated/);
+    assert.equal(failed.read("state/api.current"), a);
+    assert.equal(failed.read("state/api.previous"), bRecord);
+    const replacementC = created(failed);
+
+    writeFileSync(join(setup.dir, "id-source"), "d".repeat(32));
+    const retry = executeVps(
+      setup,
+      c,
+      { STUB_OLD_IDS: replacementC, STUB_RUNNING_IDS: replacementC },
+      undefined,
+      nextEnv,
+    );
+    assert.equal(retry.status, 0, retry.stderr);
+    assert.equal(retry.read("state/api.current"), cRecord);
+    assert.equal(retry.read("state/api.previous"), bRecord);
+    // The rollback target keeps its env snapshot, and the retry leaves no
+    // staging or transition file.
+    assert.equal(readFileSync(snapshot(setup, b), "utf8"), snapshotEnv);
+    assert.equal(readFileSync(snapshot(setup, c), "utf8"), nextEnv);
+    assert.deepEqual(
+      readdirSync(join(retry.deployRoot, "state"))
+        .filter((file) => file !== "api.lock" && file !== ".proxy.lock")
+        .sort(),
+      ["api.current", "api.previous"],
+    );
+  },
+);
+
+test(
+  "vps deploy ignores a state transition that names another deployment",
+  { skip: skipVps },
+  (t) => {
+    // A retry with no live predecessor falls back to the recorded current
+    // deployment. A leftover transition of another deployment must not
+    // replace that rollback target.
+    const staleBy = `${vpsImage}-other`;
+    const result = runVps(t, undefined, {
+      state: `${olderImage}\n`,
+      previous: `${oldestImage}\n`,
+      prepare(deployRoot) {
+        writeFileSync(
+          join(deployRoot, "state", "api.transition"),
+          `deployed\n${staleBy}\npredecessor\n${oldestImage}\n`,
+        );
+      },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.read("state/api.current"), `${vpsImage}\n`);
+    assert.equal(result.read("state/api.previous"), `${olderImage}\n`);
+    assert.equal(result.read("state/api.transition"), undefined);
+  },
+);
+
+test(
   "vps deploy verifies the outgoing legacy env before loading a route",
   { skip: skipVps },
   (t) => {
