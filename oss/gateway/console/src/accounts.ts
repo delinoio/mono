@@ -125,6 +125,15 @@ export function formatMoney(amount: number): string {
   return amount > 0 && amount < 0.01 ? "<$0.01" : money.format(amount);
 }
 
+/** The day of a billing cycle, which the gateway counts in UTC. */
+export function formatRenewal(value: string): string {
+  return new Date(value).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
+}
+
 /** The time that remains, or the day when it is more than one day away. */
 export function formatWait(value: string, now: number): string {
   const date = new Date(value);

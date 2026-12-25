@@ -4,6 +4,7 @@ import {
   type Account,
   AccountStatus,
   formatMoney,
+  formatRenewal,
   formatWait,
   type Overview,
   percentLeft,
@@ -16,7 +17,7 @@ import {
   WindowKind,
   windowLabels,
 } from "../accounts";
-import { asArray, asRecord, BadgeTone, formatDateShort } from "../format";
+import { asArray, asRecord, BadgeTone } from "../format";
 import {
   canOperate,
   execute,
@@ -214,7 +215,7 @@ function AccountRow({
       <div className="cell-stack">
         <h3 className="entity-name">{Key}</h3>
         <span className="caption">
-          {[service, owner, renews && `renews ${formatDateShort(renews)}`]
+          {[service, owner, renews && `renews ${formatRenewal(renews)}`]
             .filter(Boolean)
             .join(" · ")}
         </span>

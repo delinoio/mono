@@ -8,7 +8,12 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { formatMoney, formatWait, percentLeft } from "./accounts";
+import {
+  formatMoney,
+  formatRenewal,
+  formatWait,
+  percentLeft,
+} from "./accounts";
 import { Console } from "./console";
 import { rememberSession, type Values } from "./operations";
 
@@ -209,7 +214,7 @@ test("the page shows what is left in each account", async () => {
   screen.getByText("Owner only");
 
   expect(row("go-1").textContent).toMatch(
-    /5-hour38% left · resets 3h 40mWeekly71% left · resets \w+MonthlyUse unknown · resets Jan 4Active\$61.50 used of \$10 paid$/,
+    /5-hour38% left · resets 3h 40mWeekly71% left · resets \w+MonthlyUse unknown · resets Jan \dActive\$61.50 used of \$10 paid$/,
   );
   const bars = within(row("go-1")).getAllByRole("meter");
   expect(bars.map((bar) => bar.getAttribute("aria-label"))).toEqual([
@@ -411,7 +416,7 @@ test("connecting an account sends the key once and clears its input", async () =
       OwnAccount: true,
       Plan: {
         Name: "Go",
-        CycleStart: new Date("2027-01-11T12:00").toISOString(),
+        CycleStart: "2027-01-11T00:00:00Z",
       },
     },
   ]);
@@ -582,4 +587,18 @@ test("times, amounts and percentages keep small and large values distinct", () =
     "$1,234.50",
   ]);
   expect([0, 62, 99.9, 100, 120].map(percentLeft)).toEqual([100, 38, 1, 0, 0]);
+});
+
+test("a renewal shows the calendar day of the gateway in every time zone", () => {
+  const zone = process.env.TZ;
+  try {
+    for (const name of ["Pacific/Auckland", "Pacific/Honolulu", "UTC"]) {
+      process.env.TZ = name;
+      expect(formatRenewal("2027-01-11T00:00:00Z")).toBe("Jan 11");
+      expect(formatRenewal("2027-01-11T12:00:00Z")).toBe("Jan 11");
+    }
+  } finally {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  }
 });

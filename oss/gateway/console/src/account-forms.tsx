@@ -117,9 +117,8 @@ export function ConnectAccountForm({
     const plan: Values = {};
     if (value("Plan")) plan.Name = value("Plan");
     if (value("FeeUSD")) plan.FeeUSD = value("FeeUSD");
-    // Noon keeps the calendar day when the gateway counts the cycles in UTC.
-    if (value("Renewal"))
-      plan.CycleStart = new Date(value("Renewal") + "T12:00").toISOString();
+    // The gateway counts the cycles in UTC, so keep the selected calendar day.
+    if (value("Renewal")) plan.CycleStart = `${value("Renewal")}T00:00:00Z`;
     if (Object.keys(plan).length) params.Plan = plan;
     form.querySelector<HTMLInputElement>("[name=Secret]")!.value = "";
     onSubmitParams(params);
