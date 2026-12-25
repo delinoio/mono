@@ -183,7 +183,11 @@ func TestMCPOnInstallation(t *testing.T) {
 	if len(accounts.Accounts) != 1 || accounts.Accounts[0].Plan != "Go" {
 		t.Fatalf("%+v %+v", c, c.Result)
 	}
-	p.call("set_alias", map[string]any{"name": "coding", "routes": []map[string]any{{"Pool": "mine", "Model": vendorModel}}}, &struct{}{})
+	// The second call replaces the alias and returns the previous one.
+	for range 2 {
+		p.call("set_alias", map[string]any{"name": "coding", "routes": []map[string]any{{"Pool": "mine", "Model": vendorModel}}}, &struct{}{})
+	}
+	p.call("set_pool", map[string]any{"name": "mine", "members": []map[string]any{{"Key": "mine"}}}, &struct{}{})
 	var models struct {
 		Models []struct{ ID, InputUSD string }
 	}

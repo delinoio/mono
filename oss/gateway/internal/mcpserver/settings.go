@@ -388,13 +388,21 @@ type poolInput struct {
 	Name     string              `json:"name"`
 	Strategy string              `json:"strategy,omitempty" jsonschema:"reset_soonest (default), balanced or ordered"`
 	Members  []poolMember        `json:"members" jsonschema:"all accounts of the pool. A higher Tier serves only when no lower one can"`
-	Models   map[string][]string `json:"models,omitempty" jsonschema:"upstream model IDs by the model name that a route uses"`
+	Models   map[string][]string `json:"models,omitempty" jsonschema:"upstream model IDs by the model name that a route uses. Omit it to keep the present names. An empty object removes them"`
 }
 
 type changed struct {
 	Name string
-	// Previous is the setting before the change, to change it back.
-	Previous json.RawMessage `json:",omitempty"`
+	// Previous is the setting before the change, to change it back. Its type is
+	// any, because the schema of a RawMessage describes a list of numbers.
+	Previous any `json:",omitempty"`
+}
+
+func replaced(name string, before json.RawMessage) changed {
+	if before == nil {
+		return changed{Name: name}
+	}
+	return changed{name, before}
 }
 
 type aliasInput struct {
@@ -458,6 +466,68 @@ func (s *Server) previous(ctx context.Context, action, name string) (json.RawMes
 	return nil, nil
 }
 
+// The settings that set_alias can express.
+var (
+	aliasFields = []string{"Name", "Routes", "Strategy"}
+	routeFields = []string{"Pool", "Provider", "Key", "Model", "Priority", "Context", "Features"}
+)
+
+// hiddenAliasSettings names the settings of an alias that set_alias would
+// remove, because it cannot express them.
+func hiddenAliasSettings(raw json.RawMessage) ([]string, error) {
+	if raw == nil {
+		return nil, nil
+	}
+	var present map[string]any
+	if json.Unmarshal(raw, &present) != nil {
+		return nil, errors.New("the gateway returned an unexpected alias")
+	}
+	var out []string
+	check := func(fields map[string]any, known []string) {
+		for name, value := range fields {
+			// Zero days of retention are a promise, and an absent value is null.
+			set := !unset(value) || name == "RetentionDays" && value != nil
+			if set && !slices.Contains(known, name) && !slices.Contains(out, name) {
+				out = append(out, name)
+			}
+		}
+	}
+	check(present, aliasFields)
+	routes, _ := present["Routes"].([]any)
+	for _, r := range routes {
+		fields, _ := r.(map[string]any)
+		check(fields, routeFields)
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+func unset(value any) bool {
+	switch v := value.(type) {
+	case nil:
+		return true
+	case string:
+		return v == ""
+	case bool:
+		return !v
+	case float64:
+		return v == 0
+	case []any:
+		return len(v) == 0
+	}
+	return false
+}
+
+// changesProviders reports a change of an address that receives provider keys.
+// The gateway accepts a field name in any letter case, so the path can have one
+// too. An empty path means the complete document.
+func changesProviders(changes []documentChange) bool {
+	return slices.ContainsFunc(changes, func(c documentChange) bool {
+		field, _, _ := strings.Cut(strings.TrimPrefix(c.Path, "/"), "/")
+		return field == "" || strings.EqualFold(field, "Providers")
+	})
+}
+
 func (s *Server) registerConfigure() {
 	add(s, tool{"set_pool", "Set pool", "Create a pool of the person's own accounts or replace its complete settings. Call list_pools first and send all members.", writes, false},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in poolInput) (*mcp.CallToolResult, changed, error) {
@@ -465,17 +535,32 @@ func (s *Server) registerConfigure() {
 			if err != nil {
 				return nil, changed{}, err
 			}
-			err = s.cfg.Call(ctx, "pool.set", map[string]any{"Name": in.Name, "Strategy": in.Strategy, "Members": in.Members, "Models": in.Models}, nil)
-			return nil, changed{in.Name, before}, err
+			models := in.Models
+			if models == nil && before != nil {
+				var present struct{ Models map[string][]string }
+				if json.Unmarshal(before, &present) != nil {
+					return nil, changed{}, errors.New("the gateway returned an unexpected pool")
+				}
+				models = present.Models
+			}
+			err = s.cfg.Call(ctx, "pool.set", map[string]any{"Name": in.Name, "Strategy": in.Strategy, "Members": in.Members, "Models": models}, nil)
+			return nil, replaced(in.Name, before), err
 		})
-	add(s, tool{"set_alias", "Set alias", "Create a model alias or replace its complete settings. A route with Pool reaches every account of the pool that offers the model.", writes, false},
+	add(s, tool{"set_alias", "Set alias", "Create a model alias or replace its complete settings. A route with Pool reaches every account of the pool that offers the model. Refuses an alias with settings that this tool does not have, such as LocalOnly or Rules.", writes, false},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in aliasInput) (*mcp.CallToolResult, changed, error) {
 			before, err := s.previous(ctx, "alias.list", in.Name)
 			if err != nil {
 				return nil, changed{}, err
 			}
+			hidden, err := hiddenAliasSettings(before)
+			if err != nil {
+				return nil, changed{}, err
+			}
+			if len(hidden) > 0 {
+				return nil, changed{}, errors.New("this alias has settings that set_alias would remove: " + strings.Join(hidden, ", ") + ". Nothing changed. Use run_action with alias.set and the complete alias from run_action with alias.list")
+			}
 			err = s.cfg.Call(ctx, "alias.set", map[string]any{"Name": in.Name, "Routes": in.Routes, "Strategy": in.Strategy}, nil)
-			return nil, changed{in.Name, before}, err
+			return nil, replaced(in.Name, before), err
 		})
 	add(s, tool{"resolve_price_review", "Resolve price review", "Accept a proposed price or keep the current one. Tell the person both prices first.", writes, false},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in resolveInput) (*mcp.CallToolResult, modelRow, error) {
@@ -530,7 +615,8 @@ func (s *Server) registerConfigure() {
 			if err := s.cfg.Call(ctx, "policy.set", in.Policy, nil); err != nil {
 				return nil, out, err
 			}
-			out.Status, out.Result = statusDone, &changed{subject, current.Direct}
+			result := replaced(subject, current.Direct)
+			out.Status, out.Result = statusDone, &result
 			return nil, out, nil
 		})
 }
@@ -560,9 +646,7 @@ func (s *Server) applyDocument(ctx context.Context, req *mcp.CallToolRequest, in
 		return nil, none, err
 	}
 	// The address of a provider decides where its key goes.
-	providers := slices.ContainsFunc(changes, func(c documentChange) bool {
-		return c.Path == "" || c.Path == "/Providers" || strings.HasPrefix(c.Path, "/Providers/")
-	})
+	providers := changesProviders(changes)
 	if providers && !s.cfg.Level.includes(Manage) {
 		return nil, none, errors.New("this document changes a provider, and a provider receives keys. Start the server with --allow manage, or leave Providers as it is")
 	}

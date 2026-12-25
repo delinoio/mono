@@ -62,8 +62,9 @@ type actionResult struct {
 // action that writes needs manage, also one that a later version adds.
 var reversible = []string{"alias.set", "pool.set", "model.set", "model.resolve", "model.sync", "monitor.configure", "billing.set", "cache.invalidate", "policy.set", "config.apply", "config.rollback"}
 
-// confirmed lists the reversible actions that can grant access or replace much.
-var confirmed = []string{"policy.set", "config.apply", "config.rollback"}
+// confirmed lists the reversible actions that can grant access, replace much or
+// make something public.
+var confirmed = []string{"policy.set", "config.apply", "config.rollback", "monitor.configure"}
 
 func (a actionInfo) level() Level {
 	switch {
@@ -204,10 +205,10 @@ func (s *Server) runAction(ctx context.Context, req *mcp.CallToolRequest, in run
 				return nil, out, err
 			}
 			state = answer.Confirmation
+			if changesProviders(answer.Changes) && !s.cfg.Level.includes(Manage) {
+				return nil, out, errors.New("this version changes a provider, and a provider receives keys. Start the server with --allow manage")
+			}
 			for i, c := range answer.Changes {
-				if (c.Path == "/Providers" || strings.HasPrefix(c.Path, "/Providers/")) && !s.cfg.Level.includes(Manage) {
-					return nil, out, errors.New("this version changes a provider, and a provider receives keys. Start the server with --allow manage")
-				}
 				if i < 40 {
 					p.Details = append(p.Details, c.Operation+" "+c.Path)
 				}

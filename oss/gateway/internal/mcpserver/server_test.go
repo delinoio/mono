@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"reflect"
@@ -299,6 +300,7 @@ func TestRunAction(t *testing.T) {
 		{object{"Name": "alias.set"}, Read, false, false},
 		{object{"Name": "alias.set"}, Configure, true, false},
 		{object{"Name": "policy.set"}, Configure, true, true},
+		{object{"Name": "monitor.configure"}, Configure, true, true},
 		{object{"Name": "provider.set"}, Configure, false, false},
 		{object{"Name": "key.update"}, Configure, false, false},
 		{object{"Name": "from.a.later.version"}, Configure, false, false},
@@ -365,8 +367,30 @@ func TestApplyConfig(t *testing.T) {
 	if calls := f.g.called("config.apply"); g.Status != statusDone || len(calls) != 1 || !strings.Contains(calls[0], `"Confirmation":"server"`) {
 		t.Fatalf("%+v %q", g, calls)
 	}
+	// No letter case, and no rollback, hides a change of a provider.
+	describe(f, object{"Name": "config.rollback", "Destructive": true})
+	for _, path := range []string{"", "/Providers", "/providers/p", "/Provider\u017f"} {
+		change := object{"Changes": []object{{"Path": "/Policy"}, {"Path": path}}, "Confirmation": "server"}
+		f.g.set("config.preview", change)
+		f.g.set("config.rollback", change)
+		if text, failed := f.call("apply_config", object{"yaml": "x: 1"}); !failed || !strings.Contains(text, "--allow manage") {
+			t.Errorf("applied %q: %s", path, text)
+		}
+		if text, failed := f.call("run_action", object{"action": "config.rollback", "input": object{"Version": 1}}); !failed || !strings.Contains(text, "--allow manage") {
+			t.Errorf("returned to %q: %s", path, text)
+		}
+	}
+	f.g.mu.Lock()
+	f.g.calls = nil
+	f.g.mu.Unlock()
 	// The preview must show the policy that changes.
 	if text, failed := f.call("set_policy", object{"policy": object{"key": "k"}}); !failed || !strings.Contains(text, "as Key") {
+		t.Fatal(text)
+	}
+	f.g.set("policy.get", object{"Direct": object{"RPM": 5}})
+	f.g.set("policy.set", true)
+	f.decode("set_policy", object{"policy": object{"RPM": 6}}, &g)
+	if text, failed := f.call("set_policy", object{"policy": object{"RPM": 6}, "confirmation": g.Confirmation}); failed || len(f.g.called("policy.set")) != 1 || !strings.Contains(text, `"Previous":{"RPM":5}`) {
 		t.Fatal(text)
 	}
 	// A rollback cannot skip the approval with a confirmation in its input.
@@ -375,6 +399,47 @@ func TestApplyConfig(t *testing.T) {
 	f.decode("run_action", object{"action": "config.rollback", "input": object{"Version": 1, "confirmation": "server"}}, &g)
 	if calls := f.g.called("config.rollback"); g.Status != statusConfirm || len(calls) != 1 || strings.Contains(calls[0], "server") {
 		t.Fatalf("%+v %q", g, calls)
+	}
+}
+
+// A tool that replaces an entry must not remove a setting that it cannot show.
+func TestReplacementsKeepOtherSettings(t *testing.T) {
+	f := start(t, Configure, nil, "", nil)
+	f.g.set("alias.set", object{})
+	f.g.set("pool.set", object{})
+	args := object{"name": "coding", "routes": []object{{"Pool": "plans", "Model": "m"}}}
+	for name, extra := range map[string]struct{ alias, route object }{
+		"LocalOnly":     {alias: object{"LocalOnly": true}},
+		"Rules":         {alias: object{"Rules": []object{{"Name": "r"}}}},
+		"RetentionDays": {route: object{"RetentionDays": 0}},
+		"InputUSD":      {route: object{"InputUSD": "1"}},
+	} {
+		route := object{"Provider": "p", "Key": "k", "Model": "m", "Priority": 1}
+		maps.Copy(route, extra.route)
+		alias := object{"Name": "coding", "Routes": []object{route}}
+		maps.Copy(alias, extra.alias)
+		f.g.set("alias.list", []object{alias})
+		if text, failed := f.call("set_alias", args); !failed || !strings.Contains(text, name) || len(f.g.called("alias.set")) != 0 {
+			t.Errorf("%s: %s", name, text)
+		}
+	}
+	// The values of an unused setting are no reason to refuse.
+	f.g.set("alias.list", []object{{"Name": "coding", "LocalOnly": false, "Rules": nil, "Routes": []object{{"Pool": "plans", "Model": "m", "Region": "", "Weight": 0, "RetentionDays": nil, "InputUSD": "", "Tiers": nil}}}})
+	if text, failed := f.call("set_alias", args); failed || len(f.g.called("alias.set")) != 1 || !strings.Contains(text, `"Previous":{"LocalOnly":false`) {
+		t.Fatal(text)
+	}
+	f.g.set("pool.list", []object{{"Name": "plans", "Models": object{"m": []string{"vendor/m"}}}})
+	pool := object{"name": "plans", "members": []object{{"Key": "go-1"}}}
+	for _, models := range []any{nil, object{}} {
+		if models != nil {
+			pool["models"] = models
+		}
+		if text, failed := f.call("set_pool", pool); failed || !strings.Contains(text, `"Previous":{"Models"`) {
+			t.Fatal(text)
+		}
+	}
+	if calls := f.g.called("pool.set"); len(calls) != 2 || !strings.Contains(calls[0], `"Models":{"m":["vendor/m"]}`) || !strings.Contains(calls[1], `"Models":{}`) {
+		t.Fatalf("%q", calls)
 	}
 }
 
