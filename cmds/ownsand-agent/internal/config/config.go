@@ -34,6 +34,7 @@ const (
 	EnvFirecrackerBinary  = "OWNSAND_AGENT_FIRECRACKER_BINARY"
 	EnvLinuxKernel        = "OWNSAND_AGENT_LINUX_KERNEL"
 	EnvLinuxRootfs        = "OWNSAND_AGENT_LINUX_ROOTFS"
+	EnvMemoryStatePause   = "OWNSAND_AGENT_MEMORY_STATE_PAUSE"
 )
 
 // EnvNames lists every environment variable of the agent. The service
@@ -52,6 +53,7 @@ var EnvNames = []string{
 	EnvFirecrackerBinary,
 	EnvLinuxKernel,
 	EnvLinuxRootfs,
+	EnvMemoryStatePause,
 }
 
 // DefaultAPIURL is the production control plane origin of the agent: the
@@ -181,6 +183,10 @@ type Config struct {
 	FirecrackerBinary string
 	LinuxKernel       string
 	LinuxRootfs       string
+	// MemoryStatePause offers the memory-state pause of a VM runtime. It is off
+	// by default until its save and restore, also after a host reboot, are
+	// verified on real hosts. The process test runtime always offers its pause.
+	MemoryStatePause bool
 }
 
 // DefaultStateDir returns the state directory of the host OS.
@@ -265,6 +271,13 @@ func FromEnv(lookup Lookup) (Config, error) {
 			return Config{}, &envError{EnvLogLevel, "expected debug, info, warn or error", fmt.Errorf("config: invalid %s %q", EnvLogLevel, v)}
 		}
 		cfg.LogLevel = level
+	}
+	if v := get(EnvMemoryStatePause); v != "" {
+		enabled, err := strconv.ParseBool(v)
+		if err != nil {
+			return Config{}, &envError{EnvMemoryStatePause, "expected true or false", fmt.Errorf("config: invalid %s %q", EnvMemoryStatePause, v)}
+		}
+		cfg.MemoryStatePause = enabled
 	}
 	keys, err := ParsePublicKeys(get(EnvReleasePublicKeys))
 	if err != nil {

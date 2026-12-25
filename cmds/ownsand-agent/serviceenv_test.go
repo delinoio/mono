@@ -24,7 +24,7 @@ func setAllAgentEnv(t *testing.T) []string {
 func TestServiceEnvCarriesEveryAgentVariable(t *testing.T) {
 	want := setAllAgentEnv(t)
 	got := serviceEnv("")
-	if len(got) != 10 || strings.Join(got, "\n") != strings.Join(want, "\n") {
+	if len(got) != 11 || strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("serviceEnv() = %v, want %v", got, want)
 	}
 }
