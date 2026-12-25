@@ -11,10 +11,13 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/delinoio/mono/servers/internal/logtojwt"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/auth"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/authz"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/config"
@@ -124,6 +127,9 @@ func (l *logInterceptor) log(ctx context.Context, procedure string, info *rpcInf
 		slog.String("code", codeString(err)),
 		slog.Int64("duration_ms", l.now().Sub(start).Milliseconds()),
 	}
+	if info.principal.Kind == auth.PrincipalDelegated {
+		attrs = append(attrs, slog.String("actor_user_id", info.principal.UserID), slog.String("actor_client_id", info.principal.ClientID))
+	}
 	if info.principal.APIKeyID != "" {
 		attrs = append(attrs, slog.String("api_key_id", info.principal.APIKeyID))
 	}
@@ -170,17 +176,14 @@ func (l *logInterceptor) WrapStreamingHandler(next connect.StreamingHandlerFunc)
 	}
 }
 
-// authInterceptor authenticates every RPC. Every public RPC needs a
-// credential. A personal API key is accepted only on DevSessionService RPCs
-// (authz.APIKeyAcceptedForProcedure); on every other RPC a valid key gets
-// permission_denied, and an invalid key gets unauthenticated like any
-// invalid credential.
+// authInterceptor authenticates the credential and acting user before
+// checking the procedure, for both unary and streaming handlers.
 type authInterceptor struct {
 	authn *Authenticator
 }
 
 func (a *authInterceptor) authenticate(ctx context.Context, procedure string, header http.Header) (context.Context, error) {
-	p, err := a.authn.Authenticate(ctx, header.Get("Authorization"), ClientAddr(ctx))
+	p, err := a.authn.Authenticate(ctx, header, ClientAddr(ctx))
 	if err != nil {
 		return ctx, err
 	}
@@ -194,6 +197,16 @@ func (a *authInterceptor) authenticate(ctx context.Context, procedure string, he
 	}
 	if p.IsAPIKey() && !authz.APIKeyAcceptedForProcedure(procedure) {
 		return ctx, ErrPermission("a personal API key is accepted only on DevSessionService RPCs")
+	}
+	if p.Kind == auth.PrincipalDelegated {
+		if !authz.DelegationAcceptedForProcedure(procedure) {
+			return ctx, ErrPermission("this RPC does not accept delegated calls")
+		}
+		if addr := ClientAddr(ctx); addr != "" {
+			if ok, retry := a.authn.Service.Limits.PerClient.Allow(addr, 1); !ok {
+				return ctx, ErrRateLimited(retry)
+			}
+		}
 	}
 	return auth.WithPrincipal(ctx, p), nil
 }
@@ -222,9 +235,9 @@ func (a *authInterceptor) WrapStreamingHandler(next connect.StreamingHandlerFunc
 	}
 }
 
-// TokenValidator validates a Logto access token and returns the user ID.
+// TokenValidator validates a Logto access token and its required scope.
 type TokenValidator interface {
-	Validate(ctx context.Context, raw string) (string, error)
+	Validate(ctx context.Context, raw string) (logtojwt.Token, error)
 }
 
 // Authenticator selects the validator from the credential shape (the
@@ -239,8 +252,36 @@ type Authenticator struct {
 	nextWarningSweep time.Time
 }
 
-// Authenticate validates the Authorization header value.
-func (a *Authenticator) Authenticate(ctx context.Context, header, client string) (auth.Principal, error) {
+const actingUserHeader = "Delino-Acting-User"
+
+// Authenticate validates the bearer credential before interpreting the acting
+// user header. Even an empty header mixes identities for a direct caller.
+func (a *Authenticator) Authenticate(ctx context.Context, headers http.Header, client string) (auth.Principal, error) {
+	p, err := a.credential(ctx, headers.Get("Authorization"), client)
+	if err != nil {
+		return auth.Principal{}, err
+	}
+	users := headers.Values(actingUserHeader)
+	if p.Kind != auth.PrincipalDelegated {
+		if len(users) != 0 {
+			return auth.Principal{}, ErrInvalidf("%s requires a delegated token", actingUserHeader)
+		}
+		return p, nil
+	}
+	if len(users) != 1 || !validActingUser(users[0]) {
+		return auth.Principal{}, ErrUnauthenticated("invalid acting user")
+	}
+	p.UserID = users[0]
+	return p, nil
+}
+
+func validActingUser(id string) bool {
+	// A proxy can fold repeated header lines into a comma-separated value.
+	return len(id) <= 128 && strings.TrimSpace(id) != "" && !strings.Contains(id, ",") &&
+		utf8.ValidString(id) && strings.IndexFunc(id, unicode.IsControl) < 0
+}
+
+func (a *Authenticator) credential(ctx context.Context, header, client string) (auth.Principal, error) {
 	const bearer = "Bearer "
 	if len(header) <= len(bearer) || !strings.EqualFold(header[:len(bearer)], bearer) {
 		return auth.Principal{}, ErrUnauthenticated("missing bearer credential")
@@ -252,7 +293,7 @@ func (a *Authenticator) Authenticate(ctx context.Context, header, client string)
 	case auth.SecretInvitation:
 		return auth.Principal{}, ErrUnauthenticated("an invitation secret is not a bearer credential")
 	}
-	sub, err := a.Logto.Validate(ctx, token)
+	claims, err := a.Logto.Validate(ctx, token)
 	if err != nil {
 		// A caller whose own context ended while the validator waited for
 		// signing keys did not present a bad credential.
@@ -264,7 +305,10 @@ func (a *Authenticator) Authenticate(ctx context.Context, header, client string)
 		}
 		return auth.Principal{}, ErrUnauthenticated("invalid access token")
 	}
-	return auth.Principal{Kind: auth.PrincipalUser, UserID: sub}, nil
+	if claims.MachineToMachine() {
+		return auth.Principal{Kind: auth.PrincipalDelegated, ClientID: claims.ClientID}, nil
+	}
+	return auth.Principal{Kind: auth.PrincipalUser, UserID: claims.Subject}, nil
 }
 
 // apiKey reserves a client address token before validating a personal API key.

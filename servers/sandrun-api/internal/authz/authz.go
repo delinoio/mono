@@ -100,12 +100,24 @@ func APIKeyAllowed(action Action) bool {
 	return false
 }
 
+func isDevSessionProcedure(procedure string) bool {
+	return strings.HasPrefix(procedure, "/"+sandrunv1connect.DevSessionServiceName+"/")
+}
+
 // APIKeyAcceptedForProcedure reports whether an RPC accepts a personal API
 // key: only the RPCs of delino.sandrun.v1.DevSessionService do. The
 // authentication interceptor rejects a personal API key on every other RPC
 // with permission_denied.
 func APIKeyAcceptedForProcedure(procedure string) bool {
-	return strings.HasPrefix(procedure, "/"+sandrunv1connect.DevSessionServiceName+"/")
+	return isDevSessionProcedure(procedure)
+}
+
+// DelegationAcceptedForProcedure limits delegated calls to dev sessions and
+// the two organization reads needed to discover the acting user's role.
+func DelegationAcceptedForProcedure(procedure string) bool {
+	return isDevSessionProcedure(procedure) ||
+		procedure == sandrunv1connect.OrganizationServiceListOrganizationsProcedure ||
+		procedure == sandrunv1connect.OrganizationServiceGetOrganizationProcedure
 }
 
 // CanOperateDevSession reports whether the caller may run commands and
