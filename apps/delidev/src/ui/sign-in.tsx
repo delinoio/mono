@@ -45,9 +45,12 @@ export function SignInButton<T>({
   const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const current = useRef<string | null>(null);
+  /** Only one command can wait for a sign-in. */
+  const waiter = useRef(false);
 
   const end = () => {
     const id = current.current;
+    waiter.current = false;
     current.current = null;
     setSignIn(null);
     setWaiting(false);
@@ -73,13 +76,15 @@ export function SignInButton<T>({
     setError(null);
     try {
       await call("sign_in_open", { signInId: id });
-      if (waiting || current.current !== id) return;
+      if (waiter.current || current.current !== id) return;
+      waiter.current = true;
       setWaiting(true);
       const result = await call<T>(waitCommand, {
         signInId: id,
         completedText: t("signIn.completed"),
       });
       if (current.current !== id) return;
+      waiter.current = false;
       current.current = null;
       setSignIn(null);
       setWaiting(false);

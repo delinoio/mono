@@ -207,6 +207,32 @@ describe("a new connection", () => {
     ).toBeTruthy();
   });
 
+  test("waits one time although the user opens the browser again", async () => {
+    const opened = Promise.withResolvers<null>();
+    const backend = new FakeBackend()
+      .on("sign_in_start", () => ({
+        id: "s1",
+        method: "device-authorization",
+        userCode: "ABCD-EFGH",
+        expiresAtMs: 0,
+      }))
+      .on("sign_in_open", () => opened.promise)
+      .on("sign_in_wait", () => new Promise(() => {}));
+    renderApp(backend, "#/add/sentry");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Sign in with Sentry" }),
+    );
+    const open = await screen.findByRole("button", {
+      name: "Open the browser",
+    });
+    fireEvent.click(open);
+    fireEvent.click(open);
+    await act(async () => opened.resolve(null));
+    expect(await screen.findByText("Waiting for the browser…")).toBeTruthy();
+    expect(backend.argsOf("sign_in_open").length).toBe(2);
+    expect(backend.argsOf("sign_in_wait").length).toBe(1);
+  });
+
   test("ends the sign-in when the user cancels it", async () => {
     const backend = new FakeBackend()
       .on("sign_in_start", () => ({
