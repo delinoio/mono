@@ -236,6 +236,82 @@ describe("search keyboard", () => {
     await expect(trigger).toBeFocused();
   });
 
+  test("keeps search open when Enter confirms an IME composition", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    await browser.setViewport({ width: 1440, height: 800 });
+    await app.open("/");
+    const dialog = screen.getByRole("dialog", "Search", { exact: true });
+    const textbox = screen.getByRole("combobox", "Search", { exact: true });
+    await browser.locator("button.rp-search-button").click();
+    await expect(dialog).toBeVisible();
+    await textbox.fill("hardware");
+    await expect(browser.locator(".rp-suggest-item--current a")).toBeVisible();
+    await expect(textbox).toHaveAttribute("aria-expanded", "true");
+    const href = await browser.evaluate(
+      () =>
+        document
+          .querySelector(".rp-suggest-item--current a")
+          ?.getAttribute("href") ?? null,
+    );
+    if (typeof href !== "string") throw new Error("Missing result link");
+
+    // Results are ready for the current query. Dispatch the Enter keydown that
+    // confirms a composition: Safari ends the composition first, so the event
+    // has `isComposing` false and only key code 229 marks it (WebKit bugs
+    // 324380 and 165004). Chromium reports `isComposing` true instead.
+    const outcome = await browser.evaluate(() => {
+      const input = document.querySelector<HTMLInputElement>("dialog input");
+      const modal = document.querySelector<HTMLDialogElement>("dialog");
+      if (!input || !modal) throw new Error("Missing search dialog");
+      const results: Record<string, string> = {};
+      for (const [name, init] of [
+        ["safari", { keyCode: 229, isComposing: false }],
+        ["isComposing", { keyCode: 229, isComposing: true }],
+        ["isComposingOnly", { isComposing: true }],
+      ] as const) {
+        const keydown = new KeyboardEvent("keydown", {
+          key: "Enter",
+          bubbles: true,
+          cancelable: true,
+          ...init,
+        });
+        input.dispatchEvent(keydown);
+        results[name] = JSON.stringify({
+          keydownPrevented: keydown.defaultPrevented,
+          open: modal.open,
+          path: location.pathname,
+          value: input.value,
+          focusInInput: document.activeElement === input,
+        });
+      }
+      return results;
+    });
+    const expected = JSON.stringify({
+      keydownPrevented: false,
+      open: true,
+      path: "/",
+      value: "hardware",
+      focusInInput: true,
+    });
+    expect(outcome).toEqual({
+      safari: expected,
+      isComposing: expected,
+      isComposingOnly: expected,
+    });
+    await expect(dialog).toBeVisible();
+    await expect(textbox).toBeFocused();
+    await expect(textbox).toHaveValue("hardware");
+    await expect(browser).toHaveURL("/");
+
+    // Once composition ends, a separate ordinary Enter opens the result.
+    await browser.keyboard.press("Enter");
+    await expect(browser).toHaveURL(href);
+    await expect(textbox).not.toBeVisible();
+  });
+
   test("activates localized Clear and Cancel on mobile", async ({
     app,
     browser,

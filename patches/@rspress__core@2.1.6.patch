@@ -638,7 +638,7 @@ index a357f3947ddab6e382aa118d0874bf06d4d4f892..6d44a3a76499d4397ae72b3b15e1795f
  }
  export declare function SearchPanel({ focused, setFocused }: SearchPanelProps): import("react").JSX.Element | null;
 diff --git a/dist/theme/components/Search/SearchPanel.js b/dist/theme/components/Search/SearchPanel.js
-index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..de355072c7572388d6dec2d7f7306a4370c0a23a 100644
+index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..a39dbc529e85b671fad3777e00f33edf4abc2a0d 100644
 --- a/dist/theme/components/Search/SearchPanel.js
 +++ b/dist/theme/components/Search/SearchPanel.js
 @@ -1,28 +1,41 @@
@@ -691,7 +691,7 @@ index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..de355072c7572388d6dec2d7f7306a43
      const searchResultRef = useRef(null);
      const searchResultTabRef = useRef(null);
      const mousePositionRef = useRef({
-@@ -51,72 +64,80 @@ function SearchPanel({ focused, setFocused }) {
+@@ -51,72 +64,86 @@ function SearchPanel({ focused, setFocused }) {
          focused,
          searchInputRef
      });
@@ -803,7 +803,13 @@ index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..de355072c7572388d6dec2d7f7306a43
 +    const resultsNavigable = !!query && !isSearching && currentRenderType === RenderType.Default && currentSuggestions.length > 0 && 'inited' === initStatus;
 +    const activeResultId = resultsNavigable && currentSuggestionIndex >= 0 && currentSuggestionIndex < currentSuggestions.length ? `${resultIdPrefix}${currentSuggestionIndex}` : void 0;
 +    const onInputKeyDown = (e)=>{
-+        if (e.nativeEvent.isComposing || !resultsNavigable || query !== e.currentTarget.value) return;
++        // Delino patch: an Enter that confirms an input method composition must
++        // not open a result. Safari ends the composition before it dispatches
++        // the confirming keydown, so that event has `isComposing` false and only
++        // key code 229 marks it. Ignore any key code 229 keydown, as the dialog
++        // Escape handler does. Remove this check when Rspress ignores key code
++        // 229 keydown events in the search textbox.
++        if (e.nativeEvent.isComposing || e.keyCode === 229 || !resultsNavigable || query !== e.currentTarget.value) return;
 +        switch (e.key) {
 +            case 'ArrowDown':
 +            case 'ArrowUp': {
@@ -829,7 +835,7 @@ index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..de355072c7572388d6dec2d7f7306a43
      const renderSearchResult = (result)=>{
          if (1 === result.length) {
              const currentSearchResult = result[0].result;
-@@ -149,17 +170,26 @@ function SearchPanel({ focused, setFocused }) {
+@@ -149,17 +176,26 @@ function SearchPanel({ focused, setFocused }) {
          });
          const normalizedSuggestions = normalizeSuggestions(suggestionList);
          let accumulateIndex = -1;
@@ -856,7 +862,7 @@ index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..de355072c7572388d6dec2d7f7306a43
                                  isCurrent: suggestionIndex === currentSuggestionIndex,
                                  setCurrentSuggestionIndex: (event)=>{
                                      if (mousePositionRef.current.pageX === event.pageX && mousePositionRef.current.pageY === event.pageY) return;
-@@ -192,17 +222,44 @@ function SearchPanel({ focused, setFocused }) {
+@@ -192,17 +228,44 @@ function SearchPanel({ focused, setFocused }) {
                      href: searchIndexURL
                  })
              }),
@@ -908,7 +914,7 @@ index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..de355072c7572388d6dec2d7f7306a43
                      children: [
                          /*#__PURE__*/ jsxs("div", {
                              className: "rp-search-panel__header",
-@@ -210,7 +267,8 @@ function SearchPanel({ focused, setFocused }) {
+@@ -210,7 +273,8 @@ function SearchPanel({ focused, setFocused }) {
                                  /*#__PURE__*/ jsxs("div", {
                                      className: "rp-search-panel__input-form",
                                      children: [
@@ -918,7 +924,7 @@ index 4444445d0c0bc904cbe35ed02ee4d0378e583ec5..de355072c7572388d6dec2d7f7306a43
                                              children: /*#__PURE__*/ jsx(SvgWrapper, {
                                                  icon: IconSearch,
                                                  className: `rp-search-panel__search-icon${'initing' === initStatus || isSearching ? ' rp-search-panel__search-icon--loading' : ''}`
-@@ -220,43 +278,53 @@ function SearchPanel({ focused, setFocused }) {
+@@ -220,43 +284,53 @@ function SearchPanel({ focused, setFocused }) {
                                              className: "rp-search-panel__input",
                                              ref: searchInputRef,
                                              placeholder: t('searchPlaceholderText'),
@@ -1076,7 +1082,7 @@ index 970c744f3843a19e0d0b2833ebd0c697d0f9a872..860e95778b970b1ebbaa565a9333ff0f
          scheduleQuery(()=>{
              runQuery(value, requestId);
 diff --git a/dist/theme/components/SidebarMenu/useSidebarMenu.js b/dist/theme/components/SidebarMenu/useSidebarMenu.js
-index bcb5e74ef58571e5bc0c125fa58ae4f6f330a36f..61c5ef9685fdeca65e83e3a47519f33d516b472c 100644
+index bcb5e74ef58571e5bc0c125fa58ae4f6f330a36f..8bf6b5acfef8f770ff48f7582da7c3bebc80e311 100644
 --- a/dist/theme/components/SidebarMenu/useSidebarMenu.js
 +++ b/dist/theme/components/SidebarMenu/useSidebarMenu.js
 @@ -1,22 +1,79 @@
