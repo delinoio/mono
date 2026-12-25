@@ -24,7 +24,27 @@ func PrepareDir(dir string) error {
 	if err != nil {
 		return fmt.Errorf("store: resolve state directory %s: %w", dir, err)
 	}
+	if err := rejectFilesystemRoot(resolved); err != nil {
+		return err
+	}
 	return makeStateRoot(resolved, true)
+}
+
+// rejectFilesystemRoot fails when dir is the root of the filesystem. State
+// preparation changes the mode of the directory to owner-only, which on the
+// root would lock every other user out of the host. It compares the file
+// identity, so another name for the root, such as a bind mount, fails too. A
+// path that cannot be inspected passes: the preparation reports its error.
+func rejectFilesystemRoot(dir string) error {
+	root, err := os.Stat("/")
+	if err != nil {
+		return fmt.Errorf("store: inspect the filesystem root: %w", err)
+	}
+	info, err := os.Lstat(dir)
+	if err != nil || !os.SameFile(root, info) {
+		return nil
+	}
+	return &StatePathError{Path: dir, Reason: StatePathFilesystemRoot}
 }
 
 // Make each missing ancestor usable before trying to create its child.
@@ -47,6 +67,9 @@ func makeStateRoot(dir string, restrictExisting bool) error {
 }
 
 func prepareStateLayout(root string) error {
+	if err := rejectFilesystemRoot(root); err != nil {
+		return err
+	}
 	if err := makeStateRoot(root, true); err != nil {
 		return err
 	}
