@@ -25,8 +25,13 @@ import (
 	"github.com/go-jose/go-jose/v4/jwt"
 )
 
+func testEnvironment() map[string]string {
+	return map[string]string{"ADDR": ":8080", "MASTER_KEY": base64.StdEncoding.EncodeToString(make([]byte, 32)), "DATABASE_URL": "postgres://test", "LOGTO_ISSUER": "https://example.org/oidc"}
+}
+
 func TestConfiguration(t *testing.T) {
-	env := map[string]string{"MASTER_KEY": base64.StdEncoding.EncodeToString(make([]byte, 32)), "DATABASE_URL": "postgres://test", "LOGTO_ISSUER": "https://example.org/oidc"}
+	env := testEnvironment()
+	delete(env, "ADDR")
 	get := func(key string) string { return env[key] }
 	c, err := load(get, true)
 	if err != nil || !c.providers["https://api.openai.com"] || c.addr != "127.0.0.1:18800" {
