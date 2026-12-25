@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"syscall"
 	"testing"
 	"time"
@@ -323,6 +324,15 @@ func TestWriteFinishRetriesDistinctStagingRemoval(t *testing.T) { //nolint:paral
 	}
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores directory permissions")
+	}
+	// Workaround: the mode 0500 directory makes only the unlink fail on Linux.
+	// On macOS the same setup already fails the publication step, which ends
+	// the write with an unknown completion before the cleanup runs, so the
+	// retry of the removal is not reachable this way there (the macOS (other)
+	// CI job failed deterministically with "write completion is unknown"). Remove
+	// this skip when a macOS-capable way to fail only the unlink exists.
+	if runtime.GOOS != "linux" {
+		t.Skip("a read-only directory fails the publication step before the cleanup on this OS")
 	}
 	finishRequest := &ownsandv1.WriteFileRequest{
 		SandboxId: testSandbox, WriteId: req.GetWriteId(), Path: req.GetPath(), BindingSalt: make([]byte, 32),
