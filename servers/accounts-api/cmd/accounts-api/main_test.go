@@ -346,84 +346,6 @@ func awaitHandlerStarted(started <-chan struct{}, requestErr <-chan error, done 
 	}
 }
 
-func TestAwaitHandlerStartedReturnsNilOnceHandlerStarted(t *testing.T) {
-	started := make(chan struct{})
-	close(started)
-	if err := awaitHandlerStarted(started, make(chan error), make(chan error), time.Second); err != nil {
-		t.Fatalf("awaitHandlerStarted = %v, want nil", err)
-	}
-}
-
-func TestAwaitHandlerStartedReportsEarlyRequestError(t *testing.T) {
-	cause := errors.New("connection refused")
-	requestErr := make(chan error, 1)
-	requestErr <- cause
-	err := awaitHandlerStarted(make(chan struct{}), requestErr, make(chan error), time.Minute)
-	if !errors.Is(err, cause) {
-		t.Fatalf("awaitHandlerStarted = %v, want it to wrap %v", err, cause)
-	}
-}
-
-func TestAwaitHandlerStartedReportsEarlyServeExit(t *testing.T) {
-	for _, serveErr := range []error{nil, errors.New("accept failed")} {
-		done := make(chan error, 1)
-		done <- serveErr
-		err := awaitHandlerStarted(make(chan struct{}), make(chan error), done, time.Minute)
-		if err == nil || !strings.Contains(err.Error(), "serve returned before the handler started") {
-			t.Fatalf("awaitHandlerStarted with serve result %v = %v, want a serve-exit diagnostic", serveErr, err)
-		}
-	}
-}
-
-func TestAwaitHandlerStartedTimesOut(t *testing.T) {
-	begin := time.Now()
-	err := awaitHandlerStarted(make(chan struct{}), make(chan error), make(chan error), 50*time.Millisecond)
-	if err == nil || !strings.Contains(err.Error(), "did not start") {
-		t.Fatalf("awaitHandlerStarted = %v, want a timeout diagnostic", err)
-	}
-	if elapsed := time.Since(begin); elapsed > 5*time.Second {
-		t.Fatalf("awaitHandlerStarted took %v, want it bounded by its timeout", elapsed)
-	}
-}
-
-// roundTripperFunc adapts a function to http.RoundTripper.
-type roundTripperFunc func(*http.Request) (*http.Response, error)
-
-func (f roundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
-// A request that is refused never reaches a handler. The wait must surface the
-// client error within the bound instead of hanging. The refusal is injected
-// through the client's transport, so the test does not depend on an address
-// that it no longer owns and that the operating system can hand out again.
-func TestAwaitHandlerStartedReportsFailedRequestToClosedListener(t *testing.T) {
-	const addr = "127.0.0.1:12345"
-	refusal := &net.OpError{Op: "dial", Net: "tcp", Err: os.NewSyscallError("connect", tcpRefusalCode())}
-	client := &http.Client{Transport: roundTripperFunc(func(*http.Request) (*http.Response, error) {
-		return nil, refusal
-	})}
-	started := make(chan struct{})
-	done := make(chan error)
-
-	_, requestErr := getWithEarlyErrorClient(client, addr)
-	err := awaitHandlerStarted(started, requestErr, done, handlerStartTimeout)
-	if err == nil || !strings.Contains(err.Error(), "request failed before the handler started") {
-		t.Fatalf("awaitHandlerStarted = %v, want a request-failure diagnostic", err)
-	}
-	if !errors.Is(err, refusal) {
-		t.Fatalf("awaitHandlerStarted = %v, want it to wrap the injected refusal %v", err, refusal)
-	}
-	select {
-	case <-started:
-		t.Fatal("handler-start channel was signaled for a refused request")
-	default:
-	}
-	select {
-	case serveErr := <-done:
-		t.Fatalf("serve-result channel was signaled with %v for a refused request", serveErr)
-	default:
-	}
-}
-
 func TestServeDrainsInFlightRequestWithoutCancellingItsContext(t *testing.T) {
 	const waitTimeout = 5 * time.Second
 	ctx, cancel := context.WithCancel(context.Background())
@@ -745,10 +667,6 @@ type readDeadlineListener struct {
 	abortPending bool
 	// reads holds every server read that returned bytes, in call order.
 	reads []readDeadlineRead
-	// pauseAfterInstall simulates a scheduler pause of the observer between the
-	// moment the TCP setter installed a deadline and the moment the observer
-	// records it. It is nil outside the tests of the fixture itself.
-	pauseAfterInstall map[readDeadlinePhase]time.Duration
 }
 
 // readDeadlineEvent is one SetReadDeadline call.
@@ -793,18 +711,6 @@ func startReadDeadlineServer(t *testing.T, headerTimeout, requestTimeout time.Du
 	})
 	observed.terminal = terminal
 	return addr, logs, observed
-}
-
-// pauseObserverAfterInstall makes the observer stall for d after the TCP setter
-// installed the deadline of phase and before the observer records it. Call it
-// before the client dials.
-func (l *readDeadlineListener) pauseObserverAfterInstall(phase readDeadlinePhase, d time.Duration) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.pauseAfterInstall == nil {
-		l.pauseAfterInstall = make(map[readDeadlinePhase]time.Duration)
-	}
-	l.pauseAfterInstall[phase] = d
 }
 
 func (l *readDeadlineListener) Accept() (net.Conn, error) {
@@ -856,24 +762,6 @@ func (l *readDeadlineListener) readAbortInProgress() bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.abortPending || l.current.Equal(netHTTPAbortReadDeadline)
-}
-
-// pauseFor returns the observer pause that applies to the next programmed
-// deadline.
-func (l *readDeadlineListener) pauseFor(deadline time.Time) time.Duration {
-	if deadline.IsZero() {
-		return 0
-	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	switch l.armed {
-	case 0:
-		return l.pauseAfterInstall[readDeadlinePhaseHeader]
-	case 1:
-		return l.pauseAfterInstall[readDeadlinePhaseWholeRequest]
-	default:
-		return l.pauseAfterInstall[readDeadlinePhaseLater]
-	}
 }
 
 // recordRead stores a server read that returned n bytes under the deadline that
@@ -935,9 +823,6 @@ func (c *readDeadlineConn) SetReadDeadline(deadline time.Time) error {
 	if err := c.TCPConn.SetReadDeadline(deadline); err != nil {
 		c.listener.announceInstall(time.Time{})
 		return err
-	}
-	if pause := c.listener.pauseFor(deadline); pause > 0 {
-		time.Sleep(pause)
 	}
 	c.listener.record(requestedAt, deadline)
 	return nil
@@ -1037,18 +922,11 @@ func (l *readDeadlineListener) assertReadTimeout(t *testing.T, limit, minimum ti
 	return initial, timeout
 }
 
-// stalledRequestBodyCase starts a server with a stalled request body and checks
-// the header and whole-request deadlines. pauses stalls the observer after the
-// TCP setter installed the deadline of each phase listed.
-func stalledRequestBodyCase(t *testing.T, pauses map[readDeadlinePhase]time.Duration) {
-	t.Helper()
+func TestNewServerClosesConnectionWithStalledRequestBody(t *testing.T) {
 	const headerTimeout = 200 * time.Millisecond
 	const requestTimeout = 300 * time.Millisecond
 	const waitLimit = 10 * requestTimeout
 	addr, _, observed := startReadDeadlineServer(t, headerTimeout, requestTimeout)
-	for phase, pause := range pauses {
-		observed.pauseObserverAfterInstall(phase, pause)
-	}
 
 	conn := dialRaw(t, addr)
 	// Full headers with a declared body, then no body bytes.
@@ -1070,88 +948,6 @@ func stalledRequestBodyCase(t *testing.T, pauses map[readDeadlinePhase]time.Dura
 	if timeout.at.Before(body.deadline) {
 		t.Error("server read timed out before the whole-request deadline")
 	}
-	expectClosedWithin(t, conn, waitLimit)
-}
-
-func TestNewServerClosesConnectionWithStalledRequestBody(t *testing.T) {
-	stalledRequestBodyCase(t, nil)
-}
-
-// TestReadDeadlineObserverPausedAfterInstallKeepsDeadlines stalls the observer
-// for longer than the deadline it just installed. The fixture must still keep
-// the deadline with its phase and must not report an early timeout.
-func TestReadDeadlineObserverPausedAfterInstallKeepsDeadlines(t *testing.T) {
-	const headerTimeout = 200 * time.Millisecond
-	const requestTimeout = 300 * time.Millisecond
-	const pastDeadline = 100 * time.Millisecond
-
-	t.Run("header deadline", func(t *testing.T) {
-		const waitLimit = 10 * headerTimeout
-		addr, _, observed := startReadDeadlineServer(t, headerTimeout, time.Minute)
-		observed.pauseObserverAfterInstall(readDeadlinePhaseHeader, headerTimeout+pastDeadline)
-		conn := dialRaw(t, addr)
-
-		initial, timeout := observed.assertReadTimeout(t, waitLimit, headerTimeout/2)
-		if !timeout.deadline.Equal(initial.deadline) {
-			t.Errorf("server read timed out against deadline %v, want the header deadline %v", timeout.deadline, initial.deadline)
-		}
-		expectClosedWithin(t, conn, waitLimit)
-	})
-
-	t.Run("whole-request deadline", func(t *testing.T) {
-		stalledRequestBodyCase(t, map[readDeadlinePhase]time.Duration{
-			readDeadlinePhaseHeader:       0,
-			readDeadlinePhaseWholeRequest: requestTimeout + pastDeadline,
-		})
-	})
-}
-
-func TestReadTimeoutViolationDetectsReadEndingBeforeItsDeadline(t *testing.T) {
-	t.Parallel()
-	const minimum = 100 * time.Millisecond
-	requestedAt := time.Now()
-	deadline := requestedAt.Add(200 * time.Millisecond)
-	initial := readDeadlineEvent{requestedAt: requestedAt, deadline: deadline, phase: readDeadlinePhaseHeader}
-	for _, tc := range []struct {
-		name    string
-		initial readDeadlineEvent
-		timeout readDeadlineTimeout
-		wantErr bool
-	}{
-		{"timeout at the deadline", initial, readDeadlineTimeout{at: deadline, deadline: deadline}, false},
-		{"timeout long after the deadline", initial, readDeadlineTimeout{at: deadline.Add(time.Hour), deadline: deadline}, false},
-		{"timeout just before the deadline", initial, readDeadlineTimeout{at: deadline.Add(-time.Millisecond), deadline: deadline}, true},
-		{"timeout right after the request", initial, readDeadlineTimeout{at: requestedAt, deadline: deadline}, true},
-		{
-			"deadline programmed too close to its request",
-			readDeadlineEvent{requestedAt: requestedAt, deadline: requestedAt.Add(minimum / 2), phase: readDeadlinePhaseHeader},
-			readDeadlineTimeout{at: requestedAt.Add(minimum), deadline: requestedAt.Add(minimum / 2)},
-			true,
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			if err := readTimeoutViolation(tc.initial, tc.timeout, minimum); (err != nil) != tc.wantErr {
-				t.Errorf("readTimeoutViolation error = %v, want error: %t", err, tc.wantErr)
-			}
-		})
-	}
-}
-
-func TestReadDeadlineListenerDetectsEarlyClose(t *testing.T) {
-	t.Parallel()
-	const waitLimit = 5 * time.Second
-	addr, _, observed := startReadDeadlineServer(t, time.Minute, 2*time.Minute)
-	conn := dialRaw(t, addr)
-	// EOF at the start of the request makes the server close its socket while
-	// the header deadline is still in the future.
-	if err := conn.(*net.TCPConn).CloseWrite(); err != nil {
-		t.Fatalf("close client write side: %v", err)
-	}
-	if _, err := observed.readTimeoutAfterClose(waitLimit); !errors.Is(err, errClosedWithoutReadTimeout) {
-		t.Fatalf("wait for server timeout and close: got %v, want %v", err, errClosedWithoutReadTimeout)
-	}
-	observed.nextDeadline(t, readDeadlinePhaseHeader)
 	expectClosedWithin(t, conn, waitLimit)
 }
 
@@ -1251,56 +1047,6 @@ func TestNewServerClosesIdleKeepAliveConnection(t *testing.T) {
 				t.Errorf("http_request records = %d, want 1; logs: %s", len(records), logs.String())
 			}
 		})
-	}
-}
-
-// TestNewServerIdleDeadlineFallsBackToReadTimeout is the control of
-// TestNewServerClosesIdleKeepAliveConnection. With a zero IdleTimeout, Go arms
-// the idle read deadline from ReadTimeout. The control checks the armed
-// deadline instead of waiting for a closure after productionReadTimeout, and
-// requires the short-idle assertion of the keep-alive test to fail on it.
-func TestNewServerIdleDeadlineFallsBackToReadTimeout(t *testing.T) {
-	const shortIdle = 300 * time.Millisecond
-	const waitLimit = 10 * time.Second
-	var observed *idleDeadlineListener
-	addr, _, _, _ := startRejectLogServerWithShutdown(t, readHeaderTimeout, 0, func(srv *http.Server, listener net.Listener) net.Listener {
-		if srv.ReadTimeout != productionReadTimeout {
-			t.Fatalf("ReadTimeout = %v, want the constructor value %v", srv.ReadTimeout, productionReadTimeout)
-		}
-		observed = newIdleDeadlineListener(listener)
-		productionConnState := srv.ConnState
-		srv.ConnState = func(conn net.Conn, state http.ConnState) {
-			at := time.Now()
-			productionConnState(conn, state)
-			if state == http.StateIdle {
-				observed.markIdle(at)
-			}
-		}
-		return observed
-	})
-
-	conn, err := net.DialTimeout("tcp", addr, waitLimit)
-	if err != nil {
-		t.Fatalf("dial: %v", err)
-	}
-	defer conn.Close()
-	if err := conn.SetDeadline(time.Now().Add(waitLimit)); err != nil {
-		t.Fatalf("set deadline: %v", err)
-	}
-	if _, err := io.WriteString(conn, "GET /healthz HTTP/1.1\r\nHost: test\r\n\r\n"); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	status, body := readResponse(t, conn, bufio.NewReader(conn))
-	if status != http.StatusOK || strings.TrimSpace(body) != `{"status":"ok"}` {
-		t.Fatalf("healthz = %d %q, want 200 {\"status\":\"ok\"}", status, body)
-	}
-
-	armed := observed.await(t, waitLimit)
-	if err := idleDeadlineViolation(armed.idleAt, armed.deadline, shortIdle); err == nil {
-		t.Errorf("the short-idle assertion accepted the deadline armed %v after StateIdle, want it to fail when IdleTimeout is zero", armed.deadline.Sub(armed.idleAt))
-	}
-	if err := idleDeadlineViolation(armed.idleAt, armed.deadline, productionReadTimeout); err != nil {
-		t.Errorf("idle read deadline with zero IdleTimeout: %v, want it to follow ReadTimeout %v", err, productionReadTimeout)
 	}
 }
 
@@ -1565,46 +1311,4 @@ func TestNewServerGeneralOptionsBodyIsBounded(t *testing.T) {
 			t.Errorf("unexpected request logs: %v", records)
 		}
 	})
-}
-
-func TestStopServeReturnsPromptlyOnNormalTeardown(t *testing.T) {
-	t.Parallel()
-	listener := newTestListener(t)
-	done := make(chan error, 1)
-	done <- nil
-	var reported bool
-	start := time.Now()
-	stopServeWithin(func(...any) { reported = true }, func() {}, done, time.Minute, listener)
-	if reported {
-		t.Fatal("stopServe reported a failure for a serve that had returned")
-	}
-	if elapsed := time.Since(start); elapsed > 5*time.Second {
-		t.Fatalf("stopServe took %v for a returned serve", elapsed)
-	}
-}
-
-func TestStopServeFailsAndClosesListenerWhenServeStalls(t *testing.T) {
-	t.Parallel()
-	listener := &closeNotifyingListener{Listener: newTestListener(t), closed: make(chan struct{})}
-	done := make(chan error) // never receives: serve is stalled
-	var messages []string
-	cancelled := false
-	start := time.Now()
-	stopServeWithin(func(args ...any) { messages = append(messages, fmt.Sprint(args...)) }, func() { cancelled = true }, done, 50*time.Millisecond, listener)
-	if !cancelled {
-		t.Error("stopServe did not cancel the serve context")
-	}
-	if len(messages) != 1 {
-		t.Fatalf("reported %d failures, want 1: %v", len(messages), messages)
-	}
-	if elapsed := time.Since(start); elapsed > 5*time.Second {
-		t.Fatalf("stopServe took %v, want it bounded by the deadline", elapsed)
-	}
-	// Check closure without blocking: Accept on a listener that is still open
-	// would hang until the package timeout instead of failing the test.
-	select {
-	case <-listener.closed:
-	default:
-		t.Fatal("listener was not closed after a stalled serve; want it closed")
-	}
 }

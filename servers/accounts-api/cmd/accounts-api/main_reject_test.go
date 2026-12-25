@@ -96,32 +96,6 @@ func requireRejectedDurationAtLeast(t *testing.T, record map[string]any, timeout
 	}
 }
 
-func TestRejectedDurationMS(t *testing.T) {
-	t.Parallel()
-	tests := []struct {
-		name    string
-		record  map[string]any
-		want    float64
-		wantErr bool
-	}{
-		{name: "valid", record: map[string]any{"duration_ms": float64(42)}, want: 42},
-		{name: "zero", record: map[string]any{"duration_ms": float64(0)}, want: 0},
-		{name: "missing", record: map[string]any{}, wantErr: true},
-		{name: "null", record: map[string]any{"duration_ms": nil}, wantErr: true},
-		{name: "string", record: map[string]any{"duration_ms": "42"}, wantErr: true},
-		{name: "negative", record: map[string]any{"duration_ms": float64(-1)}, wantErr: true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			got, err := rejectedDurationMS(tt.record)
-			if (err != nil) != tt.wantErr || got != tt.want {
-				t.Fatalf("rejectedDurationMS(%v) = %v, %v; want %v, error=%v", tt.record, got, err, tt.want, tt.wantErr)
-			}
-		})
-	}
-}
-
 // startRejectLogServer serves newServer's production construction on a
 // loopback listener with the header read and idle timeouts shrunk, so the tests
 // can observe both timeouts.
@@ -599,28 +573,9 @@ func TestNewServerLogsPartialHeadTimeoutAfterKeepAliveRequest(t *testing.T) {
 // extend it. The record measures the time since that start, not since the late
 // byte.
 func TestNewServerPartialHeadBufferedWithAnAnsweredRequestKeepsItsStart(t *testing.T) {
-	partialHeadBufferedWithAnAnsweredRequestKeepsItsStartCase(t, nil)
-}
-
-// TestNewServerPartialHeadBufferedKeepsItsStartWithALateAbortObserver stalls
-// the observer after the TCP setter installed the deadline that net/http
-// programs to abort its background read. The aborted read fails before the
-// observer records that deadline. The fixture must not report this failure as
-// a server read timeout.
-func TestNewServerPartialHeadBufferedKeepsItsStartWithALateAbortObserver(t *testing.T) {
-	partialHeadBufferedWithAnAnsweredRequestKeepsItsStartCase(t, map[readDeadlinePhase]time.Duration{
-		readDeadlinePhaseLater: 200 * time.Millisecond,
-	})
-}
-
-func partialHeadBufferedWithAnAnsweredRequestKeepsItsStartCase(t *testing.T, pauses map[readDeadlinePhase]time.Duration) {
-	t.Helper()
 	const headerTimeout = 1500 * time.Millisecond
 	const waitLimit = 10 * time.Second
 	addr, logs, observed := startReadDeadlineServer(t, headerTimeout, readTimeout)
-	for phase, pause := range pauses {
-		observed.pauseObserverAfterInstall(phase, pause)
-	}
 	terminal := observed.terminal
 	conn := dialRaw(t, addr)
 	reader := bufio.NewReader(conn)

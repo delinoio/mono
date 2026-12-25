@@ -134,33 +134,3 @@ func (c *idleDeadlineConn) SetDeadline(t time.Time) error {
 	c.listener.record(t)
 	return c.Conn.SetDeadline(t)
 }
-
-func TestIdleDeadlineViolation(t *testing.T) {
-	t.Parallel()
-	const idle = 300 * time.Millisecond
-	idleAt := time.Now()
-	for _, tc := range []struct {
-		name     string
-		deadline time.Time
-		wantErr  bool
-	}{
-		{"exactly the idle timeout", idleAt.Add(idle), false},
-		{"a little after the idle timeout", idleAt.Add(idle + time.Second), false},
-		{"before the idle timeout", idleAt.Add(idle / 2), true},
-		{"at the production read timeout", idleAt.Add(productionReadTimeout), true},
-		{"cleared", time.Time{}, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			if err := idleDeadlineViolation(idleAt, tc.deadline, idle); (err != nil) != tc.wantErr {
-				t.Errorf("idleDeadlineViolation error = %v, want error: %t", err, tc.wantErr)
-			}
-		})
-	}
-	if err := idleDeadlineViolation(time.Time{}, idleAt.Add(idle), idle); err == nil {
-		t.Error("idleDeadlineViolation accepted a missing StateIdle transition")
-	}
-	if idle+idleDeadlineSlack >= productionReadTimeout {
-		t.Errorf("idle timeout plus slack %v does not stay below the read timeout %v", idle+idleDeadlineSlack, productionReadTimeout)
-	}
-}

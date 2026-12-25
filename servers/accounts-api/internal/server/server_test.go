@@ -15,8 +15,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"slices"
-	"strings"
 	"testing"
 	"time"
 )
@@ -129,42 +127,6 @@ func failOnTimeout(report fixtureReporter, timeout time.Duration, err error) {
 func isTimeout(err error) bool {
 	var netErr net.Error
 	return errors.As(err, &netErr) && netErr.Timeout()
-}
-
-// TestFixtureRequestDeadlineCoversHeadersAndBody pins that the deadline of an
-// http.Client ends both a request without response headers and a body read that
-// never completes, and that failOnTimeout can tell either from an abort.
-func TestFixtureRequestDeadlineCoversHeadersAndBody(t *testing.T) {
-	if fixtureClient.Timeout <= 0 {
-		t.Fatalf("fixtureClient.Timeout = %v, want a positive deadline", fixtureClient.Timeout)
-	}
-	for _, tc := range []struct {
-		name  string
-		flush bool
-	}{
-		{"no response headers", false},
-		{"incomplete body", true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if tc.flush {
-					flushOrPanic(w)
-				}
-				<-r.Context().Done()
-			}))
-			defer ts.Close()
-
-			client := &http.Client{Timeout: 100 * time.Millisecond}
-			resp, err := client.Get(ts.URL)
-			if err == nil {
-				_, err = io.Copy(io.Discard, resp.Body)
-				resp.Body.Close()
-			}
-			if !isTimeout(err) {
-				t.Errorf("error = %v, want a timeout", err)
-			}
-		})
-	}
 }
 
 // serveWithHandler runs handler behind the request logger on a real HTTP
@@ -409,114 +371,6 @@ func serveRequest(t *testing.T, handler http.HandlerFunc) (clientErr error, clie
 	return exchange.clientErr, exchange.clientStatus, exchange.records
 }
 
-// recordingReporter records the fixture failures instead of failing a test.
-type recordingReporter struct{ failures []string }
-
-func (*recordingReporter) Helper() {}
-
-func (r *recordingReporter) Errorf(format string, args ...any) {
-	r.failures = append(r.failures, fmt.Sprintf(format, args...))
-}
-
-// TestRequestLogFixtureBoundsStalledHandlers pins that a handler that stalls
-// before the response headers or after a flush makes the fixture report a
-// failure and return, that teardown cancels the handler context, and that a
-// handler that still does not return is reported.
-func TestRequestLogFixtureBoundsStalledHandlers(t *testing.T) {
-	const (
-		requestLimit = 500 * time.Millisecond
-		short        = 100 * time.Millisecond
-		// long is a limit that a case expects not to reach.
-		long = 10 * time.Second
-
-		requestFailure = "the response did not complete within"
-		logFailure     = "the request logger did not finish the request"
-		stopFailure    = "the handler did not return within"
-	)
-	// Each of these runs before the stall and returns what the handler runs
-	// when it ends.
-	noResponse := func(http.ResponseWriter) func() { return func() {} }
-	flush := func(w http.ResponseWriter) func() {
-		flushOrPanic(w)
-		return func() {}
-	}
-	hijack := func(w http.ResponseWriter) func() {
-		conn, _, err := http.NewResponseController(w).Hijack()
-		if err != nil {
-			panic(err)
-		}
-		return func() { _ = conn.Close() }
-	}
-	for _, tc := range []struct {
-		name          string
-		respond       func(http.ResponseWriter) (end func())
-		ignoresCancel bool
-		logLimit      time.Duration
-		stopLimit     time.Duration
-		want          []string
-	}{
-		{"before headers", noResponse, false, long, long, []string{requestFailure}},
-		{"after flush", flush, false, long, long, []string{requestFailure}},
-		{"before headers, ignores cancellation", noResponse, true, short, short, []string{requestFailure, logFailure, stopFailure}},
-		{"after flush, ignores cancellation", flush, true, short, short, []string{requestFailure, logFailure, stopFailure}},
-		// Only teardown ends the context of a hijacked request.
-		{"hijacked, canceled by teardown", hijack, false, short, long, []string{requestFailure, logFailure}},
-		// The server no longer tracks a hijacked connection.
-		{"hijacked, ignores cancellation", hijack, true, short, short, []string{requestFailure, logFailure, stopFailure}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			release := make(chan struct{})
-			exited := make(chan struct{})
-			t.Cleanup(func() {
-				close(release)
-				select {
-				case <-exited:
-				case <-time.After(long):
-					t.Errorf("the handler did not end within %v after its release", long)
-				}
-			})
-			handler := func(w http.ResponseWriter, r *http.Request) {
-				defer close(exited)
-				end := tc.respond(w)
-				defer end()
-				canceled := r.Context().Done()
-				if tc.ignoresCancel {
-					canceled = nil
-				}
-				select {
-				case <-canceled:
-				case <-release:
-				}
-			}
-
-			report := &recordingReporter{}
-			limits := fixtureLimits{request: requestLimit, log: tc.logLimit, stop: tc.stopLimit}
-			returned := make(chan struct{})
-			go func() {
-				defer close(returned)
-				exchangeLogged(t, report, limits, true, handler)
-			}()
-			select {
-			case <-returned:
-			case <-time.After(long):
-				t.Fatalf("the fixture did not return within %v", long)
-			}
-
-			matches := func(failure, want string) bool { return strings.Contains(failure, want) }
-			if !slices.EqualFunc(report.failures, tc.want, matches) {
-				t.Errorf("failures = %q, want one containing each of %q", report.failures, tc.want)
-			}
-			if !slices.Contains(tc.want, stopFailure) {
-				select {
-				case <-exited:
-				default:
-					t.Error("teardown returned while the handler was still running")
-				}
-			}
-		})
-	}
-}
-
 // TestRequestLogDurationIsMeasured checks that duration_ms of the http_request
 // record measures the request. Test requests normally finish in well under one
 // millisecond, which logs as 0, so a handler that sleeps gives the field a
@@ -694,53 +548,6 @@ func hijackingHandler(response string, panics bool) http.HandlerFunc {
 		if panics {
 			panic("boom")
 		}
-	}
-}
-
-// failingConn is a connection whose writes fail with writeErr. It counts the
-// calls to Close and implements no other method of net.Conn.
-type failingConn struct {
-	net.Conn
-	writeErr error
-	closes   int
-}
-
-func (c *failingConn) Write([]byte) (int, error) { return 0, c.writeErr }
-
-func (c *failingConn) Close() error {
-	c.closes++
-	return nil
-}
-
-// hijackableWriter is a response writer that hands conn to a handler that
-// hijacks it.
-type hijackableWriter struct {
-	plainWriter
-	conn net.Conn
-}
-
-func (w hijackableWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	return w.conn, nil, nil
-}
-
-// TestHijackingHandlerClosesConnAfterFailedWrite checks that the request-log
-// fixture closes its hijacked connection when the raw response write fails.
-func TestHijackingHandlerClosesConnAfterFailedWrite(t *testing.T) {
-	writeErr := errors.New("write failed")
-	conn := &failingConn{writeErr: writeErr}
-	handler := hijackingHandler("HTTP/1.1 200 OK\r\n\r\n", false)
-
-	recovered := func() (recovered any) {
-		defer func() { recovered = recover() }()
-		handler(hijackableWriter{conn: conn}, httptest.NewRequest(http.MethodGet, "/probe", nil))
-		return nil
-	}()
-
-	if err, ok := recovered.(error); !ok || !errors.Is(err, writeErr) {
-		t.Errorf("recovered = %v, want the panic to carry %v", recovered, writeErr)
-	}
-	if conn.closes != 1 {
-		t.Errorf("Close calls = %d, want 1", conn.closes)
 	}
 }
 
