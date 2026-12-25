@@ -16,8 +16,7 @@ export type CountKey =
   | "status.unresolved"
   | "status.firing"
   | "status.problems"
-  | "status.projects"
-  | "status.sites";
+  | "status.projects";
 
 export interface AttentionItem {
   id: string;

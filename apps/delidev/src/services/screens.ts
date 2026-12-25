@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ComponentType } from "react";
-import type { Connection, ServiceId } from "../types.ts";
+import { type Connection, ServiceId } from "../types.ts";
+import { FirebaseScreen, readFirebaseSummary } from "./firebase.tsx";
+import { GrafanaScreen, readGrafanaSummary } from "./grafana.tsx";
+import { IssuesScreen, readIssueSummary } from "./issues.tsx";
 import type { SummaryReader } from "./summary.ts";
+import { readSupabaseSummary, SupabaseScreen } from "./supabase.tsx";
 
 export interface ServiceScreenProps {
   connection: Connection;
@@ -21,4 +25,32 @@ interface ServiceScreen {
   listOf: (route: string[]) => string[] | null;
 }
 
-export const serviceScreens: Partial<Record<ServiceId, ServiceScreen>> = {};
+/** For a service whose item is always at the same place of the route. */
+const itemAt = (index: number) => (route: string[]) =>
+  route.length > index ? route.slice(0, index) : null;
+
+const issues: ServiceScreen = {
+  content: IssuesScreen,
+  summary: readIssueSummary,
+  listOf: itemAt(2),
+};
+
+export const serviceScreens: Partial<Record<ServiceId, ServiceScreen>> = {
+  [ServiceId.Sentry]: issues,
+  [ServiceId.Glitchtip]: issues,
+  [ServiceId.Grafana]: {
+    content: GrafanaScreen,
+    summary: readGrafanaSummary,
+    listOf: itemAt(1),
+  },
+  [ServiceId.Supabase]: {
+    content: SupabaseScreen,
+    summary: readSupabaseSummary,
+    listOf: itemAt(1),
+  },
+  [ServiceId.Firebase]: {
+    content: FirebaseScreen,
+    summary: readFirebaseSummary,
+    listOf: itemAt(1),
+  },
+};

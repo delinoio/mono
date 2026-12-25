@@ -15,6 +15,7 @@ import { serviceName } from "../services/catalog.ts";
 import { serviceScreens } from "../services/screens.ts";
 import type { Connection } from "../types.ts";
 import { ConfirmDialog } from "../ui/actions.tsx";
+import { forgetChoices } from "../ui/choice.ts";
 import { FailureNotice } from "../ui/data.tsx";
 import { Screen } from "../ui/screen.tsx";
 import { EditConnectionScreen } from "./connection-form.tsx";
@@ -127,6 +128,7 @@ function ServiceScreen({
         service="DeliDev"
         onConfirm={async () => {
           await call("connection_delete", { connectionId: connection.id });
+          forgetChoices(connection.id);
           navigate("#/", { replace: true });
           await changed(connection.id);
         }}

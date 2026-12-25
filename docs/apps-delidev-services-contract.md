@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns the service connections feature of [`delidev`](project-delidev.md): the screens and the Rust code in `apps/delidev/` that let people check and manage third-party cloud services, the encrypted vault and the settings sync. The vault, the connections, the shared HTTP client, the cached data and the sign-in with OAuth, the first scope of every service, the relay client, the registration of endpoints with the services and the settings sync with Google Drive are implemented. The screens for connections are implemented. The rest of the feature is planned: the screens of each service, the transfer with a QR code and the reception of pushes in the native host projects of iOS and Android. The [app foundation contract](apps-delidev-foundation.md) owns the app itself: its runtime, build, packaging and process logs.
+This contract owns the service connections feature of [`delidev`](project-delidev.md): the screens and the Rust code in `apps/delidev/` that let people check and manage third-party cloud services, the encrypted vault and the settings sync. The vault, the connections, the shared HTTP client, the cached data and the sign-in with OAuth, the first scope of every service, the relay client, the registration of endpoints with the services and the settings sync with Google Drive are implemented. The screens for connections and the screens of `sentry`, `glitchtip`, `grafana`, `supabase` and `firebase` are implemented. The rest of the feature is planned: the screens of the other services, the transfer with a QR code and the reception of pushes in the native host projects of iOS and Android. The [app foundation contract](apps-delidev-foundation.md) owns the app itself: its runtime, build, packaging and process logs.
 
 ## Runtime and Language
 
@@ -405,6 +405,11 @@ Use the system browser and PKCE where the service supports it. Do not embed a cl
 - A screen shows placeholders during its first request. After a failure, it shows the last successful data, its time and the reason. A failure that needs another credential links to the form for it.
 - Every change asks for a confirmation. The dialog stays open when the change fails, and says when the app does not know whether the service made it.
 - The focus goes to the title of a new screen, and back to the control that opened a dialog.
+- The screen of a service opens with the organization or project that the user selected last. The frontend keeps the choice in the `localStorage` of the webview until the connection is deleted.
+- The summary of a connection on the home screen uses the first page of each list and at most five organizations or accounts. One that fails does not hide the others.
+- With a sign-in that has read access, the controls for changes are not available. The screen offers a new sign-in with write access next to them.
+- A silence uses all labels of the alert. The dialog shows them.
+- An issue shows the frames of the app's own code when the event has them, the newest one first.
 - A connection of a service that the frontend does not know shows a notice, because a newer version on another device can add it.
 
 ## Storage
