@@ -24,7 +24,7 @@ The `theme.*` catalog entries originate from the pinned Rspress theme and keep i
 
 ### React apps
 
-`delino-accounts`, `ownsand-console`, `sandrun-console`, `sandcrew-console` and `delidev` keep their routes unchanged in every language, because sign-in redirect URIs, invitation links and deep links are path-based. Before the first render, the app selects the language stored under the `localStorage` key `delino.language`, otherwise the best match for the browser languages, otherwise English (see `matchLanguage` in the package contract). The app shell shows a language menu that lists each registered language by its native label, on signed-in and signed-out pages. A selection applies immediately, without a page reload, and is kept in the browser. The source catalog is part of the main bundle; each target catalog is a separate chunk that loads only when selected.
+`delino-accounts`, `ownsand-console`, `sandrun-console`, `sandcrew-console` and `delidev` keep their routes unchanged in every language, because sign-in redirect URIs, invitation links and deep links are path-based. Before the first render, the app selects the language stored under the `localStorage` key `delino.language`, otherwise the best match for the browser languages, otherwise English (see `matchLanguage` in the package contract). The app shell shows a language menu that lists each registered language by its native label, on signed-in and signed-out pages. `delidev` has the menu in its settings, because its title bar has no room for it on a phone. A selection applies immediately, without a page reload, and is kept in the browser. The source catalog is part of the main bundle; each target catalog is a separate chunk that loads only when selected.
 
 ## Translation workflow
 

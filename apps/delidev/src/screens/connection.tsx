@@ -1,0 +1,136 @@
+// SPDX-License-Identifier: Apache-2.0
+import { useIsFetching } from "@tanstack/react-query";
+import { Button, ButtonVariant } from "delino-ui/button";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "delino-ui/menu";
+import { useState } from "react";
+import { useI18n } from "../i18n.ts";
+import { call } from "../ipc.ts";
+import {
+  serviceKey,
+  useConnectionsChanged,
+  useServiceChanged,
+} from "../queries.ts";
+import { hrefOf, navigate } from "../router.tsx";
+import { serviceName } from "../services/catalog.ts";
+import { serviceScreens } from "../services/screens.ts";
+import type { Connection } from "../types.ts";
+import { ConfirmDialog } from "../ui/actions.tsx";
+import { FailureNotice } from "../ui/data.tsx";
+import { Screen } from "../ui/screen.tsx";
+import { EditConnectionScreen } from "./connection-form.tsx";
+
+enum MenuAction {
+  Refresh = "refresh",
+  Edit = "edit",
+  Delete = "delete",
+}
+
+/** Screens of one connection that do not depend on its service. */
+enum ConnectionRoute {
+  Edit = "edit",
+}
+
+export function ConnectionScreen({
+  connection,
+  route,
+}: {
+  connection: Connection;
+  route: string[];
+}) {
+  if (route[0] === ConnectionRoute.Edit) {
+    return <EditConnectionScreen connection={connection} />;
+  }
+  return <ServiceScreen connection={connection} route={route} />;
+}
+
+function ServiceScreen({
+  connection,
+  route,
+}: {
+  connection: Connection;
+  route: string[];
+}) {
+  const { t } = useI18n();
+  const refresh = useServiceChanged(connection.id);
+  const refreshing = useIsFetching({ queryKey: serviceKey(connection.id) }) > 0;
+  const changed = useConnectionsChanged();
+  const [deleting, setDeleting] = useState(false);
+  const service = serviceScreens[connection.serviceId];
+  const Content = service?.content;
+  const list = service?.listOf(route) ?? null;
+  const editHref = hrefOf("c", connection.id, ConnectionRoute.Edit);
+
+  return (
+    <Screen
+      title={connection.displayName}
+      // An open item is below its list, and the list is below the home screen.
+      back={{
+        to: list ? hrefOf("c", connection.id, ...list) : "#/",
+        narrowOnly: true,
+      }}
+      actions={
+        <>
+          <Button
+            data-wide-only=""
+            variant={ButtonVariant.Secondary}
+            disabled={refreshing}
+            onClick={() => void refresh()}
+          >
+            {t("common.refresh")}
+          </Button>
+          <Menu
+            onAction={(value) => {
+              if (value === MenuAction.Refresh) void refresh();
+              if (value === MenuAction.Edit) navigate(editHref);
+              if (value === MenuAction.Delete) setDeleting(true);
+            }}
+          >
+            <MenuTrigger>{t("common.more")}</MenuTrigger>
+            <MenuContent>
+              {/* A phone has no room for the button. */}
+              <MenuItem
+                value={MenuAction.Refresh}
+                disabled={refreshing}
+                data-narrow-only=""
+              >
+                {t("common.refresh")}
+              </MenuItem>
+              <MenuItem value={MenuAction.Edit}>
+                {t("connection.edit")}
+              </MenuItem>
+              <MenuItem value={MenuAction.Delete}>
+                {t("connection.delete")}
+              </MenuItem>
+            </MenuContent>
+          </Menu>
+        </>
+      }
+    >
+      {connection.credentialState === "missing" ? (
+        <FailureNotice
+          failure={{ code: "credential-missing" }}
+          service={serviceName(connection.serviceId)}
+          editHref={editHref}
+        />
+      ) : Content ? (
+        <Content connection={connection} route={route} />
+      ) : (
+        <p>{t("connection.unsupported")}</p>
+      )}
+      <ConfirmDialog
+        open={deleting}
+        onClose={() => setDeleting(false)}
+        title={t("connection.deleteTitle", { name: connection.displayName })}
+        description={t("connection.deleteText")}
+        confirmLabel={t("common.delete")}
+        danger
+        service="DeliDev"
+        onConfirm={async () => {
+          await call("connection_delete", { connectionId: connection.id });
+          navigate("#/", { replace: true });
+          await changed(connection.id);
+        }}
+      />
+    </Screen>
+  );
+}

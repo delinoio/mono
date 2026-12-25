@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns the service connections feature of [`delidev`](project-delidev.md): the screens and the Rust code in `apps/delidev/` that let people check and manage third-party cloud services, the encrypted vault and the settings sync. The vault, the connections, the shared HTTP client, the cached data and the sign-in with OAuth, the first scope of every service, the relay client, the registration of endpoints with the services and the settings sync with Google Drive are implemented. The rest of the feature is planned: the transfer with a QR code and the reception of pushes in the native host projects of iOS and Android. The [app foundation contract](apps-delidev-foundation.md) owns the app itself: its runtime, build, packaging and process logs.
+This contract owns the service connections feature of [`delidev`](project-delidev.md): the screens and the Rust code in `apps/delidev/` that let people check and manage third-party cloud services, the encrypted vault and the settings sync. The vault, the connections, the shared HTTP client, the cached data and the sign-in with OAuth, the first scope of every service, the relay client, the registration of endpoints with the services and the settings sync with Google Drive are implemented. The screens for connections are implemented. The rest of the feature is planned: the screens of each service, the transfer with a QR code and the reception of pushes in the native host projects of iOS and Android. The [app foundation contract](apps-delidev-foundation.md) owns the app itself: its runtime, build, packaging and process logs.
 
 ## Runtime and Language
 
@@ -396,6 +396,16 @@ Use the system browser and PKCE where the service supports it. Do not embed a cl
 - iOS and Android can delay or discard a check request, and iOS discards it when the user force quits the app. The app states this limit where the user enables notifications for a source that uses check requests.
 - Users can change the relay URL to a relay that they host. The default is `https://delidev.api.delino.io`.
 - The shared Rust code handles the messages of a push and a changed push token. The [native host projects](apps-delidev-foundation.md#mobile-projects) of iOS and Android must give the token to the app, call the code for each message and ask for the permission to show notifications. They do not do this yet, so the mobile app receives no notification.
+
+### Screens
+
+- The routes are fragments: `#/` is the home screen, `#/add` and `#/add/<service ID>` connect a service, `#/settings` opens the settings and `#/c/<connection ID>` opens a connection. The segments after it belong to the screen of the service.
+- A window that is narrower than 860 pixels shows one screen at a time: home, connection, item. A wider one shows the connections in a sidebar, and the list next to the selected item.
+- The home screen first shows what needs attention: connections without a usable credential, and then the newest 10 problems of all connections. The list of all connections follows.
+- A screen shows placeholders during its first request. After a failure, it shows the last successful data, its time and the reason. A failure that needs another credential links to the form for it.
+- Every change asks for a confirmation. The dialog stays open when the change fails, and says when the app does not know whether the service made it.
+- The focus goes to the title of a new screen, and back to the control that opened a dialog.
+- A connection of a service that the frontend does not know shows a notice, because a newer version on another device can add it.
 
 ## Storage
 

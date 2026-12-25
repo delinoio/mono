@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { call } from "./ipc.ts";
 
 // Mirrors `WebviewRuntime` in `src-tauri/src/app_info.rs`.
 export enum WebviewRuntime {
@@ -21,16 +21,6 @@ export interface AppInfo {
   os: string;
 }
 
-// Command names registered by `tauri::generate_handler!` in `src-tauri/src/lib.rs`.
-enum Command {
-  AppInfo = "app_info",
-}
-
-// Returns `null` when the page runs in a plain browser, for example the
-// Rsbuild development server opened without the Tauri shell.
-export async function loadAppInfo(): Promise<AppInfo | null> {
-  if (!isTauri()) {
-    return null;
-  }
-  return invoke<AppInfo>(Command.AppInfo);
+export function loadAppInfo(): Promise<AppInfo> {
+  return call<AppInfo>("app_info");
 }

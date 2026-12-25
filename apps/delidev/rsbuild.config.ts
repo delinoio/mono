@@ -15,6 +15,10 @@ export default defineConfig({
     template: "./index.html",
     title: "DeliDev",
     favicon: "./public/icon.svg",
+    meta: {
+      // `cover` gives the app the safe area insets of a phone.
+      viewport: "width=device-width, initial-scale=1, viewport-fit=cover",
+    },
   },
   server: {
     // Fixed port that `build.devUrl` in `src-tauri/tauri.conf.json` names;
