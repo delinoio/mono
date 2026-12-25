@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns the `delidev-frontend` and `delidev-shell` components of [`delidev`](project-delidev.md). The [service connections contract](apps-delidev-services-contract.md) owns the planned service connections feature in the same paths:
+This contract owns the `delidev-frontend` and `delidev-shell` components of [`delidev`](project-delidev.md). The [service connections contract](apps-delidev-services-contract.md) owns the service connections feature in the same paths:
 
 - `apps/delidev/package.json`: workspace package `@apps/delidev` with the frontend scripts and the `tauri` CLI script.
 - `apps/delidev/tauri.mjs`: the Tauri CLI entry point.
@@ -52,9 +52,10 @@ This contract owns the `delidev-frontend` and `delidev-shell` components of [`de
 | `app_info` | none      | `AppInfo` | Report the app version, webview runtime and platform. |
 
 - `AppInfo` fields, serialized in camelCase: `version` (crate version), `runtime` (`WebviewRuntime`: `cef` or `wry`), `platform` (`PlatformFamily`: `desktop` or `mobile`) and `os` (`std::env::consts::OS`). `src/app-info.ts` mirrors these enums and the command name; change both sides together.
+- The [service connections contract](apps-delidev-services-contract.md#commands) owns the other commands.
 - In a plain browser (the Rsbuild development server opened without the Tauri shell) the frontend does not call commands and shows a browser notice instead.
 - Capabilities: `capabilities/default.json` grants `core:default` to the `main` window only. `capabilities/desktop.json` grants `byoa:default` to the same window on desktop.
-- Business flows with Delino services must use Connect RPC through `@connectrpc/connect-query` and React Query, not new Tauri commands. The planned [service connections](apps-delidev-services-contract.md) are an exception: the Rust shell calls the relay and the third-party services, and the frontend uses Tauri commands, because the frontend never receives their credentials.
+- Business flows with Delino services must use Connect RPC through `@connectrpc/connect-query` and React Query, not new Tauri commands. The [service connections](apps-delidev-services-contract.md) are an exception: the Rust shell calls the relay and the third-party services, and the frontend uses Tauri commands, because the frontend never receives their credentials.
 
 ### BYOA sidecar
 
@@ -82,7 +83,7 @@ The frontend follows the React app rules of the [localization contract](reposito
 
 ## Storage
 
-The scaffold stores no app data other than the selected language tag in the webview's `localStorage` (`delino.language`). CEF keeps its Chromium profile (cookies, cache and persisted permission decisions) in the runtime's default cache directory under the user cache directory. The desktop app keeps a downloaded update in `updates/` in its cache directory until it is installed. The CEF binary distribution is cached per machine outside the repository: `~/.cache/tauri-cef` on Linux, `~/Library/Caches/tauri-cef` on macOS and `%LOCALAPPDATA%\tauri-cef` on Windows, or `CEF_PATH` when it is set. App icons are below the Git LFS threshold of 512 KiB.
+The app stores the selected language tag in the webview's `localStorage` (`delino.language`) and the [encrypted vault](apps-delidev-services-contract.md#vault) in the Tauri application data directory. CEF keeps its Chromium profile (cookies, cache and persisted permission decisions) in the runtime's default cache directory under the user cache directory. The desktop app keeps a downloaded update in `updates/` in its cache directory until it is installed. The CEF binary distribution is cached per machine outside the repository: `~/.cache/tauri-cef` on Linux, `~/Library/Caches/tauri-cef` on macOS and `%LOCALAPPDATA%\tauri-cef` on Windows, or `CEF_PATH` when it is set. App icons are below the Git LFS threshold of 512 KiB.
 
 ## Security
 
@@ -228,7 +229,7 @@ The `releases` GitHub environment holds every release credential of the app. Do 
 ## Dependencies and Integrations
 
 - npm: `@tauri-apps/api`, `react` and `react-dom`; development: `delino-i18n` (bundled frontend runtime and translation check), `@tauri-apps/cli`, `@rsbuild/core`, `@rsbuild/plugin-react`, `@types/*` and `typescript`, pinned in `apps/delidev/package.json`.
-- Cargo: `tauri`, `tauri-build`, `tauri-plugin-byoa` from this repository, `tauri-plugin-updater` and `tauri-runtime-cef` (desktop targets), `rustix` (macOS), `tauri-runtime-wry` (mobile targets), `serde`, `serde_json`, `tracing` and `tracing-subscriber`, in `apps/delidev/src-tauri/Cargo.toml`. Root `Cargo.lock` records the resolved versions.
+- Cargo: `tauri`, `tauri-build`, `tauri-plugin-byoa` from this repository, `tauri-plugin-updater` and `tauri-runtime-cef` (desktop targets), `rustix` (macOS), `tauri-runtime-wry` (mobile targets), `serde`, `serde_json`, `tracing` and `tracing-subscriber`, and the crates of the [service connections](apps-delidev-services-contract.md#dependencies-and-integrations), in `apps/delidev/src-tauri/Cargo.toml`. Root `Cargo.lock` records the resolved versions.
 - The Go command `oss/byoa/cmd/byoa`, built from the same revision as the app.
 - CEF binary distribution, downloaded by the `cef` crate build script from the CEF build server on the first build.
 - Tauri crates and packages use `Apache-2.0 OR MIT`. CEF uses a BSD license; the bundles ship its license files. Check bundle notices in the distribution checks of the first release.

@@ -4,7 +4,7 @@
 
 Provide DeliDev as one native app and an all-in-one platform for developers, on desktop (Linux, macOS and Windows) and mobile (Android and iOS) devices. Desktop builds render the app with the same Chromium version on every operating system, so that web content behaves the same everywhere and the app can use Chromium features such as the DevTools Protocol, the process sandbox and command-line switches. Mobile builds share the same frontend and Rust core.
 
-A planned feature, the [service connections](#service-connections), lets people check and manage the cloud services that have no official mobile app or only a limited one.
+The [service connections](#service-connections), a feature in development, let people check and manage the cloud services that have no official mobile app or only a limited one.
 
 ## Project ID
 
