@@ -108,6 +108,10 @@ var openRequestStates = []sandrunv1.RequestState{
 	sandrunv1.RequestState_REQUEST_STATE_QUEUED,
 	sandrunv1.RequestState_REQUEST_STATE_STARTING,
 	sandrunv1.RequestState_REQUEST_STATE_RUNNING,
+	sandrunv1.RequestState_REQUEST_STATE_PAUSING,
+	sandrunv1.RequestState_REQUEST_STATE_PAUSED,
+	sandrunv1.RequestState_REQUEST_STATE_RESUME_QUEUED,
+	sandrunv1.RequestState_REQUEST_STATE_RESUMING,
 }
 
 var openRunnerStates = []sandrunv1.RunnerState{

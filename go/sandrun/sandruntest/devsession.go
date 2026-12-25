@@ -34,16 +34,70 @@ import (
 type devSessionRecord struct {
 	session  *sandrunv1.DevSession
 	priority sandrunv1.Priority
+	// pauseGets counts the GetDevSession calls since the last pause or resume.
+	pauseGets int
 }
 
-// SetSessionState changes the state of a dev session.
+// setState changes the state of a dev session with the timestamps of the pause
+// and the resume that sandrun-api reports in that state.
+func (r *devSessionRecord) setState(state sandrunv1.RequestState) {
+	d := r.session
+	switch state {
+	case sandrunv1.RequestState_REQUEST_STATE_PAUSED:
+		if d.GetState() != state {
+			d.PausedAt = timestamppb.Now()
+		}
+		d.ResumeQueuedAt = nil
+	case sandrunv1.RequestState_REQUEST_STATE_RESUME_QUEUED, sandrunv1.RequestState_REQUEST_STATE_RESUMING:
+		if d.ResumeQueuedAt == nil {
+			d.ResumeQueuedAt = timestamppb.Now()
+		}
+	default:
+		d.ResumeQueuedAt = nil
+	}
+	if terminalRequest(state) {
+		d.DeviceState = sandrunv1.DeviceState_DEVICE_STATE_UNSPECIFIED
+	}
+	d.State = state
+}
+
+// settlePauseLocked finishes a pause or a resume after settleAfter GetDevSession
+// calls; see Server.PauseSettleAfterGets.
+func (r *devSessionRecord) settlePauseLocked(settleAfter int) {
+	target := sandrunv1.RequestState_REQUEST_STATE_RUNNING
+	switch r.session.GetState() {
+	case sandrunv1.RequestState_REQUEST_STATE_PAUSING:
+		target = sandrunv1.RequestState_REQUEST_STATE_PAUSED
+	case sandrunv1.RequestState_REQUEST_STATE_RESUME_QUEUED, sandrunv1.RequestState_REQUEST_STATE_RESUMING:
+	default:
+		return
+	}
+	r.pauseGets++
+	if settleAfter >= 0 && r.pauseGets >= settleAfter {
+		r.setState(target)
+	}
+}
+
+// SetSessionDeviceState changes the reported state of the device that serves a
+// dev session.
+func (s *Server) SetSessionDeviceState(id string, state sandrunv1.DeviceState) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, record := range s.sessions {
+		if d := record.session; d.GetDevSessionId() == id {
+			d.DeviceState = state
+		}
+	}
+}
+
+// SetSessionState changes the state of a dev session. It also sets paused_at for
+// PAUSED and resume_queued_at for the states of a resume.
 func (s *Server) SetSessionState(id string, state sandrunv1.RequestState) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, record := range s.sessions {
-		d := record.session
-		if d.GetDevSessionId() == id {
-			d.State = state
+		if record.session.GetDevSessionId() == id {
+			record.setState(state)
 		}
 	}
 }
@@ -173,6 +227,7 @@ func (d *devSessionService) CreateDevSession(_ context.Context, req *connect.Req
 	if state == sandrunv1.RequestState_REQUEST_STATE_RUNNING {
 		ds.StartedAt = timestamppb.Now()
 		ds.RunnerId = s.newID()
+		ds.DeviceState = sandrunv1.DeviceState_DEVICE_STATE_ONLINE
 	}
 	s.sessions = append(s.sessions, &devSessionRecord{session: ds, priority: prof.GetPriority()})
 	return connect.NewResponse(&sandrunv1.CreateDevSessionResponse{DevSession: proto.CloneOf(ds)}), nil
@@ -305,7 +360,9 @@ func (d *devSessionService) GetDevSession(_ context.Context, req *connect.Reques
 		x.RunnerId = s.newID()
 		x.State = sandrunv1.RequestState_REQUEST_STATE_RUNNING
 		x.StartedAt = timestamppb.Now()
+		x.DeviceState = sandrunv1.DeviceState_DEVICE_STATE_ONLINE
 	}
+	record.settlePauseLocked(s.PauseSettleAfterGets)
 	return connect.NewResponse(&sandrunv1.GetDevSessionResponse{DevSession: proto.CloneOf(x)}), nil
 }
 
@@ -385,6 +442,68 @@ func (d *devSessionService) ListDevSessions(_ context.Context, req *connect.Requ
 	return connect.NewResponse(res), nil
 }
 
+// ownedSessionLocked returns the dev session that a pause or resume names. Only
+// its owner can do either. The caller holds s.mu.
+func (s *Server) ownedSessionLocked(rawOrg, rawID, verb string) (*devSessionRecord, error) {
+	record, err := s.requestSessionLocked(rawOrg, rawID)
+	if err != nil {
+		return nil, err
+	}
+	if record.session.GetOwnerUserId() != s.UserID {
+		return nil, connect.NewError(connect.CodePermissionDenied, errors.New("only the session owner can "+verb+" a dev session"))
+	}
+	return record, nil
+}
+
+// PauseDevSession follows the state rules of sandrun-api. The guest is the local
+// machine, so the fake does not suspend the running commands.
+func (d *devSessionService) PauseDevSession(_ context.Context, req *connect.Request[sandrunv1.PauseDevSessionRequest]) (*connect.Response[sandrunv1.PauseDevSessionResponse], error) {
+	s := d.s
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	record, err := s.ownedSessionLocked(req.Msg.GetOrganizationId(), req.Msg.GetDevSessionId(), "pause")
+	if err != nil {
+		return nil, err
+	}
+	switch record.session.GetState() {
+	case sandrunv1.RequestState_REQUEST_STATE_PAUSING, sandrunv1.RequestState_REQUEST_STATE_PAUSED:
+	case sandrunv1.RequestState_REQUEST_STATE_RUNNING:
+		record.pauseGets = 0
+		record.setState(sandrunv1.RequestState_REQUEST_STATE_PAUSING)
+	default:
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("only a RUNNING dev session can be paused"))
+	}
+	return connect.NewResponse(&sandrunv1.PauseDevSessionResponse{DevSession: proto.CloneOf(record.session)}), nil
+}
+
+// ResumeDevSession follows the state rules of sandrun-api. The resume has the
+// current priority of the runner profile while the profile exists.
+func (d *devSessionService) ResumeDevSession(_ context.Context, req *connect.Request[sandrunv1.ResumeDevSessionRequest]) (*connect.Response[sandrunv1.ResumeDevSessionResponse], error) {
+	s := d.s
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	record, err := s.ownedSessionLocked(req.Msg.GetOrganizationId(), req.Msg.GetDevSessionId(), "resume")
+	if err != nil {
+		return nil, err
+	}
+	switch record.session.GetState() {
+	case sandrunv1.RequestState_REQUEST_STATE_RESUME_QUEUED, sandrunv1.RequestState_REQUEST_STATE_RESUMING, sandrunv1.RequestState_REQUEST_STATE_RUNNING:
+	case sandrunv1.RequestState_REQUEST_STATE_PAUSED:
+		for _, p := range s.profiles {
+			if p.GetOrganizationId() == record.session.GetOrganizationId() && p.GetRunnerProfileId() == record.session.GetRunnerProfileId() {
+				record.priority = p.GetPriority()
+			}
+		}
+		record.pauseGets = 0
+		record.setState(sandrunv1.RequestState_REQUEST_STATE_RESUME_QUEUED)
+	case sandrunv1.RequestState_REQUEST_STATE_PAUSING:
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("the dev session is still PAUSING; resume it when it is PAUSED"))
+	default:
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("only a PAUSED dev session can be resumed"))
+	}
+	return connect.NewResponse(&sandrunv1.ResumeDevSessionResponse{DevSession: proto.CloneOf(record.session)}), nil
+}
+
 func (d *devSessionService) DeleteDevSession(_ context.Context, req *connect.Request[sandrunv1.DeleteDevSessionRequest]) (*connect.Response[sandrunv1.DeleteDevSessionResponse], error) {
 	s := d.s
 	s.mu.Lock()
@@ -399,7 +518,7 @@ func (d *devSessionService) DeleteDevSession(_ context.Context, req *connect.Req
 	case x.GetState() == sandrunv1.RequestState_REQUEST_STATE_QUEUED:
 		cancelQueuedSessionLocked(x)
 	default:
-		x.State = sandrunv1.RequestState_REQUEST_STATE_ENDED
+		record.setState(sandrunv1.RequestState_REQUEST_STATE_ENDED)
 		x.EndReason = sandrunv1.RequestEndReason_REQUEST_END_REASON_SESSION_DELETED
 		x.EndedAt = timestamppb.Now()
 	}
