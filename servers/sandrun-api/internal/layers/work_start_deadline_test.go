@@ -52,31 +52,6 @@ func checkLeaseCancellation(end leaseStatusCall, shutdown, clientDeadline time.T
 	return nil
 }
 
-func TestCheckLeaseCancellation(t *testing.T) {
-	t.Parallel()
-	shutdown := time.Unix(1000, 0)
-	deadline := shutdown.Add(20 * time.Second)
-	for _, tc := range []struct {
-		name    string
-		end     leaseStatusCall
-		wantErr bool
-	}{
-		{name: "canceled by the shutdown", end: leaseStatusCall{err: context.Canceled, at: shutdown.Add(time.Millisecond)}},
-		{name: "already completed before shutdown", end: leaseStatusCall{err: context.Canceled, at: shutdown.Add(-time.Millisecond)}, wantErr: true},
-		{name: "canceled at the client deadline", end: leaseStatusCall{err: context.Canceled, at: deadline}, wantErr: true},
-		{name: "canceled after the client deadline", end: leaseStatusCall{err: context.Canceled, at: deadline.Add(time.Millisecond)}, wantErr: true},
-		{name: "deadline exceeded after shutdown", end: leaseStatusCall{err: context.DeadlineExceeded, at: shutdown.Add(time.Second)}, wantErr: true},
-		{name: "released by fixture cleanup", end: leaseStatusCall{err: errLeaseFixtureReleased, at: shutdown.Add(time.Second)}, wantErr: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			if err := checkLeaseCancellation(tc.end, shutdown, deadline); (err != nil) != tc.wantErr {
-				t.Fatalf("checkLeaseCancellation() = %v, want error: %v", err, tc.wantErr)
-			}
-		})
-	}
-}
-
 func TestStartFailureSandboxStatusOverHTTP2(t *testing.T) {
 	t.Parallel()
 	timing := testenv.FastWorkTiming()

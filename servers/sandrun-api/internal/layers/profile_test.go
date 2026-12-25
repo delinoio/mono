@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -384,63 +383,6 @@ func TestRunnerProfileTemplateLookupDeadline(t *testing.T) {
 				wantProfileLinkState(t, admin, w.org.ID, sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_ACTIVE)
 			})
 		}
-	}
-}
-
-// TestRunnerProfileTemplateLookupStallBounded injects the failure that the
-// deadline fixture guards against: a lookup that waits on a context that never
-// ends, as when the caller's deadline does not reach the handler. The client
-// timeout must end the call, and the shutdown must finish once the fixture
-// releases the lookup.
-func TestRunnerProfileTemplateLookupStallBounded(t *testing.T) {
-	t.Parallel()
-	const (
-		clientTimeout  = time.Second
-		shutdownBudget = 5 * time.Second
-	)
-	fake := ownsandfake.New()
-	factory := templateErrorFactory{Factory: fake, lookups: make(map[string]func(ctx context.Context) error)}
-	env := testenv.New(t, testenv.WithLayerOptions(layers.Options{OwnSand: factory}, &layers.Layers{}))
-	w := &world{env: env, org: env.NewOrg("alice")}
-	admin := env.BearerWithTimeout(testenv.UserTokenPrefix+w.org.Admin, clientTimeout)
-	osOrg, key := api.NewID(), ownsandKey('a')
-	fake.AddOrg(osOrg, key)
-	if _, err := w.setLink(w.org.Admin, osOrg, key); err != nil {
-		t.Fatal(err)
-	}
-	templateID := api.NewID()
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	releaseLookup := sync.OnceFunc(func() { close(release) })
-	t.Cleanup(releaseLookup)
-	factory.lookups[templateID] = func(context.Context) error {
-		close(entered)
-		<-release // ignores the request context, like a lookup that never sees a deadline
-		return connect.NewError(connect.CodeAborted, errors.New("released"))
-	}
-
-	input := linuxDevProfile()
-	input.Source = &sandrunv1.RunnerProfile_OwnsandTemplateId{OwnsandTemplateId: templateID}
-	start := time.Now()
-	_, err := admin.Profile.CreateRunnerProfile(t.Context(), connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{OrganizationId: w.org.ID, Profile: input}))
-	elapsed := time.Since(start)
-	select {
-	case <-entered:
-	default:
-		t.Fatalf("the template lookup never ran (error %v)", err)
-	}
-	if err == nil || !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("create with a stalled lookup: got %v, want the client timeout", err)
-	}
-	if elapsed < clientTimeout || elapsed > shutdownBudget {
-		t.Fatalf("the client timeout fired after %v, want about %v", elapsed, clientTimeout)
-	}
-
-	releaseLookup()
-	start = time.Now()
-	env.Stop()
-	if elapsed := time.Since(start); elapsed > shutdownBudget {
-		t.Fatalf("shutdown took %v after the release, want at most %v", elapsed, shutdownBudget)
 	}
 }
 

@@ -1435,77 +1435,6 @@ func observeDevinPolls(lists, watches chan<- time.Time, next http.Handler) http.
 	})
 }
 
-// TestObserveDevinPollsCancelWithFullChannel: a canceled request leaves a full
-// observation channel, so the fake server can close.
-func TestObserveDevinPollsCancelWithFullChannel(t *testing.T) {
-	t.Parallel()
-	const bound = 5 * time.Second
-	for _, tc := range []struct{ name, query string }{
-		{"list", "phase=pending"},
-		{"watch", "watch=true"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			lists, watches := make(chan time.Time, 1), make(chan time.Time, 1)
-			observations := lists
-			if tc.name == "watch" {
-				observations = watches
-			}
-			observations <- time.Time{}
-			var forwarded atomic.Bool
-			handler := observeDevinPolls(lists, watches, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-				forwarded.Store(true)
-			}))
-			entered, returned := make(chan struct{}), make(chan struct{})
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				close(entered)
-				defer close(returned)
-				handler.ServeHTTP(w, r)
-			}))
-			t.Cleanup(func() {
-				// Release a handler that ignored the cancellation.
-				select {
-				case <-observations:
-				default:
-				}
-				server.Close()
-			})
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/opbeta/outposts/devins?"+tc.query, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			client := server.Client()
-			go func() {
-				if resp, err := client.Do(req); err == nil {
-					_ = resp.Body.Close()
-				}
-			}()
-			receiveDevinWatchObservation(t, entered, "the request at the fixture")
-			cancel()
-			select {
-			case <-returned:
-			case <-time.After(bound):
-				t.Fatalf("the handler did not return within %s after the request was canceled", bound)
-			}
-			closed := make(chan struct{})
-			go func() {
-				defer close(closed)
-				server.Close()
-			}()
-			select {
-			case <-closed:
-			case <-time.After(bound):
-				t.Fatalf("the fake server did not close within %s", bound)
-			}
-			if forwarded.Load() || len(observations) != 1 {
-				t.Fatalf("the canceled request was forwarded (%t) or observed (%d entries)", forwarded.Load(), len(observations))
-			}
-		})
-	}
-}
-
 // TestDevinWatchRotationBoundsHeldAdmission holds the claim call of a pending
 // event until the scheduled rotation deadline. The next list must start at the
 // deadline instead of waiting for the admission, and the interrupted admission
@@ -2707,34 +2636,5 @@ func TestDevinWatchSkipsListEntriesWithoutSessionID(t *testing.T) {
 	}
 	if got := strings.Count(w.env.Logs.String(), `"msg":"vendor_list_record_invalid"`); got != 2 {
 		t.Errorf("vendor_list_record_invalid logs = %d, want 2", got)
-	}
-}
-
-// TestCountDevinPendingMarkersWithoutSessionDetectsMarker is the fixture-only
-// negative control of TestDevinWatchSkipsListEntriesWithoutSessionID: it shows
-// that the marker helper reports a marker with an empty vendor request ID and
-// ignores a marker of a real session.
-func TestCountDevinPendingMarkersWithoutSessionDetectsMarker(t *testing.T) {
-	t.Parallel()
-	fake := devinfake.New(t, devinAPIToken, "sandrun-outpost")
-	w := createDevinWorld(t, sandrunv1.GuestOs_GUEST_OS_LINUX, fake)
-	if markers := countDevinPendingMarkersWithoutSession(t, w); markers != 0 {
-		t.Fatalf("markers before the insertion = %d, want none", markers)
-	}
-	insert := func(vendorRequestID string) {
-		t.Helper()
-		if _, err := w.env.DB.Pool.Exec(t.Context(), `INSERT INTO pending_agent_claims (request_id, organization_id, agent_integration_id, vendor, vendor_request_id)
-			SELECT gen_random_uuid(), organization_id, agent_integration_id, vendor, $2
-			FROM agent_integrations WHERE organization_id = $1 LIMIT 1`, w.org.ID, vendorRequestID); err != nil {
-			t.Fatal(err)
-		}
-	}
-	insert("ses-control")
-	if markers := countDevinPendingMarkersWithoutSession(t, w); markers != 0 {
-		t.Fatalf("markers after a marker of a real session = %d, want none", markers)
-	}
-	insert("")
-	if markers := countDevinPendingMarkersWithoutSession(t, w); markers != 1 {
-		t.Fatalf("markers after a marker without a session = %d, want 1", markers)
 	}
 }

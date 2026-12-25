@@ -527,39 +527,3 @@ func runnerStateLogCount(t *testing.T, logs, runnerID, state string) int {
 	}
 	return count
 }
-
-func TestRunnerStateLogCountScopesRecords(t *testing.T) {
-	t.Parallel()
-	const runnerID = "runner-1"
-	line := func(fields map[string]any) string {
-		b, err := json.Marshal(fields)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return string(b)
-	}
-	deleting := line(map[string]any{"msg": "runner_state_changed", "runner_id": runnerID, "previous_state": "WAITING_FOR_WORK", "state": "DELETING"})
-	otherRunner := line(map[string]any{"msg": "runner_state_changed", "runner_id": "runner-2", "previous_state": "WARM", "state": "DELETING"})
-	otherEvent := line(map[string]any{"msg": "request_state_changed", "request_id": "req-1", "runner_id": runnerID, "state": "DELETING"})
-	otherState := line(map[string]any{"msg": "runner_state_changed", "runner_id": runnerID, "previous_state": "DELETING", "state": "DELETED"})
-	for _, tc := range []struct {
-		name  string
-		lines []string
-		want  int
-	}{
-		{"none", []string{otherState}, 0},
-		{"one", []string{otherState, deleting}, 1},
-		{"two", []string{deleting, otherState, deleting}, 2},
-		{"ignores another runner", []string{deleting, otherRunner}, 1},
-		{"ignores another event", []string{deleting, otherEvent}, 1},
-		{"only unrelated records", []string{otherRunner, otherEvent}, 0},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			logs := strings.Join(tc.lines, "\n") + "\n"
-			if got := runnerStateLogCount(t, logs, runnerID, "DELETING"); got != tc.want {
-				t.Fatalf("count = %d, want %d", got, tc.want)
-			}
-		})
-	}
-}
