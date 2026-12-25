@@ -1,5 +1,11 @@
 # @apps/sandcrew
 
+## 0.1.4
+
+### Patch Changes
+
+- 2c229e5: Keep a notification click from opening the chat in two console tabs, or in a tab and an extra window, when the first tab navigates but confirms late.
+
 ## 0.1.3
 
 ### Patch Changes

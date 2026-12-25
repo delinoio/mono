@@ -1,5 +1,11 @@
 # @apps/delino-accounts
 
+## 0.2.4
+
+### Patch Changes
+
+- 1b197c5: Tell users when a selected language cannot load. The language menu now shows a notice in the current language and keeps the current language until another selection succeeds.
+
 ## 0.2.3
 
 ### Patch Changes

@@ -1,5 +1,11 @@
 # @apps/ownsand
 
+## 0.3.2
+
+### Patch Changes
+
+- efc5a97: Reject a `PUBLIC_LOGTO_APP_ID` that is not a valid OAuth client identifier (printable ASCII) during build and development validation.
+
 ## 0.3.1
 
 ### Patch Changes

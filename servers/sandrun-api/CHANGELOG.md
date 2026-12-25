@@ -1,5 +1,22 @@
 # @servers/sandrun-api
 
+## 0.4.0
+
+### Minor Changes
+
+- 41d6959: Create `DEV_SESSION` runner profiles without a maximum lifetime. Leave the maximum TTL empty in the console, or omit `--max-ttl` or pass `--max-ttl none` in the CLI. The dev sessions of such a profile continue until they are deleted or their idle TTL ends, and the idle TTL is at most 7 days. `ListDevSessionProfiles` then reports no `max_ttl`. `GITHUB_JOB` and `AGENT_SESSION` profiles still require a maximum TTL.
+- 41d6959: Pause and resume a dev session. The session owner calls `PauseDevSession` and `ResumeDevSession`, runs `sandrun session pause` and `sandrun session resume`, or uses the console. A paused session keeps its files and its running commands, and a resume waits in the queue for free capacity on the device that holds the session. When the maximum queue wait of the resume ends, the session is paused again. `GetDevSession` and `ListDevSessions` report `paused_at`, `resume_queued_at` and the state of the device. Paused sessions count toward the per-user dev session limit. A session whose saved state a device cannot restore ends with `RESTORE_FAILED`.
+
+### Patch Changes
+
+- 2e167db: Return the one-time secret of a SandRun invitation when PostgreSQL committed `CreateInvitation` but the commit reply was lost. A transaction that PostgreSQL reports as aborted returns a retryable error. An unresolved outcome returns an error without the secret.
+- 7f51069: Document the Go boolean spellings that `RUN_MIGRATIONS` and the other boolean settings accept, and list them in the configuration error.
+- 64e378f: Bound the wait of the development launcher for a phase process group that stays live after `SIGKILL`. The launcher now fails with status 1 and a `sandrun_api_dev_group_still_live` record, keeps the build directory and starts no further phase.
+- 4cee82b: Keep the GitHub installation link when a runner removal fails with a `422` that GitHub's busy flag does not confirm. Unlink now returns `unavailable` for such a failure and skips an idle runner only when GitHub reports it busy.
+- 6826a7a: Stop SandRun from sending a Devin operator message a second time when Devin confirmed it, the write that stores the confirmation failed and the release is retried.
+- 2e19428: Give every due GitHub surplus check an attempt when more checks stay unsettled than the lease holder remembers. Checks that fell off that memory no longer outrank a later due check that no pass has attempted.
+- 2a984f0: Return the created personal API key and its secret from `CreateApiKey` when the database commit reply is lost but PostgreSQL reports the transaction as committed. An aborted transaction returns `unavailable`, and an unknown outcome returns `internal` without a secret.
+
 ## 0.3.0
 
 ### Minor Changes

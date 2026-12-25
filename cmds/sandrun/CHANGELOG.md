@@ -1,5 +1,18 @@
 # sandrun-cli
 
+## 0.1.0
+
+### Minor Changes
+
+- 41d6959: Create `DEV_SESSION` runner profiles without a maximum lifetime. Leave the maximum TTL empty in the console, or omit `--max-ttl` or pass `--max-ttl none` in the CLI. The dev sessions of such a profile continue until they are deleted or their idle TTL ends, and the idle TTL is at most 7 days. `ListDevSessionProfiles` then reports no `max_ttl`. `GITHUB_JOB` and `AGENT_SESSION` profiles still require a maximum TTL.
+- 41d6959: Pause and resume a dev session. The session owner calls `PauseDevSession` and `ResumeDevSession`, runs `sandrun session pause` and `sandrun session resume`, or uses the console. A paused session keeps its files and its running commands, and a resume waits in the queue for free capacity on the device that holds the session. When the maximum queue wait of the resume ends, the session is paused again. `GetDevSession` and `ListDevSessions` report `paused_at`, `resume_queued_at` and the state of the device. Paused sessions count toward the per-user dev session limit. A session whose saved state a device cannot restore ends with `RESTORE_FAILED`.
+
+### Patch Changes
+
+- 6469fde: Stop the exec stream recovery at the caller's absolute deadline, even before the context reports the expiry. The SDK now sends no continuation request after the deadline, and a terminal initial status that arrives at or after the deadline returns an `*ExecStreamError` with the exec ID and offsets.
+- 43e9e00: Keep the resume offsets of JSON `session exec` and `session attach` correct after an interrupt. When the CLI had already written the replacement character for pending UTF-8 bytes and the interrupt abandoned the following truncation notice or data, the printed `sandrun session attach` command no longer rewinds over the bytes that the replacement record delivered.
+- d8edf9f: Keep the width of narrow characters that have no emoji presentation, such as U+2801, when U+FE0F follows them in text tables, so the next column stays aligned.
+
 ## 0.0.5
 
 ### Patch Changes

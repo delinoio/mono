@@ -1,5 +1,15 @@
 # ownsand-agent
 
+## 0.3.1
+
+### Patch Changes
+
+- 4ea0e67: Flush the destination directory of an expired write before the guest helper releases its reservation seed or removes its recovery record.
+- 6c88d90: `ownsand-guest` now rejects a fixed staging path that reaches the destination itself (a case variant on a case-folding file system, a hard link or a symbolic link) as an invalid temporary path before it opens or truncates the file, so the destination keeps its previous content.
+- 51e99b4: Keep `firecracker.log` within its 1 MiB cap when a log write from a failed memory restore completes after the cold-boot fallback opened the log.
+- 9ee465e: Check the remaining disk capacity of a device without adding the stored allocations to the requested disk. Before, a sum beyond the signed 64-bit range wrapped negative, and the agent could create a sandbox on a device whose disk capacity was already held. Such a create now fails with `resource exhausted`.
+- 3f3cbc1: Restore owner-only permissions (mode `0600`) on an existing console log when the agent opens it, so a Firecracker log that an older version created with wider permissions is no longer readable by other local users.
+
 ## 0.3.0
 
 ### Minor Changes

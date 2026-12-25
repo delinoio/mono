@@ -1,5 +1,21 @@
 # @apps/delidev
 
+## 0.2.0
+
+### Minor Changes
+
+- 441d8c5: Add, change and delete connections to your services, and see their problems in one place.
+- eda4975: Read Cloudflare deployments, PostHog insights and Search Console data, edit DNS records and clear the cache.
+- 6cf9637: Read and manage Sentry and GlitchTip issues, Grafana alerts and dashboards, Supabase projects and Firebase apps.
+- 5a8bb83: Set up notifications for your connections, select a relay and sync your settings through your own Google Drive.
+- e57c9f3: Sync the connections and settings between devices with one encrypted copy in the user's own Google Drive. Only a passphrase that the user chooses opens the copy.
+- 0c14dc1: Choose at the first start whether DeliDev sends product analytics and error reports.
+- 0744aa1: Open DeliDev with a list of its tools. The connections to your services are now in the tool AnyDash, and a problem with the saved connections does not block the rest of the app.
+
+### Patch Changes
+
+- 11dd679: Keep the notice staging and CLI build directories when `/proc` hides or denies a live member of the canceled process group, and still send SIGKILL on schedule, instead of reporting a verified exit.
+
 ## 0.1.0
 
 ### Minor Changes
