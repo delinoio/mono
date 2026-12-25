@@ -827,6 +827,9 @@ func (s *Service) handleStateReport(ctx context.Context, conn *hub.Conn, r *owns
 	for _, d := range res.deletes {
 		s.sendDelete(ctx, conn, conn.OrganizationID, d)
 	}
+	for _, f := range res.resumeFences {
+		s.sendResumeFence(ctx, conn, f)
+	}
 	for _, id := range res.snapshotDeletes {
 		s.sendDeleteSnapshot(ctx, conn, conn.OrganizationID, id)
 	}

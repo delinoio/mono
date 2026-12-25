@@ -115,9 +115,19 @@ func (s *Service) applySandboxEntry(ctx context.Context, tx pgx.Tx, deviceID str
 		return res, nil
 	}
 	rev := e.GetRevision()
+	memoryStateSaved := e.GetState() == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED && e.GetMemoryStateSaved()
 	// A stored epoch may still be in the spelling an earlier version wrote, so
 	// canonicalize it before the byte-wise comparison.
-	if compareRevision(epoch, rev.GetCounter(), canonicalUUID(r.Epoch), r.Counter) > 0 {
+	order := compareRevision(epoch, rev.GetCounter(), canonicalUUID(r.Epoch), r.Counter)
+	if order == 0 && e.GetState() == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED && r.AgentState == e.GetState() {
+		// A release without memory_state_saved applied this revision, or left a
+		// stale value behind. The report of the same revision corrects it. The
+		// value has no meaning in the other states.
+		if _, err := tx.Exec(ctx, "UPDATE sandboxes SET memory_state_saved = $2 WHERE sandbox_id = $1 AND memory_state_saved <> $2", r.ID, memoryStateSaved); err != nil {
+			return res, err
+		}
+	}
+	if order > 0 {
 		res.applied = true
 		var idle, idleRemainder any
 		if deadline := e.GetIdleDeadline(); deadline != nil {
@@ -147,10 +157,14 @@ func (s *Service) applySandboxEntry(ctx context.Context, tx pgx.Tx, deviceID str
 			}
 			return res, s.endSandboxTx(ctx, tx, r, e.GetState(), reason, r.deleteActor())
 		}
+		// A newer revision is the outcome of a resume in flight or follows it, so
+		// the reservation of the resume ends with it: a RUNNING sandbox counts
+		// its vCPUs and memory by its state.
 		if _, err := tx.Exec(ctx, `UPDATE sandboxes SET agent_state = $2, revision_epoch = $3, revision_counter = $4,
 			idle_deadline = COALESCE($5, idle_deadline), idle_deadline_ns_remainder = COALESCE($6, idle_deadline_ns_remainder),
-			idle_deadline_precision_write = NOT idle_deadline_precision_write, restore_path = COALESCE($7, restore_path) WHERE sandbox_id = $1`,
-			r.ID, int16(e.GetState()), epoch, int64(rev.GetCounter()), idle, idleRemainder, restore); err != nil {
+			idle_deadline_precision_write = NOT idle_deadline_precision_write, restore_path = COALESCE($7, restore_path),
+			memory_state_saved = $8, resume_reservation_command_id = NULL WHERE sandbox_id = $1`,
+			r.ID, int16(e.GetState()), epoch, int64(rev.GetCounter()), idle, idleRemainder, restore, memoryStateSaved); err != nil {
 			return res, err
 		}
 	}
@@ -175,6 +189,8 @@ type reconcileResult struct {
 	// recoveredCopies counts the snapshot_copies rows that the report
 	// created for listed copies that the server did not track.
 	recoveredCopies int
+	// resumeFences are the resumes whose reservation the report did not settle.
+	resumeFences []resumeFence
 	// removed is set when the device was already removed (or is gone) when
 	// the report took the device row lock. The transaction then changed
 	// nothing, and the channel must not acknowledge the report.
@@ -294,6 +310,9 @@ func (s *Service) reconcileStateReport(ctx context.Context, deviceID, channelID 
 				return err
 			}
 			out.changed = append(out.changed, r.ID)
+		}
+		if out.resumeFences, err = unsettledResumesTx(ctx, tx, deviceID); err != nil {
+			return err
 		}
 		snapshots, err := s.reconcileSnapshotsTx(ctx, tx, deviceID, channelID, report.GetSnapshots())
 		if err != nil {
