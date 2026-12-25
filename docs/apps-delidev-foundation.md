@@ -21,6 +21,7 @@ This contract owns the `delidev-frontend` and `delidev-shell` components of [`de
   - `icons/`: app icons for every bundle format, generated with `pnpm --filter @apps/delidev tauri icon public/icon.svg -o src-tauri/icons`. `icons/android/` and `icons/ios/` hold the launcher and App Store artwork that the wrapper applies to the generated mobile projects. `icons/ios/AppIcon-512@2x.png` is the 1024x1024 iOS marketing icon and has no alpha channel.
   - `src/`: app shell source and unit tests.
 - `apps/delidev/src-tauri/gen/schemas/`: ignored output that `tauri-build` writes on every build.
+- `apps/delidev/src-tauri/entitlements/helper.plist`: the macOS entitlements of the CEF helper processes. The release workflow uses it, not the Tauri CLI.
 - `apps/delidev/src-tauri/gen/android/` and `apps/delidev/src-tauri/gen/apple/`: the committed Android and iOS host projects. See [Mobile projects](#mobile-projects).
 
 ## Runtime and Language
@@ -156,7 +157,7 @@ CI runs the Rust checks in the `rust-fmt`, `rust-clippy` and `rust-test` jobs of
 
 ## Release and Distribution
 
-This section records the decisions for the first release. The version step, the automatic updates of the app, the mobile projects and the unsigned CI builds are implemented. The other parts are not implemented yet. The [deployment workflow](repository-workflow-contract.md#delidev-releases) owns the shared release steps.
+This section owns the release channels, the signing decisions and the setup of the app. The [deployment workflow](repository-workflow-contract.md#delidev-releases) owns the release jobs. The jobs are implemented, but they have not run with real credentials, and releases stay off until the [setup](#setup-before-the-first-release) is complete.
 
 ### Channels
 
@@ -170,7 +171,8 @@ This section records the decisions for the first release. The version step, the 
 
 - The first release covers every target in the table. App Store and Google Play production releases, Windows ARM64 and Linux ARM64 are not part of it.
 - The GitHub Release is a normal release, not a pre-release or a draft. Publish it with `--latest=false`, like the other [binary releases](repository-workflow-contract.md#binary-releases).
-- Windows installers without a code signature cause a Microsoft Defender SmartScreen warning. The download instructions must tell users about it. Record the signing method here before the first signed Windows release.
+- The Windows release is one NSIS installer. It installs the app for the current user without administrator rights, and an update can run it without a window. There is no MSI package. The Linux release has an AppImage, a Debian package and an RPM package.
+- Windows installers without a code signature cause a Microsoft Defender SmartScreen warning. The notes of each GitHub Release tell users about it. Record the signing method here before the first signed Windows release.
 - The app uses a personal Google Play developer account, not an organization account. A personal account that was created after November 13, 2023 must run a closed test with at least 12 testers for 14 days in a row before a production release. Internal testing does not have this condition. See the [Google Play testing requirements](https://support.google.com/googleplay/android-developer/answer/14151465).
 
 ### Versions and workflow
@@ -178,8 +180,8 @@ This section records the decisions for the first release. The version step, the 
 - A changeset for `@apps/delidev` selects the app, and `.github/workflows/deploy.yml` builds and releases it together with the other packages. DeliDev has no separate release workflow.
 - One version applies to every target. The [native version step](repository-workflow-contract.md#native-app-versions) updates `apps/delidev/package.json`, `apps/delidev/src-tauri/Cargo.toml`, the root `Cargo.lock`, `apps/delidev/src-tauri/tauri.conf.json` and the iOS host project together.
 - Tauri derives the iOS bundle version and the Android version code from the version in `tauri.conf.json`. Do not set them separately.
-- When a DeliDev build fails, the run creates no version commit and no tag for any package. Servers and static sites that the run already deployed stay deployed.
-- Store uploads and the GitHub Release start after the version commit and the tags exist. Each store upload can be retried separately. A retry must succeed when the store already has the build of that version.
+- When a DeliDev build, a signature or a store check fails, the run deploys nothing and creates no version commit and no tag for any package.
+- Store uploads and the GitHub Release start after the version commit and the tags exist. Each store upload can be retried separately, also when the store already has the build of that version.
 
 ### Mobile projects
 
@@ -210,19 +212,27 @@ The `releases` GitHub environment holds every release credential of the app. Do 
 
 - macOS uses the Developer ID certificate and the notarization key that the environment already has.
 - The TestFlight upload uses an App Store Connect API key with the Developer role. The existing notarization key has this role.
-- New credentials: the Apple Distribution certificate with its password, the provisioning profile, the Android upload keystore with its passwords, the Google Play service account key and the update signing key with its password. Add their secret names to the [environment secrets](repository-workflow-contract.md#deployment-environments) in the change that uses them.
+- The [environment secrets](repository-workflow-contract.md#deployment-environments) list the names and formats of the other credentials: the Apple Distribution certificate, the provisioning profile, the Android upload keystore, the Google Play service account key and the update signing key.
 
 ### Setup before the first release
 
-1. Register `io.delino.delidev` in App Store Connect and in the Google Play Console.
-2. Create the Apple Distribution certificate and the App Store Connect provisioning profile.
-3. Create the Android upload key and the update signing key, and store the offline backups.
-4. Create the Google Play service account and give it access to the app.
-5. Upload the first Android app bundle in the Google Play Console by hand. The [Tauri Google Play guide](https://v3.tauri.app/distribute/google-play/) requires this for the first upload. The workflow uploads later versions.
+The maintainer does these steps once. Do not remove `@apps/delidev` from the Changesets `ignore` list before they are complete: the next deployment would select the app, and a missing credential would stop the releases of all packages.
+
+1. Register the app `io.delino.delidev` in App Store Connect and in the Google Play Console. In App Store Connect, create an internal TestFlight group that gets new builds automatically.
+2. Create the update signing key with `pnpm --filter @apps/delidev tauri signer generate -w <file>` and a password. Store the private key and the password as secrets. Keep an offline backup of both.
+3. Create the Apple Distribution certificate and an App Store Connect provisioning profile for `io.delino.delidev`. Export the certificate with its private key as a password-protected `.p12` file. Store both files base64-encoded.
+4. Create the Android upload key with `keytool -genkeypair -keystore <file> -storetype PKCS12 -alias upload -keyalg RSA -keysize 4096 -validity 9125`. Store the keystore base64-encoded with its password. Keep an offline backup.
+5. Build the first app bundle locally, sign it with `jarsigner -keystore <file> <bundle> upload`, and upload it to the internal testing track in the Google Play Console by hand. The [Tauri Google Play guide](https://v3.tauri.app/distribute/google-play/) requires this for the first upload. Accept Play App Signing.
+6. Create a Google Cloud service account with a JSON key, and enable the Google Play Android Developer API in its project. Invite the account in the Google Play Console with the permission to release this app to testing tracks. Store the JSON key.
+7. In one pull request, write the content of the `.pub` file to `plugins.updater.pubkey` in `tauri.conf.json` and remove `@apps/delidev` from `ignore` in `.changeset/config.json`. The pending changesets of the app then select its first release.
+
+Check these points with the first release:
+
+- An update from one version to the next works on every desktop target.
+- App Store Connect asks for the export compliance of each build. The answer is a legal statement of the maintainer, so the app does not contain it. Add `ITSAppUsesNonExemptEncryption` to the iOS `Info.plist` only after the maintainer decides the answer.
 
 ### Open decisions
 
-- The Windows installer formats (MSI, NSIS or both) and the Linux package formats of the release. The Linux formats must include AppImage for automatic updates.
 - The Windows code signing method.
 
 ## Dependencies and Integrations

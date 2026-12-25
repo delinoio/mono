@@ -87,6 +87,7 @@ test("no pending changesets select nothing", () => {
     staticSites: [],
     binaries: [],
     npmPackages: [],
+    nativeApps: [],
   });
 });
 
@@ -959,7 +960,7 @@ test("check and the --check CLI reject a nameless deployable", () => {
 });
 
 const invalidTargetMessage =
-  /^(web|api): deploy\.target must be one of vps, cloudflare-pages, github-release, npm$/;
+  /^(web|api): deploy\.target must be one of vps, cloudflare-pages, github-release, npm, native-app$/;
 
 test("an unknown deploy target fails", () => {
   const bad = [pkg("servers/api", { name: "api", deploy: { target: "fly" } })];
@@ -3218,4 +3219,61 @@ test("the BYOA npm packages are released together", () => {
     "@delino/byoa-tauri",
   ]);
   assert.deepEqual(fixed, [names]);
+});
+
+const nativeAppManifest = (fields = {}) =>
+  pkg("apps/delidev", {
+    name: "@apps/delidev",
+    private: true,
+    deploy: { target: DeployTarget.NativeApp },
+    ...fields,
+  });
+
+test("the native app is planned with its new version", () => {
+  const release = (type) =>
+    plan(status(["@apps/delidev", "0.1.0", type]), [nativeAppManifest()]);
+  assert.deepEqual(release("minor").nativeApps, [
+    {
+      name: "@apps/delidev",
+      dir: "apps/delidev",
+      kind: DeployKind.NativeApp,
+      target: DeployTarget.NativeApp,
+      version: "0.1.0",
+    },
+  ]);
+  assert.deepEqual(release(ReleaseType.None).nativeApps, []);
+  assert.throws(
+    () => plan(status(["@apps/delidev", "0.1.0-rc.0"]), [nativeAppManifest()]),
+    /a native app release version must be MAJOR\.MINOR\.PATCH/,
+  );
+  for (const fields of [
+    { name: "@apps/other" },
+    { deploy: { target: DeployTarget.NativeApp, project: "x" } },
+  ])
+    assert.throws(
+      () => plan(status(), [nativeAppManifest(fields)]),
+      /is allowed only for @apps\/delidev/,
+    );
+});
+
+test("Changesets cannot release the app without an update public key", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "deploy-plan-native-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const write = (path, value) => {
+    mkdirSync(join(dir, path, ".."), { recursive: true });
+    writeFileSync(join(dir, path), JSON.stringify(value));
+  };
+  const configure = (ignore, pubkey) => {
+    write(".changeset/config.json", { ignore });
+    write("apps/delidev/package.json", nativeAppManifest().manifest);
+    write("apps/delidev/src-tauri/tauri.conf.json", {
+      plugins: { updater: { pubkey } },
+    });
+  };
+  configure(["@apps/delidev"], "");
+  check(dir);
+  configure([], "key");
+  check(dir);
+  configure([], "");
+  assert.throws(() => check(dir), /pubkey in .*tauri\.conf\.json is empty/);
 });
