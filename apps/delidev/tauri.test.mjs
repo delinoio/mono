@@ -187,6 +187,17 @@ console.log(JSON.stringify(result));
     join(root, "tauri-debian-cli.mjs"),
     'import { fileURLToPath } from "node:url"; export class CliBuildCancelled extends Error {} export const patchedCefCli = () => process.platform === "win32" ? process.execPath : fileURLToPath(new URL("./cargo-tauri", import.meta.url));',
   );
+  // The real module needs Go. By default no sidecar changes the arguments that
+  // the tests compare. DELIDEV_TEST_SIDECAR holds a configuration to return.
+  writeFileSync(
+    join(root, "byoa-sidecar.mjs"),
+    `export function buildByoaSidecar(target) {
+  if (!process.env.DELIDEV_TEST_SIDECAR) return;
+  console.error("sidecar target: " + target);
+  return JSON.parse(process.env.DELIDEV_TEST_SIDECAR);
+}
+`,
+  );
   // A Windows host cannot start the script below without a shell. The fake
   // Windows CLI is therefore Node, which runs the script that has the name of
   // the command from the wrapper's working directory.
@@ -306,6 +317,52 @@ test(
     }
   },
 );
+
+test("adds the byoa sidecar below the caller's overrides", unixOnly, (t) => {
+  const sidecar = '{"bundle":{"externalBin":["binaries/delidev-byoa"]}}';
+  const { invoke } = fixture(t, "darwin");
+  const run = (...args) => {
+    const result = invoke(args, { DELIDEV_TEST_SIDECAR: sidecar });
+    assert.equal(result.status, 0, result.stderr);
+    return { ...result, args: JSON.parse(result.stdout).args };
+  };
+
+  for (const [target, command, ...rest] of [
+    ["undefined", "dev", "--", "--target", "ignored"],
+    ["undefined", "build", "--no-bundle"],
+    ["aarch64-apple-darwin", "dev", "--target", "aarch64-apple-darwin"],
+    ["x86_64-apple-darwin", "bundle", "-tx86_64-apple-darwin", "-bdmg"],
+  ]) {
+    const { args, stderr } = run(command, ...rest);
+    assert.deepEqual(args, [command, "--config", sidecar, ...rest]);
+    assert.equal(stderr.trim(), `sidecar target: ${target}`);
+  }
+
+  // The notice patch keeps its place after the caller's overrides.
+  const { args } = run("build", "--config", embedCef, "--bundles", "app");
+  assert.deepEqual(args.slice(0, 5), [
+    "build",
+    "--config",
+    sidecar,
+    "--config",
+    embedCef,
+  ]);
+  assert.equal(args[5], "--config");
+  assert.match(args[6], /cef-notices\.mjs/);
+  assert.deepEqual(args.slice(7), ["--bundles", "app"]);
+
+  for (const args of [
+    ["build", "--help"],
+    ["--version", "dev"],
+    ["android", "build"],
+    ["ios", "dev"],
+    ["info"],
+  ]) {
+    const result = run(...args);
+    assert.deepEqual(result.args, args);
+    assert.equal(result.stderr, "");
+  }
+});
 
 test("passes leading help and version flags directly to the stock CLI", (t) => {
   for (const [platform, format] of [

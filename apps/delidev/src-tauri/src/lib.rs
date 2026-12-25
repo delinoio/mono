@@ -8,6 +8,8 @@
 //! `desktop` and `mobile` cfg aliases come from `tauri-build`.
 
 mod app_info;
+#[cfg(desktop)]
+mod byoa;
 mod logging;
 
 use app_info::AppInfo;
@@ -43,10 +45,13 @@ pub fn run() {
         .expect("error while running the delidev app");
 }
 
-/// Selects the CEF runtime on desktop targets.
+/// Selects the CEF runtime on desktop targets and adds the plugin for `byoa`,
+/// which mobile targets cannot start.
 #[cfg(desktop)]
 fn runtime_builder() -> tauri::Builder<tauri::DynRuntime> {
-    tauri::Builder::default().runtime(tauri_runtime_cef::Cef::default())
+    tauri::Builder::default()
+        .runtime(tauri_runtime_cef::Cef::default())
+        .plugin(byoa::plugin())
 }
 
 /// Selects the system webview runtime on mobile targets.

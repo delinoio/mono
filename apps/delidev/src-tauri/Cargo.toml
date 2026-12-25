@@ -26,8 +26,10 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 # crate is also how `tauri-build` and the Tauri CLI detect a CEF app, so they
 # ship the CEF distribution, sign it and run `tauri dev` from an `.app` bundle
 # on macOS. CEF has no Android or iOS port, so the mobile targets below keep
-# the system webview through `tauri-runtime-wry`.
+# the system webview through `tauri-runtime-wry`. They also cannot start the
+# `byoa` command.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-byoa = { path = "../../../oss/byoa/tauri-plugin" }
 tauri-runtime-cef = { version = "=3.0.0-alpha.7", features = ["devtools"] }
 
 [target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]

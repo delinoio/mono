@@ -13,6 +13,7 @@ import { constants, tmpdir } from "node:os";
 import { delimiter, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { run } from "@tauri-apps/cli";
+import { buildByoaSidecar } from "./byoa-sidecar.mjs";
 import {
   clearIconInstallPending,
   flattenGeneratedIosIcons,
@@ -652,6 +653,16 @@ const mobileIconInstallPending =
 
 try {
   const resolved = resolveBundleConfig();
+  if (["dev", "build", "bundle"].includes(command) && !isHelpRequest()) {
+    const sidecar = buildByoaSidecar(requestedTarget(tauriOptions));
+    if (sidecar) {
+      // The first override has the lowest precedence, so the caller's own
+      // overrides still apply.
+      const override = ["--config", JSON.stringify(sidecar)];
+      args.splice(commandIndex + 1, 0, ...override);
+      if (resolved) resolved.configIndex += override.length;
+    }
+  }
   const cli = resolved?.usePatchedCli ? await patchedCefCli() : undefined;
   if (resolved?.stageNotices) {
     await runNoticeBuild(resolved, cli);
