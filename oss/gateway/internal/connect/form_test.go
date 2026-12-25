@@ -294,6 +294,35 @@ func TestOpenRouterSignIn(t *testing.T) {
 	}
 }
 
+// OpenRouter can create a key although this process does not receive it.
+func TestOpenRouterLosesTheKey(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		answer func(http.ResponseWriter)
+		lost   bool
+	}{
+		{"no answer", func(http.ResponseWriter) { panic(http.ErrAbortHandler) }, true},
+		{"server error", func(w http.ResponseWriter) { w.WriteHeader(502) }, true},
+		{"truncated", func(w http.ResponseWriter) { _, _ = io.WriteString(w, `{"key":"sk`) }, true},
+		{"no key", func(w http.ResponseWriter) { _, _ = io.WriteString(w, `{}`) }, true},
+		{"refused", func(w http.ResponseWriter) { w.WriteHeader(400) }, false},
+	} {
+		a, _ := NewAuthorization(KeyOptions{})
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { tc.answer(w) }))
+		a.keys, a.client = srv.URL, srv.Client()
+		f := openForm(t, Page{Authorization: a, Confirmed: true}, 0)
+		_, _, body := send(t, attempt{method: "GET", url: f.callback() + "?code=good&state=" + f.state})
+		_, err := f.Wait(t.Context())
+		if err == nil || strings.Contains(err.Error(), openRouterSettings) != tc.lost || strings.Contains(body, "No key was created") == tc.lost || strings.Contains(body, openRouterSettings) != tc.lost {
+			t.Errorf("%s: %v %s", tc.name, err, body)
+		}
+		srv.Close()
+		if _, err := a.Exchange(t.Context(), "good"); err == nil || !strings.Contains(err.Error(), "created no key") {
+			t.Errorf("%s: no connection: %v", tc.name, err)
+		}
+	}
+}
+
 func TestOpenRouterRefusal(t *testing.T) {
 	for _, tc := range []struct{ query, want string }{{"", ErrDenied.Error()}, {"code=bad", "refused the code"}, {"code=a%20b", "not an OpenRouter"}} {
 		a, _ := NewAuthorization(KeyOptions{})

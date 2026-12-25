@@ -286,6 +286,16 @@ func TestConnectFailures(t *testing.T) {
 	if r := k.Connect(t.Context(), service, "p", account(g, "a")); !slices.Equal(codes(r.NextSteps), []StepCode{StepRetry}) || !strings.HasPrefix(r.Failure(), "It is not known") {
 		t.Fatalf("%+v", r)
 	}
+	// Only this process had a key from a sign-in, so somebody must delete it.
+	issued := account(g, "a")
+	issued.Issued = true
+	if r := k.Connect(t.Context(), service, "p", issued); !slices.Equal(codes(r.NextSteps), []StepCode{StepRetry, StepCleanUp}) || !strings.Contains(r.NextSteps[1].Text, openRouterSettings) {
+		t.Fatalf("%+v", r)
+	}
+	g.answers["account.connect"] = refuse("permission_denied")
+	if r := k.Connect(t.Context(), service, "p", issued); !slices.Equal(codes(r.NextSteps), []StepCode{StepCleanUp}) {
+		t.Fatalf("%+v", r)
+	}
 	before := len(g.calls)
 	k.Check(t.Context(), []Result{r}, true)
 	if len(g.calls) != before {

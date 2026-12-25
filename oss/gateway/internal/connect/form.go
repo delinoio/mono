@@ -353,7 +353,11 @@ func (f *Form) finishAuthorization(w http.ResponseWriter, r *http.Request) {
 	// The code is single-use. A browser that leaves must not lose the key.
 	key, err := f.page.Authorization.Exchange(context.WithoutCancel(r.Context()), query.Get("code"))
 	if err != nil {
-		f.outcome(w, http.StatusBadGateway, false, "No key was created", sentence(err))
+		title := "No key was created"
+		if errors.Is(err, errKeyLost) {
+			title = "The key is lost"
+		}
+		f.outcome(w, http.StatusBadGateway, false, title, sentence(err))
 		f.failed <- err
 		return
 	}

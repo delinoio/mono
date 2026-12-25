@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -26,7 +27,13 @@ const OpenRouterService = "openrouter"
 const (
 	openRouterAuth = "https://openrouter.ai/auth"
 	openRouterKeys = "https://openrouter.ai/api/v1/auth/keys"
+	// openRouterSettings lists the keys of the person.
+	openRouterSettings = "https://openrouter.ai/settings/keys"
 )
+
+// errKeyLost means that OpenRouter can have created a key that this process did
+// not receive. The code is single-use, so nothing can read that key later.
+var errKeyLost = errors.New("OpenRouter did not confirm a key, but it can have created one. Look for it at " + openRouterSettings + " and delete it, then start again")
 
 // Expiration is a lifetime that OpenRouter offers for a new key.
 type Expiration string
@@ -134,23 +141,29 @@ func (a *Authorization) Exchange(ctx context.Context, code string) (Secret, erro
 	}
 	res, err := client.Do(req)
 	if err != nil {
-		return Secret{}, errors.New("could not reach OpenRouter. The code is single-use, so start again")
+		var dial *net.OpError
+		if errors.As(err, &dial) && dial.Op == "dial" {
+			return Secret{}, errors.New("could not reach OpenRouter, so it created no key. Start again")
+		}
+		return Secret{}, errKeyLost
 	}
 	defer res.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(res.Body, maxKey+1))
 	switch {
 	case res.StatusCode == http.StatusForbidden:
 		return Secret{}, errors.New("OpenRouter refused the code. It is valid once and for 10 minutes, so start again")
+	case res.StatusCode >= 400 && res.StatusCode < 500:
+		return Secret{}, errors.New("OpenRouter did not create a key (HTTP " + strconv.Itoa(res.StatusCode) + "). Start again")
 	case err != nil || res.StatusCode != http.StatusOK:
-		return Secret{}, errors.New("OpenRouter did not return a key (HTTP " + strconv.Itoa(res.StatusCode) + "). Start again")
+		return Secret{}, errKeyLost
 	}
 	var answer struct{ Key string }
 	if json.Unmarshal(raw, &answer) != nil {
-		return Secret{}, errors.New("OpenRouter returned an unexpected answer. Start again")
+		return Secret{}, errKeyLost
 	}
 	key, err := NewSecret(answer.Key)
 	if err != nil {
-		return Secret{}, errors.New("OpenRouter returned an unexpected answer. Start again")
+		return Secret{}, errKeyLost
 	}
 	return key, nil
 }

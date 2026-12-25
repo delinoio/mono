@@ -212,6 +212,14 @@ func (r *Result) settle(k *Connector, service Service, a Account, answer saved, 
 		if !r.Error.Refused() {
 			r.NextSteps = append(r.NextSteps, Step{StepRetry, "The outcome is not known. List the accounts before you try again. To repeat the command with the same name is safe, because it replaces the key of the same account.", k.Commands.account("list")})
 		}
+		if a.Issued {
+			// Only this process had the key, so nobody can use it any more.
+			when := "The gateway did not save the key that OpenRouter created for this sign-in."
+			if !r.Error.Refused() {
+				when = "If the account does not have the key that OpenRouter created for this sign-in, nothing uses that key."
+			}
+			r.step(StepCleanUp, when+" Delete it at "+openRouterSettings+".", "")
+		}
 		return
 	}
 	r.Status, r.Replaced = Unverified, answer.Replaced
