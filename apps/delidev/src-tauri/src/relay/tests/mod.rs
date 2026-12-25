@@ -569,6 +569,27 @@ fn a_rejected_notification_appears_after_the_next_check() {
 }
 
 #[test]
+fn a_check_stops_at_a_rate_limit_after_another_failure() {
+    let relay = RelayFixture::new();
+    let service = Fixture::new(vec![
+        sites(&["a", "b", "c"]),
+        sitemaps(&[]),
+        sitemaps(&[]),
+        sitemaps(&[]),
+        sites(&["a", "b", "c"]),
+        respond(500, &[], ""),
+        respond(429, &[], ""),
+        // The app must not ask for this one.
+        sitemaps(&[]),
+    ]);
+    let device = checked(ServiceId::SearchConsole, &relay, &service);
+
+    device.check();
+
+    assert_eq!(service.received().len(), 7);
+}
+
+#[test]
 fn a_check_shows_a_changed_project_status() {
     let relay = RelayFixture::new();
     let projects = |items: &[(&str, &str)]| {

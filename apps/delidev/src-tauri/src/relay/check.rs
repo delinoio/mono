@@ -132,15 +132,17 @@ async fn check_sitemaps(
         baseline: Baseline::default(),
         failure: None,
     };
+    // Another request would only extend the limit. The first failure can have
+    // another cause.
+    let mut limited = None;
     for site in sites {
         if site.permission == SitePermission::Unverified {
             continue;
         }
         let old = last.sites.remove(&site.id);
-        let sitemaps = match checked.failure {
-            // Another request would only extend the limit.
-            Some(failure) if failure.code == ErrorCode::RateLimited => Err(failure),
-            _ => {
+        let sitemaps = match limited {
+            Some(failure) => Err(failure),
+            None => {
                 let id = site.id.clone();
                 core.read(
                     target(Operation::SearchConsoleSitemapsList),
@@ -198,6 +200,9 @@ async fn check_sitemaps(
                 checked.baseline.sites.insert(site.id, sitemaps);
             }
             Err(failure) => {
+                if failure.code == ErrorCode::RateLimited {
+                    limited = Some(failure);
+                }
                 checked.failure.get_or_insert(failure);
                 if let Some(old) = old {
                     checked.baseline.sites.insert(site.id, old);
