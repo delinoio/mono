@@ -6,7 +6,7 @@ The relay sends events to iOS and Android devices as pushes and to the desktop a
 
 ## Run the relay
 
-You need the Go toolchain of the root `go.mod` and a PostgreSQL database that only the relay uses. Run these commands in a checkout of the repository:
+The [packaging guide](packaging/README.md) shows how to build a container image and how to host a relay. To run it from source, you need the Go toolchain of the root `go.mod` and a PostgreSQL database that only the relay uses. Run these commands in a checkout of the repository:
 
 ```sh
 export DATABASE_URL='postgres://user:password@127.0.0.1:5432/delidev'

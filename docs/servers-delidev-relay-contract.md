@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns two components of [`delidev`](project-delidev.md): `delidev-relay`, the relay source in `oss/delidev/`, and `delidev-api`, the planned server in `servers/delidev-api/` that Delino hosts. `delidev-api` will run the relay and has no other feature now. The relay is implemented. No release of it exists yet. The relay changes an event from a service into a notification on the user's devices. It starts every notification of the [service connections](apps-delidev-services-contract.md) and supports every service ID of the [project index](project-delidev.md#service-connections).
+This contract owns two components of [`delidev`](project-delidev.md): `delidev-relay`, the relay source in `oss/delidev/`, and `delidev-api`, the planned server in `servers/delidev-api/` that Delino hosts. `delidev-api` will run the relay and has no other feature now. The relay is implemented, and people can [host it](../oss/delidev/packaging/README.md) from source. No release of it exists yet. The relay changes an event from a service into a notification on the user's devices. It starts every notification of the [service connections](apps-delidev-services-contract.md) and supports every service ID of the [project index](project-delidev.md#service-connections).
 
 ## Runtime and Language
 
@@ -129,6 +129,7 @@ Use `log/slog`. Log the device ID, endpoint ID, event ID, service ID, result and
 
 - Tests cover each event source, authorization between devices, shared endpoints, duplicates, limits, expired push tokens, stream reconnection, check schedules and log redaction, with local fixtures for both push platforms.
 - Run the tests with `go test -race -count=1 ./oss/delidev/...`. `DELIDEV_RELAY_TEST_DATABASE_URL` is the URL of a disposable PostgreSQL server where the tests can create databases. Without it, the database tests are skipped.
+- `oss/delidev/packaging/Dockerfile` builds the container image of a self-hosted relay from the repository root. The image runs the static command as a user without privileges and carries the license, the notice, `GO-LICENSE` and `THIRD-PARTY-LICENSES.txt` in `/usr/share/licenses/delidev-relay/`. Run `oss/delidev/packaging/check-image.sh` after a change to the packaging. It needs Docker with Compose, and CI does not run it. No workflow publishes the image.
 - Run `pnpm check:changed` before each commit.
 
 ## Dependencies and Integrations
