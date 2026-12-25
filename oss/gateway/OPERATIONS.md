@@ -272,6 +272,13 @@ The gateway queries the [Costs API](https://platform.openai.com/docs/api-referen
 
 Register `WEBHOOKS` as an array of objects with `Workspace, Name, URL, Secret`. Use an HTTPS URL and at least 32 bytes of secret material. In `monitor.configure`, supply `Rules` with a unique `Name`, `Kind`, `Destination`, `Threshold` and `MaxAttempts` (1–20). Use `budget` for a positive percentage up to 100, `retirement` for days remaining or `incident` for consecutive failures. Days and failure counts must be positive integers.
 
+To record alerts without a webhook, omit `Destination` and `MaxAttempts`. The gateway makes no outbound call for such a rule. Read its alerts with `monitor.get` in `Alerts`, each with the `Event` and the `Recorded` time. The gateway keeps an alert for 30 days and at most the 1,000 newest alerts of a workspace.
+
+```sh
+printf '%s\n' '{"Rules":[{"Name":"budget","Kind":"budget","Threshold":80}]}' |
+  delino-gateway rpc monitor.configure --input -
+```
+
 For `anomaly`, set a multiplier greater than 1, `Dimension` (`workspace`, `key`, `provider` or `model`) and `Metric` (`requests`, `tokens`, `cost` or `error_rate`). Compare the current UTC hour with populated matching hours in the previous four weeks. Inspect `monitor.get` before replaying held deliveries with `monitor.replay` and `ID`. Verify `X-Delino-Gateway-Signature` against the HMAC-SHA256 of the raw body and deduplicate by `X-Delino-Gateway-Event-ID`. A replay keeps the original ID.
 
 Use `status.get` to check private status. Only add approved public labels in `Publish`. Each entry needs `Provider, Model, Label` and a `Fields` selection from `health`, `availability`, `incidents` and `updated`. Never include internal names or endpoint details in labels.

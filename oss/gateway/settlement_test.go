@@ -289,7 +289,7 @@ func TestSettlementMediaAndManagedRetention(t *testing.T) {
 
 func TestBudgetMonitoringWithoutLedgerThresholds(t *testing.T) {
 	f := newSettlement(t)
-	w := &monitor.Workspace{Config: monitor.Config{Rules: []monitor.Rule{{Name: "spend", Kind: monitor.Budget, Threshold: 80}}}, Active: map[string]bool{}}
+	w := &monitor.Workspace{Config: monitor.Config{Rules: []monitor.Rule{{Name: "spend", Kind: monitor.Budget, Threshold: 80, Destination: "ops", MaxAttempts: 1}}}, Active: map[string]bool{}}
 	f.s.Monitor.Workspaces = map[string]*monitor.Workspace{"ws": w}
 	limits := ledger.Limits{Budget: 100, Windows: []ledger.Window{{Period: ledger.Daily, Amount: 100, Reset: "00:00", TimeZone: "UTC", Action: ledger.Block}}}
 	for i, charge := range []int64{79, 2, 1, 81} {
@@ -317,7 +317,7 @@ func TestBudgetMonitoringWithoutLedgerThresholds(t *testing.T) {
 // threshold latch of the window that is current when it settles.
 func TestBudgetLatchIsScopedToCalendarWindow(t *testing.T) {
 	f := newSettlement(t)
-	w := &monitor.Workspace{Config: monitor.Config{Rules: []monitor.Rule{{Name: "spend", Kind: monitor.Budget, Threshold: 80}}}, Active: map[string]bool{}}
+	w := &monitor.Workspace{Config: monitor.Config{Rules: []monitor.Rule{{Name: "spend", Kind: monitor.Budget, Threshold: 80, Destination: "ops", MaxAttempts: 1}}}, Active: map[string]bool{}}
 	f.s.Monitor.Workspaces = map[string]*monitor.Workspace{"ws": w}
 	limits := ledger.Limits{Windows: []ledger.Window{{Period: ledger.Daily, Amount: 100, Reset: "00:00", TimeZone: "UTC", Action: ledger.Block}}}
 	day1, day2 := f.now, f.now.AddDate(0, 0, 1)
