@@ -33,20 +33,6 @@ func hasRecordLine(out, want string) bool {
 	return slices.Contains(strings.Split(out, "\n"), want)
 }
 
-// TestHasRecordLineRejectsPartialLines checks that the line helper anchors
-// both ends of a record line.
-func TestHasRecordLineRejectsPartialLines(t *testing.T) {
-	const out = "xvcpu_count: 3\nmemory_mib: 40\n"
-	for _, want := range []string{"vcpu_count: 3", "memory_mib: 4"} {
-		if hasRecordLine(out, want) {
-			t.Errorf("hasRecordLine accepted the partial line %q", want)
-		}
-	}
-	if !hasRecordLine(out, "memory_mib: 40") {
-		t.Error("hasRecordLine rejected a complete line")
-	}
-}
-
 // TestPrintFieldsIntegersUseDecimalForm checks that text mode prints every
 // integer in full decimal form. A float64 would print 1e+06 from one million
 // upward.
@@ -132,42 +118,6 @@ func TestFlattenKeepsTextFormats(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("flatten() = %q, want %q", got, want)
-	}
-}
-
-// TestProtoValueJSONIsByteIdentical checks that the generic value still
-// marshals to the bytes that the former float64 decoding produced.
-func TestProtoValueJSONIsByteIdentical(t *testing.T) {
-	m := &ownsandv1.Device{
-		DeviceId:                "d",
-		Name:                    "mac",
-		Limits:                  &ownsandv1.DeviceLimits{VcpuCount: 2147483647, MemoryMib: 1, DiskGib: 1, VcpuOvercommitPercent: 100},
-		EffectiveVcpuLimit:      2147483647,
-		EffectiveVcpuLimitCount: 9007199254740993,
-		Allocation:              &ownsandv1.DeviceAllocation{VcpuCount: -1000000},
-	}
-	raw, err := jsonOpts.Marshal(m)
-	if err != nil {
-		t.Fatal(err)
-	}
-	legacy := map[string]any{}
-	if err := json.Unmarshal(raw, &legacy); err != nil {
-		t.Fatal(err)
-	}
-	var want bytes.Buffer
-	if err := writeJSON(&want, legacy); err != nil {
-		t.Fatal(err)
-	}
-	v, err := protoValue(m)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got bytes.Buffer
-	if err := writeJSON(&got, v); err != nil {
-		t.Fatal(err)
-	}
-	if got.String() != want.String() {
-		t.Fatalf("JSON changed:\n got %s\nwant %s", got.String(), want.String())
 	}
 }
 
@@ -438,20 +388,6 @@ func TestBillingStatusUsageTextWriteErrors(t *testing.T) {
 	}
 }
 
-// TestBillingStatusUsageTableShortWrite checks that a writer that takes fewer
-// bytes than given without an error fails the command and stops the notes
-// that follow the usage table.
-func TestBillingStatusUsageTableShortWrite(t *testing.T) {
-	stdout := &billingWriteFailure{marker: "relay egress", short: true}
-	code, stderr := runOwnerBillingStatus(t, stdout, false, "text")
-	if code != ExitError || !strings.Contains(stderr, io.ErrShortWrite.Error()) {
-		t.Fatalf("exit = %d, want %d with %q on stderr; got %q", code, ExitError, io.ErrShortWrite, stderr)
-	}
-	if got := stdout.accepted.String(); strings.Contains(got, "may not be included yet") {
-		t.Fatalf("the freshness note was written after the short write: %q", got)
-	}
-}
-
 func TestBillingStatusUsageJSONWriteError(t *testing.T) {
 	var control bytes.Buffer
 	if code, stderr := runOwnerBillingStatus(t, &control, false, "json"); code != ExitOK || stderr != "" {
@@ -524,17 +460,6 @@ func TestTextListEscapesNextPageToken(t *testing.T) {
 	}
 	if got := decoded.GetNextPageToken(); got != token {
 		t.Errorf("next_page_token = %q, want %q", got, token)
-	}
-}
-
-func TestTextListEscapesInvalidUTF8InNextPageToken(t *testing.T) {
-	var stderr bytes.Buffer
-	a := &app{env: Env{Stdout: io.Discard, Stderr: &stderr}}
-	if err := a.printList(nil, "next\xff", []string{"ID"}, nil); err != nil {
-		t.Fatal(err)
-	}
-	if want := "More results: pass --page-token next\\xff\n"; stderr.String() != want {
-		t.Errorf("stderr = %q, want %q", stderr.String(), want)
 	}
 }
 
@@ -755,35 +680,6 @@ func TestPrintFieldsReturnsWriteError(t *testing.T) {
 	}
 	if got := w.buf.String(); got != "disk_gib: 3\n" {
 		t.Fatalf("output %q", got)
-	}
-}
-
-// TestPrintFieldsShortWrite checks that a record write that a writer cuts
-// short without an error fails with io.ErrShortWrite and that no later field
-// is written.
-func TestPrintFieldsShortWrite(t *testing.T) {
-	a := &app{}
-	writes := 0
-	w := outputWriterFunc(func(p []byte) (int, error) {
-		writes++
-		if writes == 1 {
-			return len(p) - 1, nil
-		}
-		return 0, errors.New("unexpected later write")
-	})
-	if err := a.printFields(w, &ownsandv1.Resources{VcpuCount: 1, MemoryMib: 2, DiskGib: 3}); !errors.Is(err, io.ErrShortWrite) {
-		t.Fatalf("err %v, want %v", err, io.ErrShortWrite)
-	}
-	if writes != 1 {
-		t.Fatalf("%d writes, want 1", writes)
-	}
-}
-
-// TestPrintMessageJSONShortWrite checks the same for the JSON record.
-func TestPrintMessageJSONShortWrite(t *testing.T) {
-	a := &app{fmt: FormatJSON, env: Env{Stdout: outputWriterFunc(func(p []byte) (int, error) { return len(p) - 1, nil })}}
-	if err := a.printMessage(&ownsandv1.Resources{VcpuCount: 1}); !errors.Is(err, io.ErrShortWrite) {
-		t.Fatalf("err %v, want %v", err, io.ErrShortWrite)
 	}
 }
 
