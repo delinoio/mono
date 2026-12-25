@@ -120,14 +120,15 @@ func (r *Relay) health(w http.ResponseWriter, req *http.Request) {
 	_, _ = w.Write([]byte("ok\n"))
 }
 
-// Run does the background work until the context is done. It sends the pushes
-// and connects the streams of all processes.
+// Run does the background work until the context is done. It sends the pushes and
+// the check requests, and connects the streams of all processes.
 func (r *Relay) Run(ctx context.Context) {
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	wg.Go(func() { r.bus.run(ctx) })
 	wg.Go(func() { r.bus.listen(ctx) })
 	wg.Go(func() { r.pushes.Run(ctx) })
+	wg.Go(func() { every(ctx, checkInterval, r.requestChecks) })
 	wg.Go(func() { every(ctx, expireInterval, r.expire) })
 	wg.Go(func() { every(ctx, cleanupInterval, r.cleanup) })
 }

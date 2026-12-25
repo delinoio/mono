@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns two components of [`delidev`](project-delidev.md): `delidev-relay`, the relay source in `oss/delidev/`, and `delidev-api`, the planned server in `servers/delidev-api/` that Delino hosts. `delidev-api` will run the relay and has no other feature now. The relay registers devices, accepts [webhooks](#plain-http-routes) and sends events to devices. The [check requests](#check-requests) are planned. The relay changes an event from a service into a notification on the user's devices. It starts every notification of the [service connections](apps-delidev-services-contract.md) and supports every service ID of the [project index](project-delidev.md#service-connections).
+This contract owns two components of [`delidev`](project-delidev.md): `delidev-relay`, the relay source in `oss/delidev/`, and `delidev-api`, the planned server in `servers/delidev-api/` that Delino hosts. `delidev-api` will run the relay and has no other feature now. The relay is implemented. No release of it exists yet. The relay changes an event from a service into a notification on the user's devices. It starts every notification of the [service connections](apps-delidev-services-contract.md) and supports every service ID of the [project index](project-delidev.md#service-connections).
 
 ## Runtime and Language
 
@@ -76,7 +76,7 @@ Only callers that cannot use Connect RPC use plain HTTP:
 
 - A check request asks the app to read a service with the credential on the device, because the relay never has that credential. It shows no notification itself.
 - Send it as a background push on iOS, as a data message with normal priority on Android and as an event of `WatchEvents` on desktop.
-- Request a check once each day for `search_console` and once each hour for `supabase`. Combine the requests for one device, so that it receives at most one each hour. Apple advises against more than two or three background pushes each hour.
+- Request a check once each day for `search_console` and once each hour for `supabase`. The first one follows one interval after the subscription. Combine the requests for one device, so that it receives at most one each hour. A request names the connections to check. After a time without a running relay, a device receives one request and not one for each missed time. Apple advises against more than two or three background pushes each hour.
 
 ### Events and delivery
 

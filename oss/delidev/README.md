@@ -2,7 +2,7 @@
 
 The push relay changes an event of a service, such as a Sentry issue or a Grafana alert, into a notification on the devices of a [DeliDev](../../apps/delidev/README.md) user. Delino will host a relay, and you can run your own. The relay is free and uses the Apache-2.0 license.
 
-The relay sends events to iOS and Android devices as pushes and to the desktop app through an event stream.
+The relay sends events to iOS and Android devices as pushes and to the desktop app through an event stream. For a service without webhooks, it asks the app to check the service.
 
 ## Run the relay
 

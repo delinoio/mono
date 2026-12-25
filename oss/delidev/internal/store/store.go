@@ -261,7 +261,7 @@ func checkLimit(ctx context.Context, tx pgx.Tx, deviceID string, limit int) erro
 }
 
 func (s *Store) subscribe(ctx context.Context, tx pgx.Tx, deviceID string, e Endpoint) error {
-	_, err := tx.Exec(ctx, "INSERT INTO subscriptions (device_id, endpoint_id, created_at) VALUES ($1, $2, $3)", deviceID, e.ID, s.now())
+	_, err := tx.Exec(ctx, "INSERT INTO subscriptions (device_id, endpoint_id, created_at, next_check_at) VALUES ($1, $2, $3, $4)", deviceID, e.ID, s.now(), s.firstCheck(e))
 	return err
 }
 
