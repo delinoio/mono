@@ -96,6 +96,11 @@ func (e *Engine) startupSandbox(ctx context.Context, client ownsandclient.Client
 	// retry until the overall deadline.
 	startDeadline := startTime.Add(e.timing.StartTimeout)
 	creating := r.State == runCreating
+	// The startup deadline bounds a CREATING runner on its way to RUNNING and a
+	// bound WARM runner on its way to start. A PREPARING runner already reached
+	// RUNNING: a temporary outage after the creation deadline must not fail it,
+	// so it keeps polling until OwnSand reports RUNNING or a terminal state.
+	deadlineApplies := creating || r.State == runWarm
 	remainingBefore := startDeadline.Sub(e.svc.NowUTC())
 	readTimeout := e.timing.createTimeout()
 	if creating {
@@ -139,7 +144,7 @@ func (e *Engine) startupSandbox(ctx context.Context, client ownsandclient.Client
 		return nil, e.timing.SandboxPoll
 	case err == nil && sb.GetState() == ownsandv1.SandboxState_SANDBOX_STATE_RUNNING:
 		return sb, 0
-	case remaining < 0:
+	case deadlineApplies && remaining < 0:
 		return nil, e.startTimedOut(ctx, r)
 	}
 	if err != nil {
