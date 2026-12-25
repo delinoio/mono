@@ -1121,8 +1121,17 @@ export const UsageService: GenService<{
    * organization role first. An unknown or deleted billing account, or one
    * in which the user has no membership, fails with `not_found`. An
    * organization that is linked to another billing account fails with
-   * `already_exists`; linking it to the same billing account again changes
-   * only organization_name.
+   * `already_exists`; linking it to the same billing account again keeps the
+   * link identity and the link history and can change organization_name.
+   *
+   * Every successful call, also a repeat that changes nothing, then
+   * synchronizes the billing statuses of the current links of the billing
+   * account before it returns the status of the organization. The response
+   * can therefore carry a newer status than an earlier call returned. When
+   * the synchronization finds a transition, for example a due suspension, it
+   * can advance the status sequence and queue the standard blocked or
+   * suspended notice. An unchanged status keeps its sequence and queues no
+   * notice.
    *
    * @generated from rpc delino.accounts.v1.UsageService.LinkOrganization
    */
