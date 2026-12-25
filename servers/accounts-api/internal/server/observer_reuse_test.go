@@ -125,6 +125,35 @@ func (c *readCounter) await(want int, timeout time.Duration) bool {
 	}
 }
 
+// writeInSeparateReads writes each of writes to conn and, before it sends the
+// next one, waits until the connections have read every byte written so far.
+// The server then provably reads the writes one after the other, which a pause
+// of the client does not guarantee: on a loaded machine the kernel can hand
+// two delayed writes to one read. The wait is bounded by headReadTimeout and
+// fails the test with the number of bytes that the server did not read.
+//
+// The listener of the server must be wrapped by c.wrap, and c must not have
+// counted bytes of another connection before the call.
+func (c *readCounter) writeInSeparateReads(t *testing.T, conn net.Conn, writes []string) {
+	t.Helper()
+	sent := 0
+	for i, w := range writes {
+		if _, err := io.WriteString(conn, w); err != nil {
+			t.Fatalf("write %d of %d: %v", i+1, len(writes), err)
+		}
+		sent += len(w)
+		if i == len(writes)-1 {
+			return
+		}
+		if !c.await(sent, headReadTimeout) {
+			c.mu.Lock()
+			read := c.n
+			c.mu.Unlock()
+			t.Fatalf("the server read %d of the %d bytes written after write %d of %d within %v, so the next write would not be a separate read", read, sent, i+1, len(writes), headReadTimeout)
+		}
+	}
+}
+
 // wrap counts the reads of every connection that listener accepts.
 func (c *readCounter) wrap(listener net.Listener) net.Listener {
 	return countingListener{Listener: listener, counter: c}
