@@ -71,7 +71,7 @@ pub enum ServerInput {
 
 impl ServerInput {
     /// Checks a URL from the user and removes the parts that do not matter.
-    fn validated(self) -> Result<Server, CommandError> {
+    pub fn validated(self) -> Result<Server, CommandError> {
         let (url, accept_insecure_http) = match self {
             Self::Region { region } => return Ok(Server::Region { region }),
             Self::Url {

@@ -37,6 +37,8 @@ tauri = { version = "=3.0.0-alpha.6", features = [] }
 # Opens the system browser for a sign-in on every platform. The frontend has no
 # permission for its commands.
 tauri-plugin-opener = "=3.0.0-alpha.3"
+# Shows local notifications. The frontend has no permission for its commands.
+tauri-plugin-notification = "=3.0.0-alpha.3"
 thiserror = "2"
 time = { version = "0.3", features = ["formatting"] }
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "sync", "time"] }

@@ -39,7 +39,7 @@ The app calls the relay with Connect RPC. `oss/delidev/proto/v1/relay.proto` def
 - `CreateEndpoint` names the event source: a webhook or a check request. The relay accepts only the sources of the [event sources](#event-sources) table. An endpoint for check requests accepts no webhook.
 - The error for an endpoint that the device does not subscribe to is the same as for an endpoint that does not exist.
 - An iOS or Android device can register without a push token and set it later. One device owns a push token: a registration or an update with a token removes it from the device that had it before, so that a reinstalled app receives each event one time.
-- Commit the Go bindings next to the schema, as the [Gateway API](protos-delino-gateway-contract.md) does. `scripts/protos.sh` generates and checks them under the logical schema path `delino/delidev/v1/`. The Rust shell of the app calls the service, because the frontend never receives the device credential. Confirm the Rust client library before implementation.
+- Commit the Go bindings next to the schema, as the [Gateway API](protos-delino-gateway-contract.md) does. `scripts/protos.sh` generates and checks them under the logical schema path `delino/delidev/v1/`. The Rust shell of the app calls the service, because the frontend never receives the device credential. The [service connections contract](apps-delidev-services-contract.md#dependencies-and-integrations) describes the Rust client.
 - Preserve existing field numbers and RPC names after the first release. Installed app versions keep calling the hosted relay.
 
 ### Plain HTTP routes

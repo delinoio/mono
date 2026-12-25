@@ -103,6 +103,30 @@ pub enum Body {
     Json(Value),
     /// Encoded as `application/x-www-form-urlencoded`.
     Form(String),
+    /// The message of a unary Connect RPC.
+    Rpc(Value),
+    /// The enveloped message of a streaming Connect RPC.
+    RpcStream(Vec<u8>),
+}
+
+impl Body {
+    /// Returns the content type and the bytes.
+    fn encode(self) -> (&'static str, Vec<u8>) {
+        match self {
+            Self::Json(value) | Self::Rpc(value) => {
+                ("application/json", value.to_string().into_bytes())
+            }
+            Self::Form(form) => ("application/x-www-form-urlencoded", form.into_bytes()),
+            Self::RpcStream(message) => ("application/connect+json", message),
+        }
+    }
+}
+
+/// A response with any status, for a protocol that explains a failure in the
+/// body.
+pub struct AnyResponse {
+    pub status: StatusCode,
+    pub response: Response,
 }
 
 /// The answer to a form request, also when the service rejected it.
@@ -198,7 +222,38 @@ impl HttpClient {
         })
     }
 
+    /// Returns the response also when the server rejected the request.
+    pub async fn send_any(&self, request: Request<'_>) -> Result<AnyResponse, CommandError> {
+        let response = self.start(request).await?;
+        Ok(AnyResponse {
+            status: response.status(),
+            response: self.read_body(response).await?,
+        })
+    }
+
+    /// Starts a request whose response has no end in the normal time. The
+    /// caller limits the time between two parts of the body.
+    pub async fn open(
+        &self,
+        request: Request<'_>,
+        total_timeout: Duration,
+    ) -> Result<reqwest::Response, CommandError> {
+        let headers = tokio::time::timeout(
+            self.limits.total_timeout,
+            self.start_with(request, Some(total_timeout)),
+        );
+        headers.await.map_err(|_| ErrorCode::TimedOut)?
+    }
+
     async fn start(&self, request: Request<'_>) -> Result<reqwest::Response, CommandError> {
+        self.start_with(request, None).await
+    }
+
+    async fn start_with(
+        &self,
+        request: Request<'_>,
+        total_timeout: Option<Duration>,
+    ) -> Result<reqwest::Response, CommandError> {
         match request.url.scheme() {
             "https" => {}
             "http" if request.allow_http => {}
@@ -216,11 +271,14 @@ impl HttpClient {
             value.set_sensitive(true);
             builder = builder.header(AUTHORIZATION, value);
         }
+        if let Some(timeout) = total_timeout {
+            builder = builder.timeout(timeout);
+        }
         if let Some(body) = request.body {
-            let (content_type, body) = match body {
-                Body::Json(value) => ("application/json", value.to_string()),
-                Body::Form(form) => ("application/x-www-form-urlencoded", form),
-            };
+            if matches!(body, Body::Rpc(_) | Body::RpcStream(_)) {
+                builder = builder.header("connect-protocol-version", "1");
+            }
+            let (content_type, body) = body.encode();
             builder = builder.header(CONTENT_TYPE, content_type).body(body);
         }
         builder.send().await.map_err(classify)
@@ -313,7 +371,7 @@ fn retry_after_ms(headers: &HeaderMap, now_ms: u64) -> Option<u64> {
         })
 }
 
-fn classify(error: reqwest::Error) -> CommandError {
+pub fn classify(error: reqwest::Error) -> CommandError {
     let code = if error.is_timeout() {
         ErrorCode::TimedOut
     } else if error.is_builder() {
@@ -401,7 +459,7 @@ pub mod testing {
         }
     }
 
-    fn read_request(stream: &std::net::TcpStream) -> Received {
+    pub fn read_request(stream: &std::net::TcpStream) -> Received {
         let mut reader = BufReader::new(stream);
         let mut line = String::new();
         reader.read_line(&mut line).unwrap();

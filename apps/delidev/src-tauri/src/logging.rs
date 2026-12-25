@@ -62,23 +62,27 @@ const MAX_LOG_FILE_BYTES: u64 = 1024 * 1024;
 /// `MAX_LOG_FILE_BYTES` and the files have no total size bound.
 const ROTATED_LOG_FILES: u32 = 2;
 
-/// Crates whose events can contain request URLs, headers or host names.
-const NETWORK_TARGETS: [&str; 7] = [
+/// Crates whose events can contain request URLs, headers or host names, or the
+/// text of a notification.
+const PRIVATE_TARGETS: [&str; 10] = [
     "h2",
     "hyper",
     "hyper_util",
+    "notify_rust",
     "reqwest",
     "rustls",
     "rustls_platform_verifier",
+    "tauri_plugin_notification",
     "tower",
+    "zbus",
 ];
 
-/// Drops the events of the network crates. The privacy rules of the service
+/// Drops the events of these crates. The privacy rules of the service
 /// connections apply with every value of `DELIDEV_LOG`, so this check is
 /// separate from the filter that the user controls.
 fn is_loggable(target: &str) -> bool {
     let crate_name = target.split("::").next().unwrap_or(target);
-    !NETWORK_TARGETS.contains(&crate_name)
+    !PRIVATE_TARGETS.contains(&crate_name)
 }
 
 /// Where the file sink writes, derived from `%LOCALAPPDATA%`.
@@ -398,6 +402,7 @@ mod tests {
         assert!(!is_loggable("hyper_util::client::legacy::connect::http"));
         assert!(!is_loggable("reqwest::connect"));
         assert!(!is_loggable("h2"));
+        assert!(!is_loggable("zbus::connection"));
     }
 
     #[test]

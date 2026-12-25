@@ -17,8 +17,10 @@ mod core;
 mod error;
 mod http;
 mod logging;
+mod notifier;
 mod oauth;
 mod operation;
+mod relay;
 mod secret;
 mod service;
 mod services;
@@ -33,6 +35,8 @@ use app_info::AppInfo;
 use cache::Cache;
 use connections::Connections;
 use http::{HttpClient, Limits};
+use notifier::SystemNotifier;
+use relay::{NoPushTokens, Platform, Relay, Timing};
 use tauri::Manager;
 use vault::{Vault, key_store::SystemKeyStore};
 
@@ -68,19 +72,34 @@ pub fn run() {
                 .open_js_links_on_click(false)
                 .build(),
         )
+        // Only Rust shows notifications. The frontend has no permission for the
+        // commands of this plugin.
+        .plugin(tauri_plugin_notification::init())
         // A second `setup` replaces the first one, so this is the only one.
         .setup(|app| {
-            let vault = Vault::new(app.path().app_data_dir()?, Arc::new(SystemKeyStore));
+            let data = app.path().app_data_dir()?;
+            let vault = Vault::new(data.clone(), Arc::new(SystemKeyStore));
             // The system can delete the cache directory, which is fine: the app
             // reads the data again.
             let cache = Cache::new(app.path().app_cache_dir()?.join("service-data"));
-            app.manage(crate::core::Core::new(
+            let core = crate::core::Core::new(
                 Connections::new(Arc::new(vault)),
                 cache,
                 HttpClient::new(Limits::default()),
                 crate::core::Endpoints::default(),
                 oauth::OAuthConfig::from_build(),
-            ));
+            );
+            let relay = Relay::new(
+                core.clone(),
+                data,
+                Platform::current(),
+                Arc::new(NoPushTokens),
+                Arc::new(SystemNotifier(app.handle().clone())),
+                Timing::default(),
+            );
+            app.manage(core);
+            app.manage(relay.clone());
+            tauri::async_runtime::spawn(relay.run());
             #[cfg(desktop)]
             updater::start(app.handle())?;
             Ok(())
@@ -94,6 +113,13 @@ pub fn run() {
             commands::connection_create,
             commands::connection_update,
             commands::connection_delete,
+            commands::notifications::relay_read,
+            commands::notifications::relay_update,
+            commands::notifications::notifications_list,
+            commands::notifications::notifications_enable,
+            commands::notifications::notifications_disable,
+            commands::notifications::notifications_delete,
+            commands::notifications::notification_texts_set,
             commands::sign_in::sign_in_start,
             commands::sign_in::sign_in_open,
             commands::sign_in::sign_in_wait,
