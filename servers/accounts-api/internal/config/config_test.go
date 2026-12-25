@@ -9,6 +9,19 @@ import (
 	"testing"
 )
 
+// The documented defaults are string literals on purpose. They mirror the
+// Default column of the Configuration table in
+// docs/servers-accounts-api-foundation.md and must change together with it.
+// Tests compare Load results with these literals, never with DefaultAddr,
+// DefaultAudience or DefaultWebOrigin, so that a change to one of those
+// constants without a documentation change fails a test.
+const (
+	documentedAddr          = "127.0.0.1:18100"
+	documentedLogLevel      = "info"
+	documentedLogtoAudience = "https://accounts.api.delino.io"
+	documentedWebOrigin     = "https://accounts.delino.io"
+)
+
 // requiredValues are valid values of every required variable. lookupFrom
 // adds them so that a test only names the variables it checks.
 var requiredValues = map[string]string{
@@ -51,11 +64,11 @@ func TestLoadDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
-	if cfg.Addr != DefaultAddr {
-		t.Errorf("Addr = %q, want %q", cfg.Addr, DefaultAddr)
+	if cfg.Addr != documentedAddr {
+		t.Errorf("Addr = %q, want %q", cfg.Addr, documentedAddr)
 	}
-	if cfg.LogLevel != LogLevelInfo {
-		t.Errorf("LogLevel = %q, want %q", cfg.LogLevel, LogLevelInfo)
+	if string(cfg.LogLevel) != documentedLogLevel {
+		t.Errorf("LogLevel = %q, want %q", cfg.LogLevel, documentedLogLevel)
 	}
 }
 
@@ -251,11 +264,11 @@ func TestLoadDefaultsForEveryASCIIWhiteSpace(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Load() error = %v", err)
 			}
-			if cfg.Addr != DefaultAddr {
-				t.Errorf("Addr = %q, want %q", cfg.Addr, DefaultAddr)
+			if cfg.Addr != documentedAddr {
+				t.Errorf("Addr = %q, want %q", cfg.Addr, documentedAddr)
 			}
-			if cfg.LogLevel != LogLevelInfo {
-				t.Errorf("LogLevel = %q, want %q", cfg.LogLevel, LogLevelInfo)
+			if string(cfg.LogLevel) != documentedLogLevel {
+				t.Errorf("LogLevel = %q, want %q", cfg.LogLevel, documentedLogLevel)
 			}
 		})
 	}
@@ -329,14 +342,14 @@ func TestLoadBillingDefaults(t *testing.T) {
 	if !cfg.RunMigrations {
 		t.Error("RunMigrations = false, want true")
 	}
-	if cfg.LogtoAudience != DefaultAudience {
-		t.Errorf("LogtoAudience = %q, want %q", cfg.LogtoAudience, DefaultAudience)
+	if cfg.LogtoAudience != documentedLogtoAudience {
+		t.Errorf("LogtoAudience = %q, want %q", cfg.LogtoAudience, documentedLogtoAudience)
 	}
-	if len(cfg.CORSOrigins) != 1 || cfg.CORSOrigins[0] != DefaultWebOrigin {
-		t.Errorf("CORSOrigins = %q, want [%q]", cfg.CORSOrigins, DefaultWebOrigin)
+	if len(cfg.CORSOrigins) != 1 || cfg.CORSOrigins[0] != documentedWebOrigin {
+		t.Errorf("CORSOrigins = %q, want [%q]", cfg.CORSOrigins, documentedWebOrigin)
 	}
-	if cfg.WebOrigin != DefaultWebOrigin {
-		t.Errorf("WebOrigin = %q, want %q", cfg.WebOrigin, DefaultWebOrigin)
+	if cfg.WebOrigin != documentedWebOrigin {
+		t.Errorf("WebOrigin = %q, want %q", cfg.WebOrigin, documentedWebOrigin)
 	}
 	if cfg.DatabaseURL != requiredValues[EnvDatabaseURL] || cfg.LogtoM2MClientSecret != "m2m-secret" || cfg.ResendAPIKey != "re_test" {
 		t.Errorf("required values were not loaded: %+v", cfg)
@@ -807,8 +820,8 @@ func TestUsageServiceClients(t *testing.T) {
 func TestLoadLogtoAudience(t *testing.T) {
 	const audience = "https://api.example.test"
 	accepted := map[string]struct{ in, want string }{
-		"unset":        {"", DefaultAudience},
-		"ASCII blank":  {" \t\r\n\v\f ", DefaultAudience},
+		"unset":        {"", documentedLogtoAudience},
+		"ASCII blank":  {" \t\r\n\v\f ", documentedLogtoAudience},
 		"ASCII padded": {" \t" + audience + "\r\n ", audience},
 		"exact":        {audience, audience},
 	}
