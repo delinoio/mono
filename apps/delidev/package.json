@@ -13,24 +13,30 @@
     "dev": "rsbuild dev",
     "preview": "rsbuild preview",
     "tauri": "node tauri.mjs",
-    "test": "delino-i18n check && node --test tauri.test.mjs byoa-sidecar.test.mjs src/latest-selection.test.mjs",
+    "test": "delino-i18n check && node --test tauri.test.mjs byoa-sidecar.test.mjs && rstest run",
     "typecheck": "tsc --noEmit",
     "i18n:check": "delino-i18n check",
     "i18n:translate": "delino-i18n translate"
   },
   "dependencies": {
+    "@tanstack/react-query": "5.106.1",
     "@tauri-apps/api": "3.0.0-alpha.3",
+    "delino-ui": "workspace:*",
     "react": "19.3.1",
     "react-dom": "19.3.1"
   },
   "devDependencies": {
     "@rsbuild/core": "2.3.10",
     "@rsbuild/plugin-react": "2.1.1",
+    "@rstest/core": "0.12.6",
     "@tauri-apps/cli": "3.0.0-alpha.6",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/react": "16.3.3",
     "@types/node": "24.19.4",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "delino-i18n": "workspace:*",
+    "happy-dom": "21.0.4",
     "typescript": "6.0.3"
   }
 }

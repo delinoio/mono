@@ -2,58 +2,536 @@
 
 :root {
   color-scheme: light dark;
-  font-family:
-    system-ui,
-    -apple-system,
-    "Segoe UI",
-    sans-serif;
-  line-height: 1.5;
+  --space: 16px;
+  --title-size: 20px;
 }
 
 body {
   margin: 0;
+  background: var(--dui-color-canvas);
+  color: var(--dui-color-text);
+  font-family: var(--dui-font-family);
+  font-size: 15px;
+  line-height: 1.45;
+  -webkit-text-size-adjust: 100%;
 }
 
-.shell {
-  box-sizing: border-box;
-  max-width: 40rem;
-  margin: 0 auto;
-  padding: max(24px, env(safe-area-inset-top)) 24px
-    max(24px, env(safe-area-inset-bottom));
-}
-
-.details {
-  display: grid;
-  grid-template-columns: fit-content(60%) minmax(0, 1fr);
-  gap: 8px 16px;
-  overflow-wrap: anywhere;
-}
-
-.details dt {
-  font-weight: 600;
-}
-
-.details dd {
+/* The parts of delino-ui keep their spacing. */
+:where(main, nav)
+  :where(h1, h2, h3, p, ul, ol, dl, dd):where(:not([class*="dui-"])) {
   margin: 0;
+  padding: 0;
 }
 
-.header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 16px;
+code {
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 13px;
 }
 
-.language {
+/* Korean breaks lines between words, not inside of them. */
+:lang(ko) {
+  word-break: keep-all;
+}
+
+/* Every control is large enough for a finger. */
+.dui-button,
+.dui-select-trigger {
+  min-height: 44px;
+}
+
+.dui-segmented-control-item {
+  min-height: 40px;
+}
+
+.dui-radio-item {
+  min-height: 44px;
+}
+
+.dui-radio-group {
+  gap: 0;
+}
+
+.dui-password-input-toggle {
+  min-width: 44px;
+  min-height: 42px;
+}
+
+.muted {
+  color: var(--dui-color-text-muted);
+  font-size: 13px;
+}
+
+.form-error {
+  color: var(--dui-color-danger-text);
+  font-size: 14px;
+}
+
+.text-link {
   display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--dui-color-accent-text);
+  font: inherit;
+  font-weight: 600;
+  text-align: start;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+/* Align the text with the other content. */
+:is(.buttons, .row-controls, .card) > .text-link {
+  margin-inline: -4px;
+}
+
+.card > .text-link {
+  justify-self: start;
+}
+
+/* A link inside a sentence keeps the height of the line. */
+p > .text-link {
+  min-height: 0;
+}
+
+.text-link:hover {
+  text-decoration: underline;
+}
+
+:is(.text-link, .icon-link, .row, .sidebar a):focus-visible {
+  outline: 2px solid var(--dui-color-focus-ring);
+  outline-offset: -2px;
+  border-radius: 10px;
+}
+
+/* A script moves the focus here after a navigation. */
+[data-screen-title]:focus {
+  outline: none;
+}
+
+/* Shell. The narrow layout comes first; 860px is the smallest width that has
+   room for the sidebar, a list and an item. */
+.sidebar {
+  display: none;
+}
+
+.app-main {
+  box-sizing: border-box;
+  min-height: 100dvh;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+    max(var(--space), env(safe-area-inset-bottom)) env(safe-area-inset-left);
+}
+
+.screen-bar {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 60px;
+  padding: 0 var(--space);
+  background: var(--dui-color-canvas);
+}
+
+.screen-bar h1 {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--title-size);
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.screen-actions {
+  display: flex;
+  flex: none;
   align-items: center;
   gap: 8px;
 }
 
-/* A full row of the wrapping header, below the language menu. */
-.language-error {
-  flex-basis: 100%;
-  margin: 0;
+.icon-link {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin-inline-start: -12px;
+  color: var(--dui-color-text);
+}
+
+.icon-link svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.icon-link:dir(rtl) svg {
+  scale: -1 1;
+}
+
+.screen-body,
+.list-pane,
+.detail-pane {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 14px;
+}
+
+.screen-body {
+  padding: 4px var(--space) var(--space);
+}
+
+.section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+.section + .section {
+  margin-top: 10px;
+}
+
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.section-head h2 {
+  color: var(--dui-color-text-muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+/* Lists */
+.list {
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--dui-color-surface);
+  list-style: none;
+}
+
+.list > li + li {
+  border-top: 1px solid var(--dui-color-border-subtle);
+}
+
+.row {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 12px 14px;
+  color: inherit;
+  text-decoration: none;
+}
+
+a.row:hover {
+  background: var(--dui-color-neutral);
+}
+
+a.row[aria-current] {
+  background: var(--dui-color-accent-subtle);
+}
+
+.row-text {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.row-title {
+  font-weight: 600;
+}
+
+.row-detail {
+  color: var(--dui-color-text-muted);
+  font-size: 13px;
+}
+
+.row-end {
+  flex: none;
+  max-width: 45%;
+  color: var(--dui-color-text-muted);
+  font-size: 13px;
   text-align: end;
+}
+
+:is(.row-end, .sidebar-status)[data-tone="good"] {
+  color: var(--dui-color-success-text);
+}
+
+:is(.row-end, .sidebar-status)[data-tone="bad"] {
+  color: var(--dui-color-danger-text);
+  font-weight: 600;
+}
+
+.row-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 14px 12px;
+}
+
+/* One item */
+.card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  padding: 16px;
+  border-radius: 16px;
+  background: var(--dui-color-surface);
+  overflow-wrap: anywhere;
+}
+
+.card h2 {
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.card h3 {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(140px, 100%), 1fr));
+  gap: 10px 16px;
+}
+
+.facts dt {
+  color: var(--dui-color-text-muted);
+  font-size: 13px;
+}
+
+.facts dd {
+  overflow-wrap: anywhere;
+}
+
+.buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.exception,
+.write-access,
+.stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+
+/* The secondary button has the color of the canvas. */
+.dui-button.show-more {
+  background: var(--dui-color-surface);
+}
+
+.code-block {
+  overflow-x: auto;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--dui-color-neutral);
+  white-space: pre;
+}
+
+.dui-segmented-control.segments {
+  display: flex;
+  background: var(--dui-color-border-subtle);
+}
+
+.segments .dui-segmented-control-item {
+  flex: 1;
+  padding: 0 6px;
+}
+
+.loading {
+  display: grid;
+  gap: 8px;
+}
+
+.empty {
+  padding: 24px 14px;
+  border-radius: 16px;
+  background: var(--dui-color-surface);
+  color: var(--dui-color-text-muted);
+  text-align: center;
+}
+
+.welcome {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  padding: 24px 0;
+}
+
+/* Forms */
+.dialog-form {
+  margin-top: 16px;
+}
+
+.form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  max-width: 480px;
+}
+
+.form .dui-banner-content {
+  display: grid;
+  gap: 10px;
+}
+
+.sign-in {
+  display: grid;
+  gap: 8px;
+}
+
+.user-code {
+  margin: 16px 0;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-align: center;
+  user-select: all;
+}
+
+.dui-dialog-content :is(.form-error, .muted) {
+  margin: 12px 0 0;
+}
+
+.dui-dialog-description p {
+  margin: 0 0 8px;
+}
+
+/* The list and the item share the screen only in a wide window. */
+.list-detail:not([data-open]) .detail-pane,
+.list-detail[data-open] .list-pane {
+  display: none;
+}
+
+@media (max-width: 859.98px) {
+  [data-wide-only] {
+    display: none;
+  }
+}
+
+@media (min-width: 860px) {
+  .app {
+    display: grid;
+    grid-template-columns: 230px minmax(0, 1fr);
+    min-height: 100dvh;
+  }
+
+  [data-narrow-only] {
+    display: none;
+  }
+
+  .icon-link[data-narrow-only] {
+    display: none;
+  }
+
+  .sidebar {
+    position: sticky;
+    top: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    box-sizing: border-box;
+    height: 100dvh;
+    overflow-y: auto;
+    padding: 14px 10px;
+    border-inline-end: 1px solid var(--dui-color-border-subtle);
+    background: var(--dui-color-surface);
+  }
+
+  .sidebar-name {
+    padding: 4px 10px 12px;
+    font-size: 16px;
+    font-weight: 700;
+  }
+
+  .sidebar a {
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 44px;
+    box-sizing: border-box;
+    padding: 4px 10px;
+    border-radius: 10px;
+    color: inherit;
+    font-size: 14px;
+    text-decoration: none;
+  }
+
+  .sidebar a:hover {
+    background: var(--dui-color-neutral);
+  }
+
+  .sidebar a[aria-current] {
+    background: var(--dui-color-accent-subtle);
+    color: var(--dui-color-accent-text);
+    font-weight: 600;
+  }
+
+  .sidebar-connection {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .sidebar-status {
+    max-width: 50%;
+    color: var(--dui-color-text-muted);
+    font-size: 12px;
+    font-weight: 400;
+    text-align: end;
+  }
+
+  .sidebar .sidebar-last {
+    margin-top: auto;
+  }
+
+  .screen {
+    max-width: 1100px;
+    padding: 0 8px;
+  }
+
+  .list-detail {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+    gap: 16px;
+  }
+
+  .list-detail:not([data-open]) .detail-pane,
+  .list-detail[data-open] .list-pane {
+    display: grid;
+  }
+
+  /* The item stays visible while the list scrolls. */
+  .detail-pane {
+    position: sticky;
+    top: 60px;
+    max-height: calc(100dvh - 76px);
+    overflow-y: auto;
+  }
 }

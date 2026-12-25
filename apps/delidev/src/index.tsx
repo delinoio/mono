@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
+import "delino-ui/styles.css";
+import "./index.css";
+import { QueryClientProvider } from "@tanstack/react-query";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./App.tsx";
 import { I18nProvider, loadInitialLanguage } from "./i18n.ts";
-import "./index.css";
+import { createQueryClient } from "./queries.ts";
 
 const root = document.getElementById("root");
 if (!root) {
@@ -17,7 +20,9 @@ const initial = await loadInitialLanguage();
 createRoot(root).render(
   <StrictMode>
     <I18nProvider initial={initial}>
-      <App />
+      <QueryClientProvider client={createQueryClient()}>
+        <App />
+      </QueryClientProvider>
     </I18nProvider>
   </StrictMode>,
 );

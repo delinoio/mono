@@ -1,6 +1,13 @@
 <!doctype html>
 <html lang="en">
-  <head></head>
+  <head>
+    <!--
+      The content security policy blocks <style> elements that a script adds.
+      With an empty nonce, the UI SDK uses constructed style sheets instead,
+      which the policy allows.
+    -->
+    <meta property="csp-nonce" nonce="" />
+  </head>
   <body>
     <div id="<%= mountId %>"></div>
   </body>

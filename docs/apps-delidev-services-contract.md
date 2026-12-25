@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns the service connections feature of [`delidev`](project-delidev.md): the screens and the Rust code in `apps/delidev/` that let people check and manage third-party cloud services, the encrypted vault and the settings sync. The vault, the connections, the shared HTTP client, the cached data and the sign-in with OAuth, the first scope of every service, the relay client, the registration of endpoints with the services and the settings sync with Google Drive are implemented. The rest of the feature is planned: the transfer with a QR code and the reception of pushes in the native host projects of iOS and Android. The [app foundation contract](apps-delidev-foundation.md) owns the app itself: its runtime, build, packaging and process logs.
+This contract owns the service connections feature of [`delidev`](project-delidev.md): the screens and the Rust code in `apps/delidev/` that let people check and manage third-party cloud services, the encrypted vault and the settings sync. The vault, the connections, the shared HTTP client, the cached data and the sign-in with OAuth, the first scope of every service, the relay client, the registration of endpoints with the services and the settings sync with Google Drive are implemented. The screens for connections are implemented. The rest of the feature is planned: the screens of each service, the transfer with a QR code and the reception of pushes in the native host projects of iOS and Android. The [app foundation contract](apps-delidev-foundation.md) owns the app itself: its runtime, build, packaging and process logs.
 
 ## Runtime and Language
 
@@ -62,10 +62,12 @@ The frontend uses the feature only through Tauri commands. Names, fields, enum v
 | `sign_in_open`      | `signInId`                                     | none            | Open the page of the service in the system browser        |
 | `sign_in_wait`      | `signInId`, `completedText`                    | `Connection`    | Wait for the user and store the connection                |
 | `sign_in_cancel`    | `signInId`                                     | none            | End a sign-in. An unknown ID is not an error              |
+| `link_open`         | `url`                                          | none            | Open a web page in the system browser                     |
 
 - `sign_in_start` prepares a sign-in and opens nothing. The frontend then calls `sign_in_open` when the user continues, and `sign_in_wait` to get the result. A new sign-in cancels the previous one.
 - The `input` of `sign_in_start` is `{ serviceId, displayName, server?, access, notifications? }` for a new connection or `{ connectionId, access, notifications? }` for a new sign-in of an existing one. `sentry` needs a `server` with a region, and the other services with a sign-in accept none. `access` is `read` or `read-write`. The app requests write access only when the frontend asks for it, so the first sign-in uses `read`. `notifications: true` also asks for the access that registers notifications, and only `sentry` supports it. The default is `false`. A new sign-in replaces the access of the old one, so the frontend repeats the values that the connection has.
 - `SignIn`: `id`, `method`, `userCode` (or `null`) and `expiresAtMs`. When `userCode` is set, the frontend shows it, and the user compares it with the page of the service.
+- `link_open` opens only an HTTP or HTTPS URL without user information and rejects other values with the field `resource`. The frontend uses it for the `webUrl` values of the results and for the documentation of a service. The webview itself never leaves the app.
 - `completedText` is the translated text that the browser shows after the sign-in, with at most 200 characters. The Rust shell has no text of its own.
 - `ServiceInfo`: `serviceId`, `server` (`none`, `region`, `url` or `region-or-url`) and `signInMethods`, a list of `{ method, available }` in the order in which the frontend offers them. `method` is `token`, `browser` or `device-authorization`. The frontend hides a method when `available` is `false`, because this build has no OAuth client for it or the platform does not support it.
 - `VaultState`: `ready`, `damaged`, `key-missing`, `unsupported-version`, `secure-storage-unavailable` or `storage-failed`.
@@ -395,6 +397,16 @@ Use the system browser and PKCE where the service supports it. Do not embed a cl
 - Users can change the relay URL to a relay that they host. The default is `https://delidev.api.delino.io`.
 - The shared Rust code handles the messages of a push and a changed push token. The [native host projects](apps-delidev-foundation.md#mobile-projects) of iOS and Android must give the token to the app, call the code for each message and ask for the permission to show notifications. They do not do this yet, so the mobile app receives no notification.
 
+### Screens
+
+- The routes are fragments: `#/` is the home screen, `#/add` and `#/add/<service ID>` connect a service, `#/settings` opens the settings and `#/c/<connection ID>` opens a connection. The segments after it belong to the screen of the service.
+- A window that is narrower than 860 pixels shows one screen at a time: home, connection, item. A wider one shows the connections in a sidebar, and the list next to the selected item.
+- The home screen first shows what needs attention: connections without a usable credential, and then the newest 10 problems of all connections. The list of all connections follows.
+- A screen shows placeholders during its first request. After a failure, it shows the last successful data, its time and the reason. A failure that needs another credential links to the form for it.
+- Every change asks for a confirmation. The dialog stays open when the change fails, and says when the app does not know whether the service made it.
+- The focus goes to the title of a new screen, and back to the control that opened a dialog.
+- A connection of a service that the frontend does not know shows a notice, because a newer version on another device can add it.
+
 ## Storage
 
 ### Vault
@@ -457,7 +469,7 @@ Use `tracing`. Log the service ID, connection ID, operation, duration and failur
 - `argon2` derives the key from the passphrase. It is pinned to an exact version like the other cryptography crates. `icu_normalizer`, which `url` already uses, normalizes the passphrase.
 - The relay client is a small module on top of the shared HTTP client. It uses the JSON codec of the [Connect protocol](https://connectrpc.com/docs/protocol/) for the unary RPCs and `WatchEvents`. The official Rust library `connectrpc` is maintained, but its client has an HTTP stack of its own. The app would then need a second implementation of the trusted certificates, the proxy settings, the redirect rules and the limits. The library also needs generated code and has no stable release yet. Compare again when the app needs more than these eight RPCs.
 - `tauri-plugin-notification` 3 alpha shows the local notifications. It supports all target platforms. The frontend has no permission for its commands. `Cargo.lock` keeps `notify-rust` at a version that shares `zbus` 5 with the other crates.
-- `tauri-plugin-opener` 3 alpha opens the sign-in page. It supports all target platforms. The frontend has no permission for its commands.
+- `tauri-plugin-opener` 3 alpha opens the sign-in pages and the web pages of `link_open`. It supports all target platforms. The frontend has no permission for its commands.
 - The vault uses `chacha20poly1305` for encryption and `keyring-core` with one store crate for each operating system. These crates are pinned to exact versions. The Linux store is written in Rust, so the app needs no `libdbus`. On Android, the store uses the application context that Tauri registers when the activity starts; a check request that starts the process without the activity must supply this context itself.
 - Store publication needs an Apple Developer Program membership, a Google Play developer account, a privacy policy and Google's OAuth verification.
 

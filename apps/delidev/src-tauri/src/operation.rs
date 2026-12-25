@@ -82,6 +82,7 @@ pub enum Operation {
     SyncRun,
     SyncTurnOff,
     SyncCopyDelete,
+    LinkOpen,
 }
 
 /// Writes one event for a finished operation.

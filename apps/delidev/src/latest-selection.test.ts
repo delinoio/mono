@@ -1,31 +1,30 @@
 // SPDX-License-Identifier: Apache-2.0
-import assert from "node:assert/strict";
-import { test } from "node:test";
+import { expect, test } from "@rstest/core";
 import { createLatestSelection } from "./latest-selection.ts";
 
 const settled = () => new Promise((resolve) => setImmediate(resolve));
 
 test("the latest selection reports its failure and a retry does not", async () => {
   const select = createLatestSelection();
-  const failures = [];
+  const failures: unknown[] = [];
   const error = new Error("catalog");
   select(Promise.reject(error), (failure) => failures.push(failure));
   await settled();
-  assert.deepEqual(failures, [error]);
+  expect(failures).toEqual([error]);
 
   select(Promise.resolve(), (failure) => failures.push(failure));
   await settled();
-  assert.deepEqual(failures, [error]);
+  expect(failures).toEqual([error]);
 });
 
 test("a superseded selection that fails late reports nothing", async () => {
   const select = createLatestSelection();
-  const failures = [];
-  const earlier = Promise.withResolvers();
+  const failures: unknown[] = [];
+  const earlier = Promise.withResolvers<void>();
   select(earlier.promise, (failure) => failures.push(failure));
   select(Promise.resolve(), (failure) => failures.push(failure));
   await settled();
   earlier.reject(new Error("catalog"));
   await settled();
-  assert.deepEqual(failures, []);
+  expect(failures).toEqual([]);
 });

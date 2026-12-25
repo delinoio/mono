@@ -69,7 +69,7 @@ pub fn run() {
 
     let app = runtime_builder()
         .plugin(
-            // The app opens only sign-in pages, and only from Rust.
+            // The app opens only web pages, and only from Rust.
             tauri_plugin_opener::Builder::new()
                 .open_js_links_on_click(false)
                 .build(),
@@ -182,6 +182,7 @@ pub fn run() {
             commands::search_console::search_console_sitemaps_list,
             commands::firebase::firebase_projects_list,
             commands::firebase::firebase_apps_list,
+            commands::link::link_open,
         ])
         .build(tauri::generate_context!())
         .expect("error while building the delidev app");
