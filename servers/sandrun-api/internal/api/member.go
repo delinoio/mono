@@ -182,7 +182,14 @@ func (h MemberHandler) RevokeInvitation(ctx context.Context, req *connect.Reques
 		if err := h.RecheckMembershipLocked(ctx, tx, c, authz.ActionManageMembers); err != nil {
 			return err
 		}
-		inv, err := scanInvitation(tx.QueryRow(ctx, "SELECT "+invitationColumns+" FROM invitations WHERE organization_id = $1 AND invitation_id = $2 FOR UPDATE", c.OrganizationID, invID), h.NowUTC)
+		// scanInvitation reads the clock after it holds the row lock. The same
+		// sample decides eligibility and is stored as revoke_time, so a recorded
+		// revocation is always before expire_time.
+		var revokeTime time.Time
+		inv, err := scanInvitation(tx.QueryRow(ctx, "SELECT "+invitationColumns+" FROM invitations WHERE organization_id = $1 AND invitation_id = $2 FOR UPDATE", c.OrganizationID, invID), func() time.Time {
+			revokeTime = h.NowUTC()
+			return revokeTime
+		})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound("invitation")
 		}
@@ -192,7 +199,7 @@ func (h MemberHandler) RevokeInvitation(ctx context.Context, req *connect.Reques
 		if inv.GetState() != sandrunv1.InvitationState_INVITATION_STATE_PENDING {
 			return ErrPrecondition("only a pending invitation can be revoked")
 		}
-		inv, err = scanInvitation(tx.QueryRow(ctx, "UPDATE invitations SET revoke_time = $3 WHERE organization_id = $1 AND invitation_id = $2 RETURNING "+invitationColumns, c.OrganizationID, invID, h.NowUTC()), h.NowUTC)
+		inv, err = scanInvitation(tx.QueryRow(ctx, "UPDATE invitations SET revoke_time = $3 WHERE organization_id = $1 AND invitation_id = $2 RETURNING "+invitationColumns, c.OrganizationID, invID, revokeTime), h.NowUTC)
 		if err != nil {
 			return err
 		}
