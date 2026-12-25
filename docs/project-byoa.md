@@ -51,7 +51,7 @@ All components use Apache-2.0.
 - `@delino/byoa-tauri` and `@delino/byoa-react` never import each other. The application creates a `Transport` and gives it to the React provider.
 - `@delino/byoa-protocol` depends only on `@bufbuild/protobuf`.
 - `@delino/byoa-react` has React as a peer dependency. It does not depend on `delino-ui`, `@ui-sdk/core`, `@ui-sdk/react` or Tauri.
-- The three npm packages have the same version and are released together. The `byoa` command has its own version. The [protocol version](protos-byoa-contract.md#versions) decides whether they work together.
+- The three npm packages have the same version and are released together. The [deployment workflow](repository-workflow-contract.md#npm-packages) publishes them to npm. The `byoa` command has its own version. The [protocol version](protos-byoa-contract.md#versions) decides whether they work together.
 - The Go code that runs an agent is a public Go package, so that the [SandCrew bridge](cmds-sandcrew-bridge-foundation.md) can use it later. It must not import code from `servers/` or `cmds/`.
 
 ### Installation
@@ -110,7 +110,7 @@ This project does not change SandCrew. The [SandCrew contracts](project-sandcrew
 ### Open decisions
 
 - Support for Tauri 2. `tauri-plugin-byoa` supports the Tauri 3 alpha version that `delidev` uses. If another application uses Tauri 2, a shared Rust crate and one plugin for each major version are necessary.
-- The npm release workflow. The repository does not publish npm packages yet, so `@delino/byoa-protocol` stays private until that workflow exists.
+- The distribution of the Rust crate `tauri-plugin-byoa`.
 
 ## Change Policy
 

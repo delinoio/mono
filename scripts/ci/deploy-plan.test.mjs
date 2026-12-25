@@ -86,6 +86,7 @@ test("no pending changesets select nothing", () => {
     servers: [],
     staticSites: [],
     binaries: [],
+    npmPackages: [],
   });
 });
 
@@ -958,7 +959,7 @@ test("check and the --check CLI reject a nameless deployable", () => {
 });
 
 const invalidTargetMessage =
-  /^(web|api): deploy\.target must be one of vps, cloudflare-pages, github-release$/;
+  /^(web|api): deploy\.target must be one of vps, cloudflare-pages, github-release, npm$/;
 
 test("an unknown deploy target fails", () => {
   const bad = [pkg("servers/api", { name: "api", deploy: { target: "fly" } })];
@@ -2451,6 +2452,7 @@ test(
       "has_servers",
       "has_static_sites",
       "has_binaries",
+      "has_npm_packages",
       "has_cgo_binaries",
       "has_darwin_binaries",
     ]) {
@@ -3017,4 +3019,102 @@ test("the Gateway release plan must match its packager", () => {
       /must match the Gateway/,
     );
   }
+});
+
+const npmManifest = (dir, name, fields = {}) =>
+  pkg(dir, {
+    name,
+    repository: {
+      type: "git",
+      url: "git+https://github.com/delinoio/mono.git",
+      directory: dir,
+    },
+    publishConfig: { access: "public" },
+    deploy: { target: DeployTarget.Npm },
+    ...fields,
+  });
+const npmWorkspace = (fields) => [
+  npmManifest("oss/x/client", "@delino/client", {
+    dependencies: { "@delino/proto": "workspace:*" },
+    ...fields,
+  }),
+  npmManifest("protos/delino/x", "@delino/proto"),
+];
+
+test("npm packages are planned in dependency order", () => {
+  const result = plan(
+    status(["@delino/client", "1.2.0"], ["@delino/proto", "1.2.0"]),
+    npmWorkspace(),
+  );
+  const fields = { kind: DeployKind.NpmPackage, target: DeployTarget.Npm };
+  assert.deepEqual(result.npmPackages, [
+    {
+      name: "@delino/proto",
+      dir: "protos/delino/x",
+      ...fields,
+      version: "1.2.0",
+    },
+    {
+      name: "@delino/client",
+      dir: "oss/x/client",
+      ...fields,
+      version: "1.2.0",
+    },
+  ]);
+  assert.deepEqual(result.binaries, []);
+});
+
+test("an npm package without a stable new version is not published", () => {
+  assert.deepEqual(
+    plan(status(["@delino/proto", "1.2.0", ReleaseType.None]), npmWorkspace())
+      .npmPackages,
+    [],
+  );
+  assert.throws(
+    () => plan(status(["@delino/proto", "1.2.0-rc.0"]), npmWorkspace()),
+    /an npm package release version must be MAJOR\.MINOR\.PATCH/,
+  );
+});
+
+test("invalid npm packages fail", () => {
+  for (const [fields, message] of [
+    [{ name: "client" }, /npm package name must match/],
+    [{ private: true }, /must not set private/],
+    [{ publishConfig: {} }, /publishConfig\.access must be public/],
+    [{ repository: undefined }, /repository must have the url/],
+    [
+      { deploy: { target: DeployTarget.Npm, needs: ["@delino/proto"] } },
+      /allows no other deploy field/,
+    ],
+    [
+      { peerDependencies: { ui: "workspace:*" } },
+      /peerDependencies names ui, which is not an npm deployable/,
+    ],
+  ]) {
+    assert.throws(
+      () =>
+        plan({ changesets: [], releases: [] }, [
+          ...npmWorkspace(fields),
+          pkg("packages/ui", { name: "ui" }),
+        ]),
+      (error) =>
+        error instanceof DeployPlanError && message.test(error.message),
+    );
+  }
+});
+
+test("the BYOA npm packages are released together", () => {
+  const names = readWorkspacePackages(root)
+    .filter((p) => p.manifest.deploy?.target === DeployTarget.Npm)
+    .map((p) => p.manifest.name)
+    .sort();
+  const { fixed } = JSON.parse(
+    readFileSync(join(root, ".changeset/config.json"), "utf8"),
+  );
+  assert.deepEqual(names, [
+    "@delino/byoa-protocol",
+    "@delino/byoa-react",
+    "@delino/byoa-tauri",
+  ]);
+  assert.deepEqual(fixed, [names]);
 });

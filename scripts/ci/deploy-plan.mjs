@@ -8,7 +8,7 @@
 // packages with a
 // `deploy` manifest field are deployed. Every release whose version advances
 // is tagged after the deployment, deployable or not; binary releases
-// (`github-release`) are published from their tags after that. A `none` release (a
+// (`github-release`) and npm packages (`npm`) are published after that. A `none` release (a
 // dependent through `devDependencies`, or an explicit `none` changeset) is
 // deployed when it is deployable, but keeps its version and gets no tag.
 import {
@@ -39,6 +39,7 @@ export const DeployTarget = Object.freeze({
   VPS: "vps",
   CloudflarePages: "cloudflare-pages",
   GithubRelease: "github-release",
+  Npm: "npm",
 });
 
 // Deployable kinds. Each kind maps to exactly one GitHub deployment
@@ -47,13 +48,22 @@ export const DeployKind = Object.freeze({
   Server: "server",
   StaticSite: "static-site",
   Binary: "binary",
+  NpmPackage: "npm-package",
 });
 
 // Kind order of a deployment: servers, then static sites, which call the
-// servers, then binaries, which are published from their release tags after
-// the release job. There is no database stage: each server applies its own
+// servers, then binaries and npm packages, which are published after the
+// release job. There is no database stage: each server applies its own
 // embedded migrations at startup (see the deployment workflow contract).
-const kindOrder = [DeployKind.Server, DeployKind.StaticSite, DeployKind.Binary];
+const kindOrder = [
+  DeployKind.Server,
+  DeployKind.StaticSite,
+  DeployKind.Binary,
+  DeployKind.NpmPackage,
+];
+
+// Kinds that publish an artifact under the released version.
+const versionedKinds = new Set([DeployKind.Binary, DeployKind.NpmPackage]);
 
 // A Map, not a plain object: `Map.get` matches by SameValueZero, so inherited
 // `Object.prototype` members (`constructor`, `__proto__`, ...) and arrays that
@@ -62,6 +72,8 @@ const targetRules = new Map([
   [DeployTarget.VPS, { kind: DeployKind.Server, root: "servers" }],
   [DeployTarget.CloudflarePages, { kind: DeployKind.StaticSite, root: "apps" }],
   [DeployTarget.GithubRelease, { kind: DeployKind.Binary, root: "cmds" }],
+  // `npmPackage` has its own rules for the name and the directory.
+  [DeployTarget.Npm, { kind: DeployKind.NpmPackage }],
 ]);
 
 // Release platforms (`<GOOS>-<GOARCH>`) of a `github-release` deployable. The
@@ -114,9 +126,10 @@ function hasPlainImportPath(symbol) {
 // The release manifest object key inside the releases bucket.
 const manifestObjectKey = /^(?!.*\.\.)(?!.*\/\/)[a-z0-9][a-z0-9._\/-]*\.json$/;
 
-// The agent accepts only MAJOR.MINOR.PATCH as an update target, so a binary
-// release must not have a prefix or a pre-release suffix.
-const binaryReleaseVersion =
+// The agent accepts only MAJOR.MINOR.PATCH as an update target, and npm would
+// give a pre-release the `latest` tag, so a published version must not have a
+// prefix or a pre-release suffix.
+const publishedReleaseVersion =
   /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/;
 
 // A nonempty list of different strings, or undefined.
@@ -389,6 +402,69 @@ export const noUdpPorts = "none";
 
 export class DeployPlanError extends Error {}
 
+const npmPackageName = /^@delino\/[a-z0-9][a-z0-9._-]*$/;
+
+// The manifest URL must name this repository, or npm trusted publishing
+// rejects the upload.
+const npmRepositoryUrl = "git+https://github.com/delinoio/mono.git";
+
+// Validates an `npm` deployable. It has no other `deploy` field: the manifest
+// itself describes the published package.
+function npmPackage({ dir, manifest }) {
+  const { name, deploy, publishConfig, repository } = manifest;
+  const fail = (rule) => {
+    throw new DeployPlanError(`${name}: ${rule}`);
+  };
+  if (!npmPackageName.test(name))
+    fail(`an npm package name must match ${npmPackageName}`);
+  if (Object.keys(deploy).length !== 1)
+    fail(`deploy.target ${DeployTarget.Npm} allows no other deploy field`);
+  if (manifest.private !== undefined)
+    fail("an npm package must not set private");
+  if (publishConfig?.access !== "public")
+    fail("publishConfig.access must be public");
+  if (repository?.url !== npmRepositoryUrl || repository.directory !== dir)
+    fail(
+      `repository must have the url ${npmRepositoryUrl} and directory ${dir}`,
+    );
+  return {
+    name,
+    dir,
+    kind: DeployKind.NpmPackage,
+    target: deploy.target,
+    // The destination, which `rejectSharedDestinations` compares.
+    project: name,
+  };
+}
+
+// A published package must not depend on a workspace package that npm does
+// not have. Development dependencies are not installed for a consumer.
+function checkNpmDependencies(packages, packagesByName) {
+  const packagesByDir = new Map(packages.map((pkg) => [pkg.dir, pkg]));
+  for (const { dir, manifest } of packages) {
+    if (manifest.deploy?.target !== DeployTarget.Npm) continue;
+    for (const field of dependencyFields) {
+      if (field === "devDependencies") continue;
+      for (const [key, spec] of Object.entries(manifest[field] ?? {})) {
+        const name = workspaceTarget(
+          key,
+          spec,
+          dir,
+          packagesByName,
+          packagesByDir,
+        );
+        if (name === undefined) continue;
+        const target = packagesByName.get(name)?.manifest.deploy?.target;
+        if (target !== DeployTarget.Npm) {
+          throw new DeployPlanError(
+            `${manifest.name}: ${field} names ${name}, which is not an npm deployable`,
+          );
+        }
+      }
+    }
+  }
+}
+
 function deployable(pkg) {
   const { name, deploy } = pkg.manifest;
   if (deploy === undefined) return undefined;
@@ -407,6 +483,7 @@ function deployable(pkg) {
       `${name}: deploy.target must be one of ${Object.values(DeployTarget).join(", ")}`,
     );
   }
+  if (rule.kind === DeployKind.NpmPackage) return npmPackage(pkg);
   // Turbo, Changesets and deploy.needs use the full workspace name. Only
   // app and server packages can carry a scope, and it must match the path.
   const scoped = rule.kind !== DeployKind.Binary && name === `@${pkg.dir}`;
@@ -954,24 +1031,27 @@ export function plan(status, packages) {
   const versions = new Map(allReleases.map((r) => [r.name, r.version]));
   rejectSharedDestinations(packages);
   checkNeeds(packages, packagesByName);
+  checkNpmDependencies(packages, packagesByName);
   const types = new Map(allReleases.map((r) => [r.name, r.type]));
   const byName = new Map(
     [...versions.keys()]
       .map((name) => deployable(packagesByName.get(name)))
       .filter(Boolean)
-      // A binary release is published under its version tag, so a `none`
-      // release, which keeps its version and gets no tag, publishes nothing.
+      // A binary or an npm package is published under its new version, so a
+      // `none` release, which keeps its version, publishes nothing.
       .filter(
         (d) =>
-          d.kind !== DeployKind.Binary ||
-          types.get(d.name) !== ReleaseType.None,
+          !versionedKinds.has(d.kind) || types.get(d.name) !== ReleaseType.None,
       )
       .map((d) => [d.name, { ...d, version: versions.get(d.name) }]),
   );
   for (const d of byName.values()) {
-    if (d.kind === DeployKind.Binary && !binaryReleaseVersion.test(d.version)) {
+    if (
+      versionedKinds.has(d.kind) &&
+      !publishedReleaseVersion.test(d.version)
+    ) {
       throw new DeployPlanError(
-        `${d.name}: a binary release version must be MAJOR.MINOR.PATCH, not ${d.version}`,
+        `${d.name}: ${d.kind === DeployKind.Binary ? "a binary" : "an npm package"} release version must be MAJOR.MINOR.PATCH, not ${d.version}`,
       );
     }
   }
@@ -1012,6 +1092,9 @@ export function plan(status, packages) {
     servers: deployables.filter((d) => d.kind === DeployKind.Server),
     staticSites: deployables.filter((d) => d.kind === DeployKind.StaticSite),
     binaries: deployables.filter((d) => d.kind === DeployKind.Binary),
+    npmPackages: deployables
+      .filter((d) => d.kind === DeployKind.NpmPackage)
+      .map(({ project, ...d }) => d),
   };
 }
 
@@ -1057,6 +1140,7 @@ export function main({
       servers: result.servers.map((d) => d.name),
       staticSites: result.staticSites.map((d) => d.name),
       binaries: result.binaries.map((d) => d.name),
+      npmPackages: result.npmPackages.map((d) => d.name),
     }),
   );
   if (env.GITHUB_OUTPUT) {
@@ -1067,12 +1151,14 @@ export function main({
         `servers=${JSON.stringify(result.servers)}`,
         `static_sites=${JSON.stringify(result.staticSites)}`,
         `binaries=${JSON.stringify(result.binaries)}`,
+        `npm_packages=${JSON.stringify(result.npmPackages)}`,
         // Run the release job for any pending changeset, including one with
         // only `none` releases.
         `has_changesets=${result.changesets.length > 0}`,
         `has_servers=${result.servers.length > 0}`,
         `has_static_sites=${result.staticSites.length > 0}`,
         `has_binaries=${result.binaries.length > 0}`,
+        `has_npm_packages=${result.npmPackages.length > 0}`,
         `gateway_version=${result.binaries.find((d) => d.dir === "oss/gateway/cmd/delino-gateway")?.version ?? ""}`,
         // The macOS build job runs only for a cgo platform, and the macOS
         // signing job only for a darwin platform.
@@ -1089,13 +1175,16 @@ export function main({
     } else {
       lines.push("| Order | Package | Version | Kind | Target |");
       lines.push("| --- | --- | --- | --- | --- |");
-      [...result.servers, ...result.staticSites, ...result.binaries].forEach(
-        (d, i) => {
-          lines.push(
-            `| ${i + 1} | ${d.name} | ${d.version} | ${d.kind} | ${d.target} |`,
-          );
-        },
-      );
+      [
+        ...result.servers,
+        ...result.staticSites,
+        ...result.binaries,
+        ...result.npmPackages,
+      ].forEach((d, i) => {
+        lines.push(
+          `| ${i + 1} | ${d.name} | ${d.version} | ${d.kind} | ${d.target} |`,
+        );
+      });
       lines.push("");
       lines.push(
         `Planned version bumps and tags: ${result.releases.map((r) => `${r.name}@${r.version}`).join(", ") || "none"}`,
