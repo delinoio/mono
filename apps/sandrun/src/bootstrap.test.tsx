@@ -7,7 +7,7 @@ import {
   rstest,
   test,
 } from "@rstest/core";
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { createI18n } from "delino-i18n/react";
 import registry from "../i18n/locales.json";
 import source from "../i18n/messages/en.json";
@@ -17,6 +17,7 @@ import { loadInitialLanguage as loadSourceLanguage } from "./i18n.ts";
 import {
   createMockQueryClient,
   createMockTransport,
+  MOCK_IDS,
   MOCK_INVITATION_SECRET,
 } from "./mock/mock-api.ts";
 
@@ -88,6 +89,42 @@ function startConsole(
   return { root, started };
 }
 
+/** The synthetic values that `setupUrl` carries, as the link request sends them. */
+const setupCallback = {
+  githubInstallationId: 51000001n,
+  code: "gh_code",
+  state: "mock-state",
+};
+
+/** Records the requests that reach the mock link RPC, whatever the caller does. */
+function spyOnLinkRequests(transport: ReturnType<typeof createMockTransport>) {
+  const unary = rstest.spyOn(transport, "unary");
+  return () =>
+    unary.mock.calls
+      .filter(([method]) => method.localName === "linkGitHubInstallation")
+      .map(([, , , , input]) => input);
+}
+
+/**
+ * Chooses the organization in the setup picker and submits the link action,
+ * then waits until the console leaves the setup page.
+ */
+async function submitGitHubLink(labels: {
+  organization: string;
+  link: string;
+}) {
+  fireEvent.click(
+    await screen.findByRole("combobox", { name: labels.organization }),
+  );
+  fireEvent.click(await screen.findByRole("option", { name: /Globex/ }));
+  fireEvent.click(screen.getByRole("button", { name: labels.link }));
+  await waitFor(() =>
+    expect(window.location.pathname).toBe(
+      `/orgs/${MOCK_IDS.globex}/integrations`,
+    ),
+  );
+}
+
 const address = () =>
   window.location.pathname + window.location.search + window.location.hash;
 
@@ -149,9 +186,13 @@ describe("bootstrap entry address", () => {
   test("cleans the GitHub setup query while the catalog is pending and keeps the callback", async () => {
     window.localStorage.setItem(STORAGE_KEY, "ko");
     const catalog = heldCatalog();
+    const transport = createMockTransport();
+    const linkRequests = spyOnLinkRequests(transport);
     const { root, started } = startConsole(
       setupUrl,
       catalog.loadInitialLanguage,
+      true,
+      transport,
     );
     await waitForCatalogRequest(catalog.requests);
 
@@ -175,6 +216,16 @@ describe("bootstrap entry address", () => {
     ).toBeTruthy();
     expect(screen.queryByText(korean["githubSetup.missingDetails"])).toBeNull();
     expect(address()).toBe(setupPath);
+    expect(linkRequests()).toEqual([]);
+
+    // The values that reach the link request are the captured ones.
+    await submitGitHubLink({
+      organization: korean["githubSetup.organization"],
+      link: korean["githubSetup.link"],
+    });
+    expect(linkRequests()).toEqual([
+      { organizationId: MOCK_IDS.globex, ...setupCallback },
+    ]);
   });
 
   test.each([
@@ -191,7 +242,14 @@ describe("bootstrap entry address", () => {
       window.localStorage.setItem(STORAGE_KEY, "ko");
       const catalog = heldCatalog();
       rstest.spyOn(console, "error").mockImplementation(() => {});
-      const { root, started } = startConsole(url, catalog.loadInitialLanguage);
+      const transport = createMockTransport();
+      const linkRequests = spyOnLinkRequests(transport);
+      const { root, started } = startConsole(
+        url,
+        catalog.loadInitialLanguage,
+        true,
+        transport,
+      );
       await waitForCatalogRequest(catalog.requests);
       expect(address()).toBe(clean);
 
@@ -215,6 +273,16 @@ describe("bootstrap entry address", () => {
             source["invitation.inputLabel"],
           ).value,
         ).toBe(secret);
+      } else {
+        // The fallback keeps the captured callback for the link request.
+        expect(linkRequests()).toEqual([]);
+        await submitGitHubLink({
+          organization: source["githubSetup.organization"],
+          link: source["githubSetup.link"],
+        });
+        expect(linkRequests()).toEqual([
+          { organizationId: MOCK_IDS.globex, ...setupCallback },
+        ]);
       }
     },
   );
