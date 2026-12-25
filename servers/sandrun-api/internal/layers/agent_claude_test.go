@@ -161,13 +161,7 @@ func TestClaudeSessionLifecycle(t *testing.T) {
 	stays(t, "one request", func() bool { return len(w.requests(t)) == 1 })
 
 	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.CreateError = nil })
-	var runner *sandrunv1.Runner
-	eventually(t, "runner starts", func() bool {
-		r := w.request(t, req.GetRequestId())
-		if r.GetRunnerId() == "" {
-			return false
-		}
-		runner = w.runner(t, r.GetRunnerId())
+	runner := w.eventuallyBoundRunner(t, "runner starts", req.GetRequestId(), func(runner *sandrunv1.Runner) bool {
 		return runner.GetState() == sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK || runner.GetState() == sandrunv1.RunnerState_RUNNER_STATE_BUSY
 	})
 	sandboxID := runner.GetOwnsandSandboxId()
@@ -447,14 +441,21 @@ func TestClaudeWorkOrderExpiryBeforePreparation(t *testing.T) {
 			id := w.requestBySource(t, order).GetRequestId()
 			var runnerID, sandboxID string
 			for attempt := int32(1); attempt <= 3; attempt++ {
-				eventually(t, "the attempt binds a sandbox", func() bool {
-					r := w.request(t, id)
+				eventuallyCtx(t, "the attempt binds a sandbox", func(ctx context.Context) (bool, error) {
+					r, err := w.requestCtx(ctx, id)
+					if err != nil {
+						return false, err
+					}
 					if r.GetState() != sandrunv1.RequestState_REQUEST_STATE_STARTING || r.GetStartAttempts() != attempt {
-						return false
+						return false, nil
 					}
 					runnerID = r.GetRunnerId()
-					sandboxID = w.runner(t, runnerID).GetOwnsandSandboxId()
-					return sandboxID != ""
+					runner, err := w.runnerCtx(ctx, runnerID)
+					if err != nil {
+						return false, err
+					}
+					sandboxID = runner.GetOwnsandSandboxId()
+					return sandboxID != "", nil
 				})
 				if attempt < 3 {
 					w.fake.SetRunning(w.osOrg, sandboxID)

@@ -206,11 +206,18 @@ func TestReservedAgentStartAdmissionOnly(t *testing.T) {
 				return attaches.Load() >= 2
 			})
 			// The claim poll and the vendor check run every 50 ms.
-			stays(t, "a pending start", func() bool {
-				runner, request := w.runner(t, runnerID), w.request(t, requestID)
+			staysCtx(t, "a pending start", func(ctx context.Context) (bool, error) {
+				runner, err := w.runnerCtx(ctx, runnerID)
+				if err != nil {
+					return false, err
+				}
+				request, err := w.requestCtx(ctx, requestID)
+				if err != nil {
+					return false, err
+				}
 				pending, saved := w.execIDs(t, runnerID)
 				return runner.GetState() == sandrunv1.RunnerState_RUNNER_STATE_PREPARING &&
-					request.GetState() == sandrunv1.RequestState_REQUEST_STATE_STARTING && pending == execID && saved == ""
+					request.GetState() == sandrunv1.RequestState_REQUEST_STATE_STARTING && pending == execID && saved == "", nil
 			})
 			close(confirm)
 			w.confirmed(t, requestID, runnerID)
