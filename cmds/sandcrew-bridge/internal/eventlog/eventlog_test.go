@@ -70,15 +70,33 @@ func TestSequenceAndOffsetsAcrossReopen(t *testing.T) {
 	if err := reopened.Append(accepted("after")); err != nil {
 		t.Fatal(err)
 	}
-	closeReopened()
-	data, _ := os.ReadFile(path)
+	if err := closeReopened(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !bytes.Equal(data, stdout.Bytes()) {
 		t.Fatal("stdout and the log differ")
 	}
+	// Every physical event line ends in a newline, so the final byte must be
+	// one. The lines are split without trimming or reconstructing a delimiter,
+	// so a missing final newline fails here and offsets count physical bytes.
+	if !bytes.HasSuffix(data, []byte("\n")) {
+		t.Fatal("the log does not end with a newline")
+	}
+	lines := strings.SplitAfter(string(data), "\n")
+	lines = lines[:len(lines)-1] // the empty tail after the final newline
+	const wantRecords = 121      // 120 before the reopen plus the "after" append
+	if len(lines) != wantRecords {
+		t.Fatalf("log has %d physical records, want %d", len(lines), wantRecords)
+	}
 	offset := 0
-	for i, line := range strings.SplitAfter(strings.TrimSuffix(string(data), "\n"), "\n") {
+	var last *sandcrewv1.BridgeEvent
+	for i, line := range lines {
 		if !strings.HasSuffix(line, "\n") {
-			line += "\n"
+			t.Fatalf("line %d does not end with a newline", i)
 		}
 		offset += len(line)
 		event, err := Decode([]byte(line))
@@ -88,6 +106,13 @@ func TestSequenceAndOffsetsAcrossReopen(t *testing.T) {
 		if event.GetSequence() != uint64(i+1) || event.GetLogEndOffset() != uint64(offset) {
 			t.Fatalf("line %d: sequence %d offset %d, want %d %d", i, event.GetSequence(), event.GetLogEndOffset(), i+1, offset)
 		}
+		last = event
+	}
+	if last.GetSequence() != wantRecords || last.GetInputAccepted().GetInputId() != "after" {
+		t.Fatalf("final event sequence %d input %q, want %d %q", last.GetSequence(), last.GetInputAccepted().GetInputId(), wantRecords, "after")
+	}
+	if reopened.LastSequence() != wantRecords || !reopened.HasInput("after") {
+		t.Fatalf("reopened log sequence %d after the append, want %d", reopened.LastSequence(), wantRecords)
 	}
 }
 
