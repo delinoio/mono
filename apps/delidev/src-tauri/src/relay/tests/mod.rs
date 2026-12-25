@@ -858,6 +858,31 @@ fn a_registration_is_stored_and_removed_with_the_notifications() {
 }
 
 #[test]
+fn a_registration_of_a_deleted_connection_is_removed() {
+    let relay = RelayFixture::new();
+    let service = Fixture::new(vec![
+        supabase_project(),
+        respond(201, &[], &json!({ "data": { "id": "e1" } }).to_string()),
+        ok(json!({})),
+    ]);
+    let device = TestDevice::new(ServiceId::Supabase, &service.url, &relay);
+    device.enable(EventSource::Webhook).unwrap();
+    let (core, id) = (device.test.core.clone(), device.id());
+    service.during(1, move || {
+        core.delete_connection(id).unwrap();
+    });
+
+    let result = run(device
+        .relay
+        .register(id, supabase_target(), "Shop".to_owned()));
+
+    assert!(result.is_err());
+    let last = service.received().pop().unwrap();
+    assert!(last.line.starts_with("DELETE ") && last.line.ends_with("/e1"));
+    assert!(last.authorization.is_some());
+}
+
+#[test]
 fn supabase_without_webhooks_changes_to_check_requests() {
     let relay = RelayFixture::new();
     let service = Fixture::new(vec![

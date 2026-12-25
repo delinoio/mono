@@ -2,6 +2,8 @@
 
 //! The registrations of an endpoint with its service.
 
+use std::time::Instant;
+
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -11,7 +13,7 @@ use crate::{
     core::Target,
     error::{CommandError, ErrorCode},
     http::Endpoint,
-    operation::Operation,
+    operation::{Operation, log_result},
     secret::Secret,
     service::ServiceId,
     services::registration::{self, RegisteredResource, RegistrationKind, RegistrationTarget},
@@ -171,12 +173,16 @@ impl Relay {
                 .core
                 .change(
                     service(Operation::NotificationRegister, connection_id),
-                    |session| registration::create(session, target, name, url),
+                    |session| async {
+                        let created =
+                            registration::create(session.clone(), target, name, url).await?;
+                        Ok((session, created))
+                    },
                 )
                 .await
         };
-        let resource = match created {
-            Ok(resource) => resource,
+        let (session, resource) = match created {
+            Ok(created) => created,
             Err(error) if error.code == ErrorCode::RegistrationUnavailable => {
                 return self.use_checks(connection_id).await;
             }
@@ -199,7 +205,17 @@ impl Relay {
             .await;
         if stored.is_err() {
             // Without the record, the app could never remove the registration.
-            let _ = self.remove_at_service(connection_id, resource, url).await;
+            // The connection can be deleted by now, so use its old session.
+            let started = Instant::now();
+            let service_id = session.service_id;
+            let removed = registration::remove(session, resource, url).await;
+            log_result(
+                Operation::NotificationUnregister,
+                Some(service_id),
+                Some(connection_id),
+                started,
+                &removed,
+            );
         }
         stored
     }
