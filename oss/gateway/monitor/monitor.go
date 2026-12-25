@@ -403,12 +403,15 @@ func (s *State) notify(workspace string, kind Kind, scope string, evaluate func(
 	}
 }
 
+// latchRetention is how long history and the latch of an ended window stay.
+const latchRetention = 30 * 24 * time.Hour
+
 func (w *Workspace) purge(now time.Time) {
 	if now.Before(w.LastPurge.Add(time.Hour)) {
 		return
 	}
 	w.LastPurge = now
-	cutoff := now.Add(-30 * 24 * time.Hour)
+	cutoff := now.Add(-latchRetention)
 	for k, end := range w.Ends {
 		if end.Before(cutoff) {
 			delete(w.Active, k)

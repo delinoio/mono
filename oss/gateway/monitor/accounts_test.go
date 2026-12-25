@@ -49,6 +49,16 @@ func TestAccountRulesWithAndWithoutDestination(t *testing.T) {
 	count(3, 3)
 	s.NotifyDays("w", CredentialState, "a", now.AddDate(0, 0, 7), now)
 	count(4, 3)
+	// The expired key stays registered. The purge does not repeat the alert.
+	for day := range 80 {
+		at := now.AddDate(0, 0, day)
+		s.NotifyDays("w", CredentialState, "a", now.AddDate(0, 0, 7), at)
+		w.purge(at)
+		s.NotifyDays("w", CredentialState, "a", now.AddDate(0, 0, 7), at)
+	}
+	if len(w.Deliveries) != 4 {
+		t.Fatal("repeated the alert for one date", len(w.Deliveries))
+	}
 	if e := w.Deliveries[3].Event; e.Observed != 7 || e.Rule.Kind != CredentialState {
 		t.Fatalf("%+v", e)
 	}

@@ -34,9 +34,11 @@ func (s *State) NotifyRejected(workspace, account string, rejected bool, now tim
 }
 
 // NotifyDays evaluates the days before a key expires or a plan renews. Each date
-// has its own latch, so the next cycle raises a new alert.
+// has its own latch, so the next cycle raises a new alert. Stop one day before
+// the purge removes the latch of a past date. A key can stay registered long
+// after its expiry, and the same date would otherwise raise another alert.
 func (s *State) NotifyDays(workspace string, kind Kind, account string, due, now time.Time) {
-	if due.IsZero() {
+	if due.IsZero() || now.Sub(due) > latchRetention-24*time.Hour {
 		return
 	}
 	days := due.Sub(now).Hours() / 24
