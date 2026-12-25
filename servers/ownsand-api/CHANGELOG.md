@@ -1,5 +1,16 @@
 # @servers/ownsand-api
 
+## 0.5.1
+
+### Patch Changes
+
+- d8d087b: Keep a device `ONLINE` when its agent channel registers while the offline sweep writes. The sweep now holds the device fences from the final channel snapshot to the end of its update and sets a device back to `ONLINE` when a registration waits for it, so the device does not report `OFFLINE`, and its sandboxes do not report `UNREACHABLE`, because of that sweep.
+- b76a717: Check the import assignment again when a snapshot download grant is queued for an agent, so an import whose wait expired while the grant waited for room in a full outbound queue gets a `failed_precondition` grant without URLs instead of the signed URLs.
+- 906367c: Log the status that the client received for a relay request whose body Connect rejected. The `rpc` and `relay_rpc` records of a body that cannot be read or decoded now carry the Connect code, such as `invalid_argument` or `resource_exhausted`, and no longer record `canceled`.
+- fcc7028: Apply a sandbox entry of the epoch that the agent announced last even when that epoch sorts below the stored epoch, so an agent that recovers from lost state after a backward clock step can end its sandboxes and release their reservations.
+- 18ae6fc: Return the invitation and its one-time secret from `CreateInvitation` when the database commits the creation but the commit reply is lost. The handler now confirms the commit outcome of the attempt before it reports an error, so the caller no longer needs to revoke a stranded invitation and create another.
+- 7fca88b: Reject a billing status page whose `next_sequence` differs from its highest returned sequence (or from the request cursor on an empty page), so the status poll never skips statuses.
+
 ## 0.5.0
 
 ### Minor Changes

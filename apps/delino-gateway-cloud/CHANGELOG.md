@@ -1,5 +1,17 @@
 # @apps/delino-gateway-cloud
 
+## 0.2.2
+
+### Patch Changes
+
+- 11de8f5: Name the field that a management action rejects. The error details contain a message, the path of the field and a hint, for example for an unknown field or a route to a provider that does not exist. The CLI, the console and the Gateway Cloud console show them. The error codes do not change.
+- Updated dependencies [11de8f5]
+- Updated dependencies [11de8f5]
+- Updated dependencies [b85f59b]
+- Updated dependencies [5b3445b]
+  - @delino/gateway-protos@0.3.0
+  - @apps/delino-gateway@0.3.1
+
 ## 0.2.1
 
 ### Patch Changes

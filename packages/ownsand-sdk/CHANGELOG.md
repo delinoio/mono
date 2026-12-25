@@ -1,5 +1,12 @@
 # ownsand-sdk
 
+## 0.1.2
+
+### Patch Changes
+
+- 0cbfbda: Delete or report the snapshot of the end-to-end lifecycle fixture when its creation reply is lost.
+- 6b8ea6e: Reject a pending `exec` or `attachExec` `wait()` with the caller's abort reason when the caller cancels while the relay stream cleans up after its terminal event, instead of returning the exit result.
+
 ## 0.1.1
 
 ### Patch Changes
