@@ -12,8 +12,34 @@ export const API_RESOURCE = "https://ownsand.api.delino.io";
  */
 export const REQUIRED_API_SCOPE = "ownsand:use";
 
-/** Account settings live in delino-accounts. */
-export const ACCOUNTS_URL = "https://accounts.delino.io";
+/**
+ * The production origin of delino-accounts. The messages of the control plane
+ * name this origin in every environment.
+ */
+export const PRODUCTION_ACCOUNTS_URL = "https://accounts.delino.io";
+
+/** Whether `hostname` belongs to local development through portless. */
+function isLocalDelinoHost(hostname: string): boolean {
+  return hostname.toLowerCase().endsWith(".delino.localhost");
+}
+
+function currentHostname(): string {
+  return typeof window !== "undefined" ? window.location.hostname : "";
+}
+
+/**
+ * The delino-accounts origin for a console that runs on `hostname`: the local
+ * delino-accounts for a `.delino.localhost` console, whose control plane reads
+ * billing accounts from the local accounts-api, and production everywhere else.
+ */
+export function accountsUrl(hostname: string): string {
+  return isLocalDelinoHost(hostname)
+    ? "https://accounts.delino.localhost"
+    : PRODUCTION_ACCOUNTS_URL;
+}
+
+/** Account settings and billing live in delino-accounts. */
+export const ACCOUNTS_URL = accountsUrl(currentHostname());
 
 /** URLs of sibling Delino consoles for the shared app switcher. */
 export interface SuiteAppUrls {
@@ -28,9 +54,7 @@ export interface SuiteAppUrls {
  * local portless development and `.delino.io` everywhere else.
  */
 export function suiteAppUrls(): SuiteAppUrls {
-  const host =
-    typeof window !== "undefined" ? window.location.hostname.toLowerCase() : "";
-  if (host.endsWith(".delino.localhost")) {
+  if (isLocalDelinoHost(currentHostname())) {
     return {
       accounts: "https://accounts.delino.localhost/",
       ownsand: "https://ownsand.delino.localhost/",
