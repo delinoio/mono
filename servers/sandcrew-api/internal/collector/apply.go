@@ -117,7 +117,9 @@ const (
 	maxPermissions = 1000
 	maxOptions     = 100
 	maxID          = 500
-	maxAgentInfo   = 256 << 10
+	// maxChoice is the limit that a creation request has for the same IDs.
+	maxChoice    = 200
+	maxAgentInfo = 256 << 10
 )
 
 // apply changes the session for one event that is stored in this transaction.
@@ -209,6 +211,7 @@ func (c *Collector) apply(ctx context.Context, t *sessions.Tx, ev *pb.BridgeEven
 	case *pb.BridgeEvent_ModeChanged:
 		if proto.Size(v.ModeChanged) <= maxAgentInfo {
 			agent().CurrentModeId, agent().AvailableModes = v.ModeChanged.CurrentModeId, v.ModeChanged.AvailableModes
+			keepMode(r, agent())
 		}
 		switch m := v.ModeChanged.PermissionMode; m {
 		case pb.PermissionMode_PERMISSION_MODE_AUTO_APPROVE, pb.PermissionMode_PERMISSION_MODE_ASK:
@@ -216,7 +219,9 @@ func (c *Collector) apply(ctx context.Context, t *sessions.Tx, ev *pb.BridgeEven
 		}
 	case *pb.BridgeEvent_ConfigOptions:
 		if proto.Size(v.ConfigOptions) <= maxAgentInfo {
+			previous := agent().ConfigOptions
 			agent().ConfigOptions = v.ConfigOptions.Options
+			keepOptions(r, previous, agent().ConfigOptions)
 		}
 	case *pb.BridgeEvent_SessionState:
 		switch a := v.SessionState.State; a {
@@ -240,6 +245,59 @@ func (c *Collector) apply(ctx context.Context, t *sessions.Tx, ev *pb.BridgeEven
 		return false, t.End(ctx, pb.SessionEndReason_SESSION_END_REASON_AGENT_EXITED)
 	}
 	return false, nil
+}
+
+// agentStarted reports whether the bridge applied its start configuration.
+// Before that, the events also show the defaults of the new agent process,
+// which must not replace the choices that the bridge still has to apply.
+func agentStarted(r *sessions.Runtime) bool {
+	return r.Activity != pb.AgentActivity_AGENT_ACTIVITY_UNSPECIFIED && r.Activity != pb.AgentActivity_AGENT_ACTIVITY_STARTING
+}
+
+// keepMode keeps the effective mode for the next start of the bridge. It
+// replaces an earlier choice of the option that shows the same mode, because
+// the bridge applies the options after the mode.
+func keepMode(r *sessions.Runtime, agent *pb.AgentInfo) {
+	if !agentStarted(r) || !sessions.ValidText(agent.CurrentModeId, maxChoice) {
+		return
+	}
+	next := sessions.Choices{Mode: agent.CurrentModeId}
+	for _, o := range r.Choices().Options {
+		if !slices.ContainsFunc(agent.ConfigOptions, func(a *pb.ConfigOption) bool {
+			return a.ConfigOptionId == o.ID && a.Category == pb.ConfigOptionCategory_CONFIG_OPTION_CATEGORY_MODE
+		}) {
+			next.Options = append(next.Options, o)
+		}
+	}
+	r.Latest = &next
+}
+
+// keepOptions keeps the effective values of the chosen options for the next
+// start of the bridge: those that were chosen before and those that differ
+// from the previous list. An untouched option keeps the agent's default, and
+// an option that the agent offers no more is dropped. The model comes first,
+// because it decides which other options and values the agent offers.
+func keepOptions(r *sessions.Runtime, previous, current []*pb.ConfigOption) {
+	if !agentStarted(r) {
+		return
+	}
+	chosen := r.Choices()
+	next := sessions.Choices{Mode: chosen.Mode}
+	for _, model := range []bool{true, false} {
+		for _, o := range current {
+			if (o.Category == pb.ConfigOptionCategory_CONFIG_OPTION_CATEGORY_MODEL) != model || len(next.Options) >= maxOptions ||
+				o.ConfigOptionId == "" || o.CurrentValueId == "" || !sessions.ValidText(o.ConfigOptionId, maxChoice) || !sessions.ValidText(o.CurrentValueId, maxChoice) {
+				continue
+			}
+			same := slices.ContainsFunc(previous, func(p *pb.ConfigOption) bool {
+				return p.ConfigOptionId == o.ConfigOptionId && p.CurrentValueId == o.CurrentValueId
+			})
+			if !same || slices.ContainsFunc(chosen.Options, func(c sessions.Option) bool { return c.ID == o.ConfigOptionId }) {
+				next.Options = append(next.Options, sessions.Option{ID: o.ConfigOptionId, Value: o.CurrentValueId})
+			}
+		}
+	}
+	r.Latest = &next
 }
 
 // takeInput removes the pending input that the bridge settled. The ID comes

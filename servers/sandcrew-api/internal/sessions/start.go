@@ -233,8 +233,9 @@ func (b *Starter) provision(ctx context.Context, cur *Session, cred *credential,
 			}
 		}
 	}
-	config := &pb.BridgeStartConfig{SessionId: cur.ID, Vendor: cur.Vendor, CredentialKind: cred.kind, PermissionMode: cur.PermissionMode, ModeId: cur.Runtime.StartMode}
-	for _, o := range cur.Runtime.StartOptions {
+	choices := cur.Runtime.Choices()
+	config := &pb.BridgeStartConfig{SessionId: cur.ID, Vendor: cur.Vendor, CredentialKind: cred.kind, PermissionMode: cur.PermissionMode, ModeId: choices.Mode}
+	for _, o := range choices.Options {
 		config.ConfigOptions = append(config.ConfigOptions, &pb.ConfigOptionSelection{ConfigOptionId: o.ID, ValueId: o.Value})
 	}
 	data, err := compact(config)

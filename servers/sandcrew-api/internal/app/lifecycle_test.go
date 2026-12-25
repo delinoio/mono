@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 
@@ -329,6 +330,82 @@ func testBridgeRestartAfterResume(t *testing.T, slow bool) {
 	if got := e.reason(s.SessionId); got != pb.SessionEndReason_SESSION_END_REASON_AGENT_EXITED {
 		t.Fatal(got)
 	}
+}
+
+// A bridge that starts again after a resume gets the choices that were in
+// effect, not the choices of the creation.
+func TestChoicesAfterRestart(t *testing.T) {
+	const modeCategory, modelCategory, otherCategory = pb.ConfigOptionCategory_CONFIG_OPTION_CATEGORY_MODE, pb.ConfigOptionCategory_CONFIG_OPTION_CATEGORY_MODEL, pb.ConfigOptionCategory_CONFIG_OPTION_CATEGORY_THOUGHT_LEVEL
+	options := func(mode, effort, model string) *pb.BridgeEvent {
+		return &pb.BridgeEvent{Event: &pb.BridgeEvent_ConfigOptions{ConfigOptions: &pb.ConfigOptions{Options: []*pb.ConfigOption{
+			{ConfigOptionId: "mode", Category: modeCategory, CurrentValueId: mode},
+			{ConfigOptionId: "effort", Category: otherCategory, CurrentValueId: effort},
+			{ConfigOptionId: "model", Category: modelCategory, CurrentValueId: model},
+			{ConfigOptionId: "speed", CurrentValueId: "normal"}}}}}
+	}
+	mode := func(id string) *pb.BridgeEvent {
+		return &pb.BridgeEvent{Event: &pb.BridgeEvent_ModeChanged{ModeChanged: &pb.ModeChanged{CurrentModeId: id, PermissionMode: pb.PermissionMode_PERMISSION_MODE_AUTO_APPROVE}}}
+	}
+	start := func(g *sandrunfake.Guest) string {
+		config := new(pb.BridgeStartConfig)
+		if err := protojson.Unmarshal(g.File(".sandcrew/start.json"), config); err != nil {
+			t.Fatal(err)
+		}
+		out := config.ModeId
+		for _, o := range config.ConfigOptions {
+			out += " " + o.ConfigOptionId + "=" + o.ValueId
+		}
+		return out
+	}
+	e := newEnv(t).setup()
+	c := e.manual()
+	s := e.create(alice, "hi", func(r *pb.CreateSessionRequest) {
+		r.ModeId, r.ConfigOptions = "plan", []*pb.ConfigOptionSelection{{ConfigOptionId: "effort", ValueId: "high"}}
+	})
+	m := e.next(c)
+	// restart loses the guest processes in a pause.
+	restart := func() {
+		t.Helper()
+		m.g.Forget(m.x)
+		m.g.SetState(devPaused)
+		e.reach(s.SessionId, paused)
+		call(t, e.as(alice).ResumeSession, e.resume(s))
+		m = e.next(c)
+	}
+	check := func(want string) {
+		t.Helper()
+		if got := start(m.g); got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	}
+	// The events of a start show the defaults first.
+	defaults := []*pb.BridgeEvent{hello(1), activity(pb.AgentActivity_AGENT_ACTIVITY_STARTING), options("default", "low", "large"), mode("default")}
+	check("plan effort=high")
+	m.emit(defaults...)
+	m.emit(options("plan", "low", "large"), mode("plan"), options("plan", "high", "large"), activity(idle))
+	m.emit(accepted(m.g.TakeInput(t.Context()).InputId), activity(working), turnEnded(), activity(idle))
+	e.reach(s.SessionId, waiting)
+	restart()
+	check("plan effort=high")
+	m.emit(defaults...)
+	m.emit(options("plan", "high", "large"), mode("plan"), activity(idle))
+	// The user changes the model, which lowers the effort, and then the mode.
+	m.emit(options("plan", "medium", "small"), mode("default"), options("default", "medium", "small"))
+	e.reach(s.SessionId, waiting)
+	restart()
+	check("default model=small mode=default effort=medium")
+	// The next bridge is lost before it applies the choices.
+	last := int(m.emit(defaults...).Sequence)
+	e.eventually("the events", func() bool { return e.sequence(s.SessionId) == last })
+	restart()
+	check("default model=small mode=default effort=medium")
+	// A change that the guest logged but the stream did not deliver counts too.
+	m.emit(defaults...)
+	m.emit(options("default", "medium", "small"), mode("default"), activity(idle))
+	e.reach(s.SessionId, waiting)
+	m.g.Emit(m.x, sandrunfake.LogOnly, mode("acceptEdits"))
+	restart()
+	check("acceptEdits model=small effort=medium")
 }
 
 func TestRetention(t *testing.T) {

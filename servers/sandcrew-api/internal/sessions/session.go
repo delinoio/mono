@@ -60,6 +60,13 @@ type Option struct {
 	Value string `json:"value"`
 }
 
+// Choices are the agent mode and the configuration option values that a new
+// bridge process applies at its start.
+type Choices struct {
+	Mode    string   `json:"mode,omitempty"`
+	Options []Option `json:"options,omitempty"`
+}
+
 // Permission is one permission request that the bridge did not settle yet.
 type Permission struct {
 	Options []string `json:"options,omitempty"`
@@ -70,9 +77,12 @@ type Permission struct {
 // Runtime is the bookkeeping of the state machine. It holds identifiers and
 // flags only, never prompt text or agent output.
 type Runtime struct {
-	// StartMode and StartOptions go to start.json.
+	// StartMode and StartOptions are the choices of the creation.
 	StartMode    string   `json:"start_mode,omitempty"`
 	StartOptions []Option `json:"start_options,omitempty"`
+	// Latest are the effective choices after a change in a started agent. They
+	// replace the choices of the creation when the bridge starts again.
+	Latest *Choices `json:"latest,omitempty"`
 
 	// DevRevision counts the changes of the SandRun view, so that the result of
 	// an older read never replaces a newer one.
@@ -104,6 +114,14 @@ type Runtime struct {
 	// happens only at the start of the retained output after a truncation.
 	StdoutPartial bool `json:"stdout_partial,omitempty"`
 	FirstEvent    bool `json:"first_event,omitempty"`
+}
+
+// Choices returns what start.json gives to the next bridge process.
+func (r *Runtime) Choices() Choices {
+	if r.Latest != nil {
+		return *r.Latest
+	}
+	return Choices{Mode: r.StartMode, Options: r.StartOptions}
 }
 
 // Ended reports whether the session is in its terminal state.
