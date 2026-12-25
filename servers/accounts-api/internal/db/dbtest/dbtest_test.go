@@ -19,15 +19,26 @@ import (
 	"github.com/delinoio/mono/servers/internal/dbtesturl"
 )
 
-// Not parallel: t.Setenv clears the libpq service variables for the whole
-// process, and Go rejects t.Setenv in a parallel test or subtest. pgx reads
-// PGSERVICE and PGSERVICEFILE while it parses even a fixture URL that names
-// no service, so a developer or CI shell that sets them to a missing profile
-// would otherwise fail the parse and hide what this test checks. An empty
-// value counts as unset for pgx. The parse needs no network or database.
-func TestPoolOptionQuerySeparators(t *testing.T) { //nolint:paralleltest // Not parallel: t.Setenv, see the comment above.
+// isolatePGEnv hides the ambient PostgreSQL service profile and TLS root
+// certificate from pgx. pgx reads PGSERVICE, PGSERVICEFILE and PGSSLROOTCERT
+// while it parses even a fixture URL that names no service and sets
+// sslmode=disable, so a developer or CI shell that points them at a missing
+// profile or CA file would otherwise fail the parse and hide what the test
+// checks. An empty value counts as unset for pgx. t.Setenv restores all three
+// variables when the test ends.
+// Not parallel: t.Setenv clears these variables for the whole process, and Go
+// rejects t.Setenv in a parallel test or subtest. The parse needs no network
+// or database.
+func isolatePGEnv(t *testing.T) {
+	t.Helper()
 	t.Setenv("PGSERVICE", "")
 	t.Setenv("PGSERVICEFILE", "")
+	t.Setenv("PGSSLROOTCERT", "")
+}
+
+// Not parallel: isolatePGEnv uses t.Setenv.
+func TestPoolOptionQuerySeparators(t *testing.T) { //nolint:paralleltest // Not parallel: t.Setenv, see isolatePGEnv.
+	isolatePGEnv(t)
 	const options = "pool_max_conns=4&application_name=accounts-dbtest"
 	for _, tc := range []struct {
 		name string
@@ -173,11 +184,10 @@ func probeError(operation string, err error) error {
 	return fmt.Errorf("%s failed", operation)
 }
 
-// Not parallel: t.Setenv, see TestPoolOptionQuerySeparators. The synthetic
-// server needs no database.
-func TestProbeDatabaseStalledServer(t *testing.T) { //nolint:paralleltest // Not parallel: t.Setenv, see the comment above.
-	t.Setenv("PGSERVICE", "")
-	t.Setenv("PGSERVICEFILE", "")
+// Not parallel: isolatePGEnv uses t.Setenv. The synthetic server needs no
+// database.
+func TestProbeDatabaseStalledServer(t *testing.T) { //nolint:paralleltest // Not parallel: t.Setenv, see isolatePGEnv.
+	isolatePGEnv(t)
 	for _, tc := range []struct {
 		name string
 		// ready makes the server complete the startup, so that the query
@@ -294,11 +304,10 @@ func TestFixtureMigrationModes(t *testing.T) {
 	}
 }
 
-// Not parallel: t.Setenv, see TestPoolOptionQuerySeparators. The parse needs no
-// network or database.
-func TestWithMinPoolConns(t *testing.T) { //nolint:paralleltest // Not parallel: t.Setenv, see the comment above.
-	t.Setenv("PGSERVICE", "")
-	t.Setenv("PGSERVICEFILE", "")
+// Not parallel: isolatePGEnv uses t.Setenv. The parse needs no network or
+// database.
+func TestWithMinPoolConns(t *testing.T) { //nolint:paralleltest // Not parallel: t.Setenv, see isolatePGEnv.
+	isolatePGEnv(t)
 	const base = "postgres://u:p@localhost:5432/db?sslmode=disable"
 	// pgx derives the default pool limit from the CPU count (at least four), so
 	// the expectation reads it from the parsed default instead of hard-coding a
