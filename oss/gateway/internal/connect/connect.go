@@ -32,7 +32,11 @@ type Problem struct {
 }
 
 func (p *Problem) Error() string {
-	return strings.TrimSpace(cmp.Or(p.Message, "the gateway refused the request ("+p.Code+")") + " " + p.Hint)
+	message := "the gateway did not confirm the request (" + p.Code + ")"
+	if p.Refused() {
+		message = "the gateway refused the request (" + p.Code + ")"
+	}
+	return strings.TrimSpace(cmp.Or(p.Message, message) + " " + p.Hint)
 }
 
 // Refused reports that the gateway did not run the action. After any other

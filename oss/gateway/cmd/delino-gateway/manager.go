@@ -85,10 +85,16 @@ func (m *manager) Call(ctx context.Context, action string, input, result any) er
 	var refused *rpcFailure
 	if errors.As(err, &refused) {
 		message := refused.message
-		if message == "" {
-			message = "The gateway refused " + action + " (" + refused.code + "): " + refused.reason + "."
+		p := &connect.Problem{Code: refused.code, Message: message, Field: refused.field, Hint: refused.hint, RequestID: refused.requestID}
+		switch {
+		case message != "":
+		case p.Refused():
+			p.Message = "The gateway refused " + action + " (" + refused.code + "): " + refused.reason + "."
+		default:
+			// The gateway can have run the action before the answer failed.
+			p.Message = "The gateway did not confirm " + action + " (" + refused.code + "). A change can be complete, so check the present state before you repeat it."
 		}
-		return &connect.Problem{Code: refused.code, Message: message, Field: refused.field, Hint: refused.hint, RequestID: refused.requestID}
+		return p
 	}
 	if err != nil {
 		return err

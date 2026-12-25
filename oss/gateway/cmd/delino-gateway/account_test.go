@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"regexp"
@@ -246,6 +247,45 @@ func TestAccountOnInstallation(t *testing.T) {
 	}
 	if _, _, err = accountRun(t, "", "status", "mine"); err == nil {
 		t.Fatal("the account still exists")
+	}
+}
+
+// An answer that fails after the change does not show a refusal.
+func TestUnconfirmedAccountChange(t *testing.T) {
+	for _, tc := range []struct {
+		status    int
+		body      string
+		confirmed bool
+	}{
+		{503, `{"code":"unavailable"}`, false},
+		{200, `{"resultJson":`, false},
+		{500, `<html>`, false},
+		{403, `{"code":"permission_denied"}`, true},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var in struct{ Action string }
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			w.Header().Set("Content-Type", "application/json")
+			answer := "[]"
+			switch in.Action {
+			case "credential.revoke":
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.body)
+				return
+			case "account.usage":
+				answer = `{"Accounts":[{"Key":"mine","Providers":["vendor"],"Pools":["plans"],"Status":"active","Details":{}}]}`
+			}
+			_ = json.NewEncoder(w).Encode(map[string]string{"resultJson": answer})
+		}))
+		t.Setenv("DELINO_GATEWAY_URL", srv.URL)
+		t.Setenv("DELINO_GATEWAY_TOKEN", "session")
+		t.Setenv("DELINO_GATEWAY_WORKSPACE", "ws")
+		t.Setenv("HOME", t.TempDir())
+		_, notice, err := accountRun(t, "", "remove", "mine", "--yes")
+		if err == nil || strings.Contains(notice, "The gateway refused credential.revoke") != tc.confirmed || strings.Contains(notice, "did not confirm credential.revoke") == tc.confirmed {
+			t.Errorf("%d %s: %s", tc.status, tc.body, notice)
+		}
+		srv.Close()
 	}
 }
 
