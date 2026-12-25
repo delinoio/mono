@@ -106,6 +106,9 @@ const (
 const (
 	recoveryLockQuery  = "SELECT 1 FROM organizations WHERE organization_id = $1 FOR KEY SHARE"
 	recoveryAuditQuery = "SELECT EXISTS (SELECT 1 FROM audit_events WHERE organization_id = $1 AND audit_event_id = $2)"
+	// invitationAuditQuery is the audit lookup of resolveInvitationCreateCommit.
+	// It shares the statement-level faults with the organization lookup.
+	invitationAuditQuery = "SELECT EXISTS (SELECT 1 FROM audit_events WHERE organization_id = $1 AND audit_event_id = $2 AND action = $3"
 )
 
 // armRecovery turns on the recovery fault: limit statements of its kind fail
@@ -309,7 +312,7 @@ func (f *transactionCommitFault) serve(client net.Conn, upstream *pgconn.Config)
 				if f.recoveryFires(recoveryFaultLockDrop) {
 					return
 				}
-			case strings.HasPrefix(query, recoveryAuditQuery):
+			case strings.HasPrefix(query, recoveryAuditQuery), strings.HasPrefix(query, invitationAuditQuery):
 				f.recoveryAuditReads.Add(1)
 				auditRead = true
 				if f.recoveryFires(recoveryFaultAuditDrop) {

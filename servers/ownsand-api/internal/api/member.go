@@ -190,17 +190,38 @@ func (s *Service) resolveInvitationCreateCommit(ctx context.Context, orgID, invI
 	dbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.createFailTimeout())
 	defer cancel()
 	attrs := []any{slog.String("organization_id", orgID), slog.String("invitation_id", invID), slog.String("audit_event_id", auditID), slog.Any("commit_error", commitErr)}
-	var committed bool
+	// observed is true only after the lock step permitted the lookup and the
+	// scan of the audit read succeeded; committed is then the exact answer. A
+	// failed scan can leave committed assigned, so committed alone proves
+	// nothing. finalErr is the error that ended the read-only lookup
+	// transaction after the observation. It never changes the answer, because
+	// ending that transaction cannot undo or create a committed audit event.
+	var committed, observed bool
+	var finalErr error
 	attempts, err := s.retryTransientDB(dbCtx, "invitation_create_commit_lookup_retry", attrs, func(c context.Context) error {
-		return s.DB.InTx(c, func(tx pgx.Tx) error {
+		committed, observed, finalErr = false, false, nil
+		txErr := s.DB.InTx(c, func(tx pgx.Tx) error {
 			if err := lockInvitationCreate(c, tx, invID); err != nil {
 				return err
 			}
-			return tx.QueryRow(c, `SELECT EXISTS (SELECT 1 FROM audit_events WHERE organization_id = $1 AND audit_event_id = $2 AND action = $3 AND target_kind = $4 AND target_id = $5)`,
-				orgID, auditID, int16(ownsandv1.AuditAction_AUDIT_ACTION_INVITATION_CREATED), int16(ownsandv1.AuditTargetKind_AUDIT_TARGET_KIND_INVITATION), invID).Scan(&committed)
+			if err := tx.QueryRow(c, `SELECT EXISTS (SELECT 1 FROM audit_events WHERE organization_id = $1 AND audit_event_id = $2 AND action = $3 AND target_kind = $4 AND target_id = $5)`,
+				orgID, auditID, int16(ownsandv1.AuditAction_AUDIT_ACTION_INVITATION_CREATED), int16(ownsandv1.AuditTargetKind_AUDIT_TARGET_KIND_INVITATION), invID).Scan(&committed); err != nil {
+				return err
+			}
+			observed = true
+			return nil
 		})
+		if observed {
+			// The observation is complete: stop retrying, which would reset it.
+			finalErr = txErr
+			return nil
+		}
+		return txErr
 	})
 	attrs = append(attrs, slog.Int("attempts", attempts))
+	if finalErr != nil {
+		attrs = append(attrs, slog.Any("lookup_finalization_error", finalErr))
+	}
 	switch {
 	case err != nil:
 		s.Logger.ErrorContext(ctx, "invitation_create_commit_lookup_failed", append(attrs, slog.String("outcome", "unresolved"), slog.Any("error", err))...)

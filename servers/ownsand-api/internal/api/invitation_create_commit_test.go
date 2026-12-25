@@ -45,12 +45,19 @@ func TestCreateInvitationCommitRecovery(t *testing.T) {
 		early bool
 		// stayHeld keeps COMMIT held until the RPC has returned, so the
 		// recovery wait outlasts its budget.
-		stayHeld  bool
-		budget    time.Duration
-		wantStore int
+		stayHeld bool
+		// finalizeFails makes the COMMIT of the recovery's read-only lookup
+		// transaction fail after the audit row was read. The observation is
+		// complete and must not be discarded or repeated.
+		finalizeFails bool
+		budget        time.Duration
+		wantStore     int
 	}{
 		// PostgreSQL commits, but the COMMIT reply never reaches the API.
 		{name: "lost commit reply returns the committed invitation and its secret", wantStore: 1},
+		// The lookup finds the event, then the lookup transaction's own
+		// COMMIT fails: the confirmed outcome is kept and read only once.
+		{name: "lookup finalization failure keeps the committed invitation and its secret", finalizeFails: true, wantStore: 1},
 		// PostgreSQL confirms that COMMIT rolled the transaction back.
 		{name: "acknowledged rollback fails", rollback: true},
 		// The connection drops while COMMIT is still settling. Recovery
@@ -80,6 +87,9 @@ func TestCreateInvitationCommitRecovery(t *testing.T) {
 			ctx := t.Context()
 			admin := env.User(org.Admin)
 			beforeInvitations, beforeAudits := invitationCreateCounts(t, env, org.ID)
+			if tc.finalizeFails {
+				fault.armRecovery(recoveryFaultFinalizeError, -1)
+			}
 			armed.Store(true)
 
 			done := make(chan createInvitationResult, 1)
@@ -167,6 +177,14 @@ func TestCreateInvitationCommitRecovery(t *testing.T) {
 			}
 			if !strings.Contains(logs, `"msg":"invitation_create_commit_recovered"`) {
 				t.Fatalf("recovery was not logged:\n%s", logs)
+			}
+			if tc.finalizeFails {
+				if got := fault.recoveryAuditReads.Load(); got != 1 {
+					t.Fatalf("audit reads = %d, want 1: a completed read was repeated", got)
+				}
+				if !strings.Contains(logs, "lookup_finalization_error") {
+					t.Fatalf("the recovery record keeps no finalization error for diagnosis:\n%s", logs)
+				}
 			}
 			if strings.Contains(logs, secret) {
 				t.Fatal("the logs contain the invitation secret")
