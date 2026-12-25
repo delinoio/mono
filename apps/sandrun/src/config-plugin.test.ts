@@ -136,7 +136,7 @@ describe("console configuration plugin", () => {
           initConsoleConfig(mode, { [name]: "https://@fixture.test" }),
         ).rejects.toThrow(
           new Error(
-            `${name} must use an authority without @, tabs or line breaks`,
+            `${name} must use an authority without @ or control characters`,
           ),
         );
       },
