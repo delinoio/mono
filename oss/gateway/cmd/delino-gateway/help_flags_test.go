@@ -42,6 +42,8 @@ func TestHelpAndVersionFlagsAfterCommand(t *testing.T) {
 		{"rpc", "key.issue"},
 		{"rpc", "key.issue", "--input", "-"},
 		{"rpc", "--input", "missing-file"},
+		{"setup"},
+		{"setup", "codex", "--model", "coding", "--undo"},
 		{"login"},
 		{"login", "user@example.org"},
 		{"bootstrap"},

@@ -1,0 +1,612 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"encoding/json"
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+)
+
+const setupTestKey = "dgv_virtual-key-of-the-setup-test"
+
+// setupHome isolates a test from the home directory and the shell of this
+// machine.
+func setupHome(t *testing.T) string {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("setup supports Linux and macOS")
+	}
+	// The temporary directory of macOS is a link.
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(root, "user's home")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	names := []string{"XDG_CONFIG_HOME", "DELINO_GATEWAY_URL", "DELINO_GATEWAY_KEY", "DELINO_GATEWAY_TOKEN", "DELINO_GATEWAY_WORKSPACE", "DELINO_GATEWAY_CLOUD_TOKEN"}
+	for _, spec := range setupClients {
+		names = append(append(names, spec.override), spec.competing...)
+	}
+	for _, name := range names {
+		t.Setenv(name, "")
+	}
+	return home
+}
+
+func setupPrivate(t *testing.T) string {
+	t.Helper()
+	files, err := newSetupFiles(clientCodex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files.directory
+}
+
+func setupWrite(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o640); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func setupRead(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func setupRun(t *testing.T, input string, args ...string) setupResult {
+	t.Helper()
+	output, err := command(t, input, nil, append([]string{"setup", "--json"}, args...)...)
+	var result setupResult
+	if err != nil || json.Unmarshal([]byte(output), &result) != nil {
+		t.Fatalf("%v: output %q, error %v", args, output, err)
+	}
+	if strings.Contains(output, setupTestKey) {
+		t.Fatal("output contains the key")
+	}
+	return result
+}
+
+type setupFixture struct {
+	client                      setupClient
+	path, before, after, model2 string
+}
+
+// The files keep comments, order and unusual formatting.
+var setupFixtures = []setupFixture{
+	{clientClaudeCode, ".claude/settings.json", `{
+    "permissions": { "allow": ["Bash(ls)"] },
+    "env": {
+        "ANTHROPIC_API_KEY": "old-secret",
+        "KEEP": "1"
+    },
+    "big": 9007199254740993
+}
+`, `{
+    "permissions": { "allow": ["Bash(ls)"] },
+    "env": {
+        "KEEP": "1",
+        "ANTHROPIC_BASE_URL": "http://127.0.0.1:8080",
+        "ANTHROPIC_MODEL": "coding",
+        "ANTHROPIC_DEFAULT_FABLE_MODEL": "coding",
+        "ANTHROPIC_DEFAULT_OPUS_MODEL": "coding",
+        "ANTHROPIC_DEFAULT_SONNET_MODEL": "coding",
+        "ANTHROPIC_DEFAULT_HAIKU_MODEL": "coding"
+    },
+    "big": 9007199254740993,
+    "apiKeyHelper": "cat 'KEYFILE'"
+}
+`, `"ANTHROPIC_MODEL": "other"`},
+	{clientCodex, ".codex/config.toml", `# my config
+model = "gpt" # favourite
+approval_policy = "on-request"
+
+[history] # keep
+persistence = "none"
+
+# about the server
+[mcp_servers.docs]
+command = """
+[model_providers.delino-gateway]
+"""`, `model_provider = "delino-gateway"
+# my config
+model = "coding" # favourite
+approval_policy = "on-request"
+
+[history] # keep
+persistence = "none"
+
+# about the server
+[mcp_servers.docs]
+command = """
+[model_providers.delino-gateway]
+"""
+
+[model_providers.delino-gateway]
+name = "Delino Gateway"
+base_url = "http://127.0.0.1:8080/v1"
+wire_api = "responses"
+
+[model_providers.delino-gateway.auth]
+command = "cat"
+args = ["KEYFILE"]
+`, `model = "other" # favourite`},
+	{clientOpenCode, ".config/opencode/opencode.jsonc", `{
+  // theme
+  "username": "alice", // me
+  "providers": {
+    /* mine */
+    "acme": { "name": "Acme", }, // keep, this
+  },
+}
+`, `{
+  // theme
+  "username": "alice", // me
+  "providers": {
+    /* mine */
+    "acme": { "name": "Acme", }, // keep, this
+    "delino-gateway": {
+      "models": {
+        "coding": {
+          "name": "coding"
+        }
+      },
+      "name": "Delino Gateway",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "apiKey": "{file:KEYFILE}",
+        "baseURL": "http://127.0.0.1:8080/v1"
+      }
+    },
+  },
+  "model": "delino-gateway/coding",
+}
+`, `"model": "delino-gateway/other",`},
+}
+
+func TestSetupMergesAndRestores(t *testing.T) {
+	for _, tt := range setupFixtures {
+		t.Run(string(tt.client), func(t *testing.T) {
+			home := setupHome(t)
+			path := filepath.Join(home, tt.path)
+			setupWrite(t, path, tt.before)
+			client := string(tt.client)
+			private := setupPrivate(t)
+			keyFile := filepath.Join(private, client+".key")
+
+			// A dry run reads nothing from stdin and writes nothing.
+			o, err := parse([]string{"setup", client, "--model", "coding", "--dry-run"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out strings.Builder
+			if err := run(t.Context(), o, unreadInput{t}, &out, nil); err != nil || !strings.Contains(out.String(), "********") {
+				t.Fatalf("output %q, error %v", out.String(), err)
+			}
+			if strings.Contains(out.String(), "old-secret") {
+				t.Error("dry run shows a previous secret")
+			}
+			if _, err := os.Lstat(private); !os.IsNotExist(err) || setupRead(t, path) != tt.before {
+				t.Fatal("dry run wrote a file")
+			}
+
+			result := setupRun(t, setupTestKey+"\n", client, "--model", "coding")
+			encodedKeyFile := strings.Trim(jsonText(shellWord(keyFile)), `"'`)
+			if tt.client != clientClaudeCode {
+				encodedKeyFile = strings.Trim(jsonText(keyFile), `"`)
+			}
+			after := strings.ReplaceAll(tt.after, "KEYFILE", encodedKeyFile)
+			if got := setupRead(t, path); got != after {
+				t.Fatalf("unexpected configuration:\n%s", got)
+			}
+			if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o640 {
+				t.Error("changed the mode of the configuration")
+			}
+			if result.KeyFile != keyFile || setupRead(t, keyFile) != setupTestKey+"\n" || setupRead(t, result.Backup) != tt.before || setupRead(t, filepath.Join(private, ".gitignore")) != "*\n" {
+				t.Error("unexpected private files")
+			}
+			if err := filepath.WalkDir(private, func(path string, entry fs.DirEntry, err error) error {
+				if info, e := entry.Info(); e != nil || info.Mode().Perm()&0o077 != 0 {
+					t.Errorf("%s is readable by other people", path)
+				}
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			// The same command changes nothing and keeps the key.
+			if result := setupRun(t, "", client, "--model", "coding"); len(result.Changes) != 0 || setupRead(t, path) != after {
+				t.Errorf("repeated setup changed %v", result.Changes)
+			}
+			setupRun(t, "", client, "--model", "other", "--context", "100000")
+			if got := setupRead(t, path); !strings.Contains(got, tt.model2) {
+				t.Errorf("model not changed:\n%s", got)
+			}
+			if result := setupRun(t, "", client, "--model", "coding"); len(result.Changes) == 0 || setupRead(t, path) != after {
+				t.Errorf("did not remove the context limit:\n%s", setupRead(t, path))
+			}
+
+			if result := setupRun(t, "", client, "--undo", "--dry-run"); result.Undone || len(result.Changes) == 0 || setupRead(t, path) != after {
+				t.Error("dry undo changed the configuration")
+			}
+			if result := setupRun(t, "", client, "--undo"); !result.Undone || setupRead(t, path) != tt.before {
+				t.Errorf("undo did not restore the file:\n%s", setupRead(t, path))
+			}
+			if entries, err := os.ReadDir(private); err != nil || len(entries) != 1 {
+				t.Errorf("undo left private files: %v, %v", entries, err)
+			}
+			if _, err := command(t, "", nil, "setup", client, "--undo"); err == nil {
+				t.Error("repeated undo succeeded")
+			}
+		})
+	}
+}
+
+func TestSetupUndoKeepsLaterChanges(t *testing.T) {
+	for _, tt := range setupFixtures {
+		t.Run(string(tt.client), func(t *testing.T) {
+			home := setupHome(t)
+			path := filepath.Join(home, tt.path)
+			client := string(tt.client)
+			format := setupClients[tt.client].format
+			for _, before := range []string{"", tt.before} {
+				if before != "" {
+					setupWrite(t, path, before)
+				}
+				setupRun(t, setupTestKey, client, "--model", "coding")
+				if before == "" {
+					if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+						t.Fatal("unexpected mode of a new file")
+					}
+				}
+				// Somebody adds a setting and changes the model.
+				data := setupRead(t, path)
+				added, err := format.set([]byte(data), []string{"added"}, `"later"`)
+				if err != nil {
+					t.Fatal(err)
+				}
+				modelPath := []string{"model"}
+				if tt.client == clientClaudeCode {
+					modelPath = []string{"env", "ANTHROPIC_MODEL"}
+				}
+				if added, err = format.set(added, modelPath, `"mine"`); err != nil {
+					t.Fatal(err)
+				}
+				setupWrite(t, path, string(added))
+				result := setupRun(t, "", client, "--undo")
+				if !slices.ContainsFunc(result.Changes, func(c setupChange) bool {
+					return c.Setting == strings.Join(modelPath, ".") && c.Action == setupKeep
+				}) {
+					t.Errorf("changed model not reported: %v", result.Changes)
+				}
+				want, err := format.decode([]byte(before))
+				if err != nil {
+					t.Fatal(err)
+				}
+				assign(want, []string{"added"}, "later", false)
+				assign(want, modelPath, "mine", false)
+				got, err := format.decode([]byte(setupRead(t, path)))
+				if err != nil || !reflect.DeepEqual(got, want) {
+					t.Errorf("unexpected settings after undo:\n%s", setupRead(t, path))
+				}
+				if err := os.Remove(path); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// Without later changes, undo removes a file that setup created.
+			setupRun(t, setupTestKey, client, "--model", "coding")
+			setupRun(t, "", client, "--undo")
+			if _, err := os.Lstat(path); !os.IsNotExist(err) {
+				t.Error("undo kept the new file")
+			}
+		})
+	}
+}
+
+func TestSetupIssuesKey(t *testing.T) {
+	home := setupHome(t)
+	var actions []string
+	workspaces := `[{"ID":"ws-1"}]`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var msg map[string]string
+		if r.URL.Path != executePath || r.Header.Get("Authorization") != "Bearer management" || json.NewDecoder(r.Body).Decode(&msg) != nil {
+			t.Error("unexpected management request")
+		}
+		actions = append(actions, msg["action"]+" "+msg["workspace"])
+		result := `{"Workspaces":` + workspaces + `}`
+		if msg["action"] == "key.issue" {
+			host, _ := os.Hostname()
+			var input map[string]string
+			if json.Unmarshal([]byte(msg["inputJson"]), &input) != nil || !reflect.DeepEqual(input, map[string]string{"Name": "codex on " + host}) {
+				t.Errorf("unexpected input %s", msg["inputJson"])
+			}
+			result = `{"KeyID":"key-1","Token":"` + setupTestKey + `"}`
+		}
+		_ = json.NewEncoder(w).Encode(map[string]string{"resultJson": result})
+	}))
+	defer server.Close()
+	args := []string{"codex", "--model", "coding", "--issue-key", "--url", server.URL + "/"}
+	if _, err := command(t, "", nil, append([]string{"setup"}, args...)...); err == nil || !strings.Contains(err.Error(), "DELINO_GATEWAY_TOKEN") {
+		t.Fatalf("missing token: %v", err)
+	}
+	t.Setenv("DELINO_GATEWAY_TOKEN", "management")
+	if result := setupRun(t, "", append(args, "--dry-run")...); result.KeyID != "" || len(actions) != 0 {
+		t.Fatal("dry run called the gateway")
+	}
+	workspaces = `[{"ID":"ws-1"},{"ID":"ws-2"}]`
+	if _, err := command(t, "", nil, append([]string{"setup"}, args...)...); err == nil || !strings.Contains(err.Error(), "--workspace") {
+		t.Fatalf("ambiguous workspace: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(home, ".codex")); !os.IsNotExist(err) {
+		t.Fatal("failed setup wrote a configuration")
+	}
+	workspaces, actions = `[{"ID":"ws-1"}]`, nil
+	result := setupRun(t, "", args...)
+	if result.KeyID != "key-1" || result.URL != server.URL || setupRead(t, result.KeyFile) != setupTestKey+"\n" {
+		t.Errorf("unexpected result: %+v", result)
+	}
+	// A repeated command does not collect unused keys.
+	if result := setupRun(t, "", args...); result.KeyID != "key-1" {
+		t.Errorf("unexpected key %s", result.KeyID)
+	}
+	if !slices.Equal(actions, []string{"identity.list ", "key.issue ws-1"}) {
+		t.Errorf("unexpected calls: %v", actions)
+	}
+	// A stored key never goes to another gateway.
+	if _, err := command(t, "", nil, "setup", "codex", "--model", "coding", "--url", "https://other.example.org"); err == nil || !strings.Contains(err.Error(), "supply a virtual key") {
+		t.Errorf("reused the key: %v", err)
+	}
+	if result := setupRun(t, "", "codex", "--undo"); result.KeyID != "key-1" || !strings.Contains(strings.Join(result.Notes, " "), "key.revoke") {
+		t.Errorf("undo does not report the key: %+v", result)
+	}
+
+	actions = nil
+	t.Setenv("DELINO_GATEWAY_WORKSPACE", "ws-env")
+	setupRun(t, "", args...)
+	t.Setenv("DELINO_GATEWAY_TOKEN", "self-hosted")
+	t.Setenv("DELINO_GATEWAY_CLOUD_TOKEN", "management")
+	setupRun(t, "", "codex", "--undo")
+	setupRun(t, "", append(args, "--cloud", "--workspace", "ws-cloud")...)
+	if !slices.Equal(actions, []string{"key.issue ws-env", "key.issue ws-cloud"}) {
+		t.Errorf("unexpected calls: %v", actions)
+	}
+}
+
+func TestSetupAddressAndKeySources(t *testing.T) {
+	home := setupHome(t)
+	t.Setenv("DELINO_GATEWAY_URL", "https://gateway.example.org/base/")
+	t.Setenv("DELINO_GATEWAY_KEY", setupTestKey)
+	result := setupRun(t, "", "claude-code", "--model", "coding")
+	if result.URL != "https://gateway.example.org/base" || setupRead(t, result.KeyFile) != setupTestKey+"\n" {
+		t.Errorf("unexpected result: %+v", result)
+	}
+	if result := setupRun(t, "", "claude-code", "--model", "coding", "--cloud", "--dry-run"); result.URL != cloudResource {
+		t.Errorf("unexpected Cloud URL %s", result.URL)
+	}
+	t.Setenv("ANTHROPIC_API_KEY", "shell-secret")
+	result = setupRun(t, "", "claude-code", "--model", "coding")
+	if notes := strings.Join(result.Notes, " "); !strings.Contains(notes, "ANTHROPIC_API_KEY is set") || strings.Contains(notes, "shell-secret") {
+		t.Errorf("unexpected notes: %s", notes)
+	}
+	setupRun(t, "", "claude-code", "--undo")
+
+	for _, tt := range []struct {
+		key, message string
+		args         []string
+	}{
+		{"", "supply a virtual key", nil},
+		{"dgs_management-token", "not a gateway virtual key", nil},
+		{"dgv_one\ndgv_two", "not a gateway virtual key", nil},
+		{setupTestKey, "HTTPS", []string{"--url", "http://gateway.example.org"}},
+	} {
+		t.Setenv("DELINO_GATEWAY_KEY", "")
+		_, err := command(t, tt.key, nil, append([]string{"setup", "claude-code", "--model", "coding"}, tt.args...)...)
+		if err == nil || !strings.Contains(err.Error(), tt.message) || tt.key != "" && strings.Contains(err.Error(), tt.key) {
+			t.Errorf("%q: error %v", tt.message, err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(home, ".claude", "settings.json")); !os.IsNotExist(err) {
+		t.Error("failed setup wrote a configuration")
+	}
+}
+
+func TestSetupRefusesUnsafeConfiguration(t *testing.T) {
+	for _, tt := range []struct {
+		name, client, path, content, message string
+	}{
+		{"invalid JSON", "claude-code", ".claude/settings.json", `{"env": `, "not a valid JSON object"},
+		{"comment in strict JSON", "claude-code", ".claude/settings.json", "{\n// no\n}", "not a valid JSON object"},
+		{"repeated key", "claude-code", ".claude/settings.json", `{"env":{},"env":{}}`, "not a valid JSON object"},
+		{"wrong type", "claude-code", ".claude/settings.json", `{"env":"x"}`, "object is expected"},
+		{"invalid TOML", "codex", ".codex/config.toml", `model = `, "not valid TOML"},
+		{"wrong TOML type", "codex", ".codex/config.toml", `model = 1`, "not a string"},
+		{"foreign provider table", "codex", ".codex/config.toml", "[model_providers.delino-gateway]\nname = \"mine\"\n", "already defines"},
+		{"inline provider", "codex", ".codex/config.toml", `model_providers = { delino-gateway = { name = "mine" } }`, "cannot edit"},
+		{"inline providers", "codex", ".codex/config.toml", `model_providers = { other = { name = "mine" } }`, "Nothing was written"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			home := setupHome(t)
+			path := filepath.Join(home, tt.path)
+			setupWrite(t, path, tt.content)
+			_, err := command(t, setupTestKey, nil, "setup", tt.client, "--model", "coding")
+			if err == nil || !strings.Contains(err.Error(), tt.message) {
+				t.Errorf("error %v", err)
+			}
+			if setupRead(t, path) != tt.content {
+				t.Error("changed the file")
+			}
+			if _, err := os.Lstat(setupPrivate(t)); !os.IsNotExist(err) {
+				t.Error("wrote private files")
+			}
+		})
+	}
+	for client, variable := range map[string]string{"claude-code": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME", "opencode": "XDG_CONFIG_HOME"} {
+		home := setupHome(t)
+		project := filepath.Join(home, "project")
+		if err := os.MkdirAll(filepath.Join(project, ".git"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv(variable, filepath.Join(project, ".config"))
+		if _, err := command(t, setupTestKey, nil, "setup", client, "--model", "coding"); err == nil || !strings.Contains(err.Error(), "Git repository") {
+			t.Errorf("%s: error %v", client, err)
+		}
+		// A user-level directory of its own is allowed, also as a repository.
+		own := filepath.Join(home, "own")
+		if err := os.MkdirAll(filepath.Join(own, ".git"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv(variable, own)
+		if result := setupRun(t, setupTestKey, client, "--model", "coding"); !strings.HasPrefix(result.Config, own) {
+			t.Errorf("%s: unexpected configuration %s", client, result.Config)
+		}
+	}
+}
+
+func TestSetupSelectsFile(t *testing.T) {
+	home := setupHome(t)
+	// A link to a dotfiles checkout stays a link.
+	target := filepath.Join(home, "dotfiles", "claude.json")
+	setupWrite(t, target, "{}\n")
+	link := filepath.Join(home, ".claude", "settings.json")
+	if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	setupRun(t, setupTestKey, "claude-code", "--model", "coding")
+	if got, err := os.Readlink(link); err != nil || got != target || strings.Contains(setupRead(t, target), setupTestKey) || !strings.Contains(setupRead(t, target), "apiKeyHelper") {
+		t.Error("did not edit the target of the link")
+	}
+
+	directory := filepath.Join(home, ".config", "opencode")
+	setupWrite(t, filepath.Join(directory, "opencode.json"), "{}\n")
+	if result := setupRun(t, "", "opencode", "--model", "coding", "--dry-run"); filepath.Base(result.Config) != "opencode.json" {
+		t.Errorf("unexpected file %s", result.Config)
+	}
+	setupRun(t, setupTestKey, "opencode", "--model", "coding")
+	// OpenCode prefers opencode.jsonc. Do not leave two configured files.
+	setupWrite(t, filepath.Join(directory, "opencode.jsonc"), "{}\n")
+	if _, err := command(t, "", nil, "setup", "opencode", "--model", "coding"); err == nil || !strings.Contains(err.Error(), "--undo first") {
+		t.Errorf("error %v", err)
+	}
+	setupRun(t, "", "opencode", "--undo")
+	if setupRead(t, filepath.Join(directory, "opencode.json")) != "{}\n" {
+		t.Error("undo changed the wrong file")
+	}
+}
+
+func TestSetupArguments(t *testing.T) {
+	for _, args := range [][]string{
+		{}, {"cursor", "--model", "coding"}, {"codex"}, {"codex", "opencode", "--model", "a"}, {"codex", "--model"}, {"codex", "--model", "--undo"},
+		{"codex", "--model", "a b"}, {"codex", "--model", "a\nb"}, {"codex", "--model", "a", "--context", "0"}, {"codex", "--model", "a", "--context", "x"},
+		{"codex", "--model", "a", "--undo"}, {"codex", "--undo", "--cloud"}, {"codex", "--model", "a", "--project"}, {"codex", "--model", "a", "--input", "-"},
+	} {
+		if output, err := command(t, setupTestKey, nil, append([]string{"setup"}, args...)...); err == nil || output != "" {
+			t.Errorf("%v: output %q, error %v", args, output, err)
+		}
+	}
+	// Options of setup stay unknown to other commands.
+	if _, err := parse([]string{"rpc", "key.list", "--undo"}); err == nil {
+		t.Error("accepted --undo with rpc")
+	}
+}
+
+func TestJSONConfigEdits(t *testing.T) {
+	c := jsonConfig{comments: true}
+	for _, tt := range []struct {
+		name, before, after string
+		path                []string
+	}{
+		{"empty file", "", "{\n  \"a\": {\n    \"b\": 1\n  }\n}\n", []string{"a", "b"}},
+		{"empty object", "{}", "{\n  \"a\": {\n    \"b\": 1\n  }\n}", []string{"a", "b"}},
+		{"object with a comment", "{\n  // note\n}\n", "{\n  \"b\": 1\n  // note\n}\n", []string{"b"}},
+		{"one line", `{"x":[1,{"y":"}"}]}`, `{"x":[1,{"y":"}"}], "b": 1}`, []string{"b"}},
+		{"one line with a comma", `{"x":1,}`, `{"x":1, "b": 1,}`, []string{"b"}},
+		{"tabs", "{\n\t\"x\": 1\n}", "{\n\t\"x\": 1,\n\t\"b\": 1\n}", []string{"b"}},
+		{"comment after the last value", "{\n  \"x\": 1 // one, two\n  // end\n}", "{\n  \"x\": 1, // one, two\n  \"b\": 1\n  // end\n}", []string{"b"}},
+		{"nested empty object", "{\n  \"a\": {}\n}", "{\n  \"a\": {\n    \"b\": 1\n  }\n}", []string{"a", "b"}},
+		{"Windows line ends", "{\r\n  \"x\": 1\r\n}", "{\r\n  \"x\": 1,\n  \"b\": 1\r\n}", []string{"b"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := c.set([]byte(tt.before), tt.path, "1")
+			if err != nil || string(got) != tt.after {
+				t.Fatalf("got %q, error %v", got, err)
+			}
+			removed, err := c.remove(got, tt.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, _ := c.decode([]byte(tt.before))
+			if len(tt.path) > 1 {
+				assign(want, tt.path[:1], map[string]any{}, false)
+			}
+			if tree, err := c.decode(removed); err != nil || !reflect.DeepEqual(tree, want) {
+				t.Errorf("after removal: %q, %v", removed, err)
+			}
+		})
+	}
+	for _, text := range []string{"[]", "1", "{", `{"a"}`, `{"a":}`, `{"a":1 "b":2}`, `{,}`, `{"a":1,,}`, `{"a":01}`, `{"a":"\x"}`, `{"a":1}}`, `{"a":/* 1}`, `{"a":tru}`, "{\"a\":\"\n\"}", `{"a":"`, strings.Repeat(`{"a":`, 300)} {
+		if _, err := c.decode([]byte(text)); err == nil {
+			t.Errorf("accepted %q", text)
+		}
+	}
+}
+
+func FuzzJSONConfig(f *testing.F) {
+	for _, tt := range setupFixtures {
+		f.Add(tt.before)
+	}
+	f.Add(`{"a":[true,null,{"b":"\u00e9\\"}],"c":{}}`)
+	f.Fuzz(func(t *testing.T, text string) {
+		strict := jsonConfig{}
+		tree, err := strict.decode([]byte(text))
+		var want map[string]any
+		decoder := json.NewDecoder(strings.NewReader(text))
+		decoder.UseNumber()
+		if err != nil {
+			return
+		}
+		if text = strings.TrimSpace(text); text != "" && (decoder.Decode(&want) != nil || !reflect.DeepEqual(tree, want)) {
+			t.Fatalf("decoded %v, want %v", tree, want)
+		}
+		for _, format := range []configFormat{strict, jsonConfig{comments: true}} {
+			edit, err := newEditor(format, []byte(text))
+			if err != nil {
+				t.Fatal(err)
+			}
+			value := `{"v":[1]}`
+			if raw, exists, err := format.get(edit.data, []string{"env", "new"}); err != nil || exists && raw == "" {
+				return
+			}
+			if err := edit.apply([]string{"env", "new"}, &value); err != nil {
+				t.Fatal(err)
+			}
+			if err := edit.finish(); err != nil {
+				t.Fatalf("set in %q: %q", text, edit.data)
+			}
+			if err := edit.apply([]string{"env", "new"}, nil); err != nil || edit.finish() != nil {
+				t.Fatalf("remove from %q: %q", text, edit.data)
+			}
+		}
+	})
+}

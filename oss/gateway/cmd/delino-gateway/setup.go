@@ -1,0 +1,758 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"reflect"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
+
+type setupAction string
+
+const (
+	setupSet    setupAction = "set"
+	setupRemove setupAction = "remove"
+	// setupRestore brings back the value from before setup.
+	setupRestore setupAction = "restore"
+	// setupKeep marks a setting that somebody changed after setup.
+	setupKeep setupAction = "keep"
+)
+
+// setupChange never carries the previous value, which can be a credential.
+type setupChange struct {
+	Setting string
+	Action  setupAction
+	Value   string `json:",omitempty"`
+}
+
+type setupResult struct {
+	Client          setupClient
+	Config          string
+	URL, Model      string        `json:",omitempty"`
+	KeyFile, Backup string        `json:",omitempty"`
+	KeyID           string        `json:",omitempty"`
+	DryRun, Undone  bool          `json:",omitempty"`
+	Changes         []setupChange `json:",omitempty"`
+	Notes           []string      `json:",omitempty"`
+}
+
+// setupState records how to undo the changes of one client.
+type setupState struct {
+	Config, URL, KeyID string
+	// Created is set when the configuration file did not exist.
+	Created bool
+	// Exact is set while Backup differs from the file only by our changes.
+	Exact bool
+	// Written is the SHA-256 digest of the file that setup wrote last.
+	Written string
+	Edits   []setupRecord
+	// Objects lists the parents that setup created.
+	Objects [][]string
+}
+
+type setupRecord struct {
+	Path            []string
+	Previous, Value *string
+}
+
+type setupOptions struct {
+	client                          setupClient
+	model                           string
+	context                         int
+	cloud, issueKey, dryRun, revert bool
+}
+
+func setupOption(arg string) bool {
+	return slices.Contains([]string{"--model", "--context", "--cloud", "--issue-key", "--dry-run", "--undo"}, arg)
+}
+
+func parseSetup(args []string) (setupOptions, error) {
+	var o setupOptions
+	usage := errors.New("use setup claude-code|codex|opencode --model ALIAS [--context TOKENS] [--cloud] [--issue-key] [--dry-run], or setup CLIENT --undo")
+	for len(args) > 0 {
+		arg := args[0]
+		args = args[1:]
+		switch arg {
+		case "--cloud":
+			o.cloud = true
+		case "--issue-key":
+			o.issueKey = true
+		case "--dry-run":
+			o.dryRun = true
+		case "--undo":
+			o.revert = true
+		case "--model", "--context":
+			if len(args) == 0 || args[0] == "" || setupOption(args[0]) {
+				return o, errors.New("missing option value")
+			}
+			value := args[0]
+			args = args[1:]
+			if arg == "--model" {
+				if !utf8.ValidString(value) || strings.ContainsFunc(value, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) }) {
+					return o, errors.New("--model must be a gateway alias without spaces")
+				}
+				o.model = value
+				continue
+			}
+			tokens, err := strconv.Atoi(value)
+			if err != nil || tokens < 1 {
+				return o, errors.New("--context must be a positive number of tokens")
+			}
+			o.context = tokens
+		default:
+			if o.client != "" {
+				return o, usage
+			}
+			o.client = setupClient(arg)
+		}
+	}
+	if _, ok := setupClients[o.client]; !ok {
+		return o, usage
+	}
+	if o.revert == (o.model != "") || o.revert && (o.context > 0 || o.cloud || o.issueKey) {
+		return o, usage
+	}
+	return o, nil
+}
+
+// managementLogin is the only place that finds a management credential.
+func managementLogin(cloud bool) (token, workspace string) {
+	if cloud {
+		return os.Getenv("DELINO_GATEWAY_CLOUD_TOKEN"), ""
+	}
+	return os.Getenv("DELINO_GATEWAY_TOKEN"), os.Getenv("DELINO_GATEWAY_WORKSPACE")
+}
+
+// setupURL returns the base URL without a trailing slash.
+func setupURL(explicit string, cloud bool) (string, error) {
+	base := explicit
+	if base == "" && cloud {
+		base = cloudResource
+	}
+	if base == "" {
+		base = os.Getenv("DELINO_GATEWAY_URL")
+	}
+	if base == "" {
+		base = "http://127.0.0.1:8080"
+	}
+	address, err := endpoint(base)
+	return strings.TrimSuffix(address, executePath), err
+}
+
+// setupFiles are private to this command. The directory ignores itself in Git
+// because people keep configuration directories in repositories.
+type setupFiles struct{ directory, key, state, backup string }
+
+func newSetupFiles(client setupClient) (setupFiles, error) {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return setupFiles{}, errors.New("could not find the user configuration directory")
+	}
+	dir = filepath.Join(dir, "delino-gateway", "setup")
+	name := filepath.Join(dir, string(client))
+	return setupFiles{dir, name + ".key", name + ".json", name + ".backup"}, nil
+}
+
+func (f setupFiles) load() (*setupState, error) {
+	data, err := os.ReadFile(f.state)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	var state setupState
+	if err != nil || json.Unmarshal(data, &state) != nil || state.Config == "" {
+		return nil, errors.New("could not read the setup record " + f.state)
+	}
+	return &state, nil
+}
+
+func (f setupFiles) store(name string, data []byte) error {
+	if err := os.MkdirAll(f.directory, 0o700); err != nil {
+		return err
+	}
+	if err := replaceFile(filepath.Join(f.directory, ".gitignore"), []byte("*\n"), 0o600); err != nil {
+		return err
+	}
+	return replaceFile(name, data, 0o600)
+}
+
+// replaceFile writes a complete file or changes nothing.
+func replaceFile(path string, data []byte, mode fs.FileMode) error {
+	temp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(temp.Name())
+	_, err = temp.Write(data)
+	if err == nil {
+		err = temp.Chmod(mode)
+	}
+	if err == nil {
+		err = temp.Sync()
+	}
+	if e := temp.Close(); err == nil {
+		err = e
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(temp.Name(), path)
+}
+
+func digest(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+func lookup(tree map[string]any, path []string) (any, bool) {
+	var value any = tree
+	for _, key := range path {
+		object, ok := value.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		if value, ok = object[key]; !ok {
+			return nil, false
+		}
+	}
+	return value, true
+}
+
+// assign changes tree in place. A nil value removes the setting.
+func assign(tree map[string]any, path []string, value any, remove bool) {
+	for _, key := range path[:len(path)-1] {
+		child, ok := tree[key].(map[string]any)
+		if !ok {
+			if remove {
+				return
+			}
+			child = map[string]any{}
+			tree[key] = child
+		}
+		tree = child
+	}
+	if remove {
+		delete(tree, path[len(path)-1])
+		return
+	}
+	tree[path[len(path)-1]] = value
+}
+
+// editor applies edits to the text and to its decoded form. finish compares
+// both, so that a wrong text edit never reaches the disk.
+type editor struct {
+	format configFormat
+	data   []byte
+	want   map[string]any
+}
+
+func newEditor(format configFormat, data []byte) (*editor, error) {
+	want, err := format.decode(data)
+	return &editor{format, data, want}, err
+}
+
+func (e *editor) equal(path []string, raw string, other *string) bool {
+	if other == nil {
+		return false
+	}
+	a, err := e.format.decodeRaw(path, raw)
+	b, err2 := e.format.decodeRaw(path, *other)
+	return err == nil && err2 == nil && reflect.DeepEqual(a, b)
+}
+
+func (e *editor) apply(path []string, raw *string) error {
+	var err error
+	if raw == nil {
+		assign(e.want, path, nil, true)
+		e.data, err = e.format.remove(e.data, path)
+		return err
+	}
+	value, err := e.format.decodeRaw(path, *raw)
+	if err != nil {
+		return err
+	}
+	assign(e.want, path, value, false)
+	e.data, err = e.format.set(e.data, path, *raw)
+	return err
+}
+
+func (e *editor) finish() error {
+	got, err := e.format.decode(e.data)
+	if err != nil || !reflect.DeepEqual(got, e.want) {
+		return errors.New("could not edit the file without changing other settings. Nothing was written")
+	}
+	return nil
+}
+
+// revert restores one setting. It reports false when the current value is not
+// the value that setup wrote.
+func (e *editor) revert(record setupRecord) (bool, error) {
+	raw, exists, err := e.format.get(e.data, record.Path)
+	if err != nil {
+		return false, err
+	}
+	if exists != (record.Value != nil) || exists && !e.equal(record.Path, raw, record.Value) {
+		return false, nil
+	}
+	return true, e.apply(record.Path, record.Previous)
+}
+
+func (o options) setup(ctx context.Context, in io.Reader, out io.Writer) error {
+	args, err := parseSetup(o.args[1:])
+	if err != nil {
+		return err
+	}
+	if runtime.GOOS == "windows" {
+		// The clients read the key with cat, and the private files rely on
+		// permission bits.
+		return errors.New("setup supports Linux and macOS")
+	}
+	spec := setupClients[args.client]
+	files, err := newSetupFiles(args.client)
+	if err != nil {
+		return err
+	}
+	var result setupResult
+	if args.revert {
+		result, err = undoSetup(spec, files, args.dryRun)
+	} else {
+		result, err = o.runSetup(ctx, in, spec, files, args)
+	}
+	if err != nil {
+		return err
+	}
+	result.Client, result.DryRun = args.client, args.dryRun
+	if o.json {
+		return json.NewEncoder(out).Encode(result)
+	}
+	_, err = io.WriteString(out, result.text(spec.title))
+	return err
+}
+
+func (o options) runSetup(ctx context.Context, in io.Reader, spec clientSpec, files setupFiles, args setupOptions) (setupResult, error) {
+	var result setupResult
+	base, err := setupURL(o.url, args.cloud)
+	if err != nil {
+		return result, err
+	}
+	config, err := spec.config()
+	if err != nil {
+		return result, err
+	}
+	result = setupResult{Config: config, URL: base, Model: args.model, KeyFile: files.key}
+	state, err := files.load()
+	if err != nil {
+		return result, err
+	}
+	if state != nil && state.Config != config {
+		return result, fmt.Errorf("setup already changed %s. Run setup %s --undo first", state.Config, args.client)
+	}
+	original, mode, err := readConfig(config)
+	if err != nil {
+		return result, err
+	}
+	next := setupState{Config: config, URL: base, Created: original == nil, Exact: true}
+	if state != nil {
+		next.Created, next.KeyID, next.Objects = state.Created, state.KeyID, state.Objects
+		next.Exact = state.Exact && original != nil && digest(original) == state.Written
+	}
+	edit, err := newEditor(spec.format, original)
+	if err != nil {
+		return result, fmt.Errorf("could not read %s: %w", config, err)
+	}
+	wanted := spec.edits(setupTarget{base, args.model, files.key, args.context})
+	if state != nil {
+		for _, record := range state.Edits {
+			if !slices.ContainsFunc(wanted, func(w setupEdit) bool { return slices.Equal(w.path, record.Path) }) {
+				if _, err := edit.revert(record); err != nil {
+					return result, err
+				}
+			}
+		}
+	}
+	for _, w := range wanted {
+		raw, exists, err := edit.format.get(edit.data, w.path)
+		if err != nil {
+			return result, fmt.Errorf("could not edit %s: %w", config, err)
+		}
+		record := setupRecord{Path: w.path, Value: w.value}
+		if exists {
+			record.Previous = &raw
+		}
+		ours := false
+		if state != nil {
+			if i := slices.IndexFunc(state.Edits, func(r setupRecord) bool { return slices.Equal(r.Path, w.path) }); i >= 0 {
+				old := state.Edits[i]
+				if ours = exists == (old.Value != nil) && (!exists || edit.equal(w.path, raw, old.Value)); ours {
+					record.Previous = old.Previous
+				}
+			}
+		}
+		if _, table := edit.format.(tomlConfig); table && len(w.path) > 1 && exists && !ours {
+			return result, fmt.Errorf("%s already defines %s. Remove or rename that table first", config, strings.Join(w.path, "."))
+		}
+		next.Edits = append(next.Edits, record)
+		if exists == (w.value != nil) && (!exists || edit.equal(w.path, raw, w.value)) {
+			continue
+		}
+		if parent := w.path[:len(w.path)-1]; len(parent) > 0 && w.value != nil {
+			if _, found := lookup(edit.want, parent); !found {
+				next.Objects = append(next.Objects, parent)
+			}
+		}
+		if err := edit.apply(w.path, w.value); err != nil {
+			return result, fmt.Errorf("could not edit %s: %w", config, err)
+		}
+		change := setupChange{Setting: strings.Join(w.path, "."), Action: setupRemove}
+		if w.value != nil {
+			change.Action, change.Value = setupSet, *w.value
+		}
+		result.Changes = append(result.Changes, change)
+	}
+	if err := edit.finish(); err != nil {
+		return result, err
+	}
+
+	for _, name := range spec.competing {
+		if os.Getenv(name) != "" {
+			result.Notes = append(result.Notes, name+" is set in this shell and takes precedence over the configuration. Unset it before you start "+spec.title+".")
+		}
+	}
+	result.Notes = append(result.Notes, "The alias "+args.model+" needs a route that permits POST "+spec.operation+" with streaming, tools and reasoning.")
+
+	// Reuse a stored key only for the gateway that it belongs to.
+	stored := state != nil && state.URL == base
+	key, keyID, err := o.setupKey(ctx, in, files, args, stored, next.KeyID)
+	if err != nil {
+		return result, err
+	}
+	next.KeyID, result.KeyID = keyID, keyID
+	if args.dryRun {
+		return result, nil
+	}
+	if key == "" {
+		result.Notes = append(result.Notes, "The stored virtual key stays in use.")
+	}
+	fail := func(message string) error {
+		if args.issueKey {
+			message += ". The gateway already issued the key " + keyID + ". Revoke it with rpc key.revoke if you do not run setup again"
+		}
+		return errors.New(message)
+	}
+	if original != nil {
+		result.Backup = files.backup
+		if state == nil {
+			if err := files.store(files.backup, original); err != nil {
+				return result, fail("could not write the backup")
+			}
+		}
+	}
+	// Write the record and the key before the configuration that needs them.
+	next.Written = digest(edit.data)
+	record, err := json.MarshalIndent(next, "", "  ")
+	if err != nil || files.store(files.state, record) != nil {
+		return result, fail("could not write the setup record")
+	}
+	if key != "" {
+		if err := files.store(files.key, []byte(key+"\n")); err != nil {
+			return result, fail("could not write the key file")
+		}
+	}
+	if err := replaceConfig(config, original, edit.data, mode); err != nil {
+		return result, fail(err.Error())
+	}
+	return result, nil
+}
+
+// readConfig returns nil data for a missing file.
+func readConfig(path string) ([]byte, fs.FileMode, error) {
+	info, err := os.Stat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, 0o600, nil
+	}
+	if err == nil && (!info.Mode().IsRegular() || info.Size() > 16<<20) {
+		err = errors.New("not a regular file")
+	}
+	var data []byte
+	if err == nil {
+		data, err = os.ReadFile(path)
+	}
+	if err != nil {
+		return nil, 0, errors.New("could not read " + path)
+	}
+	return append([]byte{}, data...), info.Mode().Perm(), nil
+}
+
+// replaceConfig refuses to discard a change that the client made meanwhile.
+func replaceConfig(path string, original, data []byte, mode fs.FileMode) error {
+	current, _, err := readConfig(path)
+	if err != nil {
+		return err
+	}
+	if (current == nil) != (original == nil) || !bytes.Equal(current, original) {
+		return errors.New(path + " changed during setup. Run the command again")
+	}
+	if current != nil && bytes.Equal(current, data) {
+		return nil
+	}
+	if os.MkdirAll(filepath.Dir(path), 0o700) != nil || replaceFile(path, data, mode) != nil {
+		return errors.New("could not write " + path)
+	}
+	return nil
+}
+
+// setupKey returns an empty key when the stored key stays in use.
+func (o options) setupKey(ctx context.Context, in io.Reader, files setupFiles, args setupOptions, stored bool, keyID string) (string, string, error) {
+	if stored {
+		_, err := os.Stat(files.key)
+		stored = err == nil
+	}
+	if args.issueKey {
+		if stored && keyID != "" {
+			return "", keyID, nil
+		}
+		token, workspace := managementLogin(args.cloud)
+		if token == "" {
+			if args.cloud {
+				return "", "", errors.New("--issue-key needs DELINO_GATEWAY_CLOUD_TOKEN. Run cloud login first")
+			}
+			return "", "", errors.New("--issue-key needs DELINO_GATEWAY_TOKEN. Sign in first")
+		}
+		if args.dryRun {
+			return "", "", nil
+		}
+		return o.issueSetupKey(ctx, args, token, workspace)
+	}
+	key := os.Getenv("DELINO_GATEWAY_KEY")
+	if key == "" && !args.dryRun {
+		if f, ok := in.(*os.File); !ok || !terminal(f) {
+			data, err := io.ReadAll(io.LimitReader(in, 4097))
+			if err != nil || len(data) > 4096 {
+				return "", "", errors.New("could not read one key of up to 4096 bytes")
+			}
+			key = strings.TrimSpace(string(data))
+		}
+	}
+	if key == "" {
+		if stored {
+			return "", keyID, nil
+		}
+		if args.dryRun {
+			return "", "", nil
+		}
+		return "", "", errors.New("supply a virtual key in DELINO_GATEWAY_KEY or on standard input, or use --issue-key")
+	}
+	// A management credential in a client would give it far more access.
+	if !strings.HasPrefix(key, "dgv_") && !strings.HasPrefix(key, "dge_") || strings.ContainsFunc(key, func(r rune) bool { return r <= ' ' || r > '~' }) {
+		return "", "", errors.New("the key is not a gateway virtual key")
+	}
+	return key, "", nil
+}
+
+func (o options) issueSetupKey(ctx context.Context, args setupOptions, token, workspace string) (string, string, error) {
+	base, err := setupURL(o.url, args.cloud)
+	if err != nil {
+		return "", "", err
+	}
+	workspace = firstNonempty(o.workspace, workspace)
+	call := func(action string, input any, result any) error {
+		data, err := json.Marshal(input)
+		if err != nil {
+			return err
+		}
+		var b bytes.Buffer
+		request := options{json: true, url: base, workspace: workspace}
+		if err := request.executeWithToken(ctx, &b, action, data, token); err != nil {
+			return err
+		}
+		if json.Unmarshal(b.Bytes(), result) != nil {
+			return errors.New("the gateway returned an unexpected result for " + action)
+		}
+		return nil
+	}
+	if workspace == "" {
+		var directory struct{ Workspaces []struct{ ID string } }
+		if err := call("identity.list", struct{}{}, &directory); err != nil {
+			return "", "", err
+		}
+		if len(directory.Workspaces) != 1 {
+			return "", "", errors.New("select the workspace of the key with --workspace")
+		}
+		workspace = directory.Workspaces[0].ID
+	}
+	name := string(args.client)
+	if host, err := os.Hostname(); err == nil && host != "" {
+		name += " on " + host
+	}
+	var issued struct{ KeyID, Token string }
+	if err := call("key.issue", map[string]string{"Name": name}, &issued); err != nil {
+		return "", "", err
+	}
+	if issued.Token == "" || issued.KeyID == "" {
+		return "", "", errors.New("the gateway returned an unexpected result for key.issue. Check key.list before you retry")
+	}
+	return issued.Token, issued.KeyID, nil
+}
+
+func firstNonempty(values ...string) string {
+	for _, value := range values {
+		if value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+func undoSetup(spec clientSpec, files setupFiles, dryRun bool) (setupResult, error) {
+	var result setupResult
+	state, err := files.load()
+	if err != nil {
+		return result, err
+	}
+	if state == nil {
+		return result, errors.New("setup has not changed " + spec.title + " for this user")
+	}
+	result = setupResult{Config: state.Config, KeyID: state.KeyID, Undone: !dryRun}
+	current, mode, err := readConfig(state.Config)
+	if err != nil {
+		return result, err
+	}
+	kept := false
+	if current != nil {
+		edit, err := newEditor(spec.format, current)
+		if err != nil {
+			return result, fmt.Errorf("could not read %s: %w", state.Config, err)
+		}
+		for _, record := range slices.Backward(state.Edits) {
+			change := setupChange{Setting: strings.Join(record.Path, "."), Action: setupRestore}
+			if record.Previous == nil {
+				change.Action = setupRemove
+			}
+			if record.Previous == nil && record.Value == nil || record.Value != nil && record.Previous != nil && edit.equal(record.Path, *record.Previous, record.Value) {
+				// setup found the setting as it wanted it.
+				continue
+			}
+			restored, err := edit.revert(record)
+			if err != nil {
+				return result, fmt.Errorf("could not edit %s: %w", state.Config, err)
+			}
+			if !restored {
+				change.Action, kept = setupKeep, true
+			}
+			result.Changes = append(result.Changes, change)
+		}
+		for _, path := range slices.Backward(state.Objects) {
+			if value, ok := lookup(edit.want, path); ok && reflect.DeepEqual(value, map[string]any{}) {
+				if _, table := spec.format.(tomlConfig); table {
+					assign(edit.want, path, nil, true)
+				} else if err := edit.apply(path, nil); err != nil {
+					return result, err
+				}
+			}
+		}
+		if err := edit.finish(); err != nil {
+			return result, err
+		}
+		restored := edit.data
+		if state.Exact && !state.Created && digest(current) == state.Written {
+			if restored, err = os.ReadFile(files.backup); err != nil {
+				return result, errors.New("could not read the backup " + files.backup)
+			}
+		}
+		if !dryRun {
+			if state.Created && len(edit.want) == 0 {
+				err = os.Remove(state.Config)
+			} else {
+				err = replaceConfig(state.Config, current, restored, mode)
+			}
+			if err != nil {
+				return result, errors.New("could not restore " + state.Config)
+			}
+		}
+	}
+	if kept {
+		result.Notes = append(result.Notes, "Settings that changed after setup were kept.")
+	}
+	if state.KeyID != "" {
+		result.Notes = append(result.Notes, "The gateway still accepts the key "+state.KeyID+". Revoke it with rpc key.revoke.")
+	}
+	if dryRun {
+		return result, nil
+	}
+	remove := []string{files.key, files.state}
+	if kept && !state.Created {
+		result.Backup = files.backup
+	} else {
+		remove = append(remove, files.backup)
+	}
+	for _, path := range remove {
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return result, errors.New("could not remove " + path)
+		}
+	}
+	return result, nil
+}
+
+func (r setupResult) text(title string) string {
+	var b strings.Builder
+	line := func(name, value string) {
+		if value != "" {
+			fmt.Fprintf(&b, "%s: %s\n", name, escaped(value))
+		}
+	}
+	line("Client", title)
+	line("Configuration", r.Config)
+	line("Gateway", r.URL)
+	line("Model", r.Model)
+	if r.KeyFile != "" {
+		line("Virtual key", "******** in "+r.KeyFile+" (only you can read it)")
+	}
+	line("Key ID", r.KeyID)
+	line("Backup", r.Backup)
+	b.WriteString("Changes:\n")
+	if len(r.Changes) == 0 {
+		b.WriteString("  none\n")
+	}
+	for _, change := range r.Changes {
+		fmt.Fprintf(&b, "  %s %s", change.Action, change.Setting)
+		if change.Value != "" {
+			var pretty bytes.Buffer
+			if strings.HasPrefix(change.Value, "{") && json.Indent(&pretty, []byte(change.Value), "  ", "  ") == nil {
+				change.Value = pretty.String()
+			}
+			if strings.HasPrefix(change.Value, "[") {
+				b.WriteString("\n    " + strings.ReplaceAll(change.Value, "\n", "\n    "))
+			} else {
+				b.WriteString(" = " + change.Value)
+			}
+		}
+		b.WriteString("\n")
+	}
+	for _, note := range r.Notes {
+		b.WriteString("Note: " + escaped(note) + "\n")
+	}
+	switch {
+	case r.DryRun:
+		b.WriteString("Dry run. No file was written and no key was issued.\n")
+	case r.Undone:
+		b.WriteString("The settings from before setup are active again.\n")
+	default:
+		b.WriteString("Restart running sessions. Run delino-gateway setup " + string(r.Client) + " --undo to restore the previous settings.\n")
+	}
+	return b.String()
+}

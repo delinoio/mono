@@ -31,6 +31,7 @@ const help = `Delino Gateway
   delino-gateway bootstrap EMAIL
   delino-gateway login EMAIL
   delino-gateway rpc ACTION [--input FILE|-]
+  delino-gateway setup claude-code|codex|opencode --model ALIAS | --undo
   delino-gateway cloud login
   delino-gateway cloud rpc ACTION [--input FILE|-]
   delino-gateway cloud register NAME
@@ -61,6 +62,10 @@ func parse(args []string) (options, error) {
 	for len(args) > 0 {
 		arg := args[0]
 		args = args[1:]
+		if len(o.args) > 0 && o.args[0] == "setup" && setupOption(arg) {
+			o.args = append(o.args, arg)
+			continue
+		}
 		switch arg {
 		case "--json":
 			o.json = true
@@ -95,6 +100,10 @@ func parse(args []string) (options, error) {
 	// replaces the command so that no operand or option reaches it.
 	if info != "" {
 		o.args, o.input = []string{info}, ""
+	}
+	// setup must tell explicit options from variables.
+	if len(o.args) > 0 && o.args[0] == "setup" {
+		return o, nil
 	}
 	if len(o.args) > 0 && o.args[0] == "cloud" {
 		if o.url == "" {
@@ -195,6 +204,8 @@ func run(ctx context.Context, o options, in io.Reader, out io.Writer, bootstrap 
 			return err
 		}
 		return o.execute(ctx, out, o.args[1], input)
+	case command == "setup":
+		return o.setup(ctx, in, out)
 	default:
 		return errors.New("invalid command or argument count. Run delino-gateway help")
 	}

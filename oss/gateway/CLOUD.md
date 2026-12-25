@@ -46,6 +46,8 @@ unset issued
 
 Install the OpenAI Python SDK before running this example. For a paid route, follow the [provider setup](README.md#connect-an-authorized-provider) with `cloud rpc` and `--workspace`. Use an approved HTTPS origin and set `RequiresKey` to true. Send your provider credential in the `Secret` field of `credential.set` through stdin. Local secret references are unavailable. Check model prices and limits before issuing keys. Use `cloud rpc usage.get` and `cloud rpc request.list` with the workspace ID to review costs and request IDs.
 
+To connect Claude Code, Codex or OpenCode 2, run `delino-gateway setup CLIENT --cloud --model ALIAS --issue-key` with the token from [Sign in](#sign-in). Add `--workspace ID` if you have more than one workspace. See [coding agents](OPERATIONS.md#coding-agents) for the requirements of the alias.
+
 ## Hybrid
 
 First configure the providers, credentials and routes locally. Keep the [local management session](README.md#route-a-call-without-a-provider-account) separate from Cloud. The example below assumes one configured workspace. It registers the installation and publishes its current settings without copying the provider credentials.
