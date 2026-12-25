@@ -2551,6 +2551,115 @@ function countingClock(inner: VirtualClock): Clock & { pending: () => number } {
   };
 }
 
+/**
+ * A clock that can hold back the rejection of an aborted sleep. The stream
+ * watcher sleeps on the clock and the stream cleanup awaits it, so holding the
+ * rejection gates the cleanup that runs after the terminal event.
+ */
+function cleanupGatedClock(inner: VirtualClock) {
+  let gate: Promise<void> | undefined;
+  const clock: Clock = {
+    now: () => inner.now(),
+    wallNow: () => inner.wallNow(),
+    async sleep(ms, signal) {
+      try {
+        await inner.sleep(ms, signal);
+      } catch (error) {
+        await gate;
+        throw error;
+      }
+    },
+  };
+  return {
+    clock,
+    /** Holds back aborted sleeps until the returned function is called. */
+    hold(): () => void {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      gate = promise;
+      return resolve;
+    },
+  };
+}
+
+describe("a relay exec result that arrives during terminal cleanup", () => {
+  const execId = "0192f4b6-8000-7000-8000-000000000001";
+
+  function start(operation: "exec" | "attachExec") {
+    let gated!: ReturnType<typeof cleanupGatedClock>;
+    const h = setup((clock) => {
+      gated = cleanupGatedClock(clock);
+      return { clock: gated.clock };
+    });
+    if (operation === "exec") {
+      h.api.stream(RelayService, "Exec", function* (req) {
+        yield execMsg(ev.accepted());
+        yield execMsg(ev.started(req.execId));
+        yield execMsg(ev.exited(0));
+      });
+    } else {
+      h.api.stream(RelayService, "AttachExec", function* () {
+        yield attachMsg(ev.accepted());
+        yield attachMsg(ev.started(execId));
+        yield attachMsg(ev.exited(0));
+      });
+    }
+    const caller = new AbortController();
+    const handle =
+      operation === "exec"
+        ? h.client
+            .sandbox(SANDBOX)
+            .exec({ command: ["x"], signal: caller.signal })
+        : h.client
+            .sandbox(SANDBOX)
+            .attachExec(execId, { signal: caller.signal });
+    return { h, gated, caller, handle };
+  }
+
+  for (const operation of ["exec", "attachExec"] as const) {
+    test(`rejects a pending ${operation} wait() canceled during the cleanup with the abort reason`, async () => {
+      const { h, gated, caller, handle } = start(operation);
+      const release = gated.hold();
+      await h.clock.settle();
+      const reason = new Error("caller canceled during the cleanup");
+      const waited = handle.wait().then(
+        (value) => ({ value }),
+        (error: unknown) => ({ error }),
+      );
+      await h.clock.settle();
+      caller.abort(reason);
+      release();
+      expect(await h.clock.run(waited)).toEqual({ error: reason });
+      // The failure is final: a later wait() reports the same reason.
+      await expect(handle.wait()).rejects.toBe(reason);
+    });
+
+    test(`returns the ${operation} result when the cleanup completes without cancellation`, async () => {
+      const { h, gated, handle } = start(operation);
+      const release = gated.hold();
+      await h.clock.settle();
+      const waited = handle.wait();
+      await h.clock.settle();
+      release();
+      expect(await h.clock.run(waited)).toMatchObject({
+        kind: ExecResultKind.Exited,
+        exitCode: 0n,
+      });
+    });
+
+    test(`keeps the ${operation} result that a wait() delivered before the cancellation`, async () => {
+      const { h, caller, handle } = start(operation);
+      await h.clock.settle();
+      const result = await h.clock.run(handle.wait());
+      expect(result).toMatchObject({
+        kind: ExecResultKind.Exited,
+        exitCode: 0n,
+      });
+      caller.abort(new Error("caller canceled after the result"));
+      expect(await handle.wait()).toBe(result);
+    });
+  }
+});
+
 describe("exec handle iteration that ends early", () => {
   /** Yields one stdout chunk and then hangs, like an agent that went silent. */
   function silentAfterFirstChunk(h: ReturnType<typeof setup>) {

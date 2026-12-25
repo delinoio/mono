@@ -718,11 +718,15 @@ export class ExecHandle implements AsyncIterable<ExecStreamEvent> {
       throw this.#failure.error;
     }
 
-    // Check cancellation before delivering a buffered first read, including
-    // a terminal relay result, or a peer delivery.
+    // Check cancellation before delivering a buffered first read, a peer
+    // delivery or a terminal relay result. The relay stream runs its cleanup
+    // after the terminal event, so a cancellation that happens during that
+    // cleanup is visible only here. A result that an earlier read already
+    // stored never reaches this point: wait() returns it first.
     const peer = next.value?.peer === true;
+    const relayResult = next.done && next.value !== undefined;
     try {
-      if (peer || fromPrime) {
+      if (peer || fromPrime || relayResult) {
         this.#callerSignal?.throwIfAborted();
       }
       if (peer) this.#selector.peerCloseSignal.throwIfAborted();
