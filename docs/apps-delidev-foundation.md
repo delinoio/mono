@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns both components of [`delidev`](project-delidev.md):
+This contract owns the `delidev-frontend` and `delidev-shell` components of [`delidev`](project-delidev.md). The [service connections contract](apps-delidev-services-contract.md) owns the planned service connections feature in the same paths:
 
 - `apps/delidev/package.json`: workspace package `@apps/delidev` with the frontend scripts and the `tauri` CLI script.
 - `apps/delidev/tauri.mjs`: the Tauri CLI entry point.
@@ -52,7 +52,16 @@ This contract owns both components of [`delidev`](project-delidev.md):
 - `AppInfo` fields, serialized in camelCase: `version` (crate version), `runtime` (`WebviewRuntime`: `cef` or `wry`), `platform` (`PlatformFamily`: `desktop` or `mobile`) and `os` (`std::env::consts::OS`). `src/app-info.ts` mirrors these enums and the command name; change both sides together.
 - In a plain browser (the Rsbuild development server opened without the Tauri shell) the frontend does not call commands and shows a browser notice instead.
 - Capabilities: `capabilities/default.json` grants `core:default` to the `main` window only.
-- Business flows with Delino services must use Connect RPC through `@connectrpc/connect-query` and React Query, not new Tauri commands.
+- Business flows with Delino services must use Connect RPC through `@connectrpc/connect-query` and React Query, not new Tauri commands. The planned [service connections](apps-delidev-services-contract.md) are an exception: the Rust shell calls the relay and the third-party services, and the frontend uses Tauri commands, because the frontend never receives their credentials.
+
+### Product analytics and error reports
+
+Product analytics and error reports are planned. They use the [repository defaults](repository-defaults.md#default-technology-choices): PostHog Cloud for analytics and GlitchTip for error reports. They cover every feature of the app, including the [service connections](apps-delidev-services-contract.md).
+
+- When the app starts for the first time after installation, it asks the user about both. The screen has one checkbox for product analytics and one for error reports. The two choices are independent, and both checkboxes start cleared.
+- The app sends no analytics events and no error reports before the user answers. After the answer, it sends only what the user selected. The user can use the app without selecting either.
+- The user can change each choice later in the app settings, with or without a Delino account. After the user turns one off, the app stops sending it. The app keeps the choices on the device.
+- Analytics events and error reports never contain credentials, tokens, endpoint URLs, server URLs or data that the app reads from a third-party service. They can contain a service ID.
 
 ### Localization
 
@@ -136,6 +145,7 @@ CI runs the Rust checks in the `rust-fmt`, `rust-clippy` and `rust-test` jobs of
 
 ## Change Triggers
 
+- Update the [service connections contract](apps-delidev-services-contract.md) when the runtime, a command or the content security policy that the feature uses changes.
 - Update [project-delidev.md](project-delidev.md) when paths, component IDs, the runtime per target or the bundle identifier change.
 - Update [repository-workflow-contract.md](repository-workflow-contract.md) when the Rust checks, Linux packages or CI selection for this app change.
 - Update [repository-environment-contract.md](repository-environment-contract.md) when the development server port or host binding changes.
