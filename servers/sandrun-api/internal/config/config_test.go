@@ -3,6 +3,7 @@
 package config
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
@@ -334,6 +335,28 @@ func TestLoadInvalidSecretKeysOmitEntryFields(t *testing.T) {
 	}
 	for ; err != nil; err = errors.Unwrap(err) {
 		if strings.Contains(err.Error(), "placeholder") {
+			t.Errorf("error chain contains an entry field: %v", err)
+		}
+	}
+}
+
+func TestLoadSecretKeysWhitespace(t *testing.T) {
+	material := base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 32))
+
+	env := baseEnv(t)
+	env[EnvSecretKeys] = " \tk : " + material + " \n"
+	if _, err := Load(lookup(env)); err != nil {
+		t.Fatalf("ASCII white space around the entry: %v", err)
+	}
+
+	env[EnvSecretKeys] = "k:" + material + ",\u00a0old:" + material
+	_, err := Load(lookup(env))
+	const want = "SANDRUN_SECRET_KEYS: secrets: entry 2: the key ID must be 1 to 32 characters of letters, digits, '-' and '_'"
+	if err == nil || err.Error() != want {
+		t.Fatalf("err = %v, want %q", err, want)
+	}
+	for ; err != nil; err = errors.Unwrap(err) {
+		if strings.Contains(err.Error(), material) || strings.Contains(err.Error(), "old") {
 			t.Errorf("error chain contains an entry field: %v", err)
 		}
 	}

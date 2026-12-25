@@ -164,14 +164,16 @@ func (r *Keyring) Derive(purpose, value string) []byte {
 // ParseKeys parses the SANDRUN_SECRET_KEYS format: a comma-separated list of
 // `<key ID>:<key>` entries, where the key is 32 bytes in base64 (standard or
 // URL alphabet, with or without padding). The first entry is the primary
-// key. Spaces around entries are ignored. Error messages name an entry only by
+// key. ASCII white space around entries, key IDs and keys is ignored; other
+// white space, such as U+00A0, makes the entry invalid, as the configuration
+// contract requires. Error messages name an entry only by
 // its position. They contain no part of the entry, not even the key ID: until
 // an entry is valid, any of its fields can hold key material.
 func ParseKeys(value string) (*Keyring, error) {
 	var keys []Key
 	positions := make(map[string]int)
 	for i, entry := range strings.Split(value, ",") {
-		entry = strings.TrimSpace(entry)
+		entry = trimASCIIWhitespace(entry)
 		if entry == "" {
 			continue
 		}
@@ -179,8 +181,8 @@ func ParseKeys(value string) (*Keyring, error) {
 		if !ok {
 			return nil, fmt.Errorf("secrets: entry %d must have the form <key ID>:<base64 key>", i+1)
 		}
-		id = strings.TrimSpace(id)
-		material, err := decodeKey(strings.TrimSpace(encoded))
+		id = trimASCIIWhitespace(id)
+		material, err := decodeKey(trimASCIIWhitespace(encoded))
 		if err != nil {
 			return nil, fmt.Errorf("secrets: entry %d: the key must be %d bytes in base64", i+1, KeySize)
 		}
@@ -198,6 +200,16 @@ func ParseKeys(value string) (*Keyring, error) {
 		keys = append(keys, k)
 	}
 	return NewKeyring(keys...)
+}
+
+// asciiWhitespace lists the white space that may surround an entry, a key ID
+// or a key. It is the same set as the configuration contract, which removes
+// only ASCII white space from the ends of a configuration value. The set is
+// repeated here because the config package imports this package.
+const asciiWhitespace = "\t\n\v\f\r "
+
+func trimASCIIWhitespace(s string) string {
+	return strings.Trim(s, asciiWhitespace)
 }
 
 func decodeKey(s string) ([]byte, error) {
