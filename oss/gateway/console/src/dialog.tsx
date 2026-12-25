@@ -156,8 +156,21 @@ function Input({
   );
 }
 
+enum RouteTarget {
+  Provider = "Provider",
+  Pool = "Pool",
+}
+
+// Zero keeps the limit of the model, which a pool always takes from the catalog.
+const defaultContext: Record<RouteTarget, string> = {
+  [RouteTarget.Provider]: "8192",
+  [RouteTarget.Pool]: "0",
+};
+
 interface RouteDraft {
+  Target: RouteTarget;
   Provider: string;
+  Pool: string;
   Key: string;
   Model: string;
   Context: string;
@@ -171,10 +184,12 @@ interface RouteDraft {
 
 function emptyRoute(): RouteDraft {
   return {
+    Target: RouteTarget.Provider,
     Provider: "",
+    Pool: "",
     Key: "",
     Model: "",
-    Context: "8192",
+    Context: defaultContext[RouteTarget.Provider],
     Features: "",
     InputUSD: "",
     OutputUSD: "",
@@ -186,6 +201,7 @@ function emptyRoute(): RouteDraft {
 function routeDraft(route: Values): RouteDraft {
   const {
     Provider,
+    Pool,
     Key,
     Model,
     Context,
@@ -196,7 +212,9 @@ function routeDraft(route: Values): RouteDraft {
     ...hidden
   } = route;
   return {
+    Target: Pool ? RouteTarget.Pool : RouteTarget.Provider,
     Provider: String(Provider ?? ""),
+    Pool: String(Pool ?? ""),
     Key: String(Key ?? ""),
     Model: String(Model ?? ""),
     Context: Context != null ? String(Context) : "8192",
@@ -217,6 +235,15 @@ const hiddenRates = [
   "ImageUSD",
   "AudioSecondUSD",
   "VideoSecondUSD",
+];
+
+// The pool selects the account, so its route cannot set these stored fields.
+const providerFields = [
+  "Version",
+  "Region",
+  "RetentionDays",
+  "KeyPriority",
+  "Weight",
 ];
 
 function AliasRouteBuilder({
@@ -250,6 +277,14 @@ function AliasRouteBuilder({
     );
   }
 
+  function retarget(index: number, route: RouteDraft, Target: RouteTarget) {
+    const untouched = route.Context === defaultContext[route.Target];
+    updateRoute(index, {
+      Target,
+      ...(untouched && { Context: defaultContext[Target] }),
+    });
+  }
+
   function moveRoute(index: number, delta: number) {
     setRoutes((current) => {
       const target = index + delta;
@@ -271,24 +306,27 @@ function AliasRouteBuilder({
     const built: Values[] = [];
     for (let i = 0; i < routes.length; i++) {
       const r = routes[i];
-      if (!r.Provider.trim() || !r.Model.trim()) {
+      const pooled = r.Target === RouteTarget.Pool;
+      const target = r[r.Target].trim();
+      if (!target || !r.Model.trim()) {
         setLocalError(
-          `Route ${i + 1} requires both Provider and Upstream model.`,
+          `Route ${i + 1} requires both ${r.Target} and Upstream model.`,
         );
         return;
       }
-      const ctx = Number(r.Context.trim() || "8192");
+      const ctx = Number(r.Context.trim() || defaultContext[r.Target]);
       if (!Number.isSafeInteger(ctx) || ctx < 0) {
         setLocalError(`Route ${i + 1} needs a whole number for Context limit.`);
         return;
       }
       const entry: Values = {
         ...r.hidden,
-        Provider: r.Provider.trim(),
+        [r.Target]: target,
         Model: r.Model.trim(),
         Context: ctx,
       };
-      if (r.Key.trim()) entry.Key = r.Key.trim();
+      if (pooled) for (const field of providerFields) delete entry[field];
+      else if (r.Key.trim()) entry.Key = r.Key.trim();
       if (r.Features.trim()) {
         const parts = r.Features.split(",").map((s) => s.trim());
         if (parts.includes("")) {
@@ -377,17 +415,44 @@ function AliasRouteBuilder({
             </div>
             <div className="form-grid-2">
               <label>
-                <span>Provider name</span>
-                <input
-                  required
-                  spellCheck={false}
-                  placeholder="openai"
-                  value={route.Provider}
+                <span>Route to</span>
+                <select
+                  value={route.Target}
                   onChange={(e) =>
-                    updateRoute(index, { Provider: e.target.value })
+                    retarget(index, route, e.target.value as RouteTarget)
                   }
-                />
+                >
+                  <option value={RouteTarget.Provider}>Provider</option>
+                  <option value={RouteTarget.Pool}>Account pool</option>
+                </select>
               </label>
+              {route.Target === RouteTarget.Pool ? (
+                <label>
+                  <span>Pool name</span>
+                  <input
+                    required
+                    spellCheck={false}
+                    placeholder="coding-pool"
+                    value={route.Pool}
+                    onChange={(e) =>
+                      updateRoute(index, { Pool: e.target.value })
+                    }
+                  />
+                </label>
+              ) : (
+                <label>
+                  <span>Provider name</span>
+                  <input
+                    required
+                    spellCheck={false}
+                    placeholder="openai"
+                    value={route.Provider}
+                    onChange={(e) =>
+                      updateRoute(index, { Provider: e.target.value })
+                    }
+                  />
+                </label>
+              )}
               <label>
                 <span>Upstream model</span>
                 <input
@@ -400,17 +465,25 @@ function AliasRouteBuilder({
                   }
                 />
               </label>
+              {route.Target === RouteTarget.Provider && (
+                <label>
+                  <span>Provider key name (optional)</span>
+                  <input
+                    spellCheck={false}
+                    placeholder="prod-openai"
+                    value={route.Key}
+                    onChange={(e) =>
+                      updateRoute(index, { Key: e.target.value })
+                    }
+                  />
+                </label>
+              )}
               <label>
-                <span>Provider key name (optional)</span>
-                <input
-                  spellCheck={false}
-                  placeholder="prod-openai"
-                  value={route.Key}
-                  onChange={(e) => updateRoute(index, { Key: e.target.value })}
-                />
-              </label>
-              <label>
-                <span>Context limit in tokens</span>
+                <span>
+                  {route.Target === RouteTarget.Pool
+                    ? "Context limit in tokens (0 for the limit of the model)"
+                    : "Context limit in tokens"}
+                </span>
                 <input
                   type="number"
                   min={0}

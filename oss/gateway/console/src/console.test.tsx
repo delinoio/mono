@@ -981,9 +981,9 @@ const storedAlias = {
   })),
 };
 
-async function openAliasDialog(action: string) {
+async function openAliasDialog(action: string, stored: Values = storedAlias) {
   const calls = mockGateway({
-    "alias.list": [storedAlias],
+    "alias.list": [stored],
     "alias.set": {},
   });
   rememberSession(window, { ID: "local" });
@@ -1065,6 +1065,92 @@ test("an edit that leaves a routing rule without its model is not submitted", as
   fireEvent.click(dialog.getByRole("button", { name: "Bind alias" }));
   expect(dialog.getByRole("alert").textContent).toBe(
     "Routing rule code prefers model small. Keep a route with that model.",
+  );
+  expect(calls.some((call) => call.action === "alias.set")).toBe(false);
+});
+
+test("an alias route can name a pool and keeps its stored settings", async () => {
+  const pooled = {
+    Provider: "",
+    Key: "",
+    Version: "",
+    Region: "",
+    Pool: "plans",
+    Model: "glm",
+    Features: null,
+    Context: 0,
+    Priority: 2,
+    KeyPriority: 0,
+    Weight: 0,
+    TimeoutSeconds: 30,
+    RetentionDays: null,
+    Free: false,
+    InputUSD: "0.1",
+    OutputUSD: "0.2",
+    CachedUSD: "0.01",
+  };
+  const { dialog, submit } = await openAliasDialog("Edit", {
+    Name: "chat",
+    Strategy: "",
+    Routes: [pooled, storedAlias.Routes[1]],
+  });
+  const targets = dialog.getAllByLabelText("Route to") as HTMLSelectElement[];
+  expect(targets.map((target) => target.value)).toEqual(["Pool", "Provider"]);
+  expect((dialog.getByLabelText("Pool name") as HTMLInputElement).value).toBe(
+    "plans",
+  );
+  // The second route moves from a provider to the pool.
+  fireEvent.change(targets[1], { target: { value: "Pool" } });
+  expect(dialog.queryByLabelText("Provider name")).toBeNull();
+  expect(dialog.queryByLabelText("Provider key name (optional)")).toBeNull();
+  fireEvent.change(dialog.getAllByLabelText("Pool name")[1], {
+    target: { value: "spare" },
+  });
+  const [first, second] = (await submit())?.Routes as Values[];
+  expect(first).toEqual({
+    Pool: "plans",
+    Model: "glm",
+    Context: 0,
+    Priority: 2,
+    TimeoutSeconds: 30,
+    InputUSD: "0.1",
+    OutputUSD: "0.2",
+    CachedUSD: "0.01",
+  });
+  expect(second).toMatchObject({
+    Pool: "spare",
+    Model: "small",
+    Context: 0,
+    Priority: 1,
+    TimeoutSeconds: 30,
+    Features: ["tools"],
+  });
+  for (const field of [
+    "Provider",
+    "Key",
+    "Version",
+    "Region",
+    "RetentionDays",
+    "KeyPriority",
+    "Weight",
+  ])
+    expect(second).not.toHaveProperty(field);
+});
+
+test("a pool route needs the name of a pool", async () => {
+  const { dialog, calls } = await openAliasDialog("Bind alias");
+  fireEvent.change(dialog.getByLabelText("Alias name"), {
+    target: { value: "fresh" },
+  });
+  fireEvent.change(dialog.getByLabelText("Route to"), {
+    target: { value: "Pool" },
+  });
+  fireEvent.change(dialog.getByLabelText("Upstream model"), {
+    target: { value: "small" },
+  });
+  fireEvent.submit(dialog.getByLabelText("Alias name").closest("form")!);
+  expect(dialog.getByRole("alert").textContent).toBe(
+    "Route 1 requires both Pool and Upstream model.",
   );
   expect(calls.some((call) => call.action === "alias.set")).toBe(false);
 });

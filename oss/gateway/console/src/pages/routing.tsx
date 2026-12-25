@@ -1407,7 +1407,9 @@ export function AliasesPage({
   const matches = rows.filter((row) => {
     if (!query) return true;
     const routeText = asArray<Values>(row.Routes)
-      .map((r) => `${r.Provider ?? ""} ${r.Model ?? ""} ${r.Key ?? ""}`)
+      .map(
+        (r) => `${r.Provider || r.Pool || ""} ${r.Model ?? ""} ${r.Key ?? ""}`,
+      )
       .join(" ");
     return `${row.Name ?? ""} ${row.Strategy ?? ""} ${routeText}`
       .toLowerCase()
@@ -1606,9 +1608,11 @@ export function AliasesPage({
                               ? "1 · Primary"
                               : `${idx + 1} · Fallback`;
                         const meta = [
-                          route.Key
-                            ? `key: ${String(route.Key)}`
-                            : "no upstream key",
+                          route.Pool
+                            ? "account pool"
+                            : route.Key
+                              ? `key: ${String(route.Key)}`
+                              : "no upstream key",
                           route.Context
                             ? `${formatCompactTokens(route.Context)} ctx`
                             : null,
@@ -1642,7 +1646,7 @@ export function AliasesPage({
                               </Badge>
                               <div className="cell-stack">
                                 <span className="cell-strong cell-mono">
-                                  {String(route.Provider ?? "")} /{" "}
+                                  {String(route.Provider || route.Pool || "")} /{" "}
                                   {String(route.Model ?? "")}
                                 </span>
                                 <span className="caption">
