@@ -16,6 +16,7 @@ import {
   ApiKeyState,
   Arch,
   BaseImage,
+  BillingReason,
   DeviceState,
   EnrollmentTokenState,
   GuestOs,
@@ -404,9 +405,32 @@ export function deviceSelectLabels(
 }
 
 /**
+ * The text of a billing rejection in the selected language. The error detail
+ * carries the reason, so the text does not need the English message of the
+ * control plane. A reason that this console does not know (a newer control
+ * plane) shows that message as received.
+ */
+function billingErrorMessage(
+  error: ConnectError,
+  text: Pick<Text, "t">,
+): string {
+  const url = ACCOUNTS_URL;
+  switch (billingReasonOf(error)) {
+    case BillingReason.ACCOUNT_REQUIRED:
+      return text.t("errors.billingAccountRequired", { url });
+    case BillingReason.BLOCKED:
+      return text.t("errors.billingBlocked", { url });
+    case BillingReason.SUSPENDED:
+      return text.t("errors.billingSuspended", { url });
+    default:
+      return error.rawMessage || text.t("errors.billing", { url });
+  }
+}
+
+/**
  * A short, plain message for an RPC error. It never includes request data
- * or credentials, only the server's message for validation errors, which is
- * shown as received.
+ * or credentials. A validation error has no machine-readable reason, so its
+ * server message is shown as received.
  */
 export function errorMessage(
   error: unknown,
@@ -427,12 +451,10 @@ export function errorMessage(
     case Code.Unavailable:
       return text.t("errors.unavailable");
     case Code.ResourceExhausted:
-      // A billing rejection is terminal: show the server's message, which
-      // names the reason and links to the billing site.
+      // A billing rejection is terminal: its text names the reason and links
+      // to the billing site.
       if (billingReasonOf(error) !== undefined) {
-        return (
-          error.rawMessage || text.t("errors.billing", { url: ACCOUNTS_URL })
-        );
+        return billingErrorMessage(error, text);
       }
       return text.t("errors.resourceExhausted");
     case Code.InvalidArgument:

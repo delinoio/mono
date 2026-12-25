@@ -175,7 +175,7 @@ describe("language of a delayed direct action error", () => {
     expect(screen.queryByText(UNAVAILABLE)).toBeNull();
   });
 
-  test("keeps the server text and links the Korean billing label", async () => {
+  test("uses Korean for a billing error and links the Korean billing label", async () => {
     const page = await snapshotsPage();
     await page.startExports(1);
     await switchToKorean(koreanMessages["snapshots.title"]);
@@ -187,7 +187,12 @@ describe("language of a delayed direct action error", () => {
       WAIT,
     );
     expect(link.getAttribute("href")).toBe(ACCOUNTS_URL);
-    expect(screen.getByText("The billing account is blocked.")).toBeTruthy();
+    expect(
+      screen.getByText(
+        koreanMessages["errors.billingBlocked"].replace("{url}", ACCOUNTS_URL),
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText("The billing account is blocked.")).toBeNull();
     expect(screen.queryByRole("link", { name: "Open billing" })).toBeNull();
   });
 
