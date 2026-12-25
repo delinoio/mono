@@ -5,8 +5,10 @@ package bridge
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/acp"
+	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/agent"
 	"github.com/delinoio/mono/cmds/sandcrew-bridge/internal/normalize"
 	sandcrewv1 "github.com/delinoio/mono/protos/delino/sandcrew/v1"
 )
@@ -73,21 +75,62 @@ func (b *Bridge) cancelTurn(id string) {
 		return
 	}
 	b.queue = nil
-	b.canceledTurn = b.turnSeq
+	turn := b.turnSeq
+	b.canceledTurn = turn
 	b.cancelPendingLocked()
 	sent := b.promptSent
 	b.mu.Unlock()
-	ctx, cancel := context.WithTimeout(b.ctx, callTimeout)
-	defer cancel()
+	a := b.currentAgent()
+	timer := time.NewTimer(b.cfg.PromptSentTimeout)
+	defer timer.Stop()
 	// The prompt of this turn may still wait for its goroutine; the agent
 	// must see session/cancel after session/prompt.
 	select {
 	case <-sent:
-	case <-ctx.Done():
-		b.logger.Warn("session/prompt was not sent before the cancel", "error", ctx.Err())
+		b.deliverCancel(a, turn)
+	case <-b.ctx.Done():
+		b.logger.Warn("session/prompt was not sent before the bridge stopped; session/cancel is dropped", "turn", turn)
+	case <-timer.C:
+		// The write can still finish on the open transport. The bridge
+		// accepted the cancel, so a later write must not leave the turn
+		// running: hand the cancel to a goroutine and free the inbox scan.
+		b.logger.Warn("session/prompt was not sent within the wait for the cancel; session/cancel follows the prompt", "turn", turn, "wait", b.cfg.PromptSentTimeout.String())
+		go b.cancelAfterPrompt(a, turn, sent)
+	}
+}
+
+// cancelAfterPrompt sends the session/cancel of an accepted cancel_turn once
+// the session/prompt of turn was written, however long the write takes. It
+// ends without a cancel when the bridge stops or the adapter ends first. A
+// write that fails because the transport closed also closes sent. Then the
+// turn is gone or the cancel fails with ErrClosed, which is logged, so a
+// closed transport cancels nothing.
+func (b *Bridge) cancelAfterPrompt(a agent.Agent, turn uint64, sent <-chan struct{}) {
+	select {
+	case <-sent:
+		b.deliverCancel(a, turn)
+	case <-b.ctx.Done():
+		b.logger.Warn("session/prompt was not sent before the bridge stopped; session/cancel is dropped", "turn", turn)
+	case <-a.Done():
+		b.logger.Warn("the agent ended before session/prompt was sent; session/cancel is dropped", "turn", turn)
+	}
+}
+
+// deliverCancel sends session/cancel for turn after its session/prompt was
+// written. It sends nothing when turn already ended: a cancel for it must not
+// reach a later turn, for example one that started from a prompt that was
+// queued after the cancel.
+func (b *Bridge) deliverCancel(a agent.Agent, turn uint64) {
+	b.mu.Lock()
+	active := b.turnActive && b.turnSeq == turn
+	b.mu.Unlock()
+	if !active {
+		b.logger.Info("the turn ended before its session/cancel; no cancel is sent", "turn", turn)
 		return
 	}
-	if err := b.currentAgent().Cancel(ctx); err != nil {
-		b.logger.Warn("session/cancel failed", "error", err)
+	ctx, cancel := context.WithTimeout(b.ctx, callTimeout)
+	defer cancel()
+	if err := a.Cancel(ctx); err != nil {
+		b.logger.Warn("session/cancel failed", "error", err, "turn", turn)
 	}
 }
