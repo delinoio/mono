@@ -31,7 +31,7 @@ Go. The command runs on Linux, macOS and Windows. It has no configuration file a
 | `byoa logout <agent>`                | Logs the agent out for all programs.                                                                                                   |
 | `byoa run [flags] <prompt>`          | Runs one turn. The answer goes to stdout, and everything else goes to stderr. The prompt `-` reads stdin.                              |
 | `byoa serve --stdio [flags]`         | Serves the protocol. `--stdio` is required, so that another transport can be added.                                                    |
-| `byoa version`                       | Prints the version.                                                                                                                    |
+| `byoa version`                       | Prints only the version.                                                                                                               |
 
 - Agent names: `codex`, `claude-code`, `grok`, `antigravity` and `opencode`.
 - Flags of every command: `--agent-path <agent>=<path>` selects an executable, and `--log-level` sets the log level. The default is `info` for `serve` and `warn` for the other commands.

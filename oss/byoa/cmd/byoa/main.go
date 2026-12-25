@@ -19,12 +19,10 @@ import (
 	"github.com/delinoio/mono/oss/byoa/acp"
 	"github.com/delinoio/mono/oss/byoa/agent"
 	"github.com/delinoio/mono/oss/byoa/claude"
+	"github.com/delinoio/mono/oss/byoa/cmd/byoa/internal/version"
 	"github.com/delinoio/mono/oss/byoa/codex"
 	byoav1 "github.com/delinoio/mono/protos/delino/byoa/v1"
 )
-
-// version is set by the release build.
-var version = "0.0.0-dev"
 
 // Exit codes.
 const (
@@ -35,7 +33,7 @@ const (
 )
 
 func main() {
-	agent.Version = version
+	agent.Version = version.Version
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	// The first signal stops the agent. A second one ends byoa at once.
 	context.AfterFunc(ctx, stop)
@@ -85,7 +83,8 @@ func (a *app) run(ctx context.Context, arguments []string) int {
 	case "help", "-h", "--help":
 		fmt.Fprint(a.stdout, usage)
 	case "version", "--version":
-		fmt.Fprintln(a.stdout, "byoa "+agent.Version)
+		// The release build compares this output with the version.
+		fmt.Fprintln(a.stdout, version.Version)
 	default:
 		command := commands[name]
 		if command == nil {
