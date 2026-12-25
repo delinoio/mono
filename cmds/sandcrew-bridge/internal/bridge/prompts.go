@@ -116,23 +116,39 @@ func (l *promptLedger) Consume(id string) {
 		return
 	}
 	l.consumed[id] = struct{}{}
-	if err := l.appendLocked(id); err != nil {
-		if !l.writeFailed {
-			l.logger.Error("prompt ledger append failed", "input_id", id, "error", err)
-		}
-		l.writeFailed = true
-	}
+	l.appendAndLogLocked(id)
 }
 
-func (l *promptLedger) appendLocked(id string) error {
+func (l *promptLedger) appendAndLogLocked(line string) {
+	if err := l.appendLocked(line); err != nil {
+		if !l.writeFailed {
+			l.logger.Error("prompt ledger append failed", "input_id", line, "error", err)
+		}
+		l.writeFailed = true
+		return
+	}
+	l.writeFailed = false
+}
+
+// appendLocked appends one line and syncs it. After a failure it closes the
+// file, so that the next append opens it again and ends a partial line that
+// the failed write left: the next record then starts on its own line instead
+// of joining the fragment.
+func (l *promptLedger) appendLocked(line string) (err error) {
+	defer func() {
+		if err != nil && l.file != nil {
+			l.file.Close()
+			l.file = nil
+		}
+	}()
 	if l.file == nil {
 		f, err := os.OpenFile(l.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 		if err != nil {
 			return err
 		}
 		l.file = f
-		// A crash can leave a last line without its newline. End it, so the
-		// next ID starts on its own line.
+		// A crash or a failed write can leave a last line without its
+		// newline. End it, so the next record starts on its own line.
 		if info, err := f.Stat(); err == nil && info.Size() > 0 {
 			if last, err := readLastByte(l.path, info.Size()); err == nil && last != '\n' {
 				if _, err := f.WriteString("\n"); err != nil {
@@ -141,7 +157,7 @@ func (l *promptLedger) appendLocked(id string) error {
 			}
 		}
 	}
-	if _, err := l.file.WriteString(id + "\n"); err != nil {
+	if _, err := l.file.WriteString(line + "\n"); err != nil {
 		return err
 	}
 	return l.file.Sync()

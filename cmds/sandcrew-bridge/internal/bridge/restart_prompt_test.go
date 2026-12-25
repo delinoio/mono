@@ -358,3 +358,34 @@ func TestPromptLedgerIgnoresPartialLines(t *testing.T) {
 		}
 	}
 }
+
+// TestPromptLedgerRepairsAPartialWrite checks that a failed append, which can
+// leave a fragment of an ID, does not join the next ID to the fragment.
+func TestPromptLedgerRepairsAPartialWrite(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ConsumedFileName)
+	const first = "01950000-0000-7000-8000-000000000006"
+	const failed = "01950000-0000-7000-8000-000000000007"
+	const next = "01950000-0000-7000-8000-000000000008"
+	l := openPromptLedger(path, slog.New(slog.DiscardHandler))
+	l.Consume(first)
+	// The next append fails after it wrote a fragment: leave a fragment
+	// behind and break the open file.
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(failed[:12]); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	l.file.Close()
+	l.Consume(failed)
+	l.Consume(next)
+	l.Close()
+
+	reread := openPromptLedger(path, slog.New(slog.DiscardHandler))
+	defer reread.Close()
+	if !reread.Consumed(first) || !reread.Consumed(next) {
+		t.Fatal("the ledger lost an ID that followed a failed append")
+	}
+}
