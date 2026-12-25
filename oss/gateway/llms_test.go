@@ -18,7 +18,7 @@ func TestLLMsText(t *testing.T) {
 	if res.Code != 200 || !strings.HasPrefix(res.Header().Get("Content-Type"), "text/plain") || res.Header().Get("X-Content-Type-Options") != "nosniff" {
 		t.Fatal(res.Code, res.Header())
 	}
-	for _, want := range []string{"# Delino Gateway", "delino-gateway mcp install", "action.describe", "https://docs.delino.io/guide/gateway/cli"} {
+	for _, want := range []string{"# Delino Gateway", "delino-gateway mcp install", "action.describe", "https://docs.delino.io/guide/gateway/cli", "https://docs.delino.io/guide/gateway/account-pools", "https://docs.delino.io/guide/gateway/ai-agents"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %q", want)
 		}

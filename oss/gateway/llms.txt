@@ -16,6 +16,8 @@ Two kinds of credentials exist. A virtual key (`dgv_...`) sends inference reques
 - MCP server: run `delino-gateway mcp` over standard input and output. It is part of the `delino-gateway` command. Register it with `delino-gateway mcp install claude-code`, `codex` or `opencode`. Add `--cloud` for Delino Gateway Cloud. It uses the saved login of `delino-gateway login EMAIL --save` or `delino-gateway cloud login --save`.
 - Agent skill: `delino-gateway skill` prints it, and `delino-gateway skill install claude-code` installs it.
 - Action schema: the management API is `POST /delino.gateway.v1.ManagementService/Execute`. The action `action.describe` returns every action with its JSON Schema, an example and its permission. The command `delino-gateway actions` shows the same list.
+- [AI agents](https://docs.delino.io/guide/gateway/ai-agents): MCP server, agent skill and what needs a person
+- [Account pools](https://docs.delino.io/guide/gateway/account-pools): connect your own accounts and share the work between them
 - [Command-line interface](https://docs.delino.io/guide/gateway/cli): sign-in, accounts, actions and options
 - [Troubleshooting](https://docs.delino.io/guide/gateway/troubleshooting): error codes and corrections
 
