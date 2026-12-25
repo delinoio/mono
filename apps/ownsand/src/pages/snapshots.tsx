@@ -166,6 +166,13 @@ export function SnapshotsPage() {
   const [templateOpener, setTemplateOpener] = useState<HTMLElement | null>(
     null,
   );
+  // The Delete button that opened the snapshot confirmation. A deletion whose
+  // list refresh finishes after the dialog exit removes that button the same
+  // way, so the page heading takes the focus then. The snapshot and template
+  // confirmations never open together, so both share one watch.
+  const [snapshotOpener, setSnapshotOpener] = useState<HTMLElement | null>(
+    null,
+  );
   const openerRemovalFocus = useOpenerRemovalFocus(organizationId);
 
   // A null entry means more than one displayed snapshot has the abbreviation.
@@ -389,7 +396,10 @@ export function SnapshotsPage() {
                             aria-label={t("snapshots.deleteNamed", {
                               id: displayId,
                             })}
-                            onClick={() => setDeletingSnapshot(s)}
+                            onClick={(event) => {
+                              setSnapshotOpener(event.currentTarget);
+                              setDeletingSnapshot(s);
+                            }}
                           >
                             {t("common.delete")}
                           </Button>
@@ -567,12 +577,16 @@ export function SnapshotsPage() {
         })}
         description={t("snapshots.deleteDialog.description")}
         confirmLabel={t("snapshots.deleteDialog.confirm")}
-        onConfirm={() =>
-          deleteSnapshot.mutateAsync({
+        onClosed={openerRemovalFocus.closed}
+        onConfirm={async (opening) => {
+          await deleteSnapshot.mutateAsync({
             organizationId,
             snapshotId: deletingSnapshot!.snapshotId,
-          })
-        }
+          });
+          // A request of a dismissed opening leaves the focus where the SDK
+          // returned it.
+          if (opening.isCurrent()) openerRemovalFocus.watch(snapshotOpener);
+        }}
       />
       <ConfirmDialog
         open={deletingTemplate !== undefined}

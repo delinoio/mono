@@ -9,6 +9,7 @@ import {
   within,
 } from "@testing-library/react";
 import { toast } from "delino-ui/toast";
+import { shortIdText } from "./components/ui.tsx";
 import {
   focusPageHeading,
   focusPageHeadingAfterNavigation,
@@ -493,6 +494,90 @@ describe("focus after a deleted template row removed the opener", () => {
       );
       await settle(60);
       expect(document.activeElement).toBe(opener);
+    },
+    2 * WAIT.timeout + 4 * DEFAULT_WAIT_MS + TEST_SETUP_MS,
+  );
+});
+
+/**
+ * Deletes a snapshot (a second one, which no template references) while the
+ * refresh that follows is held, so the dialog finishes closing before the
+ * list changes. Resolves after the dialog is gone.
+ */
+async function deleteSnapshotWithHeldRefresh() {
+  const extraId = "0194993a-5800-7000-8000-00000000abcd";
+  let deleted = false;
+  const mock = createMockTransport({ extraSnapshotIds: [extraId] });
+  const held = holdingTransport(["ListSnapshots"], () => deleted, mock);
+  renderConsole(`/orgs/${MOCK_IDS.acme}/snapshots`, {
+    transport: {
+      ...held.transport,
+      async unary(method, ...rest) {
+        const response = await held.transport.unary(method, ...rest);
+        if (method.name === "DeleteSnapshot") deleted = true;
+        return response;
+      },
+    },
+  });
+  const opener = await screen.findByRole(
+    "button",
+    { name: `Delete snapshot ${shortIdText(extraId)}` },
+    WAIT,
+  );
+  await press(opener);
+  await confirm("Delete snapshot");
+  await waitFor(
+    () => expect(screen.queryByRole("alertdialog")).toBeNull(),
+    WAIT,
+  );
+  // The dialog finished closing; the refresh is still held.
+  await settle(60);
+  expect(held.calls.ListSnapshots?.length ?? 0).toBeGreaterThan(0);
+  const release = async () => {
+    for (const call of held.calls.ListSnapshots ?? []) call.settle();
+    await settle(60);
+  };
+  return { opener, release };
+}
+
+describe("focus after a deleted snapshot row removed the opener", () => {
+  test(
+    "the heading takes the focus once, when the refresh after the exit removes the row",
+    async () => {
+      const { opener, release } = await deleteSnapshotWithHeldRefresh();
+      expect(document.activeElement).toBe(opener);
+      await release();
+      expect(opener.isConnected).toBe(false);
+      await expectHeadingFocused("Snapshots");
+      // The heading is a focus target and not a Tab stop.
+      expect(document.activeElement?.getAttribute("tabindex")).toBe("-1");
+    },
+    2 * WAIT.timeout + 4 * DEFAULT_WAIT_MS + TEST_SETUP_MS,
+  );
+
+  test(
+    "a control that the user focused keeps the focus",
+    async () => {
+      const { opener, release } = await deleteSnapshotWithHeldRefresh();
+      const other = screen.getByRole("radio", { name: /^Templates \(/ });
+      act(() => other.focus());
+      await release();
+      expect(opener.isConnected).toBe(false);
+      expect(document.activeElement).toBe(other);
+    },
+    2 * WAIT.timeout + 4 * DEFAULT_WAIT_MS + TEST_SETUP_MS,
+  );
+
+  test(
+    "a response that arrives after a navigation moves nothing",
+    async () => {
+      const { release } = await deleteSnapshotWithHeldRefresh();
+      await act(async () => {
+        fireEvent.click(screen.getByRole("link", { name: "Members" }));
+      });
+      await expectHeadingFocused("Members");
+      await release();
+      await expectHeadingFocused("Members");
     },
     2 * WAIT.timeout + 4 * DEFAULT_WAIT_MS + TEST_SETUP_MS,
   );

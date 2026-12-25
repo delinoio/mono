@@ -225,6 +225,107 @@ describe("focus after a template deletion removed the opener", () => {
   );
 });
 
+describe("focus after a snapshot deletion removed the opener", () => {
+  const refresh = "hold-initial-ListSnapshots";
+  const anySnapshot = /^Delete snapshot/;
+
+  /** Whether the Snapshots heading holds the focus and is not a Tab stop. */
+  const headingFocused = (browser: { evaluate<T>(fn: () => T): Promise<T> }) =>
+    browser.evaluate(() => {
+      const heading = document.querySelector("main h1");
+      return (
+        heading !== null &&
+        heading.textContent === "Snapshots" &&
+        document.activeElement === heading &&
+        heading.getAttribute("tabindex") === "-1"
+      );
+    });
+
+  /**
+   * Confirms the deletion of the second snapshot, which no template
+   * references, while the list refresh is held, and waits for the exit.
+   * Resolves with the name of the deleted row's Delete button.
+   */
+  const deleting = pagedSources.extend<{
+    deleteWithHeldRefresh: () => Promise<string>;
+  }>({
+    deleteWithHeldRefresh: async ({ browser, screen, sources }, use) => {
+      await use(async () => {
+        await sources.open("snapshots");
+        await expect(
+          screen.getByRole("button", anySnapshot).nth(1),
+        ).toBeVisible();
+        const name = await browser.evaluate(
+          (prefix) =>
+            [...document.querySelectorAll("button")]
+              .map((button) => button.getAttribute("aria-label") ?? "")
+              .filter((label) => label.startsWith(prefix))[1] ?? "",
+          "Delete snapshot",
+        );
+        expect(name).not.toBe("");
+        const opener = screen.getByRole("button", name);
+        await sources.hold(refresh);
+        await opener.tap();
+        const confirmation = screen.getByRole(
+          "alertdialog",
+          /^Delete the snapshot/,
+        );
+        await confirmation.getByRole("button", "Delete snapshot").tap();
+        await expect(confirmation).toBeHidden();
+        await expect.poll(() => sources.value(refresh)).toBe("held");
+        await waitForDialogExit(browser);
+        return name;
+      });
+    },
+  });
+
+  deleting(
+    "moves the focus to the Snapshots heading once the refresh after the exit removes the row",
+    async ({ app, browser, deleteWithHeldRefresh, screen, sources }) => {
+      const opener = screen.getByRole("button", await deleteWithHeldRefresh());
+      // The exit finished first: the SDK returned the focus to the opener.
+      await expect(opener).toBeFocused();
+      const scrollBefore = await browser.evaluate(() => window.scrollY);
+      await sources.release(refresh);
+      await expect(opener).toHaveCount(0);
+      await expect.poll(() => headingFocused(browser)).toEqual(true);
+      expect(await browser.evaluate(() => window.scrollY)).toBe(scrollBefore);
+      await app.screenshot("snapshot-delete-focus-heading");
+    },
+  );
+
+  deleting(
+    "keeps the focus on a control that the user focused before the refresh",
+    async ({ browser, deleteWithHeldRefresh, screen, sources }) => {
+      const opener = screen.getByRole("button", await deleteWithHeldRefresh());
+      const other = screen.getByRole("radio", /^Templates \(/);
+      await other.focus();
+      await expect(other).toBeFocused();
+      await sources.release(refresh);
+      await expect(opener).toHaveCount(0);
+      await expect(other).toBeFocused();
+      expect(await headingFocused(browser)).toBe(false);
+    },
+  );
+
+  pagedSources(
+    "keeps the focus on the opener when the deletion is cancelled",
+    async ({ browser, screen, sources }) => {
+      await sources.open("snapshots");
+      const opener = screen.getByRole("button", anySnapshot).nth(1);
+      await opener.tap();
+      const confirmation = screen.getByRole(
+        "alertdialog",
+        /^Delete the snapshot/,
+      );
+      await confirmation.getByRole("button", "Cancel").tap();
+      await expect(confirmation).toBeHidden();
+      await waitForDialogExit(browser);
+      await expect(opener).toBeFocused();
+    },
+  );
+});
+
 describe("open template form after a snapshot refresh", () => {
   const sourceAction = "Make template from snapshot 0193a000…00b1";
   const draft = "review-template-draft";
