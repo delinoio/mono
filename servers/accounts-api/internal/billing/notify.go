@@ -439,17 +439,16 @@ func (s *Service) checkOrganizationNotice(ctx context.Context, n notification, l
 }
 
 func (s *Service) organizationNoticeSuppressionReason(ctx context.Context, n notification) (string, error) {
-	key, hasKind := strings.CutPrefix(n.DedupKey, string(n.Kind)+"/")
-	linkID, start, hasStart := strings.Cut(key, "/")
-	blockStart, err := strconv.ParseInt(start, 10, 64)
-	if !hasKind || !hasStart || !uuidv7.Valid(linkID) || err != nil || strconv.FormatInt(blockStart, 10) != start {
+	linkID, blockStart, recovery, ok := parseOrganizationNoticeKey(n.Kind, n.DedupKey)
+	if !ok {
 		return "invalid_organization_notice_key", nil
 	}
 
 	var blockedSince time.Time
-	err = s.db.Pool.QueryRow(ctx, `SELECT blocked_since FROM organization_links
+	var lastAllowed int64
+	err := s.db.Pool.QueryRow(ctx, `SELECT blocked_since, last_allowed_sequence FROM organization_links
 		WHERE organization_link_id = $1 AND billing_account_id = $2 AND unlink_time IS NULL
-			AND billing_status IN ('blocked', 'suspended')`, linkID, n.BillingAccountID).Scan(&blockedSince)
+			AND billing_status IN ('blocked', 'suspended')`, linkID, n.BillingAccountID).Scan(&blockedSince, &lastAllowed)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "organization_block_not_current", nil
 	}
@@ -459,7 +458,61 @@ func (s *Service) organizationNoticeSuppressionReason(ctx context.Context, n not
 	if blockedSince.UnixMicro() != blockStart {
 		return "organization_block_not_current", nil
 	}
+	// A block that follows a recovery of the link at a lower clock sample can
+	// have the same block start as the earlier block, so the recovery sequence
+	// identifies the block period together with the block start.
+	if lastAllowed == recovery {
+		return "", nil
+	}
+	if recovery != 0 {
+		return "organization_block_not_current", nil
+	}
+	// A key without a sequence on a link that has recovered is either a notice
+	// that an older version queued for this block (it wrote no sequence), or the
+	// notice of an earlier block with the same block start. Only the second
+	// kind has a successor: the notice of the current block exists under the key
+	// with the sequence. Without that successor the notice is the current one.
+	//
+	// Workaround for pending notices that were queued before the recovery
+	// sequence joined the key. Remove it once no deployment can still hold such
+	// a pending notice, that is when every notice without a sequence on a
+	// recovered link was sent or abandoned.
+	successor := organizationNoticeKey(n.Kind, linkID, blockedSince, lastAllowed)
+	var successorQueued bool
+	if err := s.db.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM billing_notifications
+		WHERE dedup_key = $1 AND billing_account_id = $2)`, successor, n.BillingAccountID).Scan(&successorQueued); err != nil {
+		return "", fmt.Errorf("read organization notice of the current block: %w", err)
+	}
+	if successorQueued {
+		return "organization_block_not_current", nil
+	}
 	return "", nil
+}
+
+// parseOrganizationNoticeKey reads the link ID, the block start in Unix
+// microseconds and the recovery sequence (0 when the key has none) from the
+// deduplication key of a blocked or suspended notice. It accepts only the
+// canonical forms that organizationNoticeKey writes.
+func parseOrganizationNoticeKey(kind NotificationKind, dedupKey string) (linkID string, blockStart, recovery int64, ok bool) {
+	key, hasKind := strings.CutPrefix(dedupKey, string(kind)+"/")
+	linkID, rest, hasStart := strings.Cut(key, "/")
+	if !hasKind || !hasStart || !uuidv7.Valid(linkID) {
+		return "", 0, 0, false
+	}
+	start, recoveryText, hasRecovery := strings.Cut(rest, "/")
+	blockStart, err := strconv.ParseInt(start, 10, 64)
+	if err != nil || strconv.FormatInt(blockStart, 10) != start {
+		return "", 0, 0, false
+	}
+	if hasRecovery {
+		recovery, err = strconv.ParseInt(recoveryText, 10, 64)
+		// The key of a block without a recovery has no sequence, so a sequence
+		// of 0 or a non-canonical number is invalid.
+		if err != nil || recovery <= 0 || strconv.FormatInt(recovery, 10) != recoveryText {
+			return "", 0, 0, false
+		}
+	}
+	return linkID, blockStart, recovery, true
 }
 
 // abandonCreditExpiryNotice retires the notice and keeps prior recipient records.
