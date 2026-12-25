@@ -39,6 +39,8 @@ func Fetch(ctx context.Context, client *http.Client, baseURL, key string) ([]Upd
 	if err != nil {
 		return nil, ErrInvalid
 	}
+	// Some providers reject the default name of an HTTP library.
+	req.Header.Set("User-Agent", "delino-gateway")
 	if key != "" {
 		req.Header.Set("Authorization", "Bearer "+key)
 	}

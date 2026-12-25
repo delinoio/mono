@@ -55,6 +55,12 @@ type Target struct {
 	Total, First, Idle  time.Duration
 	Mock                *Step
 	Client              *http.Client
+	// Auth, SessionHeader and ForwardUserAgent are documented requirements of
+	// one provider. Session is an opaque conversation ID, never client data.
+	Auth             AuthScheme
+	SessionHeader    SessionHeader
+	Session          string
+	ForwardUserAgent bool
 	// Framed reports the actual framing of a successful response before the
 	// first call to Filter. The request stream flag does not decide it.
 	Framed func(Framing)
@@ -139,6 +145,8 @@ func upstream(ctx context.Context, q Request, r *http.Request, t Target) (*http.
 	}
 	if t.Key != "" {
 		switch {
+		case t.Auth == BearerAuth:
+			req.Header.Set("Authorization", "Bearer "+t.Key)
 		case strings.HasPrefix(q.Path, "/v1/messages"):
 			req.Header.Set("X-Api-Key", t.Key)
 		case gemini.MatchString(q.Path):
@@ -147,6 +155,7 @@ func upstream(ctx context.Context, q Request, r *http.Request, t Target) (*http.
 			req.Header.Set("Authorization", "Bearer "+t.Key)
 		}
 	}
+	t.identify(req, r)
 	return req, nil
 }
 

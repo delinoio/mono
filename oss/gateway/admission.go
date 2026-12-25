@@ -236,6 +236,7 @@ func (g *gateway) admit(ctx context.Context, r *http.Request, op *call) (dispatc
 		d.credential = sp.Credentials[c.Key]
 		p := cfg.Providers[c.Provider]
 		d.target = native.Target{Model: c.Model, BaseURL: p.BaseURL, Total: c.Timeout, First: time.Duration(cfg.FirstSeconds) * time.Second, Idle: time.Duration(cfg.IdleSeconds) * time.Second}
+		d.target.Auth, d.target.SessionHeader, d.target.ForwardUserAgent = p.Auth, p.SessionHeader, p.ForwardUserAgent
 		if p.Mock {
 			step := native.Step{}
 			if len(p.Steps) > 0 {
