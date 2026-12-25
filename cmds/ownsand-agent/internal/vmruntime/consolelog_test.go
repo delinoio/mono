@@ -179,6 +179,75 @@ func TestCappedLogTrimsAndCountsExistingBytes(t *testing.T) {
 	}
 }
 
+// A log that exists with wider permissions (for example from an older agent
+// version) is set to owner-only when it is opened, and the bytes below the cap
+// stay as they are. A new log gets owner-only permissions under a permissive
+// umask. Windows has no owner-only mode bits, so the mode is not checked there.
+func TestOpenCappedLogSetsOwnerOnlyMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no owner-only mode bits")
+	}
+	const limit = 64
+	assertMode := func(path string) {
+		t.Helper()
+		st, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := st.Mode().Perm(); got != 0o600 {
+			t.Fatalf("mode of %s = %o, want 600", filepath.Base(path), got)
+		}
+	}
+	for _, kind := range []ConsoleLogKind{ConsoleLogKindFirecracker, ConsoleLogKindConsole} {
+		t.Run("existing below the cap", func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "log")
+			if err := os.WriteFile(path, []byte("seed"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			// WriteFile applies the umask, so set the wide mode explicitly.
+			if err := os.Chmod(path, 0o666); err != nil {
+				t.Fatal(err)
+			}
+			w, err := OpenCappedLog(path, limit, newTestLogger(io.Discard), "sbx", kind)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertMode(path)
+			w.Write([]byte("-more"))
+			w.Close()
+			assertMode(path)
+			got, _ := os.ReadFile(path)
+			if string(got) != "seed-more" {
+				t.Fatalf("file = %q, want %q", got, "seed-more")
+			}
+		})
+		t.Run("existing oversized", func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "log")
+			if err := os.WriteFile(path, bytes.Repeat([]byte("x"), 2*limit), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			w, err := OpenCappedLog(path, limit, newTestLogger(io.Discard), "sbx", kind)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.Close()
+			assertMode(path)
+			if st, _ := os.Stat(path); st.Size() != limit {
+				t.Fatalf("size = %d, want %d", st.Size(), limit)
+			}
+		})
+		t.Run("new file", func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "log")
+			w, err := OpenCappedLog(path, limit, newTestLogger(io.Discard), "sbx", kind)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w.Close()
+			assertMode(path)
+		})
+	}
+}
+
 // Stdout and stderr of one process write through the same value
 // concurrently; run with -race.
 func TestCappedLogConcurrentWriters(t *testing.T) {
