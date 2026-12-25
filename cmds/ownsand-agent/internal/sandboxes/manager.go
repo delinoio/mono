@@ -58,13 +58,13 @@ type ExecTracker interface {
 }
 
 // CreateGate admits creates; the update flow closes it while an update
-// installs or while the running version is revoked. BeginResume admits the
-// restore of a saved memory state: a paused sandbox with a saved state does not
-// block an installation, so the installation must not start during the restore.
-// A revoked version still resumes its sandboxes.
+// installs or while the running version is revoked. BeginStateTransfer admits the
+// restore and the snapshot of a saved memory state: a paused sandbox with a saved
+// state does not block an installation, so the installation must not start during
+// them. A revoked version still admits both.
 type CreateGate interface {
 	BeginCreate() (release func(), err error)
-	BeginResume() (release func(), err error)
+	BeginStateTransfer() (release func(), err error)
 }
 
 // CommandError is a command failure that becomes the ErrorDetail of a
@@ -548,8 +548,8 @@ func (m *Manager) SetLimits(l *ownsandv1.DeviceLimits) {
 // Busy reports whether a sandbox is creating, running or paused in memory, or is
 // deleting with a VM stop that has not been confirmed; an update installs
 // only when not busy. A paused sandbox with a saved memory state is idle: it has no
-// VM and the next agent process registers it again. CreateGate.BeginResume keeps
-// an installation from starting during its restore. A DELETING record whose runtime Delete is still running
+// VM and the next agent process registers it again. CreateGate.BeginStateTransfer keeps
+// an installation from starting during its restore or snapshot. A DELETING record whose runtime Delete is still running
 // or failed (sb.stopped is false) may still have a live VM, so it keeps the
 // agent busy until a Delete returns nil or startup reconciliation ends the
 // record. Pending runtime cleanup also keeps the agent busy, even after

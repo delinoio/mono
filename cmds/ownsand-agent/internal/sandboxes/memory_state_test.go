@@ -39,6 +39,8 @@ type savingRuntime struct {
 	// save the VM runs, unless the error is uncertain.
 	onSave    func(ctx context.Context) error
 	onRestore func(ctx context.Context) error
+	// onSnapshot runs in a snapshot of a saved state and can fail it.
+	onSnapshot func() error
 	// restoreKeepsState makes a failed restore leave the state complete.
 	restoreKeepsState bool
 
@@ -110,6 +112,11 @@ func (r *savingRuntime) SnapshotFromSavedState(_ context.Context, _ vmruntime.Sp
 	}
 	if err := os.MkdirAll(dst, 0o700); err != nil {
 		return vmruntime.SnapshotInfo{}, err
+	}
+	if r.onSnapshot != nil {
+		if err := r.onSnapshot(); err != nil {
+			return vmruntime.SnapshotInfo{}, err
+		}
 	}
 	return vmruntime.SnapshotInfo{SizeBytes: 4}, os.WriteFile(filepath.Join(dst, "disk"), []byte("disk"), 0o600)
 }
@@ -629,17 +636,23 @@ func TestSavedPauseDoesNotBlockUpdates(t *testing.T) {
 }
 
 type resumeGate struct {
-	err  error
-	held int
+	err       error
+	held      int
+	onRelease func()
 }
 
 func (g *resumeGate) BeginCreate() (func(), error) { return func() {}, nil }
-func (g *resumeGate) BeginResume() (func(), error) {
+func (g *resumeGate) BeginStateTransfer() (func(), error) {
 	if g.err != nil {
 		return nil, g.err
 	}
 	g.held++
-	return func() { g.held-- }, nil
+	return func() {
+		if g.onRelease != nil {
+			g.onRelease()
+		}
+		g.held--
+	}, nil
 }
 
 func TestSnapshotOfSavedPause(t *testing.T) {
@@ -662,6 +675,56 @@ func TestSnapshotOfSavedPause(t *testing.T) {
 	}
 	if _, err := e.resumeCmd(id); err != nil {
 		t.Fatalf("resume after the snapshot: %v", err)
+	}
+}
+
+// A capture of a saved state holds the update reservation until its snapshot is
+// published or cleaned up, because the paused sandbox does not block an update.
+func TestSnapshotOfSavedPauseExcludesUpdates(t *testing.T) {
+	e, rt := newSavingEnv(t)
+	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+	gate := &resumeGate{}
+	e.m.SetCreateGate(gate)
+	snapshot := func() error {
+		t.Helper()
+		snapshotID, err := uuidv7.NewString()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = e.m.CreateSnapshot(context.Background(), &ownsandv1.CreateSnapshotCommand{SnapshotId: snapshotID, SandboxId: id})
+		return err
+	}
+	// The running source makes the agent busy, so its capture needs no reservation.
+	gate.err = cmdErr(ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE, "installing")
+	if err := snapshot(); err != nil {
+		t.Fatalf("snapshot of the running sandbox: %v", err)
+	}
+	e.mustPause(id)
+	requireCode(t, snapshot(), ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE)
+	if n := rt.savedSnapshots.Load(); n != 0 {
+		t.Fatalf("%d captures ran during an installation", n)
+	}
+	gate.err = nil
+	for _, captureErr := range []error{nil, errors.New("disk full")} {
+		rt.onSnapshot = func() error {
+			if gate.held != 1 {
+				t.Errorf("held = %d during the capture, want 1", gate.held)
+			}
+			return captureErr
+		}
+		gate.onRelease = func() {
+			// The snapshots of the running and of the paused sandbox. The failed
+			// capture is cleaned up.
+			if dirs, err := os.ReadDir(e.st.Path(store.SnapshotsDir)); err != nil || len(dirs) != 2 {
+				t.Errorf("snapshots at the release = %v, %v, want 2", dirs, err)
+			}
+		}
+		if err := snapshot(); (err == nil) != (captureErr == nil) {
+			t.Fatalf("snapshot = %v, want the capture error %v", err, captureErr)
+		}
+		if gate.held != 0 {
+			t.Fatalf("held = %d after the capture", gate.held)
+		}
 	}
 }
 

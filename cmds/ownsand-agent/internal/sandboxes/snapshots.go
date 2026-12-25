@@ -285,6 +285,14 @@ func (m *Manager) CreateClaimedSnapshot(ctx context.Context, cmd *ownsandv1.Crea
 	if deleted {
 		return nil, m.abortedSnapshotError(id)
 	}
+	// The cleanup of this function runs before the release, so the agent does not
+	// restart for an update while the capture can still publish.
+	release, err := m.reserveSavedStateCapture(sb)
+	if err != nil {
+		m.logger.Warn("snapshot refused", "snapshot_id", id, "sandbox_id", sandboxID, "error", err)
+		return nil, err
+	}
+	defer release()
 	if m.beforeSnapshotCapture != nil {
 		m.beforeSnapshotCapture()
 	}

@@ -258,7 +258,7 @@ func (m *Manager) restoreMemoryState(ctx context.Context, sb *sandbox) (*ownsand
 	gate := m.gate
 	m.mu.Unlock()
 	if gate != nil {
-		release, err := gate.BeginResume()
+		release, err := gate.BeginStateTransfer()
 		if err != nil {
 			return nil, err
 		}
@@ -386,6 +386,20 @@ func (m *Manager) finishSave(ctx context.Context, sb *sandbox, vm vmruntime.VM, 
 	}
 	m.dropVM(sb)
 	m.logger.Info("restored the recorded sandbox state", "sandbox_id", id, "state", ownsandv1.SandboxState_SANDBOX_STATE_PAUSED.String())
+}
+
+// reserveSavedStateCapture excludes an update installation from the snapshot of a
+// saved memory state, whose sandbox does not make the agent busy. Another sandbox
+// needs no reservation. The caller holds sb.cmdMu, so the sandbox gets no VM
+// before the capture, and not m.mu, which the updater takes under its own lock.
+func (m *Manager) reserveSavedStateCapture(sb *sandbox) (release func(), err error) {
+	m.mu.Lock()
+	gate, saved := m.gate, sb.vm == nil && sb.rec.SavedPause()
+	m.mu.Unlock()
+	if gate == nil || !saved {
+		return func() {}, nil
+	}
+	return gate.BeginStateTransfer()
 }
 
 // snapshotSavedState captures a snapshot of a paused sandbox without a VM.
