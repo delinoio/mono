@@ -2234,7 +2234,8 @@ type WatchSessionRequest struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
 	OrganizationId string                 `protobuf:"bytes,1,opt,name=organization_id,json=organizationId,proto3" json:"organization_id,omitempty"`
 	SessionId      string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	// Stream events with a greater sequence.
+	// Stream transcript events with a greater sequence. The cursor applies to
+	// transcript events only, not to session metadata.
 	AfterSequence uint64 `protobuf:"varint,3,opt,name=after_sequence,json=afterSequence,proto3" json:"after_sequence,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2464,7 +2465,8 @@ type WatchSessionResponse_TranscriptEvent struct {
 }
 
 type WatchSessionResponse_Session struct {
-	// The changed session metadata.
+	// The changed session metadata, sent only for a change while the stream is
+	// open. It is not replayed after a reconnect.
 	Session *Session `protobuf:"bytes,3,opt,name=session,proto3,oneof"`
 }
 
