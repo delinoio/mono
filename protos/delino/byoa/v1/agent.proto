@@ -12,7 +12,7 @@ option go_package = "github.com/delinoio/mono/protos/delino/byoa/v1;byoav1";
 // owning contract is docs/protos-byoa-contract.md. No message of this package
 // has a field for a token, an API key or another credential.
 
-// A coding agent that the user installs.
+// A coding agent that BYOA can run.
 enum Agent {
   AGENT_UNSPECIFIED = 0;
   // OpenAI Codex.

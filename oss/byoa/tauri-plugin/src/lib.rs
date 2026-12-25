@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! Runs the coding agent that the user installed from a Tauri application.
+//! Runs an installed coding agent from a Tauri application.
 //!
 //! The plugin finds the `byoa` command, starts `byoa serve --stdio` for a
 //! webview and passes the lines of the protocol without a change. Use it with
