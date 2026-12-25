@@ -148,6 +148,13 @@ func (v *Validator) key(ctx context.Context, kid string) (*jose.JSONWebKey, erro
 		if key != nil {
 			return key, nil
 		}
+		// The select picks at random when the caller context and the shared
+		// result are both ready. A caller whose context ended did not present
+		// a rejected credential, so report its own context error and not the
+		// shared fetch failure.
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if outcome.Err != nil {
 			return nil, outcome.Err
 		}
