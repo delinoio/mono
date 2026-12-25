@@ -5,10 +5,13 @@ package work
 import (
 	"bytes"
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"connectrpc.com/connect"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
@@ -114,4 +117,68 @@ func TestStartupSandboxRetriesAfterPerCallTimeout(t *testing.T) { //nolint:paral
 			t.Fatalf("the runner failed its start before the overall deadline\n%s", logs.String())
 		}
 	})
+}
+
+// TestStartupSandboxDeadlineScope checks which runner states the startup
+// deadline of Timing.StartTimeout applies to. A CREATING runner counts it from
+// the creation time and a bound WARM runner from the binding time (UpdateTime).
+// A PREPARING runner already reached RUNNING, so an UNREACHABLE answer after the
+// creation deadline leaves it eligible for another read. Terminal states,
+// OwnSand's not_found and a guest OS mismatch fail every state as before.
+func TestStartupSandboxDeadlineScope(t *testing.T) { //nolint:paralleltest // Not parallel: newClosedPool sets process environment variables with t.Setenv.
+	const (
+		poll    = 10 * time.Second
+		startTO = 30 * time.Minute
+		// afterDeadline is an age that passed the startup deadline.
+		afterDeadline = startTO + time.Minute
+	)
+	sandbox := func(state ownsandv1.SandboxState) *ownsandv1.Sandbox {
+		return &ownsandv1.Sandbox{SandboxId: "sandbox", State: state}
+	}
+	unreachable := sandbox(ownsandv1.SandboxState_SANDBOX_STATE_UNREACHABLE)
+	mismatch := sandbox(ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+	mismatch.GuestOs = ownsandv1.GuestOs_GUEST_OS_WINDOWS
+	for _, tc := range []struct {
+		name  string
+		state sandrunv1.RunnerState
+		// age is the time since the runner creation, and bound is the time since
+		// its last update (the binding of a WARM runner).
+		age, bound time.Duration
+		sandbox    *ownsandv1.Sandbox
+		err        error
+		// wantFailure reports a recorded start failure (a rejected write here).
+		wantFailure bool
+		wantSandbox bool
+		wantNext    time.Duration
+	}{
+		{name: "preparing runner stays eligible after the creation deadline", state: runPrep, age: afterDeadline, sandbox: unreachable, wantNext: 2 * time.Second},
+		{name: "preparing runner proceeds when running", state: runPrep, age: afterDeadline, sandbox: sandbox(ownsandv1.SandboxState_SANDBOX_STATE_RUNNING), wantSandbox: true},
+		{name: "preparing runner keeps polling after a failed read", state: runPrep, age: afterDeadline, err: errors.New("unreachable"), wantNext: poll},
+		{name: "preparing runner fails on a terminal sandbox", state: runPrep, age: afterDeadline, sandbox: sandbox(ownsandv1.SandboxState_SANDBOX_STATE_FAILED), wantFailure: true},
+		{name: "preparing runner fails on not_found", state: runPrep, age: afterDeadline, err: connect.NewWireError(connect.CodeNotFound, errors.New("gone")), wantFailure: true},
+		{name: "preparing runner fails on a guest OS mismatch", state: runPrep, age: afterDeadline, sandbox: mismatch, wantFailure: true},
+		{name: "creating runner keeps the creation deadline", state: runCreating, age: afterDeadline, sandbox: unreachable, wantFailure: true},
+		{name: "bound warm runner keeps the binding deadline", state: runWarm, age: afterDeadline, bound: afterDeadline, sandbox: unreachable, wantFailure: true},
+		{name: "bound warm runner with a recent binding stays eligible", state: runWarm, age: afterDeadline, bound: time.Minute, sandbox: unreachable, wantNext: 2 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) { //nolint:paralleltest // Not parallel: the parent test sets process environment variables.
+			var logs bytes.Buffer
+			e := newPacingEngine(t, Timing{CreateTimeout: 7 * time.Second, SandboxPoll: poll, StartTimeout: startTO}, &logs)
+			synctest.Test(t, func(t *testing.T) {
+				now := time.Now()
+				r := &Runner{ID: "runner", SandboxID: "sandbox", State: tc.state, CreateTime: now.Add(-tc.age), UpdateTime: now.Add(-tc.bound)}
+				client := getSandboxClient{get: func(context.Context) (*ownsandv1.Sandbox, error) { return tc.sandbox, tc.err }}
+				sb, next := e.startupSandbox(t.Context(), client, r)
+				if (sb != nil) != tc.wantSandbox {
+					t.Fatalf("sandbox = %v, want one: %t", sb, tc.wantSandbox)
+				}
+				if got := strings.Contains(logs.String(), "runner_start_failure_update_failed"); got != tc.wantFailure {
+					t.Fatalf("start failure recorded = %t, want %t\n%s", got, tc.wantFailure, logs.String())
+				}
+				if next != tc.wantNext && !tc.wantFailure {
+					t.Fatalf("next wait = %v, want %v", next, tc.wantNext)
+				}
+			})
+		})
+	}
 }

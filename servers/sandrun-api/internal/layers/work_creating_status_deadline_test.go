@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
 
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
@@ -111,5 +112,53 @@ func TestCreatingStatusReadDeadline(t *testing.T) {
 				t.Fatal("the runner failed its start although the startup deadline had not passed")
 			}
 		})
+	}
+}
+
+// TestPreparingStatusAfterCreationDeadline checks that the creation deadline
+// does not fail a PREPARING runner. The runner reaches RUNNING and enters
+// PREPARING, the clock passes the 30-minute creation deadline, and one status
+// read succeeds with UNREACHABLE (a temporary device outage). The runner and
+// its request stay in place and OwnSand sees no delete. The next read shows
+// RUNNING and preparation proceeds.
+func TestPreparingStatusAfterCreationDeadline(t *testing.T) {
+	t.Parallel()
+	timing := testenv.FastWorkTiming()
+	fake := ownsandfake.New()
+	var reads atomic.Int32
+	var outage atomic.Bool
+	var w *workWorld
+	provider := hookedStatusFactory{Fake: fake, status: func(_ context.Context, get func() (*ownsandv1.Sandbox, error)) (*ownsandv1.Sandbox, error) {
+		sb, err := get()
+		// The first read ends CREATING. The second read belongs to the PREPARING
+		// step, which runs the guest preparation after it.
+		if err != nil || reads.Add(1) != 2 {
+			return sb, err
+		}
+		w.env.Clock.Advance(timing.StartTimeout + time.Minute)
+		outage.Store(true)
+		unreachable := proto.Clone(sb).(*ownsandv1.Sandbox)
+		unreachable.State = ownsandv1.SandboxState_SANDBOX_STATE_UNREACHABLE
+		return unreachable, nil
+	}}
+	w = newWorkWorldWithOptions(t, fake, layers.Options{OwnSand: provider, WorkTiming: &timing})
+	profileID := w.createProfile(t, devProfileProto("linux-dev", 0, 0))
+	session := w.createSession(t, w.env.User(w.org.Member), profileID)
+	requestID := session.GetDevSessionId()
+
+	eventually(t, "the UNREACHABLE read after the creation deadline", outage.Load)
+	// The runner continues after the outage, so the request reaches RUNNING.
+	w.waitState(t, requestID, sandrunv1.RequestState_REQUEST_STATE_RUNNING)
+	if got := reads.Load(); got < 3 {
+		t.Fatalf("status reads = %d, want a read after the outage", got)
+	}
+	if strings.Contains(w.env.Logs.String(), `"cause":"sandbox_start_timeout"`) {
+		t.Fatal("the PREPARING runner failed its start after the creation deadline")
+	}
+	if got := fake.Calls("DeleteSandbox"); got != 0 {
+		t.Fatalf("DeleteSandbox calls = %d, want none", got)
+	}
+	if got := fake.Active(w.osOrg); got != 1 {
+		t.Fatalf("active sandboxes = %d, want 1", got)
 	}
 }
