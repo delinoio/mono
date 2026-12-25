@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -499,6 +500,18 @@ func runLaunchd(cfg config.Config) int {
 	return mapped
 }
 
+// controlPlaneDisplayURL returns rawURL without its user information, for
+// operator output. It reports false when rawURL does not parse, so that the
+// caller never prints the raw value.
+func controlPlaneDisplayURL(rawURL string) (string, bool) {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return "", false
+	}
+	u.User = nil
+	return u.String(), true
+}
+
 func status(cfg config.Config, stdout, stderr io.Writer, c colors) int {
 	st, err := store.OpenForRead(cfg.StateDir)
 	if err != nil {
@@ -522,10 +535,22 @@ func status(cfg config.Config, stdout, stderr io.Writer, c colors) int {
 	if statusErr == nil && s == nil {
 		statusErr = errors.New("expected a status object, got null")
 	}
-	if statusErr == nil && s.APIURL != "" {
-		fmt.Fprintf(report, "%s %s\n", c.bold("Control plane:"), s.APIURL)
-	} else if agentErr == nil && a.APIURL != "" {
-		fmt.Fprintf(report, "%s %s\n", c.bold("Control plane:"), a.APIURL)
+	// The stored value can predate this check and hold user information, so
+	// the status output redacts it at display time. A non-empty value that
+	// does not parse prints no line and logs a warning without the value.
+	rawURL := ""
+	switch {
+	case statusErr == nil && s.APIURL != "":
+		rawURL = s.APIURL
+	case agentErr == nil && a.APIURL != "":
+		rawURL = a.APIURL
+	}
+	if rawURL != "" {
+		if shown, ok := controlPlaneDisplayURL(rawURL); ok {
+			fmt.Fprintf(report, "%s %s\n", c.bold("Control plane:"), shown)
+		} else {
+			slog.New(slog.NewJSONHandler(stderr, nil)).With("component", "ownsand-agent").Warn("stored control plane URL is not displayed because it does not parse")
+		}
 	}
 	if agentErr == nil && a.Removal.NoticeReceived {
 		fmt.Fprintf(report, "%s %s\n", c.bold("Removal:"), c.bad("in progress"))
