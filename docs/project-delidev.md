@@ -15,11 +15,11 @@ The [service connections](#service-connections), a feature in development, let p
 - `apps/delidev/`: workspace package `@apps/delidev`, the Rsbuild React frontend and the Tauri CLI scripts.
 - `apps/delidev/src-tauri/`: Rust crate `delidev` (library `delidev_lib`), the Tauri app shell. It is a member of the root Cargo workspace.
 - `oss/delidev/`: the push relay in Go, with its command, and the functions that forward Firebase alerts. Anyone can host the relay. `relay/` is the package that a server imports, `cmd/delidev-relay/` is the command, `firebase/` is the workspace package `@delino/delidev-firebase`, `proto/` owns the `delino.delidev.v1` schema and `packaging/` owns the distribution files and release instructions.
-- `servers/delidev-api/` (planned): workspace package `@servers/delidev-api`, the server that Delino hosts. It runs the relay from `oss/delidev/` and owns every feature that only the hosted service has.
+- `servers/delidev-api/`: workspace package `@servers/delidev-api`, the server that Delino hosts. It runs the relay from `oss/delidev/` and owns every feature that only the hosted service has.
 
 Create each planned path in the change that starts its implementation.
 
-The project has one deployable now, the native app, with one bundle per target platform. The planned hosted server is a second deployable. The Rust crate lives inside the app path because the Tauri CLI requires the `src-tauri` layout next to the frontend; it is not a shared crate under `crates/`. The project has no `cmds`, `crates`, `protos` or `packages` paths.
+The project has two deployables: the native app, with one bundle per target platform, and the hosted server. Neither is released yet. The Rust crate lives inside the app path because the Tauri CLI requires the `src-tauri` layout next to the frontend; it is not a shared crate under `crates/`. The project has no `cmds`, `crates`, `protos` or `packages` paths.
 
 ## Domain Contract Documents
 
@@ -31,12 +31,12 @@ The project has one deployable now, the native app, with one bundle per target p
 
 - Component IDs:
 
-| Component ID       | Path                             | Purpose                                          |
-| ------------------ | -------------------------------- | ------------------------------------------------ |
-| `delidev-frontend` | `apps/delidev/`                  | Web frontend that the webview loads.             |
-| `delidev-shell`    | `apps/delidev/src-tauri/`        | Tauri app shell, commands and runtime selection. |
-| `delidev-relay`    | `oss/delidev/`                   | Push relay that anyone can host.                 |
-| `delidev-api`      | `servers/delidev-api/` (planned) | Server that Delino hosts. It runs the relay.     |
+| Component ID       | Path                      | Purpose                                          |
+| ------------------ | ------------------------- | ------------------------------------------------ |
+| `delidev-frontend` | `apps/delidev/`           | Web frontend that the webview loads.             |
+| `delidev-shell`    | `apps/delidev/src-tauri/` | Tauri app shell, commands and runtime selection. |
+| `delidev-relay`    | `oss/delidev/`            | Push relay that anyone can host.                 |
+| `delidev-api`      | `servers/delidev-api/`    | Server that Delino hosts. It runs the relay.     |
 
 - Webview runtime per target, as the stable `WebviewRuntime` values that the `app_info` command returns:
 
