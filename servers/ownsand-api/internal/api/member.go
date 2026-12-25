@@ -187,6 +187,19 @@ func (h MemberHandler) RevokeInvitation(ctx context.Context, req *connect.Reques
 		if err != nil {
 			return err
 		}
+		// authorize read the caller's role without a lock. Take the
+		// organization share and then the caller's membership FOR SHARE, as
+		// CreateInvitation does, and read the role again under that lock
+		// before the invitation row lock: a removal or demotion of the caller
+		// that commits first rejects the revocation with the errors of
+		// authorize, and one that arrives later waits for this transaction.
+		// Only users reach this point, because API keys cannot manage members.
+		if err := lockOrganizationShare(ctx, tx, orgID); err != nil {
+			return err
+		}
+		if err := lockCallerMembership(ctx, tx, orgID, p.ID); err != nil {
+			return err
+		}
 		locked, err := scanInvitation(tx.QueryRow(ctx, "SELECT "+invitationColumns+" FROM invitations WHERE organization_id = $1 AND invitation_id = $2 FOR UPDATE", orgID, invID))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errNotFound("invitation")
