@@ -40,7 +40,13 @@ import {
   ShortId,
   useActionSignInNotice,
 } from "../components/ui.tsx";
-import { formatDuration, formatTime, labels } from "../format.ts";
+import {
+  formatDuration,
+  formatTime,
+  labels,
+  maxDeadlineText,
+  maxTtlText,
+} from "../format.ts";
 import { useI18n, useLatestTranslate } from "../i18n.ts";
 import { Link, RouteId, routePath } from "../router.tsx";
 import { enumText } from "../text.ts";
@@ -461,7 +467,7 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
             </div>
             <div className="detail-kv-row">
               <dt>{t("sandbox.details.maxTtl")}</dt>
-              <dd>{formatDuration(s.maxTtl, i18n)}</dd>
+              <dd>{maxTtlText(s, i18n)}</dd>
             </div>
             <div className="detail-kv-row">
               <dt>{t("sandbox.details.idleDeadline")}</dt>
@@ -469,7 +475,7 @@ export function SandboxPage({ sandboxId }: { sandboxId: string }) {
             </div>
             <div className="detail-kv-row">
               <dt>{t("sandbox.details.maxDeadline")}</dt>
-              <dd>{ended ? "—" : formatTime(s.maxDeadline, lang)}</dd>
+              <dd>{maxDeadlineText(s, i18n)}</dd>
             </div>
           </dl>
         </section>

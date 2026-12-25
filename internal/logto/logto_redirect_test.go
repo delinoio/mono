@@ -123,7 +123,7 @@ func TestLogtoRedirectsStayOnTenantOrigin(t *testing.T) {
 			})
 
 			t.Run("cancellation", func(t *testing.T) {
-				fixture := newRedirectCancellationFixture(t, client.http, redirectStallNone, redirectFixtureDeadline)
+				fixture := newRedirectCancellationFixture(t, client.http, redirectFixtureDeadline)
 				if err := fixture.run(); err != nil {
 					t.Fatal(err)
 				}

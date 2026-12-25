@@ -133,17 +133,8 @@ type Env struct {
 	stop                        func()
 	// baselineReady is the control event baseline check that the app wired
 	// when it was built. WaitForChannelAdmission reads it instead of
-	// Service.BaselineReady, which GateChannelAdmission replaces with a
-	// wrapper that can pause the caller.
+	// Service.BaselineReady, which a test can replace.
 	baselineReady func() bool
-	// admissionWait, when positive, replaces LeaseWaitTimeout as the bound of
-	// the baseline wait of WaitForChannelAdmission. Tests of the failure path
-	// set it to a short bound.
-	admissionWait time.Duration
-	// fixtureTimeout, when positive, replaces FixtureRPCTimeout as the bound
-	// of one fixture helper. Tests of the stalled-setup path set it to a
-	// short bound.
-	fixtureTimeout time.Duration
 	// leaseWaits tracks the lease wait goroutines that WaitForLease left
 	// running after a timeout. leaseWaitsCleanup registers their join once.
 	leaseWaits        sync.WaitGroup
@@ -240,8 +231,7 @@ func newEnv(t testing.TB, clock *Clock, skipPeriodicRevocationSweep bool, opts .
 func (e *Env) start() {
 	e.T.Helper()
 	// Register the join before any other cleanup of this environment, so it
-	// runs after them. A gate that GateChannelAdmission installed later
-	// releases first, which lets a stalled lease wait goroutine end.
+	// runs after the cleanup that lets a stalled lease wait goroutine end.
 	e.leaseWaitsCleanup.Do(func() { e.T.Cleanup(e.leaseWaits.Wait) })
 	a, err := app.New(e.opts)
 	if err != nil {
@@ -446,11 +436,7 @@ const FixtureRPCTimeout = 30 * time.Second
 // t, the handle that reports the failure of the helper, and applies the
 // fixture bound. A shorter deadline on that context stays effective.
 func (e *Env) fixtureContext(t testing.TB) (context.Context, context.CancelFunc) {
-	timeout := FixtureRPCTimeout
-	if e.fixtureTimeout > 0 {
-		timeout = e.fixtureTimeout
-	}
-	return context.WithTimeout(t.Context(), timeout)
+	return context.WithTimeout(t.Context(), FixtureRPCTimeout)
 }
 
 // NewOrg creates an organization owned by owner in good billing standing

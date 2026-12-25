@@ -837,6 +837,23 @@ header.topbar {
   justify-content: flex-end;
 }
 
+.topbar-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 0.75rem;
+  border-radius: var(--gw-radius-control);
+  background: var(--gw-neutral);
+  color: var(--gw-text);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.topbar-link:hover {
+  background: var(--gw-neutral-hover);
+}
+
 .status-pill {
   display: inline-flex;
   align-items: center;

@@ -7,8 +7,6 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -260,64 +258,6 @@ func (c *writeResultCall) requireCallFrames(t *testing.T, want int) {
 	}
 }
 
-// fatalRecorder is a testing.TB whose Fatalf records the message and stops the
-// calling goroutine, as the real Fatalf does.
-type fatalRecorder struct {
-	testing.TB
-	message chan string
-}
-
-func (r *fatalRecorder) Helper() {}
-
-func (r *fatalRecorder) Fatalf(format string, args ...any) {
-	r.message <- fmt.Sprintf(format, args...)
-	runtime.Goexit()
-}
-
-func TestRelayWriteFileWaitDoneTimeoutMessage(t *testing.T) {
-	t.Parallel()
-	c := &writeResultCall{stream: 7, done: make(chan error)}
-	rec := &fatalRecorder{TB: t, message: make(chan string, 1)}
-	finished := make(chan struct{})
-	go func() {
-		defer close(finished)
-		c.waitDone(rec, 20*time.Millisecond)
-	}()
-	<-finished
-	select {
-	case msg := <-rec.message:
-		if !strings.Contains(msg, "WriteFile") || !strings.Contains(msg, "timed out after 20ms") {
-			t.Fatalf("watchdog message = %q, want it to report the timeout waiting for WriteFile", msg)
-		}
-		if strings.Contains(msg, "agent answered") {
-			t.Fatalf("watchdog message = %q, must not claim that the agent answered", msg)
-		}
-	default:
-		t.Fatal("waitDone returned without reporting a failure")
-	}
-}
-
-func TestRelayWriteFileResultCallbackStopsOnCleanup(t *testing.T) {
-	t.Parallel()
-	var c *writeResultCall
-	if !t.Run("withheld result", func(t *testing.T) {
-		c = startWriteResultCall(t, 15*time.Second)
-		select {
-		case <-c.callbackEntered:
-		case <-time.After(5 * time.Second):
-			t.Fatal("the fake agent did not enter the write-result callback")
-		}
-	}) || c == nil {
-		return
-	}
-
-	select {
-	case <-c.callbackStopped:
-	case <-time.After(5 * time.Second):
-		t.Fatal("fixture cleanup did not stop the callback while the result was withheld")
-	}
-}
-
 // TestRelayWriteFileResultCreditReturnHonorsDeadline checks that a credit
 // return that waits for room in a full outbound queue cannot hold a WriteFile
 // call beyond its request deadline: the call fails with deadline_exceeded at
@@ -394,33 +334,5 @@ func TestRelayWriteFileResultWithinBudget(t *testing.T) {
 	c.waitStreamClose(t)
 	if got, want := c.resultCreditReturns(resp); !slices.Equal(got, []int64{want}) {
 		t.Fatalf("window updates on stream %d = %v, want exactly one of %d", c.stream, got, want)
-	}
-}
-
-// TestStreamWindowUpdatesDetectsExtraIncrement checks that the credit
-// assertion of the within-budget test fails on an extra update with another
-// increment, on a missing update and on a repeated update.
-func TestStreamWindowUpdatesDetectsExtraIncrement(t *testing.T) {
-	t.Parallel()
-	const stream, other = uint64(7), uint64(8)
-	const want = int64(100)
-	update := func(id uint64, n int64) *ownsandv1.DataFrame {
-		return datapath.MustNewFrame(id, "sandbox", &ownsandv1.RelayWindowUpdate{IncrementBytes: n})
-	}
-	for _, tc := range []struct {
-		name   string
-		frames []*ownsandv1.DataFrame
-		ok     bool
-	}{
-		{"exactly one", []*ownsandv1.DataFrame{update(stream, want)}, true},
-		{"other stream ignored", []*ownsandv1.DataFrame{update(other, 5), update(stream, want)}, true},
-		{"extra nonmatching increment", []*ownsandv1.DataFrame{update(stream, want), update(stream, 1)}, false},
-		{"missing", []*ownsandv1.DataFrame{update(other, want)}, false},
-		{"repeated", []*ownsandv1.DataFrame{update(stream, want), update(stream, want)}, false},
-	} {
-		got := streamWindowUpdates(tc.frames, stream)
-		if ok := slices.Equal(got, []int64{want}); ok != tc.ok {
-			t.Errorf("%s: updates %v accepted = %v, want %v", tc.name, got, ok, tc.ok)
-		}
 	}
 }

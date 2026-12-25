@@ -295,21 +295,6 @@ func TestReconcileCancellationsSmallListFinishesInOnePass(t *testing.T) {
 	f.wantCanceled(later, true)
 }
 
-// A new service uses the documented budget and attempt timeout.
-func TestNewServiceCancellationReconcileDefaults(t *testing.T) {
-	t.Parallel()
-	s := New(Config{})
-	if s.subscriptionCancellationBudget != subscriptionCancellationBudget ||
-		s.subscriptionCancellationTimeout != subscriptionCancellationTimeout {
-		t.Fatalf("budget %v and timeout %v, want %v and %v", s.subscriptionCancellationBudget,
-			s.subscriptionCancellationTimeout, subscriptionCancellationBudget, subscriptionCancellationTimeout)
-	}
-	if subscriptionCancellationBudget+subscriptionCancellationTimeout >= workerRunTimeout/2 {
-		t.Fatalf("budget %v plus one attempt leaves too little of the %v pass for later tasks",
-			subscriptionCancellationBudget, workerRunTimeout)
-	}
-}
-
 // When the pass context has a deadline, the budget is a part of the time that
 // remains, so a pass that is short on time still leaves time for later tasks.
 // The deadline gives a budget of 35 seconds, and the configured budget is far

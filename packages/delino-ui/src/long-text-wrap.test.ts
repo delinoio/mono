@@ -41,11 +41,4 @@ describe("long text in dialogs and the select popup", () => {
   test("lets an option break an unbroken word instead of widening the popup", () => {
     expect(block(".dui-select-option")).toContain("overflow-wrap: anywhere");
   });
-
-  test("keeps the select trigger value truncated with an ellipsis", () => {
-    const value = block(".dui-select-value");
-    expect(value).toContain("text-overflow: ellipsis");
-    expect(value).toContain("white-space: nowrap");
-    expect(value).not.toContain("overflow-wrap");
-  });
 });

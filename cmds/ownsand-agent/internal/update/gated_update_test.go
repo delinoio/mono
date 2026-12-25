@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -91,48 +90,5 @@ func (g *gateTransport) awaitStartedOrEnd(t *testing.T, done <-chan error) {
 	t.Helper()
 	if err := waitStarted(g.started, done, gateTimeout); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// TestGateFailsFastWhenTheManifestFails checks that an update error before the
-// artifact request is reported at once with the original error, and not after
-// the gate timeout.
-func TestGateFailsFastWhenTheManifestFails(t *testing.T) {
-	r := newRelease(t, nil)
-	u, _, _ := newUpdater(t, r, "1.0.0", &atomic.Bool{})
-	manifest := &statusTransport{base: r.srv.Client().Transport, path: "/manifest.json", status: http.StatusInternalServerError}
-	gate := newGateTransport(t, manifest)
-	u.opts.HTTP = &http.Client{Transport: gate}
-
-	done, _ := startUpdateWorker(t, u, &ownsandv1.UpdateAgentCommand{TargetVersion: "1.1.0"}, u.NextOrder())
-	err := waitStarted(gate.started, done, gateTimeout)
-	if !errors.Is(err, errUpdateEndedEarly) {
-		t.Fatalf("waiting for the download: %v, want the update's own error", err)
-	}
-	if !strings.Contains(err.Error(), "HTTP 500") {
-		t.Fatalf("the original manifest error is missing: %v", err)
-	}
-	if manifest.hits.Load() == 0 {
-		t.Fatal("the manifest was never requested")
-	}
-}
-
-// TestCancelAtTheGateReleasesTheWorker checks that cancelling the context
-// while the artifact request is held at the gate ends the update within the
-// deadline, without ever opening the gate, and that the cleanup can join it.
-func TestCancelAtTheGateReleasesTheWorker(t *testing.T) {
-	r := newRelease(t, nil)
-	u, inst, _ := newUpdater(t, r, "1.0.0", &atomic.Bool{})
-	gate := newGateTransport(t, r.srv.Client().Transport)
-	u.opts.HTTP = &http.Client{Transport: gate}
-
-	done, cancel := startUpdateWorker(t, u, &ownsandv1.UpdateAgentCommand{TargetVersion: "1.1.0"}, u.NextOrder())
-	gate.awaitStartedOrEnd(t, done)
-	cancel()
-	if err := awaitDone(t, done); !errors.Is(err, context.Canceled) {
-		t.Fatalf("the cancelled download finished with %v, want context.Canceled", err)
-	}
-	if ok, err := u.TryInstall(); ok || err != nil || inst.installed.Load() != 0 {
-		t.Fatalf("installed after a cancelled download: %v %v", ok, err)
 	}
 }

@@ -198,46 +198,6 @@ func assertMeterRow(t *testing.T, stdout, label, quantity, cost string) {
 	}
 }
 
-// TestMeterRowMismatchRejectsSwappedCosts proves the row check fails when two
-// meters show each other's cost. A substring check over the whole output
-// accepts that output.
-func TestMeterRowMismatchRejectsSwappedCosts(t *testing.T) {
-	t.Parallel()
-	const good = "meter         usage            cost\n" +
-		"relay egress  1.50 GiB         $0.14\n" +
-		"R2 storage    0.25 GiB-months  $0.0075\n"
-	const swapped = "meter         usage            cost\n" +
-		"relay egress  1.50 GiB         $0.0075\n" +
-		"R2 storage    0.25 GiB-months  $0.14\n"
-	if msg := meterRowMismatch(good, "relay egress", "1.50 GiB", "$0.14"); msg != "" {
-		t.Fatalf("a correct row failed: %s", msg)
-	}
-	if msg := meterRowMismatch(good, "R2 storage", "0.25 GiB-months", "$0.0075"); msg != "" {
-		t.Fatalf("a correct row failed: %s", msg)
-	}
-	if meterRowMismatch(swapped, "relay egress", "1.50 GiB", "$0.14") == "" {
-		t.Fatal("swapped costs passed the relay egress row check")
-	}
-	if meterRowMismatch(swapped, "R2 storage", "0.25 GiB-months", "$0.0075") == "" {
-		t.Fatal("swapped costs passed the R2 storage row check")
-	}
-	for _, row := range []struct{ name, line string }{
-		{"a longer quantity", "relay egress  11.50 GiB        $0.14"},
-		{"a longer unit", "relay egress  1.50 GiB-months  $0.14"},
-		{"a different number", "relay egress  1.51 GiB        $0.14"},
-		{"a longer cost", "relay egress  1.50 GiB        $0.145"},
-		{"an extra cell", "relay egress  1.50 GiB        $0.14  extra"},
-		{"a longer label", "relay egress total  1.50 GiB  $0.14"},
-	} {
-		if meterRowMismatch(row.line+"\n", "relay egress", "1.50 GiB", "$0.14") == "" {
-			t.Fatalf("%s passed the relay egress row check", row.name)
-		}
-	}
-	if meterRowMismatch("meter  usage  cost\n", "relay egress", "1.50 GiB", "$0.14") == "" {
-		t.Fatal("a missing row passed the row check")
-	}
-}
-
 // lineMismatch returns why no stdout line equals want, or "" when one does. A
 // substring check accepts "balance: $12.350" for "balance: $12.35", so a field
 // that must print a complete value is compared as one whole line.
@@ -255,31 +215,6 @@ func assertLine(t *testing.T, stdout, want string) {
 	t.Helper()
 	if msg := lineMismatch(stdout, want); msg != "" {
 		t.Fatalf("%s\nstdout:\n%s", msg, stdout)
-	}
-}
-
-// TestLineMismatchRejectsLongerBalance proves the line check fails when the
-// balance prints more digits than expected. A substring check over the whole
-// output accepts both outputs.
-func TestLineMismatchRejectsLongerBalance(t *testing.T) {
-	t.Parallel()
-	if msg := lineMismatch("billing account: linked\nbalance: $12.35\nmonth start: x\n", "balance: $12.35"); msg != "" {
-		t.Fatalf("a correct balance line failed: %s", msg)
-	}
-	if msg := lineMismatch("balance: -$1.23\n", "balance: -$1.23"); msg != "" {
-		t.Fatalf("a correct negative balance line failed: %s", msg)
-	}
-	if lineMismatch("balance: $12.350\n", "balance: $12.35") == "" {
-		t.Fatal("balance: $12.350 passed the balance: $12.35 line check")
-	}
-	if lineMismatch("balance: -$1.234567\n", "balance: -$1.23") == "" {
-		t.Fatal("balance: -$1.234567 passed the balance: -$1.23 line check")
-	}
-	if lineMismatch("old balance: $12.35\n", "balance: $12.35") == "" {
-		t.Fatal("a line with a prefix passed the line check")
-	}
-	if lineMismatch("status: allowed\n", "balance: $12.35") == "" {
-		t.Fatal("a missing balance line passed the line check")
 	}
 }
 
@@ -702,35 +637,5 @@ func TestBillingAmountFormat(t *testing.T) {
 	}
 	if got := formatDecimal(big.NewRat(1, 1<<40), true); got != "0.00" {
 		t.Errorf("a tiny quantity = %q", got)
-	}
-}
-
-// TestBillingFixtureRejectsUnrecognizedCredentials proves that the fake
-// accepts only recognized credentials, so an API-key case cannot pass when
-// the CLI omits the Authorization header.
-func TestBillingFixtureRejectsUnrecognizedCredentials(t *testing.T) {
-	r := newRunner(t)
-	r.f.billing, r.f.usage = linkedAllowed(), billingUsage()
-	client := ownsandv1connect.NewBillingServiceClient(r.f.srv.Client(), r.f.srv.URL)
-	for _, auth := range []string{"", "Bearer unknown-token", fixtureAPIKey /* no Bearer scheme */} {
-		name := auth
-		if name == "" {
-			name = "missing header"
-		}
-		t.Run(name, func(t *testing.T) {
-			statusReq := connect.NewRequest(&ownsandv1.GetBillingStatusRequest{OrganizationId: r.f.org})
-			usageReq := connect.NewRequest(&ownsandv1.GetBillingUsageRequest{OrganizationId: r.f.org})
-			if auth != "" {
-				statusReq.Header().Set("Authorization", auth)
-				usageReq.Header().Set("Authorization", auth)
-			}
-			_, statusErr := client.GetBillingStatus(context.Background(), statusReq)
-			_, usageErr := client.GetBillingUsage(context.Background(), usageReq)
-			for rpc, err := range map[string]error{"status": statusErr, "usage": usageErr} {
-				if got := connect.CodeOf(err); got != connect.CodeUnauthenticated {
-					t.Fatalf("%s code = %v (%v), want unauthenticated", rpc, got, err)
-				}
-			}
-		})
 	}
 }

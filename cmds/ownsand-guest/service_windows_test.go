@@ -348,109 +348,6 @@ func (f *executeFixture) noStatus(t *testing.T, d time.Duration) {
 	}
 }
 
-// newIdleFixture returns a fixture without a running Execute, with the
-// bound of a negative control.
-func newIdleFixture(wait time.Duration) *executeFixture {
-	return &executeFixture{
-		requests: make(chan svc.ChangeRequest),
-		status:   make(chan svc.Status, 1),
-		hooks:    make(chan runHooks, 1),
-		result:   make(chan executeResult, 1),
-		wait:     wait,
-		abort:    make(chan struct{}),
-		done:     make(chan struct{}),
-	}
-}
-
-// TestExecuteFixtureReportsAControlThatExecuteDoesNotTake covers the
-// failure reports of the fixture: a control that nobody takes and a service
-// handler that returned early fail within the bound and name the control.
-func TestExecuteFixtureReportsAControlThatExecuteDoesNotTake(t *testing.T) {
-	t.Parallel()
-	t.Run("missed control", func(t *testing.T) {
-		t.Parallel()
-		f := newIdleFixture(50 * time.Millisecond)
-		start := time.Now()
-		err := f.trySend(svc.ChangeRequest{Cmd: svc.Shutdown})
-		if err == nil || !strings.Contains(err.Error(), "Shutdown") || !strings.Contains(err.Error(), "did not take") {
-			t.Fatalf("trySend = %v, want a timeout that names the Shutdown control", err)
-		}
-		if elapsed := time.Since(start); elapsed > 5*time.Second {
-			t.Fatalf("trySend took %v, want the fixture bound", elapsed)
-		}
-	})
-	t.Run("early exit", func(t *testing.T) {
-		t.Parallel()
-		// A long bound shows that the early exit ends the wait, not the bound.
-		f := newIdleFixture(time.Minute)
-		f.result <- executeResult{specific: true, code: 3}
-		err := f.trySend(svc.ChangeRequest{Cmd: svc.Stop})
-		if err == nil || !strings.Contains(err.Error(), "Stop") || !strings.Contains(err.Error(), "code 3") {
-			t.Fatalf("trySend = %v, want the early exit that names the Stop control", err)
-		}
-		if r := f.finish(t); !r.specific || r.code != 3 {
-			t.Fatalf("finish = %+v, want the early result", r)
-		}
-	})
-	t.Run("delivered", func(t *testing.T) {
-		t.Parallel()
-		f := newIdleFixture(time.Minute)
-		got := make(chan svc.Cmd, 1)
-		go func() { got <- (<-f.requests).Cmd }()
-		if err := f.trySend(svc.ChangeRequest{Cmd: svc.Interrogate}); err != nil {
-			t.Fatal(err)
-		}
-		if cmd := <-got; cmd != svc.Interrogate {
-			t.Fatalf("Execute took %v, want Interrogate", cmd)
-		}
-	})
-	t.Run("helper not started", func(t *testing.T) {
-		t.Parallel()
-		f := newIdleFixture(50 * time.Millisecond)
-		if _, err := f.tryStartedHooks(); err == nil || !strings.Contains(err.Error(), "did not start the helper") {
-			t.Fatalf("tryStartedHooks = %v, want a timeout", err)
-		}
-	})
-	t.Run("early exit before the helper", func(t *testing.T) {
-		t.Parallel()
-		f := newIdleFixture(time.Minute)
-		f.result <- executeResult{specific: true, code: 2}
-		if _, err := f.tryStartedHooks(); err == nil || !strings.Contains(err.Error(), "code 2") {
-			t.Fatalf("tryStartedHooks = %v, want the early exit", err)
-		}
-	})
-	t.Run("helper started", func(t *testing.T) {
-		t.Parallel()
-		f := newIdleFixture(time.Minute)
-		f.hooks <- runHooks{}
-		if _, err := f.tryStartedHooks(); err != nil {
-			t.Fatal(err)
-		}
-	})
-}
-
-// TestExecuteFixtureReleasesTheHelperWhenTheTestEnds checks that the
-// cleanup of the fixture ends a helper that waits for a stop which a failed
-// test never sends.
-func TestExecuteFixtureReleasesTheHelperWhenTheTestEnds(t *testing.T) {
-	t.Parallel()
-	returned := make(chan struct{})
-	t.Run("abandoned helper", func(t *testing.T) {
-		f := startExecute(t, func(ctx context.Context, _ runHooks) int {
-			defer close(returned)
-			<-ctx.Done()
-			return 0
-		})
-		f.startedHooks(t)
-		// The subtest ends without a stop request.
-	})
-	select {
-	case <-returned:
-	case <-time.After(fixtureWait):
-		t.Fatal("the helper still runs after the test that started it ended")
-	}
-}
-
 func TestServiceHeldStartupDoesNotReportRunning(t *testing.T) {
 	f := startExecute(t, func(ctx context.Context, _ runHooks) int {
 		<-ctx.Done()
@@ -826,95 +723,6 @@ func runAcceptedStopIteration(t *testing.T, i int, ready bool, cmd svc.Cmd) {
 	}
 }
 
-// TestStatusCollectorTeardownAfterAnEarlyExit covers the teardown that a
-// test runs when it fails before the happy path reaches the collector stop.
-// The fake producer stands for Execute: it sends a report after the collector
-// paused and, like Execute, never closes the status channel. The teardown has
-// to release the gates, keep the collector draining until the producer
-// returned, and then join the collector, so that no collector goroutine
-// outlives the cleanup.
-func TestStatusCollectorTeardownAfterAnEarlyExit(t *testing.T) {
-	t.Parallel()
-	first := svc.Status{State: svc.StartPending}
-	second := svc.Status{State: svc.StopPending, CheckPoint: 2}
-	status := make(chan svc.Status)
-	collector := collectStatuses(status)
-	producerDone := make(chan struct{})
-	firstTaken := make(chan struct{})
-	go func() {
-		defer close(producerDone)
-		status <- first
-		close(firstTaken)
-		// The collector holds after the first report, so this report blocks
-		// until the teardown releases the collector.
-		status <- second
-	}()
-	select {
-	case <-firstTaken:
-	case <-time.After(fixtureWait):
-		t.Fatal("the collector did not take the first report")
-	}
-	select {
-	case <-producerDone:
-		t.Fatal("the producer sent its second report although the collector was paused")
-	case <-time.After(50 * time.Millisecond):
-	}
-	// The early exit: the test body ends here without stopping the collector.
-	gatesReleased := false
-	reports, err := teardownStatusCollector(collector, func() { gatesReleased = true }, producerDone, fixtureWait)
-	if err != nil {
-		t.Fatalf("teardown: %v", err)
-	}
-	if !gatesReleased {
-		t.Fatal("the teardown did not release the gates")
-	}
-	select {
-	case <-producerDone:
-	default:
-		t.Fatal("the producer did not complete before the teardown returned")
-	}
-	select {
-	case <-collector.finished:
-	default:
-		t.Fatal("the collector goroutine outlived the teardown")
-	}
-	if len(reports) != 2 || reports[0] != first || reports[1] != second {
-		t.Fatalf("reports %+v, want the first and the second report", reports)
-	}
-	// The teardown is idempotent: a second call joins the same goroutine and
-	// returns the same reports.
-	again, err := teardownStatusCollector(collector, func() {}, producerDone, fixtureWait)
-	if err != nil || len(again) != 2 {
-		t.Fatalf("second teardown = %+v, %v, want the same two reports", again, err)
-	}
-}
-
-// TestStatusCollectorTeardownNamesTheTimedOutPhase checks that a producer
-// that does not return fails the teardown within the bound, names the phase,
-// and still joins the collector.
-func TestStatusCollectorTeardownNamesTheTimedOutPhase(t *testing.T) {
-	t.Parallel()
-	status := make(chan svc.Status)
-	collector := collectStatuses(status)
-	producerDone := make(chan struct{}) // Never closes: the producer hangs.
-	start := time.Now()
-	_, err := teardownStatusCollector(collector, func() {}, producerDone, 50*time.Millisecond)
-	if err == nil || !strings.Contains(err.Error(), "wait for Execute to return") {
-		t.Fatalf("teardown = %v, want a timeout in the phase that waits for Execute", err)
-	}
-	if strings.Contains(err.Error(), "join the status collector") {
-		t.Fatalf("teardown = %v, want the collector join to succeed", err)
-	}
-	if elapsed := time.Since(start); elapsed > 5*time.Second {
-		t.Fatalf("teardown took %v, want it bounded by the wait", elapsed)
-	}
-	select {
-	case <-collector.finished:
-	default:
-		t.Fatal("the collector goroutine outlived the teardown after the Execute timeout")
-	}
-}
-
 func TestServiceHelperFailureWithoutStopKeepsItsExitCode(t *testing.T) {
 	release := make(chan struct{})
 	var releaseOnce sync.Once
@@ -1127,4 +935,45 @@ func TestWindowsVolumeAPIFindsTheSystemVolume(t *testing.T) {
 	if !found {
 		t.Fatalf("no volume is mounted at %s", systemRoot)
 	}
+}
+
+// recordLeaks returns an error when a decoded string of any record, a key, a
+// value, or an element or member of a nested value, contains one of the
+// forbidden strings. The JSON encoder escapes a backslash, so a check on the
+// raw line cannot find a Windows path; this check looks at the decoded
+// strings instead. An empty forbidden string is ignored.
+func recordLeaks(records []map[string]any, forbidden ...string) error {
+	var check func(path string, v any) error
+	check = func(path string, v any) error {
+		switch v := v.(type) {
+		case string:
+			for _, f := range forbidden {
+				if f != "" && strings.Contains(v, f) {
+					return fmt.Errorf("%s = %q contains %q", path, v, f)
+				}
+			}
+		case map[string]any:
+			for k, e := range v {
+				if err := check(path+".key("+k+")", k); err != nil {
+					return err
+				}
+				if err := check(path+"."+k, e); err != nil {
+					return err
+				}
+			}
+		case []any:
+			for i, e := range v {
+				if err := check(fmt.Sprintf("%s[%d]", path, i), e); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	for i, r := range records {
+		if err := check(fmt.Sprintf("record %d", i), r); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //
-// Assertion helper of the end-to-end test (src/e2e.test.ts). It lives apart
-// from the test file so that a unit test can cover it without a control plane
-// (the end-to-end test is skipped unless the OwnSand end-to-end suite starts
-// it).
+// Assertion helper of the end-to-end test (src/e2e.test.ts).
 import { expect } from "@rstest/core";
 import { type ExecResult, ExecResultKind } from "../operations/exec.ts";
 

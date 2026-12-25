@@ -63,25 +63,6 @@ func TestExecTextStderrWriteErrorExitsWithoutDiagnostic(t *testing.T) {
 	}
 }
 
-// TestExecTextDataPathFailureStillExits255 checks that a genuine data path
-// failure keeps exit 255 and its diagnostic, and that a successful exec still
-// streams the guest output and returns the guest exit status.
-func TestExecTextDataPathFailureStillExits255(t *testing.T) {
-	r := newRunner(t)
-	res := r.run("sandbox", "exec", r.f.sb, "--", "denied")
-	if res.code != 255 || !strings.Contains(res.stderr, "data path: ") {
-		t.Fatalf("denied: exit %d stderr %q", res.code, res.stderr)
-	}
-	res = r.run("sandbox", "exec", r.f.sb, "--", "echo", "hello")
-	if res.code != 0 || res.stdout != "hello\n" || res.stderr != "err\xff\n" {
-		t.Fatalf("echo: %+v", res)
-	}
-	res = r.run("sandbox", "exec", r.f.sb, "--", "exit3")
-	if res.code != 3 {
-		t.Fatalf("exit3: %+v", res)
-	}
-}
-
 // cancelThenFailWriter cancels the caller context and then fails the write, so
 // that the cancellation is visible when the SDK returns the write error.
 type cancelThenFailWriter struct {

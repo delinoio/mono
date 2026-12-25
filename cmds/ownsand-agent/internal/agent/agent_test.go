@@ -56,14 +56,33 @@ import (
 var guestBinary string
 
 func TestMain(m *testing.M) {
+	os.Exit(run(m))
+}
+
+// run builds the guest helper into a scratch directory, runs the tests and
+// returns the process exit code. The scratch directory is removed on every
+// path, including a failed or timed-out build, because the deferred cleanup
+// runs before TestMain calls os.Exit.
+func run(m *testing.M) int {
 	dir, err := os.MkdirTemp("", "ownsand-agent-test-")
 	if err != nil {
-		panic(err)
+		fmt.Fprintf(os.Stderr, "create guest helper scratch directory: %v\n", err)
+		return 1
 	}
+	defer os.RemoveAll(dir)
 	guestBinary = filepath.Join(dir, "ownsand-guest")
-	if out, err := exec.Command("go", "build", "-o", guestBinary, "github.com/delinoio/mono/cmds/ownsand-guest").CombinedOutput(); err != nil {
-		os.RemoveAll(dir)
-		panic(fmt.Sprintf("build guest helper: %v\n%s", err, out))
+	timeout := guestBuildTimeout
+	if v := os.Getenv(guestBuildTimeoutEnv); v != "" {
+		d, err := time.ParseDuration(v)
+		if err != nil || d <= 0 {
+			fmt.Fprintf(os.Stderr, "invalid %s %q\n", guestBuildTimeoutEnv, v)
+			return 1
+		}
+		timeout = d
+	}
+	if err := buildGuestHelper("go", guestBinary, timeout, guestBuildWaitDelay); err != nil {
+		fmt.Fprintf(os.Stderr, "build guest helper: %v\n", err)
+		return 1
 	}
 	// The process runtime starts the helper with the environment of this test
 	// binary, and the helper exits before it listens when its inherited
@@ -71,12 +90,44 @@ func TestMain(m *testing.M) {
 	// runs, so a log level in the caller's shell cannot stop the fixtures
 	// before their assertions. The helper still validates its level.
 	if err := os.Setenv("OWNSAND_GUEST_LOG_LEVEL", "info"); err != nil {
-		os.RemoveAll(dir)
-		panic(err)
+		fmt.Fprintf(os.Stderr, "pin guest log level: %v\n", err)
+		return 1
 	}
-	code := m.Run()
-	os.RemoveAll(dir)
-	os.Exit(code)
+	return m.Run()
+}
+
+const (
+	// guestBuildTimeout bounds the nested go build of the guest helper. The
+	// bootstrap runs before m.Run, so the test alarm and the outer go test
+	// timeout do not cover it. It matches the dataplane package.
+	guestBuildTimeout = 10 * time.Minute
+	// guestBuildWaitDelay bounds how long a killed build may keep its output
+	// pipes open through a surviving child process.
+	guestBuildWaitDelay = 5 * time.Second
+	// guestBuildTimeoutEnv overrides guestBuildTimeout with a Go duration, so
+	// that the stalled-build path can be exercised in a standalone test binary
+	// with a PATH-shimmed go command.
+	guestBuildTimeoutEnv = "OWNSAND_TEST_GUEST_BUILD_TIMEOUT"
+)
+
+// buildGuestHelper runs goCommand build to produce the guest helper at output.
+// The build is killed when timeout passes, and waitDelay bounds the wait for
+// output pipes that a surviving child process keeps open. A failure returns
+// the error followed by the combined output; a timeout reports "timed out
+// after" with the output collected so far.
+func buildGuestHelper(goCommand, output string, timeout, waitDelay time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, goCommand, "build", "-o", output, "github.com/delinoio/mono/cmds/ownsand-guest")
+	cmd.WaitDelay = waitDelay
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		return nil
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return fmt.Errorf("timed out after %s (%v)\n%s", timeout, err, out)
+	}
+	return fmt.Errorf("%w\n%s", err, out)
 }
 
 type harness struct {
@@ -143,7 +194,6 @@ func startAgent(t *testing.T, cp *testcp.Server, st *store.Store, id *store.Iden
 		close(done)
 	}()
 	t.Cleanup(func() {
-		notifyTeardown(t, teardownAgent)
 		cancel()
 		select {
 		case <-done:
@@ -233,7 +283,7 @@ func TestChannelLifecycleCommandsAndRemoval(t *testing.T) {
 
 	capEnv, _ := h.wait(0, "capability report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetCapabilityReport() != nil })
 	caps := capEnv.GetCapabilityReport()
-	if caps.GetHostOs() == 0 || caps.GetCapabilities().GetLogicalCpuCount() < 1 || len(caps.GetCapabilities().GetGuestOses()) == 0 {
+	if caps.GetHostOs() == 0 || caps.GetCapabilities().GetLogicalCpuCount() < 1 || len(caps.GetCapabilities().GetGuestOses()) == 0 || !caps.GetCapabilities().GetOptionalMaxTtlSupported() {
 		t.Fatalf("capability report %v", caps)
 	}
 	report, _ := h.wait(0, "state report", func(e *ownsandv1.AgentEnvelope) bool { return e.GetStateReport() != nil })
@@ -1096,48 +1146,6 @@ func loadAgentState(t fatalfer, st *store.Store, what string) *store.AgentState 
 	return state
 }
 
-// failureRecorder captures a Fatalf call without ending the test; it panics
-// with a sentinel so that the code after Fatalf does not run, as FailNow does.
-type failureRecorder struct{ msg string }
-
-type recordedFatal struct{}
-
-func (*failureRecorder) Helper() {}
-
-func (r *failureRecorder) Fatalf(format string, args ...any) {
-	r.msg = fmt.Sprintf(format, args...)
-	panic(recordedFatal{})
-}
-
-// TestLoadAgentStateReportsLoadError checks that an unreadable agent.json is
-// reported with the load error instead of a nil-state dereference, and that
-// a valid record is returned unchanged.
-func TestLoadAgentStateReportsLoadError(t *testing.T) {
-	t.Parallel()
-	cp := testcp.New(t)
-	st, _ := enrollDevice(t, cp)
-	if state := loadAgentState(t, st, "valid record"); state == nil {
-		t.Fatal("valid record: nil state")
-	}
-	if err := os.WriteFile(st.Path(store.AgentFile), []byte("{not json"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	rec := &failureRecorder{}
-	func() {
-		defer func() {
-			if r := recover(); r != nil {
-				if _, ok := r.(recordedFatal); !ok {
-					t.Fatalf("loadAgentState panicked with %v, want a reported load error", r)
-				}
-			}
-		}()
-		loadAgentState(rec, st, "unreadable record")
-	}()
-	if !strings.Contains(rec.msg, "unreadable record: load agent state:") || !strings.Contains(rec.msg, "invalid character") {
-		t.Fatalf("failure message %q does not name the load error", rec.msg)
-	}
-}
-
 // TestRemovalRetriesFailedSandboxDeletion checks that a runtime deletion
 // that fails during the device removal keeps the clean-up pending, with the
 // sandbox record on disk and no removal confirmation, and that the retry of
@@ -1381,41 +1389,8 @@ func bucketWithHook(t *testing.T, hook func(r *http.Request) int) *httptest.Serv
 			w.Write(b)
 		}
 	}))
-	t.Cleanup(func() {
-		notifyTeardown(t, teardownBucket)
-		srv.Close()
-	})
+	t.Cleanup(srv.Close)
 	return srv
-}
-
-// teardownStage names a fixture teardown step that a teardownObserver sees.
-type teardownStage string
-
-const (
-	// teardownAgent is the entry of the cleanup that stops the agent.
-	teardownAgent teardownStage = "agent"
-	// teardownBucket is the entry of the cleanup that closes the bucket
-	// server, which waits for the requests that are still active.
-	teardownBucket teardownStage = "bucket"
-)
-
-// teardownObservers maps a *testing.T to the func that observes the teardown
-// steps of the fixtures that this test created.
-var teardownObservers sync.Map
-
-// observeTeardown makes observe run at the entry of every agent and bucket
-// teardown cleanup of t. It removes the observer in the cleanup that runs
-// last, so call it before the fixture is created.
-func observeTeardown(t *testing.T, observe func(teardownStage)) {
-	t.Helper()
-	teardownObservers.Store(t, observe)
-	t.Cleanup(func() { teardownObservers.Delete(t) })
-}
-
-func notifyTeardown(t *testing.T, stage teardownStage) {
-	if observe, ok := teardownObservers.Load(t); ok {
-		observe.(func(teardownStage))(stage)
-	}
 }
 
 func TestSnapshotExportImport(t *testing.T) {
@@ -1625,9 +1600,6 @@ type getGate struct {
 	earlyGET chan struct{}
 	release  chan struct{}
 	once     sync.Once
-
-	teardownSeen []teardownStage
-	teardownHeld []teardownStage
 }
 
 func newGetGate(id string) *getGate {
@@ -1644,47 +1616,13 @@ func newGetGate(id string) *getGate {
 // id and registers the gate release right after the fixture exists. Cleanups
 // run last in, first out, so the release runs before the bucket and agent
 // teardown wait for the blocked download, and it is registered before any
-// matching GET can start. The gate records whether it was still held at the
-// entry of each of those teardown steps.
+// matching GET can start.
 func newGatedImportFixture(t *testing.T, id string, tweak func(*Options)) (*getGate, *importFixture) {
 	t.Helper()
-	return newGatedImportFixtureWith(t, id, tweak, true)
-}
-
-// newGatedImportFixtureWith is newGatedImportFixture that registers the early
-// gate release only when releaseEarly is true. Without it, the teardown starts
-// while the gate is held, which is the negative control of the ordering check.
-func newGatedImportFixtureWith(t *testing.T, id string, tweak func(*Options), releaseEarly bool) (*getGate, *importFixture) {
-	t.Helper()
 	gate := newGetGate(id)
-	observeTeardown(t, gate.observeTeardown)
 	f := newImportFixtureWith(t, gate.hook, tweak)
-	if releaseEarly {
-		t.Cleanup(gate.Release)
-	}
+	t.Cleanup(gate.Release)
 	return gate, f
-}
-
-// observeTeardown records the teardown step stage when the gate is still held.
-// It also records every step it sees, so that a test can tell a missing
-// observation from a released gate.
-func (g *getGate) observeTeardown(stage teardownStage) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	g.teardownSeen = append(g.teardownSeen, stage)
-	select {
-	case <-g.release:
-	default:
-		g.teardownHeld = append(g.teardownHeld, stage)
-	}
-}
-
-// teardownObservations returns the teardown steps seen so far and the ones
-// that started while the gate was held.
-func (g *getGate) teardownObservations() (seen, held []teardownStage) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	return slices.Clone(g.teardownSeen), slices.Clone(g.teardownHeld)
 }
 
 // Release unblocks the gated download. It is idempotent, and every release

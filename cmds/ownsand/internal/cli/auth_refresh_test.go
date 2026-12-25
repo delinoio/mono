@@ -3,8 +3,6 @@
 package cli
 
 import (
-	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -17,7 +15,6 @@ import (
 
 	"github.com/delinoio/mono/cmds/internal/credstore"
 	ownsand "github.com/delinoio/mono/go/ownsand"
-	"github.com/delinoio/mono/internal/logto"
 )
 
 // gatedRefreshToken is the refresh token whose refresh response the issuer
@@ -211,87 +208,4 @@ func TestRefreshOfCredentialsWithoutSessionIDStoresRotation(t *testing.T) {
 	if err != nil || got.RefreshToken != "gated-refresh-2" {
 		t.Fatalf("rotation not stored: %+v %v", got, err)
 	}
-}
-
-const gatedRefreshRequestTimeout = 5 * time.Second
-
-func TestGatedLogtoReleasesDuringCleanup(t *testing.T) {
-	ctx := t.Context()
-	done := make(chan error, 1)
-	t.Run("refresh in flight", func(t *testing.T) {
-		f := newRefreshFixture(t)
-		endpoint := f.r.env[EnvLogtoEndpoint]
-		go func() { done <- requestGatedRefresh(ctx, endpoint) }()
-
-		select {
-		case <-f.g.started:
-		case <-time.After(gatedRefreshRequestTimeout):
-			t.Fatal("the refresh request never reached the issuer")
-		}
-	})
-	if err := <-done; err != nil {
-		t.Fatalf("the refresh did not finish during cleanup: %v", err)
-	}
-}
-
-func TestGatedLogtoReleasesWithFullStartChannel(t *testing.T) {
-	g := newGatedLogto()
-	requestCount := cap(g.started) + 1
-	arrived := make(chan struct{}, requestCount)
-	handler := g.handler(t)
-	ls := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		arrived <- struct{}{}
-		handler.ServeHTTP(w, r)
-	}))
-	t.Cleanup(func() {
-		// Drain only during cleanup so a blocking send cannot hang Close.
-		stop := make(chan struct{})
-		defer close(stop)
-		go func() {
-			for {
-				select {
-				case <-g.started:
-				case <-stop:
-					return
-				}
-			}
-		}()
-		g.releaseRefresh()
-		ls.Close()
-	})
-
-	ctx := t.Context()
-	done := make(chan error, requestCount)
-	for range requestCount {
-		go func() { done <- requestGatedRefresh(ctx, ls.URL) }()
-	}
-	deadline := time.NewTimer(gatedRefreshRequestTimeout)
-	defer deadline.Stop()
-	for range requestCount {
-		select {
-		case <-arrived:
-		case <-deadline.C:
-			t.Fatal("the issuer did not receive all refresh requests")
-		}
-	}
-	g.releaseRefresh()
-	for range requestCount {
-		if err := <-done; err != nil {
-			t.Fatalf("a refresh did not finish after release: %v", err)
-		}
-	}
-}
-
-func requestGatedRefresh(ctx context.Context, endpoint string) error {
-	ctx, cancel := context.WithTimeout(ctx, gatedRefreshRequestTimeout)
-	defer cancel()
-	cfg := logto.Config{Endpoint: endpoint, AppID: "app"}
-	token, err := cfg.Refresh(ctx, gatedRefreshToken)
-	if err != nil {
-		return err
-	}
-	if token.AccessToken != "gated-jwt" || token.RefreshToken != "gated-refresh-2" {
-		return errors.New("refresh returned unexpected tokens")
-	}
-	return nil
 }

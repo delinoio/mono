@@ -20,7 +20,9 @@ Let people run model requests through a Delino-hosted endpoint with their own pr
 
 ## Cross-Domain Invariants
 
-Only a verified Logto user can manage hosted workspaces. A manager can issue a virtual key for programs. It grants inference in one workspace, subject to current owner permissions, key restrictions, expiry and revocation. The server retains only the digest of the bearer credential. The key grants no management access. The self-hosted command runs independently of this service.
+Only a verified Logto user can provision hosted workspaces and delegate access to them. That user can issue a service token so that a program, such as an AI agent, manages one of the user's teams or workspaces without a new sign-in. The token has only the permissions that the user selected and only while the user has them. It works only on `ManagementService/Execute`. It cannot manage services, roles, teams or sessions, register Hybrid installations or run inference. The server retains only its digest and supports an optional expiry of at most 365 days and revocation.
+
+A manager can issue a virtual key for programs. It grants inference in one workspace, subject to current owner permissions, key restrictions, expiry and revocation. The server retains only the digest of the bearer credential. The key grants no management access. The self-hosted command runs independently of this service.
 
 This preview uses customer-paid provider accounts. The service tracks provider costs in micro-USD for workspace budgets. It charges no Delino fees and needs no billing link. Account settings and billing belong to [Delino Accounts](project-delino-accounts.md).
 

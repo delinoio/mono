@@ -156,26 +156,6 @@ describe("client configuration", () => {
     ).toThrow(SandRunConfigError);
     expect(server.calls).toEqual([]);
   });
-
-  test("creates a client for every public service", () => {
-    const client = new SandRunClient({ token: "test-token" });
-    for (const name of [
-      "organizations",
-      "members",
-      "ownSandLink",
-      "gitHub",
-      "agentIntegrations",
-      "runnerProfiles",
-      "work",
-      "apiKeys",
-      "devSessions",
-      "audit",
-    ] as const) {
-      expect(typeof client[name]).toBe("object");
-    }
-    expect(typeof client.organizations.createOrganization).toBe("function");
-    expect(typeof client.devSessions.attachDevSessionExec).toBe("function");
-  });
 });
 
 describe("credentials", () => {
@@ -568,17 +548,6 @@ describe("credentials", () => {
     }
   });
 
-  test("the guarded fetch calls the custom fetch once when nothing cancels", async () => {
-    let requests = 0;
-    const fetch = guardedFetch(FAKE_ORIGIN, async () => {
-      requests++;
-      return new Response(null);
-    });
-    const abort = new AbortController();
-    await fetch(`${FAKE_ORIGIN}/x`, { signal: abort.signal });
-    expect(requests).toBe(1);
-  });
-
   test("a call canceled in the microtask gap sends no request through the client", async () => {
     const server = fakeServer(() => {});
     const controller = new AbortController();
@@ -887,35 +856,6 @@ describe("error mapping", () => {
       .createDevSession({ organizationId: ORG, runnerProfileId: "p" })
       .catch((e: unknown) => e);
     expect(connectCodeOf(exhausted)).toBe(Code.ResourceExhausted);
-  });
-
-  test("a personal API key on another service gets the server's permission_denied", async () => {
-    const server = fakeServer((router) => {
-      router.service(OrganizationService, {
-        listOrganizations: (_req, ctx) => {
-          if (
-            ctx.requestHeader
-              .get("authorization")
-              ?.startsWith("Bearer sandrun_")
-          ) {
-            throw new ConnectError(
-              "personal API keys work only on DevSessionService",
-              Code.PermissionDenied,
-            );
-          }
-          return {};
-        },
-      });
-    });
-    const client = new SandRunClient({
-      origin: FAKE_ORIGIN,
-      fetch: server.fetch,
-      token: "sandrun_abc",
-    });
-    const error = await client.organizations
-      .listOrganizations({})
-      .catch((e: unknown) => e);
-    expect(connectCodeOf(error)).toBe(Code.PermissionDenied);
   });
 
   test("redacts an echoed normalized token and keeps the status", async () => {

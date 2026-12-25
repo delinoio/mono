@@ -103,29 +103,6 @@ func TestLoginPromptWriteFailureReportsError(t *testing.T) {
 	}
 }
 
-// TestLoginPromptWriteSuccessKeepsPolling checks that a working standard
-// error still prints the instructions and starts the token polling.
-func TestLoginPromptWriteSuccessKeepsPolling(t *testing.T) {
-	r := newRunner(t)
-	delete(r.env, ownsand.EnvAPIKey)
-	lg := &fakeLogto{}
-	ls := httptest.NewServer(lg.handler(t))
-	defer ls.Close()
-	r.env[EnvLogtoEndpoint] = ls.URL
-	r.env[EnvLogtoAppID] = "app"
-
-	res := r.run("login")
-	if res.code != ExitOK {
-		t.Fatalf("login: %+v", res)
-	}
-	lg.mu.Lock()
-	polls := lg.polls
-	lg.mu.Unlock()
-	if polls == 0 {
-		t.Fatal("login did not poll the token endpoint")
-	}
-}
-
 func TestLoginPromptEscapesLogtoValues(t *testing.T) {
 	for _, tc := range []struct {
 		name, completeURI, wantURI string

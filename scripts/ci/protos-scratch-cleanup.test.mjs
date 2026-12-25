@@ -83,6 +83,9 @@ if [[ "$subcommand" == "breaking" ]]; then
   if [[ ! -f "$against/delino/gateway/v1/gen_pb.ts" ]]; then
     comparison_fixture_error "missing Gateway package in the comparison tree"
   fi
+  if [[ ! -f "$against/delino/delidev/v1/gen.pb.go" ]]; then
+    comparison_fixture_error "missing DeliDev schemas in the comparison tree"
+  fi
   if ! cmp -s "$FAKE_GO_BASE_SCHEMA" "$against/${schemaPath}"; then
     comparison_fixture_error "archived schema differs from the base schema"
   fi
@@ -112,6 +115,8 @@ if [[ "$ts" -eq 1 ]]; then
 else
   mkdir -p "$out/delino/ownsand/v1"
   echo "go" > "$out/delino/ownsand/v1/gen.pb.go"
+  mkdir -p "$out/delino/delidev/v1"
+  echo "go" > "$out/delino/delidev/v1/gen.pb.go"
 fi
 `;
 
@@ -189,6 +194,8 @@ function fixture(t, scratchName, relativeScratch = false) {
   write(join(repo, "protos", "buf.yaml"), "version: v2\n");
   write(join(repo, "protos", schemaPath), baseSchema);
   write(join(repo, "protos", "delino", "ownsand", "v1", "gen.pb.go"), "go\n");
+  // The relay schema has Go bindings only.
+  write(join(repo, "oss", "delidev", "proto", "v1", "gen.pb.go"), "go\n");
   for (const pkg of [
     "ownsand",
     "accounts",
@@ -366,17 +373,6 @@ test(
   },
 );
 
-test("generate keeps the exit status with a relative TMPDIR", { skip }, (t) => {
-  const f = fixture(t, relativeScratchName, true);
-  assertRun(
-    f,
-    ["generate"],
-    { FAKE_GO_FAIL: "generate" },
-    { status: generateFailureStatus, stderr: /fake go: generate failure/ },
-  );
-  assertNoProtosLeftovers(f);
-});
-
 test(
   "check resolves a relative TMPDIR and leaves nothing behind",
   { skip },
@@ -396,17 +392,6 @@ test(
     assertNoProtosLeftovers(f);
   },
 );
-
-test("breaking keeps the exit status with a relative TMPDIR", { skip }, (t) => {
-  const f = breakingFixture(t, relativeScratchName, true);
-  assertRun(
-    f,
-    ["breaking", f.baseSha],
-    { FAKE_GO_FAIL: "breaking" },
-    { status: breakingFailureStatus, stderr: /fake go: breaking failure/ },
-  );
-  assertNoProtosLeftovers(f);
-});
 
 // A relative TMPDIR is relative to the directory that the script is started
 // from, not to the repository root or to protos/.

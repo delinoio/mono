@@ -52,9 +52,12 @@ func (f Framing) String() string {
 
 type Target struct {
 	BaseURL, Model, Key string
-	Total, First, Idle  time.Duration
-	Mock                *Step
-	Client              *http.Client
+	// OpenCodeSession is a stable pseudonym of the conversation. Set it only
+	// for OpenCode, which documents and requires the header.
+	OpenCodeSession    string
+	Total, First, Idle time.Duration
+	Mock               *Step
+	Client             *http.Client
 	// Framed reports the actual framing of a successful response before the
 	// first call to Filter. The request stream flag does not decide it.
 	Framed func(Framing)
@@ -67,9 +70,14 @@ type Result struct {
 	Status                          int
 	Code                            string
 	Retryable, Committed, Uncertain bool
-	First                           time.Duration
-	Body                            []byte
-	Header                          http.Header
+	// OtherCredential permits a fallback, but never to the credential of this
+	// attempt. The provider refused the credential or its access.
+	OtherCredential bool
+	// Cause is the verified evidence in the error body of the provider.
+	Cause  Cause
+	First  time.Duration
+	Body   []byte
+	Header http.Header
 }
 
 func Error(w http.ResponseWriter, r *http.Request, status int, code, requestID string, retryable bool) {
@@ -136,6 +144,9 @@ func upstream(ctx context.Context, q Request, r *http.Request, t Target) (*http.
 	}
 	if q.ContentType != "" {
 		req.Header.Set("Content-Type", q.ContentType)
+	}
+	if t.OpenCodeSession != "" {
+		req.Header.Set("X-Opencode-Session", t.OpenCodeSession)
 	}
 	if t.Key != "" {
 		switch {
@@ -272,26 +283,10 @@ func Dispatch(parent context.Context, w http.ResponseWriter, r *http.Request, q 
 	}
 	defer resp.Body.Close()
 	res.Status = resp.StatusCode
-	res.Header = make(http.Header)
-	for k, v := range resp.Header {
-		lower := strings.ToLower(k)
-		if lower == "content-type" || lower == "content-range" || lower == "retry-after" || strings.HasPrefix(lower, "x-ratelimit-") || strings.HasPrefix(lower, "anthropic-ratelimit-") {
-			res.Header[http.CanonicalHeaderKey(k)] = v
-		}
-	}
 	if res.Status < 200 || res.Status >= 300 {
-		res.Code = "upstream_failure"
-		switch {
-		case res.Status == 429:
-			res.Code = "rate_limit"
-			res.Retryable = true
-		case res.Status >= 500 && res.Status < 600:
-			res.Retryable = true
-		case res.Status < 400 || res.Status >= 600:
-			res.Status = 502
-		}
-		return res
+		return refuse(resp)
 	}
+	res.Header = relayedHeaders(resp.Header)
 	send := func(data []byte) error {
 		if ctx.Err() != nil {
 			return ctx.Err()

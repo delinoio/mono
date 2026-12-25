@@ -27,8 +27,8 @@ type Resources struct {
 }
 
 // CreateSandboxParams describes a new sandbox. Set exactly one of
-// BaseImage, SnapshotID and TemplateID. IdleTTL, MaxTTL and Resources are
-// required; the SDK has no default TTL.
+// BaseImage, SnapshotID and TemplateID. IdleTTL and Resources are required;
+// the SDK has no default TTL.
 type CreateSandboxParams struct {
 	// OrganizationID overrides the client default.
 	OrganizationID string
@@ -36,8 +36,13 @@ type CreateSandboxParams struct {
 	SnapshotID     string
 	TemplateID     string
 	Resources      Resources
-	IdleTTL        time.Duration
-	MaxTTL         time.Duration
+	// IdleTTL is greater than zero and at most MaxTTL, or at most 7 days when
+	// MaxTTL is zero.
+	IdleTTL time.Duration
+	// MaxTTL is at most 7 days. Zero sends no max_ttl: the sandbox then has no
+	// maximum lifetime and ends only by a delete, its idle TTL, the removal of
+	// its device, the deletion of its organization or a failure.
+	MaxTTL time.Duration
 	// DeviceID pins the sandbox to one device.
 	DeviceID string
 	// HostOS and Arch filter the device. Nil means no filter.

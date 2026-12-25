@@ -83,13 +83,7 @@ func TestCursorEndedClaimReleaseChecksBinding(t *testing.T) {
 			ctx := context.Background()
 			fake.AddRequest(id, true)
 			req := w.requestBySource(t, id)
-			var runner *sandrunv1.Runner
-			eventually(t, "runner waits for work", func() bool {
-				r := w.request(t, req.GetRequestId())
-				if r.GetRunnerId() == "" {
-					return false
-				}
-				runner = w.runner(t, r.GetRunnerId())
+			runner := w.eventuallyBoundRunner(t, "runner waits for work", req.GetRequestId(), func(runner *sandrunv1.Runner) bool {
 				return runner.GetState() == sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
 			})
 			claimState := func() agent.ClaimState {

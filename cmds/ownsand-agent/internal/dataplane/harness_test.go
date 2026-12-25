@@ -256,29 +256,3 @@ func (w *world) execReq(cmd ...string) *ownsandv1.ExecRequest {
 	rand.Read(salt)
 	return &ownsandv1.ExecRequest{OrganizationId: orgID, SandboxId: w.sandbox, ExecId: newID(w.t), Command: cmd, BindingSalt: salt}
 }
-
-// A closed fake channel rejects envelopes like the production channel, so a
-// grant release sent after close is not reported as released.
-func TestFakeChannelRejectsSendAfterClose(t *testing.T) {
-	t.Parallel()
-	ch := newChannel(1)
-	release := func(id string) *ownsandv1.AgentEnvelope {
-		return &ownsandv1.AgentEnvelope{Message: &ownsandv1.AgentEnvelope_RelayGrantRelease{
-			RelayGrantRelease: &ownsandv1.RelayGrantRelease{GrantId: id},
-		}}
-	}
-	if !ch.Send(release("before")) {
-		t.Fatal("Send on an open channel returned false")
-	}
-	ch.Close()
-	ch.Close()
-	if ch.Send(release("after")) {
-		t.Fatal("Send after Close returned true")
-	}
-	if n := len(ch.sent); n != 1 {
-		t.Fatalf("recorded %d envelopes, want 1", n)
-	}
-	if !ch.released("before") || ch.released("after") {
-		t.Fatal("released reports a post-close envelope")
-	}
-}

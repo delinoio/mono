@@ -229,20 +229,23 @@ func (s *Service) RecordAuthorizedAPIKeyUse(ctx context.Context, caller Caller) 
 	c.reservations[keyID] = &now
 	c.mu.Unlock()
 	// The UPDATE writes only when the stored time is at least one interval
-	// old. When it matches no row, another instance wrote recently, so the
-	// statement returns the stored time instead. The reservation then follows
+	// old. When it matches no row, another instance wrote recently, so a
+	// second statement reads the stored time. The reservation then follows
 	// that time and the next write is due one interval after the stored write,
 	// not one interval after this instance's skipped attempt.
+	//
+	// The read must be a separate statement. Under Read Committed, an UPDATE
+	// that waits for another instance's uncommitted write re-checks its
+	// condition against the committed row, but a SELECT in the same statement
+	// keeps the snapshot from before the wait and can still see the older
+	// timestamp, or NULL for a first use.
 	var persisted *time.Time
-	err := s.DB.Pool.QueryRow(ctx, `WITH written AS (
-			UPDATE api_keys SET last_used_time = $2
+	err := s.DB.Pool.QueryRow(ctx, `UPDATE api_keys SET last_used_time = $2
 			WHERE api_key_id = $1 AND (last_used_time IS NULL OR last_used_time <= $2::timestamptz - interval '1 minute')
-			RETURNING last_used_time
-		)
-		SELECT last_used_time FROM written
-		UNION ALL
-		SELECT last_used_time FROM api_keys
-		WHERE api_key_id = $1 AND NOT EXISTS (SELECT 1 FROM written)`, keyID, now).Scan(&persisted)
+			RETURNING last_used_time`, keyID, now).Scan(&persisted)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = s.DB.Pool.QueryRow(ctx, "SELECT last_used_time FROM api_keys WHERE api_key_id = $1", keyID).Scan(&persisted)
+	}
 	switch {
 	case err == nil && persisted != nil:
 		utc := persisted.UTC()
@@ -254,7 +257,16 @@ func (s *Service) RecordAuthorizedAPIKeyUse(ctx context.Context, caller Caller) 
 			c.reservations[keyID] = &utc
 		}
 		c.mu.Unlock()
-	case err == nil || errors.Is(err, pgx.ErrNoRows):
+	case err == nil:
+		// The key row exists but no write is stored, so no other instance
+		// holds the interval. Drop this attempt's reservation so the next
+		// authorized call tries to write again.
+		c.mu.Lock()
+		if c.reservations[keyID] == &now {
+			delete(c.reservations, keyID)
+		}
+		c.mu.Unlock()
+	case errors.Is(err, pgx.ErrNoRows):
 		// The key row no longer exists, so no write is due for it.
 	default:
 		c.mu.Lock()

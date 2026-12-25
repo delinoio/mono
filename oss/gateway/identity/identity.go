@@ -61,10 +61,6 @@ type Organization struct{ ID, Name string }
 type Team struct{ ID, Name, Organization string }
 type Workspace struct{ ID, Name, Team string }
 type User struct{ ID, Email string }
-type Service struct {
-	ID, Name, Owner, Scope string
-	Permissions            []Permission
-}
 type Binding struct {
 	User, Scope string
 	Role        Role
@@ -259,6 +255,9 @@ func (s *State) AuthorizeScope(actor, scope string, p Permission) bool {
 
 func (s *State) Authorize(actor, workspace string, p Permission) bool {
 	w, ok := s.Workspaces[workspace]
+	if limit := s.Services[actor].Workspace; limit != "" && limit != workspace {
+		return false
+	}
 	return ok && s.AuthorizeScope(actor, w.Team, p)
 }
 
@@ -282,10 +281,7 @@ func (s *State) Authenticate(token string, now time.Time) (string, error) {
 	if session, ok := s.personalSession(hash, now); ok {
 		return session.Actor, nil
 	}
-	if actor, ok := s.ServiceTokens[hash]; ok && s.Services[actor].ID != "" {
-		return actor, nil
-	}
-	return "", ErrUnauthenticated
+	return s.AuthenticateService(token, now)
 }
 
 func (s *State) session(actor string, now time.Time) Session {
@@ -320,6 +316,7 @@ func (s *State) Purge(now time.Time) {
 	maps.DeleteFunc(s.Sessions, func(_ string, x Session) bool { return !now.Before(x.Expires) })
 	maps.DeleteFunc(s.Recoveries, func(_ string, x recovery) bool { return !now.Before(x.Expires) })
 	maps.DeleteFunc(s.Invitations, func(_ string, x invitation) bool { return !now.Before(x.Expires) })
+	s.purgeServices(now)
 }
 
 // ExternalActor resolves a subject authenticated by the embedding server.

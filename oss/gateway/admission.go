@@ -30,6 +30,7 @@ type call struct {
 	original        native.Request
 	tried           []routing.Candidate
 	prior           native.Result
+	failures        []native.Result
 	retention       privacy.Request
 	tags            map[string]string
 }
@@ -103,7 +104,7 @@ func (g *gateway) admit(ctx context.Context, r *http.Request, op *call) (dispatc
 		dec, err := plan(s, a, q, r.Header, ip, op.id, d.resource.Account, op.tried, now)
 		if err != nil {
 			d.decision = dec
-			return err
+			return recovering(err, dec.Plan)
 		}
 		if len(dec.Plan.Routes) == 0 {
 			return routing.ErrNoRoute
@@ -224,7 +225,7 @@ func (g *gateway) admit(ctx context.Context, r *http.Request, op *call) (dispatc
 			prior := &t.Attempts[len(t.Attempts)-1]
 			prior.Status, prior.Code, prior.Next, prior.DurationMS = op.prior.Status, op.prior.Code, c.Provider, now.Sub(prior.At).Milliseconds()
 			if outcome := providerOutcome(op.prior); outcome != "" {
-				s.Routing.Observe(prev, outcome, now.Sub(prior.At), now, cfg.Health)
+				s.Routing.ObserveResponse(prev, outcome, op.prior.Header, now.Sub(prior.At), now, cfg.Health)
 			}
 			s.Routing.UpdateQuota(prev, op.prior.Header, now)
 			if a.RunID != "" {
@@ -232,10 +233,12 @@ func (g *gateway) admit(ctx context.Context, r *http.Request, op *call) (dispatc
 			}
 		}
 		setRoute(c)
+		s.Routing.BeginTrial(c, now)
 		d.candidate = c
 		d.credential = sp.Credentials[c.Key]
 		p := cfg.Providers[c.Provider]
 		d.target = native.Target{Model: c.Model, BaseURL: p.BaseURL, Total: c.Timeout, First: time.Duration(cfg.FirstSeconds) * time.Second, Idle: time.Duration(cfg.IdleSeconds) * time.Second}
+		d.target.OpenCodeSession = openCodeSession(g.key, p.BaseURL, dec.Request, c)
 		if p.Mock {
 			step := native.Step{}
 			if len(p.Steps) > 0 {

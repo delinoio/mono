@@ -140,6 +140,11 @@ func launchShadow(r *http.Request, q native.Request, a keys.Access, cfg settings
 			header.Add(field, v)
 		}
 	}
+	// The mirror carries no client headers, so keep the conversation of a client
+	// identifier with the gateway header.
+	if session := native.Session(r.Header, q); session != "" {
+		header.Set("X-Delino-Gateway-Session", session)
+	}
 	addr := r.RemoteAddr
 	q.Body = bytes.Clone(q.Body)
 	// Detach only after authorization. The original response can now complete

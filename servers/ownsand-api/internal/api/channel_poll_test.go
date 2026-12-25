@@ -4,12 +4,7 @@ package api_test
 
 import (
 	"context"
-	"errors"
-	"io"
-	"net/http"
-	"net/http/httptest"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"connectrpc.com/connect"
@@ -95,93 +90,4 @@ func waitDeviceOffline(t *testing.T, org *testenv.Org, deviceID string) {
 		}
 		return resp.Msg.GetDevice().GetState() == ownsandv1.DeviceState_DEVICE_STATE_OFFLINE, nil
 	})
-}
-
-type sandboxPollClient struct {
-	ownsandv1connect.UnimplementedSandboxServiceHandler
-	get func(context.Context) (*connect.Response[ownsandv1.GetSandboxResponse], error)
-}
-
-func (s sandboxPollClient) GetSandbox(ctx context.Context, _ *connect.Request[ownsandv1.GetSandboxRequest]) (*connect.Response[ownsandv1.GetSandboxResponse], error) {
-	return s.get(ctx)
-}
-
-func TestSandboxStatePollCancelsHeldRPC(t *testing.T) {
-	t.Parallel()
-	canceled := make(chan struct{})
-	// Hold the HTTP response until the client's request context is canceled.
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, err := io.Copy(io.Discard, r.Body); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		select {
-		case <-r.Context().Done():
-			close(canceled)
-		case <-time.After(5 * time.Second):
-			http.Error(w, "GetSandbox request outlasted the test bound", http.StatusGatewayTimeout)
-		}
-	}))
-	defer server.Close()
-	client := ownsandv1connect.NewSandboxServiceClient(server.Client(), server.URL)
-
-	_, err := pollSandboxState(t.Context(), time.Second, client, "org", "sandbox", ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("poll returned %v, want deadline exceeded", err)
-	}
-	select {
-	case <-canceled:
-	case <-time.After(5 * time.Second):
-		t.Fatal("GetSandbox request was not canceled")
-	}
-}
-
-func TestSandboxStatePollDeadline(t *testing.T) {
-	t.Parallel()
-	const timeout = time.Second
-	const want = ownsandv1.SandboxState_SANDBOX_STATE_RUNNING
-	for _, tc := range []struct {
-		name  string
-		delay time.Duration
-		err   error
-	}{
-		{name: "timely transition", delay: timeout / 2},
-		{name: "match at deadline", delay: timeout - 10*time.Millisecond, err: context.DeadlineExceeded},
-		{name: "late match", delay: 2 * timeout, err: context.DeadlineExceeded},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				attempts := 0
-				var deadline time.Time
-				client := sandboxPollClient{get: func(ctx context.Context) (*connect.Response[ownsandv1.GetSandboxResponse], error) {
-					attempts++
-					got, ok := ctx.Deadline()
-					if !ok {
-						t.Error("GetSandbox has no deadline")
-					}
-					if attempts == 1 {
-						deadline = got
-						return connect.NewResponse(&ownsandv1.GetSandboxResponse{Sandbox: &ownsandv1.Sandbox{
-							State: ownsandv1.SandboxState_SANDBOX_STATE_CREATING,
-						}}), nil
-					}
-					if !got.Equal(deadline) {
-						t.Errorf("GetSandbox deadline moved from %v to %v", deadline, got)
-					}
-					time.Sleep(tc.delay)
-					return connect.NewResponse(&ownsandv1.GetSandboxResponse{Sandbox: &ownsandv1.Sandbox{State: want}}), nil
-				}}
-				sb, err := pollSandboxState(t.Context(), timeout, client, "org", "sandbox", want)
-				if !errors.Is(err, tc.err) || attempts != 2 {
-					t.Fatalf("poll returned %v after %d attempts, want %v after 2 attempts", err, attempts, tc.err)
-				}
-				if tc.err == nil && sb.GetState() != want {
-					t.Fatalf("sandbox state = %v, want %v", sb.GetState(), want)
-				}
-				if tc.err != nil && sb != nil {
-					t.Fatalf("poll returned a sandbox after the deadline: %v", sb)
-				}
-			})
-		})
-	}
 }

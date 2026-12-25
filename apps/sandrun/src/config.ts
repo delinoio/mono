@@ -110,11 +110,13 @@ export function resolveOrigin(
       `${name} must be an origin without a path, query or fragment`,
     );
   }
-  // The URL parser drops empty user information and embedded ASCII tabs and
-  // line breaks. Reject them in the written authority.
-  if (/[@\t\r\n]/.test(authority)) {
+  // The URL parser drops empty user information, embedded ASCII tabs and line
+  // breaks, and leading or trailing C0 control characters. Reject all C0
+  // control characters and DEL in the written authority, so that a control
+  // character after a colon cannot hide an empty port from the check below.
+  if (/[@\u0000-\u001f\u007f]/.test(authority)) {
     throw new Error(
-      `${name} must use an authority without @, tabs or line breaks`,
+      `${name} must use an authority without @ or control characters`,
     );
   }
   // The URL parser also drops a colon with no port.

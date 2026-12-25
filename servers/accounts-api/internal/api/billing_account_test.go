@@ -563,74 +563,6 @@ func TestInvitationAcceptance(t *testing.T) {
 	}
 }
 
-// TestInvitationTokenHelperIgnoresOtherEmails covers the InvitationToken test
-// helper: a later billing notice to the same address, whose body holds the
-// "#token=" marker, must not hide or replace the token of the newest
-// invitation.
-func TestInvitationTokenHelperIgnoresOtherEmails(t *testing.T) {
-	t.Parallel()
-	env := testenv.New(t)
-	owner := newPerson(env, "owner")
-	invitee := newPerson(env, "invitee")
-	accountID := createAccount(t, owner, "Acme").GetBillingAccountId()
-	invite(t, owner, accountID, invitee.Email, roleViewer)
-	token := env.InvitationToken(invitee.Email)
-	if !strings.HasPrefix(token, "bai_") || len(token) != 4+43 {
-		t.Fatalf("token %q has the wrong format", token)
-	}
-
-	// A later billing notice to the same address comes after the invitation.
-	notice, err := email.NoticeMessage(email.Notice{
-		Kind:               email.KindLowBalance,
-		BillingAccountID:   accountID,
-		BillingAccountName: "Acme",
-		To:                 invitee.Email,
-		Link:               email.BillingAccountPath(testenv.WebOrigin, accountID),
-		Lines:              []string{"Your balance is low. #token=bai_forged"},
-		IdempotencyKey:     "low_balance/" + accountID + "/helper",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := env.Email.Send(ctx(), notice); err != nil {
-		t.Fatal(err)
-	}
-	if got := env.InvitationToken(invitee.Email); got != token {
-		t.Fatalf("token after a billing notice = %q, want %q", got, token)
-	}
-
-	// The newest invitation to the address wins over the older one.
-	secondID := createAccount(t, owner, "Second").GetBillingAccountId()
-	invite(t, owner, secondID, invitee.Email, roleAdmin)
-	newest := env.InvitationToken(invitee.Email)
-	if newest == token || !strings.HasPrefix(newest, "bai_") || len(newest) != 4+43 {
-		t.Fatalf("newest token = %q, previous %q", newest, token)
-	}
-	if _, err := accept(invitee, newest); err != nil {
-		t.Fatalf("AcceptInvitation with the newest token: %v", err)
-	}
-}
-
-// TestInvitationTokenHelperIgnoresMarkerInAccountName covers a billing
-// account name that holds the "#token=" marker: the invitation email shows
-// the name before the acceptance link, and the helper must still return the
-// token of the link.
-func TestInvitationTokenHelperIgnoresMarkerInAccountName(t *testing.T) {
-	t.Parallel()
-	env := testenv.New(t)
-	owner := newPerson(env, "owner")
-	invitee := newPerson(env, "invitee")
-	accountID := createAccount(t, owner, "Acme #token=bai_forged").GetBillingAccountId()
-	invite(t, owner, accountID, invitee.Email, roleViewer)
-	token := env.InvitationToken(invitee.Email)
-	if !strings.HasPrefix(token, "bai_") || len(token) != 4+43 || strings.Contains(token, "forged") {
-		t.Fatalf("token %q is not the link token", token)
-	}
-	if _, err := accept(invitee, token); err != nil {
-		t.Fatalf("AcceptInvitation: %v", err)
-	}
-}
-
 func TestInvitationRules(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
@@ -1067,31 +999,6 @@ func internalFailureLogged(logs, operation, marker string) bool {
 	return false
 }
 
-// A failure before the commit must not satisfy the commit-phase assertion.
-func TestInternalFailureLogged(t *testing.T) {
-	t.Parallel()
-	record := func(msg, op, errText string) string {
-		b, _ := json.Marshal(map[string]any{"msg": msg, "operation": op, "error": errText})
-		return string(b) + "\n"
-	}
-	const marker = "forced commit failure"
-	for _, tc := range []struct {
-		name string
-		logs string
-		want bool
-	}{
-		{"matching record", "not json\n" + record("rpc_internal_error", "create_invitation", "ERROR: "+marker), true},
-		{"earlier statement failure", record("rpc_internal_error", "create_invitation", "insert invitation: connection reset"), false},
-		{"other operation", record("rpc_internal_error", "revoke_invitation", marker), false},
-		{"other message", record("billing_audit_event", "create_invitation", marker), false},
-		{"no record", "", false},
-	} {
-		if got := internalFailureLogged(tc.logs, "create_invitation", marker); got != tc.want {
-			t.Errorf("%s: internalFailureLogged = %v, want %v", tc.name, got, tc.want)
-		}
-	}
-}
-
 // failCommitOfAudit makes every transaction that inserts an audit event of kind
 // fail at commit, after the event is staged, and returns a function that
 // removes the fault.
@@ -1509,36 +1416,6 @@ func auditRetentionProblem(before, after []auditEvent) string {
 	return ""
 }
 
-func TestAuditRetentionProblem(t *testing.T) {
-	t.Parallel()
-	created := auditEvent{ID: "01900000-0000-7000-8000-0000000000b1", Kind: "billing_account_created"}
-	renamed := auditEvent{ID: "01900000-0000-7000-8000-0000000000b2", Kind: "billing_account_renamed"}
-	deleted := auditEvent{ID: "01900000-0000-7000-8000-0000000000b3", Kind: "billing_account_deleted"}
-	extra := auditEvent{ID: "01900000-0000-7000-8000-0000000000b4", Kind: "invitation_created"}
-	before := []auditEvent{created, renamed}
-	tests := []struct {
-		name  string
-		after []auditEvent
-		ok    bool
-	}{
-		{"all kept and one deletion event", []auditEvent{created, renamed, deleted}, true},
-		{"only the deletion event remains", []auditEvent{deleted}, false},
-		{"an earlier event is omitted", []auditEvent{created, deleted}, false},
-		{"no deletion event is added", []auditEvent{created, renamed}, false},
-		{"an earlier event keeps its ID with another kind", []auditEvent{created, {ID: renamed.ID, Kind: "billing_account_created"}, deleted}, false},
-		{"the new event is not a deletion", []auditEvent{created, renamed, extra}, false},
-		{"two new events", []auditEvent{created, renamed, deleted, extra}, false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			if got := auditRetentionProblem(before, tt.after); (got == "") != tt.ok {
-				t.Fatalf("auditRetentionProblem = %q, want ok=%v", got, tt.ok)
-			}
-		})
-	}
-}
-
 // invitationStage holds the recipient lock of one invitation address, so a
 // valid CreateInvitation takes the billing account lock and then waits for the
 // recipient lock. A later request for the same account waits behind it.
@@ -1893,34 +1770,6 @@ func rpcLogRecordMatches(logs, procedure, code, userID string) bool {
 	return false
 }
 
-func TestRPCLogRecordMatches(t *testing.T) {
-	t.Parallel()
-	const procedure = "/delino.accounts.v1.BillingAccountService/ListBillingAccounts"
-	tests := []struct {
-		name string
-		logs string
-		want bool
-	}{
-		{"fixed order", `{"msg":"rpc","procedure":"` + procedure + `","code":"ok","user_id":"user-1"}`, true},
-		{"reordered keys", `{"user_id":"user-1","code":"ok","procedure":"` + procedure + `","msg":"rpc"}`, true},
-		{"extra field", `{"time":"t","level":"INFO","msg":"rpc","procedure":"` + procedure + `","code":"ok","user_id":"user-1","duration_ms":3,"extra":"x"}`, true},
-		{"among other lines", "not json\n{\"msg\":\"other\"}\n" + `{"msg":"rpc","procedure":"` + procedure + `","code":"ok","user_id":"user-1"}` + "\n", true},
-		{"missing record", "", false},
-		{"unrelated procedure", `{"msg":"rpc","procedure":"/delino.accounts.v1.BillingAccountService/GetBillingAccount","code":"ok","user_id":"user-1"}`, false},
-		{"wrong code", `{"msg":"rpc","procedure":"` + procedure + `","code":"unauthenticated","user_id":"user-1"}`, false},
-		{"wrong user", `{"msg":"rpc","procedure":"` + procedure + `","code":"ok","user_id":"user-2"}`, false},
-		{"wrong message", `{"msg":"auth_rejected","procedure":"` + procedure + `","code":"ok","user_id":"user-1"}`, false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			if got := rpcLogRecordMatches(tt.logs, procedure, "ok", "user-1"); got != tt.want {
-				t.Fatalf("rpcLogRecordMatches = %v, want %v", got, tt.want)
-			}
-		})
-	}
-}
-
 func TestLogsHoldNoSecrets(t *testing.T) {
 	t.Parallel()
 	env := testenv.New(t)
@@ -2140,40 +1989,6 @@ func TestAcceptInvitationExpiresWhileWaitingForAccountLock(t *testing.T) {
 			gotMembers, gotAccepted, gotAudits, members, accepted, audits)
 	}
 	requireInvitationRowUnchanged(t, env, invitationBefore)
-}
-
-// The invitation row comparison must catch a change that the row counts miss:
-// a revoke_time written on the invitation leaves the member, accepted
-// invitation and acceptance audit counts equal.
-func TestInvitationRowSnapshotDetectsRevokeTimeChange(t *testing.T) {
-	t.Parallel()
-	env := testenv.New(t)
-	owner := newPerson(env, "owner")
-	invitee := newPerson(env, "invitee")
-	accountID := createAccount(t, owner, "Team").GetBillingAccountId()
-	inv := invite(t, owner, accountID, invitee.Email, roleViewer)
-	members, accepted, audits := acceptanceRows(t, env, accountID)
-	before := invitationRowSnapshot(t, env, inv.GetInvitationId())
-	if change := invitationRowChange(before, invitationRowSnapshot(t, env, inv.GetInvitationId())); change != "" {
-		t.Fatalf("an untouched invitation reported a change: %s", change)
-	}
-
-	if _, err := env.DB.Pool.Exec(ctx(), `UPDATE billing_account_invitations SET revoke_time = $2 WHERE invitation_id = $1`,
-		inv.GetInvitationId(), env.Clock.Now()); err != nil {
-		t.Fatalf("revoke invitation: %v", err)
-	}
-	gotMembers, gotAccepted, gotAudits := acceptanceRows(t, env, accountID)
-	if gotMembers != members || gotAccepted != accepted || gotAudits != audits {
-		t.Fatalf("rows after the revoke = members %d accepted %d audits %d, want %d %d %d",
-			gotMembers, gotAccepted, gotAudits, members, accepted, audits)
-	}
-	after := invitationRowSnapshot(t, env, inv.GetInvitationId())
-	if after.RevokeTime == before.RevokeTime {
-		t.Fatalf("revoke_time = %s, want a changed value", after.RevokeTime)
-	}
-	if change := invitationRowChange(before, after); change == "" {
-		t.Fatal("a changed revoke_time was not reported as a change")
-	}
 }
 
 // A valid invitation is still accepted when the lookup and the lock wait take

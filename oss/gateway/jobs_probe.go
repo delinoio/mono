@@ -79,8 +79,14 @@ func (p healthProbe) check(ctx context.Context, key string) (routing.Outcome, ht
 	var transport probeTransport
 	models, err := catalog.Fetch(ctx, &http.Client{Transport: &transport}, p.provider.BaseURL, key)
 	switch transport.status {
-	case 401, 403:
+	case 401:
 		return routing.Unauthorized, transport.header
+	case 402:
+		return routing.Exhausted, transport.header
+	case 403:
+		// A key can lack only the permission to list models. That does not
+		// show that the credential or the provider is unusable.
+		return "", transport.header
 	case 429:
 		return routing.Throttled, transport.header
 	}
@@ -138,7 +144,7 @@ func (g *gateway) probe(ctx context.Context) error {
 		}
 		if refreshErr == nil {
 			s.Routing.UpdateQuota(c, header, now)
-			s.Routing.Observe(c, outcome, elapsed, now, sp.Config.Health)
+			s.Routing.ObserveProbe(c, outcome, header, elapsed, now, sp.Config.Health)
 		}
 		return nil
 	})

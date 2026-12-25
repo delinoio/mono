@@ -532,9 +532,21 @@ func (m *Manager) reconcileSnapshotPauseLocked(sb *sandbox) (*ownsandv1.SandboxS
 	}
 	// The exit watcher waits for the command lock, but the VM can exit
 	// while the store writes. Let the watcher publish the terminal update.
+	// The tentative PAUSED record is already on disk, and a paused record
+	// suspends the idle deadline. Save the record from before the pause again,
+	// like restoreRecordLocked does for a direct pause: if the end that the
+	// watcher starts cannot save its DELETING record and the agent restarts,
+	// startup still derives IDLE_TTL_EXPIRED instead of LOST_ON_DEVICE from the
+	// saved record. sb.rec still holds that record, because only the copy was
+	// committed. No update is sent. The restore is best effort: when it fails,
+	// the end of the watcher saves a newer record on its own.
 	select {
 	case <-vm.Exited():
 		sb.snapshotPausedVM = nil
+		m.logger.Error("sandbox VM exited while the snapshot pause was saved", "sandbox_id", sb.rec.SandboxID)
+		if err := m.saveRecordLocked(&sb.rec); err != nil {
+			m.logger.Warn("restore of the record before a snapshot pause that lost to a VM exit failed", "sandbox_id", sb.rec.SandboxID, "error", err)
+		}
 		return nil, errSandboxGone
 	default:
 	}
@@ -612,9 +624,9 @@ func (m *Manager) canceledSnapshotError(id string, cause error) error {
 }
 
 // pastMaxDeadlineLocked reports whether sb reached its maximum expiry. The
-// caller holds m.mu. A zero deadline never expires.
+// caller holds m.mu.
 func (m *Manager) pastMaxDeadlineLocked(sb *sandbox) bool {
-	return !sb.rec.MaxDeadline.IsZero() && !m.now().Before(sb.rec.MaxDeadline)
+	return deadlinePassed(sb.rec.MaxDeadline, m.now())
 }
 
 func (m *Manager) maxTTLSnapshotError(id string) error {

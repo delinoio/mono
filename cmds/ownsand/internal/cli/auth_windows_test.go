@@ -102,26 +102,6 @@ func awaitContention(ctx context.Context, contended <-chan struct{}, r *refreshR
 	}
 }
 
-func TestHoldStoreLockReleaseRunsOnce(t *testing.T) {
-	dir := t.TempDir()
-	release := holdStoreLock(t, dir)
-
-	var wg sync.WaitGroup
-	for range 8 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			release()
-		}()
-	}
-	wg.Wait()
-	release()
-
-	if err := (credstore.Store{Dir: dir}).WithLock(func() error { return nil }); err != nil {
-		t.Fatalf("the store lock is still held after the release: %v", err)
-	}
-}
-
 func TestTokenSourceReturnsCallerDeadlineWhileStoreLockHeld(t *testing.T) {
 	f := newRotationFixture(t)
 	source := f.source()

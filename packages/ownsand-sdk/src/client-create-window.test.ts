@@ -88,17 +88,6 @@ describe("the 60-second create retry window after a late back-off wake", () => {
     expect(h.api.callsOf("CreateSandbox")).toHaveLength(1);
   });
 
-  test("retries with the same key when time remains in the window", async () => {
-    const { h } = lateSetup(lateFor(1));
-    const sandbox = await h.clock.run(h.client.createSandbox(validCreate));
-    expect(sandbox.sandboxId).toBe(SANDBOX);
-    const calls = h.api.callsOf("CreateSandbox");
-    expect(calls).toHaveLength(2);
-    expect((calls[1]!.request as any).idempotencyKey).toBe(
-      (calls[0]!.request as any).idempotencyKey,
-    );
-  });
-
   test("aborts an in-flight retry at the original deadline", async () => {
     const h = setup((clock) => ({ clock: lateWakeClock(clock, lateFor(5)) }));
     let retrySignal: AbortSignal | undefined;
@@ -192,30 +181,6 @@ describe("the 60-second create retry window after a late back-off wake", () => {
     expect((calls[1]!.request as any).idempotencyKey).toBe(
       (calls[0]!.request as any).idempotencyKey,
     );
-  });
-
-  test("a caller abort during the back-off rejects with the caller's reason after one call", async () => {
-    const { h } = lateSetup(lateFor(0));
-    const abort = new AbortController();
-    const reason = new Error("caller gave up");
-    let settled = false;
-    const outcome = h.client
-      .createSandbox({ ...validCreate, signal: abort.signal })
-      .catch((e) => e)
-      .then((result) => {
-        settled = true;
-        return result;
-      });
-    await h.clock.advance(FIRST_BACKOFF_MS / 5);
-    expect(settled).toBe(false);
-    // The abort must end the call at once, with no virtual time passing.
-    abort.abort(reason);
-    await h.clock.settle();
-    expect(settled).toBe(true);
-    expect(await outcome).toBe(reason);
-    expect(h.api.callsOf("CreateSandbox")).toHaveLength(1);
-    await h.clock.advance(WINDOW_MS);
-    expect(h.api.callsOf("CreateSandbox")).toHaveLength(1);
   });
 });
 

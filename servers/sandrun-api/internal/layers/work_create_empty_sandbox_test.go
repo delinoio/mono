@@ -77,8 +77,8 @@ func TestDeleteAfterEmptyCreateSuccess(t *testing.T) {
 			// deleting runner, and it would count as the reply below while the
 			// runner is not DELETING yet. The create replies stay lost until
 			// the runner is DELETING, so only its own replays reach the rewrite.
-			eventually(t, "runner deleting", func() bool {
-				return w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETING
+			w.eventuallyRunner(t, "runner deleting", runnerID, func(r *sandrunv1.Runner) bool {
+				return r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETING
 			})
 			var replies atomic.Int64
 			w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
@@ -89,12 +89,13 @@ func TestDeleteAfterEmptyCreateSuccess(t *testing.T) {
 				}
 			})
 			eventually(t, "an empty create reply", func() bool { return replies.Load() > 0 })
-			stays(t, "runner deleting after an empty create success", func() bool {
-				r := w.runner(t, runnerID)
+			w.staysRunner(t, "runner deleting after an empty create success", runnerID, func(r *sandrunv1.Runner) bool {
 				return r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETING && r.GetOwnsandSandboxId() == "" && w.fake.Calls("DeleteSandbox") == 0
 			})
 			w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.CreateResponseRewrite = nil })
-			eventually(t, "runner deleted", func() bool { return w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED })
+			w.eventuallyRunner(t, "runner deleted", runnerID, func(r *sandrunv1.Runner) bool {
+				return r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
+			})
 			sandboxes := w.fake.Sandboxes(w.osOrg)
 			if len(sandboxes) != 1 || sandboxes[0].GetSandboxId() != original.GetSandboxId() ||
 				sandboxes[0].GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED ||

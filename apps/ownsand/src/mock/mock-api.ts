@@ -719,6 +719,7 @@ function seed(northwindReadySnapshot: boolean): Map<string, OrgState> {
         freeDiskBytes: 900n * 1024n ** 3n,
         guestOses: [GuestOs.LINUX],
         builtBaseImages: [BaseImage.LINUX],
+        optionalMaxTtlSupported: true,
       },
       limits: {
         vcpuCount: 16,
@@ -753,6 +754,7 @@ function seed(northwindReadySnapshot: boolean): Map<string, OrgState> {
         guestOses: [GuestOs.LINUX, GuestOs.MACOS],
         builtBaseImages: [BaseImage.LINUX, BaseImage.MACOS],
         macosGuestsSupported: true,
+        optionalMaxTtlSupported: true,
       },
       limits: {
         vcpuCount: 0,
@@ -2396,14 +2398,24 @@ function createMockTransportFor(
         // The real API validates the resources before the TTLs.
         requireResources(req.resources);
         const idleTtlNanos = ttlNanos(req.idleTtl, "idle_ttl");
-        const maxTtlNanos = ttlNanos(req.maxTtl, "max_ttl");
-        if (maxTtlNanos > MAX_TTL_NANOS) {
+        // An absent maximum TTL means no maximum lifetime.
+        const maxTtlNanos =
+          req.maxTtl === undefined
+            ? undefined
+            : ttlNanos(req.maxTtl, "max_ttl");
+        if (maxTtlNanos === undefined && idleTtlNanos > MAX_TTL_NANOS) {
+          throw new ConnectError(
+            "idle_ttl must be at most 7 days without max_ttl",
+            Code.InvalidArgument,
+          );
+        }
+        if (maxTtlNanos !== undefined && maxTtlNanos > MAX_TTL_NANOS) {
           throw new ConnectError(
             "max_ttl must be at most 7 days",
             Code.InvalidArgument,
           );
         }
-        if (idleTtlNanos > maxTtlNanos) {
+        if (maxTtlNanos !== undefined && idleTtlNanos > maxTtlNanos) {
           throw new ConnectError(
             "idle_ttl must not be greater than max_ttl",
             Code.InvalidArgument,
@@ -2484,7 +2496,10 @@ function createMockTransportFor(
           idleTtl: req.idleTtl,
           maxTtl: req.maxTtl,
           idleDeadline: addTtl(createTime, idleTtlNanos),
-          maxDeadline: addTtl(createTime, maxTtlNanos),
+          maxDeadline:
+            maxTtlNanos === undefined
+              ? undefined
+              : addTtl(createTime, maxTtlNanos),
           createdBy: { kind: PrincipalKind.USER, id: userId },
           createTime,
         });

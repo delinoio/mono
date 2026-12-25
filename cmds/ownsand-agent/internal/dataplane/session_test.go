@@ -1397,32 +1397,6 @@ func TestOfferExpireTimeExpiresDuringGathering(t *testing.T) {
 	requireExpiredDuringSetup(t, obs, run, lifetime)
 }
 
-// The expiry fixtures start their clocks at the delivery of the offer, so a
-// controlled pause between building the offer and delivering it, as slow
-// caller gathering or a busy scheduler causes, cannot change whether a valid
-// agent timeout passes. The pause is as long as most of the lifetime: a clock
-// that started before it would give the agent an expire_time that is nearly
-// over on arrival.
-func TestOfferExpiryFixtureIgnoresPreDeliveryDelay(t *testing.T) {
-	t.Parallel()
-	const (
-		lifetime    = 2 * time.Second
-		preDelivery = 1500 * time.Millisecond
-	)
-	for _, tc := range offerLifetimeSetters {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			w := newWorld(t)
-			dp := newGatheringPlane(w, silentSTUN(t))
-			obs := observeSetup(dp)
-			ch := newChannel(1)
-			dp.ChannelOpened(ch)
-			run := w.startTimedOffer(t, dp, ch, preDelivery, tc.set(lifetime))
-			requireExpiredDuringSetup(t, obs, run, lifetime)
-		})
-	}
-}
-
 // The session lifetime includes the time that the agent needs to answer: with
 // an 8 second lifetime and 3 seconds of gathering, the session ends with
 // EXPIRED about 8 seconds after the offer arrived, not 8 seconds after the

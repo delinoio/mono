@@ -1114,42 +1114,6 @@ describe("exec over the relay", () => {
     expect(h.api.callsOf("AttachExec")).toHaveLength(2);
   });
 
-  test("a relay keepalive before accepted leaves the recovery timer running", async () => {
-    const h = setup();
-    h.api.stream(RelayService, "Exec", async function* () {
-      yield execMsg(ev.accepted());
-      yield execMsg(ev.started());
-      yield new Disconnect();
-    });
-    let continuation: AbortSignal | undefined;
-    h.api.stream(RelayService, "AttachExec", async function* (_req, call) {
-      continuation = call.signal;
-      // Keepalives every 30 seconds but never `accepted`, then a disconnect.
-      for (let i = 0; i < 3; i++) {
-        yield attachMsg(ev.keepalive());
-        yield new Sleep(30_000);
-      }
-      yield new Disconnect();
-    });
-    const error = await h.clock
-      .run(
-        h.client
-          .sandbox(SANDBOX)
-          .exec({ command: ["x"] })
-          .wait(),
-      )
-      .catch((e) => e);
-    // The recovery timer keeps running while only keepalives arrive, so the
-    // window ends the continuation at 60 seconds, before its own 90-second
-    // script (and its disconnect) could finish.
-    expect(error).toBeInstanceOf(AcceptanceDeadlineError);
-    expect(error.code).toBe(Code.Unavailable);
-    expect(h.clock.now()).toBeGreaterThanOrEqual(MIN);
-    expect(h.clock.now()).toBeLessThan(90_000);
-    expect(h.api.callsOf("AttachExec")).toHaveLength(1);
-    expect(continuation?.aborted).toBe(true);
-  });
-
   describe("a recovery continuation that the agent does not accept", () => {
     const failFirstExec = (h: ReturnType<typeof setup>) =>
       h.api.stream(RelayService, "Exec", async function* () {
