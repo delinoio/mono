@@ -2097,6 +2097,107 @@ dialog::backdrop {
   border-radius: 999px;
 }
 
+/* Accounts & Plan Windows */
+.account-card {
+  container-type: inline-size;
+}
+
+.account-card .entity-card-head {
+  align-items: center;
+}
+
+.account-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.account-row {
+  display: grid;
+  grid-template-columns: minmax(150px, 1.1fr) 2fr minmax(130px, 0.8fr);
+  align-items: center;
+  gap: 1rem;
+  padding: 1rem 0;
+  border-top: 1px solid var(--gw-border);
+}
+
+.account-row:last-child {
+  padding-bottom: 0;
+}
+
+.plan-windows,
+.account-state {
+  display: grid;
+  gap: 0.6rem;
+  min-width: 0;
+}
+
+.account-state {
+  gap: 0.35rem;
+  justify-items: start;
+}
+
+.plan-window {
+  display: grid;
+  gap: 0.25rem;
+}
+
+.plan-window-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.15rem 0.75rem;
+  font-size: 0.8125rem;
+}
+
+.plan-meter {
+  display: block;
+  width: 100%;
+  background: var(--gw-border);
+  --plan-meter-fill: var(--gw-accent-graphic);
+}
+
+.plan-meter-spent {
+  --plan-meter-fill: var(--gw-danger-text);
+}
+
+/* Chrome puts the bar in the middle row of a grid. Use all rows instead. */
+.plan-meter::-webkit-meter-bar {
+  grid-row: 1 / -1;
+  background: transparent;
+}
+
+.plan-meter::-webkit-meter-optimum-value {
+  background: var(--plan-meter-fill);
+}
+
+.plan-meter::-moz-meter-bar {
+  background: var(--plan-meter-fill);
+}
+
+.pool-member {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 6rem;
+  align-items: end;
+  gap: 0.85rem;
+}
+
+.help-link {
+  justify-self: start;
+  color: var(--gw-accent-text);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+
+/* Rows follow the width of their card, which also holds the sidebar layout. */
+@container (max-width: 560px) {
+  .account-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.6rem;
+  }
+}
+
 /* Master-Detail Split & Inspector */
 .master-detail {
   display: grid;

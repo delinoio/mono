@@ -159,6 +159,37 @@ test("navigation and routes contain only the pages that the host offers", async 
   expect(window.location.hash).toBe("#!/installations");
 });
 
+test("Accounts and price reviews need the permission of the host", async () => {
+  open("#!/models");
+  await screen.findByRole("tab", { name: /^Catalog/ });
+  expect(screen.queryByRole("button", { name: "Accounts" })).toBeNull();
+  expect(calls.map((call) => call.action)).not.toContain("model.review");
+  cleanup();
+
+  permit([
+    ...actions,
+    "account.usage",
+    "account.connect",
+    "pool.list",
+    "model.review",
+  ]);
+  results["account.usage"] = {
+    Accounts: [],
+    Pools: [{ Name: "mine", Owner: "alice", Strategy: "balanced" }],
+  };
+  open("#!/accounts");
+  await screen.findByRole("heading", { name: "mine" });
+  expect(
+    screen.getByRole("button", { name: "+ Connect account" }),
+  ).toBeTruthy();
+  // The host does not permit `pool.set`.
+  expect(screen.queryByRole("button", { name: /^Edit pool/ })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Models" }));
+  await waitFor(() =>
+    expect(calls.map((call) => call.action)).toContain("model.review"),
+  );
+});
+
 test("a page needs every action behind its tabs", async () => {
   permit(actions.filter((name) => name !== "shadow.compare"));
   open("#!/requests/shadow");

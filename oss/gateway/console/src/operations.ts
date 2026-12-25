@@ -173,6 +173,20 @@ const definitions = {
     "Revoke the key and remove its routes",
     "manage_keys",
   ),
+  "account.connect": {
+    title: "Connect account",
+    permission: "manage_keys",
+    // The dialog has its own form, because the inputs depend on the service.
+    fields: [],
+  },
+  "pool.list": read("Account pools"),
+  "pool.set": { title: "Edit pool", permission: "manage_keys", fields: [] },
+  "pool.delete": confirmed(
+    "Delete pool",
+    [name],
+    "Remove this pool and keep its accounts",
+    "manage_keys",
+  ),
   "alias.delete": confirmed(
     "Delete alias",
     [name],
@@ -341,6 +355,7 @@ const definitions = {
       ["Operations?", "Allowed API paths, comma-separated", "list"],
     ],
   },
+  "provider.list": read("Providers"),
   "catalog.search": {
     title: "Find presets",
     fields: [["Query?", "Search provider names"]],
@@ -888,9 +903,12 @@ export async function execute<T = unknown>(
         ? "Authentication failed. Check your details and sign in again."
         : body.code === "already_exists" && action === "provider.set"
           ? "That provider already exists. Choose a new name."
-          : body.code === "invalid_argument"
-            ? located || "Check your input and try again."
-            : "Request failed. Check its status before retrying.";
+          : body.code === "already_exists" && action === "model.resolve"
+            ? "This price changed again. Review the new proposal before you decide."
+            : body.code === "invalid_argument"
+              ? located || "Check your input and try again."
+              : (body.code === "already_exists" && located) ||
+                "Request failed. Check its status before retrying.";
     throw new ManagementError(
       body.code || "failed",
       reason + (id ? " Request ID " + id : ""),
@@ -925,6 +943,13 @@ const navigation = {
     "M5 10h14v11H5zM8 10V7a4 4 0 018 0v3M12 14v3",
     ["credential.set", "credential.revoke"],
     ["Name", "Provider", "Status"],
+  ],
+  Accounts: [
+    "account.usage",
+    "Pool your own subscriptions and see what is left in each one.",
+    "M3 6h18v13H3zM3 10h18M7 15h4",
+    ["account.connect", "pool.list", "pool.set", "pool.delete"],
+    ["Key", "Status", "Pools"],
   ],
   Models: [
     "model.list",
@@ -1062,6 +1087,7 @@ const pageNeeds: Record<SharedPage, Action[]> = {
   Overview: [],
   Providers: ["catalog.search"],
   "Provider keys": [],
+  Accounts: ["pool.list", "provider.list", "catalog.search"],
   Models: ["model.compare", "model.retirements", "model.status"],
   Aliases: ["simulate", "estimate"],
   "Virtual keys": [],

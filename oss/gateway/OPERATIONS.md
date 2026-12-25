@@ -124,7 +124,7 @@ Under **Configuration**, review LiteLLM import warnings and preview the correcte
 
 Inspect a provider under **Providers** or call `provider.list`. Each configured real model reports attempts, successes, errors, timeouts, mean latency in milliseconds and success rate from 0 to 1. Samples include completed probes and inference attempts. Key authentication and quota errors do not count as provider outages. A model with no observations has unknown status and null measurements. Observations older than one hour are stale. Check incident and recovery times before changing a route.
 
-Inspect **Provider keys** or call `credential.list` to see the active cooldown and remaining requests and tokens. Credentials in a shared quota group report the same counters. Zero means exhausted. A null counter means that no current value is available. Check the observation and reset times before you retry.
+Inspect **Provider keys** or call `credential.list` to see the active cooldown with its cause and the remaining requests and tokens. The console shows `Error` for a key that the gateway could not read at the latest attempt. It shows `Reconnect needed` for [an own account](#plan-windows-and-usage) that needs its owner for another reason, such as a key that the vendor's usage check rejected. Credentials in a shared quota group report the same counters. Zero means exhausted. A null counter means that no current value is available. Check the observation and reset times before you retry.
 
 Some providers report a remaining count without a reset time that the gateway can read. The gateway accepts a duration such as `20s`, an RFC 3339 time and a bare number of seconds. For any other value, the counter limits dispatch for one minute after the first observation and then becomes unknown. The route recovers without a new request or an operator action. `RequestsResetAssumed` or `TokensResetAssumed` is true while `RequestsReset` or `TokensReset` shows this assumed end.
 
@@ -245,7 +245,7 @@ You need the `manage_keys` permission for `account.connect` and `pool.set`, `man
 
 5. Check the accounts with `pool.list` and [`account.usage`](#plan-windows-and-usage). Check the selected account of a request with `simulate`. `Choices` lists the accounts in order, with the reason.
 
-To replace the key of an account, call `account.connect` again with the same `Name`. The account keeps its providers, also when another provider has the same base URL. For a provider without a preset, use `provider.set`, then `credential.set` with `OwnAccount: true`, then `pool.set`. If one key works at several API bases of the vendor, name the further providers in `Endpoints` of `credential.set`. They must have the same host.
+In the console, **Accounts** connects a subscription and edits a pool. In the form of an alias, select **Account pool** in **Route to** to use a pool. To replace the key of an account, select **Reconnect** or call `account.connect` again with the same `Name`. The account keeps its providers, also when another provider has the same base URL. For a provider without a preset, use `provider.set`, then `credential.set` with `OwnAccount: true`, then `pool.set`. If one key works at several API bases of the vendor, name the further providers in `Endpoints` of `credential.set`. They must have the same host.
 
 #### Pool settings
 
@@ -275,7 +275,7 @@ An alias can contain the pools of several people. Each person reaches only their
 
 ### Plan windows and usage
 
-Call `account.usage` to see your accounts and pools. For each account, it shows the status, the last use and, in `Details`, the plan windows, the fee, the renewal date and the value of your use at list prices. A person with the `manage` permission also sees the other accounts of the workspace with their status, without `Details`. `credential.list` shows the same status in `AccountStatus`.
+Open **Accounts** in the console or call `account.usage` to see your accounts and pools. For each account, it shows the status, the last use and, in `Details`, the plan windows, the fee, the renewal date and the value of your use at list prices. A person with the `manage` permission also sees the other accounts of the workspace with their status, without `Details`. `credential.list` shows the same status in `AccountStatus`.
 
 | `Status`            | Meaning                                                                                                                                                                                            |
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -492,7 +492,7 @@ The scheduled `model.sync` never uses a shared credential with `Users` or `Keys`
 
 A sync applies a first price at once. It does not apply a change that sets a nonzero rate to zero or that raises or lowers a rate by more than a factor of 4. The current price stays in force, and the change waits for a decision. This rule covers the input, output, cache-read and cache-write rates, also above each tier threshold. A missing cache rate counts as the input rate, because cache tokens then cost that rate. The end of a zero price applies at once.
 
-Call `model.review` with an optional `Provider` to list the changes with the current and proposed rates, the source and the time. Then call `model.resolve` with `Provider`, `ID`, the `Proposal` from the list and a `Decision`:
+Call `model.review` with an optional `Provider` to list the changes with the current and proposed rates, the source and the time. In the console, **Models** shows the same list above the catalog. Then call `model.resolve` with `Provider`, `ID`, the `Proposal` from the list and a `Decision`:
 
 - `accept` applies the proposed rates.
 - `keep` keeps the current rates. The gateway asks again only when the proposed rates change. Set `All` in `model.review` to include kept prices.

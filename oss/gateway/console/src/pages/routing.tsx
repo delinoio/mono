@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useEffect, useState, type SubmitEvent } from "react";
+import { AccountStatus } from "../accounts";
 import {
   asArray,
   asRecord,
@@ -33,6 +34,7 @@ import {
   pageTabs,
   SubTabs,
 } from "../ui";
+import { PriceReviewCard } from "./price-review";
 import type { PageContext } from "./types";
 
 /* ==========================================================================
@@ -425,7 +427,50 @@ export function ProvidersPage({
    Provider Keys Page
    ========================================================================== */
 
-export function ProviderKeysPage({ permissions, data, open }: PageContext) {
+enum KeyState {
+  Active = "Active",
+  Cooldown = "Cooldown",
+  Error = "Error",
+  Reconnect = "Reconnect needed",
+}
+
+const keyTones: Record<KeyState, BadgeTone> = {
+  [KeyState.Active]: BadgeTone.Success,
+  [KeyState.Cooldown]: BadgeTone.Warning,
+  [KeyState.Error]: BadgeTone.Danger,
+  [KeyState.Reconnect]: BadgeTone.Danger,
+};
+
+/** Why the gateway does not use a key now, by `Block.Reason`. */
+const blockReasons: Record<string, string | undefined> = {
+  throttled: "Too many requests",
+  unauthorized: "Rejected by the provider",
+  exhausted: "Quota or balance used up",
+};
+
+function keyState(row: Values, now: number): KeyState {
+  if (
+    !isZeroTime(row.CooldownUntil) &&
+    Date.parse(String(row.CooldownUntil)) > now
+  )
+    return KeyState.Cooldown;
+  // The gateway records an attempt each time it resolves the secret. A key
+  // without an attempt has not failed.
+  const { Verified, LastAttempt } = asRecord(row.Status);
+  if (!Verified && !isZeroTime(LastAttempt)) return KeyState.Error;
+  // The same status as on Accounts, for example after the vendor's usage check
+  // rejected the key.
+  return row.AccountStatus === AccountStatus.Reconnect
+    ? KeyState.Reconnect
+    : KeyState.Active;
+}
+
+export function ProviderKeysPage({
+  directory,
+  permissions,
+  data,
+  open,
+}: PageContext) {
   const [filter, setFilter] = useState("");
   const [providerFilter, setProviderFilter] = useState("all");
   const rows = asArray<Values>(data);
@@ -438,12 +483,11 @@ export function ProviderKeysPage({ permissions, data, open }: PageContext) {
     rows.map((r) => String(r.QuotaGroup ?? "")).filter(Boolean),
   );
   const now = Date.now();
-  const coolingCount = rows.filter((r) => {
-    if (isZeroTime(r.CooldownUntil)) return false;
-    const t = new Date(String(r.CooldownUntil)).getTime();
-    return Number.isFinite(t) && t > now;
-  }).length;
-  const activeCount = rows.length - coolingCount;
+  const states = rows.map((row) => keyState(row, now));
+  const coolingCount = states.filter((s) => s === KeyState.Cooldown).length;
+  const failedCount = states.filter((s) => s === KeyState.Error).length;
+  const reconnectCount = states.filter((s) => s === KeyState.Reconnect).length;
+  const activeCount = rows.length - coolingCount - failedCount - reconnectCount;
 
   const query = filter.trim().toLowerCase();
   const matches = rows.filter((row) => {
@@ -494,9 +538,14 @@ export function ProviderKeysPage({ permissions, data, open }: PageContext) {
           label="Active credentials"
           value={formatNumber(activeCount)}
           caption={
-            coolingCount > 0
-              ? `${coolingCount} cooling down`
-              : "None in cooldown"
+            [
+              coolingCount > 0 && `${coolingCount} cooling down`,
+              failedCount > 0 && `${failedCount} failed`,
+              reconnectCount > 0 &&
+                `${reconnectCount} ${reconnectCount === 1 ? "needs" : "need"} to reconnect`,
+            ]
+              .filter(Boolean)
+              .join(" · ") || "None in cooldown"
           }
           icon="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
         />
@@ -569,24 +618,11 @@ export function ProviderKeysPage({ permissions, data, open }: PageContext) {
                     const provider = String(safe.Provider ?? "");
                     const statusObj = asRecord(safe.Status);
                     const quota = asRecord(safe.Quota);
-                    const cooldown = !isZeroTime(safe.CooldownUntil)
-                      ? new Date(String(safe.CooldownUntil))
-                      : null;
-                    const inCooldown =
-                      cooldown !== null && cooldown.getTime() > now;
-                    const hasError = Boolean(
-                      statusObj.LastError || statusObj.Error,
-                    );
-                    const statusLabel = inCooldown
-                      ? "Cooldown"
-                      : hasError
-                        ? "Error"
-                        : "Active";
-                    const statusBadgeTone = inCooldown
-                      ? BadgeTone.Warning
-                      : hasError
-                        ? BadgeTone.Danger
-                        : BadgeTone.Success;
+                    const state = keyState(safe, now);
+                    const inCooldown = state === KeyState.Cooldown;
+                    const block = inCooldown
+                      ? blockReasons[String(asRecord(safe.Block).Reason)]
+                      : undefined;
 
                     const reqLeft = quota.RemainingRequests ?? quota.Requests;
                     const tokLeft = quota.RemainingTokens ?? quota.Tokens;
@@ -616,9 +652,14 @@ export function ProviderKeysPage({ permissions, data, open }: PageContext) {
                           <Badge>{provider}</Badge>
                         </td>
                         <td>
-                          <Badge tone={statusBadgeTone} dot>
-                            {statusLabel}
-                          </Badge>
+                          <div className="cell-stack">
+                            <div>
+                              <Badge tone={keyTones[state]} dot>
+                                {state}
+                              </Badge>
+                            </div>
+                            {block && <span className="caption">{block}</span>}
+                          </div>
                         </td>
                         <td>
                           {inCooldown ? (
@@ -687,6 +728,11 @@ export function ProviderKeysPage({ permissions, data, open }: PageContext) {
                                     initial: {
                                       Provider: provider,
                                       Name: name,
+                                      // The owner confirms their own account
+                                      // again with each new key.
+                                      ...(safe.Owner === directory.Actor && {
+                                        OwnAccount: "true",
+                                      }),
                                     },
                                   })
                                 }
@@ -748,6 +794,7 @@ export function ModelsPage({
   permissions,
   data,
   open,
+  refresh,
 }: PageContext) {
   const [filter, setFilter] = useState("");
   const [providerFilter, setProviderFilter] = useState("all");
@@ -943,6 +990,13 @@ export function ModelsPage({
               </button>
             </div>
           )}
+
+          <PriceReviewCard
+            session={session}
+            permissions={permissions}
+            data={data}
+            refresh={refresh}
+          />
 
           {compareError && (
             <p className="notice" role="alert">
@@ -1363,7 +1417,9 @@ export function AliasesPage({
   const matches = rows.filter((row) => {
     if (!query) return true;
     const routeText = asArray<Values>(row.Routes)
-      .map((r) => `${r.Provider ?? ""} ${r.Model ?? ""} ${r.Key ?? ""}`)
+      .map(
+        (r) => `${r.Provider || r.Pool || ""} ${r.Model ?? ""} ${r.Key ?? ""}`,
+      )
       .join(" ");
     return `${row.Name ?? ""} ${row.Strategy ?? ""} ${routeText}`
       .toLowerCase()
@@ -1562,9 +1618,11 @@ export function AliasesPage({
                               ? "1 · Primary"
                               : `${idx + 1} · Fallback`;
                         const meta = [
-                          route.Key
-                            ? `key: ${String(route.Key)}`
-                            : "no upstream key",
+                          route.Pool
+                            ? "account pool"
+                            : route.Key
+                              ? `key: ${String(route.Key)}`
+                              : "no upstream key",
                           route.Context
                             ? `${formatCompactTokens(route.Context)} ctx`
                             : null,
@@ -1598,7 +1656,7 @@ export function AliasesPage({
                               </Badge>
                               <div className="cell-stack">
                                 <span className="cell-strong cell-mono">
-                                  {String(route.Provider ?? "")} /{" "}
+                                  {String(route.Provider || route.Pool || "")} /{" "}
                                   {String(route.Model ?? "")}
                                 </span>
                                 <span className="caption">

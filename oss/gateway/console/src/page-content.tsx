@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { PoliciesPage, VirtualKeysPage } from "./pages/access-policy";
+import { AccountsPage } from "./pages/accounts";
 import { AccessPage, ConfigurationPage } from "./pages/admin";
 import {
   AgentRunsPage,
@@ -25,6 +26,8 @@ export function PageContent(ctx: PageContext) {
       return <ProvidersPage {...ctx} />;
     case "Provider keys":
       return <ProviderKeysPage {...ctx} />;
+    case "Accounts":
+      return <AccountsPage {...ctx} />;
     case "Models":
       return <ModelsPage {...ctx} />;
     case "Aliases":

@@ -33,7 +33,7 @@ const navGroups: { label?: string; items: Page[] }[] = [
   { items: ["Overview"] },
   {
     label: "Routing",
-    items: ["Providers", "Provider keys", "Models", "Aliases"],
+    items: ["Providers", "Provider keys", "Accounts", "Models", "Aliases"],
   },
   {
     label: "Access & Policy",

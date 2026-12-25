@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: Apache-2.0
+import { afterEach, expect, rs, test } from "@rstest/core";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { Console } from "./console";
+import { rememberSession, type Values } from "./operations";
+
+afterEach(() => {
+  cleanup();
+  window.history.replaceState(null, "", window.location.href.split("#")[0]);
+  window.sessionStorage.clear();
+  rs.restoreAllMocks();
+});
+
+const review = {
+  Provider: "opencode-go",
+  Model: "step-5",
+  Current: { InputUSD: "0.000001", OutputUSD: "0.0000027" },
+  Proposed: { InputUSD: "0", OutputUSD: "0" },
+  Source: "models.dev",
+  At: new Date(Date.now() - 2 * 3_600_000).toISOString(),
+  Proposal: "p1",
+  Kept: false,
+};
+
+function openModels(responses: Values, permissions = ["view", "manage"]) {
+  const calls: { action: string; input: Values }[] = [];
+  const results: Values = {
+    "identity.list": {
+      Actor: "owner",
+      Workspaces: [{ ID: "w", Name: "Workspace one" }],
+      Permissions: { w: permissions },
+    },
+    "model.list": [{ Provider: "opencode-go", ID: "step-5" }],
+    "model.review": [],
+    ...responses,
+  };
+  rs.spyOn(globalThis, "fetch").mockImplementation(async (_, options) => {
+    const { action, inputJson } = JSON.parse(String(options?.body));
+    calls.push({ action, input: JSON.parse(inputJson) });
+    const result = results[action];
+    if (result instanceof Response) return result.clone();
+    return Response.json({ resultJson: JSON.stringify(result ?? null) });
+  });
+  rememberSession(window, { ID: "local" });
+  window.history.replaceState(null, "", "#!/models");
+  render(<Console />);
+  return { calls, results };
+}
+
+function failure(code: string, status: number) {
+  return Response.json({ code }, { status });
+}
+
+test("without a pending review, the Models page has no review section", async () => {
+  const { calls } = openModels({});
+  await screen.findByRole("region", { name: "Models table" });
+  await waitFor(() =>
+    expect(calls.map((call) => call.action)).toContain("model.review"),
+  );
+  expect(screen.queryByText("Price changes to review")).toBeNull();
+});
+
+test("a person compares and accepts a price change", async () => {
+  const { calls, results } = openModels({ "model.review": [review] });
+  await screen.findByRole("heading", { name: "Price changes to review" });
+  screen.getByText(
+    "These changes are large or drop to zero. The current price stays until you accept.",
+  );
+  expect(screen.getByText(/^models\.dev/).textContent).toBe(
+    "models.dev · updated 2h ago",
+  );
+  const table = screen.getByRole("region", { name: "Price changes table" });
+  within(table).getByText("$1.00 / $2.70");
+  within(table).getByText("$0.00 / $0.00");
+
+  results["model.review"] = [];
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: "Accept new price of step-5 from opencode-go",
+    }),
+  );
+  await screen.findByText("The new price of step-5 is in use.");
+  expect(calls.find((call) => call.action === "model.resolve")?.input).toEqual({
+    Provider: "opencode-go",
+    ID: "step-5",
+    Proposal: "p1",
+    Decision: "accept",
+  });
+  expect(screen.queryByText("Price changes to review")).toBeNull();
+  await waitFor(() =>
+    expect(calls.filter((call) => call.action === "model.list")).toHaveLength(
+      2,
+    ),
+  );
+});
+
+test("the current price stays with Keep current", async () => {
+  const { calls, results } = openModels({ "model.review": [review] });
+  const keep = await screen.findByRole("button", {
+    name: "Keep current price of step-5 from opencode-go",
+  });
+  results["model.review"] = [];
+  fireEvent.click(keep);
+  await screen.findByText("step-5 keeps its current price.");
+  expect(
+    calls.find((call) => call.action === "model.resolve")?.input.Decision,
+  ).toBe("keep");
+});
+
+test("an outdated proposal is replaced and asks again", async () => {
+  const { results } = openModels({
+    "model.review": [review],
+    "model.resolve": failure("already_exists", 409),
+  });
+  const accept = await screen.findByRole("button", { name: /^Accept/ });
+  results["model.review"] = [
+    {
+      ...review,
+      Proposal: "p2",
+      Proposed: { InputUSD: "0.00002", OutputUSD: "0.00004" },
+    },
+  ];
+  fireEvent.click(accept);
+  await screen.findByText("$20.00 / $40.00");
+  expect(screen.getByRole("alert").textContent).toBe(
+    "This price changed again. Review the new proposal before you decide.",
+  );
+});
+
+test("changes of further rates are visible", async () => {
+  openModels({
+    "model.review": [
+      {
+        ...review,
+        Current: {
+          ...review.Current,
+          CachedUSD: "0.0000001",
+          CacheWriteUSD: "0.000002",
+        },
+        Proposed: {
+          ...review.Current,
+          CachedUSD: "0.000001",
+          CacheWriteUSD: "0.000002",
+          Tiers: [
+            { AboveInput: 200000, InputUSD: "0.00001", OutputUSD: "0.00002" },
+          ],
+        },
+      },
+    ],
+  });
+  await screen.findByText("Cached: $0.10");
+  screen.getByText("Cached: $1.00");
+  screen.getByText("Above 200,000 tokens: —");
+  screen.getByText("Above 200,000 tokens: $10.00 / $20.00");
+  expect(screen.queryByText(/Cache write/)).toBeNull();
+});
+
+test("a viewer sees the change without the decision", async () => {
+  openModels({ "model.review": [review] }, ["view"]);
+  await screen.findByText("Price changes to review");
+  expect(screen.queryByRole("button", { name: /^Accept|^Keep/ })).toBeNull();
+});
+
+test("a failed check is visible and keeps the model list", async () => {
+  openModels({ "model.review": failure("unavailable", 503) });
+  await screen.findByText(/^Could not check for price changes\./);
+  screen.getByRole("region", { name: "Models table" });
+});

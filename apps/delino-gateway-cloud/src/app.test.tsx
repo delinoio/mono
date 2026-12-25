@@ -135,6 +135,7 @@ test("a signed-in user gets the console with an authorized request", async () =>
     "Overview",
     "Providers",
     "Provider keys",
+    "Accounts",
     "Models",
     "Aliases",
     "Virtual keys",
