@@ -56,6 +56,8 @@ require (
 	gvisor.dev/gvisor v0.0.0-20260413194555-9680d69bf798
 )
 
+require golang.org/x/oauth2 v0.37.0
+
 require (
 	github.com/Code-Hex/go-infinity-channel v1.0.0 // indirect
 	github.com/aws/smithy-go v1.31.2 // indirect
@@ -110,7 +112,6 @@ require (
 	golang.org/x/crypto v0.59.0 // indirect
 	golang.org/x/exp v0.0.0-20261113113407-e3970619a1a4 // indirect
 	golang.org/x/mod v0.43.0 // indirect
-	golang.org/x/oauth2 v0.37.0 // indirect
 	google.golang.org/genproto/googleapis/api v0.0.0-20261202194610-22e8acf14972 // indirect
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20261202194610-22e8acf14972 // indirect
 	google.golang.org/grpc v1.85.0 // indirect

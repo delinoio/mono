@@ -217,7 +217,7 @@ func supports(service delidevv1.Service, source delidevv1.EventSource) bool {
 	case delidevv1.EventSource_EVENT_SOURCE_WEBHOOK:
 		return serviceIDs[service] != "" && service != delidevv1.Service_SERVICE_SEARCH_CONSOLE
 	case delidevv1.EventSource_EVENT_SOURCE_CHECK_REQUEST:
-		return service == delidevv1.Service_SERVICE_SEARCH_CONSOLE || service == delidevv1.Service_SERVICE_SUPABASE
+		return store.CheckInterval(service) > 0
 	default:
 		return false
 	}

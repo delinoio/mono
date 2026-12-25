@@ -52,6 +52,10 @@ type Config struct {
 	// X-Forwarded-For header names the source address. Without them, the source
 	// address is the peer of the connection.
 	TrustedProxies []netip.Prefix
+	// APNs sends to iOS devices and FCM to Android devices. The relay drops the
+	// pushes of a platform without a configuration.
+	APNs *APNsConfig
+	FCM  *FCMConfig
 	// Limits defaults to DefaultLimits.
 	Limits *Limits
 

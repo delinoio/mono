@@ -128,16 +128,19 @@ func (r *Relay) acceptWebhook(w http.ResponseWriter, req *http.Request) hookResu
 		event.ResourceId = proto.String(parsed.ResourceID)
 	}
 	annotate(ctx, slog.String("event_id", id), slog.String("event_type", parsed.Type.String()), slog.Int("devices", len(devices)))
-	r.deliver(event, devices)
+	r.deliver(ctx, event, devices)
 	return hookAccepted
 }
 
 // deliver sends an event to the devices.
-func (r *Relay) deliver(event *delidevv1.Event, devices []store.Device) {
+func (r *Relay) deliver(ctx context.Context, event *delidevv1.Event, devices []store.Device) {
+	message := eventMessage(event)
 	var desktops []string
 	for _, d := range devices {
 		if isDesktop(d.Platform) {
 			desktops = append(desktops, d.ID)
+		} else {
+			r.push(ctx, d, event.GetEventId(), message)
 		}
 	}
 	r.bus.send(desktops, event.GetEventId(), &delidevv1.WatchEventsResponse{Message: &delidevv1.WatchEventsResponse_Event{Event: event}})

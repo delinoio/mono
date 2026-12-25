@@ -15,6 +15,7 @@ import (
 
 	"connectrpc.com/connect"
 
+	"github.com/delinoio/mono/oss/delidev/internal/push"
 	"github.com/delinoio/mono/oss/delidev/internal/ratelimit"
 	"github.com/delinoio/mono/oss/delidev/internal/store"
 	"github.com/delinoio/mono/oss/delidev/proto/v1/delidevv1connect"
@@ -45,6 +46,7 @@ type Relay struct {
 	events        *ratelimit.Limiter
 	hub           *hub
 	bus           *bus
+	pushes        *push.Queue
 	keepalive     time.Duration
 	writeTime     time.Duration
 	streamTime    time.Duration
@@ -77,7 +79,11 @@ func Open(ctx context.Context, cfg Config) (*Relay, error) {
 	r.creations = ratelimit.New(r.limits.EndpointCreations, r.now)
 	r.events = ratelimit.New(r.limits.Events, r.now)
 	r.hub = newHub(r.now)
-	var err error
+	senders, err := newSenders(cfg, r.now)
+	if err != nil {
+		return nil, err
+	}
+	r.pushes = push.NewQueue(senders, r.now, r.pushed)
 	if r.bus, err = newBus(r); err != nil {
 		return nil, err
 	}
@@ -114,13 +120,15 @@ func (r *Relay) health(w http.ResponseWriter, req *http.Request) {
 	_, _ = w.Write([]byte("ok\n"))
 }
 
-// Run does the background work until the context is done. Without it, events reach
-// only the streams of this process.
+// Run does the background work until the context is done. It sends the pushes and
+// the check requests, and connects the streams of all processes.
 func (r *Relay) Run(ctx context.Context) {
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	wg.Go(func() { r.bus.run(ctx) })
 	wg.Go(func() { r.bus.listen(ctx) })
+	wg.Go(func() { r.pushes.Run(ctx) })
+	wg.Go(func() { every(ctx, checkInterval, r.requestChecks) })
 	wg.Go(func() { every(ctx, expireInterval, r.expire) })
 	wg.Go(func() { every(ctx, cleanupInterval, r.cleanup) })
 }
