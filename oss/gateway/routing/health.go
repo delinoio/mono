@@ -17,6 +17,7 @@ type State struct {
 	Sessions        map[string]preference
 	Providers       map[string]Health
 	KeyBlockedUntil map[string]time.Time
+	KeyBlocks       map[string]block `json:",omitempty"`
 	Quotas          map[string]Quota
 }
 
@@ -28,6 +29,9 @@ const (
 	Timeout      Outcome = "timeout"
 	Unauthorized Outcome = "unauthorized"
 	Throttled    Outcome = "throttled"
+	// Exhausted means that the provider reports no balance, quota or
+	// subscription for the credential.
+	Exhausted Outcome = "exhausted"
 )
 
 type HealthConfig struct {
@@ -87,19 +91,33 @@ func (s *State) setHealth(c Candidate, h Health) {
 	s.Providers[c.providerID()] = h
 }
 
-// Observe accepts both completed probes and actual attempts. Key failures
-// must never count toward the provider's outage threshold.
+// Observe accepts actual attempts. Key failures must never count toward the
+// provider's outage threshold.
 func (s *State) Observe(c Candidate, result Outcome, latency time.Duration, now time.Time, cfg HealthConfig) {
+	s.observe(c, result, nil, false, latency, now, cfg)
+}
+
+// ObserveResponse also reads the recovery time from the response headers.
+func (s *State) ObserveResponse(c Candidate, result Outcome, header http.Header, latency time.Duration, now time.Time, cfg HealthConfig) {
+	s.observe(c, result, header, false, latency, now, cfg)
+}
+
+// ObserveProbe accepts a completed health probe.
+func (s *State) ObserveProbe(c Candidate, result Outcome, header http.Header, latency time.Duration, now time.Time, cfg HealthConfig) {
+	s.observe(c, result, header, true, latency, now, cfg)
+}
+
+func (s *State) observe(c Candidate, result Outcome, header http.Header, probe bool, latency time.Duration, now time.Time, cfg HealthConfig) {
+	started := now.Add(-max(0, latency))
 	switch result {
-	case Unauthorized, Throttled:
-		if s.KeyBlockedUntil == nil {
-			s.KeyBlockedUntil = map[string]time.Time{}
-		}
-		cooldown := cfg.KeyCooldown
-		if cooldown <= 0 {
-			cooldown = time.Minute
-		}
-		s.KeyBlockedUntil[c.keyID()] = now.Add(cooldown)
+	case Unauthorized:
+		s.refuse(c, BlockUnauthorized, header, started, now, cfg)
+		return
+	case Throttled:
+		s.refuse(c, BlockThrottled, header, started, now, cfg)
+		return
+	case Exhausted:
+		s.refuse(c, BlockExhausted, header, started, now, cfg)
 		return
 	case Success, Failure, Timeout:
 	default:
@@ -111,13 +129,7 @@ func (s *State) Observe(c Candidate, result Outcome, latency time.Duration, now 
 	// Incremental mean avoids overflowing a running duration total.
 	h.Latency += (max(0, latency) - h.Latency) / time.Duration(h.Attempts)
 	if result == Success {
-		// Plan and ClaimProbe never admit a key during its cooldown, so a
-		// success observed while the cooldown is active came from an attempt
-		// admitted before a concurrent attempt established it. That success
-		// does not show that the limit has reset. Drop only expired entries.
-		if key := c.keyID(); !now.Before(s.KeyBlockedUntil[key]) {
-			delete(s.KeyBlockedUntil, key)
-		}
+		s.recover(c, probe, started, now)
 		h.Successes++
 		h.ConsecutiveFailures = 0
 		h.ConsecutiveSuccesses++
