@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { hash } from "node:crypto";
-import {
+import fs, {
   cpSync,
   mkdirSync,
   mkdtempSync,
@@ -11,6 +11,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -382,6 +383,128 @@ test("a malformed lock entry is reported", (t) => {
   lock.skills.demo.commit = "main";
   f.write(LockFile, `${JSON.stringify(lock, null, 2)}\n`);
   assert.ok(kinds(f.root).includes(ProblemKind.LockEntryInvalid));
+});
+
+// Lock keys that do not name a single skill directory directly under
+// `.agents/skills/`. A skill directory with valid content exists for the key
+// that escapes the directory, so accepting the key would pass the check.
+const invalidLockKeys = [
+  ["a parent traversal", "../../outside/sk"],
+  ["a sibling directory", "../sibling"],
+  ["a nested path", "group/sk"],
+  ["an absolute path", "/tmp/outside"],
+  ["a Windows separator", "group\\sk"],
+  ["a trailing separator", "sk/"],
+  ["the current directory", "."],
+  ["the parent directory", ".."],
+  ["an empty key", ""],
+  ["a NUL byte", "sk\u0000"],
+  ["a control character", "sk\nlock"],
+];
+
+function lockWithKey(f, key) {
+  const lock = JSON.parse(f.read(LockFile));
+  f.write(
+    LockFile,
+    JSON.stringify({
+      ...lock,
+      skills: Object.fromEntries([
+        ...Object.entries(lock.skills),
+        [key, lockEntry({ skillPath: "skills/licensed/SKILL.md" })],
+      ]),
+    }),
+  );
+}
+
+for (const [label, key] of invalidLockKeys) {
+  test(`a lock key with ${label} is rejected before any file inspection`, (t) => {
+    const f = fixture(t);
+    // A valid skill that the key would reach if it were joined unchecked.
+    for (const base of [`${SkillsDirectory}/${key}`, `outside/sk`]) {
+      if (key !== "" && !key.includes("\u0000")) {
+        f.write(`${base}/SKILL.md`, "# Outside\n");
+        f.write(`${base}/LICENSE`, "MIT License\n");
+      }
+    }
+    lockWithKey(f, key);
+
+    const inspected = [];
+    const track = (name) => {
+      const original = fs[name];
+      return t.mock.method(fs, name, (path, ...rest) => {
+        inspected.push([name, String(path)]);
+        return original(path, ...rest);
+      });
+    };
+    const mocks = ["lstatSync", "readdirSync", "readFileSync"].map(track);
+    syncBuiltinESMExports();
+    let problems;
+    let buildError;
+    try {
+      problems = verifyImportedSkills(f.root);
+      try {
+        buildManifest(f.root);
+      } catch (error) {
+        buildError = error;
+      }
+    } finally {
+      for (const mock of mocks) {
+        mock.mock.restore();
+      }
+      syncBuiltinESMExports();
+    }
+
+    const keyProblems = problems.filter((problem) => problem.skill === key);
+    assert.equal(keyProblems.length, 1, JSON.stringify(problems));
+    assert.equal(keyProblems[0].kind, ProblemKind.LockEntryInvalid);
+    assert.match(keyProblems[0].message, /key .* is invalid/u);
+    assert.equal(keyProblems[0].message.includes("\n"), false);
+    assert.ok(buildError instanceof Error);
+    assert.match(buildError.message, /key .* is invalid/u);
+    // Neither function touched the file system for the invalid key: the only
+    // accesses are the lock, the manifest and the two valid skills.
+    const allowed = new RegExp(
+      `^${f.root.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}/(${LockFile.replace(".", "\\.")}|${ManifestFile.replace(/[./]/gu, "\\$&")}|${SkillsDirectory.replace(/[./]/gu, "\\$&")}/(demo|licensed)(/.*)?)$`,
+      "u",
+    );
+    assert.ok(inspected.length > 0);
+    assert.deepEqual(
+      inspected.filter(([, path]) => !allowed.test(path)),
+      [],
+    );
+  });
+}
+
+test("a lock key with an invalid name leaves the valid skills verified", (t) => {
+  const f = fixture(t);
+  lockWithKey(f, "../../outside/sk");
+  const problems = verifyImportedSkills(f.root);
+  assert.deepEqual(
+    problems.map((problem) => [problem.kind, problem.skill]),
+    [[ProblemKind.LockEntryInvalid, "../../outside/sk"]],
+  );
+});
+
+test("the command line reports an invalid lock key and --write-manifest exits with status 2", (t) => {
+  const f = fixture(t);
+  lockWithKey(f, "../../outside/sk");
+  const before = f.read(ManifestFile);
+  const verify = spawnSync(process.execPath, [script, "--root", f.root], {
+    encoding: "utf8",
+  });
+  assert.equal(verify.status, 1, verify.stderr);
+  assert.match(
+    verify.stderr,
+    /^imported_skills_problem kind=lock-entry-invalid skills-lock\.json key "\.\.\/\.\.\/outside\/sk" is invalid/mu,
+  );
+  const write = spawnSync(
+    process.execPath,
+    [script, "--root", f.root, "--write-manifest"],
+    { encoding: "utf8" },
+  );
+  assert.equal(write.status, 2, write.stderr);
+  assert.match(write.stderr, /^imported_skills_error .*key .* is invalid/u);
+  assert.equal(f.read(ManifestFile), before);
 });
 
 test("a skill that the manifest lacks, and one that the lock lacks, are reported", (t) => {

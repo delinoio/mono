@@ -13,6 +13,8 @@
 // change. The checked-in copy is the restore source (Git, not a stock upstream
 // install). This check therefore verifies, for every lock entry:
 //
+// - the lock key names a single skill directory directly under
+//   `.agents/skills/` (checked before any file system access for the entry);
 // - the lock entry is complete (source, commit, skill path, hash, copy mode);
 // - the skill directory exists and holds `SKILL.md` and a `LICENSE` or
 //   `NOTICE` file;
@@ -237,6 +239,30 @@ function isPlainObject(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+// Returns the validation message of a lock key, or undefined when the key names
+// a single skill directory directly under `.agents/skills/`. The check runs
+// before any file system access for the key, because `join` would resolve a key
+// such as `../../outside` to a path outside the skills directory, and a NUL
+// byte makes the file system calls throw. A name such as `__proto__` is a
+// valid single segment.
+function lockKeyProblem(name) {
+  if (name === "" || name === "." || name === "..") {
+    return "the key is not a skill directory name";
+  }
+  if (/[/\\]/u.test(name)) {
+    return "the key contains a path separator";
+  }
+  if (/[\u0000-\u001f\u007f]/u.test(name)) {
+    return "the key contains a control character";
+  }
+  return undefined;
+}
+
+// Renders the lock key in a one-line diagnostic.
+function lockKeyMessage(name, problem) {
+  return `${LockFile} key ${JSON.stringify(name)} is invalid: ${problem}; it must name a single skill directory directly under ${SkillsDirectory}/`;
+}
+
 // Returns the validation message of a lock entry, or undefined when it is
 // complete.
 function lockEntryProblem(entry) {
@@ -298,6 +324,10 @@ export function buildManifest(root) {
 }
 
 function buildSkillEntry(root, lock, name) {
+  const keyProblem = lockKeyProblem(name);
+  if (keyProblem !== undefined) {
+    throw new Error(lockKeyMessage(name, keyProblem));
+  }
   const entry = lock.skills[name];
   const problem = lockEntryProblem(entry);
   if (problem !== undefined) {
@@ -390,6 +420,13 @@ export function verifyImportedSkills(root) {
   }
 
   for (const name of Object.keys(lock.skills).sort()) {
+    const keyProblem = lockKeyProblem(name);
+    if (keyProblem !== undefined) {
+      report(ProblemKind.LockEntryInvalid, lockKeyMessage(name, keyProblem), {
+        skill: name,
+      });
+      continue;
+    }
     const entry = lock.skills[name];
     const entryProblem = lockEntryProblem(entry);
     if (entryProblem !== undefined) {
