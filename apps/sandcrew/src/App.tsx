@@ -7,6 +7,7 @@ import { DelinoLogoMark } from "delino-ui/app-shell";
 import { Button } from "delino-ui/button";
 import { ToastRegion } from "delino-ui/toast";
 import { type ReactNode, useCallback, useMemo, useState } from "react";
+import { AnswerRetryProvider } from "./answer-retry.tsx";
 import { createApiTransport, createQueryClient } from "./api.ts";
 import {
   AuthContextProvider,
@@ -79,10 +80,12 @@ export function Console({
   );
   return (
     <ApiProviders config={config} transport={transport} queryClient={client}>
-      <RouterProvider>
-        <Toasts />
-        <Routes config={config} />
-      </RouterProvider>
+      <AnswerRetryProvider>
+        <RouterProvider>
+          <Toasts />
+          <Routes config={config} />
+        </RouterProvider>
+      </AnswerRetryProvider>
     </ApiProviders>
   );
 }

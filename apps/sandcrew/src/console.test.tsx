@@ -43,6 +43,7 @@ import {
   WatchSessionResponseSchema,
   WatchSessionsResponseSchema,
   type GetSessionResponse,
+  type ListSessionEventsResponse,
   type ListSessionsRequest,
   type ListSessionsResponse,
   type Session,
@@ -3230,6 +3231,142 @@ describe("chat view", () => {
     expect(answers[1]).toMatchObject({
       clientMessageId: answers[0].clientMessageId,
       optionId: "allow",
+    });
+  });
+
+  describe("permission answer retry after leaving the chat", () => {
+    interface AnswerInput {
+      clientMessageId: string;
+      optionId: string;
+    }
+
+    /**
+     * A transport that loses the reply of the first `AnswerPermission` call.
+     * With `reachApi` the mock accepts that answer before the reply is lost;
+     * without it the call fails before the API. While `hide.on` is set, the
+     * transcript history and stream omit permission responses, so the request
+     * stays visible after the console returns to the chat.
+     */
+    function lostReply({ reachApi }: { reachApi: boolean }) {
+      const base = createMockTransport({ agentStepMs: 5 });
+      const hide = { on: true };
+      const accepted: unknown[] = [];
+      let first = true;
+      const { transport, calls } = recording({
+        ...base,
+        async unary(method, ...rest) {
+          if (method.name === "AnswerPermission" && first) {
+            first = false;
+            if (reachApi) await base.unary(method, ...rest);
+            throw new ConnectError("answer reply was lost", Code.Unavailable);
+          }
+          const response = await base.unary(method, ...rest);
+          if (method.name === "AnswerPermission") {
+            accepted.push(response.message);
+          }
+          if (method.name === "ListSessionEvents" && hide.on) {
+            const { events } = response.message as ListSessionEventsResponse;
+            return {
+              ...response,
+              message: {
+                ...response.message,
+                events: events.filter(
+                  (e) => e.event.case !== "permissionResponse",
+                ),
+              },
+            } as never;
+          }
+          return response;
+        },
+        async stream(method, ...rest) {
+          const response = await base.stream(method, ...rest);
+          if (method.name !== "WatchSession") return response;
+          return {
+            ...response,
+            message: (async function* () {
+              for await (const message of response.message) {
+                const { event } = message as WatchSessionResponse;
+                if (
+                  hide.on &&
+                  event.case === "transcriptEvent" &&
+                  event.value.event.case === "permissionResponse"
+                ) {
+                  continue;
+                }
+                yield message;
+              }
+            })(),
+          };
+        },
+      });
+      const answers = () =>
+        calls
+          .filter((c) => c.method === "AnswerPermission")
+          .map((c) => c.input as AnswerInput);
+      return { transport, hide, answers, accepted };
+    }
+
+    async function answerAndLeave(
+      transport: Transport,
+      answers: () => AnswerInput[],
+      option: string,
+    ) {
+      renderConsole(chatPath, { transport });
+      const request = await screen.findByRole("article", {
+        name: "Permission request for go test ./...",
+      });
+      await click(within(request).getByRole("button", { name: option }));
+      await waitFor(() => expect(answers()).toHaveLength(1));
+      await click(screen.getByRole("link", { name: "Settings" }));
+      expect(window.location.pathname).toBe(`/orgs/${ACME}/settings`);
+      await act(async () => {
+        window.history.back();
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      expect(window.location.pathname).toBe(chatPath);
+      return screen.findByRole("article", {
+        name: "Permission request for go test ./...",
+      });
+    }
+
+    test("replays an accepted answer under its original ID", async () => {
+      const { transport, hide, answers, accepted } = lostReply({
+        reachApi: true,
+      });
+      const request = await answerAndLeave(transport, answers, "Allow once");
+      hide.on = false;
+      await click(within(request).getByRole("button", { name: "Allow once" }));
+      await waitFor(() => expect(answers()).toHaveLength(2));
+      expect(answers()[1]).toMatchObject({
+        clientMessageId: answers()[0].clientMessageId,
+        optionId: "allow",
+      });
+      // The replay returned the recorded result instead of failing with
+      // `failed_precondition`, which an answer under a new ID would.
+      await waitFor(() => expect(accepted).toHaveLength(1));
+      expect(await screen.findByText("The command finished.")).toBeTruthy();
+    });
+
+    test("reuses the ID of an answer that did not reach the API", async () => {
+      const { transport, hide, answers } = lostReply({ reachApi: false });
+      const request = await answerAndLeave(transport, answers, "Allow once");
+      hide.on = false;
+      await click(within(request).getByRole("button", { name: "Allow once" }));
+      expect(await screen.findByText("The command finished.")).toBeTruthy();
+      expect(answers()).toHaveLength(2);
+      expect(answers()[1].clientMessageId).toBe(answers()[0].clientMessageId);
+    });
+
+    test("starts a new answer for a different option", async () => {
+      const { transport, hide, answers } = lostReply({ reachApi: false });
+      const request = await answerAndLeave(transport, answers, "Allow once");
+      hide.on = false;
+      await click(within(request).getByRole("button", { name: "Reject" }));
+      await waitFor(() => expect(answers()).toHaveLength(2));
+      expect(answers()[1].optionId).toBe("reject");
+      expect(answers()[1].clientMessageId).not.toBe(
+        answers()[0].clientMessageId,
+      );
     });
   });
 
