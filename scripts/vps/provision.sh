@@ -207,4 +207,4 @@ log "Start the Caddy reverse proxy"
 "$(dirname "${BASH_SOURCE[0]}")/start-caddy.sh" "$caddy_image" "$root" "$network"
 exec {proxy_lock_fd}>&-
 
-log "Done. Next: log in to the registry as $deploy_user, add the server configuration to Infisical and configure the inbound firewall."
+log "Done. Next: make sure the server packages are public (the $deploy_user user pulls anonymously and needs no registry login), add the server configuration to Infisical and configure the inbound firewall."

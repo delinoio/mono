@@ -10598,6 +10598,29 @@ test(
 );
 
 test(
+  "provision completion guidance matches anonymous pulls of public server images",
+  { skip: skipProvision },
+  (t) => {
+    const fixture = provisionFixture(t);
+
+    const result = fixture.run();
+
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(
+      result.stdout,
+      /Done\. Next: make sure the server packages are public/,
+    );
+    assert.match(
+      result.stdout,
+      /pulls anonymously and needs no registry login/,
+    );
+    assert.match(result.stdout, /Infisical/);
+    assert.match(result.stdout, /inbound firewall/);
+    assert.doesNotMatch(result.stdout, /log in to the registry/);
+  },
+);
+
+test(
   "provision creates the env snapshot directory with mode 0700 and keeps it on a rerun",
   { skip: skipProvision },
   (t) => {
