@@ -2763,6 +2763,7 @@ function createMockTransportFor(
       },
       deleteTemplate(req) {
         const { org } = membership(req.organizationId);
+        requireUuidV7(req.templateId, "template_id");
         const templateId = req.templateId.toLowerCase();
         const remaining = org.templates.filter(
           (t) => t.templateId !== templateId,
