@@ -4,7 +4,7 @@ Choose **hosted inference** to send requests through Delino with your own provid
 
 ## Web console
 
-Open [gateway.delino.io](https://gateway.delino.io) and sign in with your Delino account. Your private workspace is ready on the first visit. Add a provider, a provider key and an alias, then issue a virtual key. **Overview** shows the SDK base URL. Use **Installations** to manage Hybrid. The sections below describe the same tasks with the command.
+Open [gateway.delino.io](https://gateway.delino.io) and sign in with your Delino account. Your private workspace is ready on the first visit. Add a provider, a provider key and an alias, then issue a virtual key. **Overview** shows the SDK base URL. Use **Accounts** to pool your own subscriptions and see what is left in each one. Use **Installations** to manage Hybrid. The sections below describe the same tasks with the command.
 
 ## Sign in with the command
 
