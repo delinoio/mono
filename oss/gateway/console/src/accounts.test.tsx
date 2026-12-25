@@ -493,6 +493,79 @@ test("an account of an uncurated provider reconnects with a provider key", async
   );
 });
 
+/** Holds the answer to the next `pool.list` of Edit pool. */
+async function startEdit() {
+  await screen.findByRole("button", { name: "Edit pool coding-pool" });
+  const fetched = rs.mocked(globalThis.fetch);
+  const answer = fetched.getMockImplementation()!;
+  let release = () => {};
+  let released: Promise<Response> | undefined;
+  fetched.mockImplementation((input, options) => {
+    if (released || JSON.parse(String(options?.body)).action !== "pool.list")
+      return answer(input, options);
+    return (released = new Promise((resolve) => {
+      // The answer arrives also after the page aborted the request.
+      release = () => resolve(answer(input, { ...options, signal: null }));
+    }));
+  });
+  fireEvent.click(button("Edit pool coding-pool"));
+  await waitFor(() => expect(released).toBeDefined());
+  return async () => {
+    release();
+    await released;
+    await new Promise((resolve) => setTimeout(resolve));
+  };
+}
+
+const stored = {
+  ...pool,
+  Members: [{ Key: "go-1" }],
+  Accounts: [],
+};
+
+test("a late pool does not open after a workspace change", async () => {
+  openAccounts({
+    "identity.list": {
+      Actor: "me",
+      Workspaces: [
+        { ID: "w", Name: "Workspace one" },
+        { ID: "w2", Name: "Workspace two" },
+      ],
+      Permissions: {
+        w: ["view", "manage_keys"],
+        w2: ["view", "manage_keys"],
+      },
+    },
+    "account.usage": { Accounts: [account("go-1")], Pools: [pool] },
+    "pool.list": [stored],
+  });
+  const finish = await startEdit();
+  fireEvent.change(screen.getByRole("combobox", { name: "Workspace" }), {
+    target: { value: "w2" },
+  });
+  await screen.findByRole("button", { name: "Edit pool coding-pool" });
+  await finish();
+  expect(screen.queryByRole("button", { name: "Save pool" })).toBeNull();
+  // The new workspace can still open its own pool.
+  fireEvent.click(button("Edit pool coding-pool"));
+  await screen.findByRole("button", { name: "Save pool" });
+});
+
+test("a late pool does not replace another form", async () => {
+  openAccounts({
+    "account.usage": { Accounts: [account("go-1")], Pools: [pool] },
+    "pool.list": [stored],
+  });
+  const finish = await startEdit();
+  fireEvent.click(button("+ Connect account"));
+  enter("Key", "typed");
+  await finish();
+  expect((screen.getByLabelText("Key") as HTMLInputElement).value).toBe(
+    "typed",
+  );
+  expect(screen.queryByRole("button", { name: "Save pool" })).toBeNull();
+});
+
 test("Edit pool starts from the current pool and keeps its models", async () => {
   const Models = { m: ["m", "vendor/m"] };
   const { calls, results } = openAccounts({

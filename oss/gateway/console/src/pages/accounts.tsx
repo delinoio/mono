@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   type Account,
   AccountStatus,
@@ -26,6 +26,7 @@ import {
   type Values,
 } from "../operations";
 import { Badge, EmptyState, KpiCard } from "../ui";
+import type { DialogView } from "../dialog";
 import type { PageContext } from "./types";
 
 const statusBadges: Record<AccountStatus, [label: string, tone: BadgeTone]> = {
@@ -292,6 +293,15 @@ export function AccountsPage({
   }>();
   const [editing, setEditing] = useState(false);
   const [editError, setEditError] = useState("");
+  // The dialog always submits to the workspace on the screen. A late answer
+  // must not open the pool of a workspace that the person has left, or replace
+  // a form that opened in the meantime.
+  const pendingEdit = useRef<AbortController>(undefined);
+  useEffect(() => () => pendingEdit.current?.abort(), []);
+  function show(view: DialogView) {
+    pendingEdit.current?.abort();
+    open(view);
+  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -337,7 +347,7 @@ export function AccountsPage({
     const names = pools
       .filter((pool) => pool.Owner === directory.Actor)
       .map((pool) => pool.Name);
-    open({
+    show({
       action: "account.connect",
       initial: {
         Pool: names[0] ?? "",
@@ -351,11 +361,14 @@ export function AccountsPage({
     const preset = presetOf(account);
     if (!preset)
       // `account.connect` knows only catalog services.
-      return open({
+      return show({
         action: "credential.set",
-        initial: { Provider: account.Providers?.[0] ?? "", Name: account.Key },
+        initial: {
+          Provider: account.Providers?.[0] ?? "",
+          Name: account.Key,
+        },
       });
-    open({
+    show({
       action: "account.connect",
       initial: {
         Title: `Reconnect ${account.Key}`,
@@ -369,10 +382,12 @@ export function AccountsPage({
 
   // `pool.set` replaces the complete pool, so start from its current settings.
   async function edit(name: string) {
+    const { signal } = (pendingEdit.current = new AbortController());
     setEditing(true);
     setEditError("");
     try {
-      const result = await execute(session, "pool.list");
+      const result = await execute(session, "pool.list", {}, signal);
+      if (signal.aborted) return;
       const pool = asArray<Pool>(result.data).find(
         (item) => item.Name === name && item.Owner === directory.Actor,
       );
@@ -387,7 +402,7 @@ export function AccountsPage({
         });
       else setEditError("This pool no longer exists. Refresh the page.");
     } catch (error) {
-      setEditError(friendly(error));
+      if (!signal.aborted) setEditError(friendly(error));
     } finally {
       setEditing(false);
     }
