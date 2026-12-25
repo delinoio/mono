@@ -165,6 +165,7 @@ type Totals struct {
 	Input, Output, Cached, Reasoning, Images, AudioMS, VideoMS int64
 	EstimatedRequests, ReportedRequests, FreeRequests          int64
 	ShadowRequests, ShadowMicroUSD                             int64
+	CacheWrite                                                 int64
 }
 
 // Add accumulates one record. Discard the total on overflow.
@@ -188,7 +189,7 @@ func (t *Totals) Add(r Record) error {
 		value int64
 	}{
 		{&t.Tokens, r.Usage.Tokens()}, {&t.Input, r.Usage.Input}, {&t.Output, r.Usage.Output},
-		{&t.Cached, r.Usage.Cached}, {&t.Reasoning, r.Usage.Reasoning}, {&t.Images, r.Usage.Images},
+		{&t.Cached, r.Usage.Cached}, {&t.CacheWrite, r.Usage.CacheWrite}, {&t.Reasoning, r.Usage.Reasoning}, {&t.Images, r.Usage.Images},
 		{&t.AudioMS, r.Usage.AudioMS}, {&t.VideoMS, r.Usage.VideoMS}, {&t.MicroUSD, r.MicroUSD},
 	} {
 		if item.value > math.MaxInt64-*item.field {
