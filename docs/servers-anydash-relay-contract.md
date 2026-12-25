@@ -76,6 +76,7 @@ Only callers that cannot use Connect RPC use plain HTTP:
 - The endpoint secret of a `google_forms` endpoint is the watch ID. The app creates the watch with this ID and its own Google credential, and the relay finds the endpoint from the watch ID in the event. A watch ID has at most 63 lowercase letters, digits and hyphens.
 - Google permits one watch for each user, form and event type in a project. Devices of one user share the endpoint of a form.
 - A watch expires after seven days. The app renews it when it runs and after a check request, and reports the new expiry time with `RenewEndpoint`. The relay sends a check request each day from two days before the expiry. One day before the expiry, it sends a notification that asks the user to open the app.
+- Google does not renew an expired watch. The app creates it again with the same watch ID and reports the new expiry time. The relay keeps the endpoint after the watch expires, so that the user does not set up notifications again.
 - An event contains only IDs, and Google sends at most one event every 30 seconds for each watch. The notification says that the form has new responses, without the form name or the number of responses.
 
 ### Check requests
