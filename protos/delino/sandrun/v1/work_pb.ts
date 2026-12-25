@@ -288,7 +288,8 @@ export type ListRequestsRequest = Message<"delino.sandrun.v1.ListRequestsRequest
    * Include terminal requests. A nonempty states filter takes precedence: the
    * server then returns exactly the requested states and ignores this field.
    * When states is empty, true selects every state and false (the default)
-   * selects only QUEUED, STARTING and RUNNING.
+   * selects only the non-terminal states QUEUED, STARTING, RUNNING, PAUSING,
+   * PAUSED, RESUME_QUEUED and RESUMING.
    *
    * @generated from field: bool include_ended = 7;
    */

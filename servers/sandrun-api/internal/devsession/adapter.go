@@ -64,8 +64,9 @@ func (Adapter) Start(context.Context, *work.Guest) (work.StartResult, error) {
 }
 
 // SandboxEnded: an OwnSand TTL ends the session with SESSION_TTL_EXPIRED
-// and the runner with DELETED; any other OwnSand end fails the runner and
-// the session with RUNNER_LOST.
+// and the runner with DELETED. Any other OwnSand end fails the runner and the
+// session: with RESTORE_FAILED when the device could not restore the paused
+// sandbox, and with RUNNER_LOST otherwise.
 func (Adapter) SandboxEnded(_ *work.Request, reason ownsandv1.SandboxEndReason) work.SandboxOutcome {
 	switch reason {
 	case ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED:
@@ -74,7 +75,11 @@ func (Adapter) SandboxEnded(_ *work.Request, reason ownsandv1.SandboxEndReason) 
 			Request: work.RequestEnd{State: sandrunv1.RequestState_REQUEST_STATE_ENDED, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_SESSION_TTL_EXPIRED},
 		}
 	}
-	return work.BaseAdapter{}.SandboxEnded(nil, reason)
+	out := work.BaseAdapter{}.SandboxEnded(nil, reason)
+	if reason == ownsandv1.SandboxEndReason_SANDBOX_END_REASON_RESTORE_FAILED {
+		out.Request.Reason = sandrunv1.RequestEndReason_REQUEST_END_REASON_RESTORE_FAILED
+	}
+	return out
 }
 
 // RunnerDeleted: a deletion by a user ends the session with

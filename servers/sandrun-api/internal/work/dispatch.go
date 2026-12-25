@@ -32,7 +32,8 @@ import (
 // that waits for a remote service, for example the claim check of a vendor,
 // does not delay them.
 //
-// A separate loop ends the QUEUED requests whose maximum queue wait ended, on
+// A separate loop ends the QUEUED requests whose maximum queue wait ended, and
+// returns the RESUME_QUEUED dev sessions whose wait ended to PAUSED, on
 // its own PassInterval ticker, and a pass does not wait for that work. Expiry
 // asks the source whether it lost the claim before it records the expiry, and
 // that check can take as long as a vendor call. The loop runs the expiry of each
@@ -110,8 +111,9 @@ func (e *Engine) expireAll(ctx context.Context) {
 // does not stop the others. An organization whose earlier round still runs, or
 // that admitExpiry finds no free slot for, waits for a later round.
 func (e *Engine) startExpiry(ctx context.Context, wg *sync.WaitGroup) {
-	rows, err := e.queryWorkIDs(ctx, "SELECT DISTINCT organization_id::text FROM requests WHERE state = $1 AND queue_deadline <= $2",
-		int16(reqQueued), e.svc.NowUTC())
+	rows, err := e.queryWorkIDs(ctx, `SELECT DISTINCT organization_id::text FROM requests
+		WHERE (state = $1 AND queue_deadline <= $2) OR (state = $3 AND resume_queue_deadline <= $2)`,
+		int16(reqQueued), e.svc.NowUTC(), int16(reqResumeQueued))
 	var orgs []string
 	if err == nil {
 		orgs, err = pgx.CollectRows(rows, pgx.RowTo[string])
@@ -190,9 +192,9 @@ func (e *Engine) endExpiry(orgID string) {
 // passAll schedules a pass of every organization with queued requests or warm
 // runners to keep.
 func (e *Engine) passAll(ctx context.Context, passes *passScheduler) {
-	rows, err := e.queryWorkIDs(ctx, `SELECT organization_id::text FROM requests WHERE state = $1
+	rows, err := e.queryWorkIDs(ctx, `SELECT organization_id::text FROM requests WHERE state = $1 OR state = $3
 		UNION SELECT organization_id::text FROM runner_profiles WHERE warm_count > 0
-		UNION SELECT organization_id::text FROM runners WHERE state = $2`, int16(reqQueued), int16(runWarm))
+		UNION SELECT organization_id::text FROM runners WHERE state = $2`, int16(reqQueued), int16(runWarm), int16(reqResumeQueued))
 	var orgs []string
 	if err == nil {
 		orgs, err = pgx.CollectRows(rows, pgx.RowTo[string])
@@ -271,6 +273,21 @@ requests:
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		if req.State == reqResumeQueued {
+			// A resume needs no profile and no new runner: it can only use the
+			// device that holds the sandbox of the dev session.
+			runner := requestRunner(runners, req)
+			switch e.dispatchResume(ctx, client, req, runner) {
+			case createUnavailable:
+				if reclaim == reclaimNone {
+					reclaim = e.reclaimWarmForResume(ctx, orgID, req, queued, runners, runner)
+				}
+			case createStalled:
+				// See the createStalled case below.
+				return nil
+			}
+			continue
+		}
 		p := byID[req.ProfileID]
 		a := e.adapters[req.Kind]
 		if p == nil || a == nil {
@@ -308,7 +325,7 @@ requests:
 			return nil
 		}
 		if res == createUnavailable && reclaim == reclaimNone {
-			reclaim = e.reclaimWarmForDemand(ctx, orgID, req, queued, runners, p.ID)
+			reclaim = e.reclaimWarmForDemand(ctx, orgID, req, queued, runners, func(r *Runner) bool { return r.ProfileID != p.ID })
 		}
 		if res == createStalled {
 			// OwnSand did not answer in time: end this organization's pass,
@@ -478,10 +495,12 @@ func (e *Engine) expire(ctx context.Context, orgID string) error {
 // expireOrganization is expire for the dispatcher pass when withSourceCheck is
 // false: it leaves the requests of the kinds whose source check calls a vendor
 // (RemoteDispatchChecker) to the expiry loop, so that the pass never waits for
-// a vendor call.
+// a vendor call. It also returns the RESUME_QUEUED dev sessions whose maximum
+// queue wait ended to PAUSED.
 func (e *Engine) expireOrganization(ctx context.Context, orgID string, withSourceCheck bool) error {
-	rows, err := e.queryWorkIDs(ctx, "SELECT request_id::text FROM requests WHERE organization_id = $1 AND state = $2 AND queue_deadline <= $3",
-		orgID, int16(reqQueued), e.svc.NowUTC())
+	rows, err := e.queryWorkIDs(ctx, `SELECT request_id::text FROM requests
+		WHERE organization_id = $1 AND ((state = $2 AND queue_deadline <= $3) OR (state = $4 AND resume_queue_deadline <= $3))`,
+		orgID, int16(reqQueued), e.svc.NowUTC(), int16(reqResumeQueued))
 	if err != nil {
 		return err
 	}
@@ -493,6 +512,12 @@ func (e *Engine) expireOrganization(ctx context.Context, orgID string, withSourc
 		req, err := e.GetRequest(ctx, e.svc.DB.Pool, orgID, id)
 		if err != nil {
 			return err
+		}
+		if req.State == reqResumeQueued {
+			if err := e.expireResume(ctx, id); err != nil {
+				return err
+			}
+			continue
 		}
 		if req.State != reqQueued {
 			continue
@@ -528,8 +553,9 @@ func (e *Engine) expireQueuedTx(ctx context.Context, tx pgx.Tx, req *Request) (b
 	return ended != nil, err
 }
 
-// queue returns the QUEUED requests in queue order: priority (HIGH first),
-// queue time (oldest first), request ID.
+// queue returns the QUEUED and RESUME_QUEUED requests in queue order: priority
+// (HIGH first), queue time (oldest first), request ID. The queue time of a
+// RESUME_QUEUED request is the time at which its owner asked for the resume.
 func (e *Engine) queue(ctx context.Context, orgID string) ([]*Request, error) {
 	return e.queueFrom(ctx, e.svc.DB.Pool, orgID)
 }
@@ -540,8 +566,9 @@ type rowQuerier interface {
 }
 
 func (e *Engine) queueFrom(ctx context.Context, q rowQuerier, orgID string) ([]*Request, error) {
-	rows, err := q.Query(ctx, "SELECT "+requestColumns+` FROM requests WHERE organization_id = $1 AND state = $2
-		ORDER BY priority, queue_time, request_id`, orgID, int16(reqQueued))
+	rows, err := q.Query(ctx, "SELECT "+requestColumns+` FROM requests WHERE organization_id = $1 AND (state = $2 OR state = $3)
+		ORDER BY priority, CASE WHEN state = $3 THEN COALESCE(resume_queue_time, queue_time) ELSE queue_time END, request_id`,
+		orgID, int16(reqQueued), int16(reqResumeQueued))
 	if err != nil {
 		return nil, err
 	}
@@ -558,7 +585,7 @@ func (e *Engine) queueFrom(ctx context.Context, q rowQuerier, orgID string) ([]*
 // the decisions agree with the pass snapshot. It returns a new slice.
 func (e *Engine) liveQueued(queued []*Request) []*Request {
 	now := e.svc.NowUTC()
-	return slices.DeleteFunc(slices.Clone(queued), func(r *Request) bool { return !now.Before(r.QueueDeadline) })
+	return slices.DeleteFunc(slices.Clone(queued), func(r *Request) bool { return !now.Before(r.queueDeadline()) })
 }
 
 func (e *Engine) openRunners(ctx context.Context, orgID string) ([]*Runner, error) {
@@ -626,7 +653,9 @@ func (e *Engine) uncovered(queued []*Request, runners []*Runner) []*Request {
 	}
 	var out []*Request
 	for _, req := range queued {
-		if !covered[req.ID] {
+		// The runner of a RESUME_QUEUED request holds its paused sandbox, so it
+		// does not cover the capacity that the resume waits for.
+		if !covered[req.ID] || req.State == reqResumeQueued {
 			out = append(out, req)
 		}
 	}
@@ -1272,7 +1301,9 @@ const (
 // uncovered requests. The candidates still come from the pass's snapshot;
 // the reclaim rechecks each one under locks. If a read fails, it reclaims
 // nothing; a later pass repeats the attempt.
-func (e *Engine) reclaimWarmForDemand(ctx context.Context, orgID string, req *Request, queued []*Request, runners []*Runner, profileID string) reclaimResult {
+//
+// eligible selects the warm runners whose deletion can help req.
+func (e *Engine) reclaimWarmForDemand(ctx context.Context, orgID string, req *Request, queued []*Request, runners []*Runner, eligible func(*Runner) bool) reclaimResult {
 	current, err := e.queue(ctx, orgID)
 	if err != nil {
 		e.svc.Logger.WarnContext(ctx, "warm_reclaim_skipped", slog.String("request_id", req.ID), slog.String("reason", "queue_read_failed"), slog.Any("error", err))
@@ -1289,16 +1320,16 @@ func (e *Engine) reclaimWarmForDemand(ctx context.Context, orgID string, req *Re
 		e.svc.Logger.InfoContext(ctx, "warm_reclaim_skipped", slog.String("request_id", req.ID), slog.String("reason", "demand_ended"))
 		return reclaimNone
 	}
-	return e.reclaimWarm(ctx, queued, runners, profileID)
+	return e.reclaimWarm(ctx, queued, runners, eligible)
 }
 
-// reclaimWarm deletes one warm runner of another profile after OwnSand had
-// no capacity: the one of the lowest priority profile first, then the
+// reclaimWarm deletes one eligible warm runner after OwnSand had no capacity:
+// the one of the lowest priority profile first, then the
 // oldest. The warm runners of a runner pool of a WarmReclaimer kind count
 // too (see warmPoolRunners). A deleted profile's runner goes first. When the
 // priority of a candidate cannot be read for another reason, the order is
 // unknown and no runner is deleted.
-func (e *Engine) reclaimWarm(ctx context.Context, queued []*Request, runners []*Runner, profileID string) reclaimResult {
+func (e *Engine) reclaimWarm(ctx context.Context, queued []*Request, runners []*Runner, eligible func(*Runner) bool) reclaimResult {
 	type candidate struct {
 		r    *Runner
 		prio sandrunv1.Priority
@@ -1329,7 +1360,7 @@ func (e *Engine) reclaimWarm(ctx context.Context, queued []*Request, runners []*
 		}
 	}
 	for _, r := range append(warm, e.warmPoolRunners(queued, runners)...) {
-		if r.ProfileID == profileID {
+		if !eligible(r) {
 			continue
 		}
 		prio, err := priority(r)
@@ -1380,6 +1411,10 @@ func (e *Engine) reclaimWarm(ctx context.Context, queued []*Request, runners []*
 func (e *Engine) warmPoolRunners(queued []*Request, runners []*Runner) []*Runner {
 	demand := map[string]int{}
 	for _, q := range queued {
+		if q.State != reqQueued {
+			// A resume takes no runner of a pool.
+			continue
+		}
 		demand[q.ProfileID+"\x00"+q.PoolKey]++
 	}
 	idle := map[string][]*Runner{}

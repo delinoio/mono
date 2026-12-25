@@ -12,7 +12,9 @@ import (
 	"slices"
 	"testing"
 
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/work"
 )
 
 func TestMkdirCommand(t *testing.T) {
@@ -90,5 +92,28 @@ func TestMkdirCommandWindowsFilesystem(t *testing.T) {
 	}
 	if got, err := os.ReadFile(file); err != nil || string(got) != sentinel {
 		t.Fatalf("file in existing workspace: contents %q, error %v", got, err)
+	}
+}
+
+// TestSandboxEndedReasons maps the OwnSand end reasons to the outcome of a dev
+// session and its runner.
+func TestSandboxEndedReasons(t *testing.T) {
+	t.Parallel()
+	for reason, want := range map[ownsandv1.SandboxEndReason]work.RequestEnd{
+		ownsandv1.SandboxEndReason_SANDBOX_END_REASON_IDLE_TTL_EXPIRED: {State: sandrunv1.RequestState_REQUEST_STATE_ENDED, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_SESSION_TTL_EXPIRED},
+		ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED:  {State: sandrunv1.RequestState_REQUEST_STATE_ENDED, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_SESSION_TTL_EXPIRED},
+		ownsandv1.SandboxEndReason_SANDBOX_END_REASON_RESTORE_FAILED:   {State: sandrunv1.RequestState_REQUEST_STATE_FAILED, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_RESTORE_FAILED},
+		ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE:   {State: sandrunv1.RequestState_REQUEST_STATE_FAILED, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_LOST},
+		ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DEVICE_REMOVED:   {State: sandrunv1.RequestState_REQUEST_STATE_FAILED, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_LOST},
+		ownsandv1.SandboxEndReason_SANDBOX_END_REASON_UNSPECIFIED:      {State: sandrunv1.RequestState_REQUEST_STATE_FAILED, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_RUNNER_LOST},
+	} {
+		got := Adapter{}.SandboxEnded(nil, reason)
+		runner := sandrunv1.RunnerState_RUNNER_STATE_FAILED
+		if want.State == sandrunv1.RequestState_REQUEST_STATE_ENDED {
+			runner = sandrunv1.RunnerState_RUNNER_STATE_DELETED
+		}
+		if got.Request != want || got.RunnerState != runner || got.KeepRequest || got.RunnerReason != sandrunv1.RunnerEndReason_RUNNER_END_REASON_SANDBOX_ENDED {
+			t.Errorf("%v: %+v, want request %+v and runner %v", reason, got, want, runner)
+		}
 	}
 }

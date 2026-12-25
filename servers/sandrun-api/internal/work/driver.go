@@ -219,7 +219,9 @@ func (e *Engine) drive(ctx context.Context, runnerID string, kick chan struct{})
 				following = true
 				followers.Go(func() { e.followProgram(followCtx, r) })
 			}
-			e.checkSandbox(ctx, client, r)
+			if sb := e.checkSandbox(ctx, client, r); sb != nil && r.Kind == sandrunv1.WorkloadKind_WORKLOAD_KIND_DEV_SESSION {
+				next = e.stepDevSession(ctx, client, r, sb)
+			}
 		case runDeleting:
 			e.stepDeleting(ctx, client, lk.CredentialRevision, r)
 		}

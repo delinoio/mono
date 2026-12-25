@@ -278,7 +278,7 @@ func (h *Handler) ListRequests(ctx context.Context, req *connect.Request[sandrun
 	args := []any{c.OrganizationID, profileID, int16(kind), states, limit}
 	const historyOrder = `
 		ORDER BY (state IN (4, 5, 6, 7)),
-			CASE WHEN state IN (1, 2, 3) THEN priority END, CASE WHEN state IN (1, 2, 3) THEN queue_time END,
+			CASE WHEN state NOT IN (4, 5, 6, 7) THEN priority END, CASE WHEN state NOT IN (4, 5, 6, 7) THEN queue_time END,
 			CASE WHEN state IN (4, 5, 6, 7) THEN end_time END DESC, request_id
 		LIMIT $5`
 	switch {

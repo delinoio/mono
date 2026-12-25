@@ -429,7 +429,8 @@ type ListRequestsRequest struct {
 	// Include terminal requests. A nonempty states filter takes precedence: the
 	// server then returns exactly the requested states and ignores this field.
 	// When states is empty, true selects every state and false (the default)
-	// selects only QUEUED, STARTING and RUNNING.
+	// selects only the non-terminal states QUEUED, STARTING, RUNNING, PAUSING,
+	// PAUSED, RESUME_QUEUED and RESUMING.
 	IncludeEnded  bool `protobuf:"varint,7,opt,name=include_ended,json=includeEnded,proto3" json:"include_ended,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

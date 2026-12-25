@@ -339,14 +339,15 @@ func (e *Engine) endQueuedTx(ctx context.Context, tx pgx.Tx, orgID, profileID st
 }
 
 // endOpenTx ends every open request of an organization: QUEUED ones with
-// end, and STARTING or RUNNING ones whose runner the clean-up deleted with
-// the adapter's deletion outcome. It also ends the runner rows that remain.
+// end, and started ones (including the pause states of a dev session) whose
+// runner the clean-up deleted with the adapter's deletion outcome. It also ends
+// the runner rows that remain.
 func (e *Engine) endOpenTx(ctx context.Context, tx pgx.Tx, orgID, profileID string, end RequestEnd) ([]*Request, error) {
 	out, err := e.endWhereTx(ctx, tx, orgID, profileID, []int16{int16(reqQueued)}, end)
 	if err != nil {
 		return nil, err
 	}
-	rest, err := e.endWhereTx(ctx, tx, orgID, profileID, []int16{int16(reqStarting), int16(reqRunning)},
+	rest, err := e.endWhereTx(ctx, tx, orgID, profileID, startedRequestStates,
 		RequestEnd{State: reqFailed, Reason: sandrunv1.RequestEndReason_REQUEST_END_REASON_INTEGRATION_REMOVED})
 	if err != nil {
 		return nil, err

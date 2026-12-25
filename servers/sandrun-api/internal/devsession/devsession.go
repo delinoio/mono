@@ -123,6 +123,13 @@ func (s *session) proto() *sandrunv1.DevSession {
 	if s.runner != nil {
 		out.OwnsandDeviceId = s.runner.DeviceID
 	}
+	out.PausedAt = api.TimestampPtr(r.PauseTime)
+	if r.State == sandrunv1.RequestState_REQUEST_STATE_RESUME_QUEUED || r.State == sandrunv1.RequestState_REQUEST_STATE_RESUMING {
+		out.ResumeQueuedAt = api.TimestampPtr(r.ResumeQueueTime)
+	}
+	if s.runner != nil && s.runner.DeviceID != "" && !work.RequestTerminal(r.State) && !work.RunnerTerminal(s.runner.State) {
+		out.DeviceState = s.runner.ReportedDeviceState()
+	}
 	return out
 }
 
@@ -298,8 +305,9 @@ func validateLabel(label string) error {
 }
 
 // CreateDevSession creates a QUEUED dev session request and returns at
-// once. The per-user limit counts the caller's sessions in QUEUED, STARTING
-// and RUNNING; the membership row lock serializes the caller's creations.
+// once. The per-user limit counts the caller's sessions in every non-terminal
+// state, including the pause states; the membership row lock serializes the
+// caller's creations.
 func (h *Handler) CreateDevSession(ctx context.Context, req *connect.Request[sandrunv1.CreateDevSessionRequest]) (*connect.Response[sandrunv1.CreateDevSessionResponse], error) {
 	s := h.svc
 	var out *session
@@ -460,14 +468,88 @@ func listRequests(ctx context.Context, q db.Querier, orgID, after, owner, profil
 	})
 }
 
+// PauseDevSession starts the pause of a RUNNING session of its owner and
+// returns at once with PAUSING. The runner driver pauses the sandbox.
+func (h *Handler) PauseDevSession(ctx context.Context, req *connect.Request[sandrunv1.PauseDevSessionRequest]) (*connect.Response[sandrunv1.PauseDevSessionResponse], error) {
+	sess, changed, err := h.changePause(ctx, req.Msg.GetOrganizationId(), req.Msg.GetDevSessionId(), "pause",
+		sandrunv1.AuditAction_AUDIT_ACTION_DEV_SESSION_PAUSED, h.e.PauseRequestTx)
+	if err != nil {
+		return nil, err
+	}
+	if changed {
+		h.e.RunnerChanged(sess.req.RunnerID)
+	}
+	return connect.NewResponse(&sandrunv1.PauseDevSessionResponse{DevSession: sess.proto()}), nil
+}
+
+// ResumeDevSession puts a PAUSED session of its owner into the queue and
+// returns at once with RESUME_QUEUED. The dispatcher resumes the sandbox.
+func (h *Handler) ResumeDevSession(ctx context.Context, req *connect.Request[sandrunv1.ResumeDevSessionRequest]) (*connect.Response[sandrunv1.ResumeDevSessionResponse], error) {
+	sess, changed, err := h.changePause(ctx, req.Msg.GetOrganizationId(), req.Msg.GetDevSessionId(), "resume",
+		sandrunv1.AuditAction_AUDIT_ACTION_DEV_SESSION_RESUMED, h.e.ResumeRequestTx)
+	if err != nil {
+		return nil, err
+	}
+	if changed {
+		h.svc.WorkChanged(sess.req.OrganizationID)
+	}
+	return connect.NewResponse(&sandrunv1.ResumeDevSessionResponse{DevSession: sess.proto()}), nil
+}
+
+// changePause runs a pause or resume change for the session owner and records
+// its audit event in the same transaction. A call that changes nothing records
+// no event.
+func (h *Handler) changePause(ctx context.Context, rawOrgID, rawSessionID, verb string, action sandrunv1.AuditAction,
+	change func(context.Context, pgx.Tx, string) (*work.Request, bool, error)) (*session, bool, error) {
+	s := h.svc
+	var out *session
+	var changed bool
+	var authorized api.Caller
+	err := s.DB.InTx(ctx, func(tx pgx.Tx) error {
+		c, err := s.Authorize(ctx, tx, rawOrgID, authz.ActionOperateDevSession)
+		if err != nil {
+			return err
+		}
+		if err := api.LockOrganizationShare(ctx, tx, c.OrganizationID); err != nil {
+			return err
+		}
+		sess, err := h.load(ctx, tx, c.OrganizationID, rawSessionID)
+		if err != nil {
+			return err
+		}
+		if !authz.CanOperateDevSession(c.UserID, sess.req.OwnerUserID) {
+			return api.ErrPermission("only the session owner can " + verb + " a dev session")
+		}
+		authorized = c
+		sess.req, changed, err = change(ctx, tx, sess.req.ID)
+		if err != nil {
+			return err
+		}
+		out = sess
+		if !changed {
+			return nil
+		}
+		return s.WriteAudit(ctx, tx, api.AuditEvent{
+			OrganizationID: c.OrganizationID, Action: action, Actor: c.Principal,
+			TargetKind: sandrunv1.AuditTargetKind_AUDIT_TARGET_KIND_DEV_SESSION, TargetID: sess.req.ID, SubjectUserID: sess.req.OwnerUserID,
+		})
+	})
+	s.RecordAuthorizedAPIKeyUse(ctx, authorized)
+	if err != nil {
+		return nil, false, s.Internal(ctx, verb+" dev session", err)
+	}
+	return out, changed, nil
+}
+
 // errRebound signals that a session acquired a runner after the runner lookup.
 var errRebound = errors.New("the dev session got a runner")
 
 // deleteAttempts bounds the restarts of DeleteDevSession after errRebound.
 const deleteAttempts = 3
 
-// DeleteDevSession cancels a queued session (CANCELED_BY_USER) or deletes a
-// starting or running one (ENDED, SESSION_DELETED) with its sandbox. The
+// DeleteDevSession cancels a queued session (CANCELED_BY_USER) or deletes one
+// that has started, in any non-terminal state (ENDED, SESSION_DELETED), with its
+// sandbox. A session that waits for its resume leaves the queue. The
 // session owner, an owner or an admin may delete it.
 func (h *Handler) DeleteDevSession(ctx context.Context, req *connect.Request[sandrunv1.DeleteDevSessionRequest]) (*connect.Response[sandrunv1.DeleteDevSessionResponse], error) {
 	s := h.svc

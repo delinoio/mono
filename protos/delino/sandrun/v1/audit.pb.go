@@ -56,6 +56,8 @@ const (
 	AuditAction_AUDIT_ACTION_API_KEY_REVOKED                        AuditAction = 25
 	AuditAction_AUDIT_ACTION_DEV_SESSION_CREATED                    AuditAction = 26
 	AuditAction_AUDIT_ACTION_DEV_SESSION_DELETED                    AuditAction = 27
+	AuditAction_AUDIT_ACTION_DEV_SESSION_PAUSED                     AuditAction = 28
+	AuditAction_AUDIT_ACTION_DEV_SESSION_RESUMED                    AuditAction = 29
 )
 
 // Enum value maps for AuditAction.
@@ -89,6 +91,8 @@ var (
 		25: "AUDIT_ACTION_API_KEY_REVOKED",
 		26: "AUDIT_ACTION_DEV_SESSION_CREATED",
 		27: "AUDIT_ACTION_DEV_SESSION_DELETED",
+		28: "AUDIT_ACTION_DEV_SESSION_PAUSED",
+		29: "AUDIT_ACTION_DEV_SESSION_RESUMED",
 	}
 	AuditAction_value = map[string]int32{
 		"AUDIT_ACTION_UNSPECIFIED":                            0,
@@ -119,6 +123,8 @@ var (
 		"AUDIT_ACTION_API_KEY_REVOKED":                        25,
 		"AUDIT_ACTION_DEV_SESSION_CREATED":                    26,
 		"AUDIT_ACTION_DEV_SESSION_DELETED":                    27,
+		"AUDIT_ACTION_DEV_SESSION_PAUSED":                     28,
+		"AUDIT_ACTION_DEV_SESSION_RESUMED":                    29,
 	}
 )
 
@@ -492,7 +498,7 @@ const file_delino_sandrun_v1_audit_proto_rawDesc = "" +
 	"page_token\x18\x03 \x01(\tR\tpageToken\"x\n" +
 	"\x17ListAuditEventsResponse\x125\n" +
 	"\x06events\x18\x01 \x03(\v2\x1d.delino.sandrun.v1.AuditEventR\x06events\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken*\xe2\b\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken*\xad\t\n" +
 	"\vAuditAction\x12\x1c\n" +
 	"\x18AUDIT_ACTION_UNSPECIFIED\x10\x00\x12%\n" +
 	"!AUDIT_ACTION_ORGANIZATION_CREATED\x10\x01\x12%\n" +
@@ -522,7 +528,9 @@ const file_delino_sandrun_v1_audit_proto_rawDesc = "" +
 	"\x1cAUDIT_ACTION_API_KEY_CREATED\x10\x18\x12 \n" +
 	"\x1cAUDIT_ACTION_API_KEY_REVOKED\x10\x19\x12$\n" +
 	" AUDIT_ACTION_DEV_SESSION_CREATED\x10\x1a\x12$\n" +
-	" AUDIT_ACTION_DEV_SESSION_DELETED\x10\x1b*\xb9\x03\n" +
+	" AUDIT_ACTION_DEV_SESSION_DELETED\x10\x1b\x12#\n" +
+	"\x1fAUDIT_ACTION_DEV_SESSION_PAUSED\x10\x1c\x12$\n" +
+	" AUDIT_ACTION_DEV_SESSION_RESUMED\x10\x1d*\xb9\x03\n" +
 	"\x0fAuditTargetKind\x12!\n" +
 	"\x1dAUDIT_TARGET_KIND_UNSPECIFIED\x10\x00\x12\"\n" +
 	"\x1eAUDIT_TARGET_KIND_ORGANIZATION\x10\x01\x12 \n" +

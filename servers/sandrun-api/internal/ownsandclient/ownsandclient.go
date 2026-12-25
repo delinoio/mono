@@ -64,6 +64,11 @@ type Client interface {
 	ListSandboxPage(ctx context.Context, pageToken string) (*ownsandv1.ListSandboxesResponse, error)
 	GetSandbox(ctx context.Context, sandboxID string) (*ownsandv1.Sandbox, error)
 	DeleteSandbox(ctx context.Context, sandboxID string) (*ownsandv1.Sandbox, error)
+	// PauseSandbox and ResumeSandbox return when the device confirmed the new
+	// state. When ctx ends first, the command can still take effect, and a
+	// repeated call confirms it.
+	PauseSandbox(ctx context.Context, sandboxID string) (*ownsandv1.Sandbox, error)
+	ResumeSandbox(ctx context.Context, sandboxID string) (*ownsandv1.Sandbox, error)
 
 	// Data path operations (OwnSand relay). They block until the operation
 	// ends or ctx ends; the SDK continues an interrupted relay stream.
@@ -213,6 +218,22 @@ func (s *sdkClient) GetSandbox(ctx context.Context, sandboxID string) (*ownsandv
 
 func (s *sdkClient) DeleteSandbox(ctx context.Context, sandboxID string) (*ownsandv1.Sandbox, error) {
 	res, err := s.c.Sandboxes().Delete(ctx, &ownsandv1.DeleteSandboxRequest{OrganizationId: s.org, SandboxId: sandboxID})
+	if err != nil {
+		return nil, err
+	}
+	return res.GetSandbox(), nil
+}
+
+func (s *sdkClient) PauseSandbox(ctx context.Context, sandboxID string) (*ownsandv1.Sandbox, error) {
+	res, err := s.c.Sandboxes().Pause(ctx, &ownsandv1.PauseSandboxRequest{OrganizationId: s.org, SandboxId: sandboxID})
+	if err != nil {
+		return nil, err
+	}
+	return res.GetSandbox(), nil
+}
+
+func (s *sdkClient) ResumeSandbox(ctx context.Context, sandboxID string) (*ownsandv1.Sandbox, error) {
+	res, err := s.c.Sandboxes().Resume(ctx, &ownsandv1.ResumeSandboxRequest{OrganizationId: s.org, SandboxId: sandboxID})
 	if err != nil {
 		return nil, err
 	}
@@ -380,6 +401,20 @@ func (c *Instrumented) DeleteSandbox(ctx context.Context, sandboxID string) (*ow
 	start := time.Now()
 	sb, err := c.Inner.DeleteSandbox(ctx, sandboxID)
 	c.Observe(ctx, "DeleteSandbox", start, err, slog.String("sandbox_id", sandboxID))
+	return sb, err
+}
+
+func (c *Instrumented) PauseSandbox(ctx context.Context, sandboxID string) (*ownsandv1.Sandbox, error) {
+	start := time.Now()
+	sb, err := c.Inner.PauseSandbox(ctx, sandboxID)
+	c.Observe(ctx, "PauseSandbox", start, err, slog.String("sandbox_id", sandboxID))
+	return sb, err
+}
+
+func (c *Instrumented) ResumeSandbox(ctx context.Context, sandboxID string) (*ownsandv1.Sandbox, error) {
+	start := time.Now()
+	sb, err := c.Inner.ResumeSandbox(ctx, sandboxID)
+	c.Observe(ctx, "ResumeSandbox", start, err, slog.String("sandbox_id", sandboxID))
 	return sb, err
 }
 

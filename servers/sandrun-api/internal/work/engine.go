@@ -61,6 +61,9 @@ type Timing struct {
 	DeleteTimeout time.Duration
 	// TerminalCleanupTimeout bounds one attempt to clean up an ended runner.
 	TerminalCleanupTimeout time.Duration
+	// ResumeConfirmTimeout is how long a RESUMING dev session waits for its
+	// sandbox to run before it returns to the queue (90 seconds when zero).
+	ResumeConfirmTimeout time.Duration
 }
 
 // claimReleaseTimeout leaves time for up to two 30-second vendor calls,
@@ -303,7 +306,12 @@ func (e *Engine) observeRequestTransition(ctx context.Context, tx pgx.Tx, r *Req
 	}
 	ended := RequestTerminal(r.State)
 	leftQueue := prev == reqQueued && r.State != reqQueued
-	priority, waitSeconds := priorityLabel(r.Priority), now.Sub(r.QueueTime).Seconds()
+	queueTime := r.QueueTime
+	if prev == reqResumeQueued && r.State != reqResumeQueued && r.ResumeQueueTime != nil {
+		// A resume waits in the queue from its own queue time.
+		leftQueue, queueTime = true, *r.ResumeQueueTime
+	}
+	priority, waitSeconds := priorityLabel(r.Priority), now.Sub(queueTime).Seconds()
 	db.AfterCommit(tx, func() {
 		e.svc.Logger.LogAttrs(ctx, slog.LevelInfo, "request_state_changed", attrs...)
 		if ended {
