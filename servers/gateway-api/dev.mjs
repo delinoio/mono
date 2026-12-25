@@ -1,9 +1,5 @@
 // SPDX-License-Identifier: FSL-1.1-ALv2
-import {
-  buildAndServe,
-  bypassPortless,
-  runPortless,
-} from "../../oss/gateway/dev/dev.mjs";
+import { buildAndServe } from "../../oss/gateway/dev/dev.mjs";
 import { isWorkspaceCli } from "../../scripts/ci/workspace-node.mjs";
 
 async function main() {
@@ -17,10 +13,6 @@ async function main() {
     return 0;
   }
 
-  if (process.argv[2] !== "--serve" && !bypassPortless()) {
-    // The API's -dev listener stays on loopback port 18800 even behind Portless.
-    return runPortless(import.meta.dirname, ["--app-port=18800"]);
-  }
   return buildAndServe("./servers/gateway-api/cmd/gateway-api", ["-dev"]);
 }
 

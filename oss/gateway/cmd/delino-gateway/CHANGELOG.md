@@ -1,5 +1,20 @@
 # delino-gateway
 
+## 0.3.0
+
+### Minor Changes
+
+- 929e9e8: Create a Docker Compose installation with `delino-gateway init`. The command writes PostgreSQL and the gateway image of the same version, with a random installation key and database password in a private `.env` file. It never replaces an existing file.
+- 7dc96a4: Move a request to another permitted provider account when one account is rejected, out of balance or out of quota. Cooldowns now follow the recovery time of the provider or back off exponentially, and `credential.list` shows the reason and end of each block.
+- d2ac125: Keep each Claude Code, Codex and OpenCode conversation on the provider account that served it, without the `X-Delino-Gateway-Session` header. The gateway reads the session that these agents already send, and gives OpenCode a stable pseudonym in the `x-opencode-session` header that OpenCode Go requires.
+- 0fb58a9: Give a program a narrow management token. `service.create` accepts an optional `ExpiresAt` of at most 365 days and a workspace ID in `Scope`. An expired token stops working, and `identity.list` shows the expiry.
+- 0fb58a9: Record alerts without a webhook. A monitoring rule without a `Destination` keeps its alerts for 30 days in `Alerts` of `monitor.get`.
+
+### Patch Changes
+
+- 89fea0e: Let a hosted service embed the workspace pages with its own sign-in, API origin and permitted actions. The self-hosted console does not change.
+- 7dc96a4: Recover a route whose provider reports a remaining quota without a usable reset time. Such a counter now expires after one minute instead of excluding the route forever, and a reset given as a bare number of seconds is accepted.
+
 ## 0.2.1
 
 ### Patch Changes

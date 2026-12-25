@@ -1,0 +1,131 @@
+# Precios y uso
+
+OwnSand cobra por cuatro tipos de uso. En esta página se indican los precios, las reglas de contabilización, algunos ejemplos y dónde consultar el uso mensual.
+
+## Precios {#prices}
+
+| Uso                            | Precio                       | Qué se contabiliza                                                                          |
+| ------------------------------ | ---------------------------- | ------------------------------------------------------------------------------------------- |
+| Tráfico de salida del relé     | $0,09 por GiB                | Datos que el relé de Delino envía a tu ordenador o a un dispositivo                         |
+| Almacenamiento de instantáneas | $0,03 por GiB al mes         | Instantáneas exportadas, durante el tiempo que permanecen almacenadas                       |
+| Llamadas a la API de clase A   | $4,50 por millón de llamadas | Llamadas que inician un comando, leen o escriben un archivo, o crean o modifican un recurso |
+| Llamadas a la API de clase B   | $0,36 por millón de llamadas | Llamadas que solo obtienen o enumeran recursos, como dispositivos y entornos aislados       |
+
+Un GiB equivale a 1.073.741.824 bytes. Un mes de almacenamiento equivale a 730 horas. Los precios no incluyen impuestos.
+
+Los siguientes conceptos no tienen coste:
+
+- Los dispositivos, los miembros y el tiempo de ejecución de los entornos aislados
+- Los datos que se transfieren directamente entre tu ordenador y un dispositivo
+- Los discos de los entornos aislados y las instantáneas que permanecen en un dispositivo
+- La conexión entre el agente de un dispositivo y OwnSand
+
+No hay ningún plan gratuito ni periodo de prueba. SandRun no tiene coste en esta versión, pero sus llamadas a la API de OwnSand se contabilizan como uso de la organización de OwnSand vinculada. Delino no cobra por un Delino Gateway que alojes tú mismo.
+
+La cuenta de facturación también requiere la [suscripción de $10 al mes](/es/guide/accounts-billing/credit), que añade hasta $10 de crédito con cada pago.
+
+## Cómo se contabiliza el uso
+
+### Tráfico de salida del relé
+
+OwnSand conecta tu ordenador directamente al dispositivo cuando la red lo permite. Cuando esto no es posible, los datos pasan por el relé. El relé contabiliza los datos que envía:
+
+- A tu ordenador: la salida de los comandos y los archivos que lees.
+- Al dispositivo: los archivos que escribes.
+
+La entrada de los comandos no se contabiliza. Una pequeña parte de los datos contabilizados corresponde al protocolo. Si seleccionas el relé manualmente con `--transport relay` u `OWNSAND_TRANSPORT=relay`, se contabilizan todos estos datos.
+
+### Almacenamiento de instantáneas
+
+OwnSand mide el tamaño de las instantáneas exportadas una vez por cada periodo de 5 minutos. Cuando eliminas una instantánea exportada, deja de contabilizarse en el siguiente periodo. El almacenamiento de una organización bloqueada o suspendida sigue contabilizándose.
+
+### Llamadas a la API
+
+La consola de OwnSand, la herramienta de línea de comandos, los SDK y SandRun realizan llamadas a la API de OwnSand. Solo se contabilizan las llamadas que se completan correctamente. Las llamadas que OwnSand rechaza no tienen coste.
+
+| Acción                                                                                                                                       | Llamadas                                                               |
+| -------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Crear, eliminar, pausar o reanudar un entorno aislado                                                                                        | 1 de clase A por acción                                                |
+| Crear, eliminar o exportar una instantánea, crear o eliminar una plantilla                                                                   | 1 de clase A por acción                                                |
+| Registrar o eliminar un dispositivo, cambiar sus límites, crear o revocar un token o una clave de API, invitar a un miembro o cambiar un rol | 1 de clase A por acción                                                |
+| Obtener o enumerar entornos aislados, instantáneas, dispositivos, miembros o claves                                                          | 1 de clase B por página de resultados                                  |
+| Abrir una conexión directa a un entorno aislado                                                                                              | 1 de clase A y 1 de clase B                                            |
+| Ejecutar comandos o transferir archivos a través de una conexión directa abierta                                                             | Ninguna                                                                |
+| Ejecutar un comando o leer un archivo a través del relé                                                                                      | 1 de clase A para autorizar la operación y 1 de clase A para iniciarla |
+| Escribir un archivo a través del relé                                                                                                        | 1 de clase A para autorizar la operación y 1 de clase A por cada MiB   |
+
+- Cada ejecución de `ownsand sandbox exec`, `ownsand file read` u `ownsand file write` abre una conexión nueva. Un programa que utiliza un SDK puede usar una misma conexión para muchos comandos.
+- Si falla una conexión directa y se utiliza el relé, también se contabilizan las llamadas del intento fallido.
+- Las operaciones prolongadas a través del relé generan llamadas adicionales de clase A, porque OwnSand abre un nuevo flujo de datos aproximadamente cada 14 minutos.
+- Las siguientes llamadas no tienen coste: crear una organización, enumerar tus organizaciones, aceptar una invitación y consultar o cambiar la vinculación de facturación.
+
+### Redondeo
+
+OwnSand contabiliza los bytes y las llamadas de forma exacta en periodos de 5 minutos. Para cada periodo, calcula el coste de cada tipo de uso y lo redondea al alza una sola vez al siguiente múltiplo de $0,000001. En un mes, este redondeo añade menos de $0,01 por cada tipo de uso de una organización.
+
+## Ejemplos
+
+### Un equipo pequeño con una instantánea exportada
+
+En un mes de 30 días, una organización transfiere 25 GiB a través del relé, almacena una instantánea de 100 GiB durante todo el mes y realiza 200.000 llamadas de clase A y 1.000.000 de llamadas de clase B.
+
+| Uso                            | Cálculo                   | Coste     |
+| ------------------------------ | ------------------------- | --------- |
+| Tráfico de salida del relé     | 25 × $0,09                | $2,25     |
+| Almacenamiento de instantáneas | 100 × (720 ÷ 730) × $0,03 | $2,96     |
+| Llamadas a la API de clase A   | 0,2 × $4,50               | $0,90     |
+| Llamadas a la API de clase B   | 1 × $0,36                 | $0,36     |
+| **Total**                      |                           | **$6,47** |
+
+Los $10 de crédito del pago de la suscripción cubren este uso.
+
+### Un archivo grande a través del relé
+
+Escribes un archivo de 10 GiB en un entorno aislado y no es posible establecer una conexión directa.
+
+- Tráfico de salida del relé: 10 × $0,09 = $0,90
+- Llamadas de clase A: unas 10.241 llamadas, que cuestan aproximadamente $0,05
+
+Si es posible establecer una conexión directa, el coste es inferior a $0,00001, porque solo se contabilizan las llamadas para abrir la conexión.
+
+### Una instantánea que conservas durante 10 días
+
+Exportas una instantánea de 100 GiB y la eliminas al cabo de 10 días: 100 × (240 ÷ 730) × $0,03 = $0,99.
+
+## Consultar el uso de un mes {#monthly-usage}
+
+Todos los miembros de la cuenta de facturación pueden consultar el uso de todas las organizaciones vinculadas:
+
+1. En [Delino Accounts](https://accounts.delino.io), abre la cuenta de facturación y, a continuación, **Uso**.
+2. Selecciona el mes con las flechas. **Mes actual** te permite volver al mes en curso. Cada mes empieza y termina a medianoche UTC.
+
+La tabla muestra el servicio, la organización, el tipo de uso, la cantidad y el coste, y la página muestra el total del mes. El tráfico de salida del relé se expresa en bytes y el almacenamiento de instantáneas en bytes-segundo. Para convertir bytes-segundo a GiB-mes, divide la cifra entre 2.821.793.513.472.000.
+
+En la misma página, **Libro mayor** muestra cada cambio del saldo, del más reciente al más antiguo: cargos por uso, pagos, crédito caducado y reembolsos.
+
+Los propietarios y administradores de una organización de OwnSand también pueden consultar el uso de su organización durante el mes en curso:
+
+- En la [consola de OwnSand](https://ownsand.delino.io), abre **Configuración** y, a continuación, **Facturación y uso**. Esta página muestra los datos en GiB y GiB-mes.
+- El comando `ownsand billing status` muestra si la organización está autorizada, bloqueada o suspendida. Si utilizas una clave de API, no muestra el saldo ni el uso.
+
+Todavía no se incluye el uso de los últimos 10 minutos aproximadamente. Los importes se muestran con 2 decimales y los costes de uso inferiores a $0,01 se muestran con hasta 6 decimales. El saldo siempre se calcula con el importe exacto.
+
+Los mismos tipos de uso reciben nombres distintos en las herramientas:
+
+| Delino Accounts                    | Consola de OwnSand                       | `ownsand billing status` |
+| ---------------------------------- | ---------------------------------------- | ------------------------ |
+| **Tráfico de salida del relé**     | **Tráfico de salida del relé**           | `relay egress`           |
+| **Almacenamiento de instantáneas** | **Almacenamiento de instantáneas en R2** | `R2 storage`             |
+| **Llamadas a la API de clase A**   | **RPC de clase A**                       | `Class A RPCs`           |
+| **Llamadas a la API de clase B**   | **RPC de clase B**                       | `Class B RPCs`           |
+
+## Reducir el coste
+
+- Permite las conexiones directas entre tus ordenadores y los dispositivos. La [guía de OwnSand](/es/guide/ownsand) describe la red.
+- Elimina las instantáneas exportadas que no necesites. Las instantáneas que permanecen en un dispositivo no tienen coste.
+- En tus programas, utiliza una misma conexión para muchos comandos y evita enumerar recursos en un bucle de alta frecuencia.
+
+## Próximos pasos
+
+- [Configurar la recarga automática](/es/guide/accounts-billing/credit#automatic-top-up).
+- [Qué ocurre cuando se agota el crédito](/es/guide/accounts-billing/non-payment).

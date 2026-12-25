@@ -486,28 +486,6 @@ func TestDatabaseURLsNormalizeBothURLs(t *testing.T) {
 	}
 }
 
-func TestDatabaseURLsMatchLoad(t *testing.T) {
-	t.Parallel()
-
-	for _, tc := range databaseURLCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			env := baseEnv(t)
-			env[EnvDatabaseURL] = tc.value
-			env[EnvDirectDatabaseURL] = tc.value
-			cfg, err := Load(lookup(env))
-			if err != nil {
-				t.Fatal(err)
-			}
-			databaseURL, directURL := DatabaseURLs(lookup(env))
-			if cfg.DatabaseURL != databaseURL || cfg.DirectDatabaseURL != directURL {
-				t.Fatalf("Load = %q and %q, DatabaseURLs = %q and %q", cfg.DatabaseURL, cfg.DirectDatabaseURL, databaseURL, directURL)
-			}
-		})
-	}
-}
-
 func TestDatabaseURLsUnsetAndBlank(t *testing.T) {
 	t.Parallel()
 

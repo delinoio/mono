@@ -1079,7 +1079,7 @@ diff --git a/dist/theme/components/SidebarMenu/useSidebarMenu.js b/dist/theme/co
 index bcb5e74ef58571e5bc0c125fa58ae4f6f330a36f..61c5ef9685fdeca65e83e3a47519f33d516b472c 100644
 --- a/dist/theme/components/SidebarMenu/useSidebarMenu.js
 +++ b/dist/theme/components/SidebarMenu/useSidebarMenu.js
-@@ -1,22 +1,75 @@
+@@ -1,22 +1,79 @@
  import { jsx } from "react/jsx-runtime";
 -import { clearAllBodyScrollLocks, disableBodyScroll } from "body-scroll-lock";
 +import { disableBodyScroll, enableBodyScroll } from "body-scroll-lock";
@@ -1144,6 +1144,10 @@ index bcb5e74ef58571e5bc0c125fa58ae4f6f330a36f..61c5ef9685fdeca65e83e3a47519f33d
 +        if (!isSidebarOpen) return;
 +        function dismissOnEscape(event) {
 +            if (event.key !== 'Escape' || event.defaultPrevented || !window.matchMedia(SIDEBAR_MEDIA_QUERY).matches) return;
++            // An Escape that belongs to an input method composition (for example in
++            // the Search dialog over this drawer) must reach the input method
++            // untouched. Use the same test as the Search dialog.
++            if (event.isComposing || event.keyCode === 229) return;
 +            event.preventDefault();
 +            // Move focus out of the drawer before it becomes inert, so keyboard
 +            // users land on the Menu trigger instead of the document.
@@ -1158,7 +1162,7 @@ index bcb5e74ef58571e5bc0c125fa58ae4f6f330a36f..61c5ef9685fdeca65e83e3a47519f33d
      }, [
          isSidebarOpen
      ]);
-@@ -52,6 +105,7 @@ function useSidebarMenu(beforeOutline, afterOutline) {
+@@ -52,6 +109,7 @@ function useSidebarMenu(beforeOutline, afterOutline) {
          sidebarMenu,
          isOutlineOpen,
          isSidebarOpen,

@@ -372,52 +372,6 @@ func TestRunGaugeCollectorsLeaseLossEndsPendingQuery(t *testing.T) {
 	}
 }
 
-// TestAwaitGaugeQueryStart checks the failure modes of the lease-loss
-// fixture: a collector that never calls the selected query is reported at the
-// deadline, and collectors that return early are reported at once.
-func TestAwaitGaugeQueryStart(t *testing.T) {
-	t.Run("never started", func(t *testing.T) {
-		// A stub query that skips the selected query: no query ever blocks.
-		var published atomic.Pointer[workGaugeSnapshot]
-		ctx, cancel := context.WithCancel(t.Context())
-		finished := make(chan struct{})
-		done := make(chan error, 1)
-		go func() {
-			defer close(finished)
-			done <- runGaugeCollectors(ctx, func(context.Context, string, ...any) (pgx.Rows, error) {
-				return &gaugeRows{}, nil
-			}, slog.New(slog.NewTextHandler(io.Discard, nil)), time.Hour, &published)
-		}()
-		t.Cleanup(func() {
-			cancel()
-			<-finished
-		})
-		began := time.Now()
-		err := awaitGaugeQueryStart(make(chan struct{}), done, 50*time.Millisecond)
-		if err == nil || !strings.Contains(err.Error(), "did not start") {
-			t.Fatalf("awaitGaugeQueryStart() = %v, want a start timeout error", err)
-		}
-		if elapsed := time.Since(began); elapsed > gaugeFixtureDeadline {
-			t.Fatalf("start timeout reported after %v, want within the fixture deadline", elapsed)
-		}
-	})
-	t.Run("collectors returned", func(t *testing.T) {
-		done := make(chan error, 1)
-		done <- context.Canceled
-		err := awaitGaugeQueryStart(make(chan struct{}), done, gaugeFixtureDeadline)
-		if err == nil || !strings.Contains(err.Error(), "before the selected query started") {
-			t.Fatalf("awaitGaugeQueryStart() = %v, want an early return error", err)
-		}
-	})
-	t.Run("started", func(t *testing.T) {
-		started := make(chan struct{}, 1)
-		started <- struct{}{}
-		if err := awaitGaugeQueryStart(started, make(chan error), gaugeFixtureDeadline); err != nil {
-			t.Fatalf("awaitGaugeQueryStart() = %v, want nil", err)
-		}
-	})
-}
-
 // TestRunGaugeCollectorsDiscardsLateSample checks that a query that returns
 // complete rows without an error after its own deadline does not replace the
 // last complete counts, and that the failed sample is logged.

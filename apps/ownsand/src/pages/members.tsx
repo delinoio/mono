@@ -51,6 +51,7 @@ import {
   uniqueRows,
   useFollowAllPages,
 } from "../pagination.ts";
+import { useSecretMutation } from "../secret-mutation.ts";
 import { repeatedLabels } from "../revocation.ts";
 import { can, canManageMember, Permission } from "../roles.ts";
 import { useRouter } from "../router.tsx";
@@ -372,8 +373,9 @@ function Invitations() {
     () => repeatedLabels(pending.map((invitation) => invitation.secretPrefix)),
     [pending],
   );
-  const create = useMutation(MemberService.method.createInvitation, {
-    onSuccess: (_, { organizationId: submittedOrganizationId }) => {
+  const create = useSecretMutation(MemberService.method.createInvitation, {
+    secretOf: (res) => res.invitationSecret,
+    onSuccess: ({ organizationId: submittedOrganizationId }) => {
       if (submittedOrganizationId === undefined) {
         void refresh();
         return;
@@ -524,7 +526,7 @@ function Invitations() {
         description={t("invitations.createDialog.description")}
         submitLabel={t("invitations.createDialog.submit")}
         onSubmit={async (opening) => {
-          const res = await create.mutateAsync({
+          const invitationSecret = await create.mutateAsync({
             organizationId,
             role: Number(inviteRole) as Role,
           });
@@ -533,7 +535,7 @@ function Invitations() {
           // shows its link; the invitation stays listed and can be revoked.
           if (!opening.isCurrent()) return;
           setCreating(false);
-          setLink(invitationLink(window.location.origin, res.invitationSecret));
+          setLink(invitationLink(window.location.origin, invitationSecret));
         }}
       >
         <Select

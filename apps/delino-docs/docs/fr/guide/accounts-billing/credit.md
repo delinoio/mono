@@ -1,0 +1,116 @@
+# Abonnement et crédit
+
+Un compte de facturation règle les frais d’utilisation avec du crédit prépayé. L’abonnement mensuel ajoute du crédit, et vous pouvez en ajouter davantage avec des recharges. Vous effectuez ces opérations dans [Delino Accounts](https://accounts.delino.io), en tant que propriétaire ou administrateur du compte de facturation.
+
+| Achat                | Montant                                                | Crédit                    |
+| -------------------- | ------------------------------------------------------ | ------------------------- |
+| Abonnement           | 10 $ par mois                                          | Jusqu’à 10 $ par paiement |
+| Recharge             | De 25 $ à 10 000 $, au centime près                    | La totalité du montant    |
+| Recharge automatique | De 25 $ à 10 000 $, au centime près, à chaque recharge | La totalité du montant    |
+
+Les taxes s’ajoutent à ces montants. Elles ne donnent pas droit à du crédit. Tous les prix et les soldes sont en dollars américains.
+
+## Souscrire un abonnement {#start}
+
+1. Ouvrez le compte de facturation, puis **Vue d’ensemble**.
+2. Sélectionnez **Souscrire un abonnement**.
+3. Effectuez le paiement sur la page de paiement de Paddle. Paddle enregistre le moyen de paiement pour les prochains paiements et les recharges.
+
+Le statut reste **En attente de paiement** jusqu’à ce que Paddle confirme le paiement, puis passe à **Actif**. Le crédit peut apparaître peu après le changement de statut. Si vous avez fermé la page de paiement avant de payer, sélectionnez **Poursuivre le paiement**.
+
+Le crédit accordé pour un paiement d’abonnement correspond au montant que vous avez payé, hors taxes et après déduction des remises, dans la limite de 10 $. Un paiement bénéficiant d’une remise de 100 % n’ajoute aucun crédit.
+
+| Statut                     | Signification                                                             | Organisations liées                          |
+| -------------------------- | ------------------------------------------------------------------------- | -------------------------------------------- |
+| **Aucun abonnement**       | Vous n’avez pas souscrit d’abonnement.                                    | Bloquées                                     |
+| **En attente de paiement** | Le premier paiement n’est pas encore confirmé.                            | Bloquées                                     |
+| **Actif**                  | L’abonnement est payé.                                                    | Fonctionnent si le solde est supérieur à 0 $ |
+| **Abonnement inactif**     | L’abonnement est suspendu ou un paiement de renouvellement est en retard. | Bloquées                                     |
+| **Résilié**                | L’abonnement a pris fin. Vous pouvez en souscrire un nouveau.             | Bloquées                                     |
+
+## Résilier ou reprendre l’abonnement {#cancel}
+
+Pour résilier l’abonnement, sélectionnez **Résilier l’abonnement** dans **Vue d’ensemble**, puis confirmez. L’abonnement reste actif jusqu’à la fin de la période payée, et la page affiche **Fin le** suivi de la date. Avant cette date, vous pouvez sélectionner **Reprendre l’abonnement** pour le conserver.
+
+Après la date de fin, les organisations liées sont bloquées, même s’il reste du crédit sur le compte de facturation. Le crédit reste sur le compte de facturation jusqu’à son expiration. Vous pouvez de nouveau l’utiliser lorsque vous souscrivez un nouvel abonnement.
+
+## Ajouter du crédit avec une recharge {#top-up}
+
+Les recharges nécessitent un abonnement actif. Le montant de la recharge est débité du moyen de paiement de l’abonnement.
+
+1. Dans **Vue d’ensemble**, sélectionnez **Recharger**.
+2. Saisissez un montant compris entre 25 $ et 10 000 $, au centime près.
+3. Sélectionnez **Recharger** pour payer.
+
+La page confirme que Paddle a accepté la recharge. Le crédit apparaît dans **Solde** lorsque Paddle confirme le paiement.
+
+Si le résultat du paiement est inconnu, ouvrez de nouveau **Recharger** et sélectionnez **Réessayer la recharge**. Cette nouvelle tentative vérifie la même recharge sans vous débiter à nouveau. La page propose cette option pendant 24 heures et uniquement tant que vous restez sur la page. Passé ce délai, consultez **Factures** avant de sélectionner **Effectuer une autre recharge**, car une autre recharge entraîne un nouveau débit.
+
+## Configurer la recharge automatique {#automatic-top-up}
+
+La recharge automatique achète du crédit lorsque l’utilisation fait baisser le solde sous un certain seuil. Elle est désactivée par défaut.
+
+1. Ouvrez les **Paramètres** du compte de facturation.
+2. Activez la **Recharge automatique** et saisissez les valeurs suivantes :
+
+   | Paramètre                        | Limite                             | Effet                                                                                           |
+   | -------------------------------- | ---------------------------------- | ----------------------------------------------------------------------------------------------- |
+   | **Seuil (USD)**                  | Au moins 10 $                      | Une recharge se déclenche lorsque des frais d’utilisation font passer le solde sous ce montant. |
+   | **Montant de la recharge (USD)** | De 25 $ à 10 000 $                 | Le crédit acheté à chaque recharge. Les taxes s’ajoutent à ce montant.                          |
+   | **Plafond mensuel (USD)**        | Au moins le montant de la recharge | Le montant maximal de toutes les recharges automatiques d’un mois civil (UTC), hors taxes.      |
+
+3. Sélectionnez **Enregistrer**.
+
+**Exemple :** Le seuil est de 20 $, le montant de la recharge de 50 $ et le plafond de 150 $. Lorsque des frais d’utilisation font passer le solde de 20,10 $ à 19,90 $, Delino achète 50 $ de crédit et le solde passe à 69,90 $. Cela peut se produire trois fois par mois. Une quatrième recharge dépasserait le plafond. Elle ne se déclenche donc pas, et le solde peut descendre à 0 $, voire en dessous.
+
+- L’abonnement et les recharges manuelles ne sont pas pris en compte dans le calcul du plafond. **Utilisation du plafond mensuel** indique le montant du mois en cours.
+- Une seule recharge automatique peut être en cours à la fois.
+- Après 2 échecs consécutifs de recharge, Delino désactive la recharge automatique et envoie un e-mail. Corrigez le moyen de paiement, puis réactivez la recharge automatique.
+
+## Expiration du crédit et ordre d’utilisation {#expiry}
+
+Le crédit expire 12 mois après son paiement. La section **Crédit** de la **Vue d’ensemble** répertorie chaque achat avec la date d’ajout du crédit, sa date d’expiration et le montant restant.
+
+- Les frais d’utilisation sont déduits en priorité du crédit qui expire le plus tôt.
+- Lorsque du crédit expire, la part inutilisée est déduite du solde. Elle apparaît dans le registre des opérations sous le libellé **Crédit expiré**.
+- Les propriétaires et les administrateurs reçoivent un e-mail dans les 7 jours précédant l’expiration du crédit.
+
+**Exemple :** Vous recevez 10 $ de crédit le 10 janvier et en achetez 25 $ le 20 janvier. Vos frais d’utilisation jusqu’en mars s’élèvent à 18 $. Ils sont d’abord déduits des 10 $ du 10 janvier, puis à hauteur de 8 $ du crédit du 20 janvier. Les 17 $ restants expirent le 20 janvier de l’année suivante.
+
+L’utilisation peut aussi rendre le solde négatif, car OwnSand signale l’utilisation quelques minutes après qu’elle a lieu. Un solde négatif constitue une dette. Le prochain ajout de crédit rembourse d’abord la dette : avec un solde de -4 $ et une recharge de 25 $, le nouveau solde est de 21 $.
+
+## Moyen de paiement {#payment-method}
+
+Delino Accounts ne propose pas de page pour modifier le moyen de paiement. C’est Paddle qui le conserve. Les e-mails de Paddle concernant votre abonnement contiennent un lien vers le portail client de Paddle, où vous pouvez modifier le moyen de paiement.
+
+## Factures et reçus {#invoices}
+
+Les propriétaires et les administrateurs peuvent ouvrir **Factures** pour consulter les paiements, du plus récent au plus ancien. Chaque ligne indique le type de paiement, le montant hors taxes, la date et l’identifiant de transaction. Sélectionnez **Ouvrir la facture** pour obtenir le fichier PDF auprès de Paddle. Le lien n’est valable que peu de temps. Ouvrez-le donc depuis cette page à chaque fois.
+
+Si le navigateur bloque la nouvelle fenêtre, le PDF s’ouvre dans l’onglet actuel.
+
+## Remboursements et rétrofacturations {#refunds}
+
+Le crédit n’est pas remboursable. Cela inclut le crédit restant lorsque vous résiliez l’abonnement ou supprimez le compte de facturation.
+
+Si un paiement fait malgré tout l’objet d’un remboursement ou d’une rétrofacturation, le crédit correspondant à cet achat est déduit du solde et apparaît dans le registre des opérations sous le libellé **Remboursement**. Le solde peut devenir négatif, auquel cas les organisations liées sont bloquées. Si Paddle rejette une rétrofacturation, le crédit est rétabli sous le libellé **Annulation de rétrofacturation**.
+
+## E-mails de facturation {#emails}
+
+Les propriétaires et les administrateurs reçoivent les e-mails suivants. Ils sont rédigés en anglais.
+
+| Objet                                                       | Motif                                                                                                       |
+| ----------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `A Delino payment failed`                                   | Un renouvellement d’abonnement, une recharge ou une recharge automatique a échoué.                          |
+| `Delino turned off automatic top-up`                        | Deux recharges automatiques consécutives ont échoué.                                                        |
+| `Your Delino credit balance fell below its alert threshold` | Le solde est passé sous le seuil d’alerte de solde faible alors que la recharge automatique est désactivée. |
+| `Your Delino credit expires soon`                           | Du crédit expire dans les 7 prochains jours.                                                                |
+| `A linked organization was blocked for non-payment`         | Une organisation est bloquée. L’e-mail indique l’heure de la suspension.                                    |
+| `A linked organization was suspended for non-payment`       | Une organisation est restée bloquée pendant 3 jours.                                                        |
+
+Pour modifier le seuil d’alerte de solde faible, ouvrez **Paramètres** et saisissez un montant dans **Seuil d’alerte (USD)**. La valeur par défaut est de 10 $ et le minimum est de 0 $. Vous recevez un e-mail chaque fois que le solde passe sous ce seuil.
+
+## Étapes suivantes
+
+- [Tarifs et utilisation](/fr/guide/accounts-billing/prices) vous aide à estimer le crédit dont vous avez besoin.
+- [Lorsque le crédit est épuisé](/fr/guide/accounts-billing/non-payment) décrit ce qui s’arrête et comment rétablir le service.

@@ -135,6 +135,38 @@ describe("a failing access token callback (local credential failure)", () => {
     });
   });
 
+  describe.each([
+    [
+      "a throwing callback",
+      (original: Error) => () => {
+        throw original;
+      },
+    ],
+    [
+      "a rejecting callback",
+      (original: Error) => () => Promise.reject(original),
+    ],
+  ])("the credential error of %s", (_name, make) => {
+    test("keeps the callback message and the callback error as its cause, and sends no request", async () => {
+      // The SDK holds no token when the callback fails, so the message and
+      // the cause come from the callback unchanged (documented contract).
+      const original = new Error("token source unavailable");
+      const { state, callback } = failing(make(original));
+      const { h, client } = tokenSetup(callback);
+      const error: any = await h.clock
+        .run(client.sandbox(SANDBOX).get())
+        .catch((e) => e);
+      expect(error).toBeInstanceOf(ConnectError);
+      const credential = error.cause;
+      expect(credential).toBeInstanceOf(OwnSandCredentialError);
+      expect(credential.message).toBe("token source unavailable");
+      expect(credential.cause).toBe(original);
+      expect(classifyFailure(error)).toBe(FailureClass.Terminal);
+      expect(state.calls).toBe(1);
+      expect(h.api.calls).toHaveLength(0);
+    });
+  });
+
   test("exposes the credential error at the package root with the same class identity", async () => {
     expect(RootOwnSandCredentialError).toBe(OwnSandCredentialError);
     expect(RootOwnSandConfigError).toBe(OwnSandConfigError);

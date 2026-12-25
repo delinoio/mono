@@ -1,0 +1,152 @@
+# Appareils Windows
+
+Un appareil Windows exécute des bacs à sable Linux et Windows avec Hyper-V.
+
+## Prérequis
+
+| Élément       | Prérequis                                                                                                                            |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Windows       | Windows Server ou Windows 11 Professionnel, Entreprise ou Éducation. Windows 11 Famille ne dispose pas d’Hyper-V                     |
+| Processeur    | x64. Les bacs à sable Windows et la création d’images Windows ne fonctionnent pas sous Windows sur Arm                               |
+| Hyper-V       | Activé                                                                                                                               |
+| Autorisations | Une invite de commandes avec élévation de privilèges pour toutes les commandes de l’agent. Le service s’exécute en tant que `SYSTEM` |
+| Réseau        | Connexions sortantes vers les hôtes du [tableau des règles de pare-feu](/fr/guide/ownsand/networking#firewall)                       |
+
+Pour activer Hyper-V, ouvrez PowerShell en tant qu’administrateur, exécutez la commande correspondant à votre édition et redémarrez l’ordinateur.
+
+Sous Windows 11 :
+
+```powershell
+Enable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V -All
+```
+
+Sous Windows Server :
+
+```powershell
+Install-WindowsFeature -Name Hyper-V -IncludeManagementTools -Restart
+```
+
+## Installer l’agent
+
+Effectuez toutes les étapes dans PowerShell en tant qu’administrateur.
+
+1. Créez une organisation et associez-lui un compte de facturation. Le [guide de démarrage rapide](/fr/guide/ownsand/quickstart#create-an-organization) détaille les étapes.
+2. Téléchargez `ownsand-agent-windows-amd64.exe` et `SHA256SUMS` depuis la [dernière version de l’agent pour appareils](https://github.com/delinoio/mono/releases?q=ownsand-agent&expanded=true).
+3. Comparez le hachage à l’entrée correspondante dans `SHA256SUMS` :
+
+   ```powershell
+   (Get-FileHash .\ownsand-agent-windows-amd64.exe -Algorithm SHA256).Hash.ToLower()
+   Select-String -Path .\SHA256SUMS -Pattern 'ownsand-agent-windows-amd64.exe'
+   ```
+
+4. Renommez le fichier et déplacez-le dans un dossier que seuls les administrateurs peuvent modifier. Les étapes suivantes utilisent `ownsand-agent.exe` dans le dossier actif.
+
+   ```powershell
+   Rename-Item .\ownsand-agent-windows-amd64.exe ownsand-agent.exe
+   ```
+
+5. Dans la console, ouvrez **Jetons d’inscription** et sélectionnez **Créer un jeton**. Lancez ensuite l’inscription de l’appareil, collez le jeton et appuyez sur Entrée :
+
+   ```powershell
+   .\ownsand-agent.exe enroll
+   ```
+
+6. Installez au moins une des images de base décrites dans les sections suivantes.
+7. Installez et démarrez le service :
+
+   ```powershell
+   .\ownsand-agent.exe service install
+   sc.exe start ownsand-agent
+   ```
+
+8. Vérifiez l’état de l’appareil avec `.\ownsand-agent.exe status`. L’état de la connexion est `connected` et le résultat de la vérification `hyper-v` est `passed`.
+9. Dans la console, ouvrez **Appareils**, sélectionnez l’appareil et définissez ses limites.
+
+`service install` copie l’agent dans `C:\Program Files\OwnSand Agent`. Le service exécute cette copie et les mises à jour la remplacent.
+
+## Ajouter l’image de base Linux
+
+La création de l’image se fait à l’aide d’un script shell. Exécutez-le sous Linux, sur un Mac ou dans WSL avec Docker, en utilisant l’architecture `amd64` :
+
+```sh
+git clone https://github.com/delinoio/mono.git
+cd mono
+cmds/ownsand-agent/images/linux/build-image.sh amd64 "$HOME/ownsand-image"
+```
+
+Copiez ensuite `vmlinux` et `rootfs.ext4` sur l’appareil. Dans PowerShell en tant qu’administrateur, accédez au dossier contenant les deux fichiers et exécutez les commandes suivantes :
+
+```powershell
+$images = "$env:ProgramData\ownsand-agent\images\linux"
+New-Item -ItemType Directory -Force $images | Out-Null
+Copy-Item .\vmlinux, .\rootfs.ext4 $images
+```
+
+Inscrivez l’appareil avant de créer ce dossier. L’inscription crée le répertoire d’état avec les droits d’accès appropriés.
+
+Pour utiliser une distribution Linux complète, créez une [image Linux plus volumineuse](/fr/guide/ownsand/larger-linux-image).
+
+## Ajouter l’image de base Windows {#windows-base-image}
+
+L’agent crée l’image à partir d’une image ISO d’installation de Windows pour x64. Vous fournissez l’image ISO. Votre organisation est responsable du respect des conditions de licence de Windows. Delino ne fournit ni image ISO ni clé de produit.
+
+1. Sur un ordinateur équipé de Git et de Go 1.26 ou version ultérieure, compilez l’utilitaire invité à partir du code source de votre version de l’agent. Dans un shell `bash` :
+
+   ```bash
+   git clone --depth 1 --branch ownsand-agent@<agent-version> https://github.com/delinoio/mono.git ownsand-source
+   cd ownsand-source
+   GOOS=windows GOARCH=amd64 go build -o ../ownsand-guest.exe ./cmds/ownsand-guest
+   ```
+
+2. Copiez `ownsand-guest.exe` dans le dossier de l’agent.
+3. Créez l’image :
+
+   ```powershell
+   .\ownsand-agent.exe image build --iso C:\iso\windows.iso --edition 2 --guest-binary .\ownsand-guest.exe
+   ```
+
+Une fois l’opération terminée, la commande affiche `Built the GUEST_OS_WINDOWS base image`. L’agent en cours d’exécution signale la nouvelle image à OwnSand. Vous n’avez pas besoin de le redémarrer.
+
+| Option           | Valeur par défaut                                                | Description                                                                       |
+| ---------------- | ---------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `--os`           | `windows` sur un appareil Windows                                | Système d’exploitation invité                                                     |
+| `--iso`          | Aucune, obligatoire                                              | Image ISO d’installation                                                          |
+| `--edition`      | `1`                                                              | Index ou nom de l’édition de Windows dans l’image ISO                             |
+| `--guest-binary` | `ownsand-guest.exe` dans le dossier de l’agent, puis dans `PATH` | Utilitaire invité pour Windows x64                                                |
+| `--disk-gib`     | `32`, au minimum `16`                                            | Taille du disque de l’image                                                       |
+| `--cpus`         | `2`                                                              | Processeurs virtuels de la machine virtuelle utilisée pour la création de l’image |
+| `--memory-mib`   | `4096`                                                           | Mémoire de la machine virtuelle utilisée pour la création de l’image              |
+
+Une image ISO peut contenir plusieurs éditions. Par exemple, elle peut contenir une édition avec un environnement de bureau et une autre sans. Pour afficher la liste des index, montez l’image ISO et exécutez cette commande en utilisant la lettre de lecteur correspondante :
+
+```powershell
+Get-WindowsImage -ImagePath D:\sources\install.wim
+```
+
+Un bac à sable Windows exécute les commandes en tant que `LocalSystem`. Un bac à sable créé à partir d’une image d’une édition cliente de Windows nécessite au moins 2 processeurs virtuels et 4096 Mio de mémoire.
+
+**Avertissement :** les bacs à sable Windows n’ont pas accès au réseau dans cette version. Sélectionnez toujours **Aucun réseau** dans la console ou utilisez `--network none` dans l’interface en ligne de commande. OwnSand refuse tout bac à sable Windows disposant d’un accès réseau sortant.
+
+## Service {#service}
+
+| Tâche                       | Commande                                                     |
+| --------------------------- | ------------------------------------------------------------ |
+| Démarrer                    | `sc.exe start ownsand-agent`                                 |
+| Arrêter                     | `sc.exe stop ownsand-agent`                                  |
+| Consulter le journal        | `Get-Content -Wait $env:ProgramData\ownsand-agent\agent.log` |
+| Consulter l’état de l’agent | `.\ownsand-agent.exe status`                                 |
+
+Le service démarre avec Windows et redémarre 5 secondes après une défaillance. S’il ne peut pas ouvrir son journal, il consigne une erreur dans le journal des événements Application de Windows avec la source `ownsand-agent`.
+
+**Avertissement :** l’arrêt ou le redémarrage du service met fin à tous les bacs à sable de l’appareil. Avant toute intervention planifiée, [videz l’appareil](/fr/guide/ownsand/manage-devices#drain).
+
+## Limites
+
+- Le disque d’un bac à sable Linux ne peut pas dépasser 2040 Gio.
+- Hyper-V exige un nombre pair de Mio. Si vous demandez une quantité de mémoire impaire, OwnSand décompte 1 Mio supplémentaire de la limite de l’appareil.
+- Les instantanés des bacs à sable sur les appareils Windows contiennent uniquement le disque, pas la mémoire.
+
+## Étapes suivantes
+
+- [Gérer les appareils](/fr/guide/ownsand/manage-devices) : limites, mises à jour et suppression.
+- [Instantanés et modèles](/fr/guide/ownsand/snapshots-and-templates) : conserver un disque préparé.

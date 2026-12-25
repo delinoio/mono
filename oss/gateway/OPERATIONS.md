@@ -67,6 +67,8 @@ Run `delino-gateway version` to identify the binary. Use `delino-gateway bootstr
 
 `DELINO_GATEWAY_URL` defaults to `http://127.0.0.1:8080`. Use an HTTPS URL for remote installations. `DELINO_GATEWAY_TOKEN` supplies the management bearer token. `DELINO_GATEWAY_WORKSPACE` selects the workspace for scoped actions. The flags `--url` and `--workspace` override the corresponding environment variables.
 
+Add `--save` to `login` to [keep the login](cmd/delino-gateway/README.md#sign-in) in the OS keychain or in a private file. Use `delino-gateway login --token --save` for a service token on standard input, `delino-gateway whoami` to check the login and `delino-gateway logout` to revoke and delete it. The environment variables win over a saved login.
+
 Direct clients use Connect JSON over `POST /delino.gateway.v1.ManagementService/Execute`. Set `Content-Type: application/json`, `Connect-Protocol-Version: 1` and `Authorization: Bearer <management token>` for authenticated calls. The request contains an action name, workspace ID and JSON object encoded as a string. Generated clients can set the `operation` enum in place of `action`. Set only one selector. Keep each Connect message within the 16 MiB gateway request limit.
 
 ```json

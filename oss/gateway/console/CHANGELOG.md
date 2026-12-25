@@ -1,5 +1,11 @@
 # @apps/delino-gateway
 
+## 0.2.0
+
+### Minor Changes
+
+- 89fea0e: Let a hosted service embed the workspace pages with its own sign-in, API origin and permitted actions. The self-hosted console does not change.
+
 ## 0.1.3
 
 ### Patch Changes

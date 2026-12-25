@@ -16,34 +16,39 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/delinoio/mono/internal/logto"
+	"github.com/delinoio/mono/oss/gateway/internal/login"
 	v1 "github.com/delinoio/mono/oss/gateway/proto/v1"
 	"github.com/delinoio/mono/oss/gateway/proto/v1/gatewayv1connect"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 )
 
-const cloudResource = "https://gateway.api.delino.io"
+const cloudResource = login.CloudResource
 
-func cloudLogin(ctx context.Context, prompt io.Writer, cfg logto.Config, interval time.Duration) (string, error) {
+func cloudConfig() logto.Config {
+	return logto.Config{Endpoint: os.Getenv("DELINO_GATEWAY_LOGTO_ENDPOINT"), AppID: os.Getenv("DELINO_GATEWAY_LOGTO_APP_ID"), Resource: cloudResource, Scopes: []string{"gateway:manage"}}
+}
+
+func cloudLogin(ctx context.Context, prompt io.Writer, cfg logto.Config, interval time.Duration) (login.Secret, error) {
 	if _, err := endpoint(cfg.Endpoint); err != nil || cfg.Validate() != nil {
-		return "", errors.New("set DELINO_GATEWAY_LOGTO_ENDPOINT and DELINO_GATEWAY_LOGTO_APP_ID")
+		return login.Secret{}, errors.New("set DELINO_GATEWAY_LOGTO_ENDPOINT and DELINO_GATEWAY_LOGTO_APP_ID")
 	}
 	auth, err := cfg.StartDeviceAuthorization(ctx)
 	if err != nil {
-		return "", errors.New("could not start Logto device authorization")
+		return login.Secret{}, errors.New("could not start Logto device authorization")
 	}
 	if _, err := fmt.Fprintf(prompt, "Open %s and enter the code %s.\n", escaped(auth.VerificationURI), escaped(auth.UserCode)); err != nil {
-		return "", err
+		return login.Secret{}, err
 	}
 	token, err := cfg.PollToken(ctx, auth, interval)
 	if err != nil || token.RefreshToken == "" {
-		return "", errors.New("Logto authorization failed or offline access is unavailable")
+		return login.Secret{}, errors.New("Logto authorization failed or offline access is unavailable")
 	}
 	access, err := cfg.Refresh(ctx, token.RefreshToken)
 	if err != nil {
-		return "", errors.New("could not obtain the Gateway Cloud access token")
+		return login.Secret{}, errors.New("could not obtain the Gateway Cloud access token")
 	}
-	return access.AccessToken, nil
+	return login.CloudSecret(access, token.RefreshToken), nil
 }
 
 func (o options) cloud(ctx context.Context, in io.Reader, out, prompt io.Writer) error {
@@ -52,21 +57,37 @@ func (o options) cloud(ctx context.Context, in io.Reader, out, prompt io.Writer)
 	if len(args) == 0 || (o.input != "" && args[0] != "rpc" && args[0] != "publish") {
 		return usage
 	}
-	if args[0] == "login" && len(args) == 1 {
-		token, err := cloudLogin(ctx, prompt, logto.Config{Endpoint: os.Getenv("DELINO_GATEWAY_LOGTO_ENDPOINT"), AppID: os.Getenv("DELINO_GATEWAY_LOGTO_APP_ID"), Resource: cloudResource, Scopes: []string{"gateway:manage"}}, 0)
+	if (o.save || o.token) && args[0] != "login" {
+		return errSaveUsage
+	}
+	switch {
+	case args[0] == "login" && (o.save || o.token):
+		return o.saveLogin(ctx, in, out, prompt)
+	case args[0] == "whoami" && len(args) == 1:
+		return o.whoami(ctx, out)
+	case args[0] == "logout" && len(args) == 1:
+		return o.logout(ctx, out, prompt)
+	case args[0] == "login" && len(args) == 1:
+		// Discard the refresh token. Only --save keeps it.
+		secret, err := cloudLogin(ctx, prompt, cloudConfig(), 0)
 		if err != nil {
 			return err
 		}
 		if o.json {
-			return json.NewEncoder(out).Encode(map[string]string{"token": token})
+			return json.NewEncoder(out).Encode(map[string]string{"token": secret.Token})
 		}
-		_, err = fmt.Fprintln(out, token)
+		_, err = fmt.Fprintln(out, secret.Token)
 		return err
 	}
-	token := os.Getenv("DELINO_GATEWAY_CLOUD_TOKEN")
-	if token == "" {
-		return errors.New("run cloud login and set DELINO_GATEWAY_CLOUD_TOKEN")
+	connection, err := login.Resolve(ctx, o.flags)
+	if err != nil {
+		return err
 	}
+	token := connection.Token
+	if token == "" {
+		return errors.New("run cloud login --save, or run cloud login and set DELINO_GATEWAY_CLOUD_TOKEN")
+	}
+	o.url, o.workspace = connection.URL, connection.Workspace
 	if args[0] == "rpc" && len(args) == 2 {
 		input, err := readInput(o.input, in)
 		if err != nil {

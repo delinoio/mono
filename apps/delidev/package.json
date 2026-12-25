@@ -4,6 +4,9 @@
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
+  "deploy": {
+    "target": "native-app"
+  },
   "scripts": {
     "build": "rsbuild build",
     "dev": "rsbuild dev",

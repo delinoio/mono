@@ -1,5 +1,20 @@
 # @apps/sandrun
 
+## 0.2.2
+
+### Patch Changes
+
+- 53d9265: Inline the explicit public API origin and Logto settings into the console bundle when Rsbuild runs with `--no-env`, so validated settings no longer fall back to the defaults.
+- 6e4a20a: Reject ASCII control characters in the authority of `PUBLIC_API_ORIGIN` and `PUBLIC_LOGTO_ENDPOINT`, so a trailing control character can no longer hide an empty explicit port.
+- 69ff93d: Reject request page tokens whose timestamp seconds are outside the protobuf range with `invalid_argument` in the SandRun console development mock.
+- 4deba8a: Finish a profile's already-deleting runners as deleted when the mock removes that runner profile.
+- Updated dependencies [340de9e]
+- Updated dependencies [a1e9348]
+- Updated dependencies [01d5dd4]
+  - delino-i18n@0.1.3
+  - @delino/sandrun-protos@0.1.0
+  - sandrun-sdk@0.0.4
+
 ## 0.2.1
 
 ### Patch Changes

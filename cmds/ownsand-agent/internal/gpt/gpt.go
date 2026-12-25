@@ -217,6 +217,30 @@ func (t *Table) backupEntriesLBA() (uint64, error) {
 	return backupEntries, nil
 }
 
+// validatePartitionRanges checks that every used entry describes a range
+// that lies inside the usable sectors, from the first usable sector of the
+// header to lastUsable, and that it does not end before it starts. Both
+// bounds are inclusive. It returns a gpt: error that names the partition
+// number and the bounds, and it reads no disk.
+func (t *Table) validatePartitionRanges(lastUsable uint64) error {
+	firstUsable := t.hdr.FirstUsableLBA
+	for _, p := range t.Partitions() {
+		if p.FirstLBA > p.LastLBA {
+			return fmt.Errorf("gpt: partition %d ends at sector %d before it starts at sector %d",
+				p.Index+1, p.LastLBA, p.FirstLBA)
+		}
+		if p.FirstLBA < firstUsable || p.FirstLBA > lastUsable {
+			return fmt.Errorf("gpt: partition %d starts at sector %d outside the usable sectors %d to %d",
+				p.Index+1, p.FirstLBA, firstUsable, lastUsable)
+		}
+		if p.LastLBA > lastUsable {
+			return fmt.Errorf("gpt: partition %d ends at sector %d after the last usable sector %d",
+				p.Index+1, p.LastLBA, lastUsable)
+		}
+	}
+	return nil
+}
+
 // Write writes the primary and the backup tables for a disk of the table's
 // size: the backup header goes to the last sector and the backup entries
 // right before it, and the last usable sector precedes them. It also updates
@@ -228,10 +252,11 @@ func (t *Table) Write(f io.WriterAt) error {
 	}
 	last := t.sectors - 1
 	lastUsable := backupEntries - 1
-	for _, p := range t.Partitions() {
-		if p.LastLBA > lastUsable {
-			return fmt.Errorf("gpt: partition %d ends after the last usable sector", p.Index+1)
-		}
+	// Reject an out-of-range partition before the first write: the layout
+	// below places the GPT structures in the sectors that such an entry
+	// would claim as partition contents.
+	if err := t.validatePartitionRanges(lastUsable); err != nil {
+		return err
 	}
 	t.hdr.EntriesCRC = crc32.ChecksumIEEE(t.entries)
 	t.hdr.LastUsableLBA = lastUsable
@@ -487,6 +512,11 @@ func Fit(path string) error {
 		// Read checked only the primary table; verify (read-only) checks
 		// that the backup header and entry array are intact too, so a
 		// damaged backup table fails here and not later in the guest.
+		// The same disk must also keep every used entry inside the usable
+		// range, which neither Read nor verify checks.
+		if err := t.validatePartitionRanges(t.hdr.LastUsableLBA); err != nil {
+			return err
+		}
 		return t.verify(f)
 	}
 	// The old backup location comes from the primary header, which only

@@ -46,8 +46,8 @@ func TestCloudDeviceLogin(t *testing.T) {
 	}))
 	defer srv.Close()
 	var prompt bytes.Buffer
-	token, err := cloudLogin(t.Context(), &prompt, logto.Config{Endpoint: srv.URL, AppID: "native", Resource: cloudResource, Scopes: []string{"gateway:manage"}}, time.Millisecond)
-	if err != nil || token != "cloud-access" || !strings.Contains(prompt.String(), "ABCD") || strings.Contains(prompt.String(), "private") || strings.Contains(prompt.String(), token) {
+	secret, err := cloudLogin(t.Context(), &prompt, logto.Config{Endpoint: srv.URL, AppID: "native", Resource: cloudResource, Scopes: []string{"gateway:manage"}}, time.Millisecond)
+	if err != nil || secret.Token != "cloud-access" || secret.RefreshToken != "private-refresh" || !strings.Contains(prompt.String(), "ABCD") || strings.Contains(prompt.String(), "private") || strings.Contains(prompt.String(), secret.Token) {
 		t.Fatal("device flow failed or leaked credentials", err)
 	}
 }

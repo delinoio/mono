@@ -35,6 +35,7 @@
 
 - [Project index](project-delino-gateway-cloud.md)
 - [Hosted Gateway API](servers-gateway-api-contract.md)
+- [Web console foundation](apps-delino-gateway-cloud-foundation.md)
 
 ### delino-site
 

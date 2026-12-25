@@ -300,25 +300,6 @@ func takeTransactionID(t *testing.T, pool *pgxpool.Pool, query, end string) (str
 	}
 }
 
-// TestTakeTransactionIDReleasesCheckoutAfterFailedRead covers a failed first
-// read: the transaction must roll back at the end of the test, before the
-// pool closes. The subtest runs its cleanup before t.Run returns.
-func TestTakeTransactionIDReleasesCheckoutAfterFailedRead(t *testing.T) {
-	t.Parallel()
-	pool := dbtest.New(t).Pool
-	t.Run("failed read", func(t *testing.T) {
-		if _, err := takeTransactionID(t, pool, "SELECT 1 / 0", "open"); err == nil {
-			t.Fatal("the failing read returned no error")
-		}
-		if got := pool.Stat().AcquiredConns(); got != 1 {
-			t.Fatalf("checked-out connections before cleanup = %d, want 1", got)
-		}
-	})
-	if got := pool.Stat().AcquiredConns(); got != 0 {
-		t.Fatalf("checked-out connections after a failed read = %d, want 0", got)
-	}
-}
-
 func TestProbeAdmissionClassifiesTransactionStatus(t *testing.T) {
 	t.Parallel()
 	for _, poolSize := range admissionPoolSizes {

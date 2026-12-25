@@ -1,5 +1,22 @@
 # ownsand-agent
 
+## 0.2.0
+
+### Minor Changes
+
+- 2a3f37f: Accept a sandbox create without `max_ttl`. The sandbox then has no maximum lifetime and ends only by a delete, its `idle_ttl`, a device removal, an organization deletion or a failure. `idle_ttl` stays required and is at most 7 days without `max_ttl`. The control plane places such a sandbox only on a device whose agent supports it. A sandbox without `max_ttl` can hold a pending agent update until it ends.
+
+### Patch Changes
+
+- bb60aee: The process test runtime on Linux now reports an incomplete worker inventory when the only parent link between the helper and a readable worker is a process entry that the listing cannot read and that is in the helper session. Pause and Resume fail instead of reporting success with that worker omitted, and Delete and the supervisor cleanup signal the groups behind that entry and report the error. Only the process test runtime changes; unrelated unreadable entries still do not fail the discovery.
+- 03dcb30: Made the in-process OwnSand device fixture reject a challenge at or after its advertised 60-second deadline with `unauthenticated`, in both `Authenticate` and `ConfirmRemoval`, and leave the nonce unconsumed, as the production service does. Only test code changes; the agent behavior does not change.
+- b64ffb7: Keep the Firecracker VM directory and launch record, and report a cleanup error, when `Delete` finds a launch record that exists but cannot be decoded or has an unsupported shape. The agent no longer reports the sandbox deleted while its process may still run, sends no signal without ownership proof, and keeps the sandbox for a cleanup retry after a restart.
+- ff52ecb: Restore the saved record of a sandbox when its VM exits while a failed snapshot's pause record is saved, so a restart after a failed termination save keeps `IDLE_TTL_EXPIRED` instead of reporting `LOST_ON_DEVICE`.
+- 2846e2f: Make the process test runtime remove the external socket directory of an untracked sandbox only when the sandbox owns it. The runtime now marks the directory with the sandbox ID, so a damaged `socket-dir` record that names another `osb-` directory no longer deletes it.
+- b3ebd3c: `ownsand-guest` now claims a fixed staging file by the identity of the open file before it truncates it, so two overlapping in-process writes that reach one staging file under different names, such as a hard link, can no longer both write it: the later claimant fails with a busy error and leaves the stage and its destination unchanged.
+- e1738b8: Keep user information out of the control plane URL that `ownsand-agent status` prints, also for URLs that earlier runs stored.
+- 328d0c3: Omit environment values from the startup error that `ownsand-agent run` writes to the systemd and launchd service logs. The error names the invalid setting and its reason, and the exit status stays 2.
+
 ## 0.1.3
 
 ### Patch Changes

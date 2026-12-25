@@ -8,28 +8,22 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"net"
 	"net/http"
-	"net/url"
-	"os"
 	"regexp"
-	"strings"
 	"time"
 
+	"github.com/delinoio/mono/oss/gateway/internal/login"
 	"github.com/delinoio/mono/oss/gateway/proto/v1/gatewayv1connect"
 )
 
 const executePath = gatewayv1connect.ManagementServiceExecuteProcedure
 
 func endpoint(raw string) (string, error) {
-	u, err := url.Parse(raw)
-	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return "", errors.New("use a gateway URL without credentials, query or fragment")
+	base, err := login.BaseURL(raw)
+	if err != nil {
+		return "", err
 	}
-	if u.Scheme != "https" && !(u.Scheme == "http" && net.ParseIP(u.Hostname()).IsLoopback()) {
-		return "", errors.New("use HTTPS or a local HTTP URL with a loopback IP address")
-	}
-	return strings.TrimRight(u.String(), "/") + executePath, nil
+	return base + executePath, nil
 }
 
 type rpcFailure struct {
@@ -73,23 +67,44 @@ func failure(header http.Header, b []byte) error {
 }
 
 func (o options) execute(ctx context.Context, out io.Writer, action string, input []byte) error {
-	token := os.Getenv("DELINO_GATEWAY_TOKEN")
+	token := ""
 	switch action {
 	case "login", "oidc.login", "accept", "reset":
-		token = ""
+		// These send a password or a one-time ticket. They never use the
+		// server of a saved login without an explicit URL.
+	default:
+		c, err := login.Resolve(ctx, o.flags)
+		if err != nil {
+			return err
+		}
+		o.url, o.workspace, token = c.URL, c.Workspace, c.Token
 	}
 	return o.executeWithToken(ctx, out, action, input, token)
 }
 
 func (o options) executeWithToken(ctx context.Context, out io.Writer, action string, input []byte, token string) error {
-	address, err := endpoint(o.url)
+	requestID, result, err := o.call(ctx, action, input, token)
 	if err != nil {
 		return err
+	}
+	if !o.json && requestID != "" {
+		if _, err := io.WriteString(out, "Request ID: "+requestID+"\n"); err != nil {
+			return err
+		}
+	}
+	return o.display(out, result)
+}
+
+// call runs one management action and returns its request ID and result.
+func (o options) call(ctx context.Context, action string, input []byte, token string) (string, []byte, error) {
+	address, err := endpoint(o.url)
+	if err != nil {
+		return "", nil, err
 	}
 	payload, _ := json.Marshal(map[string]string{"action": action, "workspace": o.workspace, "inputJson": string(input)})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, address, bytes.NewReader(payload))
 	if err != nil {
-		return errors.New("invalid gateway address")
+		return "", nil, errors.New("invalid gateway address")
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Connect-Protocol-Version", "1")
@@ -103,28 +118,26 @@ func (o options) executeWithToken(ctx context.Context, out io.Writer, action str
 	}
 	res, err := client.Do(req)
 	if err != nil {
-		return errors.New("gateway connection failed. Check the URL and action outcome before retrying")
+		return "", nil, errors.New("gateway connection failed. Check the URL and action outcome before retrying")
 	}
 	defer res.Body.Close()
 	const limit = 64 << 20
 	body, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
 	if err != nil || len(body) > limit {
-		return failure(res.Header, nil)
+		return "", nil, failure(res.Header, nil)
 	}
 	if res.StatusCode != http.StatusOK {
-		return failure(res.Header, body)
+		return "", nil, failure(res.Header, body)
 	}
 	var result struct {
 		ResultJSON string `json:"resultJson"`
 		RequestID  string `json:"requestId"`
 	}
 	if json.Unmarshal(body, &result) != nil || !json.Valid([]byte(result.ResultJSON)) {
-		return failure(res.Header, nil)
+		return "", nil, failure(res.Header, nil)
 	}
-	if !o.json && requestIDPattern.MatchString(result.RequestID) {
-		if _, err := io.WriteString(out, "Request ID: "+result.RequestID+"\n"); err != nil {
-			return err
-		}
+	if !requestIDPattern.MatchString(result.RequestID) {
+		result.RequestID = ""
 	}
-	return o.display(out, []byte(result.ResultJSON))
+	return result.RequestID, []byte(result.ResultJSON), nil
 }

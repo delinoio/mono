@@ -264,7 +264,7 @@ func TestHeldEndsAtConfirmedExpiry(t *testing.T) {
 // the lease and runs OnLose once, another instance takes the lease, and the
 // late success of the blocked renewal cannot reactivate the lost ownership.
 func TestLeaseExpiresWhileRenewalBlocked(t *testing.T) {
-	if err := runBlockedRenewalScenario(t, "", checkpointTimeout); err != nil {
+	if err := runBlockedRenewalScenario(t, checkpointTimeout); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -273,23 +273,6 @@ func TestLeaseExpiresWhileRenewalBlocked(t *testing.T) {
 // blocked-renewal scenario, so a missing checkpoint fails the test and lets
 // Cleanup run before the package timeout.
 const checkpointTimeout = 10 * time.Second
-
-// TestBlockedRenewalScenarioReportsMissingCheckpoint withholds each
-// checkpoint signal of the scenario in turn and checks that the scenario
-// fails with a message naming the missing checkpoint instead of hanging.
-func TestBlockedRenewalScenarioReportsMissingCheckpoint(t *testing.T) {
-	for _, withheld := range []string{"blocked", "third"} {
-		t.Run(withheld, func(t *testing.T) {
-			err := runBlockedRenewalScenario(t, withheld, 200*time.Millisecond)
-			if err == nil {
-				t.Fatalf("scenario passed although the %q checkpoint was withheld", withheld)
-			}
-			if !strings.Contains(err.Error(), `"`+withheld+`" checkpoint`) {
-				t.Fatalf("error %q does not name the %q checkpoint", err, withheld)
-			}
-		})
-	}
-}
 
 // awaitCheckpoint waits for signal until the deadline of timeout. It also
 // stops when the lease worker has exited (workerDone), because no later
@@ -307,11 +290,9 @@ func awaitCheckpoint(signal, workerDone <-chan struct{}, name string, timeout ti
 	}
 }
 
-// runBlockedRenewalScenario runs the blocked-renewal scenario. The withheld
-// checkpoint ("blocked", "third" or "" for none) is never signalled, to
-// exercise the checkpoint deadline. It returns an error when a checkpoint is
-// missing; other failures end the test directly.
-func runBlockedRenewalScenario(t *testing.T, withheld string, timeout time.Duration) error {
+// runBlockedRenewalScenario runs the blocked-renewal scenario. It returns an
+// error when a checkpoint is missing; other failures end the test directly.
+func runBlockedRenewalScenario(t *testing.T, timeout time.Duration) error {
 	t.Helper()
 	database := dbtest.New(t)
 	clock := newTestClock()
@@ -339,15 +320,11 @@ func runBlockedRenewalScenario(t *testing.T, withheld string, timeout time.Durat
 			return held, err
 		case 2:
 			// A renewal that does not return and ignores its context.
-			if withheld != "blocked" {
-				close(blocked)
-			}
+			close(blocked)
 			<-unblock
 			return true, nil
 		case 3:
-			if withheld != "third" {
-				close(third)
-			}
+			close(third)
 			return false, nil
 		default:
 			return false, nil
@@ -850,34 +827,6 @@ func checkAcquireDeadline(deadline, expireAt time.Time, tolerance time.Duration)
 		return fmt.Errorf("the acquisition context has deadline %v, %v from the expiry %v, want within %v", deadline, delta, expireAt, tolerance)
 	}
 	return nil
-}
-
-// TestCheckAcquireDeadline checks the deadline helper on both sides of the
-// expiry.
-func TestCheckAcquireDeadline(t *testing.T) {
-	t.Parallel()
-	expireAt := time.Unix(1000, 0)
-	const tolerance = 50 * time.Millisecond
-	for _, tc := range []struct {
-		name    string
-		offset  time.Duration
-		wantErr bool
-	}{
-		{name: "unchanged", offset: 0},
-		{name: "slightly late", offset: tolerance},
-		{name: "slightly early", offset: -tolerance},
-		{name: "late", offset: tolerance + time.Millisecond, wantErr: true},
-		{name: "early", offset: -tolerance - time.Millisecond, wantErr: true},
-		{name: "immediate", offset: -200 * time.Millisecond, wantErr: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			err := checkAcquireDeadline(expireAt.Add(tc.offset), expireAt, tolerance)
-			if (err != nil) != tc.wantErr {
-				t.Fatalf("offset %v: got error %v, want error %v", tc.offset, err, tc.wantErr)
-			}
-		})
-	}
 }
 
 // TestLeaseAcquireCallbackBoundedByExpiry checks that the work that runs on

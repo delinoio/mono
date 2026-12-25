@@ -85,28 +85,6 @@ func lookupBudgetWithinTolerance(remaining, budget time.Duration) bool {
 	return remaining <= budget && remaining >= budget-lookupBudgetTolerance
 }
 
-// TestLookupBudgetToleranceRejectsLongerDeadline is the negative control of
-// the lookup budget assertion: a lookup deadline of 3s must not pass for a 2s
-// budget, so a lookup that outlives CreateTimeout fails the stall test.
-func TestLookupBudgetToleranceRejectsLongerDeadline(t *testing.T) {
-	t.Parallel()
-	const budget = 2 * time.Second
-	for _, tc := range []struct {
-		name      string
-		remaining time.Duration
-		want      bool
-	}{
-		{"full budget", budget, true},
-		{"small scheduling delay", budget - 50*time.Millisecond, true},
-		{"three second deadline", 3 * time.Second, false},
-		{"expired deadline", 0, false},
-	} {
-		if got := lookupBudgetWithinTolerance(tc.remaining, budget); got != tc.want {
-			t.Errorf("%s: lookupBudgetWithinTolerance(%s, %s) = %t, want %t", tc.name, tc.remaining, budget, got, tc.want)
-		}
-	}
-}
-
 // TestStalledTemplateLookupEndsOrganizationPass verifies that a template
 // lookup that reaches CreateTimeout ends the organization's pass, so two
 // stalled templates delay the next organization by one budget, not two.

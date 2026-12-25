@@ -357,6 +357,223 @@ func TestAttemptWriterDiscardsWritesAfterDetach(t *testing.T) {
 	}
 }
 
+// gateProbeLog is a gatedWriter that reports when a write was called and then
+// waits for the test before it evaluates the gate. It models a drain goroutine
+// that is paused at the boundary before the destination.
+type gateProbeLog struct {
+	inner       gatedWriter
+	called      chan struct{}
+	proceed     chan struct{}
+	once        sync.Once
+	proceedOnce sync.Once
+}
+
+func (l *gateProbeLog) release() { l.proceedOnce.Do(func() { close(l.proceed) }) }
+
+func newGateProbeLog(inner gatedWriter) *gateProbeLog {
+	return &gateProbeLog{inner: inner, called: make(chan struct{}), proceed: make(chan struct{})}
+}
+
+func (l *gateProbeLog) Write(p []byte) (int, error) { return l.WriteUnless(p, nil) }
+
+func (l *gateProbeLog) WriteUnless(p []byte, canceled func() bool) (int, error) {
+	l.once.Do(func() { close(l.called) })
+	<-l.proceed
+	return l.inner.WriteUnless(p, canceled)
+}
+
+// recordingGatedLog is the destination under a gateProbeLog.
+type recordingGatedLog struct {
+	mu     sync.Mutex
+	chunks []string
+}
+
+func (l *recordingGatedLog) Write(p []byte) (int, error) { return l.WriteUnless(p, nil) }
+
+func (l *recordingGatedLog) WriteUnless(p []byte, canceled func() bool) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if canceled != nil && canceled() {
+		return len(p), nil
+	}
+	l.chunks = append(l.chunks, string(p))
+	return len(p), nil
+}
+
+func (l *recordingGatedLog) written() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]string(nil), l.chunks...)
+}
+
+// TestConsoleDrainDetachAtTheBoundaryBeforeTheLogWritesNothing detaches a drain
+// whose write was called but has not entered the destination, then lets the
+// write go on. The destination must receive nothing, because the gate is
+// evaluated inside the destination and sees the detach.
+func TestConsoleDrainDetachAtTheBoundaryBeforeTheLogWritesNothing(t *testing.T) {
+	skipIfPipeReadCannotBeInterrupted(t)
+	dest := &recordingGatedLog{}
+	probe := newGateProbeLog(dest)
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	drain := startConsoleDrain(r, probe)
+	t.Cleanup(func() {
+		probe.release()
+		cleanupConsolePipe(t, r, w, nil, drain.done)
+	})
+	if _, err := io.WriteString(w, "restore"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-probe.called:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the drain never called the log Write")
+	}
+	drain.abort()
+	if !drain.wasAbandoned() {
+		t.Fatal("the drain was not marked abandoned while its write is paused")
+	}
+	probe.release()
+	select {
+	case <-drain.done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the drain did not exit after the paused write continued")
+	}
+	if got := dest.written(); len(got) != 0 {
+		t.Fatalf("log writes = %q, want none after detach", got)
+	}
+}
+
+// TestConsoleDrainDelayedRestoreWriteCannotUseTheFallbackLog drives the real
+// capped log: a write of the restore drain waits behind a stalled write, the
+// drain is detached, the stall ends and a fallback drain writes. The log must
+// hold the stalled bytes and the fallback output only. The late restore bytes
+// must not reach the file or use up its cap.
+func TestConsoleDrainDelayedRestoreWriteCannotUseTheFallbackLog(t *testing.T) {
+	skipIfPipeReadCannotBeInterrupted(t)
+	const stallSize = 200_000 // above the buffer of a pipe, so the file write stalls
+	destRead, destWrite, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = destRead.Close() })
+	capped, err := vmruntime.NewCappedLog(destWrite, int64(stallSize+len("boot output")), slog.New(slog.NewTextHandler(io.Discard, nil)), "sbx", vmruntime.ConsoleLogKindConsole)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = capped.Close() })
+
+	stalledDone := make(chan struct{})
+	holdsLog := make(chan struct{})
+	go func() {
+		defer close(stalledDone)
+		// The gate runs once this write holds the log; the file write then stalls.
+		_, _ = capped.WriteUnless(make([]byte, stallSize), func() bool { close(holdsLog); return false })
+	}()
+	select {
+	case <-holdsLog:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stalled write never took the log")
+	}
+	// The restore drain's write is called while the stalled write holds the log.
+	spy := &enteredLog{inner: capped, entered: make(chan struct{})}
+	restoreRead, restoreWrite, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	restore := startConsoleDrain(restoreRead, spy)
+	t.Cleanup(func() { cleanupConsolePipe(t, restoreRead, restoreWrite, nil, restore.done) })
+	if _, err := io.WriteString(restoreWrite, "late restore"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-spy.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the restore drain never called the log")
+	}
+	restore.abort()
+	if !restore.wasAbandoned() {
+		t.Fatal("the restore drain was not abandoned while its write waits")
+	}
+
+	// Release the stall. The restore goroutine now gets its turn on the log.
+	var got bytes.Buffer
+	readDone := make(chan struct{})
+	go func() {
+		defer close(readDone)
+		_, _ = io.Copy(&got, destRead)
+	}()
+	for _, c := range []chan struct{}{stalledDone, restore.done} {
+		select {
+		case <-c:
+		case <-time.After(10 * time.Second):
+			t.Fatal("a write did not return after the stall ended")
+		}
+	}
+	// The fallback attempt writes to the same log.
+	bootRead, bootWrite, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	boot := startConsoleDrain(bootRead, capped)
+	t.Cleanup(func() { cleanupConsolePipe(t, bootRead, bootWrite, nil, boot.done) })
+	if _, err := io.WriteString(bootWrite, "boot output"); err != nil {
+		t.Fatal(err)
+	}
+	if err := bootWrite.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if boot.finish(5 * time.Second) {
+		t.Fatal("the fallback drain did not reach EOF")
+	}
+	if err := capped.Close(); err != nil {
+		t.Fatal(err)
+	}
+	<-readDone
+	want := append(make([]byte, stallSize), "boot output"...)
+	if !bytes.Equal(got.Bytes(), want) {
+		t.Fatalf("log = %d bytes ending %q, want %d bytes ending %q", got.Len(), got.Bytes()[max(0, got.Len()-16):], len(want), "boot output")
+	}
+}
+
+// enteredLog reports when its first write was called, then forwards to the
+// capped log through the gate.
+type enteredLog struct {
+	inner   gatedWriter
+	entered chan struct{}
+	once    sync.Once
+}
+
+func (l *enteredLog) Write(p []byte) (int, error) { return l.WriteUnless(p, nil) }
+
+func (l *enteredLog) WriteUnless(p []byte, canceled func() bool) (int, error) {
+	l.once.Do(func() { close(l.entered) })
+	return l.inner.WriteUnless(p, canceled)
+}
+
+// TestDiscardWhilePendingKeepsTheGateInTheLog checks that the wrapper of a
+// drain that started during a pending write passes the gate on.
+func TestDiscardWhilePendingKeepsTheGateInTheLog(t *testing.T) {
+	dest := &recordingGatedLog{}
+	pending := make(chan struct{})
+	w := &discardWhilePending{log: dest, pending: pending}
+	if n, err := w.WriteUnless([]byte("during"), func() bool { return false }); n != 6 || err != nil {
+		t.Fatalf("WriteUnless while pending = (%d, %v), want (6, nil)", n, err)
+	}
+	close(pending)
+	if n, err := w.WriteUnless([]byte("canceled"), func() bool { return true }); n != 8 || err != nil {
+		t.Fatalf("canceled WriteUnless = (%d, %v), want (8, nil)", n, err)
+	}
+	if n, err := w.WriteUnless([]byte("after"), func() bool { return false }); n != 5 || err != nil {
+		t.Fatalf("WriteUnless after pending = (%d, %v), want (5, nil)", n, err)
+	}
+	if got := dest.written(); len(got) != 1 || got[0] != "after" {
+		t.Fatalf("log writes = %q, want only %q", got, "after")
+	}
+}
+
 // TestConsoleDrainDrainsToEOFThroughAnUnblockedSlowLog is the control for the
 // blocked-writer tests: a log that stalls for a short time and then accepts
 // writes still drains to EOF, with no timeout and no abandonment.

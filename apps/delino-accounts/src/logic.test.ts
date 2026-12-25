@@ -480,6 +480,74 @@ describe("forms", () => {
   });
 });
 
+describe("whole-cent guidance for amounts with excess decimals", () => {
+  const wholeCents = source["validation.amountNotWholeCents"];
+
+  test("explains whole cents in every cent-only form on the first submission", () => {
+    for (const typed of ["25.0000001", "25.001", "25.000001"]) {
+      expect(checkTopUpAmount(typed)).toEqual({ ok: false, error: wholeCents });
+      expect(checkAlertThreshold(typed)).toEqual({
+        ok: false,
+        error: wholeCents,
+      });
+      expect(
+        checkAutoTopUp({
+          enabled: true,
+          threshold: typed,
+          amount: typed,
+          monthlyCap: typed,
+        }),
+      ).toEqual({
+        ok: false,
+        errors: {
+          threshold: wholeCents,
+          amount: wholeCents,
+          monthlyCap: wholeCents,
+        },
+      });
+    }
+  });
+
+  test("keeps accepting 25.00 and 25.000000", () => {
+    for (const typed of ["25.00", "25.000000"]) {
+      expect(checkTopUpAmount(typed)).toEqual({ ok: true, value: 25_000_000n });
+      expect(checkAlertThreshold(typed)).toEqual({
+        ok: true,
+        value: 25_000_000n,
+      });
+      expect(
+        checkAutoTopUp({
+          enabled: true,
+          threshold: typed,
+          amount: typed,
+          monthlyCap: typed,
+        }),
+      ).toEqual({
+        ok: true,
+        value: {
+          enabled: true,
+          thresholdUsdMicros: 25_000_000n,
+          amountUsdMicros: 25_000_000n,
+          monthlyCapUsdMicros: 25_000_000n,
+        },
+      });
+    }
+  });
+
+  test("keeps the required, invalid, minimum and maximum messages", () => {
+    expect(checkTopUpAmount("")).toEqual({
+      ok: false,
+      error: source["validation.amountRequired"],
+    });
+    expect(checkTopUpAmount("abc")).toEqual({
+      ok: false,
+      error: source["validation.amountInvalid"],
+    });
+    expect(checkTopUpAmount("24.99").ok).toBe(false);
+    expect(checkTopUpAmount("10000.01").ok).toBe(false);
+  });
+});
+
 describe("format", () => {
   // Guards the TZ pin in rstest.config.ts: fixtures use UTC-midnight
   // timestamps that `formatDate` renders in the process time zone.

@@ -1,0 +1,62 @@
+# Gateway Cloud Web console
+
+## Scope
+
+`apps/delino-gateway-cloud/` owns the web console of [Gateway Cloud](project-delino-gateway-cloud.md) at `https://gateway.delino.io`. Users manage hosted workspaces and their Hybrid installations there.
+
+## Runtime and Language
+
+The private workspace package `@apps/delino-gateway-cloud` is a React single-page application in strict TypeScript, built with Rsbuild. It embeds the workspace pages and the stylesheet of the [self-hosted console](apps-delino-gateway-contract.md#hosted-use). Its own code covers the configuration, sign-in and the Installations page. The console is in English only.
+
+The [deployment workflow](repository-workflow-contract.md#deployment-workflow) publishes the static output to the Cloudflare Pages project `gateway-console`. The project and its custom domain must exist before the first deployment. The build reads the repository variables `LOGTO_ENDPOINT` and `GATEWAY_CONSOLE_LOGTO_APP_ID`. A missing variable fails the whole deployment run before its first upload.
+
+## Users and Operators
+
+People with a Delino account who route model requests through Gateway Cloud or manage self-hosted installations with Hybrid.
+
+## Interfaces and Contracts
+
+The console calls the [Gateway Cloud API](servers-gateway-api-contract.md) at its absolute origin. `PUBLIC_API_ORIGIN` replaces the default `https://gateway.api.delino.io`. The API must allow the console origin in `CORS_ORIGINS`.
+
+Offer only the management actions in `src/actions.ts`. The API must permit each of them. Agent runs, Health, Configuration, invitations, member roles, service accounts and local sessions are unavailable. The top bar shows `Cloud` and links to [Delino Accounts](https://accounts.delino.io).
+
+On entry, [delino-auth](packages-delino-auth-foundation.md) starts Logto sign-in once if the SDK finds no session. `/callback` completes it and restores the page and tab that the user opened. A callback without a pending redirect opens the start page. The sign-in screen appears after a failed attempt, a failed callback, a sign-out, an ended session on any page or denied browser storage, and offers the matching retry. A temporary failure to refresh the token keeps the console open and reports a connection problem.
+
+**Installations** lists the installations of the signed-in user. Show `Serving` only while the last report says so and its lease is valid. Otherwise show `Not connected`, `Lease expired`, `Not serving`, `Serving · sync failed` or `Revoked`. Update the state when a lease expires while the page is open. A failed refresh keeps the known rows and shows the problem.
+
+- Registration and rotation show the token, the base64 signing key and the matching `HYBRID` settings once. Show them also when the user closes the form before the reply arrives.
+- Publishing starts from the current policy and sends the version that the editor loaded. A newer version fails the request and keeps the input. Check that the input is one JSON object of at most 2 MiB. The API and the installation validate the rest.
+- Rotation, revocation and publishing need an explicit confirmation.
+- Details show the last reported state, the published policy and the hourly usage. **Load older usage** continues from the oldest returned hour.
+
+## Storage
+
+The Logto SDK keeps its session in the browser. The tab's `sessionStorage` holds the page route during sign-in. It never holds a record ID. Keep access tokens, virtual keys and installation credentials in memory only. Remove the console from the page before the browser puts it in the history cache.
+
+## Security
+
+Register a Logto single-page application with the redirect URI `https://gateway.delino.io/callback`, the post-sign-out redirect URI `https://gateway.delino.io` and the CORS origin `https://gateway.delino.io`. The console requests the API resource `https://gateway.api.delino.io` with the scope `gateway:manage`. Send the access token only to the configured API origin. Never send cookies.
+
+All `PUBLIC_` settings are visible in the bundle. Reject an invalid origin at build time. Render server values as text and show fixed error messages instead of server details.
+
+## Logging
+
+The console sends no logs. Never write tokens, credentials or policies to the browser console.
+
+## Build and Test
+
+Run `pnpm exec turbo run build lint typecheck test --filter=@apps/delino-gateway-cloud`. The tests cover sign-in, the callback, session recovery, sign-out, configuration and the Installations page. One test compares the offered actions with the API source.
+
+`pnpm dev` or `pnpm --filter @apps/delino-gateway-cloud dev` serves `https://gateway.delino.localhost`, or `http://127.0.0.1:13900` with `PORTLESS=0`. The development build calls the local API at `http://127.0.0.1:18800` by default. Set the Logto values in the Infisical folder `/apps/delino-gateway-cloud` or in the shell. Without them, the console reports that sign-in is not configured. Add the development origin and its `/callback` to the Logto application.
+
+## Dependencies and Integrations
+
+The self-hosted console package, `@delino/gateway-protos`, Logto, Connect, React Query and Cloudflare Pages.
+
+## Change Triggers
+
+Update this contract when the origin, sign-in, permitted actions or Hybrid management change. Update the [API contract](servers-gateway-api-contract.md) in the same change when the interface changes.
+
+## References
+
+[Project](project-delino-gateway-cloud.md) · [Defaults](repository-defaults.md) · [Authentication](repository-auth-contract.md) · [Environment](repository-environment-contract.md) · [Workflow](repository-workflow-contract.md)
