@@ -2887,6 +2887,12 @@ test("check validates the content of the entitlements plist", async (t) => {
       name: "valid single-quoted attribute and scalar forms",
       content: `<?xml version="1.0" encoding="UTF-8"?>\n<plist version='1.0'><dict>${key}<true/><key>n</key><integer>+4</integer><key>r</key><real>-1.5e3</real><key>d</key><date>2026-12-07T10:20:30Z</date><key>b</key><data>\n  AAEC\n  Aw==\n</data><key>e</key><data/><key>s</key><string/></dict></plist>\n`,
     },
+    ...["0001-01-01", "0099-12-31", "0100-01-01"].map((day) => ({
+      name: `valid date ${day}`,
+      content: wrap(
+        `<dict>${key}<true/><key>d</key><date>${day}T00:00:00Z</date></dict>`,
+      ),
+    })),
     {
       name: "unquoted attribute",
       content: `<plist version=1.0><dict>${key}<true/></dict></plist>\n`,
@@ -2935,6 +2941,20 @@ test("check validates the content of the entitlements plist", async (t) => {
         `<dict>${key}<true/><key>d</key><date>2026-02-30T00:00:00Z</date></dict>`,
       ),
       message: `${prefix}is not a well-formed XML property list (invalid <date> value "2026-02-30T00:00:00Z")`,
+    },
+    {
+      name: "invalid date in year 0000",
+      content: wrap(
+        `<dict>${key}<true/><key>d</key><date>0000-01-01T00:00:00Z</date></dict>`,
+      ),
+      message: `${prefix}is not a well-formed XML property list (invalid <date> value "0000-01-01T00:00:00Z")`,
+    },
+    {
+      name: "invalid date in a non-leap year before 0100",
+      content: wrap(
+        `<dict>${key}<true/><key>d</key><date>0099-02-29T00:00:00Z</date></dict>`,
+      ),
+      message: `${prefix}is not a well-formed XML property list (invalid <date> value "0099-02-29T00:00:00Z")`,
     },
     {
       name: "invalid data",
