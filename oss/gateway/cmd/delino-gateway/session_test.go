@@ -29,7 +29,8 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic(err)
 	}
-	for _, name := range []string{"XDG_CONFIG_HOME", "AppData"} {
+	// os.UserConfigDir on macOS reads HOME.
+	for _, name := range []string{"XDG_CONFIG_HOME", "AppData", "HOME"} {
 		os.Setenv(name, dir)
 	}
 	for _, name := range []string{"DELINO_GATEWAY_TOKEN", "DELINO_GATEWAY_CLOUD_TOKEN", "DELINO_GATEWAY_URL", "DELINO_GATEWAY_WORKSPACE", "DELINO_GATEWAY_PASSWORD"} {
@@ -52,7 +53,6 @@ type savedServer struct {
 func newSavedServer(t *testing.T) *savedServer {
 	t.Helper()
 	dir := t.TempDir()
-	// os.UserConfigDir on macOS reads HOME.
 	for _, name := range []string{"XDG_CONFIG_HOME", "AppData", "HOME"} {
 		t.Setenv(name, dir)
 	}
