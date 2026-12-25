@@ -223,7 +223,11 @@ func (f setupFiles) snapshot() (func() error, error) {
 	return func() error {
 		var failed error
 		for i, name := range names {
-			var err error
+			// A file that did not change needs no write, which can fail again.
+			data, err := os.ReadFile(name)
+			if err == nil && previous[i] != nil && bytes.Equal(data, previous[i]) {
+				continue
+			}
 			if previous[i] != nil {
 				err = f.store(name, previous[i])
 			} else if err = os.Remove(name); errors.Is(err, fs.ErrNotExist) {
@@ -411,29 +415,32 @@ func (o options) runSetup(ctx context.Context, in io.Reader, spec clientSpec, fi
 		return result, err
 	}
 	next := setupState{Config: config, URL: base, Created: original == nil, Exact: true}
+	var records []setupRecord
 	if state != nil {
-		next.Created, next.KeyID, next.Objects = state.Created, state.KeyID, state.Objects
-		next.Exact = state.Exact && original != nil && digest(original) == state.Written
+		next.KeyID = state.KeyID
+	}
+	// The previous values of a deleted file do not belong into a new one.
+	if state != nil && original != nil {
+		next.Created, next.Objects, records = state.Created, state.Objects, state.Edits
+		next.Exact = state.Exact && digest(original) == state.Written
 	}
 	edit, err := newEditor(spec.format, original)
 	if err != nil {
 		return result, fmt.Errorf("could not read %s: %w", config, err)
 	}
 	wanted := spec.edits(setupTarget{base, args.model, files.key, args.context})
-	if state != nil {
-		for _, record := range state.Edits {
-			if !slices.ContainsFunc(wanted, func(w setupEdit) bool { return slices.Equal(w.path, record.Path) }) {
-				change := setupChange{Setting: strings.Join(record.Path, "."), Action: setupRestore}
-				if record.Previous == nil {
-					change.Action = setupRemove
-				}
-				before := edit.data
-				if _, err := edit.revert(record); err != nil {
-					return result, err
-				}
-				if !bytes.Equal(before, edit.data) {
-					result.Changes = append(result.Changes, change)
-				}
+	for _, record := range records {
+		if !slices.ContainsFunc(wanted, func(w setupEdit) bool { return slices.Equal(w.path, record.Path) }) {
+			change := setupChange{Setting: strings.Join(record.Path, "."), Action: setupRestore}
+			if record.Previous == nil {
+				change.Action = setupRemove
+			}
+			before := edit.data
+			if _, err := edit.revert(record); err != nil {
+				return result, err
+			}
+			if !bytes.Equal(before, edit.data) {
+				result.Changes = append(result.Changes, change)
 			}
 		}
 	}
@@ -447,12 +454,10 @@ func (o options) runSetup(ctx context.Context, in io.Reader, spec clientSpec, fi
 			record.Previous = &raw
 		}
 		ours := false
-		if state != nil {
-			if i := slices.IndexFunc(state.Edits, func(r setupRecord) bool { return slices.Equal(r.Path, w.path) }); i >= 0 {
-				old := state.Edits[i]
-				if ours = exists == (old.Value != nil) && (!exists || edit.equal(w.path, raw, old.Value)); ours {
-					record.Previous = old.Previous
-				}
+		if i := slices.IndexFunc(records, func(r setupRecord) bool { return slices.Equal(r.Path, w.path) }); i >= 0 {
+			old := records[i]
+			if ours = exists == (old.Value != nil) && (!exists || edit.equal(w.path, raw, old.Value)); ours {
+				record.Previous = old.Previous
 			}
 		}
 		if _, table := edit.format.(tomlConfig); table && len(w.path) > 1 && exists && !ours {
@@ -489,9 +494,17 @@ func (o options) runSetup(ctx context.Context, in io.Reader, spec clientSpec, fi
 
 	// Reuse a stored key only for the gateway that it belongs to.
 	stored := state != nil && state.URL == base
-	rollback, err := files.snapshot()
-	if err != nil {
-		return result, err
+	if _, err := os.Lstat(files.key); err == nil && !stored {
+		others, err := spec.format.decode(edit.data)
+		if err != nil {
+			return result, err
+		}
+		for _, w := range wanted {
+			assign(others, w.path, nil, true)
+		}
+		if files.keyUsed(others) {
+			return result, fmt.Errorf("another setting in %s reads %s, and its gateway can be a different one. Remove that setting or the key file first", config, files.key)
+		}
 	}
 	key, keyID, err := o.setupKey(ctx, in, files, args, stored, next.KeyID)
 	if err != nil {
@@ -506,8 +519,9 @@ func (o options) runSetup(ctx context.Context, in io.Reader, spec clientSpec, fi
 	}
 	// The configuration did not change, so it still needs the previous key,
 	// and only the previous record can undo it.
+	var rollback func() error
 	fail := func(message string) error {
-		if rollback() != nil {
+		if rollback != nil && rollback() != nil {
 			message += ". Could not restore the previous files in " + files.directory
 		}
 		if args.issueKey && key != "" {
@@ -515,7 +529,18 @@ func (o options) runSetup(ctx context.Context, in io.Reader, spec clientSpec, fi
 		}
 		return errors.New(message)
 	}
-	if original != nil {
+	// Another setup can have finished while the gateway issued the key. Its
+	// private files belong to the configuration that is now active.
+	if err := checkConfig(config, original); err != nil {
+		return result, fail(err.Error())
+	}
+	if latest, err := files.load(); err != nil || !reflect.DeepEqual(latest, state) {
+		return result, fail(files.state + " changed during setup. Run the command again")
+	}
+	if rollback, err = files.snapshot(); err != nil {
+		return result, fail(err.Error())
+	}
+	if !next.Created {
 		result.Backup = files.backup
 		if state == nil {
 			if err := files.store(files.backup, original); err != nil {
@@ -536,6 +561,9 @@ func (o options) runSetup(ctx context.Context, in io.Reader, spec clientSpec, fi
 	}
 	if err := replaceConfig(config, original, edit.data, mode); err != nil {
 		return result, fail(err.Error())
+	}
+	if key != "" && state != nil && state.KeyID != "" {
+		result.Notes = append(result.Notes, "The gateway at "+state.URL+" still accepts the previous key "+state.KeyID+", which is not in use now. Revoke it with rpc key.revoke.")
 	}
 	return result, nil
 }
@@ -559,8 +587,7 @@ func readConfig(path string) ([]byte, fs.FileMode, error) {
 	return append([]byte{}, data...), info.Mode().Perm(), nil
 }
 
-// replaceConfig refuses to discard a change that the client made meanwhile.
-func replaceConfig(path string, original, data []byte, mode fs.FileMode) error {
+func checkConfig(path string, original []byte) error {
 	current, _, err := readConfig(path)
 	if err != nil {
 		return err
@@ -568,7 +595,15 @@ func replaceConfig(path string, original, data []byte, mode fs.FileMode) error {
 	if (current == nil) != (original == nil) || !bytes.Equal(current, original) {
 		return errors.New(path + " changed during setup. Run the command again")
 	}
-	if current != nil && bytes.Equal(current, data) {
+	return nil
+}
+
+// replaceConfig refuses to discard a change that the client made meanwhile.
+func replaceConfig(path string, original, data []byte, mode fs.FileMode) error {
+	if err := checkConfig(path, original); err != nil {
+		return err
+	}
+	if original != nil && bytes.Equal(original, data) {
 		return nil
 	}
 	if os.MkdirAll(filepath.Dir(path), 0o700) != nil || replaceFile(path, data, mode) != nil {

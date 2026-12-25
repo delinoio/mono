@@ -501,17 +501,41 @@ func TestSetupFailureKeepsPreviousRecord(t *testing.T) {
 				}
 			}
 
-			// A rejected first setup leaves nothing to undo.
+			// A failed first setup leaves nothing to undo.
 			reject("coding")
-			if files := private(); len(files) != 1 {
-				t.Errorf("rejected setup left %d private files", len(files))
+			if _, err := os.Lstat(setupPrivate(t)); !os.IsNotExist(err) {
+				t.Error("rejected setup wrote private files")
 			}
 			setupWrite(t, path, tt.before)
+			failWrite := func(model string) {
+				t.Helper()
+				if os.Getuid() == 0 {
+					return // Permission bits do not stop root.
+				}
+				if err := os.Chmod(filepath.Dir(path), 0o500); err != nil {
+					t.Fatal(err)
+				}
+				_, err := command(t, "dgv_third", nil, "setup", client, "--model", model)
+				if e := os.Chmod(filepath.Dir(path), 0o700); e != nil {
+					t.Fatal(e)
+				}
+				if err == nil || err.Error() != "could not write "+path {
+					t.Fatalf("error %v", err)
+				}
+			}
+			failWrite("coding")
+			if entries, _ := os.ReadDir(setupPrivate(t)); len(entries) > 1 {
+				t.Errorf("failed setup left %d private files", len(entries))
+			}
 			setupRun(t, setupTestKey, client, "--model", "coding")
 			want := private()
 			reject("other")
 			if !reflect.DeepEqual(private(), want) {
 				t.Error("rejected setup changed the private files")
+			}
+			failWrite("other")
+			if !reflect.DeepEqual(private(), want) {
+				t.Error("failed setup changed the private files")
 			}
 			setupRun(t, "", client, "--model", "other")
 			result := setupRun(t, "", client, "--undo")
@@ -525,6 +549,85 @@ func TestSetupFailureKeepsPreviousRecord(t *testing.T) {
 			assign(settings, []string{"added"}, "later", false)
 			if got, err := format.decode([]byte(setupRead(t, path))); err != nil || !reflect.DeepEqual(got, settings) {
 				t.Errorf("unexpected settings after undo:\n%s", setupRead(t, path))
+			}
+		})
+	}
+}
+
+// Another setup can finish while the gateway issues the key.
+func TestSetupKeepsConcurrentSetup(t *testing.T) {
+	setupHome(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		setupRun(t, setupTestKey, "codex", "--model", "first")
+		_ = json.NewEncoder(w).Encode(map[string]string{"resultJson": `{"KeyID":"key-1","Token":"dgv_second"}`})
+	}))
+	defer server.Close()
+	t.Setenv("DELINO_GATEWAY_TOKEN", "management")
+	_, err := command(t, "", nil, "setup", "codex", "--model", "second", "--issue-key", "--workspace", "ws-1", "--url", server.URL)
+	if err == nil || !strings.Contains(err.Error(), "changed during setup") || !strings.Contains(err.Error(), "key-1") {
+		t.Fatalf("error %v", err)
+	}
+	if got := setupRead(t, filepath.Join(setupPrivate(t), "codex.key")); got != setupTestKey+"\n" {
+		t.Error("replaced the key of the other setup")
+	}
+	result := setupRun(t, "", "codex", "--undo")
+	if _, err := os.Lstat(result.Config); !os.IsNotExist(err) {
+		t.Error("undo did not remove the configuration of the other setup")
+	}
+}
+
+func TestSetupReplacesKey(t *testing.T) {
+	path := filepath.Join(setupHome(t), ".codex/config.toml")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]string{"resultJson": `{"KeyID":"key-1","Token":"dgv_issued"}`})
+	}))
+	defer server.Close()
+	t.Setenv("DELINO_GATEWAY_TOKEN", "management")
+	result := setupRun(t, "", "codex", "--model", "coding", "--issue-key", "--workspace", "ws-1", "--url", server.URL)
+	if result.Backup != "" {
+		t.Error("reported a backup of a new file")
+	}
+	// The command names an issued key that it stops using.
+	result = setupRun(t, setupTestKey, "codex", "--model", "coding", "--url", server.URL)
+	if notes := strings.Join(result.Notes, " "); result.Backup != "" || result.KeyID != "" || !strings.Contains(notes, "key-1") || !strings.Contains(notes, server.URL) {
+		t.Errorf("unexpected result %+v", result)
+	}
+	// Somebody keeps the provider under another name. It must not get the key
+	// of a different gateway.
+	setupWrite(t, path, strings.ReplaceAll(setupRead(t, path), "model_providers.delino-gateway", "model_providers.mine"))
+	other := []string{"codex", "--model", "coding", "--url", "https://other.example.org"}
+	reject := func() {
+		t.Helper()
+		before := setupRead(t, path)
+		_, err := command(t, "dgv_other", nil, append([]string{"setup"}, other...)...)
+		if err == nil || !strings.Contains(err.Error(), "another setting") || setupRead(t, path) != before || setupRead(t, result.KeyFile) != setupTestKey+"\n" {
+			t.Errorf("error %v", err)
+		}
+	}
+	reject()
+	setupRun(t, "", "codex", "--undo")
+	reject()
+	if err := os.Remove(result.KeyFile); err != nil {
+		t.Fatal(err)
+	}
+	setupRun(t, "dgv_other", other...)
+}
+
+// Previous values of a deleted file do not come back in a new file.
+func TestSetupAfterDeletedConfiguration(t *testing.T) {
+	for _, tt := range setupFixtures {
+		t.Run(string(tt.client), func(t *testing.T) {
+			path := filepath.Join(setupHome(t), tt.path)
+			client := string(tt.client)
+			setupWrite(t, path, tt.before)
+			setupRun(t, setupTestKey, client, "--model", "coding")
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			setupRun(t, "", client, "--model", "coding")
+			setupRun(t, "", client, "--undo")
+			if _, err := os.Lstat(path); !os.IsNotExist(err) {
+				t.Errorf("undo kept the new file:\n%s", setupRead(t, path))
 			}
 		})
 	}
