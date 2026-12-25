@@ -53,6 +53,6 @@ You can run more than one relay process with the same database. Each process cou
 
 ## Use the relay in a server
 
-Import `github.com/delinoio/mono/oss/delidev/relay`. `Open` connects to the database, `Handler` returns the HTTP handler and `Run` does the background work. Call `CloseStreams` when the HTTP server shuts down.
+Import `github.com/delinoio/mono/oss/delidev/relay`. `ConfigFromEnv` reads the settings and `Serve` runs the relay until its context is done. A server with an HTTP server of its own calls `Open`, serves `Handler`, calls `Run` for the background work and calls `CloseStreams` when it shuts down.
 
 The [relay contract](../../docs/servers-delidev-relay-contract.md) defines the behavior.

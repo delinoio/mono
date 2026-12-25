@@ -14,7 +14,6 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
@@ -22,9 +21,7 @@ import (
 )
 
 const (
-	defaultAddr = "127.0.0.1:8080"
-	// shutdownTimeout limits how long running requests can take after a signal.
-	shutdownTimeout    = 10 * time.Second
+	defaultAddr        = "127.0.0.1:8080"
 	healthcheckTimeout = 4 * time.Second
 )
 
@@ -64,74 +61,23 @@ type config struct {
 
 // load reads the configuration. Its errors name a variable and never its value.
 func load(get func(string) string) (config, error) {
-	c := config{addr: get("ADDR"), relay: relay.Config{DatabaseURL: get("DATABASE_URL")}}
+	c := config{addr: get("ADDR")}
 	if c.addr == "" {
 		c.addr = defaultAddr
 	}
 	if _, _, err := net.SplitHostPort(c.addr); err != nil {
 		return config{}, errors.New("ADDR must be host:port")
 	}
-	if c.relay.DatabaseURL == "" {
-		return config{}, errors.New("DATABASE_URL is required")
+	var err error
+	if c.relay, err = relay.ConfigFromEnv(get); err != nil {
+		return config{}, err
 	}
 	if text := get("LOG_LEVEL"); text != "" {
 		if err := c.level.UnmarshalText([]byte(text)); err != nil {
 			return config{}, errors.New("LOG_LEVEL must be debug, info, warn or error")
 		}
 	}
-	for text := range strings.SplitSeq(get("TRUSTED_PROXIES"), ",") {
-		if text = strings.TrimSpace(text); text == "" {
-			continue
-		}
-		prefix, err := netip.ParsePrefix(text)
-		if err != nil {
-			return config{}, errors.New("TRUSTED_PROXIES must be networks in CIDR form")
-		}
-		c.relay.TrustedProxies = append(c.relay.TrustedProxies, prefix)
-	}
-	return c, loadPush(&c.relay, get)
-}
-
-// secret reads a value from a variable or from the file that NAME_FILE names.
-func secret(get func(string) string, name string) ([]byte, error) {
-	value, path := get(name), get(name+"_FILE")
-	if value != "" && path != "" {
-		return nil, fmt.Errorf("set %s or %s_FILE, not both", name, name)
-	}
-	if path == "" {
-		return []byte(value), nil
-	}
-	data, err := os.ReadFile(path)
-	if err != nil || len(data) == 0 {
-		return nil, fmt.Errorf("%s_FILE names no readable file", name)
-	}
-	return data, nil
-}
-
-func loadPush(c *relay.Config, get func(string) string) error {
-	key, err := secret(get, "APNS_KEY")
-	if err != nil {
-		return err
-	}
-	apns := &relay.APNsConfig{
-		Key: key, KeyID: get("APNS_KEY_ID"), TeamID: get("APNS_TEAM_ID"), Topic: get("APNS_TOPIC"),
-		Environment: relay.APNsEnvironment(get("APNS_ENVIRONMENT")),
-	}
-	switch set := [...]bool{len(key) > 0, apns.KeyID != "", apns.TeamID != "", apns.Topic != ""}; set {
-	case [4]bool{true, true, true, true}:
-		c.APNs = apns
-	case [4]bool{}:
-	default:
-		return errors.New("set APNS_KEY, APNS_KEY_ID, APNS_TEAM_ID and APNS_TOPIC together")
-	}
-	account, err := secret(get, "FCM_SERVICE_ACCOUNT")
-	if err != nil {
-		return err
-	}
-	if len(account) > 0 {
-		c.FCM = &relay.FCMConfig{ServiceAccount: account}
-	}
-	return nil
+	return c, nil
 }
 
 func main() {
@@ -155,7 +101,8 @@ func run(ctx context.Context, args []string, get func(string) string, stdout, st
 		}
 		log := slog.New(slog.NewJSONHandler(stdout, &slog.HandlerOptions{Level: c.level}))
 		c.relay.Logger = log
-		if err := serve(ctx, c, log); err != nil {
+		log.Info("relay_starting", "version", version)
+		if err := relay.Serve(ctx, c.addr, c.relay, nil); err != nil {
 			log.Error("relay_failed", "reason", err.Error())
 			return 1
 		}
@@ -204,42 +151,5 @@ func healthcheck(ctx context.Context, addr string) error {
 	if res.StatusCode != http.StatusOK {
 		return fmt.Errorf("the relay is not healthy (status %d)", res.StatusCode)
 	}
-	return nil
-}
-
-func serve(ctx context.Context, c config, log *slog.Logger) error {
-	r, err := relay.Open(ctx, c.relay)
-	if err != nil {
-		return err
-	}
-	defer r.Close()
-	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", c.addr)
-	if err != nil {
-		return err
-	}
-	server := relay.NewServer(r.Handler())
-	server.RegisterOnShutdown(r.CloseStreams)
-	server.ErrorLog = slog.NewLogLogger(log.Handler(), slog.LevelWarn)
-
-	workerCtx, stopWorker := context.WithCancel(ctx)
-	defer stopWorker()
-	workerDone := make(chan struct{})
-	go func() { defer close(workerDone); r.Run(workerCtx) }()
-	defer func() { stopWorker(); <-workerDone }()
-
-	served := make(chan error, 1)
-	go func() { served <- server.Serve(listener) }()
-	log.Info("relay_started", "address", listener.Addr().String(), "version", version, "apns", c.relay.APNs != nil, "fcm", c.relay.FCM != nil)
-	select {
-	case err := <-served:
-		return err
-	case <-ctx.Done():
-	}
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-	defer cancel()
-	if err := server.Shutdown(shutdownCtx); err != nil {
-		_ = server.Close()
-	}
-	log.Info("relay_stopped")
 	return nil
 }
