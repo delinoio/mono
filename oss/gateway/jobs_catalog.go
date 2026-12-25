@@ -86,7 +86,7 @@ func (g *gateway) adoptModels(s *state, ws string) {
 		return
 	}
 	g.attachCatalog(s)
-	changed := s.Catalog.Reconcile(ws)
+	changed := s.Catalog.Reconcile(ws, time.Now().UTC())
 	for _, a := range sp.Config.Aliases {
 		for _, r := range a.Routes {
 			if !sp.Config.Providers[r.Provider].Mock {

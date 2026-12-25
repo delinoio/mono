@@ -220,7 +220,7 @@ func (s *State) Sync(workspace, provider string, updates []Update, now time.Time
 			inv.Models[id] = m
 		case ModelsDev:
 			// The provider's own index decides which models exist.
-			inv.withdraw(id)
+			inv.withdraw(id, now)
 		}
 	}
 	for _, u := range updates {

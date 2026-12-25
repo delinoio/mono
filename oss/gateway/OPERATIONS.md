@@ -334,7 +334,7 @@ The catalog combines three sources. For each field, a `manual` value wins over a
 - `provider`: The provider's own model index. The gateway reads it once a day and within seconds of a new credential, if the provider's `Operations` include `/v1/models`. Call `model.sync` to read it at once.
 - `models.dev`: The public catalog at [models.dev](https://models.dev) adds prices, cache rates, tiers, context limits, features and the deprecation status. The gateway uses it only for a provider whose `BaseURL` matches a preset with a `ModelsDevID`. The provider's name has no effect.
 
-`Fields` in `model.list` names the source and the refresh time of each value. `Hidden` shows the provider values that a manual value replaces.
+`Fields` in `model.list` names the source and the refresh time of each value. `Hidden` shows the latest values of a source that a higher source or a pending review holds back.
 
 To return to the value of the next source, name the field in `Clear`. For example, `{"Provider":"primary","ID":"model","Clear":["InputUSD"]}` removes the manual input rate and restores the latest provider value at once. A field without another source becomes unknown. Cache rates and tiers always come from the source of the input rate or from a higher one. A manual `InputUSD` therefore also replaces the provider's cache rates and the input side of its tiers. Any other manual rate also replaces the rate of the same kind in the tiers. Set these rates together. The price history keeps the last 100 changes of the rates in force.
 
@@ -355,7 +355,7 @@ Call `model.review` with an optional `Provider` to list the changes with the cur
 - `accept` applies the proposed rates.
 - `keep` keeps the current rates. The gateway asks again only when the proposed rates change. Set `All` in `model.review` to include kept prices.
 
-If the proposal changed after you read it, `model.resolve` fails with `conflict`. Read the list again. A manual rate also ends the review of its side of the price.
+If the proposal changed after you read it, `model.resolve` fails with `conflict`. Read the list again. A manual edit of any rate or tier applies at once. It also ends the review of the rates that it replaces. If you clear it while the change still waits, the rate from before the change returns.
 
 #### Zero prices
 

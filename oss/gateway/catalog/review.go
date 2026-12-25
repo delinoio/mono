@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"maps"
 	"math/big"
 	"slices"
 	"strings"
@@ -29,6 +30,8 @@ type Review struct {
 	Source   Source
 	At       time.Time
 	Kept     bool `json:",omitempty"`
+	// Held keeps the rates of each synchronized source that stay in force.
+	Held map[Source]Layer `json:",omitempty"`
 }
 
 type Decision string
@@ -90,75 +93,80 @@ func jump(before, after string) bool {
 	return next.Cmp(new(big.Rat).Mul(old, factor)) > 0 || old.Cmp(new(big.Rat).Mul(next, factor)) > 0
 }
 
+// synchronized lists the sources whose changes can need a review.
+var synchronized = []Source{Provider, ModelsDev}
+
+// held returns the rates in force of the synchronized sources. Without a
+// pending review these are their latest rates.
+func (m Model) held() map[Source]Layer {
+	if m.Review != nil {
+		return m.Review.Held
+	}
+	out := map[Source]Layer{}
+	for _, source := range synchronized {
+		out[source] = Layer{}.withRates(m.layer(source))
+	}
+	return out
+}
+
 // settle applies the layers, except for a price change that needs a review.
-// A side of the price that an operator sets or clears is a decision already.
 func (m Model) settle(layers map[Source]Layer, now time.Time) Model {
+	return m.settleFrom(m.held(), layers, now)
+}
+
+// settleFrom compares the price that the latest rates of the synchronized
+// sources give with the price that their held rates give. Both prices use the
+// same manual values. A change of a manual value is a decision, so it applies
+// at once and never causes a review by itself.
+func (m Model) settleFrom(held, layers map[Source]Layer, now time.Time) Model {
 	next := m.resolve(layers)
-	input := m.Fields["InputUSD"].Source != Manual && next.Fields["InputUSD"].Source != Manual
-	output := m.Fields["OutputUSD"].Source != Manual && next.Fields["OutputUSD"].Source != Manual
-	previous := m.Rates()
-	if !suspicious(previous, next.Rates(), input, output) {
+	inForce := maps.Clone(layers)
+	for _, source := range synchronized {
+		inForce[source] = layers[source].withRates(held[source])
+	}
+	current := m.resolve(inForce)
+	input, output := suspicious(current.Rates(), next.Rates())
+	if !input && !output {
 		next.Review = nil
-		next.record(previous, now)
+		next.record(m.Rates(), now)
 		return next
 	}
 	proposed := next.Rates()
-	source := next.Fields["InputUSD"].Source
-	if !input || source == "" {
-		source = next.Fields["OutputUSD"].Source
-	}
-	review := Review{Proposal: proposal(proposed), Proposed: proposed, Source: source, At: now}
+	review := Review{Proposal: proposal(proposed), Proposed: proposed, Source: next.changed(input), At: now, Held: map[Source]Layer{}}
 	if m.Review != nil && m.Review.Proposal == review.Proposal {
 		review.At, review.Kept = m.Review.At, m.Review.Kept
 	}
-	// Keep the complete layers. The fields in force no longer show them.
-	for _, source := range []Source{Provider, ModelsDev} {
-		if l, ok := layers[source]; ok && len(l.At) > 0 {
-			next.hide(source, l)
+	// Keep the latest facts of each source. The fields in force do not show the
+	// proposed rates.
+	current.Hidden = nil
+	for _, source := range synchronized {
+		if len(layers[source].At)+len(held[source].At) > 0 {
+			current.hide(source, layers[source])
+			review.Held[source] = held[source]
 		}
 	}
-	restore := func(name string) {
-		for _, f := range fields {
-			if f.name == name {
-				f.copy(&next.Update, m.Update)
-			}
-		}
-		if origin, ok := m.Fields[name]; ok {
-			next.Fields[name] = origin
-		} else {
-			delete(next.Fields, name)
-		}
-	}
-	if m.Fields["Tiers"].Source != Manual && next.Fields["Tiers"].Source != Manual {
-		restore("Tiers")
-		var higher Rates
-		if !input {
-			higher.InputUSD = next.InputUSD
-		}
-		if !output {
-			higher.OutputUSD = next.OutputUSD
-		}
-		next.Tiers = higher.cover(m.Tiers, next.Rates())
-		if len(next.Tiers) == 0 {
-			delete(next.Fields, "Tiers")
-		}
-	}
+	current.Review = &review
+	current.record(m.Rates(), now)
+	return current
+}
+
+// changed names the source of a proposal for the input or the output side.
+func (m Model) changed(input bool) Source {
+	names := []string{"OutputUSD", "Tiers"}
 	if input {
-		restore("InputUSD")
-		restore("CachedUSD")
-		restore("CacheWriteUSD")
+		names = []string{"InputUSD", "CachedUSD", "CacheWriteUSD", "Tiers"}
 	}
-	if output {
-		restore("OutputUSD")
+	for _, name := range names {
+		if source := m.Fields[name].Source; slices.Contains(synchronized, source) {
+			return source
+		}
 	}
-	next.Review = &review
-	next.record(previous, now)
-	return next
+	return ""
 }
 
 // suspicious compares the rates in force for a request below, between and above
-// every tier threshold of the two prices.
-func suspicious(before, after Rates, input, output bool) bool {
+// every tier threshold of the two prices. It reports each side of the price.
+func suspicious(before, after Rates) (input, output bool) {
 	sizes := []int64{0}
 	for _, tiers := range [][]metering.PriceTier{before.Tiers, after.Tiers} {
 		for _, t := range tiers {
@@ -167,12 +175,10 @@ func suspicious(before, after Rates, input, output bool) bool {
 	}
 	for _, size := range sizes {
 		old, next := before.price().At(size), after.price().At(size)
-		if input && (jump(old.InputUSD, next.InputUSD) || jump(old.CachedUSD, next.CachedUSD) || jump(old.CacheWriteUSD, next.CacheWriteUSD)) ||
-			output && jump(old.OutputUSD, next.OutputUSD) {
-			return true
-		}
+		input = input || jump(old.InputUSD, next.InputUSD) || jump(old.CachedUSD, next.CachedUSD) || jump(old.CacheWriteUSD, next.CacheWriteUSD)
+		output = output || jump(old.OutputUSD, next.OutputUSD)
 	}
-	return false
+	return input, output
 }
 
 func (s *State) reviews(workspace, provider string, all bool) []PriceReview {

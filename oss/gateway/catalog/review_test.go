@@ -122,11 +122,11 @@ func TestReconcileChangedVendor(t *testing.T) {
 	var s State
 	attach(&s, referenceOf(day, "vendor", Update{ID: "m", InputUSD: "1"}), Metered)
 	s.Adopt("w", "p", "m")
-	if s.Reconcile("w") {
+	if s.Reconcile("w", day) {
 		t.Fatal("reconciled an unchanged provider")
 	}
 	s.Attach(s.reference, func(string) map[string]Mapping { return map[string]Mapping{"p": {"another", Metered}} })
-	if !s.Reconcile("w") {
+	if !s.Reconcile("w", day) {
 		t.Fatal("kept another vendor's price")
 	}
 	if _, ok := s.Lookup("w", "p", "m"); ok {
@@ -179,15 +179,14 @@ func TestSuspicious(t *testing.T) {
 		}), false},
 		"tier far above": {with(func(r *Rates) { r.Tiers = []metering.PriceTier{{AboveInput: 100, InputUSD: "800"}} }), true},
 	} {
-		if suspicious(base, tc.next, true, true) != tc.want {
+		if input, output := suspicious(base, tc.next); (input || output) != tc.want {
 			t.Error(name)
 		}
 	}
-	if suspicious(Rates{}, base, true, true) || suspicious(Rates{InputUSD: "0", OutputUSD: "0"}, base, true, true) {
-		t.Error("a first price or the end of a zero price needs no review")
-	}
-	if suspicious(base, with(func(r *Rates) { r.InputUSD = "0" }), false, true) {
-		t.Error("reviewed the side that an operator decided")
+	for _, before := range []Rates{{}, {InputUSD: "0", OutputUSD: "0"}} {
+		if input, output := suspicious(before, base); input || output {
+			t.Error("a first price or the end of a zero price needs no review")
+		}
 	}
 }
 

@@ -165,7 +165,7 @@ func (s *State) known(workspace string) map[string]map[string]bool {
 
 // Reconcile removes the models.dev facts that belong to another vendor than the
 // provider's current base URL. It reports whether a model changed.
-func (s *State) Reconcile(workspace string) bool {
+func (s *State) Reconcile(workspace string, now time.Time) bool {
 	if s.mappings == nil {
 		return false
 	}
@@ -174,7 +174,7 @@ func (s *State) Reconcile(workspace string) bool {
 	for provider, inv := range s.Workspaces[workspace] {
 		for id, m := range inv.Models {
 			if m.ReferenceID != "" && m.ReferenceID != mappings[provider].ModelsDevID {
-				inv.withdraw(id)
+				inv.withdraw(id, now)
 				changed = true
 			}
 		}
@@ -183,8 +183,9 @@ func (s *State) Reconcile(workspace string) bool {
 }
 
 // withdraw removes the models.dev facts of a model. A model that only
-// models.dev listed disappears unless it has manual values.
-func (inv *Inventory) withdraw(id string) {
+// models.dev listed disappears unless it has manual values. A pending change of
+// the provider's own price stays in review.
+func (inv *Inventory) withdraw(id string, now time.Time) {
 	m := inv.Models[id]
 	manual, provided := m.layer(Manual), m.layer(Provider)
 	origin := m.Fields["ID"]
@@ -195,8 +196,9 @@ func (inv *Inventory) withdraw(id string) {
 		}
 		origin = Origin{Source: Manual}
 	}
-	next := m.resolve(map[Source]Layer{Manual: manual, Provider: provided})
+	held := map[Source]Layer{Provider: m.held()[Provider]}
+	next := m.settleFrom(held, map[Source]Layer{Manual: manual, Provider: provided}, now)
 	next.Fields["ID"] = origin
-	next.Review, next.ReferenceID, next.ReferenceAt = nil, "", time.Time{}
+	next.ReferenceID, next.ReferenceAt = "", time.Time{}
 	inv.Models[id] = next
 }

@@ -47,6 +47,30 @@ func (l *Layer) set(u Update, now time.Time) {
 	}
 }
 
+func (f field) rate() bool {
+	switch f.name {
+	case "InputUSD", "OutputUSD", "CachedUSD", "CacheWriteUSD", "Tiers":
+		return true
+	}
+	return false
+}
+
+// withRates returns the facts of l with the rates of another layer.
+func (l Layer) withRates(rates Layer) Layer {
+	out := Layer{l.Update, map[string]time.Time{}}
+	for _, f := range fields {
+		from := l
+		if f.rate() {
+			from = rates
+			f.copy(&out.Update, rates.Update)
+		}
+		if at, ok := from.At[f.name]; ok {
+			out.At[f.name] = at
+		}
+	}
+	return out
+}
+
 func (l *Layer) clear(name string) {
 	for _, f := range fields {
 		if f.name == name {
@@ -122,12 +146,9 @@ func (m Model) resolve(layers map[Source]Layer) Model {
 		}
 	}
 	// Keep the replaced facts so that model.set can clear the value above
-	// them without waiting for the next synchronization. The shared reference
-	// retains the facts of models.dev.
+	// them without waiting for the next synchronization.
 	for source := range hidden {
-		if source != ModelsDev {
-			next.hide(source, layers[source])
-		}
+		next.hide(source, layers[source])
 	}
 	return next
 }
