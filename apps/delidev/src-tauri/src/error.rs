@@ -33,7 +33,21 @@ pub enum ErrorCode {
     WrongService,
     /// This device has no credential for the connection.
     CredentialMissing,
-    /// The service rejected the credential (HTTP 401).
+    /// This build has no sign-in with the requested service, method or access.
+    SignInUnavailable,
+    /// The sign-in ended, or another command already waits for it.
+    SignInNotFound,
+    /// The user or the service refused the access.
+    SignInDenied,
+    /// The user did not finish the sign-in in time.
+    SignInExpired,
+    /// The app or a new sign-in ended this one.
+    SignInCanceled,
+    /// The service rejected the sign-in, or the app cannot receive its answer.
+    SignInFailed,
+    /// The operating system did not open a browser.
+    BrowserUnavailable,
+    /// The service rejected the credential (HTTP 401), or the sign-in ended.
     CredentialExpired,
     /// The credential does not give this access (HTTP 403).
     PermissionDenied,
@@ -101,6 +115,7 @@ pub enum Field {
     Comment,
     Record,
     Urls,
+    CompletedText,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, thiserror::Error)]

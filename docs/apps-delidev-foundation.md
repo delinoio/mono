@@ -121,6 +121,7 @@ Prerequisites:
 - macOS and Windows: CMake and Ninja, for the CEF C++ wrapper.
 - Go, for the [`byoa` sidecar](#byoa-sidecar) of `tauri dev`, `tauri build` and `tauri bundle` on desktop. See the [Go version](repository-workflow-contract.md#installation).
 - macOS 13.0 or newer to run the app. The pinned CEF runtime (`tauri-runtime-cef`, CEF 154) embeds a framework whose Mach-O minimum is macOS 13.0 on Apple Silicon and Intel, so `bundle.macOS.minimumSystemVersion` in `apps/delidev/src-tauri/tauri.conf.json` is `13.0`. Tauri otherwise defaults to `10.13`. The bundler writes the value as `LSMinimumSystemVersion` in the app's `Info.plist`, also for the app inside the disk image. When the CEF pin changes, check the `minos` of `Contents/Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework` with `xcrun vtool -show-build` and raise the declared minimum if the framework requires a newer version.
+- Optional: the [OAuth client IDs](apps-delidev-services-contract.md#oauth) in the environment of the build. A build without them has no OAuth sign-in.
 - About 1 GB of disk space for the CEF distribution, which the first build downloads.
 - Android: Android SDK, NDK and the Rust Android targets. iOS: macOS with Xcode and the Rust iOS targets.
 

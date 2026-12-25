@@ -11,6 +11,7 @@ use uuid::Uuid;
 
 use crate::{
     error::{CommandError, ErrorCode, Field},
+    oauth::Access,
     secret::Secret,
     service::{ServerRequirement, ServiceId, SignInMethod},
     vault::{
@@ -118,7 +119,7 @@ impl CredentialInput {
         let usable = !token.is_empty()
             && token.len() <= MAX_TOKEN_BYTES
             && token.bytes().all(|byte| byte.is_ascii_graphic());
-        if !usable || !service.is_available(SignInMethod::Token) {
+        if !usable || !service.accepts_token() {
             return Err(CommandError::invalid(Field::Credential));
         }
         Ok(Credential::Token {
@@ -147,6 +148,19 @@ pub struct ConnectionChanges {
     pub credential: Option<CredentialInput>,
 }
 
+/// The connection that a sign-in in the browser creates or repairs.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged, rename_all_fields = "camelCase")]
+pub enum SignInConnection {
+    Existing {
+        connection_id: Uuid,
+    },
+    New {
+        service_id: ServiceId,
+        display_name: String,
+    },
+}
+
 /// Whether this device can use a connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
@@ -168,6 +182,9 @@ pub struct Connection {
     pub server: Option<Server>,
     pub credential_state: CredentialState,
     pub sign_in_method: Option<SignInMethod>,
+    /// The access that the user selected for a sign-in in the browser. The app
+    /// does not know the access of a token.
+    pub access: Option<Access>,
     pub created_at_ms: u64,
     pub updated_at_ms: u64,
 }
@@ -186,7 +203,15 @@ impl Connection {
             },
             sign_in_method: credential.map(|credential| match credential {
                 Credential::Token { .. } => SignInMethod::Token,
+                Credential::OAuth(_) if body.service_id == ServiceId::Sentry => {
+                    SignInMethod::DeviceAuthorization
+                }
+                Credential::OAuth(_) => SignInMethod::Browser,
             }),
+            access: match credential {
+                Some(Credential::OAuth(grant)) => Some(grant.access),
+                _ => None,
+            },
             created_at_ms: body.created_at_ms,
             updated_at_ms: record.updated_at_ms,
         }
@@ -306,6 +331,56 @@ impl Connections {
         })
     }
 
+    /// Checks the connection of a sign-in before the user opens the browser.
+    pub fn sign_in_service(&self, target: &SignInConnection) -> Result<ServiceId, CommandError> {
+        match target {
+            SignInConnection::New {
+                service_id,
+                display_name,
+            } => {
+                valid_display_name(display_name)?;
+                Ok(*service_id)
+            }
+            SignInConnection::Existing { connection_id } => {
+                Ok(Connection::find(&self.vault.read()?, *connection_id)?.service_id)
+            }
+        }
+    }
+
+    /// Stores the result of a sign-in on this device.
+    pub fn save_sign_in(
+        &self,
+        target: SignInConnection,
+        credential: Credential,
+    ) -> Result<Connection, CommandError> {
+        self.vault.update(|contents| {
+            let now = now_ms();
+            let id = match target {
+                SignInConnection::Existing { connection_id } => {
+                    Connection::find(contents, connection_id)?;
+                    connection_id
+                }
+                SignInConnection::New {
+                    service_id,
+                    display_name,
+                } => {
+                    let id = Uuid::now_v7();
+                    let body = ConnectionBody {
+                        service_id,
+                        display_name: valid_display_name(&display_name)?,
+                        server: None,
+                        created_at_ms: now,
+                        extra: Map::new(),
+                    };
+                    contents.put(id, RecordScope::Synced, KnownBody::Connection(body), now);
+                    id
+                }
+            };
+            contents.set_credential(id, RecordScope::Device, credential, now);
+            Connection::find(contents, id)
+        })
+    }
+
     pub fn delete(&self, id: Uuid) -> Result<Connection, CommandError> {
         self.vault.update(|contents| {
             let deleted = Connection::find(contents, id)?;
@@ -376,6 +451,7 @@ mod tests {
                 },
                 "credentialState": "stored",
                 "signInMethod": "token",
+                "access": null,
                 "createdAtMs": created.created_at_ms,
                 "updatedAtMs": created.updated_at_ms,
             })

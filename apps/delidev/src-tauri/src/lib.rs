@@ -17,10 +17,12 @@ mod core;
 mod error;
 mod http;
 mod logging;
+mod oauth;
 mod operation;
 mod secret;
 mod service;
 mod services;
+mod sign_in;
 #[cfg(desktop)]
 mod updater;
 mod vault;
@@ -60,6 +62,12 @@ pub fn run() {
     );
 
     let app = runtime_builder()
+        .plugin(
+            // The app opens only sign-in pages, and only from Rust.
+            tauri_plugin_opener::Builder::new()
+                .open_js_links_on_click(false)
+                .build(),
+        )
         // A second `setup` replaces the first one, so this is the only one.
         .setup(|app| {
             let vault = Vault::new(app.path().app_data_dir()?, Arc::new(SystemKeyStore));
@@ -71,6 +79,7 @@ pub fn run() {
                 cache,
                 HttpClient::new(Limits::default()),
                 crate::core::Endpoints::default(),
+                oauth::OAuthConfig::from_build(),
             ));
             #[cfg(desktop)]
             updater::start(app.handle())?;
@@ -85,6 +94,10 @@ pub fn run() {
             commands::connection_create,
             commands::connection_update,
             commands::connection_delete,
+            commands::sign_in::sign_in_start,
+            commands::sign_in::sign_in_open,
+            commands::sign_in::sign_in_wait,
+            commands::sign_in::sign_in_cancel,
             commands::issue_organizations_list,
             commands::issues_list,
             commands::issue_read,

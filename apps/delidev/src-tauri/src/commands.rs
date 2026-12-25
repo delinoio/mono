@@ -6,6 +6,7 @@
 pub mod cloudflare;
 pub mod grafana;
 pub mod posthog;
+pub mod sign_in;
 pub mod supabase;
 
 use serde_json::json;
@@ -25,8 +26,8 @@ use crate::{
 type Result<T> = std::result::Result<T, CommandError>;
 
 #[tauri::command]
-pub fn services_list() -> Vec<ServiceInfo> {
-    service::catalog()
+pub fn services_list(core: State<'_, Core>) -> Vec<ServiceInfo> {
+    service::catalog(core.oauth())
 }
 
 #[tauri::command]
