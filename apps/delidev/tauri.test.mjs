@@ -1681,6 +1681,18 @@ function isAliveProcfs(pid) {
   }
 }
 
+// Report whether procfs still lists a process as an unreaped zombie. Only
+// Linux has procfs, so only Linux-only tests call this.
+function isUnreapedZombieProcfs(pid) {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    return stat[stat.lastIndexOf(")") + 2] === "Z";
+  } catch (error) {
+    if (error.code === "ENOENT" || error.code === "ESRCH") return false;
+    throw error;
+  }
+}
+
 // `ps -o stat= -p <pid>` prints the state and exits 0 for a listed process.
 // It prints nothing and exits 1 for an absent one.
 // spawnSync also blocks the test timeout, so the probe needs its own.
@@ -1821,6 +1833,26 @@ process.kill = (pid, signal) => {
   );
 }
 
+// Preload that, with DELIDEV_TEST_HIDE_PROC set, makes procfs list no process
+// entry, like hidepid=2 does for a member of another user. The presence-only
+// kill(-group, 0) probe still sees the group, so the wrapper must treat the
+// empty listing as unverified.
+function writeHiddenProcfsShim(root) {
+  writeFileSync(
+    join(root, "hidden-procfs.cjs"),
+    `const fs = require("node:fs");
+const readdirSync = fs.readdirSync;
+fs.readdirSync = (path, ...rest) => {
+  const entries = readdirSync(path, ...rest);
+  if (path === "/proc" && process.env.DELIDEV_TEST_HIDE_PROC) {
+    return entries.filter((entry) => !/^\\d+$/.test(String(entry)));
+  }
+  return entries;
+};
+`,
+  );
+}
+
 // A PATH that finds node but not ps.
 function pathWithoutPs(root) {
   const bin = join(root, "bin-without-ps");
@@ -1833,7 +1865,11 @@ async function startHookFixture(t, { preloads, env, stdio } = {}) {
   const { root, staging, start } = fixture(t, process.platform, { preloads });
   const hookExit = join(root, "hook-exit");
   writeHookFixture(root, join(root, "hook.mjs"), hookExit);
-  if (preloads) writeProbeFailureShim(root);
+  if (preloads) {
+    writeProbeFailureShim(root);
+    writeNoGroupKillShim(root);
+    writeHiddenProcfsShim(root);
+  }
   const wrapper = start(debianArgs("bundle"), env?.(root), stdio && { stdio });
   let stderr = "";
   wrapper.stderr?.on("data", (chunk) => {
@@ -1914,6 +1950,91 @@ test(
     }
     assert.deepEqual(readdirSync(fx.staging), []);
     fx.complete();
+  },
+);
+
+test(
+  "still escalates to SIGKILL on SIGTERM when procfs hides the live hook processes",
+  { ...linuxOnly, timeout: 10000 },
+  async (t) => {
+    const fx = await startHookFixture(t, {
+      preloads: ["hidden-procfs.cjs"],
+      env: () => ({ DELIDEV_TEST_HIDE_PROC: "1" }),
+    });
+    const { cliPid } = await nextLine(fx.lines, READINESS_TIMEOUT_MS, "cliPid");
+    fx.tracked.push(cliPid);
+    let ready;
+    while (!ready) {
+      const message = await nextLine(fx.lines, READINESS_TIMEOUT_MS, "hooks");
+      if (message.hookPid) fx.tracked.push(message.hookPid);
+      else ready = message;
+    }
+    const canceledAt = Date.now();
+    fx.wrapper.kill("SIGTERM");
+    assert.deepEqual(await fx.closed, [143, null]);
+    // The empty listing proves nothing. The wrapper keeps waiting for the
+    // stubborn hook, which only the SIGKILL after one second ends, and then
+    // verifies the exit through the presence probe.
+    assert.ok(Date.now() - canceledAt >= 900);
+    for (const pid of ready.children) {
+      await waitUntilDead(pid);
+      assert.equal(isAlive(pid), false);
+    }
+    // The fixture CLI exits on SIGTERM, so the killed hooks are orphaned. Where
+    // PID 1 does not reap orphans (some containers), they stay zombies and the
+    // presence probe kill(-group, 0) keeps reporting the group. The hidden
+    // procfs gives the wrapper no way to tell them from live processes, so it
+    // correctly retains the staging directory after the verification deadline.
+    // The test's own procfs view is not hidden, so it can tell the cases apart.
+    const unreaped = ready.children.filter(isUnreapedZombieProcfs);
+    const staging = readdirSync(fx.staging);
+    if (unreaped.length === 0) assert.deepEqual(staging, []);
+    else assert.equal(staging.length, 1);
+    fx.complete();
+  },
+);
+
+test(
+  "keeps notice staging when procfs hides a live hook process that SIGKILL cannot reach",
+  { ...linuxOnly, timeout: 15000 },
+  async (t) => {
+    const fx = await startHookFixture(t, {
+      preloads: ["hidden-procfs.cjs", "no-group-kill.cjs"],
+      env: () => ({
+        DELIDEV_TEST_HIDE_PROC: "1",
+        DELIDEV_TEST_NO_GROUP_KILL: "1",
+      }),
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    const { cliPid } = await nextLine(fx.lines, READINESS_TIMEOUT_MS, "cliPid");
+    fx.tracked.push(cliPid);
+    let ready;
+    while (!ready) {
+      const message = await nextLine(fx.lines, READINESS_TIMEOUT_MS, "hooks");
+      if (message.hookPid) fx.tracked.push(message.hookPid);
+      else ready = message;
+    }
+    const canceledAt = Date.now();
+    fx.wrapper.kill("SIGTERM");
+    // The surviving hook holds the output pipes open, so "close" never fires.
+    assert.deepEqual(await once(fx.wrapper, "exit"), [143, null]);
+    // One second of escalation plus five seconds of verification.
+    const elapsed = Date.now() - canceledAt;
+    assert.ok(elapsed >= 5900, `finished before the bounded phase: ${elapsed}`);
+    assert.ok(elapsed < 12000, `exceeded the bounded phase: ${elapsed}`);
+    // The stubborn hook still runs, so the staging directory must remain.
+    assert.ok(ready.children.some((pid) => isAlive(pid)));
+    const kept = readdirSync(fx.staging);
+    assert.equal(kept.length, 1);
+    assert.ok(
+      fx
+        .stderr()
+        .includes(
+          `Could not verify that the Tauri CLI process group ended after SIGKILL. Kept the staging directory ${join(fx.staging, kept[0])};`,
+        ),
+      fx.stderr(),
+    );
+    // The fixture teardown ends the surviving hook.
   },
 );
 
@@ -2195,6 +2316,7 @@ function groupDoubles({
   diesAfterMs,
   platform = "linux",
   procfs = "readable",
+  mounts = "plain",
   ps = "readable",
   presence = "readable",
 } = {}) {
@@ -2216,13 +2338,38 @@ function groupDoubles({
     platform: () => platform,
     listProcesses: () => {
       if (procfs === "unreadable") throw new Error("EACCES: /proc");
+      // hidepid=2 omits the live member from the listing.
+      if (procfs === "omitted") return ["1"];
       return ["1", String(group + 1)];
+    },
+    readMountInfo: () => {
+      if (mounts === "unreadable") throw new Error("ENOENT: mountinfo");
+      const options = {
+        plain: "rw",
+        "hidepid-number": "rw,hidepid=2",
+        "hidepid-name": "rw,gid=100,hidepid=invisible",
+        "hidepid-off": "rw,hidepid=off",
+      }[mounts];
+      return [
+        "26 1 0:23 / / rw,relatime shared:1 - ext4 /dev/sda1 rw,hidepid=2",
+        // A hidepid option on another mount must not count.
+        `31 26 0:28 / /proc rw,nosuid,nodev,noexec,relatime shared:12 - proc proc ${options}`,
+      ].join("\n");
     },
     readStat: (pid) => {
       if (procfs === "entry-error") {
         throw Object.assign(new Error("EIO"), { code: "EIO" });
       }
       if (pid === "1") return "1 (init) S 0 1 1 0";
+      // hidepid=1 lists the entry but denies reading it.
+      if (procfs === "denied" && live()) {
+        throw Object.assign(new Error("EACCES"), { code: "EACCES" });
+      }
+      // The visible record of a group that only has an unreaped zombie
+      // while another member stays hidden.
+      if (procfs === "zombie-only") {
+        return `${pid} (node) Z 1 ${group} ${group} 0`;
+      }
       return `${pid} (node) ${live() ? "S" : "Z"} 1 ${group} ${group} 0`;
     },
     psTable: (timeout) => {
@@ -2304,6 +2451,97 @@ for (const [name, doubles] of [
     assert.ok(state.killedAt < 1100, `escalated after ${state.killedAt} ms`);
   });
 }
+
+// Linux procfs can be incomplete: hidepid=2 omits entries of other users and
+// hidepid=1 denies reading them. A live member that the listing hides must not
+// verify the shutdown, and the escalation must still run on schedule.
+for (const [name, doubles] of [
+  ["procfs omits a live member", { procfs: "omitted" }],
+  ["a procfs entry of a live member is denied", { procfs: "denied" }],
+  [
+    "procfs shows only a zombie while /proc is mounted with hidepid=2",
+    { procfs: "zombie-only", mounts: "hidepid-number" },
+  ],
+  [
+    "procfs shows only a zombie while /proc is mounted with hidepid=invisible",
+    { procfs: "zombie-only", mounts: "hidepid-name" },
+  ],
+]) {
+  test(`process group stop does not verify the group when ${name}`, async () => {
+    const { group, state, operations } = groupDoubles({
+      ...doubles,
+      diesOn: ["SIGKILL"],
+    });
+    // The hidden member is still alive at one second, and only SIGKILL ends it.
+    assert.equal(await stopProcessGroup(group, "SIGTERM", operations), true);
+    assert.deepEqual(state.signals, ["SIGTERM", "SIGKILL"]);
+    assert.ok(state.killedAt >= 1000, `escalated after ${state.killedAt} ms`);
+    assert.ok(state.killedAt < 1100, `escalated after ${state.killedAt} ms`);
+  });
+
+  test(`process group stop reports an unverified group when ${name} and the member survives`, async () => {
+    const { group, state, operations } = groupDoubles({
+      ...doubles,
+      diesOn: [],
+    });
+    assert.equal(await stopProcessGroup(group, "SIGTERM", operations), false);
+    assert.deepEqual(state.signals, ["SIGTERM", "SIGKILL"]);
+    assert.equal(state.killedAt, 1000);
+    assert.ok(state.time >= 6000 && state.time < 6100, `${state.time} ms`);
+  });
+}
+
+test("process group stop trusts procfs when only an unreaped zombie remains", async () => {
+  // PID 1 of a container may never reap orphans, so kill(-group, 0) keeps
+  // succeeding. Without an incompleteness signal, procfs answers.
+  for (const mounts of ["plain", "hidepid-off", "unreadable"]) {
+    const { group, state, operations } = groupDoubles({
+      procfs: "zombie-only",
+      mounts,
+      diesOn: [],
+    });
+    assert.equal(await stopProcessGroup(group, "SIGTERM", operations), true);
+    assert.deepEqual(state.signals, ["SIGTERM"]);
+    assert.ok(state.time < 1000);
+  }
+});
+
+test("process group stop verifies a group that procfs hides once it is gone", async () => {
+  // The presence probe proves absence, so an incomplete listing does not
+  // delay a group that ended.
+  const { group, state, operations } = groupDoubles({
+    procfs: "denied",
+    mounts: "hidepid-number",
+    diesOn: ["SIGTERM"],
+    diesAfterMs: 100,
+  });
+  assert.equal(await stopProcessGroup(group, "SIGTERM", operations), true);
+  assert.deepEqual(state.signals, ["SIGTERM"]);
+  assert.ok(state.time < 1000);
+});
+
+test("process group stop does not fall back to ps for an incomplete procfs", async () => {
+  // ps reads the same hidden entries, so it must not decide here.
+  const { group, state, operations } = groupDoubles({
+    procfs: "omitted",
+    diesOn: [],
+  });
+  operations.psTable = () => {
+    throw new Error("ps must not be consulted");
+  };
+  assert.equal(await stopProcessGroup(group, "SIGTERM", operations), false);
+  assert.deepEqual(state.signals, ["SIGTERM", "SIGKILL"]);
+});
+
+test("process group stop stays unverified when procfs is incomplete and the presence probe is forbidden", async () => {
+  const { group, state, operations } = groupDoubles({
+    procfs: "omitted",
+    presence: "forbidden",
+    diesOn: ["SIGKILL"],
+  });
+  assert.equal(await stopProcessGroup(group, "SIGTERM", operations), false);
+  assert.deepEqual(state.signals, ["SIGTERM", "SIGKILL"]);
+});
 
 test("process group stop reports an unverified group after the bounded phase", async () => {
   // Every probe fails: ps is missing, procfs is unreadable and the presence
@@ -2477,10 +2715,11 @@ function coldCacheFixture(t, platform = "linux") {
   const windows = platform === "win32";
   const base = fixture(t, windows ? platform : process.platform, {
     workspacePrefix: "delidev tauri test-",
-    preloads: ["fetch-stub.cjs", "no-group-kill.cjs"],
+    preloads: ["fetch-stub.cjs", "no-group-kill.cjs", "hidden-procfs.cjs"],
   });
   const { root, workspace } = base;
   writeNoGroupKillShim(root);
+  writeHiddenProcfsShim(root);
   const source = readFileSync(
     new URL("./tauri-debian-cli.mjs", import.meta.url),
     "utf8",
@@ -2930,6 +3169,54 @@ for (const [signal, status] of [
     },
   );
 }
+
+test(
+  "keeps the build directory when procfs hides a live Cargo that SIGKILL cannot reach",
+  { ...linuxOnly, timeout: 20000 },
+  async (t) => {
+    const { start, env, cacheEntries } = coldCacheFixture(t);
+    const wrapper = start(
+      debianArgs("build"),
+      {
+        ...env("unkillable"),
+        DELIDEV_TEST_NO_GROUP_KILL: "1",
+        DELIDEV_TEST_HIDE_PROC: "1",
+      },
+      { stdio: ["ignore", "pipe", "pipe"] },
+    );
+    let stderr = "";
+    wrapper.stderr.on("data", (chunk) => {
+      stderr += chunk;
+    });
+    const exited = once(wrapper, "exit");
+    const lines = createInterface({ input: wrapper.stdout })[
+      Symbol.asyncIterator
+    ]();
+    let cargoPid;
+    t.after(async () => {
+      // The stubborn Cargo outlives the wrapper by design.
+      killFixtureGroups(cargoPid, wrapper.pid);
+      await exited;
+    });
+    ({ cargoPid } = await nextLine(lines, READINESS_TIMEOUT_MS, "cargoPid"));
+
+    const canceledAt = Date.now();
+    process.kill(wrapper.pid, "SIGTERM");
+    assert.deepEqual(await exited, [143, null]);
+    const elapsed = Date.now() - canceledAt;
+    assert.ok(elapsed >= 5900, `finished before the bounded phase: ${elapsed}`);
+    assert.ok(elapsed < 12000, `exceeded the bounded phase: ${elapsed}`);
+    assert.equal(isRunning(cargoPid), true);
+    const builds = cacheEntries().filter((entry) =>
+      /(^|\/)build-[^/]+$/.test(entry),
+    );
+    assert.equal(builds.length, 1, cacheEntries().join("\n"));
+    assert.match(
+      stderr,
+      /Could not verify that the Tauri CLI build processes ended after SIGKILL\. Kept the build directory .*build-/,
+    );
+  },
+);
 
 test("keeps the host diagnostic when the Rust probe prints no host", (t) => {
   const { invoke, env, cacheEntries, workspace } = coldCacheFixture(t);

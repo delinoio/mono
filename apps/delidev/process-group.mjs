@@ -19,6 +19,7 @@ const systemOperations = {
   platform: () => process.platform,
   execFile: (...args) => execFile(...args),
   listProcesses: () => readdirSync("/proc"),
+  readMountInfo: () => readFileSync("/proc/self/mountinfo", "utf8"),
   readStat: (pid) => readFileSync(`/proc/${pid}/stat`, "utf8"),
   psTable: (timeout) =>
     execFileSync("ps", ["-A", "-o", "pgid=,stat="], {
@@ -81,8 +82,40 @@ function probeFromPs(group, operations, deadline) {
   return false;
 }
 
-// Returns undefined when procfs cannot be enumerated or a process entry cannot
-// be read for an unexpected reason, so the caller falls back to another probe.
+// The kernel documents hidepid as a /proc mount option that denies other
+// users the per-process entries (1, noaccess), hides them (2, invisible) or
+// limits them to ptraceable processes (4, ptraced). Under any of them, a
+// listing can omit a live group member, so it cannot prove an absence.
+const RESTRICTED_HIDEPID =
+  /(?:^|,)hidepid=(?:[124]|noaccess|invisible|ptraced)(?:,|$)/;
+
+// Whether /proc is mounted with a restrictive hidepid option. Returns false
+// when the mount table cannot be read: the presence probe and EACCES entries
+// still flag an incomplete listing then.
+function procfsIsRestricted(operations) {
+  let table;
+  try {
+    table = operations.readMountInfo();
+  } catch {
+    return false;
+  }
+  for (const line of String(table).split("\n")) {
+    // "id parent major:minor root mountpoint options [optional] - type source
+    // super-options". The super options carry hidepid.
+    const [fields, tail] = line.split(" - ");
+    if (tail === undefined || fields.split(" ")[4] !== "/proc") continue;
+    const [type, , superOptions = ""] = tail.split(" ");
+    if (type === "proc" && RESTRICTED_HIDEPID.test(superOptions)) return true;
+  }
+  return false;
+}
+
+// Returns true when a visible member of the group runs, false when procfs
+// shows that the group ended, and undefined when procfs cannot be enumerated
+// or a process entry cannot be read for an unexpected reason, so the caller
+// falls back to another probe. It returns "unverified" when the listing shows
+// no running member but may be incomplete, so no other probe can be trusted
+// either: "ps" reads the same hidden entries.
 function probeFromProcfs(group, operations) {
   let pids;
   try {
@@ -92,22 +125,38 @@ function probeFromProcfs(group, operations) {
   }
   // kill(-group, 0) also sees zombies. The wrapper cannot reap orphaned
   // grandchildren, and zombies can no longer use the staging files.
+  let denied = false;
+  let sawZombie = false;
   for (const pid of pids) {
     if (!/^\d+$/.test(pid)) continue;
     let stat;
     try {
       stat = operations.readStat(pid);
     } catch (error) {
-      // A process may exit during the scan, or hidepid may hide other users.
-      if (["ENOENT", "ESRCH", "EACCES"].includes(error.code)) continue;
+      // A process may exit during the scan. EACCES (hidepid=1) means the
+      // entry exists but cannot be read, so it may be a live member.
+      if (error.code === "EACCES") {
+        denied = true;
+        continue;
+      }
+      if (["ENOENT", "ESRCH"].includes(error.code)) continue;
       return undefined;
     }
     const [state, , processGroup] = stat
       .slice(stat.lastIndexOf(")") + 2)
       .split(" ", 4);
-    if (Number(processGroup) === group && state !== "Z" && state !== "X") {
-      return true;
-    }
+    if (Number(processGroup) !== group) continue;
+    if (state !== "Z" && state !== "X") return true;
+    sawZombie = true;
+  }
+  // No visible member runs. The group is gone when kill(-group, 0) agrees.
+  if (probeGroupPresence(group, operations) === false) return false;
+  // Something may still exist. Hidden or unreadable entries (hidepid=2 omits
+  // them, hidepid=1 denies them) make the empty answer unreliable. Visible
+  // zombies alone are the usual reason kill(-group, 0) still succeeds, and a
+  // listing without any incompleteness signal is trusted.
+  if (denied || procfsIsRestricted(operations) || !sawZombie) {
+    return "unverified";
   }
   return false;
 }
@@ -118,6 +167,9 @@ function probeFromProcfs(group, operations) {
 function hasLiveProcessGroupMembers(group, operations, deadline) {
   if (operations.platform() === "linux") {
     const fromProcfs = probeFromProcfs(group, operations);
+    // An incomplete listing keeps the loop polling: only the presence probe
+    // can still prove that the group is gone, and the loop runs it again.
+    if (fromProcfs === "unverified") return undefined;
     if (fromProcfs !== undefined) return fromProcfs;
   }
   return (
