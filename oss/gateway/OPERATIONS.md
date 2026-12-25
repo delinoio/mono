@@ -282,7 +282,7 @@ Use `config.history` for recorded revisions. Pass `Version` to `config.rollback`
 
 ### Token prices
 
-A route and a catalog model use the same token rates. The rates of the route win. A route that sets `InputUSD` also keeps its own cache rates and tiers, because the catalog cache rates belong to the catalog input rate. A route that sets `OutputUSD` keeps that rate in every catalog tier.
+A route and a catalog model use the same token rates. The rates of the route win. A route that sets `InputUSD` also keeps its own cache rates and tiers, because the catalog cache rates belong to the catalog input rate. A route that sets `OutputUSD`, `CachedUSD` or `CacheWriteUSD` keeps that rate in every catalog tier.
 
 - **Cache reads and writes.** `CachedUSD` prices cache reads and `CacheWriteUSD` prices cache writes. Without a rate, these tokens use the input rate. The gateway reads cache writes from `cache_creation_input_tokens` (Anthropic) and from `cache_write_tokens` or `cache_creation_input_tokens` in the input token details (OpenAI, OpenRouter and compatible providers). `usage.get` and `usage.list` report them as `CacheWrite`. `CacheWriteUSD` is one rate for all cache lifetimes. If your clients request a longer lifetime at a higher price, such as the 1-hour cache of Anthropic, set the rate of that lifetime.
 - **Tiers.** `Tiers` lists objects with `AboveInput` and the `InputUSD`, `OutputUSD`, `CachedUSD` and `CacheWriteUSD` that apply above it. Use ascending positive thresholds, at most 16. When the input of a request, including cache reads and writes, exceeds `AboveInput`, the rates of the highest such tier apply to all tokens of that request. A tier with an input rate but no cache rate prices cache tokens at its input rate. A tier without `InputUSD` or `OutputUSD` keeps the ordinary rate for that side.
@@ -305,7 +305,7 @@ Tiers:
 
 `model.sync` reads rates, limits and features from the provider's model index. `model.set` with `Provider, ID` adds manual values for `InputUSD`, `OutputUSD`, `CachedUSD`, `CacheWriteUSD`, `Tiers`, `Context`, `Features`, `RetiresAt` and `Replacement`. A manual value stays in force when a later sync reports a different value. `Fields` in `model.list` names the source and the refresh time of each value. `Hidden` shows the provider values that a manual value replaces.
 
-To return to the provider's value, name the field in `Clear`. For example, `{"Provider":"primary","ID":"model","Clear":["InputUSD"]}` removes the manual input rate and restores the latest provider value at once. A field without a provider value becomes unknown. A manual `InputUSD` also replaces the provider's cache rates and the input side of its tiers. Set these rates together. The price history records every change of the rates in force.
+To return to the provider's value, name the field in `Clear`. For example, `{"Provider":"primary","ID":"model","Clear":["InputUSD"]}` removes the manual input rate and restores the latest provider value at once. A field without a provider value becomes unknown. A manual `InputUSD` also replaces the provider's cache rates and the input side of its tiers. Any other manual rate also replaces the provider's rate of the same kind in its tiers. Set these rates together. The price history records every change of the rates in force.
 
 ## Model retirement
 
