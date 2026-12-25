@@ -276,3 +276,64 @@ describe("Logto callback with unreadable session storage", () => {
     }
   }
 });
+
+describe("Logto callback with inaccessible session storage", () => {
+  async function renderIdleCallback() {
+    window.history.replaceState(null, "", CALLBACK_WITH_QUERY);
+    const replace = rstest.spyOn(window.history, "replaceState");
+    const push = rstest.spyOn(window.history, "pushState");
+    await act(async () => {
+      render(
+        <StrictMode>
+          <RouterProvider>
+            <CallbackRoute />
+          </RouterProvider>
+        </StrictMode>,
+      );
+    });
+    return { replace, push };
+  }
+
+  function expectErrorAndCallbackAddress({
+    replace,
+    push,
+  }: Awaited<ReturnType<typeof renderIdleCallback>>) {
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Something went wrong. Try again.",
+    );
+    expect(window.location.pathname + window.location.search).toBe(
+      CALLBACK_WITH_QUERY,
+    );
+    expect(replace).not.toHaveBeenCalled();
+    expect(push).not.toHaveBeenCalled();
+  }
+
+  test("shows the error and stays when the session storage getter throws", async () => {
+    rstest.spyOn(window, "sessionStorage", "get").mockImplementation(() => {
+      throw new DOMException("Storage denied", "SecurityError");
+    });
+    expectErrorAndCallbackAddress(await renderIdleCallback());
+  });
+
+  test.each([
+    { name: "the current key", failing: [SIGN_IN_SESSION_KEY] },
+    {
+      name: "the legacy key after a current-key miss",
+      failing: [LEGACY_SESSION_KEY],
+    },
+  ])(
+    "shows the error and stays when reading $name throws",
+    async ({ failing }) => {
+      // A readable, empty store whose read of one supported key throws.
+      rstest.spyOn(window, "sessionStorage", "get").mockReturnValue({
+        getItem: (key: string) => {
+          if (failing.includes(key)) {
+            throw new DOMException("Storage denied", "SecurityError");
+          }
+          return null;
+        },
+      } as unknown as Storage);
+      expectErrorAndCallbackAddress(await renderIdleCallback());
+    },
+  );
+});

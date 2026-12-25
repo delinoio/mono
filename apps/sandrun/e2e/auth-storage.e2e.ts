@@ -132,4 +132,28 @@ describe("Logto startup storage", () => {
     await expect(screen.getByText(STORAGE_UNAVAILABLE)).toHaveCount(0);
     expect(await browser.evaluate(() => location.pathname)).toBe("/callback");
   });
+
+  test("shows a sign-in error and keeps the callback when session storage is denied", async ({
+    app,
+    browser,
+    screen,
+  }) => {
+    // Local storage stays readable, so the startup guard mounts the provider.
+    await browser.addInitScript((appOrigin) => {
+      if (location.origin !== appOrigin) return;
+      Object.defineProperty(window, "sessionStorage", {
+        get() {
+          throw new DOMException("Session storage denied", "SecurityError");
+        },
+      });
+    }, app.baseUrl);
+
+    await app.open("/auth-storage.html?callback");
+    await expect(
+      screen.getByText("Something went wrong. Try again."),
+    ).toBeVisible();
+    await expect(screen.getByText(STORAGE_UNAVAILABLE)).toHaveCount(0);
+    expect(await browser.evaluate(() => location.pathname)).toBe("/callback");
+    await app.screenshot("callback-session-storage-denied");
+  });
 });
