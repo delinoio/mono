@@ -35,11 +35,17 @@ export function useTelemetry() {
 export function useTelemetryUpdate() {
   const client = useQueryClient();
   return useCallback(
-    async ({ analytics, errorReports }: TelemetryChoices) => {
-      const status = await call<TelemetryStatus>("telemetry_update", {
-        choices: { analytics, errorReports },
-      });
-      client.setQueryData(telemetryKey, status);
+    async (changes: Partial<TelemetryChoices>) => {
+      try {
+        const status = await call<TelemetryStatus>("telemetry_update", {
+          changes,
+        });
+        client.setQueryData(telemetryKey, status);
+      } catch (error) {
+        // The Rust shell stops sending also when it cannot store the choice.
+        void client.invalidateQueries({ queryKey: telemetryKey });
+        throw error;
+      }
     },
     [client],
   );
@@ -51,7 +57,9 @@ export function useTelemetryUpdate() {
  */
 export function useTelemetrySkip() {
   const client = useQueryClient();
-  return useCallback(() => {
+  return useCallback(async () => {
+    // A failed update reads the choices again, which would ask again now.
+    await client.cancelQueries({ queryKey: telemetryKey });
     client.setQueryData<TelemetryStatus>(telemetryKey, {
       answered: true,
       analytics: false,

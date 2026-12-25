@@ -217,15 +217,7 @@ impl Vault {
     }
 
     fn lock_file(&self, name: &str) -> Result<File, VaultError> {
-        create_private_directory(&self.directory)?;
-        let file = private_file_options()
-            .truncate(false)
-            .open(self.path(name))?;
-        match file.lock() {
-            // A platform without file locks runs one app process.
-            Err(error) if error.kind() != io::ErrorKind::Unsupported => Err(error.into()),
-            _ => Ok(file),
-        }
+        Ok(lock_private_file(&self.directory, name)?)
     }
 
     /// Returns `None` when no vault file exists.
@@ -286,6 +278,20 @@ fn private_file_options() -> OpenOptions {
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     options
+}
+
+/// Waits until no other app process has the lock, and keeps it until the caller
+/// drops the file.
+pub fn lock_private_file(directory: &Path, name: &str) -> io::Result<File> {
+    create_private_directory(directory)?;
+    let file = private_file_options()
+        .truncate(false)
+        .open(directory.join(name))?;
+    match file.lock() {
+        // A platform without file locks runs one app process.
+        Err(error) if error.kind() != io::ErrorKind::Unsupported => Err(error),
+        _ => Ok(file),
+    }
 }
 
 /// Creates or replaces a file that only the current user can read.

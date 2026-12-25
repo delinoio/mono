@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { describe, expect, test } from "@rstest/core";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import source from "../i18n/messages/en.json";
 import { I18nProvider } from "./i18n.ts";
 import { CommandError, setBackend } from "./ipc.ts";
@@ -19,9 +25,9 @@ describe("the first start", () => {
         analytics: false,
         errorReports: false,
       }))
-      .on("telemetry_update", ({ choices }) => ({
+      .on("telemetry_update", ({ changes }) => ({
         answered: true,
-        ...(choices as object),
+        ...(changes as object),
       }));
     renderApp(backend);
     const boxes = await screen.findAllByRole("checkbox");
@@ -36,7 +42,7 @@ describe("the first start", () => {
     fireEvent.click(screen.getByRole("button", { name: "Continue" }));
     expect(await screen.findByText("Connect your first service")).toBeTruthy();
     expect(backend.argsOf("telemetry_update")).toEqual([
-      { choices: { analytics: false, errorReports: true } },
+      { changes: { analytics: false, errorReports: true } },
     ]);
     expect(backend.argsOf("telemetry_record")).toEqual([
       { event: { name: "app-started" } },
@@ -59,6 +65,11 @@ describe("the first start", () => {
     expect(
       await screen.findByText(/cannot read or write its files/),
     ).toBeTruthy();
+    // Nothing asks again before the next start.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(screen.queryByRole("button", { name: "Continue" })).toBeNull();
   });
 
   test("does not block the app when the choices cannot be read", async () => {
@@ -78,9 +89,9 @@ test("the settings change one choice at a time", async () => {
       analytics: true,
       errorReports: true,
     }))
-    .on("telemetry_update", ({ choices }) => ({
+    .on("telemetry_update", ({ changes }) => ({
       answered: true,
-      ...(choices as object),
+      ...(changes as object),
     }));
   renderApp(backend, "#/settings");
   fireEvent.click(
@@ -88,9 +99,32 @@ test("the settings change one choice at a time", async () => {
   );
   await waitFor(() =>
     expect(backend.argsOf("telemetry_update")).toEqual([
-      { choices: { analytics: false, errorReports: true } },
+      { changes: { analytics: false } },
     ]),
   );
+});
+
+test("a choice that is not stored shows what the app really does", async () => {
+  let analytics = true;
+  const backend = new FakeBackend()
+    .on("telemetry_read", () => ({
+      answered: true,
+      analytics,
+      errorReports: true,
+    }))
+    .on("telemetry_update", () => {
+      analytics = false;
+      throw { code: "storage-failed" };
+    });
+  renderApp(backend, "#/settings");
+  const toggle = await screen.findByRole("switch", {
+    name: "Product analytics",
+  });
+  fireEvent.click(toggle);
+  await waitFor(() =>
+    expect(toggle.getAttribute("aria-checked")).toBe("false"),
+  );
+  expect(screen.getByText(/cannot read or write its files/)).toBeTruthy();
 });
 
 test("an event names the service and nothing of the connection", async () => {

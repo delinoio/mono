@@ -31,10 +31,11 @@ use crate::{
     http::{Body, Endpoint, HttpClient, Request},
     operation::{Operation, log_result},
     service::ServiceId,
-    vault::{create_private_directory, write_private_file},
+    vault::{create_private_directory, lock_private_file, write_private_file},
 };
 
 const CHOICES_FILE: &str = "telemetry.json";
+const LOCK_FILE: &str = "telemetry.lock";
 /// A defect can repeat for each render, so a process sends only a few reports.
 const MAX_REPORTS: usize = 10;
 const MAX_FRAMES: usize = 50;
@@ -46,6 +47,15 @@ const MAX_NAME_LENGTH: usize = 200;
 pub struct Choices {
     pub analytics: bool,
     pub error_reports: bool,
+}
+
+/// A change of the choices. An absent field stays unchanged, so that a frontend
+/// with an old state cannot turn something on again.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ChoiceChanges {
+    pub analytics: Option<bool>,
+    pub error_reports: Option<bool>,
 }
 
 /// The result of the commands.
@@ -213,10 +223,17 @@ struct Inner {
     /// the choices and sends nothing.
     http: Option<HttpClient>,
     destinations: Destinations,
-    /// The stored choices, or `None` before the first answer.
-    stored: Mutex<Option<Stored>>,
+    /// What the user turned off although the file could not be written. It
+    /// applies to this process until the next successful write.
+    withdrawn: Mutex<Withdrawn>,
     /// The reports of this process. Each defect is sent one time.
     reported: Mutex<HashSet<Report>>,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct Withdrawn {
+    analytics: bool,
+    error_reports: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -236,51 +253,74 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Telemetry {
     pub fn new(directory: PathBuf, http: Option<HttpClient>, destinations: Destinations) -> Self {
-        // An unreadable file is no answer, so the app sends nothing and asks
-        // again.
-        let stored = fs::read(directory.join(CHOICES_FILE))
-            .ok()
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok());
         Self(Arc::new(Inner {
             directory,
             http,
             destinations,
-            stored: Mutex::new(stored),
+            withdrawn: Mutex::default(),
             reported: Mutex::default(),
         }))
     }
 
+    /// Reads the file each time, because another app process can change it. An
+    /// unreadable file is no answer, so the app sends nothing and asks again.
+    fn current(&self, withdrawn: Withdrawn) -> Option<Stored> {
+        let bytes = fs::read(self.0.directory.join(CHOICES_FILE)).ok()?;
+        let mut stored: Stored = serde_json::from_slice(&bytes).ok()?;
+        stored.choices.analytics &= !withdrawn.analytics;
+        stored.choices.error_reports &= !withdrawn.error_reports;
+        // The ID ends with the permission, so a new permission gets a new one.
+        if !stored.choices.analytics {
+            stored.installation_id = None;
+        }
+        Some(stored)
+    }
+
+    fn effective(&self) -> Option<Stored> {
+        let withdrawn = *lock(&self.0.withdrawn);
+        self.current(withdrawn)
+    }
+
     pub fn status(&self) -> TelemetryStatus {
-        let stored = lock(&self.0.stored);
+        let stored = self.effective();
         TelemetryStatus {
             answered: stored.is_some(),
-            choices: stored
-                .as_ref()
-                .map_or_else(Choices::default, |stored| stored.choices),
+            choices: stored.map_or_else(Choices::default, |stored| stored.choices),
         }
     }
 
-    /// Stores the choices. They apply to every event after this call.
-    pub fn update(&self, choices: Choices) -> Result<TelemetryStatus, CommandError> {
-        let mut stored = lock(&self.0.stored);
-        let old_id = stored.as_ref().and_then(|stored| stored.installation_id);
-        let next = Stored {
-            choices,
-            installation_id: choices.analytics.then(|| old_id.unwrap_or_else(random_id)),
-        };
-        if let Err(error) = self.store(&next) {
+    /// Stores the choices for every app process. This waits for another process
+    /// that changes them, so call it on a thread that may block.
+    pub fn update(&self, changes: ChoiceChanges) -> Result<TelemetryStatus, CommandError> {
+        let mut withdrawn = lock(&self.0.withdrawn);
+        if let Err(error) = self.change(changes, *withdrawn) {
             tracing::warn!(kind = ?error.kind(), "telemetry_choices_not_stored");
             // Do not send something that the user turned off only because the
-            // disk is full. The app asks again after the next start.
-            if let Some(stored) = stored.as_mut() {
-                stored.choices.analytics &= choices.analytics;
-                stored.choices.error_reports &= choices.error_reports;
-            }
+            // disk is full.
+            withdrawn.analytics |= changes.analytics == Some(false);
+            withdrawn.error_reports |= changes.error_reports == Some(false);
             return Err(ErrorCode::StorageFailed.into());
         }
-        *stored = Some(next);
-        drop(stored);
+        *withdrawn = Withdrawn::default();
+        drop(withdrawn);
         Ok(self.status())
+    }
+
+    fn change(&self, changes: ChoiceChanges, withdrawn: Withdrawn) -> io::Result<()> {
+        let _lock = lock_private_file(&self.0.directory, LOCK_FILE)?;
+        let old = self.current(withdrawn);
+        let choices = old
+            .as_ref()
+            .map_or_else(Choices::default, |old| old.choices);
+        let choices = Choices {
+            analytics: changes.analytics.unwrap_or(choices.analytics),
+            error_reports: changes.error_reports.unwrap_or(choices.error_reports),
+        };
+        let old_id = old.and_then(|old| old.installation_id);
+        self.store(&Stored {
+            choices,
+            installation_id: choices.analytics.then(|| old_id.unwrap_or_else(random_id)),
+        })
     }
 
     fn store(&self, value: &Stored) -> io::Result<()> {
@@ -301,13 +341,7 @@ impl Telemetry {
 
     /// Sends an event when the user allows analytics. A failure loses it.
     pub async fn record(&self, event: UsageEvent) {
-        let id = lock(&self.0.stored).as_ref().and_then(|stored| {
-            stored
-                .choices
-                .analytics
-                .then_some(stored.installation_id)
-                .flatten()
-        });
+        let id = self.effective().and_then(|stored| stored.installation_id);
         let (Some(id), Some((endpoint, token))) = (id, &self.0.destinations.posthog) else {
             return;
         };
@@ -541,9 +575,13 @@ mod tests {
         }
     }
 
-    const BOTH: Choices = Choices {
-        analytics: true,
-        error_reports: true,
+    const BOTH: ChoiceChanges = ChoiceChanges {
+        analytics: Some(true),
+        error_reports: Some(true),
+    };
+    const NONE: ChoiceChanges = ChoiceChanges {
+        analytics: Some(false),
+        error_reports: Some(false),
     };
 
     #[test]
@@ -561,7 +599,7 @@ mod tests {
         run(telemetry.record(UsageEvent::AppStarted));
         run(telemetry.report(frontend_error("TypeError"))).unwrap();
 
-        let status = telemetry.update(Choices::default()).unwrap();
+        let status = telemetry.update(NONE).unwrap();
         assert!(status.answered);
         run(telemetry.record(UsageEvent::AppStarted));
         run(telemetry.report(frontend_error("TypeError"))).unwrap();
@@ -578,7 +616,10 @@ mod tests {
             error_reports: true,
         };
         telemetry(&directory, Some(&fixture))
-            .update(choices)
+            .update(ChoiceChanges {
+                analytics: None,
+                error_reports: Some(true),
+            })
             .unwrap();
 
         let telemetry = telemetry(&directory, Some(&fixture));
@@ -596,8 +637,8 @@ mod tests {
         let directory = temporary();
         let telemetry = telemetry(&directory, None);
         let id = |telemetry: &Telemetry| {
-            lock(&telemetry.0.stored)
-                .as_ref()
+            telemetry
+                .effective()
                 .and_then(|stored| stored.installation_id)
         };
         telemetry.update(BOTH).unwrap();
@@ -605,7 +646,7 @@ mod tests {
         assert!(first.is_some());
         telemetry.update(BOTH).unwrap();
         assert_eq!(id(&telemetry), first);
-        telemetry.update(Choices::default()).unwrap();
+        telemetry.update(NONE).unwrap();
         assert_eq!(id(&telemetry), None);
         telemetry.update(BOTH).unwrap();
         assert_ne!(id(&telemetry), first);
@@ -617,15 +658,50 @@ mod tests {
         let directory = temporary();
         let telemetry = telemetry(&directory, None);
         telemetry.update(BOTH).unwrap();
-        fs::remove_dir_all(&directory).unwrap();
-        // A file in place of the directory.
-        fs::write(&directory, "").unwrap();
+        let first = telemetry.effective().unwrap().installation_id;
+
+        // A directory in place of the lock file makes every write fail.
+        let lock_file = directory.join(LOCK_FILE);
+        fs::remove_file(&lock_file).unwrap();
+        fs::create_dir(&lock_file).unwrap();
+        let no_analytics = ChoiceChanges {
+            analytics: Some(false),
+            error_reports: None,
+        };
         assert_eq!(
-            telemetry.update(Choices::default()),
+            telemetry.update(no_analytics),
             Err(ErrorCode::StorageFailed.into())
         );
-        assert_eq!(telemetry.status().choices, Choices::default());
-        fs::remove_file(directory).unwrap();
+        let choices = telemetry.status().choices;
+        assert!(!choices.analytics && choices.error_reports);
+
+        // Another change does not turn it on again, and a new permission starts
+        // with a new ID.
+        fs::remove_dir(&lock_file).unwrap();
+        let no_reports = ChoiceChanges {
+            analytics: None,
+            error_reports: Some(false),
+        };
+        let choices = telemetry.update(no_reports).unwrap().choices;
+        assert_eq!(choices, Choices::default());
+        telemetry.update(BOTH).unwrap();
+        assert_ne!(telemetry.effective().unwrap().installation_id, first);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_choice_applies_to_every_app_process() {
+        let directory = temporary();
+        let fixture = Fixture::new(vec![ok(json!({}))]);
+        let first = telemetry(&directory, Some(&fixture));
+        let second = telemetry(&directory, Some(&fixture));
+        first.update(BOTH).unwrap();
+        assert_eq!(second.status(), first.status());
+        second.update(NONE).unwrap();
+        run(first.record(UsageEvent::AppStarted));
+        run(first.report(frontend_error("TypeError"))).unwrap();
+        assert!(fixture.received().is_empty());
+        fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

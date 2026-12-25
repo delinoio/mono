@@ -80,14 +80,14 @@ Product analytics and error reports use the [repository defaults](repository-def
 - Analytics events and error reports never contain credentials, tokens, endpoint URLs, server URLs or data that the app reads from a third-party service. They can contain a service ID.
 - The build receives the destinations in the environment variables `DELIDEV_POSTHOG_PROJECT_TOKEN`, `DELIDEV_POSTHOG_HOST` (optional, the default is `https://us.i.posthog.com`) and `DELIDEV_SENTRY_DSN`. These values are public. A build without one sends nothing to that destination, but still asks the user. The repository records no value.
 
-| Command            | Arguments                                | Result            | Purpose                                               |
-| ------------------ | ---------------------------------------- | ----------------- | ----------------------------------------------------- |
-| `telemetry_read`   | none                                     | `TelemetryStatus` | Read the choices                                      |
-| `telemetry_update` | `choices`: `{ analytics, errorReports }` | `TelemetryStatus` | Store the choices                                     |
-| `telemetry_record` | `event`: `{ name, serviceId? }`          | none              | Send an analytics event when the user allows it       |
-| `telemetry_report` | `error`: `{ name, frames }`              | none              | Send a defect of the frontend when the user allows it |
+| Command            | Arguments                                  | Result            | Purpose                                               |
+| ------------------ | ------------------------------------------ | ----------------- | ----------------------------------------------------- |
+| `telemetry_read`   | none                                       | `TelemetryStatus` | Read the choices                                      |
+| `telemetry_update` | `changes`: `{ analytics?, errorReports? }` | `TelemetryStatus` | Change the choices                                    |
+| `telemetry_record` | `event`: `{ name, serviceId? }`            | none              | Send an analytics event when the user allows it       |
+| `telemetry_report` | `error`: `{ name, frames }`                | none              | Send a defect of the frontend when the user allows it |
 
-- `TelemetryStatus`: `answered`, `analytics` and `errorReports`. The app asks again when it cannot read the stored answer. When it cannot store the answer, it shows the failure, continues without sending anything and asks again at the next start.
+- `TelemetryStatus`: `answered`, `analytics` and `errorReports`. The app asks again when it cannot read the stored answer. When it cannot store the answer, it shows the failure, continues without sending anything and asks again at the next start. A choice applies to every app process of the device, which reads the stored choices before it sends something. A choice to stop applies to the current process also when the app cannot store it.
 - Analytics events: `app-started`, `connection-added`, `connection-opened`, `notifications-enabled` and `sync-enabled`. An event contains the app version, the operating system, the platform, a random installation ID and, for the events of a connection, the service ID. It asks PostHog to create no person profile and to derive no place from the IP address. The installation ID exists only while the user allows analytics.
 - An error report contains the class of the error, the stack frames (file name, function, line and column), the app version, the operating system and the platform. It never contains the message, because a message can contain data of a service. A panic of the Rust code sends the place in the source instead of frames. The Rust shell rejects a report with other text.
 - One process sends each defect one time and at most 10 reports. A failed delivery is not repeated, and nothing is stored for later.

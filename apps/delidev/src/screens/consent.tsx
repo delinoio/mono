@@ -55,7 +55,7 @@ export function ConsentScreen() {
             } catch (failure) {
               // The question must not keep the user out of the app.
               toast.error(errorText(failure, t, "DeliDev"));
-              skip();
+              await skip();
             }
           }}
         >
@@ -79,7 +79,7 @@ export function TelemetrySettings() {
     setError(null);
     setPending(true);
     try {
-      await update({ analytics, errorReports, ...next });
+      await update(next);
     } catch (failure) {
       setError(failure);
     } finally {

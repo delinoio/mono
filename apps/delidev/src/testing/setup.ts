@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { afterEach, beforeEach } from "@rstest/core";
 import { cleanup, configure } from "@testing-library/react";
+import { toast } from "delino-ui/toast";
 import { setBackend } from "../ipc.ts";
 
 configure({
@@ -18,6 +19,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  // The messages are global, so the next test would show them again.
+  toast.dismiss();
   cleanup();
   setBackend(null);
 });
