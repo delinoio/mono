@@ -591,8 +591,14 @@ func (st *p2pStream) recvUntilHandleClose(ctx context.Context, handleDone <-chan
 	return f, err
 }
 
+// peerReceiveError returns the error that must stop delivery of a peer frame
+// or reply to the caller, or nil when delivery may go on. The caller's context
+// ends delivery first, including a deadline that has passed while the timer
+// that would cancel the context has yet to run (see contextEnded): a frame
+// that arrives in that window must not reach a callback, a writer or a
+// completion result. The close of the handle ends delivery after that.
 func peerReceiveError(ctx context.Context, handleDone <-chan struct{}) error {
-	if err := ctx.Err(); err != nil {
+	if err := contextEnded(ctx); err != nil {
 		return err
 	}
 	select {
