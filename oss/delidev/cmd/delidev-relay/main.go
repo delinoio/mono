@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"net/netip"
 	"os"
 	"os/signal"
@@ -23,15 +24,17 @@ import (
 const (
 	defaultAddr = "127.0.0.1:8080"
 	// shutdownTimeout limits how long running requests can take after a signal.
-	shutdownTimeout = 10 * time.Second
+	shutdownTimeout    = 10 * time.Second
+	healthcheckTimeout = 4 * time.Second
 )
 
 const help = `DeliDev push relay
 
 Usage:
-  delidev-relay serve     Run the relay
-  delidev-relay version   Print the version
-  delidev-relay help      Print this text
+  delidev-relay serve         Run the relay
+  delidev-relay healthcheck   Check the relay that listens on the port of ADDR
+  delidev-relay version       Print the version
+  delidev-relay help          Print this text
 
 Environment:
   DATABASE_URL      PostgreSQL URL of a database that only the relay uses (required).
@@ -157,6 +160,12 @@ func run(ctx context.Context, args []string, get func(string) string, stdout, st
 			return 1
 		}
 		return 0
+	case command == "healthcheck":
+		if err := healthcheck(ctx, get("ADDR")); err != nil {
+			_, _ = fmt.Fprintln(stderr, err)
+			return 1
+		}
+		return 0
 	case command == "version" || command == "--version":
 		_, _ = fmt.Fprintln(stdout, version)
 		return 0
@@ -166,6 +175,36 @@ func run(ctx context.Context, args []string, get func(string) string, stdout, st
 	}
 	_, _ = fmt.Fprint(stderr, help)
 	return 2
+}
+
+// healthcheck asks a relay on this host for its health. The container image has
+// no other program that could do it.
+func healthcheck(ctx context.Context, addr string) error {
+	if addr == "" {
+		addr = defaultAddr
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return errors.New("ADDR must be host:port")
+	}
+	if ip, err := netip.ParseAddr(host); host == "" || (err == nil && ip.IsUnspecified()) {
+		host = "127.0.0.1"
+	}
+	ctx, cancel := context.WithTimeout(ctx, healthcheckTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+net.JoinHostPort(host, port)+"/healthz", nil)
+	if err != nil {
+		return errors.New("ADDR must be host:port")
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return errors.New("the relay does not answer")
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusOK {
+		return fmt.Errorf("the relay is not healthy (status %d)", res.StatusCode)
+	}
+	return nil
 }
 
 func serve(ctx context.Context, c config, log *slog.Logger) error {

@@ -120,6 +120,14 @@ func TestServeUntilTheSignal(t *testing.T) {
 	if res.StatusCode != http.StatusOK {
 		t.Errorf("got status %d", res.StatusCode)
 	}
+	health := func() (int, string) {
+		var stderr bytes.Buffer
+		code := run(t.Context(), []string{"healthcheck"}, env(map[string]string{"ADDR": started.Address}), io.Discard, &stderr)
+		return code, stderr.String()
+	}
+	if code, text := health(); code != 0 {
+		t.Errorf("the health check of a running relay failed: %s", text)
+	}
 	stop()
 	select {
 	case code := <-done:
@@ -128,5 +136,8 @@ func TestServeUntilTheSignal(t *testing.T) {
 		}
 	case <-time.After(20 * time.Second):
 		t.Fatal("the relay did not stop")
+	}
+	if code, text := health(); code != 1 || text != "the relay does not answer\n" {
+		t.Errorf("the health check of a stopped relay returned %d %q", code, text)
 	}
 }
