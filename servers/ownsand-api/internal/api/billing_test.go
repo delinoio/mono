@@ -582,6 +582,9 @@ func TestBillingUnlinkedOrganization(t *testing.T) {
 	if got := billingReasonOf(t, "CreateEnrollmentToken", err); got != ownsandv1.BillingReason_BILLING_REASON_SUSPENDED {
 		t.Fatalf("reason after 3 days = %v", got)
 	}
+	if msg := errDetail(err).GetMessage(); !strings.Contains(msg, "no linked billing account") || strings.Contains(msg, "non-payment") {
+		t.Fatalf("message of a suspension without a link = %q", msg)
+	}
 	if err := env.App.Billing.Advance(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -599,6 +602,13 @@ func TestBillingUnlinkedOrganization(t *testing.T) {
 	}
 	if b := resp.Msg.GetBilling(); b.GetPhase() != billing.PhaseSuspended || !b.GetLinked() || !b.GetBlockedSince().AsTime().Equal(created) {
 		t.Fatalf("link in non-payment = %v", b)
+	}
+	_, err = c.Device.CreateEnrollmentToken(ctx, connect.NewRequest(&ownsandv1.CreateEnrollmentTokenRequest{OrganizationId: org.ID, Ttl: durationpb.New(time.Hour)}))
+	if got := billingReasonOf(t, "CreateEnrollmentToken", err); got != ownsandv1.BillingReason_BILLING_REASON_SUSPENDED {
+		t.Fatalf("reason with a link in non-payment = %v", got)
+	}
+	if msg := errDetail(err).GetMessage(); !strings.Contains(msg, "non-payment") || strings.Contains(msg, "no linked billing account") {
+		t.Fatalf("message of a suspension with a link = %q", msg)
 	}
 	if _, name, _ := fake.Link(org.ID); name != "org of bob" {
 		t.Fatalf("organization_name sent = %q", name)
