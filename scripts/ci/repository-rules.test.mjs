@@ -23,6 +23,7 @@ import {
   LfsThresholdBytes,
   main,
   markdownAnchors,
+  markdownLinks,
   RootInstructionBudgetBytes,
   RuleKind,
   verifyRepositoryRules,
@@ -472,6 +473,64 @@ test("Markdown links must resolve to a file and heading", (t) => {
     `${RuleKind.MarkdownLink} AGENTS.md`,
     `${RuleKind.MarkdownLink} AGENTS.md`,
   ]);
+});
+
+test("Markdown link targets come from every link syntax outside code", () => {
+  for (const [markdown, expected] of [
+    ["[a](<b.md#c>) [d](<my file.md> 'T')", ["b.md#c", "my file.md"]],
+    ["[web](<https://example.com>) [r]: x", []],
+    ["[g](guide(v2).md) (see [h](a(b(c))d))", ["guide(v2).md", "a(b(c))d"]],
+    ['[t](x.md "T") [u](y.md (T)) [v]( z.md )', ["x.md", "y.md", "z.md"]],
+    // Code holds no link.
+    ["~~~md\n[e](no.md)\n~~~\n[p](p.md)\n", ["p.md"]],
+    ["```md\n[e](no.md)\n```\n[p](p.md)\n", ["p.md"]],
+    ["> ~~~\n> [e](no.md)\n> [r]: no.md\n> ~~~\n", []],
+    ["text\n\n    [e](no.md)\n    [r]: no.md\n", []],
+    ["`[a](no.md)` ``[b](no.md) ` `` ``` [c](no.md) ```", []],
+    ["\\`[a](a.md)`", ["a.md"]],
+    // A setext heading holds its links once.
+    ["[a](a.md)\n---\n", ["a.md"]],
+    // Reference definitions, also with several lines and in containers.
+    ["[c][r].\n\n[r]: a.md\n", ["a.md"]],
+    [
+      "[r]: <my a.md> 'T'\n[s]:\n  b.md\n  \"T\"\n[t]: c.md\n",
+      ["my a.md", "b.md", "c.md"],
+    ],
+    ["## H\n[r]: a.md\n", ["a.md"]],
+    ["> [r]: a.md\n[s]: b.md\n\n- [t]: c.md\n", ["a.md", "b.md", "c.md"]],
+    ["[r]: https://example.com\n[//]: # (comment)\n", ["#"]],
+    // Not definitions: inside a paragraph, a footnote and trailing text.
+    ["text\n[r]: a.md\n", []],
+    ["[^1]: note\n", []],
+    ["[r]: a b\n", []],
+  ]) {
+    assert.deepEqual(markdownLinks(markdown), expected, markdown);
+  }
+});
+
+test("relative reference links must resolve", (t) => {
+  const source =
+    "Read [the missing contract][contract].\n\n[contract]: missing-contract.md\n";
+  const messages = (files) =>
+    verifyRepositoryRules(fixture(t, files)).map((problem) => problem.message);
+  const missing = ["link target missing-contract.md does not exist"];
+  assert.deepEqual(messages({ "AGENTS.md": source }), missing);
+  assert.deepEqual(
+    messages({ "AGENTS.md": source, "missing-contract.md": "# Contract\n" }),
+    [],
+  );
+  assert.deepEqual(
+    messages({ "AGENTS.md": "[inline](missing-contract.md)\n" }),
+    missing,
+  );
+  // The full destination is checked, not the part before a parenthesis.
+  assert.deepEqual(
+    messages({
+      "AGENTS.md": "[g](guide(v2).md)\n",
+      "guide(v2": "truncated\n",
+    }),
+    ["link target guide(v2).md does not exist"],
+  );
 });
 
 test("headings inside backtick and tilde code fences are not anchors", () => {
