@@ -3,7 +3,8 @@ name: Deploy
 # dependency order: servers (the shared VPS) first, then
 # static sites (Cloudflare Pages). After the version commit and tags, it
 # publishes the binary releases (GitHub Releases and the signed agent update
-# manifest on R2), the self-hosted Gateway image on GHCR and the npm packages.
+# manifest on R2), the self-hosted Gateway image on GHCR, the npm packages and
+# the DeliDev app (GitHub Release, update manifest, TestFlight and Google Play).
 # The PlanetScale Postgres database has no migration job yet; see
 # docs/repository-workflow-contract.md#deployment-workflow.
 on:
@@ -45,6 +46,7 @@ jobs:
       has_static_sites: ${{ steps.plan.outputs.has_static_sites }}
       has_binaries: ${{ steps.plan.outputs.has_binaries }}
       has_npm_packages: ${{ steps.plan.outputs.has_npm_packages }}
+      delidev_version: ${{ steps.plan.outputs.delidev_version }}
       gateway_version: ${{ steps.plan.outputs.gateway_version }}
       has_cgo_binaries: ${{ steps.plan.outputs.has_cgo_binaries }}
       has_darwin_binaries: ${{ steps.plan.outputs.has_darwin_binaries }}
@@ -201,7 +203,8 @@ jobs:
 
   deploy-servers:
     name: Deploy servers
-    # Every build, the static sites, npm packages and signed binaries included,
+    # Every build, the static sites, npm packages, signed binaries and the
+    # signed DeliDev app included,
     # finishes before the first upload, so a broken site or binary cannot
     # leave new servers without a release. `!failure()` keeps the job when
     # no site, binary (or no server build) ran. `deploy-static-sites` needs
@@ -215,6 +218,11 @@ jobs:
         build-macos-binaries,
         sign-macos-binaries,
         build-npm-packages,
+        build-delidev,
+        sign-delidev-macos,
+        sign-delidev-ios,
+        sign-delidev-android,
+        sign-delidev-updates,
       ]
     if: ${{ !cancelled() && !failure() && needs.plan.outputs.has_servers == 'true' }}
     runs-on: ubuntu-latest
@@ -508,6 +516,11 @@ jobs:
         build-macos-binaries,
         sign-macos-binaries,
         build-npm-packages,
+        build-delidev,
+        sign-delidev-macos,
+        sign-delidev-ios,
+        sign-delidev-android,
+        sign-delidev-updates,
       ]
     # Run only after every selected deployment succeeded. Skipped deployments
     # (no server or no static site selected) do not block the release.
@@ -985,3 +998,327 @@ jobs:
         env:
           NPM_PACKAGES: ${{ needs.plan.outputs.npm_packages }}
         run: node scripts/ci/npm-packages.mjs publish "$RUNNER_TEMP/npm"
+
+  # The DeliDev app. The builds have no deployment environment and no
+  # credentials. Each signing job receives only the built files, runs no build
+  # and finishes before the version commit, so a broken build, signature or
+  # store setup leaves no tag. See the deployment workflow contract.
+  build-delidev:
+    name: Build DeliDev
+    needs: plan
+    if: needs.plan.outputs.delidev_version != ''
+    # For reusable workflows, ./ and $/ both use the caller's commit. Keep ./
+    # until actionlint supports $/.
+    uses: ./.github/workflows/ci-delidev.yml # zizmor: ignore[self-repository]
+    with:
+      ref: ${{ needs.plan.outputs.sha }}
+      version: ${{ needs.plan.outputs.delidev_version }}
+
+  sign-delidev-macos:
+    name: Sign and notarize DeliDev for macOS
+    needs: [plan, build-delidev]
+    runs-on: macos-15
+    # The job notarizes the app and the disk image of two architectures one
+    # after another, and each wait has a limit of 45 minutes. 30 minutes remain
+    # for the setup, the signing and the checks.
+    # scripts/ci/deploy-signing-budget.test.mjs enforces the sum.
+    timeout-minutes: 210
+    environment: releases
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      # An empty ID would download all artifacts.
+      - name: Require the artifact ID
+        if: needs.build-delidev.outputs.macos-artifact == ''
+        run: |
+          echo "::error::Missing macOS artifact ID."
+          exit 1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build-delidev.outputs.macos-artifact }}
+          path: ${{ runner.temp }}/unsigned
+      - name: Sign with the Developer ID and notarize
+        env:
+          VERSION: ${{ needs.plan.outputs.delidev_version }}
+          APPLE_DEVELOPER_ID_CERTIFICATE_P12: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_P12 }}
+          APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERTIFICATE_PASSWORD }}
+          APPLE_NOTARY_API_KEY: ${{ secrets.APPLE_NOTARY_API_KEY }}
+          APPLE_NOTARY_API_KEY_ID: ${{ secrets.APPLE_NOTARY_API_KEY_ID }}
+          APPLE_NOTARY_API_ISSUER_ID: ${{ secrets.APPLE_NOTARY_API_ISSUER_ID }}
+        run: node scripts/ci/delidev-release.mjs sign-macos "$RUNNER_TEMP/unsigned" "$RUNNER_TEMP/signed"
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: delidev-signed-macos-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/signed
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+  sign-delidev-ios:
+    name: Sign DeliDev for iOS
+    needs: [plan, build-delidev]
+    # The Xcode version of the iOS build.
+    runs-on: macos-26
+    timeout-minutes: 45
+    environment: releases
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      # An empty ID would download all artifacts.
+      - name: Require the artifact ID
+        if: needs.build-delidev.outputs.ios-artifact == ''
+        run: |
+          echo "::error::Missing iOS artifact ID."
+          exit 1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build-delidev.outputs.ios-artifact }}
+          path: ${{ runner.temp }}/unsigned
+      - name: Export the signed app and validate it with App Store Connect
+        env:
+          VERSION: ${{ needs.plan.outputs.delidev_version }}
+          APPLE_DISTRIBUTION_CERTIFICATE_P12: ${{ secrets.APPLE_DISTRIBUTION_CERTIFICATE_P12 }}
+          APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_DISTRIBUTION_CERTIFICATE_PASSWORD }}
+          APPLE_APP_STORE_PROVISIONING_PROFILE: ${{ secrets.APPLE_APP_STORE_PROVISIONING_PROFILE }}
+          APPLE_NOTARY_API_KEY: ${{ secrets.APPLE_NOTARY_API_KEY }}
+          APPLE_NOTARY_API_KEY_ID: ${{ secrets.APPLE_NOTARY_API_KEY_ID }}
+          APPLE_NOTARY_API_ISSUER_ID: ${{ secrets.APPLE_NOTARY_API_ISSUER_ID }}
+        run: node scripts/ci/delidev-release.mjs sign-ios "$RUNNER_TEMP/unsigned" "$RUNNER_TEMP/signed"
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: delidev-signed-ios-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/signed
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+  sign-delidev-android:
+    name: Sign DeliDev for Android
+    needs: [plan, build-delidev]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: releases
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      # An empty ID would download all artifacts.
+      - name: Require the artifact ID
+        if: needs.build-delidev.outputs.android-artifact == ''
+        run: |
+          echo "::error::Missing Android artifact ID."
+          exit 1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build-delidev.outputs.android-artifact }}
+          path: ${{ runner.temp }}/unsigned
+      - name: Sign with the upload key
+        env:
+          VERSION: ${{ needs.plan.outputs.delidev_version }}
+          ANDROID_UPLOAD_KEYSTORE: ${{ secrets.ANDROID_UPLOAD_KEYSTORE }}
+          ANDROID_UPLOAD_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_UPLOAD_KEYSTORE_PASSWORD }}
+        run: node scripts/ci/delidev-release.mjs sign-android "$RUNNER_TEMP/unsigned" "$RUNNER_TEMP/signed"
+      - name: Check the access to the Google Play app
+        env:
+          GOOGLE_PLAY_SERVICE_ACCOUNT_KEY: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY }}
+        run: node scripts/ci/delidev-release.mjs check-play
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: delidev-signed-android-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/signed
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+  sign-delidev-updates:
+    name: Sign the DeliDev updates
+    needs: [plan, build-delidev, sign-delidev-macos]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: releases
+    outputs:
+      artifact_id: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      # The Tauri CLI signs the packages. It is a locked dependency, and
+      # `--ignore-scripts` runs no code of a dependency during the installation.
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      # An empty ID would download all artifacts.
+      - name: Require the artifact IDs
+        if: >-
+          needs.build-delidev.outputs.windows-artifact == ''
+          || needs.build-delidev.outputs.linux-artifact == ''
+          || needs.sign-delidev-macos.outputs.artifact_id == ''
+        run: |
+          echo "::error::Missing desktop artifact ID."
+          exit 1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.sign-delidev-macos.outputs.artifact_id }}
+          path: ${{ runner.temp }}/desktop
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build-delidev.outputs.windows-artifact }}
+          path: ${{ runner.temp }}/desktop
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build-delidev.outputs.linux-artifact }}
+          path: ${{ runner.temp }}/desktop
+      - name: Sign the update packages and assemble the release
+        env:
+          VERSION: ${{ needs.plan.outputs.delidev_version }}
+          REPOSITORY: ${{ github.repository }}
+          DELIDEV_UPDATE_SIGNING_KEY: ${{ secrets.DELIDEV_UPDATE_SIGNING_KEY }}
+          DELIDEV_UPDATE_SIGNING_KEY_PASSWORD: ${{ secrets.DELIDEV_UPDATE_SIGNING_KEY_PASSWORD }}
+        run: node scripts/ci/delidev-release.mjs sign-updates "$RUNNER_TEMP/desktop" "$RUNNER_TEMP/release"
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: delidev-release-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+
+  # The jobs below run after the version commit and tag. They are independent
+  # and idempotent: rerun only the job that failed.
+  publish-delidev:
+    name: Publish the DeliDev desktop release
+    needs: [plan, sign-delidev-updates, release]
+    if: ${{ !cancelled() && !failure() && needs.release.result == 'success' && needs.plan.outputs.delidev_version != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: releases
+    # Creating a release and uploading its assets needs `contents: write`.
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      # An empty ID would download all artifacts.
+      - name: Require the artifact ID
+        if: needs.sign-delidev-updates.outputs.artifact_id == ''
+        run: |
+          echo "::error::Missing release artifact ID."
+          exit 1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.sign-delidev-updates.outputs.artifact_id }}
+          path: ${{ runner.temp }}/release
+      - name: Create the GitHub Release and upload the update manifest
+        env:
+          VERSION: ${{ needs.plan.outputs.delidev_version }}
+          SHA: ${{ needs.plan.outputs.sha }}
+          REPOSITORY: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASES_R2_ACCOUNT_ID: ${{ secrets.RELEASES_R2_ACCOUNT_ID }}
+          RELEASES_R2_ACCESS_KEY_ID: ${{ secrets.RELEASES_R2_ACCESS_KEY_ID }}
+          RELEASES_R2_SECRET_ACCESS_KEY: ${{ secrets.RELEASES_R2_SECRET_ACCESS_KEY }}
+          RELEASES_R2_BUCKET: ${{ secrets.RELEASES_R2_BUCKET }}
+        run: node scripts/ci/delidev-release.mjs publish "$RUNNER_TEMP/release"
+
+  upload-delidev-testflight:
+    name: Upload DeliDev to TestFlight
+    needs: [plan, sign-delidev-ios, release]
+    if: ${{ !cancelled() && !failure() && needs.release.result == 'success' && needs.plan.outputs.delidev_version != '' }}
+    runs-on: macos-26
+    timeout-minutes: 60
+    environment: releases
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      # An empty ID would download all artifacts.
+      - name: Require the artifact ID
+        if: needs.sign-delidev-ios.outputs.artifact_id == ''
+        run: |
+          echo "::error::Missing iOS artifact ID."
+          exit 1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.sign-delidev-ios.outputs.artifact_id }}
+          path: ${{ runner.temp }}/signed
+      - name: Upload the app to App Store Connect
+        env:
+          VERSION: ${{ needs.plan.outputs.delidev_version }}
+          APPLE_NOTARY_API_KEY: ${{ secrets.APPLE_NOTARY_API_KEY }}
+          APPLE_NOTARY_API_KEY_ID: ${{ secrets.APPLE_NOTARY_API_KEY_ID }}
+          APPLE_NOTARY_API_ISSUER_ID: ${{ secrets.APPLE_NOTARY_API_ISSUER_ID }}
+        run: node scripts/ci/delidev-release.mjs upload-testflight "$RUNNER_TEMP/signed"
+
+  upload-delidev-play:
+    name: Release DeliDev for internal testing on Google Play
+    needs: [plan, sign-delidev-android, release]
+    if: ${{ !cancelled() && !failure() && needs.release.result == 'success' && needs.plan.outputs.delidev_version != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: releases
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      # An empty ID would download all artifacts.
+      - name: Require the artifact ID
+        if: needs.sign-delidev-android.outputs.artifact_id == ''
+        run: |
+          echo "::error::Missing Android artifact ID."
+          exit 1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.sign-delidev-android.outputs.artifact_id }}
+          path: ${{ runner.temp }}/signed
+      - name: Upload the app bundle
+        env:
+          VERSION: ${{ needs.plan.outputs.delidev_version }}
+          GOOGLE_PLAY_SERVICE_ACCOUNT_KEY: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_KEY }}
+        run: node scripts/ci/delidev-release.mjs upload-play "$RUNNER_TEMP/signed"
