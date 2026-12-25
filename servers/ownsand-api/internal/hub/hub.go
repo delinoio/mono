@@ -42,6 +42,11 @@ var ErrQueueFull = errors.New("the agent channel closed because its outbound que
 // ErrChannelClosed reports a channel that closed while a caller used it.
 var ErrChannelClosed = errors.New("the agent channel closed")
 
+// ErrSendRefused reports a SendIf whose guard refused the envelope at the
+// moment of publication. The envelope is not queued, and the channel stays
+// open.
+var ErrSendRefused = errors.New("the send guard refused the envelope")
+
 // Conn is one agent channel.
 type Conn struct {
 	DeviceID       string
@@ -145,9 +150,24 @@ func (c *Conn) SetReconciled() { c.reconciled.Store(true) }
 // caller (the channel handler or the shared control event worker) is never
 // blocked by a stalled agent beyond that wait.
 func (c *Conn) Send(ctx context.Context, env *ownsandv1.AgentEnvelope) error {
+	return c.SendIf(ctx, env, nil)
+}
+
+// SendIf is Send whose guard decides at the moment of publication. The guard
+// runs after the send reserved its queue slot, which can take the whole
+// queue-full wait, immediately before it queues env. When the guard returns
+// false, SendIf queues nothing, returns the slot to the channel and returns
+// ErrSendRefused. A caller whose authorization can end while the send waits
+// for room uses it to check the authorization again at that moment. The guard
+// must be short, in-memory work and must not call the channel. A nil guard
+// checks nothing.
+func (c *Conn) SendIf(ctx context.Context, env *ownsandv1.AgentEnvelope, guard func() bool) error {
 	return c.send(ctx, func() error {
 		if err := c.sendError(ctx); err != nil {
 			return err
+		}
+		if guard != nil && !guard() {
+			return ErrSendRefused
 		}
 		c.out <- env
 		return nil

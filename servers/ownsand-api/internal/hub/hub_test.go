@@ -795,3 +795,85 @@ func TestWaitersRefuseDeliveryAfterTheirLimit(t *testing.T) {
 		t.Fatal("a delivery without a waiter was accepted")
 	}
 }
+
+// TestSendIfGuardRunsAfterTheQueueWait checks that the guard of SendIf is
+// evaluated after the send got its slot from a full queue, and that a refusal
+// queues nothing, gives the slot back and keeps the channel open.
+func TestSendIfGuardRunsAfterTheQueueWait(t *testing.T) {
+	t.Parallel()
+	h := New()
+	h.QueueFullWait = 30 * time.Second
+	conn := h.Register(t.Context(), "device", "org")
+	for i := range outboundQueue {
+		if err := conn.Send(t.Context(), ack(uint64(i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var allowed atomic.Bool
+	allowed.Store(true)
+	var guardCalls atomic.Int32
+	waiting := make(chan struct{})
+	conn.SetQueueFullWaitHook(func() { close(waiting) })
+	result := make(chan error, 1)
+	go func() {
+		result <- conn.SendIf(t.Context(), ack(outboundQueue), func() bool {
+			guardCalls.Add(1)
+			return allowed.Load()
+		})
+	}()
+	<-waiting
+	if got := guardCalls.Load(); got != 0 {
+		t.Fatalf("guard calls while the send waits for room = %d, want 0", got)
+	}
+	// The authorization ends while the send waits; the writer then frees a slot.
+	allowed.Store(false)
+	if _, ok := conn.ReceiveOutbound(); !ok {
+		t.Fatal("the channel closed")
+	}
+	select {
+	case err := <-result:
+		if !errors.Is(err, ErrSendRefused) {
+			t.Fatalf("send = %v, want ErrSendRefused", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the send did not finish after the writer freed a slot")
+	}
+	if got := guardCalls.Load(); got != 1 {
+		t.Fatalf("guard calls = %d, want 1", got)
+	}
+	if got := conn.PendingOutbound(); got != outboundQueue-1 {
+		t.Fatalf("pending envelopes = %d, want %d: the refused envelope was queued", got, outboundQueue-1)
+	}
+	select {
+	case <-conn.Done():
+		t.Fatalf("a refused send closed the channel: %v", context.Cause(conn.Context()))
+	default:
+	}
+	// The refused send gave its slot back, so the next producer gets it.
+	if err := conn.SendIf(t.Context(), ack(outboundQueue+1), func() bool { return true }); err != nil {
+		t.Fatalf("send after the refusal = %v", err)
+	}
+	if got := conn.PendingOutbound(); got != outboundQueue {
+		t.Fatalf("pending envelopes = %d, want %d", got, outboundQueue)
+	}
+}
+
+// TestSendIfDeliversWhenTheGuardAllows checks that SendIf with a passing or a
+// nil guard queues the envelope in order, like Send.
+func TestSendIfDeliversWhenTheGuardAllows(t *testing.T) {
+	t.Parallel()
+	h := New()
+	conn := h.Register(t.Context(), "device", "org")
+	if err := conn.SendIf(t.Context(), ack(1), func() bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.SendIf(t.Context(), ack(2), nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []uint64{1, 2} {
+		env, ok := conn.ReceiveOutbound()
+		if !ok || env.GetHeartbeatAck().GetSequence() != want {
+			t.Fatalf("received %v, %v, want sequence %d", env, ok, want)
+		}
+	}
+}
