@@ -885,6 +885,86 @@ test(
   },
 );
 
+// A start-time token that no running process has, in the format of the
+// generator on this platform: `proc:<clock ticks since boot>` where /proc
+// exists and `ps:<lstart>` elsewhere.
+const unusedStartToken = existsSync("/proc/self/stat")
+  ? "proc:1"
+  : "ps:Thu Jan  1 00:00:00 1970";
+
+// An unrelated process that is running, for example the one that got the PID
+// of an owner that exited.
+function spawnUnrelatedProcess(t) {
+  const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], {
+    stdio: "ignore",
+  });
+  t.after(() => child.kill("SIGKILL"));
+  return child;
+}
+
+test(
+  "a generate run takes over a lock whose owner PID belongs to another process",
+  { skip },
+  (t) => {
+    const f = fixture(t);
+    const lock = lockPath(f);
+    const unrelated = spawnUnrelatedProcess(t);
+    // The original owner exited. The system gave its PID to a process that
+    // started later, so the recorded start time differs from the live one.
+    write(join(lock, "start.1"), `${unusedStartToken}\n`);
+    write(join(lock, "pid"), `${unrelated.pid}\n`);
+
+    const result = run(f, "generate");
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(existsSync(lock), false);
+    // The run must not signal the process that has the old PID.
+    assert.doesNotThrow(() => process.kill(unrelated.pid, 0));
+  },
+);
+
+test(
+  "a generate run takes over a takeover whose owner PID belongs to another process",
+  { skip },
+  (t) => {
+    const f = fixture(t);
+    const lock = lockPath(f);
+    const unrelated = spawnUnrelatedProcess(t);
+    // The first owner is gone. A run took the lock over and exited, and its
+    // PID now belongs to an unrelated process.
+    write(join(lock, "pid"), "999999999\n");
+    symlinkSync(String(unrelated.pid), join(lock, "takeover.1.999999999"));
+    write(join(lock, "start.2"), `${unusedStartToken}\n`);
+
+    const result = run(f, "generate");
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(existsSync(lock), false);
+    assert.doesNotThrow(() => process.kill(unrelated.pid, 0));
+  },
+);
+
+test(
+  "a generate run refuses a lock whose owner start time cannot be compared",
+  { skip },
+  (t) => {
+    const f = fixture(t);
+    const lock = lockPath(f);
+    // The record comes from another method than this platform uses, so the
+    // run cannot tell the owner from another process and keeps the lock.
+    write(join(lock, "start.1"), "other:1\n");
+    write(join(lock, "pid"), `${process.pid}\n`);
+    const before = bindings(f.repo);
+
+    const refused = run(f, "generate");
+    assert.equal(refused.status, 1, refused.stderr);
+    assert.match(
+      refused.stderr,
+      /another scripts\/protos\.sh generate is running/,
+    );
+    assert.deepEqual(bindings(f.repo), before);
+    assert.equal(readFileSync(join(lock, "pid"), "utf8"), `${process.pid}\n`);
+  },
+);
+
 // A pause point in a fake tool, next to the fixture repository.
 function gate(f, name) {
   const path = join(dirname(f.repo), name);
@@ -969,6 +1049,28 @@ async function assertWinnerPublishes(t, f, winner, format) {
   assert.equal(existsSync(lockPath(f)), false);
   assert.deepEqual(readdirSync(f.scratch), []);
 }
+
+test(
+  "a run that holds the lock records its identity and a contender is refused",
+  { skip },
+  async (t) => {
+    const f = fixture(t);
+    const format = gate(f, "owner-format");
+    const owner = start(t, f, { FAKE_GO_PAUSE_FORMAT: format.path });
+    await pausedAt(owner, format);
+    // The owner records its start time next to its PID.
+    assert.match(
+      readFileSync(join(lockPath(f), "start.1"), "utf8"),
+      /^(proc|ps):\S/,
+    );
+    assert.equal(
+      readFileSync(join(lockPath(f), "pid"), "utf8"),
+      `${owner.pid}\n`,
+    );
+
+    await assertWinnerPublishes(t, f, owner, format);
+  },
+);
 
 test(
   "only one of two runs that read the same dead owner takes the lock",

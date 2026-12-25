@@ -32,6 +32,7 @@ const VAULT_FILE: &str = "vault.json";
 /// overwritten by the next one.
 const TEMPORARY_FILE: &str = "vault.json.tmp";
 const LOCK_FILE: &str = "vault.lock";
+const REFRESH_LOCK_FILE: &str = "refresh.lock";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum VaultError {
@@ -188,19 +189,29 @@ impl Vault {
 
     fn lock(&self) -> Result<Guard<'_>, VaultError> {
         let gate = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(Guard {
+            _gate: gate,
+            _file: self.lock_file(LOCK_FILE)?,
+        })
+    }
+
+    /// Lets one app process at a time refresh a sign-in, until the caller drops
+    /// the file. This waits for the other process, so call it on a thread that
+    /// may block. The vault stays usable in the meantime.
+    pub fn lock_refresh(&self) -> Result<File, VaultError> {
+        self.lock_file(REFRESH_LOCK_FILE)
+    }
+
+    fn lock_file(&self, name: &str) -> Result<File, VaultError> {
         create_private_directory(&self.directory)?;
         let file = private_file_options()
             .truncate(false)
-            .open(self.path(LOCK_FILE))?;
+            .open(self.path(name))?;
         match file.lock() {
             // A platform without file locks runs one app process.
-            Err(error) if error.kind() != io::ErrorKind::Unsupported => return Err(error.into()),
-            _ => {}
+            Err(error) if error.kind() != io::ErrorKind::Unsupported => Err(error.into()),
+            _ => Ok(file),
         }
-        Ok(Guard {
-            _gate: gate,
-            _file: file,
-        })
     }
 
     /// Returns `None` when no vault file exists.

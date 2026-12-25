@@ -1,0 +1,86 @@
+# Seguridad y datos
+
+Esta página describe qué almacena la puerta de enlace, qué datos salen de ella y cómo sustituir cada credencial.
+
+## Datos que almacena la puerta de enlace
+
+Todo el estado se almacena en una única tabla de PostgreSQL, `delino_gateway_state`. La puerta de enlace cifra el contenido con AES-256-GCM y la clave de instalación antes de escribirlo en la base de datos. Un administrador de la base de datos que no disponga de `MASTER_KEY` no puede leerlo.
+
+| Datos                                                                  | Forma de almacenamiento                                   | Retención                               |
+| ---------------------------------------------------------------------- | --------------------------------------------------------- | --------------------------------------- |
+| Configuración, organizaciones, direcciones de correo y roles           | Cifrados junto con el estado                              | Hasta que los cambies                   |
+| Contraseñas                                                            | Hash PBKDF2-SHA256 con 600.000 iteraciones                | Hasta que se restablezcan               |
+| Claves de proveedor                                                    | Cifradas por segunda vez para un único espacio de trabajo | Hasta que las revoques                  |
+| Claves virtuales, sesiones, tokens de servicio y tokens de un solo uso | Solo el hash SHA-256                                      | Claves: permanentes. Sesiones: 12 horas |
+| Detalles de las solicitudes: ruta, estado, tiempos, tokens y coste     | Cifrados junto con el estado                              | 30 días                                 |
+| Registros de uso con etiquetas e identificadores de clientes           | Cifrados junto con el estado                              | 365 días                                |
+| Registro de auditoría                                                  | Cifrado junto con el estado                               | 365 días                                |
+| Identificadores de archivos, lotes, vídeos y respuestas almacenadas    | Cifrados junto con el estado                              | Hasta que caduquen o se eliminen        |
+
+Puedes cambiar los plazos de retención en [Ajustes](/es/guide/gateway/settings).
+
+## Datos que no almacena la puerta de enlace
+
+- La puerta de enlace no almacena prompts, respuestas, archivos ni argumentos de herramientas. La única excepción es la [caché de resultados](/es/guide/gateway/configuration#cache), que está desactivada de forma predeterminada y almacena las respuestas cifradas.
+- Los registros, las métricas y las trazas contienen identificadores de solicitudes, códigos y duraciones. No contienen contenido, tokens ni mensajes de error de los proveedores.
+- La puerta de enlace no envía datos de telemetría a Delino.
+
+Las etiquetas, los identificadores de clientes y los identificadores de sesión proceden de tus aplicaciones. No incluyas datos personales ni secretos en ellos. De cada identificador de sesión solo se almacena el hash.
+
+## Datos que salen de la puerta de enlace
+
+| Destino                      | Datos                                                                                                                                   |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Proveedor de modelos         | El cuerpo de la solicitud, algunas [cabeceras del protocolo](/es/guide/gateway/inference-api#request-headers) y la clave del proveedor. |
+| Segundo proveedor de modelos | Una copia de algunas solicitudes, solo si está activado el [tráfico en la sombra](/es/guide/gateway/configuration#shadow).              |
+| Almacenes de secretos        | Solicitudes de los secretos registrados y claves virtuales rotadas.                                                                     |
+| Webhooks                     | Datos de eventos: identificador del espacio de trabajo, ámbito, regla y cifras.                                                         |
+| Recopilador OTLP             | Un segmento de traza con el identificador de la solicitud por cada solicitud.                                                           |
+| Gateway Cloud, modo híbrido  | La política publicada, el estado y los totales por hora. Consulta [la lista](/es/guide/gateway/cloud#hybrid-data).                      |
+
+El proveedor procesa los datos de entrada según sus propias condiciones y políticas de retención. Revísalas antes de enviar datos de clientes. Una regla de acceso para [regiones y retención](/es/guide/gateway/policies#access) solo compara los valores que hayas introducido.
+
+En la [inferencia alojada](/es/guide/gateway/cloud#hosted), las solicitudes pasan por los servidores de Delino. Se aplican las mismas reglas de almacenamiento y Delino custodia la clave de instalación.
+
+## Protección de la puerta de enlace
+
+- Las claves virtuales y los tokens de administración son independientes. Una aplicación con una clave virtual no puede leer ni modificar la configuración.
+- Si se desconoce un precio o una función, un modelo está desactualizado o falta un permiso, la puerta de enlace rechaza la solicitud en lugar de realizar la llamada.
+- La puerta de enlace solo envía la clave del proveedor a la URL base registrada y no sigue redirecciones.
+- La consola guarda la sesión en una cookie que los scripts no pueden leer (`HttpOnly`, `SameSite=Strict` y `Secure` cuando se usa HTTPS). No utiliza servidores externos.
+- Bloquear o permitir una llamada a una herramienta solo supone una decisión sobre la solicitud al modelo. El programa que ejecuta la herramienta debe volver a comprobar el permiso.
+
+Te corresponde configurar TLS, restringir el acceso a `/metrics` y gestionar el acceso a la base de datos y el gestor de secretos. Consulta [Despliegue](/es/guide/gateway/deployment).
+
+## Sustituir una credencial {#rotate}
+
+| Credencial                                        | Prefijo          | Cómo sustituirla                                                                                                               |
+| ------------------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Clave virtual                                     | `dgv_`           | [Rota la clave](/es/guide/gateway/virtual-keys#rotate) con un periodo de solapamiento si es necesario.                         |
+| Clave efímera                                     | `dge_`           | Revócala y emite una nueva.                                                                                                    |
+| Clave de proveedor                                | El del proveedor | [Guarda un nuevo secreto](/es/guide/gateway/providers#rotate) con el mismo nombre.                                             |
+| Token de cuenta de servicio                       | `dgsa_`          | Crea una nueva cuenta de servicio y revoca la anterior.                                                                        |
+| Sesión personal                                   | `dgs_`           | Revócala en **Mis sesiones** y vuelve a iniciar sesión.                                                                        |
+| Contraseña                                        | Ninguno          | El propietario de la instalación [crea un token de recuperación](/es/guide/gateway/access).                                    |
+| Token y clave de firma del modo híbrido           | `dgh_`           | `delino-gateway cloud rotate`. Consulta [Gateway Cloud](/es/guide/gateway/cloud#hybrid).                                       |
+| Secreto de webhook, token del almacén de secretos | Ninguno          | Cambia el ajuste en cada proceso y reinicia la puerta de enlace.                                                               |
+| Contraseña de la base de datos                    | Ninguno          | Cámbiala en PostgreSQL y en `DATABASE_URL` y reinicia la puerta de enlace.                                                     |
+| Clave de instalación `MASTER_KEY`                 | Ninguno          | No se puede sustituir. Crea una nueva instalación y [traslada los espacios de trabajo](/es/guide/gateway/backup-upgrade#move). |
+
+## Si se expone una credencial
+
+1. Revócala de inmediato. Si es una clave de proveedor, revócala primero en el proveedor.
+2. Abre **Estado** y, a continuación, **Registro de auditoría**. Busca operaciones que no reconozcas. Si es una clave virtual, revisa sus solicitudes y su coste.
+3. Si una ejecución de agente utilizó la credencial, [detén la ejecución](/es/guide/gateway/agent-runs#stop) y su proceso.
+4. Emite una nueva credencial con solo los permisos y límites necesarios.
+
+Si `MASTER_KEY` y una copia de la base de datos quedan expuestas al mismo tiempo, alguien podría leer todas las claves de proveedor y el estado completo. Revoca todas las claves de proveedor y crea una nueva instalación.
+
+## Informar de un problema de seguridad
+
+No abras una incidencia pública. [Envía un informe privado en GitHub](https://github.com/delinoio/mono/security/advisories/new).
+
+## Próximos pasos
+
+- [Usuarios y acceso](/es/guide/gateway/access) describe los roles y las cuentas de servicio.
+- [Despliegue](/es/guide/gateway/deployment) incluye una lista de comprobación para producción.

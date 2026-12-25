@@ -17,6 +17,9 @@ pub enum Operation {
     ConnectionCreate,
     ConnectionUpdate,
     ConnectionDelete,
+    SignInStart,
+    SignInOpen,
+    SignInWait,
     IssueOrganizationsList,
     IssuesList,
     IssueRead,
@@ -46,6 +49,11 @@ pub enum Operation {
     PosthogDashboardRead,
     SupabaseProjectsList,
     SupabaseProjectHealthRead,
+    SearchConsoleSitesList,
+    SearchConsolePerformanceRead,
+    SearchConsoleSitemapsList,
+    FirebaseProjectsList,
+    FirebaseAppsList,
 }
 
 /// Writes one event for a finished operation.

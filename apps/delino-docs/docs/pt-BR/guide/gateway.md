@@ -1,82 +1,99 @@
 # Delino Gateway
 
-O Delino Gateway é um gateway de IA auto-hospedado. Suas aplicações chamam um único endpoint com uma chave do workspace e um alias de modelo. Você pode mudar o modelo, o provedor ou as credenciais por trás de um alias sem alterar suas aplicações.
+O Delino Gateway é um gateway de IA auto-hospedado. Suas aplicações enviam solicitações de modelos a um único endpoint, com uma chave e um nome de modelo que você define. O gateway seleciona o provedor, adiciona a credencial do provedor, aplica seus limites e registra o custo.
 
-**O Delino Gateway é uma prévia de desenvolvimento.** Comece com um provedor simulado e leia o [guia do operador](https://github.com/delinoio/mono/blob/main/oss/gateway/OPERATIONS.md) antes de habilitar um provedor que cobra de você.
+**O Delino Gateway está em versão preliminar de desenvolvimento.** As interfaces podem mudar entre versões. Comece com um provedor simulado e defina limites antes de usar um provedor pago.
 
-## Instalar o gateway
+## A quem se destina
 
-1. Abra as [versões do Delino Gateway](https://github.com/delinoio/mono/releases?q=delino-gateway&expanded=true).
-2. Baixe `delino-gateway-v<version>-linux-<arch>.tar.gz` para `amd64` ou `arm64`.
-3. Compare o arquivo com a entrada correspondente em `SHA256SUMS`.
-4. Extraia o arquivo compactado e coloque `delino-gateway` no seu `PATH`.
+- **Desenvolvedores de aplicações** usam um único endpoint com o SDK da OpenAI, da Anthropic ou do Gemini. Não precisam lidar com as credenciais dos provedores.
+- **Equipes de plataforma** alteram o modelo, o provedor ou a credencial associados a um nome sem precisar modificar as aplicações.
+- **Responsáveis pelo orçamento** definem limites para um espaço de trabalho, um cliente, uma chave ou uma execução de agente e consultam o custo de cada solicitação.
 
-O executável inclui o servidor, a ferramenta de linha de comando e o console web.
+## Como funciona
 
-## Iniciar o gateway
+Um único executável, `delino-gateway`, contém o servidor, o console web e a ferramenta de linha de comando. O gateway mantém seu estado no PostgreSQL.
 
-Você precisa de um banco de dados PostgreSQL dedicado e de um papel de banco de dados que possa criar tabelas.
+1. Uma aplicação envia uma solicitação com uma chave virtual e o nome de um alias.
+2. O gateway verifica a chave, as políticas e os orçamentos.
+3. Ele seleciona uma rota do alias e envia a solicitação ao provedor no formato original.
+4. Se o provedor falhar antes do início da resposta, o gateway poderá tentar a próxima rota.
+5. O gateway retorna a resposta e registra as tentativas, os tokens e o custo. Ele não armazena o prompt nem a resposta, a menos que você ative o cache de resultados.
 
-1. Defina `DATABASE_URL` com a URL de conexão do banco de dados.
-2. Crie uma chave de instalação com `openssl rand -base64 32` e defina-a como `MASTER_KEY`. Guarde a chave em um gerenciador de segredos. Se você a perder, não poderá ler os dados armazenados.
-3. Crie o proprietário e inicie o servidor. A senha deve ter de 12 a 1024 bytes.
+O gateway encaminha a solicitação no formato nativo do provedor. Ele não converte uma solicitação da OpenAI em uma solicitação da Anthropic ou do Gemini.
 
-   ```bash
-   read -rs -p 'Owner password: ' password
-   printf '%s\n' "$password" | delino-gateway bootstrap owner@example.org --json >/dev/null
-   unset password
-   delino-gateway serve
-   ```
+## Conceitos
 
-4. Abra `http://127.0.0.1:8080` e entre no console web.
+| Conceito               | Significado                                                                                                                           |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| **Instalação**         | Um banco de dados com sua chave de instalação. Um ou mais processos do gateway o utilizam.                                            |
+| **Organização**        | O nível mais alto de controle de acesso. Contém equipes.                                                                              |
+| **Equipe**             | Um grupo de pessoas com funções atribuídas. Contém espaços de trabalho.                                                               |
+| **Espaço de trabalho** | A unidade de configuração. Provedores, aliases, chaves, políticas e dados de uso pertencem a um único espaço de trabalho.             |
+| **Provedor**           | Um endpoint de API de um serviço externo e os caminhos de API que você permite. Um provedor simulado não exige conta e não tem custo. |
+| **Chave do provedor**  | A credencial de uma conta no provedor externo. Ela permanece no gateway.                                                              |
+| **Alias**              | O nome do modelo que as aplicações enviam. Tem uma ou mais rotas.                                                                     |
+| **Rota**               | Um provedor, uma chave do provedor e um modelo do provedor, com seu preço e seus recursos.                                            |
+| **Chave virtual**      | O token que uma aplicação usa para inferência. Funciona em um único espaço de trabalho.                                               |
+| **Política**           | Regras de acesso, limites e regras de conteúdo para um espaço de trabalho, uma chave virtual ou um cliente.                           |
+| **Execução**           | Uma execução de agente. As solicitações com o ID dessa execução compartilham seus limites, e você pode interrompê-la.                 |
 
-Antes de permitir o acesso remoto, coloque um endpoint TLS na frente do gateway.
+Um token de inferência é diferente de um token de gerenciamento. Uma chave virtual não pode alterar a configuração. Uma sessão pessoal ou uma conta de serviço não pode enviar solicitações de inferência.
 
-## Enviar uma solicitação de teste
+## Plataformas compatíveis
 
-Este exemplo usa um provedor simulado, portanto não precisa de uma conta de provedor e não tem custo. Ele precisa de `curl` e `jq`.
+- As versões publicadas incluem executáveis para Linux nas arquiteturas `amd64` e `arm64` e uma imagem de contêiner para ambas as arquiteturas.
+- Para outros sistemas, [compile o gateway a partir do código-fonte](/pt-BR/guide/gateway/installation#build).
+- O gateway precisa de um banco de dados PostgreSQL.
 
-1. Em um segundo terminal, entre e guarde a sessão em variáveis de ambiente:
+## Limitações atuais
 
-   ```bash
-   read -rs -p 'Owner password: ' password
-   session="$(printf '%s\n' "$password" | delino-gateway login owner@example.org --json)"
-   export DELINO_GATEWAY_TOKEN="$(printf '%s\n' "$session" | jq -er '.Token')"
-   export DELINO_GATEWAY_WORKSPACE="$(printf '%s\n' "$session" | jq -er '.Workspace')"
-   unset password session
-   ```
+- A instalação armazena seu estado em uma única linha criptografada do banco de dados. Todas as operações de gravação precisam aguardar a conclusão umas das outras. O tempo de cada operação aumenta com o volume de dados retidos. Faça testes com sua própria carga e suas configurações de retenção antes de usar o gateway em produção.
+- `GET /v1/models` retorna a lista de um único provedor, não a lista dos seus aliases.
+- Um provedor simulado não oferece suporte a conexões Realtime.
+- Após três falhas consecutivas, o gateway deixa de usar um modelo. Ele só volta a usar o modelo após uma verificação de integridade bem-sucedida, e essas verificações ficam desativadas por padrão. Consulte [Integridade e recuperação](/pt-BR/guide/gateway/routing#health).
+- Não há garantia de compatibilidade com versões anteriores.
 
-2. Adicione o provedor simulado, o alias `coding` e uma chave do workspace:
+## Encontre uma página para sua tarefa
 
-   ```bash
-   printf '%s\n' '{"Name":"demo","Mock":true}' |
-     delino-gateway rpc provider.set --input -
-   printf '%s\n' '{"Name":"coding","Routes":[{"Provider":"demo","Model":"demo-v1","Context":8192,"Free":true}]}' |
-     delino-gateway rpc alias.set --input -
-   virtual_key="$(printf '%s\n' '{"Name":"local-demo"}' |
-     delino-gateway rpc key.issue --input - --json | jq -er '.Token')"
-   ```
+Configure o gateway:
 
-3. Chame o alias pelo endpoint compatível com a OpenAI:
+- [Instale o gateway](/pt-BR/guide/gateway/installation) ou use o [Docker Compose](/pt-BR/guide/gateway/docker-compose)
+- [Início rápido](/pt-BR/guide/gateway/quickstart): de um banco de dados vazio à primeira solicitação, sem uma conta de provedor
+- [Provedores e chaves](/pt-BR/guide/gateway/providers): conecte um provedor real
+- [Aliases e roteamento](/pt-BR/guide/gateway/routing): preços, rotas alternativas, integridade e regras de roteamento
 
-   ```bash
-   curl http://127.0.0.1:8080/v1/chat/completions \
-     -H "Authorization: Bearer $virtual_key" \
-     -H 'Content-Type: application/json' \
-     -d '{"model":"coding","messages":[{"role":"user","content":"Hello"}]}'
-   ```
+Conceda acesso e defina limites:
 
-O console mostra a solicitação, o modelo selecionado e as tentativas com o provedor.
+- [Chaves virtuais](/pt-BR/guide/gateway/virtual-keys)
+- [Políticas e orçamentos](/pt-BR/guide/gateway/policies)
+- [Usuários e acesso](/pt-BR/guide/gateway/access)
+- [Execuções de agentes](/pt-BR/guide/gateway/agent-runs)
 
-## Conectar um provedor
+Use e examine o gateway:
 
-O gateway aceita os formatos de solicitação nativos da OpenAI, da Anthropic e do Gemini. Para usar um provedor real, registre o endpoint e a credencial, defina os limites de gastos e, em seguida, substitua a rota simulada do alias. A [configuração de provedores](https://github.com/delinoio/mono/blob/main/oss/gateway/README.md#connect-an-authorized-provider) mostra os comandos. Uma chamada a um provedor real pode gerar cobranças desse provedor.
+- [Conecte uma aplicação](/pt-BR/guide/gateway/applications)
+- [API de inferência](/pt-BR/guide/gateway/inference-api)
+- [Uso e custos](/pt-BR/guide/gateway/usage)
+- [Solicitações e monitoramento](/pt-BR/guide/gateway/monitoring)
 
-## Usar o Gateway Cloud
+Opere o gateway:
 
-O Delino Gateway Cloud é uma prévia hospedada com dois modos:
+- [Configuração do espaço de trabalho](/pt-BR/guide/gateway/configuration): YAML, reversão, cache e tráfego espelhado
+- [Implantação](/pt-BR/guide/gateway/deployment)
+- [Backup e atualização](/pt-BR/guide/gateway/backup-upgrade)
+- [Segurança e dados](/pt-BR/guide/gateway/security)
+- [Solução de problemas](/pt-BR/guide/gateway/troubleshooting)
 
-- **Inferência hospedada:** O Delino executa o gateway, e você fornece suas próprias credenciais de provedor.
-- **Híbrido:** Sua instalação executa as solicitações, e você gerencia a política dela no Gateway Cloud.
+Consulte informações específicas:
 
-Você paga diretamente ao provedor de modelos. O Gateway Cloud não acrescenta taxas durante a prévia. Consulte o [guia do Gateway Cloud](https://github.com/delinoio/mono/blob/main/oss/gateway/CLOUD.md) para configurá-lo.
+- [Referência de comandos](/pt-BR/guide/gateway/cli)
+- [Referência de configurações](/pt-BR/guide/gateway/settings)
+
+## Gateway Cloud
+
+O [Gateway Cloud](/pt-BR/guide/gateway/cloud) é uma versão preliminar hospedada. A Delino pode operar o gateway para você, ou você pode gerenciar a política da sua própria instalação pela nuvem.
+
+## Licença
+
+O Delino Gateway usa a Licença Apache 2.0. O [código-fonte](https://github.com/delinoio/mono/tree/main/oss/gateway) é público.

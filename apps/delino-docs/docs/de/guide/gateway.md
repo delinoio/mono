@@ -1,82 +1,99 @@
 # Delino Gateway
 
-Delino Gateway ist ein selbst gehostetes KI-Gateway. Ihre Anwendungen rufen einen einzigen Endpunkt mit einem Workspace-Schlüssel und einem Modell-Alias auf. Sie können das Modell, den Anbieter oder die Zugangsdaten hinter einem Alias ändern, ohne Ihre Anwendungen anzupassen.
+Delino Gateway ist ein selbst gehostetes KI-Gateway. Ihre Anwendungen senden Modellanfragen an einen einzigen Endpunkt und verwenden dabei einen Schlüssel und einen Modellnamen, die Sie festlegen. Das Gateway wählt den Anbieter aus, fügt dessen Zugangsdaten hinzu, wendet Ihre Limits an und erfasst die Kosten.
 
-**Delino Gateway ist eine Entwicklungsvorschau.** Beginnen Sie mit einem simulierten Anbieter und lesen Sie das [Betriebshandbuch](https://github.com/delinoio/mono/blob/main/oss/gateway/OPERATIONS.md), bevor Sie einen kostenpflichtigen Anbieter aktivieren.
+**Delino Gateway ist eine Entwicklungsvorschau.** Schnittstellen können sich von Version zu Version ändern. Beginnen Sie mit einem Mock-Anbieter und legen Sie Limits fest, bevor Sie einen kostenpflichtigen Anbieter nutzen.
 
-## Gateway installieren
+## Für wen ist das Gateway gedacht?
 
-1. Öffnen Sie die [Delino-Gateway-Releases](https://github.com/delinoio/mono/releases?q=delino-gateway&expanded=true).
-2. Laden Sie `delino-gateway-v<version>-linux-<arch>.tar.gz` für `amd64` oder `arm64` herunter.
-3. Vergleichen Sie die Datei mit ihrem Eintrag in `SHA256SUMS`.
-4. Entpacken Sie das Archiv und legen Sie `delino-gateway` in Ihrem `PATH` ab.
+- **Anwendungsentwickler** rufen mit dem SDK von OpenAI, Anthropic oder Gemini einen einzigen Endpunkt auf. Sie müssen sich nicht um die Zugangsdaten der Anbieter kümmern.
+- **Plattformteams** ändern das Modell, den Anbieter oder die Zugangsdaten hinter einem Namen, ohne die Anwendungen zu ändern.
+- **Budgetverantwortliche** legen Limits für einen Arbeitsbereich, einen Kunden, einen Schlüssel oder einen Agentenlauf fest und sehen die Kosten jeder Anfrage.
 
-Die ausführbare Datei enthält den Server, das Befehlszeilentool und die Webkonsole.
+## Funktionsweise
 
-## Gateway starten
+Eine einzige ausführbare Datei, `delino-gateway`, enthält den Server, die Webkonsole und das Befehlszeilenwerkzeug. Das Gateway speichert seinen Zustand in PostgreSQL.
 
-Sie benötigen eine eigene PostgreSQL-Datenbank und eine Datenbankrolle, die Tabellen erstellen darf.
+1. Eine Anwendung sendet eine Anfrage mit einem virtuellen Schlüssel und dem Namen eines Alias.
+2. Das Gateway prüft den Schlüssel, die Richtlinien und die Budgets.
+3. Es wählt eine Route des Alias aus und sendet die Anfrage im ursprünglichen Format an den Anbieter.
+4. Wenn der Anbieter ausfällt, bevor die Antwort beginnt, kann das Gateway die nächste Route ausprobieren.
+5. Das Gateway gibt die Antwort zurück und erfasst die Versuche, die Tokens und die Kosten. Es speichert weder den Prompt noch die Antwort, es sei denn, Sie aktivieren den Ergebnis-Cache.
 
-1. Setzen Sie `DATABASE_URL` auf die Verbindungs-URL der Datenbank.
-2. Erstellen Sie mit `openssl rand -base64 32` einen Installationsschlüssel und setzen Sie ihn als `MASTER_KEY`. Bewahren Sie den Schlüssel in einem Secret-Manager auf. Wenn Sie ihn verlieren, können Sie die gespeicherten Daten nicht mehr lesen.
-3. Erstellen Sie den Eigentümer und starten Sie den Server. Das Passwort muss 12 bis 1024 Byte lang sein.
+Das Gateway leitet Anfragen im nativen Format des Anbieters weiter. Es wandelt eine OpenAI-Anfrage nicht in eine Anthropic- oder Gemini-Anfrage um.
 
-   ```bash
-   read -rs -p 'Owner password: ' password
-   printf '%s\n' "$password" | delino-gateway bootstrap owner@example.org --json >/dev/null
-   unset password
-   delino-gateway serve
-   ```
+## Konzepte
 
-4. Öffnen Sie `http://127.0.0.1:8080` und melden Sie sich an der Webkonsole an.
+| Konzept                  | Bedeutung                                                                                                                               |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| **Installation**         | Eine Datenbank mit ihrem Installationsschlüssel. Ein oder mehrere Gateway-Prozesse nutzen sie.                                          |
+| **Organisation**         | Die oberste Ebene der Zugriffsverwaltung. Sie enthält Teams.                                                                            |
+| **Team**                 | Eine Gruppe von Personen mit Rollen. Sie enthält Arbeitsbereiche.                                                                       |
+| **Arbeitsbereich**       | Die Konfigurationseinheit. Anbieter, Aliasse, Schlüssel, Richtlinien und Nutzungsdaten gehören jeweils zu einem Arbeitsbereich.         |
+| **Anbieter**             | Ein vorgelagerter API-Endpunkt und die API-Pfade, die Sie zulassen. Ein Mock-Anbieter erfordert kein Konto und verursacht keine Kosten. |
+| **Anbieterschlüssel**    | Die Zugangsdaten eines Kontos beim vorgelagerten Anbieter. Sie verbleiben im Gateway.                                                   |
+| **Alias**                | Der Modellname, den Anwendungen senden. Er hat eine oder mehrere Routen.                                                                |
+| **Route**                | Ein Anbieter, ein Anbieterschlüssel und ein vorgelagertes Modell mit seinem Preis und seinen Funktionen.                                |
+| **Virtueller Schlüssel** | Das Token, das eine Anwendung für die Inferenz verwendet. Es gilt in einem Arbeitsbereich.                                              |
+| **Richtlinie**           | Zugriffsregeln, Limits und Inhaltsregeln für einen Arbeitsbereich, einen virtuellen Schlüssel oder einen Kunden.                        |
+| **Lauf**                 | Eine einzelne Ausführung eines Agenten. Für Anfragen mit der ID des Laufs gelten gemeinsame Limits. Sie können den Lauf stoppen.        |
 
-Stellen Sie dem Gateway einen TLS-Endpunkt voran, bevor Sie den Fernzugriff erlauben.
+Inferenz- und Verwaltungstokens sind unterschiedliche Tokens. Mit einem virtuellen Schlüssel lässt sich die Konfiguration nicht ändern. Mit einer persönlichen Sitzung oder einem Dienstkonto lassen sich keine Inferenzanfragen senden.
 
-## Testanfrage senden
+## Unterstützte Plattformen
 
-Dieses Beispiel verwendet einen simulierten Anbieter. Es benötigt daher kein Anbieterkonto und verursacht keine Kosten. Es benötigt `curl` und `jq`.
+- Die Releases enthalten ausführbare Linux-Dateien für `amd64` und `arm64` sowie ein Container-Image für beide Architekturen.
+- Für andere Systeme [kompilieren Sie das Gateway aus dem Quellcode](/de/guide/gateway/installation#build).
+- Das Gateway benötigt eine PostgreSQL-Datenbank.
 
-1. Melden Sie sich in einem zweiten Terminal an und speichern Sie die Sitzung in Umgebungsvariablen:
+## Aktuelle Einschränkungen
 
-   ```bash
-   read -rs -p 'Owner password: ' password
-   session="$(printf '%s\n' "$password" | delino-gateway login owner@example.org --json)"
-   export DELINO_GATEWAY_TOKEN="$(printf '%s\n' "$session" | jq -er '.Token')"
-   export DELINO_GATEWAY_WORKSPACE="$(printf '%s\n' "$session" | jq -er '.Workspace')"
-   unset password session
-   ```
+- Die Installation speichert ihren Zustand in einer einzigen verschlüsselten Datenbankzeile. Alle Schreibvorgänge müssen aufeinander warten. Die Dauer jedes Vorgangs nimmt mit der Menge der aufbewahrten Daten zu. Testen Sie das Gateway mit Ihrer eigenen Last und Ihren Aufbewahrungseinstellungen, bevor Sie es in der Produktion einsetzen.
+- `GET /v1/models` gibt die Modellliste eines einzelnen Anbieters zurück, nicht die Liste Ihrer Aliasse.
+- Ein Mock-Anbieter unterstützt keine Realtime-Verbindungen.
+- Nach drei aufeinanderfolgenden Fehlern verwendet das Gateway ein Modell nicht mehr. Es verwendet das Modell erst nach einer erfolgreichen Zustandsprüfung wieder. Diese Prüfungen sind standardmäßig deaktiviert. Siehe [Zustand und Wiederherstellung](/de/guide/gateway/routing#health).
+- Es gibt keine Garantie für die Kompatibilität mit früheren Versionen.
 
-2. Fügen Sie den simulierten Anbieter, den Alias `coding` und einen Workspace-Schlüssel hinzu:
+## Die passende Seite für Ihre Aufgabe finden
 
-   ```bash
-   printf '%s\n' '{"Name":"demo","Mock":true}' |
-     delino-gateway rpc provider.set --input -
-   printf '%s\n' '{"Name":"coding","Routes":[{"Provider":"demo","Model":"demo-v1","Context":8192,"Free":true}]}' |
-     delino-gateway rpc alias.set --input -
-   virtual_key="$(printf '%s\n' '{"Name":"local-demo"}' |
-     delino-gateway rpc key.issue --input - --json | jq -er '.Token')"
-   ```
+Gateway einrichten:
 
-3. Rufen Sie den Alias über den OpenAI-kompatiblen Endpunkt auf:
+- [Gateway installieren](/de/guide/gateway/installation) oder [Docker Compose](/de/guide/gateway/docker-compose) verwenden
+- [Schnellstart](/de/guide/gateway/quickstart): von einer leeren Datenbank zur ersten Anfrage, ohne Konto bei einem Anbieter
+- [Anbieter und Schlüssel](/de/guide/gateway/providers): einen echten Anbieter anbinden
+- [Aliasse und Routing](/de/guide/gateway/routing): Preise, Fallback, Zustandsprüfungen und Routingregeln
 
-   ```bash
-   curl http://127.0.0.1:8080/v1/chat/completions \
-     -H "Authorization: Bearer $virtual_key" \
-     -H 'Content-Type: application/json' \
-     -d '{"model":"coding","messages":[{"role":"user","content":"Hello"}]}'
-   ```
+Zugriff gewähren und Limits festlegen:
 
-Die Konsole zeigt die Anfrage, das ausgewählte Modell und die Versuche beim Anbieter.
+- [Virtuelle Schlüssel](/de/guide/gateway/virtual-keys)
+- [Richtlinien und Budgets](/de/guide/gateway/policies)
+- [Benutzer und Zugriff](/de/guide/gateway/access)
+- [Agentenläufe](/de/guide/gateway/agent-runs)
 
-## Anbieter verbinden
+Gateway nutzen und untersuchen:
 
-Das Gateway akzeptiert die nativen Anfrageformate von OpenAI, Anthropic und Gemini. Um einen echten Anbieter zu verwenden, registrieren Sie dessen Endpunkt und Zugangsdaten, legen Sie die Ausgabenlimits fest und ersetzen Sie dann die simulierte Route des Alias. Die Befehle finden Sie in der [Anbietereinrichtung](https://github.com/delinoio/mono/blob/main/oss/gateway/README.md#connect-an-authorized-provider). Ein Aufruf bei einem echten Anbieter kann dort Kosten verursachen.
+- [Eine Anwendung anbinden](/de/guide/gateway/applications)
+- [Inferenz-API](/de/guide/gateway/inference-api)
+- [Nutzung und Kosten](/de/guide/gateway/usage)
+- [Anfragen und Überwachung](/de/guide/gateway/monitoring)
 
-## Gateway Cloud verwenden
+Gateway betreiben:
 
-Delino Gateway Cloud ist eine gehostete Vorschau mit zwei Modi:
+- [Arbeitsbereichskonfiguration](/de/guide/gateway/configuration): YAML, Rollback, Cache und Shadow Traffic
+- [Bereitstellung](/de/guide/gateway/deployment)
+- [Sicherung und Upgrade](/de/guide/gateway/backup-upgrade)
+- [Sicherheit und Daten](/de/guide/gateway/security)
+- [Fehlerbehebung](/de/guide/gateway/troubleshooting)
 
-- **Gehostete Inferenz:** Delino betreibt das Gateway, und Sie stellen Ihre eigenen Anbieter-Zugangsdaten bereit.
-- **Hybrid:** Ihre Installation führt die Anfragen aus, und Sie verwalten deren Richtlinie über Gateway Cloud.
+Details nachschlagen:
 
-Sie bezahlen den Modellanbieter direkt. Gateway Cloud erhebt während der Vorschau keine zusätzlichen Gebühren. Informationen zur Einrichtung finden Sie im [Gateway-Cloud-Leitfaden](https://github.com/delinoio/mono/blob/main/oss/gateway/CLOUD.md).
+- [Befehlsreferenz](/de/guide/gateway/cli)
+- [Einstellungsreferenz](/de/guide/gateway/settings)
+
+## Gateway Cloud
+
+[Gateway Cloud](/de/guide/gateway/cloud) ist eine gehostete Vorschauversion. Delino kann das Gateway für Sie betreiben, oder Sie können die Richtlinie Ihrer eigenen Installation über die Cloud verwalten.
+
+## Lizenz
+
+Delino Gateway steht unter der Apache-Lizenz 2.0. Der [Quellcode](https://github.com/delinoio/mono/tree/main/oss/gateway) ist öffentlich zugänglich.

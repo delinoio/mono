@@ -189,16 +189,66 @@ var lstatStaging = os.Lstat
 // tests replace it to fail the lookup.
 var lstatPublishName = os.Lstat
 
+// readPublishDir lists the destination directory to tell a distinct staging
+// entry from an alias of the destination; tests replace it to fail or to model
+// an alias.
+var readPublishDir = os.ReadDir
+
+// stagingIsDistinctEntry reports whether the staging name and the destination
+// are two directory entries. The rename of the publication link is a no-op,
+// and leaves the publication link in place, when the destination already names
+// the staged file. The staging name is then a second link to the published
+// file, unless the two spellings resolve to one directory entry (for example
+// on a case-insensitive file system). The destination directory stores the
+// spelling of an entry once, so the entries are distinct only when the listing
+// holds both exact names. Removing an alias would remove the destination.
+func (e *writeEntry) stagingIsDistinctEntry() (bool, error) {
+	dir, target := splitTarget(e.target)
+	_, staging := splitTarget(e.tmp)
+	if target == "" || staging == "" {
+		return false, nil
+	}
+	items, err := readPublishDir(dir)
+	if err != nil {
+		return false, err
+	}
+	var foundTarget, foundStaging bool
+	for _, item := range items {
+		switch item.Name() {
+		case target:
+			foundTarget = true
+		case staging:
+			foundStaging = true
+		}
+	}
+	return foundTarget && foundStaging, nil
+}
+
 // settlePublishName records the outcome of the lookup that follows a
-// successful publication rename. A present name sets recordOnly, an absent
-// name leaves staging removal enabled, and any other error marks the outcome
-// unknown so that cleanup repeats the lookup before it releases anything.
+// successful publication rename. An absent name leaves staging removal
+// enabled. A present name means that the destination already named the staged
+// file, so the rename changed nothing: it sets recordOnly only when the staging
+// name is the destination itself, and otherwise leaves staging removal enabled
+// for the distinct staging link. Any other error, from that lookup or from the
+// directory listing, marks the outcome unknown so that cleanup repeats the
+// lookup before it releases anything.
 func (e *writeEntry) settlePublishName() {
 	e.publishUnknown = false
 	_, err := lstatPublishName(siblingPath(e.reservation.Dir, writePublishName))
 	switch {
 	case err == nil:
-		e.recordOnly = true
+		distinct, listErr := e.stagingIsDistinctEntry()
+		switch {
+		case listErr == nil:
+			e.recordOnly = !distinct
+		case isAbsentError(listErr):
+			// The destination directory is gone, and so is the staging name
+			// under that path. A pinned directory still removes the link.
+			e.recordOnly = false
+		default:
+			e.recordOnly = false
+			e.publishUnknown = true
+		}
 	case isAbsentError(err):
 		e.recordOnly = false
 	default:

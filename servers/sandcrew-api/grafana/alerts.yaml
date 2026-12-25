@@ -1,0 +1,18 @@
+# Prometheus rule group for the operators' Grafana contact point.
+# Lag and resume rate thresholds await the first 14 days of internal data.
+groups:
+  - name: sandcrew-api
+    rules:
+      - alert: SandCrewR2FlushFailing
+        expr: sum(increase(sandcrew_r2_flush_failures_total[5m])) > 0
+        for: 15m
+        labels:
+          team: operators
+        annotations:
+          summary: SandCrew transcript flushes have been failing for 15 minutes
+      - alert: SandCrewRestoreFailed
+        expr: sum(increase(sandcrew_session_ends_total{reason="RESTORE_FAILED"}[5m])) > 0
+        labels:
+          team: operators
+        annotations:
+          summary: A SandCrew session ended after a failed restore

@@ -1,0 +1,220 @@
+# Gateway Cloud
+
+Gateway Cloud ist eine gehostete Vorschauversion von Delino Gateway. Sie bietet zwei Betriebsmodi:
+
+- **Gehostete Inferenz:** Delino betreibt das Gateway. Ihre Anwendungen senden Anfragen an `https://gateway.api.delino.io`, und Sie stellen Ihre eigenen Anbieterschlüssel bereit.
+- **Hybrid:** Ihre eigene Installation verarbeitet die Anfragen. Sie veröffentlichen die Richtlinie Ihrer Installation in Gateway Cloud, und Gateway Cloud erhält deren Status und Gesamtnutzung.
+
+Sie bezahlen die Modellanbieter direkt. Während der Vorschauphase erhebt Gateway Cloud keine zusätzlichen Gebühren und erfordert kein Abrechnungskonto.
+
+Sie benötigen ein [Delino-Konto](/de/guide/accounts-billing/account).
+
+## Webkonsole verwenden {#console}
+
+1. Öffnen Sie die [Gateway Cloud-Konsole](https://gateway.delino.io) und melden Sie sich mit Ihrem Delino-Konto an. Ihr privater Arbeitsbereich steht Ihnen beim ersten Besuch zur Verfügung.
+2. Fügen Sie einen Anbieter, einen Anbieterschlüssel und einen Alias hinzu. Die Seiten entsprechen denen der Konsole Ihrer eigenen Installation, allerdings ohne die Funktionen, die [in Gateway Cloud nicht verfügbar sind](#differences).
+3. Stellen Sie einen virtuellen Schlüssel aus. Unter **Overview** finden Sie die Basis-URL für die SDKs.
+
+Auf der Seite **Installations** registrieren und verwalten Sie die Installationen für [Hybrid](#hybrid). Die Konsole ist nur auf Englisch verfügbar.
+
+Die nächsten Abschnitte beschreiben dieselben Aufgaben auf der Befehlszeile.
+
+## Befehlszeile vorbereiten {#before-you-start}
+
+- [Installieren Sie das Archiv oder das Image](/de/guide/gateway/installation) von `delino-gateway` in Version 0.2.0 oder höher.
+- Lassen Sie sich den Anmeldeendpunkt und die Anwendungs-ID für die Vorschauversion von dem Administrator geben, der Ihnen den Zugriff gewährt hat. Für diese Werte gibt es auf der Befehlszeile keine Standardvorgaben.
+- Installieren Sie `jq`. Die Beispiele sind für Bash ausgelegt.
+
+## Über die Befehlszeile anmelden {#sign-in}
+
+1. Legen Sie die beiden Werte fest:
+
+   ```bash
+   export DELINO_GATEWAY_LOGTO_ENDPOINT=<sign-in-endpoint>
+   export DELINO_GATEWAY_LOGTO_APP_ID=<application-id>
+   ```
+
+2. Starten Sie die Anmeldung. Der Befehl zeigt eine Webadresse und einen Code an. Öffnen Sie die Adresse, melden Sie sich an und geben Sie den Code ein.
+
+   ```bash
+   delino-gateway cloud login --save
+   delino-gateway cloud whoami
+   ```
+
+Der Befehl [speichert die Anmeldung](/de/guide/gateway/cli#saved-login) und Ihren ersten Arbeitsbereich für spätere `cloud`-Befehle. Er erneuert das Zugriffstoken automatisch. Um die Anmeldung zu widerrufen und zu löschen, führen Sie `delino-gateway cloud logout` aus.
+
+`--save` erfordert eine neuere Version als 0.2.1. Um das Token nur im aktuellen Terminal zu speichern, verwenden Sie diesen Befehl:
+
+```bash
+export DELINO_GATEWAY_CLOUD_TOKEN="$(delino-gateway cloud login)"
+```
+
+Dieses Token ist nur kurze Zeit gültig. Wenn ein Befehl `unauthenticated` meldet, melden Sie sich erneut an. Führen Sie zum Abschluss `unset DELINO_GATEWAY_CLOUD_TOKEN` aus.
+
+## Gehostete Inferenz verwenden {#hosted}
+
+1. Rufen Sie die ID Ihres Arbeitsbereichs ab. Beim ersten Aufruf werden für Ihr Konto eine private Organisation, ein Team und ein Arbeitsbereich erstellt.
+
+   ```bash
+   workspace="$(delino-gateway cloud rpc identity.list --json | jq -er '.Workspaces[0].ID')"
+   ```
+
+2. Fügen Sie einen Mock-Anbieter und einen Alias hinzu:
+
+   ```bash
+   printf '%s\n' '{"Name":"demo","Mock":true}' |
+     delino-gateway cloud rpc provider.set --workspace "$workspace" --input -
+   printf '%s\n' '{"Name":"coding","Routes":[{"Provider":"demo","Model":"demo-v1","Context":8192,"Free":true}]}' |
+     delino-gateway cloud rpc alias.set --workspace "$workspace" --input -
+   ```
+
+3. Stellen Sie einen virtuellen Schlüssel aus und senden Sie eine Anfrage:
+
+   ```bash
+   virtual_key="$(printf '%s\n' '{"Name":"test"}' |
+     delino-gateway cloud rpc key.issue --workspace "$workspace" --input - --json | jq -er '.Token')"
+   curl https://gateway.api.delino.io/v1/chat/completions \
+     -H "Authorization: Bearer $virtual_key" \
+     -H 'Content-Type: application/json' \
+     -d '{"model":"coding","messages":[{"role":"user","content":"Hello"}]}'
+   ```
+
+Um einen echten Anbieter zu verwenden, folgen Sie der Anleitung unter [Anbieter und Schlüssel](/de/guide/gateway/providers) und verwenden Sie dabei `cloud rpc` und `--workspace`. Legen Sie [Limits](/de/guide/gateway/policies) fest, bevor Sie Schlüssel ausstellen. Verwenden Sie in Anwendungen die Basis-URL `https://gateway.api.delino.io/v1` für OpenAI-SDKs und `https://gateway.api.delino.io` für die SDKs von Anthropic und Google.
+
+Die CLI verwendet `DELINO_GATEWAY_WORKSPACE`, `DELINO_GATEWAY_TOKEN` und `DELINO_GATEWAY_URL` nicht für `cloud`-Befehle. Geben Sie den Arbeitsbereich mit `--workspace` an oder verwenden Sie den Arbeitsbereich der gespeicherten Anmeldung.
+
+### Unterschiede zur eigenen Installation {#differences}
+
+- Ein echter Anbieter muss einen Schlüssel erfordern, und seine Basis-URL muss ein von Delino genehmigter HTTPS-Ursprung sein. Bei einem anderen Ursprung schlägt `provider.set` mit `permission_denied` fehl. Standardmäßig ist `https://api.openai.com` als Ursprung genehmigt.
+- Geben Sie den Anbieterschlüssel in `Secret` an. Verweise auf Geheimnisspeicher sind nicht verfügbar.
+- Sie können Teams, Arbeitsbereiche und [Diensttoken](#service-tokens) erstellen, aber keine Personen einladen oder Rollen zuweisen.
+- Folgende Funktionen sind nicht verfügbar: Sicherung und Wiederherstellung, Agentenausführungen, geplante Schlüsselrotation, Webhooks, öffentlicher Status, Anbieterabrechnungen und OIDC-Anmeldung.
+- Sie können die gesamte [Arbeitsbereichskonfiguration](/de/guide/gateway/configuration) mit `config.preview`, `config.apply`, `config.history` und `config.rollback` ändern. Jeder darin enthaltene Anbieter muss entweder ein Mock-Anbieter sein oder einen genehmigten Ursprung verwenden und einen Schlüssel erfordern. `config.import` entfernt andere Endpunkte und gibt eine Warnung aus.
+- `Health.ProbeInterval` muss 0 oder mindestens eine Minute betragen. Ohne Prüfungen erholt sich ein [als fehlerhaft eingestuftes Modell](/de/guide/gateway/routing#health) nicht.
+- Eine Überwachungsregel darf keine `Destination` enthalten. Rufen Sie die [aufgezeichneten Warnmeldungen](/de/guide/gateway/monitoring#recorded-alerts) mit `monitor.get` und den Integritätsstatus der Anbieter mit `status.get` ab.
+
+Anfragedetails werden 30 Tage lang aufbewahrt. Nutzungsdaten und Auditprotokolleinträge werden 365 Tage lang aufbewahrt.
+
+### Einem Programm eigenen Zugriff gewähren {#service-tokens}
+
+Das Token von `cloud login` ist nur kurze Zeit gültig. Erstellen Sie für einen KI-Agenten oder ein anderes Programm ein Diensttoken für einen einzelnen Arbeitsbereich. Wählen Sie nur die Berechtigungen aus, die das Programm benötigt. Das Token in diesem Beispiel ist 30 Tage lang gültig:
+
+```bash
+expires="$(date -u -d '+30 days' +%Y-%m-%dT%H:%M:%SZ)"
+jq -n --arg scope "$workspace" --arg expires "$expires" \
+  '{Name:"agent",Scope:$scope,Role:"admin",Permissions:["view","use","manage"],ExpiresAt:$expires}' |
+  delino-gateway cloud rpc service.create --input - --json > service.json
+```
+
+Verwenden Sie unter macOS für die erste Zeile `date -u -v+30d +%Y-%m-%dT%H:%M:%SZ`.
+
+Die Datei `service.json` enthält das Token. Übertragen Sie den Wert von `Token` als `DELINO_GATEWAY_CLOUD_TOKEN` in den Geheimnismanager des Programms und löschen Sie die Datei.
+
+- Wenn das Programm ein eigenes Benutzerkonto auf einem Computer hat, kann es stattdessen mit `delino-gateway cloud login --token --save` [das Token speichern](/de/guide/gateway/cli#saved-login).
+- `Scope` ist die ID eines Teams oder eines Arbeitsbereichs. `ExpiresAt` ist optional und darf höchstens 365 Tage in der Zukunft liegen.
+- `Permissions` kann `view`, `use`, `manage` und `manage_keys` enthalten.
+- Das Token funktioniert nur mit `cloud rpc`. Es kann weder Inferenzanfragen ausführen noch Hybrid-Installationen ändern oder Teams, Arbeitsbereiche oder weitere Diensttoken erstellen.
+- `identity.list` zeigt die aktiven Dienstkonten unter `Services` an. Um ein Dienstkonto zu widerrufen, verwenden Sie `service.revoke` mit dessen `ID`. Virtuelle Schlüssel, die das Konto für sich selbst ausgestellt hat, werden gleichzeitig ungültig.
+
+## Eigene Installation mit Hybrid verwalten {#hybrid}
+
+Mit Hybrid verarbeitet Ihre Installation weiterhin alle Anfragen und behält die Anbieterschlüssel. Sie baut die Verbindung zu Gateway Cloud auf, sodass Sie keinen eingehenden Zugriff einrichten müssen.
+
+### Installation verbinden
+
+1. Konfigurieren Sie die Anbieter, die Anbieterschlüssel und die Routen in Ihrer Installation. Speichern Sie die [lokale Verwaltungssitzung](/de/guide/gateway/cli#session) in `DELINO_GATEWAY_TOKEN` und `DELINO_GATEWAY_WORKSPACE` und das Cloud-Token in `DELINO_GATEWAY_CLOUD_TOKEN`.
+2. Registrieren Sie die Installation. Der Name dient der besseren Erkennbarkeit für Benutzer.
+
+   ```bash
+   registration="$(delino-gateway cloud register edge --json)"
+   installation="$(printf '%s\n' "$registration" | jq -er '.credentials.installationId')"
+   ```
+
+3. Veröffentlichen Sie die aktuelle Konfiguration als erste Version. Das Dokument ist ein JSON-Objekt mit einem Eintrag pro Arbeitsbereich. Die erwartete Version für die erste Veröffentlichung ist 0.
+
+   ```bash
+   delino-gateway rpc config.get --json |
+     jq --arg id "$DELINO_GATEWAY_WORKSPACE" '{($id): .}' > policy.json
+   delino-gateway cloud publish "$installation" 0 --input policy.json
+   ```
+
+   Wenn in der Installation mehrere Arbeitsbereiche konfiguriert sind, fügen Sie alle in dasselbe Objekt ein. Stellen Sie vor der Veröffentlichung sicher, dass Namen, URLs und Mock-Antworten weder Geheimnisse noch Kundendaten enthalten.
+
+4. Übertragen Sie zwei Werte aus `registration` in den Geheimnismanager der Installation: `.credentials.token` als `HYBRID_TOKEN` und `.credentials.signingKey` als `HYBRID_SIGNING_KEY`. Gateway Cloud zeigt diese Werte nicht erneut an. Führen Sie anschließend `unset registration` aus.
+5. Legen Sie `HYBRID` für jeden Prozess der Installation fest und starten Sie die Installation neu. `Validity` wird in Nanosekunden angegeben. Der folgende Wert entspricht fünf Minuten.
+
+   ```json
+   {
+     "Endpoint": "https://gateway.api.delino.io",
+     "InstallationID": "<installation-id>",
+     "Validity": 300000000000,
+     "MaxAttempts": 8
+   }
+   ```
+
+6. Überprüfen Sie die Verbindung. `Serving` muss den Wert `true` haben.
+
+   ```bash
+   delino-gateway rpc hybrid.status
+   ```
+
+   Die Konsole zeigt dieselben Daten unter **Access** auf der Registerkarte **Hybrid** an. Nur der Eigentümer der Installation kann sie sehen.
+
+### Richtlinie ändern
+
+1. Rufen Sie die aktuelle Version und die Richtlinie ab:
+
+   ```bash
+   delino-gateway cloud get "$installation" --json |
+     jq '{version: .installation.version, policy: (.configurationJson | fromjson)}'
+   ```
+
+2. Bearbeiten Sie die vollständige Richtlinie und veröffentlichen Sie sie mit der aktuellen Versionsnummer:
+
+   ```bash
+   delino-gateway cloud publish "$installation" <current-version> --input policy.json
+   ```
+
+Die Installation prüft die neue Version innerhalb weniger Sekunden und wendet sie an. Wenn in der Zwischenzeit eine andere Person eine Version veröffentlicht hat, schlägt der Befehl mit `failed_precondition` fehl. Rufen Sie die Richtlinie erneut ab.
+
+Solange Hybrid aktiv ist, lässt die Installation weder lokale Änderungen an Anbietern, Aliasen, Richtlinien und der Konfiguration noch eine Wiederherstellung zu. Anbieterschlüssel, virtuelle Schlüssel und Rollen bleiben lokal und können von Ihnen geändert werden.
+
+Gateway Cloud kann keine Anbieter hinzufügen oder ändern. Die Anbieter in der veröffentlichten Richtlinie müssen mit denen in der Installation übereinstimmen. So ändern Sie einen Anbieter:
+
+1. Entfernen Sie die drei `HYBRID`-Einstellungen aus der Installation und starten Sie sie neu.
+2. Ändern Sie den Anbieter lokal.
+3. Veröffentlichen Sie die neue Konfiguration.
+4. Stellen Sie die Einstellungen wieder her und starten Sie die Installation erneut.
+
+### Verbindungsabbruch
+
+Jede erfolgreiche Synchronisierung verlängert die Gültigkeit der Richtlinie um fünf Minuten oder um die kürzere, in `Validity` angegebene Dauer. Wenn die Verbindung abbricht, arbeitet die Installation bis zum Ablauf dieses Zeitraums mit der letzten Richtlinie weiter. Danach lehnt sie alle Anfragen mit dem Status 403 ab, und `GET /readyz` gibt 503 zurück. Sobald die Synchronisierung wieder erfolgreich ist, nimmt die Installation den Betrieb wieder auf.
+
+### Status und Nutzung anzeigen
+
+```bash
+delino-gateway cloud list
+delino-gateway cloud get "$installation" --json
+```
+
+Das Ergebnis enthält den zuletzt gemeldeten Status, dessen Zeitstempel in `reportedUnix` und die stündlichen Nutzungsdaten für maximal 168 Stunden. Der Status kann veraltet sein. Prüfen Sie daher den Zeitstempel. Um ältere Nutzungsdaten abzurufen, geben Sie nach der Installations-ID die älteste zurückgegebene Stunde in Unix-Sekunden an.
+
+Wenn die Übermittlung eines Berichts mehrmals fehlschlägt, hält die Installation ihn zurück. Beheben Sie das Problem und verwenden Sie **Retry delivery by ID** auf der Registerkarte **Hybrid** oder `hybrid.replay` mit der `ID` aus `HeldIDs`.
+
+### Welche Daten Gateway Cloud erhält {#hybrid-data}
+
+- Die veröffentlichte Konfiguration.
+- Den Status: Richtlinienversion, letzte Synchronisierung, Ablaufzeitpunkt, Betriebsbereitschaft, Synchronisierungsfehler und Anzahl der zurückgehaltenen Berichte.
+- Die stündliche Nutzung der gesamten Installation: Anfragen, Eingabetoken, Ausgabetoken und Kosten.
+
+Gateway Cloud erhält weder Prompts noch Antworten, Anbieterschlüssel, virtuelle Schlüssel oder Nutzungsdaten einzelner Schlüssel oder Kunden.
+
+### Zugangsdaten rotieren oder Verbindung widerrufen
+
+- `delino-gateway cloud rotate "$installation" --json` ersetzt das Token und den Signaturschlüssel. Die alten Werte werden sofort ungültig. Hinterlegen Sie daher die neuen Werte für jeden Prozess, bevor die aktuelle Richtlinie abläuft.
+- `delino-gateway cloud revoke "$installation"` beendet die Registrierung dauerhaft. Die Installation kann noch bis zu fünf Minuten mit der letzten Richtlinie weiterarbeiten. Um die Installation ohne Gateway Cloud zu verwenden, entfernen Sie die `HYBRID`-Einstellungen und starten Sie sie neu. Die letzte Richtlinie bleibt als lokale Konfiguration erhalten.
+
+## Nächste Schritte
+
+- [Sicherheit und Daten](/de/guide/gateway/security) vergleicht die Datenspeicherung in allen Betriebsmodi.
+- Die [Befehlsreferenz](/de/guide/gateway/cli) listet die Cloud-Befehle auf.

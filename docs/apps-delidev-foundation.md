@@ -121,6 +121,7 @@ Prerequisites:
 - macOS and Windows: CMake and Ninja, for the CEF C++ wrapper.
 - Go, for the [`byoa` sidecar](#byoa-sidecar) of `tauri dev`, `tauri build` and `tauri bundle` on desktop. See the [Go version](repository-workflow-contract.md#installation).
 - macOS 13.0 or newer to run the app. The pinned CEF runtime (`tauri-runtime-cef`, CEF 154) embeds a framework whose Mach-O minimum is macOS 13.0 on Apple Silicon and Intel, so `bundle.macOS.minimumSystemVersion` in `apps/delidev/src-tauri/tauri.conf.json` is `13.0`. Tauri otherwise defaults to `10.13`. The bundler writes the value as `LSMinimumSystemVersion` in the app's `Info.plist`, also for the app inside the disk image. When the CEF pin changes, check the `minos` of `Contents/Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework` with `xcrun vtool -show-build` and raise the declared minimum if the framework requires a newer version.
+- Optional: the [OAuth client IDs](apps-delidev-services-contract.md#oauth) in the environment of the build. A build without them has no OAuth sign-in.
 - About 1 GB of disk space for the CEF distribution, which the first build downloads.
 - Android: Android SDK, NDK and the Rust Android targets. iOS: macOS with Xcode and the Rust iOS targets.
 
@@ -171,7 +172,7 @@ This section owns the release channels, the signing decisions and the setup of t
 | Windows x64                                        | The same GitHub Release                  | No code signature in the first releases.                                      |
 | Linux x64                                          | The same GitHub Release                  | No package signature.                                                         |
 
-- The first release covers every target in the table. App Store and Google Play production releases, Windows ARM64 and Linux ARM64 are not part of it.
+- The first release covers every target in the table except Android. Google closed the earlier developer account of the maintainer, and a new personal account needs a [physical Android device](https://support.google.com/googleplay/android-developer/answer/14316361) for its verification. Until the account and the Android setup are ready, [`deploy.googlePlay`](repository-workflow-contract.md#google-play-switch) stays `false`. App Store and Google Play production releases, Windows ARM64 and Linux ARM64 are not part of it.
 - The GitHub Release is a normal release, not a pre-release or a draft. Publish it with `--latest=false`, like the other [binary releases](repository-workflow-contract.md#binary-releases).
 - The Windows release is one NSIS installer. It installs the app for the current user without administrator rights, and an update can run it without a window. There is no MSI package. The Linux release has an AppImage, a Debian package and an RPM package.
 - Windows installers without a code signature cause a Microsoft Defender SmartScreen warning. The notes of each GitHub Release tell users about it. Record the signing method here before the first signed Windows release.
@@ -218,7 +219,7 @@ The `releases` GitHub environment holds every release credential of the app. Do 
 
 ### Setup before the first release
 
-The maintainer does these steps once. Do not remove `@apps/delidev` from the Changesets `ignore` list before they are complete: the next deployment would select the app, and a missing credential would stop the releases of all packages.
+The maintainer does these steps once. Do not remove `@apps/delidev` from the Changesets `ignore` list before they are complete: the next deployment would select the app, and a missing credential would stop the releases of all packages. The Android steps (the Google Play part of step 1 and steps 4 to 6) can follow later. Complete them before a pull request sets `deploy.googlePlay` to `true`.
 
 1. Register the app `io.delino.delidev` in App Store Connect and in the Google Play Console. In App Store Connect, create an internal TestFlight group that gets new builds automatically.
 2. Create the update signing key with `pnpm --filter @apps/delidev tauri signer generate -w <file>` and a password. Store the private key and the password as secrets. Keep an offline backup of both.

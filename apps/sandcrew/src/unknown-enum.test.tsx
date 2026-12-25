@@ -9,6 +9,7 @@ import type { MessageShape } from "@bufbuild/protobuf";
 import { type Transport } from "@connectrpc/connect";
 import { QueryClient } from "@tanstack/react-query";
 import {
+  AgentActivity,
   InputRejectionReason,
   PermissionOptionKind,
   PermissionOutcome,
@@ -21,10 +22,15 @@ import {
 } from "@delino/sandcrew-protos/v1/common_pb";
 import { VendorCredentialSchema } from "@delino/sandcrew-protos/v1/credential_pb";
 import { OrganizationSchema } from "@delino/sandcrew-protos/v1/organization_pb";
-import { TranscriptEventSchema } from "@delino/sandcrew-protos/v1/session_pb";
+import {
+  SessionService,
+  TranscriptEventSchema,
+} from "@delino/sandcrew-protos/v1/session_pb";
 import { afterEach, beforeEach, describe, expect, test } from "@rstest/core";
 import {
+  act,
   cleanup,
+  fireEvent,
   render,
   screen,
   waitFor,
@@ -461,6 +467,61 @@ describe.each([
         messages["chat.inputRejected"].replace("{reason}", label),
       ),
     );
+    expect(missingTranslations()).toEqual([]);
+  });
+});
+
+describe("unknown agent activity", () => {
+  test("keeps Stop available during a running turn and requests the cancellation", async () => {
+    const base = createMockTransport();
+    const cancelled: string[] = [];
+    const transport: Transport = {
+      ...base,
+      async unary(method, ...rest) {
+        if (method.name === SessionService.method.cancelTurn.name) {
+          cancelled.push(method.name);
+        }
+        const reply = await base.unary(method, ...rest);
+        if (method.name !== SessionService.method.listSessionEvents.name) {
+          return reply;
+        }
+        // The seeded session ends with WAITING_FOR_PERMISSION. A newer
+        // protocol minor then reports an activity that this console lacks.
+        const page = reply.message as unknown as {
+          events: { sequence: bigint }[];
+          nextSequence: bigint;
+        };
+        if (page.nextSequence !== 0n) return reply;
+        const last = page.events[page.events.length - 1]!.sequence;
+        return {
+          ...reply,
+          message: {
+            ...page,
+            events: [
+              ...page.events,
+              wire(TranscriptEventSchema, {
+                sequence: last + 1n,
+                event: {
+                  case: "sessionState",
+                  value: { state: UNDECLARED },
+                },
+              }),
+            ],
+          },
+        } as never;
+      },
+    };
+    await renderConsole(
+      `/orgs/${ACME}/sessions/${MOCK_IDS.activeSession}`,
+      "en",
+      transport,
+    );
+    const stop = await screen.findByRole("button", { name: "Stop" });
+    expect(AgentActivity[UNDECLARED]).toBeUndefined();
+    await act(async () => {
+      fireEvent.click(stop);
+    });
+    await waitFor(() => expect(cancelled).toEqual(["CancelTurn"]));
     expect(missingTranslations()).toEqual([]);
   });
 });

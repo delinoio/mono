@@ -447,20 +447,27 @@ function npmPackage({ dir, manifest }) {
 }
 
 // The jobs of `deploy.yml` and `delidev-release.mjs` build, sign and publish
-// exactly this app, so the manifest has no other `deploy` field.
+// exactly this app. `deploy.googlePlay` tells whether a release also signs the
+// Android app and uploads it to Google Play.
 const nativeAppName = "@apps/delidev";
 
 function nativeApp({ dir, manifest }) {
   const { name, deploy } = manifest;
-  if (name !== nativeAppName || Object.keys(deploy).length !== 1)
+  if (
+    name !== nativeAppName ||
+    Object.keys(deploy).some((key) => !["target", "googlePlay"].includes(key))
+  )
     throw new DeployPlanError(
-      `${name}: deploy.target ${DeployTarget.NativeApp} is allowed only for ${nativeAppName} and allows no other deploy field`,
+      `${name}: deploy.target ${DeployTarget.NativeApp} is allowed only for ${nativeAppName} and allows no other deploy field than googlePlay`,
     );
+  if (typeof deploy.googlePlay !== "boolean")
+    throw new DeployPlanError(`${name}: deploy.googlePlay must be a boolean`);
   return {
     name,
     dir,
     kind: DeployKind.NativeApp,
     target: deploy.target,
+    googlePlay: deploy.googlePlay,
     // The destination, which `rejectSharedDestinations` compares.
     project: name,
   };
@@ -880,6 +887,33 @@ function checkChangesetFile(repoRoot, id) {
   }
 }
 
+// The deploy workflow records each planned changeset from the selected Git
+// revision with `git rev-parse "$SHA:.changeset/<id>.md"`. A committed symlink
+// is a Git blob, so Git cannot resolve a child path under it, while the
+// filesystem resolves the parent path before `checkChangesetFile` runs
+// `lstat`, so a regular file behind a symlinked directory looks regular. Reject
+// a symlinked or non-directory `.changeset` (also the `pre` subdirectory, which
+// the reader scans) before any file is checked, also when no changeset is
+// pending: Git reads `.changeset/config.json` through the same path. A missing
+// directory is accepted, because a repository without Changesets state has
+// nothing to resolve.
+function checkChangesetDirectories(repoRoot) {
+  for (const dir of [".changeset", ".changeset/pre"]) {
+    let stat;
+    try {
+      stat = lstatSync(join(repoRoot, dir));
+    } catch (error) {
+      if (error?.code === "ENOENT") continue;
+      throw error;
+    }
+    if (!stat.isDirectory() || stat.isSymbolicLink()) {
+      throw new DeployPlanError(
+        `${dir} is not a regular directory (a symlink or another file type is not allowed)`,
+      );
+    }
+  }
+}
+
 // Changesets prerelease mode keeps its state in `.changeset/pre.json` (also
 // after `changeset pre exit`, until a version run removes it) and moves
 // consumed changesets into `.changeset/pre/`. The deployment plan and the
@@ -902,6 +936,7 @@ function checkNoPrereleaseMode(repoRoot) {
 // this, so a change that would stop every deployment fails in its own pull
 // request.
 export function check(repoRoot) {
+  checkChangesetDirectories(repoRoot);
   checkNoPrereleaseMode(repoRoot);
   // The reader also reads `.changeset/pre/*.md`, with the id `pre/<name>`.
   const list = (dir, prefix) =>
@@ -1170,6 +1205,7 @@ export function main({
     );
   }
   // Before the status file is read or any release is selected.
+  checkChangesetDirectories(repoRoot);
   checkNoPrereleaseMode(repoRoot);
   const status = JSON.parse(readFileSync(statusPath, "utf8"));
   const result = plan(status, readWorkspacePackages(repoRoot));
@@ -1214,6 +1250,7 @@ export function main({
         `has_binaries=${result.binaries.length > 0}`,
         `has_npm_packages=${result.npmPackages.length > 0}`,
         `delidev_version=${result.nativeApps[0]?.version ?? ""}`,
+        `delidev_google_play=${result.nativeApps[0]?.googlePlay ?? false}`,
         `gateway_version=${result.binaries.find((d) => d.dir === "oss/gateway/cmd/delino-gateway")?.version ?? ""}`,
         // The macOS build job runs only for a cgo platform, and the macOS
         // signing job only for a darwin platform.

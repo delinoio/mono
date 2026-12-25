@@ -671,6 +671,20 @@ test("every signature exists before the version commit, and uploads follow it", 
   }
 });
 
+test("only the Google Play jobs depend on the Google Play switch", () => {
+  const gated = ["sign-delidev-android", "upload-delidev-play"];
+  for (const name of [...signingJobs, ...uploadJobs]) {
+    const condition = workflowJob(deployWorkflow, name).match(/^ {4}if: .*$/m);
+    assert.equal(
+      condition?.[0].includes(
+        "needs.plan.outputs.delidev_google_play == 'true'",
+      ) ?? false,
+      gated.includes(name),
+      name,
+    );
+  }
+});
+
 test("the app reads the manifest that the release uploads", () => {
   const { plugins } = JSON.parse(
     readFileSync(join(root, "apps/delidev/src-tauri/tauri.conf.json"), "utf8"),

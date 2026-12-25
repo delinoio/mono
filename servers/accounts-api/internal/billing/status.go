@@ -444,10 +444,32 @@ const statusRefreshBatchSize = 100
 // The cursor only moves forward, so the loop ends after at most one pass
 // over the accounts even when an account stays due after its recomputation.
 // A call without due links runs one query and recomputes nothing.
-func (s *Service) SuspendDue(ctx context.Context, f SuspendFilter) error {
+//
+// Each account is recomputed in its own committed transaction, so a later
+// failure leaves the earlier recomputations in place and the next sweep no
+// longer selects their links. The sweep therefore logs billing_suspend_due on
+// every exit that recomputed at least one account. The attribute complete is
+// false when the sweep returns an error, which is returned to the caller
+// unchanged; the log carries no error text or account ID.
+func (s *Service) SuspendDue(ctx context.Context, f SuspendFilter) (err error) {
 	now := s.timestamp()
 	var after *string
 	processed, batches := 0, 0
+	defer func() {
+		if processed == 0 {
+			return
+		}
+		level := slog.LevelInfo
+		if err != nil {
+			level = slog.LevelWarn
+		}
+		s.logger.LogAttrs(ctx, level, "billing_suspend_due",
+			slog.String("service", f.Service),
+			slog.Int("filtered_accounts", len(f.BillingAccountIDs)),
+			slog.Int("accounts", processed),
+			slog.Int("batches", batches),
+			slog.Bool("complete", err == nil))
+	}()
 	for {
 		// ORDER BY must name the uuid column of the table: an unqualified
 		// billing_account_id resolves to the ::text output column, which sorts
@@ -478,13 +500,6 @@ func (s *Service) SuspendDue(ctx context.Context, f SuspendFilter) error {
 			break
 		}
 		after = &accounts[len(accounts)-1]
-	}
-	if processed > 0 {
-		s.logger.LogAttrs(ctx, slog.LevelInfo, "billing_suspend_due",
-			slog.String("service", f.Service),
-			slog.Int("filtered_accounts", len(f.BillingAccountIDs)),
-			slog.Int("accounts", processed),
-			slog.Int("batches", batches))
 	}
 	return nil
 }

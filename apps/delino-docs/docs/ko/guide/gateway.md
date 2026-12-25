@@ -1,82 +1,99 @@
 # Delino Gateway
 
-Delino Gateway는 자체 호스팅 AI 게이트웨이입니다. 애플리케이션은 워크스페이스 키와 모델 별칭으로 하나의 엔드포인트를 호출합니다. 애플리케이션을 바꾸지 않고도 별칭 뒤의 모델, 제공업체, 자격 증명을 변경할 수 있습니다.
+Delino Gateway는 자체 호스팅 방식의 AI 게이트웨이입니다. 애플리케이션은 사용자가 정의한 키와 모델 이름을 사용해 하나의 엔드포인트로 모델 요청을 보냅니다. 게이트웨이는 제공업체를 선택하고, 제공업체 인증 정보를 추가하고, 사용자가 설정한 한도를 적용하고, 비용을 기록합니다.
 
-**Delino Gateway는 개발 프리뷰입니다.** 모의 제공업체로 시작하고, 요금이 발생하는 제공업체를 켜기 전에 [운영자 가이드](https://github.com/delinoio/mono/blob/main/oss/gateway/OPERATIONS.md)를 읽으세요.
+**Delino Gateway는 개발 프리뷰 버전입니다.** 버전에 따라 인터페이스가 변경될 수 있습니다. 먼저 모의 제공업체로 시작하고, 유료 제공업체를 사용하기 전에 한도를 설정하세요.
 
-## 게이트웨이 설치
+## 대상 사용자
 
-1. [Delino Gateway 릴리스](https://github.com/delinoio/mono/releases?q=delino-gateway&expanded=true)를 엽니다.
-2. `amd64` 또는 `arm64`용 `delino-gateway-v<version>-linux-<arch>.tar.gz`를 다운로드합니다.
-3. 파일을 `SHA256SUMS`의 해당 항목과 비교합니다.
-4. 압축을 풀고 `delino-gateway`를 `PATH`에 둡니다.
+- **애플리케이션 개발자**는 OpenAI, Anthropic 또는 Gemini SDK로 하나의 엔드포인트를 호출합니다. 제공업체 인증 정보를 직접 다루지 않아도 됩니다.
+- **플랫폼 팀**은 애플리케이션을 변경하지 않고도 특정 이름에 연결된 모델, 제공업체 또는 인증 정보를 변경할 수 있습니다.
+- **예산 관리자**는 워크스페이스, 고객, 키 또는 에이전트 실행별로 한도를 설정하고 각 요청의 비용을 확인할 수 있습니다.
 
-실행 파일에는 서버, 명령줄 도구, 웹 콘솔이 들어 있습니다.
+## 작동 방식
 
-## 게이트웨이 시작
+하나의 실행 파일 `delino-gateway`에 서버, 웹 콘솔, 명령줄 도구가 모두 포함되어 있습니다. 상태는 PostgreSQL에 저장됩니다.
 
-전용 PostgreSQL 데이터베이스와 테이블을 만들 수 있는 데이터베이스 역할이 필요합니다.
+1. 애플리케이션이 가상 키와 별칭을 사용해 요청을 보냅니다.
+2. 게이트웨이가 키, 정책, 예산을 확인합니다.
+3. 게이트웨이가 별칭에 연결된 라우트 하나를 선택하고 요청을 원래 형식 그대로 제공업체에 보냅니다.
+4. 응답이 시작되기 전에 제공업체에서 오류가 발생하면 게이트웨이가 다음 라우트로 다시 시도할 수 있습니다.
+5. 게이트웨이가 응답을 반환하고 시도 내역, 토큰 수, 비용을 기록합니다. 결과 캐시를 켜지 않는 한 프롬프트나 응답은 저장하지 않습니다.
 
-1. `DATABASE_URL`을 데이터베이스 연결 URL로 설정합니다.
-2. `openssl rand -base64 32`로 설치 키를 만들고 `MASTER_KEY`로 설정합니다. 키는 비밀 관리 도구에 보관하세요. 키를 잃어버리면 저장된 데이터를 읽을 수 없습니다.
-3. 소유자를 만들고 서버를 시작합니다. 비밀번호는 12~1024바이트여야 합니다.
+게이트웨이는 제공업체의 기본 요청 형식을 그대로 전달합니다. OpenAI 요청을 Anthropic 또는 Gemini 요청으로 변환하지 않습니다.
 
-   ```bash
-   read -rs -p 'Owner password: ' password
-   printf '%s\n' "$password" | delino-gateway bootstrap owner@example.org --json >/dev/null
-   unset password
-   delino-gateway serve
-   ```
+## 개념
 
-4. `http://127.0.0.1:8080`을 열고 웹 콘솔에 로그인합니다.
+| 개념              | 의미                                                                                                                               |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| **설치 인스턴스** | 하나의 데이터베이스와 해당 설치 키로 구성됩니다. 하나 이상의 게이트웨이 프로세스가 이를 사용합니다.                                |
+| **조직**          | 액세스 관리의 최상위 단위입니다. 팀을 포함합니다.                                                                                  |
+| **팀**            | 역할이 할당된 사용자 그룹입니다. 워크스페이스를 포함합니다.                                                                        |
+| **워크스페이스**  | 구성의 기본 단위입니다. 제공업체, 별칭, 키, 정책, 사용량은 각각 하나의 워크스페이스에 속합니다.                                    |
+| **제공업체**      | 업스트림 API 엔드포인트와 사용자가 허용한 API 경로로 구성됩니다. 모의 제공업체는 계정이 필요 없으며 비용이 발생하지 않습니다.      |
+| **제공업체 키**   | 업스트림 계정의 인증 정보입니다. 게이트웨이 내부에만 보관됩니다.                                                                   |
+| **별칭**          | 애플리케이션이 요청에 사용하는 모델 이름입니다. 하나 이상의 라우트가 연결됩니다.                                                   |
+| **라우트**        | 제공업체 하나, 제공업체 키 하나, 업스트림 모델 하나와 해당 모델의 가격 및 기능으로 구성됩니다.                                     |
+| **가상 키**       | 애플리케이션이 추론에 사용하는 토큰입니다. 하나의 워크스페이스에서만 작동합니다.                                                   |
+| **정책**          | 워크스페이스, 가상 키 또는 고객에 적용되는 액세스 규칙, 한도, 콘텐츠 규칙입니다.                                                   |
+| **실행**          | 에이전트의 단일 실행을 의미합니다. 같은 실행 ID를 사용하는 요청에는 공통 한도가 적용되며, 사용자가 해당 실행을 중지할 수 있습니다. |
 
-원격 접근을 허용하기 전에 게이트웨이 앞에 TLS 엔드포인트를 두세요.
+추론 토큰과 관리 토큰은 서로 다릅니다. 가상 키로는 구성을 변경할 수 없습니다. 개인 세션이나 서비스 계정으로는 추론 요청을 보낼 수 없습니다.
 
-## 테스트 요청 보내기
+## 지원 플랫폼
 
-이 예시는 모의 제공업체를 사용하므로 제공업체 계정이 필요 없고 비용도 들지 않습니다. `curl`과 `jq`가 필요합니다.
+- 릴리스에는 `amd64` 및 `arm64`용 Linux 실행 파일과 두 아키텍처를 모두 지원하는 컨테이너 이미지가 포함되어 있습니다.
+- 다른 시스템에서는 [소스에서 게이트웨이를 빌드하세요](/ko/guide/gateway/installation#build).
+- 게이트웨이에는 PostgreSQL 데이터베이스가 필요합니다.
 
-1. 두 번째 터미널에서 로그인하고 세션을 환경 변수에 보관합니다.
+## 현재 제한 사항
 
-   ```bash
-   read -rs -p 'Owner password: ' password
-   session="$(printf '%s\n' "$password" | delino-gateway login owner@example.org --json)"
-   export DELINO_GATEWAY_TOKEN="$(printf '%s\n' "$session" | jq -er '.Token')"
-   export DELINO_GATEWAY_WORKSPACE="$(printf '%s\n' "$session" | jq -er '.Workspace')"
-   unset password session
-   ```
+- 설치 인스턴스의 상태는 암호화된 단일 데이터베이스 행에 저장됩니다. 모든 쓰기 작업은 앞선 쓰기 작업이 끝날 때까지 기다려야 합니다. 보관된 데이터가 많아질수록 각 작업의 처리 시간이 늘어납니다. 프로덕션 환경에서 게이트웨이를 사용하기 전에 실제 부하와 데이터 보존 조건에 맞춰 테스트하세요.
+- `GET /v1/models`는 사용자가 정의한 별칭 목록이 아니라 제공업체 한 곳의 모델 목록을 반환합니다.
+- 모의 제공업체는 Realtime 연결을 지원하지 않습니다.
+- 세 번 연속 실패하면 게이트웨이는 해당 모델의 사용을 중단합니다. 상태 확인 프로브가 성공한 후에만 해당 모델을 다시 사용하며, 프로브는 기본적으로 꺼져 있습니다. [상태 확인 및 복구](/ko/guide/gateway/routing#health)를 참고하세요.
+- 이전 버전과의 호환성은 보장되지 않습니다.
 
-2. 모의 제공업체, 별칭 `coding`, 워크스페이스 키를 추가합니다.
+## 작업별 문서 찾기
 
-   ```bash
-   printf '%s\n' '{"Name":"demo","Mock":true}' |
-     delino-gateway rpc provider.set --input -
-   printf '%s\n' '{"Name":"coding","Routes":[{"Provider":"demo","Model":"demo-v1","Context":8192,"Free":true}]}' |
-     delino-gateway rpc alias.set --input -
-   virtual_key="$(printf '%s\n' '{"Name":"local-demo"}' |
-     delino-gateway rpc key.issue --input - --json | jq -er '.Token')"
-   ```
+게이트웨이 설정:
 
-3. OpenAI 호환 엔드포인트로 별칭을 호출합니다.
+- [게이트웨이 설치](/ko/guide/gateway/installation) 또는 [Docker Compose](/ko/guide/gateway/docker-compose) 사용
+- [빠른 시작](/ko/guide/gateway/quickstart): 제공업체 계정 없이 빈 데이터베이스에서 시작해 첫 요청 보내기
+- [제공업체 및 키](/ko/guide/gateway/providers): 실제 제공업체 연결
+- [별칭 및 라우팅](/ko/guide/gateway/routing): 가격, 폴백, 상태 확인 및 라우팅 규칙
 
-   ```bash
-   curl http://127.0.0.1:8080/v1/chat/completions \
-     -H "Authorization: Bearer $virtual_key" \
-     -H 'Content-Type: application/json' \
-     -d '{"model":"coding","messages":[{"role":"user","content":"Hello"}]}'
-   ```
+액세스 권한 부여 및 한도 설정:
 
-콘솔에는 요청, 선택된 모델, 제공업체 호출 시도가 표시됩니다.
+- [가상 키](/ko/guide/gateway/virtual-keys)
+- [정책 및 예산](/ko/guide/gateway/policies)
+- [사용자 및 액세스](/ko/guide/gateway/access)
+- [에이전트 실행](/ko/guide/gateway/agent-runs)
 
-## 제공업체 연결
+사용 및 확인:
 
-게이트웨이는 OpenAI, Anthropic, Gemini의 네이티브 요청 형식을 받습니다. 실제 제공업체를 사용하려면 엔드포인트와 자격 증명을 등록하고 지출 한도를 설정한 다음, 별칭의 모의 경로를 교체하세요. 명령은 [제공업체 설정](https://github.com/delinoio/mono/blob/main/oss/gateway/README.md#connect-an-authorized-provider)에 있습니다. 실제 제공업체를 호출하면 그 제공업체의 요금이 발생할 수 있습니다.
+- [애플리케이션 연결](/ko/guide/gateway/applications)
+- [추론 API](/ko/guide/gateway/inference-api)
+- [사용량 및 비용](/ko/guide/gateway/usage)
+- [요청 및 모니터링](/ko/guide/gateway/monitoring)
 
-## Gateway Cloud 사용
+운영:
 
-Delino Gateway Cloud는 두 가지 모드를 제공하는 호스팅 프리뷰입니다.
+- [워크스페이스 구성](/ko/guide/gateway/configuration): YAML, 롤백, 캐시 및 섀도 트래픽
+- [배포](/ko/guide/gateway/deployment)
+- [백업 및 업그레이드](/ko/guide/gateway/backup-upgrade)
+- [보안 및 데이터](/ko/guide/gateway/security)
+- [문제 해결](/ko/guide/gateway/troubleshooting)
 
-- **호스팅 추론**: Delino가 게이트웨이를 실행하고, 제공업체 자격 증명은 직접 제공합니다.
-- **하이브리드**: 직접 설치한 게이트웨이가 요청을 실행하고, 정책은 Gateway Cloud에서 관리합니다.
+세부 정보 찾기:
 
-모델 제공업체에는 직접 비용을 지불합니다. 프리뷰 기간에 Gateway Cloud는 추가 요금을 받지 않습니다. 설정 방법은 [Gateway Cloud 가이드](https://github.com/delinoio/mono/blob/main/oss/gateway/CLOUD.md)를 참고하세요.
+- [명령어 참조](/ko/guide/gateway/cli)
+- [설정 참조](/ko/guide/gateway/settings)
+
+## Gateway Cloud
+
+[Gateway Cloud](/ko/guide/gateway/cloud)는 호스팅형 프리뷰 서비스입니다. Delino가 게이트웨이를 대신 운영하거나, 사용자가 직접 설치한 게이트웨이의 정책을 클라우드에서 관리할 수 있습니다.
+
+## 라이선스
+
+Delino Gateway에는 Apache License 2.0이 적용됩니다. [소스 코드](https://github.com/delinoio/mono/tree/main/oss/gateway)는 공개되어 있습니다.

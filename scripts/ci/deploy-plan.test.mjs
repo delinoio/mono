@@ -1728,6 +1728,14 @@ test("repository deployables use the documented targets", () => {
         "h2c",
         "none",
       ],
+      [
+        "@servers/sandcrew-api",
+        "sandcrew-api",
+        "sandcrew.api.delino.io",
+        "8080",
+        "h2c",
+        "none",
+      ],
     ],
   );
   // The billing rollout deploys accounts-api before ownsand-api.
@@ -1741,6 +1749,12 @@ test("repository deployables use the documented targets", () => {
     packages.find((p) => p.manifest.name === "@servers/sandrun-api").manifest
       .deploy.needs,
     ["@servers/ownsand-api"],
+  );
+  // sandcrew-api calls sandrun-api, so sandrun-api deploys first.
+  assert.deepEqual(
+    packages.find((p) => p.manifest.name === "@servers/sandcrew-api").manifest
+      .deploy.needs,
+    ["@servers/sandrun-api"],
   );
   assert.deepEqual(
     result.staticSites.map((d) => [d.name, d.project, d.output]),
@@ -2761,6 +2775,96 @@ test("check and plan mode accept only regular pending changeset files", (t) => {
   }
 });
 
+test("check and plan reject a symlinked changeset directory", (t) => {
+  const cli = fileURLToPath(new URL("./deploy-plan.mjs", import.meta.url));
+  const body = "---\n---\n";
+  const build = (kind) => {
+    const repo = mkdtempSync(join(tmpdir(), "deploy-plan-dirlink-"));
+    try {
+      if (kind === "regular") {
+        mkdirSync(join(repo, ".changeset"));
+        writeFileSync(join(repo, ".changeset", "x.md"), body);
+      } else if (kind === "symlinked") {
+        mkdirSync(join(repo, "real-changeset"));
+        writeFileSync(join(repo, "real-changeset", "x.md"), body);
+        symlinkSync("real-changeset", join(repo, ".changeset"), "dir");
+      } else if (kind === "symlinked-empty") {
+        mkdirSync(join(repo, "real-changeset"));
+        symlinkSync("real-changeset", join(repo, ".changeset"), "dir");
+      } else {
+        // A symlinked `pre` directory under a regular `.changeset`.
+        mkdirSync(join(repo, ".changeset"));
+        mkdirSync(join(repo, "real-pre"));
+        symlinkSync("../real-pre", join(repo, ".changeset", "pre"), "dir");
+      }
+    } catch (error) {
+      rmSync(repo, { recursive: true, force: true });
+      throw error;
+    }
+    return repo;
+  };
+  const message = /is not a regular directory/;
+  for (const kind of ["symlinked", "symlinked-empty", "symlinked-pre"]) {
+    let repo;
+    try {
+      repo = build(kind);
+    } catch (error) {
+      if (error?.code !== "EPERM") throw error;
+      t.diagnostic(`skipped ${kind}: cannot create a symlink`);
+      continue;
+    }
+    try {
+      assert.throws(
+        () => check(repo),
+        (error) => {
+          assert.ok(error instanceof DeployPlanError);
+          assert.match(error.message, message);
+          return true;
+        },
+        kind,
+      );
+      const run = spawnSync(process.execPath, [cli, "--check", repo], {
+        encoding: "utf8",
+      });
+      assert.equal(run.status, 2, kind);
+      assert.match(run.stderr, message, kind);
+      // Plan mode rejects before it reads the status file or writes ids.
+      const idsPath = join(repo, "ids.json");
+      assert.throws(
+        () =>
+          main({
+            argv: [join(repo, "missing-status.json"), idsPath],
+            env: {},
+            repoRoot: repo,
+          }),
+        message,
+        kind,
+      );
+      assert.equal(existsSync(idsPath), false, kind);
+    } finally {
+      rmSync(repo, { recursive: true, force: true });
+    }
+  }
+
+  // Control: the equivalent regular directory passes the directory rule, and
+  // plan mode records the pending changeset.
+  const repo = build("regular");
+  try {
+    const statusPath = join(repo, "status.json");
+    const idsPath = join(repo, "ids.json");
+    writeFileSync(
+      statusPath,
+      JSON.stringify({ changesets: [{ id: "x", releases: [] }], releases: [] }),
+    );
+    main({ argv: [statusPath, idsPath], env: {}, repoRoot: repo });
+    assert.deepEqual(JSON.parse(readFileSync(idsPath, "utf8")).changesets, [
+      "x",
+    ]);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
 test("check and plan reject Changesets prerelease mode", () => {
   for (const mode of ["pre", "exit"]) {
     const repo = mkdtempSync(join(tmpdir(), "deploy-plan-prerelease-"));
@@ -3238,7 +3342,7 @@ const nativeAppManifest = (fields = {}) =>
   pkg("apps/delidev", {
     name: "@apps/delidev",
     private: true,
-    deploy: { target: DeployTarget.NativeApp },
+    deploy: { target: DeployTarget.NativeApp, googlePlay: true },
     ...fields,
   });
 
@@ -3251,6 +3355,7 @@ test("the native app is planned with its new version", () => {
       dir: "apps/delidev",
       kind: DeployKind.NativeApp,
       target: DeployTarget.NativeApp,
+      googlePlay: true,
       version: "0.1.0",
     },
   ]);
@@ -3266,6 +3371,16 @@ test("the native app is planned with its new version", () => {
     assert.throws(
       () => plan(status(), [nativeAppManifest(fields)]),
       /is allowed only for @apps\/delidev/,
+    );
+  for (const googlePlay of [undefined, "false"])
+    assert.throws(
+      () =>
+        plan(status(), [
+          nativeAppManifest({
+            deploy: { target: DeployTarget.NativeApp, googlePlay },
+          }),
+        ]),
+      /deploy\.googlePlay must be a boolean/,
     );
 });
 

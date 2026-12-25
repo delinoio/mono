@@ -31,6 +31,8 @@ var ErrInvalid = errors.New("invalid or unsupported request")
 
 // Token accepts the conventions used by native clients. Reject ambiguous
 // credentials rather than letting different layers select different identities.
+// Claude Code sends the output of its apiKeyHelper in both the Authorization
+// and the X-Api-Key header, so equal credentials are not ambiguous.
 func Token(r *http.Request) string {
 	var keys []string
 	for _, v := range r.Header.Values("Authorization") {
@@ -50,10 +52,13 @@ func Token(r *http.Request) string {
 			}
 		}
 	}
-	if len(keys) != 1 {
+	for i := range keys {
+		keys[i] = strings.TrimSpace(keys[i])
+	}
+	if keys = slices.Compact(keys); len(keys) != 1 {
 		return ""
 	}
-	return strings.TrimSpace(keys[0])
+	return keys[0]
 }
 
 var (
@@ -124,6 +129,12 @@ func Parse(r *http.Request, body []byte) (Request, error) {
 	for name, v := range values {
 		switch name {
 		case "model", "alt", "prettyPrint", "after", "before", "limit", "order", "purpose", "starting_after", "stream", "include[]", "include", "variant", "index", "$alt", "output":
+		case "beta":
+			// Anthropic SDKs mark beta calls of the Messages API with this
+			// parameter. Claude Code sends it on every call.
+			if !strings.HasPrefix(q.Path, "/v1/messages") {
+				return Request{}, ErrInvalid
+			}
 		default:
 			return Request{}, ErrInvalid
 		}

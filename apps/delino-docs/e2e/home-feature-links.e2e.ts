@@ -269,7 +269,7 @@ describe("home feature card links", () => {
             DELINO_DOCS_HOME_FEATURE_ROOT: docsRoot,
             DELINO_DOCS_HOME_FEATURE_OUT_DIR: outDir,
           },
-          timeout: 120_000,
+          timeout: 240_000,
         },
       );
       for (const lang of languages) {

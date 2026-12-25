@@ -1,82 +1,99 @@
 # Delino Gateway
 
-Delino Gateway 是一个自托管的 AI 网关。您的应用使用工作区密钥和模型别名调用一个端点。您可以更改别名背后的模型、提供商或凭据，而无需更改应用。
+Delino Gateway 是一个自托管的 AI 网关。应用程序使用你定义的密钥和模型名称，向同一个端点发送模型请求。网关选择提供商、添加提供商凭据、执行你设置的限制并记录费用。
 
-**Delino Gateway 目前是开发预览版**。请先使用模拟提供商，并在启用会产生费用的提供商之前阅读[运维指南](https://github.com/delinoio/mono/blob/main/oss/gateway/OPERATIONS.md)。
+**Delino Gateway 目前处于开发预览阶段。** 不同版本之间的接口可能会发生变化。建议先使用模拟提供商，并在使用收费提供商之前设置限制。
 
-## 安装网关
+## 适用人群
 
-1. 打开 [Delino Gateway 发行版](https://github.com/delinoio/mono/releases?q=delino-gateway&expanded=true)页面。
-2. 下载适用于 `amd64` 或 `arm64` 的 `delino-gateway-v<version>-linux-<arch>.tar.gz`。
-3. 将文件与 `SHA256SUMS` 中的对应条目进行比较。
-4. 解压归档文件，并将 `delino-gateway` 放入 `PATH`。
+- **应用开发者**使用 OpenAI、Anthropic 或 Gemini 的 SDK 调用同一个端点，无需处理提供商凭据。
+- **平台团队**可以更改某个名称所对应的模型、提供商或凭据，而无需修改应用程序。
+- **预算负责人**可以为工作区、客户、密钥或智能体运行设置限制，并查看每次请求的费用。
 
-该可执行文件包含服务器、命令行工具和 Web 控制台。
+## 工作原理
 
-## 启动网关
+服务器、Web 控制台和命令行工具都包含在同一个可执行文件 `delino-gateway` 中。网关将状态保存在 PostgreSQL 中。
 
-您需要一个专用的 PostgreSQL 数据库，以及一个可以创建表的数据库角色。
+1. 应用程序使用虚拟密钥和别名发送请求。
+2. 网关检查密钥、策略和预算。
+3. 网关从该别名的路由中选择一条，并按原始格式将请求发送给提供商。
+4. 如果提供商在开始响应之前发生故障，网关可以尝试下一条路由。
+5. 网关返回响应，并记录请求尝试情况、令牌数和费用。除非你启用结果缓存，否则网关不会存储提示词或响应。
 
-1. 将 `DATABASE_URL` 设置为数据库的连接 URL。
-2. 使用 `openssl rand -base64 32` 创建安装密钥，并将其设置为 `MASTER_KEY`。请将密钥保存在密钥管理工具中。如果丢失密钥，您将无法读取已存储的数据。
-3. 创建所有者并启动服务器。密码长度必须为 12 到 1024 字节。
+网关按提供商的原生请求格式转发请求。它不会将 OpenAI 请求转换为 Anthropic 或 Gemini 请求。
 
-   ```bash
-   read -rs -p 'Owner password: ' password
-   printf '%s\n' "$password" | delino-gateway bootstrap owner@example.org --json >/dev/null
-   unset password
-   delino-gateway serve
-   ```
+## 概念
 
-4. 打开 `http://127.0.0.1:8080` 并登录 Web 控制台。
+| 概念           | 含义                                                                           |
+| -------------- | ------------------------------------------------------------------------------ |
+| **安装实例**   | 一个数据库及其安装密钥。一个或多个网关进程可使用同一安装实例。                 |
+| **组织**       | 访问控制的最高层级。组织包含团队。                                             |
+| **团队**       | 一组拥有不同角色的人员。团队包含工作区。                                       |
+| **工作区**     | 配置的基本单位。提供商、别名、密钥、策略和用量均归属于某个工作区。             |
+| **提供商**     | 一个上游 API 端点以及你允许使用的 API 路径。模拟提供商无需账号，也不产生费用。 |
+| **提供商密钥** | 上游账号的凭据，保留在网关中。                                                 |
+| **别名**       | 应用程序发送的模型名称。每个别名有一条或多条路由。                             |
+| **路由**       | 一个提供商、一个提供商密钥和一个上游模型的组合，以及相应的价格和功能。         |
+| **虚拟密钥**   | 应用程序用于推理的令牌，仅在一个工作区内有效。                                 |
+| **策略**       | 适用于工作区、虚拟密钥或客户的访问规则、限制和内容规则。                       |
+| **运行**       | 智能体的一次执行。携带该运行 ID 的请求共用该运行的限制，你也可以停止该运行。   |
 
-在允许远程访问之前，请在网关前面部署 TLS 端点。
+推理令牌和管理令牌是两种不同的令牌。虚拟密钥不能用于更改配置。个人会话或服务账号不能用于发送推理请求。
 
-## 发送测试请求
+## 支持的平台
 
-此示例使用模拟提供商，因此不需要提供商账户，也不会产生费用。您需要 `curl` 和 `jq`。
+- 发布版本包含适用于 `amd64` 和 `arm64` 的 Linux 可执行文件，以及支持这两种架构的容器镜像。
+- 对于其他系统，请[从源代码构建网关](/zh-Hans/guide/gateway/installation#build)。
+- 网关需要一个 PostgreSQL 数据库。
 
-1. 在第二个终端中登录，并将会话保存在环境变量中：
+## 当前限制
 
-   ```bash
-   read -rs -p 'Owner password: ' password
-   session="$(printf '%s\n' "$password" | delino-gateway login owner@example.org --json)"
-   export DELINO_GATEWAY_TOKEN="$(printf '%s\n' "$session" | jq -er '.Token')"
-   export DELINO_GATEWAY_WORKSPACE="$(printf '%s\n' "$session" | jq -er '.Workspace')"
-   unset password session
-   ```
+- 安装实例将其状态存储在数据库中的一条加密记录里。所有写入操作都必须依次执行。保留的数据越多，每次操作所需的时间就越长。在生产环境中使用网关之前，请根据实际负载和数据保留情况进行测试。
+- `GET /v1/models` 返回的是某个提供商的模型列表，而不是你的别名列表。
+- 模拟提供商不支持 Realtime 连接。
+- 模型连续失败三次后，网关会停止使用该模型。只有在健康探测成功后，网关才会重新使用该模型，而健康探测默认处于关闭状态。请参阅[健康检查与恢复](/zh-Hans/guide/gateway/routing#health)。
+- 不保证与早期版本兼容。
 
-2. 添加模拟提供商、别名 `coding` 和工作区密钥：
+## 按任务查找文档
 
-   ```bash
-   printf '%s\n' '{"Name":"demo","Mock":true}' |
-     delino-gateway rpc provider.set --input -
-   printf '%s\n' '{"Name":"coding","Routes":[{"Provider":"demo","Model":"demo-v1","Context":8192,"Free":true}]}' |
-     delino-gateway rpc alias.set --input -
-   virtual_key="$(printf '%s\n' '{"Name":"local-demo"}' |
-     delino-gateway rpc key.issue --input - --json | jq -er '.Token')"
-   ```
+设置网关：
 
-3. 通过兼容 OpenAI 的端点调用该别名：
+- [安装网关](/zh-Hans/guide/gateway/installation)，或使用 [Docker Compose](/zh-Hans/guide/gateway/docker-compose)
+- [快速入门](/zh-Hans/guide/gateway/quickstart)：从空数据库开始，发送第一个请求，无需提供商账号
+- [提供商与密钥](/zh-Hans/guide/gateway/providers)：接入真实提供商
+- [别名与路由](/zh-Hans/guide/gateway/routing)：价格、故障回退、健康检查和路由规则
 
-   ```bash
-   curl http://127.0.0.1:8080/v1/chat/completions \
-     -H "Authorization: Bearer $virtual_key" \
-     -H 'Content-Type: application/json' \
-     -d '{"model":"coding","messages":[{"role":"user","content":"Hello"}]}'
-   ```
+授予访问权限并设置限制：
 
-控制台会显示该请求、所选模型以及对提供商的尝试。
+- [虚拟密钥](/zh-Hans/guide/gateway/virtual-keys)
+- [策略与预算](/zh-Hans/guide/gateway/policies)
+- [用户与访问权限](/zh-Hans/guide/gateway/access)
+- [智能体运行](/zh-Hans/guide/gateway/agent-runs)
 
-## 连接提供商
+使用网关并查看运行情况：
 
-网关接受 OpenAI、Anthropic 和 Gemini 的原生请求格式。要使用真实的提供商，请注册其端点和凭据，设置支出限额，然后替换别名的模拟路由。相关命令请参阅[提供商设置](https://github.com/delinoio/mono/blob/main/oss/gateway/README.md#connect-an-authorized-provider)。调用真实的提供商可能会产生该提供商的费用。
+- [接入应用程序](/zh-Hans/guide/gateway/applications)
+- [推理 API](/zh-Hans/guide/gateway/inference-api)
+- [用量与费用](/zh-Hans/guide/gateway/usage)
+- [请求与监控](/zh-Hans/guide/gateway/monitoring)
 
-## 使用 Gateway Cloud
+运维网关：
 
-Delino Gateway Cloud 是一个托管的预览版，提供两种模式：
+- [工作区配置](/zh-Hans/guide/gateway/configuration)：YAML、回滚、缓存和影子流量
+- [部署](/zh-Hans/guide/gateway/deployment)
+- [备份与升级](/zh-Hans/guide/gateway/backup-upgrade)
+- [安全与数据](/zh-Hans/guide/gateway/security)
+- [故障排查](/zh-Hans/guide/gateway/troubleshooting)
 
-- **托管推理**：Delino 运行网关，您提供自己的提供商凭据。
-- **混合模式**：您的安装环境运行请求，您在 Gateway Cloud 中管理其策略。
+查阅详细信息：
 
-您直接向模型提供商付费。在预览期间，Gateway Cloud 不收取额外费用。设置方法请参阅 [Gateway Cloud 指南](https://github.com/delinoio/mono/blob/main/oss/gateway/CLOUD.md)。
+- [命令参考](/zh-Hans/guide/gateway/cli)
+- [设置参考](/zh-Hans/guide/gateway/settings)
+
+## Gateway Cloud
+
+[Gateway Cloud](/zh-Hans/guide/gateway/cloud) 是一项处于预览阶段的托管服务。你可以让 Delino 为你运行网关，也可以从云端管理自有安装实例的策略。
+
+## 许可证
+
+Delino Gateway 采用 Apache License 2.0 许可证。[源代码](https://github.com/delinoio/mono/tree/main/oss/gateway)已公开。

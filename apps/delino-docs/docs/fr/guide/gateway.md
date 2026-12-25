@@ -1,82 +1,99 @@
 # Delino Gateway
 
-Delino Gateway est une passerelle d’IA auto-hébergée. Vos applications appellent un point de terminaison unique avec une clé d’espace de travail et un alias de modèle. Vous pouvez changer le modèle, le fournisseur ou les identifiants associés à un alias sans modifier vos applications.
+Delino Gateway est une passerelle d’IA auto-hébergée. Vos applications envoient leurs requêtes aux modèles via un point de terminaison unique, avec une clé et un nom de modèle que vous définissez. La passerelle sélectionne le fournisseur, ajoute ses identifiants, applique vos limites et enregistre le coût.
 
-**Delino Gateway est une préversion de développement.** Commencez avec un fournisseur simulé et lisez le [guide de l’opérateur](https://github.com/delinoio/mono/blob/main/oss/gateway/OPERATIONS.md) avant d’activer un fournisseur payant.
+**Delino Gateway est disponible en version préliminaire de développement.** Les interfaces peuvent changer d’une version à l’autre. Commencez avec un fournisseur simulé et définissez des limites avant d’utiliser un fournisseur payant.
 
-## Installer la passerelle
+## À qui s’adresse Delino Gateway ?
 
-1. Ouvrez les [versions de Delino Gateway](https://github.com/delinoio/mono/releases?q=delino-gateway&expanded=true).
-2. Téléchargez `delino-gateway-v<version>-linux-<arch>.tar.gz` pour `amd64` ou `arm64`.
-3. Comparez le fichier avec l’entrée correspondante de `SHA256SUMS`.
-4. Extrayez l’archive et placez `delino-gateway` dans votre `PATH`.
+- **Les développeurs d’applications** appellent un point de terminaison unique avec le SDK d’OpenAI, d’Anthropic ou de Gemini. Ils n’ont pas à gérer les identifiants des fournisseurs.
+- **Les équipes plateforme** changent le modèle, le fournisseur ou les identifiants associés à un nom, sans modifier les applications.
+- **Les responsables budgétaires** définissent des limites pour un espace de travail, un client, une clé ou une exécution d’agent et consultent le coût de chaque requête.
 
-L’exécutable comprend le serveur, l’outil en ligne de commande et la console web.
+## Fonctionnement
 
-## Démarrer la passerelle
+Un seul exécutable, `delino-gateway`, contient le serveur, la console web et l’outil en ligne de commande. Il conserve son état dans PostgreSQL.
 
-Vous avez besoin d’une base de données PostgreSQL dédiée et d’un rôle de base de données autorisé à créer des tables.
+1. Une application envoie une requête avec une clé virtuelle et le nom d’un alias.
+2. La passerelle vérifie la clé, les politiques et les budgets.
+3. Elle sélectionne une route de l’alias et envoie la requête au fournisseur dans son format d’origine.
+4. Si le fournisseur échoue avant le début de la réponse, la passerelle peut essayer la route suivante.
+5. La passerelle renvoie la réponse et enregistre les tentatives, les jetons et le coût. Elle ne stocke ni le prompt ni la réponse, sauf si vous activez le cache des résultats.
 
-1. Définissez `DATABASE_URL` avec l’URL de connexion de la base de données.
-2. Créez une clé d’installation avec `openssl rand -base64 32` et définissez-la comme `MASTER_KEY`. Conservez la clé dans un gestionnaire de secrets. Si vous la perdez, vous ne pourrez plus lire les données stockées.
-3. Créez le propriétaire et démarrez le serveur. Le mot de passe doit comporter de 12 à 1024 octets.
+La passerelle transmet les requêtes dans le format natif du fournisseur. Elle ne convertit pas une requête OpenAI en requête Anthropic ou Gemini.
 
-   ```bash
-   read -rs -p 'Owner password: ' password
-   printf '%s\n' "$password" | delino-gateway bootstrap owner@example.org --json >/dev/null
-   unset password
-   delino-gateway serve
-   ```
+## Concepts
 
-4. Ouvrez `http://127.0.0.1:8080` et connectez-vous à la console web.
+| Concept                | Signification                                                                                                                                             |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Installation**       | Une base de données avec sa clé d’installation. Un ou plusieurs processus de la passerelle l’utilisent.                                                   |
+| **Organisation**       | Le niveau supérieur de gestion des accès. Elle contient des équipes.                                                                                      |
+| **Équipe**             | Un groupe de personnes ayant des rôles. Elle contient des espaces de travail.                                                                             |
+| **Espace de travail**  | L’unité de configuration. Les fournisseurs, les alias, les clés, les politiques et les données d’utilisation appartiennent à un espace de travail.        |
+| **Fournisseur**        | Un point de terminaison d’API en amont et les chemins d’API que vous autorisez. Un fournisseur simulé ne nécessite aucun compte et n’entraîne aucun coût. |
+| **Clé du fournisseur** | L’identifiant d’un compte auprès d’un fournisseur en amont. Il reste dans la passerelle.                                                                  |
+| **Alias**              | Le nom du modèle que les applications envoient. Il possède une ou plusieurs routes.                                                                       |
+| **Route**              | Un fournisseur, une clé de fournisseur et un modèle en amont, avec son tarif et ses fonctionnalités.                                                      |
+| **Clé virtuelle**      | Le jeton qu’une application utilise pour l’inférence. Il fonctionne dans un seul espace de travail.                                                       |
+| **Politique**          | Des règles d’accès, des limites et des règles de contenu pour un espace de travail, une clé virtuelle ou un client.                                       |
+| **Exécution**          | Une exécution d’agent. Les requêtes portant son identifiant partagent ses limites et vous pouvez arrêter l’exécution.                                     |
 
-Avant d’autoriser l’accès à distance, placez un point de terminaison TLS devant la passerelle.
+Un jeton d’inférence et un jeton de gestion sont distincts. Une clé virtuelle ne permet pas de modifier la configuration. Une session personnelle ou un compte de service ne permet pas d’envoyer de requêtes d’inférence.
 
-## Envoyer une requête de test
+## Plateformes prises en charge
 
-Cet exemple utilise un fournisseur simulé : il ne nécessite aucun compte chez un fournisseur et n’entraîne aucun coût. Il nécessite `curl` et `jq`.
+- Les versions publiées comprennent des exécutables Linux pour `amd64` et `arm64`, ainsi qu’une image de conteneur pour les deux architectures.
+- Pour les autres systèmes, [compilez la passerelle à partir du code source](/fr/guide/gateway/installation#build).
+- La passerelle nécessite une base de données PostgreSQL.
 
-1. Dans un second terminal, connectez-vous et conservez la session dans des variables d’environnement :
+## Limites actuelles
 
-   ```bash
-   read -rs -p 'Owner password: ' password
-   session="$(printf '%s\n' "$password" | delino-gateway login owner@example.org --json)"
-   export DELINO_GATEWAY_TOKEN="$(printf '%s\n' "$session" | jq -er '.Token')"
-   export DELINO_GATEWAY_WORKSPACE="$(printf '%s\n' "$session" | jq -er '.Workspace')"
-   unset password session
-   ```
+- L’installation conserve son état dans une seule ligne chiffrée de la base de données. Toutes les opérations d’écriture doivent attendre leur tour. La durée de chaque opération augmente avec le volume de données conservées. Testez la passerelle avec votre propre charge et vos paramètres de conservation des données avant de l’utiliser en production.
+- `GET /v1/models` renvoie la liste des modèles d’un seul fournisseur, et non celle de vos alias.
+- Un fournisseur simulé ne prend pas en charge les connexions Realtime.
+- Après trois échecs consécutifs, la passerelle cesse d’utiliser un modèle. Elle ne le réutilise qu’après un contrôle d’état réussi. Ces contrôles sont désactivés par défaut. Consultez [État et rétablissement](/fr/guide/gateway/routing#health).
+- La compatibilité avec les versions antérieures n’est pas garantie.
 
-2. Ajoutez le fournisseur simulé, l’alias `coding` et une clé d’espace de travail :
+## Trouver la page adaptée à votre tâche
 
-   ```bash
-   printf '%s\n' '{"Name":"demo","Mock":true}' |
-     delino-gateway rpc provider.set --input -
-   printf '%s\n' '{"Name":"coding","Routes":[{"Provider":"demo","Model":"demo-v1","Context":8192,"Free":true}]}' |
-     delino-gateway rpc alias.set --input -
-   virtual_key="$(printf '%s\n' '{"Name":"local-demo"}' |
-     delino-gateway rpc key.issue --input - --json | jq -er '.Token')"
-   ```
+Configurer la passerelle :
 
-3. Appelez l’alias via le point de terminaison compatible avec OpenAI :
+- [Installer la passerelle](/fr/guide/gateway/installation) ou utiliser [Docker Compose](/fr/guide/gateway/docker-compose)
+- [Démarrage rapide](/fr/guide/gateway/quickstart) : d’une base de données vide à la première requête, sans compte fournisseur
+- [Fournisseurs et clés](/fr/guide/gateway/providers) : connecter un fournisseur réel
+- [Alias et routage](/fr/guide/gateway/routing) : tarifs, basculement, état et règles de routage
 
-   ```bash
-   curl http://127.0.0.1:8080/v1/chat/completions \
-     -H "Authorization: Bearer $virtual_key" \
-     -H 'Content-Type: application/json' \
-     -d '{"model":"coding","messages":[{"role":"user","content":"Hello"}]}'
-   ```
+Accorder des accès et définir des limites :
 
-La console affiche la requête, le modèle sélectionné et les tentatives auprès du fournisseur.
+- [Clés virtuelles](/fr/guide/gateway/virtual-keys)
+- [Politiques et budgets](/fr/guide/gateway/policies)
+- [Utilisateurs et accès](/fr/guide/gateway/access)
+- [Exécutions d’agents](/fr/guide/gateway/agent-runs)
 
-## Connecter un fournisseur
+Utiliser la passerelle et examiner son activité :
 
-La passerelle accepte les formats de requête natifs d’OpenAI, d’Anthropic et de Gemini. Pour utiliser un fournisseur réel, enregistrez son point de terminaison et son identifiant, définissez les limites de dépenses, puis remplacez la route simulée de l’alias. La [configuration des fournisseurs](https://github.com/delinoio/mono/blob/main/oss/gateway/README.md#connect-an-authorized-provider) donne les commandes. Un appel à un fournisseur réel peut entraîner des frais de la part de ce fournisseur.
+- [Connecter une application](/fr/guide/gateway/applications)
+- [API d’inférence](/fr/guide/gateway/inference-api)
+- [Utilisation et coûts](/fr/guide/gateway/usage)
+- [Requêtes et surveillance](/fr/guide/gateway/monitoring)
 
-## Utiliser Gateway Cloud
+Exploiter la passerelle :
 
-Delino Gateway Cloud est une préversion hébergée qui propose deux modes :
+- [Configuration de l’espace de travail](/fr/guide/gateway/configuration) : YAML, retour à une version antérieure, cache et trafic miroir
+- [Déploiement](/fr/guide/gateway/deployment)
+- [Sauvegarde et mise à niveau](/fr/guide/gateway/backup-upgrade)
+- [Sécurité et données](/fr/guide/gateway/security)
+- [Dépannage](/fr/guide/gateway/troubleshooting)
 
-- **Inférence hébergée :** Delino exécute la passerelle, et vous fournissez vos propres identifiants de fournisseur.
-- **Hybride :** Votre installation exécute les requêtes, et vous gérez sa politique depuis Gateway Cloud.
+Trouver une information précise :
 
-Vous payez directement le fournisseur de modèles. Gateway Cloud n’ajoute aucun frais pendant la préversion. Consultez le [guide de Gateway Cloud](https://github.com/delinoio/mono/blob/main/oss/gateway/CLOUD.md) pour la configuration.
+- [Référence des commandes](/fr/guide/gateway/cli)
+- [Référence des paramètres](/fr/guide/gateway/settings)
+
+## Gateway Cloud
+
+[Gateway Cloud](/fr/guide/gateway/cloud) est une version préliminaire hébergée. Delino peut exploiter la passerelle pour vous, ou vous pouvez gérer la politique de votre propre installation depuis le cloud.
+
+## Licence
+
+Delino Gateway est distribué sous licence Apache 2.0. Le [code source](https://github.com/delinoio/mono/tree/main/oss/gateway) est public.
