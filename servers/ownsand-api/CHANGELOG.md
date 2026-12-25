@@ -1,5 +1,12 @@
 # @servers/ownsand-api
 
+## 0.3.1
+
+### Patch Changes
+
+- fadd00c: Say that no billing account is linked, not that a payment is missing, when a suspended organization has no linked billing account.
+- f8aa85e: Return the caller's own cancellation or deadline status when its context ends during a shared Logto signing-key lookup, even when the shared fetch has already failed, so the request no longer logs a false `auth_rejected` record.
+
 ## 0.3.0
 
 ### Minor Changes

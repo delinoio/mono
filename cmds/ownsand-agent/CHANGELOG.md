@@ -1,5 +1,11 @@
 # ownsand-agent
 
+## 0.1.3
+
+### Patch Changes
+
+- 609f165: Made the portable ISO lock fixtures observe a contender at the held lock before they cancel the wait or release the holder, so a delayed contender or an uncontended attempt no longer passes the same-path and failed-dismount checks. Only test code changes; the ISO lock behavior does not change.
+
 ## 0.1.2
 
 ### Patch Changes
