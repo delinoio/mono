@@ -213,6 +213,9 @@ type relayGate struct {
 	// clearRead lifts the body read deadline once Connect has decoded the
 	// request, so that it does not end a stream that outlives the upload.
 	clearRead func()
+	// response follows the response that Connect writes, and is nil for a
+	// handler that RelayGate serves without WithRelayResponseController.
+	response *relayResponse
 	// claimed is set by the handler, which then owns the call, or by the
 	// release of a call whose handler never ran.
 	claimed atomic.Bool
@@ -260,11 +263,15 @@ func relayGateFrom(ctx context.Context) *relayGate {
 }
 
 // WithRelayResponseController gives the RelayService request gate access to
-// the transport deadlines for the request body and streaming response.
+// the transport deadlines for the request body and streaming response, and to
+// the start of the response status, which the gate logs for a request that
+// Connect rejects before the handler runs.
 func WithRelayResponseController(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		resp := &relayResponse{wire: relayWireOf(r.Header.Get("Content-Type"))}
 		ctx := context.WithValue(r.Context(), relayControllerKey{}, http.NewResponseController(w))
-		next.ServeHTTP(w, r.WithContext(ctx))
+		ctx = context.WithValue(ctx, relayResponseKey{}, resp)
+		next.ServeHTTP(&relayResponseWriter{ResponseWriter: w, resp: resp}, r.WithContext(ctx))
 	})
 }
 
@@ -315,7 +322,7 @@ func (p *DataPlane) RelayGate(authn *Authenticator, mode config.ClientAddressMod
 			logs.log(ctx, spec.Procedure, info, start, err)
 			return nil, err
 		}
-		g := &relayGate{call: c, deadline: c.stream.Started.Add(p.Timing.RequestDeadline), clearRead: func() {}}
+		g := &relayGate{call: c, deadline: c.stream.Started.Add(p.Timing.RequestDeadline), clearRead: func() {}, response: relayResponseFrom(ctx)}
 		if rc != nil {
 			if err := rc.SetReadDeadline(g.deadline); err != nil {
 				// Without the controller the request body read is unbounded,
@@ -363,6 +370,16 @@ func (p *DataPlane) releaseGate(ctx context.Context, g *relayGate, procedure str
 	err := g.decideCancellation(ctx, time.Now())
 	if g.claimed.Swap(true) {
 		return
+	}
+	// Connect closes a request that it rejected before the handler ran
+	// (a body that cannot be read or decoded) with the status of that
+	// failure, and ends the RPC context only afterwards, which is the cleanup
+	// cancellation that the decision above sees. Log the status that the
+	// client received. A response that is not written yet, or has no error
+	// status, leaves the context decision: a caller that left, or an upload
+	// that outran the deadline before Connect wrote a status.
+	if code, ok := g.response.rejection(); ok {
+		err = connect.NewError(code, errors.New("the relay request was rejected before the handler ran"))
 	}
 	if hook := p.duringRelayGateRelease.Load(); hook != nil {
 		(*hook)(g)
