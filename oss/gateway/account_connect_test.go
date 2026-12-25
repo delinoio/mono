@@ -182,6 +182,10 @@ func newPlanVendor(t *testing.T) *planVendor {
 			w.Header().Set("Retry-After", "3600")
 			w.WriteHeader(status)
 		}
+		if strings.HasSuffix(r.URL.Path, "/api/v1/videos") {
+			_, _ = io.WriteString(w, `{"id":"upstream-`+key+`","status":"pending"}`)
+			return
+		}
 		if strings.Contains(r.URL.Path, "/v1/responses") {
 			_, _ = io.WriteString(w, `{"id":"upstream","object":"response","status":"completed","output":[]}`)
 			return
@@ -294,6 +298,42 @@ func TestPooledRequests(t *testing.T) {
 	p.manage(t, "pool.set", pool{Name: "mine", Members: members("one", "two", "three")})
 	if w, _ := p.chat(t); w.Code != 200 || !slices.Equal(v.take(), []string{"three /openai" + chatOp}) {
 		t.Fatal(w.Code, w.Body)
+	}
+}
+
+// The strategy of a pool prefers another account for the repeated request.
+func TestPooledJobReplay(t *testing.T) {
+	p, v := ownedPool(t, "one", "two")
+	const op = "/api/v1/videos"
+	p.manage(t, "provider.set", map[string]any{"Name": "chat", "RequiresKey": true, "BaseURL": v.URL + "/openai", "Operations": []string{op}})
+	p.manage(t, "pool.set", pool{Name: "mine", Strategy: balanced, Members: members("one", "two")})
+	p.update(t, func(s *state) error { s.space(p.person.Workspace).Config.AllowUnknownPrice = true; return nil })
+	create := func(id string) (int, string) {
+		t.Helper()
+		r := httptest.NewRequest("POST", op, strings.NewReader(`{"model":"coding","prompt":"hi"}`))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Authorization", "Bearer "+p.token)
+		r.Header.Set("Idempotency-Key", id)
+		w := httptest.NewRecorder()
+		p.g.handler(http.NotFoundHandler()).ServeHTTP(w, r)
+		var out struct{ ID string }
+		_ = json.Unmarshal(w.Body.Bytes(), &out)
+		return w.Code, out.ID
+	}
+	code, first := create("a")
+	if code != 200 || first == "" || !slices.Equal(v.take(), []string{"one /openai" + op}) {
+		t.Fatal(code, first)
+	}
+	if code, again := create("a"); code != 200 || again != first || len(v.take()) != 0 {
+		t.Fatal("the repeated request lost its job", code, again)
+	}
+	if code, _ := create("b"); code != 200 || !slices.Equal(v.take(), []string{"two /openai" + op}) {
+		t.Fatal(code)
+	}
+	// Without the account, the job is not readable.
+	p.manage(t, "pool.set", pool{Name: "mine", Members: members("two")})
+	if code, _ := create("a"); code == 200 {
+		t.Fatal("replayed a job of an account that left the pool")
 	}
 }
 
