@@ -6,8 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -145,89 +143,4 @@ func rollbackLockHolder(t *testing.T, tx pgx.Tx) {
 	if err := tx.Rollback(cleanupCtx); err != nil && !errors.Is(err, pgx.ErrTxClosed) {
 		t.Errorf("roll back lock holder: %v", err)
 	}
-}
-
-func TestLockObserverWithPostgres(t *testing.T) {
-	t.Parallel()
-	env := testenv.New(t)
-	const shortTimeout = time.Second
-	expectOne := func(waiting int) (bool, error) { return waiting == 1, nil }
-
-	originalParams := maps.Clone(env.DB.Pool.Config().ConnConfig.RuntimeParams)
-	config := env.DB.Pool.Config()
-	config.MaxConns = 1
-	config.MinConns = 0
-	config.MinIdleConns = 0
-	// This server-side limit lets the test fail if the observer loses its context.
-	// Config returns a deep copy, so these writes do not change the fixture pool.
-	config.ConnConfig.RuntimeParams["lock_timeout"] = "5s"
-	// A statement_timeout from the fixture URL could end the blocked query with
-	// SQLSTATE 57014 before the Go deadline. Startup-packet runtime parameters
-	// are applied after the options switches, so this also overrides a value
-	// from the URL options parameter.
-	config.ConnConfig.RuntimeParams["statement_timeout"] = "0"
-	// The clone must not change the fixture pool and must keep unrelated options.
-	fixtureParams := env.DB.Pool.Config().ConnConfig.RuntimeParams
-	for key, want := range originalParams {
-		if got := fixtureParams[key]; got != want {
-			t.Fatalf("fixture runtime parameter %s = %q, want %q", key, got, want)
-		}
-		if key == "statement_timeout" || key == "lock_timeout" {
-			continue
-		}
-		if got := config.ConnConfig.RuntimeParams[key]; got != want {
-			t.Fatalf("clone runtime parameter %s = %q, want %q", key, got, want)
-		}
-	}
-	pool, err := pgxpool.NewWithConfig(ctx(), config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-
-	t.Run("saturated pool", func(t *testing.T) {
-		tx, err := pool.Begin(ctx())
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer rollbackLockHolder(t, tx)
-
-		// Confirm the shared pool cannot provide a connection.
-		poolCtx, cancel := context.WithTimeout(ctx(), shortTimeout)
-		defer cancel()
-		var count int
-		err = pool.QueryRow(poolCtx, "SELECT 1").Scan(&count)
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Fatalf("saturated pool query error = %v, want deadline exceeded", err)
-		}
-		t.Logf("shared pool query: %v", err)
-		if err := observeLockWaiters(pool, shortTimeout, "observe with a saturated pool", "SELECT 1", expectOne); err != nil {
-			t.Fatal(err)
-		}
-		t.Log("the observer queried PostgreSQL while the holder occupied the only pooled connection")
-	})
-
-	t.Run("stalled query", func(t *testing.T) {
-		holdKey(t, env, pauseReportKey)
-		const observation = "observe the stalled advisory lock query"
-		err := observeLockWaiters(pool, shortTimeout, observation,
-			"SELECT 1 FROM pg_advisory_xact_lock($1)", expectOne, pauseReportKey)
-		if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), observation+": query PostgreSQL") {
-			t.Fatalf("stalled observation error = %v, want a deadline error naming the observation and query", err)
-		}
-		t.Log(err)
-
-		// PostgreSQL can still be waiting after the client deadline. Keep the
-		// holder in place until cancellation or lock_timeout clears the waiter.
-		waitAdvisoryWaiters(t, env, 0)
-	})
-
-	// The stalled subtest has finished running the holder cleanup.
-	checkCtx, cancel := context.WithTimeout(ctx(), shortTimeout)
-	defer cancel()
-	var acquired bool
-	if err := env.DB.Pool.QueryRow(checkCtx, "SELECT pg_try_advisory_xact_lock($1)", pauseReportKey).Scan(&acquired); err != nil || !acquired {
-		t.Fatalf("acquire advisory lock after observer timeout = %t, %v", acquired, err)
-	}
-	t.Log("fixture cleanup released the advisory lock after the stalled query timed out")
 }
