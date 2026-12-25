@@ -5,14 +5,22 @@ package db_test
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
 	"maps"
+	"math/big"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -177,6 +185,14 @@ func TestMigrateUsesDirectURL(t *testing.T) {
 // reverse, so the mode comes from the primary configuration and every
 // fallback. Inspecting only the primary configuration turns "prefer" into
 // "require", which a server without TLS refuses.
+//
+// A TLS-only connection is "require", "verify-ca" or "verify-full", and the
+// three differ only in how pgx verifies the server certificate. A verified
+// hostname leaves InsecureSkipVerify unset. A verified chain without a hostname
+// check sets a VerifyPeerCertificate callback. pgx also gives a "require"
+// connection that names a root certificate that callback, so it is the same as
+// "verify-ca". Calling every TLS-only connection "require" would let the
+// service file skip the verification that the fixture URL asks for.
 func sslMode(cfg *pgconn.Config) string {
 	attempts := []bool{cfg.TLSConfig != nil}
 	for _, fallback := range cfg.Fallbacks {
@@ -186,7 +202,14 @@ func sslMode(cfg *pgconn.Config) string {
 	case !slices.Contains(attempts, true):
 		return "disable"
 	case !slices.Contains(attempts, false):
-		return "require"
+		switch {
+		case !cfg.TLSConfig.InsecureSkipVerify:
+			return "verify-full"
+		case cfg.TLSConfig.VerifyPeerCertificate != nil:
+			return "verify-ca"
+		default:
+			return "require"
+		}
 	case attempts[0]:
 		return "prefer"
 	default:
@@ -218,9 +241,43 @@ func fixtureEndpoints(cfg *pgconn.Config) (hosts, ports string) {
 	return strings.Join(hostList, ","), strings.Join(portList, ",")
 }
 
+// fixtureTLSKeys lists the connection settings, besides sslmode, that change
+// how pgx builds the TLS configuration of a connection. A fixture URL spells
+// them as query parameters.
+var fixtureTLSKeys = []string{
+	"sslrootcert", "sslcert", "sslkey", "sslpassword", "sslsni", "sslcertmode", "sslnegotiation",
+}
+
+// fixtureTLSSettings returns the service file lines for the TLS settings that
+// the fixture URL sets in its query, in the order of fixtureTLSKeys. A setting
+// that the URL omits is left out, so the service-backed connection falls back
+// to the same environment and home-directory defaults as the explicit one.
+// Without these lines a service file keeps only the mode: a "verify-ca" or
+// "verify-full" connection would lose its root certificate and be refused or,
+// worse, would skip verification.
+func fixtureTLSSettings(t *testing.T, fixtureURL string) string {
+	t.Helper()
+	if !strings.HasPrefix(fixtureURL, "postgres://") && !strings.HasPrefix(fixtureURL, "postgresql://") {
+		t.Fatal("fixture connection must be a postgres:// URL, so that its TLS settings can be copied")
+	}
+	_, rawQuery, _ := strings.Cut(fixtureURL, "?")
+	query, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		t.Fatal("parse fixture URL query: invalid database configuration")
+	}
+	var lines strings.Builder
+	for _, key := range fixtureTLSKeys {
+		if values := query[key]; len(values) > 0 {
+			fmt.Fprintf(&lines, "%s=%s\n", key, values[len(values)-1])
+		}
+	}
+	return lines.String()
+}
+
 // writeFixtureService writes a temporary pg_service.conf that describes the
 // fixture database, selects it with PGSERVICEFILE for the test, and returns a
-// URL that carries only the service name.
+// URL that carries only the service name. The service keeps the TLS
+// verification of the fixture URL: its sslmode and its certificate settings.
 func writeFixtureService(t *testing.T, fixtureURL string) string {
 	t.Helper()
 	cfg, err := pgconn.ParseConfig(fixtureURL)
@@ -230,7 +287,7 @@ func writeFixtureService(t *testing.T, fixtureURL string) string {
 	file := filepath.Join(t.TempDir(), "pg_service.conf")
 	hosts, ports := fixtureEndpoints(cfg)
 	settings := fmt.Sprintf("host=%s\nport=%s\ndbname=%s\nuser=%s\npassword=%s\nsslmode=%s\n",
-		hosts, ports, cfg.Database, cfg.User, cfg.Password, sslMode(cfg))
+		hosts, ports, cfg.Database, cfg.User, cfg.Password, sslMode(cfg)) + fixtureTLSSettings(t, fixtureURL)
 	content := "[accounts_direct]\n" + settings
 	// An externally selected PGSERVICE also applies to the unreachable pool
 	// URL. Redefine it here because PGSERVICEFILE now points at this file.
@@ -292,6 +349,169 @@ func TestFixtureServicePreservesSSLMode(t *testing.T) {
 			}
 			if tc.tlsOnly && (service.TLSConfig == nil || len(service.Fallbacks) != 0) {
 				t.Fatal("service-backed URL allows a plaintext connection, want TLS required")
+			}
+		})
+	}
+}
+
+// testCertificate is a certificate and its key for the TLS verification tests.
+type testCertificate struct {
+	der  []byte
+	cert *x509.Certificate
+	key  *ecdsa.PrivateKey
+}
+
+// newTestCertificate creates a certificate for name that parent signs, or a
+// self-signed one when parent is nil. A CA certificate may sign others.
+func newTestCertificate(t *testing.T, name string, isCA bool, parent *testCertificate) *testCertificate {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatalf("generate key: %v", err)
+	}
+	template := &x509.Certificate{
+		SerialNumber:          big.NewInt(time.Now().UnixNano()),
+		Subject:               pkix.Name{CommonName: name},
+		DNSNames:              []string{name},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true,
+		IsCA:                  isCA,
+	}
+	signer, signerKey := template, key
+	if parent != nil {
+		signer, signerKey = parent.cert, parent.key
+	}
+	der, err := x509.CreateCertificate(rand.Reader, template, signer, &key.PublicKey, signerKey)
+	if err != nil {
+		t.Fatalf("create certificate: %v", err)
+	}
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		t.Fatalf("parse certificate: %v", err)
+	}
+	return &testCertificate{der: der, cert: cert, key: key}
+}
+
+// writeTestCA writes the PEM of ca to a file in a temporary directory and
+// returns its path.
+func writeTestCA(t *testing.T, ca *testCertificate) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "root.crt")
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.der})
+	if err := os.WriteFile(path, pemBytes, 0o600); err != nil {
+		t.Fatalf("write CA file: %v", err)
+	}
+	return path
+}
+
+// TestFixtureServicePreservesTLSVerification checks that the service file of a
+// fixture keeps the certificate verification of the fixture URL. The two forms
+// must verify the server in the same way: the same root certificates, the same
+// server name, and a verify callback that accepts and refuses the same chains.
+func TestFixtureServicePreservesTLSVerification(t *testing.T) {
+	// Not parallel: writeFixtureService sets PGSERVICEFILE through t.Setenv.
+	// This test needs no PostgreSQL server: it only parses connection settings.
+	// Hide the ambient connection environment, so that no root certificate
+	// outside the test reaches either form.
+	t.Setenv("PGSSLMODE", "")
+	t.Setenv("PGSERVICE", "")
+	t.Setenv("PGSSLROOTCERT", "")
+
+	const serverName = "db.accounts.test"
+	ca := newTestCertificate(t, "fixture CA", true, nil)
+	otherCA := newTestCertificate(t, "other CA", true, nil)
+	trusted := newTestCertificate(t, serverName, false, ca)
+	untrusted := newTestCertificate(t, serverName, false, otherCA)
+	rootCert := url.QueryEscape(writeTestCA(t, ca))
+
+	for _, tc := range []struct {
+		name  string
+		host  string
+		query string
+		want  string
+		// verifiesHostname and verifiesChain describe the expected policy of
+		// the explicit URL, so that the test does not only compare two forms
+		// that could both have lost it.
+		verifiesHostname bool
+		verifiesChain    bool
+	}{
+		{name: "verify-ca", host: "127.0.0.1", query: "?sslmode=verify-ca&sslrootcert=" + rootCert, want: "verify-ca", verifiesChain: true},
+		{name: "verify-full with an address", host: "127.0.0.1", query: "?sslmode=verify-full&sslrootcert=" + rootCert, want: "verify-full", verifiesHostname: true, verifiesChain: true},
+		{name: "verify-full with a name", host: serverName, query: "?sslmode=verify-full&sslrootcert=" + rootCert, want: "verify-full", verifiesHostname: true, verifiesChain: true},
+		{name: "require with a root certificate verifies the chain", host: "127.0.0.1", query: "?sslmode=require&sslrootcert=" + rootCert, want: "verify-ca", verifiesChain: true},
+		{name: "require without a root certificate verifies nothing", host: "127.0.0.1", query: "?sslmode=require", want: "require"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fixtureURL := "postgres://fixture:secret@" + tc.host + ":5432/accounts_fixture" + tc.query
+			explicit, err := pgconn.ParseConfig(fixtureURL)
+			if err != nil {
+				t.Fatalf("parse explicit fixture URL: %v", err)
+			}
+			service, err := pgconn.ParseConfig(writeFixtureService(t, fixtureURL))
+			if err != nil {
+				t.Fatalf("parse service-backed fixture URL: %v", err)
+			}
+
+			if got := sslMode(explicit); got != tc.want {
+				t.Fatalf("sslMode(explicit URL) = %q, want %q", got, tc.want)
+			}
+			if got := sslMode(service); got != tc.want {
+				t.Fatalf("sslMode(service-backed URL) = %q, want %q", got, tc.want)
+			}
+			if len(service.Fallbacks) != 0 || len(explicit.Fallbacks) != 0 {
+				t.Fatalf("fallbacks = %d explicit, %d service-backed, want none for a TLS-only mode",
+					len(explicit.Fallbacks), len(service.Fallbacks))
+			}
+			want, got := explicit.TLSConfig, service.TLSConfig
+			if want == nil || got == nil {
+				t.Fatalf("TLS configuration: explicit %v, service-backed %v, want both set", want, got)
+			}
+			if want.InsecureSkipVerify != got.InsecureSkipVerify {
+				t.Errorf("InsecureSkipVerify = %v, want %v", got.InsecureSkipVerify, want.InsecureSkipVerify)
+			}
+			if want.ServerName != got.ServerName {
+				t.Errorf("ServerName = %q, want %q", got.ServerName, want.ServerName)
+			}
+			if (want.RootCAs == nil) != (got.RootCAs == nil) || (want.RootCAs != nil && !want.RootCAs.Equal(got.RootCAs)) {
+				t.Errorf("RootCAs of the service-backed connection differ from the explicit ones")
+			}
+			if (want.VerifyPeerCertificate == nil) != (got.VerifyPeerCertificate == nil) {
+				t.Fatalf("VerifyPeerCertificate set = %v, want %v",
+					got.VerifyPeerCertificate != nil, want.VerifyPeerCertificate != nil)
+			}
+
+			// Pin the policy of the explicit URL, then require the service to match.
+			if gotHostname := !want.InsecureSkipVerify; gotHostname != tc.verifiesHostname {
+				t.Fatalf("explicit URL verifies the hostname = %v, want %v", gotHostname, tc.verifiesHostname)
+			}
+			if gotChain := want.VerifyPeerCertificate != nil || !want.InsecureSkipVerify; gotChain != tc.verifiesChain {
+				t.Fatalf("explicit URL verifies the chain = %v, want %v", gotChain, tc.verifiesChain)
+			}
+			if want.VerifyPeerCertificate == nil {
+				return
+			}
+			// The callback of both forms must accept the chain of the fixture CA
+			// and refuse the chain of another CA.
+			for _, chain := range []struct {
+				name   string
+				cert   *testCertificate
+				accept bool
+			}{
+				{name: "trusted chain", cert: trusted, accept: true},
+				{name: "untrusted chain", cert: untrusted},
+			} {
+				for form, verify := range map[string]func([][]byte, [][]*x509.Certificate) error{
+					"explicit":       want.VerifyPeerCertificate,
+					"service-backed": got.VerifyPeerCertificate,
+				} {
+					err := verify([][]byte{chain.cert.der}, nil)
+					if (err == nil) != chain.accept {
+						t.Errorf("%s connection, %s: error = %v, want accepted = %v", form, chain.name, err, chain.accept)
+					}
+				}
 			}
 		})
 	}
