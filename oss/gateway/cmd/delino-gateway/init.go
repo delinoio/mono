@@ -12,6 +12,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	pathpkg "path"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -141,15 +142,19 @@ func (o initOptions) create() (initResult, error) {
 	rand.Read(password[:])
 	rand.Read(key[:])
 	files := []struct{ name, content string }{
-		// Write the key first. A gateway cannot start without it.
+		// Exclude the secrets from version control before they exist.
+		{ignoreName, envName + "\n"},
+		// Write the key before the compose file. A gateway cannot start without it.
 		{envName, fmt.Sprintf(envTemplate, base64.StdEncoding.EncodeToString(key[:]), hex.EncodeToString(password[:]))},
 		{composeName, fmt.Sprintf(composeTemplate, hex.EncodeToString(project[:]), o.image, o.port)},
-		{ignoreName, envName + "\n"},
 	}
 	if o.dryRun {
 		for _, file := range files {
 			status := initPlanned
 			if _, err := os.Lstat(filepath.Join(o.directory, file.name)); err == nil {
+				if err := checkIgnore(o.directory); err != nil {
+					return result, err
+				}
 				status = initExists
 			}
 			result.Files = append(result.Files, initFile{file.name, status})
@@ -164,6 +169,10 @@ func (o initOptions) create() (initResult, error) {
 		path := filepath.Join(o.directory, file.name)
 		err := writeNew(path, file.content)
 		if errors.Is(err, fs.ErrExist) && file.name == ignoreName {
+			// This file is the first one, so a refusal leaves no secret behind.
+			if err := checkIgnore(o.directory); err != nil {
+				return result, err
+			}
 			result.Files = append(result.Files, initFile{file.name, initExists})
 			continue
 		}
@@ -181,6 +190,49 @@ func (o initOptions) create() (initResult, error) {
 		result.Files = append(result.Files, initFile{file.name, initCreated})
 	}
 	return result, nil
+}
+
+// checkIgnore refuses an existing .gitignore that leaves .env eligible for a
+// commit. init does not change the file, because it belongs to the operator.
+func checkIgnore(directory string) error {
+	path := filepath.Join(directory, ignoreName)
+	// Git does not follow a linked .gitignore.
+	info, err := os.Lstat(path)
+	if err == nil && info.Mode().IsRegular() {
+		var content []byte
+		if content, err = os.ReadFile(path); err == nil && ignoresEnv(string(content)) {
+			return nil
+		}
+	}
+	if err != nil {
+		return errors.New("could not read the existing .gitignore")
+	}
+	return errors.New("the existing .gitignore does not exclude .env. Add a line with .env at the end of that file, or choose another directory")
+}
+
+// ignoresEnv applies the gitignore rules to a file named .env in the directory
+// of the ignore file. The last matching pattern decides.
+func ignoresEnv(content string) bool {
+	ignored := false
+	for line := range strings.SplitSeq(content, "\n") {
+		pattern := strings.TrimRight(strings.TrimSuffix(line, "\r"), " ")
+		pattern, negated := strings.CutPrefix(pattern, "!")
+		pattern = strings.TrimPrefix(pattern, "/")
+		for strings.HasPrefix(pattern, "**/") {
+			pattern = strings.TrimPrefix(pattern, "**/")
+		}
+		// A remaining slash limits the pattern to a directory or its content.
+		// A comment starts with "#" and cannot match.
+		if strings.Contains(pattern, "/") {
+			continue
+		}
+		// Git also accepts "!" to negate a character class.
+		matched, err := pathpkg.Match(strings.ReplaceAll(pattern, "[!", "[^"), envName)
+		if matched || err != nil && negated {
+			ignored = !negated
+		}
+	}
+	return ignored
 }
 
 // existing reports a complete installation. It refuses a partial one, because

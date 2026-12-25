@@ -39,7 +39,7 @@ unset password
 
 Open <http://127.0.0.1:8080> and sign in. For remote access, put a TLS endpoint in front of the gateway.
 
-**Keep a copy of `.env` in a secret manager, apart from database backups.** If you lose it, nobody can read the stored data again. `init` never replaces an existing file or key. If you run it again, it reports the files that exist. If only one of `compose.yaml` and `.env` is present, it stops and asks you to restore the other file.
+**Keep a copy of `.env` in a secret manager, apart from database backups.** If you lose it, nobody can read the stored data again. `init` never replaces an existing file or key. If you run it again, it reports the files that exist. If only one of `compose.yaml` and `.env` is present, it stops and asks you to restore the other file. If the directory has a `.gitignore` that does not exclude `.env`, it stops before it writes a secret.
 
 Without the executable, for example on macOS, run `init` from the [published image](#linux-downloads). Set `version` to the release that you selected.
 

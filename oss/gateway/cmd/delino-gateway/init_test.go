@@ -131,14 +131,14 @@ func TestInitWritesInstallation(t *testing.T) {
 func TestInitKeepsExistingInstallation(t *testing.T) {
 	release(t)
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("mine\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("mine\n.env\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := command(t, "", nil, "init", dir); err != nil {
 		t.Fatal(err)
 	}
 	before := directoryFiles(t, dir)
-	if before[".gitignore"] != "mine\n" {
+	if before[".gitignore"] != "mine\n.env\n" {
 		t.Error("overwrote .gitignore")
 	}
 	// An operator edit and an override file must not block the report.
@@ -175,6 +175,7 @@ func TestInitRefusesUnsafeDirectory(t *testing.T) {
 		{"lost compose file", map[string]string{".env": "MASTER_KEY=existing\n"}, "Restore compose.yaml"},
 		{"other project", map[string]string{"compose.yaml": "services: {}\n", ".env": "OTHER=1\n"}, "another Compose project"},
 		{"legacy name", map[string]string{"docker-compose.yml": "services: {}\n"}, "docker-compose.yml"},
+		{"secrets not ignored", map[string]string{".gitignore": "mine\n"}, "does not exclude .env"},
 		{"override only", map[string]string{"compose.override.yaml": "services: {}\n"}, "compose.override.yaml"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -212,6 +213,49 @@ func TestInitRefusesUnsafeDirectory(t *testing.T) {
 	}
 	if _, err := os.Lstat(target); err == nil {
 		t.Error("wrote through a link")
+	}
+}
+
+func TestInitChecksIgnoreRules(t *testing.T) {
+	for content, want := range map[string]bool{
+		"":                       false,
+		"mine\n":                 false,
+		"# .env\n":               false,
+		".env.local\n":           false,
+		".env/\n":                false,
+		"config/.env\n":          false,
+		".env\n!.env\n":          false,
+		"*\n!.env*\n":            false,
+		".env\t\n":               false,
+		"[!.]env\n":              false,
+		".env":                   true,
+		"mine\r\n.env  \r\n":     true,
+		"/.env\n":                true,
+		"**/.env\n":              true,
+		".env*\n!.env.example\n": true,
+		"*\n!compose.yaml\n":     true,
+		"!.env\n.env\n":          true,
+		"[!a]env\n":              true,
+	} {
+		if got := ignoresEnv(content); got != want {
+			t.Errorf("%q: ignored %v, want %v", content, got, want)
+		}
+	}
+	// Git does not follow a linked .gitignore.
+	release(t)
+	dir := t.TempDir()
+	target := filepath.Join(t.TempDir(), "target")
+	if err := os.WriteFile(target, []byte(".env\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(dir, ".gitignore")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := command(t, "", nil, "init", dir); err == nil {
+		t.Error("accepted a linked .gitignore")
+	}
+	if _, err := os.Lstat(filepath.Join(dir, ".env")); !os.IsNotExist(err) {
+		t.Error("wrote secrets that Git does not ignore")
 	}
 }
 

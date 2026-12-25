@@ -13,7 +13,7 @@ Run `delino-gateway help` for the command list and `delino-gateway version` for 
 | `--dry-run`   | Print the file names, image and URL without writing a file.                                                                                                                                  |
 | `--json`      | Print `Directory`, `Image`, `URL` and `Files`. Each file has a `Name` and a `Status` of `created`, `exists` or `planned`. `Image` and `URL` are absent when the installation already exists. |
 
-The command never replaces a file. For an existing installation it reports the files and exits with status 0. It fails when only one of `compose.yaml` and `.env` is present, or when the directory contains another Compose project.
+The command never replaces a file. For an existing installation it reports the files and exits with status 0. It fails when only one of `compose.yaml` and `.env` is present, when the directory contains another Compose project, or when an existing `.gitignore` does not exclude `.env`.
 
 ## Start an installation
 
