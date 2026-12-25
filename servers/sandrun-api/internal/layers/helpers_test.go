@@ -55,22 +55,52 @@ func wantCode(t *testing.T, what string, err error, want connect.Code) {
 	}
 }
 
+// setLink sets the OwnSand link of the world organization. The call is
+// bounded by the test context and testenv.FixtureRPCTimeout, so a stalled RPC
+// fails before the package timeout and the test cleanups still run. The error
+// of a call that the bound ended wraps the context error and keeps its code.
 func (w *world) setLink(user, ownsandOrg, key string) (*sandrunv1.OwnSandLink, error) {
-	resp, err := w.env.User(user).OwnSandLink.SetOwnSandLink(context.Background(), connect.NewRequest(&sandrunv1.SetOwnSandLinkRequest{
+	return w.setLinkWithin(w.env.T.Context(), testenv.FixtureRPCTimeout(), user, ownsandOrg, key)
+}
+
+// setLinkWithin is setLink with a caller context and budget. A shorter
+// deadline on parent stays effective.
+func (w *world) setLinkWithin(parent context.Context, limit time.Duration, user, ownsandOrg, key string) (*sandrunv1.OwnSandLink, error) {
+	ctx, cancel := context.WithTimeout(parent, limit)
+	defer cancel()
+	resp, err := w.env.User(user).OwnSandLink.SetOwnSandLink(ctx, connect.NewRequest(&sandrunv1.SetOwnSandLinkRequest{
 		OrganizationId: w.org.ID, OwnsandOrganizationId: ownsandOrg, OwnsandApiKey: key}))
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("SetOwnSandLink did not finish within %v: %w", limit, err)
+		}
 		return nil, err
 	}
 	return resp.Msg.GetLink(), nil
 }
 
+// countAudit counts the audit events of one action. The query is bounded by
+// the test context and testenv.FixtureRPCTimeout, so a pending query or pool
+// acquisition fails the test before the package timeout.
 func countAudit(t *testing.T, env *testenv.Env, orgID string, action sandrunv1.AuditAction) int {
 	t.Helper()
-	var n int
-	if err := env.DB.Pool.QueryRow(context.Background(), "SELECT count(*) FROM audit_events WHERE organization_id = $1 AND action = $2", orgID, int16(action)).Scan(&n); err != nil {
+	n, err := countAuditWithin(t.Context(), testenv.FixtureRPCTimeout(), env, orgID, action)
+	if err != nil {
 		t.Fatal(err)
 	}
 	return n
+}
+
+// countAuditWithin is countAudit with a caller context and budget that returns
+// the error. A shorter deadline on parent stays effective.
+func countAuditWithin(parent context.Context, limit time.Duration, env *testenv.Env, orgID string, action sandrunv1.AuditAction) (int, error) {
+	ctx, cancel := context.WithTimeout(parent, limit)
+	defer cancel()
+	var n int
+	if err := env.DB.Pool.QueryRow(ctx, "SELECT count(*) FROM audit_events WHERE organization_id = $1 AND action = $2", orgID, int16(action)).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count audit events of action %v within %v: %w", action, limit, err)
+	}
+	return n, nil
 }
 
 const lockWaitTimeout = 10 * time.Second
