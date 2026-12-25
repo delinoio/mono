@@ -21,7 +21,11 @@ base64 = "0.22"
 # Encrypts the vault file. The cryptography crates are pinned to exact versions
 # so that an update is always a reviewed change.
 chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["alloc", "zeroize"] }
+# Derives the key of the synced copy from the passphrase.
+argon2 = { version = "=0.6.0", default-features = false, features = ["alloc", "zeroize"] }
 getrandom = "0.4"
+# Gives a passphrase the same bytes on every platform. `url` already uses it.
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 # Common interface of the operating system stores that hold the vault key. The
 # target sections below select one store crate per operating system.
 keyring-core = "=1.1.0"

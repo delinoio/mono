@@ -55,9 +55,34 @@ pub struct Permissions {
     pub notifications: bool,
 }
 
-/// The narrowest scopes for the commands of a service. `None` means that the
+impl Permissions {
+    pub const READ: Self = Self {
+        access: Access::Read,
+        notifications: false,
+    };
+}
+
+/// What uses the tokens of a sign-in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Audience {
+    Service(ServiceId),
+    /// The application data folder of Google Drive.
+    SettingsSync,
+}
+
+/// The narrowest scopes for the commands of an audience. `None` means that the
 /// app has no command that needs the access.
-fn scopes(service_id: ServiceId, permissions: Permissions) -> Option<String> {
+fn scopes(audience: Audience, permissions: Permissions) -> Option<String> {
+    match audience {
+        Audience::Service(service_id) => service_scopes(service_id, permissions),
+        // The scope gives access to the files that the app created in a hidden
+        // folder, and to nothing else.
+        Audience::SettingsSync => (permissions == Permissions::READ)
+            .then(|| "https://www.googleapis.com/auth/drive.appdata".to_owned()),
+    }
+}
+
+fn service_scopes(service_id: ServiceId, permissions: Permissions) -> Option<String> {
     let access = access_scopes(service_id, permissions.access)?;
     match (service_id, permissions.notifications) {
         (_, false) => Some(access.to_owned()),
@@ -119,10 +144,10 @@ impl Server {
     }
 }
 
-/// The OAuth client of one service.
+/// The OAuth client for one audience.
 #[derive(Debug, Clone)]
 pub struct Provider {
-    service_id: ServiceId,
+    audience: Audience,
     client_id: String,
     server: Server,
     ports: &'static [u16],
@@ -184,11 +209,26 @@ impl OAuthConfig {
             _ => return None,
         };
         Some(Provider {
-            service_id,
+            audience: Audience::Service(service_id),
             client_id: client.id.clone()?,
             server: client.server.clone(),
             ports,
         })
+    }
+
+    /// The Google client with the access to the copy of the vault.
+    pub fn settings_sync(&self) -> Option<Provider> {
+        Some(Provider {
+            audience: Audience::SettingsSync,
+            client_id: self.google.id.clone()?,
+            server: self.google.server.clone(),
+            ports: ANY_PORT,
+        })
+    }
+
+    /// Whether this build can start a sign-in for settings sync.
+    pub fn supports_settings_sync(&self) -> bool {
+        self.loopback && self.settings_sync().is_some()
     }
 
     /// Whether this build can start a sign-in with `method`.
@@ -262,7 +302,7 @@ fn random_value() -> Result<String, CommandError> {
 
 impl Provider {
     pub fn method(&self) -> SignInMethod {
-        if self.service_id == ServiceId::Sentry {
+        if self.audience == Audience::Service(ServiceId::Sentry) {
             SignInMethod::DeviceAuthorization
         } else {
             SignInMethod::Browser
@@ -270,7 +310,7 @@ impl Provider {
     }
 
     pub fn has_access(&self, permissions: Permissions) -> bool {
-        scopes(self.service_id, permissions).is_some()
+        scopes(self.audience, permissions).is_some()
     }
 
     async fn request_token(
@@ -329,7 +369,8 @@ impl Provider {
         http: &HttpClient,
         permissions: Permissions,
     ) -> Result<Flow, CommandError> {
-        let scope = scopes(self.service_id, permissions).ok_or(ErrorCode::SignInUnavailable)?;
+        let scope = scopes(self.audience, permissions).ok_or(ErrorCode::SignInUnavailable)?;
+
         match self.method() {
             SignInMethod::DeviceAuthorization => self.start_device(http, &scope, permissions).await,
             _ => self.start_browser(&scope, permissions).await,
@@ -990,9 +1031,9 @@ mod tests {
 
     #[test]
     fn google_services_have_no_write_access() {
-        assert!(scopes(ServiceId::Firebase, READ_WRITE).is_none());
-        assert!(scopes(ServiceId::SearchConsole, READ_WRITE).is_none());
-        assert!(scopes(ServiceId::Cloudflare, READ_WRITE).is_some());
+        assert!(service_scopes(ServiceId::Firebase, READ_WRITE).is_none());
+        assert!(service_scopes(ServiceId::SearchConsole, READ_WRITE).is_none());
+        assert!(service_scopes(ServiceId::Cloudflare, READ_WRITE).is_some());
     }
 
     #[test]
@@ -1003,11 +1044,11 @@ mod tests {
         };
 
         assert_eq!(
-            scopes(ServiceId::Sentry, notifications(READ)).as_deref(),
+            service_scopes(ServiceId::Sentry, notifications(READ)).as_deref(),
             Some("org:read event:read project:read project:write")
         );
         for service_id in [ServiceId::Cloudflare, ServiceId::Firebase] {
-            assert!(scopes(service_id, notifications(READ)).is_none());
+            assert!(service_scopes(service_id, notifications(READ)).is_none());
         }
     }
 }

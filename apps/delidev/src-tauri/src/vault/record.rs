@@ -80,6 +80,7 @@ pub enum KnownBody {
     RelaySettings(RelaySettingsBody),
     RelayDevice(Box<RelayDeviceBody>),
     NotificationPreferences(NotificationPreferencesBody),
+    SettingsSync(Box<SettingsSyncBody>),
 }
 
 impl KnownBody {
@@ -114,6 +115,11 @@ pub struct ConnectionBody {
 #[serde(rename_all = "camelCase")]
 pub struct CredentialBody {
     pub connection_id: Uuid,
+    /// The server that the user entered the credential for. The records merge
+    /// one at a time, so the connection can get another server than the one
+    /// that this credential belongs to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<Server>,
     pub credential: Credential,
 }
 
@@ -176,6 +182,31 @@ pub struct NotificationPreferencesBody {
     /// Endpoints whose notifications the user turned off on this device.
     #[serde(default)]
     pub muted: BTreeSet<Uuid>,
+}
+
+/// Settings sync of this device. The record always has the scope `device`,
+/// because the tokens belong to one device and the copy must not contain its
+/// own key.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsSyncBody {
+    pub grant: Grant,
+    /// The email address of the Google account.
+    pub account: String,
+    /// `None` until the user set or entered the passphrase.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy: Option<SyncKeyBody>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub synced_at_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncKeyBody {
+    pub file_id: String,
+    /// Opens the copy, so that the app does not store the passphrase.
+    pub key: Secret,
+    pub key_wraps: Vec<Value>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -337,6 +368,11 @@ impl Contents {
         self.records.keys().filter_map(|id| self.connection(*id))
     }
 
+    fn server_of(&self, connection_id: Uuid) -> Option<&Server> {
+        self.connection(connection_id)
+            .and_then(|(_, body)| body.server.as_ref())
+    }
+
     fn credentials_of(
         &self,
         connection_id: Uuid,
@@ -369,8 +405,12 @@ impl Contents {
             })
     }
 
+    /// Skips a credential for another server than the current one, because a
+    /// request would send it to the wrong server.
     fn credential_record(&self, connection_id: Uuid) -> Option<(&Record, &CredentialBody)> {
+        let server = self.server_of(connection_id);
         self.credentials_of(connection_id)
+            .filter(|(_, body)| body.server.as_ref() == server)
             .max_by_key(|(record, _)| {
                 (
                     record.scope == RecordScope::Device,
@@ -407,6 +447,7 @@ impl Contents {
 
         let body = KnownBody::Credential(CredentialBody {
             connection_id,
+            server: self.server_of(connection_id).cloned(),
             credential,
         });
         self.put(reused.unwrap_or_else(Uuid::now_v7), scope, body, now_ms);
@@ -499,6 +540,45 @@ impl Contents {
         }
     }
 
+    /// The records that settings sync may copy to another device.
+    pub fn synced_records(&self) -> BTreeMap<Uuid, Record> {
+        self.records
+            .iter()
+            .filter(|(_, record)| record.scope == RecordScope::Synced)
+            .map(|(id, record)| (*id, record.clone()))
+            .collect()
+    }
+
+    fn settings_sync_record(&self) -> Option<(Uuid, &SettingsSyncBody)> {
+        self.records
+            .values()
+            .find_map(|record| match record.known()? {
+                KnownBody::SettingsSync(body) if record.scope == RecordScope::Device => {
+                    Some((record.id, body.as_ref()))
+                }
+                _ => None,
+            })
+    }
+
+    pub fn settings_sync(&self) -> Option<&SettingsSyncBody> {
+        self.settings_sync_record().map(|(_, body)| body)
+    }
+
+    /// `None` turns settings sync off on this device.
+    pub fn set_settings_sync(&mut self, settings: Option<SettingsSyncBody>, now_ms: u64) {
+        let existing = self.settings_sync_record().map(|(id, _)| id);
+        match (settings, existing) {
+            (Some(body), existing) => self.put(
+                existing.unwrap_or_else(Uuid::now_v7),
+                RecordScope::Device,
+                KnownBody::SettingsSync(Box::new(body)),
+                now_ms,
+            ),
+            (None, Some(id)) => self.delete(id, now_ms),
+            (None, None) => {}
+        }
+    }
+
     fn preferences_record(&self) -> Option<(Uuid, &NotificationPreferencesBody)> {
         self.records
             .values()
@@ -549,10 +629,6 @@ impl Contents {
     /// Records of a device never cross to another one, so the merge ignores
     /// device records of the remote copy. A credential or a notification
     /// endpoint whose connection was deleted on another device is deleted too.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "settings sync is not implemented yet")
-    )]
     pub fn merge(&mut self, remote: impl IntoIterator<Item = Record>) {
         for record in remote {
             let local_is_device = self

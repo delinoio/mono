@@ -25,6 +25,7 @@ mod secret;
 mod service;
 mod services;
 mod sign_in;
+mod sync;
 #[cfg(desktop)]
 mod updater;
 mod vault;
@@ -37,8 +38,9 @@ use connections::Connections;
 use http::{HttpClient, Limits};
 use notifier::SystemNotifier;
 use relay::{NoPushTokens, Platform, Relay, Timing};
+use sync::{SettingsSync, SyncTiming};
 use tauri::Manager;
-use vault::{Vault, key_store::SystemKeyStore};
+use vault::{Vault, key_store::SystemKeyStore, passphrase::Cost};
 
 /// Returns the build and runtime details that the frontend shows.
 #[tauri::command]
@@ -97,9 +99,17 @@ pub fn run() {
                 Arc::new(SystemNotifier(app.handle().clone())),
                 Timing::default(),
             );
-            app.manage(core);
             app.manage(relay.clone());
+            let sync = SettingsSync::new(
+                core.clone(),
+                relay.clone(),
+                Cost::RECOMMENDED,
+                SyncTiming::default(),
+            );
+            app.manage(core);
+            app.manage(sync.clone());
             tauri::async_runtime::spawn(relay.run());
+            tauri::async_runtime::spawn(sync.run());
             #[cfg(desktop)]
             updater::start(app.handle())?;
             Ok(())
@@ -123,6 +133,14 @@ pub fn run() {
             commands::notifications::notification_url_read,
             commands::notifications::notification_register,
             commands::notifications::notification_unregister,
+            commands::sync::sync_read,
+            commands::sync::sync_sign_in_start,
+            commands::sync::sync_sign_in_wait,
+            commands::sync::sync_set_up,
+            commands::sync::sync_unlock,
+            commands::sync::sync_run,
+            commands::sync::sync_turn_off,
+            commands::sync::sync_copy_delete,
             commands::sign_in::sign_in_start,
             commands::sign_in::sign_in_open,
             commands::sign_in::sign_in_wait,

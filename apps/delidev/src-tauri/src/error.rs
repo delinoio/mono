@@ -90,6 +90,21 @@ pub enum ErrorCode {
     RegistrationNotFound,
     /// Something that the user made at the service uses the resource.
     ResourceInUse,
+    /// Settings sync is off on this device, or it has no passphrase yet.
+    SyncNotSetUp,
+    /// Google Drive already has a copy of the vault.
+    SyncCopyExists,
+    /// Google Drive has no copy of the vault any more.
+    SyncCopyMissing,
+    /// The key of this device does not open the copy. Another device created a
+    /// new one, or the copy is damaged.
+    SyncCopyUnreadable,
+    SyncCopyTooLarge,
+    /// A newer app version wrote the copy.
+    SyncUnsupportedVersion,
+    SyncPassphraseWrong,
+    /// Other devices changed the copy during every attempt.
+    SyncConflict,
     /// A defect in the app.
     Internal,
 }
@@ -135,6 +150,7 @@ pub enum Field {
     CompletedText,
     EventSource,
     AlertTypes,
+    Passphrase,
     /// The translated texts of the notifications.
     Texts,
 }

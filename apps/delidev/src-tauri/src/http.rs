@@ -2,7 +2,7 @@
 
 //! The HTTP client that all services share.
 
-use std::{error::Error, io, time::Duration};
+use std::{borrow::Cow, error::Error, io, time::Duration};
 
 use reqwest::{
     Method, StatusCode,
@@ -107,18 +107,24 @@ pub enum Body {
     Rpc(Value),
     /// The enveloped message of a streaming Connect RPC.
     RpcStream(Vec<u8>),
+    Bytes {
+        content_type: String,
+        body: Vec<u8>,
+    },
 }
 
 impl Body {
     /// Returns the content type and the bytes.
-    fn encode(self) -> (&'static str, Vec<u8>) {
-        match self {
+    fn encode(self) -> (Cow<'static, str>, Vec<u8>) {
+        let (content_type, body) = match self {
+            Self::Bytes { content_type, body } => return (content_type.into(), body),
             Self::Json(value) | Self::Rpc(value) => {
                 ("application/json", value.to_string().into_bytes())
             }
             Self::Form(form) => ("application/x-www-form-urlencoded", form.into_bytes()),
             Self::RpcStream(message) => ("application/connect+json", message),
-        }
+        };
+        (content_type.into(), body)
     }
 }
 
@@ -151,6 +157,10 @@ pub struct Response {
 impl Response {
     pub fn json<T: DeserializeOwned>(&self) -> Result<T, CommandError> {
         serde_json::from_slice(&self.body).map_err(|_| ErrorCode::UnreadableResponse.into())
+    }
+
+    pub fn into_bytes(self) -> Vec<u8> {
+        self.body
     }
 }
 
@@ -279,7 +289,9 @@ impl HttpClient {
                 builder = builder.header("connect-protocol-version", "1");
             }
             let (content_type, body) = body.encode();
-            builder = builder.header(CONTENT_TYPE, content_type).body(body);
+            builder = builder
+                .header(CONTENT_TYPE, content_type.as_ref())
+                .body(body);
         }
         builder.send().await.map_err(classify)
     }

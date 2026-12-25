@@ -50,11 +50,29 @@ pub struct SignIn {
     pub expires_at_ms: u64,
 }
 
+/// What the app does with the tokens of a sign-in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Purpose {
+    Connection {
+        service_id: ServiceId,
+        connection: SignInConnection,
+    },
+    SettingsSync,
+}
+
+impl Purpose {
+    pub const fn service_id(&self) -> Option<ServiceId> {
+        match self {
+            Self::Connection { service_id, .. } => Some(*service_id),
+            Self::SettingsSync => None,
+        }
+    }
+}
+
 struct Pending {
     id: Uuid,
-    service_id: ServiceId,
+    purpose: Purpose,
     page: Url,
-    connection: SignInConnection,
     /// `None` while a command waits for the user.
     flow: Option<Flow>,
     canceled: Arc<Notify>,
@@ -62,8 +80,7 @@ struct Pending {
 
 /// A sign-in that a command waits for.
 pub struct Waiting {
-    pub service_id: ServiceId,
-    pub connection: SignInConnection,
+    pub purpose: Purpose,
     pub flow: Flow,
     pub canceled: Arc<Notify>,
 }
@@ -87,13 +104,7 @@ impl SignIns {
         }
     }
 
-    pub fn insert(
-        &self,
-        service_id: ServiceId,
-        method: SignInMethod,
-        connection: SignInConnection,
-        flow: Flow,
-    ) -> SignIn {
+    pub fn insert(&self, purpose: Purpose, method: SignInMethod, flow: Flow) -> SignIn {
         let sign_in = SignIn {
             id: Uuid::now_v7(),
             method,
@@ -102,9 +113,8 @@ impl SignIns {
         };
         let previous = self.lock().replace(Pending {
             id: sign_in.id,
-            service_id,
+            purpose,
             page: flow.page.clone(),
-            connection,
             flow: Some(flow),
             canceled: Arc::new(Notify::new()),
         });
@@ -130,13 +140,20 @@ impl SignIns {
         self.find(id, |pending| Some(pending.page.clone()))
     }
 
-    /// Takes the sign-in to wait for it. Only one command can wait.
-    pub fn wait(&self, id: Uuid) -> Result<Waiting, CommandError> {
+    /// Takes the sign-in to wait for it. Only one command can wait, and only
+    /// the command for the purpose of the sign-in.
+    pub fn wait(
+        &self,
+        id: Uuid,
+        is_expected: impl FnOnce(&Purpose) -> bool,
+    ) -> Result<Waiting, CommandError> {
         self.find(id, |pending| {
+            if !is_expected(&pending.purpose) {
+                return None;
+            }
             Some(Waiting {
                 flow: pending.flow.take()?,
-                service_id: pending.service_id,
-                connection: pending.connection.clone(),
+                purpose: pending.purpose.clone(),
                 canceled: pending.canceled.clone(),
             })
         })
