@@ -69,11 +69,15 @@ interface Route extends PageNavigateOptions {
   page: Page;
 }
 
+function offeredRoute(route: Route): Route {
+  return pageDefinition(route.page) ? route : { page: "Overview" };
+}
+
 function readRoute(): Route {
   const [prefix, slug, tab, extra] = window.location.hash.split("/");
   const page = prefix === "#!" && pagesBySlug.get(slug);
-  if (!page || !pageDefinition(page)) return { page: "Overview" };
-  return { page, tab: extra === undefined ? tab : undefined };
+  if (!page) return { page: "Overview" };
+  return offeredRoute({ page, tab: extra === undefined ? tab : undefined });
 }
 
 function pushRoute(page: Page, tab?: string) {
@@ -122,7 +126,7 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
   const [dialog, setDialog] = useState<DialogView>();
   const selection = useRef(session.Workspace);
   const reset = useEffectEvent(onReset);
-  // Routes and navigation contain only offered pages.
+  // `offeredRoute` admits only offered pages, and every host offers Overview.
   const [method, description] = pageDefinition(page)!;
   const host = getHost();
 
@@ -138,8 +142,9 @@ export function Workspace({ session, onSignOut, onReset }: Props) {
   }
 
   function navigate(next: Page, options?: PageNavigateOptions) {
-    pushRoute(next, options?.tab);
-    loadPage({ page: next, ...options });
+    const target = offeredRoute({ page: next, ...options });
+    pushRoute(target.page, target.tab);
+    loadPage(target);
   }
 
   function setTab(next: string) {

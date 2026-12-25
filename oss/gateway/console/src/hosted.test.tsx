@@ -56,10 +56,12 @@ const actions = [
 const session = { ID: "alice" };
 let token: string | undefined;
 let calls: { url: string; action: string; input: Values; init: RequestInit }[];
+let results: Values;
 
 beforeEach(() => {
   token = "access-token";
   calls = [];
+  results = { "identity.list": directory, "usage.get": { Requests: 3 } };
   const host: Host = {
     origin: "https://api.example",
     token: async () => token,
@@ -76,13 +78,9 @@ beforeEach(() => {
       input: JSON.parse(inputJson),
       init: init!,
     });
-    const result =
-      action === "identity.list"
-        ? directory
-        : action === "usage.get"
-          ? { Requests: 3 }
-          : [];
-    return Response.json({ resultJson: JSON.stringify(result) });
+    return Response.json({
+      resultJson: JSON.stringify(results[action] ?? []),
+    });
   });
 });
 
@@ -92,6 +90,10 @@ afterEach(() => {
   window.history.replaceState(null, "", window.location.pathname);
   rs.restoreAllMocks();
 });
+
+function permit(permitted: string[]) {
+  setHost({ ...getHost()!, actions: new Set(permitted) });
+}
 
 function open(hash = "") {
   window.history.replaceState(null, "", window.location.pathname + hash);
@@ -158,13 +160,56 @@ test("navigation and routes contain only the pages that the host offers", async 
 });
 
 test("a page needs every action behind its tabs", async () => {
-  setHost({
-    ...getHost()!,
-    actions: new Set(actions.filter((name) => name !== "shadow.compare")),
-  });
+  permit(actions.filter((name) => name !== "shadow.compare"));
   open("#!/requests/shadow");
   await screen.findByText("https://api.example/v1");
   expect(screen.queryByRole("button", { name: "Requests" })).toBeNull();
+});
+
+test("Overview links only to the pages that the host offers", async () => {
+  open();
+  await screen.findByRole("button", { name: "Open Playground" });
+  expect(screen.getByRole("button", { name: /3 recorded/ })).toBeTruthy();
+  expect(screen.getByText("1 / 6 ready")).toBeTruthy();
+  cleanup();
+
+  // The host permits the playground, but not the page that contains it.
+  permit(actions.filter((name) => name !== "shadow.compare"));
+  open();
+  await screen.findByText("0 / 5 ready");
+  expect(screen.queryByRole("button", { name: "Open Playground" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /Requests/ })).toBeNull();
+});
+
+test("a run trace links to a request only if the host offers Requests", async () => {
+  const runs = [{ ID: "run-1", KeyID: "key-1" }];
+  const event = { RunID: "run-1", At: "2026-01-02T00:00:00Z", DurationMS: 4 };
+  results["run.list"] = runs;
+  results["run.get"] = {
+    Runs: runs,
+    Timeline: [{ ...event, Kind: "request", RequestID: "req-1" }],
+    Tools: [
+      {
+        ...event,
+        RequestID: "req-2",
+        CallID: "call-1",
+        Name: "read",
+        Outcome: "success",
+      },
+    ],
+  };
+  const permitted = [...actions, "run.list", "run.get"];
+  permit(permitted);
+  open("#!/agent-runs");
+  await screen.findByRole("button", { name: "req-1 →" });
+  expect(screen.getByRole("button", { name: "req-2 →" })).toBeTruthy();
+  cleanup();
+
+  permit(permitted.filter((name) => name !== "shadow.compare"));
+  open("#!/agent-runs");
+  expect((await screen.findByText("req-1")).tagName).toBe("SPAN");
+  expect(screen.getByText("req-2").tagName).toBe("SPAN");
+  expect(screen.queryByRole("button", { name: /^req-/ })).toBeNull();
 });
 
 test("Access keeps the team and workspace actions and drops the rest", async () => {

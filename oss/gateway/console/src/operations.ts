@@ -7,7 +7,11 @@ export interface Host {
   origin: string;
   /** The current access token, or undefined after the session ended. */
   token: () => Promise<string | undefined>;
-  /** Every management action that this service offers in the console. */
+  /**
+   * Every management action that this service offers in the console. It must
+   * contain `identity.list` and `usage.get`, which every session needs to load
+   * the directory and Overview.
+   */
   actions: ReadonlySet<string>;
   /** Settings of the signed-in account. */
   accountUrl: string;

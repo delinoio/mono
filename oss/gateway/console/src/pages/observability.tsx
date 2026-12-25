@@ -17,6 +17,7 @@ import {
   canOperate,
   execute,
   friendly,
+  pageDefinition,
   supports,
   type Values,
 } from "../operations";
@@ -1252,6 +1253,22 @@ export function RequestsPage({
    Agent Runs Page (Redesigned Master-Detail)
    ========================================================================== */
 
+function RequestLink({
+  id,
+  navigate,
+}: { id: string } & Pick<PageContext, "navigate">) {
+  if (!pageDefinition("Requests")) return <span className="mono">{id}</span>;
+  return (
+    <button
+      type="button"
+      className="text-link mono"
+      onClick={() => navigate("Requests", { tab: "log", requestId: id })}
+    >
+      {id} →
+    </button>
+  );
+}
+
 export function AgentRunsPage({
   session,
   permissions,
@@ -1539,18 +1556,10 @@ export function AgentRunsPage({
                               </div>
                               {item.RequestID && (
                                 <div>
-                                  <button
-                                    type="button"
-                                    className="text-link mono"
-                                    onClick={() =>
-                                      navigate("Requests", {
-                                        tab: "log",
-                                        requestId: item.RequestID,
-                                      })
-                                    }
-                                  >
-                                    {item.RequestID} →
-                                  </button>
+                                  <RequestLink
+                                    id={item.RequestID}
+                                    navigate={navigate}
+                                  />
                                 </div>
                               )}
                             </div>
@@ -1601,18 +1610,10 @@ export function AgentRunsPage({
                                 Run {tool.RunID}
                               </span>
                               <div>
-                                <button
-                                  type="button"
-                                  className="text-link mono"
-                                  onClick={() =>
-                                    navigate("Requests", {
-                                      tab: "log",
-                                      requestId: tool.RequestID,
-                                    })
-                                  }
-                                >
-                                  {tool.RequestID} →
-                                </button>
+                                <RequestLink
+                                  id={tool.RequestID}
+                                  navigate={navigate}
+                                />
                               </div>
                             </div>
                           ))}

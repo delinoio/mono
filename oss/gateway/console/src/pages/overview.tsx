@@ -165,10 +165,9 @@ export function OverviewPage({
     .sort()
     .at(-1);
 
-  const stepStatuses = setupSteps.map((step) => ({
-    step,
-    info: stepStatus(step.page),
-  }));
+  const stepStatuses = setupSteps
+    .filter((step) => pageDefinition(step.page))
+    .map((step) => ({ step, info: stepStatus(step.page) }));
   const readyCount = stepStatuses.filter((item) => item.info.done).length;
 
   return (
@@ -182,17 +181,18 @@ export function OverviewPage({
             Workspace totals, setup readiness, and SDK connection details.
           </p>
         </div>
-        {canOperate("playground", permissions) && (
-          <div className="page-primary-action">
-            <button
-              type="button"
-              className="primary"
-              onClick={() => navigate("Requests", { tab: "playground" })}
-            >
-              Open Playground
-            </button>
-          </div>
-        )}
+        {pageDefinition("Requests") &&
+          canOperate("playground", permissions) && (
+            <div className="page-primary-action">
+              <button
+                type="button"
+                className="primary"
+                onClick={() => navigate("Requests", { tab: "playground" })}
+              >
+                Open Playground
+              </button>
+            </div>
+          )}
       </div>
 
       <div className="kpi-grid">
@@ -241,7 +241,7 @@ export function OverviewPage({
             <Badge
               tone={readyCount > 0 ? BadgeTone.Success : BadgeTone.Neutral}
             >
-              {readyCount} / {setupSteps.length} ready
+              {readyCount} / {stepStatuses.length} ready
             </Badge>
           </div>
           <ol className="setup-grid">
