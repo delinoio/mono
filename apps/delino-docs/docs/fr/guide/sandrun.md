@@ -18,6 +18,15 @@ SandRun présente les limites suivantes dans cette version :
 - Les tâches GitHub Actions nécessitent une organisation GitHub sur github.com. Les dépôts de comptes personnels ne sont pas pris en charge.
 - Les sessions d’agent nécessitent une offre du fournisseur qui inclut les exécuteurs auto-hébergés. Les sessions OpenAI Codex ne sont pas disponibles.
 
+## Préparer une image de sandbox
+
+L’image de base Linux que vous compilez pour OwnSand est trop réduite pour le travail de SandRun. Vos exécuteurs ont besoin d’une image contenant davantage de logiciels :
+
+- **Tâches GitHub Actions et sessions d’agent :** Utilisez une distribution Linux avec un gestionnaire de paquets, `curl` ou `wget`, `tar` et `sha256sum`. SandRun installe le programme de l’exécuteur au démarrage de celui-ci.
+- **Sessions de développement :** Installez les outils nécessaires à la compilation et aux tests de votre projet.
+
+Commencez par [fournir une image Linux plus complète](/fr/guide/ownsand). Créez ensuite une sandbox, installez-y les outils, enregistrez un snapshot et créez un modèle à partir de ce snapshot. Lorsque vous créez un profil d’exécuteur, sélectionnez **Modèle OwnSand** comme source et saisissez l’identifiant du modèle.
+
 ## Configurer SandRun
 
 1. [Ajoutez un appareil à OwnSand](/fr/guide/ownsand). Dans la console OwnSand, créez une clé dans **Clés API**.

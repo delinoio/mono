@@ -18,6 +18,15 @@ SandRun 在 OwnSand 组织的设备上运行 GitHub Actions 作业、编码智�
 - GitHub Actions 作业需要 github.com 上的 GitHub 组织。不支持个人账户的仓库。
 - 智能体会话需要包含自托管运行器的供应商套餐。OpenAI Codex 会话不可用。
 
+## 准备沙箱镜像
+
+您为 OwnSand 构建的 Linux 基础镜像太小，不适合 SandRun 的工作。您的运行器需要包含更多软件的镜像：
+
+- **GitHub Actions 作业和智能体会话**：使用带有软件包管理器、`curl` 或 `wget`、`tar` 和 `sha256sum` 的 Linux 发行版。运行器启动时，SandRun 会安装运行器程序。
+- **开发会话**：安装项目构建和测试所需的工具。
+
+首先，[提供更大的 Linux 镜像](/zh-Hans/guide/ownsand)。然后创建沙箱，在其中安装工具，保存快照，并从该快照创建模板。创建运行器配置时，选择 **OwnSand 模板**作为来源，并输入模板 ID。
+
 ## 设置 SandRun
 
 1. [将设备添加到 OwnSand](/zh-Hans/guide/ownsand)。在 OwnSand 控制台的 **API 密钥**中创建密钥。

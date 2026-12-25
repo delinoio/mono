@@ -18,6 +18,15 @@ SandRun hat in dieser Version folgende Einschränkungen:
 - GitHub-Actions-Jobs benötigen eine GitHub-Organisation auf github.com. Repositorys persönlicher Konten werden nicht unterstützt.
 - Agentensitzungen benötigen einen Anbietertarif, der selbst gehostete Runner umfasst. OpenAI-Codex-Sitzungen sind nicht verfügbar.
 
+## Sandbox-Image vorbereiten
+
+Das Linux-Basis-Image, das Sie für OwnSand erstellen, ist für die Arbeit mit SandRun zu klein. Ihre Runner benötigen ein Image mit mehr Software:
+
+- **GitHub-Actions-Jobs und Agentensitzungen:** Verwenden Sie eine Linux-Distribution mit einem Paketmanager, `curl` oder `wget`, `tar` und `sha256sum`. SandRun installiert das Runner-Programm beim Start eines Runners.
+- **Entwicklungssitzungen:** Installieren Sie die Werkzeuge, die Ihr Projekt zum Bauen und Testen benötigt.
+
+[Stellen Sie zuerst ein größeres Linux-Image bereit](/de/guide/ownsand). Erstellen Sie dann eine Sandbox, installieren Sie darin die Werkzeuge, speichern Sie einen Snapshot und erstellen Sie daraus eine Vorlage. Wählen Sie beim Erstellen eines Runner-Profils **OwnSand-Vorlage** als Quelle und geben Sie die Vorlagen-ID ein.
+
 ## SandRun einrichten
 
 1. [Fügen Sie OwnSand ein Gerät hinzu](/de/guide/ownsand). Erstellen Sie in der OwnSand-Konsole unter **API-Schlüssel** einen Schlüssel.

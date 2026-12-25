@@ -65,6 +65,8 @@ OwnSand 将您团队拥有的设备变成私有沙箱云。人员和程序可以
 
 要检查设备，请运行 `sudo ownsand-agent status`。
 
+第 3 步构建的 Linux 基础镜像仅包含一个 shell 和 BusyBox 的基本命令。它没有 Bash、软件包管理器或共享库。要运行其他软件，请将 `rootfs.ext4` 替换为某个 Linux 发行版的 ext4 镜像，并在其中将 `ownsand-guest` 辅助程序作为 `/sbin/init`。Delino 不提供此类镜像。
+
 在 macOS 和 Windows 上，您还需要在设备上使用 `ownsand-agent image build` 构建 macOS 或 Windows 基础镜像。您的组织负责遵守这些操作系统的许可条款。
 
 ## 创建沙箱

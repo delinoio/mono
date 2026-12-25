@@ -65,6 +65,8 @@ OwnSand は、チームが所有するデバイスをプライベートなサン
 
 デバイスを確認するには、`sudo ownsand-agent status` を実行します。
 
+手順 3 で作成した Linux のベースイメージには、シェルと BusyBox の基本コマンドだけが含まれています。Bash、パッケージマネージャー、共有ライブラリはありません。ほかのソフトウェアを実行するには、`rootfs.ext4` を、`ownsand-guest` ヘルパーを `/sbin/init` として含む Linux ディストリビューションの ext4 イメージに置き換えます。Delino はこのようなイメージを提供していません。
+
 macOS と Windows では、デバイス上で `ownsand-agent image build` を使って macOS または Windows のベースイメージもビルドします。これらのオペレーティングシステムのライセンス条件については、組織が責任を負います。
 
 ## サンドボックスを作成する

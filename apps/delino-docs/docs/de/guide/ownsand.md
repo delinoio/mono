@@ -65,6 +65,8 @@ OwnSand macht aus den Geräten Ihres Teams eine private Sandbox-Cloud. Personen 
 
 Um das Gerät zu prüfen, führen Sie `sudo ownsand-agent status` aus.
 
+Das Linux-Basis-Image aus Schritt 3 enthält nur eine Shell und die Grundbefehle von BusyBox. Es enthält weder Bash noch einen Paketmanager oder gemeinsam genutzte Bibliotheken. Um andere Software auszuführen, ersetzen Sie `rootfs.ext4` durch ein ext4-Image einer Linux-Distribution, in dem das Hilfsprogramm `ownsand-guest` als `/sbin/init` eingerichtet ist. Delino stellt kein solches Image bereit.
+
 Unter macOS und Windows erstellen Sie auf dem Gerät mit `ownsand-agent image build` auch das macOS- oder Windows-Basis-Image. Ihre Organisation ist für die Lizenzbedingungen dieser Betriebssysteme verantwortlich.
 
 ## Sandbox erstellen

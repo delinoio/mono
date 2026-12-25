@@ -18,6 +18,15 @@ SandRun has these limits in this version:
 - GitHub Actions jobs need a GitHub organization on github.com. Repositories of personal accounts are not supported.
 - Agent sessions need a vendor plan that includes self-hosted runners. OpenAI Codex sessions are not available.
 
+## Prepare a sandbox image
+
+The Linux base image that you build for OwnSand is too small for SandRun work. Your runners need an image with more software:
+
+- **GitHub Actions jobs and agent sessions:** Use a Linux distribution with a package manager, `curl` or `wget`, `tar` and `sha256sum`. SandRun installs the runner program when a runner starts.
+- **Dev sessions:** Install the tools that your project needs to build and test.
+
+First, [supply a larger Linux image](/guide/ownsand). Then create a sandbox, install the tools in it, save a snapshot and make a template from the snapshot. When you create a runner profile, select **OwnSand template** as the source and enter the template ID.
+
 ## Set up SandRun
 
 1. [Add a device to OwnSand](/guide/ownsand). In the OwnSand console, create a key in **API keys**.

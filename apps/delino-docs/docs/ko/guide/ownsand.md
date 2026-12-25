@@ -65,6 +65,8 @@ OwnSand는 팀이 소유한 기기를 비공개 샌드박스 클라우드로 바
 
 기기를 확인하려면 `sudo ownsand-agent status`를 실행하세요.
 
+3단계에서 만든 Linux 기본 이미지에는 셸과 BusyBox의 기본 명령만 들어 있습니다. Bash, 패키지 관리자, 공유 라이브러리는 없습니다. 다른 소프트웨어를 실행하려면 `rootfs.ext4`를 `ownsand-guest` 도우미가 `/sbin/init`으로 들어 있는 Linux 배포판의 ext4 이미지로 바꾸세요. Delino는 이러한 이미지를 제공하지 않습니다.
+
 macOS와 Windows에서는 기기에서 `ownsand-agent image build`로 macOS 또는 Windows 기본 이미지도 빌드합니다. 이러한 운영 체제의 라이선스 조건은 조직이 책임집니다.
 
 ## 샌드박스 만들기

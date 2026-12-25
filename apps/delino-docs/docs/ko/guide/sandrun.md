@@ -18,6 +18,15 @@ SandRun은 OwnSand 조직의 기기에서 GitHub Actions 작업, 코딩 에이�
 - GitHub Actions 작업에는 github.com의 GitHub 조직이 필요합니다. 개인 계정의 저장소는 지원하지 않습니다.
 - 에이전트 세션에는 자체 호스팅 러너를 포함하는 공급업체 요금제가 필요합니다. OpenAI Codex 세션은 사용할 수 없습니다.
 
+## 샌드박스 이미지 준비
+
+OwnSand용으로 빌드하는 Linux 기본 이미지는 SandRun 작업에 쓰기에는 너무 작습니다. 러너에는 더 많은 소프트웨어가 있는 이미지가 필요합니다.
+
+- **GitHub Actions 작업과 에이전트 세션**: 패키지 관리자, `curl` 또는 `wget`, `tar`, `sha256sum`이 있는 Linux 배포판을 사용하세요. 러너가 시작될 때 SandRun이 러너 프로그램을 설치합니다.
+- **개발 세션**: 프로젝트를 빌드하고 테스트하는 데 필요한 도구를 설치하세요.
+
+먼저 [더 큰 Linux 이미지를 준비](/ko/guide/ownsand)하세요. 그런 다음 샌드박스를 만들어 도구를 설치하고, 스냅샷을 저장하고, 그 스냅샷으로 템플릿을 만듭니다. 러너 프로필을 만들 때 소스로 **OwnSand 템플릿**을 선택하고 템플릿 ID를 입력합니다.
+
 ## SandRun 설정
 
 1. [OwnSand에 기기를 추가합니다](/ko/guide/ownsand). OwnSand 콘솔의 **API 키**에서 키를 만듭니다.
