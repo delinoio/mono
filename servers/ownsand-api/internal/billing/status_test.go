@@ -414,6 +414,87 @@ func TestStatusPollPagination(t *testing.T) {
 	}
 }
 
+// TestStatusPollRejectsCursorBeyondPage checks that a page whose next_sequence
+// differs from its highest returned sequence (or from after_sequence on an
+// empty page) fails the poll before it applies a status or moves the cursor
+// and the poll time, and that a retry with a valid page applies the status.
+func TestStatusPollRejectsCursorBeyondPage(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name       string
+		withStatus bool
+		nextOffset int64 // added to the contract cursor of the bad page
+	}{
+		{name: "nonempty page with a cursor beyond its highest sequence", withStatus: true, nextOffset: 5},
+		{name: "empty page with a cursor beyond after_sequence", withStatus: false, nextOffset: 5},
+		{name: "empty page with a cursor below after_sequence", withStatus: false, nextOffset: -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newStatusFixture(t, time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC))
+			f.addOrg(t, org1)
+			f.link(t, org1, accountA)
+			if err := f.statuses.Poll(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			initialCursor, _ := f.pollCheckpoint(t)
+			initialPollTime := f.clock.Now()
+			f.clock.Advance(time.Minute)
+			retryTime := f.clock.Now()
+
+			var statuses []*accountsv1.OrganizationBillingStatus
+			if tc.withStatus {
+				statuses = []*accountsv1.OrganizationBillingStatus{{
+					Service: billing.ServiceID, OrganizationId: org1, BillingAccountId: accountA,
+					Status: accountsv1.BillingStatus_BILLING_STATUS_ALLOWED, Sequence: initialCursor + 1,
+				}}
+			}
+			validCursor := initialCursor + int64(len(statuses))
+			var bad atomic.Bool
+			bad.Store(true)
+			handler := connect.NewUnaryHandler(accountsv1connect.UsageServiceListBillingStatusChangesProcedure,
+				func(_ context.Context, req *connect.Request[accountsv1.ListBillingStatusChangesRequest]) (*connect.Response[accountsv1.ListBillingStatusChangesResponse], error) {
+					if got := req.Msg.GetAfterSequence(); got != initialCursor {
+						return nil, fmt.Errorf("poll cursor = %d, want %d", got, initialCursor)
+					}
+					next := validCursor
+					if bad.Load() {
+						next += tc.nextOffset
+					}
+					return connect.NewResponse(&accountsv1.ListBillingStatusChangesResponse{Statuses: statuses, NextSequence: next}), nil
+				})
+			server := httptest.NewServer(handler)
+			t.Cleanup(server.Close)
+			poller := billing.NewStatuses(billing.StatusOptions{DB: f.db, Logger: f.logger, Now: f.clock.Now,
+				Client: accountsv1connect.NewUsageServiceClient(server.Client(), server.URL)})
+
+			err := poller.Poll(t.Context())
+			if connect.CodeOf(err) != connect.CodeDataLoss {
+				t.Fatalf("Poll = %v, want data_loss", err)
+			}
+			if cursor, pollTime := f.pollCheckpoint(t); cursor != initialCursor || pollTime == nil || !pollTime.Equal(initialPollTime) {
+				t.Fatalf("poll checkpoint after the bad page = (%d, %v), want (%d, %v)", cursor, pollTime, initialCursor, initialPollTime)
+			}
+			if got := f.load(t, org1).Sequence; got != initialCursor {
+				t.Fatalf("status sequence after the bad page = %d, want %d", got, initialCursor)
+			}
+			if got := f.load(t, org1).SyncTime; got == nil || !got.Equal(initialPollTime) {
+				t.Fatalf("sync time after the bad page = %v, want %v", got, initialPollTime)
+			}
+
+			bad.Store(false)
+			if err := poller.Poll(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if cursor, pollTime := f.pollCheckpoint(t); cursor != validCursor || pollTime == nil || !pollTime.Equal(retryTime) {
+				t.Fatalf("poll checkpoint after the retry = (%d, %v), want (%d, %v)", cursor, pollTime, validCursor, retryTime)
+			}
+			if got := f.load(t, org1).Sequence; got != validCursor {
+				t.Fatalf("status sequence after the retry = %d, want %d", got, validCursor)
+			}
+		})
+	}
+}
+
 func TestStatusPollKeepsNewerSuccessfulStart(t *testing.T) {
 	t.Parallel()
 	start := time.Date(2026, 11, 2, 9, 0, 0, 0, time.UTC)
