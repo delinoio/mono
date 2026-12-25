@@ -705,7 +705,10 @@ const readChunk = 1000
 
 func (c *client) ReadFile(ctx context.Context, sandboxID string, p ownsand.FileReadParams, w io.Writer) (int64, error) {
 	if err := c.running("ReadFile", sandboxID); err != nil {
-		return 0, err
+		// An admission error sends no bytes, so the next undelivered offset stays
+		// at the requested one, like the SDK's ReadFileFrom. A negative offset
+		// resumes from the start.
+		return max(p.Offset, 0), err
 	}
 	// Reject before binding a read snapshot: a negative offset would panic on the
 	// slice below and must leave no recorded read behind.
