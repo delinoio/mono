@@ -1,0 +1,872 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package sandboxes
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/config"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/store"
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
+	"github.com/delinoio/mono/go/uuidv7"
+	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
+)
+
+const (
+	stateRunning  = ownsandv1.SandboxState_SANDBOX_STATE_RUNNING
+	statePaused   = ownsandv1.SandboxState_SANDBOX_STATE_PAUSED
+	stateFailed   = ownsandv1.SandboxState_SANDBOX_STATE_FAILED
+	stateDeleting = ownsandv1.SandboxState_SANDBOX_STATE_DELETING
+	stateDeleted  = ownsandv1.SandboxState_SANDBOX_STATE_DELETED
+
+	reasonRestoreFailed = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_RESTORE_FAILED
+	reasonLost          = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE
+	reasonMaxTTL        = ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED
+)
+
+// savingRuntime is a fakeRuntime with a memory-state pause.
+type savingRuntime struct {
+	*fakeRuntime
+	// check is the memory-state-pause check; nil omits it.
+	check *ownsandv1.HypervisorCheck
+	// onSave and onRestore run in the calls and can fail them. After a failed
+	// save the VM runs, unless the error is uncertain.
+	onSave    func(ctx context.Context) error
+	onRestore func(ctx context.Context) error
+	// onSnapshot runs in a snapshot of a saved state and can fail it.
+	onSnapshot func() error
+	// restoreKeepsState makes a failed restore leave the state complete.
+	restoreKeepsState bool
+
+	saves, restores, savedSnapshots atomic.Int32
+	lastRestore                     vmruntime.Spec
+}
+
+func (r *savingRuntime) Capabilities(context.Context) vmruntime.Capabilities {
+	var caps vmruntime.Capabilities
+	if r.check != nil {
+		caps.Checks = append(caps.Checks, r.check)
+	}
+	return caps
+}
+
+func (r *savingRuntime) PauseToMemoryState(ctx context.Context, vm vmruntime.VM, dir string) (vmruntime.SavedStateInfo, error) {
+	r.saves.Add(1)
+	if r.onSave != nil {
+		if err := r.onSave(ctx); err != nil {
+			return vmruntime.SavedStateInfo{}, err
+		}
+	}
+	if err := vmruntime.ResetSavedStateDir(dir); err != nil {
+		return vmruntime.SavedStateInfo{}, err
+	}
+	if err := os.WriteFile(filepath.Join(dir, "memory"), []byte("memory"), 0o600); err != nil {
+		return vmruntime.SavedStateInfo{}, err
+	}
+	size, err := vmruntime.StageSavedState(dir, vmruntime.SavedState{SandboxID: vm.SandboxID()}, "memory")
+	if err != nil {
+		return vmruntime.SavedStateInfo{}, err
+	}
+	vm.(*fakeVM).stop()
+	return vmruntime.SavedStateInfo{Dir: dir, SizeBytes: size}, vmruntime.CompleteSavedState(dir)
+}
+
+func (r *savingRuntime) RestoreFromMemoryState(ctx context.Context, spec vmruntime.Spec, dir string) (vmruntime.VM, error) {
+	r.restores.Add(1)
+	r.lastRestore = spec
+	if _, _, err := vmruntime.ReadSavedState(dir); err != nil {
+		return nil, err
+	}
+	if !r.restoreKeepsState {
+		if err := vmruntime.InvalidateSavedState(dir); err != nil {
+			return nil, err
+		}
+	}
+	if r.onRestore != nil {
+		if err := r.onRestore(ctx); err != nil {
+			return nil, err
+		}
+	}
+	r.mu.Lock()
+	v := &fakeVM{id: spec.SandboxID, exited: make(chan struct{})}
+	r.vms[spec.SandboxID] = v
+	r.mu.Unlock()
+	return v, os.RemoveAll(dir)
+}
+
+func (r *savingRuntime) HasCompleteSavedState(dir string) (int64, bool) {
+	_, size, err := vmruntime.ReadSavedState(dir)
+	return size, err == nil
+}
+
+func (r *savingRuntime) SnapshotFromSavedState(_ context.Context, _ vmruntime.Spec, stateDir, dst string) (vmruntime.SnapshotInfo, error) {
+	r.savedSnapshots.Add(1)
+	if _, _, err := vmruntime.ReadSavedState(stateDir); err != nil {
+		return vmruntime.SnapshotInfo{}, err
+	}
+	if err := os.MkdirAll(dst, 0o700); err != nil {
+		return vmruntime.SnapshotInfo{}, err
+	}
+	if r.onSnapshot != nil {
+		if err := r.onSnapshot(); err != nil {
+			return vmruntime.SnapshotInfo{}, err
+		}
+	}
+	return vmruntime.SnapshotInfo{SizeBytes: 4}, os.WriteFile(filepath.Join(dst, "disk"), []byte("disk"), 0o600)
+}
+
+func memoryPauseCheck(passed bool) *ownsandv1.HypervisorCheck {
+	return &ownsandv1.HypervisorCheck{CheckId: vmruntime.CheckMemoryStatePause, Passed: passed}
+}
+
+func newSavingEnv(t *testing.T) (*env, *savingRuntime) {
+	t.Helper()
+	e := newEnv(t)
+	rt := &savingRuntime{fakeRuntime: e.rt, check: memoryPauseCheck(true)}
+	e.runtime = rt
+	e.restart()
+	return e, rt
+}
+
+func (e *env) pauseCmd(id string) (*ownsandv1.SandboxStateEntry, error) {
+	return e.m.Pause(context.Background(), &ownsandv1.PauseSandboxCommand{SandboxId: id})
+}
+
+func (e *env) resumeCmd(id string) (*ownsandv1.SandboxStateEntry, error) {
+	return e.m.Resume(context.Background(), &ownsandv1.ResumeSandboxCommand{SandboxId: id})
+}
+
+func (e *env) mustPause(id string) {
+	e.t.Helper()
+	if entry, err := e.pauseCmd(id); err != nil || entry.GetState() != statePaused {
+		e.t.Fatalf("pause = %v, %v", entry, err)
+	}
+}
+
+func requireCode(t *testing.T, err error, want ownsandv1.ErrorCode) {
+	t.Helper()
+	var ce *CommandError
+	if !errors.As(err, &ce) || ce.Code != want {
+		t.Fatalf("error = %v, want code %v", err, want)
+	}
+}
+
+func (e *env) memoryStateDir(id string) string {
+	e.t.Helper()
+	dir, err := e.st.MemoryStateDir(id)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return dir
+}
+
+// requireEnded waits for the terminal record and checks that nothing is left.
+func (e *env) requireEnded(id string, state ownsandv1.SandboxState, reason ownsandv1.SandboxEndReason) {
+	e.t.Helper()
+	waitState(e.t, e.m, id, state)
+	if got := endReason(e.m, id); got != reason {
+		e.t.Fatalf("end reason = %v, want %v", got, reason)
+	}
+	if _, err := os.Stat(filepath.Dir(e.memoryStateDir(id))); !errors.Is(err, os.ErrNotExist) {
+		e.t.Fatalf("memory state after the end: %v, want it removed", err)
+	}
+}
+
+func TestPauseToDiskAndResume(t *testing.T) {
+	e, rt := newSavingEnv(t)
+	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+	entry, err := e.pauseCmd(id)
+	if err != nil || entry.GetState() != statePaused || !entry.GetMemoryStateSaved() {
+		t.Fatalf("pause = %v, %v", entry, err)
+	}
+	if rt.pauseCalls != 0 {
+		t.Fatal("the memory-state pause also paused the VM in memory")
+	}
+	// The exit of the stopped VM must not end the sandbox.
+	e.m.Tick(context.Background(), true)
+	if s, _ := e.m.State(id); s != statePaused {
+		t.Fatalf("state after the VM exit = %v", s)
+	}
+	if e.m.WithRunning(id, func() {}) {
+		t.Fatal("a paused sandbox admits an exec")
+	}
+	if _, ok := e.m.Guest(id); ok {
+		t.Fatal("a sandbox without a VM has a guest")
+	}
+	// A repeated pause confirms the state without another save.
+	e.mustPause(id)
+	if n := rt.saves.Load(); n != 1 {
+		t.Fatalf("saves = %d, want 1", n)
+	}
+
+	e.clk.Advance(90 * time.Minute)
+	entry, err = e.resumeCmd(id)
+	if err != nil || entry.GetState() != stateRunning || entry.GetMemoryStateSaved() {
+		t.Fatalf("resume = %v, %v", entry, err)
+	}
+	if want := e.clk.Now().Add(time.Hour); !entry.GetIdleDeadline().AsTime().Equal(want) {
+		t.Fatalf("idle deadline = %v, want %v", entry.GetIdleDeadline().AsTime(), want)
+	}
+	if spec := rt.lastRestore; spec.SandboxID != id || spec.Dir != e.st.Path(store.VMsDir, id) || spec.Resources.GetMemoryMib() == 0 || spec.Snapshot != nil {
+		t.Fatalf("restore spec = %+v", spec)
+	}
+	if !e.m.WithRunning(id, func() {}) {
+		t.Fatal("the resumed sandbox admits no exec")
+	}
+	// The new VM is supervised.
+	rt.mu.Lock()
+	vm := rt.vms[id]
+	rt.mu.Unlock()
+	vm.stop()
+	e.requireEnded(id, stateFailed, reasonLost)
+}
+
+// A runtime that implements the interface but does not report the passing check
+// keeps the pause in memory.
+func TestPauseWithoutCapabilityStaysInMemory(t *testing.T) {
+	for name, check := range map[string]*ownsandv1.HypervisorCheck{"no check": nil, "failed check": memoryPauseCheck(false)} {
+		t.Run(name, func(t *testing.T) {
+			e, rt := newSavingEnv(t)
+			rt.check = check
+			e.restart()
+			id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+			entry, err := e.pauseCmd(id)
+			if err != nil || entry.GetState() != statePaused || entry.GetMemoryStateSaved() {
+				t.Fatalf("pause = %v, %v", entry, err)
+			}
+			if rt.saves.Load() != 0 || rt.pauseCalls != 1 {
+				t.Fatalf("saves = %d, pauses = %d", rt.saves.Load(), rt.pauseCalls)
+			}
+			if !e.m.Busy() {
+				t.Fatal("a sandbox paused in memory does not block an update")
+			}
+			// The next capability sample switches the pause over.
+			if _, err := e.resumeCmd(id); err != nil {
+				t.Fatal(err)
+			}
+			e.m.SetHypervisorChecks([]*ownsandv1.HypervisorCheck{memoryPauseCheck(true)})
+			e.mustPause(id)
+			if rt.saves.Load() != 1 {
+				t.Fatal("the reported capability was not used")
+			}
+		})
+	}
+}
+
+// A VM that the runtime cannot save falls back to the pause in memory.
+func TestUnsupportedSaveFallsBackToMemory(t *testing.T) {
+	e, rt := newSavingEnv(t)
+	rt.onSave = func(context.Context) error { return vmruntime.ErrUnsupported }
+	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+	entry, err := e.pauseCmd(id)
+	if err != nil || entry.GetState() != statePaused || entry.GetMemoryStateSaved() || rt.pauseCalls != 1 {
+		t.Fatalf("pause = %v, %v (%d in memory)", entry, err, rt.pauseCalls)
+	}
+	if entry, err = e.resumeCmd(id); err != nil || entry.GetState() != stateRunning || rt.restores.Load() != 0 {
+		t.Fatalf("resume = %v, %v", entry, err)
+	}
+}
+
+func TestPauseNeedsFreeDiskForTheMemory(t *testing.T) {
+	e, rt := newSavingEnv(t)
+	cmd := e.createCmd(1, time.Hour, 2*time.Hour)
+	if _, err := e.m.Create(context.Background(), cmd); err != nil {
+		t.Fatal(err)
+	}
+	id, need := cmd.GetSandboxId(), cmd.GetResources().GetMemoryMib()<<20
+	e.freeDisk = &atomic.Int64{}
+	e.freeDisk.Store(need - 1)
+	entry, err := e.pauseCmd(id)
+	requireCode(t, err, ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED)
+	if s, _ := e.m.State(id); s != stateRunning || entry.GetState() != stateRunning || rt.saves.Load() != 0 {
+		t.Fatalf("state = %v, entry = %v, saves = %d", s, entry, rt.saves.Load())
+	}
+	e.freeDisk.Store(need)
+	e.mustPause(id)
+}
+
+func TestFailedSaveKeepsTheSandboxRunning(t *testing.T) {
+	e, rt := newSavingEnv(t)
+	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+	rt.onSave = func(context.Context) error { return errors.New("disk full") }
+	_, err := e.pauseCmd(id)
+	requireCode(t, err, ownsandv1.ErrorCode_ERROR_CODE_INTERNAL)
+	if s, _ := e.m.State(id); s != stateRunning || !e.m.WithRunning(id, func() {}) {
+		t.Fatalf("state after the failed save = %v", s)
+	}
+	rt.onSave = nil
+	e.mustPause(id)
+}
+
+func TestRestoreFailureEndsTheSandbox(t *testing.T) {
+	e, rt := newSavingEnv(t)
+	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+	e.mustPause(id)
+	rt.onRestore = func(context.Context) error { return errors.New("incompatible state") }
+	entry, err := e.resumeCmd(id)
+	requireCode(t, err, ownsandv1.ErrorCode_ERROR_CODE_INTERNAL)
+	if entry.GetState() != stateFailed || entry.GetEndReason() != reasonRestoreFailed {
+		t.Fatalf("entry = %v", entry)
+	}
+	e.requireEnded(id, stateFailed, reasonRestoreFailed)
+	if rt.startCount() != 1 {
+		t.Fatal("the failed restore booted the disk cold")
+	}
+	if rt.hasFiles(id) || e.ex.ended[id] != reasonRestoreFailed {
+		t.Fatalf("files = %v, exec end reason = %v", rt.hasFiles(id), e.ex.ended[id])
+	}
+	if got := e.out.states(id); got[len(got)-1] != stateFailed {
+		t.Fatalf("sent states = %v", got)
+	}
+}
+
+// The end of a failed restore keeps its reason when the VM delete fails, also
+// across an agent restart.
+func TestRestoreFailureRetriesItsEnd(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		e, rt := newSavingEnv(t)
+		id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+		e.mustPause(id)
+		rt.onRestore = func(context.Context) error { return errors.New("incompatible state") }
+		rt.deleteFails = 1
+		_, err := e.resumeCmd(id)
+		requireCode(t, err, ownsandv1.ErrorCode_ERROR_CODE_INTERNAL)
+		if s, _ := e.m.State(id); s != stateDeleting {
+			t.Fatalf("state after the failed delete = %v", s)
+		}
+		if restart {
+			e.restart()
+		} else {
+			e.m.Tick(context.Background(), false)
+		}
+		e.requireEnded(id, stateFailed, reasonRestoreFailed)
+	}
+}
+
+// A paused sandbox with a saved state survives an agent restart with its record
+// and revision, and resumes afterwards.
+func TestRestartKeepsSavedPause(t *testing.T) {
+	e, rt := newSavingEnv(t)
+	id := e.create(time.Hour, 5*time.Hour).GetSandboxId()
+	running := e.create(4*time.Hour, 5*time.Hour).GetSandboxId()
+	e.mustPause(id)
+	before := e.m.StateEntry(id)
+	rt.mu.Lock()
+	vm := rt.vms[running]
+	rt.mu.Unlock()
+	e.m.Close()
+	vm.stop()
+	e.clk.Advance(3 * time.Hour) // The idle TTL is suspended.
+	e.restart()
+	var entry *ownsandv1.SandboxStateEntry
+	for _, s := range e.m.StateReport(1, nil).GetSandboxes() {
+		if s.GetSandboxId() == id {
+			entry = s
+		}
+	}
+	if entry.GetState() != statePaused || !entry.GetMemoryStateSaved() || entry.GetRevision().GetCounter() != before.GetRevision().GetCounter() {
+		t.Fatalf("entry after the restart = %v, want %v", entry, before)
+	}
+	// A running sandbox is still lost.
+	e.requireEnded(running, stateFailed, reasonLost)
+	if entry, err := e.resumeCmd(id); err != nil || entry.GetState() != stateRunning {
+		t.Fatalf("resume after the restart = %v, %v", entry, err)
+	}
+}
+
+func TestRestartEndsPausedSandboxWithoutCompleteState(t *testing.T) {
+	for name, damage := range map[string]func(e *env, id string) error{
+		"missing":    func(e *env, id string) error { return os.RemoveAll(e.memoryStateDir(id)) },
+		"incomplete": func(e *env, id string) error { return vmruntime.InvalidateSavedState(e.memoryStateDir(id)) },
+		"truncated": func(e *env, id string) error {
+			return os.Truncate(filepath.Join(e.memoryStateDir(id), "memory"), 1)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, _ := newSavingEnv(t)
+			id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+			e.mustPause(id)
+			if err := damage(e, id); err != nil {
+				t.Fatal(err)
+			}
+			e.restart()
+			e.requireEnded(id, stateFailed, reasonLost)
+		})
+	}
+}
+
+// A maximum deadline that passed while the agent was down ends the sandbox.
+func TestRestartEndsExpiredSavedPause(t *testing.T) {
+	e, _ := newSavingEnv(t)
+	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+	e.mustPause(id)
+	e.clk.Advance(3 * time.Hour)
+	e.restart()
+	e.requireEnded(id, stateDeleted, reasonMaxTTL)
+}
+
+func TestSavedPauseExpiresAndDeletes(t *testing.T) {
+	e, rt := newSavingEnv(t)
+	expired, deleted := e.create(time.Hour, 2*time.Hour).GetSandboxId(), e.create(time.Hour, 24*time.Hour).GetSandboxId()
+	e.mustPause(expired)
+	e.mustPause(deleted)
+	e.clk.Advance(3 * time.Hour)
+	e.m.Tick(context.Background(), false)
+	e.requireEnded(expired, stateDeleted, reasonMaxTTL)
+	if s, _ := e.m.State(deleted); s != statePaused {
+		t.Fatalf("idle TTL ended a paused sandbox: %v", s)
+	}
+	if _, err := e.m.Delete(context.Background(), &ownsandv1.DeleteSandboxCommand{SandboxId: deleted}); err != nil {
+		t.Fatal(err)
+	}
+	e.requireEnded(deleted, stateDeleted, ownsandv1.SandboxEndReason_SANDBOX_END_REASON_DELETED_BY_CALLER)
+	if rt.hasFiles(deleted) {
+		t.Fatal("the delete kept the disk of the paused sandbox")
+	}
+}
+
+// The idle TTL is suspended from the start of a save, and the maximum TTL
+// cancels it.
+func TestDeadlinesDuringASave(t *testing.T) {
+	e, rt := newSavingEnv(t)
+	idle := e.create(time.Hour, 24*time.Hour).GetSandboxId()
+	rt.onSave = func(context.Context) error {
+		e.clk.Advance(2 * time.Hour)
+		e.m.Tick(context.Background(), false)
+		if e.m.WithRunning(idle, func() {}) {
+			t.Error("a sandbox that is being saved admits an exec")
+		}
+		return nil
+	}
+	e.mustPause(idle)
+
+	expiring := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+	rt.onSave = func(ctx context.Context) error {
+		e.clk.Advance(3 * time.Hour)
+		e.m.Tick(context.Background(), false)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	_, err := e.pauseCmd(expiring)
+	requireCode(t, err, ownsandv1.ErrorCode_ERROR_CODE_ABORTED)
+	e.requireEnded(expiring, stateDeleted, reasonMaxTTL)
+}
+
+// A maximum TTL that passes during a restore ends the sandbox with its own
+// reason, and an agent stop keeps a state that the restore did not use.
+func TestInterruptedRestore(t *testing.T) {
+	e, rt := newSavingEnv(t)
+	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+	e.mustPause(id)
+	rt.restoreKeepsState = true
+	stopped, cancel := context.WithCancel(context.Background())
+	rt.onRestore = func(ctx context.Context) error {
+		cancel()
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	_, err := e.m.Resume(stopped, &ownsandv1.ResumeSandboxCommand{SandboxId: id})
+	requireCode(t, err, ownsandv1.ErrorCode_ERROR_CODE_ABORTED)
+	if s, _ := e.m.State(id); s != statePaused {
+		t.Fatalf("state after the canceled restore = %v", s)
+	}
+	rt.onRestore = func(ctx context.Context) error {
+		e.clk.Advance(3 * time.Hour)
+		e.m.Tick(context.Background(), false)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	_, err = e.resumeCmd(id)
+	requireCode(t, err, ownsandv1.ErrorCode_ERROR_CODE_ABORTED)
+	e.requireEnded(id, stateDeleted, reasonMaxTTL)
+}
+
+// A pause without a definite result is repeated until it has one.
+func TestUncertainSaveIsRepeated(t *testing.T) {
+	uncertainOnce := func(rt *savingRuntime, vm func() *fakeVM) {
+		rt.onSave = func(context.Context) error {
+			rt.onSave = nil
+			if vm != nil {
+				vm().stop()
+			}
+			return vmruntime.ErrStateUncertain
+		}
+	}
+	t.Run("tick", func(t *testing.T) {
+		e, rt := newSavingEnv(t)
+		id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+		uncertainOnce(rt, nil)
+		_, err := e.pauseCmd(id)
+		requireCode(t, err, ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE)
+		if entry, known := e.m.PauseResumeFenceEntry(id); !known || entry != nil {
+			t.Fatalf("fence of an uncertain pause = %v, %v", entry, known)
+		}
+		e.m.Tick(context.Background(), false)
+		waitState(t, e.m, id, statePaused)
+		if rt.resumeCalls != 0 {
+			t.Fatal("the recovery resumed a VM whose state can be saved")
+		}
+	})
+	t.Run("resume", func(t *testing.T) {
+		e, rt := newSavingEnv(t)
+		id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+		uncertainOnce(rt, nil)
+		_, err := e.pauseCmd(id)
+		requireCode(t, err, ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE)
+		if entry, err := e.resumeCmd(id); err != nil || entry.GetState() != stateRunning || rt.restores.Load() != 1 {
+			t.Fatalf("resume = %v, %v (%d restores)", entry, err, rt.restores.Load())
+		}
+	})
+	t.Run("VM exit", func(t *testing.T) {
+		e, rt := newSavingEnv(t)
+		id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+		uncertainOnce(rt, func() *fakeVM {
+			rt.mu.Lock()
+			defer rt.mu.Unlock()
+			return rt.vms[id]
+		})
+		_, err := e.pauseCmd(id)
+		requireCode(t, err, ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE)
+		waitState(t, e.m, id, statePaused)
+	})
+}
+
+// A state that is on disk keeps its sandbox after the VM ended, until the pause is
+// finished or the state is lost.
+func TestUnfinishedSaveKeepsTheSandboxAfterTheVMExit(t *testing.T) {
+	setup := func(t *testing.T) (e *env, id string, saveErr *atomic.Pointer[error]) {
+		e, rt := newSavingEnv(t)
+		id = e.create(time.Hour, 2*time.Hour).GetSandboxId()
+		saveErr = &atomic.Pointer[error]{}
+		saveErr.Store(&vmruntime.ErrSaveUnfinished)
+		rt.onSave = func(context.Context) error {
+			rt.mu.Lock()
+			vm := rt.vms[id]
+			rt.mu.Unlock()
+			vm.stop()
+			if err := saveErr.Load(); err != nil {
+				return *err
+			}
+			return nil
+		}
+		return e, id, saveErr
+	}
+	// requireKept waits until the exit watcher left the sandbox to the recovery.
+	requireKept := func(e *env, id string, state ownsandv1.SandboxState) {
+		e.t.Helper()
+		sb, _ := e.m.get(id)
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			e.m.mu.Lock()
+			deferred, ending, got := sb.exitWatchDeferred, sb.ending, sb.rec.State
+			e.m.mu.Unlock()
+			if deferred && !ending && got == state {
+				return
+			}
+			if time.Now().After(deadline) {
+				e.t.Fatalf("deferred = %v, ending = %v, state = %v, want a kept %v sandbox", deferred, ending, got, state)
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+	for name, finish := range map[string]func(e *env, id string){
+		"tick":  func(e *env, _ string) { e.m.Tick(context.Background(), false) },
+		"pause": func(e *env, id string) { e.mustPause(id) },
+		"resume": func(e *env, id string) {
+			if entry, err := e.resumeCmd(id); err != nil || entry.GetState() != stateRunning {
+				e.t.Fatalf("resume = %v, %v", entry, err)
+			}
+			e.mustPause(id)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, id, saveErr := setup(t)
+			_, err := e.pauseCmd(id)
+			requireCode(t, err, ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE)
+			requireKept(e, id, stateRunning)
+			_, err = e.pauseCmd(id)
+			requireCode(t, err, ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE)
+			requireKept(e, id, stateRunning)
+			saveErr.Store(nil)
+			finish(e, id)
+			waitState(t, e.m, id, statePaused)
+			if entry, err := e.resumeCmd(id); err != nil || entry.GetState() != stateRunning {
+				t.Fatalf("resume = %v, %v", entry, err)
+			}
+		})
+	}
+	for name, lost := range map[string]error{"lost state": errors.New("the state is gone"), "unknown state": vmruntime.ErrStateUncertain} {
+		t.Run(name, func(t *testing.T) {
+			e, id, saveErr := setup(t)
+			_, err := e.pauseCmd(id)
+			requireCode(t, err, ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE)
+			requireKept(e, id, stateRunning)
+			saveErr.Store(&lost)
+			e.m.Tick(context.Background(), false)
+			e.requireEnded(id, stateFailed, reasonLost)
+		})
+	}
+	t.Run("undone resume", func(t *testing.T) {
+		e, id, saveErr := setup(t)
+		saveErr.Store(nil)
+		e.mustPause(id)
+		saveErr.Store(&vmruntime.ErrSaveUnfinished)
+		repair := breakFile(t, e.st.Path(store.AgentFile))
+		if _, err := e.resumeCmd(id); err == nil {
+			t.Fatal("the resume succeeded without a revision")
+		}
+		repair()
+		requireKept(e, id, statePaused)
+		for _, command := range []func(string) (*ownsandv1.SandboxStateEntry, error){e.pauseCmd, e.resumeCmd} {
+			_, err := command(id)
+			requireCode(t, err, ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE)
+			requireKept(e, id, statePaused)
+		}
+		saveErr.Store(nil)
+		if entry, err := e.resumeCmd(id); err != nil || entry.GetState() != stateRunning {
+			t.Fatalf("resume = %v, %v", entry, err)
+		}
+	})
+}
+
+// The device limits count a paused sandbox with a saved state by its disk and
+// its memory state only, and a resume needs free vCPUs and memory again.
+func TestSavedPauseReleasesItsAllocation(t *testing.T) {
+	e, rt := newSavingEnv(t)
+	create := func(vcpus int32, memory int64) (string, error) {
+		cmd := e.createCmd(1, time.Hour, 2*time.Hour)
+		cmd.Resources = &ownsandv1.Resources{VcpuCount: vcpus, MemoryMib: memory, DiskGib: 1}
+		cmd.Limits = &ownsandv1.DeviceLimits{VcpuCount: 4, MemoryMib: 4096, DiskGib: 10, VcpuOvercommitPercent: 100}
+		_, err := e.m.Create(context.Background(), cmd)
+		return cmd.GetSandboxId(), err
+	}
+	e.m.SetLimits(&ownsandv1.DeviceLimits{VcpuCount: 4, MemoryMib: 4096, DiskGib: 10, VcpuOvercommitPercent: 100})
+	first, err := create(4, 3000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := create(1, 512); err == nil {
+		t.Fatal("a running sandbox released its vCPUs")
+	}
+	e.mustPause(first)
+	e.m.mu.Lock()
+	if a := e.m.allocationsLocked(); len(a) != 1 || a[0].VCPUCount != 0 || a[0].MemoryMiB != 0 || a[0].DiskGiB != 4 {
+		t.Errorf("allocation of the paused sandbox = %+v, want 4 GiB of disk only", a)
+	}
+	e.m.mu.Unlock()
+	second, err := create(2, 2048)
+	if err != nil {
+		t.Fatalf("create next to a paused sandbox: %v", err)
+	}
+	entry, err := e.resumeCmd(first)
+	requireCode(t, err, ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED)
+	if entry.GetState() != statePaused || rt.restores.Load() != 0 {
+		t.Fatalf("refused resume = %v, %d restores", entry, rt.restores.Load())
+	}
+	e.mustPause(second)
+	// A create during the restore finds the vCPUs taken.
+	rt.onRestore = func(context.Context) error {
+		if _, err := create(1, 512); err == nil {
+			t.Error("a create used the vCPUs of a sandbox that is being restored")
+		}
+		return nil
+	}
+	if _, err := e.resumeCmd(first); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMemoryStateGiBRoundsUp(t *testing.T) {
+	for _, tc := range []struct {
+		kind config.RuntimeKind
+		mib  int64
+		want int64
+	}{
+		{config.RuntimeKindFirecracker, 1, 1}, {config.RuntimeKindFirecracker, 1024, 1}, {config.RuntimeKindFirecracker, 1025, 2},
+		{config.RuntimeKindHyperV, 1023, 1}, {config.RuntimeKindHyperV, 2047, 2}, {config.RuntimeKindHyperV, 2049, 3},
+	} {
+		if got := memoryStateGiB(tc.kind, tc.mib); got != tc.want {
+			t.Errorf("memoryStateGiB(%v, %d) = %d, want %d", tc.kind, tc.mib, got, tc.want)
+		}
+	}
+}
+
+func TestSavedPauseDoesNotBlockUpdates(t *testing.T) {
+	e, rt := newSavingEnv(t)
+	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+	if !e.m.Busy() {
+		t.Fatal("a running sandbox is not busy")
+	}
+	rt.onSave = func(context.Context) error {
+		if !e.m.Busy() {
+			t.Error("the agent is idle during a save")
+		}
+		return nil
+	}
+	e.mustPause(id)
+	if e.m.Busy() {
+		t.Fatal("a paused sandbox with a saved state blocks an update")
+	}
+	gate := &resumeGate{}
+	e.m.SetCreateGate(gate)
+	gate.err = cmdErr(ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE, "installing")
+	_, err := e.resumeCmd(id)
+	requireCode(t, err, ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE)
+	if s, _ := e.m.State(id); s != statePaused || rt.restores.Load() != 0 {
+		t.Fatalf("state = %v after a resume during an installation", s)
+	}
+	gate.err = nil
+	rt.onRestore = func(context.Context) error {
+		if gate.held != 1 || !e.m.Busy() {
+			t.Errorf("held = %d, busy = %v during a restore", gate.held, e.m.Busy())
+		}
+		return nil
+	}
+	if _, err := e.resumeCmd(id); err != nil || gate.held != 0 {
+		t.Fatalf("resume: %v, held = %d", err, gate.held)
+	}
+}
+
+type resumeGate struct {
+	err       error
+	held      int
+	onRelease func()
+}
+
+func (g *resumeGate) BeginCreate() (func(), error) { return func() {}, nil }
+func (g *resumeGate) BeginStateTransfer() (func(), error) {
+	if g.err != nil {
+		return nil, g.err
+	}
+	g.held++
+	return func() {
+		if g.onRelease != nil {
+			g.onRelease()
+		}
+		g.held--
+	}, nil
+}
+
+func TestSnapshotOfSavedPause(t *testing.T) {
+	e, rt := newSavingEnv(t)
+	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+	e.mustPause(id)
+	snapshotID, err := uuidv7.NewString()
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap, err := e.m.CreateSnapshot(context.Background(), &ownsandv1.CreateSnapshotCommand{SnapshotId: snapshotID, SandboxId: id})
+	if err != nil || snap.GetState() != ownsandv1.SnapshotState_SNAPSHOT_STATE_READY {
+		t.Fatalf("snapshot = %v, %v", snap, err)
+	}
+	if rt.savedSnapshots.Load() != 1 || rt.snapshotCallCount() != 0 {
+		t.Fatalf("saved snapshots = %d, VM snapshots = %d", rt.savedSnapshots.Load(), rt.snapshotCallCount())
+	}
+	if s, _ := e.m.State(id); s != statePaused {
+		t.Fatalf("source state = %v", s)
+	}
+	if _, err := e.resumeCmd(id); err != nil {
+		t.Fatalf("resume after the snapshot: %v", err)
+	}
+}
+
+// A capture of a saved state holds the update reservation until its snapshot is
+// published or cleaned up, because the paused sandbox does not block an update.
+func TestSnapshotOfSavedPauseExcludesUpdates(t *testing.T) {
+	e, rt := newSavingEnv(t)
+	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+	gate := &resumeGate{}
+	e.m.SetCreateGate(gate)
+	snapshot := func() error {
+		t.Helper()
+		snapshotID, err := uuidv7.NewString()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = e.m.CreateSnapshot(context.Background(), &ownsandv1.CreateSnapshotCommand{SnapshotId: snapshotID, SandboxId: id})
+		return err
+	}
+	// The running source makes the agent busy, so its capture needs no reservation.
+	gate.err = cmdErr(ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE, "installing")
+	if err := snapshot(); err != nil {
+		t.Fatalf("snapshot of the running sandbox: %v", err)
+	}
+	e.mustPause(id)
+	requireCode(t, snapshot(), ownsandv1.ErrorCode_ERROR_CODE_UNAVAILABLE)
+	if n := rt.savedSnapshots.Load(); n != 0 {
+		t.Fatalf("%d captures ran during an installation", n)
+	}
+	gate.err = nil
+	for _, captureErr := range []error{nil, errors.New("disk full")} {
+		rt.onSnapshot = func() error {
+			if gate.held != 1 {
+				t.Errorf("held = %d during the capture, want 1", gate.held)
+			}
+			return captureErr
+		}
+		gate.onRelease = func() {
+			// The snapshots of the running and of the paused sandbox. The failed
+			// capture is cleaned up.
+			if dirs, err := os.ReadDir(e.st.Path(store.SnapshotsDir)); err != nil || len(dirs) != 2 {
+				t.Errorf("snapshots at the release = %v, %v, want 2", dirs, err)
+			}
+		}
+		if err := snapshot(); (err == nil) != (captureErr == nil) {
+			t.Fatalf("snapshot = %v, want the capture error %v", err, captureErr)
+		}
+		if gate.held != 0 {
+			t.Fatalf("held = %d after the capture", gate.held)
+		}
+	}
+}
+
+// When the revision of a finished move cannot be saved, the manager moves the
+// sandbox back, so that the record stays right.
+func TestFailedRevisionUndoesTheMove(t *testing.T) {
+	e, rt := newSavingEnv(t)
+	id := e.create(time.Hour, 2*time.Hour).GetSandboxId()
+	repair := breakFile(t, e.st.Path(store.AgentFile))
+	if _, err := e.pauseCmd(id); err == nil {
+		t.Fatal("the pause succeeded without a revision")
+	}
+	repair()
+	if s, _ := e.m.State(id); s != stateRunning || !e.m.WithRunning(id, func() {}) || rt.restores.Load() != 1 {
+		t.Fatalf("state = %v, restores = %d after the undone pause", s, rt.restores.Load())
+	}
+	e.mustPause(id)
+	repair = breakFile(t, e.st.Path(store.AgentFile))
+	if _, err := e.resumeCmd(id); err == nil {
+		t.Fatal("the resume succeeded without a revision")
+	}
+	repair()
+	if s, _ := e.m.State(id); s != statePaused {
+		t.Fatalf("state = %v after the undone resume", s)
+	}
+	e.restart()
+	if entry, err := e.resumeCmd(id); err != nil || entry.GetState() != stateRunning {
+		t.Fatalf("resume = %v, %v", entry, err)
+	}
+}
+
+// A memory state without a live record does not stay on the disk.
+func TestRestartRemovesStaleMemoryState(t *testing.T) {
+	e, _ := newSavingEnv(t)
+	id, err := uuidv7.NewString()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := e.memoryStateDir(id)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	e.restart()
+	if _, err := os.Stat(filepath.Dir(dir)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stale memory state: %v", err)
+	}
+}

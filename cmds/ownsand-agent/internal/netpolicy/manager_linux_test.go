@@ -323,6 +323,7 @@ func TestAttachConfiguresTapAndDNS(t *testing.T) {
 	tap := TapName(link.Index)
 	want := []string{
 		"ip tuntap add dev " + tap + " mode tap",
+		"ip link set " + tap + " address 02:6f:73:67:00:01",
 		"ip addr add " + link.Gateway.String() + "/30 dev " + tap,
 		"ip link set " + tap + " up",
 	}

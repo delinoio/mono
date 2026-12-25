@@ -436,6 +436,10 @@ type env struct {
 	m   *Manager
 	out *outbox
 	ex  *execs
+	// runtime, when set, replaces rt as the runtime of the manager.
+	runtime vmruntime.Runtime
+	// freeDisk, when set, is the free disk that the manager reads.
+	freeDisk *atomic.Int64
 	// logger is the manager logger; nil selects the default logger.
 	logger *slog.Logger
 	// closeBound bounds the manager Close in restart and in the test cleanup;
@@ -480,13 +484,20 @@ func (e *env) restart() {
 	if err := e.closeForRestart(); err != nil {
 		e.t.Fatal(err)
 	}
+	var rt vmruntime.Runtime = e.rt
+	if e.runtime != nil {
+		rt = e.runtime
+	}
 	m, err := New(context.Background(), Options{
 		Store:   e.st,
-		Runtime: e.rt,
+		Runtime: rt,
 		Now:     e.clk.Now,
 		Logger:  e.logger,
 		FreeDisk: func() (int64, error) {
 			e.freeDiskCalls.Add(1)
+			if e.freeDisk != nil {
+				return e.freeDisk.Load(), nil
+			}
 			return 1 << 50, nil
 		},
 	})

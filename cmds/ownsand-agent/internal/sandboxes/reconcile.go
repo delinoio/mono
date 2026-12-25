@@ -11,7 +11,9 @@ import (
 
 // reconcile handles records whose VM is gone after an agent restart: every
 // VM is bound to the agent process, so a record in creating, running or
-// paused state has lost its VM. A passed TTL wins over LOST_ON_DEVICE. VMs
+// paused state has lost its VM. A paused record with a complete saved memory
+// state is the exception: it needs no VM and stays PAUSED (see
+// keepSavedPauseLocked). A passed TTL wins over LOST_ON_DEVICE. VMs
 // that survived (a failed binding) are stopped. The runtime also removes the
 // files of every live record before the record ends, because a lost VM
 // leaves its directory and disk on the device. If removal fails, the record
@@ -26,7 +28,7 @@ func (m *Manager) reconcile(ctx context.Context) error {
 	cleaned := map[string]bool{}
 	for _, id := range running {
 		m.logger.Warn("stopping a VM that outlived its agent process", "sandbox_id", id)
-		if err := m.rt.Delete(ctx, id); err != nil {
+		if err := m.deleteRuntimeFiles(ctx, id); err != nil {
 			m.logger.Error("stop surviving VM failed", "sandbox_id", id, "error", err)
 			cleaned[id] = false
 			if sb := m.sandboxes[id]; sb == nil || !sb.rec.Live() {
@@ -43,10 +45,13 @@ func (m *Manager) reconcile(ctx context.Context) error {
 			continue
 		}
 		id := sb.rec.SandboxID
+		if _, listed := cleaned[id]; !listed && m.keepSavedPauseLocked(sb) {
+			continue
+		}
 		if !cleaned[id] {
 			// Delete is idempotent: it removes the runtime files of a
 			// sandbox whose VM is already gone.
-			if err := m.rt.Delete(ctx, id); err != nil {
+			if err := m.deleteRuntimeFiles(ctx, id); err != nil {
 				m.logger.Error("remove runtime files at startup failed; the record stays live for a retry", "sandbox_id", id, "error", err)
 				// Tick retries the end before a TTL deadline. A tracked
 				// failed create keeps its own retry in Tick.
@@ -97,7 +102,7 @@ func (m *Manager) reconcile(ctx context.Context) error {
 		}
 		success, attempted := cleaned[id]
 		if !attempted {
-			if err := m.rt.Delete(ctx, id); err != nil {
+			if err := m.deleteRuntimeFiles(ctx, id); err != nil {
 				m.logger.Warn("sandbox cleanup at startup failed", "sandbox_id", id, "error", err)
 				continue
 			}
@@ -114,11 +119,13 @@ func (m *Manager) reconcile(ctx context.Context) error {
 
 // finalStateFor derives the terminal state from the end reason retained in
 // DELETING across cleanup retries, including after an agent restart.
-// CREATE_FAILED and LOST_ON_DEVICE end as FAILED. Other reasons end as DELETED.
+// CREATE_FAILED, LOST_ON_DEVICE and RESTORE_FAILED end as FAILED. Other reasons
+// end as DELETED.
 func finalStateFor(reason ownsandv1.SandboxEndReason) ownsandv1.SandboxState {
 	switch reason {
 	case ownsandv1.SandboxEndReason_SANDBOX_END_REASON_CREATE_FAILED,
-		ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE:
+		ownsandv1.SandboxEndReason_SANDBOX_END_REASON_LOST_ON_DEVICE,
+		ownsandv1.SandboxEndReason_SANDBOX_END_REASON_RESTORE_FAILED:
 		return ownsandv1.SandboxState_SANDBOX_STATE_FAILED
 	default:
 		return ownsandv1.SandboxState_SANDBOX_STATE_DELETED

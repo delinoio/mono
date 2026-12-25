@@ -148,8 +148,13 @@ func (s *Service) applyEvent(ctx context.Context, ev paddle.Event) (eventOutcome
 			return err
 		}
 		if tag.RowsAffected() == 0 {
+			// A redelivery changes nothing, but its record keeps the
+			// identifiers of the first delivery so that an operator can
+			// correlate the two.
 			out.Result = webhookDuplicate
-			return nil
+			out.TransactionID = eventTransactionID(ev)
+			return tx.QueryRow(ctx, `SELECT COALESCE(billing_account_id::text, '') FROM paddle_events
+				WHERE paddle_event_id = $1`, ev.EventID).Scan(&out.BillingAccountID)
 		}
 		switch {
 		case ev.EventType == paddle.EventTransactionCompleted:
@@ -189,6 +194,34 @@ func (s *Service) applyEvent(ctx context.Context, ev paddle.Event) (eventOutcome
 			slog.Int64("balance_after_usd_micros", grant.Balance))
 	}
 	return out, err
+}
+
+// eventTransactionID returns the Paddle transaction ID that the event data
+// names, or "" when the event type has none or the data does not parse. It
+// mirrors the handlers, which report the same ID in their outcome. A
+// duplicate delivery uses it because it skips the handlers.
+func eventTransactionID(ev paddle.Event) string {
+	switch {
+	case ev.EventType == paddle.EventTransactionCompleted, ev.EventType == paddle.EventTransactionPaymentFailed:
+		var txn paddle.Transaction
+		if json.Unmarshal(ev.Data, &txn) != nil {
+			return ""
+		}
+		return txn.ID
+	case paddle.IsSubscriptionEvent(ev.EventType):
+		var entity paddle.Subscription
+		if json.Unmarshal(ev.Data, &entity) != nil {
+			return ""
+		}
+		return entity.TransactionID
+	case ev.EventType == paddle.EventAdjustmentCreated, ev.EventType == paddle.EventAdjustmentUpdated:
+		var adj paddle.Adjustment
+		if json.Unmarshal(ev.Data, &adj) != nil {
+			return ""
+		}
+		return adj.TransactionID
+	}
+	return ""
 }
 
 func nullTime(t time.Time) *time.Time {

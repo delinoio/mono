@@ -285,6 +285,14 @@ func (m *Manager) CreateClaimedSnapshot(ctx context.Context, cmd *ownsandv1.Crea
 	if deleted {
 		return nil, m.abortedSnapshotError(id)
 	}
+	// The cleanup of this function runs before the release, so the agent does not
+	// restart for an update while the capture can still publish.
+	release, err := m.reserveSavedStateCapture(sb)
+	if err != nil {
+		m.logger.Warn("snapshot refused", "snapshot_id", id, "sandbox_id", sandboxID, "error", err)
+		return nil, err
+	}
+	defer release()
 	if m.beforeSnapshotCapture != nil {
 		m.beforeSnapshotCapture()
 	}
@@ -325,7 +333,8 @@ func (m *Manager) CreateClaimedSnapshot(ctx context.Context, cmd *ownsandv1.Crea
 		m.mu.Unlock()
 		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "sandbox is %s", state)
 	}
-	if vm == nil {
+	fromSavedState := vm == nil && rec.SavedPause() && m.pauser != nil && !sb.restoreFailed
+	if vm == nil && !fromSavedState {
 		// A record kept live for a pending restart cleanup has no VM.
 		m.mu.Unlock()
 		return nil, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "sandbox VM is not available")
@@ -376,7 +385,12 @@ func (m *Manager) CreateClaimedSnapshot(ctx context.Context, cmd *ownsandv1.Crea
 		}
 	}()
 	m.logger.Info("snapshot creating", "snapshot_id", id, "sandbox_id", sandboxID)
-	info, err := m.rt.Snapshot(ctx, vm, filepath.Join(dir, contentDir))
+	var info vmruntime.SnapshotInfo
+	if fromSavedState {
+		info, err = m.snapshotSavedState(ctx, &rec, filepath.Join(dir, contentDir))
+	} else {
+		info, err = m.rt.Snapshot(ctx, vm, filepath.Join(dir, contentDir))
+	}
 	if err != nil {
 		if info.SourceStateUncertain || info.SourceState == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
 			m.recordSnapshotSourceOutcome(sb, vm, info)

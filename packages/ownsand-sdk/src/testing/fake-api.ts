@@ -8,7 +8,10 @@ import {
   toBinary,
 } from "@bufbuild/protobuf";
 import { base64Encode } from "@bufbuild/protobuf/wire";
-import { durationFromMs } from "@bufbuild/protobuf/wkt";
+import {
+  durationFromMs,
+  MethodOptions_IdempotencyLevel,
+} from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { codeToHttpStatus } from "@connectrpc/connect/protocol-connect";
 import { ErrorDetailSchema } from "@delino/ownsand-protos/v1/common_pb";
@@ -102,6 +105,16 @@ const SERVICES = [
 const METHODS = new Map<string, DescMethod>();
 for (const service of SERVICES) {
   for (const method of service.methods) {
+    // The fake accepts POST only. A real Connect handler also accepts GET for
+    // a unary method that declares NO_SIDE_EFFECTS, with the message in the
+    // query string, which the fake does not decode. No OwnSand RPC declares
+    // it today; fail at load time if one starts to, so the fake is extended
+    // instead of silently answering GET with an empty message.
+    if (method.idempotency === MethodOptions_IdempotencyLevel.NO_SIDE_EFFECTS) {
+      throw new Error(
+        `FakeApi cannot serve GET for ${service.typeName}/${method.name}: add GET query decoding`,
+      );
+    }
     METHODS.set(`/${service.typeName}/${method.name}`, method);
   }
 }
@@ -269,6 +282,18 @@ export class FakeApi {
     const method = METHODS.get(path);
     if (method === undefined) {
       return new Response(null, { status: 404 });
+    }
+    // Like the Connect Go handler, answer 405 with an Allow header for any
+    // other HTTP method before the body is read and before any handler runs.
+    // A rejected request leaves no call record and consumes no per-method
+    // index. A bare fetch call without a method is a GET, like a real fetch.
+    const httpMethod = (
+      requestInput?.method ??
+      init?.method ??
+      "GET"
+    ).toUpperCase();
+    if (httpMethod !== "POST") {
+      return new Response(null, { status: 405, headers: { allow: "POST" } });
     }
     const headers = new Headers(requestInput?.headers ?? init?.headers);
     const body = await readRequestBody(

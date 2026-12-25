@@ -347,23 +347,14 @@ export function checkoutTransactionId(accountId: string): string {
     : `txn_checkout_${accountId.slice(-12)}`;
 }
 
-/** Orders members like `ListMembers`: join time, then user ID, ascending. */
-function compareMembersForList(
-  left: Init<BillingAccountMember>,
-  right: Init<BillingAccountMember>,
-): number {
-  // The ascending order is the descending tuple order with the sides swapped.
-  return compareTupleKeys(
-    { createTime: right.createTime, id: right.userId },
-    { createTime: left.createTime, id: left.userId },
-  );
-}
-
 /** The RPCs whose page tokens are opaque `(create_time, ID)` tuple cursors. */
 enum TupleCursorMethod {
   ListBillingAccounts = "ListBillingAccounts",
   ListInvitations = "ListInvitations",
   ListLedgerEntries = "ListLedgerEntries",
+  ListMembers = "ListMembers",
+  ListInvoices = "ListInvoices",
+  ListLinkedOrganizations = "ListLinkedOrganizations",
 }
 
 /** The sort key of a row that a tuple cursor lists. */
@@ -373,31 +364,54 @@ interface TupleKey {
 }
 
 /**
+ * Orders times like the server's descending `create_time` listing: the later
+ * second, then the later nanosecond comes first. A row without a time comes
+ * last. A negative result means `left` is listed before `right`.
+ */
+function compareTimesNewestFirst(
+  left: Timestamp | undefined,
+  right: Timestamp | undefined,
+): number {
+  if (left === undefined && right !== undefined) return 1;
+  if (left !== undefined && right === undefined) return -1;
+  if (left !== undefined && right !== undefined) {
+    if (left.seconds !== right.seconds) {
+      return left.seconds > right.seconds ? -1 : 1;
+    }
+    if (left.nanos !== right.nanos) return right.nanos - left.nanos;
+  }
+  return 0;
+}
+
+/** Compares IDs in ascending order: a negative result lists `left` first. */
+function compareIdsAscending(left: string, right: string): number {
+  if (left === right) return 0;
+  return left < right ? -1 : 1;
+}
+
+/**
  * Orders keys like the server's descending `(create_time, ID)` listing: the
  * later second, then the later nanosecond, then the greater ID comes first.
  * A row without a time comes last. A negative result means `left` is listed
  * before `right`.
  */
 function compareTupleKeys(left: TupleKey, right: TupleKey): number {
-  const leftTime = left.createTime;
-  const rightTime = right.createTime;
-  if (leftTime === undefined && rightTime !== undefined) return 1;
-  if (leftTime !== undefined && rightTime === undefined) return -1;
-  if (leftTime !== undefined && rightTime !== undefined) {
-    if (leftTime.seconds !== rightTime.seconds) {
-      return leftTime.seconds > rightTime.seconds ? -1 : 1;
-    }
-    if (leftTime.nanos !== rightTime.nanos) {
-      return rightTime.nanos - leftTime.nanos;
-    }
-  }
-  if (left.id === right.id) return 0;
-  return left.id > right.id ? -1 : 1;
+  return (
+    compareTimesNewestFirst(left.createTime, right.createTime) ||
+    compareIdsAscending(right.id, left.id)
+  );
 }
 
 /**
- * The order of each tuple cursor list: `ListBillingAccounts` is oldest first by
- * `(create_time, ID)`, the other lists are newest first.
+ * The order of each tuple cursor list. `ListBillingAccounts`, `ListMembers`
+ * and `ListLinkedOrganizations` are oldest first by `(time, ID)`.
+ * `ListInvitations` and `ListLedgerEntries` are newest first.
+ *
+ * `ListInvoices` is newest first too, but breaks a tie in time by ascending
+ * transaction ID. The server breaks it by descending invoice ID, which a
+ * fixture invoice does not carry: its Paddle transaction ID is the only
+ * stable identity, and the ascending order keeps numbered fixtures such as
+ * `txn_inv0001` and `txn_inv0002` listed in the order that they were added.
  */
 const tupleOrders: Record<
   TupleCursorMethod,
@@ -407,7 +421,39 @@ const tupleOrders: Record<
     compareTupleKeys(right, left),
   [TupleCursorMethod.ListInvitations]: compareTupleKeys,
   [TupleCursorMethod.ListLedgerEntries]: compareTupleKeys,
+  [TupleCursorMethod.ListMembers]: (left, right) =>
+    compareTupleKeys(right, left),
+  [TupleCursorMethod.ListInvoices]: (left, right) =>
+    compareTimesNewestFirst(left.createTime, right.createTime) ||
+    compareIdsAscending(left.id, right.id),
+  [TupleCursorMethod.ListLinkedOrganizations]: (left, right) =>
+    compareTupleKeys(right, left),
 };
+
+/** The tuple key of a member: join time and user ID. */
+const memberKey = ({
+  createTime,
+  userId,
+}: Init<BillingAccountMember>): TupleKey => ({ createTime, id: userId });
+
+/** The tuple key of an invoice: creation time and Paddle transaction ID. */
+const invoiceKey = ({
+  createTime,
+  paddleTransactionId,
+}: Init<Invoice>): TupleKey => ({ createTime, id: paddleTransactionId ?? "" });
+
+/**
+ * The tuple key of a link: link time and the service with the organization
+ * ID, which identify a link within one billing account.
+ */
+const linkedOrganizationKey = ({
+  linkTime,
+  service,
+  organizationId,
+}: Init<LinkedOrganization>): TupleKey => ({
+  createTime: linkTime,
+  id: `${service ?? ServiceId.UNSPECIFIED}:${organizationId ?? ""}`,
+});
 
 /**
  * The decoded content of a tuple cursor, bound to its RPC and scope: the
@@ -428,7 +474,7 @@ const invalidPageToken = () =>
 const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
 
 /** Encodes a cursor as unsigned base64url JSON, like the server tokens. */
-function encodeTupleCursor(cursor: TupleCursor): string {
+function encodeCursor(cursor: TupleCursor | UsageCursor): string {
   const bytes = new TextEncoder().encode(JSON.stringify(cursor));
   let binary = "";
   for (const byte of bytes) binary += String.fromCharCode(byte);
@@ -444,13 +490,28 @@ function tupleCursorAfter(
   method: TupleCursorMethod,
   scope: string,
 ): string {
-  return encodeTupleCursor({
+  return encodeCursor({
     method,
     scope,
     seconds: createTime === undefined ? null : createTime.seconds.toString(),
     nanos: createTime?.nanos ?? 0,
     id,
   });
+}
+
+/** Decodes the JSON object that a cursor token carries. */
+function decodeCursorObject(token: string): Record<string, unknown> {
+  let value: unknown;
+  try {
+    if (!/^[A-Za-z0-9_-]+$/.test(token)) throw invalidPageToken();
+    const binary = atob(token.replace(/-/g, "+").replace(/_/g, "/"));
+    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+    value = JSON.parse(utf8Decoder.decode(bytes));
+  } catch {
+    throw invalidPageToken();
+  }
+  if (typeof value !== "object" || value === null) throw invalidPageToken();
+  return value as Record<string, unknown>;
 }
 
 /**
@@ -463,17 +524,8 @@ function decodeTupleCursor(
   method: TupleCursorMethod,
   scope: string,
 ): TupleKey {
-  let value: unknown;
-  try {
-    if (!/^[A-Za-z0-9_-]+$/.test(token)) throw invalidPageToken();
-    const binary = atob(token.replace(/-/g, "+").replace(/_/g, "/"));
-    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
-    value = JSON.parse(utf8Decoder.decode(bytes));
-  } catch {
-    throw invalidPageToken();
-  }
-  if (typeof value !== "object" || value === null) throw invalidPageToken();
-  const cursor = value as Partial<Record<keyof TupleCursor, unknown>>;
+  const cursor: Partial<Record<keyof TupleCursor, unknown>> =
+    decodeCursorObject(token);
   if (
     cursor.method !== method ||
     cursor.scope !== scope ||
@@ -552,6 +604,127 @@ function paginateByTuple<T>(
       method,
       scope,
     ),
+  };
+}
+
+/**
+ * The sort key of a usage summary row: the stable service identifier, the
+ * organization ID and the stable meter identifier, like the server's
+ * `(service, organization_id, meter)` key.
+ */
+type UsageKey = readonly [service: string, organization: string, meter: string];
+
+/** The decoded content of a `ListUsageSummary` cursor. */
+interface UsageCursor {
+  method: "ListUsageSummary";
+  /** The billing account ID and the UTC month, like the server's scope. */
+  scope: string;
+  key: UsageKey;
+  /**
+   * How many rows of `key` the pages before already returned. A fixture can
+   * hold rows that share a key, which the server would group into one row;
+   * the fake keeps them as separate rows in fixture order.
+   */
+  skip: number;
+}
+
+/** Compares two usage keys in UTF-8 byte order, component by component. */
+function compareUsageKeys(left: UsageKey, right: UsageKey): number {
+  return (
+    compareUtf8Bytes(left[0], right[0]) ||
+    compareUtf8Bytes(left[1], right[1]) ||
+    compareUtf8Bytes(left[2], right[2])
+  );
+}
+
+/** The key of a usage summary row; an unknown service or meter is empty. */
+function usageKeyOf(row: Init<UsageSummaryRow>): UsageKey {
+  return [
+    USAGE_SERVICE_IDS.get(row.service ?? ServiceId.UNSPECIFIED) ?? "",
+    row.organizationId ?? "",
+    USAGE_METER_IDS.get(row.meter ?? Meter.UNSPECIFIED) ?? "",
+  ];
+}
+
+/** The decoded position of a `ListUsageSummary` cursor. */
+interface UsagePosition {
+  key: UsageKey;
+  skip: number;
+}
+
+/**
+ * Decodes a `ListUsageSummary` cursor and checks that it belongs to the scope
+ * of the request. Any value that does not decode, and a token of another
+ * RPC, billing account or month, is `InvalidArgument`.
+ */
+function decodeUsageCursor(token: string, scope: string): UsagePosition {
+  const cursor = decodeCursorObject(token);
+  const { key, skip } = cursor;
+  if (
+    cursor.method !== "ListUsageSummary" ||
+    cursor.scope !== scope ||
+    !Array.isArray(key) ||
+    key.length !== 3 ||
+    !key.every((part) => typeof part === "string") ||
+    typeof skip !== "number" ||
+    !Number.isInteger(skip) ||
+    skip < 0
+  ) {
+    throw invalidPageToken();
+  }
+  return { key: [key[0], key[1], key[2]], skip };
+}
+
+/**
+ * Pages the sorted usage summary `rows` like the server. The token names the
+ * last returned row's `(service, organization, meter)` key, bound to the
+ * billing account and the month, and the next page holds the rows strictly
+ * after that key. A change to the rows between requests (a key added ahead
+ * of the cursor, or a removal of an earlier row or of the cursor's own row)
+ * therefore neither repeats nor skips a later row, and a new page size
+ * continues at the next row. The server groups rows by key, so a key is
+ * unique there. Fixture rows that share a key stay separate rows in fixture
+ * order, and the token counts how many of them it already returned, so a
+ * page boundary between them neither repeats nor skips one. The last page has
+ * an empty token.
+ */
+function paginateUsage(
+  rows: readonly Init<UsageSummaryRow>[],
+  req: { pageSize: number; pageToken: string },
+  scope: string,
+): { page: Init<UsageSummaryRow>[]; nextPageToken: string } {
+  const size = pageSizeOf(req);
+  const anchor =
+    req.pageToken === "" ? undefined : decodeUsageCursor(req.pageToken, scope);
+  let rest = rows;
+  if (anchor !== undefined) {
+    const compared = rows.map((row) =>
+      compareUsageKeys(usageKeyOf(row), anchor.key),
+    );
+    const sameKey = rows.filter((_, index) => compared[index] === 0);
+    rest = [
+      ...sameKey.slice(anchor.skip),
+      ...rows.filter((_, index) => compared[index]! > 0),
+    ];
+  }
+  const page = rest.slice(0, size);
+  if (rest.length <= size) return { page, nextPageToken: "" };
+  const last = usageKeyOf(page[page.length - 1]!);
+  const returnedBefore =
+    anchor !== undefined && compareUsageKeys(last, anchor.key) === 0
+      ? anchor.skip
+      : 0;
+  return {
+    page,
+    nextPageToken: encodeCursor({
+      method: "ListUsageSummary",
+      scope,
+      key: last,
+      skip:
+        returnedBefore +
+        page.filter((row) => compareUsageKeys(usageKeyOf(row), last) === 0)
+          .length,
+    }),
   };
 }
 
@@ -695,28 +868,11 @@ export function createFakeApi({
     }
   };
   /**
-   * Returns at most `pageSize` items. The last page has an empty token.
-   * Each nonempty token stores the next unread row's offset independently
-   * of the requested page size.
-   * ListMembers, ListLinkedOrganizations, ListInvoices and ListUsageSummary
-   * use this helper. ListBillingAccounts, ListInvitations and
-   * ListLedgerEntries use `paginateByTuple` instead.
+   * The `CreateTopUp` idempotency keys that the fake accepted, by billing
+   * account. Kept outside `FakeAccount` so the seeded account shape is
+   * unchanged.
    */
-  const paginate = <T>(
-    items: T[],
-    req: { pageSize: number; pageToken: string },
-  ): { page: T[]; nextPageToken: string } => {
-    const size = pageSizeOf(req);
-    if (!/^(|p\d+)$/.test(req.pageToken)) {
-      throw new ConnectError("invalid page token", Code.InvalidArgument);
-    }
-    const start = req.pageToken === "" ? 0 : Number(req.pageToken.slice(1));
-    const end = start + size;
-    return {
-      page: items.slice(start, end),
-      nextPageToken: end < items.length ? `p${end}` : "",
-    };
-  };
+  const acceptedTopUpKeys = new Map<string, Set<string>>();
   const member = (account: FakeAccount) =>
     account.members.find((m) => m.userId === api.userId);
   const load = (id: string, roles?: Set<BillingAccountRole>) => {
@@ -966,11 +1122,13 @@ export function createFakeApi({
       async listMembers(req) {
         record("ListMembers", req);
         await awaitDeferredCall(api, "ListMembers");
-        const { page, nextPageToken } = paginate(
-          load(req.billingAccountId).account.members.toSorted(
-            compareMembersForList,
-          ),
+        const { account } = load(req.billingAccountId);
+        const { page, nextPageToken } = paginateByTuple(
+          account.members,
+          memberKey,
           req,
+          TupleCursorMethod.ListMembers,
+          account.id,
         );
         return { members: page, nextPageToken };
       },
@@ -1120,7 +1278,21 @@ export function createFakeApi({
       async createTopUp(req) {
         record("CreateTopUp", req);
         await awaitDeferredCall(api, "CreateTopUp");
-        load(req.billingAccountId, PAYMENT_ROLES);
+        const { account } = load(req.billingAccountId, PAYMENT_ROLES);
+        const accepted = acceptedTopUpKeys.get(account.id) ?? new Set<string>();
+        // Mirrors accounts-api: a key that the service already recorded replays
+        // its outcome without a subscription check, so a retry still succeeds
+        // after the subscription ends. Only a new charge needs ACTIVE.
+        if (!accepted.has(req.idempotencyKey)) {
+          if (account.subscription.status !== SubscriptionStatus.ACTIVE) {
+            throw new ConnectError(
+              "the subscription is not active",
+              Code.FailedPrecondition,
+            );
+          }
+          accepted.add(req.idempotencyKey);
+          acceptedTopUpKeys.set(account.id, accepted);
+        }
         return {};
       },
       async getAutoTopUpSettings(req) {
@@ -1165,20 +1337,13 @@ export function createFakeApi({
         record("ListInvoices", req);
         await api.gates.get("ListInvoices");
         const { account } = load(req.billingAccountId, PAYMENT_ROLES);
-        // A stable sort keeps fixture order for equal timestamps. Invoices
-        // do not carry the credit grant ID that the server uses to break ties.
-        const invoices = account.invoices.toSorted(
-          ({ createTime: left }, { createTime: right }) => {
-            if (left === right) return 0;
-            if (left === undefined) return 1;
-            if (right === undefined) return -1;
-            if (left.seconds !== right.seconds) {
-              return left.seconds > right.seconds ? -1 : 1;
-            }
-            return right.nanos - left.nanos;
-          },
+        const { page, nextPageToken } = paginateByTuple(
+          account.invoices,
+          invoiceKey,
+          req,
+          TupleCursorMethod.ListInvoices,
+          account.id,
         );
-        const { page, nextPageToken } = paginate(invoices, req);
         return {
           invoices: page,
           nextPageToken:
@@ -1213,9 +1378,13 @@ export function createFakeApi({
     service(BillingUsageService, {
       listLinkedOrganizations(req) {
         record("ListLinkedOrganizations", req);
-        const { page, nextPageToken } = paginate(
-          load(req.billingAccountId).account.linked,
+        const { account } = load(req.billingAccountId);
+        const { page, nextPageToken } = paginateByTuple(
+          account.linked,
+          linkedOrganizationKey,
           req,
+          TupleCursorMethod.ListLinkedOrganizations,
+          account.id,
         );
         return { linkedOrganizations: page, nextPageToken };
       },
@@ -1245,7 +1414,11 @@ export function createFakeApi({
         );
         const totalAmountUsdMicros =
           monthlyTotal > MAX_INT64 ? MAX_INT64 : monthlyTotal;
-        const { page, nextPageToken } = paginate(rows, req);
+        const { page, nextPageToken } = paginateUsage(
+          rows,
+          req,
+          `${account.id}/${String(req.year).padStart(4, "0")}-${String(req.month).padStart(2, "0")}`,
+        );
         return {
           rows: page,
           totalAmountUsdMicros,
@@ -1330,7 +1503,12 @@ export function addInvitations(account: FakeAccount, count: number) {
   }
 }
 
-/** Adds linked organizations named `<prefix> 0001` and so on. */
+/**
+ * Adds linked organizations named `<prefix> 0001` and so on. Each one is
+ * linked one millisecond after the previous one, and the first one after the
+ * seeded link, so that `ListLinkedOrganizations` lists them in the order of
+ * addition after the seeded link, like the server's link order.
+ */
 export function addLinkedOrganizations(
   account: FakeAccount,
   count: number,
@@ -1341,7 +1519,7 @@ export function addLinkedOrganizations(
       service: ServiceId.OWNSAND,
       organizationId: `${prefix.toLowerCase()}-${numbered(n)}`,
       organizationName: `${prefix} ${numbered(n)}`,
-      linkTime: ts(),
+      linkTime: ts(new Date(T0.getTime() + n)),
       status: create(OrganizationBillingStatusSchema, {
         service: ServiceId.OWNSAND,
         organizationId: `${prefix.toLowerCase()}-${numbered(n)}`,
@@ -1424,17 +1602,8 @@ function compareUtf8Bytes(left: string, right: string): number {
 function sortUsageSummaryRows(
   rows: readonly Init<UsageSummaryRow>[],
 ): Init<UsageSummaryRow>[] {
-  return [...rows].sort(
-    (left, right) =>
-      compareUtf8Bytes(
-        USAGE_SERVICE_IDS.get(left.service ?? ServiceId.UNSPECIFIED) ?? "",
-        USAGE_SERVICE_IDS.get(right.service ?? ServiceId.UNSPECIFIED) ?? "",
-      ) ||
-      compareUtf8Bytes(left.organizationId ?? "", right.organizationId ?? "") ||
-      compareUtf8Bytes(
-        USAGE_METER_IDS.get(left.meter ?? Meter.UNSPECIFIED) ?? "",
-        USAGE_METER_IDS.get(right.meter ?? Meter.UNSPECIFIED) ?? "",
-      ),
+  return [...rows].sort((left, right) =>
+    compareUsageKeys(usageKeyOf(left), usageKeyOf(right)),
   );
 }
 

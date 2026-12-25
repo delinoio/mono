@@ -11,7 +11,8 @@ use crate::{
     services::{
         Page,
         posthog::{
-            self, Dashboard, DashboardSummary, Insight, InsightSummary, Organization, Project,
+            self, Alert, Dashboard, DashboardSummary, Insight, InsightSummary, Organization,
+            Project,
         },
     },
 };
@@ -105,6 +106,20 @@ pub async fn posthog_dashboard_read(
     let target = target(Operation::PosthogDashboardRead, connection_id);
     core.read(target, json!([project_id, dashboard_id]), |session| {
         posthog::dashboard(session, project_id, dashboard_id)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn posthog_alerts_list(
+    core: State<'_, Core>,
+    connection_id: Uuid,
+    project_id: String,
+    page: Option<u32>,
+) -> Result<ServiceData<Page<Alert>>> {
+    let target = target(Operation::PosthogAlertsList, connection_id);
+    core.read(target, json!([project_id, page]), |session| {
+        posthog::alerts(session, project_id, page)
     })
     .await
 }

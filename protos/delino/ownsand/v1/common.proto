@@ -84,6 +84,10 @@ enum SandboxEndReason {
   // The VM or its record no longer exists on the device, for example after a
   // host reboot.
   SANDBOX_END_REASON_LOST_ON_DEVICE = 7;
+  // The device could not restore the saved memory state of the paused sandbox.
+  // The sandbox did not boot cold, because its processes would be lost without
+  // notice.
+  SANDBOX_END_REASON_RESTORE_FAILED = 8;
 }
 
 // How a sandbox started.

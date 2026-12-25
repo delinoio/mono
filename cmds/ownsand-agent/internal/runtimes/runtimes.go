@@ -29,12 +29,12 @@ func New(cfg config.Config, st *store.Store, logger *slog.Logger) (vmruntime.Run
 		kernel, rootfs := linuxImage(cfg, st)
 		recoverImage(st.Path(store.ImagesDir, images.MacOSDir), ownsandv1.GuestOs_GUEST_OS_MACOS, logger)
 		return vzrt.New(vzrt.Options{Kernel: kernel, Rootfs: rootfs, MacOSImage: st.Path(store.ImagesDir, images.MacOSDir),
-			VMsDir: st.Path(store.VMsDir), Logger: logger})
+			VMsDir: st.Path(store.VMsDir), MemoryStatePause: cfg.MemoryStatePause, Logger: logger})
 	case config.RuntimeKindHyperV:
 		kernel, rootfs := linuxImage(cfg, st)
 		recoverImage(st.Path(store.ImagesDir, images.WindowsDir), ownsandv1.GuestOs_GUEST_OS_WINDOWS, logger)
 		return hcsrt.New(hcsrt.Options{Kernel: kernel, Rootfs: rootfs, WindowsImage: st.Path(store.ImagesDir, images.WindowsDir),
-			VMsDir: st.Path(store.VMsDir), Logger: logger})
+			VMsDir: st.Path(store.VMsDir), MemoryStatePause: cfg.MemoryStatePause, Logger: logger})
 	}
 	return nil, fmt.Errorf("%w: no sandbox runtime for this host; set %s", vmruntime.ErrUnsupported, config.EnvRuntime)
 }

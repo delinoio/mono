@@ -33,11 +33,12 @@ func linuxImage(cfg config.Config, st *store.Store) (kernel, rootfs string) {
 func newFirecracker(cfg config.Config, st *store.Store, logger *slog.Logger) (vmruntime.Runtime, error) {
 	kernel, rootfs := linuxImage(cfg, st)
 	return fcrt.NewRuntime(fcrt.Options{
-		Binary:  cfg.FirecrackerBinary,
-		Kernel:  kernel,
-		Rootfs:  rootfs,
-		VMsDir:  st.Path(store.VMsDir),
-		Network: netpolicy.NewManager(logger),
-		Logger:  logger,
+		Binary:           cfg.FirecrackerBinary,
+		Kernel:           kernel,
+		Rootfs:           rootfs,
+		VMsDir:           st.Path(store.VMsDir),
+		Network:          netpolicy.NewManager(logger),
+		MemoryStatePause: cfg.MemoryStatePause,
+		Logger:           logger,
 	})
 }

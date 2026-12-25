@@ -93,7 +93,8 @@ type Device struct {
 	Capabilities *ownsandv1.DeviceCapabilities
 	Limits       *ownsandv1.DeviceLimits
 	// Allocation counts CREATING, RUNNING, PAUSED and DELETING sandboxes by
-	// stored agent state, including macOS guests.
+	// stored agent state, including macOS guests. A PAUSED sandbox without a VM
+	// counts its disk and its saved memory state only.
 	Allocation *ownsandv1.DeviceAllocation
 	// UnreportedCreatingDiskGiB is the disk of CREATING sandboxes that the
 	// device has not reported yet and that PendingBaseImageCreates does not
@@ -289,15 +290,8 @@ func Evaluate(req Request, d Device, now time.Time) (Outcome, string) {
 	if alloc == nil {
 		alloc = &ownsandv1.DeviceAllocation{}
 	}
-	if allocatedVCPU(alloc)+int64(req.VCPUCount) > validate.EffectiveVCPULimit(limits) {
-		return Transient, "running sandboxes hold the vCPU capacity"
-	}
-	// The Permanent memory check above guarantees memory <= the limit, so
-	// the subtraction cannot overflow. Do not add the allocation and the
-	// request: an agent-reported allocation near MaxInt64 would wrap negative
-	// and pass the check.
-	if alloc.GetMemoryMib() > limits.GetMemoryMib()-memory {
-		return Transient, "running sandboxes hold the memory capacity"
+	if shortage := ComputeShortage(limits, alloc, req.VCPUCount, memory); shortage != "" {
+		return Transient, shortage
 	}
 	// As for memory: the Permanent disk check above guarantees request <= the
 	// limit, and adding the allocation and the request could wrap negative.
@@ -317,6 +311,24 @@ func Evaluate(req Request, d Device, now time.Time) (Outcome, string) {
 		}
 	}
 	return Eligible, ""
+}
+
+// ComputeShortage is the free capacity rule for vCPUs and memory: it returns why
+// a VM with vcpus and the effective memory memoryMiB does not fit next to the
+// allocation, or "". A create and the resume of a sandbox without a VM share it.
+func ComputeShortage(limits *ownsandv1.DeviceLimits, alloc *ownsandv1.DeviceAllocation, vcpus int32, memoryMiB int64) string {
+	// A create checks the limits of one sandbox before this rule. A resume can
+	// find limits that were lowered below the size of its sandbox.
+	if vcpus > limits.GetVcpuCount() || allocatedVCPU(alloc)+int64(vcpus) > validate.EffectiveVCPULimit(limits) {
+		return "running sandboxes hold the vCPU capacity"
+	}
+	// Do not add the allocation and the request: an allocation near MaxInt64
+	// would wrap negative and pass the check. Neither value is negative, so
+	// the subtraction cannot overflow.
+	if alloc.GetMemoryMib() > limits.GetMemoryMib()-memoryMiB {
+		return "running sandboxes hold the memory capacity"
+	}
+	return ""
 }
 
 // EffectiveMemoryMiB returns the memory that a sandbox of the requested size

@@ -73,6 +73,9 @@ type Runtime struct {
 	// statArtifact replaces os.Stat when a capture reads the sizes of its
 	// artifacts in tests. It is nil in production.
 	statArtifact func(path string) (os.FileInfo, error)
+	// stateOps replaces the native calls of the memory-state pause in tests, so
+	// they need no VM. It is nil in production.
+	stateOps *memoryStateOps
 }
 
 var _ vmruntime.Runtime = (*Runtime)(nil)
@@ -164,6 +167,17 @@ func (r *Runtime) Capabilities(ctx context.Context) vmruntime.Capabilities {
 		check(checkImage, false, "kernel or root file system is missing")
 	}
 	check(checkNetwork, true, "OUTBOUND sandboxes use the agent's userspace network stack")
+	if r.opts.MemoryStatePause {
+		problem := memoryStatePauseProblem()
+		if problem == "" && (!framework || !entitled) {
+			problem = "Virtualization.framework is not usable; see the other checks"
+		}
+		if problem == "" {
+			check(vmruntime.CheckMemoryStatePause, true, "a pause saves the VM memory to disk and stops the VM")
+		} else {
+			check(vmruntime.CheckMemoryStatePause, false, problem)
+		}
+	}
 	mac := r.macOSImage(ctx)
 	check(checkMacOSImage, mac.state == images.ProbePresent, mac.detail)
 	if framework && entitled {
@@ -205,15 +219,23 @@ type vm struct {
 	network       ownsandv1.NetworkMode
 	net           *netstack.Network
 	netConn       net.Conn
-	vcpu          int32
-	memMiB        int64
-	mu            sync.Mutex
-	paused        bool
+	// guestMAC and gatewayMAC are the link addresses of an OUTBOUND sandbox. A
+	// restore of a saved memory state sets them to the addresses that the guest
+	// knows; otherwise the first configuration chooses them.
+	guestMAC   net.HardwareAddr
+	gatewayMAC net.HardwareAddr
+	vcpu       int32
+	memMiB     int64
+	mu         sync.Mutex
+	paused     bool
 	// stateUncertain is set when a native pause or resume succeeded but the
 	// state poll did not confirm the target (vmruntime.ErrStateUncertain), so
 	// paused may not match the VM. reconcileState clears it after it reads a
 	// settled native state. It is guarded by mu.
 	stateUncertain bool
+	// savedDir is the directory of a memory state that is staged for a VM whose
+	// stop is not confirmed. It is guarded by mu.
+	savedDir string
 	// console is the bounded writer of console.log. Create opens it once, so
 	// the memory-restore attempt and the cold-boot fallback share one file and
 	// one byte counter. Delete and the failed-create cleanup close it after the
@@ -570,11 +592,12 @@ func (r *Runtime) configure(v *vm, spec vmruntime.Spec, machineID []byte) (*vz.V
 	cfg.SetSerialPortsVirtualMachineConfiguration([]*vz.VirtioConsoleDeviceSerialPortConfiguration{serial})
 
 	if spec.NetworkMode == ownsandv1.NetworkMode_NETWORK_MODE_OUTBOUND {
-		mac, err := netstack.RandomMAC()
-		if err != nil {
-			return nil, err
+		if v.guestMAC == nil {
+			if v.guestMAC, err = netstack.RandomMAC(); err != nil {
+				return nil, err
+			}
 		}
-		dev, err := r.attachNetwork(v, mac)
+		dev, err := r.attachNetwork(v, v.guestMAC)
 		if err != nil {
 			return nil, err
 		}
@@ -694,11 +717,17 @@ func (r *Runtime) closeConsole(v *vm) {
 // network device with the MAC address mac that is attached to it through a
 // datagram socket pair.
 func (r *Runtime) attachNetwork(v *vm, mac net.HardwareAddr) (*vz.VirtioNetworkDeviceConfiguration, error) {
+	if v.gatewayMAC == nil {
+		var err error
+		if v.gatewayMAC, err = netstack.RandomMAC(); err != nil {
+			return nil, err
+		}
+	}
 	vmFile, conn, err := datagramPair()
 	if err != nil {
 		return nil, err
 	}
-	stack, err := netstack.New(netstack.Options{SandboxID: v.id, Link: guestLink, GuestMAC: mac, Filter: r.filter, Logger: r.logger})
+	stack, err := netstack.New(netstack.Options{SandboxID: v.id, Link: guestLink, GuestMAC: mac, GatewayMAC: v.gatewayMAC, Filter: r.filter, Logger: r.logger})
 	if err != nil {
 		vmFile.Close()
 		conn.Close()
@@ -1329,7 +1358,8 @@ func (r *Runtime) Running(context.Context) ([]string, error) {
 	return ids, nil
 }
 
-// Close stops every VM and the filter refresh.
+// Close stops every VM and the filter refresh. The files of a sandbox with a
+// saved memory state stay for the next agent process.
 func (r *Runtime) Close() error {
 	r.stop()
 	<-r.done

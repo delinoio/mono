@@ -30,38 +30,56 @@ func (m *Manager) checkLimitsLocked(cmd *ownsandv1.CreateSandboxCommand) error {
 		currentLimits = commandLimits
 	}
 	res := cmd.GetResources()
-	if res.GetVcpuCount() > min(commandLimits.GetVcpuCount(), currentLimits.GetVcpuCount()) {
-		return cmdErr(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "sandbox vCPU count exceeds the device vCPU limit")
-	}
-	kind := m.rt.Kind()
-	remainingMemory := uint64(max(0, min(commandLimits.GetMemoryMib(), currentLimits.GetMemoryMib())))
-	var vcpu, disk int64
-	macos := 0
-	for _, a := range m.allocationsLocked() {
-		vcpu += int64(a.VCPUCount)
-		// Clamp the remaining budget to zero. Any positive request will
-		// fail the memory check once the existing VMs use the full budget.
-		remainingMemory -= min(remainingMemory, vmruntime.EffectiveMemoryMiB(kind, a.MemoryMiB))
-		disk += a.DiskGiB
-		if a.GuestOS == ownsandv1.GuestOs_GUEST_OS_MACOS {
-			macos++
-		}
-	}
-	aggregateVCPULimit := min(validate.EffectiveVCPULimit(commandLimits), validate.EffectiveVCPULimit(currentLimits))
+	usage, err := m.checkComputeLimitsLocked(commandLimits, currentLimits, res.GetVcpuCount(), res.GetMemoryMib())
 	switch {
-	case vcpu+int64(res.GetVcpuCount()) > aggregateVCPULimit:
-		return cmdErr(ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "device vCPU limit reached")
-	case vmruntime.EffectiveMemoryMiB(kind, res.GetMemoryMib()) > remainingMemory:
-		return cmdErr(ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "device memory limit reached")
-	case disk+res.GetDiskGib() > min(commandLimits.GetDiskGib(), currentLimits.GetDiskGib()):
+	case err != nil:
+		return err
+	case usage.diskGiB+res.GetDiskGib() > min(commandLimits.GetDiskGib(), currentLimits.GetDiskGib()):
 		return cmdErr(ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "device disk limit reached")
-	case cmd.GetGuestOs() == ownsandv1.GuestOs_GUEST_OS_MACOS && macos >= MaxMacOSGuests:
+	case cmd.GetGuestOs() == ownsandv1.GuestOs_GUEST_OS_MACOS && usage.macOSGuests >= MaxMacOSGuests:
 		return cmdErr(ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "two macOS guests already run")
 	}
 	if free, err := m.freeDisk(); err == nil && free < res.GetDiskGib()<<30 {
 		return cmdErr(ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "free disk of the state directory does not fit the sandbox disk")
 	}
 	return nil
+}
+
+// deviceUsage is the part of the device limits, besides vCPUs and memory, that
+// the sandboxes of the device use.
+type deviceUsage struct {
+	diskGiB     int64
+	macOSGuests int
+}
+
+// checkComputeLimitsLocked checks that a VM of the given size fits into the free
+// vCPUs and memory of the device under the stricter of both limits. A create
+// and a resume from a saved memory state share it. The caller holds m.mu.
+func (m *Manager) checkComputeLimitsLocked(commandLimits, currentLimits *ownsandv1.DeviceLimits, vcpus int32, memoryMiB int64) (deviceUsage, error) {
+	var usage deviceUsage
+	if vcpus > min(commandLimits.GetVcpuCount(), currentLimits.GetVcpuCount()) {
+		return usage, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, "sandbox vCPU count exceeds the device vCPU limit")
+	}
+	kind := m.rt.Kind()
+	remainingMemory := uint64(max(0, min(commandLimits.GetMemoryMib(), currentLimits.GetMemoryMib())))
+	var vcpu int64
+	for _, a := range m.allocationsLocked() {
+		vcpu += int64(a.VCPUCount)
+		// Clamp the remaining budget to zero. Any positive request will
+		// fail the memory check once the existing VMs use the full budget.
+		remainingMemory -= min(remainingMemory, vmruntime.EffectiveMemoryMiB(kind, a.MemoryMiB))
+		usage.diskGiB += a.DiskGiB
+		if a.GuestOS == ownsandv1.GuestOs_GUEST_OS_MACOS {
+			usage.macOSGuests++
+		}
+	}
+	switch {
+	case vcpu+int64(vcpus) > min(validate.EffectiveVCPULimit(commandLimits), validate.EffectiveVCPULimit(currentLimits)):
+		return usage, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "device vCPU limit reached")
+	case vmruntime.EffectiveMemoryMiB(kind, memoryMiB) > remainingMemory:
+		return usage, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "device memory limit reached")
+	}
+	return usage, nil
 }
 
 func validateCreate(cmd *ownsandv1.CreateSandboxCommand) error {

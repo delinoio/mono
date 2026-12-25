@@ -2,13 +2,26 @@
 
 //! The decrypted vault content and the rules that merge two copies of it.
 
-use std::{cmp::Ordering, collections::BTreeMap};
+use std::{
+    cmp::Ordering,
+    collections::{BTreeMap, BTreeSet},
+};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use crate::{connections::Server, oauth::Grant, secret::Secret, service::ServiceId};
+use crate::{
+    connections::Server,
+    oauth::Grant,
+    relay::{EventSource, RegistrationRecord, RelayAddress},
+    secret::Secret,
+    service::ServiceId,
+};
+
+/// The record with the relay setting. Every device uses the same ID, so that
+/// two devices change the same record.
+const RELAY_SETTINGS_ID: Uuid = Uuid::from_u128(0x0193_f000_0000_7000_8000_0000_0000_0001);
 
 /// Whether settings sync may copy a record to another device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -16,7 +29,7 @@ use crate::{connections::Server, oauth::Grant, secret::Secret, service::ServiceI
 pub enum RecordScope {
     Synced,
     /// The record belongs to this installation, for example a Google refresh
-    /// token, a relay device credential or a push token.
+    /// token, or the relay device credential with its push token.
     Device,
 }
 
@@ -62,6 +75,23 @@ pub enum RecordBody {
 pub enum KnownBody {
     Connection(ConnectionBody),
     Credential(CredentialBody),
+    // The larger bodies are boxed, so that a small record stays small.
+    NotificationEndpoint(Box<NotificationEndpointBody>),
+    RelaySettings(RelaySettingsBody),
+    RelayDevice(Box<RelayDeviceBody>),
+    NotificationPreferences(NotificationPreferencesBody),
+}
+
+impl KnownBody {
+    /// The connection that owns the record. A record without its connection has
+    /// no use.
+    fn owner(&self) -> Option<Uuid> {
+        match self {
+            Self::Credential(body) => Some(body.connection_id),
+            Self::NotificationEndpoint(body) => Some(body.connection_id),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,6 +115,67 @@ pub struct ConnectionBody {
 pub struct CredentialBody {
     pub connection_id: Uuid,
     pub credential: Credential,
+}
+
+/// The relay endpoint that starts the notifications of a connection. It is
+/// synced, so that every device subscribes to the same endpoint.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotificationEndpointBody {
+    pub connection_id: Uuid,
+    /// The relay that has the endpoint.
+    pub relay: RelayAddress,
+    pub endpoint_id: Uuid,
+    pub event_source: EventSource,
+    /// Part of the URL that receives the webhooks.
+    pub endpoint_secret: Secret,
+    /// Lets another device subscribe.
+    pub subscription_secret: Secret,
+    /// What the app created at the service for this endpoint. The app changes
+    /// and deletes nothing else there.
+    #[serde(default)]
+    pub registrations: Vec<RegistrationRecord>,
+    pub created_at_ms: u64,
+    /// Fields of a newer app version. An update keeps them.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// The relay that the user selected in place of the default one. All devices
+/// of the user share it, because they share the endpoints.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RelaySettingsBody {
+    pub relay: RelayAddress,
+}
+
+/// This installation at the relay. It always has the scope `device`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RelayDeviceBody {
+    pub relay: RelayAddress,
+    pub device_id: Uuid,
+    pub credential: Secret,
+    /// The last time the relay accepted the credential.
+    pub contacted_at_ms: u64,
+    /// The push token that the relay has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub push_token: Option<Secret>,
+    /// Endpoints whose events the relay sends to this device.
+    #[serde(default)]
+    pub subscriptions: BTreeSet<Uuid>,
+    /// Endpoints that the relay does not have any more.
+    #[serde(default)]
+    pub missing: BTreeSet<Uuid>,
+}
+
+/// Choices for this device only. The record always has the scope `device`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotificationPreferencesBody {
+    /// Endpoints whose notifications the user turned off on this device.
+    #[serde(default)]
+    pub muted: BTreeSet<Uuid>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -238,7 +329,7 @@ impl Contents {
         let record = self.records.get(&id)?;
         match record.known()? {
             KnownBody::Connection(body) => Some((record, body)),
-            KnownBody::Credential(_) => None,
+            _ => None,
         }
     }
 
@@ -321,23 +412,143 @@ impl Contents {
         self.put(reused.unwrap_or_else(Uuid::now_v7), scope, body, now_ms);
     }
 
-    /// Deletes a connection together with its credentials.
+    /// Deletes a connection together with the records that it owns.
     pub fn delete_connection(&mut self, connection_id: Uuid, now_ms: u64) {
-        let credentials: Vec<_> = self
-            .credentials_of(connection_id)
-            .map(|(record, _)| record.id)
+        let owned: Vec<_> = self
+            .records
+            .values()
+            .filter(|record| record.known().and_then(KnownBody::owner) == Some(connection_id))
+            .map(|record| record.id)
             .collect();
-        for id in credentials {
+        for id in owned {
             self.delete(id, now_ms);
         }
         self.delete(connection_id, now_ms);
     }
 
+    /// The notification endpoints with the IDs of their records, the latest one
+    /// first. A connection can have two when two devices created one at the
+    /// same time.
+    pub fn endpoints(&self) -> Vec<(Uuid, &NotificationEndpointBody)> {
+        let mut endpoints: Vec<_> = self
+            .records
+            .values()
+            .filter_map(|record| match record.known()? {
+                KnownBody::NotificationEndpoint(body)
+                    if self.connection(body.connection_id).is_some() =>
+                {
+                    Some((record.id, body.as_ref()))
+                }
+                _ => None,
+            })
+            .collect();
+        endpoints.reverse();
+        endpoints
+    }
+
+    /// The relay that the user selected.
+    pub fn relay_settings(&self) -> Option<&RelaySettingsBody> {
+        match self.records.get(&RELAY_SETTINGS_ID)?.known()? {
+            KnownBody::RelaySettings(body) => Some(body),
+            _ => None,
+        }
+    }
+
+    /// `None` selects the default relay again.
+    pub fn set_relay_settings(&mut self, settings: Option<RelaySettingsBody>, now_ms: u64) {
+        match settings {
+            Some(body) => self.put(
+                RELAY_SETTINGS_ID,
+                RecordScope::Synced,
+                KnownBody::RelaySettings(body),
+                now_ms,
+            ),
+            None if self.relay_settings().is_some() => self.delete(RELAY_SETTINGS_ID, now_ms),
+            None => {}
+        }
+    }
+
+    fn relay_device_record(&self) -> Option<(Uuid, &RelayDeviceBody)> {
+        self.records
+            .values()
+            .find_map(|record| match record.known()? {
+                KnownBody::RelayDevice(body) if record.scope == RecordScope::Device => {
+                    Some((record.id, body.as_ref()))
+                }
+                _ => None,
+            })
+    }
+
+    /// This installation at the relay.
+    pub fn relay_device(&self) -> Option<&RelayDeviceBody> {
+        self.relay_device_record().map(|(_, body)| body)
+    }
+
+    /// `None` forgets the installation.
+    pub fn set_relay_device(&mut self, device: Option<RelayDeviceBody>, now_ms: u64) {
+        let existing = self.relay_device_record().map(|(id, _)| id);
+        match (device, existing) {
+            (Some(body), existing) => self.put(
+                existing.unwrap_or_else(Uuid::now_v7),
+                RecordScope::Device,
+                KnownBody::RelayDevice(Box::new(body)),
+                now_ms,
+            ),
+            (None, Some(id)) => self.delete(id, now_ms),
+            (None, None) => {}
+        }
+    }
+
+    fn preferences_record(&self) -> Option<(Uuid, &NotificationPreferencesBody)> {
+        self.records
+            .values()
+            .find_map(|record| match record.known()? {
+                KnownBody::NotificationPreferences(body) if record.scope == RecordScope::Device => {
+                    Some((record.id, body))
+                }
+                _ => None,
+            })
+    }
+
+    /// Endpoints whose notifications the user turned off on this device.
+    pub fn muted(&self) -> BTreeSet<Uuid> {
+        self.preferences_record()
+            .map(|(_, body)| body.muted.clone())
+            .unwrap_or_default()
+    }
+
+    pub fn set_muted(&mut self, endpoint_id: Uuid, muted: bool, now_ms: u64) {
+        let existing = self.preferences_record();
+        let id = existing.map(|(id, _)| id);
+        let mut body = existing.map(|(_, body)| body.clone()).unwrap_or_default();
+        let before = body.muted.clone();
+        if muted {
+            body.muted.insert(endpoint_id);
+        } else {
+            body.muted.remove(&endpoint_id);
+        }
+        // Another device can delete an endpoint that this device muted.
+        let existing: BTreeSet<_> = self
+            .endpoints()
+            .iter()
+            .map(|(_, endpoint)| endpoint.endpoint_id)
+            .collect();
+        body.muted.retain(|id| existing.contains(id));
+        if body.muted != before {
+            self.put(
+                id.unwrap_or_else(Uuid::now_v7),
+                RecordScope::Device,
+                KnownBody::NotificationPreferences(body),
+                now_ms,
+            );
+        }
+    }
+
     /// Merges the records of a remote copy into this vault, one at a time.
     ///
     /// Records of a device never cross to another one, so the merge ignores
-    /// device records of the remote copy. A credential whose connection was
-    /// deleted on another device is deleted too.
+    /// device records of the remote copy. A credential or a notification
+    /// endpoint whose connection was deleted on another device is deleted too.
     #[cfg_attr(
         not(test),
         expect(dead_code, reason = "settings sync is not implemented yet")
@@ -352,21 +563,18 @@ impl Contents {
                 self.absorb(record);
             }
         }
-        self.delete_orphaned_credentials();
+        self.delete_orphans();
     }
 
     /// The tombstone keeps the later of the two update times and the device of
-    /// the credential. A deletion wins over live content with the same time, so
+    /// the orphan. A deletion wins over live content with the same time, so
     /// every device computes the same tombstone.
-    fn delete_orphaned_credentials(&mut self) {
+    fn delete_orphans(&mut self) {
         let orphans: Vec<_> = self
             .records
             .values()
             .filter_map(|record| {
-                let KnownBody::Credential(body) = record.known()? else {
-                    return None;
-                };
-                let connection = self.records.get(&body.connection_id)?;
+                let connection = self.records.get(&record.known()?.owner()?)?;
                 matches!(connection.state, RecordState::Deleted)
                     .then_some((record.id, connection.updated_at_ms))
             })
@@ -517,6 +725,68 @@ mod tests {
         assert_eq!(second.connections().count(), 1);
         assert!(second.credential(id(1)).is_none());
         assert_eq!(second.device_id, id(200));
+    }
+
+    fn endpoint(connection: u128, endpoint: u128) -> KnownBody {
+        KnownBody::NotificationEndpoint(Box::new(NotificationEndpointBody {
+            connection_id: id(connection),
+            relay: RelayAddress {
+                url: "https://relay.test/".parse().unwrap(),
+                accept_insecure_http: false,
+            },
+            endpoint_id: id(endpoint),
+            event_source: EventSource::Webhook,
+            endpoint_secret: Secret::new("endpoint-secret"),
+            subscription_secret: Secret::new("subscription-secret"),
+            registrations: Vec::new(),
+            created_at_ms: 1,
+            extra: Map::new(),
+        }))
+    }
+
+    #[test]
+    fn a_notification_endpoint_ends_with_its_connection() {
+        let mut first = Contents::new(id(100));
+        first.put(id(1), RecordScope::Synced, connection("one"), 10);
+        first.put(id(2), RecordScope::Synced, endpoint(1, 50), 10);
+        first.set_muted(id(50), true, 10);
+        let mut second = Contents::new(id(200));
+        second.merge(first.records.clone().into_values());
+        assert_eq!(second.endpoints().len(), 1);
+        assert!(second.muted().is_empty());
+
+        first.delete_connection(id(1), 20);
+        second.put(id(3), RecordScope::Synced, endpoint(1, 51), 30);
+        second.merge(first.records.clone().into_values());
+        first.merge(second.records.clone().into_values());
+
+        for contents in [first, second] {
+            assert!(contents.endpoints().is_empty());
+            let json = serde_json::to_string(&contents).unwrap();
+            assert!(!json.contains("secret"), "{json}");
+        }
+    }
+
+    #[test]
+    fn devices_share_the_relay_setting() {
+        let settings = |url: &str| RelaySettingsBody {
+            relay: RelayAddress {
+                url: url.parse().unwrap(),
+                accept_insecure_http: false,
+            },
+        };
+        let mut first = Contents::new(id(100));
+        first.set_relay_settings(Some(settings("https://one.test/")), 10);
+        let mut second = Contents::new(id(200));
+        second.set_relay_settings(Some(settings("https://two.test/")), 20);
+
+        first.merge(second.records.clone().into_values());
+        assert_eq!(first.relay_settings(), Some(&settings("https://two.test/")));
+        first.set_relay_settings(None, 30);
+        second.merge(first.records.clone().into_values());
+        assert_eq!(second.relay_settings(), None);
+        second.set_relay_settings(Some(settings("https://three.test/")), 40);
+        assert!(second.relay_settings().is_some());
     }
 
     #[test]

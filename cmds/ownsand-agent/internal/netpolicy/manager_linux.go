@@ -67,6 +67,10 @@ type Manager struct {
 	refreshGate chan struct{}
 	attached    map[string]*attachment
 	used        map[int]bool
+	// held maps a paused sandbox without a VM to its link index. The saved
+	// guest memory holds the addresses of that link, so no other sandbox may
+	// get the index before the sandbox attaches again or ends.
+	held map[string]int
 	// gateways holds the DNS exception of each tap (the key) that the
 	// ruleset renders: Attach stages it before the first policy refresh of
 	// the sandbox and removes it when the attachment fails or ends.
@@ -107,6 +111,7 @@ func NewManager(logger *slog.Logger) *Manager {
 		refreshGate:    make(chan struct{}, 1),
 		attached:       map[string]*attachment{},
 		used:           map[int]bool{},
+		held:           map[string]int{},
 		gateways:       map[string]TapGateway{},
 		interval:       RefreshInterval,
 		resolvConf:     "/etc/resolv.conf",
@@ -457,9 +462,55 @@ func (m *Manager) refreshPolicy(ctx context.Context, mode refreshMode) error {
 	return nil
 }
 
+// HoldLink reserves the link with the given index for a sandbox whose memory
+// state is saved. It succeeds when the sandbox is attached with that link or
+// holds it already, or when the link is free. The reservation survives Detach.
+// The next Attach of the sandbox uses the link, and ReleaseLink ends the
+// reservation.
+func (m *Manager) HoldLink(sandboxID string, index int) error {
+	if _, err := LinkFor(index); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if held, ok := m.held[sandboxID]; ok && held == index {
+		return nil
+	}
+	if a := m.attached[sandboxID]; m.used[index] && (a == nil || a.link.Index != index) {
+		return fmt.Errorf("netpolicy: link %d of sandbox %s is in use", index, sandboxID)
+	}
+	m.used[index] = true
+	m.held[sandboxID] = index
+	return nil
+}
+
+// ReleaseLink ends the reservation of HoldLink. The link of an attached
+// sandbox stays in use until Detach.
+func (m *Manager) ReleaseLink(sandboxID string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	index, ok := m.held[sandboxID]
+	if !ok {
+		return
+	}
+	delete(m.held, sandboxID)
+	if m.attached[sandboxID] == nil {
+		delete(m.used, index)
+	}
+}
+
+// TapMAC returns the MAC address of the tap device of a link. It is locally
+// administered and follows from the link index, so a guest whose memory state
+// was restored on the same link still knows the address of its gateway.
+func TapMAC(linkIndex int) net.HardwareAddr {
+	return net.HardwareAddr{0x02, 0x6f, 0x73, 0x67, byte(linkIndex >> 8), byte(linkIndex)}
+}
+
 // Attach creates the tap device of an OUTBOUND sandbox, applies the
 // policy and starts its DNS forwarder. Cancellation ends setup but gives
-// rollback its own time to remove any resources already created.
+// rollback its own time to remove any resources already created. A sandbox
+// that holds a link (HoldLink) gets that link, and every other sandbox gets
+// the lowest free one.
 func (m *Manager) Attach(ctx context.Context, sandboxID string) (Link, string, error) {
 	ctx, cancel := context.WithTimeout(ctx, linkSetupTimeout)
 	defer cancel()
@@ -479,11 +530,10 @@ func (m *Manager) Attach(ctx context.Context, sandboxID string) (Link, string, e
 		m.mu.Unlock()
 		return Link{}, "", err
 	}
-	idx := 0
-	for i := 1; i < 1<<14; i++ {
+	idx := m.held[sandboxID]
+	for i := 1; idx == 0 && i < 1<<14; i++ {
 		if !m.used[i] {
 			idx = i
-			break
 		}
 	}
 	if idx == 0 {
@@ -525,6 +575,7 @@ func (m *Manager) Attach(ctx context.Context, sandboxID string) (Link, string, e
 	_ = m.run(ctx, "ip", "link", "del", tap)
 	for _, args := range [][]string{
 		{"tuntap", "add", "dev", tap, "mode", "tap"},
+		{"link", "set", tap, "address", TapMAC(idx).String()},
 		{"addr", "add", fmt.Sprintf("%s/%d", link.Gateway, link.Bits), "dev", tap},
 		{"link", "set", tap, "up"},
 	} {
@@ -603,7 +654,8 @@ func (m *Manager) unstage(tap string) {
 	m.mu.Unlock()
 }
 
-// removeTap deletes a tap device and releases its link index. When the
+// removeTap deletes a tap device and releases its link index, unless the
+// sandbox holds the link for a later restore. When the
 // deletion fails and the device may still exist, the index stays reserved
 // (the agent has no retry for it; CleanupHost removes the device at the next
 // agent start) and the manager logs a warning.
@@ -619,7 +671,9 @@ func (m *Manager) removeTap(sandboxID, tap string, idx int) {
 		m.logger.Debug("tap device already absent", "sandbox_id", sandboxID, "tap", tap, "error", err)
 	}
 	m.mu.Lock()
-	delete(m.used, idx)
+	if m.held[sandboxID] != idx {
+		delete(m.used, idx)
+	}
 	m.mu.Unlock()
 }
 

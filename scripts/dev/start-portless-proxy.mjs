@@ -752,18 +752,31 @@ export async function startPortlessProxy({ signal } = {}) {
     process.env.PORTLESS_STATE_DIR || join(homedir(), ".portless");
   const requestedPort = parsePort(process.env.PORTLESS_PORT);
   // Portless 0.18.1 can report success based on the response header alone.
+  // For the default state directory the guard follows the effective mode:
+  // port 443 for HTTPS, port 80 for plain HTTP (PORTLESS_UNPRIVILEGED=1,
+  // PORTLESS_HTTPS=0 or a saved `proxy.unprivileged` marker). A proxy on
+  // port 80 that uses another state directory would otherwise be reused while
+  // app tasks register routes in this state directory.
   // Remove the state guard once the pinned CLI verifies listener ownership.
   const guardPort =
     requestedPort ??
-    (!stateOverride && defaultHttpsMode() ? DefaultProxyPort : null);
+    (!stateOverride
+      ? defaultHttpsMode(
+          // An empty marker file still counts: the pinned CLI checks only
+          // that it exists. An untrusted state directory yields no marker.
+          readTrustedState(stateDir)("proxy.unprivileged") !== null,
+        )
+        ? DefaultProxyPort
+        : DefaultHttpProxyPort
+      : null);
   // With a requested port, Portless 0.18.1 treats any listening socket on that
   // port as an existing proxy, so Turbo would start behind an unrelated
   // server. Reject a listener that does not answer as Portless before the
   // start. A custom state directory without a requested port needs the
   // discovery check in `checkCustomStateProxy` instead. Without either
-  // override, the pinned start path and the default HTTPS guard keep their
-  // behavior. Remove this probe once the pinned CLI verifies listener
-  // ownership.
+  // override, the pinned start path and the default listener guard (port 443
+  // in HTTPS mode, port 80 in plain HTTP mode) keep their behavior. Remove
+  // this probe once the pinned CLI verifies listener ownership.
   const effectivePort = requestedPort;
   if (effectivePort !== null) {
     const listener = await probeListener(effectivePort, signal);

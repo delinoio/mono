@@ -88,6 +88,9 @@ type FakeAgent struct {
 	// is before openMark.
 	openMark int
 	openSeq  uint64
+	// savesMemoryState makes the default answers behave like an agent with the
+	// memory-state pause (see EnableMemoryStatePause).
+	savesMemoryState bool
 	// noRevocationAck, when set, makes the read loop skip the revocation
 	// acknowledgement (see SetAckRevocations).
 	noRevocationAck bool
@@ -141,6 +144,16 @@ func (e *Env) NewFakeAgentT(t testing.TB, d *Device) *FakeAgent {
 		sandboxGuestOS: map[string]ownsandv1.GuestOs{},
 		changed:        make(chan struct{}),
 	}
+}
+
+// EnableMemoryStatePause makes the agent report the memory-state pause, save
+// the memory state on every pause and answer resume fences. Call it before
+// Connect.
+func (a *FakeAgent) EnableMemoryStatePause() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.savesMemoryState, a.ResumeFenceSupported, a.PauseFenceSupported = true, true, true
+	a.Capabilities.HypervisorChecks = append(a.Capabilities.HypervisorChecks, &ownsandv1.HypervisorCheck{CheckId: "memory-state-pause", Passed: true})
 }
 
 // Connect authenticates, opens the channel, sends the capability report
@@ -819,6 +832,8 @@ func (a *FakeAgent) setSandboxLocked(id string, state ownsandv1.SandboxState, re
 		Revision:     &ownsandv1.SandboxRevision{Epoch: a.Device.Epoch, Counter: a.counter},
 		IdleDeadline: timestamppb.New(time.Now().Add(time.Hour)),
 		RestorePath:  restorePath,
+
+		MemoryStateSaved: a.savesMemoryState && state == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED,
 	}
 	a.sandboxes[id] = e
 	return proto.Clone(e).(*ownsandv1.SandboxStateEntry)
@@ -904,6 +919,16 @@ func (a *FakeAgent) defaultAnswerOn(ch agentStream, cmd *ownsandv1.AgentCommand)
 	case *ownsandv1.AgentCommand_PauseSandbox:
 		e := a.keepSandbox(c.PauseSandbox.GetSandboxId(), ownsandv1.SandboxState_SANDBOX_STATE_PAUSED, 0)
 		return &ownsandv1.AgentCommandResult{Result: &ownsandv1.AgentCommandResult_Sandbox{Sandbox: &ownsandv1.SandboxCommandResult{Sandbox: e}}}
+	case *ownsandv1.AgentCommand_FenceResume:
+		a.mu.Lock()
+		answers := a.savesMemoryState
+		a.mu.Unlock()
+		if !answers {
+			break
+		}
+		return &ownsandv1.AgentCommandResult{Result: &ownsandv1.AgentCommandResult_FenceResume{FenceResume: &ownsandv1.FenceResumeResult{
+			ResumeCommandId: c.FenceResume.GetResumeCommandId(), Sandbox: a.Sandbox(c.FenceResume.GetSandboxId()),
+		}}}
 	case *ownsandv1.AgentCommand_ResumeSandbox:
 		e := a.keepSandbox(c.ResumeSandbox.GetSandboxId(), ownsandv1.SandboxState_SANDBOX_STATE_RUNNING, 0)
 		return &ownsandv1.AgentCommandResult{Result: &ownsandv1.AgentCommandResult_Sandbox{Sandbox: &ownsandv1.SandboxCommandResult{Sandbox: e}}}

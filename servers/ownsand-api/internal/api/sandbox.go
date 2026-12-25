@@ -162,9 +162,9 @@ func (s *Service) placementDevices(ctx context.Context, tx pgx.Tx, orgID string,
 		COALESCE(a.vcpu, 0), COALESCE(a.memory, 0), COALESCE(a.disk, 0), COALESCE(a.macos, 0), COALESCE(a.unreported, 0),
 		COALESCE(a.pending_ids, '{}'), COALESCE(a.pending_disks, '{}')
 		FROM devices d LEFT JOIN LATERAL (
-			SELECT sum(s.vcpu_count)::bigint AS vcpu,
+			SELECT `+allocatedVCPUSQL+` AS vcpu,
 				`+allocatedMemorySQL+` AS memory,
-				sum(s.disk_gib)::bigint AS disk,
+				`+allocatedDiskSQL+` AS disk,
 				count(*) FILTER (WHERE s.guest_os = 2)::int AS macos,
 				-- A create from a snapshot or template keeps the earlier rule: its
 				-- disk is deducted until the agent reports its first update.
@@ -1141,7 +1141,8 @@ func (s *Service) startCommandConfirmationWait() (wait commandConfirmationWait, 
 
 // pauseOrResumeSandbox pauses (pause true) or resumes an authorized sandbox
 // through its device's agent channel and waits up to the command wait for
-// the result. orgID and sandboxID must be canonical.
+// the result. orgID and sandboxID must be canonical. A resume first reserves the
+// vCPUs and memory of the sandbox; see withResumeReservation.
 func (s *Service) pauseOrResumeSandbox(ctx context.Context, orgID, sandboxID string, pause bool, hooks pauseOrResumeHooks) (*sandboxRow, error) {
 	sb, err := loadSandbox(ctx, s.DB.Pool, orgID, sandboxID, false)
 	if err != nil {
@@ -1190,6 +1191,10 @@ func (s *Service) pauseOrResumeSandbox(ctx context.Context, orgID, sandboxID str
 	enqueue := send
 	if hooks.enqueue != nil {
 		enqueue = func() error { return hooks.enqueue(cmd.CommandId, send) }
+	}
+	if !pause {
+		queue := enqueue
+		enqueue = func() error { return s.withResumeReservation(ctx, conn, orgID, sandboxID, cmd.CommandId, queue) }
 	}
 	if err := enqueue(); err != nil {
 		return nil, err

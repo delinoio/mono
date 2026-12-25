@@ -1703,6 +1703,87 @@ describe("createI18n", () => {
       await act(async () => root.unmount());
     });
 
+    describe("at the largest safe generation", () => {
+      const MAX = Number.MAX_SAFE_INTEGER;
+
+      /** Starts from the stored state, then makes the given selections. */
+      async function selectAfterStart(selections: readonly string[]) {
+        const { worker, persist } = createWorker();
+        const i18n = create(persist);
+        const initial = await i18n.loadInitialLanguage(["en"]);
+        container = document.createElement("div");
+        document.body.append(container);
+        const root = createRoot(container);
+        let api: ReturnType<typeof i18n.useI18n> | undefined;
+        function Probe() {
+          api = i18n.useI18n();
+          return null;
+        }
+        await act(async () => {
+          root.render(
+            <i18n.I18nProvider initial={initial}>
+              <Probe />
+            </i18n.I18nProvider>,
+          );
+        });
+        const startup = { ...worker };
+        for (const lang of selections) await act(() => api!.setLanguage(lang));
+        const result = { startup, worker, initial, lang: api!.lang };
+        await act(async () => root.unmount());
+        return result;
+      }
+
+      it("keeps the worker following selections after a stored record at the limit", async () => {
+        localStorage.setItem(
+          RECORD_KEY,
+          JSON.stringify({ lang: "ko", generation: MAX }),
+        );
+        const result = await selectAfterStart(["pt-BR", "ko"]);
+        expect(result.startup).toEqual({ lang: "ko", generation: MAX });
+        expect(result.worker).toEqual({ lang: "ko", generation: MAX });
+        expect(JSON.parse(localStorage.getItem(RECORD_KEY)!)).toEqual({
+          lang: "ko",
+          generation: MAX,
+        });
+      });
+
+      it("follows each selection, not only the last one", async () => {
+        localStorage.setItem(
+          RECORD_KEY,
+          JSON.stringify({ lang: "ko", generation: MAX }),
+        );
+        const result = await selectAfterStart(["pt-BR"]);
+        expect(result.worker).toEqual({ lang: "pt-BR", generation: MAX });
+        expect(result.lang).toBe("pt-BR");
+        expect(JSON.parse(localStorage.getItem(RECORD_KEY)!)).toEqual({
+          lang: "pt-BR",
+          generation: MAX,
+        });
+      });
+
+      it("keeps the worker following selections after a legacy generation at the limit", async () => {
+        localStorage.setItem("test.language", "ko");
+        localStorage.setItem("test.language.generation", String(MAX));
+        const result = await selectAfterStart(["pt-BR"]);
+        expect(result.startup).toEqual({ lang: "ko", generation: MAX });
+        expect(result.worker).toEqual({ lang: "pt-BR", generation: MAX });
+      });
+
+      it("keeps the worker following a selection after the initial catalog failed", async () => {
+        // "fr" is registered, but its catalog cannot load, so the page starts
+        // in the source language.
+        localStorage.setItem(
+          RECORD_KEY,
+          JSON.stringify({ lang: "fr", generation: MAX }),
+        );
+        const result = await selectAfterStart(["pt-BR"]);
+        expect(result.initial.lang).toBe("en");
+        expect(result.startup).toEqual({ lang: "en", generation: MAX });
+        expect(result.worker).toEqual({ lang: "pt-BR", generation: MAX });
+        expect(result.lang).toBe("pt-BR");
+      });
+    });
+
     it("pairs the language and generation of one startup read", async () => {
       // Another tab stores two selections while the catalog of the start
       // loads. The start must push one coherent pair, never the language of

@@ -1219,14 +1219,17 @@ function commitAll(cwd, message) {
   );
 }
 
-const changesetConfig = readFileSync(
-  join(root, ".changeset/config.json"),
-  "utf8",
-);
+// The repository Changesets config, with `@apps/delidev` ignored. The fixture
+// sets `ignore` itself, so these tests cover ignored packages also while the
+// repository ignores none.
+const changesetConfig = JSON.stringify({
+  ...JSON.parse(readFileSync(join(root, ".changeset/config.json"), "utf8")),
+  ignore: ["@apps/delidev"],
+});
 
-// A workspace with packages `a`, `b` and `@apps/delidev` (ignored by the
-// repository Changesets config), the repository Changesets config, a
-// pushed `main` and the repository `node_modules` for the Changesets CLI.
+// A workspace with packages `a`, `b` and `@apps/delidev`, the Changesets
+// config above, a pushed `main` and the repository `node_modules` for the
+// Changesets CLI.
 function releaseFixture(t, { sandrun = false, pages = false } = {}) {
   const dir = scratch(t);
   const remote = join(dir, "remote.git");
@@ -1643,8 +1646,7 @@ test(
   { skip },
   (t) => {
     const { remote, work } = releaseFixture(t);
-    // The repository config still ignores the app. Select it, as the change
-    // that enables its releases does.
+    // The fixture ignores the app. Select it, as the repository config does.
     writeFileSync(
       join(work, ".changeset/config.json"),
       JSON.stringify({ ...JSON.parse(changesetConfig), ignore: [] }),

@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, rs } from "@rstest/core";
 import { act, render } from "@testing-library/react";
 import { createElement } from "react";
-import { I18nProvider, useI18n } from "./i18n.ts";
+import { I18nProvider, loadInitialLanguage, useI18n } from "./i18n.ts";
 import { persistPushLanguage, readPushLanguage } from "./push-language.ts";
 
 /**
@@ -211,6 +211,44 @@ describe("push language preference", () => {
     expect(idb.data.get("language")).toBe("fr");
     expect(idb.data.get("languageGeneration")).toBe(1000);
     expect(localStorage.getItem("delino.language")).toBe("fr");
+    localStorage.clear();
+  });
+
+  it("applies an equal generation and skips an older one", async () => {
+    await persistPushLanguage("ko", Number.MAX_SAFE_INTEGER);
+    // The same generation is not older, so the later write wins.
+    await persistPushLanguage("fr", Number.MAX_SAFE_INTEGER);
+    expect(idb.data.get("language")).toBe("fr");
+    expect(idb.data.get("languageGeneration")).toBe(Number.MAX_SAFE_INTEGER);
+    await persistPushLanguage("ko", Number.MAX_SAFE_INTEGER - 1);
+    expect(idb.data.get("language")).toBe("fr");
+  });
+
+  it("keeps the worker following selections after a stored generation at the limit", async () => {
+    // A stored selection at the largest safe generation has no larger safe
+    // successor, so the next selections reuse it and the worker still follows.
+    localStorage.clear();
+    localStorage.setItem(
+      "delino.language.selection",
+      JSON.stringify({ lang: "ko", generation: Number.MAX_SAFE_INTEGER }),
+    );
+    const initial = await loadInitialLanguage(["en"]);
+    expect(initial.lang).toBe("ko");
+    expect(idb.data.get("language")).toBe("ko");
+    expect(idb.data.get("languageGeneration")).toBe(Number.MAX_SAFE_INTEGER);
+
+    let api: ReturnType<typeof useI18n> | undefined;
+    function Probe() {
+      api = useI18n();
+      return null;
+    }
+    render(createElement(I18nProvider, { initial }, createElement(Probe)));
+    await act(() => api!.setLanguage("fr"));
+    expect(idb.data.get("language")).toBe("fr");
+    await act(() => api!.setLanguage("ko"));
+    expect(idb.data.get("language")).toBe("ko");
+    expect(await readPushLanguage()).toBe("ko");
+    expect(idb.data.get("languageGeneration")).toBe(Number.MAX_SAFE_INTEGER);
     localStorage.clear();
   });
 

@@ -1070,3 +1070,30 @@ func TestNoMaxTTLNeedsAgentSupport(t *testing.T) {
 		t.Fatalf("no capability report yet: %v, want unavailable", err)
 	}
 }
+
+// TestComputeShortage checks the free capacity rule that a create shares with
+// the resume of a sandbox without a VM.
+func TestComputeShortage(t *testing.T) {
+	limits := &ownsandv1.DeviceLimits{VcpuCount: 4, MemoryMib: 4096, VcpuOvercommitPercent: 150}
+	for _, tc := range []struct {
+		name                string
+		usedVCPU, usedMemMB int64
+		vcpus               int32
+		memory              int64
+		fits                bool
+	}{
+		{"empty device", 0, 0, 4, 4096, true},
+		{"overcommitted vCPUs", 2, 0, 4, 1, true},
+		{"above the overcommit", 3, 0, 4, 1, false},
+		{"above the limit of one sandbox", 0, 0, 5, 1, false},
+		{"last memory", 0, 1024, 1, 3072, true},
+		{"above the memory", 0, 1025, 1, 3072, false},
+		{"memory above the limit", 0, 0, 1, 4097, false},
+		{"saturated allocation", 0, math.MaxInt64, 1, 1, false},
+	} {
+		alloc := &ownsandv1.DeviceAllocation{VcpuTotalCount: &tc.usedVCPU, MemoryMib: tc.usedMemMB}
+		if got := ComputeShortage(limits, alloc, tc.vcpus, tc.memory); (got == "") != tc.fits {
+			t.Errorf("%s: shortage = %q, want fits = %v", tc.name, got, tc.fits)
+		}
+	}
+}

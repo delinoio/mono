@@ -30,6 +30,7 @@ func TestEnvNamesPinTheDocumentedVariables(t *testing.T) {
 		"OWNSAND_AGENT_FIRECRACKER_BINARY",
 		"OWNSAND_AGENT_LINUX_KERNEL",
 		"OWNSAND_AGENT_LINUX_ROOTFS",
+		"OWNSAND_AGENT_MEMORY_STATE_PAUSE",
 	}
 	if !slices.Equal(EnvNames, want) {
 		t.Fatalf("EnvNames = %v, want %v", EnvNames, want)
@@ -292,5 +293,17 @@ func TestFromEnvReleasePublicKeys(t *testing.T) {
 		if got := RedactedError(err); got != want {
 			t.Errorf("separator-only %q: RedactedError = %q, want %q", value, got, want)
 		}
+	}
+}
+
+func TestFromEnvMemoryStatePause(t *testing.T) {
+	for value, want := range map[string]bool{"": false, " ": false, "false": false, "0": false, "true": true, " 1 ": true} {
+		cfg, err := FromEnv(env(map[string]string{EnvMemoryStatePause: value}))
+		if err != nil || cfg.MemoryStatePause != want {
+			t.Errorf("%q = %v, %v, want %v", value, cfg.MemoryStatePause, err, want)
+		}
+	}
+	if _, err := FromEnv(env(map[string]string{EnvMemoryStatePause: "sometimes"})); err == nil || !strings.Contains(RedactedError(err), EnvMemoryStatePause) {
+		t.Errorf("an invalid value = %v", err)
 	}
 }

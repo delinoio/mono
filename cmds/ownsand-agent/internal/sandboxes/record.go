@@ -40,6 +40,11 @@ type Record struct {
 	// while it is still in the future. It is zero in records that an older
 	// agent wrote or when the command carried no valid create time.
 	InitialIdleDeadline time.Time `json:"initial_idle_deadline,omitempty"`
+	// MemoryStateSaved marks a PAUSED sandbox whose VM is stopped and whose
+	// memory state is in Store.MemoryStateDir. MemoryStateBytes is the size of
+	// that state.
+	MemoryStateSaved bool  `json:"memory_state_saved,omitempty"`
+	MemoryStateBytes int64 `json:"memory_state_bytes,omitempty"`
 	// PausedAtEnd keeps the idle deadline suspended when retrying a lost VM end.
 	PausedAtEnd bool `json:"paused_at_end,omitempty"`
 	// DeleteMarker: a delete arrived before the create, which the agent
@@ -47,7 +52,8 @@ type Record struct {
 	DeleteMarker bool `json:"delete_marker,omitempty"`
 }
 
-// Live reports whether the sandbox has a VM or may get one.
+// Live reports whether the sandbox has a VM or may get one, also from a saved
+// memory state.
 func (r *Record) Live() bool {
 	switch r.State {
 	case ownsandv1.SandboxState_SANDBOX_STATE_CREATING,
@@ -57,6 +63,12 @@ func (r *Record) Live() bool {
 		return true
 	}
 	return false
+}
+
+// SavedPause reports whether the sandbox is paused with its memory state on
+// disk.
+func (r *Record) SavedPause() bool {
+	return r.State == ownsandv1.SandboxState_SANDBOX_STATE_PAUSED && r.MemoryStateSaved
 }
 
 // Terminal reports whether the sandbox ended.
@@ -75,6 +87,7 @@ func (r *Record) Entry(epoch string) *ownsandv1.SandboxStateEntry {
 	if r.Terminal() {
 		e.EndReason = r.EndReason
 	}
+	e.MemoryStateSaved = r.SavedPause()
 	if !r.IdleDeadline.IsZero() {
 		e.IdleDeadline = timestamppb.New(r.IdleDeadline)
 	}

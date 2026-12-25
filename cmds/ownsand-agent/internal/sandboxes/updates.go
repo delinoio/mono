@@ -69,7 +69,7 @@ var errSandboxGone = errors.New("sandboxes: sandbox is gone or no longer live")
 // errSandboxGone. A caller can use the guard to verify that the sandbox is
 // still the one in m.sandboxes, so it cannot recreate a dropped record.
 func (m *Manager) updateIf(sb *sandbox, guard func() bool, change func(*Record)) (*ownsandv1.SandboxStateEntry, error) {
-	return m.updateIfRecheck(sb, guard, nil, change)
+	return m.updateIfRecheck(sb, guard, false, nil, change)
 }
 
 // updateIfRechecked is updateIf for a change to the state of vm that must not
@@ -86,12 +86,13 @@ func (m *Manager) updateIf(sb *sandbox, guard func() bool, change func(*Record))
 // that the end that took precedence supersedes it with a newer revision.
 // Every rejection returns errSandboxGone.
 func (m *Manager) updateIfRechecked(sb *sandbox, vm vmruntime.VM, guard func() bool, change func(*Record)) (*ownsandv1.SandboxStateEntry, error) {
-	return m.updateIfRecheck(sb, guard, vm, change)
+	return m.updateIfRecheck(sb, guard, true, vm, change)
 }
 
-// updateIfRecheck applies change. A nil recheckVM skips the checks that
-// updateIfRechecked describes.
-func (m *Manager) updateIfRecheck(sb *sandbox, guard func() bool, recheckVM vmruntime.VM, change func(*Record)) (*ownsandv1.SandboxStateEntry, error) {
+// updateIfRecheck applies change. recheck selects the checks that
+// updateIfRechecked describes; a nil recheckVM then skips the exit checks, for
+// a pause that stopped the VM itself.
+func (m *Manager) updateIfRecheck(sb *sandbox, guard func() bool, recheck bool, recheckVM vmruntime.VM, change func(*Record)) (*ownsandv1.SandboxStateEntry, error) {
 	m.mu.Lock()
 	if recheckVM != nil && vmExited(recheckVM) {
 		m.logger.Error("sandbox VM exited before the state change was saved", "sandbox_id", sb.rec.SandboxID)
@@ -106,13 +107,13 @@ func (m *Manager) updateIfRecheck(sb *sandbox, guard func() bool, recheckVM vmru
 	previous, uncertain := sb.rec, sb.runtimeStateUncertain
 	published := *sb.reportedRecordLocked()
 	stage, err := m.commitRecordLocked(&sb.rec, change)
-	if recheckVM != nil {
+	if recheck {
 		if m.afterPauseResumeSave != nil {
 			m.afterPauseResumeSave()
 		}
 		// A failed save also leaves the changed record in memory, so the exit
 		// is checked whether or not the save worked.
-		if vmExited(recheckVM) {
+		if recheckVM != nil && vmExited(recheckVM) {
 			m.logger.Error("sandbox VM exited while the state change was saved", "sandbox_id", sb.rec.SandboxID)
 			if stage != recordCommitRevision {
 				m.restoreRecordLocked(sb, previous, uncertain)

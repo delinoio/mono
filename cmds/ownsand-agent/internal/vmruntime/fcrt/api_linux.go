@@ -13,6 +13,9 @@ import (
 	"time"
 )
 
+// apiRequestTimeout bounds an API request that writes no guest memory.
+const apiRequestTimeout = 60 * time.Second
+
 // apiClient calls the Firecracker API on its unix socket.
 type apiClient struct {
 	hc *http.Client
@@ -20,12 +23,20 @@ type apiClient struct {
 
 func newAPIClient(socket string) *apiClient {
 	return &apiClient{hc: &http.Client{
-		Timeout: 60 * time.Second,
+		Timeout: apiRequestTimeout,
 		Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			var d net.Dialer
 			return d.DialContext(ctx, "unix", socket)
 		}},
 	}}
+}
+
+// withTimeout returns a client on the same connections with another request
+// timeout.
+func (c *apiClient) withTimeout(d time.Duration) *apiClient {
+	hc := *c.hc
+	hc.Timeout = d
+	return &apiClient{hc: &hc}
 }
 
 type apiFault struct {

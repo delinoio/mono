@@ -71,7 +71,7 @@ pub enum ServerInput {
 
 impl ServerInput {
     /// Checks a URL from the user and removes the parts that do not matter.
-    fn validated(self) -> Result<Server, CommandError> {
+    pub fn validated(self) -> Result<Server, CommandError> {
         let (url, accept_insecure_http) = match self {
             Self::Region { region } => return Ok(Server::Region { region }),
             Self::Url {
@@ -187,6 +187,9 @@ pub struct Connection {
     /// The access that the user selected for a sign-in in the browser. The app
     /// does not know the access of a token.
     pub access: Option<Access>,
+    /// Whether a sign-in in the browser can register notifications. `null` for
+    /// a token.
+    pub notification_access: Option<bool>,
     pub created_at_ms: u64,
     pub updated_at_ms: u64,
 }
@@ -212,6 +215,10 @@ impl Connection {
             }),
             access: match credential {
                 Some(Credential::OAuth(grant)) => Some(grant.access),
+                _ => None,
+            },
+            notification_access: match credential {
+                Some(Credential::OAuth(grant)) => Some(grant.notifications),
                 _ => None,
             },
             created_at_ms: body.created_at_ms,
@@ -457,6 +464,7 @@ mod tests {
                 "credentialState": "stored",
                 "signInMethod": "token",
                 "access": null,
+                "notificationAccess": null,
                 "createdAtMs": created.created_at_ms,
                 "updatedAtMs": created.updated_at_ms,
             })

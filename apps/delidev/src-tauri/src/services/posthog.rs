@@ -103,6 +103,62 @@ pub async fn projects(
     .await
 }
 
+/// An alert on an insight.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Alert {
+    pub id: String,
+    /// The ID of an alert without a name.
+    pub name: String,
+    pub insight_name: Option<String>,
+    pub enabled: bool,
+}
+
+#[derive(Deserialize)]
+struct ApiAlert {
+    id: String,
+    name: Option<String>,
+    insight_display_name: Option<String>,
+    #[serde(default)]
+    enabled: bool,
+}
+
+impl From<ApiAlert> for Alert {
+    fn from(alert: ApiAlert) -> Self {
+        Self {
+            name: not_empty(alert.name).unwrap_or_else(|| alert.id.clone()),
+            id: alert.id,
+            insight_name: not_empty(alert.insight_display_name),
+            enabled: alert.enabled,
+        }
+    }
+}
+
+/// Needs the scope `alert:read`.
+pub async fn alerts(
+    session: Session,
+    project_id: String,
+    number: Option<u32>,
+) -> Result<Page<Alert>, CommandError> {
+    let url = session
+        .endpoint
+        .directory(&["api", "projects", &project_id, "alerts"])?;
+    page(&session, url, number, |alert: ApiAlert| Alert::from(alert)).await
+}
+
+/// Needs the scope `alert:read`.
+pub async fn alert(
+    session: &Session,
+    project_id: &str,
+    alert_id: &str,
+) -> Result<Alert, CommandError> {
+    let url = session
+        .endpoint
+        .directory(&["api", "projects", project_id, "alerts", alert_id])?;
+    let alert: ApiAlert = session.get(url).await?.json()?;
+    Ok(alert.into())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InsightSummary {
@@ -514,6 +570,26 @@ mod tests {
             "query": { "kind": "InsightVizNode", "source": { "kind": "TrendsQuery" } },
             "last_modified_at": "2026-12-01T00:00:00Z",
         })
+    }
+
+    #[test]
+    fn lists_alerts_of_a_project() {
+        let fixture = Fixture::new(vec![ok(json!({ "next": null, "results": [
+            { "id": "a1", "name": "Signups", "insight_display_name": "Funnel", "enabled": true },
+            { "id": "a2", "name": "", "insight_display_name": null },
+        ] }))]);
+
+        let page = posthog(&fixture, |session| alerts(session, "7".into(), None)).unwrap();
+
+        assert_eq!(
+            fixture.lines(),
+            ["GET /api/projects/7/alerts/?limit=50&offset=0"]
+        );
+        assert_eq!(page.items[0].insight_name.as_deref(), Some("Funnel"));
+        assert_eq!(
+            (page.items[1].name.as_str(), page.items[1].enabled),
+            ("a2", false)
+        );
     }
 
     #[test]

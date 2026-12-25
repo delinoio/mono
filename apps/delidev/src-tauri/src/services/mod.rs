@@ -9,6 +9,7 @@ pub mod firebase;
 pub mod grafana;
 pub mod issues;
 pub mod posthog;
+pub mod registration;
 pub mod search_console;
 pub mod supabase;
 

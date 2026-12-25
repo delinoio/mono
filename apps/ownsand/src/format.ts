@@ -70,6 +70,7 @@ export const labels = {
       "labels.endReason.organizationDeleted",
     [SandboxEndReason.CREATE_FAILED]: "labels.endReason.createFailed",
     [SandboxEndReason.LOST_ON_DEVICE]: "labels.endReason.lostOnDevice",
+    [SandboxEndReason.RESTORE_FAILED]: "labels.endReason.restoreFailed",
   } satisfies Record<SandboxEndReason, MessageKey>,
   deviceState: {
     [DeviceState.UNSPECIFIED]: "labels.deviceState.unspecified",

@@ -68,6 +68,8 @@ func (g *blockingGate) BeginCreate() (func(), error) {
 	return func() {}, nil
 }
 
+func (g *blockingGate) BeginStateTransfer() (func(), error) { return func() {}, nil }
+
 func (g *blockingGate) startCreate(ctx context.Context, m *Manager, cmd *ownsandv1.CreateSandboxCommand) {
 	stopped := make(chan struct{})
 	g.workers = append(g.workers, stopped)

@@ -73,6 +73,23 @@ pub enum ErrorCode {
     ResponseTooLarge,
     /// The response does not have the documented format.
     UnreadableResponse,
+    /// No connection to the relay, or the relay is stopping.
+    RelayUnreachable,
+    /// The relay has a limit that this device reached.
+    RelayLimited,
+    /// The relay rejected the request, or its answer has another format.
+    RelayFailed,
+    /// The connection already has notifications that do not fit the request.
+    NotificationsExist,
+    /// The connection has no notifications.
+    NotificationsNotFound,
+    /// The service does not offer the registration for this resource. The user
+    /// can add the endpoint URL without the app.
+    RegistrationUnavailable,
+    /// The connection has no registration with the ID.
+    RegistrationNotFound,
+    /// Something that the user made at the service uses the resource.
+    ResourceInUse,
     /// A defect in the app.
     Internal,
 }
@@ -116,6 +133,10 @@ pub enum Field {
     Record,
     Urls,
     CompletedText,
+    EventSource,
+    AlertTypes,
+    /// The translated texts of the notifications.
+    Texts,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, thiserror::Error)]

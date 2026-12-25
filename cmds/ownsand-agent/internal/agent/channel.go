@@ -515,6 +515,7 @@ func retainMacOSHardwareModels(current, last *ownsandv1.DeviceCapabilities) {
 // them.
 func (a *Agent) sampleCapabilities(ctx context.Context) (*ownsandv1.CapabilityReport, []vmruntime.DeferredBaseImage) {
 	caps := a.rt.Capabilities(ctx)
+	a.Sandboxes.SetHypervisorChecks(caps.Checks)
 	caps.MacOSHardwareModels = a.macOSHardwareModels(caps.MacOSHardwareModels)
 	setupComplete, free := a.sampleFreeDisk()
 	return &ownsandv1.CapabilityReport{

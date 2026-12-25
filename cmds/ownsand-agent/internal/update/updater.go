@@ -285,10 +285,10 @@ type Options struct {
 	Platform    string
 	Running     string
 	Installer   Installer
-	// Busy reports sandboxes in creating, running or paused state, and
-	// sandboxes in deleting state whose VM stop is not confirmed. Snapshot
-	// transfers are not part of it: they reserve the device with
-	// Updater.BeginTransfer.
+	// Busy reports sandboxes in creating or running state, paused sandboxes
+	// whose VM is in memory, and sandboxes in deleting state whose VM stop is
+	// not confirmed. Snapshot transfers, and restores and snapshots of a saved
+	// memory state, are not part of it: they reserve the device with Updater.BeginTransfer.
 	Busy func() bool
 	// Restart ends the agent process after an installation, so the service
 	// manager starts the new executable. It runs under the updater lock and
@@ -507,8 +507,8 @@ func (u *Updater) BeginCreate() (func(), error) {
 	}, nil
 }
 
-// BeginTransfer admits a snapshot export or import. Transfers and the
-// installation use the same mutex. An admitted transfer blocks installation
+// BeginTransfer admits a snapshot export or import, or the restore or snapshot of
+// a saved memory state. Transfers and the installation use the same mutex. An admitted transfer blocks installation
 // until its release function runs. Once an installation starts, BeginTransfer
 // returns ErrInstalling before the caller does any transfer I/O.
 func (u *Updater) BeginTransfer() (func(), error) {

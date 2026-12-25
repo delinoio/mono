@@ -6,6 +6,7 @@
 pub mod cloudflare;
 pub mod firebase;
 pub mod grafana;
+pub mod notifications;
 pub mod posthog;
 pub mod search_console;
 pub mod sign_in;
@@ -20,8 +21,11 @@ use crate::{
     core::{Core, ServiceData, Target},
     error::CommandError,
     operation::Operation,
+    relay::Relay,
     service::{self, ServiceInfo},
-    services::issues::{self, Issue, IssueChange, IssueEvent, IssuePage, OrganizationPage},
+    services::issues::{
+        self, Issue, IssueChange, IssueEvent, IssuePage, OrganizationPage, ProjectPage,
+    },
     vault::VaultState,
 };
 
@@ -41,9 +45,12 @@ pub async fn vault_status(core: State<'_, Core>) -> Result<VaultState> {
 }
 
 #[tauri::command]
-pub async fn vault_reset(core: State<'_, Core>) -> Result<()> {
-    core.local(Operation::VaultReset, None, None, Core::reset_vault)
-        .await
+pub async fn vault_reset(core: State<'_, Core>, relay: State<'_, Relay>) -> Result<()> {
+    let result = core
+        .local(Operation::VaultReset, None, None, Core::reset_vault)
+        .await;
+    relay.wake();
+    result
 }
 
 #[tauri::command]
@@ -79,14 +86,22 @@ pub async fn connection_update(
 }
 
 #[tauri::command]
-pub async fn connection_delete(core: State<'_, Core>, connection_id: Uuid) -> Result<Connection> {
-    core.local(
-        Operation::ConnectionDelete,
-        None,
-        Some(connection_id),
-        move |core| core.delete_connection(connection_id),
-    )
-    .await
+pub async fn connection_delete(
+    core: State<'_, Core>,
+    relay: State<'_, Relay>,
+    connection_id: Uuid,
+) -> Result<Connection> {
+    let result = core
+        .local(
+            Operation::ConnectionDelete,
+            None,
+            Some(connection_id),
+            move |core| core.delete_connection(connection_id),
+        )
+        .await;
+    // The device ends its subscription at the relay.
+    relay.wake();
+    result
 }
 
 fn issue_target(operation: Operation, connection_id: Uuid) -> Target {
@@ -106,6 +121,20 @@ pub async fn issue_organizations_list(
     let target = issue_target(Operation::IssueOrganizationsList, connection_id);
     core.read(target, json!([cursor]), |session| {
         issues::organizations(session, cursor)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn issue_projects_list(
+    core: State<'_, Core>,
+    connection_id: Uuid,
+    organization: String,
+    cursor: Option<String>,
+) -> Result<ServiceData<ProjectPage>> {
+    let target = issue_target(Operation::IssueProjectsList, connection_id);
+    core.read(target, json!([organization, cursor]), |session| {
+        issues::projects(session, organization, cursor)
     })
     .await
 }
@@ -200,31 +229,13 @@ pub async fn issue_ignore(
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        io,
-        sync::{Arc, Mutex},
-    };
-
     use super::*;
     use crate::{
         core::testing::TestCore,
         http::testing::{Fixture, respond},
+        operation::testing::capture_logs,
         service::ServiceId,
     };
-
-    #[derive(Clone, Default)]
-    struct Captured(Arc<Mutex<Vec<u8>>>);
-
-    impl io::Write for Captured {
-        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(bytes);
-            Ok(bytes.len())
-        }
-
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
 
     /// Every private value contains the word `secret`.
     #[test]
@@ -232,23 +243,10 @@ mod tests {
         let fixture = Fixture::new(vec![respond(500, &["X-Header: secret"], "secret-body")]);
         let test = TestCore::new(ServiceId::Sentry, &fixture.url);
         let id = test.connection_id;
-        let logs = Captured::default();
-        let writer = logs.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .with_max_level(tracing::Level::TRACE)
-            .with_ansi(false)
-            .with_writer(move || writer.clone())
-            .finish();
         let changes = serde_json::from_value(json!({ "displayName": "secret-name" })).unwrap();
         let missing = Uuid::now_v7();
 
-        // While only one subscriber exists, `tracing` asks the subscriber of
-        // the thread that reaches an event first and keeps the answer. That can
-        // be the thread of another test, which has none. A second one prevents
-        // it.
-        let _second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
-
-        tracing::subscriber::with_default(subscriber, || {
+        let logs = capture_logs(|| {
             tauri::async_runtime::block_on(async {
                 let core = &test.core;
                 core.local(Operation::ConnectionUpdate, None, Some(id), move |core| {
@@ -274,14 +272,6 @@ mod tests {
         });
 
         assert_eq!(fixture.received().len(), 1);
-        let logs = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
-        // The network crates log through this subscriber only because it has no
-        // filter of the app. `logging` tests that filter.
-        let logs: String = logs
-            .lines()
-            .filter(|line| line.contains("delidev_lib"))
-            .collect::<Vec<_>>()
-            .join("\n");
         assert!(logs.contains("operation=ConnectionUpdate"), "{logs}");
         assert!(logs.contains("operation=IssuesList"), "{logs}");
         assert!(logs.contains("service_id=\"sentry\""), "{logs}");

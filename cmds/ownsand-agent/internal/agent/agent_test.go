@@ -901,6 +901,8 @@ func (g createAdmissionGate) BeginCreate() (func(), error) {
 	return func() { close(g.finished) }, nil
 }
 
+func (g createAdmissionGate) BeginStateTransfer() (func(), error) { return func() {}, nil }
+
 // confirmRemovalGate holds the removal RPC before the control plane accepts it.
 type confirmRemovalGate struct {
 	ownsandv1connect.AgentServiceClient

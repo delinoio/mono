@@ -37,6 +37,13 @@ type virtualMachineDoc struct {
 	Chipset         chipsetDoc
 	ComputeTopology topologyDoc
 	Devices         devicesDoc
+	// RestoreState makes the start restore a saved state instead of booting.
+	RestoreState *restoreStateDoc `json:",omitempty"`
+}
+
+// restoreStateDoc is RestoreState of the HCS schema.
+type restoreStateDoc struct {
+	SaveStateFilePath string
 }
 
 type chipsetDoc struct {
@@ -131,6 +138,8 @@ type vmSpec struct {
 	MemoryMiB   int64
 	// Tunnel is set for OUTBOUND sandboxes.
 	Tunnel *netpolicy.Link
+	// SavedState is the runtime state file to restore. Empty boots the disk.
+	SavedState string
 }
 
 // kernelCmdLine returns the guest kernel command line.
@@ -184,6 +193,9 @@ func newComputeSystemDoc(s vmSpec) computeSystemDoc {
 				}},
 			},
 		},
+	}
+	if s.SavedState != "" {
+		doc.VirtualMachine.RestoreState = &restoreStateDoc{SaveStateFilePath: s.SavedState}
 	}
 	if s.ConsolePipe != "" {
 		// "0" is COM1 (ttyS0).
