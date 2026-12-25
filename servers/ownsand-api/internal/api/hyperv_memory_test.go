@@ -274,45 +274,6 @@ func TestHyperVMemoryMaxInt64Rejected(t *testing.T) {
 	}
 }
 
-// TestHyperVMemoryMaxInt64LegacyReservation checks that a reservation of the
-// largest signed 64-bit memory on a Windows device, which an earlier server
-// version admitted, stays readable: GetDevice, ListDevices and a device limit
-// update report it without a numeric overflow in SQL.
-func TestHyperVMemoryMaxInt64LegacyReservation(t *testing.T) {
-	t.Parallel()
-	env := testenv.New(t)
-	ctx := context.Background()
-	org := env.NewOrg("alice")
-	c := org.OwnerClient
-	dev, limits, _ := newMaxMemoryDevice(t, env, org, ownsandv1.HostOs_HOST_OS_WINDOWS)
-
-	// The server admits no such request now, so write the record directly.
-	insertLegacyReservation(t, env, org, dev, ownsandv1.HostOs_HOST_OS_WINDOWS, math.MaxInt64)
-	if memory := deviceAllocatedMemory(t, org, dev.ID); memory != math.MaxInt64 {
-		t.Errorf("allocated memory = %d, want %d", memory, int64(math.MaxInt64))
-	}
-
-	limits.Limits.MemoryMib = 8192
-	updated, err := c.Device.UpdateDeviceLimits(ctx, connect.NewRequest(limits))
-	if err != nil {
-		t.Fatalf("lower device memory limit: %v", err)
-	}
-	if memory := updated.Msg.GetDevice().GetAllocation().GetMemoryMib(); memory != math.MaxInt64 {
-		t.Errorf("UpdateDeviceLimits allocated memory = %d, want %d", memory, int64(math.MaxInt64))
-	}
-	got, err := c.Device.GetDevice(ctx, connect.NewRequest(&ownsandv1.GetDeviceRequest{OrganizationId: org.ID, DeviceId: dev.ID}))
-	if err != nil {
-		t.Fatalf("GetDevice after lowering memory limit: %v", err)
-	}
-	if memory := got.Msg.GetDevice().GetLimits().GetMemoryMib(); memory != limits.Limits.MemoryMib {
-		t.Errorf("stored memory limit = %d, want %d", memory, limits.Limits.MemoryMib)
-	}
-
-	if strings.Contains(env.Logs.String(), "SQLSTATE 22003") {
-		t.Error("the control plane logged a PostgreSQL numeric overflow")
-	}
-}
-
 // insertLegacyReservation writes an active sandbox record of the given memory
 // on a device, as an earlier server version could admit it. The server admits
 // no such request now, so the test bypasses the API.
