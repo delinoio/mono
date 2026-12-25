@@ -126,7 +126,7 @@ describe("search keyboard", () => {
 
       for (const populated of [false, true]) {
         if (populated) {
-          await textbox.fill("placeholder");
+          await textbox.fill("hardware");
           await expect(
             browser.locator(".rp-suggest-item--current a"),
           ).toBeVisible();
@@ -186,7 +186,7 @@ describe("search keyboard", () => {
     const trigger = browser.locator("button.rp-search-button");
     await trigger.click();
     await expect(dialog).toBeVisible();
-    await textbox.fill("placeholder");
+    await textbox.fill("hardware");
     await expect(browser.locator(".rp-suggest-item--current a")).toBeVisible();
 
     // Dispatch each composing Escape on the input, then a native dialog
@@ -223,7 +223,7 @@ describe("search keyboard", () => {
       keydownPrevented: false,
       cancelPrevented: true,
       open: true,
-      value: "placeholder",
+      value: "hardware",
       focusInInput: true,
     });
     expect(outcome).toEqual({ isComposing: expected, keyCode229: expected });
@@ -252,7 +252,7 @@ describe("search keyboard", () => {
     await trigger.click();
     await expect(dialog).toBeVisible();
     for (const key of ["Enter", "Space"]) {
-      await textbox.fill("임시");
+      await textbox.fill("하드웨어");
       await expect(
         browser.locator(".rp-suggest-item--current a"),
       ).toBeVisible();
@@ -270,7 +270,7 @@ describe("search keyboard", () => {
       await expect(dialog).toBeVisible();
     }
 
-    await textbox.fill("임시");
+    await textbox.fill("하드웨어");
     await expect(browser.locator(".rp-suggest-item--current a")).toBeVisible();
     await browser.keyboard.press("Tab");
     await browser.keyboard.press("Tab");
@@ -360,7 +360,7 @@ describe("search keyboard", () => {
       await app.open("/");
       await browser.locator("button.rp-search-button").click();
       const textbox = screen.getByRole("combobox", "Search", { exact: true });
-      await textbox.fill("placeholder");
+      await textbox.fill("hardware");
       const result = browser.locator(".rp-suggest-item--current a");
       await expect(result).toBeVisible();
       const href = await browser.evaluate(
@@ -392,7 +392,7 @@ describe("search keyboard", () => {
     const result = browser.locator(".rp-suggest-item--current a");
     await expect(textbox).toBeFocused();
 
-    await textbox.fill("placeholder");
+    await textbox.fill("hardware");
     await expect(result).toBeVisible();
     await textbox.fill("");
     await browser.keyboard.press("Enter");
@@ -402,7 +402,7 @@ describe("search keyboard", () => {
     // Establish the previous selection, then hold the replacement search so
     // that Enter arrives while it is pending and the previous suggestions
     // are still in the panel state.
-    await textbox.fill("placeholder");
+    await textbox.fill("hardware");
     await expect(result).toBeVisible();
     await holdSearchStart(browser);
     try {
@@ -425,7 +425,7 @@ describe("search keyboard", () => {
     await expect(textbox).toBeFocused();
     await expect(browser).toHaveURL("/");
 
-    await textbox.fill("placeholder");
+    await textbox.fill("hardware");
     await expect(result).toBeVisible();
     await browser.keyboard.press("ArrowDown");
     const href = await browser.evaluate(
@@ -539,7 +539,7 @@ describe("search keyboard", () => {
       expect((await readActive()).id).toBeNull();
     };
 
-    await textbox.fill("placeholder");
+    await textbox.fill("hardware");
     await expect(browser.locator(".rp-suggest-item--current a")).toBeVisible();
     await expect(textbox).toHaveAttribute("aria-expanded", "true");
     await expect(listbox).toBeVisible();
@@ -570,13 +570,13 @@ describe("search keyboard", () => {
     await expect(browser.locator(".rp-no-search-result")).toBeVisible();
     await expectNoPopup();
 
-    await textbox.fill("placeholder");
+    await textbox.fill("hardware");
     await expect(browser.locator(".rp-suggest-item--current a")).toBeVisible();
     await browser.keyboard.press("ArrowDown");
     await textbox.fill("");
     await expectNoPopup();
 
-    await textbox.fill("placeholder");
+    await textbox.fill("hardware");
     await expect(listbox).toBeVisible();
     await browser.keyboard.press("Escape");
     await expect(textbox).not.toBeVisible();
@@ -585,7 +585,7 @@ describe("search keyboard", () => {
     await expect(textbox).toBeFocused();
     await expectNoPopup();
 
-    await textbox.fill("placeholder");
+    await textbox.fill("hardware");
     await expect(browser.locator(".rp-suggest-item--current a")).toBeVisible();
     await browser.keyboard.press("ArrowDown");
     const enterTarget = await readActive();

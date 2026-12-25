@@ -208,6 +208,15 @@ export default defineConfig({
               text: messages["sidebar.gettingStarted"],
               link: `${prefix}/guide/getting-started`,
             },
+            // Product names are not catalog entries: they stay unchanged in
+            // every language.
+            { text: "Delino Gateway", link: `${prefix}/guide/gateway` },
+            { text: "OwnSand", link: `${prefix}/guide/ownsand` },
+            { text: "SandRun", link: `${prefix}/guide/sandrun` },
+            {
+              text: messages["sidebar.accountsBilling"],
+              link: `${prefix}/guide/accounts-billing`,
+            },
           ],
         },
       };
