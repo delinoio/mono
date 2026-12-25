@@ -49,8 +49,10 @@ func operationTestDB(t *testing.T) (*gateway, identity.Session, string) {
 			return
 		}
 		defer conn.Close(ctx)
-		if _, err := conn.Exec(ctx, "DELETE FROM delino_gateway_state WHERE installation=$1", name); err != nil {
-			t.Error(err)
+		for _, table := range []string{"delino_gateway_state", "delino_gateway_documents"} {
+			if _, err := conn.Exec(ctx, "DELETE FROM "+table+" WHERE installation=$1", name); err != nil {
+				t.Error(err)
+			}
 		}
 	})
 	var person identity.Session

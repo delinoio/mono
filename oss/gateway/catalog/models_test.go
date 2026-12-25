@@ -147,7 +147,7 @@ func TestFetch(t *testing.T) {
 			t.Fatal(page, err)
 		}
 		m := page[0]
-		if m.ID != "m" || m.InputUSD != "" || m.OutputUSD != "0" || m.Context != 4096 || !slices.Equal(m.Features, []string{"tools", "images"}) || m.RetiresAt == nil {
+		if m.ID != "m" || m.InputUSD != "" || m.OutputUSD != "0" || m.Context != 4096 || !slices.Equal(m.Features, []string{"streaming", "tools", "images"}) || m.RetiresAt == nil {
 			t.Fatalf("invalid page: %+v", m)
 		}
 	}

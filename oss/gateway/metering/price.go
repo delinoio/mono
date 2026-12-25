@@ -106,7 +106,7 @@ func Cost(u Usage, p Price) (int64, bool) {
 	}
 	// Batch totals of independent inputs also select the tier here. That can
 	// only raise the recorded cost for the ascending tiers that providers use.
-	p = p.at(u.Input)
+	p = p.At(u.Input)
 	total := new(big.Rat)
 	for _, unit := range []struct {
 		rate         string
