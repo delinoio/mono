@@ -13,6 +13,7 @@ import (
 	"github.com/delinoio/mono/oss/gateway/config"
 	"github.com/delinoio/mono/oss/gateway/identity"
 	v1 "github.com/delinoio/mono/oss/gateway/proto/v1"
+	"github.com/delinoio/mono/oss/gateway/schema"
 )
 
 func TestManagedBoundary(t *testing.T) {
@@ -83,17 +84,21 @@ func TestManagedConfiguration(t *testing.T) {
 		return g.configure(s, "actor", "ws", action, raw, time.Unix(1000, 0))
 	}
 	type document struct{ YAML, Confirmation string }
-	for _, doc := range []string{
-		"Providers: {p: {Name: p, BaseURL: 'https://example.org', RequiresKey: true}}",
-		"Providers: {p: {Name: p, BaseURL: 'https://api.openai.com/v1', RequiresKey: true}}",
-		"Providers: {p: {Name: p, BaseURL: 'https://api.openai.com'}}",
-		"Providers: {p: {Name: p, BaseURL: 'https://api.openai.com', RequiresKey: true, Local: true}}",
-		"Providers: {p: {Name: p, BaseURL: 'http://127.0.0.1:11434', RequiresKey: true}}",
-		"Providers: {a: {Name: a, Mock: true}, p: {Name: p, BaseURL: 'https://example.org', RequiresKey: true}}",
-		"Health: {ProbeInterval: 1}",
+	denied := func(err error, field string) bool {
+		var e *schema.Error
+		return errors.Is(err, errDenied) && errors.As(err, &e) && e.Field == field && e.Message != ""
+	}
+	for doc, field := range map[string]string{
+		"Providers: {p: {Name: p, BaseURL: 'https://example.org', RequiresKey: true}}":                           "/YAML/Providers/p/BaseURL",
+		"Providers: {p: {Name: p, BaseURL: 'https://api.openai.com/v1', RequiresKey: true}}":                     "/YAML/Providers/p/BaseURL",
+		"Providers: {p: {Name: p, BaseURL: 'https://api.openai.com'}}":                                           "/YAML/Providers/p/BaseURL",
+		"Providers: {p: {Name: p, BaseURL: 'https://api.openai.com', RequiresKey: true, Local: true}}":           "/YAML/Providers/p/BaseURL",
+		"Providers: {p: {Name: p, BaseURL: 'http://127.0.0.1:11434', RequiresKey: true}}":                        "/YAML/Providers/p/BaseURL",
+		"Providers: {a: {Name: a, Mock: true}, p: {Name: p, BaseURL: 'https://example.org', RequiresKey: true}}": "/YAML/Providers/p/BaseURL",
+		"Health: {ProbeInterval: 1}": "/YAML/Health/ProbeInterval",
 	} {
 		for _, action := range []string{"config.preview", "config.apply"} {
-			if _, err := call(action, document{YAML: doc}); !errors.Is(err, errDenied) {
+			if _, err := call(action, document{YAML: doc}); !denied(err, field) {
 				t.Errorf("%s of %s returned %v", action, doc, err)
 			}
 		}
@@ -116,7 +121,7 @@ func TestManagedConfiguration(t *testing.T) {
 	// Version 1 is the empty baseline. The operator can remove an origin after
 	// a revision used it.
 	g.approved = func(string) bool { return false }
-	if _, err := call("config.rollback", map[string]any{"Version": 2}); !errors.Is(err, errDenied) {
+	if _, err := call("config.rollback", map[string]any{"Version": 2}); !denied(err, "/Version") {
 		t.Fatalf("rollback to an unapproved provider returned %v", err)
 	}
 	if _, err := call("config.rollback", map[string]any{"Version": 3}); err != nil {

@@ -215,6 +215,57 @@ test("denials preserve correlation and never echo diagnostic payloads", async (t
   });
 });
 
+test("located problems name the field without the untyped message", async (t) => {
+  let code, debug;
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json(
+      {
+        code,
+        message: "private content",
+        details: [{ type: "delino.gateway.v1.Failure", value: "", debug }],
+      },
+      { status: 400, headers: { "X-Request-ID": "r-2" } },
+    ),
+  );
+  for (const [failure, detail, expected] of [
+    [
+      "invalid_argument",
+      { message: "This field is unknown.", field: "/Routes/0/Modle" },
+      /^This field is unknown\. \(\/Routes\/0\/Modle\).*r-2/,
+    ],
+    [
+      "invalid_argument",
+      { message: "The input must be one JSON object." },
+      /^The input must be one JSON object\..*r-2/,
+    ],
+    ["invalid_argument", undefined, /^Check your input and try again\..*r-2/],
+    [
+      "permission_denied",
+      {
+        message: "Gateway Cloud manages this setting for the installation.",
+      },
+      /^Gateway Cloud manages this setting for the installation\..*r-2/,
+    ],
+    [
+      "permission_denied",
+      {
+        message: "This deployment does not support webhooks.",
+        field: "/Rules/0/Destination",
+      },
+      /^This deployment does not support webhooks\. \(\/Rules\/0\/Destination\).*r-2/,
+    ],
+    ["permission_denied", { field: "/Name" }, /^Access denied\. Ask .*r-2/],
+  ]) {
+    code = failure;
+    debug = detail;
+    await assert.rejects(execute({}, "alias.set"), (err) => {
+      assert.match(err.message, expected);
+      assert.doesNotMatch(err.message, /private content/);
+      return true;
+    });
+  }
+});
+
 test("personal and scope actions are independent of workspace selection", () => {
   const directory = {
     Actor: "a",
@@ -260,12 +311,14 @@ test("the console reaches every v1 action with its required grant", () => {
       ([, action, grant]) => [action, grant.toLowerCase()],
     ),
   );
-  assert.ok(grants.size >= 79);
+  assert.ok(grants.size >= 80);
   const covered = new Set([
     "login",
     "oidc.login",
     "accept",
     "reset",
+    // Agents and the CLI use it. The console has its own form definitions.
+    "action.describe",
     confirmationAction("config.preview", {}),
   ]);
   for (const [page, [method, , , buttons = []]] of Object.entries(pages)) {

@@ -2,6 +2,8 @@
 
 package metering
 
+import "github.com/delinoio/mono/oss/gateway/schema"
+
 // PriceTier replaces the ordinary rates for a request whose total input exceeds
 // AboveInput. Cache reads and writes count toward that total. Providers charge
 // every token of such a request at the tier rates, not only the tokens above
@@ -18,25 +20,32 @@ type PriceTier struct {
 // Bound the stored size of a price. Providers document one or two tiers.
 const maxTiers = 16
 
-// ValidTiers requires ascending, unique and positive thresholds and at least
-// one rate in each tier. The caller checks the syntax of each rate.
-func ValidTiers(tiers []PriceTier, rate func(string) bool) bool {
+// CheckTiers requires ascending, unique and positive thresholds and at least
+// one rate in each tier. rate checks the syntax of one rate at its path. The
+// error locates the first problem below /Tiers and wraps cause.
+func CheckTiers(cause error, tiers []PriceTier, rate func(path, value string) error) error {
 	if len(tiers) > maxTiers {
-		return false
+		return schema.New(cause, "/Tiers", "A price can have at most 16 tiers.", "")
 	}
 	var last int64
-	for _, t := range tiers {
-		if t.AboveInput <= last || t.InputUSD+t.OutputUSD+t.CachedUSD+t.CacheWriteUSD == "" {
-			return false
+	for i, t := range tiers {
+		if t.AboveInput <= last {
+			return schema.New(cause, schema.Path("Tiers", i, "AboveInput"), "Each threshold must be positive and higher than the threshold of the previous tier.", "Order the tiers by AboveInput.")
+		}
+		if t.InputUSD+t.OutputUSD+t.CachedUSD+t.CacheWriteUSD == "" {
+			return schema.New(cause, schema.Path("Tiers", i), "A tier needs at least one rate.", "Set InputUSD, OutputUSD, CachedUSD or CacheWriteUSD.")
 		}
 		last = t.AboveInput
-		for _, v := range []string{t.InputUSD, t.OutputUSD, t.CachedUSD, t.CacheWriteUSD} {
-			if v != "" && !rate(v) {
-				return false
+		for _, r := range []struct{ name, value string }{{"InputUSD", t.InputUSD}, {"OutputUSD", t.OutputUSD}, {"CachedUSD", t.CachedUSD}, {"CacheWriteUSD", t.CacheWriteUSD}} {
+			if r.value == "" {
+				continue
+			}
+			if err := rate(schema.Path("Tiers", i, r.name), r.value); err != nil {
+				return err
 			}
 		}
 	}
-	return true
+	return nil
 }
 
 // At returns the rates of a request with the given total input tokens.

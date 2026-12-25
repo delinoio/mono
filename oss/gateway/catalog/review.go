@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/oss/gateway/metering"
+	"github.com/delinoio/mono/oss/gateway/schema"
 )
 
 // PriceReviewFactor is the largest change of a rate, up or down, that a sync
@@ -41,6 +42,8 @@ const (
 	Accept Decision = "accept"
 	Keep   Decision = "keep"
 )
+
+func (Decision) EnumValues() []string { return schema.Names(Accept, Keep) }
 
 // PriceReview is one row of model.review.
 type PriceReview struct {
@@ -210,19 +213,27 @@ func (s *State) reviews(workspace, provider string, all bool) []PriceReview {
 }
 
 func (s *State) decide(workspace, provider, id, answered string, decision Decision, now time.Time) (Model, error) {
-	if !validID(provider) || !validID(id) || answered == "" || decision != Accept && decision != Keep {
-		return Model{}, ErrInvalid
+	switch {
+	case !validID(provider):
+		return Model{}, schema.New(ErrInvalid, "/Provider", invalidID, "")
+	case !validID(id):
+		return Model{}, schema.New(ErrInvalid, "/ID", invalidID, "Use the Model value from model.review.")
+	case answered == "":
+		return Model{}, schema.New(ErrInvalid, "/Proposal", "A decision needs the proposal that it answers.", "Use the Proposal value from model.review.")
+	case decision != Accept && decision != Keep:
+		return Model{}, schema.OneOf(ErrInvalid, "/Decision", decision)
 	}
+	noReview := schema.New(ErrInvalid, "/ID", "This model has no price change to decide.", "Call model.review to list the price changes.")
 	inv := s.Workspaces[workspace][provider]
 	if inv == nil || inv.Models[id].ID == "" {
-		return Model{}, ErrInvalid
+		return Model{}, noReview
 	}
 	m := s.current(workspace, provider, id)
 	if m.Review == nil {
-		return Model{}, ErrInvalid
+		return Model{}, noReview
 	}
 	if m.Review.Proposal != answered {
-		return Model{}, ErrReviewChanged
+		return Model{}, schema.New(ErrReviewChanged, "/Proposal", "The proposed price is not the one that this decision names.", "Call model.review and decide about the current proposal.")
 	}
 	if decision == Keep {
 		review := *m.Review

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"github.com/delinoio/mono/oss/gateway/identity"
 	"github.com/delinoio/mono/oss/gateway/monitor"
 	v1 "github.com/delinoio/mono/oss/gateway/proto/v1"
+	"github.com/delinoio/mono/oss/gateway/schema"
 )
 
 // Managed exposes inference and externally authenticated management without
@@ -82,23 +84,30 @@ type externalCaller struct {
 }
 
 // actor resolves the caller inside the management transaction.
-func (c externalCaller) actor(s *state, action string, raw json.RawMessage, now time.Time) (string, error) {
+func (c externalCaller) actor(s *state, action string, now time.Time) (string, error) {
 	if c.token != "" {
 		return s.Identity.AuthenticateService(c.token, now)
-	}
-	if action == "service.create" {
-		// Keep hosted tokens narrower than the whole organization, which also
-		// covers teams that do not exist yet.
-		var in struct{ Scope string }
-		if json.Unmarshal(raw, &in) != nil || s.Identity.Teams[in.Scope].ID == "" && s.Identity.Workspaces[in.Scope].ID == "" {
-			return "", identity.ErrDenied
-		}
 	}
 	return s.Identity.ExternalActor(c.subject, action == "identity.list", now)
 }
 
+// managedService keeps hosted service tokens narrower than the whole
+// organization, which also covers teams that do not exist yet. Call it only
+// after the caller was allowed to create the service, because the reason
+// confirms that the scope exists. The transaction then discards the service.
+func managedService(s *state, issued identity.IssuedService) error {
+	if s.Identity.Teams[issued.Scope].ID == "" {
+		return schema.New(errDenied, "/Scope", "This deployment accepts only a team or a workspace as the scope of a service account.", "Call identity.list to find the ID of a team or a workspace.")
+	}
+	return nil
+}
+
 func approvedProvider(p provider, approved func(string) bool) bool {
 	return p.Mock || (!p.Local && p.RequiresKey && strings.HasPrefix(p.BaseURL, "https://") && approved(p.BaseURL))
+}
+
+func unapprovedProvider(path string) error {
+	return schema.New(errDenied, path+"/BaseURL", "This deployment accepts a Mock provider, or a provider with RequiresKey set to true and an approved HTTPS base URL.", "")
 }
 
 // minManagedProbe keeps one workspace from filling the serial probe worker
@@ -106,25 +115,49 @@ func approvedProvider(p provider, approved func(string) bool) bool {
 const minManagedProbe = time.Minute
 
 // approvedSettings applies the provider.set approval to a complete document.
-// A standalone installation has no approval policy.
-func (g *gateway) approvedSettings(cfg settings) bool {
+// The error locates the first problem in the document. A standalone
+// installation has no approval policy.
+func (g *gateway) approvedSettings(cfg settings) error {
 	if g.approved == nil {
-		return true
+		return nil
 	}
-	for _, p := range cfg.Providers {
-		if !approvedProvider(p, g.approved) {
-			return false
+	for _, name := range slices.Sorted(maps.Keys(cfg.Providers)) {
+		if !approvedProvider(cfg.Providers[name], g.approved) {
+			return unapprovedProvider(schema.Path("Providers", name))
 		}
 	}
-	return cfg.Health.ProbeInterval <= 0 || cfg.Health.ProbeInterval >= minManagedProbe
+	if cfg.Health.ProbeInterval > 0 && cfg.Health.ProbeInterval < minManagedProbe {
+		return schema.New(errDenied, "/Health/ProbeInterval", "This deployment accepts zero or at least 60000000000 nanoseconds (1 minute).", "")
+	}
+	return nil
+}
+
+// managedAction lists the actions that a managed installation supports for a
+// signed-in person. permits also refuses some of them to a service account.
+func managedAction(action string) bool {
+	switch action {
+	case "action.describe", "identity.list", "team.create", "workspace.create", "service.create", "service.revoke",
+		"provider.set", "provider.list", "provider.delete", "credential.set", "credential.list", "credential.revoke",
+		"alias.set", "alias.list", "alias.delete", "policy.set", "policy.get", "config.get", "cache.invalidate",
+		// These replace or propose a whole document. The transaction checks every
+		// provider in it, including the document that a rollback restores.
+		"config.preview", "config.apply", "config.history", "config.rollback", "config.import",
+		"key.issue", "key.list", "key.rotate", "key.revoke", "key.derive", "key.update",
+		"catalog.search", "model.list", "model.status", "model.set", "model.sync", "model.compare", "model.retirements", "model.review", "model.resolve",
+		"usage.get", "usage.list", "usage.reconcile", "request.list", "request.get", "audit.list", "budget.alerts",
+		"monitor.get", "monitor.configure", "status.get",
+		"estimate", "simulate", "playground", "shadow.compare":
+		return true
+	}
+	return false
 }
 
 func (c externalCaller) permits(action, ws string, raw json.RawMessage) bool {
-	if (c.subject == "") == (c.token == "") {
+	if (c.subject == "") == (c.token == "") || !managedAction(action) {
 		return false
 	}
 	switch action {
-	case "identity.list":
+	case "action.describe", "identity.list":
 		return true
 	case "team.create", "workspace.create", "service.create", "service.revoke":
 		return c.token == ""
@@ -143,19 +176,48 @@ func (c externalCaller) permits(action, ws string, raw json.RawMessage) bool {
 	case "monitor.configure":
 		// The hosted service has no webhook registry and no public status page.
 		var cfg monitor.Config
-		return json.Unmarshal(raw, &cfg) == nil && len(cfg.Publish) == 0 &&
-			!slices.ContainsFunc(cfg.Rules, func(r monitor.Rule) bool { return r.Destination != "" })
-	case "provider.list", "provider.delete", "credential.list", "credential.revoke",
-		"alias.set", "alias.list", "alias.delete", "policy.set", "policy.get", "config.get", "cache.invalidate",
-		// These replace or propose a whole document. The transaction checks every
-		// provider in it, including the document that a rollback restores.
-		"config.preview", "config.apply", "config.history", "config.rollback", "config.import",
-		"key.issue", "key.list", "key.rotate", "key.revoke", "key.derive", "key.update",
-		"catalog.search", "model.list", "model.status", "model.set", "model.sync", "model.compare", "model.retirements", "model.review", "model.resolve",
-		"usage.get", "usage.list", "usage.reconcile", "request.list", "request.get", "audit.list", "budget.alerts",
-		"monitor.get", "status.get",
-		"estimate", "simulate", "playground", "shadow.compare":
-		return true
+		return json.Unmarshal(raw, &cfg) == nil && len(cfg.Publish) == 0 && !slices.ContainsFunc(cfg.Rules, delivers)
 	}
-	return false
+	return true
+}
+
+func delivers(r monitor.Rule) bool { return r.Destination != "" }
+
+// denial explains a refusal of permits. It describes the deployment, the kind
+// of the caller and the input, and never the state of the installation.
+func (c externalCaller) denial(action, ws string, raw json.RawMessage) error {
+	const describe = "Call action.describe and use an action with Available set to true."
+	scope, _ := managementGrant(action)
+	switch {
+	case (c.subject == "") == (c.token == ""):
+		return errDenied
+	case commands[action] == 0:
+		return unknownActionError(errDenied, action)
+	case !managedAction(action):
+		return schema.New(errDenied, "", "This action is not available on this deployment.", describe)
+	case scope == personalAction:
+		return identity.ErrPersonRequired
+	case ws == "":
+		return errNoWorkspace
+	}
+	if action == "monitor.configure" {
+		// Do not ask for a correction of an entry that this deployment refuses.
+		var cfg monitor.Config
+		if json.Unmarshal(raw, &cfg) == nil {
+			if i := slices.IndexFunc(cfg.Rules, delivers); i >= 0 {
+				return schema.New(errDenied, schema.Path("Rules", i, "Destination"), "This deployment does not support webhooks.", "Omit Destination and MaxAttempts. Then monitor.get returns the alerts of the rule in Alerts.")
+			}
+			return schema.New(errDenied, "/Publish", "This deployment has no public status page.", "Omit Publish. Call status.get to see the status of the workspace.")
+		}
+	}
+	if err := inputNotes.Check(raw, actionDocs[action].object(), errDenied); err != nil {
+		return err
+	}
+	switch action {
+	case "provider.set":
+		return unapprovedProvider("")
+	case "credential.set":
+		return schema.New(errDenied, "/Ref", "This deployment does not support secret references.", "Send the provider key in Secret.")
+	}
+	return errDenied
 }

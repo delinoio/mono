@@ -7,6 +7,8 @@ import (
 	"math"
 	"slices"
 	"time"
+
+	"github.com/delinoio/mono/oss/gateway/schema"
 )
 
 // Runtime identifies a registered webhook destination. It is never a URL
@@ -26,6 +28,8 @@ type Event struct {
 }
 
 type Outcome string
+
+func (Outcome) EnumValues() []string { return schema.Names(Success, Failure, Blocked) }
 
 const (
 	Success Outcome = "success"
@@ -56,8 +60,8 @@ func (s *State) start(workspace, keyID, parentID, runtime string, caps Caps, now
 	if err != nil || a.KeyID != keyID {
 		return nil, ErrDenied
 	}
-	if !caps.valid() {
-		return nil, ErrInvalid
+	if err := caps.validate(); err != nil {
+		return nil, err
 	}
 	r := &Run{ID: newID(now), Workspace: workspace, KeyID: keyID, ParentID: parentID, Runtime: runtime, Caps: caps, StartedAt: now}
 	if s.Runs == nil {
@@ -174,17 +178,22 @@ func (s *State) recordTool(workspace string, tool Tool, now time.Time) (Tool, er
 	if r == nil || r.Workspace != workspace {
 		return Tool{}, ErrDenied
 	}
-	if tool.Name == "" || tool.CallID == "" || tool.DurationMS < 0 {
-		return Tool{}, ErrInvalid
+	switch {
+	case tool.Name == "":
+		return Tool{}, schema.New(ErrInvalid, "/Name", "A tool call needs the tool name.", "")
+	case tool.CallID == "":
+		return Tool{}, schema.New(ErrInvalid, "/CallID", "A tool call needs its call ID.", "")
+	case tool.DurationMS < 0:
+		return Tool{}, schema.New(ErrInvalid, "/DurationMS", "The duration must not be negative.", "")
 	}
 	switch tool.Outcome {
 	case Blocked:
 		if tool.Rule == "" {
-			return Tool{}, ErrInvalid
+			return Tool{}, schema.New(ErrInvalid, "/Rule", "A blocked call needs the rule that blocked it.", "")
 		}
 	case Success, Failure:
 	default:
-		return Tool{}, ErrInvalid
+		return Tool{}, schema.OneOf(ErrInvalid, "/Outcome", tool.Outcome)
 	}
 	if !slices.ContainsFunc(s.Events[tool.RunID], func(e Event) bool { return e.RequestID == tool.RequestID }) {
 		return Tool{}, ErrDenied

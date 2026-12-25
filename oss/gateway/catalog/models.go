@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/oss/gateway/metering"
+	"github.com/delinoio/mono/oss/gateway/schema"
 )
 
 // Prices are decimal USD per token. An absent rate differs from an explicit zero.
@@ -100,24 +101,59 @@ func validID(s string) bool {
 	return s != "" && len(s) <= 512 && strings.TrimSpace(s) == s && !strings.ContainsAny(s, "\x00\n\r")
 }
 
-func (u Update) valid() bool {
-	if !validID(u.ID) || u.Context < 0 || len(u.Features) > 128 {
-		return false
+const invalidID = "Use 1 to 512 characters without surrounding spaces or line breaks."
+
+func validRate(path, value string) error {
+	if decimal.MatchString(value) {
+		return nil
 	}
-	if u.Replacement != "" && (!validID(u.Replacement) || u.Replacement == u.ID) {
-		return false
+	return schema.New(ErrInvalid, path, "A price must be a nonnegative decimal string in USD per token, without an exponent.", "For 2.50 USD per million tokens use 0.0000025.")
+}
+
+func (u Update) validate() error {
+	switch {
+	case !validID(u.ID):
+		return schema.New(ErrInvalid, "/ID", invalidID, "Use the exact model ID of the provider.")
+	case u.Context < 0:
+		return schema.New(ErrInvalid, "/Context", "The context limit must not be negative.", "")
+	case len(u.Features) > 128:
+		return schema.New(ErrInvalid, "/Features", "A model can have at most 128 features.", "")
+	case u.Replacement != "" && (!validID(u.Replacement) || u.Replacement == u.ID):
+		return schema.New(ErrInvalid, "/Replacement", "The replacement must be the ID of a different model.", "")
 	}
-	for _, f := range u.Features {
+	for i, f := range u.Features {
 		if !validID(f) {
-			return false
+			return schema.New(ErrInvalid, schema.Path("Features", i), invalidID, "")
 		}
 	}
-	for _, price := range []string{u.InputUSD, u.OutputUSD, u.CachedUSD, u.CacheWriteUSD} {
-		if price != "" && !decimal.MatchString(price) {
-			return false
+	for _, price := range []struct{ name, value string }{{"InputUSD", u.InputUSD}, {"OutputUSD", u.OutputUSD}, {"CachedUSD", u.CachedUSD}, {"CacheWriteUSD", u.CacheWriteUSD}} {
+		if price.value != "" {
+			if err := validRate(schema.Path(price.name), price.value); err != nil {
+				return err
+			}
 		}
 	}
-	return metering.ValidTiers(u.Tiers, decimal.MatchString)
+	return metering.CheckTiers(ErrInvalid, u.Tiers, validRate)
+}
+
+// validClear requires different fact names that the same update does not set.
+func validClear(names []string, u Update) error {
+	for i, name := range names {
+		known := slices.IndexFunc(fields, func(f field) bool { return f.name == name })
+		switch {
+		case known < 0:
+			valid := make([]string, len(fields))
+			for j, f := range fields {
+				valid[j] = f.name
+			}
+			return schema.New(ErrInvalid, schema.Path("Clear", i), "This name is not a catalog value that Clear can remove.", "Valid names: "+strings.Join(valid, ", ")+".")
+		case fields[known].present(u):
+			return schema.New(ErrInvalid, schema.Path("Clear", i), "The same input sets this value.", "Set the value or name it in Clear, not both.")
+		case slices.Contains(names[:i], name):
+			return schema.New(ErrInvalid, schema.Path("Clear", i), "Clear names this value more than once.", "")
+		}
+	}
+	return nil
 }
 
 func (s *State) inventory(workspace, provider string) *Inventory {
@@ -180,7 +216,7 @@ func (s *State) edit(workspace, provider string, u Update, clear []string, now t
 func ValidIndex(updates []Update) bool {
 	seen := map[string]bool{}
 	for _, u := range updates {
-		if seen[u.ID] || !u.valid() {
+		if seen[u.ID] || u.validate() != nil {
 			return false
 		}
 		seen[u.ID] = true
@@ -235,35 +271,41 @@ type Selection struct {
 	Provider, ID string
 }
 
+// Input is the decoder type of all catalog actions. Each action reads a subset.
+type Input struct {
+	Provider, Query string
+	Update
+	// Clear names manual values that model.set removes.
+	Clear []string
+	// Proposal and Decision answer one entry of model.review. All includes
+	// the entries whose current price was kept.
+	Proposal string
+	Decision Decision
+	All      bool
+	Models   []Selection
+	Days     int
+}
+
 func (s *State) Execute(workspace, action string, input json.RawMessage, now time.Time) (any, error) {
-	var args struct {
-		Provider, Query string
-		Update
-		// Clear names manual values that model.set removes.
-		Clear []string
-		// Proposal and Decision answer one entry of model.review. All includes
-		// the entries whose current price was kept.
-		Proposal string
-		Decision Decision
-		All      bool
-		Models   []Selection
-		Days     int
-	}
-	if !validID(workspace) || len(input) > 0 && json.Unmarshal(input, &args) != nil {
+	var args Input
+	if !validID(workspace) {
 		return nil, ErrInvalid
+	}
+	if err := schema.DecodeLoose(input, &args, ErrInvalid); err != nil {
+		return nil, err
 	}
 	switch action {
 	case "catalog.search":
 		return Search(args.Query), nil
 	case "model.set":
-		if !validID(args.Provider) || !args.Update.valid() {
-			return nil, ErrInvalid
+		if !validID(args.Provider) {
+			return nil, schema.New(ErrInvalid, "/Provider", invalidID, "")
 		}
-		for i, name := range args.Clear {
-			known := slices.ContainsFunc(fields, func(f field) bool { return f.name == name && !f.present(args.Update) })
-			if !known || slices.Contains(args.Clear[:i], name) {
-				return nil, ErrInvalid
-			}
+		if err := args.Update.validate(); err != nil {
+			return nil, err
+		}
+		if err := validClear(args.Clear, args.Update); err != nil {
+			return nil, err
 		}
 		s.edit(workspace, args.Provider, args.Update, args.Clear, now)
 		m, _ := s.Lookup(workspace, args.Provider, args.ID)
@@ -279,7 +321,7 @@ func (s *State) Execute(workspace, action string, input json.RawMessage, now tim
 		return nil, ErrUnavailable
 	case "model.compare":
 		if len(args.Models) < 2 || len(args.Models) > 32 {
-			return nil, ErrInvalid
+			return nil, schema.New(ErrInvalid, "/Models", "Select from 2 to 32 models.", "")
 		}
 		result := make([]Model, 0, len(args.Models))
 		for _, ref := range args.Models {
@@ -292,7 +334,7 @@ func (s *State) Execute(workspace, action string, input json.RawMessage, now tim
 		return result, nil
 	case "model.list", "model.retirements":
 		if args.Days < 0 || args.Days > 3650 {
-			return nil, ErrInvalid
+			return nil, schema.New(ErrInvalid, "/Days", "This number must be from 0 to 3650.", "")
 		}
 		until := now.AddDate(0, 0, args.Days)
 		result := []Model{}

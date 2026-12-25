@@ -17,6 +17,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/delinoio/mono/oss/gateway/schema"
 )
 
 var (
@@ -35,6 +37,8 @@ const (
 	Viewer Role = "viewer"
 )
 
+func (Role) EnumValues() []string { return schema.Names(Owner, Admin, Member, Viewer) }
+
 type Permission string
 
 const (
@@ -44,6 +48,10 @@ const (
 	ManageKeys  Permission = "manage_keys"
 	ManageRoles Permission = "manage_roles"
 )
+
+// EnumValues lists the permissions that a service account can receive. Only a
+// person can hold ManageRoles.
+func (Permission) EnumValues() []string { return schema.Names(View, Use, Manage, ManageKeys) }
 
 func (r Role) allows(p Permission) bool {
 	switch r {
@@ -143,7 +151,7 @@ func (s *State) find(email string) account {
 
 func derive(password, salt string) ([]byte, error) {
 	if len(password) < 12 || len(password) > 1024 {
-		return nil, ErrInvalid
+		return nil, schema.New(ErrInvalid, "/Password", "The password must have 12 to 1024 bytes.", "")
 	}
 	return pbkdf2.Key(sha256.New, password, []byte(salt), 600000, 32)
 }
@@ -155,7 +163,7 @@ func newAccount(email, password string, now time.Time) (account, error) {
 	a := account{User: User{id(now), email}, Salt: rand.Text()}
 	hash, err := derive(password, a.Salt)
 	if err != nil {
-		return account{}, ErrInvalid
+		return account{}, err
 	}
 	a.Digest = hash
 	return a, nil
@@ -331,7 +339,7 @@ func (s *State) ExternalActor(subject string, create bool, now time.Time) (strin
 		}
 	}
 	if !create {
-		return "", ErrDenied
+		return "", schema.New(ErrDenied, "", "This account has no workspace yet.", "Call identity.list once to create it.")
 	}
 	if s.Accounts == nil {
 		s.Accounts = map[string]account{}

@@ -31,7 +31,7 @@ func setup(t *testing.T, rules ...Rule) *State {
 		rules[i].Destination = "ops"
 		rules[i].MaxAttempts = 2
 	}
-	data, err := json.Marshal(Config{Rules: rules, Publish: []Publication{{Provider: "https://private.test", Model: "private-model", Label: "Assistant", Fields: []string{"health", "incidents", "updated", "availability"}}}})
+	data, err := json.Marshal(Config{Rules: rules, Publish: []Publication{{Provider: "https://private.test", Model: "private-model", Label: "Assistant", Fields: []PublicField{"health", "incidents", "updated", "availability"}}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,9 +43,9 @@ func setup(t *testing.T, rules ...Rule) *State {
 }
 
 func TestAnomaly(t *testing.T) {
-	for _, dim := range []string{"workspace", "provider", "key", "model"} {
-		for _, metric := range []string{"requests", "tokens", "cost", "error_rate"} {
-			t.Run(dim+"/"+metric, func(t *testing.T) {
+	for _, dim := range []Dimension{"workspace", "provider", "key", "model"} {
+		for _, metric := range []Metric{"requests", "tokens", "cost", "error_rate"} {
+			t.Run(string(dim+"/"+Dimension(metric)), func(t *testing.T) {
 				s := setup(t, Rule{Name: "spending", Kind: Anomaly, Dimension: dim, Metric: metric, Threshold: 2})
 				v := Sample{Workspace: "tenant", Provider: "upstream", Key: "keyid", Model: "model", Tokens: 2, MicroUSD: 3}
 				// Only the matching UTC weekday and hour in this workspace can
@@ -71,10 +71,10 @@ func TestAnomaly(t *testing.T) {
 					t.Fatalf("got %v", events)
 				}
 				e := events[0].Event
-				baseline := map[string]float64{"requests": 2, "tokens": 4, "cost": 6, "error_rate": 0}[metric]
-				observed := map[string]float64{"requests": 5, "tokens": 10, "cost": 15, "error_rate": 1}[metric]
+				baseline := map[Metric]float64{"requests": 2, "tokens": 4, "cost": 6, "error_rate": 0}[metric]
+				observed := map[Metric]float64{"requests": 5, "tokens": 10, "cost": 15, "error_rate": 1}[metric]
 				if e.Baseline != baseline || e.Observed != observed || !e.Start.Equal(now.Truncate(time.Hour)) || e.End.Sub(e.Start) != time.Hour ||
-					e.Scope != map[string]string{"workspace": "tenant", "provider": "upstream", "key": "keyid", "model": "model"}[dim] {
+					e.Scope != map[Dimension]string{"workspace": "tenant", "provider": "upstream", "key": "keyid", "model": "model"}[dim] {
 					t.Fatalf("unexpected event %+v", e)
 				}
 			})
@@ -116,7 +116,7 @@ func TestHealthIncidentRedaction(t *testing.T) {
 			t.Fatalf("public output contains %s", text)
 		}
 	}
-	s.Workspaces["tenant"].Config.Publish[0].Fields = []string{"health"}
+	s.Workspaces["tenant"].Config.Publish[0].Fields = []PublicField{"health"}
 	data, err = json.Marshal(s.Public(now.Add(2 * time.Hour)))
 	if err != nil || string(data) != `[{"Label":"Assistant","Health":"stale"}]` {
 		t.Fatalf("field selection %s %v", data, err)

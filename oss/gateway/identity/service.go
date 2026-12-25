@@ -6,6 +6,8 @@ import (
 	"crypto/rand"
 	"maps"
 	"time"
+
+	"github.com/delinoio/mono/oss/gateway/schema"
 )
 
 // ServiceTokenPrefix marks the bearer token of a service account.
@@ -14,6 +16,10 @@ const ServiceTokenPrefix = "dgsa_"
 // MaxServiceLifetime bounds an explicit service expiry. A service without an
 // expiry stays valid until someone revokes it or its owner loses access.
 const MaxServiceLifetime = 365 * 24 * time.Hour
+
+// ErrPersonRequired refuses an identity action to an authenticated service. It
+// describes only the caller, so it says the same for each input.
+var ErrPersonRequired = schema.New(ErrDenied, "", "A service account cannot use this action.", "Sign in as a person to manage people, service accounts, teams and workspaces.")
 
 // Service is a program identity. Scope is a team or organization. Workspace
 // optionally narrows the service to one workspace of that team.
@@ -51,8 +57,11 @@ func (s *State) createService(actor string, in input, now time.Time) (IssuedServ
 	if !s.canGrant(actor, svc.Scope, in.Role) {
 		return IssuedService{}, ErrDenied
 	}
-	if len(in.Permissions) == 0 || svc.expired(now) || svc.ExpiresAt.After(now.Add(MaxServiceLifetime)) {
-		return IssuedService{}, ErrInvalid
+	if len(in.Permissions) == 0 {
+		return IssuedService{}, schema.New(ErrInvalid, "/Permissions", "A service account needs at least one permission.", "Use view, use, manage or manage_keys.")
+	}
+	if svc.expired(now) || svc.ExpiresAt.After(now.Add(MaxServiceLifetime)) {
+		return IssuedService{}, schema.New(ErrInvalid, "/ExpiresAt", "The expiry must be in the future and at most 365 days away.", "Omit ExpiresAt for a service account that lasts until someone revokes it.")
 	}
 	for _, p := range in.Permissions {
 		if !in.Role.allows(p) || !s.AuthorizeScope(actor, svc.Scope, p) || p == ManageRoles {

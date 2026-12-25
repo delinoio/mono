@@ -3,29 +3,46 @@
 package keys
 
 import (
-	"bytes"
 	"cmp"
 	"encoding/json"
-	"io"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/delinoio/mono/oss/gateway/schema"
 )
 
-func decode(input json.RawMessage, dest any) error {
-	if len(input) == 0 {
-		input = json.RawMessage("{}")
+func decode(input json.RawMessage, dest any) error { return schema.Decode(input, dest, ErrInvalid) }
+
+// The following types are the inputs of the key and run actions.
+type (
+	IssueInput struct {
+		Name, Owner string
+		Policy
 	}
-	if !bytes.HasPrefix(bytes.TrimSpace(input), []byte("{")) {
-		return ErrInvalid
+	DeriveInput struct {
+		Name, KeyID, RunID string
+		Policy
 	}
-	d := json.NewDecoder(bytes.NewReader(input))
-	d.DisallowUnknownFields()
-	if d.Decode(dest) != nil || d.Decode(new(any)) != io.EOF {
-		return ErrInvalid
+	UpdateInput struct {
+		KeyID                      string
+		Models, Providers          []string
+		Requests, Tokens, MicroUSD *int64
+		ExpiresAt                  *time.Time
 	}
-	return nil
-}
+	RevokeInput struct{ KeyID, VersionID string }
+	// RotateInput serves key.rotate, key.schedule and key.cancel.
+	RotateInput struct {
+		KeyID, Destination string
+		At                 time.Time
+		OverlapSeconds     int64
+	}
+	StartInput struct {
+		KeyID, ParentID, Runtime string
+		Caps
+	}
+	RunInput struct{ RunID string }
+)
 
 // Execute requires a management identity with permission for the specified
 // workspace and action. The caller must authorize an explicit Owner separately.
@@ -35,12 +52,12 @@ func (s *State) Execute(actor, workspace, action string, input json.RawMessage, 
 	}
 	switch action {
 	case "key.issue":
-		var in struct {
-			Name, Owner string
-			Policy
+		var in IssueInput
+		if err := decode(input, &in); err != nil {
+			return nil, err
 		}
-		if decode(input, &in) != nil || !in.Policy.valid(now) {
-			return nil, ErrInvalid
+		if err := in.Policy.validate(now); err != nil {
+			return nil, err
 		}
 		if in.Owner == "" {
 			in.Owner = actor
@@ -56,12 +73,15 @@ func (s *State) Execute(actor, workspace, action string, input json.RawMessage, 
 		slices.SortFunc(result, func(a, b Key) int { return cmp.Compare(a.ID, b.ID) })
 		return result, nil
 	case "key.derive":
-		var in struct {
-			Name, KeyID, RunID string
-			Policy
+		var in DeriveInput
+		if err := decode(input, &in); err != nil {
+			return nil, err
 		}
-		if decode(input, &in) != nil || !in.Policy.valid(now) || in.ExpiresAt.IsZero() {
-			return nil, ErrInvalid
+		if err := in.Policy.validate(now); err != nil {
+			return nil, err
+		}
+		if in.ExpiresAt.IsZero() {
+			return nil, schema.New(ErrInvalid, "/ExpiresAt", "A derived key needs an expiry.", "")
 		}
 		a, err := s.Inspect(workspace, in.KeyID, in.RunID, now)
 		if err != nil || a.KeyID != in.KeyID {
@@ -69,7 +89,7 @@ func (s *State) Execute(actor, workspace, action string, input json.RawMessage, 
 		}
 		parent := s.Keys[in.KeyID]
 		if !parent.ExpiresAt.IsZero() && in.ExpiresAt.After(parent.ExpiresAt) {
-			return nil, ErrInvalid
+			return nil, schema.New(ErrInvalid, "/ExpiresAt", "A derived key must not expire after its parent key.", "")
 		}
 		for _, m := range in.Models {
 			if !allowed(a.Models, m) {
@@ -86,14 +106,9 @@ func (s *State) Execute(actor, workspace, action string, input json.RawMessage, 
 		in.Providers = intersect(a.Providers, in.Providers)
 		return s.issue(&Key{ID: newID(now), Name: in.Name, Workspace: workspace, Owner: a.Owner, ParentID: in.KeyID, RunID: in.RunID, Policy: in.Policy}, now), nil
 	case "key.update":
-		var in struct {
-			KeyID                      string
-			Models, Providers          []string
-			Requests, Tokens, MicroUSD *int64
-			ExpiresAt                  *time.Time
-		}
-		if decode(input, &in) != nil {
-			return nil, ErrInvalid
+		var in UpdateInput
+		if err := decode(input, &in); err != nil {
+			return nil, err
 		}
 		k, err := s.key(workspace, in.KeyID)
 		if err != nil || !k.active(now) || k.ParentID != "" {
@@ -118,15 +133,15 @@ func (s *State) Execute(actor, workspace, action string, input json.RawMessage, 
 		if in.MicroUSD != nil {
 			p.MicroUSD = *in.MicroUSD
 		}
-		if !p.valid(now) {
-			return nil, ErrInvalid
+		if err := p.validate(now); err != nil {
+			return nil, err
 		}
 		k.Policy = p
 		return k, nil
 	case "key.revoke":
-		var in struct{ KeyID, VersionID string }
-		if decode(input, &in) != nil {
-			return nil, ErrInvalid
+		var in RevokeInput
+		if err := decode(input, &in); err != nil {
+			return nil, err
 		}
 		k, err := s.key(workspace, in.KeyID)
 		if err != nil {
@@ -153,13 +168,12 @@ func (s *State) Execute(actor, workspace, action string, input json.RawMessage, 
 		}
 		return nil, ErrDenied
 	case "key.rotate", "key.schedule", "key.cancel":
-		var in struct {
-			KeyID, Destination string
-			At                 time.Time
-			OverlapSeconds     int64
+		var in RotateInput
+		if err := decode(input, &in); err != nil {
+			return nil, err
 		}
-		if decode(input, &in) != nil || !validOverlap(in.OverlapSeconds) {
-			return nil, ErrInvalid
+		if !validOverlap(in.OverlapSeconds) {
+			return nil, schema.New(ErrInvalid, "/OverlapSeconds", "The overlap must be zero or a positive number of seconds.", "")
 		}
 		k, err := s.key(workspace, in.KeyID)
 		if err != nil || k.ParentID != "" || !k.active(now) {
@@ -173,25 +187,30 @@ func (s *State) Execute(actor, workspace, action string, input json.RawMessage, 
 			return nil, ErrConflict
 		}
 		if action == "key.schedule" {
-			if strings.TrimSpace(in.Destination) == "" || !in.At.After(now) || (!k.ExpiresAt.IsZero() && !in.At.Before(k.ExpiresAt)) {
-				return nil, ErrInvalid
+			switch {
+			case strings.TrimSpace(in.Destination) == "":
+				return nil, schema.New(ErrInvalid, "/Destination", "A scheduled rotation needs a delivery destination.", "")
+			case !in.At.After(now):
+				return nil, schema.New(ErrInvalid, "/At", "The rotation time must be in the future.", "")
+			case !k.ExpiresAt.IsZero() && !in.At.Before(k.ExpiresAt):
+				return nil, schema.New(ErrInvalid, "/At", "The rotation time must be before the key expires.", "")
 			}
 			k.Rotation = &Schedule{ID: newID(now), Destination: in.Destination, At: in.At, OverlapSeconds: in.OverlapSeconds, Status: Scheduled, UpdatedAt: now}
 			return k.Rotation, nil
 		}
-		if !in.At.IsZero() || in.Destination != "" {
-			return nil, ErrInvalid
+		if !in.At.IsZero() {
+			return nil, schema.New(ErrInvalid, "/At", "Only key.schedule accepts a rotation time.", "")
+		}
+		if in.Destination != "" {
+			return nil, schema.New(ErrInvalid, "/Destination", "Only key.schedule accepts a delivery destination.", "")
 		}
 		issued := newVersion(k, now)
 		s.activate(k, issued.VersionID, digest(issued.Token), time.Duration(in.OverlapSeconds)*time.Second, now)
 		return issued, nil
 	case "run.start":
-		var in struct {
-			KeyID, ParentID, Runtime string
-			Caps
-		}
-		if decode(input, &in) != nil {
-			return nil, ErrInvalid
+		var in StartInput
+		if err := decode(input, &in); err != nil {
+			return nil, err
 		}
 		return s.start(workspace, in.KeyID, in.ParentID, in.Runtime, in.Caps, now)
 	case "run.list":
@@ -204,9 +223,9 @@ func (s *State) Execute(actor, workspace, action string, input json.RawMessage, 
 		slices.SortFunc(result, func(a, b Run) int { return cmp.Compare(a.ID, b.ID) })
 		return result, nil
 	case "run.stop", "run.get", "run.confirm":
-		var in struct{ RunID string }
-		if decode(input, &in) != nil {
-			return nil, ErrInvalid
+		var in RunInput
+		if err := decode(input, &in); err != nil {
+			return nil, err
 		}
 		if action == "run.stop" {
 			return s.Stop(actor, workspace, in.RunID, now)
@@ -228,8 +247,8 @@ func (s *State) Execute(actor, workspace, action string, input json.RawMessage, 
 		return r, nil
 	case "tool.record":
 		var tool Tool
-		if decode(input, &tool) != nil {
-			return nil, ErrInvalid
+		if err := decode(input, &tool); err != nil {
+			return nil, err
 		}
 		return s.recordTool(workspace, tool, now)
 	default:

@@ -13,16 +13,27 @@ import (
 	"io"
 	"net/url"
 	"reflect"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/delinoio/mono/oss/gateway/schema"
 	"go.yaml.in/yaml/v3"
 )
 
 var (
 	ErrInvalid      = errors.New("invalid workspace configuration")
 	ErrConfirmation = errors.New("preview the current changes before confirming")
+)
+
+// A problem inside the document continues the pointer of the YAML input field.
+const yamlField = "/YAML"
+
+var (
+	errUnsafe = schema.New(ErrInvalid, yamlField, "The document contains a field name or a provider URL that can hold a credential.", "Register the credential with credential.set and name it in the Key field of a route.")
+	errStale  = schema.New(ErrConfirmation, "/Confirmation", "The confirmation does not match a preview of the current settings.", "Preview the same change again and send its Confirmation value.")
 )
 
 type State struct {
@@ -55,6 +66,9 @@ type Preview struct {
 	Confirmation string
 }
 
+// Request is the decoder type of all revision actions. Each action reads a subset.
+type Request = request
+
 type request struct {
 	YAML         string
 	Version      uint64
@@ -69,8 +83,8 @@ func (s *State) Execute(workspace, action string, input json.RawMessage, now tim
 		return nil, nil, ErrInvalid
 	}
 	var req request
-	if json.Unmarshal(input, &req) != nil {
-		return nil, nil, ErrInvalid
+	if err := schema.DecodeLoose(input, &req, ErrInvalid); err != nil {
+		return nil, nil, err
 	}
 	var next json.RawMessage
 	switch action {
@@ -81,7 +95,7 @@ func (s *State) Execute(workspace, action string, input json.RawMessage, now tim
 		return s.Revisions, nil, nil
 	case "config.rollback":
 		if req.Version == 0 || req.Version > uint64(len(s.Revisions)) {
-			return nil, nil, ErrInvalid
+			return nil, nil, schema.New(ErrInvalid, "/Version", "This revision does not exist.", "Call config.history and use one of its Version values.")
 		}
 		next = bytes.Clone(s.Revisions[req.Version-1].Document)
 	case "config.preview", "config.apply":
@@ -93,8 +107,15 @@ func (s *State) Execute(workspace, action string, input json.RawMessage, now tim
 	default:
 		return nil, nil, ErrInvalid
 	}
-	if validate == nil || validate(bytes.Clone(next)) != nil {
+	if validate == nil {
 		return nil, nil, ErrInvalid
+	}
+	if err := validate(bytes.Clone(next)); err != nil {
+		if action == "config.rollback" {
+			// The input holds only a version, so it has no path to the setting.
+			return nil, nil, schema.New(ErrInvalid, "/Version", "This revision does not fit the current providers and credentials.", "Apply a corrected document with config.apply.")
+		}
+		return nil, nil, schema.At(ErrInvalid, yamlField, err)
 	}
 	if len(current) == 0 {
 		current = json.RawMessage("{}")
@@ -105,7 +126,7 @@ func (s *State) Execute(workspace, action string, input json.RawMessage, now tim
 	}
 	after, err := object(next)
 	if err != nil || !safeConfig(after) {
-		return nil, nil, ErrInvalid
+		return nil, nil, errUnsafe
 	}
 	version := uint64(len(s.Revisions) + 1)
 	// Include an existing, externally provisioned baseline in the first history.
@@ -119,7 +140,7 @@ func (s *State) Execute(workspace, action string, input json.RawMessage, now tim
 		return preview, nil, nil
 	}
 	if req.Confirmation == "" || req.Confirmation != preview.Confirmation {
-		return nil, nil, ErrConfirmation
+		return nil, nil, errStale
 	}
 	s.Workspace = workspace
 	if baseline {
@@ -189,8 +210,11 @@ func diff(changes *[]Change, path string, before, after map[string]any) {
 // custom tags and ambiguous field names before any schema-specific decoding.
 func Parse(source string) (json.RawMessage, error) {
 	m, err := yamlObject(source)
-	if err != nil || !safeConfig(m) {
-		return nil, ErrInvalid
+	if err != nil {
+		return nil, err
+	}
+	if !safeConfig(m) {
+		return nil, errUnsafe
 	}
 	b, err := json.Marshal(m)
 	if err != nil {
@@ -201,57 +225,92 @@ func Parse(source string) (json.RawMessage, error) {
 
 func yamlObject(source string) (map[string]any, error) {
 	if len(source) > 1<<20 {
-		return nil, ErrInvalid
+		return nil, yamlError("", "The document can have at most 1 MiB.")
 	}
 	d := yaml.NewDecoder(strings.NewReader(source))
 	var doc yaml.Node
-	if d.Decode(&doc) != nil || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode || !validNode(doc.Content[0], 0) || d.Decode(new(yaml.Node)) != io.EOF {
-		return nil, ErrInvalid
+	if err := d.Decode(&doc); err != nil && err != io.EOF {
+		// Repeat only the line number, because a parser message can quote the
+		// document.
+		if line := yamlLine.FindStringSubmatch(err.Error()); line != nil {
+			return nil, yamlError("", "The document is not valid YAML near line "+line[1]+".")
+		}
+		return nil, yamlError("", "The document is not valid YAML.")
+	}
+	if len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil, yamlError("", "The document must be one YAML mapping.")
+	}
+	if err := validNode(doc.Content[0], 0); err != nil {
+		return nil, err
+	}
+	if d.Decode(new(yaml.Node)) != io.EOF {
+		return nil, yamlError("", "The input must contain one YAML document only.")
 	}
 	var data map[string]any
 	if doc.Decode(&data) != nil {
-		return nil, ErrInvalid
+		return nil, yamlError("", "The document contains a value that is not valid.")
 	}
 	return data, nil
 }
 
-func validNode(node *yaml.Node, depth int) bool {
-	if depth > 64 || node.Anchor != "" {
-		return false
+var yamlLine = regexp.MustCompile(`^yaml: line ([0-9]{1,8}):`)
+
+func yamlError(path, message string) error {
+	return schema.New(ErrInvalid, yamlField+path, message, "")
+}
+
+// Locate a structural problem by line. The document can be a configuration of
+// another product, so its keys do not cross this boundary.
+func nodeError(node *yaml.Node, message string) error {
+	return yamlError("", message+" See line "+strconv.Itoa(node.Line)+".")
+}
+
+func validNode(node *yaml.Node, depth int) error {
+	if depth > 64 {
+		return nodeError(node, "The document has too many nested levels.")
+	}
+	const plain = "Aliases, anchors, merge keys and custom tags are not supported."
+	if node.Anchor != "" {
+		return nodeError(node, plain)
 	}
 	switch node.Kind {
 	case yaml.ScalarNode:
 		switch node.ShortTag() {
 		case "!!str", "!!bool", "!!int", "!!float", "!!null", "!!timestamp":
-			return true
+			return nil
 		}
-		return false
+		return nodeError(node, plain)
 	case yaml.MappingNode:
 		if node.ShortTag() != "!!map" {
-			return false
+			return nodeError(node, plain)
 		}
 		seen := map[string]bool{}
 		for i := 0; i < len(node.Content); i += 2 {
 			k := node.Content[i]
 			lower := strings.ToLower(k.Value)
-			if k.Kind != yaml.ScalarNode || k.ShortTag() != "!!str" || lower == "" || seen[lower] {
-				return false
+			switch {
+			case k.ShortTag() == "!!merge":
+				return nodeError(k, plain)
+			case k.Kind != yaml.ScalarNode || k.ShortTag() != "!!str" || lower == "":
+				return nodeError(k, "Each key must be nonempty text. Quote a key that is a number, a date or a Boolean.")
+			case seen[lower]:
+				return nodeError(k, "This mapping has the same key more than once. Upper and lower case do not differ.")
 			}
 			seen[lower] = true
 		}
 	case yaml.SequenceNode:
 		if node.ShortTag() != "!!seq" {
-			return false
+			return nodeError(node, plain)
 		}
 	default:
-		return false
+		return nodeError(node, plain)
 	}
 	for _, n := range node.Content {
-		if !validNode(n, depth+1) {
-			return false
+		if err := validNode(n, depth+1); err != nil {
+			return err
 		}
 	}
-	return true
+	return nil
 }
 
 var normalizedField = strings.NewReplacer("_", "", "-", "", " ", "")

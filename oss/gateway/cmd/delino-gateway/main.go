@@ -36,6 +36,7 @@ const help = `Delino Gateway
   delino-gateway whoami
   delino-gateway logout
   delino-gateway rpc ACTION [--input FILE|-]
+  delino-gateway actions [ACTION]
   delino-gateway setup claude-code|codex|opencode --model ALIAS | --undo
   delino-gateway cloud login [--save]
   delino-gateway cloud login --token --save
@@ -156,7 +157,7 @@ func main() {
 		attrs := []any{"reason", err.Error()}
 		var rpcErr *rpcFailure
 		if errors.As(err, &rpcErr) {
-			attrs = append(attrs, "code", rpcErr.code, "request_id", rpcErr.requestID)
+			attrs = append(attrs, rpcErr.attrs()...)
 		}
 		var handler slog.Handler = slog.NewTextHandler(os.Stderr, nil)
 		if o.json {
@@ -232,6 +233,8 @@ func run(ctx context.Context, o options, in io.Reader, out io.Writer, bootstrap 
 			return err
 		}
 		return o.execute(ctx, out, o.args[1], input)
+	case command == "actions" && len(o.args) <= 2:
+		return o.actions(ctx, out)
 	case command == "setup":
 		return o.setup(ctx, in, out)
 	default:

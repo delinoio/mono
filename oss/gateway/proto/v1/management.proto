@@ -356,6 +356,10 @@ enum ManagementAction {
     name: "audit.list"
     grant: GRANT_MANAGE
   }];
+  MANAGEMENT_ACTION_ACTION_DESCRIBE = 80 [(action_spec) = {
+    name: "action.describe"
+    grant: GRANT_PERSONAL
+  }];
   MANAGEMENT_ACTION_MODEL_REVIEW = 81 [(action_spec) = {
     name: "model.review"
     grant: GRANT_VIEW
@@ -385,4 +389,13 @@ message Failure {
   string request_id = 1;
   string code = 2;
   bool retryable = 3;
+  // A fixed English description of the input problem. It never repeats an input
+  // value. Empty when the server cannot explain the failure or must not.
+  string message = 4;
+  // An RFC 6901 JSON Pointer into input_json, such as /Routes/0/Provider. The
+  // pointer continues into a YAML document, such as /YAML/Aliases. Empty when
+  // the problem concerns the whole input.
+  string field = 5;
+  // The next step that can correct the problem.
+  string hint = 6;
 }

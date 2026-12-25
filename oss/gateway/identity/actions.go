@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/delinoio/mono/oss/gateway/schema"
 )
 
 type Directory struct {
@@ -93,6 +95,9 @@ type input struct {
 	ExpiresAt                                                         time.Time
 }
 
+// Input is the decoder type of all identity actions. Each action reads a subset.
+type Input = input
+
 type Ticket struct {
 	Token   string
 	Expires time.Time
@@ -112,7 +117,7 @@ func (s *State) invite(actor string, in input, now time.Time) (Ticket, error) {
 	}
 	email := normalize(in.Email)
 	if email == "" {
-		return Ticket{}, ErrInvalid
+		return Ticket{}, schema.New(ErrInvalid, "/Email", "This value must be one plain email address.", "Use a value such as person@example.org.")
 	}
 	if s.find(email).ID != "" {
 		return Ticket{}, ErrConflict
@@ -221,8 +226,8 @@ func (s *State) changeRole(actor, action string, in input) (any, error) {
 // signing in or redeeming a one-time ticket. Bootstrap has no RPC action.
 func (s *State) Execute(actor, action string, raw json.RawMessage, now time.Time) (any, error) {
 	var in input
-	if len(raw) > 0 && json.Unmarshal(raw, &in) != nil {
-		return nil, ErrInvalid
+	if err := schema.DecodeLoose(raw, &in, ErrInvalid); err != nil {
+		return nil, err
 	}
 	s.Purge(now)
 	switch action {
@@ -243,12 +248,12 @@ func (s *State) Execute(actor, action string, raw json.RawMessage, now time.Time
 		return s.directory(actor), nil
 	}
 	if s.Accounts[actor].ID == "" {
-		return nil, ErrDenied
+		return nil, ErrPersonRequired
 	}
 	if strings.HasSuffix(action, ".create") {
 		in.Name = strings.TrimSpace(in.Name)
 		if in.Name == "" || len(in.Name) > 128 {
-			return nil, ErrInvalid
+			return nil, schema.New(ErrInvalid, "/Name", "The name must have 1 to 128 bytes.", "")
 		}
 	}
 	switch action {

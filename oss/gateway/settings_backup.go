@@ -140,14 +140,21 @@ func transferredAccounts(source, ws string, grants workspaceGrants) (map[string]
 	return out, nil
 }
 
+type backupInput struct {
+	Password, Confirmation, SourceWorkspace string
+	Archive                                 []byte
+	GrantMappings                           []grantMapping
+}
+
+var errOccupied = invalid("/SourceWorkspace", "Only an empty workspace accepts an archive of a different workspace.", "Create a workspace with workspace.create, and restore into it before you configure it.")
+
 func restoreSettings(s *state, actor, ws, action string, raw json.RawMessage, now time.Time) (any, error) {
-	var in struct {
-		Password, Confirmation, SourceWorkspace string
-		Archive                                 []byte
-		GrantMappings                           []grantMapping
+	var in backupInput
+	if err := decode(raw, &in); err != nil {
+		return nil, err
 	}
-	if decode(raw, &in) != nil || len(in.Password) < 12 || len(in.Password) > 1024 {
-		return nil, errInvalid
+	if len(in.Password) < 12 || len(in.Password) > 1024 {
+		return nil, invalid("/Password", "The archive password must have 12 to 1024 bytes.", "")
 	}
 	live, err := snapshotSettings(s, ws)
 	if err != nil {
@@ -157,7 +164,7 @@ func restoreSettings(s *state, actor, ws, action string, raw json.RawMessage, no
 	salt := make([]byte, saltSize)
 	if action == "backup.create" {
 		if len(in.GrantMappings) > 0 {
-			return nil, errInvalid
+			return nil, invalid("/GrantMappings", "Only backup.restore accepts grant mappings.", "")
 		}
 		rand.Read(salt)
 	} else {
@@ -185,15 +192,15 @@ func restoreSettings(s *state, actor, ws, action string, raw json.RawMessage, no
 	// A different installation can import into an explicitly selected, empty
 	// workspace. Never transplant old principal IDs as authority at the destination.
 	if source != ws && (sp.Epoch != 0 || len(sp.Credentials) > 0 || len(s.Usage.Records[ws]) > 0 || len(sp.Config.Providers) > 0 || len(sp.Config.Aliases) > 0) {
-		return nil, errInvalid
+		return nil, errOccupied
 	}
 	if source == ws && len(in.GrantMappings) > 0 {
-		return nil, errInvalid
+		return nil, invalid("/GrantMappings", "Grant mappings need the SourceWorkspace of a different workspace.", "")
 	}
 	if source != ws {
 		for id := range s.Ledger.Accounts {
 			if strings.HasPrefix(id, ws+"/") {
-				return nil, errInvalid
+				return nil, errOccupied
 			}
 		}
 	}

@@ -4,6 +4,7 @@ package catalog
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -104,7 +105,7 @@ func TestInvalidModelEdits(t *testing.T) {
 		`{"Provider":"p","ID":"m","Tiers":[{"AboveInput":0,"InputUSD":"1"}]}`,
 		`{"Provider":"p","ID":"m","Tiers":[{"AboveInput":10,"InputUSD":"x"}]}`,
 	} {
-		if _, err := s.Execute("w", "model.set", json.RawMessage(input), time.Now()); err != ErrInvalid {
+		if _, err := s.Execute("w", "model.set", json.RawMessage(input), time.Now()); !errors.Is(err, ErrInvalid) {
 			t.Error(input, err)
 		}
 	}

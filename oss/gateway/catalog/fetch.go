@@ -122,7 +122,7 @@ func (p pricing) apply(u *Update) {
 		})
 	}
 	slices.SortFunc(u.Tiers, func(a, b metering.PriceTier) int { return cmp.Compare(a.AboveInput, b.AboveInput) })
-	if !metering.ValidTiers(u.Tiers, decimal.MatchString) {
+	if metering.CheckTiers(ErrInvalid, u.Tiers, validRate) != nil {
 		u.Tiers = nil
 	}
 }
@@ -167,7 +167,7 @@ func parseModels(raw []byte) ([]Update, error) {
 			}
 			u.RetiresAt = &expiry
 		}
-		if !u.valid() {
+		if u.validate() != nil {
 			return nil, ErrUnavailable
 		}
 		out = append(out, u)

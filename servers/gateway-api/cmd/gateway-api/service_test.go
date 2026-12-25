@@ -4,6 +4,8 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -15,6 +17,7 @@ import (
 	"github.com/delinoio/mono/oss/gateway/identity"
 	v1 "github.com/delinoio/mono/oss/gateway/proto/v1"
 	"github.com/delinoio/mono/oss/gateway/proto/v1/gatewayv1connect"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestServiceAccess(t *testing.T) {
@@ -89,6 +92,75 @@ func TestServiceAccess(t *testing.T) {
 	if got := directory(alice); len(got.Services) != 1 || got.Services[0].ID != agent.ID || got.Services[0].ExpiresAt.IsZero() || got.Services[0].Workspace != ws {
 		t.Fatalf("unexpected services %+v", got.Services)
 	}
+
+	// The hosted limits say what to correct. A scope of another user gives the
+	// same answer as an absent one, also when the input has another problem.
+	t.Run("denials", func(t *testing.T) {
+		failure := func(auth, workspace, action string, input any) *v1.Failure {
+			t.Helper()
+			raw, err := json.Marshal(input)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = client.Execute(ctx, authorized(auth, &v1.ExecuteRequest{Action: action, Workspace: workspace, InputJson: string(raw)}))
+			var rpc *connect.Error
+			if !errors.As(err, &rpc) || len(rpc.Details()) != 1 {
+				t.Fatalf("%s returned %v", action, err)
+			}
+			value, err := rpc.Details()[0].Value()
+			if err != nil {
+				t.Fatal(err)
+			}
+			f := value.(*v1.Failure)
+			f.RequestId = ""
+			return f
+		}
+		service := func(scope string, extra object) object {
+			in := object{"Name": "agent", "Scope": scope, "Role": "viewer", "Permissions": []string{"view"}}
+			maps.Copy(in, extra)
+			return in
+		}
+		if got := failure(alice, "", "service.create", service(mine.Organizations[0].ID, nil)); got.Code != "permission_denied" || got.Field != "/Scope" || got.Message == "" {
+			t.Errorf("unexpected failure %v", got)
+		}
+		if got := directory(alice); len(got.Services) != 1 {
+			t.Error("a refused service stayed in the state")
+		}
+		if got := failure(alice, "", "service.create", service(team, object{"ExpiresAt": time.Now().Add(-time.Minute)})); got.Code != "invalid_input" || got.Field != "/ExpiresAt" {
+			t.Errorf("unexpected failure %v", got)
+		}
+		for _, extra := range []object{nil, {"Role": "root"}, {"Name": ""}, {"Permissions": "view"}, {"ExpiresAt": "2001-01-01T00:00:00Z"}} {
+			absent := failure(alice, "", "service.create", service("019b5c7e-2a41-7c02-8e14-3b9d7f60a5c1", extra))
+			if extra == nil && absent.Message != "" {
+				t.Errorf("explained an absent scope: %v", absent)
+			}
+			for _, scope := range []string{theirs.Organizations[0].ID, theirs.Teams[0].ID, theirs.Workspaces[0].ID} {
+				if got := failure(alice, "", "service.create", service(scope, extra)); !proto.Equal(got, absent) {
+					t.Errorf("a scope of another user returned %v, want %v", got, absent)
+				}
+			}
+		}
+		for _, auth := range []string{alice, agent.Token} {
+			for _, ws := range []string{theirs.Workspaces[0].ID, "019b5c7e-2a41-7c02-8e14-3b9d7f60a5c1"} {
+				if got := failure(auth, ws, "config.preview", object{"YAML": "Health: {ProbeInterval: 1}"}); got.Code != "permission_denied" || got.Message != "" {
+					t.Errorf("explained a workspace without access: %v", got)
+				}
+			}
+			if got := failure(auth, ws, "config.preview", object{"YAML": "Health: {ProbeInterval: 1}"}); got.Field != "/YAML/Health/ProbeInterval" {
+				t.Errorf("unexpected failure %v", got)
+			}
+			var described struct{ Available bool }
+			if err := json.Unmarshal([]byte(call(auth, "", "action.describe", object{"Action": "service.create"}, 0)), &described); err != nil || !described.Available {
+				t.Error("service.create is not available", err)
+			}
+		}
+		if got := failure(agent.Token, "", "service.create", service(team, nil)); got.Message != "A service account cannot use this action." {
+			t.Errorf("unexpected failure %v", got)
+		}
+		if got := failure(identity.ServiceTokenPrefix+"unknown", ws, "alias.set", object{"Name": 1}); got.Code != "authentication_required" || got.Message != "" {
+			t.Errorf("explained an unknown token: %v", got)
+		}
+	})
 
 	t.Run("manages its workspace", func(t *testing.T) {
 		if got := directory(agent.Token); got.Actor != agent.ID || len(got.Workspaces) != 1 || got.Workspaces[0].ID != ws {

@@ -181,7 +181,7 @@ func (m sourceModel) update() (Update, bool, error) {
 			u.InputUSD, u.OutputUSD, u.CachedUSD, u.CacheWriteUSD, u.Tiers = rates.InputUSD, rates.OutputUSD, rates.CachedUSD, rates.CacheWriteUSD, rates.Tiers
 		}
 	}
-	if !u.valid() {
+	if u.validate() != nil {
 		return Update{}, false, ErrReference
 	}
 	return u, true, nil
@@ -334,7 +334,7 @@ func DecodeReference(raw []byte) (*Reference, error) {
 			u.Features = []string{}
 		}
 		section, ok := out.Providers[provider]
-		if !ok || !u.valid() {
+		if !ok || u.validate() != nil {
 			return nil, ErrReference
 		}
 		section.Models[u.ID] = u

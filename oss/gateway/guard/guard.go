@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/delinoio/mono/oss/gateway/schema"
 )
 
 type Action string
@@ -22,6 +24,8 @@ const (
 	Mask  Action = "mask"
 	Block Action = "block"
 )
+
+func (Action) EnumValues() []string { return schema.Names(Mask, Block) }
 
 type Rule struct {
 	ID, Pattern string
@@ -48,6 +52,8 @@ var (
 	ErrPayload = errors.New("guard could not verify payload")
 	identifier = regexp.MustCompile(`^[a-zA-Z0-9_.:-]{1,128}$`)
 )
+
+const invalidIdentifier = "Use 1 to 128 letters, digits, dots, colons, underscores or hyphens."
 
 func (p Policy) tools() bool {
 	return p.AllowNames != nil || p.AllowTypes != nil || len(p.DenyNames)+len(p.DenyTypes) > 0
@@ -76,25 +82,36 @@ func compile(policies []Policy) (*inspector, error) {
 	g := &inspector{policies: policies}
 	for _, p := range policies {
 		if len(p.Rules) > 128 {
-			return nil, ErrInvalid
+			return nil, schema.New(ErrInvalid, "/Rules", "A policy can have at most 128 rules.", "")
 		}
 		g.inspectTools = g.inspectTools || p.tools()
-		for _, list := range [][]string{p.AllowNames, p.DenyNames, p.AllowTypes, p.DenyTypes} {
-			for _, v := range list {
+		for _, list := range []struct {
+			name  string
+			items []string
+		}{{"AllowNames", p.AllowNames}, {"DenyNames", p.DenyNames}, {"AllowTypes", p.AllowTypes}, {"DenyTypes", p.DenyTypes}} {
+			for i, v := range list.items {
 				if !identifier.MatchString(v) {
-					return nil, ErrInvalid
+					return nil, schema.New(ErrInvalid, schema.Path(list.name, i), invalidIdentifier, "")
 				}
 			}
 		}
 		seen := make(map[string]bool)
-		for _, r := range p.Rules {
-			if seen[r.ID] || !identifier.MatchString(r.ID) || len(r.Pattern) > 4096 || (r.Action != Mask && r.Action != Block) {
-				return nil, ErrInvalid
+		for i, r := range p.Rules {
+			path := schema.Path("Rules", i)
+			switch {
+			case !identifier.MatchString(r.ID):
+				return nil, schema.New(ErrInvalid, path+"/ID", invalidIdentifier, "")
+			case seen[r.ID]:
+				return nil, schema.New(ErrInvalid, path+"/ID", "Each rule needs a different ID.", "")
+			case r.Action != Mask && r.Action != Block:
+				return nil, schema.OneOf(ErrInvalid, path+"/Action", r.Action)
+			case len(r.Pattern) > 4096:
+				return nil, schema.New(ErrInvalid, path+"/Pattern", "The pattern can have at most 4096 bytes.", "")
 			}
 			seen[r.ID] = true
 			re, err := regexp.Compile(r.Pattern)
 			if err != nil || re.MatchString("") {
-				return nil, ErrInvalid
+				return nil, schema.New(ErrInvalid, path+"/Pattern", "The pattern must be a Go (RE2) regular expression that does not match empty text.", "RE2 has no lookaround or backreferences.")
 			}
 			g.rules = append(g.rules, pattern{r, re})
 		}

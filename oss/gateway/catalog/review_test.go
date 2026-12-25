@@ -4,6 +4,7 @@ package catalog
 
 import (
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -241,10 +242,10 @@ func TestPriceReview(t *testing.T) {
 		raw, _ := json.Marshal(map[string]string{"Provider": "p", "ID": "m", "Proposal": proposal, "Decision": decision})
 		return s.Execute("w", "model.resolve", raw, now)
 	}
-	if _, err := resolve(rows[0].Proposal, "maybe"); err != ErrInvalid {
+	if _, err := resolve(rows[0].Proposal, "maybe"); !errors.Is(err, ErrInvalid) {
 		t.Fatal(err)
 	}
-	if _, err := resolve("other", "accept"); err != ErrReviewChanged {
+	if _, err := resolve("other", "accept"); !errors.Is(err, ErrReviewChanged) {
 		t.Fatal(err)
 	}
 	if m, err := resolve(rows[0].Proposal, "keep"); err != nil || m.(Model).InputUSD != "4" {
@@ -259,7 +260,7 @@ func TestPriceReview(t *testing.T) {
 	if len(next) != 1 || next[0].Proposed.InputUSD != "0.1" || m.InputUSD != "4" {
 		t.Fatalf("%+v", next)
 	}
-	if _, err := resolve(rows[0].Proposal, "accept"); err != ErrReviewChanged {
+	if _, err := resolve(rows[0].Proposal, "accept"); !errors.Is(err, ErrReviewChanged) {
 		t.Fatal(err)
 	}
 	accepted, err := resolve(next[0].Proposal, "accept")
@@ -274,7 +275,7 @@ func TestPriceReview(t *testing.T) {
 	if m = sync("0.2", "20"); m.InputUSD != "0.2" || len(pending(t, &s, `{}`)) != 0 {
 		t.Fatalf("%+v", m)
 	}
-	if _, err := resolve(next[0].Proposal, "accept"); err != ErrInvalid {
+	if _, err := resolve(next[0].Proposal, "accept"); !errors.Is(err, ErrInvalid) {
 		t.Fatal(err)
 	}
 }

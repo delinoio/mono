@@ -22,6 +22,26 @@ Use `delino.gateway.v1` for authenticated operations and error details. Preserve
 
 The management service exposes `Execute` at `/delino.gateway.v1.ManagementService/Execute`. The `ManagementAction` enum owns the command names and minimum grants. Set exactly one selector, either the typed `operation` or its `action_spec.name` in `action`. Supply the workspace and one JSON object encoded in `input_json`. Action handlers decode the object into concrete types. Keep the [operation reference](../oss/gateway/OPERATIONS.md), server permission table, CLI examples and console inputs synchronized. Return `Failure` details on application errors. The Hybrid service uses independent messages and installation credentials.
 
+### Action descriptions
+
+`action.describe` needs only an authenticated identity. The input `{}` returns an array of all actions, ordered by name. `{"Action":"alias.set"}` returns one object. Each action has these fields:
+
+- `Name`, `Grant` and `Description`. `Grant` is the minimum grant in lower case, such as `manage_keys`.
+- `InputSchema`, a JSON Schema (draft 2020-12), and `Example`, one input that the schema accepts. The `YAML` field of `config.preview` and `config.apply` has the schema of the document in `contentSchema`.
+- `ReadOnly` for an action that changes nothing except the audit log. `Destructive` for an action that removes access, settings or data, that stops work, or that replaces the complete configuration.
+- `SecretFields`, the inputs that carry a secret, and `SecretResults`, the result fields that disclose a secret once.
+- `Available`, whether this deployment supports the action. It does not describe the rights of the caller. For example, `service.create` is available and always refuses a service account.
+
+Derive each schema from the type that the handler decodes. An optional list, map or pointer also accepts `null`, which means that it has no value. For a policy list, `null` sets no restriction and an empty list denies everything. A required field does not accept `null`. The settings that `config.get` returns are valid for the document schema. Add an action with one entry in `actionDocs`. Tests fail for a missing entry, a field that the handler does not decode or an example that is not valid.
+
+### Input problems
+
+An error for an input that the caller can correct also sets `message`, `field` and `hint` in `Failure`. The three fields are empty when the server cannot explain the failure or must not. The error code and the Connect code do not depend on them.
+
+- `field` is a JSON Pointer (RFC 6901) into the input, such as `/Routes/0/Provider`. It continues into a YAML document, such as `/YAML/Aliases/coding/Routes/0/Provider`. An empty value means the complete input.
+- `message` and `hint` are fixed English text. Never include an input value, because it can be a misplaced secret.
+- Check the grants first. Explain a denial only with facts about the input or the deployment. Never state whether an object exists to a caller who may not see it. Give the same answer for an absent object and for an object of another owner.
+
 The `catalog.search` JSON result keeps `ID`, `Name`, `Listings` and `References` for every provider. Entries with a setup guide in `References.Setup` also return `BaseURL`, `RequiresKey` and `Operations` together as editable `provider.set` defaults. They also name `Kind` (`metered` or `subscription`), and when known `ModelsDevID`, `KeyURL` and the `Service` that joins presets for one key. `Auth`, `SessionHeader` and `ForwardUserAgent` are additional `provider.set` defaults that are present only when a vendor requires them. Omit all these fields for manual entries.
 
 `model.review` returns rows with `Provider`, `Model`, `Current`, `Proposed`, `Source`, `At`, `Proposal` and `Kept`. `model.resolve` takes `Provider`, `ID`, `Proposal` and a `Decision` of `accept` or `keep`, and returns the model. A decision on a replaced proposal fails with `conflict`.
@@ -42,7 +62,7 @@ Authenticate installations separately. Restrict outbound exchanges to operationa
 
 ## Logging
 
-Use request IDs, common codes and retryability without raw payloads.
+Use request IDs, common codes and retryability without raw payloads. Do not log `field`, because it can contain names from a workspace.
 
 ## Build and Test
 

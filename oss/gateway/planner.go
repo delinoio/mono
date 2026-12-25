@@ -368,15 +368,23 @@ type routePreview struct {
 	Selected int
 }
 
+type simulateInput struct {
+	Key, Model, Text, Run, IP, Task, Session, Customer, Priority string
+	MaxTokens                                                    int64
+	Body                                                         json.RawMessage
+	Path                                                         string
+}
+
 func (g *gateway) simulate(s *state, ws, action string, raw json.RawMessage, now time.Time) (any, error) {
-	var in struct {
-		Key, Model, Text, Run, IP, Task, Session, Customer, Priority string
-		MaxTokens                                                    int64
-		Body                                                         json.RawMessage
-		Path                                                         string
-	}
-	if action != "estimate" && action != "simulate" || decode(raw, &in) != nil || in.MaxTokens < 0 {
+	var in simulateInput
+	if action != "estimate" && action != "simulate" {
 		return nil, errInvalid
+	}
+	if err := decode(raw, &in); err != nil {
+		return nil, err
+	}
+	if in.MaxTokens < 0 {
+		return nil, invalid("/MaxTokens", "This number must not be negative.", "")
 	}
 	a, err := s.Keys.Inspect(ws, in.Key, in.Run, now)
 	if err != nil || !s.Identity.Authorize(a.Owner, ws, identity.Use) {
@@ -389,18 +397,21 @@ func (g *gateway) simulate(s *state, ws, action string, raw json.RawMessage, now
 		}
 		in.Body, _ = json.Marshal(body)
 	} else if in.Text != "" || in.MaxTokens != 0 {
-		return nil, errInvalid
+		return nil, invalid("/Body", "Body cannot be used with Text or MaxTokens.", "Put the text and the output limit in Body.")
 	}
 	r, err := http.NewRequest("POST", cmp.Or(in.Path, "/v1/chat/completions"), nil)
 	if err != nil {
-		return nil, errInvalid
+		return nil, invalid("/Path", "The path is not valid.", "Use an inference path such as /v1/chat/completions.")
 	}
 	for k, v := range map[string]string{"Task": in.Task, "Session": in.Session, "Customer": in.Customer, "Priority": in.Priority} {
 		r.Header.Set("X-Delino-Gateway-"+k, v)
 	}
 	q, err := native.Parse(r, in.Body)
-	if err != nil || in.Model != "" && q.Model != in.Model {
-		return nil, errInvalid
+	if err != nil {
+		return nil, invalid("/Body", "The inference path does not accept this request body.", "Send the native request body for Path.")
+	}
+	if in.Model != "" && q.Model != in.Model {
+		return nil, invalid("/Model", "The model does not match the model of the request.", "")
 	}
 	d, err := plan(s, a, q, r.Header, in.IP, newID(), "", nil, now)
 	result := routePreview{Plan: d.Plan, Quotes: d.Quotes, Prices: d.Prices, Selected: -1}

@@ -23,6 +23,7 @@ import (
 	v1 "github.com/delinoio/mono/oss/gateway/proto/v1"
 	"github.com/delinoio/mono/oss/gateway/proto/v1/gatewayv1connect"
 	"github.com/delinoio/mono/oss/gateway/resources"
+	"github.com/delinoio/mono/oss/gateway/schema"
 	"github.com/delinoio/mono/oss/gateway/secrets"
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
@@ -84,8 +85,8 @@ func managementGrant(action string) (managementScope, identity.Permission) {
 	}
 }
 
-func managementError(id string, err error) *connect.Error {
-	code, name, retry := connect.CodeInvalidArgument, "invalid_input", false
+func failureCode(err error) (code connect.Code, name string, retry bool) {
+	code, name = connect.CodeInvalidArgument, "invalid_input"
 	switch {
 	case errors.Is(err, identity.ErrUnauthenticated):
 		code, name = connect.CodeUnauthenticated, "authentication_required"
@@ -107,10 +108,20 @@ func managementError(id string, err error) *connect.Error {
 		// Commit status may be unknown. Do not advise automatic mutation replay.
 		code, name = connect.CodeUnavailable, "state_unavailable"
 	}
+	return code, name, retry
+}
+
+func managementError(id string, err error) *connect.Error {
+	code, name, retry := failureCode(err)
 	rpc := connect.NewError(code, errors.New(name))
 	rpc.Meta().Set("X-Request-ID", id)
 	rpc.Meta().Set("Cache-Control", "no-store")
-	detail, e := connect.NewErrorDetail(&v1.Failure{RequestId: id, Code: name, Retryable: retry})
+	failure := &v1.Failure{RequestId: id, Code: name, Retryable: retry}
+	var problem *schema.Error
+	if errors.As(err, &problem) {
+		failure.Message, failure.Field, failure.Hint = problem.Message, problem.Field, problem.Hint
+	}
+	detail, e := connect.NewErrorDetail(failure)
 	if e == nil {
 		rpc.AddDetail(detail)
 	}
@@ -206,15 +217,16 @@ func (g *gateway) execute(ctx context.Context, req *connect.Request[v1.ExecuteRe
 		raw = json.RawMessage("{}")
 	}
 	if caller != nil && !caller.permits(action, ws, raw) {
-		return nil, managementError(entry.ID, errDenied)
+		return nil, managementError(entry.ID, caller.denial(action, ws, raw))
 	}
 	var verified identity.Verified
 	var verifyErr error
 	if action == "oidc.login" || action == "oidc.link" {
-		var input struct{ Token string }
+		var input tokenInput
 		if verifyErr = decode(raw, &input); verifyErr == nil {
 			verified, verifyErr = g.oidc.Verify(ctx, input.Token)
 		}
+		verifyErr = explain(action, raw, verifyErr)
 	}
 	var cookie *http.Cookie
 	var result []byte
@@ -232,7 +244,7 @@ func (g *gateway) execute(ctx context.Context, req *connect.Request[v1.ExecuteRe
 		}
 		if scope != publicAction {
 			if caller != nil {
-				entry.Actor, rejected = caller.actor(s, action, raw, now)
+				entry.Actor, rejected = caller.actor(s, action, now)
 			} else {
 				entry.Actor, rejected = managementActor(s, req.Header(), now)
 			}
@@ -242,7 +254,7 @@ func (g *gateway) execute(ctx context.Context, req *connect.Request[v1.ExecuteRe
 		}
 		switch scope {
 		case unknownAction:
-			rejected = errInvalid
+			rejected = unknownActionError(errInvalid, action)
 		case installationAction:
 			if s.Identity.Owner != entry.Actor {
 				rejected = errDenied
@@ -251,7 +263,9 @@ func (g *gateway) execute(ctx context.Context, req *connect.Request[v1.ExecuteRe
 			// Restoring or replacing an entire configuration affects both
 			// provider credentials and workspace policy.
 			replacesPolicy := action == "config.apply" || action == "config.rollback" || action == "backup.restore"
-			if !s.Identity.Authorize(entry.Actor, ws, permission) || (replacesPolicy && !s.Identity.Authorize(entry.Actor, ws, identity.Manage)) {
+			if ws == "" {
+				rejected = errNoWorkspace
+			} else if !s.Identity.Authorize(entry.Actor, ws, permission) || (replacesPolicy && !s.Identity.Authorize(entry.Actor, ws, identity.Manage)) {
 				rejected = errDenied
 			} else {
 				entry.Workspace = ws
@@ -266,7 +280,7 @@ func (g *gateway) execute(ctx context.Context, req *connect.Request[v1.ExecuteRe
 		}
 		var obj map[string]json.RawMessage
 		if json.Unmarshal(raw, &obj) != nil || obj == nil {
-			rejected = errInvalid
+			rejected = invalid("", "The input must be one JSON object.", describeHint(action))
 			return rejected
 		}
 		entry.Target = managementTarget(raw, entry.Workspace)
@@ -277,8 +291,8 @@ func (g *gateway) execute(ctx context.Context, req *connect.Request[v1.ExecuteRe
 		} else {
 			value, e := g.dispatchManagement(s, entry.Actor, ws, action, raw, verified, now)
 			if e != nil {
-				rejected = e
-				return e
+				rejected = explain(action, raw, e)
+				return rejected
 			}
 			if session, ok := value.(identity.Session); ok {
 				entry.Actor = session.Actor
@@ -305,7 +319,7 @@ func (g *gateway) execute(ctx context.Context, req *connect.Request[v1.ExecuteRe
 	}
 	if err == nil && external {
 		value, e := g.operation(withOperationPeer(ctx, req.Peer().Addr), entry.Actor, ws, action, raw)
-		rejected = e
+		rejected = explain(action, raw, e)
 		if e == nil {
 			result, rejected = json.Marshal(value)
 		}
@@ -353,21 +367,26 @@ func (g *gateway) execute(ctx context.Context, req *connect.Request[v1.ExecuteRe
 }
 
 func (g *gateway) dispatchManagement(s *state, actor, ws, action string, raw json.RawMessage, verified identity.Verified, now time.Time) (any, error) {
+	if g.cloud != nil && hybridManaged(action) {
+		return nil, schema.New(errDenied, "", "Gateway Cloud manages this setting for the installation.", "Publish the change from Gateway Cloud.")
+	}
 	switch action {
+	case "action.describe":
+		return g.describe(raw)
 	case "oidc.login", "oidc.link":
 		return s.Identity.OIDC(actor, verified, now)
 	case "hybrid.status":
 		return s.Hybrid.Status(now), nil
 	case "hybrid.replay":
-		var in struct{ ID string }
-		if decode(raw, &in) != nil {
-			return nil, errInvalid
+		var in idInput
+		if err := decode(raw, &in); err != nil {
+			return nil, err
 		}
 		return struct{}{}, s.Hybrid.Replay(in.ID)
 	case "request.get":
-		var in struct{ ID string }
-		if decode(raw, &in) != nil {
-			return nil, errInvalid
+		var in idInput
+		if err := decode(raw, &in); err != nil {
+			return nil, err
 		}
 		tr := s.Requests[in.ID]
 		if tr == nil || tr.Workspace != ws {
@@ -397,9 +416,9 @@ func (g *gateway) dispatchManagement(s *state, actor, ws, action string, raw jso
 		alerts := slices.Clone(s.Ledger.Alerts)
 		return slices.DeleteFunc(alerts, func(a ledger.Alert) bool { return a.Workspace != ws }), nil
 	case "video.cancel":
-		var in struct{ ID, Key, RunID string }
-		if decode(raw, &in) != nil {
-			return nil, errInvalid
+		var in videoInput
+		if err := decode(raw, &in); err != nil {
+			return nil, err
 		}
 		a, err := s.Keys.Inspect(ws, in.Key, in.RunID, now)
 		if err != nil || !s.Identity.Authorize(a.Owner, ws, identity.Use) {
@@ -424,24 +443,24 @@ func (g *gateway) dispatchManagement(s *state, actor, ws, action string, raw jso
 		return g.reconcile(s, ws, raw, now)
 	case "estimate", "simulate":
 		return g.simulate(s, ws, action, raw, now)
-	case "provider.set", "provider.delete", "alias.set", "alias.delete", "policy.set", "config.apply", "config.rollback", "backup.restore":
-		if g.cloud != nil {
-			return nil, errDenied
-		}
-		fallthrough
-	case "credential.set", "credential.revoke", "provider.list", "credential.list", "alias.list", "policy.get", "config.get", "config.preview", "config.import", "config.history", "backup.create", "cache.invalidate":
+	case "provider.set", "provider.delete", "alias.set", "alias.delete", "policy.set", "config.apply", "config.rollback", "backup.restore",
+		"credential.set", "credential.revoke", "provider.list", "credential.list", "alias.list", "policy.get", "config.get", "config.preview", "config.import", "config.history", "backup.create", "cache.invalidate":
 		return g.configure(s, actor, ws, action, raw, now)
 	case "key.issue", "key.list", "key.rotate", "key.update", "key.schedule", "key.derive", "key.cancel", "key.revoke", "run.list", "run.start", "run.stop", "run.get", "run.confirm", "tool.record":
 		return g.manageKeys(s, actor, ws, action, raw, now)
 	default:
-		return s.Identity.Execute(actor, action, raw, now)
+		value, err := s.Identity.Execute(actor, action, raw, now)
+		if issued, ok := value.(identity.IssuedService); ok && err == nil && g.approved != nil {
+			err = managedService(s, issued)
+		}
+		return value, err
 	}
 }
 
 func (g *gateway) manageKeys(s *state, actor, ws, action string, raw json.RawMessage, now time.Time) (any, error) {
 	var in struct{ Owner, Destination, KeyID, RunID string }
-	if json.Unmarshal(raw, &in) != nil {
-		return nil, errInvalid
+	if err := schema.DecodeLoose(raw, &in, errInvalid); err != nil {
+		return nil, err
 	}
 	switch action {
 	case "key.issue", "key.rotate", "key.derive", "key.schedule":
@@ -461,7 +480,7 @@ func (g *gateway) manageKeys(s *state, actor, ws, action string, raw json.RawMes
 		}
 	case "key.schedule":
 		if secrets.ValidateDelivery(ws, in.Destination) != nil {
-			return nil, errInvalid
+			return nil, invalid("/Destination", "This delivery destination is not configured for the workspace.", "Use the Ref of a SECRET_STORES entry for this workspace with the purpose delivery.")
 		}
 	case "run.start", "tool.record":
 		if action == "tool.record" {

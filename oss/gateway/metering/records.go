@@ -3,7 +3,6 @@
 package metering
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -12,6 +11,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/delinoio/mono/oss/gateway/schema"
 )
 
 var ErrConflict = errors.New("usage already recorded for request")
@@ -227,7 +228,7 @@ func (s *State) report(workspace string, q Query) (Report, error) {
 		group = func(r Record) string { return r.Tags[tag] }
 	}
 	if group == nil && q.GroupBy != "" {
-		return out, ErrInvalid
+		return out, schema.New(ErrInvalid, "/GroupBy", "This value must be workspace, user, team, customer, key, providerkey, model, alias, provider, account, run or tag:NAME.", "")
 	}
 	out.Groups = make(map[string]Totals)
 	for _, r := range s.Records[workspace] {
@@ -321,8 +322,17 @@ type Reconciliation struct {
 // settlement updates the delta without another provider statement fetch.
 func (s *State) reconcile(workspace string, st Statement, save bool) (Reconciliation, error) {
 	var out Reconciliation
-	if st.Currency != "USD" || st.Account == "" || st.From.IsZero() || !st.From.Before(st.To) || st.MicroUSD < 0 {
-		return out, ErrInvalid
+	switch {
+	case st.Account == "":
+		return out, schema.New(ErrInvalid, "/Account", "A statement needs an account.", "Use the Account value of usage.list, such as PROVIDER/ACCOUNT.")
+	case st.Currency != "USD":
+		return out, schema.New(ErrInvalid, "/Currency", "The currency must be USD.", "")
+	case st.From.IsZero():
+		return out, schema.New(ErrInvalid, "/From", "A statement needs a start time.", "")
+	case !st.From.Before(st.To):
+		return out, errPeriod
+	case st.MicroUSD < 0:
+		return out, schema.New(ErrInvalid, "/MicroUSD", "The amount must not be negative.", "")
 	}
 	totals, err := s.report(workspace, Query{Account: st.Account, Provider: st.Provider, From: st.From, To: st.To})
 	if err != nil {
@@ -358,23 +368,27 @@ func (s *State) reconcile(workspace string, st Statement, save bool) (Reconcilia
 	return out, nil
 }
 
+var errPeriod = schema.New(ErrInvalid, "/To", "The end must be after the start.", "")
+
+// StatementInput is the input of billing.get and billing.set.
+type StatementInput struct {
+	Account, Provider, Currency string
+	From, To                    time.Time
+	MicroUSD                    *int64
+}
+
 func (s *State) Execute(workspace, action string, input json.RawMessage, now time.Time) (any, error) {
 	if workspace == "" {
 		return nil, ErrInvalid
 	}
-	if len(input) == 0 {
-		input = json.RawMessage("{}")
-	}
-	if !json.Valid(input) || bytes.TrimSpace(input)[0] != '{' {
-		return nil, ErrInvalid
-	}
-	dec := json.NewDecoder(bytes.NewReader(input))
-	dec.DisallowUnknownFields()
 	switch action {
 	case "usage.get", "usage.list":
 		var q Query
-		if dec.Decode(&q) != nil || !q.To.IsZero() && !q.From.Before(q.To) {
-			return nil, ErrInvalid
+		if err := schema.Decode(input, &q, ErrInvalid); err != nil {
+			return nil, err
+		}
+		if !q.To.IsZero() && !q.From.Before(q.To) {
+			return nil, errPeriod
 		}
 		if action == "usage.get" {
 			return s.report(workspace, q)
@@ -394,19 +408,15 @@ func (s *State) Execute(workspace, action string, input json.RawMessage, now tim
 		})
 		return rows, nil
 	case "billing.get", "billing.set":
-		var in struct {
-			Account, Provider, Currency string
-			From, To                    time.Time
-			MicroUSD                    *int64
-		}
-		if dec.Decode(&in) != nil {
-			return nil, ErrInvalid
+		var in StatementInput
+		if err := schema.Decode(input, &in, ErrInvalid); err != nil {
+			return nil, err
 		}
 		st := Statement{Account: in.Account, Provider: in.Provider, Currency: in.Currency, From: in.From.UTC(), To: in.To.UTC()}
 		save := action == "billing.set"
 		if save {
 			if in.MicroUSD == nil || now.IsZero() {
-				return nil, ErrInvalid
+				return nil, schema.New(ErrInvalid, "/MicroUSD", "This field is required.", "Send the statement total in micro-USD. Zero is valid.")
 			}
 			st.MicroUSD = *in.MicroUSD
 			st.LastSync = now.UTC()

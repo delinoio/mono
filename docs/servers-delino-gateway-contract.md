@@ -56,6 +56,8 @@ Retirement reports join workspace-local catalog entries with primary and fallbac
 
 A provider can require a bearer token for every operation (`Auth`), a conversation ID (`SessionHeader`) or the client's `User-Agent` (`ForwardUserAgent`). Accept only known values for the first two, so that a configuration cannot replace an authentication or protocol header. Without these settings, send only the headers of the native protocol. A provider at `opencode.ai` without a `SessionHeader` uses `x-opencode-session`, because OpenCode rejects inference without it.
 
+`action.describe` publishes the inputs of all management actions, and an input error locates its first problem. Follow the [API contract](protos-delino-gateway-contract.md#action-descriptions) for both. A validator returns a problem with its location and keeps its existing error, so the error code does not change.
+
 ### Service accounts
 
 A service account is a management identity for a program. A person who can manage roles creates it with `service.create` in a team, an organization or one workspace. For a workspace ID in `Scope`, the service reports the team in `Scope` and the workspace in `Workspace`, and it has no access to other workspaces of the team. Its authority is the intersection of its own permissions, its role and the current role of its owner. It cannot manage identities: services, roles, teams, workspaces, invitations and sessions always need a person.

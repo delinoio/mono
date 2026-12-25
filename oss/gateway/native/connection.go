@@ -5,6 +5,8 @@ package native
 import (
 	"net/http"
 	"strings"
+
+	"github.com/delinoio/mono/oss/gateway/schema"
 )
 
 // AuthScheme selects how the provider key is sent. An empty value uses the
@@ -16,6 +18,8 @@ type AuthScheme string
 // only this header for their Anthropic-compatible endpoint.
 const BearerAuth AuthScheme = "bearer"
 
+func (AuthScheme) EnumValues() []string { return schema.Names(BearerAuth) }
+
 func (a AuthScheme) Valid() bool { return a == "" || a == BearerAuth }
 
 // SessionHeader names the header in which a provider expects a stable ID for
@@ -24,6 +28,8 @@ func (a AuthScheme) Valid() bool { return a == "" || a == BearerAuth }
 type SessionHeader string
 
 const OpenCodeSession SessionHeader = "x-opencode-session"
+
+func (SessionHeader) EnumValues() []string { return schema.Names(OpenCodeSession) }
 
 func (h SessionHeader) Valid() bool { return h == "" || h == OpenCodeSession }
 

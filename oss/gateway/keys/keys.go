@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/delinoio/mono/oss/gateway/schema"
 )
 
 var (
@@ -102,11 +104,32 @@ func intersect(parent, child []string) []string {
 	return result
 }
 
-func (c Caps) valid() bool { return c.Requests >= 0 && c.Tokens >= 0 && c.MicroUSD >= 0 }
+func (c Caps) validate() error {
+	for _, limit := range []struct {
+		name  string
+		value int64
+	}{{"Requests", c.Requests}, {"Tokens", c.Tokens}, {"MicroUSD", c.MicroUSD}} {
+		if limit.value < 0 {
+			return schema.New(ErrInvalid, schema.Path(limit.name), "A cap must not be negative.", "Use 0 for no cap at this level.")
+		}
+	}
+	return nil
+}
 
-func (p Policy) valid(now time.Time) bool {
-	return p.Caps.valid() && (p.ExpiresAt.IsZero() || p.ExpiresAt.After(now)) &&
-		!slices.Contains(p.Models, "") && !slices.Contains(p.Providers, "")
+func (p Policy) validate(now time.Time) error {
+	if err := p.Caps.validate(); err != nil {
+		return err
+	}
+	if !p.ExpiresAt.IsZero() && !p.ExpiresAt.After(now) {
+		return schema.New(ErrInvalid, "/ExpiresAt", "The expiry must be in the future.", "")
+	}
+	if i := slices.Index(p.Models, ""); i >= 0 {
+		return schema.New(ErrInvalid, schema.Path("Models", i), "A model must not be empty.", "Omit Models to inherit all models. An empty list grants none.")
+	}
+	if i := slices.Index(p.Providers, ""); i >= 0 {
+		return schema.New(ErrInvalid, schema.Path("Providers", i), "A provider must not be empty.", "Omit Providers to inherit all providers. An empty list grants none.")
+	}
+	return nil
 }
 
 func newID(now time.Time) string {
