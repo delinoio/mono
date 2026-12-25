@@ -61,6 +61,7 @@ function run(
     runnerTempName = "runner-temp",
     dir = mkdtempSync(join(tmpdir(), "infisical-env-")),
     realCurl,
+    curlConfigs = {},
     env = {},
     args = ["/servers/accounts-api"],
     trace = false,
@@ -154,7 +155,10 @@ fi
   if (realCurl) {
     // Records the request like the stub, then runs the real curl against the
     // loopback server. Only the transport is redirected: curl still reads the
-    // configuration file the helper wrote, with the same arguments.
+    // configuration file the helper wrote, with the same arguments. The
+    // original first argument (`--disable` from the helper) stays first,
+    // because curl skips its default configuration files only when `-q` or
+    // `--disable` is the first argument. The added options follow it.
     writeFileSync(
       curl,
       `#!/usr/bin/env bash
@@ -171,14 +175,22 @@ while (( $# > 0 )); do
 done
 cp "$config" "$STUB_DIR/request-$n.conf"
 printf '600\\n' > "$STUB_DIR/request-$n.modes"
-exec "$REAL_CURL" --cacert "$LOOPBACK_CA" \\
+exec "$REAL_CURL" "\${original[0]}" --cacert "$LOOPBACK_CA" \\
   --connect-to "infisical.example:443:127.0.0.1:$LOOPBACK_PORT" \\
   --connect-to "token.actions.example:443:127.0.0.1:$LOOPBACK_PORT" \\
-  "\${original[@]}"
+  "\${original[@]:1}"
 `,
     );
   }
   chmodSync(curl, 0o755);
+  // The fixture never reads the default curl configuration of the account:
+  // every place where curl looks for it is a private directory, which holds
+  // only the files that a test plants.
+  const curlHome = join(dir, "curl-home");
+  mkdirSync(curlHome);
+  for (const [name, content] of Object.entries(curlConfigs)) {
+    writeFileSync(join(curlHome, name), content);
+  }
   const result = spawnSync(
     "bash",
     [...(trace ? ["-x"] : []), helper, ...args],
@@ -186,6 +198,9 @@ exec "$REAL_CURL" --cacert "$LOOPBACK_CA" \\
       encoding: "utf8",
       env: {
         PATH: `${bin}${delimiter}${process.env.PATH}`,
+        HOME: curlHome,
+        CURL_HOME: curlHome,
+        XDG_CONFIG_HOME: curlHome,
         STUB_DIR: dir,
         REAL_JQ: realJq,
         NODE_BIN: process.execPath,
@@ -454,6 +469,44 @@ test(
       );
       assert.deepEqual(result.runnerTempEntries, [], name);
     }
+  },
+);
+
+test(
+  "ignores the default curl configuration with the real curl",
+  { skip },
+  async (t) => {
+    const prerequisites = loopbackPrerequisites(t);
+    if (!prerequisites) {
+      t.skip("curl or openssl is not available");
+      return;
+    }
+    // A default configuration that breaks every request when curl reads it:
+    // the proxy does not exist. `.curlrc` is the file of `CURL_HOME` and
+    // `HOME`, and `curlrc` is the file of `XDG_CONFIG_HOME`.
+    const defaultConfig = 'proxy = "http://127.0.0.1:1"\n';
+    const dir = mkdtempSync(join(tmpdir(), "infisical-env-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const port = await startLoopback(t, prerequisites, dir);
+    const result = run(t, {
+      dir,
+      curlConfigs: { ".curlrc": defaultConfig, curlrc: defaultConfig },
+      realCurl: { curl: prerequisites.curl, ca: prerequisites.cert, port },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(
+      result.stdout,
+      "DATABASE_URL=postgres://u:value-marker@db/app?sslmode=require\nLOG_LEVEL=info\n",
+    );
+    assert.equal(result.requests.length, 3);
+    for (const request of result.requests) {
+      // The helper arguments reach the real curl with `--disable` first, and
+      // the request still uses the configuration file of the helper.
+      assert.match(request.args, /^--disable /);
+      assert.match(request.args, /--config \S+\.conf /);
+      assert.match(request.config, /^url = "https:\/\//m);
+    }
+    assertTokensPrivate(result);
   },
 );
 
