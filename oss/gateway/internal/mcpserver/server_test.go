@@ -258,6 +258,11 @@ func TestApprovalByConfirmation(t *testing.T) {
 		}
 		return g
 	}
+	f.g.set("account.usage", object{"Accounts": []object{}})
+	if text, failed := f.call("remove_account", object{"name": ""}); !failed || !strings.Contains(text, "name is empty") {
+		t.Fatal(text)
+	}
+	f.g.set("account.usage", object{"Accounts": []object{{"Key": "go-1", "Providers": []string{"p"}, "Pools": []string{"plans"}, "Status": "active", "Details": object{}}}})
 	preview(object{"name": "go-1"})
 	preview(object{"name": "go-1", "confirmation": "invented"})
 	// Another tool, input or state, and a late or used confirmation.

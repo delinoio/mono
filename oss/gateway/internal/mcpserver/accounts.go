@@ -150,7 +150,7 @@ func (s *Server) begin(form connect.Page, service connect.Service, options conne
 		// unknown outcome, so only the end of the server stops the call.
 		result := save(s.ctx, connect.Account{Name: form.Account, Key: entry.Key, Issued: oauth})
 		if result.Status == connect.Failed {
-			entry.Reply(false, "The gateway saved nothing. "+result.Error.Error())
+			entry.Reply(false, result.Failure())
 		} else {
 			entry.Reply(true, "The gateway saved the key encrypted. Your assistant can now see the status of the account.")
 			s.update(c, func(c *connection) {
@@ -341,6 +341,9 @@ func (s *Server) registerAccountsManage() {
 		})
 	add(s, tool{"remove_account", "Remove account", "Delete the key of an account from the gateway and the account from its pools. Needs the approval of the person. The key stays valid at the provider.", destroys, false},
 		func(ctx context.Context, req *mcp.CallToolRequest, in accountNameInput) (*mcp.CallToolResult, gated[removedAccount], error) {
+			if in.Name == "" {
+				return nil, gated[removedAccount]{}, errors.New("name is empty. Call list_accounts to see the names")
+			}
 			reports, err := s.connector.Accounts(ctx, in.Name)
 			if err != nil {
 				return nil, gated[removedAccount]{}, err
