@@ -1,0 +1,122 @@
+# Bereitstellung
+
+Diese Seite beschreibt die Einrichtung eines Servers für ein Team: TLS, Netzwerk, Dienstverwaltung, Replikate und Prozessüberwachung. Führen Sie zuerst die Schritte unter [Installation](/de/guide/gateway/installation) aus.
+
+## Voraussetzungen
+
+- Eine PostgreSQL-Datenbank, die ausschließlich das Gateway verwendet. Wenn die Datenbank auf einem anderen Host läuft, verwenden Sie TLS mit Zertifikatsprüfung: Fügen Sie `sslmode=verify-full` zu `DATABASE_URL` hinzu.
+- Ein Reverse-Proxy oder ein Load Balancer, der TLS terminiert. Das Gateway selbst unterstützt nur HTTP.
+- Ein Secret-Manager für `MASTER_KEY`, das Datenbankpasswort und die Tokens der Integrationen.
+
+## TLS vor dem Gateway einrichten {#tls}
+
+Das Gateway lauscht standardmäßig auf `127.0.0.1:8080`, sodass ein Proxy auf demselben Host es erreichen kann. Wenn der Proxy auf einem anderen Host läuft, setzen Sie `ADDR` beispielsweise auf `:8080` und lassen Sie in Ihrer Firewall nur den Proxy zu.
+
+Geben Sie nur diese Pfade frei:
+
+| Pfad                                    | Benutzer                                                                                  |
+| --------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `/v1/`, `/v1beta/`, `/api/v1/`          | Anwendungen                                                                               |
+| `/`, `/console/`                        | Personen, die die Konsole verwenden                                                       |
+| `/delino.gateway.v1.ManagementService/` | Konsole, CLI und Dienstkonten                                                             |
+| `/status`                               | Alle, wenn Sie einen [Status veröffentlichen](/de/guide/gateway/monitoring#public-status) |
+
+Halten Sie `/metrics`, `/livez` und `/readyz` privat. Sie erfordern keine Authentifizierung.
+
+Dieses Beispiel für Caddy ruft ein Zertifikat ab und gibt die privaten Pfade nicht frei:
+
+```text
+gateway.example.org {
+  @private path /metrics /livez /readyz
+  respond @private 404
+  reverse_proxy 127.0.0.1:8080
+}
+```
+
+Konfigurieren Sie den Proxy nach diesen Regeln:
+
+- Puffern Sie keine Antworten. Streams müssen den Client sofort erreichen. Lassen Sie WebSocket-Verbindungen zu, wenn Sie Realtime verwenden.
+- Setzen Sie die Zeitlimits des Proxys höher als das [Zeitlimit des Gateways](/de/guide/gateway/inference-api#limits).
+- Lassen Sie Anfragetexte mit einer Größe von bis zu 64 MiB zu, wenn Ihre Anwendungen Dateien oder Bilder senden.
+- Schreiben Sie weder Anfrage- oder Antworttexte noch Abfragezeichenfolgen oder die Header `Authorization`, `X-Api-Key` und `X-Goog-Api-Key` ins Protokoll.
+- Wenn Sie den Zugriff auf bestimmte Clientnetzwerke beschränken müssen, tun Sie dies im Proxy. Das Gateway sieht nur die [Adresse des Proxys](/de/guide/gateway/policies#access).
+
+Die Verwaltungs-API und die Inferenz-API können unterschiedliche Hostnamen oder Netzwerke verwenden. Geben Sie beispielsweise die Inferenzpfade für Ihre Anwendungen und die anderen Pfade nur in Ihrem Büronetzwerk frei.
+
+Das Gateway benötigt ausgehende HTTPS-Verbindungen zu den Anbietern sowie zu den von Ihnen konfigurierten Secret-Stores, Webhooks und dem Identitätsanbieter.
+
+## Als Dienst ausführen
+
+Dieses Beispiel zeigt eine systemd-Unit. Erstellen Sie einen Systembenutzer `delino-gateway` und schreiben Sie die Einstellungen im Format `NAME=value` zeilenweise in die Datei `/etc/delino-gateway/env` mit den Zugriffsrechten `0600`. Setzen Sie JSON-Werte in einfache Anführungszeichen.
+
+```ini
+[Unit]
+Description=Delino Gateway
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=delino-gateway
+EnvironmentFile=/etc/delino-gateway/env
+ExecStart=/usr/local/bin/delino-gateway serve
+Restart=on-failure
+TimeoutStopSec=45
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Bei Containern stellen Sie die Einstellungen über die Secret-Verwaltung Ihrer Plattform bereit. Der Container benötigt kein Volume.
+
+## Gateway stoppen {#stop}
+
+Nach SIGTERM oder SIGINT lehnt das Gateway neue Verbindungen ab und gibt laufenden Anfragen 15 Sekunden Zeit, um abgeschlossen zu werden. Eine Anfrage, die noch keinen Anbieter erreicht hat, erhält den Status 503.
+
+Nach 15 Sekunden bricht das Gateway die verbleibenden Anfragen ab, vermerkt sie als `uncertain` und beendet sich mit dem Status 1. [Klären Sie diese Anfragen](/de/guide/gateway/usage#settle). Wenn alle Anfragen rechtzeitig abgeschlossen wurden, ist der Exit-Status 0.
+
+Geben Sie dem Prozess mindestens 35 Sekunden Zeit, bevor Ihre Dienstverwaltung ihn zwangsweise beendet:
+
+- systemd: `TimeoutStopSec=45`.
+- Docker: `docker stop -t 35 <container>`. Der Standardwert von 10 Sekunden ist zu kurz.
+- Kubernetes: `terminationGracePeriodSeconds: 45`.
+
+## Mehrere Prozesse ausführen {#replicas}
+
+Sie können mehrere Gateway-Prozesse mit derselben Datenbank ausführen. Alle Prozesse verwenden gemeinsame Budgets, Ratenlimits, Sitzungen und eine gemeinsame Warteschlange.
+
+- Verwenden Sie für alle Prozesse dieselbe Version, dieselben Werte für `DATABASE_URL` und `MASTER_KEY` und dieselben Einstellungen. Secret-Stores und Webhooks werden für jeden Prozess separat konfiguriert. Abweichungen führen daher nur bei einem Teil der Anfragen zu Fehlern.
+- Der Load Balancer benötigt keine Sitzungsaffinität.
+- Rufen Sie `/metrics` für jeden Prozess ab.
+
+Mehr Prozesse verbessern die Verfügbarkeit. Sie erhöhen nicht die Anzahl der Schreibvorgänge pro Sekunde, da alle Prozesse in dieselbe Datenbankzeile schreiben. Jede Inferenzanfrage löst mehrere Schreibvorgänge aus. Je mehr Anfragen, Nutzungsdatensätze und Audit-Einträge gespeichert bleiben, desto länger dauert jeder einzelne Schreibvorgang. Wenn das Gateway langsam wird, verringern Sie die Werte für [`REQUEST_TTL`, `USAGE_TTL` und `AUDIT_TTL`](/de/guide/gateway/settings) und testen Sie unter realistischer Last.
+
+## Prozesszustand prüfen {#health}
+
+| Endpunkt      | Erfolg | Verwendung                                                                                                                                                                                              |
+| ------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /livez`  | 204    | Der Prozess läuft. Verwenden Sie diesen Endpunkt, um zu entscheiden, ob ein Neustart erforderlich ist.                                                                                                  |
+| `GET /readyz` | 204    | Das Gateway kann seine Datenbank lesen und verfügt bei Verwendung von Hybrid über eine gültige Richtlinie. Verwenden Sie diesen Endpunkt für den Load Balancer. Bei einem Fehler lautet der Status 503. |
+
+Der Zustand der Anbieter hat keinen Einfluss auf diese Ergebnisse. Unter [Anfragen und Überwachung](/de/guide/gateway/monitoring) finden Sie Informationen zu Metriken, Traces und Warnmeldungen.
+
+## Checkliste für den Produktivbetrieb
+
+1. `MASTER_KEY` ist in einem Secret-Manager und getrennt von den Datenbanksicherungen gespeichert.
+2. Die Datenbank wird täglich gesichert und Sie haben eine [Wiederherstellung](/de/guide/gateway/backup-upgrade#disaster) getestet.
+3. TLS ist aktiv und `/metrics` ist nicht öffentlich zugänglich.
+4. Der Arbeitsbereich hat ein [Budget](/de/guide/gateway/policies#budgets) und für jeden virtuellen Schlüssel gelten Limits.
+5. [Zustandsprüfungen](/de/guide/gateway/routing#health) sind aktiviert oder Sie haben `Failures` für Anbieter ohne Modellliste festgelegt.
+6. [Warnmeldungen](/de/guide/gateway/monitoring#alerts) zu Budgets und Vorfällen erreichen Ihr Team.
+7. Anwendungen führen bei Anfragen mit ungewissem Ausgang keine automatischen [Wiederholungsversuche](/de/guide/gateway/applications#retries) durch.
+
+## Gateway entfernen {#removal}
+
+1. Stellen Sie Ihre Anwendungen auf einen anderen Endpunkt um und widerrufen Sie die virtuellen Schlüssel.
+2. Widerrufen Sie die Anbieterschlüssel beim jeweiligen Anbieter.
+3. Stoppen Sie das Gateway und entfernen Sie die ausführbare Datei oder das Container-Image.
+4. Löschen Sie die Datenbank und ihre Sicherungen, wenn Sie die Nutzungs- und Audit-Datensätze nicht mehr benötigen. Löschen Sie anschließend den Installationsschlüssel.
+
+## Nächste Schritte
+
+- [Sicherung und Upgrade](/de/guide/gateway/backup-upgrade)
+- [Einstellungsreferenz](/de/guide/gateway/settings)

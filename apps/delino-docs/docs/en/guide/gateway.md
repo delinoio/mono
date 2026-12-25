@@ -1,82 +1,99 @@
 # Delino Gateway
 
-Delino Gateway is a self-hosted AI gateway. Your applications call one endpoint with a workspace key and a model alias. You can change the model, the provider or the credentials behind an alias without a change to your applications.
+Delino Gateway is a self-hosted AI gateway. Your applications send model requests to one endpoint, with a key and a model name that you define. The gateway selects the provider, adds the provider credential, applies your limits and records the cost.
 
-**Delino Gateway is a development preview.** Start with a mock provider, and read the [operator guide](https://github.com/delinoio/mono/blob/main/oss/gateway/OPERATIONS.md) before you enable a provider that charges you.
+**Delino Gateway is a development preview.** Interfaces can change between versions. Start with a mock provider, and set limits before you use a provider that charges you.
 
-## Install the gateway
+## Who it is for
 
-1. Open the [Delino Gateway releases](https://github.com/delinoio/mono/releases?q=delino-gateway&expanded=true).
-2. Download `delino-gateway-v<version>-linux-<arch>.tar.gz` for `amd64` or `arm64`.
-3. Compare the file with its entry in `SHA256SUMS`.
-4. Extract the archive, and put `delino-gateway` on your `PATH`.
+- **Application developers** call one endpoint with the SDK of OpenAI, Anthropic or Gemini. They do not handle provider credentials.
+- **Platform teams** change the model, the provider or the credential behind a name, without a change to the applications.
+- **Budget owners** set limits for a workspace, a customer, a key or an agent run, and see the cost of each request.
 
-The executable includes the server, the command-line tool and the web console.
+## How it works
 
-## Start the gateway
+One executable, `delino-gateway`, contains the server, the web console and the command-line tool. It keeps its state in PostgreSQL.
 
-You need a dedicated PostgreSQL database and a database role that can create tables.
+1. An application sends a request with a virtual key and the name of an alias.
+2. The gateway checks the key, the policies and the budgets.
+3. It selects a route of the alias, and sends the request to the provider in its original format.
+4. If the provider fails before the response starts, the gateway can try the next route.
+5. The gateway returns the response, and records the attempts, the tokens and the cost. It does not store the prompt or the response, unless you turn on the result cache.
 
-1. Set `DATABASE_URL` to the connection URL of the database.
-2. Create an installation key with `openssl rand -base64 32`, and set it as `MASTER_KEY`. Keep the key in a secret manager. If you lose it, you cannot read the stored data.
-3. Create the owner and start the server. The password must have 12 to 1024 bytes.
+The gateway forwards the native request format of the provider. It does not convert an OpenAI request into an Anthropic or Gemini request.
 
-   ```bash
-   read -rs -p 'Owner password: ' password
-   printf '%s\n' "$password" | delino-gateway bootstrap owner@example.org --json >/dev/null
-   unset password
-   delino-gateway serve
-   ```
+## Concepts
 
-4. Open `http://127.0.0.1:8080` and sign in to the web console.
+| Concept          | Meaning                                                                                                       |
+| ---------------- | ------------------------------------------------------------------------------------------------------------- |
+| **Installation** | One database with its installation key. One or more gateway processes use it.                                 |
+| **Organization** | The top level for access. It contains teams.                                                                  |
+| **Team**         | A group of people with roles. It contains workspaces.                                                         |
+| **Workspace**    | The unit of configuration. Providers, aliases, keys, policies and usage belong to one workspace.              |
+| **Provider**     | An upstream API endpoint and the API paths that you permit. A mock provider needs no account and has no cost. |
+| **Provider key** | The credential of an upstream account. It stays in the gateway.                                               |
+| **Alias**        | The model name that applications send. It has one or more routes.                                             |
+| **Route**        | One provider, one provider key and one upstream model, with its price and features.                           |
+| **Virtual key**  | The token that an application uses for inference. It works in one workspace.                                  |
+| **Policy**       | Access rules, limits and content rules for a workspace, a virtual key or a customer.                          |
+| **Run**          | One agent execution. Requests with its ID share its limits, and you can stop it.                              |
 
-Before you permit remote access, put a TLS endpoint in front of the gateway.
+An inference token and a management token are different. A virtual key cannot change the configuration. A personal session or a service account cannot send inference requests.
 
-## Send a test request
+## Supported platforms
 
-This example uses a mock provider, so it needs no provider account and has no cost. It needs `curl` and `jq`.
+- The releases contain Linux executables for `amd64` and `arm64`, and a container image for both architectures.
+- For other systems, [build the gateway from the source](/guide/gateway/installation#build).
+- The gateway needs a PostgreSQL database.
 
-1. In a second terminal, sign in and keep the session in environment variables:
+## Current limits
 
-   ```bash
-   read -rs -p 'Owner password: ' password
-   session="$(printf '%s\n' "$password" | delino-gateway login owner@example.org --json)"
-   export DELINO_GATEWAY_TOKEN="$(printf '%s\n' "$session" | jq -er '.Token')"
-   export DELINO_GATEWAY_WORKSPACE="$(printf '%s\n' "$session" | jq -er '.Workspace')"
-   unset password session
-   ```
+- The installation stores its state in one encrypted database row. All write operations wait for each other. The time of each operation increases with the retained data. Test with your own load and retention before you use the gateway in production.
+- `GET /v1/models` returns the list of one provider, not the list of your aliases.
+- A mock provider does not support Realtime connections.
+- After three consecutive failures, the gateway stops the use of a model. It uses the model again only after a successful health probe, and the probes are off by default. See [Health and recovery](/guide/gateway/routing#health).
+- There is no compatibility guarantee for earlier versions.
 
-2. Add the mock provider, the alias `coding` and a workspace key:
+## Find a page for your task
 
-   ```bash
-   printf '%s\n' '{"Name":"demo","Mock":true}' |
-     delino-gateway rpc provider.set --input -
-   printf '%s\n' '{"Name":"coding","Routes":[{"Provider":"demo","Model":"demo-v1","Context":8192,"Free":true}]}' |
-     delino-gateway rpc alias.set --input -
-   virtual_key="$(printf '%s\n' '{"Name":"local-demo"}' |
-     delino-gateway rpc key.issue --input - --json | jq -er '.Token')"
-   ```
+Set up the gateway:
 
-3. Call the alias through the OpenAI-compatible endpoint:
+- [Install the gateway](/guide/gateway/installation), or use [Docker Compose](/guide/gateway/docker-compose)
+- [Quickstart](/guide/gateway/quickstart): from an empty database to the first request, without a provider account
+- [Providers and keys](/guide/gateway/providers): connect a real provider
+- [Aliases and routing](/guide/gateway/routing): prices, fallback, health and routing rules
 
-   ```bash
-   curl http://127.0.0.1:8080/v1/chat/completions \
-     -H "Authorization: Bearer $virtual_key" \
-     -H 'Content-Type: application/json' \
-     -d '{"model":"coding","messages":[{"role":"user","content":"Hello"}]}'
-   ```
+Give access and set limits:
 
-The console shows the request, the selected model and the provider attempts.
+- [Virtual keys](/guide/gateway/virtual-keys)
+- [Policies and budgets](/guide/gateway/policies)
+- [Users and access](/guide/gateway/access)
+- [Agent runs](/guide/gateway/agent-runs)
 
-## Connect a provider
+Use and examine it:
 
-The gateway accepts the native request formats of OpenAI, Anthropic and Gemini. To use a real provider, register its endpoint and credential, set the spending limits, and then replace the mock route of the alias. The [provider setup](https://github.com/delinoio/mono/blob/main/oss/gateway/README.md#connect-an-authorized-provider) gives the commands. A call to a real provider can cause charges from that provider.
+- [Connect an application](/guide/gateway/applications)
+- [Inference API](/guide/gateway/inference-api)
+- [Usage and costs](/guide/gateway/usage)
+- [Requests and monitoring](/guide/gateway/monitoring)
 
-## Use Gateway Cloud
+Operate it:
 
-Delino Gateway Cloud is a hosted preview with two modes:
+- [Workspace configuration](/guide/gateway/configuration): YAML, rollback, cache and shadow traffic
+- [Deployment](/guide/gateway/deployment)
+- [Backup and upgrade](/guide/gateway/backup-upgrade)
+- [Security and data](/guide/gateway/security)
+- [Troubleshooting](/guide/gateway/troubleshooting)
 
-- **Hosted inference:** Delino runs the gateway, and you supply your own provider credentials.
-- **Hybrid:** Your installation runs the requests, and you manage its policy from Gateway Cloud.
+Find a detail:
 
-You pay the model provider directly. Gateway Cloud adds no fees during the preview. See the [Gateway Cloud guide](https://github.com/delinoio/mono/blob/main/oss/gateway/CLOUD.md) for the setup.
+- [Command reference](/guide/gateway/cli)
+- [Settings reference](/guide/gateway/settings)
+
+## Gateway Cloud
+
+[Gateway Cloud](/guide/gateway/cloud) is a hosted preview. Delino can run the gateway for you, or you can manage the policy of your own installation from the cloud.
+
+## License
+
+Delino Gateway uses the Apache License 2.0. The [source code](https://github.com/delinoio/mono/tree/main/oss/gateway) is public.
