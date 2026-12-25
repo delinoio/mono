@@ -21,12 +21,12 @@ Un propietario o administrador de la cuenta de facturación puede invitar a otra
 
 ## Precios de OwnSand
 
-| Uso                                                | Precio                       |
-| -------------------------------------------------- | ---------------------------- |
-| Datos que envía el relay de Delino                 | $0.09 por GiB                |
-| Almacenamiento de snapshots exportados             | $0.03 por GiB al mes         |
-| Llamadas a la API que modifican o ejecutan trabajo | $4.50 por millón de llamadas |
-| Llamadas a la API que leen datos                   | $0.36 por millón de llamadas |
+| Uso                                                                                                  | Precio                       |
+| ---------------------------------------------------------------------------------------------------- | ---------------------------- |
+| Datos que envía el relay de Delino                                                                   | $0.09 por GiB                |
+| Almacenamiento de snapshots exportados                                                               | $0.03 por GiB al mes         |
+| Llamadas a la API que inician un comando, leen o escriben un archivo, o crean o modifican un recurso | $4.50 por millón de llamadas |
+| Llamadas a la API que solo obtienen o enumeran recursos, como dispositivos y sandboxes               | $0.36 por millón de llamadas |
 
 OwnSand no cobra por los dispositivos, los miembros ni el tiempo de ejecución de los sandboxes. No hay nivel gratuito ni periodo de prueba. Los datos que van directamente entre tu ordenador y un dispositivo no usan el relay.
 

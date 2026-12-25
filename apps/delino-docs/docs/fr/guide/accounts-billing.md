@@ -21,12 +21,12 @@ Un propriétaire ou un administrateur du compte de facturation peut inviter d’
 
 ## Tarifs d’OwnSand
 
-| Utilisation                                        | Prix                       |
-| -------------------------------------------------- | -------------------------- |
-| Données envoyées par le relais Delino              | $0.09 par Gio              |
-| Stockage des snapshots exportés                    | $0.03 par Gio et par mois  |
-| Appels d’API qui modifient ou exécutent du travail | $4.50 par million d’appels |
-| Appels d’API qui lisent des données                | $0.36 par million d’appels |
+| Utilisation                                                                                                | Prix                       |
+| ---------------------------------------------------------------------------------------------------------- | -------------------------- |
+| Données envoyées par le relais Delino                                                                      | $0.09 par Gio              |
+| Stockage des snapshots exportés                                                                            | $0.03 par Gio et par mois  |
+| Appels d’API qui lancent une commande, lisent ou écrivent un fichier, ou créent ou modifient une ressource | $4.50 par million d’appels |
+| Appels d’API qui ne font qu’obtenir ou lister des ressources, comme les appareils et les sandboxes         | $0.36 par million d’appels |
 
 OwnSand ne facture ni les appareils, ni les membres, ni le temps d’exécution des sandboxes. Il n’y a ni offre gratuite ni période d’essai. Les données qui transitent directement entre votre ordinateur et un appareil n’utilisent pas le relais.
 

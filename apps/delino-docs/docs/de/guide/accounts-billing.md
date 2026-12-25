@@ -21,12 +21,12 @@ Eigentümer und Admins des Abrechnungskontos können andere Personen per E-Mail 
 
 ## OwnSand-Preise
 
-| Nutzung                                       | Preis                     |
-| --------------------------------------------- | ------------------------- |
-| Vom Delino-Relay gesendete Daten              | $0.09 pro GiB             |
-| Speicher für exportierte Snapshots            | $0.03 pro GiB und Monat   |
-| API-Aufrufe, die Arbeit ändern oder ausführen | $4.50 pro Million Aufrufe |
-| API-Aufrufe, die Daten lesen                  | $0.36 pro Million Aufrufe |
+| Nutzung                                                                                                          | Preis                     |
+| ---------------------------------------------------------------------------------------------------------------- | ------------------------- |
+| Vom Delino-Relay gesendete Daten                                                                                 | $0.09 pro GiB             |
+| Speicher für exportierte Snapshots                                                                               | $0.03 pro GiB und Monat   |
+| API-Aufrufe, die einen Befehl starten, eine Datei lesen oder schreiben oder eine Ressource erstellen oder ändern | $4.50 pro Million Aufrufe |
+| API-Aufrufe, die Ressourcen wie Geräte und Sandboxes nur abrufen oder auflisten                                  | $0.36 pro Million Aufrufe |
 
 OwnSand berechnet nichts für Geräte, Mitglieder oder die Laufzeit von Sandboxes. Es gibt kein kostenloses Kontingent und keine Testphase. Daten, die direkt zwischen Ihrem Computer und einem Gerät übertragen werden, nutzen das Relay nicht.
 

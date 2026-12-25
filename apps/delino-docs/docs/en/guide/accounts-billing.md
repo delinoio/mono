@@ -21,12 +21,12 @@ An owner or admin of the billing account can invite other people by email.
 
 ## OwnSand prices
 
-| Usage                             | Price                    |
-| --------------------------------- | ------------------------ |
-| Data that the Delino relay sends  | $0.09 per GiB            |
-| Storage of exported snapshots     | $0.03 per GiB each month |
-| API calls that change or run work | $4.50 per million calls  |
-| API calls that read data          | $0.36 per million calls  |
+| Usage                                                                                | Price                    |
+| ------------------------------------------------------------------------------------ | ------------------------ |
+| Data that the Delino relay sends                                                     | $0.09 per GiB            |
+| Storage of exported snapshots                                                        | $0.03 per GiB each month |
+| API calls that start a command, read or write a file, or create or change a resource | $4.50 per million calls  |
+| API calls that only get or list resources, such as devices and sandboxes             | $0.36 per million calls  |
 
 OwnSand does not charge for devices, members or the running time of sandboxes. There is no free tier or trial. Data that goes directly between your computer and a device does not use the relay.
 
