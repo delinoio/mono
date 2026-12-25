@@ -1782,6 +1782,76 @@ test.each([" ", "0x1", "1e0", "1.0", "1\n", "+1", "-0", "9007199254740992"])(
   },
 );
 
+test.each([
+  ["q1", "253402300800"],
+  ["q1", "-62135596801"],
+  ["m1:o", "253402300800"],
+  ["m1:o", "-62135596801"],
+])(
+  "rejects the %s request page token with seconds %s outside the timestamp range",
+  async (kind, seconds) => {
+    const work = createClient(WorkService, createMockTransport());
+    const position = `${Priority.NORMAL}:${seconds}:0:${MOCK_IDS.queuedJob}`;
+    const pageToken = kind === "q1" ? `q1:${position}` : `${kind}:${position}`;
+    const page = { organizationId: MOCK_IDS.acme, pageToken };
+    await expect(
+      work.listRequests({ ...page, includeEnded: kind === "m1:o" }),
+    ).rejects.toMatchObject({
+      code: Code.InvalidArgument,
+      rawMessage: "invalid page_token",
+    });
+  },
+);
+
+test.each(["253402300800", "-62135596801"])(
+  "rejects the ended request page token with seconds %s outside the timestamp range",
+  async (seconds) => {
+    const work = createClient(WorkService, createMockTransport());
+    await expect(
+      work.listRequests({
+        organizationId: MOCK_IDS.acme,
+        includeEnded: true,
+        pageToken: `m1:e:${seconds}:0:${MOCK_IDS.endedJob}`,
+      }),
+    ).rejects.toMatchObject({
+      code: Code.InvalidArgument,
+      rawMessage: "invalid page_token",
+    });
+  },
+);
+
+test.each([
+  ["253402300799", []],
+  ["-62135596800", [MOCK_IDS.queuedAgent, MOCK_IDS.queuedDev]],
+])(
+  "accepts the active request page token with the boundary seconds %s",
+  async (seconds, expected) => {
+    const work = createClient(WorkService, createMockTransport());
+    const page = await work.listRequests({
+      organizationId: MOCK_IDS.acme,
+      pageToken: `q1:${Priority.NORMAL}:${seconds}:0:${MOCK_IDS.queuedJob}`,
+    });
+    // The boundary is a normal priority request at the end or the start of
+    // time: the seeded normal requests queued before it are skipped.
+    expect(page.requests.map((row) => row.requestId)).toEqual(expected);
+  },
+);
+
+test("resumes the active request page from a first page token in queue order", async () => {
+  const work = createClient(WorkService, createMockTransport());
+  const org = { organizationId: MOCK_IDS.acme };
+  const all = await work.listRequests({ ...org, pageSize: 200 });
+  expect(all.requests.length).toBeGreaterThan(1);
+  const ids: string[] = [];
+  let pageToken = "";
+  do {
+    const next = await work.listRequests({ ...org, pageSize: 1, pageToken });
+    ids.push(...next.requests.map((row) => row.requestId));
+    pageToken = next.nextPageToken;
+  } while (pageToken !== "" && ids.length < 20);
+  expect(ids).toEqual(all.requests.map((row) => row.requestId));
+});
+
 test("resumes the active request page after the last request is canceled", async () => {
   const work = createClient(WorkService, createMockTransport());
   const org = { organizationId: MOCK_IDS.acme };
