@@ -52,7 +52,7 @@ The `catalog.search` JSON result keeps `ID`, `Name`, `Listings` and `References`
 
 `pool.set` takes `Name`, `Strategy`, `Members` (`Key`, `Tier`) and `Models`, and returns the pool with its `Owner`. `pool.delete` takes `Name`. `pool.list` adds `Accounts`, `Available`, `Total` and `RetryAt` to each pool. An entry of `Accounts` has `Key`, `Tier`, `Providers`, `Available` and, when known, `Reason`, `RetryAt` and `LastUsed`.
 
-`credential.list` reports `Owner`, `AttestedAt` and `Endpoints` of an owned account. A denied route reports its `Pool`. `simulate` explains the order of the accounts in `Choices`.
+`credential.list` reports `Owner`, `AttestedAt` and `Endpoints` of an owned account. Each entry of `Versions` in `key.list` reports in `Holder` the person who received its token. A denied route reports its `Pool`. `simulate` explains the order of the accounts in `Choices`.
 
 ### Cloud management
 
