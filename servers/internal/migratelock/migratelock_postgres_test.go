@@ -6,9 +6,12 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"net"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgproto3"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 
@@ -32,6 +35,12 @@ const (
 	releaseBudget       = 10 * time.Second
 	releasePollInterval = 20 * time.Millisecond
 )
+
+// probeCloseBudget bounds the clean close of a probe connection. The close
+// sends PostgreSQL's termination message and can block on a stalled transport,
+// and the query budget of the probe may already be spent by then, so the close
+// gets a budget of its own.
+const probeCloseBudget = 5 * time.Second
 
 // pgLocker is a synthetic Goose session locker. SessionLock takes a real
 // session advisory lock. SessionUnlock releases it unless unlockErr is set;
@@ -101,6 +110,22 @@ func backendPID(t *testing.T, conn *sql.Conn) int {
 	return pid
 }
 
+// closeProbe closes a probe connection within budget. A close that stalls ends
+// when the budget does: pgx then closes the transport without waiting for the
+// server, so the caller reaches its later assertions and registered cleanups.
+// The budget starts from a context that ignores the cancellation of the test
+// context, because a canceled test still has to release its probe. The close
+// error is only logged: the probe has already reported its lock result, and a
+// failed clean close does not change it.
+func closeProbe(t testing.TB, conn interface{ Close(context.Context) error }, budget time.Duration) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), budget)
+	defer cancel()
+	if err := conn.Close(ctx); err != nil {
+		t.Logf("close probe connection: %v", err)
+	}
+}
+
 // tryLockFromNewSession reports whether an independent connection can take the
 // advisory lock right now, and releases it again.
 func tryLockFromNewSession(t *testing.T, url string) bool {
@@ -111,7 +136,7 @@ func tryLockFromNewSession(t *testing.T, url string) bool {
 	if err != nil {
 		t.Fatal("connect independent session failed")
 	}
-	defer func() { _ = other.Close(context.Background()) }()
+	defer closeProbe(t, other, probeCloseBudget)
 	var got bool
 	if err := other.QueryRow(ctx, "SELECT pg_try_advisory_lock($1)", testLockID).Scan(&got); err != nil {
 		t.Fatalf("try advisory lock: %v", err)
@@ -122,6 +147,98 @@ func tryLockFromNewSession(t *testing.T, url string) bool {
 		}
 	}
 	return got
+}
+
+// stalledCloseConn connects pgx to a fake server that finishes the startup
+// and then never reads again. The transport is a net.Pipe, which has no
+// buffer: the termination message that a clean close writes blocks until the
+// deadline of the transport, which pgx sets when the close context ends. A
+// close without a deadline would block until the test ends.
+func stalledCloseConn(t *testing.T) *pgx.Conn {
+	t.Helper()
+	client, server := net.Pipe()
+	t.Cleanup(func() { _ = server.Close() })
+	go func() {
+		backend := pgproto3.NewBackend(server, server)
+		if _, err := backend.ReceiveStartupMessage(); err != nil {
+			return
+		}
+		backend.Send(&pgproto3.AuthenticationOk{})
+		backend.Send(&pgproto3.BackendKeyData{ProcessID: 1, SecretKey: []byte{0, 0, 0, 1}})
+		backend.Send(&pgproto3.ReadyForQuery{TxStatus: 'I'})
+		_ = backend.Flush()
+	}()
+	cfg, err := pgx.ParseConfig("postgres://probe@fake/probe?sslmode=disable")
+	if err != nil {
+		t.Fatalf("parse fake URL: %v", err)
+	}
+	cfg.DialFunc = func(context.Context, string, string) (net.Conn, error) { return client, nil }
+	cfg.LookupFunc = func(_ context.Context, host string) ([]string, error) { return []string{host}, nil }
+	conn, err := pgx.ConnectConfig(t.Context(), cfg)
+	if err != nil {
+		t.Fatalf("connect to the fake server: %v", err)
+	}
+	return conn
+}
+
+func TestCloseProbeReturnsWithinBudgetWhenCloseStalls(t *testing.T) {
+	t.Parallel()
+	const budget = 200 * time.Millisecond
+	conn := stalledCloseConn(t)
+
+	done := make(chan struct{})
+	start := time.Now()
+	go func() {
+		closeProbe(t, conn, budget)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("closeProbe did not return after the close budget ended")
+	}
+	if elapsed := time.Since(start); elapsed < budget {
+		t.Fatalf("closeProbe returned after %v, before the %v budget: the close did not stall", elapsed, budget)
+	}
+	if !conn.IsClosed() {
+		t.Fatal("probe connection is still open after the close budget ended")
+	}
+}
+
+func TestCloseProbeIgnoresCanceledTestContext(t *testing.T) {
+	t.Parallel()
+	closer := &recordingCloser{}
+	// t.Context is canceled before cleanups run, and a canceled test still has
+	// to release its probe, so the closer must get a live, bounded context.
+	t.Run("canceled", func(t *testing.T) {
+		closeProbeAfterCancel(t, closer)
+	})
+	if closer.err != nil {
+		t.Fatalf("closer context = %v, want a live context", closer.err)
+	}
+	if !closer.called || !closer.hasDeadline {
+		t.Fatalf("closer called = %v, has deadline = %v, want a bounded call", closer.called, closer.hasDeadline)
+	}
+}
+
+type recordingCloser struct {
+	called      bool
+	hasDeadline bool
+	err         error
+}
+
+func (c *recordingCloser) Close(ctx context.Context) error {
+	c.called = true
+	_, c.hasDeadline = ctx.Deadline()
+	c.err = ctx.Err()
+	return nil
+}
+
+// closeProbeAfterCancel runs closeProbe from a cleanup, where t.Context is
+// already canceled.
+func closeProbeAfterCancel(t *testing.T, closer *recordingCloser) {
+	t.Helper()
+	t.Cleanup(func() { closeProbe(t, closer, time.Second) })
 }
 
 // waitForLockRelease probes until the lock is free or the budget ends, and
