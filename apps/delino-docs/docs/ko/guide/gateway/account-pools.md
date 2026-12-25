@@ -219,7 +219,7 @@ printf '%s\n' '{"Rules": [
 ]}' | delino-gateway rpc monitor.configure --input -
 ```
 
-`monitor.configure`는 모든 규칙을 교체하므로 기존 규칙도 목록에 넣으세요. `monitor.get`으로 알림을 읽거나 [웹훅](/ko/guide/gateway/monitoring#alerts)을 추가하세요. `credential` 종류의 규칙은 계정에 새 키가 필요할 때도 알림을 기록합니다.
+`monitor.configure`는 모든 규칙과 공개 상태 항목을 대체합니다. 먼저 `monitor.get`으로 기존 설정을 확인하고, 기존 `Rules`와 `Publish` 항목도 입력에 넣으세요. `monitor.get`으로 알림을 읽거나 [웹훅](/ko/guide/gateway/monitoring#alerts)을 추가하세요. `credential` 종류의 규칙은 계정에 새 키가 필요할 때도 알림을 기록합니다.
 
 ## 키 교체 및 계정 제거 {#manage}
 

@@ -219,7 +219,7 @@ printf '%s\n' '{"Rules": [
 ]}' | delino-gateway rpc monitor.configure --input -
 ```
 
-`monitor.configure` sustituye todas las reglas, así que incluye en la lista las que ya tienes. Lee las alertas con `monitor.get` o añade un [webhook](/es/guide/gateway/monitoring#alerts). La regla de tipo `credential` también registra una alerta cuando una cuenta necesita una clave nueva.
+`monitor.configure` sustituye todas las reglas y todas las entradas de estado públicas. Consúltalas primero con `monitor.get` e incluye en la entrada los elementos de `Rules` y `Publish` que ya tienes. Lee las alertas con `monitor.get` o añade un [webhook](/es/guide/gateway/monitoring#alerts). La regla de tipo `credential` también registra una alerta cuando una cuenta necesita una clave nueva.
 
 ## Sustituir una clave o eliminar una cuenta {#manage}
 

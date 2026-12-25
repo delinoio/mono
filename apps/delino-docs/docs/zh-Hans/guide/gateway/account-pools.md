@@ -219,7 +219,7 @@ printf '%s\n' '{"Rules": [
 ]}' | delino-gateway rpc monitor.configure --input -
 ```
 
-`monitor.configure` 会替换所有规则，因此请将现有规则也加入列表。可使用 `monitor.get` 读取告警，或添加 [Webhook](/zh-Hans/guide/gateway/monitoring#alerts)。当账号需要新密钥时，`credential` 类型的规则也会记录告警。
+`monitor.configure` 会替换所有规则和所有公开状态条目。请先使用 `monitor.get` 读取现有配置，并将现有的 `Rules` 和 `Publish` 条目也加入输入。可使用 `monitor.get` 读取告警，或添加 [Webhook](/zh-Hans/guide/gateway/monitoring#alerts)。当账号需要新密钥时，`credential` 类型的规则也会记录告警。
 
 ## 更换密钥或移除账号 {#manage}
 

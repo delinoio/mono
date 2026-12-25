@@ -219,7 +219,7 @@ printf '%s\n' '{"Rules": [
 ]}' | delino-gateway rpc monitor.configure --input -
 ```
 
-`monitor.configure` はすべてのルールを置き換えるため、既存のルールもリストに含めてください。アラートは `monitor.get` で読み取るか、[Webhook](/ja/guide/gateway/monitoring#alerts) を追加して受け取ります。`credential` のルールは、アカウントに新しいキーが必要になったときにもアラートを記録します。
+`monitor.configure` は、すべてのルールと公開ステータスの全エントリを置き換えます。先に `monitor.get` で現在の設定を取得し、既存の `Rules` と `Publish` のエントリも入力に含めてください。アラートは `monitor.get` で読み取るか、[Webhook](/ja/guide/gateway/monitoring#alerts) を追加して受け取ります。`credential` のルールは、アカウントに新しいキーが必要になったときにもアラートを記録します。
 
 ## キーを交換する、アカウントを削除する {#manage}
 

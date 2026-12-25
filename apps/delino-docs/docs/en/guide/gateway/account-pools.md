@@ -219,7 +219,7 @@ printf '%s\n' '{"Rules": [
 ]}' | delino-gateway rpc monitor.configure --input -
 ```
 
-`monitor.configure` replaces all rules, so add your existing rules to the list. Read the alerts with `monitor.get`, or add a [webhook](/guide/gateway/monitoring#alerts). The rule of the kind `credential` also records an alert when an account needs a new key.
+`monitor.configure` replaces all rules and all public status entries. Read them first with `monitor.get`, and add your existing `Rules` and `Publish` entries to the input. Read the alerts with `monitor.get`, or add a [webhook](/guide/gateway/monitoring#alerts). The rule of the kind `credential` also records an alert when an account needs a new key.
 
 ## Replace a key or remove an account {#manage}
 
