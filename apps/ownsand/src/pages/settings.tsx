@@ -54,7 +54,7 @@ import {
 import { formatTime, labels } from "../format.ts";
 import { useI18n, useLatestTranslate } from "../i18n.ts";
 import { membersBoundary, useMembers } from "../members.ts";
-import { repeatedLabels } from "../revocation.ts";
+import { distinctLabels } from "../revocation.ts";
 import { can, Permission } from "../roles.ts";
 import { RouteId, routePath, useRouter } from "../router.tsx";
 import { enumText } from "../text.ts";
@@ -433,10 +433,12 @@ function OwnerActions({
         userId,
         name: displayName || userId,
       }));
-    const repeatedNames = repeatedLabels(eligible.map(({ name }) => name));
-    return eligible.map(({ userId, name }) => ({
+    const finalLabels = distinctLabels(
+      eligible.map(({ userId, name }) => ({ id: userId, label: name })),
+    );
+    return eligible.map(({ userId }) => ({
       userId,
-      label: repeatedNames.has(name) ? `${name} (${userId})` : name,
+      label: finalLabels.get(userId) ?? userId,
     }));
   }, [members.members]);
   const selectedMember = candidates.find((m) => m.userId === target);
