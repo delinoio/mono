@@ -161,11 +161,7 @@ func (s *Service) placementDevices(ctx context.Context, tx pgx.Tx, orgID string,
 		COALESCE(a.pending_ids, '{}'), COALESCE(a.pending_disks, '{}')
 		FROM devices d LEFT JOIN LATERAL (
 			SELECT sum(s.vcpu_count)::bigint AS vcpu,
-				-- Match scheduler.EffectiveMemoryMiB, which saturates at MaxInt64.
-				sum(s.memory_mib + CASE
-					WHEN d.host_os = 3 /* HOST_OS_WINDOWS */
-						AND mod(s.memory_mib, 2) = 1 AND s.memory_mib < 9223372036854775807
-					THEN 1 ELSE 0 END)::bigint AS memory,
+				`+allocatedMemorySQL+` AS memory,
 				sum(s.disk_gib)::bigint AS disk,
 				count(*) FILTER (WHERE s.guest_os = 2)::int AS macos,
 				-- A create from a snapshot or template keeps the earlier rule: its

@@ -221,6 +221,22 @@ func (h DeviceHandler) RevokeEnrollmentToken(ctx context.Context, req *connect.R
 
 // Devices.
 
+// allocatedMemorySQL is the SQL expression of the memory that the active
+// sandboxes of a device reserve. It reads the device as d and the sandbox as s.
+// It matches scheduler.EffectiveMemoryMiB, which saturates at MaxInt64.
+// sum() over bigint values returns numeric, so the sum of several large
+// legacy reservations (the server once admitted them) can exceed MaxInt64 and
+// a plain ::bigint cast would fail with SQLSTATE 22003, breaking every device
+// read and every placement of the organization. LEAST caps the sum at
+// MaxInt64 first, which the scheduler treats as no remaining memory. LEAST
+// ignores NULL, so COALESCE turns the empty sum of a device without
+// reservations into 0 and not into the cap. Keep both
+// allocation queries on this one expression so that they cannot drift.
+const allocatedMemorySQL = `LEAST(COALESCE(sum(s.memory_mib + CASE
+				WHEN d.host_os = 3 /* HOST_OS_WINDOWS */
+					AND mod(s.memory_mib, 2) = 1 AND s.memory_mib < 9223372036854775807
+				THEN 1 ELSE 0 END), 0), 9223372036854775807::numeric)::bigint`
+
 // deviceSelect selects a device with its allocation: the resources of its
 // CREATING, RUNNING, PAUSED and DELETING sandboxes by stored agent state.
 const deviceSelect = `SELECT d.device_id::text, d.organization_id::text, d.name, d.state, d.host_os, d.arch, d.agent_version,
@@ -229,11 +245,7 @@ const deviceSelect = `SELECT d.device_id::text, d.organization_id::text, d.name,
 	COALESCE(a.vcpu, 0), COALESCE(a.memory, 0), COALESCE(a.disk, 0), COALESCE(a.macos, 0)
 	FROM devices d LEFT JOIN LATERAL (
 		SELECT sum(s.vcpu_count)::bigint AS vcpu,
-			-- Match scheduler.EffectiveMemoryMiB, which saturates at MaxInt64.
-			sum(s.memory_mib + CASE
-				WHEN d.host_os = 3 /* HOST_OS_WINDOWS */
-					AND mod(s.memory_mib, 2) = 1 AND s.memory_mib < 9223372036854775807
-				THEN 1 ELSE 0 END)::bigint AS memory,
+			` + allocatedMemorySQL + ` AS memory,
 			sum(s.disk_gib)::bigint AS disk,
 			count(*) FILTER (WHERE s.guest_os = 2)::int AS macos
 		FROM sandboxes s WHERE s.device_id = d.device_id AND s.agent_state IN (1, 2, 3, 4)
