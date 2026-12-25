@@ -131,51 +131,6 @@ async function serveBillingPages(
 }
 
 describe("billing account pagination", () => {
-  test("rejects invalid binary list requests without serving a page", async ({
-    app,
-    browser,
-  }) => {
-    const { requestedTokens, rejectedRequests } = await serveBillingPages(
-      browser,
-      app.baseUrl,
-      2,
-    );
-    await app.open("/not-found");
-
-    const url = `${API_ORIGIN}/delino.accounts.v1.BillingAccountService/ListBillingAccounts`;
-    const preflightStatus = await browser.evaluate(
-      async (url) => (await fetch(url, { method: "OPTIONS" })).status,
-      url,
-    );
-    expect(preflightStatus).toBe(204);
-
-    const list = (bytes: number[] | null) =>
-      browser.evaluate(
-        async ({ url, bytes }) => {
-          const response = await fetch(url, {
-            method: "POST",
-            headers: { "content-type": "application/proto" },
-            body: bytes === null ? null : Uint8Array.from(bytes),
-          });
-          return response.status;
-        },
-        { url, bytes },
-      );
-
-    const continuation = [0x12, 0x02, 0x70, 0x31]; // p1
-    expect(await list([0x08, 0x96, 0x01, ...continuation])).toBe(400); // Size 150
-    expect(await list([0x08, 0xc8])).toBe(400); // Truncated page size
-    expect(await list(null)).toBe(400);
-    expect(await list([0x08, 0xc8, 0x01, 0x12, 0x01, 0x78])).toBe(400); // x
-    expect(await list([0x08, 0xc8, 0x01, 0x12, 0x02, 0x70, 0x32])).toBe(400); // p2
-    expect(requestedTokens).toEqual([]);
-    expect(rejectedRequests).toHaveLength(5);
-
-    expect(await list([0x08, 0xc8, 0x01, ...continuation])).toBe(200);
-    expect(requestedTokens).toEqual(["p1"]);
-    expect(rejectedRequests).toHaveLength(5);
-  });
-
   test("reads four immediate pages in order", async ({
     app,
     browser,

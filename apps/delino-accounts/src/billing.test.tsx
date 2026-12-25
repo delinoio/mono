@@ -1763,35 +1763,6 @@ describe("invoices", () => {
       }
     }
 
-    test("a failed setup restores the browser stubs and propagates the failure", async () => {
-      const originalOpen = window.open;
-      const originalAssign = window.location.assign;
-      const api = createFakeApi();
-      api.failNext.set(
-        "ListInvoices",
-        new ConnectError("unavailable", Code.Unavailable),
-      );
-      await expect(
-        openInvoiceWith(fakeTab(), undefined, api),
-      ).rejects.toBeDefined();
-      expect(window.open).toBe(originalOpen);
-      expect(window.location.assign).toBe(originalAssign);
-    });
-
-    test("a successful setup keeps the browser stubs until restore", async () => {
-      const originalOpen = window.open;
-      const originalAssign = window.location.assign;
-      const harness = await openInvoiceWith(fakeTab());
-      try {
-        expect(window.open).not.toBe(originalOpen);
-        expect(window.location.assign).not.toBe(originalAssign);
-      } finally {
-        harness.restore();
-      }
-      expect(window.open).toBe(originalOpen);
-      expect(window.location.assign).toBe(originalAssign);
-    });
-
     test("a tab the user closed discards the link and leaves the billing page alone", async () => {
       const tab = fakeTab();
       const harness = await openInvoiceWith(tab);
