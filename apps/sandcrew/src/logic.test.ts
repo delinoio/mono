@@ -525,6 +525,61 @@ describe("transcript", () => {
     expect(isTurnRunning(t)).toBe(true);
   });
 
+  describe("activity of a session state", () => {
+    // A value that no generated enum declares, as a newer protocol minor sends it.
+    const UNDECLARED = 99 as AgentActivity;
+    const state = (value: AgentActivity) => ({
+      case: "sessionState" as const,
+      value: { state: value },
+    });
+
+    test.each([AgentActivity.WORKING, AgentActivity.WAITING_FOR_PERMISSION])(
+      "keeps the running turn after an unknown activity that follows %s",
+      (known) => {
+        const t = buildTranscript(events(state(known), state(UNDECLARED)));
+        expect(t.activity).toBe(known);
+        expect(isTurnRunning(t)).toBe(true);
+      },
+    );
+
+    test("keeps the running turn after an unset activity", () => {
+      const t = buildTranscript(
+        events(state(AgentActivity.WORKING), state(AgentActivity.UNSPECIFIED)),
+      );
+      expect(t.activity).toBe(AgentActivity.WORKING);
+      expect(isTurnRunning(t)).toBe(true);
+    });
+
+    test("ends the running turn at a recognized idle activity after an unknown one", () => {
+      const t = buildTranscript(
+        events(
+          state(AgentActivity.WORKING),
+          state(UNDECLARED),
+          state(AgentActivity.IDLE),
+        ),
+      );
+      expect(t.activity).toBe(AgentActivity.IDLE);
+      expect(isTurnRunning(t)).toBe(false);
+    });
+
+    test("leaves an unknown activity as no turn when no known activity came before", () => {
+      const t = buildTranscript(events(state(UNDECLARED)));
+      expect(t.activity).toBe(AgentActivity.UNSPECIFIED);
+      expect(isTurnRunning(t)).toBe(false);
+    });
+
+    test("keeps the events of an unknown activity in the merged sequence", () => {
+      const merged = mergeEvents(events(state(AgentActivity.WORKING)), [
+        create(TranscriptEventSchema, {
+          sequence: 2n,
+          event: state(UNDECLARED),
+        }),
+      ]);
+      expect(merged.map((e) => e.sequence)).toEqual([1n, 2n]);
+      expect(isTurnRunning(buildTranscript(merged))).toBe(true);
+    });
+  });
+
   test("shows the tool call details that come only with a permission request", () => {
     const t = buildTranscript(
       events({
