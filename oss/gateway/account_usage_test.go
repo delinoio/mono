@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/oss/gateway/catalog"
+	"github.com/delinoio/mono/oss/gateway/hybrid"
 	"github.com/delinoio/mono/oss/gateway/identity"
 	"github.com/delinoio/mono/oss/gateway/metering"
 	"github.com/delinoio/mono/oss/gateway/monitor"
@@ -564,6 +566,62 @@ func TestPlanUsageReplicas(t *testing.T) {
 	}
 	if c, block = read(); len(c.Usage.Reports) != 0 || block != nil {
 		t.Fatalf("applied the report of a replaced key: %+v %+v", c.Usage, block)
+	}
+}
+
+// A change during the secret lookup stops the request that the lookup prepared.
+func TestPlanUsageRecheck(t *testing.T) {
+	const installation = "installation"
+	cloud, err := hybrid.New(hybrid.Config{Endpoint: "https://cloud.example.org", InstallationID: installation, Token: "token", SigningKey: make([]byte, 32), Validity: time.Hour, MaxAttempts: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, test := range map[string]struct {
+		change func(*state, *space)
+		sent   int32
+	}{
+		"unchanged":     {func(*state, *space) {}, 1},
+		"expired lease": {func(s *state, _ *space) { s.Hybrid.Expires = time.Now().Add(-time.Second) }, 0},
+		"replaced key":  {func(_ *state, sp *space) { c := sp.Credentials["go"]; c.Revision = newID(); sp.Credentials["go"] = c }, 0},
+		"shared key":    {func(_ *state, sp *space) { c := sp.Credentials["go"]; c.Owner = ""; sp.Credentials["go"] = c }, 0},
+		"revoked key":   {func(_ *state, sp *space) { delete(sp.Credentials, "go") }, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g, person, _ := operationTestDB(t)
+			g.cloud = cloud
+			ws := person.Workspace
+			vendor := &usageVendor{}
+			vendor.set(200, goUsage("ok", time.Now().Add(50*time.Hour)))
+			g.client = &http.Client{Transport: vendor}
+			var lookups atomic.Int32
+			secretStore := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				lookups.Add(1)
+				if err := g.db.Update(r.Context(), func(s *state) error { test.change(s, s.space(ws)); return nil }); err != nil {
+					t.Error(err)
+				}
+				io.WriteString(w, `{"data":{"data":{"key":"s"}}}`)
+			}))
+			defer secretStore.Close()
+			t.Setenv("STORE_TEST_TOKEN", "store")
+			t.Setenv("SECRET_STORES", fmt.Sprintf(`[{"Workspace":%q,"Ref":"read","Purpose":"provider","Backend":"vault","Secret":"source","TokenEnv":"STORE_TEST_TOKEN","Endpoint":%q,"Mount":"kv","Field":"key"}]`, ws, secretStore.URL))
+			// The secret client has no transport of its own.
+			old := http.DefaultTransport
+			http.DefaultTransport = secretStore.Client().Transport
+			defer func() { http.DefaultTransport = old }()
+			g.must(t, func(s *state) {
+				now := time.Now().UTC()
+				s.Hybrid = hybrid.State{InstallationID: installation, Version: 1, LastSync: now, Expires: now.Add(time.Hour)}
+				if _, err := g.configure(s, person.Actor, ws, "account.connect", json.RawMessage(`{"Service":"opencode-go","Name":"go","Pool":"plans","Ref":"read","OwnAccount":true}`), now); err != nil {
+					t.Fatal(err)
+				}
+			})
+			if _, err := g.syncPlanUsage(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if lookups.Load() != 1 || vendor.calls.Load() != test.sent {
+				t.Fatalf("%d secret lookups, %d usage requests", lookups.Load(), vendor.calls.Load())
+			}
+		})
 	}
 }
 

@@ -284,9 +284,10 @@ func (g *gateway) syncPlanUsage(ctx context.Context) (bool, error) {
 	var readings []plans.Reading
 	err := plans.ErrUnavailable
 	if refresh == nil {
-		// A secret lookup can outlast the access of the owner or the key.
+		// A secret lookup can outlast the access of the owner, the key or the
+		// policy lease of a Hybrid installation.
 		if g.db.View(ctx, func(s *state) error {
-			if _, ok := job.current(s); !ok {
+			if _, ok := job.current(s); !ok || g.cloud != nil && !g.cloud.Allowed(&s.Hybrid, time.Now()) {
 				return errDenied
 			}
 			return nil
