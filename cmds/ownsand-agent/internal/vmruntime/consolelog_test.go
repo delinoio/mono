@@ -749,3 +749,78 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 		time.Sleep(time.Millisecond)
 	}
 }
+
+// The budget of a file follows the file, not a stale reservation: a write that
+// failed gives its bytes back, and a file that was removed and recreated
+// without ForgetCappedLog starts from its own size.
+func TestCappedLogBudgetTracksTheFile(t *testing.T) {
+	logger := newTestLogger(io.Discard)
+	path := filepath.Join(t.TempDir(), "firecracker.log")
+	w1, err := OpenCappedLog(path, 64, logger, "sbx", ConsoleLogKindFirecracker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w1.Write(bytes.Repeat([]byte("1"), 40))
+	w1.Close()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	w2, err := OpenCappedLog(path, 64, logger, "sbx", ConsoleLogKindFirecracker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w2.Write(bytes.Repeat([]byte("2"), 100))
+	w2.Close()
+	got, _ := os.ReadFile(path)
+	if want := strings.Repeat("2", 64); string(got) != want {
+		t.Fatalf("recreated file = %q, want %q", got, want)
+	}
+
+	// A write that fails gives its reservation back.
+	path3 := filepath.Join(t.TempDir(), "firecracker.log")
+	w3, err := OpenCappedLog(path3, 64, logger, "sbx", ConsoleLogKindFirecracker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w3.f.Close() // the next file write fails
+	w3.Write(bytes.Repeat([]byte("3"), 40))
+	w3.budget.mu.Lock()
+	reserved, inflight := w3.budget.reserved, w3.budget.inflight
+	w3.budget.mu.Unlock()
+	if reserved != 0 || inflight != 0 {
+		t.Fatalf("budget after a failed write = %d reserved, %d in flight, want 0 and 0", reserved, inflight)
+	}
+}
+
+// Exactly the cap fills the file; the output after it is consumed without an
+// error, and a later opening of the full file keeps it unchanged.
+func TestCappedLogBoundaryAtExactlyTheCap(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "firecracker.log")
+	logger := newTestLogger(io.Discard)
+	w, err := OpenCappedLog(path, ConsoleLogLimit, logger, "sbx", ConsoleLogKindFirecracker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := w.Write(bytes.Repeat([]byte("a"), int(ConsoleLogLimit))); n != int(ConsoleLogLimit) || err != nil {
+		t.Fatalf("Write at the cap = %d, %v", n, err)
+	}
+	if n, err := w.Write([]byte("extra")); n != 5 || err != nil {
+		t.Fatalf("Write after the cap = %d, %v, want the bytes consumed and no error", n, err)
+	}
+	w.Close()
+	w2, err := OpenCappedLog(path, ConsoleLogLimit, logger, "sbx", ConsoleLogKindFirecracker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := w2.Write([]byte("extra")); n != 5 || err != nil {
+		t.Fatalf("Write on the later opening = %d, %v", n, err)
+	}
+	w2.Close()
+	st, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Size() != ConsoleLogLimit {
+		t.Fatalf("file size = %d, want the cap %d", st.Size(), ConsoleLogLimit)
+	}
+}

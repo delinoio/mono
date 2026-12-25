@@ -3,10 +3,12 @@
 package vmruntime
 
 import (
+	"bytes"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -61,5 +63,141 @@ func TestCappedLogCloseDoesNotWaitForStalledWrite(t *testing.T) {
 	// A write after Close still consumes its bytes at once.
 	if n, err := log.Write([]byte("late")); n != 4 || err != nil {
 		t.Fatalf("Write after Close = %d, %v", n, err)
+	}
+}
+
+// gatedWriter is a file writer whose writes block until release is closed and
+// then append through a second handle of the file, like a write that a stalled
+// file system completes after the log closed its own handle. A write to a
+// regular file cannot stall in a test any other way, and a FIFO write stops
+// at the close instead of completing after it.
+type gatedWriter struct {
+	inner   fileWriter
+	target  *os.File
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (g *gatedWriter) write(_ *os.File, p []byte) (int, error) {
+	close(g.entered)
+	<-g.release
+	return g.target.Write(p)
+}
+
+func (g *gatedWriter) stop(wait time.Duration) (bool, bool) { return g.inner.stop(wait) }
+
+// openGatedLog opens a log whose next write stalls until the returned release
+// function runs.
+func openGatedLog(t *testing.T, path string, limit int64) (log *CappedLog, entered <-chan struct{}, release func()) {
+	t.Helper()
+	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
+	log, err := OpenCappedLog(path, limit, logger, "sbx", ConsoleLogKindFirecracker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = target.Close() })
+	g := &gatedWriter{inner: log.file, target: target, entered: make(chan struct{}), release: make(chan struct{})}
+	log.file = g
+	var once sync.Once
+	return log, g.entered, func() { once.Do(func() { close(g.release) }) }
+}
+
+// A write of an earlier opening that is still in flight when the next opening
+// starts counts against the cap of the file: it completes after the later
+// opening used its share, and the file still ends at the cap.
+func TestCappedLogStalledWriteOfEarlierOpeningCountsAgainstCap(t *testing.T) {
+	const limit = 150_000
+	path := filepath.Join(t.TempDir(), "firecracker.log")
+	first, entered, release := openGatedLog(t, path, limit)
+	defer release()
+	writeReturned := make(chan struct{})
+	go func() {
+		defer close(writeReturned)
+		if n, err := first.Write(bytes.Repeat([]byte("a"), 100_000)); n != 100_000 || err != nil {
+			t.Errorf("first Write = %d, %v", n, err)
+		}
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first write did not reach the file")
+	}
+	// The bounded stop closes the log while its write is stalled.
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// The fallback opening starts and uses the rest of the cap.
+	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
+	second, err := OpenCappedLog(path, limit, logger, "sbx", ConsoleLogKindFirecracker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := second.Write(bytes.Repeat([]byte("b"), 200_000)); n != 200_000 || err != nil {
+		t.Fatalf("second Write = %d, %v: output after the cap must be consumed without an error", n, err)
+	}
+	if err := second.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// The stalled write completes after both openings wrote.
+	release()
+	select {
+	case <-writeReturned:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first write did not return after its release")
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if int64(len(got)) != limit {
+		t.Fatalf("file size = %d, want exactly the cap %d", len(got), limit)
+	}
+	want := append(bytes.Repeat([]byte("b"), 50_000), bytes.Repeat([]byte("a"), 100_000)...)
+	if !bytes.Equal(got, want) {
+		t.Fatal("the file does not hold the 50000 bytes of the fallback and then the 100000 bytes of the stalled write")
+	}
+}
+
+// Control: when the write of the earlier opening completes before the next
+// opening, the file keeps its prefix and the next opening adds only the rest.
+func TestCappedLogCompletedWriteOfEarlierOpeningKeepsSequentialCap(t *testing.T) {
+	const limit = 150_000
+	path := filepath.Join(t.TempDir(), "firecracker.log")
+	first, entered, release := openGatedLog(t, path, limit)
+	writeReturned := make(chan struct{})
+	go func() {
+		defer close(writeReturned)
+		first.Write(bytes.Repeat([]byte("a"), 100_000))
+	}()
+	<-entered
+	release()
+	<-writeReturned
+	if err := first.Close(); err != nil {
+		t.Fatal(err)
+	}
+	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
+	second, err := OpenCappedLog(path, limit, logger, "sbx", ConsoleLogKindFirecracker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := second.Write(bytes.Repeat([]byte("b"), 200_000)); n != 200_000 || err != nil {
+		t.Fatalf("second Write = %d, %v", n, err)
+	}
+	if err := second.Close(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := append(bytes.Repeat([]byte("a"), 100_000), bytes.Repeat([]byte("b"), 50_000)...)
+	if !bytes.Equal(got, want) {
+		t.Fatalf("file = %d bytes, want the 100000 bytes of the first opening then 50000 of the second", len(got))
 	}
 }

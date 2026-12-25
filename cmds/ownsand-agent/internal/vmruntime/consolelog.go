@@ -96,6 +96,64 @@ func ForgetCappedLog(path string) {
 	capWarnedPaths.Lock()
 	delete(capWarnedPaths.paths, key)
 	capWarnedPaths.Unlock()
+	logBudgets.Lock()
+	delete(logBudgets.byPath, key)
+	logBudgets.Unlock()
+}
+
+// fileWriter is the part of logFileWriter that a CappedLog uses. It is an
+// interface only so that tests can stall a regular-file write.
+type fileWriter interface {
+	write(f *os.File, p []byte) (int, error)
+	stop(wait time.Duration) (canceled, ended bool)
+}
+
+// logBudget is the byte budget that every opening of one log file shares. A
+// writer reserves the bytes it is about to write here before the file write,
+// so a write that is still in flight when its writer closes (a stalled disk
+// or file system lets it complete later, even after the file descriptor was
+// closed) stays counted for the next opening. Without the shared reservation
+// the next opening would count only the bytes that the file already shows and
+// could spend the same headroom again.
+type logBudget struct {
+	mu sync.Mutex
+	// reserved is the number of bytes that the writers of this process put in
+	// the file or that their in-flight writes may still put in it, plus the
+	// bytes that the file held when it was opened.
+	reserved int64
+	// inflight is the number of file writes that were reserved and did not
+	// return yet.
+	inflight int
+}
+
+// logBudgets holds the budget of each log file that was opened, by registry
+// key. The state is process-wide for the same reason as capWarnedPaths: the
+// runtimes open the log from separate launches without a shared per-sandbox
+// owner. An entry is dropped by ForgetCappedLog.
+var logBudgets = struct {
+	sync.Mutex
+	byPath map[string]*logBudget
+}{byPath: map[string]*logBudget{}}
+
+// budgetFor returns the budget of the file at key and aligns it with the file
+// that was just opened, whose size is size. With no write in flight, size is
+// exact: it also drops a stale reservation of a file that was removed and
+// recreated without ForgetCappedLog. With a write in flight, the reservation
+// is kept, because the bytes of that write are not in the size yet.
+func budgetFor(key string, size int64) *logBudget {
+	logBudgets.Lock()
+	b := logBudgets.byPath[key]
+	if b == nil {
+		b = &logBudget{}
+		logBudgets.byPath[key] = b
+	}
+	logBudgets.Unlock()
+	b.mu.Lock()
+	if b.inflight == 0 || size > b.reserved {
+		b.reserved = size
+	}
+	b.mu.Unlock()
+	return b
 }
 
 // CappedLog is a writer that keeps the first limit bytes that a log file
@@ -105,6 +163,11 @@ func ForgetCappedLog(path string) {
 // after that, so the producer never blocks on a full pipe and never sees a
 // write error. It is safe for concurrent writers. It never logs the console
 // content.
+//
+// The openings of one file share one byte budget that counts the bytes of
+// writes that are still in flight (see logBudget), so a stalled write of an
+// earlier opening that returns after a later opening wrote cannot take the
+// file above the cap.
 //
 // A write to the file itself can stall (for example on a failing disk or a
 // hung network file system), and only that write blocks: Close never waits
@@ -122,16 +185,16 @@ type CappedLog struct {
 	// is why a stalled file write cannot block Close.
 	writeMu sync.Mutex
 	// file performs the writes to f, so that Close can end a stalled one.
-	file logFileWriter
+	file fileWriter
 
 	// mu guards the fields below and is never held across a file write.
-	mu      sync.Mutex
-	f       *os.File
-	limit   int64
-	written int64 // bytes in the file, including bytes of earlier openings
-	capped  bool  // the cap event was logged, by this writer or an earlier one for the file
-	failed  bool  // a write failure was logged; the file is not written again
-	closed  bool
+	mu     sync.Mutex
+	f      *os.File
+	limit  int64
+	budget *logBudget // bytes of the file, shared with every opening of it
+	capped bool       // the cap event was logged, by this writer or an earlier one for the file
+	failed bool       // a write failure was logged; the file is not written again
+	closed bool
 }
 
 // OpenCappedLog opens (creating it when needed) the log file at path for
@@ -186,15 +249,19 @@ func OpenCappedLog(path string, limit int64, logger *slog.Logger, sandboxID stri
 	// in the registry. A file below the cap cannot have reached it, so a stale
 	// entry is dropped.
 	key := capWarnedKey(path)
+	budget := budgetFor(key, size)
+	budget.mu.Lock()
+	reserved := budget.reserved
+	budget.mu.Unlock()
 	capped := false
 	capWarnedPaths.Lock()
-	if size < limit {
+	if reserved < limit {
 		delete(capWarnedPaths.paths, key)
 	} else {
 		_, capped = capWarnedPaths.paths[key]
 	}
 	capWarnedPaths.Unlock()
-	return &CappedLog{logger: logger, sandboxID: sandboxID, subject: subject, key: key, f: f, limit: limit, written: size, capped: capped}, nil
+	return &CappedLog{logger: logger, sandboxID: sandboxID, subject: subject, key: key, f: f, file: &logFileWriter{}, limit: limit, budget: budget, capped: capped}, nil
 }
 
 // NewCappedLog returns a CappedLog over f, which the log owns and closes. It
@@ -204,7 +271,7 @@ func NewCappedLog(f *os.File, limit int64, logger *slog.Logger, sandboxID string
 	if !kind.valid() {
 		return nil, fmt.Errorf("vmruntime: unsupported console log kind %d", int(kind))
 	}
-	return &CappedLog{logger: logger, sandboxID: sandboxID, subject: kind.subject(), key: capWarnedKey(f.Name()), f: f, limit: limit}, nil
+	return &CappedLog{logger: logger, sandboxID: sandboxID, subject: kind.subject(), key: capWarnedKey(f.Name()), f: f, file: &logFileWriter{}, limit: limit, budget: &logBudget{}}, nil
 }
 
 // Write keeps the part of p that fits below the cap and drops the rest. It
@@ -236,22 +303,39 @@ func (c *CappedLog) WriteUnless(p []byte, canceled func() bool) (int, error) {
 	}
 
 	c.mu.Lock()
-	keep := c.limit - c.written
+	skip := c.failed || c.closed
+	c.mu.Unlock()
+
+	// Reserve the bytes before the file write and give back what the write did
+	// not put in the file. The reservation, not the file size, is the count:
+	// a write of an earlier opening that did not return yet is still in it.
+	c.budget.mu.Lock()
+	keep := c.limit - c.budget.reserved
+	if keep < 0 {
+		keep = 0
+	}
 	if keep > int64(len(p)) {
 		keep = int64(len(p))
 	}
-	writeFile := keep > 0 && !c.failed && !c.closed
-	c.mu.Unlock()
+	writeFile := keep > 0 && !skip
+	if writeFile {
+		c.budget.reserved += keep
+		c.budget.inflight++
+	}
+	c.budget.mu.Unlock()
 
 	var n int
 	var err error
 	if writeFile {
 		n, err = c.file.write(c.f, p[:keep])
+		c.budget.mu.Lock()
+		c.budget.reserved -= keep - int64(n)
+		c.budget.inflight--
+		c.budget.mu.Unlock()
 	}
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.written += int64(n)
 	if err != nil && !c.closed {
 		c.failed = true
 		c.logger.Warn(c.subject+" write failed; discarding further output", "sandbox_id", c.sandboxID, "error", err)
