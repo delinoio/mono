@@ -1,5 +1,12 @@
 # @apps/sandrun
 
+## 0.2.3
+
+### Patch Changes
+
+- Updated dependencies [0b61a62]
+  - delino-i18n@0.1.4
+
 ## 0.2.2
 
 ### Patch Changes

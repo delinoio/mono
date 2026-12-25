@@ -1,5 +1,15 @@
 # @servers/accounts-api
 
+## 0.2.4
+
+### Patch Changes
+
+- 0b90f09: Keep the billing account and transaction IDs in the log record of a duplicate Paddle webhook delivery.
+- 49332ed: Read the membership check and the page of `ListLinkedOrganizations` from one database snapshot.
+- df413e2: Log the committed progress of a suspension sweep that fails after it recomputed at least one billing account.
+- 6949c65: Stop the server at startup when `DATABASE_URL`, `LOGTO_M2M_CLIENT_SECRET`, `RESEND_API_KEY`, `PADDLE_API_KEY` or `PADDLE_WEBHOOK_SECRET` consists only of Unicode white space, such as U+00A0, with an error that names the setting and omits the value.
+- fe1e78a: Deliver the credit expiry reminder of a grant when a chargeback reversal restores usable credit before the expiry after the worker abandoned the reminder for a spent grant, if no recipient got it.
+
 ## 0.2.3
 
 ### Patch Changes

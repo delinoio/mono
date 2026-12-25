@@ -1,5 +1,16 @@
 # @apps/sandcrew
 
+## 0.1.3
+
+### Patch Changes
+
+- 2177e97: Show only the guest OS restriction for the Windows runner profile in the mock API, because SandRun gives every dev session profile outbound networking.
+- 17792a9: Keep the Web Push language preference following explicit language selections when the stored selection generation is at `Number.MAX_SAFE_INTEGER`. The shared `delino-i18n` runtime now keeps generations at that limit instead of storing an unsafe value that it reads back as `0`, which made the push worker skip every later selection.
+- 0afdc9b: Keep the Stop button of a running turn when the bridge reports an agent activity that the console does not know, such as one that a newer protocol minor adds. The console now leaves the last known activity in effect and ignores only the unknown value.
+- 0cfb8ab: Keep the retry identity of an unconfirmed permission answer when the user leaves and returns to the session chat, so a retry of the same choice replays the first result.
+- Updated dependencies [0b61a62]
+  - delino-i18n@0.1.4
+
 ## 0.1.2
 
 ### Patch Changes

@@ -1,5 +1,11 @@
 # @delino/gateway-protos
 
+## 0.2.0
+
+### Minor Changes
+
+- abc556b: Add prices, limits and capabilities from models.dev to curated providers every day, and refresh each provider's own model index automatically. A price that drops to zero or changes by more than a factor of 4 waits for a decision in `model.review` and `model.resolve`. Set `MODELS_DEV_URL` to a mirror or to `off` to stop the download.
+
 ## 0.1.0
 
 ### Minor Changes

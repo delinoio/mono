@@ -1,5 +1,15 @@
 # @apps/delino-accounts
 
+## 0.2.3
+
+### Patch Changes
+
+- 4f81c62: Make the billing test fake reject a new top-up with `failed_precondition` when the subscription is not active, like the Accounts API.
+- 19bed55: Refresh the balance and credit grants of the mounted Overview every 10 seconds after a manual top-up is accepted, so a credit that posts after the payment is confirmed appears without a reload.
+- 19148b9: Explain the whole-cent rule, not the six-decimal limit, when a top-up or alert amount has more than six decimal places.
+- Updated dependencies [0b61a62]
+  - delino-i18n@0.1.4
+
 ## 0.2.2
 
 ### Patch Changes

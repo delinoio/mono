@@ -1,5 +1,19 @@
 # delino-gateway
 
+## 0.4.0
+
+### Minor Changes
+
+- 4400eaa: Add setup presets for OpenCode Go, MiniMax M Plan, Kimi Code, Synthetic, StepFun Step Plan and Ollama Cloud. Presets name their billing kind and key page. Hosted workspaces can register every curated remote provider, including base URLs with a path.
+- 857a7b0: Price cache writes and context tiers separately, and keep manual model values when a provider sync reports different ones. `model.set` accepts `CachedUSD`, `CacheWriteUSD`, `Tiers` and `Clear`.
+- 5ad3781: Keep a CLI login with `--save`. `login EMAIL --save`, `cloud login --save` and, for a service token, `login --token --save` and `cloud login --token --save` store it in the OS keychain, or in a private file without one, for the exact server. Saved Cloud logins refresh automatically. `whoami` shows the account, workspace and expiry, and `logout` revokes and deletes the login. Without `--save`, the CLI stores nothing.
+- 7df5df2: Point Claude Code, Codex or OpenCode at a gateway alias with `delino-gateway setup`. The command edits the user-level configuration of the client, stores the virtual key in a separate private file and can undo its changes.
+- abc556b: Add prices, limits and capabilities from models.dev to curated providers every day, and refresh each provider's own model index automatically. A price that drops to zero or changes by more than a factor of 4 waits for a decision in `model.review` and `model.resolve`. Set `MODELS_DEV_URL` to a mirror or to `off` to stop the download.
+
+### Patch Changes
+
+- 7df5df2: Accept the native requests of Claude Code and Codex. The gateway forwards the `beta` query parameter, `context_management` and `safeguards` of the Messages API and `client_metadata` of the Responses API, and it accepts the same virtual key in two headers.
+
 ## 0.3.0
 
 ### Minor Changes

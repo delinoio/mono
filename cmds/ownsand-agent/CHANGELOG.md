@@ -1,5 +1,20 @@
 # ownsand-agent
 
+## 0.3.0
+
+### Minor Changes
+
+- ae8ea91: Pause a sandbox to the device disk. On a device that offers it, `PauseSandbox` saves the memory of the sandbox and stops its VM. The paused sandbox then uses no vCPU and no memory of the device, does not block an agent update, and is still `PAUSED` after the agent restarts. Its disk allocation includes the saved memory. `ResumeSandbox` reserves the vCPUs and memory again and fails with `unavailable` when the device has no room; the sandbox then stays paused. A saved state that cannot be restored ends the sandbox with the new end reason `RESTORE_FAILED`. The billing suspension uses the same pause. The agent offers the pause with `OWNSAND_AGENT_MEMORY_STATE_PAUSE=true`; it is off by default.
+
+### Patch Changes
+
+- 44e4585: The Linux guest helper now keeps the real exit status and reports `timed_out=false` when the direct child of an exec exited before the timeout but the helper had not reaped it yet when the timeout fired. It also sends no timeout signal to the process group of that command, so a descendant that still runs is left alone. A direct child that still runs at the deadline keeps the existing timeout cleanup.
+- b05f249: Create the private write workspace in the destination directory of a write to another volume, and set its mode, through a pinned descriptor. A concurrent change of the workspace path can no longer make the helper change the permissions of an unrelated file or directory, and the helper rejects a workspace that it cannot verify.
+- e5be690: Keep the output of a detached macOS restore console drain out of the fallback console log. A drain write that waits behind another log write now sees the detach when it gets its turn, so late restore bytes can no longer append to the log or use up the cap of the cold-boot fallback.
+- fb2a360: Change the mode of a leftover listener lock sidecar only on the file that the Linux guest helper verified. The recovery of a `unix://` listener lock now opens the sidecar once, checks its type and owner on that descriptor, and changes the mode through the descriptor. A path that changes during the repair no longer receives the mode change, and the entry stays unchanged when the identity cannot be confirmed.
+- 5a046d7: Reject GPT used entries that start outside the usable sectors or end outside them before the agent accepts or rewrites a disk image.
+- dc8dbdf: Remove the distinct staging name of a finished write when the destination already named the staged file.
+
 ## 0.2.0
 
 ### Minor Changes

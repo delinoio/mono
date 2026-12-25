@@ -1,5 +1,11 @@
 # @apps/delino-site
 
+## 0.2.2
+
+### Patch Changes
+
+- 3f02d55: Keep Search open when Enter confirms an input method composition. Safari reports that Enter as key code 229 with `isComposing` false, and Search no longer opens the selected result for it.
+
 ## 0.2.1
 
 ### Patch Changes
