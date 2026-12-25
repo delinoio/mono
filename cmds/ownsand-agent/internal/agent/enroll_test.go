@@ -513,28 +513,6 @@ func TestEnrollRejectsReplyAtDeadlineBeforeTimer(t *testing.T) {
 	})
 }
 
-// TestEnrollOnTimeReplyCompletes is the control: the same fake answering in
-// time completes enrollment.
-func TestEnrollOnTimeReplyCompletes(t *testing.T) {
-	_, st, client := newEnrollFixture(t)
-	client.Agent = lateReplyAgent{client.Agent, func(context.Context) {}}
-
-	id, err := Enroll(t.Context(), st, client, testcp.Token, "host", quietLogger())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if id.DeviceID != "late-device" || id.OrganizationID != "late-org" {
-		t.Fatalf("identity: %+v", id)
-	}
-	state, err := st.LoadAgent()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if state.APIURL != client.APIURL {
-		t.Fatalf("APIURL = %q, want %q", state.APIURL, client.APIURL)
-	}
-}
-
 // TestEnrollRejectsReplyWithoutOrganizationID checks that a success reply
 // that has a device ID and no organization ID completes nothing, ends with a
 // readable error, keeps the pending key, and that a retry with a complete

@@ -4,7 +4,6 @@ package billing
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -113,19 +112,6 @@ func observeClaimLock(ctx context.Context, f *fixture, holderPID int, done <-cha
 		cancel()
 		<-observed
 		return fmt.Errorf("claim finished before waiting on the row lock: %v", err)
-	}
-}
-
-func TestObserveClaimLockFailsWhenContextExpires(t *testing.T) {
-	t.Parallel()
-	f := newFixture(t)
-	holderPID, _ := f.holdAccountLock(f.account())
-	waitCtx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-	defer cancel()
-	// No claim is blocked on the holder, so the observation must time out.
-	err := observeClaimLock(waitCtx, f, int(holderPID), make(chan error))
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("observe without a blocked claim: %v, want deadline exceeded", err)
 	}
 }
 

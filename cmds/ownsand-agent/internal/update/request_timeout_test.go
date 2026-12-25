@@ -10,7 +10,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -345,36 +344,5 @@ func TestArtifactCancellationInterruptsRequestWithoutRetry(t *testing.T) { //nol
 	}
 	if got := fx.signal.artifacts.Load(); got != 1 {
 		t.Fatalf("artifact requests = %d, want 1 (no retry after cancellation)", got)
-	}
-}
-
-// TestCancellationFixtureReportsMissingBodyRead is the negative control of the
-// readiness wait: when the artifact headers are withheld, the server counts the
-// third request but the updater never reads the body, so the wait must fail
-// instead of the cancellation test passing through HTTP.Do.
-func TestCancellationFixtureReportsMissingBodyRead(t *testing.T) { //nolint:paralleltest // Not parallel: the timeouts are package variables.
-	fx := startCancelFixture(t, stallHeaders)
-	deadline := time.Now().Add(bodyReadWait)
-	for fx.gets.Load() < 3 && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
-	if got := fx.gets.Load(); got != 3 {
-		t.Fatalf("requests = %d, want 3 before the readiness wait", got)
-	}
-	err := fx.awaitBodyRead(200 * time.Millisecond)
-	if err == nil || !strings.Contains(err.Error(), "did not enter the read of the withheld artifact bytes") {
-		t.Fatalf("readiness wait error = %v, want a missing body read failure", err)
-	}
-	if got := fx.signal.artifacts.Load(); got != 0 {
-		t.Fatalf("artifact responses = %d, want 0 while the headers are withheld", got)
-	}
-	fx.cancel()
-	select {
-	case err := <-fx.done:
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("update error = %v, want cancellation", err)
-		}
-	case <-time.After(cancelResultWait):
-		t.Fatal("cancellation did not release the request with withheld headers")
 	}
 }

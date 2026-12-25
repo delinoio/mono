@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 #
-# Generate and check the repository protobuf schemas under protos/ and oss/gateway/proto/ with a
-# pinned buf CLI. The owning contract is docs/protos-ownsand-api-contract.md.
+# Generate and check the repository protobuf schemas under protos/,
+# oss/gateway/proto/ and oss/delidev/proto/ with a pinned buf CLI. The owning contract is docs/protos-ownsand-api-contract.md.
 #
 # Usage:
 #   scripts/protos.sh generate          Format the schemas and regenerate the
@@ -240,8 +240,8 @@ release_generate_lock() {
   fi
 }
 
-# Keep the public delino/gateway/v1 import paths when the schemas live
-# outside protos/. Only the temporary Buf module contains symbolic links.
+# Keep the public delino/gateway/v1 and delino/delidev/v1 import paths when
+# the schemas live outside protos/. Only the temporary Buf module contains symbolic links.
 prepare_module() {
   make_scratch_dir
   local module="$scratch_dir/module" path
@@ -255,6 +255,7 @@ prepare_module() {
     ln -s "$path" "$module/delino/"
   done
   ln -s "$root/oss/gateway/proto" "$module/delino/gateway"
+  ln -s "$root/oss/delidev/proto" "$module/delino/delidev"
 }
 
 buf() {
@@ -287,7 +288,7 @@ buf_generate_ts() {
 list_bindings() {
   local dir="$1" schemas="$2" base
   if [[ -z "$schemas" ]]; then
-    for base in protos oss/gateway/proto; do
+    for base in protos oss/gateway/proto oss/delidev/proto; do
       if [[ -d "$dir/$base" ]]; then
         (cd "$dir/$base" && find . -type f \( -name '*.pb.go' -o -name '*.connect.go' \)) |
           sed "s|^\\./|$base/|" | LC_ALL=C sort || return 1
@@ -303,7 +304,7 @@ list_bindings() {
 }
 
 # Stage all bindings with repository-relative paths so that the same
-# transaction covers both the shared schemas and the Gateway package.
+# transaction covers the shared schemas and the schemas under oss/.
 stage_bindings() {
   local out="$1" target="$2" schemas="${3:-}"
   mkdir -p "$out/protos"
@@ -315,6 +316,10 @@ stage_bindings() {
   if [[ -d "$out/protos/delino/gateway" ]]; then
     mkdir -p "$out/oss/gateway"
     mv "$out/protos/delino/gateway" "$out/oss/gateway/proto"
+  fi
+  if [[ -d "$out/protos/delino/delidev" ]]; then
+    mkdir -p "$out/oss/delidev"
+    mv "$out/protos/delino/delidev" "$out/oss/delidev/proto"
   fi
 
   if ! list_bindings "$root" "$schemas" > "$out.existing"; then
@@ -549,6 +554,9 @@ breaking() {
   if git -C "$root" cat-file -e "$base:oss/gateway/proto" 2>/dev/null; then
     paths+=(oss/gateway/proto)
   fi
+  if git -C "$root" cat-file -e "$base:oss/delidev/proto" 2>/dev/null; then
+    paths+=(oss/delidev/proto)
+  fi
   git -C "$root" archive --format=tar "$base" -- "${paths[@]}" | tar -x -C "$tmp"
   if [[ -d "$tmp/oss/gateway/proto" ]]; then
     mv "$tmp/oss/gateway/proto" "$tmp/protos/delino/gateway"
@@ -561,6 +569,9 @@ breaking() {
       sed 's|^option go_package = "github\.com/delinoio/mono/protos/delino/gateway/v1;gatewayv1";$|option go_package = "github.com/delinoio/mono/oss/gateway/proto/v1;gatewayv1";|' "$schema" > "$tmp/updated.proto"
       mv "$tmp/updated.proto" "$schema"
     done
+  fi
+  if [[ -d "$tmp/oss/delidev/proto" ]]; then
+    mv "$tmp/oss/delidev/proto" "$tmp/protos/delino/delidev"
   fi
   buf breaking --against "$tmp/protos"
   echo "protos: no breaking changes against $base"

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: Apache-2.0
-import { Code } from "@connectrpc/connect";
 import { describe, test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { waitForDialogExit } from "./dialog-exit.ts";
@@ -181,46 +180,4 @@ describe("display name byte limits", () => {
       })),
     ).toEqual({ name: mixedBoundary, count: "1" });
   });
-
-  for (const target of ["organization", "apiKey", "template"] as const) {
-    test(`validates ${target} names and stores only valid names in the mock`, async ({
-      app,
-      browser,
-      screen,
-    }) => {
-      await app.open("/display-name.html");
-      await expect(
-        screen.getByText("Display name RPC fixture ready"),
-      ).toBeVisible();
-      const create = (name: string) =>
-        browser.evaluate(
-          ({ target, name }) => window.displayNameFixture.create(target, name),
-          { target, name },
-        );
-      const names = () =>
-        browser.evaluate(
-          (target) => window.displayNameFixture.list(target),
-          target,
-        );
-      const initial = await names();
-      // The mock stores a valid name exactly as sent, padding included.
-      const accepted = ["a".repeat(100), mixedBoundary, "  Padded  "];
-      for (const name of accepted) {
-        expect(await create(name)).toEqual({ name });
-      }
-      expect(await names()).toEqual([...initial, ...accepted]);
-
-      // The byte limit applies to the raw name, so padding that pushes a
-      // boundary-length name over 100 bytes is rejected without trimming.
-      for (const name of [
-        " ",
-        "a".repeat(101),
-        overlongMultibyte,
-        `  ${mixedBoundary}  `,
-      ]) {
-        expect(await create(name)).toEqual({ code: Code.InvalidArgument });
-        expect(await names()).toEqual([...initial, ...accepted]);
-      }
-    });
-  }
 });

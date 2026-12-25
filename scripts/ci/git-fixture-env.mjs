@@ -31,7 +31,7 @@ const minimumGitMinor = 32;
 // Parses `git --version` output such as `git version 2.43.0`,
 // `git version 2.43.0.windows.1`, `git version 2.43.0.vfs.0.1` or
 // `git version 2.39.5 (Apple Git-154)`. Returns `{ major, minor }` or null.
-export function parseGitVersion(output) {
+function parseGitVersion(output) {
   const match = /^git version (\d+)\.(\d+)(?:[.\s]|$)/.exec(
     String(output).trim(),
   );
@@ -42,12 +42,9 @@ let gitVersionChecked = false;
 
 // Throws when the installed Git is older than 2.32 or its version output
 // cannot be parsed. Runs `git --version` once per process. The probe child
-// receives `env` (default: a sanitized copy of `process.env`, see
-// `sanitizedGitEnvironment`), never the ambient GIT_TRACE* or LEFTHOOK*
+// receives `env` (see `sanitizedGitEnvironment`), never the ambient GIT_TRACE* or LEFTHOOK*
 // variables, which would make it write trace output into the developer's files.
-export function assertSupportedGitVersion(
-  env = sanitizedGitEnvironment(process.env),
-) {
+function assertSupportedGitVersion(env) {
   if (gitVersionChecked) {
     return;
   }
@@ -74,9 +71,8 @@ export function assertSupportedGitVersion(
 }
 
 // Returns a copy of `env` without any GIT_* or LEFTHOOK* variable. `platform`
-// selects the name matching rules and exists so tests can exercise the Windows
-// behavior on any host.
-export function sanitizedGitEnvironment(env, platform = process.platform) {
+// selects the name matching rules.
+function sanitizedGitEnvironment(env, platform) {
   const clean = {};
   for (const [name, value] of Object.entries(env)) {
     const comparable = platform === "win32" ? name.toUpperCase() : name;

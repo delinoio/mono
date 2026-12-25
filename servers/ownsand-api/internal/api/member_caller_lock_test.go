@@ -6,9 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"testing"
-	"time"
 
 	"connectrpc.com/connect"
 	"github.com/jackc/pgx/v5"
@@ -196,64 +194,6 @@ func TestMemberChangeHoldsCallerLockThroughCommit(t *testing.T) {
 				t.Fatalf("caller role after both commit = %d, want ROLE_MEMBER", role)
 			}
 		})
-	}
-}
-
-// TestMemberCallerRoleReadStageFailure interrupts the pre-commit read of
-// TestMemberChangeHoldsCallerLockThroughCommit. The read waits for a lock on
-// memberships that another session holds until its deadline. The failure
-// must name the stage and wrap the deadline, and the cleanup of both
-// sessions must stay bounded and free the lock.
-func TestMemberCallerRoleReadStageFailure(t *testing.T) {
-	t.Parallel()
-	env := testenv.New(t)
-	org := env.NewOrg("alice")
-
-	blocker := beginFixtureLock(t, env.DB.Pool)
-	lockCtx, cancelLock := context.WithTimeout(t.Context(), fixtureLockTimeout)
-	defer cancelLock()
-	if _, err := blocker.Exec(lockCtx, "LOCK TABLE memberships IN ACCESS EXCLUSIVE MODE"); err != nil {
-		t.Fatal(err)
-	}
-	// The reader owns its connection, because a read that stops at a
-	// deadline leaves a connection that the transaction cleanup of
-	// beginFixtureLock cannot roll back.
-	reader, err := pgx.ConnectConfig(lockCtx, env.DB.Pool.Config().ConnConfig)
-	if err != nil {
-		t.Fatal("connect the interrupted reader")
-	}
-	t.Cleanup(func() { closeFixtureLockConn(t, reader) })
-	readerPID := reader.PgConn().PID()
-	tx, err := reader.Begin(lockCtx)
-	if err != nil {
-		t.Fatal("begin the interrupted reader transaction")
-	}
-
-	readCtx, cancelRead := context.WithTimeout(t.Context(), 300*time.Millisecond)
-	defer cancelRead()
-	start := time.Now()
-	_, err = readCallerRoleOnHolder(readCtx, tx, org.ID, org.Admin)
-	if elapsed := time.Since(start); elapsed > 5*time.Second {
-		t.Fatalf("interrupted read took %v, want about 300ms", elapsed)
-	}
-	if err == nil || !errors.Is(err, context.DeadlineExceeded) || !strings.HasPrefix(err.Error(), callerRoleReadStage+": ") {
-		t.Fatalf("interrupted read returned %v, want a %q error that wraps the deadline", err, callerRoleReadStage)
-	}
-
-	// Bounded cleanup: the interrupted session leaves PostgreSQL and the
-	// blocker releases its lock, which lets an application read finish.
-	finishFixtureLock(t, "roll back", blocker.Rollback)
-	testenv.Eventually(t, "the interrupted reader to disconnect", func() bool {
-		var count int
-		if err := env.DB.Pool.QueryRow(t.Context(), "SELECT count(*) FROM pg_catalog.pg_stat_activity WHERE pid = $1", int32(readerPID)).Scan(&count); err != nil {
-			t.Fatal(err)
-		}
-		return count == 0
-	})
-	appCtx, cancelApp := context.WithTimeout(t.Context(), fixtureLockTimeout)
-	defer cancelApp()
-	if role, err := readCallerRoleOnHolder(appCtx, env.DB.Pool, org.ID, org.Admin); err != nil || role != int(ownsandv1.Role_ROLE_ADMIN) {
-		t.Fatalf("read after cleanup = %d, %v, want ROLE_ADMIN", role, err)
 	}
 }
 

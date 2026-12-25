@@ -1,0 +1,17 @@
+{
+  "event": {
+    "uuid": "0192f3a4-0000-7000-8000-0000000000aa",
+    "event": "$error_tracking_issue_created",
+    "distinct_id": "0192f3a4-0000-7000-8000-000000000002",
+    "properties": {
+      "name": "TypeError",
+      "description": "x is undefined",
+      "status": "Active",
+      "fingerprint": "abc"
+    },
+    "elements_chain": "",
+    "timestamp": "2026-11-05T12:00:00Z",
+    "url": "https://us.posthog.com/project/1/events"
+  },
+  "person": null
+}

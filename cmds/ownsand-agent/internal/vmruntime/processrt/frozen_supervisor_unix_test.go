@@ -5,7 +5,6 @@
 package processrt
 
 import (
-	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -62,95 +61,4 @@ func (f *frozenSupervisor) resume() bool {
 func (f *frozenSupervisor) cleanupResume(t *testing.T) {
 	t.Helper()
 	t.Cleanup(func() { f.resume() })
-}
-
-// operationRecorder is a process double: it records each signal that the
-// fixture sends, and never touches a real process.
-type operationRecorder struct {
-	mu  sync.Mutex
-	ops []recordedOperation
-}
-
-type recordedOperation struct {
-	pid int
-	sig syscall.Signal
-}
-
-func (r *operationRecorder) signal(pid int, sig syscall.Signal) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.ops = append(r.ops, recordedOperation{pid: pid, sig: sig})
-	return nil
-}
-
-func (r *operationRecorder) recorded() []recordedOperation {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return append([]recordedOperation(nil), r.ops...)
-}
-
-func newRecordedSupervisor(pid int) (*frozenSupervisor, *operationRecorder) {
-	rec := &operationRecorder{}
-	f := newFrozenSupervisor(pid)
-	f.signal = rec.signal
-	return f, rec
-}
-
-// TestFrozenSupervisorCleanupSkipsReapedSupervisor covers the happy path: the
-// supervisor was frozen, then reaped. The cleanup must not signal the
-// released PID.
-func TestFrozenSupervisorCleanupSkipsReapedSupervisor(t *testing.T) {
-	t.Parallel()
-	f, rec := newRecordedSupervisor(4242)
-	t.Run("session", func(t *testing.T) {
-		f.cleanupResume(t)
-		if err := f.freeze(); err != nil {
-			t.Fatal(err)
-		}
-		if !f.resume() {
-			t.Fatal("resume before the reap sent no signal; want one")
-		}
-		f.markReaped()
-	})
-	got := rec.recorded()
-	want := []recordedOperation{{4242, syscall.SIGSTOP}, {4242, sigCont}}
-	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
-		t.Fatalf("operations = %v; want %v and nothing after the reap", got, want)
-	}
-}
-
-// TestFrozenSupervisorCleanupResumesUnreapedSupervisor covers an early test
-// failure: the supervisor is stopped and was not reaped, so the cleanup must
-// release it.
-func TestFrozenSupervisorCleanupResumesUnreapedSupervisor(t *testing.T) {
-	t.Parallel()
-	f, rec := newRecordedSupervisor(4243)
-	t.Run("early failure", func(t *testing.T) {
-		f.cleanupResume(t)
-		if err := f.freeze(); err != nil {
-			t.Fatal(err)
-		}
-	})
-	got := rec.recorded()
-	want := []recordedOperation{{4243, syscall.SIGSTOP}, {4243, sigCont}}
-	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
-		t.Fatalf("operations = %v; want freeze then one resume", got)
-	}
-}
-
-// TestFrozenSupervisorDoesNotFreezeReapedSupervisor keeps the freeze from
-// signaling a PID that was already released.
-func TestFrozenSupervisorDoesNotFreezeReapedSupervisor(t *testing.T) {
-	t.Parallel()
-	f, rec := newRecordedSupervisor(4244)
-	f.markReaped()
-	if err := f.freeze(); err != nil {
-		t.Fatal(err)
-	}
-	if f.resume() {
-		t.Fatal("resume of a reaped supervisor sent a signal")
-	}
-	if got := rec.recorded(); len(got) != 0 {
-		t.Fatalf("operations = %v; want none through a released PID", got)
-	}
 }

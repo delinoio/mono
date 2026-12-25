@@ -90,6 +90,7 @@ type input struct {
 	ID, Name, Email, Password, Token, User, Scope, Organization, Team string
 	Role                                                              Role
 	Permissions                                                       []Permission
+	ExpiresAt                                                         time.Time
 }
 
 type Ticket struct {
@@ -214,42 +215,6 @@ func (s *State) changeRole(actor, action string, in input) (any, error) {
 	}
 	delete(s.Bindings[in.User], in.Scope)
 	return struct{}{}, nil
-}
-
-type IssuedService struct {
-	Service
-	Token string
-}
-
-func (s *State) createService(actor string, in input, now time.Time) (IssuedService, error) {
-	if !s.canGrant(actor, in.Scope, in.Role) {
-		return IssuedService{}, ErrDenied
-	}
-	if len(in.Permissions) == 0 {
-		return IssuedService{}, ErrInvalid
-	}
-	for _, p := range in.Permissions {
-		if !in.Role.allows(p) || !s.AuthorizeScope(actor, in.Scope, p) || p == ManageRoles {
-			return IssuedService{}, ErrDenied
-		}
-	}
-	svc := Service{id(now), in.Name, actor, in.Scope, in.Permissions}
-	s.Services[svc.ID] = svc
-	s.bind(svc.ID, in.Scope, in.Role)
-	token := "dgsa_" + rand.Text()
-	s.ServiceTokens[digest(token)] = svc.ID
-	return IssuedService{svc, token}, nil
-}
-
-func (s *State) revokeService(actor, user string) error {
-	svc, ok := s.Services[user]
-	if !ok || (actor != svc.Owner && !s.canGrant(actor, svc.Scope, s.Bindings[user][svc.Scope])) {
-		return ErrDenied
-	}
-	delete(s.Services, user)
-	delete(s.Bindings, user)
-	maps.DeleteFunc(s.ServiceTokens, func(_, v string) bool { return v == user })
-	return nil
 }
 
 // Execute never trusts the actor in the payload. Empty actor is valid only for

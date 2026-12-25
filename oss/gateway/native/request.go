@@ -23,6 +23,8 @@ type Request struct {
 	Body                                                           []byte
 	Stream, Tools, Structured, Images, Reasoning                   bool
 	MaxTokens                                                      int64
+	// session is the conversation that the body names. Read it with Session.
+	session string
 }
 
 var ErrInvalid = errors.New("invalid or unsupported request")
@@ -323,6 +325,7 @@ func (q *Request) inspect() error {
 	if q.validateFields(fields) != nil || uniqueFields(q.Body) != nil {
 		return ErrInvalid
 	}
+	q.session = bodySession(q.Path, fields)
 	// A wrapped countTokens request carries the same settings and tools in
 	// generateContentRequest, which validateFields has already checked.
 	var nested map[string]json.RawMessage

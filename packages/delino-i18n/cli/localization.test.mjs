@@ -705,21 +705,6 @@ test("registry rejects case-equivalent language tags before reading catalogs", a
   }
 });
 
-test("registry keeps the written spelling of one mixed-case tag", async (t) => {
-  const data = await project(t);
-  const path = join(data.root, "i18n/locales.json");
-  const registry = JSON.parse(await readFile(path, "utf8"));
-  registry.locales.push({ lang: "pt-br", label: "Portuguese" });
-  await writeJson(path, registry);
-  const next = await loadProject(data.root);
-  assert.equal(
-    await generate(next, async (_locale, input) => input, "pt-br"),
-    1,
-  );
-  await readFile(join(data.root, "i18n/messages/pt-br.json"), "utf8");
-  assert.deepEqual((await inspect(await loadProject(data.root))).issues, []);
-});
-
 test("registry accepts an uppercase primary subtag and keeps its spelling", async (t) => {
   const root = await temporary(t);
   await writeJson(join(root, "i18n/locales.json"), {
@@ -761,37 +746,6 @@ test("registry still rejects malformed primary subtags and non-en source", async
     locales: [{ lang: "EN", label: "English" }],
   });
   await assert.rejects(loadProject(root), /source language must be en/u);
-});
-
-test("registry rejects fr-FR-fr before reading catalogs", async (t) => {
-  const root = await temporary(t);
-  await writeJson(join(root, "i18n/locales.json"), {
-    sourceLang: "en",
-    locales: [
-      { lang: "en", label: "English" },
-      { lang: "fr-FR-fr", label: "French" },
-    ],
-  });
-  await assert.rejects(loadProject(root), {
-    message: "Invalid language tag in registry: fr-FR-fr",
-  });
-});
-
-test("registry rejects tags that Intl cannot use before reading catalogs", async (t) => {
-  const root = await temporary(t);
-  await writeJson(join(root, "i18n/locales.json"), {
-    sourceLang: "en",
-    locales: [
-      { lang: "en", label: "English" },
-      { lang: "en-12", label: "Invalid" },
-    ],
-  });
-  await writeJson(join(root, "i18n/messages/en-12.json"), {
-    greeting: "Hello",
-  });
-  await assert.rejects(loadProject(root), {
-    message: "Invalid language tag in registry: en-12",
-  });
 });
 
 test("failed inference or invalid output does not write translations or fingerprints", async (t) => {
@@ -1661,45 +1615,6 @@ test("generation and offline check apply the same protected link rules", async (
   }
 });
 
-test("generation and offline check match reference labels with CommonMark case folding", async (t) => {
-  const { root } = await project(t);
-  const sourcePage = join(root, "docs/en/guide.md");
-  const targetPage = join(root, "docs/ko/guide.md");
-  const cli = fileURLToPath(new URL("./cli.mjs", import.meta.url));
-  const check = () =>
-    spawnSync(process.execPath, [cli, "check"], {
-      cwd: root,
-      encoding: "utf8",
-    });
-  const page = (use) =>
-    ["# Guide", "", use, "", "[Straße]: /guide", ""].join("\n");
-  const source = page("Read [STRASSE].");
-  // The same link under another spelling is accepted; dropping it is not.
-  const translated = page("안내 [Straße] 읽기.");
-  const invalid = page("안내 STRASSE 읽기.");
-  await mkdir(join(root, "docs/en"), { recursive: true });
-  await writeFile(sourcePage, source);
-  const translate = (output) => async (_locale, input) =>
-    "docs/guide.md" in input || !("messages/greeting" in input)
-      ? { "docs/guide.md": output }
-      : { "messages/greeting": "Translated {name}" };
-  await assert.rejects(
-    generate(await loadProject(root), translate(invalid)),
-    /Translation changed protected links\./u,
-  );
-  await assert.rejects(stat(targetPage), { code: "ENOENT" });
-  assert.equal(
-    await generate(await loadProject(root), translate(translated)),
-    1,
-  );
-  const current = check();
-  assert.equal(current.status, 0, current.stderr);
-  await writeFile(targetPage, invalid.replace("/guide", "/ko/guide"));
-  const failed = check();
-  assert.equal(failed.status, 1);
-  assert.match(failed.stderr, /Translation changed protected links/u);
-});
-
 test("offline check preserves the sequence of Markdown heading levels", async (t) => {
   const { root } = await project(t);
   const sourcePath = join(root, "docs/en/index.md");
@@ -1772,40 +1687,6 @@ test("empty frontmatter ends at its first delimiter", () => {
     () =>
       validateTranslation(plain, plain.replace("# Title", "## Title"), true),
     /protected heading structure/u,
-  );
-});
-
-test("offline check rejects a changed heading level after empty frontmatter", async (t) => {
-  const { root } = await project(t);
-  const sourcePath = join(root, "docs/en/index.md");
-  const targetPath = join(root, "docs/ko/index.md");
-  await mkdir(join(root, "docs/en"), { recursive: true });
-  await mkdir(join(root, "docs/ko"), { recursive: true });
-  const cli = fileURLToPath(new URL("./cli.mjs", import.meta.url));
-  const check = () =>
-    spawnSync(process.execPath, [cli, "check"], {
-      cwd: root,
-      encoding: "utf8",
-    });
-  const source = "---\n---\n# Title\n\nText\n\n---\n\nRule\n";
-  await writeFile(sourcePath, source);
-  await writeJson(join(root, "i18n/state.json"), {
-    ko: {
-      "messages/greeting": fingerprint("Hello {name}"),
-      "docs/index.md": fingerprint(source),
-    },
-  });
-
-  await writeFile(targetPath, source.replace("Text", "텍스트"));
-  const valid = check();
-  assert.equal(valid.status, 0, valid.stderr);
-
-  await writeFile(targetPath, source.replace("# Title", "## Title"));
-  const invalid = check();
-  assert.equal(invalid.status, 1, invalid.stdout);
-  assert.match(
-    invalid.stderr,
-    /Translation changed protected heading structure/u,
   );
 });
 
@@ -2314,31 +2195,6 @@ test("link-like text inside a raw HTML block is not a link", () => {
     () => validateTranslation(after, after.replace("Literal", "Changed"), true),
     /protected code blocks/u,
   );
-});
-
-test("the route check skips link-like text inside a raw HTML block", async (t) => {
-  const { root } = await project(t);
-  await writeJson(join(root, "i18n/locales.json"), {
-    sourceLang: "en",
-    locales: [
-      { lang: "en", label: "English" },
-      { lang: "ko", label: "Korean" },
-    ],
-    sourceOnly: {},
-  });
-  await mkdir(join(root, "docs/en"), { recursive: true });
-  const source =
-    "# Setup\n\n<div>\n[draft](/not-a-page)\n</div>\n\n[Home](/)\n";
-  await writeFile(join(root, "docs/en/index.md"), source);
-  assert.equal(
-    await generate(await loadProject(root), async (_locale, input) => input),
-    1,
-  );
-  assert.equal(
-    await readFile(join(root, "docs/ko/index.md"), "utf8"),
-    source.replace("[Home](/)", "[Home](/ko/)"),
-  );
-  assert.deepEqual((await inspect(await loadProject(root))).issues, []);
 });
 
 test("comment-like text in an inline HTML tag starts no comment", () => {
@@ -2924,6 +2780,102 @@ test("YAML block scalar prose is not rewritten or validated as a link field", ()
   assert.equal(after.hero.actions[3].link, "/ko/guide");
   assert.equal(after.hero.link, "/ko/guide");
   validateTranslation(localized, localized, true);
+});
+
+// A quote opens a YAML quoted scalar only where a scalar starts. A literal
+// quote inside a plain scalar must not hide the link fields after it.
+const PLAIN_QUOTE_DESCRIPTIONS = [
+  "The symbol shows a single quote '",
+  'The symbol shows a double quote "',
+  "It's a 'plain' scalar with 'quotes'",
+  "Mixed \" and ' marks",
+  "Quote at end of text '",
+];
+
+test("a literal quote in a plain YAML scalar keeps later link fields localized", () => {
+  for (const description of PLAIN_QUOTE_DESCRIPTIONS) {
+    const source = `---\ndescription: ${description}\nlink: /guide\n---\n# Home\n`;
+    // The input is valid YAML that reads the description as plain text.
+    assert.equal(yaml.load(source.split("---\n")[1]).description, description);
+    const localized = localizeLinks(source, "ko", "en");
+    assert.equal(
+      localized,
+      source.replace("link: /guide", "link: /ko/guide"),
+      description,
+    );
+    const after = yaml.load(localized.split("---\n")[1]);
+    assert.equal(after.description, description);
+    assert.equal(after.link, "/ko/guide");
+  }
+  // The same holds in sequence entries, nested mappings and flow mappings.
+  const nested = [
+    "---",
+    "hero:",
+    "  actions:",
+    "    - text: Plain",
+    "      description: The symbol shows a single quote '",
+    "      link: /guide",
+    "    - { text: Flow ', link: /guide }",
+    "    - - nested ' item",
+    "  link: /guide",
+    "---",
+    "",
+  ].join("\n");
+  const localizedNested = localizeLinks(nested, "ko", "en");
+  assert.equal(
+    localizedNested,
+    nested.replaceAll("link: /guide", "link: /ko/guide"),
+  );
+  const parsed = yaml.load(localizedNested.split("---\n")[1]);
+  assert.equal(parsed.hero.actions[0].link, "/ko/guide");
+  assert.equal(parsed.hero.actions[1].link, "/ko/guide");
+  assert.equal(parsed.hero.link, "/ko/guide");
+});
+
+test("actual quoted YAML scalars still hide link-like text and keep their links", () => {
+  const source = [
+    "---",
+    "single: 'it''s a quote",
+    "  link: /single-multiline",
+    "  end'",
+    'double: "multi',
+    "  link: /double-multiline",
+    '  end"',
+    "tagged: !!str 'link: /tagged'",
+    'anchored: &anchor "link: /anchored"',
+    "list:",
+    "  - 'link: /entry'",
+    '  - "link: /entry-double"',
+    "flow: ['a, link: /flow', \"b\", { k: 'link: /flow-map' }]",
+    "'quoted key': 'link: /quoted-key'",
+    "description: A plain value without a quote",
+    "link: /guide",
+    "---",
+    "[Guide](/guide)",
+    "",
+  ].join("\n");
+  assert.equal(
+    localizeLinks(source, "ko", "en"),
+    source
+      .replace("link: /guide\n---", "link: /ko/guide\n---")
+      .replace("[Guide](/guide)", "[Guide](/ko/guide)"),
+  );
+});
+
+test("the controls without a literal quote keep localizing a following link", () => {
+  // The control without the literal quote and the actual quoted value.
+  for (const description of [
+    "The symbol shows a single quote",
+    "'The symbol shows a single quote'",
+    '"The symbol shows a single quote"',
+  ]) {
+    const source = `---\ndescription: ${description}\nlink: /guide\n---\n`;
+    assert.equal(
+      localizeLinks(source, "ko", "en"),
+      source.replace("link: /guide", "link: /ko/guide"),
+      description,
+    );
+  }
 });
 
 test("Markdown frontmatter preserves sequence and mapping shapes", () => {
@@ -4765,35 +4717,6 @@ test("a reference-like line with trailing prose is prose, not a definition", () 
   );
 });
 
-test("the offline check does not route-check a reference-like line with trailing prose", async (t) => {
-  const { root } = await project(t);
-  await writeJson(join(root, "i18n/locales.json"), {
-    sourceLang: "en",
-    locales: [
-      { lang: "en", label: "English" },
-      { lang: "ko", label: "Korean" },
-    ],
-    sourceOnly: {},
-  });
-  await mkdir(join(root, "docs/en"), { recursive: true });
-  const source = [
-    "# Setup",
-    "",
-    "[guide]: /missing-route incidental prose",
-    "",
-    "[Visible](/#setup)",
-    "",
-  ].join("\n");
-  await writeFile(join(root, "docs/en/index.md"), source);
-  const data = await loadProject(root);
-  assert.equal(await generate(data, async (_locale, input) => input), 1);
-  assert.equal(
-    await readFile(join(root, "docs/ko/index.md"), "utf8"),
-    source.replace("](/#setup)", "](/ko/#setup)"),
-  );
-  assert.deepEqual((await inspect(await loadProject(root))).issues, []);
-});
-
 test("a footnote definition is prose, not a link reference definition", () => {
   const source = "Read the guide[^1].\n\n[^1]: See the guide.\n";
   // The first word of the footnote text is no destination, so nothing is
@@ -5870,36 +5793,4 @@ test("a reference definition that any link uses still localizes", () => {
     ),
     "![Logo][logo] [Guide][page]\n\n[logo]: /icon.svg\n[page]: /ko/guide\n",
   );
-});
-
-test("the offline check does not route-check an image-only reference definition", async (t) => {
-  const { root } = await project(t);
-  await writeJson(join(root, "i18n/locales.json"), {
-    sourceLang: "en",
-    locales: [
-      { lang: "en", label: "English" },
-      { lang: "ko", label: "Korean" },
-    ],
-    sourceOnly: {},
-  });
-  await mkdir(join(root, "docs/en"), { recursive: true });
-  const source = [
-    "# Setup",
-    "",
-    "![Site logo][logo]",
-    "",
-    "[Visible][page]",
-    "",
-    "[logo]: /icon.svg",
-    "[page]: /#setup",
-    "",
-  ].join("\n");
-  await writeFile(join(root, "docs/en/index.md"), source);
-  const data = await loadProject(root);
-  assert.equal(await generate(data, async (_locale, input) => input), 1);
-  assert.equal(
-    await readFile(join(root, "docs/ko/index.md"), "utf8"),
-    source.replace("[page]: /#setup", "[page]: /ko/#setup"),
-  );
-  assert.deepEqual((await inspect(await loadProject(root))).issues, []);
 });

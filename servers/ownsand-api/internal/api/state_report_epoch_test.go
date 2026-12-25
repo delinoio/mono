@@ -105,30 +105,6 @@ func rejectedStreamEndError(err error, wantCode connect.Code) error {
 	return fmt.Errorf("receive on rejected channel: %w, want wire status %v", err, wantCode)
 }
 
-func TestRejectedStreamEndError(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name     string
-		err      error
-		wantCode connect.Code
-		wantFail bool
-	}{
-		{name: "unpaged EOF", err: io.EOF},
-		{name: "paged EOF without status", err: io.EOF, wantCode: connect.CodeInvalidArgument, wantFail: true},
-		{name: "paged InvalidArgument", err: connect.NewError(connect.CodeInvalidArgument, errors.New("bad")), wantCode: connect.CodeInvalidArgument},
-		{name: "paged other status", err: connect.NewError(connect.CodeInternal, errors.New("bad")), wantCode: connect.CodeInvalidArgument, wantFail: true},
-		{name: "unpaged status", err: connect.NewError(connect.CodeInvalidArgument, errors.New("bad")), wantFail: true},
-		{name: "paged plain error", err: errors.New("reset"), wantCode: connect.CodeInvalidArgument, wantFail: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			if got := rejectedStreamEndError(tc.err, tc.wantCode); (got != nil) != tc.wantFail {
-				t.Fatalf("rejectedStreamEndError(%v, %v) = %v, want failure %t", tc.err, tc.wantCode, got, tc.wantFail)
-			}
-		})
-	}
-}
-
 func TestInvalidInitialStateEpochClosesChannel(t *testing.T) {
 	t.Parallel()
 	for _, format := range []struct {

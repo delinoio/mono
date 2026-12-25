@@ -33,8 +33,7 @@ import (
 const runSandRunMain = "SANDRUN_TEST_RUN_MAIN"
 
 const (
-	acknowledgeInterrupt   = "acknowledge-interrupt"
-	consumeSecondInterrupt = "consume-second-interrupt"
+	acknowledgeInterrupt = "acknowledge-interrupt"
 	// acknowledgeIgnoredInterrupt runs the CLI with the SIGINT disposition the
 	// parent inherited as ignored, without normalising it first.
 	acknowledgeIgnoredInterrupt = "acknowledge-ignored-interrupt"
@@ -56,7 +55,7 @@ func TestMain(m *testing.M) {
 	switch mode {
 	case "1":
 		main()
-	case acknowledgeInterrupt, consumeSecondInterrupt, acknowledgeIgnoredInterrupt, gateInterrupt, gateIgnoredInterrupt:
+	case acknowledgeInterrupt, acknowledgeIgnoredInterrupt, gateInterrupt, gateIgnoredInterrupt:
 		ignoredMode := mode == acknowledgeIgnoredInterrupt || mode == gateIgnoredInterrupt
 		if ignoredMode && !signal.Ignored(os.Interrupt) {
 			fmt.Fprintln(os.Stderr, "SIGINT must be inherited as ignored")
@@ -87,15 +86,6 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(runSandRun(nil, func() {
 			defer ack.Close()
-			if mode == consumeSecondInterrupt {
-				// Catch the second signal before acknowledging the first. Restore
-				// default handling again so only a third signal would end the CLI.
-				interrupts := make(chan os.Signal, 1)
-				signal.Notify(interrupts, os.Interrupt)
-				writeInterruptAcknowledgment(ack)
-				<-interrupts
-				signal.Stop(interrupts)
-			}
 			writeInterruptAcknowledgment(ack)
 		}))
 	default:

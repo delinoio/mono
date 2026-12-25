@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"strings"
 )
 
 type setupClient string
@@ -67,7 +66,7 @@ var setupClients = map[setupClient]clientSpec{
 		competing: []string{"ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"},
 		edits: func(t setupTarget) []setupEdit {
 			edits := []setupEdit{
-				{[]string{"apiKeyHelper"}, text(jsonText("cat " + shellWord(t.keyFile)))},
+				{[]string{"apiKeyHelper"}, text(jsonText("cat " + shellQuote(t.keyFile)))},
 				{[]string{"env", "ANTHROPIC_BASE_URL"}, text(jsonText(t.url))},
 			}
 			// Claude Code picks a model by itself for background work and
@@ -128,8 +127,6 @@ var setupClients = map[setupClient]clientSpec{
 		},
 	},
 }
-
-func shellWord(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
 // config returns the user-level configuration file. It never selects a file of
 // a project, because other people can read it.

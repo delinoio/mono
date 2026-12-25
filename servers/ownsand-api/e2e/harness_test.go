@@ -19,7 +19,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -224,9 +223,6 @@ type buildSteps struct {
 	build func(root, dir string, budget buildBudget) error
 	// budget is the build budget before the package deadline limits it.
 	budget buildBudget
-	// now returns the current time. A nil now is time.Now. Tests set it to
-	// check the budget with fixed timestamps.
-	now func() time.Time
 }
 
 // buildBudget bounds one build command so a stalled toolchain cannot block
@@ -342,12 +338,8 @@ func runBinaryBuild(steps buildSteps, deadline time.Time) (string, error) {
 	}
 	root, err := steps.moduleRoot()
 	if err == nil {
-		now := time.Now
-		if steps.now != nil {
-			now = steps.now
-		}
 		var budget buildBudget
-		budget, err = fitBuildBudget(steps.budget, deadline, now())
+		budget, err = fitBuildBudget(steps.budget, deadline, time.Now())
 		if err == nil {
 			err = steps.build(root, dir, budget)
 		}
@@ -387,8 +379,6 @@ func buildBinaries(t *testing.T) string {
 }
 
 func TestMain(m *testing.M) {
-	runRestartStandIn()
-	runLogtoStandIn()
 	code := m.Run()
 	if buildDir != "" {
 		_ = os.RemoveAll(buildDir)
@@ -461,27 +451,6 @@ func (l *logSink) dump(t *testing.T) {
 	for _, line := range l.lines {
 		t.Log(line)
 	}
-}
-
-// hasLine reports whether the sink stored the exact prefixed line.
-func (l *logSink) hasLine(line string) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return slices.Contains(l.lines, line)
-}
-
-// hasLineContaining reports whether the process name logged a line that
-// contains text.
-func (l *logSink) hasLineContaining(name, text string) bool {
-	prefix := name + ": "
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	for _, line := range l.lines {
-		if rest, ok := strings.CutPrefix(line, prefix); ok && strings.Contains(rest, text) {
-			return true
-		}
-	}
-	return false
 }
 
 type agentChannelEvent string
@@ -662,32 +631,10 @@ func (s processStopper) stopProcess(r cleanupReporter, p *proc) {
 	}
 }
 
-// launchProcess starts a child process and logs its output to logs. When the
-// process exits, it closes both log writers and waits for their scanners
-// before it closes the done channel of the process.
-func launchProcess(logs *logSink, name string, env []string, bin string, args ...string) (*proc, error) {
-	return launchProcessEnviron(logs, name, append(os.Environ(), env...), bin, args...)
-}
-
 // launchProcessEnviron is launchProcess with the complete environment of the
 // child: it does not add the environment of the test run.
-//
-// A launch of the serving restart stand-in (envRestartStandIn=serve) also
-// gives the child a stdin pipe that only this process holds, and tells it so
-// with envRestartStandInOwnerPipe. The stand-in stops serving when the pipe
-// closes, which the operating system does when this process exits, also when
-// the owner is killed before its test cleanup runs. The real control plane
-// and every other child keep the default stdin.
 func launchProcessEnviron(logs *logSink, name string, environ []string, bin string, args ...string) (*proc, error) {
 	cmd := exec.Command(bin, args...)
-	if slices.Contains(environ, envRestartStandIn+"=serve") {
-		// The pipe stays open until cmd.Wait returns: StdinPipe closes it
-		// then, so it does not outlive the child in a long-lived owner.
-		if _, err := cmd.StdinPipe(); err != nil {
-			return nil, err
-		}
-		environ = append(slices.Clone(environ), envRestartStandInOwnerPipe+"=1")
-	}
 	cmd.Env = environ
 	// Descendants can keep the output pipes open after the direct child exits.
 	cmd.WaitDelay = 2 * time.Second
@@ -801,6 +748,8 @@ type stackOptions struct {
 	// directories with files in the sandbox: an unprivileged process cannot
 	// remove such a file, so the tree outlives an early failure.
 	removeReadOnlyState bool
+	// apiEnv adds settings to the environment of the control plane.
+	apiEnv []string
 }
 
 // agentProc is one enrolled agent process.
@@ -882,6 +831,7 @@ func newStack(t *testing.T, opts ...stackOptions) *stack {
 	// runs as an organization in good standing.
 	s.accounts = accountstest.New(t, nil)
 	apiEnv = append(apiEnv, s.accounts.Env()...)
+	apiEnv = append(apiEnv, o.apiEnv...)
 	s.work = work
 	s.startAPI(apiEnv)
 
@@ -1185,28 +1135,9 @@ const healthStartupBudget = 60 * time.Second
 // healthPollInterval is the delay between health probes.
 const healthPollInterval = 200 * time.Millisecond
 
-// pollHealthy probes url until it answers 200. The budget covers the HTTP
-// requests too, so a connection that is accepted but never answered cannot
-// outlive it.
-func pollHealthy(url string, budget time.Duration) error {
-	return pollHealthyWhile(url, budget, nil)
-}
-
 // errProcessExited reports that the probed process exited before it became
 // healthy.
 var errProcessExited = errors.New("the process exited")
-
-// pollHealthyWhile is pollHealthy that also stops with errProcessExited when
-// exited closes. It returns nil when a 200 answer arrives before the deadline
-// and exited is still open. A nil exited never closes.
-//
-// It does not show that the process behind exited gave the answer: while that
-// process still runs, a 200 from another server on the same address counts.
-// A caller that must know that the process owns the listener uses
-// pollReadyWhile with an ownership check, as startAPI and restartAPI do.
-func pollHealthyWhile(url string, budget time.Duration, exited <-chan struct{}) error {
-	return pollReadyWhile(url, budget, exited, nil)
-}
 
 // errNotOwned describes a healthy answer that the probed process cannot be
 // shown to have given yet.
@@ -1360,29 +1291,36 @@ func (s *stack) fixtureLogtoEnv(work string) []string {
 	}
 }
 
-// userToken signs an RFC 9068 access token for the test issuer.
+// userToken signs an RFC 9068 access token of the stack's user for the test
+// issuer.
 func (s *stack) userToken() string {
 	s.t.Helper()
+	tok, err := s.signUserToken(s.userSub)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	return tok
+}
+
+// signUserToken signs an access token of sub that is valid for an hour. It
+// does not fail the test, so a handler goroutine can call it.
+func (s *stack) signUserToken(sub string) (string, error) {
 	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.ES256, Key: s.key},
 		(&jose.SignerOptions{}).WithType("at+jwt").WithHeader("kid", testKeyID))
 	if err != nil {
-		s.t.Fatal(err)
+		return "", err
 	}
 	now := time.Now()
 	claims := map[string]any{
 		"iss":       testIssuer,
 		"aud":       testAudience,
-		"sub":       s.userSub,
+		"sub":       sub,
 		"client_id": "e2e-console",
 		"iat":       now.Unix(),
 		"exp":       now.Add(time.Hour).Unix(),
 		"scope":     "openid ownsand:use",
 	}
-	tok, err := jwt.Signed(signer).Claims(claims).Serialize()
-	if err != nil {
-		s.t.Fatal(err)
-	}
-	return tok
+	return jwt.Signed(signer).Claims(claims).Serialize()
 }
 
 func (s *stack) userClient(transport ownsand.Transport) *ownsand.Client {

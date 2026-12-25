@@ -210,7 +210,7 @@ func TestSetupMergesAndRestores(t *testing.T) {
 			}
 
 			result := setupRun(t, setupTestKey+"\n", client, "--model", "coding")
-			encodedKeyFile := strings.Trim(jsonText(shellWord(keyFile)), `"'`)
+			encodedKeyFile := strings.Trim(jsonText(shellQuote(keyFile)), `"'`)
 			if tt.client != clientClaudeCode {
 				encodedKeyFile = strings.Trim(jsonText(keyFile), `"`)
 			}

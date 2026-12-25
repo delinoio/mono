@@ -161,23 +161,6 @@ func (c *fakeChild) whileHeld(t *testing.T, call func() error) error {
 	return err
 }
 
-// The fixture control: a call that returns only after the launch completed
-// fails at the fixture deadline, and the release completes the launch.
-func TestStopFixtureReleasesABlockedCall(t *testing.T) {
-	f := newFixture(t)
-	c := f.fakeLaunch("sb1", 321)
-	err := callBounded(settle, c.release, func() error {
-		<-c.l.exited
-		return nil
-	})
-	if !errors.Is(err, errFixtureDeadline) || !strings.Contains(err.Error(), "only after the release") {
-		t.Fatalf("blocked call: %v", err)
-	}
-	if !closed(c.l.exited) {
-		t.Fatal("the release did not complete the launch")
-	}
-}
-
 // Scenario 1: stop is inside its group-signal callback when the exit is
 // observed. The destructive wait must not run until the callback returned.
 func TestStopSignalFinishesBeforeTheReaperReaps(t *testing.T) {

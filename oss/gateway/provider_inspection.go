@@ -26,13 +26,20 @@ type keyInfo struct {
 	credentialInfo
 	Quota         routing.Quota
 	CooldownUntil *time.Time
+	// Block explains an active cooldown. It is null when the credential is
+	// available.
+	Block *routing.Block
+}
+
+func (c credential) candidate(ws string) routing.Candidate {
+	return routing.Candidate{Namespace: ws, Provider: c.Provider, Account: c.Provider + "/" + cmp.Or(c.Account, c.Name), Key: c.Name, QuotaGroup: c.QuotaGroup}
 }
 
 // Use the routing namespace and account exactly as dispatch does. An expired
 // quota is unknown even if the retention sweep has not run yet.
 func (s *state) keyInfo(ws string, c credential, now time.Time) keyInfo {
-	candidate := routing.Candidate{Namespace: ws, Provider: c.Provider, Account: c.Provider + "/" + cmp.Or(c.Account, c.Name), Key: c.Name, QuotaGroup: c.QuotaGroup}
-	return keyInfo{masked(c), s.Routing.Quota(candidate, now), s.Routing.Cooldown(candidate, now)}
+	candidate := c.candidate(ws)
+	return keyInfo{masked(c), s.Routing.Quota(candidate, now), s.Routing.Cooldown(candidate, now), s.Routing.Block(candidate, now)}
 }
 
 func (s *state) providerInfo(ws string, cfg settings, now time.Time) []providerInfo {

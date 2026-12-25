@@ -1,0 +1,303 @@
+// SPDX-License-Identifier: Apache-2.0
+import { afterEach, beforeEach, expect, test, rs } from "@rstest/core";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { type Host, setHost, Workspace } from "./embed";
+import { getHost, type Values } from "./operations";
+
+const directory = {
+  Actor: "alice",
+  Users: [{ ID: "alice" }],
+  Organizations: [{ ID: "org-1", Name: "Default" }],
+  Teams: [{ ID: "team-1", Name: "Default" }],
+  Workspaces: [{ ID: "w", Name: "Default" }],
+  Permissions: {
+    w: ["view", "use", "manage", "manage_keys", "manage_roles"],
+    "org-1": ["view", "manage", "manage_roles"],
+    "team-1": ["view", "manage", "manage_roles"],
+  },
+};
+
+const actions = [
+  "identity.list",
+  "workspace.create",
+  "team.create",
+  "provider.list",
+  "provider.set",
+  "credential.list",
+  "credential.set",
+  "catalog.search",
+  "model.list",
+  "model.compare",
+  "model.retirements",
+  "model.status",
+  "alias.list",
+  "simulate",
+  "estimate",
+  "policy.get",
+  "key.list",
+  "key.issue",
+  "usage.get",
+  "usage.list",
+  "request.list",
+  "request.get",
+  "playground",
+  "shadow.compare",
+  // Without the other Configuration actions, this one must not show the page.
+  "config.get",
+];
+
+const session = { ID: "alice" };
+let token: string | undefined;
+let calls: { url: string; action: string; input: Values; init: RequestInit }[];
+let results: Values;
+
+beforeEach(() => {
+  token = "access-token";
+  calls = [];
+  results = { "identity.list": directory, "usage.get": { Requests: 3 } };
+  const host: Host = {
+    origin: "https://api.example",
+    token: async () => token,
+    actions: new Set(actions),
+    accountUrl: "https://accounts.example",
+    installations: () => <h1 id="title">Managed installations</h1>,
+  };
+  setHost(host);
+  rs.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+    const { action, inputJson } = JSON.parse(String(init?.body));
+    calls.push({
+      url: String(url),
+      action,
+      input: JSON.parse(inputJson),
+      init: init!,
+    });
+    return Response.json({
+      resultJson: JSON.stringify(results[action] ?? []),
+    });
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  setHost(undefined);
+  window.history.replaceState(null, "", window.location.pathname);
+  rs.restoreAllMocks();
+});
+
+function permit(permitted: string[]) {
+  setHost({ ...getHost()!, actions: new Set(permitted) });
+}
+
+function open(hash = "") {
+  window.history.replaceState(null, "", window.location.pathname + hash);
+  const onReset = rs.fn();
+  const onSignOut = rs.fn();
+  render(
+    <Workspace session={session} onReset={onReset} onSignOut={onSignOut} />,
+  );
+  return { onReset, onSignOut };
+}
+
+test("a hosted console calls its API with the access token only", async () => {
+  const { onSignOut } = open();
+  await screen.findByText("https://api.example/v1");
+  await waitFor(() =>
+    expect(calls.map((call) => call.action)).toContain("key.list"),
+  );
+  for (const { url, init } of calls) {
+    expect(url).toBe(
+      "https://api.example/delino.gateway.v1.ManagementService/Execute",
+    );
+    expect(init.credentials).toBe("omit");
+    const headers = init.headers as Record<string, string>;
+    expect(headers.Authorization).toBe("Bearer access-token");
+    expect(headers["X-Delino-Gateway-Console"]).toBeUndefined();
+  }
+  // The service rejects this action, so Overview must not ask for it.
+  expect(calls.map((call) => call.action)).not.toContain("status.get");
+  expect(screen.queryByText("Workspace health")).toBeNull();
+
+  expect(screen.getByText("Cloud")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Account" })).toHaveProperty(
+    "href",
+    "https://accounts.example/",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+  expect(onSignOut).toHaveBeenCalledTimes(1);
+});
+
+test("navigation and routes contain only the pages that the host offers", async () => {
+  open("#!/health");
+  await screen.findByText("https://api.example/v1");
+  const nav = screen.getByRole("navigation", { name: "Workspace" });
+  expect(
+    within(nav)
+      .getAllByRole("button")
+      .map((item) => item.textContent),
+  ).toEqual([
+    "Overview",
+    "Providers",
+    "Provider keys",
+    "Models",
+    "Aliases",
+    "Virtual keys",
+    "Policies",
+    "Usage",
+    "Requests",
+    "Access",
+    "Installations",
+  ]);
+  fireEvent.click(within(nav).getByRole("button", { name: "Installations" }));
+  await screen.findByText("Managed installations");
+  expect(window.location.hash).toBe("#!/installations");
+});
+
+test("a page needs every action behind its tabs", async () => {
+  permit(actions.filter((name) => name !== "shadow.compare"));
+  open("#!/requests/shadow");
+  await screen.findByText("https://api.example/v1");
+  expect(screen.queryByRole("button", { name: "Requests" })).toBeNull();
+});
+
+test("Overview links only to the pages that the host offers", async () => {
+  open();
+  await screen.findByRole("button", { name: "Open Playground" });
+  expect(screen.getByRole("button", { name: /3 recorded/ })).toBeTruthy();
+  expect(screen.getByText("1 / 6 ready")).toBeTruthy();
+  cleanup();
+
+  // The host permits the playground, but not the page that contains it.
+  permit(actions.filter((name) => name !== "shadow.compare"));
+  open();
+  await screen.findByText("0 / 5 ready");
+  expect(screen.queryByRole("button", { name: "Open Playground" })).toBeNull();
+  expect(screen.queryByRole("button", { name: /Requests/ })).toBeNull();
+});
+
+test("a run trace links to a request only if the host offers Requests", async () => {
+  const runs = [{ ID: "run-1", KeyID: "key-1" }];
+  const event = { RunID: "run-1", At: "2026-01-02T00:00:00Z", DurationMS: 4 };
+  results["run.list"] = runs;
+  results["run.get"] = {
+    Runs: runs,
+    Timeline: [{ ...event, Kind: "request", RequestID: "req-1" }],
+    Tools: [
+      {
+        ...event,
+        RequestID: "req-2",
+        CallID: "call-1",
+        Name: "read",
+        Outcome: "success",
+      },
+    ],
+  };
+  const permitted = [...actions, "run.list", "run.get"];
+  permit(permitted);
+  open("#!/agent-runs");
+  await screen.findByRole("button", { name: "req-1 →" });
+  expect(screen.getByRole("button", { name: "req-2 →" })).toBeTruthy();
+  cleanup();
+
+  permit(permitted.filter((name) => name !== "shadow.compare"));
+  open("#!/agent-runs");
+  expect((await screen.findByText("req-1")).tagName).toBe("SPAN");
+  expect(screen.getByText("req-2").tagName).toBe("SPAN");
+  expect(screen.queryByRole("button", { name: /^req-/ })).toBeNull();
+});
+
+test("no page requests an action that the host does not permit", async () => {
+  const permitted = [
+    "identity.list",
+    "usage.get",
+    "alias.list",
+    "policy.get",
+    "policy.set",
+  ];
+  permit(permitted);
+  results["identity.list"] = { ...directory, InstallationOwner: true };
+  open();
+  await screen.findByText("0 / 1 ready");
+  const nav = screen.getByRole("navigation", { name: "Workspace" });
+  fireEvent.click(within(nav).getByRole("button", { name: "Policies" }));
+  await screen.findByRole("button", { name: "Replace policy" });
+  expect(screen.queryByRole("button", { name: "Clear cache" })).toBeNull();
+  fireEvent.click(within(nav).getByRole("button", { name: "Access" }));
+  await screen.findByRole("heading", { name: /^Workspaces/ });
+  expect(screen.queryByRole("tab")).toBeNull();
+  // The console offers no Aliases page here, so Overview needs no alias list.
+  expect(new Set(calls.map((call) => call.action))).toEqual(
+    new Set(["identity.list", "usage.get", "policy.get"]),
+  );
+});
+
+test("Access keeps the team and workspace actions and drops the rest", async () => {
+  open("#!/access");
+  await screen.findByRole("button", { name: "+ Create workspace" });
+  expect(screen.getByRole("button", { name: "+ Create team" })).toBeTruthy();
+  for (const name of [
+    "+ Invite user",
+    "Revoke session",
+    "+ Create organization",
+  ])
+    expect(screen.queryByRole("button", { name })).toBeNull();
+  expect(screen.queryByRole("tab")).toBeNull();
+});
+
+test("Usage has no statement tab without the billing actions", async () => {
+  open("#!/usage/billing");
+  await screen.findByRole("tab", { name: "Breakdown" });
+  expect(
+    screen.queryByRole("tab", { name: "Billing reconciliation" }),
+  ).toBeNull();
+});
+
+test("provider forms send only the inputs that the service accepts", async () => {
+  open("#!/providers");
+  fireEvent.click(
+    await screen.findByRole("button", { name: "+ Add provider" }),
+  );
+  expect(screen.queryByLabelText(/Self-hosted provider/)).toBeNull();
+  expect(screen.queryByLabelText(/Require a provider key/)).toBeNull();
+  fireEvent.change(screen.getByLabelText("Name"), {
+    target: { value: "openai" },
+  });
+  fireEvent.change(screen.getByLabelText("Base URL"), {
+    target: { value: "https://api.openai.com" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Add provider" }));
+  await waitFor(() =>
+    expect(calls.find((call) => call.action === "provider.set")?.input).toEqual(
+      {
+        Name: "openai",
+        BaseURL: "https://api.openai.com",
+        RequiresKey: true,
+        CreateOnly: true,
+      },
+    ),
+  );
+});
+
+test("provider keys accept a secret and no reference", async () => {
+  open("#!/provider-keys");
+  fireEvent.click(
+    await screen.findByRole("button", { name: "+ Save provider key" }),
+  );
+  expect(screen.queryByRole("button", { name: "Secret reference" })).toBeNull();
+  expect(screen.getByLabelText("New secret")).toBeTruthy();
+});
+
+test("an ended session returns to the host without a request", async () => {
+  token = undefined;
+  const { onReset } = open();
+  await waitFor(() =>
+    expect(onReset).toHaveBeenCalledWith("Your session ended. Sign in again."),
+  );
+  expect(calls).toEqual([]);
+});

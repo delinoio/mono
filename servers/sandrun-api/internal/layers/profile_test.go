@@ -195,6 +195,85 @@ func TestRunnerProfileTemplateErrorsOwnSandCodes(t *testing.T) {
 	}
 }
 
+// TestRunnerProfileTemplateAbsenceClassification checks that profile create
+// and update report invalid_argument only for a confirmed absence. A
+// not_found that the client made without proof (the plain HTTP 404 of an
+// intermediary) leaves the template state unknown, so it follows the rule for
+// other OwnSand Connect errors and never says that the template is missing.
+func TestRunnerProfileTemplateAbsenceClassification(t *testing.T) {
+	t.Parallel()
+	const missing = "invalid source.ownsand_template_id: the linked OwnSand organization has no such template"
+	cases := []struct {
+		name     string
+		lookup   error
+		wantCode connect.Code
+		wantMsg  string
+	}{
+		{"wire not_found", connect.NewWireError(connect.CodeNotFound, errors.New("template not found")), connect.CodeInvalidArgument, missing},
+		{"completed list without match", connect.NewError(connect.CodeNotFound, ownsandclient.ErrTemplateNotFound), connect.CodeInvalidArgument, missing},
+		{"unconfirmed not_found", connect.NewError(connect.CodeNotFound, errors.New("404 from an intermediary")), connect.CodeInternal, "internal error"},
+	}
+	for _, tc := range cases {
+		for _, action := range []string{"create", "update"} {
+			t.Run(tc.name+"/"+action, func(t *testing.T) {
+				t.Parallel()
+				fake := ownsandfake.New()
+				templateID := api.NewID()
+				factory := templateErrorFactory{Factory: fake, failures: map[string]error{templateID: tc.lookup}}
+				env := testenv.New(t, testenv.WithLayerOptions(layers.Options{OwnSand: factory}, &layers.Layers{}))
+				w := &world{env: env, org: env.NewOrg("alice")}
+				ctx := t.Context()
+				admin := env.User(w.org.Admin)
+				osOrg, key := api.NewID(), ownsandKey('a')
+				fake.AddOrg(osOrg, key)
+				if _, err := w.setLink(w.org.Admin, osOrg, key); err != nil {
+					t.Fatal(err)
+				}
+				list := func() []*sandrunv1.RunnerProfile {
+					got, err := admin.Profile.ListRunnerProfiles(ctx, connect.NewRequest(&sandrunv1.ListRunnerProfilesRequest{OrganizationId: w.org.ID}))
+					if err != nil {
+						t.Fatal(err)
+					}
+					return got.Msg.GetProfiles()
+				}
+				templateSource := &sandrunv1.RunnerProfile_OwnsandTemplateId{OwnsandTemplateId: templateID}
+				var err error
+				switch action {
+				case "create":
+					input := linuxDevProfile()
+					input.Source = templateSource
+					_, err = admin.Profile.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{OrganizationId: w.org.ID, Profile: input}))
+					wantTemplateError(t, err, tc.wantCode, tc.wantMsg)
+					if got := list(); len(got) != 0 {
+						t.Fatalf("profiles after rejected create = %v, want none", got)
+					}
+				case "update":
+					created, createErr := admin.Profile.CreateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.CreateRunnerProfileRequest{OrganizationId: w.org.ID, Profile: linuxDevProfile()}))
+					if createErr != nil {
+						t.Fatal(createErr)
+					}
+					before := created.Msg.GetProfile()
+					updateAction := sandrunv1.AuditAction_AUDIT_ACTION_RUNNER_PROFILE_UPDATED
+					auditBefore := countAudit(t, env, w.org.ID, updateAction)
+					_, err = admin.Profile.UpdateRunnerProfile(ctx, connect.NewRequest(&sandrunv1.UpdateRunnerProfileRequest{
+						OrganizationId: w.org.ID, RunnerProfileId: before.GetRunnerProfileId(),
+						Profile: &sandrunv1.RunnerProfile{Source: templateSource}, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"source"}},
+					}))
+					wantTemplateError(t, err, tc.wantCode, tc.wantMsg)
+					got := list()
+					if len(got) != 1 || !proto.Equal(got[0], before) {
+						t.Fatalf("profiles after rejected update = %v, want [%v]", got, before)
+					}
+					if n := countAudit(t, env, w.org.ID, updateAction); n != auditBefore {
+						t.Fatalf("profile update audit count = %d, want %d", n, auditBefore)
+					}
+				}
+				wantProfileLinkState(t, admin, w.org.ID, sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_ACTIVE)
+			})
+		}
+	}
+}
+
 // TestRunnerProfileTemplateLookupDeadline checks who owns an expired
 // deadline during the OwnSand template lookup. A deadline of the caller's own
 // request is the caller's deadline_exceeded status. A provider deadline while

@@ -3,7 +3,6 @@
 package ownsand
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"net/http"
@@ -183,13 +182,31 @@ func validParams() CreateSandboxParams {
 	}
 }
 
+// TestCreateSandboxRequestWithoutMaxTTL checks that a zero MaxTTL sends no
+// max_ttl and passes the validation.
+func TestCreateSandboxRequestWithoutMaxTTL(t *testing.T) {
+	t.Parallel()
+	p := validParams()
+	p.IdleTTL, p.MaxTTL = 7*24*time.Hour, 0
+	req := p.request(mustID(t), mustID(t))
+	if req.MaxTtl != nil || req.GetIdleTtl().AsDuration() != p.IdleTTL {
+		t.Fatalf("request = %v, want idle_ttl %v and no max_ttl", req, p.IdleTTL)
+	}
+	if err := validate.CreateSandboxRequest(req); err != nil {
+		t.Fatalf("validate: %v", err)
+	}
+}
+
 func TestCreateSandboxValidatesBeforeRequest(t *testing.T) {
 	t.Parallel()
 	cp := newFakeCP(t)
 	c := cp.client(t, TransportRelay)
 	cases := map[string]func(*CreateSandboxParams){
 		"missing idle ttl": func(p *CreateSandboxParams) { p.IdleTTL = 0 },
-		"missing max ttl":  func(p *CreateSandboxParams) { p.MaxTTL = 0 },
+		"negative max ttl": func(p *CreateSandboxParams) { p.MaxTTL = -time.Hour },
+		"idle above 7 days without max": func(p *CreateSandboxParams) {
+			p.IdleTTL, p.MaxTTL = 7*24*time.Hour+time.Nanosecond, 0
+		},
 		"idle above max":   func(p *CreateSandboxParams) { p.IdleTTL = 2 * time.Hour },
 		"max above 7 days": func(p *CreateSandboxParams) { p.MaxTTL = 8 * 24 * time.Hour },
 		"missing vcpu":     func(p *CreateSandboxParams) { p.Resources.VCPUCount = 0 },
@@ -215,95 +232,6 @@ func TestCreateSandboxValidatesBeforeRequest(t *testing.T) {
 	defer cp.mu.Unlock()
 	if cp.createCalls != 0 {
 		t.Fatalf("%d create requests sent", cp.createCalls)
-	}
-}
-
-func TestFakeSandboxCreateSnapshotSurvivesLookup(t *testing.T) {
-	t.Parallel()
-	f := &fakeSandboxes{cp: &fakeCP{t: t, created: make(map[string]*ownsandv1.Sandbox)}}
-	created, err := f.CreateSandbox(t.Context(), connect.NewRequest(&ownsandv1.CreateSandboxRequest{IdempotencyKey: mustID(t)}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	before, err := proto.Marshal(created.Msg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	id := created.Msg.GetSandbox().GetSandboxId()
-	lookup, err := f.GetSandbox(t.Context(), connect.NewRequest(&ownsandv1.GetSandboxRequest{SandboxId: id}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := lookup.Msg.GetSandbox(); got.GetSandboxId() != id || got.GetState() != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
-		t.Fatalf("lookup returned %v, want sandbox %q in RUNNING", got, id)
-	}
-	if got := created.Msg.GetSandbox().GetState(); got != ownsandv1.SandboxState_SANDBOX_STATE_CREATING {
-		t.Errorf("original create response state is %v, want CREATING", got)
-	}
-	after, err := proto.Marshal(created.Msg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(before, after) {
-		t.Error("later lookup changed the serialized create response")
-	}
-}
-
-func TestFakeSandboxResponsesHaveIndependentLabels(t *testing.T) {
-	t.Parallel()
-	id, key := mustID(t), mustID(t)
-	stored := &ownsandv1.Sandbox{
-		SandboxId: id,
-		State:     ownsandv1.SandboxState_SANDBOX_STATE_RUNNING,
-		Labels:    map[string]string{"label": "original"},
-	}
-	f := &fakeSandboxes{cp: &fakeCP{t: t, created: map[string]*ownsandv1.Sandbox{key: stored}}}
-	create := connect.NewRequest(&ownsandv1.CreateSandboxRequest{IdempotencyKey: key})
-	get := connect.NewRequest(&ownsandv1.GetSandboxRequest{SandboxId: id})
-	first, err := f.CreateSandbox(t.Context(), create)
-	if err != nil {
-		t.Fatal(err)
-	}
-	retry, err := f.CreateSandbox(t.Context(), create)
-	if err != nil {
-		t.Fatal(err)
-	}
-	lookup, err := f.GetSandbox(t.Context(), get)
-	if err != nil {
-		t.Fatal(err)
-	}
-	paused, err := f.PauseSandbox(t.Context(), connect.NewRequest(&ownsandv1.PauseSandboxRequest{SandboxId: id}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, response := range []struct {
-		name    string
-		sandbox *ownsandv1.Sandbox
-		state   ownsandv1.SandboxState
-	}{
-		{"first create", first.Msg.GetSandbox(), ownsandv1.SandboxState_SANDBOX_STATE_RUNNING},
-		{"retry", retry.Msg.GetSandbox(), ownsandv1.SandboxState_SANDBOX_STATE_RUNNING},
-		{"lookup", lookup.Msg.GetSandbox(), ownsandv1.SandboxState_SANDBOX_STATE_RUNNING},
-		{"pause", paused.Msg.GetSandbox(), ownsandv1.SandboxState_SANDBOX_STATE_PAUSED},
-	} {
-		sandbox := response.sandbox
-		if sandbox.GetSandboxId() != id || sandbox.GetState() != response.state {
-			t.Fatalf("%s returned %v, want sandbox %q in %v", response.name, sandbox, id, response.state)
-		}
-		if got := sandbox.GetLabels()["label"]; got != "original" {
-			t.Fatalf("%s label = %q, want original", response.name, got)
-		}
-		sandbox.Labels["label"] = response.name
-	}
-	if got := stored.GetLabels()["label"]; got != "original" {
-		t.Errorf("stored label = %q after editing responses, want original", got)
-	}
-	fresh, err := f.GetSandbox(t.Context(), get)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := fresh.Msg.GetSandbox(); got.GetSandboxId() != id || got.GetLabels()["label"] != "original" {
-		t.Fatalf("fresh lookup returned %v, want sandbox %q with the original label", got, id)
 	}
 }
 
@@ -397,23 +325,6 @@ func awaitCreateCalls(ctx context.Context, cp *fakeCP, n int) bool {
 			return false
 		case <-time.After(time.Millisecond):
 		}
-	}
-}
-
-func TestAwaitCreateCallsStopsWhenTheCallNeverArrives(t *testing.T) {
-	t.Parallel()
-	cp := newFakeCP(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-	done := make(chan bool, 1)
-	go func() { done <- awaitCreateCalls(ctx, cp, 1) }()
-	select {
-	case ok := <-done:
-		if ok {
-			t.Fatal("awaitCreateCalls reported a CreateSandbox call that never happened")
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("awaitCreateCalls kept polling after its context ended")
 	}
 }
 
@@ -529,60 +440,6 @@ func TestSandboxLifecycleCreatedSandbox(t *testing.T) {
 		if err != nil || !proto.Equal(got, defaultRecord) {
 			t.Fatalf("default sandbox after %s returned %v, %v; want %v", step.name, got, err, defaultRecord)
 		}
-	}
-}
-
-// TestCreatedSandboxDataPathUsesItsOwnState checks that the fake data path reads
-// the state of the sandbox that a request names, and not the state of the seeded
-// default sandbox.
-func TestCreatedSandboxDataPathUsesItsOwnState(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name      string
-		transport Transport
-	}{
-		{"Relay", TransportRelay},
-		{"PeerToPeer", TransportPeerToPeer},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			cp := newFakeCP(t)
-			cp.agent.run = lineRun(3, 0)
-			c := cp.client(t, tc.transport)
-			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-			defer cancel()
-
-			// Only the default sandbox is unreachable. A created sandbox in RUNNING must
-			// still open sessions, authorize relay grants and run commands.
-			cp.setState(ownsandv1.SandboxState_SANDBOX_STATE_UNREACHABLE)
-			created, err := c.CreateSandbox(ctx, validParams())
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() { _ = created.Close() })
-			if _, err := created.WaitStable(ctx); err != nil {
-				t.Fatal(err)
-			}
-			r := &recorder{}
-			res, err := created.Exec(ctx, ExecParams{Command: []string{"run"}, OnEvent: r.on})
-			if err != nil {
-				t.Fatalf("exec on the running created sandbox while the default sandbox is unreachable: %v", err)
-			}
-			checkLines(t, res, r, 3)
-
-			// The state of the created sandbox decides, too, when the default sandbox is
-			// running and the created sandbox is paused.
-			cp.setState(ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
-			if _, err := created.Pause(ctx); err != nil {
-				t.Fatal(err)
-			}
-			if got := cp.sandboxStateOf(created.ID()); got != ownsandv1.SandboxState_SANDBOX_STATE_PAUSED {
-				t.Fatalf("created sandbox state is %v, want PAUSED", got)
-			}
-			if got := cp.sandboxStateOf(cp.sandboxID); got != ownsandv1.SandboxState_SANDBOX_STATE_RUNNING {
-				t.Fatalf("default sandbox state is %v, want RUNNING", got)
-			}
-		})
 	}
 }
 

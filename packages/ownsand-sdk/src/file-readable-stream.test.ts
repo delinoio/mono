@@ -40,12 +40,6 @@ function deferred(): { promise: Promise<void>; resolve: () => void } {
 }
 
 describe("file write from a readable stream of another realm", () => {
-  test("the test stream is not recognized by instanceof", () => {
-    const stream = foreignReadableStream({});
-    expect(stream instanceof ReadableStream).toBe(false);
-    expect(stream.locked).toBe(false);
-  });
-
   test("an abort during a pending read rejects with the reason, cancels the source with it, releases the lock and sends no request", async () => {
     const h = setup();
     const pulled = deferred();

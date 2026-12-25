@@ -36,7 +36,7 @@ func startLinuxBackend(t *testing.T, script string) (*exec.Cmd, linuxBackend, *o
 	writer.Close()
 	b := newBackend(cmd).(linuxBackend)
 	t.Cleanup(func() {
-		stopFixtureGroup(cmd, procgroup.Signal, cmd.Wait)
+		stopFixtureGroup(cmd)
 		reader.Close()
 	})
 	return cmd, b, reader

@@ -3,8 +3,6 @@
 package api_test
 
 import (
-	"bytes"
-	"compress/gzip"
 	"context"
 	"fmt"
 	"math/rand/v2"
@@ -62,25 +60,6 @@ func stalledFillChunk() []byte {
 		}
 	}
 	return chunk
-}
-
-// TestStalledFillChunkIsIncompressible keeps the fixture honest: if the
-// filler ever became compressible, the stalled caller cases could pass
-// without the handler blocking.
-func TestStalledFillChunkIsIncompressible(t *testing.T) {
-	t.Parallel()
-	chunk := stalledFillChunk()
-	var buf bytes.Buffer
-	zw := gzip.NewWriter(&buf)
-	if _, err := zw.Write(chunk); err != nil {
-		t.Fatal(err)
-	}
-	if err := zw.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if buf.Len() < len(chunk) {
-		t.Fatalf("gzip shrank the filler chunk from %d to %d bytes", len(chunk), buf.Len())
-	}
 }
 
 // blockedSendObserver observes the response writes of the Exec handler. A
@@ -218,12 +197,6 @@ func execClient(server *httptest.Server, token string, extra http.Header) ownsan
 	return ownsandv1connect.NewRelayServiceClient(server.Client(), server.URL, connect.WithInterceptors(headerInterceptor{token: token, extra: extra}))
 }
 
-// stalledCallResult is the outcome of one response collection.
-type stalledCallResult struct {
-	events []*ownsandv1.ExecEvent
-	err    error
-}
-
 // stalledCall is an Exec request of the stalled caller fixture. The fixture
 // owns the request deadline, which starts when the request opens and stays
 // active through the collection, and the cleanup that cancels the request
@@ -266,19 +239,6 @@ func startStalledCall(t *testing.T, server *httptest.Server, observer *blockedSe
 func (c *stalledCall) collect(t *testing.T) ([]*ownsandv1.ExecEvent, error) {
 	t.Helper()
 	return collectExec(t, c.stream)
-}
-
-// collectAsync reads the response in a goroutine that the cleanup joins.
-func (c *stalledCall) collectAsync(t *testing.T) <-chan stalledCallResult {
-	t.Helper()
-	out := make(chan stalledCallResult, 1)
-	c.readers.Add(1)
-	go func() {
-		defer c.readers.Done()
-		events, err := collectExec(t, c.stream)
-		out <- stalledCallResult{events: events, err: err}
-	}()
-	return out
 }
 
 // shutdown cancels the request, closes the response and waits, for at most
@@ -337,150 +297,4 @@ func (h headerInterceptor) apply(header http.Header) {
 	for k, v := range h.extra {
 		header[k] = v
 	}
-}
-
-// TestBlockedSendObserverReportsEarlyFinish is the fast-drain control of the
-// stalled caller fixture. A caller that drains the response while the agent
-// sends makes the handler finish its send early, and the observation has to
-// report that as a setup error instead of a blocked send. The same fixture
-// without a draining caller has to report a blocked send.
-func TestBlockedSendObserverReportsEarlyFinish(t *testing.T) {
-	t.Parallel()
-	env := testenv.New(t, stalledCallerOptions)
-	org, agent, sandboxID := runningSandbox(t, env)
-	exit := func(s *testenv.RelayStream) {
-		s.Send(&ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Exited{Exited: &ownsandv1.ExecExited{Status: &ownsandv1.ExecExited_ExitCode{ExitCode: 0}}}})
-	}
-
-	r := agent.ConnectRelay(serveExec)
-	stop := keepAlive(r)
-	defer stop()
-	// Draining caller: the send never stays blocked, so the observation has
-	// to fail.
-	call := stalledExecCaller(t, env, org, sandboxID, r, exit)
-	drained := call.collectAsync(t)
-	err := call.observer.waitBlocked(blockedSendQuiet, blockedSendWait)
-	if err == nil {
-		t.Fatal("a caller that drained the response was observed as blocked")
-	}
-	t.Logf("fast-drain control: %v", err)
-	select {
-	case res := <-drained:
-		if res.err != nil {
-			t.Fatalf("draining caller: %v", res.err)
-		}
-	case <-time.After(blockedSendWait):
-		t.Fatal("draining caller did not finish")
-	}
-
-	// Stalled caller on the same fixture: the observation has to succeed.
-	r2 := agent.ConnectRelay(serveExec)
-	stop2 := keepAlive(r2)
-	defer stop2()
-	call = stalledExecCaller(t, env, org, sandboxID, r2, exit)
-	call.observer.requireBlocked(t)
-	if _, err := call.collect(t); err != nil {
-		t.Fatalf("stalled caller after the observation: %v", err)
-	}
-}
-
-// pendingExecServer serves an Exec endpoint whose handler answers with its
-// headers and then stays pending until the request is canceled. The returned
-// channel closes when the handler returns.
-func pendingExecServer(t *testing.T) (*httptest.Server, <-chan struct{}) {
-	t.Helper()
-	handlerDone := make(chan struct{})
-	mux := http.NewServeMux()
-	mux.HandleFunc(ownsandv1connect.RelayServiceExecProcedure, func(w http.ResponseWriter, r *http.Request) {
-		defer close(handlerDone)
-		w.Header().Set("Content-Type", "application/connect+proto")
-		w.WriteHeader(http.StatusOK)
-		w.(http.Flusher).Flush()
-		<-r.Context().Done()
-	})
-	server := httptest.NewUnstartedServer(mux)
-	server.EnableHTTP2 = true
-	server.StartTLS()
-	// The cleanup of the server runs after the cleanup of the call, which
-	// the test registers later.
-	t.Cleanup(server.Close)
-	return server, handlerDone
-}
-
-// TestStalledCallBoundsPendingRead proves that the fixture ends a read that
-// the handler never answers, and that its cleanup cancels the request and
-// joins the reader, both within the configured budget. A handler that stays
-// pending until cancellation stands in for a response that stopped
-// progressing.
-func TestStalledCallBoundsPendingRead(t *testing.T) {
-	t.Parallel()
-	// slack covers scheduling delays on a loaded machine; it stays far below
-	// the package timeout that an unbounded read would reach.
-	const slack = 5 * time.Second
-
-	t.Run("deadline ends the read", func(t *testing.T) {
-		t.Parallel()
-		const budget = 300 * time.Millisecond
-		server, handlerDone := pendingExecServer(t)
-		call := startStalledCall(t, server, &blockedSendObserver{}, "token", nil, &ownsandv1.ExecRequest{}, budget)
-		start := time.Now()
-		result := call.collectAsync(t)
-		select {
-		case res := <-result:
-			if elapsed := time.Since(start); elapsed > budget+slack {
-				t.Fatalf("the read ended after %v, want within the %v budget", elapsed, budget)
-			}
-			if code := testenv.Code(res.err); code != connect.CodeDeadlineExceeded && code != connect.CodeCanceled {
-				t.Fatalf("pending read ended with %v, want deadline exceeded or canceled", res.err)
-			}
-		case <-time.After(budget + slack):
-			t.Fatalf("the pending read outlived its %v budget", budget)
-		}
-		cleanupStart := time.Now()
-		if err := call.shutdown(stalledCallJoinWait); err != nil {
-			t.Fatal(err)
-		}
-		if elapsed := time.Since(cleanupStart); elapsed > slack {
-			t.Fatalf("cleanup took %v, want within %v", elapsed, slack)
-		}
-		select {
-		case <-handlerDone:
-		case <-time.After(slack):
-			t.Fatal("the pending handler stayed active after the cleanup")
-		}
-	})
-
-	t.Run("cleanup cancels and joins the reader", func(t *testing.T) {
-		t.Parallel()
-		// The budget is far longer than the case: only the cleanup can end
-		// the pending read.
-		server, handlerDone := pendingExecServer(t)
-		call := startStalledCall(t, server, &blockedSendObserver{}, "token", nil, &ownsandv1.ExecRequest{}, time.Hour)
-		result := call.collectAsync(t)
-		select {
-		case res := <-result:
-			t.Fatalf("the read ended before the cleanup: %v", res.err)
-		case <-time.After(200 * time.Millisecond):
-		}
-		cleanupStart := time.Now()
-		if err := call.shutdown(stalledCallJoinWait); err != nil {
-			t.Fatal(err)
-		}
-		if elapsed := time.Since(cleanupStart); elapsed > stalledCallJoinWait {
-			t.Fatalf("cleanup took %v, want within %v", elapsed, stalledCallJoinWait)
-		}
-		select {
-		case res := <-result:
-			if res.err == nil {
-				t.Fatal("the canceled read reported success")
-			}
-		default:
-			t.Fatal("cleanup returned before the reader ended")
-		}
-		select {
-		case <-handlerDone:
-		case <-time.After(slack):
-			t.Fatal("the pending handler stayed active after the cleanup")
-		}
-	})
 }

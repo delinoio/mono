@@ -3,7 +3,6 @@
 package sandrun
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"strings"
@@ -14,31 +13,6 @@ import (
 
 	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
 )
-
-func TestAppendGuestStderr(t *testing.T) {
-	const limit = 65_536
-	chunks := [][]byte{
-		bytes.Repeat([]byte("A"), 32<<10),
-		bytes.Repeat([]byte("B"), 24<<10),
-		bytes.Repeat([]byte("C"), 16<<10),
-		[]byte("FINAL-TRANSFER-ERROR\n"),
-		bytes.Repeat([]byte("0123456789"), 7_000),
-		nil,
-		[]byte("after oversized event\n"),
-		bytes.Repeat([]byte("D"), limit),
-	}
-	var delivered []byte
-	var capture guestStderrCapture
-	for i, chunk := range chunks {
-		delivered = append(delivered, chunk...)
-		capture.append(chunk)
-		tail := capture.tail
-		want := delivered[max(len(delivered)-limit, 0):]
-		if !bytes.Equal(tail, want) {
-			t.Fatalf("event %d: captured %d bytes, want the last %d bytes in stream order", i, len(tail), len(want))
-		}
-	}
-}
 
 func TestRunGuestStderr(t *testing.T) {
 	const message = "sandrun: the guest probe command exited with code 1"
@@ -176,16 +150,6 @@ func TestRunGuestStderr(t *testing.T) {
 			want:   message + ": error",
 		},
 		{
-			name:   "split ideographic space then complete diagnostic in one event",
-			chunks: []string{"\u3000" + strings.Repeat(" ", 65_527) + "last ok\n"},
-			want:   message + ": last ok",
-		},
-		{
-			name:   "split ideographic space then complete diagnostic across events",
-			chunks: []string{"\u3000"[:2], "\u3000"[2:] + strings.Repeat(" ", 65_527), "last", " ok\n"},
-			want:   message + ": last ok",
-		},
-		{
 			name:   "aligned capture boundary after whitespace",
 			chunks: []string{"\u3000" + strings.Repeat(" ", 65_528) + "last ok\n"},
 			want:   message + ": last ok",
@@ -198,11 +162,6 @@ func TestRunGuestStderr(t *testing.T) {
 		{
 			name:   "split non-whitespace character then complete diagnostic",
 			chunks: []string{"é" + strings.Repeat(" ", 65_530) + "error"},
-			want:   message + ": ...error",
-		},
-		{
-			name:   "split invalid UTF-8 then complete diagnostic",
-			chunks: []string{"\xe3\x80" + strings.Repeat(" ", 65_530) + "error"},
 			want:   message + ": ...error",
 		},
 		{

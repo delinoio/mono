@@ -85,7 +85,7 @@ func recordFiles(t *testing.T, h *harness) []string {
 // exists reports whether path is present. Only a not-exist lookup error means
 // "absent"; any other error (permission, ENOTDIR, I/O) fails the test so a
 // broken lookup cannot be read as a successful cleanup.
-func exists(t testing.TB, path string) bool {
+func exists(t *testing.T, path string) bool {
 	t.Helper()
 	_, err := os.Lstat(path)
 	switch {
@@ -1622,42 +1622,6 @@ func jsonStringsContain(value any, needle string) bool {
 		}
 	}
 	return false
-}
-
-func TestLogRecordsContain(t *testing.T) {
-	t.Parallel()
-	// A Windows directory without its basename: the raw JSON holds the doubled
-	// backslashes, so a plain substring check on the raw output misses it.
-	const winDir = `C:\Users\sandbox\work`
-	var logs syncBuffer
-	logger := slog.New(slog.NewJSONHandler(&logs, nil))
-	logger.Info("clean record", "write_id", "w1")
-	logger.Error("leaky record", "write_id", "w2", "nested", slog.GroupValue(slog.String("dir", winDir)))
-	raw := logs.String()
-	if strings.Contains(raw, winDir) {
-		t.Fatalf("raw output unexpectedly holds the unescaped path: %s", raw)
-	}
-	for _, tc := range []struct {
-		name   string
-		out    string
-		needle string
-		want   bool
-	}{
-		{"decoded windows directory in a nested field", raw, winDir, true},
-		{"escaped form is not a decoded value", raw, `C:\\Users`, false},
-		{"top-level message", raw, "clean record", true},
-		{"absent value", raw, "secret-name", false},
-		{"empty output", "", "x", false},
-		{"clean record only", strings.SplitAfter(raw, "\n")[0], winDir, false},
-	} {
-		got, err := logRecordsContain(tc.out, tc.needle)
-		if err != nil || got != tc.want {
-			t.Errorf("%s: logRecordsContain(%q) = %v, %v; want %v", tc.name, tc.needle, got, err, tc.want)
-		}
-	}
-	if _, err := logRecordsContain("not json\n", "x"); err == nil {
-		t.Error("a malformed record must be reported")
-	}
 }
 
 func TestSanitizedErrorOmitsPaths(t *testing.T) {

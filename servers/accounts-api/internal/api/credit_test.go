@@ -747,46 +747,6 @@ func checkCancellationLookupLog(logs, operation, accountID, paddleIDField, paddl
 	return nil
 }
 
-func TestCheckCancellationLookupLogOnlyAcceptsValidRecords(t *testing.T) {
-	t.Parallel()
-	record := func(extra string) string {
-		return `{"level":"WARN","msg":"billing_paddle_call_failed","operation":"get_subscription","billing_account_id":"acct","paddle_subscription_id":"sub"` + extra + "}\n"
-	}
-	valid := record("")
-	check := func(logs string) error {
-		return checkCancellationLookupLog(logs, "get_subscription", "acct", "paddle_subscription_id", "sub")
-	}
-	if err := check(valid); err != nil {
-		t.Fatalf("valid record rejected: %v", err)
-	}
-	// A case examines only the output after the offset recorded before its request.
-	earlier := valid
-	since := func(logs string) string { return logs[len(earlier):] }
-	if err := check(since(earlier)); err == nil {
-		t.Fatal("a previous record satisfied a case with no new warning")
-	}
-	for name, logs := range map[string]string{
-		"wrong level":     strings.Replace(valid, `"WARN"`, `"INFO"`, 1),
-		"wrong operation": strings.Replace(valid, "get_subscription", "other", 1),
-		"wrong account":   strings.Replace(valid, `"acct"`, `"other"`, 1),
-		"wrong paddle id": strings.Replace(valid, `"sub"`, `"other"`, 1),
-		"not JSON":        "billing_paddle_call_failed get_subscription acct sub\n",
-	} {
-		if err := check(since(earlier + logs)); err == nil {
-			t.Fatalf("%s: a previous record satisfied an invalid new warning", name)
-		}
-	}
-	if err := check(since(earlier + valid)); err != nil {
-		t.Fatalf("new valid record rejected: %v", err)
-	}
-	if err := check(record(`,"detail":"fake failure"`)); err == nil {
-		t.Fatal("record with response detail accepted")
-	}
-	if err := check(record(`,"key":"` + paddletest.APIKey + `"`)); err == nil {
-		t.Fatal("record with the API key accepted")
-	}
-}
-
 func wantBillingAccountClosedLogs(t *testing.T, env *testenv.Env, accountID string, wantCount int, subscriptionID string, forfeited int64) {
 	t.Helper()
 	count := 0

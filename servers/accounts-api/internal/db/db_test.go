@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"maps"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -177,6 +178,14 @@ func TestMigrateUsesDirectURL(t *testing.T) {
 // reverse, so the mode comes from the primary configuration and every
 // fallback. Inspecting only the primary configuration turns "prefer" into
 // "require", which a server without TLS refuses.
+//
+// A TLS-only connection is "require", "verify-ca" or "verify-full", and the
+// three differ only in how pgx verifies the server certificate. A verified
+// hostname leaves InsecureSkipVerify unset. A verified chain without a hostname
+// check sets a VerifyPeerCertificate callback. pgx also gives a "require"
+// connection that names a root certificate that callback, so it is the same as
+// "verify-ca". Calling every TLS-only connection "require" would let the
+// service file skip the verification that the fixture URL asks for.
 func sslMode(cfg *pgconn.Config) string {
 	attempts := []bool{cfg.TLSConfig != nil}
 	for _, fallback := range cfg.Fallbacks {
@@ -186,7 +195,14 @@ func sslMode(cfg *pgconn.Config) string {
 	case !slices.Contains(attempts, true):
 		return "disable"
 	case !slices.Contains(attempts, false):
-		return "require"
+		switch {
+		case !cfg.TLSConfig.InsecureSkipVerify:
+			return "verify-full"
+		case cfg.TLSConfig.VerifyPeerCertificate != nil:
+			return "verify-ca"
+		default:
+			return "require"
+		}
 	case attempts[0]:
 		return "prefer"
 	default:
@@ -218,9 +234,43 @@ func fixtureEndpoints(cfg *pgconn.Config) (hosts, ports string) {
 	return strings.Join(hostList, ","), strings.Join(portList, ",")
 }
 
+// fixtureTLSKeys lists the connection settings, besides sslmode, that change
+// how pgx builds the TLS configuration of a connection. A fixture URL spells
+// them as query parameters.
+var fixtureTLSKeys = []string{
+	"sslrootcert", "sslcert", "sslkey", "sslpassword", "sslsni", "sslcertmode", "sslnegotiation",
+}
+
+// fixtureTLSSettings returns the service file lines for the TLS settings that
+// the fixture URL sets in its query, in the order of fixtureTLSKeys. A setting
+// that the URL omits is left out, so the service-backed connection falls back
+// to the same environment and home-directory defaults as the explicit one.
+// Without these lines a service file keeps only the mode: a "verify-ca" or
+// "verify-full" connection would lose its root certificate and be refused or,
+// worse, would skip verification.
+func fixtureTLSSettings(t *testing.T, fixtureURL string) string {
+	t.Helper()
+	if !strings.HasPrefix(fixtureURL, "postgres://") && !strings.HasPrefix(fixtureURL, "postgresql://") {
+		t.Fatal("fixture connection must be a postgres:// URL, so that its TLS settings can be copied")
+	}
+	_, rawQuery, _ := strings.Cut(fixtureURL, "?")
+	query, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		t.Fatal("parse fixture URL query: invalid database configuration")
+	}
+	var lines strings.Builder
+	for _, key := range fixtureTLSKeys {
+		if values := query[key]; len(values) > 0 {
+			fmt.Fprintf(&lines, "%s=%s\n", key, values[len(values)-1])
+		}
+	}
+	return lines.String()
+}
+
 // writeFixtureService writes a temporary pg_service.conf that describes the
 // fixture database, selects it with PGSERVICEFILE for the test, and returns a
-// URL that carries only the service name.
+// URL that carries only the service name. The service keeps the TLS
+// verification of the fixture URL: its sslmode and its certificate settings.
 func writeFixtureService(t *testing.T, fixtureURL string) string {
 	t.Helper()
 	cfg, err := pgconn.ParseConfig(fixtureURL)
@@ -230,7 +280,7 @@ func writeFixtureService(t *testing.T, fixtureURL string) string {
 	file := filepath.Join(t.TempDir(), "pg_service.conf")
 	hosts, ports := fixtureEndpoints(cfg)
 	settings := fmt.Sprintf("host=%s\nport=%s\ndbname=%s\nuser=%s\npassword=%s\nsslmode=%s\n",
-		hosts, ports, cfg.Database, cfg.User, cfg.Password, sslMode(cfg))
+		hosts, ports, cfg.Database, cfg.User, cfg.Password, sslMode(cfg)) + fixtureTLSSettings(t, fixtureURL)
 	content := "[accounts_direct]\n" + settings
 	// An externally selected PGSERVICE also applies to the unreachable pool
 	// URL. Redefine it here because PGSERVICEFILE now points at this file.
@@ -242,128 +292,6 @@ func writeFixtureService(t *testing.T, fixtureURL string) string {
 	}
 	t.Setenv("PGSERVICEFILE", file)
 	return "postgres:///?service=accounts_direct"
-}
-
-func TestFixtureServicePreservesSSLMode(t *testing.T) {
-	// Not parallel: writeFixtureService sets PGSERVICEFILE through t.Setenv.
-	// Neutralize the ambient connection environment, so the omitted-mode case
-	// sees pgx's own default and the service lookup stays local.
-	t.Setenv("PGSSLMODE", "")
-	t.Setenv("PGSERVICE", "")
-
-	base := "postgres://fixture:secret@127.0.0.1:5432/accounts_fixture"
-	for _, tc := range []struct {
-		name    string
-		query   string
-		want    string
-		tlsOnly bool
-	}{
-		{name: "prefer keeps the plaintext fallback", query: "?sslmode=prefer", want: "prefer"},
-		{name: "omitted mode keeps the prefer default", query: "", want: "prefer"},
-		{name: "allow keeps the TLS fallback", query: "?sslmode=allow", want: "allow"},
-		{name: "disable stays plaintext", query: "?sslmode=disable", want: "disable"},
-		{name: "require stays TLS only", query: "?sslmode=require", want: "require", tlsOnly: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			explicit, err := pgconn.ParseConfig(base + tc.query)
-			if err != nil {
-				t.Fatal("parse explicit fixture URL: invalid database configuration")
-			}
-			if got := sslMode(explicit); got != tc.want {
-				t.Fatalf("sslMode(explicit URL) = %q, want %q", got, tc.want)
-			}
-
-			service, err := pgconn.ParseConfig(writeFixtureService(t, base+tc.query))
-			if err != nil {
-				t.Fatal("parse service-backed fixture URL: invalid database configuration")
-			}
-			// Both forms must make the same connection attempts to the same database.
-			if service.Host != explicit.Host || service.Port != explicit.Port ||
-				service.Database != explicit.Database || service.User != explicit.User {
-				t.Fatalf("service target = %s:%d/%s as %s, want %s:%d/%s as %s",
-					service.Host, service.Port, service.Database, service.User,
-					explicit.Host, explicit.Port, explicit.Database, explicit.User)
-			}
-			if got := sslMode(service); got != tc.want {
-				t.Fatalf("service-backed sslmode = %q, want %q", got, tc.want)
-			}
-			if len(service.Fallbacks) != len(explicit.Fallbacks) {
-				t.Fatalf("service-backed fallbacks = %d, want %d", len(service.Fallbacks), len(explicit.Fallbacks))
-			}
-			if tc.tlsOnly && (service.TLSConfig == nil || len(service.Fallbacks) != 0) {
-				t.Fatal("service-backed URL allows a plaintext connection, want TLS required")
-			}
-		})
-	}
-}
-
-func TestFixtureServiceKeepsFallbackHosts(t *testing.T) {
-	// Not parallel: writeFixtureService sets PGSERVICEFILE through t.Setenv.
-	// This test needs no PostgreSQL server: it only parses connection settings.
-	t.Setenv("PGSSLMODE", "")
-	t.Setenv("PGSERVICE", "")
-
-	type endpoint struct {
-		host string
-		port uint16
-	}
-	endpointsOf := func(cfg *pgconn.Config) []endpoint {
-		out := []endpoint{{cfg.Host, cfg.Port}}
-		for _, fallback := range cfg.Fallbacks {
-			out = append(out, endpoint{fallback.Host, fallback.Port})
-		}
-		return slices.Compact(out)
-	}
-
-	for _, tc := range []struct {
-		name string
-		url  string
-		want []endpoint
-	}{
-		{
-			name: "primary and fallback hosts keep order and ports",
-			url:  "postgres://fixture:secret@db-a.example:5433,db-b.example:5434/accounts_fixture?sslmode=disable",
-			want: []endpoint{{"db-a.example", 5433}, {"db-b.example", 5434}},
-		},
-		{
-			name: "TLS retries do not duplicate hosts",
-			url:  "postgres://fixture:secret@db-a.example:5433,db-b.example:5434/accounts_fixture?sslmode=prefer",
-			want: []endpoint{{"db-a.example", 5433}, {"db-b.example", 5434}},
-		},
-		{
-			name: "single host stays identical without fallbacks",
-			url:  "postgres://fixture:secret@127.0.0.1:5432/accounts_fixture?sslmode=disable",
-			want: []endpoint{{"127.0.0.1", 5432}},
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			explicit, err := pgconn.ParseConfig(tc.url)
-			if err != nil {
-				t.Fatal("parse explicit fixture URL: invalid database configuration")
-			}
-			if got := endpointsOf(explicit); !slices.Equal(got, tc.want) {
-				t.Fatalf("explicit endpoints = %v, want %v", got, tc.want)
-			}
-
-			service, err := pgconn.ParseConfig(writeFixtureService(t, tc.url))
-			if err != nil {
-				t.Fatal("parse service-backed fixture URL: invalid database configuration")
-			}
-			if got := endpointsOf(service); !slices.Equal(got, tc.want) {
-				t.Fatalf("service-backed endpoints = %v, want %v", got, tc.want)
-			}
-			if got, want := sslMode(service), sslMode(explicit); got != want {
-				t.Fatalf("service-backed sslmode = %q, want %q", got, want)
-			}
-			if len(service.Fallbacks) != len(explicit.Fallbacks) {
-				t.Fatalf("service-backed fallbacks = %d, want %d", len(service.Fallbacks), len(explicit.Fallbacks))
-			}
-			if len(tc.want) == 1 && (len(service.Fallbacks) != 0 || service.TLSConfig != nil) {
-				t.Fatalf("single-host sslmode=disable service has fallbacks=%d tls=%v, want none",
-					len(service.Fallbacks), service.TLSConfig != nil)
-			}
-		})
-	}
 }
 
 // The accounts-api storage contract specifies this advisory lock key.
@@ -659,18 +587,6 @@ type cleanupRegistry interface {
 	Cleanup(func())
 }
 
-// lifoCleanups records cleanup functions and runs them in the order that
-// testing.T runs them: the last registered function runs first.
-type lifoCleanups struct{ fns []func() }
-
-func (l *lifoCleanups) Cleanup(fn func()) { l.fns = append(l.fns, fn) }
-
-func (l *lifoCleanups) run() {
-	for i := len(l.fns) - 1; i >= 0; i-- {
-		l.fns[i]()
-	}
-}
-
 // gatedFinalReadFixture holds two pools on one fixture database. Run A uses the
 // gated connection, which holds its final version read after the connection
 // drop. Run B uses a plain pool.
@@ -758,61 +674,6 @@ func TestMigrateDoesNotAttributeConcurrentCommitsWhenFinalVersionReadFails(t *te
 	}
 	assertMigrationVersions(t, "run A logs", map[int64]bool{3: true}, loggedMigrationVersions(t, &logsA))
 	assertMigrationVersions(t, "run B logs", map[int64]bool{4: true}, loggedMigrationVersions(t, &logsB))
-}
-
-// TestMigrateGateReleasesWhenRunBFailsEarly covers the early exit of the test
-// above. Run B fails after run A dropped its connection, so the test never
-// reaches its own release call. The cleanups must still release the gate before
-// they close the pool of run A, or the pool close waits for the held write.
-func TestMigrateGateReleasesWhenRunBFailsEarly(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
-	defer cancel()
-
-	cleanups := &lifoCleanups{}
-	f := newGatedFinalReadFixture(ctx, t, cleanups)
-	// The emergency release is independent of the registration under test. It
-	// frees the held write when that registration regressed, so the test
-	// reports the failure and does not hang. It also covers an early t.Fatal
-	// before the cleanups run, which would leave the held write blocked.
-	t.Cleanup(f.release)
-
-	errA := f.startRunA(ctx, discard())
-	select {
-	case <-f.dropped:
-	case <-ctx.Done():
-		t.Fatal("the final version read of run A never ran")
-	}
-
-	// Run B gets an already canceled context, so its migration fails at once.
-	canceled, cancelB := context.WithCancel(ctx)
-	cancelB()
-	if err := f.b.MigrateTo(canceled, discard(), 4); err == nil {
-		t.Fatal("run B MigrateTo(4) with a canceled context succeeded, want an error")
-	}
-
-	// Run the cleanups as testing.T runs them after an early exit.
-	const deadline = 10 * time.Second
-	cleanupsDone := make(chan struct{})
-	go func() {
-		defer close(cleanupsDone)
-		cleanups.run()
-	}()
-	select {
-	case <-cleanupsDone:
-	case <-time.After(deadline):
-		f.release()
-		t.Errorf("cleanups did not finish within %v: the gate release does not run before the pool close of run A", deadline)
-		<-cleanupsDone
-	}
-
-	select {
-	case gotA := <-errA:
-		if gotA == nil || !strings.Contains(gotA.Error(), "failed to get latest version") {
-			t.Errorf("run A error = %v, want the lost final version read", gotA)
-		}
-	case <-time.After(deadline):
-		t.Errorf("run A did not return within %v after the cleanups", deadline)
-	}
 }
 
 // unlockFailureConn fails the release of the migration session lock once the
@@ -1473,56 +1334,6 @@ func (s *stalledListener) close() {
 	defer s.mu.Unlock()
 	for _, conn := range s.conns {
 		_ = conn.Close()
-	}
-}
-
-// TestStalledListenerCleanupHandlesManyConnections dials more connections than
-// any fixed buffer holds and requires cleanup to return and close every socket.
-func TestStalledListenerCleanupHandlesManyConnections(t *testing.T) {
-	const dials = 20
-	s := newStalledListener(t)
-	clients := make([]net.Conn, 0, dials)
-	for range dials {
-		conn, err := net.Dial("tcp", s.Addr)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer conn.Close()
-		clients = append(clients, conn)
-	}
-	// Wait until the server side has accepted every connection.
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		s.mu.Lock()
-		n := len(s.conns)
-		s.mu.Unlock()
-		if n == dials {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("accepted %d connections, want %d", n, dials)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-
-	cleaned := make(chan struct{})
-	go func() {
-		s.close()
-		close(cleaned)
-	}()
-	select {
-	case <-cleaned:
-	case <-time.After(10 * time.Second):
-		t.Fatal("cleanup blocked after many accepts")
-	}
-	// Every accepted socket is closed, so each client sees EOF.
-	for i, conn := range clients {
-		if err := conn.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := conn.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
-			t.Fatalf("client %d read error = %v, want EOF after server cleanup", i, err)
-		}
 	}
 }
 

@@ -144,12 +144,14 @@ func (s *Service) placementDevices(ctx context.Context, tx pgx.Tx, orgID string,
 		// The identifier is reserved while any sandbox that uses it may still
 		// run: a sandbox in an active stored state, or one that ended because
 		// its device was removed while the removal is unconfirmed, until its
-		// max_ttl deadline.
+		// max_ttl deadline. Without a maximum lifetime, only the end of the
+		// sandbox or of the device tombstone releases the identifier.
 		cutoff, cutoffRemainder := db.SplitTimestamp(s.now())
 		err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM sandboxes s WHERE s.machine_lineage = $1
-			AND (s.max_deadline, s.max_deadline_ns_remainder) > ($2, $3) AND (
+			AND (s.no_max_ttl OR (s.max_deadline, s.max_deadline_ns_remainder) > ($2, $3)) AND (
 			s.agent_state IN (1, 2, 3, 4)
-			OR (s.end_reason IN (4, 5) AND EXISTS (SELECT 1 FROM devices d WHERE d.device_id = s.device_id AND d.state = 3))))`,
+			OR (s.end_reason IN (4, 5) AND EXISTS (SELECT 1 FROM devices d WHERE d.device_id = s.device_id AND d.state = 3
+				AND (d.tombstone_expire_time IS NULL OR d.tombstone_expire_time > $2)))))`,
 			lineage, cutoff, cutoffRemainder).Scan(&reserved)
 		if err != nil {
 			return nil, err
@@ -401,6 +403,7 @@ func (h SandboxHandler) CreateSandbox(ctx context.Context, req *connect.Request[
 		sreq = scheduler.Request{
 			VCPUCount: m.GetResources().GetVcpuCount(), MemoryMiB: m.GetResources().GetMemoryMib(), DiskGiB: m.GetResources().GetDiskGib(),
 			NetworkMode: network, BaseImage: m.GetSource().GetBaseImage(),
+			NoMaxTTL: m.GetMaxTtl() == nil,
 			DeviceID: m.GetPlacement().GetDeviceId(), HostOS: m.GetPlacement().GetHostOs(), Arch: m.GetPlacement().GetArch(),
 		}
 		lineage := ""
@@ -466,7 +469,15 @@ func (h SandboxHandler) CreateSandbox(ctx context.Context, req *connect.Request[
 				machine = lineage
 			}
 		}
-		idle, maxTTL := m.GetIdleTtl().AsDuration(), m.GetMaxTtl().AsDuration()
+		idle := m.GetIdleTtl().AsDuration()
+		noMaxTTL := m.GetMaxTtl() == nil
+		maxTTL := noMaxTTLPlaceholder
+		var maxTTLNs *int64
+		if !noMaxTTL {
+			maxTTL = m.GetMaxTtl().AsDuration()
+			ns := maxTTL.Nanoseconds()
+			maxTTLNs = &ns
+		}
 		createdAt := h.now()
 		createdTime, createdRemainder := db.SplitTimestamp(createdAt)
 		idleDeadline, idleRemainder := db.SplitTimestamp(createdAt.Add(idle))
@@ -474,12 +485,12 @@ func (h SandboxHandler) CreateSandbox(ctx context.Context, req *connect.Request[
 		if _, err := tx.Exec(ctx, `INSERT INTO sandboxes (sandbox_id, organization_id, device_id, agent_state, source_base_image, source_snapshot_id,
 			source_template_id, resolved_snapshot_id, vcpu_count, memory_mib, disk_gib, guest_os, host_os, arch, network_mode, labels,
 			idle_ttl_ms, max_ttl_ms, idle_ttl_ns, max_ttl_ns, idle_deadline, idle_deadline_ns_remainder, max_deadline, max_deadline_ns_remainder,
-			machine_lineage, created_by_kind, created_by_id, create_time, create_time_ns_remainder)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29)`,
+			machine_lineage, created_by_kind, created_by_id, create_time, create_time_ns_remainder, no_max_ttl)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30)`,
 			sandboxID, orgID, decision.DeviceID, int16(ownsandv1.SandboxState_SANDBOX_STATE_CREATING), base, srcSnapshot, srcTemplate, resolved,
 			sreq.VCPUCount, sreq.MemoryMiB, sreq.DiskGiB, int16(sreq.GuestOS), int16(hostOS), int16(arch), int16(network), string(labels),
-			idle.Milliseconds(), maxTTL.Milliseconds(), idle.Nanoseconds(), maxTTL.Nanoseconds(), idleDeadline, idleRemainder, maxDeadline, maxRemainder,
-			machine, int16(p.Kind), p.ID, createdTime, createdRemainder); err != nil {
+			idle.Milliseconds(), maxTTL.Milliseconds(), idle.Nanoseconds(), maxTTLNs, idleDeadline, idleRemainder, maxDeadline, maxRemainder,
+			machine, int16(p.Kind), p.ID, createdTime, createdRemainder, noMaxTTL); err != nil {
 			return err
 		}
 		expireTime, expireRemainder := db.SplitTimestamp(createdAt.Add(idempotencyLifetime))
@@ -526,7 +537,7 @@ func (h SandboxHandler) CreateSandbox(ctx context.Context, req *connect.Request[
 		return connect.NewResponse(&ownsandv1.CreateSandboxResponse{Sandbox: replayed.proto()}), nil
 	}
 	h.Logger.InfoContext(ctx, "sandbox_created", slog.String("sandbox_id", sandboxID), slog.String("device_id", decision.DeviceID),
-		slog.Bool("memory_restore", decision.MemoryRestore), slog.Bool("import", decision.NeedsImport))
+		slog.Bool("no_max_ttl", m.GetMaxTtl() == nil), slog.Bool("memory_restore", decision.MemoryRestore), slog.Bool("import", decision.NeedsImport))
 
 	cmd := &ownsandv1.CreateSandboxCommand{
 		SandboxId:            sandboxID,
@@ -536,7 +547,7 @@ func (h SandboxHandler) CreateSandbox(ctx context.Context, req *connect.Request[
 		IdleTtl:              m.GetIdleTtl(),
 		MaxTtl:               m.GetMaxTtl(),
 		CreateTime:           ts(created.CreateTime),
-		MaxDeadline:          ts(created.MaxDeadline),
+		MaxDeadline:          tsPtr(created.MaxDeadline),
 		Limits:               limits,
 		MemoryRestoreAllowed: decision.MemoryRestore,
 	}

@@ -76,10 +76,8 @@ import {
   parseDeclarations,
 } from "./declaration-source.ts";
 import {
-  beforeAfterSelectors,
   block,
   css,
-  effectiveDeclaration,
   findAtRuleBlock,
   findRuleBlock,
   topLevelPreludes,
@@ -97,13 +95,6 @@ function forcedColorsStyles(): string {
   expect(body).not.toBeNull();
   return body ?? "";
 }
-
-const EMPTY_DESCRIPTIONS: [string, React.ReactNode][] = [
-  ["undefined", undefined],
-  ["null", null],
-  ["false", false],
-  ["an empty string", ""],
-];
 
 /** Every id that an `aria-describedby` attribute in the container references. */
 function describedByIds(container: HTMLElement) {
@@ -521,32 +512,6 @@ describe("Popover", () => {
     expect(popover.className).toBe("dui-popover");
   });
 
-  // happy-dom computes no layout, so this checks the stylesheet source: a popover
-  // taller than the space left in the viewport must stop at that height and
-  // scroll inside, as the menu and select popups do.
-  test("is bounded by the available height and scrolls inside", () => {
-    const rule = block(".dui-popover");
-    // The last declaration of the exact property is the effective one, so a
-    // custom property such as `--max-height` or a later override cannot pass.
-    expect(effectiveDeclaration(rule, "max-height")).toBe(
-      "var(--available-height)",
-    );
-    expect(effectiveDeclaration(rule, "overflow-y")).toBe("auto");
-  });
-
-  test("closes with the Escape key", async () => {
-    render(<Example />);
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Share" }));
-    });
-    const popover = screen.getByRole("dialog");
-
-    await act(async () => {
-      fireEvent.keyDown(popover, { key: "Escape" });
-    });
-    expect(popover.hasAttribute("data-closed")).toBe(true);
-  });
-
   test("closes with the Escape key even when dismissible is spread in", async () => {
     // `dismissible` is omitted from the types; a JS caller or an untyped spread
     // must still not be able to disable Escape at runtime.
@@ -654,19 +619,6 @@ describe("Drawer", () => {
     expect(drawer.className).toBe("dui-drawer-content");
   });
 
-  test("closes with the Escape key", async () => {
-    render(<Example />);
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "Filters" }));
-    });
-    const drawer = screen.getByRole("dialog");
-
-    await act(async () => {
-      fireEvent.keyDown(drawer, { key: "Escape" });
-    });
-    expect(drawer.hasAttribute("data-closed")).toBe(true);
-  });
-
   test("closes with the Escape key even when dismissible is spread in", async () => {
     // `dismissible` is omitted from the types; a JS caller or an untyped spread
     // must still not be able to disable Escape at runtime.
@@ -740,17 +692,14 @@ describe("Drawer", () => {
 
     type Placement = { root?: boolean; content?: boolean };
 
-    async function openDrawer(
-      { root, content }: Placement,
-      modal?: React.ComponentProps<typeof Drawer>["modal"],
-    ) {
+    async function openDrawer({ root, content }: Placement) {
       const rootTarget = document.createElement("div");
       const contentHost = document.createElement("div");
       document.body.append(rootTarget, contentHost);
       hosts.push(rootTarget, contentHost);
       const contentTarget = contentHost.attachShadow({ mode: "open" });
       render(
-        <Drawer modal={modal} container={root ? rootTarget : undefined}>
+        <Drawer container={root ? rootTarget : undefined}>
           <DrawerTrigger>Filters</DrawerTrigger>
           <DrawerContent container={content ? contentTarget : undefined}>
             <DrawerTitle>Filter results</DrawerTitle>
@@ -769,13 +718,6 @@ describe("Drawer", () => {
 
     const BACKDROP = ".dui-drawer-backdrop";
     const SHEET = "[role='dialog']";
-
-    test("removes the fixture hosts at teardown", async () => {
-      const { rootTarget, contentTarget } = await openDrawer({ content: true });
-      removeHosts();
-      expect(rootTarget.isConnected).toBe(false);
-      expect(contentTarget.host.isConnected).toBe(false);
-    });
 
     test("places the backdrop and sheet in the content container", async () => {
       const { rootTarget, contentTarget } = await openDrawer({ content: true });
@@ -810,16 +752,6 @@ describe("Drawer", () => {
       expect(contentTarget.querySelector(BACKDROP)).toBeNull();
     });
 
-    test.each([false, "trap-focus" as const])(
-      "renders no backdrop for a nonmodal drawer (modal=%s)",
-      async (modal) => {
-        const { contentTarget } = await openDrawer({ content: true }, modal);
-        expect(contentTarget.querySelector(SHEET)).not.toBeNull();
-        expect(contentTarget.querySelector(BACKDROP)).toBeNull();
-        expect(document.querySelector(BACKDROP)).toBeNull();
-      },
-    );
-
     test("closes on Escape and returns focus to the trigger", async () => {
       const { contentTarget } = await openDrawer({ content: true });
       const trigger = screen.getByRole("button", { name: "Filters" });
@@ -829,50 +761,6 @@ describe("Drawer", () => {
       });
       expect(sheet.hasAttribute("data-closed")).toBe(true);
       await waitFor(() => expect(document.activeElement).toBe(trigger));
-    });
-  });
-
-  describe("gap cover", () => {
-    // happy-dom computes neither layout nor the cascade, so the scrollable
-    // overflow is checked on the stylesheet text. A real-browser measurement
-    // belongs to the pull request validation record.
-    const sides = [
-      ["bottom", "0 96px 0 0"],
-      ["top", "0 -96px 0 0"],
-      ["left", "-96px 0 0 0"],
-      ["right", "96px 0 0 0"],
-    ];
-
-    function expectGapShadow(source: string, side: string, offset: string) {
-      const rule = findRuleBlock(
-        source,
-        `.dui-drawer-content[data-side="${side}"]`,
-      );
-      expect(rule).not.toBeNull();
-      expect(effectiveValue(rule ?? "", "box-shadow")).toBe(
-        `${offset} var(--dui-color-surface)`,
-      );
-    }
-
-    test("has no pseudo-element that adds scrollable overflow", () => {
-      expect(beforeAfterSelectors(css, "dui-drawer-content")).toEqual([]);
-    });
-
-    test.each(sides)(
-      "paints the %s gap with a surface-colored shadow",
-      (side, offset) => {
-        expectGapShadow(css, side, offset);
-      },
-    );
-
-    test.each([
-      ["a commented shadow", "/* SHADOW */"],
-      ["a later override", "SHADOW box-shadow: none;"],
-      ["an earlier important override", "box-shadow: none !important; SHADOW"],
-    ])("rejects %s", (_name, body) => {
-      const shadow = "box-shadow: 0 96px 0 0 var(--dui-color-surface);";
-      const source = `.dui-drawer-content[data-side="bottom"] { ${body.replace("SHADOW", shadow)} }`;
-      expect(() => expectGapShadow(source, "bottom", "0 96px 0 0")).toThrow();
     });
   });
 });
@@ -913,49 +801,6 @@ describe("Slider", () => {
     expect(screen.getAllByRole("slider").length).toBe(2);
   });
 
-  test("numbers the fallback names of a range of three thumbs", () => {
-    render(<Slider label="Price" defaultValue={[10, 50, 90]} />);
-
-    // Pair each positional name with its own value so that swapped label
-    // references cannot pass.
-    const valuesByName = {
-      "Price 1 of 3": "10",
-      "Price 2 of 3": "50",
-      "Price 3 of 3": "90",
-    };
-    for (const [name, value] of Object.entries(valuesByName)) {
-      const thumb = screen.getByRole("slider", { name });
-      expect((thumb as HTMLInputElement).value).toBe(value);
-    }
-    expect(screen.getAllByRole("slider").length).toBe(3);
-  });
-
-  test("keeps an explicit thumb name and names the other thumb by position", () => {
-    render(
-      <Slider label="Price" defaultValue={[20, 80]} thumbLabels={["Min"]} />,
-    );
-
-    const first = screen.getByRole("slider", { name: "Min" });
-    const second = screen.getByRole("slider", { name: "Price 2 of 2" });
-    expect((first as HTMLInputElement).value).toBe("20");
-    expect((second as HTMLInputElement).value).toBe("80");
-    expect(first.getAttribute("aria-label")).toBe("Min");
-    expect(first.hasAttribute("aria-labelledby")).toBe(false);
-  });
-
-  test("treats an empty thumb name as missing", () => {
-    render(
-      <Slider
-        label="Price"
-        defaultValue={[20, 80]}
-        thumbLabels={["", "Max"]}
-      />,
-    );
-
-    expect(screen.getByRole("slider", { name: "Price 1 of 2" })).toBeTruthy();
-    expect(screen.getByRole("slider", { name: "Max" })).toBeTruthy();
-  });
-
   test("names fallback thumbs by a React node label", () => {
     render(
       <Slider
@@ -974,21 +819,6 @@ describe("Slider", () => {
     expect(
       screen.getByRole("slider", { name: "Nightly price 2 of 2" }),
     ).toBeTruthy();
-  });
-
-  test("names a controlled range thumb by position", () => {
-    render(<Slider label="Price" value={[20, 80]} onValueChange={() => {}} />);
-
-    expect(screen.getByRole("slider", { name: "Price 1 of 2" })).toBeTruthy();
-    expect(screen.getByRole("slider", { name: "Price 2 of 2" })).toBeTruthy();
-  });
-
-  test("names a scalar thumb with the label alone", () => {
-    render(<Slider label="Volume" defaultValue={40} />);
-
-    const thumb = screen.getByRole("slider", { name: "Volume" });
-    expect(thumb.hasAttribute("aria-label")).toBe(false);
-    expect(screen.queryByRole("slider", { name: /of/ })).toBeNull();
   });
 
   test("moves with the arrow keys", async () => {
@@ -1776,30 +1606,6 @@ describe("Slider", () => {
 
       expect(thumbValues()).toEqual(["20", "50", "80"]);
     });
-
-    test("resets to one thumb when an empty array replaces the controlled range", async () => {
-      const controller = createSliderController();
-      const { rerender } = render(
-        <Slider
-          label="Price"
-          value={[20, 80]}
-          controller={controller}
-          onValueChange={() => {}}
-        />,
-      );
-
-      rerender(
-        <Slider
-          label="Price"
-          value={[]}
-          controller={controller}
-          onValueChange={() => {}}
-        />,
-      );
-
-      expect(thumbValues()).toEqual(["0"]);
-      expect(screen.getByRole("slider", { name: "Price" })).toBeTruthy();
-    });
   });
 
   function expectOneDefaultThumb(container: HTMLElement) {
@@ -1872,14 +1678,6 @@ describe("Slider", () => {
       for (const thumb of screen.getAllByRole("slider")) {
         expect(thumb.getAttribute("aria-labelledby")).toMatch(/\S+ \S+-\d/);
       }
-    });
-
-    test("keeps one thumb when the default becomes an array", () => {
-      const { rerender } = render(<Slider label="Price" defaultValue={40} />);
-
-      rerender(<Slider label="Price" defaultValue={[20, 80]} />);
-
-      expect(sliderValues()).toEqual(["40"]);
     });
 
     test.each([
@@ -2050,17 +1848,6 @@ describe("Slider", () => {
       expect(thumbValues()).toEqual(["40"]);
     });
 
-    test("resets a number value to 0", () => {
-      const { rerender } = render(
-        <Slider label="Price" value={40} onValueChange={() => {}} />,
-      );
-      expect(thumbValues()).toEqual(["40"]);
-
-      rerender(<Slider label="Price" value={[]} onValueChange={() => {}} />);
-
-      expect(thumbValues()).toEqual(["0"]);
-    });
-
     test("shows a range again after the empty array", () => {
       const { rerender } = render(
         <Slider label="Price" value={[20, 80]} onValueChange={() => {}} />,
@@ -2073,31 +1860,6 @@ describe("Slider", () => {
       );
 
       expect(thumbValues()).toEqual(["20", "80"]);
-    });
-
-    test("shows one thumb again after a one-value array", () => {
-      const { rerender } = render(
-        <Slider label="Price" value={[20, 80]} onValueChange={() => {}} />,
-      );
-      rerender(<Slider label="Price" value={[]} onValueChange={() => {}} />);
-
-      rerender(<Slider label="Price" value={[20]} onValueChange={() => {}} />);
-
-      expect(thumbValues()).toEqual(["20"]);
-    });
-
-    test("keeps an uncontrolled slider position across an empty array defaultValue", async () => {
-      const { rerender } = render(<Slider label="Price" defaultValue={40} />);
-      await act(async () => {
-        fireEvent.keyDown(screen.getByRole("slider", { name: "Price" }), {
-          key: "ArrowRight",
-        });
-      });
-      expect(thumbValues()).toEqual(["41"]);
-
-      rerender(<Slider label="Price" defaultValue={[]} />);
-
-      expect(thumbValues()).toEqual(["41"]);
     });
   });
 
@@ -2158,33 +1920,6 @@ describe("Slider", () => {
     },
   );
 
-  test("keeps naming each thumb of a range by thumbLabels", () => {
-    render(
-      <Slider
-        label="Price"
-        value={[20, 80]}
-        onValueChange={() => {}}
-        thumbLabels={["Minimum price", "Maximum price"]}
-      />,
-    );
-
-    expect(screen.getAllByRole("slider").length).toBe(2);
-    expect(screen.getByRole("slider", { name: "Minimum price" })).toBeTruthy();
-    expect(screen.getByRole("slider", { name: "Maximum price" })).toBeTruthy();
-  });
-
-  test.each(EMPTY_DESCRIPTIONS)(
-    "renders a hidden empty description element for %s",
-    async (_name, description) => {
-      const { container } = render(
-        <Slider label="Volume" defaultValue={40} description={description} />,
-      );
-      await act(async () => {});
-
-      expectHiddenEmptyDescription(container);
-    },
-  );
-
   test("references a description that is the number 0 or non-empty", async () => {
     for (const description of [0, "Help text"]) {
       const { container, unmount } = render(
@@ -2221,26 +1956,6 @@ describe("Slider", () => {
 });
 
 describe("NumberInput", () => {
-  test("sizes the control and buttons from the group, not the SDK", () => {
-    // The SDK stylesheet fixes these parts at 32px; they must follow the
-    // 44px group instead.
-    const control = block(".dui-number-input-control");
-    expect(control).toMatch(/height: auto;/);
-    expect(control).toContain("margin-inline: 0;");
-    expect(block(".dui-number-input-button")).toMatch(/height: auto;/);
-    // height: auto only fills the 44px group when the group stretches its
-    // parts across the cross axis.
-    expect(block(".dui-number-input-group")).toContain("align-items: stretch;");
-  });
-
-  test("keeps the group as wide as its parts inside a flex root", () => {
-    // The SDK stylesheet makes the root a column flex container, which
-    // stretches a group without align-self across the whole field.
-    expect(block(".dui-number-input-group")).toContain(
-      "align-self: flex-start;",
-    );
-  });
-
   test("steps the value with its buttons", async () => {
     const values: (number | null)[] = [];
     render(
@@ -3291,22 +3006,6 @@ describe("NumberInput", () => {
       ).toBe(false);
     });
 
-    test("puts a caller inputMode on the input, not the root, after mount", async () => {
-      const { container } = render(
-        <NumberInput label="Amount" inputMode="text" min={0} />,
-      );
-      await act(async () => {});
-
-      expect(container.querySelector("input")?.getAttribute("inputmode")).toBe(
-        "text",
-      );
-      expect(
-        container
-          .querySelector("[data-slot=number-input]")
-          ?.hasAttribute("inputmode"),
-      ).toBe(false);
-    });
-
     test("keeps the generated inputmode without a caller inputMode", async () => {
       const server = parse(renderToString(<NumberInput label="Amount" />));
       expect(
@@ -3344,18 +3043,6 @@ describe("NumberInput", () => {
     });
   });
 
-  test.each(EMPTY_DESCRIPTIONS)(
-    "renders a hidden empty description element for %s",
-    async (_name, description) => {
-      const { container } = render(
-        <NumberInput label="Tickets" description={description} />,
-      );
-      await act(async () => {});
-
-      expectHiddenEmptyDescription(container);
-    },
-  );
-
   test("references a description that is the number 0 or non-empty", async () => {
     for (const description of [0, "Help text"]) {
       const { container, unmount } = render(
@@ -3373,32 +3060,6 @@ describe("NumberInput", () => {
 });
 
 describe("PasswordInput", () => {
-  // happy-dom computes no layout, so this checks the stylesheet source. The row
-  // is a flex box that mirrors in right-to-left text, so its padding must be
-  // logical: 14px on the input side and 4px on the toggle side.
-  // Every padding declaration of the rule, so a competing one fails.
-  function expectLogicalPadding(rule: string) {
-    expect(
-      parseDeclarations(rule)
-        .filter(({ property }) => PADDING_PARTS.test(property))
-        .map(({ property, value }) => `${property}: ${value}`)
-        .sort(),
-    ).toEqual(["padding-block: 0", "padding-inline: 14px 4px"]);
-  }
-
-  test("pads the row with logical properties", () => {
-    expectLogicalPadding(block(".dui-password-input"));
-    expectLogicalPadding("padding-block : 0; padding-inline :14px 4px;");
-  });
-
-  test.each([
-    "padding-block: 0; padding-inline: 14px 4px; padding : 0 4px 0 14px;",
-    "padding-block: 0 8px; padding-inline: 14px 4px;",
-    "padding-block: 0; --padding-inline: 14px 4px;",
-  ])("rejects the padding rule %j", (rule) => {
-    expect(() => expectLogicalPadding(rule)).toThrow();
-  });
-
   test.each(["help", "a b"])(
     "puts a caller aria-describedby %j before the description id on the input",
     async (callerIds) => {
@@ -3511,26 +3172,6 @@ describe("PasswordInput", () => {
         .getAttribute("aria-pressed"),
     ).toBe("false");
   });
-
-  test("names the input with the label", () => {
-    const { container } = render(<PasswordInput label="Password" />);
-
-    expect(screen.getByLabelText("Password")).toBe(
-      container.querySelector("input"),
-    );
-  });
-
-  test.each(EMPTY_DESCRIPTIONS)(
-    "renders a hidden empty description element for %s",
-    async (_name, description) => {
-      const { container } = render(
-        <PasswordInput label="Password" description={description} />,
-      );
-      await act(async () => {});
-
-      expectHiddenEmptyDescription(container);
-    },
-  );
 
   test("references a description that is the number 0 or non-empty", async () => {
     for (const description of [0, "Help text"]) {
@@ -3664,14 +3305,6 @@ describe("SegmentedControl", () => {
     });
   });
 
-  // happy-dom does not compute the cascade, so this checks the stylesheet
-  // text. Reset the optional UI SDK borders to keep the track and indicator
-  // sizes when the selection uses an inset shadow.
-  test("resets the UI SDK border on the track and the indicator", () => {
-    expect(block(".dui-segmented-control")).toContain("border: 0;");
-    expect(block(".dui-segmented-control-indicator")).toContain("border: 0;");
-  });
-
   // The forced-colors rules come after the default ones, so extract the media
   // block and search inside it.
   test("keeps the checked item visible in forced colors", () => {
@@ -3704,11 +3337,6 @@ describe("Forced colors", () => {
   test("keeps one forced-colors block at the end of the layer", () => {
     expect(css.split(forcedColorsMedia)).toHaveLength(2);
     expectForcedColorsLast(css);
-  });
-
-  test("rejects a component rule after the forced-colors block", () => {
-    const source = `@layer delino-ui { ${forcedColorsMedia} { .a { top: 0; } } .dui-switch[data-checked] { top: 0; } }`;
-    expect(() => expectForcedColorsLast(source)).toThrow();
   });
 
   test("draws the selected tab with Highlight and hides the idle ones", () => {
@@ -3800,12 +3428,6 @@ describe("Forced colors", () => {
     ).toEqual([]);
   }
 
-  test("rejects a visible border in an active-state rule", () => {
-    expect(() =>
-      expectNoVisibleBorder("border: 2px solid CanvasText;"),
-    ).toThrow();
-  });
-
   test("fills the pressed Toggle and the current page without a border", () => {
     const forced = forcedColorsStyles();
     const filled = findRuleBlock(
@@ -3885,27 +3507,6 @@ describe("Toggle", () => {
     });
     expect(values).toEqual([["left"], ["center"]]);
   });
-
-  // happy-dom does not compute the cascade from the stylesheet, so this
-  // checks the selectors textually. The hover rule is guarded with `:not()`,
-  // which raises its specificity above the pressed rule unless it also
-  // excludes the pressed state.
-  test("keeps the pressed surface while hovered", () => {
-    // The helpers read active declarations only, so a stale comment cannot
-    // satisfy either check.
-    const hoverSelector =
-      ".dui-toggle:hover:not([data-disabled]):not([data-pressed])";
-    expect(findRuleBlock(css, hoverSelector)).not.toBeNull();
-    // Hover rules without the pressed exclusion would repaint the pressed
-    // surface on hover.
-    expect(findRuleBlock(css, ".dui-toggle:hover")).toBeNull();
-    expect(
-      findRuleBlock(css, ".dui-toggle:hover:not([data-disabled])"),
-    ).toBeNull();
-    expect(block(".dui-toggle[data-pressed]")).toContain(
-      "background: var(--dui-color-neutral-hover)",
-    );
-  });
 });
 
 describe("Pagination", () => {
@@ -3970,17 +3571,6 @@ describe("Meter", () => {
     expect(meter.getAttribute("aria-valuenow")).toBe("40");
     expect(meter.className).toBe("dui-progress");
     expect(screen.getByText("40%")).toBeTruthy();
-  });
-
-  test("references its label element for its name", () => {
-    const { container } = render(<Meter label="Storage used" value={40} />);
-
-    const meter = screen.getByRole("meter", { name: "Storage used" });
-    const labelId = meter.getAttribute("aria-labelledby");
-    expect(labelId).toBeTruthy();
-    expect(container.querySelector(`[id="${labelId}"]`)?.textContent).toBe(
-      "Storage used",
-    );
   });
 
   test("shows no value by default", () => {

@@ -16,12 +16,3 @@ import (
 func isConnReset(err error) bool {
 	return errors.Is(err, syscall.ECONNRESET)
 }
-
-// connResetCases lists the errors that isConnReset must accept or reject on
-// this platform.
-func connResetCases() []connResetCase {
-	return []connResetCase{
-		{name: "ECONNRESET", err: syscall.ECONNRESET, want: true},
-		{name: "wrapped ECONNRESET", err: wrapReadError(syscall.ECONNRESET), want: true},
-	}
-}

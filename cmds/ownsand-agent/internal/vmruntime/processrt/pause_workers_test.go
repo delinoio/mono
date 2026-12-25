@@ -30,6 +30,94 @@ import (
 	ownsandv1 "github.com/delinoio/mono/protos/delino/ownsand/v1"
 )
 
+// hideProcess returns a listing that reports the process with the given PID
+// as unreadable, like a restricted /proc mount does, and every other process
+// as readable.
+func hideProcess(pid int) func(context.Context) ([]process, error) {
+	return func(ctx context.Context) ([]process, error) {
+		procs, err := listProcesses(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for i := range procs {
+			if procs[i].pid == pid {
+				procs[i] = process{pid: pid, ppid: -1, pgid: -1, unreadable: true}
+			}
+		}
+		return procs, nil
+	}
+}
+
+// TestProcessPauseUnreadableParentOfWorker runs a real worker whose only
+// parent link to the helper is an unreadable process entry. The enumeration
+// cannot establish the worker inventory, so Pause must fail and continue the
+// helper and the workers instead of reporting a pause with a live worker
+// omitted. Delete signals the group behind the unreadable entry, reports the
+// incomplete inventory, and a retry with a complete listing succeeds.
+func TestProcessPauseUnreadableParentOfWorker(t *testing.T) {
+	rt, mgr, logs := newPauseManagerWithLogs(t)
+	target := createManagedSandbox(t, rt, mgr)
+	shell, child, assertProgress := startProgressWorker(t, target)
+
+	// The shell is a child of the helper and the parent of the worker that
+	// does the progress work. Hiding the shell removes the only parent path.
+	target.listProcesses = hideProcess(shell)
+	_, err := mgr.Pause(context.Background(), &ownsandv1.PauseSandboxCommand{SandboxId: target.id})
+	if err == nil {
+		t.Fatal("Pause succeeded although the parent of a worker is unreadable; want the incomplete inventory error")
+	}
+	// The manager logs the runtime error and returns a generic one.
+	want := fmt.Sprintf("the parent of worker PID %d", child)
+	if logged := logs.stateChangeErrors(t, target.id); len(logged) != 1 || !strings.Contains(logged[0], want) {
+		t.Fatalf("sandbox state change failed logs = %q; want exactly one that contains %q", logged, want)
+	}
+	assertManagedState(t, mgr, target, ownsandv1.SandboxState_SANDBOX_STATE_RUNNING)
+	for _, pid := range []int{target.helper.pid, shell, child} {
+		waitState(t, "process after the failed Pause", pid, "S", "R")
+	}
+	assertProgress()
+
+	// With the complete listing the same sandbox pauses and resumes.
+	target.listProcesses = nil
+	if _, err := mgr.Pause(context.Background(), &ownsandv1.PauseSandboxCommand{SandboxId: target.id}); err != nil {
+		t.Fatalf("Pause with a complete listing: %v", err)
+	}
+	assertManagedState(t, mgr, target, ownsandv1.SandboxState_SANDBOX_STATE_PAUSED)
+	if _, err := mgr.Resume(context.Background(), &ownsandv1.ResumeSandboxCommand{SandboxId: target.id}); err != nil {
+		t.Fatal(err)
+	}
+	assertProgress()
+}
+
+// TestDeleteSignalsGroupBehindUnreadableParent checks that a Delete whose
+// listing hides the parent of a worker kills the worker group anyway, reports
+// the incomplete inventory and keeps the sandbox tracked for a retry.
+func TestDeleteSignalsGroupBehindUnreadableParent(t *testing.T) {
+	rt := newRuntime(t)
+	v := createSandbox(t, rt)
+	shell, sleeper := startWorker(t, v)
+	h, err := rt.lookup(v.SandboxID())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h.listProcesses = hideProcess(shell)
+	err = rt.Delete(context.Background(), v.SandboxID())
+	h.listProcesses = nil
+	if err == nil || !strings.Contains(err.Error(), "inventory is incomplete") {
+		t.Fatalf("Delete = %v; want the incomplete inventory error", err)
+	}
+	for _, pid := range []int{shell, sleeper} {
+		waitState(t, "worker after the failed Delete", pid, "")
+	}
+	if _, err := rt.lookup(v.SandboxID()); err != nil {
+		t.Fatalf("sandbox after the failed Delete: %v; want it tracked", err)
+	}
+	if err := rt.Delete(context.Background(), v.SandboxID()); err != nil {
+		t.Fatalf("retried Delete: %v", err)
+	}
+}
+
 func TestProcessPauseWaitsForAllWorkers(t *testing.T) {
 	rt, mgr := newPauseManager(t)
 	target := createManagedSandbox(t, rt, mgr)

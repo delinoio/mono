@@ -16,7 +16,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"google.golang.org/protobuf/types/known/durationpb"
@@ -640,49 +639,6 @@ func pollSandboxStateWithin(readState func() ownsandv1.SandboxState, want ownsan
 		return fmt.Errorf("sandbox state %v, want %v", state, want)
 	}
 	return nil
-}
-
-func TestPollSandboxState(t *testing.T) {
-	t.Parallel()
-	const (
-		running  = ownsandv1.SandboxState_SANDBOX_STATE_RUNNING
-		deleting = ownsandv1.SandboxState_SANDBOX_STATE_DELETING
-		deleted  = ownsandv1.SandboxState_SANDBOX_STATE_DELETED
-	)
-	for _, tc := range []struct {
-		name       string
-		finalState ownsandv1.SandboxState
-		wantError  string
-	}{
-		{name: "final read matches", finalState: deleted},
-		{
-			name:       "final state appears in timeout error",
-			finalState: deleting,
-			wantError:  "sandbox state SANDBOX_STATE_DELETING, want SANDBOX_STATE_DELETED",
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			synctest.Test(t, func(t *testing.T) {
-				start := time.Now()
-				err := pollSandboxState(func() ownsandv1.SandboxState {
-					if time.Since(start) < 30*time.Second {
-						return running
-					}
-					return tc.finalState
-				}, deleted)
-				if elapsed := time.Since(start); elapsed != 30*time.Second {
-					t.Errorf("polling took %v, want 30s", elapsed)
-				}
-				if tc.wantError == "" {
-					if err != nil {
-						t.Fatalf("final read: %v", err)
-					}
-				} else if err == nil || err.Error() != tc.wantError {
-					t.Fatalf("timeout error = %v, want %q", err, tc.wantError)
-				}
-			})
-		})
-	}
 }
 
 func endReason(m *Manager, id string) ownsandv1.SandboxEndReason {

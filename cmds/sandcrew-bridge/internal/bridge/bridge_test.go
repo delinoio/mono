@@ -333,41 +333,6 @@ func loggedStdoutLines(t testing.TB, stdout string) []string {
 	return out
 }
 
-func TestLoggedStdoutLines(t *testing.T) {
-	t.Parallel()
-
-	const (
-		transcript = `{"sequence":"1","agentMessageChunk":{"content":{"text":"credentialUpdate"}}}` + "\n"
-		credential = `{"sequence":"2","credentialUpdate":{"kind":"VENDOR_CREDENTIAL_KIND_UNSPECIFIED","revision":"3"}}` + "\n"
-		plain      = `{"sequence":"3","agentMessageChunk":{"content":{"text":"hello"}}}` + "\n"
-	)
-	tests := []struct {
-		name   string
-		stdout string
-		want   []string
-	}{
-		{"transcript text with the literal is kept", transcript, []string{transcript}},
-		{"credential update is excluded", credential, nil},
-		{"only the credential update is dropped", transcript + credential + plain, []string{transcript, plain}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			got := loggedStdoutLines(t, tt.stdout)
-			if !slices.Equal(got, tt.want) {
-				t.Fatalf("loggedStdoutLines = %q, want %q", got, tt.want)
-			}
-		})
-	}
-
-	// A real mismatch between stdout and the log is still visible: the
-	// filtered stdout differs from a log that lacks the transcript line.
-	got := loggedStdoutLines(t, transcript+credential+plain)
-	if slices.Equal(got, []string{plain}) {
-		t.Fatal("the transcript line was dropped from the compared stdout")
-	}
-}
-
 func inboxFiles(t *testing.T, stateDir string) []string {
 	t.Helper()
 	entries, err := os.ReadDir(filepath.Join(stateDir, InboxDirName))

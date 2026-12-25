@@ -4,13 +4,17 @@ package github_test
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"strings"
 	"testing"
 )
 
 // hasLogRecord reports whether one record of a captured JSON log satisfies
-// match. Lines that are not JSON objects are ignored. Numbers decode as
-// json.Number, so a predicate compares exact values and never a textual
+// match. A record is a line that holds exactly one JSON object, with optional
+// surrounding whitespace. Other lines are ignored, including a line with an
+// object followed by trailing text or by a second JSON value. Numbers decode
+// as json.Number, so a predicate compares exact values and never a textual
 // prefix of a longer number.
 func hasLogRecord(logs string, match func(record map[string]any) bool) bool {
 	for line := range strings.Lines(logs) {
@@ -22,6 +26,11 @@ func hasLogRecord(logs string, match func(record map[string]any) bool) bool {
 		dec.UseNumber()
 		var record map[string]any
 		if dec.Decode(&record) != nil {
+			continue
+		}
+		// The first object must be the whole line: a second Decode must find
+		// the end of the input, not trailing text or another value.
+		if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 			continue
 		}
 		if match(record) {
@@ -80,6 +89,12 @@ func TestDeliveryLogMatchesOneRecord(t *testing.T) {
 		{"job ID as a string", `{"msg":"github_webhook_delivery","github_job_id":"9001","delivery_id":"expected"}` + "\n", false},
 		{"delivery ID prefix", `{"msg":"github_webhook_delivery","github_job_id":9001,"delivery_id":"expected-2"}` + "\n", false},
 		{"exact record", exact + "\n", true},
+		{"exact record with surrounding whitespace among unrelated records", "  \t" + exact + " \t\r\n" +
+			`{"msg":"github_webhook_delivery","github_job_id":90010,"delivery_id":"other"}` + "\n", true},
+		{"exact record followed by trailing text", exact + " trailing text\n", false},
+		{"exact record followed by a second object", exact + exact + "\n", false},
+		{"exact record followed by an unrelated object", exact + ` {"msg":"other"}` + "\n", false},
+		{"exact record followed by a stray brace", exact + "}\n", false},
 		{"exact record among unrelated and non-JSON lines", "not json\n" +
 			`{"msg":"github_webhook_delivery","github_job_id":90010,"delivery_id":"other"}` + "\n" + exact + "\n" + "{broken", true},
 	} {
@@ -106,6 +121,12 @@ func TestRemovalRefusedLogMatchesTargetRunner(t *testing.T) {
 		{"both synthetic records", `{"msg":"different_event","runner_id":"fixture-runner","error":"github_runner_removal_refused"}` + "\n" +
 			`{"msg":"github_runner_removal_refused","runner_id":"other-runner"}` + "\n", false},
 		{"refusal for the target runner", `{"msg":"github_runner_removal_refused","runner_id":"fixture-runner"}` + "\n", true},
+		{"refusal for the target runner with surrounding whitespace", "  \t" + `{"msg":"github_runner_removal_refused","runner_id":"fixture-runner"}` + " \t\r\n" +
+			`{"msg":"github_runner_removal_refused","runner_id":"other-runner"}` + "\n", true},
+		{"refusal for the target runner followed by trailing text", `{"msg":"github_runner_removal_refused","runner_id":"fixture-runner"} trailing text` + "\n", false},
+		{"refusal for the target runner followed by a second object", `{"msg":"github_runner_removal_refused","runner_id":"fixture-runner"}{"msg":"other"}` + "\n", false},
+		{"malformed line beside a valid independent record", `{"msg":"github_runner_removal_refused","runner_id":"fixture-runner"} x` + "\n" +
+			`{"msg":"github_runner_removal_refused","runner_id":"fixture-runner"}` + "\n", true},
 		{"refusal for the target runner after unrelated records", `{"msg":"github_runner_removal_refused","runner_id":"other-runner"}` + "\n" +
 			`{"msg":"github_runner_removal_refused","runner_id":"fixture-runner"}` + "\n", true},
 	} {

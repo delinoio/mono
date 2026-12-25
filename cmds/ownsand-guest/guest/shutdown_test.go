@@ -157,19 +157,6 @@ func setShutdownGrace(t *testing.T, d time.Duration) {
 	t.Cleanup(func() { shutdownGrace = orig })
 }
 
-func TestWaitGroupDoneIsBounded(t *testing.T) {
-	t.Parallel()
-	var wg sync.WaitGroup
-	wg.Add(1)
-	if waitGroupDone(&wg, 50*time.Millisecond) {
-		t.Fatal("waitGroupDone returned true for a pending group")
-	}
-	wg.Done()
-	if !waitGroupDone(&wg, 5*time.Second) {
-		t.Fatal("waitGroupDone returned false for a finished group")
-	}
-}
-
 func TestRunReturnsPromptlyWhenIdle(t *testing.T) {
 	t.Parallel()
 	rig := startShutdownRig(t)
@@ -574,24 +561,16 @@ type writeRenameGate struct {
 // callback on rig's write manager and not on the package-level publishStaging,
 // so cleanup has no global to restore, and a finish that is still admitted
 // after cleanup starts keeps using the callback of its own rig and never one of
-// another test. Call it before the rig admits the write to hold.
+// another test. Call it before the rig admits the write to hold. The cleanup of
+// t releases the gate and waits for a held call that entered to finish.
 func holdWriteRename(t *testing.T, rig *shutdownRig) *writeRenameGate {
 	t.Helper()
-	gate, hook := newWriteRenameGate(t, publishStaging)
-	rig.srv.writes.publishHook = hook
-	return gate
-}
-
-// newWriteRenameGate returns a gate and the publication callback that holds
-// its first call before it calls next. The cleanup of t releases the gate and
-// waits for a held call that entered to finish.
-func newWriteRenameGate(t *testing.T, next func(*writeEntry, fileIdentity) error) (*writeRenameGate, func(*writeEntry, fileIdentity) error) {
-	t.Helper()
+	next := publishStaging
 	entered := make(chan struct{})
 	resume := make(chan struct{})
 	renamed := make(chan struct{})
 	gate := &writeRenameGate{entered: entered, release: sync.OnceFunc(func() { close(resume) })}
-	hook := func(e *writeEntry, identity fileIdentity) error {
+	rig.srv.writes.publishHook = func(e *writeEntry, identity fileIdentity) error {
 		if gate.calls.Add(1) == 1 {
 			close(entered)
 			<-resume
@@ -610,7 +589,7 @@ func newWriteRenameGate(t *testing.T, next func(*writeEntry, fileIdentity) error
 		default:
 		}
 	})
-	return gate, hook
+	return gate
 }
 
 func openWriteStream(t *testing.T, rig *shutdownRig) (*stream, context.Context) {
@@ -893,113 +872,4 @@ func TestWriteCloseRejectsNewWork(t *testing.T) {
 	if got, err := os.ReadFile(target); err != nil || string(got) != "old" {
 		t.Fatalf("original target after expiry: %q, %v", got, err)
 	}
-}
-
-// TestListenerFailureReleasesStateDirLock fails the listen after New succeeded
-// and requires that the state directory can be opened again once the test that
-// owned the server has finished.
-func TestListenerFailureReleasesStateDirLock(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	listenErr := errors.New("listen refused")
-	t.Run("listen fails", func(t *testing.T) {
-		_, _, err := openServerAndListener(t, Config{StateDir: dir, Version: "test"}, func(string, string) (net.Listener, error) {
-			return nil, listenErr
-		})
-		if !errors.Is(err, listenErr) {
-			t.Fatalf("error = %v, want %v", err, listenErr)
-		}
-	})
-	// The subtest cleanup has run: the lock must be free.
-	reopened, err := New(Config{StateDir: dir})
-	if err != nil {
-		t.Fatalf("state directory still locked after a listener failure: %v", err)
-	}
-	reopened.Close()
-}
-
-// TestWriteRenameGateCleanup requires that the cleanup of a gate releases a
-// callback that waits at the gate, and that a callback which enters after the
-// cleanup finds the gate open and finishes.
-func TestWriteRenameGateCleanup(t *testing.T) {
-	t.Parallel()
-	callHook := func(hook func(*writeEntry, fileIdentity) error) <-chan struct{} {
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			_ = hook(nil, fileIdentity{})
-		}()
-		return done
-	}
-	t.Run("waiting_callback_is_released", func(t *testing.T) {
-		t.Parallel()
-		var next atomic.Int32
-		var done <-chan struct{}
-		t.Run("scope", func(t *testing.T) {
-			gate, hook := newWriteRenameGate(t, func(*writeEntry, fileIdentity) error { next.Add(1); return nil })
-			done = callHook(hook)
-			waitStarted(t, gate.entered)
-			if next.Load() != 0 {
-				t.Fatal("the callback ran before the gate was released")
-			}
-		})
-		// The cleanup of the scope released the gate and waited for the call.
-		waitClosed(t, done)
-		if next.Load() != 1 {
-			t.Fatalf("callback ran next %d times, want 1", next.Load())
-		}
-	})
-	t.Run("cleanup_before_entry_releases_the_gate", func(t *testing.T) {
-		t.Parallel()
-		var next atomic.Int32
-		var gate *writeRenameGate
-		var hook func(*writeEntry, fileIdentity) error
-		t.Run("scope", func(t *testing.T) {
-			gate, hook = newWriteRenameGate(t, func(*writeEntry, fileIdentity) error { next.Add(1); return nil })
-		})
-		waitClosed(t, callHook(hook))
-		waitStarted(t, gate.entered)
-		if next.Load() != 1 || gate.calls.Load() != 1 {
-			t.Fatalf("late callback: next %d, calls %d, want 1 and 1", next.Load(), gate.calls.Load())
-		}
-	})
-}
-
-// TestHoldWriteRenameIsPerRig requires that each rig holds a write at its own
-// gate, and that the cleanup of a gate keeps the callback of its rig: a write
-// that a rig admits after that cleanup still reaches the gate of the rig, and
-// never the real rename of a restored package-level variable or the gate of
-// another rig.
-func TestHoldWriteRenameIsPerRig(t *testing.T) {
-	t.Parallel()
-	rigA, rigB := startShutdownRig(t), startShutdownRig(t)
-	gateB := holdWriteRename(t, rigB)
-	targetA := filepath.Join(t.TempDir(), "target")
-	var gateA *writeRenameGate
-	t.Run("cleanup_of_the_gate_of_rig_a", func(t *testing.T) {
-		gateA = holdWriteRename(t, rigA)
-	})
-	// The cleanup of the gate has run. The write enters the gate late and
-	// finishes at once, because the gate is open.
-	sA, _ := openWriteStream(t, rigA)
-	reqA := sendHeldWrite(t, sA, targetA, gateA)
-	waitForHeldWrite(t, rigA.srv.writes, reqA.GetWriteId())
-	if got := gateA.calls.Load(); got != 1 {
-		t.Fatalf("gate of rig A saw %d calls, want 1", got)
-	}
-	if got := gateB.calls.Load(); got != 0 {
-		t.Fatalf("gate of rig B saw %d calls from rig A, want 0", got)
-	}
-	if contents, err := os.ReadFile(targetA); err != nil || string(contents) != "x" {
-		t.Fatalf("target of rig A: %q, %v", contents, err)
-	}
-
-	// Rig B holds its write until the test releases the gate of rig B.
-	sB, _ := openWriteStream(t, rigB)
-	reqB := sendHeldWrite(t, sB, filepath.Join(t.TempDir(), "target"), gateB)
-	if got := gateA.calls.Load(); got != 1 {
-		t.Fatalf("gate of rig A saw %d calls after the write of rig B, want 1", got)
-	}
-	gateB.release()
-	waitForHeldWrite(t, rigB.srv.writes, reqB.GetWriteId())
 }

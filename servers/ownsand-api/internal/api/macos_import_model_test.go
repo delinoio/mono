@@ -40,6 +40,8 @@ func macAgent(t *testing.T, env *testenv.Env, org *testenv.Org, models ...[]byte
 		BuiltBaseImages:      []ownsandv1.BaseImage{ownsandv1.BaseImage_BASE_IMAGE_MACOS},
 		MacosGuestsSupported: true,
 		MacosHardwareModels:  models,
+
+		OptionalMaxTtlSupported: true,
 	}
 	agent.SetSnapshotMetadata(macModelA, false)
 	agent.Connect()

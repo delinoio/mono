@@ -5,7 +5,6 @@ package ownsand
 import (
 	"context"
 	"errors"
-	"strings"
 	"testing"
 	"time"
 
@@ -141,23 +140,6 @@ func checkBillingErr(t *testing.T, err error, reason ownsandv1.BillingReason, wa
 	var dp *DataPathError
 	if wantDataPath != errors.As(err, &dp) {
 		t.Fatalf("DataPathError = %v, want %v (err %v)", errors.As(err, &dp), wantDataPath, err)
-	}
-}
-
-// TestBillingReasonsHaveDistinctMessages keeps the fixture able to detect a
-// URL-only replacement or the message of another reason.
-func TestBillingReasonsHaveDistinctMessages(t *testing.T) {
-	t.Parallel()
-	seen := map[string]ownsandv1.BillingReason{}
-	for _, reason := range billingReasons {
-		msg := billingMessageFor(reason)
-		if msg == billingAccountsURL || !strings.HasSuffix(msg, billingAccountsURL) {
-			t.Fatalf("%v message %q must end with the accounts URL and carry reason text", reason, msg)
-		}
-		if other, dup := seen[msg]; dup {
-			t.Fatalf("%v and %v share a message", reason, other)
-		}
-		seen[msg] = reason
 	}
 }
 

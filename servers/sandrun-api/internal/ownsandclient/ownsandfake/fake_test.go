@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -23,6 +24,39 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
 )
+
+// TestListDevicesOmitsRemoved checks that the fake lists devices like the
+// OwnSand handler without a state filter: REMOVED devices are omitted, while
+// ONLINE, OFFLINE and unspecified-state devices stay.
+func TestListDevicesOmitsRemoved(t *testing.T) {
+	t.Parallel()
+
+	const org, key = "org", "key"
+	fake := ownsandfake.New()
+	fake.AddOrg(org, key)
+	fake.SetDevices(org,
+		&ownsandv1.Device{DeviceId: "online", State: ownsandv1.DeviceState_DEVICE_STATE_ONLINE},
+		&ownsandv1.Device{DeviceId: "removed", State: ownsandv1.DeviceState_DEVICE_STATE_REMOVED},
+		&ownsandv1.Device{DeviceId: "offline", State: ownsandv1.DeviceState_DEVICE_STATE_OFFLINE},
+		&ownsandv1.Device{DeviceId: "unspecified"},
+	)
+	client, err := fake.New(org, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	devices, err := client.ListDevices(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, d := range devices {
+		got = append(got, d.GetDeviceId())
+	}
+	want := []string{"online", "offline", "unspecified"}
+	if !slices.Equal(got, want) {
+		t.Errorf("ListDevices returned %v, want %v", got, want)
+	}
+}
 
 func TestCreateSandboxDetachesStoredRequest(t *testing.T) {
 	t.Parallel()

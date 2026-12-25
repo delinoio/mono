@@ -138,7 +138,12 @@ describe("sign-in after a direct action fails", () => {
       failure: "permission",
       message: "You do not have permission to do this.",
     },
-    { failure: "billing", message: "The billing account is blocked." },
+    {
+      // The console text for the billing reason, not the server message.
+      failure: "billing",
+      message:
+        "The linked billing account has no active subscription or no balance. Manage billing at https://accounts.delino.io.",
+    },
   ]) {
     test(`an export keeps its usual feedback (${failure || "success"})`, async ({
       app,

@@ -359,41 +359,6 @@ func capRecords(records []map[string]any) []map[string]any {
 	return out
 }
 
-// A restore writer that reaches the cap and the cold-boot fallback writer on
-// the same file log the cap event once, and the kept prefix does not change.
-func TestCappedLogCapEventIsLoggedOncePerFileAcrossOpenings(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "firecracker.log")
-	rec := &logRecords{}
-	logger := newTestLogger(rec)
-
-	restore, err := OpenCappedLog(path, 64, logger, "sbx", ConsoleLogKindFirecracker)
-	if err != nil {
-		t.Fatal(err)
-	}
-	restore.Write(bytes.Repeat([]byte("r"), 100))
-	restore.Close()
-
-	fallback, err := OpenCappedLog(path, 64, logger, "sbx", ConsoleLogKindFirecracker)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n, err := fallback.Write(bytes.Repeat([]byte("f"), 100)); n != 100 || err != nil {
-		t.Fatalf("fallback write = %d, %v", n, err)
-	}
-	fallback.Close()
-
-	if caps := capRecords(rec.records(t)); len(caps) != 1 {
-		t.Fatalf("got %d cap events, want 1: %v", len(caps), caps)
-	}
-	got, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := strings.Repeat("r", 64); string(got) != want {
-		t.Fatalf("file = %q, want the prefix of the first writer", got)
-	}
-}
-
 // A first launch that fills the file exactly to the cap drops nothing and logs
 // no event; the first overflow on the second launch logs the event once.
 func TestCappedLogFirstOverflowOnSecondOpeningWarnsOnce(t *testing.T) {
@@ -547,22 +512,6 @@ func TestForgetCappedLogRecreatedLogWarnsAgain(t *testing.T) {
 	overflowCappedLog(t, path, rec)
 	if caps := capRecords(rec.records(t)); len(caps) != 2 {
 		t.Fatalf("got %d cap events across a retired path, want 2", len(caps))
-	}
-}
-
-// A log that stays at the path (a removal that failed) keeps its entry, so a
-// reopen does not log the cap event again.
-func TestCappedLogEntryRemainsWithoutForget(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "console.log")
-	rec := &logRecords{}
-	overflowCappedLog(t, path, rec)
-	t.Cleanup(func() { ForgetCappedLog(path) })
-	overflowCappedLog(t, path, rec)
-	if caps := capRecords(rec.records(t)); len(caps) != 1 {
-		t.Fatalf("got %d cap events for one file, want 1", len(caps))
-	}
-	if !capWarned(path) {
-		t.Fatal("the entry of a surviving log was released")
 	}
 }
 

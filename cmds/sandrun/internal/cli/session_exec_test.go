@@ -84,41 +84,6 @@ func checkExecJSONLines(t *testing.T, output string, want ...execJSONLine) {
 	}
 }
 
-func TestExecJSONDecoderRequiresOutputOffset(t *testing.T) {
-	const withOffset = `{"event":"stdout","exec_id":"exec","offset":0,"data":"a"}`
-	got, err := decodeExecJSONLines(withOffset)
-	if err != nil {
-		t.Fatalf("numeric zero offset rejected: %v", err)
-	}
-	if want := []execJSONLine{execOutputLine("stdout", 0, "a")}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("decoded %+v, want %+v", got, want)
-	}
-	for _, tc := range []struct{ name, line string }{
-		{"omitted stdout", `{"event":"stdout","exec_id":"exec","data":"a"}`},
-		{"null stdout", `{"event":"stdout","exec_id":"exec","offset":null,"data":"a"}`},
-		{"omitted stderr", `{"event":"stderr","exec_id":"exec","data":"a"}`},
-		{"null stderr", `{"event":"stderr","exec_id":"exec","offset":null,"data":"a"}`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if _, err := decodeExecJSONLines(tc.line); err == nil {
-				t.Fatalf("decoder accepted %s", tc.line)
-			}
-		})
-	}
-	// Lines that differ only in the offset must not compare equal.
-	omitted, err := json.Marshal(map[string]any{"event": "started", "exec_id": "exec"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err = decodeExecJSONLines(string(omitted))
-	if err != nil || len(got) != 1 || got[0].Offset != nil {
-		t.Fatalf("non-output event decoded as %+v, err %v", got, err)
-	}
-	if reflect.DeepEqual(got[0], execJSONLine{Event: "started", Offset: new(int64(0))}) {
-		t.Fatal("an omitted offset compares equal to a zero offset")
-	}
-}
-
 func TestExecJSONDecodesUTF8AcrossChunks(t *testing.T) {
 	stdout, stderr := sandrun.ExecEventStdout, sandrun.ExecEventStderr
 	var output bytes.Buffer

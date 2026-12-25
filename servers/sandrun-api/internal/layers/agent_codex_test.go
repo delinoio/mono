@@ -346,13 +346,7 @@ func TestCodexSessionLifecycle(t *testing.T) {
 	}
 	stays(t, "one request", func() bool { return len(w.requests(t)) == 1 })
 
-	var runner *sandrunv1.Runner
-	eventually(t, "runner waits for work", func() bool {
-		r := w.request(t, req.GetRequestId())
-		if r.GetRunnerId() == "" {
-			return false
-		}
-		runner = w.runner(t, r.GetRunnerId())
+	runner := w.eventuallyBoundRunner(t, "runner waits for work", req.GetRequestId(), func(runner *sandrunv1.Runner) bool {
 		return runner.GetState() == sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
 	})
 	sandboxID := runner.GetOwnsandSandboxId()
@@ -897,12 +891,9 @@ func TestCodexSessionFailedReleasesCompute(t *testing.T) {
 		t.Fatal(code)
 	}
 	req := w.requestBySource(t, "sess_f:ccarenv_f")
-	var runnerID string
-	eventually(t, "runner waits for work", func() bool {
-		r := w.request(t, req.GetRequestId())
-		runnerID = r.GetRunnerId()
-		return runnerID != "" && w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
-	})
+	runnerID := w.eventuallyBoundRunner(t, "runner waits for work", req.GetRequestId(), func(runner *sandrunv1.Runner) bool {
+		return runner.GetState() == sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
+	}).GetRunnerId()
 	// A failed event for a session that recovered changes nothing.
 	if code := w.deliver(t, "wh_f2", codexfake.Event("agent.session.failed", "sess_f")); code != http.StatusOK {
 		t.Fatal(code)
@@ -967,13 +958,7 @@ func TestCodexMaxTTLEndsSession(t *testing.T) {
 		t.Fatal(code)
 	}
 	req := w.requestBySource(t, "sess_ttl:ccarenv_ttl")
-	var runner *sandrunv1.Runner
-	eventually(t, "runner waits for work", func() bool {
-		r := w.request(t, req.GetRequestId())
-		if r.GetRunnerId() == "" {
-			return false
-		}
-		runner = w.runner(t, r.GetRunnerId())
+	runner := w.eventuallyBoundRunner(t, "runner waits for work", req.GetRequestId(), func(runner *sandrunv1.Runner) bool {
 		return runner.GetState() == sandrunv1.RunnerState_RUNNER_STATE_WAITING_FOR_WORK
 	})
 	w.fake.EndSandbox(w.osOrg, runner.GetOwnsandSandboxId(), ownsandv1.SandboxEndReason_SANDBOX_END_REASON_MAX_TTL_EXPIRED, ownsandv1.SandboxState_SANDBOX_STATE_DELETED)

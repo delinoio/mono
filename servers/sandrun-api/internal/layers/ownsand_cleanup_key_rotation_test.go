@@ -136,8 +136,8 @@ func TestDeleteSandboxRetriesWithReplacedKey(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	eventually(t, "the retry with the replacement key deletes the sandbox", func() bool {
-		return w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED && w.fake.Active(w.osOrg) == 0
+	w.eventuallyRunner(t, "the retry with the replacement key deletes the sandbox", runnerID, func(r *sandrunv1.Runner) bool {
+		return r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED && w.fake.Active(w.osOrg) == 0
 	})
 	if got := w.linkState(t); got != sandrunv1.OwnSandLinkState_OWN_SAND_LINK_STATE_ACTIVE {
 		t.Fatalf("link state = %s, want ACTIVE", got)
