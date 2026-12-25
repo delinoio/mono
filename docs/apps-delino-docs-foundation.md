@@ -36,20 +36,21 @@ This contract owns the `delino-docs` documentation site at `apps/delino-docs/`:
 
 `guide-sections.json` owns the list of guide pages. It has the sections in sidebar order, and for each section its overview page and its other pages in reading order. The build fails when the list names a page without a source or when a page under `docs/en/guide/` is not in the list. These sections exist:
 
-| Section            | Content                                                               |
-| ------------------ | --------------------------------------------------------------------- |
-| `introduction`     | Products and how they work together.                                  |
-| `getting-started`  | Product selection, requirements, sign-in and downloads.               |
-| `gateway`          | Delino Gateway: installation, configuration, operation and reference. |
-| `ownsand`          | OwnSand: organizations, devices, sandboxes and reference.             |
-| `sandrun`          | SandRun: runners, GitHub Actions jobs, agent and dev sessions.        |
-| `accounts-billing` | Billing accounts, OwnSand prices and the effect of non-payment.       |
+| Section            | Content                                                                       |
+| ------------------ | ----------------------------------------------------------------------------- |
+| `introduction`     | Products and how they work together.                                          |
+| `getting-started`  | Product selection, requirements, sign-in and downloads.                       |
+| `gateway`          | Delino Gateway: installation, configuration, operation and reference.         |
+| `ownsand`          | OwnSand: organizations, devices, sandboxes and reference.                     |
+| `sandrun`          | SandRun: runners, GitHub Actions jobs, agent and dev sessions.                |
+| `byoa`             | BYOA: Tauri integration, React components, command, protocol and Go packages. |
+| `accounts-billing` | Billing accounts, OwnSand prices and the effect of non-payment.               |
 
 Keep the path of a published page. The consoles, Delino Site and other sites link to these paths, and the site has no redirects.
 
 Each product section covers the released product completely for its users: setup, each user-facing feature with its limits, administration, a command or configuration reference, and troubleshooting. Split the content by user task, so that one page answers one question.
 
-The guides cover only products that have a public release: Delino Gateway, OwnSand and SandRun. Add a section for another product in the change that releases it. The guides describe the released behavior and its limits, and the contracts of each product own the facts. The prices on the `/guide/accounts-billing/prices` page repeat the [OwnSand meters](project-ownsand.md#billing) and the [billing model](project-delino-accounts.md).
+The guides cover only products that have a public release: Delino Gateway, OwnSand, SandRun and BYOA. Add a section for another product in the change that releases it. The guides describe the released behavior and its limits, and the contracts of each product own the facts. The prices on the `/guide/accounts-billing/prices` page repeat the [OwnSand meters](project-ownsand.md#billing) and the [billing model](project-delino-accounts.md).
 
 Each route also exists at `/<lang>` followed by its path in every other registered language, for example `/ko/` and `/ko/guide/introduction`, from `docs/<lang>/` and the same relative page path.
 
