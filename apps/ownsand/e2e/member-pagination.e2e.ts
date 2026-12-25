@@ -140,6 +140,46 @@ describe("member pagination", () => {
       ).toEqual({ organizationId: MOCK_IDS.acme, userId: "user-alex-b" });
     },
   );
+
+  transferTest(
+    "keeps options distinct when a name equals a generated label and transfers to that member",
+    async ({ app, browser, screen, screenshotTransfer }) => {
+      await app.open(
+        "/member-row-identity.html?owner&collisions&transfer&lookalike",
+      );
+      await screen.getByRole("combobox", "New owner").tap();
+      const labels = [
+        "Alex Kim (user-alex-a) (user-alex-a)",
+        "Alex Kim (user-alex-b)",
+        "Alex Kim (user-alex-a) (user-alex-c)",
+      ];
+      for (const label of labels) {
+        await expect(
+          screen.getByRole("option", label, { exact: true }),
+        ).toBeVisible();
+      }
+      await screenshotTransfer("transfer-picker-with-label-lookalike");
+
+      await screen.getByRole("option", labels[2]!, { exact: true }).tap();
+      await screen.getByRole("button", "Transfer", { exact: true }).tap();
+      const dialog = screen.getByRole(
+        "alertdialog",
+        `Make ${labels[2]} the owner?`,
+        { exact: true },
+      );
+      await expect(dialog).toBeVisible();
+      await screenshotTransfer("transfer-confirmation-label-lookalike");
+      await dialog.getByRole("button", "Transfer ownership").tap();
+      await expect(dialog).toHaveCount(0);
+      expect(
+        await browser.evaluate(() =>
+          JSON.parse(
+            sessionStorage.getItem("ownsand-e2e-transfer-request") ?? "null",
+          ),
+        ),
+      ).toEqual({ organizationId: MOCK_IDS.acme, userId: "user-alex-c" });
+    },
+  );
 });
 
 const ownershipTest = test.extend<{

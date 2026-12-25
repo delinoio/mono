@@ -35,9 +35,14 @@ const transfer = params.has("transfer");
 const holdContinuation = params.has("hold-continuation");
 const holdRoleUpdates = params.has("hold-role-updates");
 const longName = params.has("long-name") ? "W".repeat(100) : undefined;
+// A third member whose display name equals the picker label that the first
+// same-name member gets, so the picker has to separate the generated labels.
+const lookalike = params.has("lookalike");
+const lookalikeStoredId = "user-extra-003";
+const lookalikeShownId = "user-alex-c";
 const mock = createMockTransport({
   userId: callerId,
-  extraMembers: collisions ? (longName ? 3 : 2) : 0,
+  extraMembers: collisions ? (longName || lookalike ? 3 : 2) : 0,
 });
 // Expose two accounts with the same name while keeping the mock's normal
 // membership and removal behavior.
@@ -56,6 +61,7 @@ const unnamedStoredId = "user-member-ada";
 const mockIds = new Map([
   ...Array.from(alexIds, ([raw, shown]) => [shown, raw] as const),
   [unnamedShownId, unnamedStoredId] as const,
+  [lookalikeShownId, lookalikeStoredId] as const,
 ]);
 const continuation = new Promise<void>((resolve) => {
   window.addEventListener(
@@ -171,6 +177,13 @@ const transport: typeof mock = {
         const alexId = alexIds.get(member.userId);
         if (alexId !== undefined) {
           return { ...member, userId: alexId, displayName: "Alex Kim" };
+        }
+        if (lookalike && member.userId === lookalikeStoredId) {
+          return {
+            ...member,
+            userId: lookalikeShownId,
+            displayName: "Alex Kim (user-alex-a)",
+          };
         }
         if (
           longName &&

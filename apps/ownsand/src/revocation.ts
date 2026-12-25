@@ -10,3 +10,38 @@ export function repeatedLabels(labels: readonly string[]): Set<string> {
   }
   return repeated;
 }
+
+/** One row that needs a label no other row shares. */
+export interface LabeledRow {
+  /** The unique ID of the row, such as a Logto user ID. */
+  id: string;
+  /** The label that the user reads, such as a display name. */
+  label: string;
+}
+
+/**
+ * Give every row a final label that no other row shares. A row whose label
+ * another row shares gets its ID in parentheses after the label. The
+ * generated label can again equal the label of another row, for example a
+ * member named `Alex (u1)` next to two members named `Alex`, so the check
+ * repeats on the final labels until no label is shared. Rows with a unique
+ * label keep it unchanged. The rows must have distinct IDs.
+ *
+ * Each repeat appends a different ID to every row of a shared label, so the
+ * rows of one shared label always separate. The repeat count is bounded by
+ * the row count as a guard, because every repeat moves at least one row to a
+ * longer label.
+ */
+export function distinctLabels(
+  rows: readonly LabeledRow[],
+): Map<string, string> {
+  let labels = rows.map(({ label }) => label);
+  for (let round = 0; round <= rows.length; round += 1) {
+    const shared = repeatedLabels(labels);
+    if (shared.size === 0) break;
+    labels = labels.map((label, index) =>
+      shared.has(label) ? `${label} (${rows[index]!.id})` : label,
+    );
+  }
+  return new Map(rows.map(({ id }, index) => [id, labels[index]!]));
+}
