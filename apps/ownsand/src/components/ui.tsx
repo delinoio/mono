@@ -252,8 +252,8 @@ export function SignInFailureNotice() {
 }
 
 /**
- * A failed request, with a retry button. A billing error shows the server
- * message with its link and never offers a retry, because it is terminal.
+ * A failed request, with a retry button. A billing error shows its reason
+ * with the billing link and never offers a retry, because it is terminal.
  * An `unauthenticated` error, from the server or from a token request that
  * failed, cannot succeed on a retry: the notice offers the sign-in instead.
  * The Logto SDK keeps reporting the user as signed in after a failed token
