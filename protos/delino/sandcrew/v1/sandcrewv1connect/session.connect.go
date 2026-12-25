@@ -114,13 +114,23 @@ type SessionServiceClient interface {
 	GetAgentOptions(context.Context, *connect.Request[v1.GetAgentOptionsRequest]) (*connect.Response[v1.GetAgentOptionsResponse], error)
 	// Read transcript events of a session after a sequence number, in pages.
 	ListSessionEvents(context.Context, *connect.Request[v1.ListSessionEventsRequest]) (*connect.Response[v1.ListSessionEventsResponse], error)
-	// Stream the transcript events and state changes of one session after a
-	// sequence number. Keepalive at least every 30 seconds; the stream ends
-	// with an OK status before 14 minutes and the client continues from the
-	// last sequence it has.
+	// Stream the transcript events of one session after a sequence number, and
+	// the changes of its metadata. Keepalive at least every 30 seconds; the
+	// stream ends with an OK status before 14 minutes and the client continues
+	// from the last sequence it has.
+	//
+	// Only transcript events are replayed from the cursor. The metadata is
+	// live-only: a `Session` frame carries a change that happens while the
+	// stream is open, and a reconnect does not replay the changes that happened
+	// while the client was disconnected. After the stream sends `caught_up`, the
+	// client reads the current metadata with GetSession.
 	WatchSession(context.Context, *connect.Request[v1.WatchSessionRequest]) (*connect.ServerStreamForClient[v1.WatchSessionResponse], error)
 	// Stream session metadata changes of the organization. Same keepalive and
 	// rotation rules as WatchSession.
+	//
+	// The stream is live-only and has no cursor: it does not replay changes
+	// that happened while the client was disconnected. After a new stream is
+	// live, the client reads the current sessions with ListSessions.
 	WatchSessions(context.Context, *connect.Request[v1.WatchSessionsRequest]) (*connect.ServerStreamForClient[v1.WatchSessionsResponse], error)
 }
 
@@ -355,13 +365,23 @@ type SessionServiceHandler interface {
 	GetAgentOptions(context.Context, *connect.Request[v1.GetAgentOptionsRequest]) (*connect.Response[v1.GetAgentOptionsResponse], error)
 	// Read transcript events of a session after a sequence number, in pages.
 	ListSessionEvents(context.Context, *connect.Request[v1.ListSessionEventsRequest]) (*connect.Response[v1.ListSessionEventsResponse], error)
-	// Stream the transcript events and state changes of one session after a
-	// sequence number. Keepalive at least every 30 seconds; the stream ends
-	// with an OK status before 14 minutes and the client continues from the
-	// last sequence it has.
+	// Stream the transcript events of one session after a sequence number, and
+	// the changes of its metadata. Keepalive at least every 30 seconds; the
+	// stream ends with an OK status before 14 minutes and the client continues
+	// from the last sequence it has.
+	//
+	// Only transcript events are replayed from the cursor. The metadata is
+	// live-only: a `Session` frame carries a change that happens while the
+	// stream is open, and a reconnect does not replay the changes that happened
+	// while the client was disconnected. After the stream sends `caught_up`, the
+	// client reads the current metadata with GetSession.
 	WatchSession(context.Context, *connect.Request[v1.WatchSessionRequest], *connect.ServerStream[v1.WatchSessionResponse]) error
 	// Stream session metadata changes of the organization. Same keepalive and
 	// rotation rules as WatchSession.
+	//
+	// The stream is live-only and has no cursor: it does not replay changes
+	// that happened while the client was disconnected. After a new stream is
+	// live, the client reads the current sessions with ListSessions.
 	WatchSessions(context.Context, *connect.Request[v1.WatchSessionsRequest], *connect.ServerStream[v1.WatchSessionsResponse]) error
 }
 

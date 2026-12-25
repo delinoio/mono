@@ -1052,7 +1052,8 @@ export type WatchSessionRequest = Message<"delino.sandcrew.v1.WatchSessionReques
   sessionId: string;
 
   /**
-   * Stream events with a greater sequence.
+   * Stream transcript events with a greater sequence. The cursor applies to
+   * transcript events only, not to session metadata.
    *
    * @generated from field: uint64 after_sequence = 3;
    */
@@ -1117,7 +1118,8 @@ export type WatchSessionResponse = Message<"delino.sandcrew.v1.WatchSessionRespo
     case: "transcriptEvent";
   } | {
     /**
-     * The changed session metadata.
+     * The changed session metadata, sent only for a change while the stream is
+     * open. It is not replayed after a reconnect.
      *
      * @generated from field: delino.sandcrew.v1.Session session = 3;
      */
@@ -1355,10 +1357,16 @@ export const SessionService: GenService<{
     output: typeof ListSessionEventsResponseSchema;
   },
   /**
-   * Stream the transcript events and state changes of one session after a
-   * sequence number. Keepalive at least every 30 seconds; the stream ends
-   * with an OK status before 14 minutes and the client continues from the
-   * last sequence it has.
+   * Stream the transcript events of one session after a sequence number, and
+   * the changes of its metadata. Keepalive at least every 30 seconds; the
+   * stream ends with an OK status before 14 minutes and the client continues
+   * from the last sequence it has.
+   *
+   * Only transcript events are replayed from the cursor. The metadata is
+   * live-only: a `Session` frame carries a change that happens while the
+   * stream is open, and a reconnect does not replay the changes that happened
+   * while the client was disconnected. After the stream sends `caught_up`, the
+   * client reads the current metadata with GetSession.
    *
    * @generated from rpc delino.sandcrew.v1.SessionService.WatchSession
    */
@@ -1370,6 +1378,10 @@ export const SessionService: GenService<{
   /**
    * Stream session metadata changes of the organization. Same keepalive and
    * rotation rules as WatchSession.
+   *
+   * The stream is live-only and has no cursor: it does not replay changes
+   * that happened while the client was disconnected. After a new stream is
+   * live, the client reads the current sessions with ListSessions.
    *
    * @generated from rpc delino.sandcrew.v1.SessionService.WatchSessions
    */
