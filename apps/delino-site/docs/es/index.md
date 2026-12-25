@@ -3,8 +3,8 @@ pageType: home
 
 hero:
   name: Delino
-  text: Titular provisional
-  tagline: Eslogan provisional para el sitio promocional de Delino.
+  text: Herramientas de desarrollo para tu propio hardware
+  tagline: Envía solicitudes a modelos a través de tu propia pasarela, crea sandboxes aislados y ejecuta trabajos de CI y agentes de programación en tus propias máquinas.
   actions:
     - theme: brand
       text: Leer la documentación
@@ -16,10 +16,13 @@ hero:
     src: /icon.svg
     alt: Logotipo de Delino
 features:
-  - title: Primera característica provisional
-    details: Sustituye esta tarjeta por una característica destacada del producto.
-  - title: Segunda característica provisional
-    details: Sustituye esta tarjeta por una característica destacada del producto.
-  - title: Tercera característica provisional
-    details: Sustituye esta tarjeta por una característica destacada del producto.
+  - title: Delino Gateway
+    details: Ofrece a tus aplicaciones un único endpoint para los proveedores de modelos. Cambia rutas, rota credenciales y define presupuestos sin modificar tus aplicaciones. Disponible como versión preliminar de desarrollo autoalojada.
+    link: https://docs.delino.io/guide/gateway
+  - title: OwnSand
+    details: Convierte tus dispositivos Linux, macOS y Windows en una nube privada de sandboxes. Cada sandbox es una máquina virtual y su disco permanece en tu dispositivo.
+    link: https://docs.delino.io/guide/ownsand
+  - title: SandRun
+    details: Ejecuta trabajos de GitHub Actions, sesiones de agentes de programación y sesiones de desarrollo desde una única cola. Cada uno recibe un sandbox nuevo en tus dispositivos de OwnSand.
+    link: https://docs.delino.io/guide/sandrun
 ---

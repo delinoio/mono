@@ -3,8 +3,8 @@ pageType: home
 
 hero:
   name: Delino
-  text: Platzhalter-Überschrift
-  tagline: Platzhalter für den Slogan der Delino-Marketingwebsite.
+  text: Entwicklerwerkzeuge für Ihre eigene Hardware
+  tagline: Senden Sie Modellanfragen über Ihr eigenes Gateway, erstellen Sie isolierte Sandboxes und führen Sie CI-Jobs und Coding-Agenten auf Ihren eigenen Maschinen aus.
   actions:
     - theme: brand
       text: Zur Dokumentation
@@ -16,10 +16,13 @@ hero:
     src: /icon.svg
     alt: Delino-Logo
 features:
-  - title: Platzhalter für Funktion eins
-    details: Ersetze diese Karte durch ein Produkt-Highlight.
-  - title: Platzhalter für Funktion zwei
-    details: Ersetze diese Karte durch ein Produkt-Highlight.
-  - title: Platzhalter für Funktion drei
-    details: Ersetze diese Karte durch ein Produkt-Highlight.
+  - title: Delino Gateway
+    details: Geben Sie Ihren Anwendungen einen einzigen Endpunkt für Modellanbieter. Ändern Sie Routen, rotieren Sie Zugangsdaten und legen Sie Budgets fest, ohne Ihre Anwendungen anzupassen. Verfügbar als selbst gehostete Entwicklungsvorschau.
+    link: https://docs.delino.io/guide/gateway
+  - title: OwnSand
+    details: Machen Sie aus Ihren Linux-, macOS- und Windows-Geräten eine private Sandbox-Cloud. Jede Sandbox ist eine virtuelle Maschine, und ihr Datenträger bleibt auf Ihrem Gerät.
+    link: https://docs.delino.io/guide/ownsand
+  - title: SandRun
+    details: Führen Sie GitHub-Actions-Jobs, Sitzungen von Coding-Agenten und Entwicklungssitzungen aus einer einzigen Warteschlange aus. Jede Ausführung erhält eine neue Sandbox auf Ihren OwnSand-Geräten.
+    link: https://docs.delino.io/guide/sandrun
 ---

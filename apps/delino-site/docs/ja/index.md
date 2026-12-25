@@ -3,8 +3,8 @@ pageType: home
 
 hero:
   name: Delino
-  text: 仮の見出し
-  tagline: Delinoのマーケティングサイト用の仮のキャッチコピー。
+  text: 自分のハードウェアで使う開発者ツール
+  tagline: 自分で運用するゲートウェイからモデルにリクエストを送信し、隔離されたサンドボックスを作成し、所有するマシンで CI ジョブとコーディングエージェントを実行できます。
   actions:
     - theme: brand
       text: ドキュメントを読む
@@ -16,10 +16,13 @@ hero:
     src: /icon.svg
     alt: Delinoのロゴ
 features:
-  - title: 仮の機能1
-    details: このカードを製品の特長を紹介するカードに差し替えてください。
-  - title: 仮の機能2
-    details: このカードを製品の特長を紹介するカードに差し替えてください。
-  - title: 仮の機能3
-    details: このカードを製品の特長を紹介するカードに差し替えてください。
+  - title: Delino Gateway
+    details: アプリケーションから複数のモデルプロバイダーを 1 つのエンドポイントで利用できます。アプリケーションを変更せずに、ルートの変更、認証情報のローテーション、予算の設定ができます。セルフホスト型の開発プレビュー版として提供しています。
+    link: https://docs.delino.io/guide/gateway
+  - title: OwnSand
+    details: 所有する Linux、macOS、Windows デバイスをプライベートなサンドボックスクラウドに変えます。各サンドボックスは仮想マシンで、ディスクはデバイスに残ります。
+    link: https://docs.delino.io/guide/ownsand
+  - title: SandRun
+    details: GitHub Actions ジョブ、コーディングエージェントのセッション、開発セッションを 1 つのキューから実行します。それぞれに OwnSand デバイス上の新しいサンドボックスが割り当てられます。
+    link: https://docs.delino.io/guide/sandrun
 ---
