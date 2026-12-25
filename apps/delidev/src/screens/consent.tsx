@@ -2,12 +2,14 @@
 import { Button } from "delino-ui/button";
 import { Checkbox } from "delino-ui/checkbox";
 import { Switch } from "delino-ui/switch";
+import { toast } from "delino-ui/toast";
 import { useState } from "react";
 import { errorText } from "../errors.ts";
 import { useI18n } from "../i18n.ts";
 import {
   type TelemetryChoices,
   useTelemetry,
+  useTelemetrySkip,
   useTelemetryUpdate,
 } from "../telemetry.ts";
 import { Screen } from "../ui/screen.tsx";
@@ -20,7 +22,7 @@ export function ConsentScreen() {
     analytics: false,
     errorReports: false,
   });
-  const [error, setError] = useState<unknown>(null);
+  const skip = useTelemetrySkip();
   return (
     <Screen title={t("consent.title")}>
       <div className="form">
@@ -44,20 +46,16 @@ export function ConsentScreen() {
           />
         </div>
         <p className="muted">{t("consent.privacy")}</p>
-        {error ? (
-          <p className="form-error" role="alert">
-            {errorText(error, t, "DeliDev")}
-          </p>
-        ) : null}
         <Button
           fullWidth
           pendingAnnouncement={t("common.loading")}
           onClick={async () => {
-            setError(null);
             try {
               await update(choices);
             } catch (failure) {
-              setError(failure);
+              // The question must not keep the user out of the app.
+              toast.error(errorText(failure, t, "DeliDev"));
+              skip();
             }
           }}
         >

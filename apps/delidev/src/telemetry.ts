@@ -45,6 +45,21 @@ export function useTelemetryUpdate() {
   );
 }
 
+/**
+ * Continues without a stored answer, for example when the disk is full. The
+ * Rust shell sends nothing then, and the app asks again at its next start.
+ */
+export function useTelemetrySkip() {
+  const client = useQueryClient();
+  return useCallback(() => {
+    client.setQueryData<TelemetryStatus>(telemetryKey, {
+      answered: true,
+      analytics: false,
+      errorReports: false,
+    });
+  }, [client]);
+}
+
 /** Nothing in the app depends on the result. */
 export function record(event: UsageEvent): void {
   if (!hasBackend()) return;

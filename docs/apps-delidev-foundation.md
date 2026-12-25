@@ -87,7 +87,7 @@ Product analytics and error reports use the [repository defaults](repository-def
 | `telemetry_record` | `event`: `{ name, serviceId? }`          | none              | Send an analytics event when the user allows it       |
 | `telemetry_report` | `error`: `{ name, frames }`              | none              | Send a defect of the frontend when the user allows it |
 
-- `TelemetryStatus`: `answered`, `analytics` and `errorReports`. The app asks again when it cannot read the stored answer.
+- `TelemetryStatus`: `answered`, `analytics` and `errorReports`. The app asks again when it cannot read the stored answer. When it cannot store the answer, it shows the failure, continues without sending anything and asks again at the next start.
 - Analytics events: `app-started`, `connection-added`, `connection-opened`, `notifications-enabled` and `sync-enabled`. An event contains the app version, the operating system, the platform, a random installation ID and, for the events of a connection, the service ID. It asks PostHog to create no person profile and to derive no place from the IP address. The installation ID exists only while the user allows analytics.
 - An error report contains the class of the error, the stack frames (file name, function, line and column), the app version, the operating system and the platform. It never contains the message, because a message can contain data of a service. A panic of the Rust code sends the place in the source instead of frames. The Rust shell rejects a report with other text.
 - One process sends each defect one time and at most 10 reports. A failed delivery is not repeated, and nothing is stored for later.

@@ -43,6 +43,24 @@ describe("the first start", () => {
     ]);
   });
 
+  test("does not block the app when the answer cannot be stored", async () => {
+    const backend = new FakeBackend()
+      .on("telemetry_read", () => ({
+        answered: false,
+        analytics: false,
+        errorReports: false,
+      }))
+      .on("telemetry_update", () => {
+        throw { code: "storage-failed" };
+      });
+    renderApp(backend);
+    fireEvent.click(await screen.findByRole("button", { name: "Continue" }));
+    expect(await screen.findByText("Connect your first service")).toBeTruthy();
+    expect(
+      await screen.findByText(/cannot read or write its files/),
+    ).toBeTruthy();
+  });
+
   test("does not block the app when the choices cannot be read", async () => {
     renderApp(
       new FakeBackend().on("telemetry_read", () => {
