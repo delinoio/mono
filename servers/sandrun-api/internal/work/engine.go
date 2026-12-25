@@ -349,9 +349,16 @@ type NewRequest struct {
 	PoolKey string
 	// RequestID is the ID of the new request; empty selects a new UUID v7.
 	RequestID string
-	// MaxQueueWait, when greater than zero, caps the profile's maximum
-	// queue wait for this request (for example, the lifetime of a Claude
-	// Code work order).
+	// QueueTime is when the demand reached SandRun, when that is earlier
+	// than the insert of the request (for example, the Claude Code spawn
+	// request that waited in intake). Zero, or a time after the insert,
+	// selects the insert time. It becomes the queue time of the request.
+	QueueTime time.Time
+	// MaxQueueWait, when greater than zero, caps the queue wait of this
+	// request (for example, the lifetime of a Claude Code work order). The
+	// cap runs from QueueTime, so time that the demand already spent before
+	// the insert counts. The profile's maximum queue wait still runs from the
+	// insert; the earlier deadline of the two applies.
 	MaxQueueWait time.Duration
 }
 
@@ -371,9 +378,15 @@ func (e *Engine) CreateRequest(ctx context.Context, tx pgx.Tx, n NewRequest) (*R
 		key = id
 	}
 	now := e.svc.NowUTC()
-	wait := p.MaxQueueWait
-	if n.MaxQueueWait > 0 && n.MaxQueueWait < wait {
-		wait = n.MaxQueueWait
+	queueTime := now
+	if !n.QueueTime.IsZero() && n.QueueTime.Before(now) {
+		queueTime = n.QueueTime.UTC()
+	}
+	deadline := now.Add(p.MaxQueueWait)
+	if n.MaxQueueWait > 0 {
+		if capped := queueTime.Add(n.MaxQueueWait); capped.Before(deadline) {
+			deadline = capped
+		}
 	}
 	var pool any
 	if n.PoolKey != "" {
@@ -387,10 +400,10 @@ func (e *Engine) CreateRequest(ctx context.Context, tx pgx.Tx, n NewRequest) (*R
 	}
 	r, err := scanRequest(tx.QueryRow(ctx, `INSERT INTO requests (request_id, organization_id, runner_profile_id, kind, source, source_key, state, priority,
 		queue_time, queue_deadline, owner_user_id, label, pool_key, dev_profile_name, dev_guest_os, dev_workspace_path, create_time, update_time)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $9, $9)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $17, $10, $11, $12, $13, $14, $15, $16, $9, $9)
 		ON CONFLICT (organization_id, source, source_key) DO NOTHING RETURNING `+requestColumns,
 		id, p.OrganizationID, p.ID, int16(p.Kind), int16(n.Source), key, int16(reqQueued), int16(p.Priority),
-		now, now.Add(wait), n.OwnerUserID, n.Label, pool, devName, devGuest, devWorkspace))
+		now, deadline, n.OwnerUserID, n.Label, pool, devName, devGuest, devWorkspace, queueTime))
 	if errors.Is(err, pgx.ErrNoRows) {
 		existing, err := scanRequest(tx.QueryRow(ctx, "SELECT "+requestColumns+" FROM requests WHERE organization_id = $1 AND source = $2 AND source_key = $3",
 			p.OrganizationID, int16(n.Source), key))
