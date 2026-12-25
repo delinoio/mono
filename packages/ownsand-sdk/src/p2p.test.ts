@@ -7,7 +7,7 @@ import { Code, ConnectError } from "@connectrpc/connect";
 import { describe, expect, rs, test } from "@rstest/core";
 import { encodeMessages, FrameCodecError, FrameDecoder } from "./codec.ts";
 import { ActivityRegistry } from "./connection.ts";
-import { readFileBinding, requestDigest } from "./digest.ts";
+import { readFileBinding, requestDigest, writeFileBinding } from "./digest.ts";
 import {
   billingReasonOf,
   classifyFailure,
@@ -24,6 +24,7 @@ import {
   BillingReason,
   DataPathTransport,
   ErrorCode,
+  RelayOperationKind,
   SessionEndReason,
 } from "@delino/ownsand-protos/v1/common_pb";
 import { DataPathService } from "@delino/ownsand-protos/v1/data_path_pb";
@@ -5751,6 +5752,214 @@ describe("peer-to-peer data path", () => {
       await expect(
         h.clock.run(sandbox.run({ command: ["c"] })),
       ).rejects.toBeInstanceOf(OwnSandHandleClosedError);
+    });
+  });
+
+  describe("write_id allocation while the peer setup is slow", () => {
+    // The agent admits an operation ID only while its UUID v7 timestamp is at
+    // most 15 minutes old, so a write_id that exists before a slow peer setup
+    // ends is rejected as expired when the first request is sent.
+    const ID_WINDOW_MS = 15 * 60_000;
+    const SLOW_SETUP_MS = ID_WINDOW_MS + 60_000;
+
+    const ageOf = (h: Harness, writeId: string) =>
+      h.clock.wallNow() - uuidV7TimestampMs(writeId);
+
+    /** A peer agent that records the write_id age of each chunk it gets. */
+    function ackingAgent(h: () => Harness, ages: number[], ids: string[]) {
+      return (frame: DataFrame, peer: FakeAgentPeer) => {
+        if (frame.payload.case !== "fileWriteChunk") return;
+        const req = frame.payload.value;
+        ids.push(req.writeId);
+        ages.push(ageOf(h(), req.writeId));
+        peer.send({
+          streamId: frame.streamId,
+          sandboxId: SANDBOX,
+          kind: DataFrameKind.FILE_WRITE_RESULT,
+          payload: {
+            case: "fileWriteResult",
+            value: {
+              writeId: req.writeId,
+              offset: req.offset,
+              length: BigInt(req.data.length),
+              finished: req.finish !== undefined,
+              sizeBytes: req.finish?.sizeBytes ?? 0n,
+            },
+          },
+        });
+      };
+    }
+
+    test("sends the first peer write with a fresh write_id after a 15 minute setup", async () => {
+      const ages: number[] = [];
+      const ids: string[] = [];
+      let harness: Harness | undefined;
+      const { h, rtc } = p2pSetup(
+        ackingAgent(() => harness!, ages, ids),
+        { openSessionMs: SLOW_SETUP_MS },
+      );
+      harness = h;
+      const sandbox = h.client.sandbox(SANDBOX);
+      const result = await h.clock.run(sandbox.writeFile("/f", "hello"));
+      expect(sandbox.transport).toBe(DataPathTransport.PEER_TO_PEER);
+      expect(h.clock.now()).toBeGreaterThanOrEqual(SLOW_SETUP_MS);
+      expect(ids).toHaveLength(1);
+      expect(ages[0]).toBeLessThan(1000);
+      expect(result.writeId).toBe(ids[0]);
+      expect(result.sizeBytes).toBe(5n);
+      expect(rtc.frames).toHaveLength(1);
+      expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
+    });
+
+    test("binds the relay grant to the fresh write_id after a delayed setup failure", async () => {
+      const { h } = p2pSetup(() => {}, {
+        neverOpen: true,
+        openSessionMs: SLOW_SETUP_MS,
+      });
+      h.api.unary(RelayService, "WriteFile", (req) => {
+        if (ageOf(h, req.writeId) >= ID_WINDOW_MS) {
+          throw ownsandError(Code.NotFound, "the operation ID has expired");
+        }
+        return {
+          writeId: req.writeId,
+          offset: req.offset,
+          length: BigInt(req.data.length),
+          finished: req.finish !== undefined,
+          sizeBytes: req.finish?.sizeBytes ?? 0n,
+        };
+      });
+      const sandbox = h.client.sandbox(SANDBOX);
+      const result = await h.clock.run(sandbox.writeFile("/f", "hello"));
+      expect(sandbox.transport).toBe(DataPathTransport.RELAY);
+      const writes = h.api.callsOf("WriteFile").map((c) => c.request as any);
+      const auths = h.api
+        .callsOf("AuthorizeRelay")
+        .map((c) => c.request as any);
+      expect(writes).toHaveLength(1);
+      expect(ageOf(h, writes[0].writeId)).toBeLessThan(1000);
+      expect(auths).toHaveLength(1);
+      expect(auths[0].operationKind).toBe(RelayOperationKind.WRITE_FILE);
+      expect(auths[0].operationId).toBe(writes[0].writeId);
+      expect(Buffer.from(auths[0].requestDigest)).toEqual(
+        Buffer.from(requestDigest(writeFileBinding(writes[0]))),
+      );
+      expect(result.writeId).toBe(writes[0].writeId);
+    });
+
+    test("reuses the relay selection of a sandbox that is not running for the first write", async () => {
+      // `failed_precondition` is not cached as a relay selection, so a second
+      // selection before the first send would call OpenSession again.
+      const { h } = p2pSetup(() => {});
+      h.api.unary(DataPathService, "OpenSession", () => {
+        throw new ConnectError(
+          "sandbox is not running",
+          Code.FailedPrecondition,
+        );
+      });
+      h.api.unary(RelayService, "WriteFile", (req) => ({
+        writeId: req.writeId,
+        offset: req.offset,
+        length: BigInt(req.data.length),
+        finished: req.finish !== undefined,
+        sizeBytes: req.finish?.sizeBytes ?? 0n,
+      }));
+      const sandbox = h.client.sandbox(SANDBOX);
+      const result = await h.clock.run(sandbox.writeFile("/f", "hello"));
+      expect(h.api.callsOf("OpenSession")).toHaveLength(1);
+      const writes = h.api.callsOf("WriteFile").map((c) => c.request as any);
+      expect(writes).toHaveLength(1);
+      expect(result.writeId).toBe(writes[0].writeId);
+      expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(1);
+      // The handle stays on peer-to-peer: the next operation opens a session.
+      expect(sandbox.transport).toBe(DataPathTransport.PEER_TO_PEER);
+    });
+
+    test("keeps the write_id and the binding of the first request across a retry and later chunks", async () => {
+      const { h } = p2pSetup(() => {}, {
+        neverOpen: true,
+        openSessionMs: SLOW_SETUP_MS,
+      });
+      h.api.unary(RelayService, "WriteFile", (req, call) => {
+        if (call.index === 0) {
+          throw new ConnectError("relay call limit", Code.DeadlineExceeded);
+        }
+        return {
+          writeId: req.writeId,
+          offset: req.offset,
+          length: BigInt(req.data.length),
+          finished: req.finish !== undefined,
+          sizeBytes: req.finish?.sizeBytes ?? 0n,
+        };
+      });
+      const data = new Uint8Array((1 << 20) + 10).fill(3);
+      const result = await h.clock.run(
+        h.client.sandbox(SANDBOX).writeFile("/f", data),
+      );
+      const writes = h.api.callsOf("WriteFile").map((c) => c.request as any);
+      expect(writes.map((w) => w.offset)).toEqual([0n, 0n, BigInt(1 << 20)]);
+      expect(ageOf(h, writes[0].writeId)).toBeLessThan(60_000);
+      for (const write of writes) {
+        expect(write.writeId).toBe(writes[0].writeId);
+      }
+      expect(Buffer.from(writes[1].bindingSalt)).toEqual(
+        Buffer.from(writes[0].bindingSalt),
+      );
+      expect(writes[0].bindingSalt).toHaveLength(32);
+      expect(writes[1].path).toBe("/f");
+      expect(writes[2].path).toBe("");
+      expect(Buffer.from(writes[1].data)).toEqual(Buffer.from(writes[0].data));
+      for (const auth of h.api.callsOf("AuthorizeRelay")) {
+        expect((auth.request as any).operationId).toBe(writes[0].writeId);
+      }
+      expect(result.writeId).toBe(writes[0].writeId);
+    });
+
+    test("reads the first chunk and its lookahead before the setup ends", async () => {
+      const ages: number[] = [];
+      const ids: string[] = [];
+      let harness: Harness | undefined;
+      const { h } = p2pSetup(
+        ackingAgent(() => harness!, ages, ids),
+        {
+          openSessionMs: SLOW_SETUP_MS,
+        },
+      );
+      harness = h;
+      let sourceEnded = false;
+      async function* source() {
+        yield new Uint8Array(1 << 20);
+        sourceEnded = true;
+      }
+      const write = h.client.sandbox(SANDBOX).writeFile("/f", source());
+      await h.clock.advance(60_000);
+      // The lookahead that proves the 1 MiB chunk is the last one has run,
+      // while the setup still runs and no request exists.
+      expect(sourceEnded).toBe(true);
+      expect(h.api.callsOf("OpenSession")).toHaveLength(1);
+      expect(ids).toHaveLength(0);
+      await h.clock.run(write);
+      expect(ids).toHaveLength(1);
+      expect(ages[0]).toBeLessThan(1000);
+    });
+
+    test("rejects with the caller's reason and sends nothing when the caller aborts during the setup", async () => {
+      const { h, rtc } = p2pSetup(() => {}, { openSessionMs: SLOW_SETUP_MS });
+      const controller = new AbortController();
+      const reason = new Error("caller gave up");
+      const outcome = h.client
+        .sandbox(SANDBOX)
+        .writeFile("/f", "hello", { signal: controller.signal })
+        .then(
+          () => "resolved",
+          (error: unknown) => error,
+        );
+      await h.clock.advance(5 * 60_000);
+      expect(h.api.callsOf("OpenSession")).toHaveLength(1);
+      controller.abort(reason);
+      expect(await outcome).toBe(reason);
+      expect(rtc.frames).toHaveLength(0);
+      expect(h.api.callsOf("WriteFile")).toHaveLength(0);
+      expect(h.api.callsOf("AuthorizeRelay")).toHaveLength(0);
     });
   });
 });
