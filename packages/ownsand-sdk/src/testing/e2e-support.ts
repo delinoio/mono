@@ -469,7 +469,7 @@ async function recoverCreatedSandbox<S>(
   clock: Clock,
 ): Promise<unknown[]> {
   let sandboxId: string | undefined;
-  const [lookupError] = await runCleanup(
+  const lookupErrors = await runCleanup(
     [
       async (signal) => {
         sandboxId = (
@@ -479,8 +479,13 @@ async function recoverCreatedSandbox<S>(
     ],
     { clock, stepTimeoutMs: options.lookupBudgetMs },
   );
-  if (lookupError !== undefined) return [lookupError];
-  const confirmed = sandboxId as string;
+  // A rejection reason is arbitrary and can be `undefined`, so the number of
+  // errors, not the value of the first one, tells a failed lookup.
+  if (lookupErrors.length > 0) return lookupErrors;
+  if (sandboxId === undefined) {
+    return [new Error("sandbox lookup finished without a sandbox ID")];
+  }
+  const confirmed = sandboxId;
   // A delete error, including `not_found`, is a cleanup failure of a sandbox
   // that the lookup confirmed. It never restarts the lookup.
   return runCleanup([(signal) => options.remove(confirmed, signal)], {

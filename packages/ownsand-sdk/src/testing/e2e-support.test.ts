@@ -1250,6 +1250,24 @@ describe("createSandboxWithinBudget", () => {
     expect(t.reported).toEqual([]);
   });
 
+  test("starts no delete after a lookup that rejects with undefined", async () => {
+    const t = setup();
+    // A rejection reason is arbitrary; `undefined` must not read as success.
+    t.lookup.mockRejectedValue(undefined);
+    const lost = new Error("response lost");
+    await expect(
+      t.clock.run(
+        t.run(async (_signal, onRequest) => {
+          onRequest(request);
+          throw lost;
+        }),
+      ),
+    ).rejects.toBe(lost);
+    expect(t.lookup).toHaveBeenCalledTimes(1);
+    expect(t.remove).not.toHaveBeenCalled();
+    expect(t.reported).toEqual([undefined]);
+  });
+
   test("retries a lookup that is not found at first", async () => {
     const t = setup();
     t.lookup.mockRejectedValueOnce(notFound());
