@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/delinoio/mono/cmds/ownsand-agent/internal/guestclient"
@@ -34,7 +35,7 @@ func (m *Manager) checkLimitsLocked(cmd *ownsandv1.CreateSandboxCommand) error {
 	switch {
 	case err != nil:
 		return err
-	case usage.diskGiB+res.GetDiskGib() > min(commandLimits.GetDiskGib(), currentLimits.GetDiskGib()):
+	case !diskFits(usage.diskGiB, res.GetDiskGib(), min(commandLimits.GetDiskGib(), currentLimits.GetDiskGib())):
 		return cmdErr(ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "device disk limit reached")
 	case cmd.GetGuestOs() == ownsandv1.GuestOs_GUEST_OS_MACOS && usage.macOSGuests >= MaxMacOSGuests:
 		return cmdErr(ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "two macOS guests already run")
@@ -43,6 +44,15 @@ func (m *Manager) checkLimitsLocked(cmd *ownsandv1.CreateSandboxCommand) error {
 		return cmdErr(ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "free disk of the state directory does not fit the sandbox disk")
 	}
 	return nil
+}
+
+// diskFits reports whether a request of requestGiB fits next to the allocated
+// usedGiB under limitGiB. It compares the allocation with the limit minus the
+// request, because the sum of the allocation and the request can wrap negative
+// near the signed 64-bit maximum and then pass the comparison. A request above
+// the limit never fits, which also makes the subtraction safe.
+func diskFits(usedGiB, requestGiB, limitGiB int64) bool {
+	return requestGiB <= limitGiB && usedGiB <= limitGiB-requestGiB
 }
 
 // deviceUsage is the part of the device limits, besides vCPUs and memory, that
@@ -68,7 +78,10 @@ func (m *Manager) checkComputeLimitsLocked(commandLimits, currentLimits *ownsand
 		// Clamp the remaining budget to zero. Any positive request will
 		// fail the memory check once the existing VMs use the full budget.
 		remainingMemory -= min(remainingMemory, vmruntime.EffectiveMemoryMiB(kind, a.MemoryMiB))
-		usage.diskGiB += a.DiskGiB
+		// Saturate at the signed 64-bit maximum. A wrapped sum would look
+		// like free capacity, and a saturated one still exceeds any limit
+		// that a positive request leaves free.
+		usage.diskGiB = saturatingAdd(usage.diskGiB, a.DiskGiB)
 		if a.GuestOS == ownsandv1.GuestOs_GUEST_OS_MACOS {
 			usage.macOSGuests++
 		}
@@ -80,6 +93,15 @@ func (m *Manager) checkComputeLimitsLocked(commandLimits, currentLimits *ownsand
 		return usage, cmdErr(ownsandv1.ErrorCode_ERROR_CODE_RESOURCE_EXHAUSTED, "device memory limit reached")
 	}
 	return usage, nil
+}
+
+// saturatingAdd returns a+b, or math.MaxInt64 when the sum of a non-negative a
+// and a positive b does not fit in a signed 64-bit integer.
+func saturatingAdd(a, b int64) int64 {
+	if b > 0 && a > math.MaxInt64-b {
+		return math.MaxInt64
+	}
+	return a + b
 }
 
 func validateCreate(cmd *ownsandv1.CreateSandboxCommand) error {
