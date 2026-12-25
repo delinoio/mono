@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/delinoio/mono/oss/gateway/catalog"
 	"github.com/delinoio/mono/oss/gateway/hybrid"
 	"github.com/delinoio/mono/oss/gateway/identity"
 	"github.com/delinoio/mono/oss/gateway/monitor"
@@ -35,7 +36,9 @@ func openInstallation(ctx context.Context, url, name string, key []byte) (*gatew
 	if err != nil {
 		return nil, err
 	}
-	return &gateway{db: db, key: key, requestTTL: 30 * 24 * time.Hour, auditTTL: 365 * 24 * time.Hour, usageTTL: 365 * 24 * time.Hour, idempotencyTTL: 24 * time.Hour}, nil
+	g := &gateway{db: db, key: key, requestTTL: 30 * 24 * time.Hour, auditTTL: 365 * 24 * time.Hour, usageTTL: 365 * 24 * time.Hour, idempotencyTTL: 24 * time.Hour}
+	g.reference.current = catalog.EmbeddedReference()
+	return g, nil
 }
 
 func Bootstrap(ctx context.Context, email, password string) (any, error) {
@@ -79,6 +82,9 @@ func (g *gateway) configureServer(ctx context.Context) error {
 			}
 			*dest = d
 		}
+	}
+	if err := g.configureModelsDev(os.Getenv("MODELS_DEV_URL")); err != nil {
+		return err
 	}
 	if raw, ok := os.LookupEnv("OPENAI_BILLING"); ok {
 		var err error

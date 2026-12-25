@@ -9,6 +9,7 @@
         "TMPDIR",
         "DATABASE_URL",
         "MASTER_KEY",
+        "MODELS_DEV_URL",
         "LOGTO_ISSUER",
         "PROVIDER_ORIGINS",
         "CORS_ORIGINS",

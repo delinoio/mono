@@ -30,18 +30,19 @@ On SIGTERM or SIGINT, the gateway waits up to 15 seconds for requests in progres
 
 Set `DELINO_GATEWAY_IMAGE` to the verified image reference for this example. For a new installation, run the same image once with `-i` and `bootstrap owner@example.org` instead of `serve`. Pipe the password to standard input and protect the session output. Never bake credentials into images.
 
-| Setting                                                             | Value and default                                                                                                                              |
-| ------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DATABASE_URL`                                                      | Required PostgreSQL URL. Use verified TLS for a remote server.                                                                                 |
-| `MASTER_KEY`                                                        | Required base64 string encoding exactly 32 random bytes. Store separately from database backups.                                               |
-| `ADDR`                                                              | HTTP listener, default `127.0.0.1:8080`. The image sets `:8080`.                                                                               |
-| `OIDC_ISSUER`, `OIDC_CLIENT_ID`                                     | Set both for OIDC. Use an HTTPS issuer and the intended audience. Off by default.                                                              |
-| `REQUEST_TTL`, `AUDIT_TTL`, `USAGE_TTL`, `IDEMPOTENCY_TTL`          | Positive Go durations such as `720h`. Defaults are 30 days, 365 days, 365 days and 24 hours respectively. Preserve active and unresolved work. |
-| `SECRET_STORES`, `WEBHOOKS`                                         | Optional local JSON arrays. See the integration sections below.                                                                                |
-| `OPENAI_BILLING`                                                    | Optional JSON array for [daily billing](#daily-billing).                                                                                       |
-| `STOP_ATTEMPTS`                                                     | Set from 1 to 20 for runtime stop notifications.                                                                                               |
-| `HYBRID`, `HYBRID_TOKEN`, `HYBRID_SIGNING_KEY`                      | Optional installation policy sync. Configure all three together.                                                                               |
-| `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | Optional OTLP HTTP endpoint or trace endpoint. Prefer HTTPS. Without an endpoint the gateway does not export traces.                           |
+| Setting                                                             | Value and default                                                                                                                                        |
+| ------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DATABASE_URL`                                                      | Required PostgreSQL URL. Use verified TLS for a remote server.                                                                                           |
+| `MASTER_KEY`                                                        | Required base64 string encoding exactly 32 random bytes. Store separately from database backups.                                                         |
+| `ADDR`                                                              | HTTP listener, default `127.0.0.1:8080`. The image sets `:8080`.                                                                                         |
+| `OIDC_ISSUER`, `OIDC_CLIENT_ID`                                     | Set both for OIDC. Use an HTTPS issuer and the intended audience. Off by default.                                                                        |
+| `REQUEST_TTL`, `AUDIT_TTL`, `USAGE_TTL`, `IDEMPOTENCY_TTL`          | Positive Go durations such as `720h`. Defaults are 30 days, 365 days, 365 days and 24 hours respectively. Preserve active and unresolved work.           |
+| `SECRET_STORES`, `WEBHOOKS`                                         | Optional local JSON arrays. See the integration sections below.                                                                                          |
+| `OPENAI_BILLING`                                                    | Optional JSON array for [daily billing](#daily-billing).                                                                                                 |
+| `MODELS_DEV_URL`                                                    | Source of the daily [model catalog](#model-catalog-values). Default `https://models.dev/api.json`. Set an HTTPS mirror URL, or `off` to send no request. |
+| `STOP_ATTEMPTS`                                                     | Set from 1 to 20 for runtime stop notifications.                                                                                                         |
+| `HYBRID`, `HYBRID_TOKEN`, `HYBRID_SIGNING_KEY`                      | Optional installation policy sync. Configure all three together.                                                                                         |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | Optional OTLP HTTP endpoint or trace endpoint. Prefer HTTPS. Without an endpoint the gateway does not export traces.                                     |
 
 For development with `pnpm dev` or `pnpm exec turbo run dev:gateway`, supply installation settings in the shell or in the Infisical `dev` folder `/gateway`. If the repository root contains `.infisical.yaml`, both commands load that folder before they check the settings. Infisical values override shell values. Keep `ADDR` and Portless settings in the shell.
 
@@ -277,9 +278,38 @@ Tiers:
 
 ### Model catalog values
 
-`model.sync` reads rates, limits and features from the provider's model index. `model.set` with `Provider, ID` adds manual values for `InputUSD`, `OutputUSD`, `CachedUSD`, `CacheWriteUSD`, `Tiers`, `Context`, `Features`, `RetiresAt` and `Replacement`. A manual value stays in force when a later sync reports a different value. `Fields` in `model.list` names the source and the refresh time of each value. `Hidden` shows the provider values that a manual value replaces.
+The catalog combines three sources. For each field, a `manual` value wins over a `provider` value, and a `provider` value wins over a `models.dev` value.
 
-To return to the provider's value, name the field in `Clear`. For example, `{"Provider":"primary","ID":"model","Clear":["InputUSD"]}` removes the manual input rate and restores the latest provider value at once. A field without a provider value becomes unknown. A manual `InputUSD` also replaces the provider's cache rates and the input side of its tiers. Set these rates together. The price history records every change of the rates in force.
+- `manual`: `model.set` with `Provider, ID` sets `InputUSD`, `OutputUSD`, `CachedUSD`, `CacheWriteUSD`, `Tiers`, `Context`, `Features`, `RetiresAt`, `Deprecated` and `Replacement`. A manual value stays in force when another source reports a different value.
+- `provider`: The provider's own model index. The gateway reads it once a day and within seconds of a new credential, if the provider's `Operations` include `/v1/models`. Call `model.sync` to read it at once.
+- `models.dev`: The public catalog at [models.dev](https://models.dev) adds prices, cache rates, tiers, context limits, features and the deprecation status. The gateway uses it only for a provider whose `BaseURL` matches a preset with a `ModelsDevID`. The provider's name has no effect.
+
+`Fields` in `model.list` names the source and the refresh time of each value. `Hidden` shows the provider values that a manual value replaces.
+
+To return to the value of the next source, name the field in `Clear`. For example, `{"Provider":"primary","ID":"model","Clear":["InputUSD"]}` removes the manual input rate and restores the latest provider value at once. A field without another source becomes unknown. Cache rates and tiers always come from the source of the input rate or from a higher one. A manual `InputUSD` therefore also replaces the provider's cache rates and the input side of its tiers. Set these rates together. The price history keeps the last 100 changes of the rates in force.
+
+A provider's index decides which models exist. Without an index, `model.list` shows the models that models.dev lists for the provider. After a successful `model.sync`, models.dev adds facts only to models in the index. A deprecated model is one that the provider's public API no longer serves, according to models.dev. The status does not stop a route.
+
+#### Scheduled updates
+
+One replica downloads the models.dev catalog at most once a day for the installation and shares it through PostgreSQL. The request is conditional and contains no information about your installation, workspaces, models or usage. If a download fails or contains invalid data, the last good data stays in use. The gateway retries after 15 minutes and doubles the delay after each failure, up to one day. Each release also contains a snapshot for installations without internet access. Set `MODELS_DEV_URL` to an HTTPS mirror of the same document, or to `off` to stop the download. The gateway does not follow redirects. The snapshot stays in use in both cases.
+
+The scheduled `model.sync` never uses a credential with `Users` or `Keys` restrictions. A provider that has only restricted credentials needs a manual `model.sync`. A scheduled failure keeps the last index and does not make models stale. A failed manual `model.sync` does. The audit log records scheduled runs with the actor `scheduler`.
+
+#### Price reviews
+
+A sync applies a first price at once. It does not apply a change that sets a nonzero rate to zero or that raises or lowers a rate by more than a factor of 4. The current price stays in force, and the change waits for a decision. This rule covers the input, output, cache-read and cache-write rates, also above each tier threshold. The end of a zero price applies at once.
+
+Call `model.review` with an optional `Provider` to list the changes with the current and proposed rates, the source and the time. Then call `model.resolve` with `Provider`, `ID`, the `Proposal` from the list and a `Decision`:
+
+- `accept` applies the proposed rates.
+- `keep` keeps the current rates. The gateway asks again only when the proposed rates change. Set `All` in `model.review` to include kept prices.
+
+If the proposal changed after you read it, `model.resolve` fails with `conflict`. Read the list again. A manual rate also ends the review of its side of the price.
+
+#### Zero prices
+
+The gateway never marks a route as `Free` because a catalog price is zero. For a `subscription` preset, a zero price from models.dev is a known rate of zero. Requests run without `AllowUnknownPrice`, record a cost of zero and still count toward token and request limits. For a `metered` preset, a first price of zero from models.dev can also mean that the price is missing. The rates stay unknown, and requests stay blocked. After you verify that the model is free, set `Free` on the route or set zero rates with `model.set`.
 
 ## Model retirement
 
@@ -290,7 +320,7 @@ Run `model.retirements` with `Days` from 0 to 3650 (default 0) and an optional `
 ## Incident response
 
 1. **Find the decision.** Use `request.get` with `ID` to inspect attempts, selected credentials, outcomes, timing and estimates. Check `audit.list` for recent management changes. Verify membership, key expiry, parent grants and CIDRs before changing a policy.
-2. **Investigate saturation.** Compare per-minute limits, active streams, key quotas and queue deadlines. Check `credential.list` and `model.status` before changing a route. For a stale catalog, verify upstream access and repeat `model.sync`. Review `model.list`, `model.compare` and `model.retirements` before reassigning aliases. Unknown quota does not imply zero capacity.
+2. **Investigate saturation.** Compare per-minute limits, active streams, key quotas and queue deadlines. Check `credential.list` and `model.status` before changing a route. For a stale catalog, verify upstream access and repeat `model.sync`. Check `model.review` for price changes that wait for a decision. Review `model.list`, `model.compare` and `model.retirements` before reassigning aliases. Unknown quota does not imply zero capacity.
 3. **Check outages.** `Health.Failures` and `Health.Recoveries` default to 3 and 1. `KeyCooldown` defaults to one minute. Set a positive `ProbeInterval` and explicitly allow `/v1/models` for compatible background probes. Both duration fields use nanoseconds. Keep user-restricted credentials out of probes.
 4. **Reconcile charges.** Check `budget.alerts`, `usage.list` and `usage.get`. Group by `GroupBy` such as `provider`, `model`, `alias`, `customer`, `key`, `run` or `tag:project`. Reservations use expected cost. An overage can block later calls. Verify unsettled requests against provider records before calling `usage.reconcile` with `ID`, decimal string `ChargeUSD` and optional token counts `Input, Output`. Never infer zero charge from a disconnect. Supply `billing.set` with `Account, From, To, Currency, MicroUSD` and optional `Provider`. Use USD and RFC 3339 times. Compare via `billing.get` for the same period. Investigate off-proxy traffic, missing rates and price changes. For automatic OpenAI statements, see [daily billing](#daily-billing). Enter other statements manually.
 5. **Contain credential exposure.** Revoke the affected key, session, service token or role immediately. Rotate exposed upstream credentials at the provider. Inspect audit entries and outstanding calls. Reissue only the necessary grants. A blocked run can still incur charges until its runtime stops.

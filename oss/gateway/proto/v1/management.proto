@@ -356,6 +356,14 @@ enum ManagementAction {
     name: "audit.list"
     grant: GRANT_MANAGE
   }];
+  MANAGEMENT_ACTION_MODEL_REVIEW = 81 [(action_spec) = {
+    name: "model.review"
+    grant: GRANT_VIEW
+  }];
+  MANAGEMENT_ACTION_MODEL_RESOLVE = 82 [(action_spec) = {
+    name: "model.resolve"
+    grant: GRANT_MANAGE
+  }];
 }
 
 message ExecuteRequest {
