@@ -49,6 +49,9 @@ pub enum Operation {
     PosthogDashboardRead,
     SupabaseProjectsList,
     SupabaseProjectHealthRead,
+    SearchConsoleSitesList,
+    SearchConsolePerformanceRead,
+    SearchConsoleSitemapsList,
 }
 
 /// Writes one event for a finished operation.

@@ -35,6 +35,7 @@ pub struct Endpoints {
     pub posthog_us: Endpoint,
     pub posthog_eu: Endpoint,
     pub supabase: Endpoint,
+    pub search_console: Endpoint,
 }
 
 impl Default for Endpoints {
@@ -48,6 +49,7 @@ impl Default for Endpoints {
             posthog_us: Endpoint::https("https://us.posthog.com/"),
             posthog_eu: Endpoint::https("https://eu.posthog.com/"),
             supabase: Endpoint::https("https://api.supabase.com/"),
+            search_console: Endpoint::https("https://searchconsole.googleapis.com/"),
         }
     }
 }
@@ -234,6 +236,7 @@ impl Core {
             },
             (ServiceId::Cloudflare, _) => self.endpoints.cloudflare.clone(),
             (ServiceId::Supabase, _) => self.endpoints.supabase.clone(),
+            (ServiceId::SearchConsole, _) => self.endpoints.search_console.clone(),
             (ServiceId::Posthog, Some(Server::Region { region })) => match region {
                 Region::Us => self.endpoints.posthog_us.clone(),
                 Region::Eu => self.endpoints.posthog_eu.clone(),
@@ -601,7 +604,8 @@ pub mod testing {
                     cloudflare: endpoint.clone(),
                     posthog_us: endpoint.clone(),
                     posthog_eu: endpoint.clone(),
-                    supabase: endpoint,
+                    supabase: endpoint.clone(),
+                    search_console: endpoint,
                 },
                 OAuthConfig::fixture(url),
             );
@@ -612,14 +616,28 @@ pub mod testing {
                 }
                 _ => json!({ "type": "url", "url": url, "acceptInsecureHttp": true }),
             };
-            let input = serde_json::from_value(json!({
-                "serviceId": service_id,
-                "displayName": "Fixture",
-                "server": server,
-                "credential": { "type": "token", "token": "secret-token" },
-            }))
-            .unwrap();
-            let connection_id = core.connections.create(input).unwrap().id;
+            let connection = if service_id.accepts_token() {
+                let input = serde_json::from_value(json!({
+                    "serviceId": service_id,
+                    "displayName": "Fixture",
+                    "server": server,
+                    "credential": { "type": "token", "token": "secret-token" },
+                }));
+                core.connections.create(input.unwrap())
+            } else {
+                let target = json!({ "serviceId": service_id, "displayName": "Fixture" });
+                let grant = json!({
+                    "type": "oauth",
+                    "id": Uuid::now_v7(),
+                    "access": "read",
+                    "accessToken": "secret-token",
+                });
+                core.connections.save_sign_in(
+                    serde_json::from_value(target).unwrap(),
+                    serde_json::from_value(grant).unwrap(),
+                )
+            };
+            let connection_id = connection.unwrap().id;
             Self {
                 core,
                 connection_id,

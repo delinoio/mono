@@ -127,6 +127,9 @@ pub fn run() {
             commands::posthog::posthog_dashboard_read,
             commands::supabase::supabase_projects_list,
             commands::supabase::supabase_project_health_read,
+            commands::search_console::search_console_sites_list,
+            commands::search_console::search_console_performance_read,
+            commands::search_console::search_console_sitemaps_list,
         ])
         .build(tauri::generate_context!())
         .expect("error while building the delidev app");

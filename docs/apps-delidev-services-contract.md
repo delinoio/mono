@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns the service connections feature of [`delidev`](project-delidev.md): the screens and the Rust code in `apps/delidev/` that let people check and manage third-party cloud services, the encrypted vault and the settings sync. The vault, the connections, the shared HTTP client, the cached data and the sign-in with OAuth, and the services `sentry`, `glitchtip`, `grafana`, `cloudflare`, `posthog` and `supabase` are implemented. The rest of the feature is planned. The [app foundation contract](apps-delidev-foundation.md) owns the app itself: its runtime, build, packaging and process logs.
+This contract owns the service connections feature of [`delidev`](project-delidev.md): the screens and the Rust code in `apps/delidev/` that let people check and manage third-party cloud services, the encrypted vault and the settings sync. The vault, the connections, the shared HTTP client, the cached data and the sign-in with OAuth, and the services `sentry`, `glitchtip`, `grafana`, `cloudflare`, `posthog`, `supabase` and `search_console` are implemented. The rest of the feature is planned. The [app foundation contract](apps-delidev-foundation.md) owns the app itself: its runtime, build, packaging and process logs.
 
 ## Runtime and Language
 
@@ -183,6 +183,19 @@ The frontend uses the feature only through Tauri commands. Names, fields, enum v
 - `Component`: `name` (`auth`, `db`, `pooler`, `realtime`, `rest` or `storage`), `status` (`healthy`, `starting`, `unhealthy` or `unknown`) and `error`.
 - A scoped access token needs read access to Projects (account-wide), or to Organization projects, and to Project settings.
 
+#### Search Console
+
+| Command                           | Arguments         | Result                          | Purpose                                |
+| --------------------------------- | ----------------- | ------------------------------- | -------------------------------------- |
+| `search_console_sites_list`       | none              | `ServiceData<Site[]>`           | List the sites of the Google account   |
+| `search_console_performance_read` | `siteId`, `input` | `ServiceData<PerformanceRow[]>` | Read clicks, impressions and positions |
+| `search_console_sitemaps_list`    | `siteId`          | `ServiceData<Sitemap[]>`        | List the sitemaps with their problems  |
+
+- `Site`: `id` (a URL or a value such as `sc-domain:example.com`) and `permission` (`owner`, `full`, `restricted`, `unverified` or `unknown`). Google gives no data for an `unverified` site.
+- `input` is `{ startDate, endDate, dimension?, limit? }`. The dates are `YYYY-MM-DD` in Pacific Time. `dimension` is `date`, `query`, `page`, `country` or `device`. Without it, the result has one row with the totals. `limit` is from 1 to 1000 and is 100 by default.
+- `PerformanceRow`: `key` (the value of the dimension, or `null`), `clicks`, `impressions`, `ctr` (from 0 to 1) and `position`.
+- `Sitemap`: `url`, `webUrl`, `submittedAt`, `downloadedAt`, `pending`, `isIndex`, `errors` and `warnings`.
+
 #### Errors
 
 `CommandError` contains `code` and the optional `field` and `retryAfterMs`:
@@ -326,6 +339,7 @@ Use `tracing`. Log the service ID, connection ID, operation, duration and failur
 - [Cloudflare API](https://developers.cloudflare.com/api/)
 - [PostHog API](https://posthog.com/docs/api)
 - [PostHog result types](https://github.com/PostHog/posthog/blob/master/frontend/src/types.ts)
+- [Search Console API](https://developers.google.com/webmaster-tools/v1/api_reference_index)
 - [Supabase Management API](https://supabase.com/docs/reference/api/introduction)
 - [Supabase access tokens](https://supabase.com/docs/guides/platform/access-tokens)
 - [Cloudflare OAuth clients](https://developers.cloudflare.com/fundamentals/oauth/create-an-oauth-client/)
