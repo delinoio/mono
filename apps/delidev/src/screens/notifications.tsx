@@ -164,6 +164,7 @@ function Choices({ connection }: { connection: Connection }) {
           {errorText(error, t, service)}
         </p>
       ) : null}
+      {text.steps ? null : <p className="muted">{t("notify.checkLimits")}</p>}
       <p className="muted">
         {relay.data
           ? rich(text.steps ? "notify.relayText" : "notify.relayCheckText", {

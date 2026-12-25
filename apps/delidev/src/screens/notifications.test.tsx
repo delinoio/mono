@@ -88,8 +88,10 @@ describe("a connection without notifications", () => {
     expect(
       screen.queryByRole("button", { name: /Set up automatically/ }),
     ).toBeNull();
+    expect(screen.getByText(/iOS runs none/)).toBeTruthy();
     fireEvent.click(checks);
-    expect(await screen.findByText(/iOS runs none/)).toBeTruthy();
+    expect(await screen.findByRole("switch")).toBeTruthy();
+    expect(screen.getByText(/iOS runs none/)).toBeTruthy();
     expect(backend.argsOf("notifications_enable")).toEqual([
       { connectionId: search.id, eventSource: "check-request" },
     ]);
