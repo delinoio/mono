@@ -171,6 +171,38 @@ test("denials preserve correlation and never echo diagnostic payloads", async (t
   });
 });
 
+test("input problems name the field without the untyped message", async (t) => {
+  let debug;
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json(
+      {
+        code: "invalid_argument",
+        message: "private content",
+        details: [{ type: "delino.gateway.v1.Failure", value: "", debug }],
+      },
+      { status: 400, headers: { "X-Request-ID": "r-2" } },
+    ),
+  );
+  for (const [detail, expected] of [
+    [
+      { message: "This field is unknown.", field: "/Routes/0/Modle" },
+      /^This field is unknown\. \(\/Routes\/0\/Modle\).*r-2/,
+    ],
+    [
+      { message: "The input must be one JSON object." },
+      /^The input must be one JSON object\..*r-2/,
+    ],
+    [undefined, /^Check your input and try again\..*r-2/],
+  ]) {
+    debug = detail;
+    await assert.rejects(execute({}, "alias.set"), (err) => {
+      assert.match(err.message, expected);
+      assert.doesNotMatch(err.message, /private content/);
+      return true;
+    });
+  }
+});
+
 test("personal and scope actions are independent of workspace selection", () => {
   const directory = {
     Actor: "a",
