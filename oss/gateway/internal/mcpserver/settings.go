@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/oss/gateway/internal/connect"
+	"github.com/delinoio/mono/oss/gateway/metering"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -96,13 +97,13 @@ type modelsInput struct {
 }
 
 type modelRow struct {
-	Provider, ID        string
-	InputUSD, OutputUSD string           `json:",omitempty"`
-	Context             int64            `json:",omitempty"`
-	Features            []string         `json:",omitempty"`
-	Stale, Deprecated   bool             `json:",omitempty"`
-	RetiresAt           *time.Time       `json:",omitempty"`
-	Review              *json.RawMessage `json:"-"`
+	Provider, ID string
+	rates
+	Context           int64            `json:",omitempty"`
+	Features          []string         `json:",omitempty"`
+	Stale, Deprecated bool             `json:",omitempty"`
+	RetiresAt         *time.Time       `json:",omitempty"`
+	Review            *json.RawMessage `json:"-"`
 }
 
 type modelsOutput struct {
@@ -117,6 +118,8 @@ type rates struct {
 	OutputUSD     string `json:",omitempty"`
 	CachedUSD     string `json:",omitempty"`
 	CacheWriteUSD string `json:",omitempty"`
+	// Tiers replace the rates for a request with more input tokens.
+	Tiers []metering.PriceTier `json:",omitempty"`
 }
 
 type reviewRow struct {
@@ -210,7 +213,7 @@ func (s *Server) registerRead() {
 			items, total, cut := page(all, maxLimit)
 			return aliasesOutput{items, total, cut}, err
 		})
-	read(s, tool{name: "list_models", title: "List models", description: "List the models of the connected providers with their price in USD per token and context size."}, s.models)
+	read(s, tool{name: "list_models", title: "List models", description: "List the models of the connected providers with their price in USD per token, also for cache tokens and above a context length, and context size."}, s.models)
 	read(s, tool{name: "list_price_reviews", title: "List price reviews", description: "List the large price changes that wait for a decision. The current price applies until resolve_price_review."},
 		func(ctx context.Context, in providerInput) (reviewsOutput, error) {
 			var all []reviewRow
@@ -584,7 +587,7 @@ func (s *Server) registerConfigure() {
 			err = s.cfg.Call(ctx, "alias.set", map[string]any{"Name": in.Name, "Routes": in.Routes, "Strategy": in.Strategy}, nil)
 			return nil, replaced(in.Name, before), err
 		})
-	add(s, tool{"resolve_price_review", "Resolve price review", "Accept a proposed price or keep the current one. Tell the person both prices first.", writes, false},
+	add(s, tool{"resolve_price_review", "Resolve price review", "Accept a proposed price or keep the current one. Tell the person both prices first, also the cache rates and Tiers that differ.", writes, false},
 		func(ctx context.Context, _ *mcp.CallToolRequest, in resolveInput) (*mcp.CallToolResult, modelRow, error) {
 			var out modelRow
 			err := s.cfg.Call(ctx, "model.resolve", map[string]string{"Provider": in.Provider, "ID": in.Model, "Proposal": in.Proposal, "Decision": in.Decision}, &out)

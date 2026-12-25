@@ -471,6 +471,28 @@ func TestRunActionShowsReplacedSettings(t *testing.T) {
 	}
 }
 
+// A proposal can differ only for large requests.
+func TestPriceTiers(t *testing.T) {
+	f := start(t, Configure, nil, "", nil)
+	tier := func(rate string) object {
+		return object{"InputUSD": "1", "OutputUSD": "2", "CachedUSD": "0.5", "Tiers": []object{{"AboveInput": 200000, "InputUSD": rate}}}
+	}
+	model := tier("1")
+	model["ID"], model["Provider"] = "m", "p"
+	f.g.set("model.review", []object{{"Provider": "p", "Model": "m", "Current": tier("1"), "Proposed": tier("9"), "Proposal": "x"}})
+	f.g.set("model.list", []object{model})
+	f.g.set("model.resolve", model)
+	text, failed := f.call("list_price_reviews", object{})
+	if failed || strings.Count(text, `"AboveInput":200000`) != 2 || !strings.Contains(text, `"InputUSD":"9"`) {
+		t.Fatal(text)
+	}
+	for name, args := range map[string]object{"list_models": {}, "resolve_price_review": {"provider": "p", "model": "m", "proposal": "x", "decision": "keep"}} {
+		if text, failed := f.call(name, args); failed || !strings.Contains(text, `"CachedUSD":"0.5"`) || !strings.Contains(text, `"AboveInput":200000`) {
+			t.Fatal(name, text)
+		}
+	}
+}
+
 // A tool that replaces an entry must not remove a setting that it cannot show.
 func TestReplacementsKeepOtherSettings(t *testing.T) {
 	f := start(t, Configure, nil, "", nil)
