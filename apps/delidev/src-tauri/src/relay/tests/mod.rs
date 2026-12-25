@@ -580,6 +580,28 @@ fn a_check_shows_only_new_sitemap_problems() {
 }
 
 #[test]
+fn a_check_shows_nothing_after_the_user_turned_it_off() {
+    let relay = RelayFixture::new();
+    let service = Fixture::new(vec![
+        sites(&["a"]),
+        sitemaps(&[]),
+        sites(&["a"]),
+        sitemaps(&[("a/1", 1, 0)]),
+    ]);
+    let device = checked(ServiceId::SearchConsole, &relay, &service);
+    let (other, id) = (device.relay.clone(), device.id());
+    service.during(3, move || {
+        run(other.disable(id)).unwrap();
+    });
+
+    device.check();
+
+    assert_eq!(device.state(), NotificationState::Off);
+    assert_eq!(service.received().len(), 4);
+    assert!(device.notifier.take().is_empty());
+}
+
+#[test]
 fn a_rejected_notification_appears_after_the_next_check() {
     let relay = RelayFixture::new();
     let broken = || [sites(&["a"]), sitemaps(&[("a/1", 3, 1), ("a/2", 1, 0)])];

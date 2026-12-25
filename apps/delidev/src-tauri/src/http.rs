@@ -423,7 +423,11 @@ pub mod testing {
     pub struct Fixture {
         pub url: Url,
         received: Arc<Mutex<Vec<Received>>>,
+        hook: Arc<Mutex<Option<Hook>>>,
     }
+
+    /// Runs before the answer to the request with this number.
+    type Hook = (usize, Box<dyn FnOnce() + Send>);
 
     impl Fixture {
         pub fn new(responses: Vec<String>) -> Self {
@@ -438,16 +442,31 @@ pub mod testing {
             let responses = responses(&url);
             let received = Arc::new(Mutex::new(Vec::new()));
             let log = received.clone();
+            let hook = Arc::new(Mutex::new(None::<Hook>));
+            let next_hook = hook.clone();
             thread::spawn(move || {
-                for response in responses {
+                for (index, response) in responses.into_iter().enumerate() {
                     let (mut stream, _) = listener.accept().unwrap();
                     log.lock().unwrap().push(read_request(&stream));
+                    let hook = next_hook.lock().unwrap().take_if(|hook| hook.0 == index);
+                    if let Some((_, run)) = hook {
+                        run();
+                    }
                     // The client can close the connection before the end of an
                     // oversized body.
                     let _ = stream.write_all(response.as_bytes());
                 }
             });
-            Self { url, received }
+            Self {
+                url,
+                received,
+                hook,
+            }
+        }
+
+        /// Runs `hook` while the client waits for the answer to a request.
+        pub fn during(&self, index: usize, hook: impl FnOnce() + Send + 'static) {
+            *self.hook.lock().unwrap() = Some((index, Box::new(hook)));
         }
 
         pub fn received(&self) -> Vec<Received> {

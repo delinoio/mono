@@ -1194,8 +1194,9 @@ impl Relay {
         service_id: ServiceId,
     ) -> Result<(), CommandError> {
         let last = self.0.state.baseline(connection_id);
-        let (_, name) = self.checked_connection(connection_id).await?;
         let checked = check::check(&self.0.core, connection_id, service_id, last).await?;
+        // The user can turn the notifications off during the requests.
+        let (_, name) = self.checked_connection(connection_id).await?;
         let texts = self.0.state.texts();
         let hidden = checked.problems.len().saturating_sub(MAX_PROBLEMS);
         if hidden > 0 {
