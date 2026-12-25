@@ -209,8 +209,9 @@ type preference struct {
 	Route string
 	At    time.Time
 	// Account and Model keep the session on its account when the exact route
-	// cannot serve a request. Older entries do not have them.
-	Account, Model string `json:",omitempty"`
+	// cannot serve a request. Requested is the name of the model in the route to a
+	// pool. Older entries do not have them.
+	Account, Model, Requested string `json:",omitempty"`
 }
 
 // Success records affinity only after a successful response. Dispatch and
@@ -224,7 +225,7 @@ func (s *State) Success(req Request, c Candidate, now time.Time) {
 	}
 	key := req.sessionID()
 	if !now.Before(s.Sessions[key].At) {
-		s.Sessions[key] = preference{Route: c.routeID(), At: now, Account: c.accountID(), Model: c.Model}
+		s.Sessions[key] = preference{Route: c.routeID(), At: now, Account: c.accountID(), Model: c.Model, Requested: c.Requested}
 	}
 }
 

@@ -25,9 +25,9 @@ type Pooled struct {
 func (c Candidate) home() string { return cmp.Or(c.Home, c.Provider) }
 
 // named reports whether a route selected this model by its upstream ID or by the
-// name that a pool resolved.
+// name that a pool resolved. No route selects an empty name.
 func (c Candidate) named(model string) bool {
-	return c.Model == model || model != "" && c.Requested == model
+	return model != "" && (c.Model == model || c.Requested == model)
 }
 
 func (p Pooled) compare(other Pooled) int {

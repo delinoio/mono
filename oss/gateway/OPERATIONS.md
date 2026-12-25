@@ -314,7 +314,7 @@ Use `X-Delino-Gateway-Session` for provider affinity, `X-Delino-Gateway-Task` fo
 
 #### Session affinity
 
-A session stays on the provider account that served it last, so that the provider can reuse its prompt cache. If that account cannot serve a request, the gateway uses another permitted route and the session moves to the account that succeeds. A routing rule that selects another model keeps the account when it has a route for that model. An affinity ends after 24 hours without a successful request. Affinity never bypasses a grant, limit or cooldown.
+A session stays on the provider account that served it last, so that the provider can reuse its prompt cache. If that account cannot serve a request, the gateway uses another permitted route and the session moves to the account that succeeds. A routing rule that selects another model keeps the account when it has a route for that model. An account in a pool also keeps its session when another of its providers serves the same model under a different upstream ID. An affinity ends after 24 hours without a successful request. Affinity never bypasses a grant, limit or cooldown.
 
 Without `X-Delino-Gateway-Session`, the gateway uses the first of these identifiers:
 

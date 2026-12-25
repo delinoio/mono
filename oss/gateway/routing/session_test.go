@@ -66,6 +66,57 @@ func TestSessionStaysOnAccount(t *testing.T) {
 	}
 }
 
+// The providers of an account can have different upstream IDs for one model.
+func TestSessionKeepsAMappedModel(t *testing.T) {
+	req, a := fixture()
+	base := a.Candidates[0]
+	add := func(account, provider, model, requested string) Candidate {
+		c := base
+		c.Account, c.Key, c.Home, c.Provider, c.Model = account, account, account, provider, model
+		c.Pooled = Pooled{Requested: requested, Order: len(a.Candidates)}
+		if requested != "" {
+			c.Pool = "mine"
+		}
+		return c
+	}
+	for name, tc := range map[string]struct {
+		served, other Candidate
+		sticky        bool
+	}{
+		"two IDs of a pool":     {add("two", "p1", "id-1", "main"), add("two", "p2", "id-2", "main"), true},
+		"a pool after a route":  {add("two", "p1", "main", ""), add("two", "p2", "id-2", "main"), true},
+		"a route after a pool":  {add("two", "p1", "id-1", "main"), add("two", "p2", "main", ""), true},
+		"another model":         {add("two", "p1", "id-1", "main"), add("two", "p2", "id-2", "small"), false},
+		"another direct model":  {add("two", "p1", "main", ""), add("two", "p2", "small", ""), false},
+		"no model of the route": {add("two", "p1", "id-1", ""), add("two", "p2", "id-2", ""), false},
+	} {
+		var s State
+		s.Success(req, tc.served, start)
+		raw, err := json.Marshal(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s = State{}
+		if err := json.Unmarshal(raw, &s); err != nil {
+			t.Fatal(err)
+		}
+		tc.other.Slot = 1
+		a.Candidates = []Candidate{add("one", "p1", "id-1", "main"), tc.served, tc.other}
+		s.Observe(tc.served, Failure, 0, start, HealthConfig{Failures: 1})
+		a.Candidates[0].Provider = "p3" // Healthy, and before the account of the session.
+		p, err := s.Plan(req, a, nil, start)
+		if err != nil || p.Affinity != tc.sticky || (p.Routes[0].Account == "two") != tc.sticky {
+			t.Errorf("%s: %v %+v", name, err, p.Routes)
+		}
+	}
+	// A preference from before the field still keeps the account by its ID.
+	s := State{Sessions: map[string]preference{req.sessionID(): {Route: "gone", At: start, Account: add("two", "p1", "", "").accountID(), Model: "id-2"}}}
+	a.Candidates = []Candidate{add("one", "p3", "id-1", "main"), add("two", "p2", "id-2", "main")}
+	if p, err := s.Plan(req, a, nil, start); err != nil || p.Routes[0].Account != "two" {
+		t.Fatal(p, err)
+	}
+}
+
 func TestSessionExpiry(t *testing.T) {
 	req, a := fixture()
 	var s State
