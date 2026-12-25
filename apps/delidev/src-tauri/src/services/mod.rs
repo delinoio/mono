@@ -8,6 +8,7 @@ pub mod cloudflare;
 pub mod grafana;
 pub mod issues;
 pub mod posthog;
+pub mod supabase;
 
 use serde::{Deserialize, Deserializer, Serialize};
 use url::Url;

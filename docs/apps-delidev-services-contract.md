@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns the service connections feature of [`delidev`](project-delidev.md): the screens and the Rust code in `apps/delidev/` that let people check and manage third-party cloud services, the encrypted vault and the settings sync. The vault, the connections, the shared HTTP client, the cached data and the services `sentry` (auth token), `glitchtip`, `grafana`, `cloudflare` (API token) and `posthog` are implemented. The rest of the feature is planned. The [app foundation contract](apps-delidev-foundation.md) owns the app itself: its runtime, build, packaging and process logs.
+This contract owns the service connections feature of [`delidev`](project-delidev.md): the screens and the Rust code in `apps/delidev/` that let people check and manage third-party cloud services, the encrypted vault and the settings sync. The vault, the connections, the shared HTTP client, the cached data and the services `sentry` (auth token), `glitchtip`, `grafana`, `cloudflare` (API token), `posthog` and `supabase` are implemented. The rest of the feature is planned. The [app foundation contract](apps-delidev-foundation.md) owns the app itself: its runtime, build, packaging and process logs.
 
 ## Runtime and Language
 
@@ -164,6 +164,17 @@ The frontend uses the feature only through Tauri commands. Names, fields, enum v
 - The app asks PostHog to omit the results of the tiles. PostHog honors this only for its new dashboards, so a large dashboard can fail with `response-too-large`.
 - API key scopes: `organization:read`, `project:read`, `insight:read` and `dashboard:read`. A key that is limited to one project possibly cannot list organizations. The frontend must also accept a project ID that the user enters.
 
+#### Supabase
+
+| Command                        | Arguments   | Result                     | Purpose                                 |
+| ------------------------------ | ----------- | -------------------------- | --------------------------------------- |
+| `supabase_projects_list`       | none        | `ServiceData<Project[]>`   | List the projects of the credential     |
+| `supabase_project_health_read` | `projectId` | `ServiceData<Component[]>` | Read the health of a project's services |
+
+- `Project`: `id` (the project ref), `name`, `organization` (its slug), `region`, `status`, `createdAt` and `webUrl`. `status` is `healthy`, `unhealthy`, `inactive` (paused), `changing`, `failed`, `removed` or `unknown`.
+- `Component`: `name` (`auth`, `db`, `pooler`, `realtime`, `rest` or `storage`), `status` (`healthy`, `starting`, `unhealthy` or `unknown`) and `error`.
+- A scoped access token needs read access to Projects (account-wide), or to Organization projects, and to Project settings.
+
 #### Errors
 
 `CommandError` contains `code` and the optional `field` and `retryAfterMs`:
@@ -282,6 +293,8 @@ Use `tracing`. Log the service ID, connection ID, operation, duration and failur
 - [Cloudflare API](https://developers.cloudflare.com/api/)
 - [PostHog API](https://posthog.com/docs/api)
 - [PostHog result types](https://github.com/PostHog/posthog/blob/master/frontend/src/types.ts)
+- [Supabase Management API](https://supabase.com/docs/reference/api/introduction)
+- [Supabase access tokens](https://supabase.com/docs/guides/platform/access-tokens)
 - [Cloudflare OAuth clients](https://developers.cloudflare.com/fundamentals/oauth/create-an-oauth-client/)
 - [Sentry API authentication](https://docs.sentry.io/api/auth/)
 - [Sentry data storage locations](https://docs.sentry.io/organization/data-storage-location/)

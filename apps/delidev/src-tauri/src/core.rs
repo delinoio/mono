@@ -29,6 +29,7 @@ pub struct Endpoints {
     pub cloudflare: Endpoint,
     pub posthog_us: Endpoint,
     pub posthog_eu: Endpoint,
+    pub supabase: Endpoint,
 }
 
 impl Default for Endpoints {
@@ -41,6 +42,7 @@ impl Default for Endpoints {
             cloudflare: Endpoint::https("https://api.cloudflare.com/client/v4/"),
             posthog_us: Endpoint::https("https://us.posthog.com/"),
             posthog_eu: Endpoint::https("https://eu.posthog.com/"),
+            supabase: Endpoint::https("https://api.supabase.com/"),
         }
     }
 }
@@ -201,6 +203,7 @@ impl Core {
                 Region::Eu => self.endpoints.sentry_eu.clone(),
             },
             (ServiceId::Cloudflare, _) => self.endpoints.cloudflare.clone(),
+            (ServiceId::Supabase, _) => self.endpoints.supabase.clone(),
             (ServiceId::Posthog, Some(Server::Region { region })) => match region {
                 Region::Us => self.endpoints.posthog_us.clone(),
                 Region::Eu => self.endpoints.posthog_eu.clone(),
@@ -412,7 +415,8 @@ pub mod testing {
                     sentry_eu: endpoint.clone(),
                     cloudflare: endpoint.clone(),
                     posthog_us: endpoint.clone(),
-                    posthog_eu: endpoint,
+                    posthog_eu: endpoint.clone(),
+                    supabase: endpoint,
                 },
             );
             let server = match service_id.server_requirement() {

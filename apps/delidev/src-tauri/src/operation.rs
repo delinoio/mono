@@ -44,6 +44,8 @@ pub enum Operation {
     PosthogInsightRead,
     PosthogDashboardsList,
     PosthogDashboardRead,
+    SupabaseProjectsList,
+    SupabaseProjectHealthRead,
 }
 
 /// Writes one event for a finished operation.
