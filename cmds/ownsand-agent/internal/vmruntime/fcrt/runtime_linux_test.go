@@ -70,22 +70,25 @@ func versionProbeCheckFile(t *testing.T, ctx context.Context, content string) (*
 	return caps.Checks[i], elapsed
 }
 
-// processGone reports whether pid no longer runs. A zombie that nobody has
-// reaped yet counts as gone: it holds no pipe and executes nothing.
+// processGone reports whether pid is confirmed not to run. A zombie that nobody
+// has reaped yet counts as gone: it holds no pipe and executes nothing. A probe
+// that cannot tell (see processAliveWith) does not confirm the exit.
 func processGone(pid int) bool {
-	if err := unix.Kill(pid, 0); err != nil {
-		return err == unix.ESRCH
+	alive, err := processAliveWith(readProcStat, pid)
+	return err == nil && !alive
+}
+
+// waitChildEnded polls until pid is confirmed ended. After wait it returns the
+// result of the last probe: the child still runs, or its state cannot be read.
+func waitChildEnded(read procStatReader, pid int, wait time.Duration) error {
+	deadline := time.Now().Add(wait)
+	for {
+		err := errProcessEnded(read, pid, "teardown")
+		if err == nil || !time.Now().Before(deadline) {
+			return err
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
-	if err != nil {
-		// A process that exits between the signal check and this read makes the
-		// read fail with ENOENT or ESRCH; either way it is gone.
-		return true
-	}
-	// The state is the first field after the parenthesised command name.
-	s := string(stat)
-	i := strings.LastIndexByte(s, ')')
-	return i >= 0 && i+2 < len(s) && s[i+2] == 'Z'
 }
 
 // fixtureChildren records the pid of every child that a stand-in script starts
@@ -137,12 +140,8 @@ func newFixtureChildrenIn(t *testing.T, dir string, want int) *fixtureChildren {
 			_ = unix.Kill(pid, unix.SIGKILL)
 		}
 		for _, pid := range pids {
-			deadline := time.Now().Add(5 * time.Second)
-			for !processGone(pid) && time.Now().Before(deadline) {
-				time.Sleep(10 * time.Millisecond)
-			}
-			if !processGone(pid) {
-				t.Errorf("fixture child %d still runs after teardown", pid)
+			if err := waitChildEnded(readProcStat, pid, 5*time.Second); err != nil {
+				t.Errorf("fixture child: %v", err)
 			}
 		}
 	})
@@ -172,6 +171,38 @@ func (c *fixtureChildren) consumeRecord(want int) ([]int, error) {
 		return pids, fmt.Errorf("%d pids recorded in %s, want %d", len(pids), c.pidFile, want)
 	}
 	return pids, nil
+}
+
+// TestWaitChildEndedNeedsConfirmedExit checks that the fixture teardown does
+// not take a failed read of the process state as the exit of the child.
+func TestWaitChildEndedNeedsConfirmedExit(t *testing.T) {
+	t.Parallel()
+	stat := func(content string) procStatReader {
+		return func(int) ([]byte, error) { return []byte(content), nil }
+	}
+	fail := func(err error) procStatReader {
+		return func(int) ([]byte, error) { return nil, err }
+	}
+	tests := []struct {
+		name    string
+		read    procStatReader
+		wantErr string
+	}{
+		{name: "permission error", read: fail(os.ErrPermission), wantErr: "cannot observe"},
+		{name: "I/O error", read: fail(syscall.EIO), wantErr: "cannot observe"},
+		{name: "vanished", read: fail(os.ErrNotExist)},
+		{name: "zombie", read: stat("42 (sleep) Z 1 42 42 0 -1")},
+		{name: "still running", read: stat("42 (sleep) S 1 42 42 0 -1"), wantErr: "still alive"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := waitChildEnded(tc.read, 42, 20*time.Millisecond)
+			if tc.wantErr == "" && err != nil || tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
+				t.Fatalf("waitChildEnded = %v, want error %q", err, tc.wantErr)
+			}
+		})
+	}
 }
 
 // readinessBound limits how long a test waits for its fixture to report that
