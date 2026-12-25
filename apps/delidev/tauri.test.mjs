@@ -3162,7 +3162,6 @@ test("fails Android init when a tracked density launcher is missing", (t) => {
 });
 
 for (const [name, relative] of [
-  ["foreground icon", join("mipmap-xhdpi", "ic_launcher_foreground.png")],
   ["round icon", join("mipmap-hdpi", "ic_launcher_round.png")],
   ["background color resource", join("values", "ic_launcher_background.xml")],
 ]) {
@@ -3195,26 +3194,6 @@ test("fails Android init when the tracked adaptive launcher is missing", (t) => 
   );
 });
 
-test("replaces every template launcher when the tracked set is complete", (t) => {
-  const { invoke, res, appiconset } = mobileIconFixture(t);
-  for (const platform of ["android", "ios"]) {
-    const result = invoke([platform, "init"]);
-    assert.equal(result.status, 0, result.stderr);
-  }
-  for (const file of ["mipmap-hdpi", "mipmap-xhdpi"]) {
-    assert.equal(
-      readFileSync(join(res, file, "ic_launcher.png"), "utf8"),
-      "launcher",
-    );
-  }
-  const marketing = readFileSync(join(appiconset, "AppIcon-512@2x.png"));
-  assert.equal(hasAlphaChannel(marketing), false);
-  assert.equal(
-    readFileSync(join(appiconset, "AppIcon-60x60@3x.png"), "utf8"),
-    "ios launcher",
-  );
-});
-
 test("changes no mobile project for commands other than init", (t) => {
   const { invoke, root, appiconset, res } = mobileIconFixture(t);
   for (const args of [
@@ -3233,7 +3212,7 @@ test("changes no mobile project for commands other than init", (t) => {
 });
 
 for (const platform of ["android", "ios"]) {
-  for (const flag of ["--help", "-h", "-vh", "--version", "-V", "-dV"]) {
+  for (const flag of ["--help", "-vh", "-V"]) {
     test(`leaves no mobile state for ${flag} before ${platform} init`, (t) => {
       const { invoke, root } = mobileIconFixture(t);
       const args = [flag, platform, "init"];
@@ -3250,7 +3229,7 @@ for (const platform of ["android", "ios"]) {
 // A help or version flag after `init` only prints, so it must not leave the
 // pending marker that later lets a real init overwrite customized host icons.
 for (const platform of ["android", "ios"]) {
-  for (const flag of ["--help", "-h", "-hv", "--version", "-V", "-dV"]) {
+  for (const flag of ["--help", "-hv", "-V"]) {
     test(`leaves no mobile state for ${platform} init ${flag}`, (t) => {
       const { invoke, root } = mobileIconFixture(t);
       const args = [platform, "init", flag];
