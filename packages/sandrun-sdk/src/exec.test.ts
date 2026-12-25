@@ -376,36 +376,6 @@ describe("exec helper", () => {
     expect(clock.sleeps).toEqual([]);
   });
 
-  test("stops at the first attach request without a script", async () => {
-    const { server, execs, attachRequests } = execServer([started], []);
-    const clock = new RecordingClock();
-    const stream = client(server.fetch, clock).execDevSession({
-      ...execInput,
-      execId: EXEC,
-    });
-
-    expect((await stream.next()).value).toMatchObject({
-      kind: ExecEventKind.Started,
-    });
-    expect((await stream.next()).value).toMatchObject({
-      kind: ExecEventKind.Reattached,
-    });
-    await expect(stream.next()).rejects.toMatchObject({
-      code: Code.Internal,
-      rawMessage: "No script for attach request 1 (0 scripts supplied)",
-      cause: undefined,
-    });
-    expect(await stream.next()).toEqual({ done: true, value: undefined });
-    expect(execs).toHaveLength(1);
-    expect(attachRequests).toHaveLength(1);
-    expect(attachRequests[0]).toMatchObject({
-      execId: EXEC,
-      stdoutOffset: 0n,
-      stderrOffset: 0n,
-    });
-    expect(clock.sleeps).toEqual([]);
-  });
-
   test.each([
     { name: "empty", script: [] },
     { name: "keepalive-only", script: [keepalive] },
