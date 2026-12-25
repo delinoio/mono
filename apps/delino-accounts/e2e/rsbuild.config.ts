@@ -12,6 +12,8 @@ export default mergeRsbuildConfig(appConfig, {
       "billing-pagination": "./e2e/billing-pagination.fixture.tsx",
       "billing-settings": "./e2e/billing-settings.fixture.tsx",
       "billing-usage": "./e2e/billing-usage.fixture.tsx",
+      "billing-top-up-credit-poll":
+        "./e2e/billing-top-up-credit-poll.fixture.tsx",
     },
   },
 });
