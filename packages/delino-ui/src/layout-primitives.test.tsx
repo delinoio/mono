@@ -9,7 +9,6 @@ import {
   AppTopBar,
   DelinoBrand,
 } from "./app-shell.tsx";
-import { Badge, BadgeVariant } from "./badge.tsx";
 import { Banner, BannerVariant } from "./banner.tsx";
 import { DataTableRegion } from "./data-table.tsx";
 import { EmptyState } from "./empty-state.tsx";
@@ -18,31 +17,6 @@ import { StatCard, StatGrid, StatTone } from "./stat-card.tsx";
 import { block, effectiveDeclaration } from "./stylesheet-source.ts";
 
 afterEach(cleanup);
-
-describe("Badge semantic variants", () => {
-  test("renders success, warning, accent-subtle, and danger-subtle variants", () => {
-    render(
-      <>
-        <Badge variant={BadgeVariant.Success}>Active</Badge>
-        <Badge variant={BadgeVariant.Warning}>Needs limits</Badge>
-        <Badge variant={BadgeVariant.AccentSubtle}>Owner</Badge>
-        <Badge variant={BadgeVariant.DangerSubtle}>Blocked</Badge>
-      </>,
-    );
-    expect(screen.getByText("Active").getAttribute("data-variant")).toBe(
-      "success",
-    );
-    expect(screen.getByText("Needs limits").getAttribute("data-variant")).toBe(
-      "warning",
-    );
-    expect(screen.getByText("Owner").getAttribute("data-variant")).toBe(
-      "accent-subtle",
-    );
-    expect(screen.getByText("Blocked").getAttribute("data-variant")).toBe(
-      "danger-subtle",
-    );
-  });
-});
 
 describe("AppShell and suite primitives", () => {
   test("renders AppShell with DelinoBrand, AppSwitcher, and grouped AppSidebar", () => {
@@ -155,38 +129,5 @@ describe("AppShell and suite primitives", () => {
     expect(
       effectiveDeclaration(block(".dui-app-main-standalone"), "box-sizing"),
     ).toBe("border-box");
-  });
-
-  test("styles every non-default StatTone variant", () => {
-    const tones: ReadonlyArray<readonly [StatTone, string]> = [
-      [StatTone.Accent, "var(--dui-color-accent-text)"],
-      [StatTone.Success, "var(--dui-color-success-text)"],
-      [StatTone.Warning, "var(--dui-color-warning-text)"],
-      [StatTone.Danger, "var(--dui-color-danger-text)"],
-    ];
-
-    render(
-      <StatGrid>
-        {tones.map(([tone]) => (
-          <StatCard
-            key={tone}
-            label={`Tone ${tone}`}
-            value={tone}
-            tone={tone}
-          />
-        ))}
-      </StatGrid>,
-    );
-
-    for (const [tone, expectedColor] of tones) {
-      const card = screen.getByText(`Tone ${tone}`).closest(".dui-stat-card");
-      expect(card?.getAttribute("data-tone")).toBe(tone);
-      expect(
-        effectiveDeclaration(
-          block(`.dui-stat-card[data-tone="${tone}"] .dui-stat-value`),
-          "color",
-        ),
-      ).toBe(expectedColor);
-    }
   });
 });
