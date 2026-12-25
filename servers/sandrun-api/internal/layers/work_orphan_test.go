@@ -17,7 +17,14 @@ import (
 	"github.com/delinoio/mono/servers/sandrun-api/internal/devsession"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient"
 	"github.com/delinoio/mono/servers/sandrun-api/internal/ownsandclient/ownsandfake"
+	"github.com/delinoio/mono/servers/sandrun-api/internal/testenv"
 )
+
+// orphanCleanupCreateTimeout bounds the fake CreateSandbox call in
+// TestPurgedRequestRunnerCleanup. It is far above the time the fixture holds
+// the call (a few database round trips and, in one scenario, two table
+// renames), so only a stalled test can reach it.
+const orphanCleanupCreateTimeout = 30 * time.Second
 
 func TestPurgedRequestRunnerCleanup(t *testing.T) {
 	t.Parallel()
@@ -32,29 +39,55 @@ func TestPurgedRequestRunnerCleanup(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			w := newWorkWorld(t, devsession.Timing{})
+			// The fixture holds the fake create while it checks the runner, purges
+			// the request and, in one case, renames a table, so the engine's
+			// CreateTimeout must stay well above that hold. The default test
+			// timing (one second) can expire first and make the fake skip the
+			// outcome this scenario exercises.
+			timing := testenv.FastWorkTiming()
+			timing.CreateTimeout = orphanCleanupCreateTimeout
+			w := newWorkWorldWithTiming(t, devsession.Timing{}, &timing)
 			ctx := t.Context()
 			pool := w.env.DB.Pool
 			profileID := w.createProfile(t, devProfileProto("linux-dev", 0, 0))
 
 			creating := make(chan string, 1)
 			resume := make(chan struct{})
+			hookReturned := make(chan struct{})
 			var calls atomic.Int32
+			// createDeadlineErr records the context error when the create
+			// deadline expires before the fixture releases the hook.
+			var createDeadlineErr atomic.Pointer[error]
+			// rejectionReturned records that the hook returned the configured
+			// rejection for the rejected scenario.
+			var rejectionReturned atomic.Bool
 			w.fake.SetCreateRequestHook(func(ctx context.Context, req *ownsandv1.CreateSandboxRequest) error {
 				if calls.Add(1) > 1 {
 					return errors.New("unexpected CreateSandbox replay")
 				}
+				defer close(hookReturned)
 				creating <- req.GetLabels()[ownsandclient.LabelRunnerID]
 				select {
 				case <-ctx.Done():
-					return ctx.Err()
+					err := ctx.Err()
+					createDeadlineErr.Store(&err)
+					return err
 				case <-resume:
 				}
 				if tc.rejected {
+					rejectionReturned.Store(true)
 					return connect.NewWireError(connect.CodeInvalidArgument, errors.New("fixture rejects the create"))
 				}
 				return nil
 			})
+			requireNoEarlyCreateTimeout := func() {
+				t.Helper()
+				if errp := createDeadlineErr.Load(); errp != nil {
+					t.Fatalf("CreateSandbox timed out before the fixture released it (create timeout %s): %v; "+
+						"the fake skipped the intended create outcome, so the scenario did not exercise it",
+						orphanCleanupCreateTimeout, *errp)
+				}
+			}
 			if tc.lostResponse {
 				w.fake.Update(w.osOrg, func(o *ownsandfake.Org) {
 					o.CreateResponseError = connect.NewError(connect.CodeDeadlineExceeded, context.DeadlineExceeded)
@@ -71,6 +104,7 @@ func TestPurgedRequestRunnerCleanup(t *testing.T) {
 			if r := w.runner(t, runnerID); r.GetState() != sandrunv1.RunnerState_RUNNER_STATE_CREATING {
 				t.Fatalf("runner state = %s, want CREATING", r.GetState())
 			}
+			requireNoEarlyCreateTimeout()
 			// Use an aged runner to exercise cleanup after the create key expires.
 			if _, err := pool.Exec(ctx, "UPDATE runners SET create_time = create_time - interval '31 days' WHERE runner_id = $1", runnerID); err != nil {
 				t.Fatal(err)
@@ -84,7 +118,17 @@ func TestPurgedRequestRunnerCleanup(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			requireNoEarlyCreateTimeout()
 			close(resume)
+			select {
+			case <-hookReturned:
+			case <-time.After(5 * time.Second):
+				t.Fatal("timed out waiting for the CreateSandbox hook to return")
+			}
+			requireNoEarlyCreateTimeout()
+			if tc.rejected && !rejectionReturned.Load() {
+				t.Fatal("the configured create rejection was not returned by the fake create")
+			}
 			if tc.lostResponse {
 				eventually(t, "driver observes PostgreSQL read failure", func() bool {
 					return strings.Contains(w.env.Logs.String(), "runner_orphan_check_failed")
@@ -105,6 +149,7 @@ func TestPurgedRequestRunnerCleanup(t *testing.T) {
 			if runner.GetEndReason() != sandrunv1.RunnerEndReason_RUNNER_END_REASON_CLEAN_UP {
 				t.Fatalf("runner end reason = %s, want CLEAN_UP", runner.GetEndReason())
 			}
+			requireNoEarlyCreateTimeout()
 			sandboxes := w.fake.Sandboxes(w.osOrg)
 			if tc.rejected {
 				if len(sandboxes) != 0 || runner.GetOwnsandSandboxId() != "" {
