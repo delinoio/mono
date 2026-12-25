@@ -275,7 +275,7 @@ An alias can contain the pools of several people. Each person reaches only their
 
 ### Plan windows and usage
 
-Call `account.usage` to see your accounts and pools. For each account, it shows the status, the last use and, in `Details`, the plan windows, the fee, the renewal date and the value of your use at list prices. A person with the `manage` permission also sees the other accounts of the workspace with their status, without `Details`.
+Call `account.usage` to see your accounts and pools. For each account, it shows the status, the last use and, in `Details`, the plan windows, the fee, the renewal date and the value of your use at list prices. A person with the `manage` permission also sees the other accounts of the workspace with their status, without `Details`. `credential.list` shows the same status in `AccountStatus`.
 
 | `Status`            | Meaning                                                                                                                                                                                            |
 | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

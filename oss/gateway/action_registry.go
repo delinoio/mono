@@ -142,7 +142,7 @@ var actionDocs = map[string]actionDoc{
 	"provider.delete": {Destructive: true, Input: nameInput{}, Required: []string{"Name"},
 		Description: "Delete a provider that no credential and no alias uses.",
 		Example:     `{"Name":"openai"}`},
-	"credential.list": {ReadOnly: true, Description: "List the provider credentials without their secrets, with refresh status, remaining quota and cooldown."},
+	"credential.list": {ReadOnly: true, Description: "List the provider credentials without their secrets, with refresh status, remaining quota and cooldown. AccountStatus is the status of an owned account."},
 	"credential.set": {Input: credentialInput{}, Required: []string{"Name", "Provider"},
 		Description: "Register a provider credential, or rotate the secret of the credential with the same name. Set exactly one of Secret and Ref. An omitted restriction keeps its current value. Set OwnAccount to true only for your own upstream account. Then only your own virtual keys can use it. To change only the Plan or ExpiresAt of your account, send them with Name and Provider and without a secret.",
 		Example:     `{"Name":"openai-main","Provider":"openai","Secret":"<provider key>","Account":"main"}`,

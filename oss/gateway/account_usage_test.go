@@ -244,6 +244,11 @@ func TestAccountStatuses(t *testing.T) {
 	p.account(p.alice, "a")
 	status := func() (accountStatus, *time.Time) {
 		a := p.overview(p.alice).Accounts[0]
+		// The list of credentials must not call an account active that needs its
+		// owner.
+		if listed := p.must(p.alice, "credential.list", struct{}{}).([]keyInfo)[0].AccountStatus; listed != a.Status {
+			t.Errorf("credential.list reports %s, account.usage reports %s", listed, a.Status)
+		}
 		return a.Status, a.Until
 	}
 	c := p.s.space(p.ws).Credentials["a"].candidate(p.ws)
@@ -277,6 +282,10 @@ func TestAccountStatuses(t *testing.T) {
 			t.Errorf("%s: %s", name, got)
 		}
 		p.edit("a", func(c *credential) { *c = before })
+	}
+	p.edit("a", func(c *credential) { c.Owner, c.Attestation = "", nil })
+	if raw, err := json.Marshal(p.must(p.alice, "credential.list", struct{}{})); err != nil || strings.Contains(string(raw), "AccountStatus") {
+		t.Fatalf("a shared credential has an account status: %v %s", err, raw)
 	}
 }
 

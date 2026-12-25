@@ -56,7 +56,7 @@ The `catalog.search` JSON result keeps `ID`, `Name`, `Listings` and `References`
 
 `credential.set` and `account.connect` accept `Plan` and `ExpiresAt` for an owned account. `catalog.search` returns the documented `Plans` of a subscription and links the usage API in `References.Usage`.
 
-`credential.list` reports `Owner`, `AttestedAt` and `Endpoints` of an owned account. Each entry of `Versions` in `key.list` reports in `Holder` the person who received its token. A denied route reports its `Pool`. `simulate` explains the order of the accounts in `Choices`.
+`credential.list` reports `Owner`, `AttestedAt` and `Endpoints` of an owned account. Its `AccountStatus` is always equal to the `Status` in `account.usage`. Each entry of `Versions` in `key.list` reports in `Holder` the person who received its token. A denied route reports its `Pool`. `simulate` explains the order of the accounts in `Choices`.
 
 ### Cloud management
 
