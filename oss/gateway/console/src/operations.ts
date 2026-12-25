@@ -888,9 +888,12 @@ export async function execute<T = unknown>(
         ? "Authentication failed. Check your details and sign in again."
         : body.code === "already_exists" && action === "provider.set"
           ? "That provider already exists. Choose a new name."
-          : body.code === "invalid_argument"
-            ? located || "Check your input and try again."
-            : "Request failed. Check its status before retrying.";
+          : body.code === "already_exists" && action === "model.resolve"
+            ? "This price changed again. Review the new proposal before you decide."
+            : body.code === "invalid_argument"
+              ? located || "Check your input and try again."
+              : (body.code === "already_exists" && located) ||
+                "Request failed. Check its status before retrying.";
     throw new ManagementError(
       body.code || "failed",
       reason + (id ? " Request ID " + id : ""),

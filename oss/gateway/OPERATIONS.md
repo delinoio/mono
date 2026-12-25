@@ -492,7 +492,7 @@ The scheduled `model.sync` never uses a shared credential with `Users` or `Keys`
 
 A sync applies a first price at once. It does not apply a change that sets a nonzero rate to zero or that raises or lowers a rate by more than a factor of 4. The current price stays in force, and the change waits for a decision. This rule covers the input, output, cache-read and cache-write rates, also above each tier threshold. A missing cache rate counts as the input rate, because cache tokens then cost that rate. The end of a zero price applies at once.
 
-Call `model.review` with an optional `Provider` to list the changes with the current and proposed rates, the source and the time. Then call `model.resolve` with `Provider`, `ID`, the `Proposal` from the list and a `Decision`:
+Call `model.review` with an optional `Provider` to list the changes with the current and proposed rates, the source and the time. In the console, **Models** shows the same list above the catalog. Then call `model.resolve` with `Provider`, `ID`, the `Proposal` from the list and a `Decision`:
 
 - `accept` applies the proposed rates.
 - `keep` keeps the current rates. The gateway asks again only when the proposed rates change. Set `All` in `model.review` to include kept prices.

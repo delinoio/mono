@@ -266,6 +266,53 @@ test("located problems name the field without the untyped message", async (t) =>
   }
 });
 
+test("a located denial or conflict explains itself", async (t) => {
+  let code;
+  let debug;
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json(
+      { code, message: "private content", details: [{ debug }] },
+      { status: 400 },
+    ),
+  );
+  for (const [action, failure, detail, expected] of [
+    [
+      "account.connect",
+      "permission_denied",
+      { message: "This pool belongs to another person.", field: "/Pool" },
+      "This pool belongs to another person. (/Pool)",
+    ],
+    [
+      "account.connect",
+      "already_exists",
+      { message: "The base URL is different.", field: "/Service" },
+      "The base URL is different. (/Service)",
+    ],
+    [
+      "provider.set",
+      "already_exists",
+      { message: "The name exists.", field: "/Name" },
+      "That provider already exists. Choose a new name.",
+    ],
+    [
+      "model.resolve",
+      "already_exists",
+      {},
+      "This price changed again. Review the new proposal before you decide.",
+    ],
+    [
+      "key.rotate",
+      "already_exists",
+      {},
+      "Request failed. Check its status before retrying.",
+    ],
+  ]) {
+    code = failure;
+    debug = detail;
+    await assert.rejects(execute({}, action), { message: expected });
+  }
+});
+
 test("personal and scope actions are independent of workspace selection", () => {
   const directory = {
     Actor: "a",

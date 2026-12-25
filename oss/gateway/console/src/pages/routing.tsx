@@ -33,6 +33,7 @@ import {
   pageTabs,
   SubTabs,
 } from "../ui";
+import { PriceReviewCard } from "./price-review";
 import type { PageContext } from "./types";
 
 /* ==========================================================================
@@ -774,6 +775,7 @@ export function ModelsPage({
   permissions,
   data,
   open,
+  refresh,
 }: PageContext) {
   const [filter, setFilter] = useState("");
   const [providerFilter, setProviderFilter] = useState("all");
@@ -969,6 +971,13 @@ export function ModelsPage({
               </button>
             </div>
           )}
+
+          <PriceReviewCard
+            session={session}
+            permissions={permissions}
+            data={data}
+            refresh={refresh}
+          />
 
           {compareError && (
             <p className="notice" role="alert">
