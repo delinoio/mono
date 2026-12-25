@@ -249,3 +249,24 @@ test("the list keeps the organization of an opened issue", async () => {
     ),
   );
 });
+
+test("the last organization comes back from a later page", async () => {
+  const { sentry, backend } = backendWith([]);
+  window.localStorage.setItem(`delidev.choice.${sentry.id}.organization`, "b");
+  backend
+    .on("issue_organizations_list", ({ cursor }) =>
+      fresh({
+        organizations: [
+          cursor ? { slug: "b", name: "B" } : { slug: "a", name: "A" },
+        ],
+        nextCursor: cursor ? null : "p2",
+      }),
+    )
+    .on("issues_list", ({ organization }) =>
+      fresh({ issues: [issue(`${organization}1`)], nextCursor: null }),
+    );
+  renderApp(backend, hrefOf("c", sentry.id));
+  const content = within(await screen.findByRole("main"));
+  expect(await content.findByText("Problem b1")).toBeTruthy();
+  expect(content.queryByText("Problem a1")).toBeNull();
+});

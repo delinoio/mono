@@ -15,7 +15,7 @@ import type { Connection, ServiceData } from "../types.ts";
 import { OpenLink, Segments } from "../ui/actions.tsx";
 import { ChangeButton, WriteAccess } from "../ui/change-button.tsx";
 import { useChoice } from "../ui/choice.ts";
-import { ServiceContent, ServiceList } from "../ui/data.tsx";
+import { Loading, ServiceContent, ServiceList } from "../ui/data.tsx";
 import { Picker } from "../ui/picker.tsx";
 import { Facts, List, ListDetail, Row, Tone } from "../ui/screen.tsx";
 import { serviceName } from "./catalog.ts";
@@ -108,14 +108,15 @@ export function IssuesScreen({ connection, route }: ServiceScreenProps) {
     {},
     organizationPaging,
   );
-  const [chosen, choose] = useChoice(
+  const { selected, searching, select } = useChoice(
     connection.id,
     "organization",
-    organizations.data,
+    organizations,
     ({ slug }) => slug,
+    // A link from the home screen names its organization.
+    route[1],
   );
-  // A link from the home screen names its organization.
-  const organization = route[1] ?? chosen?.slug;
+  const organization = route[1] ?? selected?.slug;
   const issueId = route[2];
   const issues = useServicePages(
     connection.id,
@@ -139,15 +140,11 @@ export function IssuesScreen({ connection, route }: ServiceScreenProps) {
               <Picker
                 label={t("issues.organization")}
                 view={organizations}
-                selected={
-                  organizations.data?.find(
-                    ({ slug }) => slug === organization,
-                  ) ?? chosen
-                }
+                selected={selected}
                 idOf={({ slug }) => slug}
                 nameOf={({ name }) => name}
                 onSelect={(slug) => {
-                  choose(slug);
+                  select(slug);
                   navigate(hrefOf("c", connection.id, filter, slug));
                 }}
               />
@@ -168,7 +165,11 @@ export function IssuesScreen({ connection, route }: ServiceScreenProps) {
               )
             }
           />
-          {organization === undefined ? null : (
+          {organization === undefined ? (
+            searching ? (
+              <Loading />
+            ) : null
+          ) : (
             <ServiceList
               view={issues}
               connection={connection}

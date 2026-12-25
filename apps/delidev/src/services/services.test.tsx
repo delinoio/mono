@@ -103,6 +103,28 @@ describe("Grafana", () => {
 });
 
 describe("Supabase", () => {
+  test("an open project shows the age of old data", async () => {
+    const db = connection(ServiceId.Supabase, "DB");
+    const paused = {
+      id: "p",
+      name: "shop",
+      organization: null,
+      region: null,
+      status: "inactive",
+      createdAt: null,
+      webUrl: null,
+    };
+    renderApp(
+      new FakeBackend([db], {
+        supabase_projects_list: () => stale([paused], "unreachable"),
+      }),
+      hrefOf("c", db.id, "project", "p"),
+    );
+    const detail = await screen.findByRole("region", { name: "Project" });
+    expect(await within(detail).findByText(/Data from/)).toBeTruthy();
+    expect(within(detail).getByRole("heading", { name: "shop" })).toBeTruthy();
+  });
+
   test("a broken project needs attention, a paused one does not", async () => {
     const project = (id: string, status: string) => ({
       id,
@@ -132,6 +154,21 @@ describe("Supabase", () => {
 });
 
 describe("Firebase", () => {
+  test("an open project says why the list failed, not that it is missing", async () => {
+    const apps = connection(ServiceId.Firebase, "Apps");
+    renderApp(
+      new FakeBackend([apps], {
+        firebase_projects_list: () => stale(null, "credential-expired"),
+      }),
+      hrefOf("c", apps.id, "project", "acme"),
+    );
+    const detail = await screen.findByRole("region", { name: "Project" });
+    expect(
+      await within(detail).findByRole("link", { name: "Fix the access" }),
+    ).toBeTruthy();
+    expect(within(detail).queryByText(/does not exist/)).toBeNull();
+  });
+
   test("finds the project of a link on a later page", async () => {
     const apps = connection(ServiceId.Firebase, "Apps");
     const project = (id: string) => ({ id, name: id, webUrl: null });

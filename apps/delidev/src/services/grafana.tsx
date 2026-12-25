@@ -146,7 +146,7 @@ export function GrafanaScreen({ connection, route }: ServiceScreenProps) {
       }
       detail={
         itemId === undefined ? null : (
-          <ServiceContent view={alerts} connection={connection}>
+          <ServiceContent view={alerts} connection={connection} repeated>
             {() =>
               alert ? (
                 <AlertDetail connection={connection} alert={alert} />

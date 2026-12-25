@@ -9,7 +9,7 @@ import {
 import { hrefOf } from "../router.tsx";
 import type { Connection } from "../types.ts";
 import { OpenLink } from "../ui/actions.tsx";
-import { Empty, Loading, ServiceList } from "../ui/data.tsx";
+import { Empty, Loading, ServiceContent, ServiceList } from "../ui/data.tsx";
 import { Facts, List, ListDetail, Row, Tone } from "../ui/screen.tsx";
 import type { ServiceScreenProps } from "./screens.ts";
 import type { SummaryReader } from "./summary.ts";
@@ -82,16 +82,22 @@ export function FirebaseScreen({ connection, route }: ServiceScreenProps) {
         </ServiceList>
       }
       detail={
-        route[1] === undefined ? null : project ? (
-          <ProjectDetail
-            key={project.id}
-            connection={connection}
-            project={project}
-          />
-        ) : searching ? (
-          <Loading />
-        ) : (
-          <Empty>{t("common.notFoundText")}</Empty>
+        route[1] === undefined ? null : (
+          <ServiceContent view={view} connection={connection} repeated>
+            {() =>
+              project ? (
+                <ProjectDetail
+                  key={project.id}
+                  connection={connection}
+                  project={project}
+                />
+              ) : searching ? (
+                <Loading />
+              ) : (
+                <Empty>{t("common.notFoundText")}</Empty>
+              )
+            }
+          </ServiceContent>
         )
       }
     />

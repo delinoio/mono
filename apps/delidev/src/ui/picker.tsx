@@ -24,11 +24,14 @@ export function Picker<T>({
 }) {
   const { t } = useI18n();
   const { data = [], loadMore } = view;
-  if (selected === undefined || (data.length < 2 && !loadMore)) return null;
+  // Without a selection, the user can still select another entry.
+  if (data.length === 0) return null;
+  if (selected !== undefined && data.length < 2 && !loadMore) return null;
   return (
     <Select
       label={label}
-      value={idOf(selected)}
+      placeholder={label}
+      value={selected === undefined ? null : idOf(selected)}
       onValueChange={(value) => {
         if (value === MORE) loadMore?.();
         else if (value !== null) onSelect(value);

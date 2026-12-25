@@ -74,11 +74,15 @@ export function SupabaseScreen({ connection, route }: ServiceScreenProps) {
         </ServiceContent>
       }
       detail={
-        route[1] === undefined ? null : project ? (
-          <ProjectDetail connection={connection} project={project} />
-        ) : (
-          <ServiceContent view={view} connection={connection}>
-            {() => <Empty>{t("common.notFoundText")}</Empty>}
+        route[1] === undefined ? null : (
+          <ServiceContent view={view} connection={connection} repeated>
+            {() =>
+              project ? (
+                <ProjectDetail connection={connection} project={project} />
+              ) : (
+                <Empty>{t("common.notFoundText")}</Empty>
+              )
+            }
           </ServiceContent>
         )
       }
