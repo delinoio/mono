@@ -40,41 +40,61 @@ function inheritedSettingsOf(env: ConsoleBuildEnv) {
 }
 
 /**
- * Reads what the `.env` files declare for the explicit settings, as Rsbuild
- * parses them, without the process environment having a say in the names
- * themselves.
+ * Reads what the `.env` files declare, expanded as Rsbuild expands them
+ * (`$NAME` and `${NAME}` take the process value first) against `processEnv`,
+ * which this call owns and may change. It uses the same default mode and
+ * directory as the Rsbuild CLI without `--env-mode` and `--env-dir`, which the
+ * package scripts do not use.
  */
-function readDotenvSettings(rootPath: string, env: ConsoleBuildEnv) {
-  const scratch: Record<string, string> = {};
-  for (const [name, value] of Object.entries(env)) {
-    if (
-      typeof value === "string" &&
-      !(EXPLICIT_PUBLIC_SETTINGS as readonly string[]).includes(name)
-    ) {
-      scratch[name] = value;
-    }
-  }
-  // Same default mode and directory as the Rsbuild CLI without `--env-mode`
-  // and `--env-dir`, which the package scripts do not use.
-  const { parsed } = loadEnv({
+function readDotenv(rootPath: string, processEnv: Record<string, string>) {
+  return loadEnv({
     cwd: rootPath,
     mode: process.env.NODE_ENV || "",
-    processEnv: scratch,
-  });
-  return parsed;
+    processEnv,
+  }).parsed;
 }
+
+/** The string values of the process environment that match `include`. */
+function stringValuesOf(
+  env: ConsoleBuildEnv,
+  include: (name: string) => boolean,
+) {
+  const values: Record<string, string> = {};
+  for (const [name, value] of Object.entries(env)) {
+    if (typeof value === "string" && include(name)) values[name] = value;
+  }
+  return values;
+}
+
+const isExplicitSetting = (name: string) =>
+  (EXPLICIT_PUBLIC_SETTINGS as readonly string[]).includes(name);
 
 /**
  * Keeps the nonempty process values of the explicit settings across a watched
- * in-process dev restart and returns the names it restored.
+ * in-process dev restart and returns the settings whose value it changed, with
+ * the value that Rsbuild loaded.
  *
  * Workaround: before a restart, Rsbuild deletes every `process.env` key whose
  * value equals the parsed `.env` value. When a `.env` file declares a setting
  * that the process inherited, the parsed map holds the inherited winner, so
  * the restart loses it and inlines the file value. A value is inherited when
- * it is nonempty and differs from the file value, so a value that comes from
- * the file keeps following later file edits. An inherited value that equals
- * the file value cannot be told apart and follows the file after a restart.
+ * it is nonempty and differs from what the file expands to for that name. A
+ * value that comes from the file keeps following later file edits. An
+ * inherited value that equals the file value cannot be told apart and follows
+ * the file after a restart.
+ *
+ * A file value can reference another explicit setting (`PUBLIC_LOGTO_ENDPOINT=
+ * $PUBLIC_API_ORIGIN`), and Rsbuild expands it against the process, so the
+ * result depends on which settings are inherited. Two steps account for this.
+ * First, each setting is compared with the file expansion in a scratch
+ * environment that holds the other settings as Rsbuild loaded them, so a value
+ * that only reflects an inherited reference is not taken for an inherited
+ * value. Second, after the inherited values are known, every file-supplied
+ * setting is expanded again against them, so a restart gives the same values
+ * as the first start. This follows references between the explicit settings
+ * and to other variables; it does not model every `dotenv-expand` form
+ * (for example a reference to a variable that a later line defines).
+ *
  * Remove this when Rsbuild keeps inherited values in its restart cleanup.
  */
 function restoreInheritedSettings(
@@ -82,19 +102,30 @@ function restoreInheritedSettings(
   rootPath: string,
 ): Map<ExplicitPublicSetting, string | undefined> {
   const inherited = inheritedSettingsOf(env);
-  const dotenv = readDotenvSettings(rootPath, env);
+  const others = stringValuesOf(env, (name) => !isExplicitSetting(name));
+  const loaded = stringValuesOf(env, isExplicitSetting);
+  // Classify against the values as Rsbuild loaded them, before any change.
+  for (const name of EXPLICIT_PUBLIC_SETTINGS) {
+    const current = env[name];
+    if (!current) continue;
+    const rest = { ...loaded };
+    delete rest[name];
+    const expanded = readDotenv(rootPath, { ...others, ...rest })[name];
+    if (current !== expanded) inherited.set(name, current);
+  }
+  // Expand the file again against the inherited values to get the effective
+  // value of every setting.
+  const parsed = readDotenv(rootPath, {
+    ...others,
+    ...Object.fromEntries(inherited),
+  });
   const restored = new Map<ExplicitPublicSetting, string | undefined>();
   const mutableEnv = env as Record<ExplicitPublicSetting, string | undefined>;
   for (const name of EXPLICIT_PUBLIC_SETTINGS) {
-    const current = env[name];
-    if (current && current !== dotenv[name]) {
-      inherited.set(name, current);
-      continue;
-    }
-    const kept = inherited.get(name);
-    if (kept !== undefined && current !== kept) {
-      restored.set(name, current);
-      mutableEnv[name] = kept;
+    const effective = inherited.get(name) ?? parsed[name] ?? env[name];
+    if (effective !== env[name]) {
+      restored.set(name, env[name]);
+      mutableEnv[name] = effective;
     }
   }
   if (restored.size > 0) {

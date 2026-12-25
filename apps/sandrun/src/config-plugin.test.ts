@@ -156,6 +156,69 @@ describe("console configuration plugin", () => {
     });
   });
 
+  describe("interpolation between settings across a restart", () => {
+    const API = "import.meta.env.PUBLIC_API_ORIGIN";
+    const ENDPOINT = "import.meta.env.PUBLIC_LOGTO_ENDPOINT";
+    const inheritedOrigin = "https://inherited.example.test";
+
+    test("follows a file edit of a setting that references an inherited one", async () => {
+      const cwd = writeDotenv(
+        "PUBLIC_API_ORIGIN=https://file.example.test\nPUBLIC_LOGTO_ENDPOINT=$PUBLIC_API_ORIGIN\n",
+      );
+      const env: Record<string, string | undefined> = {
+        PUBLIC_API_ORIGIN: inheritedOrigin,
+      };
+      const first = await startWithDotenv(cwd, env);
+      // The file value expands against the inherited origin.
+      expect(first.define[API]).toBe(`"${inheritedOrigin}"`);
+      expect(first.define[ENDPOINT]).toBe(`"${inheritedOrigin}"`);
+      first.cleanup();
+      writeFileSync(
+        join(cwd, ".env"),
+        "PUBLIC_API_ORIGIN=https://file.example.test\nPUBLIC_LOGTO_ENDPOINT=https://login.example.test\n",
+      );
+      const second = await startWithDotenv(cwd, env);
+      expect(second.define[API]).toBe(`"${inheritedOrigin}"`);
+      expect(second.define[ENDPOINT]).toBe('"https://login.example.test"');
+      expect(env.PUBLIC_LOGTO_ENDPOINT).toBe("https://login.example.test");
+    });
+
+    test("expands a file reference against the inherited value after a plain restart", async () => {
+      const cwd = writeDotenv(
+        "PUBLIC_API_ORIGIN=https://file.example.test\nPUBLIC_LOGTO_ENDPOINT=$PUBLIC_API_ORIGIN\n",
+      );
+      const env: Record<string, string | undefined> = {
+        PUBLIC_API_ORIGIN: inheritedOrigin,
+      };
+      for (let start = 0; start < 3; start += 1) {
+        const { cleanup, define } = await startWithDotenv(cwd, env);
+        expect(define[API]).toBe(`"${inheritedOrigin}"`);
+        expect(define[ENDPOINT]).toBe(`"${inheritedOrigin}"`);
+        expect(define["process.env.PUBLIC_LOGTO_ENDPOINT"]).toBe(
+          `"${inheritedOrigin}"`,
+        );
+        cleanup();
+      }
+    });
+
+    test("keeps an inherited reference target and a file-supplied dependent consistent", async () => {
+      const cwd = writeDotenv(
+        "PUBLIC_API_ORIGIN=https://file.example.test\nPUBLIC_LOGTO_ENDPOINT=$PUBLIC_API_ORIGIN\n",
+      );
+      const env: Record<string, string | undefined> = {};
+      const first = await startWithDotenv(cwd, env);
+      expect(first.define[ENDPOINT]).toBe('"https://file.example.test"');
+      first.cleanup();
+      writeFileSync(
+        join(cwd, ".env"),
+        "PUBLIC_API_ORIGIN=https://edited.example.test\nPUBLIC_LOGTO_ENDPOINT=$PUBLIC_API_ORIGIN\n",
+      );
+      const second = await startWithDotenv(cwd, env);
+      expect(second.define[API]).toBe('"https://edited.example.test"');
+      expect(second.define[ENDPOINT]).toBe('"https://edited.example.test"');
+    });
+  });
+
   test("inlines the explicit public settings when Rsbuild defines none", async () => {
     const define = await readDefines({
       PUBLIC_API_ORIGIN: " https://api.example.test ",
