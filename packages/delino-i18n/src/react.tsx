@@ -161,9 +161,16 @@ function readStoredSelection(storageKey: string): StoredSelection {
  * Returns a generation that is later than every stored one. The wall clock
  * keeps generations of different tabs ordered by time; the increment keeps
  * them strictly increasing when the clock does not advance or moves back.
+ * A generation is a safe integer, because `isGeneration` rejects any other
+ * value on the next read. A stored generation at the limit has no larger safe
+ * successor, so the result saturates there. Equal generations are valid: a
+ * shared store resolves them in write order through `latestSelection`.
  */
 function nextGeneration(storageKey: string): number {
-  return Math.max(Date.now(), readStoredSelection(storageKey).generation + 1);
+  return Math.min(
+    Number.MAX_SAFE_INTEGER,
+    Math.max(Date.now(), readStoredSelection(storageKey).generation + 1),
+  );
 }
 
 /** Returns true when the selection is kept in `localStorage`. */
