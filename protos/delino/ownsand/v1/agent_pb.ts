@@ -1050,6 +1050,8 @@ export type CreateSandboxCommand = Message<"delino.ownsand.v1.CreateSandboxComma
   idleTtl?: Duration | undefined;
 
   /**
+   * Absent when the sandbox has no maximum lifetime.
+   *
    * @generated from field: google.protobuf.Duration max_ttl = 8;
    */
   maxTtl?: Duration | undefined;
@@ -1060,7 +1062,7 @@ export type CreateSandboxCommand = Message<"delino.ownsand.v1.CreateSandboxComma
   createTime?: Timestamp | undefined;
 
   /**
-   * create_time plus max_ttl.
+   * create_time plus max_ttl. Present exactly when max_ttl is present.
    *
    * @generated from field: google.protobuf.Timestamp max_deadline = 10;
    */

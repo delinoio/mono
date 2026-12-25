@@ -28,7 +28,9 @@ export interface CreateForm {
   readonly memory: number;
   readonly disk: number;
   readonly idleMinutes: number;
-  readonly maxHours: number;
+  /** The value of the maximum TTL field, which `noMaxTtl` disables. */
+  readonly maxHours: number | null;
+  readonly noMaxTtl: boolean;
   readonly network: string;
   readonly device: string;
   readonly labelText: string;
