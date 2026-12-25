@@ -75,7 +75,8 @@ type poolUsage struct {
 	// window of an available account.
 	NextReset *time.Time
 	// DepletedAt is when the present rate of use ends the allowance of all
-	// accounts. It is null when a window resets first or data is missing.
+	// accounts. It is null when a window resets or a blocked account recovers
+	// first, or when data is missing.
 	DepletedAt *time.Time
 }
 
@@ -180,13 +181,16 @@ func (s *state) poolUsage(ws string, p pool, now time.Time) poolUsage {
 	info := s.poolInfo(ws, p, now)
 	out := poolUsage{Name: p.Name, Owner: p.Owner, Strategy: info.Strategy, Available: info.Available, Total: info.Total}
 	var accounts []credential
-	var next time.Time
+	var next, recovery time.Time
 	for i, m := range p.Members {
 		c := s.space(ws).Credentials[m.Key]
 		if !info.Accounts[i].Available {
 			// A shorter window that resets first does not end the block.
 			if at := info.Accounts[i].RetryAt; at != nil {
 				next = routing.Sooner(next, *at)
+			}
+			if status, until := s.accountStatus(ws, c, now); status == accountWaiting {
+				recovery = routing.Sooner(recovery, until)
 			}
 			continue
 		}
@@ -195,7 +199,10 @@ func (s *state) poolUsage(ws string, p pool, now time.Time) poolUsage {
 		accounts = append(accounts, c)
 	}
 	out.NextReset = timeOrNil(next.UTC())
-	out.DepletedAt = timeOrNil(depletion(accounts, now))
+	// Capacity returns with a blocked account before the others run out.
+	if at := depletion(accounts, now); recovery.IsZero() || at.Before(recovery) {
+		out.DepletedAt = timeOrNil(at)
+	}
 	return out
 }
 

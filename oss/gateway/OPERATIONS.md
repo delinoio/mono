@@ -309,7 +309,7 @@ This call changes only the plan and needs no key. It keeps the running first-use
 
 `ListValueUSD` is the use since `Since` at the prices in `model.list`. `Ratio` divides it by the fee. Some plans have no list price, for example Kimi Code. Their requests count in `UnpricedRequests`. To measure them, set rates with `model.set`.
 
-For a pool, `DepletedAt` projects when no account has allowance if you continue at the same rate. It is null if a window resets before that or if an account has no data.
+For a pool, `DepletedAt` projects when no account has allowance if you continue at the same rate. It is null if a window resets or a blocked account recovers before that, or if an account has no data.
 
 ## Inference compatibility matrix
 

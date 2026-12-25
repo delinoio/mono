@@ -364,6 +364,34 @@ func TestPoolReset(t *testing.T) {
 	}
 }
 
+func TestDepletionWithBlockedAccounts(t *testing.T) {
+	const day = 24 * time.Hour
+	for _, tc := range []struct {
+		name     string
+		outcome  routing.Outcome
+		header   http.Header
+		depleted bool
+	}{
+		{"it recovers first", routing.Throttled, http.Header{"Retry-After": {"300"}}, false},
+		{"it recovers later", routing.Exhausted, http.Header{"Retry-After": {"72000"}}, true},
+		{"its recovery is a guess", routing.Exhausted, nil, true},
+		{"it needs a new key", routing.Unauthorized, nil, true},
+	} {
+		p := newPeople(t)
+		p.account(p.alice, "a")
+		p.account(p.alice, "a2")
+		p.must(p.alice, "pool.set", pool{Name: "mine", Members: members("a", "a2")})
+		// The rate of the available account ends its allowance after 12 hours.
+		p.edit("a", func(c *credential) {
+			c.Usage.Reports = []plans.Reading{reading(plans.Weekly, 80, p.now.Add(5*day), p.now)}
+		})
+		p.s.Routing.ObserveResponse(p.s.space(p.ws).Credentials["a2"].candidate(p.ws), tc.outcome, tc.header, 0, p.now, routing.HealthConfig{})
+		if u := p.overview(p.alice).Pools[0]; u.Available != 1 || (u.DepletedAt != nil) != tc.depleted {
+			t.Errorf("%s: %+v", tc.name, u)
+		}
+	}
+}
+
 func TestDepletion(t *testing.T) {
 	now := time.Now().UTC()
 	account := func(list ...plans.Reading) credential { return credential{Usage: planUsage{Reports: list}} }
