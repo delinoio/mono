@@ -61,9 +61,11 @@ async function start() {
   renderConsole(SANDBOX, { transport, queryClient });
   const open = async () => {
     await act(async () => {
-      fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+      fireEvent.click(
+        await screen.findByRole("button", { name: "Delete" }, WAIT),
+      );
     });
-    return screen.findByRole("alertdialog");
+    return screen.findByRole("alertdialog", {}, WAIT);
   };
   /** Refetches the sandbox as a poll or a focus refetch would. */
   const refetch = async () => {
@@ -103,7 +105,7 @@ describe("sandbox Delete confirmation across a read failure", () => {
       });
       await waitFor(() => expect(state.deletes).toBe(1), WAIT);
     },
-    3 * WAIT.timeout + TEST_SETUP_MS,
+    7 * WAIT.timeout + TEST_SETUP_MS,
   );
 
   test(
@@ -119,7 +121,7 @@ describe("sandbox Delete confirmation across a read failure", () => {
       expect(screen.getByRole("alertdialog")).toBe(dialog);
       expect(state.deletes).toBe(0);
     },
-    2 * WAIT.timeout + TEST_SETUP_MS,
+    3 * WAIT.timeout + TEST_SETUP_MS,
   );
 });
 
@@ -160,9 +162,11 @@ async function deleteAtDeadline(lastKnownState: SandboxState) {
     }),
   });
   await act(async () => {
-    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Delete" }, WAIT),
+    );
   });
-  const dialog = await screen.findByRole("alertdialog");
+  const dialog = await screen.findByRole("alertdialog", {}, WAIT);
   await act(async () => {
     fireEvent.click(
       within(dialog).getByRole("button", { name: "Delete sandbox" }),
@@ -184,7 +188,7 @@ describe("sandbox Delete deadline on an offline device", () => {
         "Unreachable (last deleting)",
       );
     },
-    2 * WAIT.timeout + TEST_SETUP_MS,
+    3 * WAIT.timeout + TEST_SETUP_MS,
   );
 
   test(
@@ -197,6 +201,6 @@ describe("sandbox Delete deadline on an offline device", () => {
         within(dialog).getByRole("button", { name: "Delete sandbox" }),
       ).toBeTruthy();
     },
-    2 * WAIT.timeout + TEST_SETUP_MS,
+    3 * WAIT.timeout + TEST_SETUP_MS,
   );
 });

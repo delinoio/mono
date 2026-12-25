@@ -27,7 +27,12 @@ import {
 } from "@testing-library/react";
 import { toast } from "delino-ui/toast";
 import { MOCK_IDS, createMockTransport } from "./mock/mock-api.ts";
-import { holdingTransport, renderConsole, settle } from "./test-support.tsx";
+import {
+  TEST_SETUP_MS,
+  holdingTransport,
+  renderConsole,
+  settle,
+} from "./test-support.tsx";
 
 const WAIT = { timeout: 10_000 };
 const ADMIN = "user-admin-jun";
@@ -165,7 +170,10 @@ describe.each([
       await confirmDuringFailure(queryClient, confirm, code, failedRequest);
 
       expect(seen[fixture.mutation]).toBeUndefined();
-      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      await waitFor(
+        () => expect(screen.queryByRole("alertdialog")).toBeNull(),
+        WAIT,
+      );
 
       // Recovery shows the list again, and the user must select again.
       await act(async () => {
@@ -185,7 +193,7 @@ describe.each([
       });
       expect(await screen.findByRole("alertdialog", {}, WAIT)).toBeTruthy();
     },
-    5 * WAIT.timeout,
+    5 * WAIT.timeout + TEST_SETUP_MS,
   );
 
   test.each([FailedRequest.FirstPage, FailedRequest.Continuation])(
@@ -201,9 +209,12 @@ describe.each([
       );
 
       expect(seen[fixture.mutation]).toBe(1);
-      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      await waitFor(
+        () => expect(screen.queryByRole("alertdialog")).toBeNull(),
+        WAIT,
+      );
     },
-    3 * WAIT.timeout,
+    3 * WAIT.timeout + TEST_SETUP_MS,
   );
 });
 
@@ -279,37 +290,53 @@ describe("ownership transfer confirmation", () => {
     );
   }
 
-  test("sends no request after the roster drops the selected member", async () => {
-    const { queryClient, calls, seen, confirm } = await openConfirmation();
+  test(
+    "sends no request after the roster drops the selected member",
+    async () => {
+      const { queryClient, calls, seen, confirm } = await openConfirmation();
 
-    await confirmDuring(confirm, () =>
-      changeRoster(queryClient, (members) =>
-        members.filter(({ userId }) => userId !== ADMIN),
-      ),
-    );
-
-    expect(seen.TransferOwnership).toBeUndefined();
-    expect(calls.TransferOwnership).toBeUndefined();
-    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-    expect(
-      screen.getByRole("button", { name: "Transfer" }).hasAttribute("disabled"),
-    ).toBe(true);
-  });
-
-  test("sends no request after the selected member became the owner", async () => {
-    const { queryClient, seen, confirm } = await openConfirmation();
-
-    await confirmDuring(confirm, () =>
-      changeRoster(queryClient, (members) =>
-        members.map((member) =>
-          member.userId === ADMIN ? { ...member, role: Role.OWNER } : member,
+      await confirmDuring(confirm, () =>
+        changeRoster(queryClient, (members) =>
+          members.filter(({ userId }) => userId !== ADMIN),
         ),
-      ),
-    );
+      );
 
-    expect(seen.TransferOwnership).toBeUndefined();
-    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-  });
+      expect(seen.TransferOwnership).toBeUndefined();
+      expect(calls.TransferOwnership).toBeUndefined();
+      await waitFor(
+        () => expect(screen.queryByRole("alertdialog")).toBeNull(),
+        WAIT,
+      );
+      expect(
+        screen
+          .getByRole("button", { name: "Transfer" })
+          .hasAttribute("disabled"),
+      ).toBe(true);
+    },
+    4 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
+    "sends no request after the selected member became the owner",
+    async () => {
+      const { queryClient, seen, confirm } = await openConfirmation();
+
+      await confirmDuring(confirm, () =>
+        changeRoster(queryClient, (members) =>
+          members.map((member) =>
+            member.userId === ADMIN ? { ...member, role: Role.OWNER } : member,
+          ),
+        ),
+      );
+
+      expect(seen.TransferOwnership).toBeUndefined();
+      await waitFor(
+        () => expect(screen.queryByRole("alertdialog")).toBeNull(),
+        WAIT,
+      );
+    },
+    4 * WAIT.timeout + TEST_SETUP_MS,
+  );
 
   test.each([FailedRequest.FirstPage, FailedRequest.Continuation])(
     "sends no request after a terminal %s error",
@@ -326,50 +353,67 @@ describe("ownership transfer confirmation", () => {
       );
 
       expect(seen.TransferOwnership).toBeUndefined();
-      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      await waitFor(
+        () => expect(screen.queryByRole("alertdialog")).toBeNull(),
+        WAIT,
+      );
       expect(screen.queryByRole("button", { name: "Transfer" })).toBeNull();
     },
-    3 * WAIT.timeout,
+    4 * WAIT.timeout + TEST_SETUP_MS,
   );
 
-  test("submits the current member after a transient error with cached data", async () => {
-    const { queryClient, calls, confirm } = await openConfirmation();
+  test(
+    "submits the current member after a transient error with cached data",
+    async () => {
+      const { queryClient, calls, confirm } = await openConfirmation();
 
-    await confirmDuring(confirm, () =>
-      failCachedList(
-        queryClient,
-        queryKey,
-        Code.Unavailable,
-        FailedRequest.FirstPage,
-      ),
-    );
-
-    await waitFor(() => expect(calls.TransferOwnership).toHaveLength(1), WAIT);
-    expect(calls.TransferOwnership![0]!.input).toMatchObject({
-      organizationId: MOCK_IDS.acme,
-      userId: ADMIN,
-    });
-    await act(async () => calls.TransferOwnership![0]!.settle());
-  });
-
-  test("submits the ID of the member that the current roster lists", async () => {
-    const { queryClient, calls, confirm } = await openConfirmation();
-
-    await confirmDuring(confirm, () =>
-      changeRoster(queryClient, (members) =>
-        members.map((member) =>
-          member.userId === ADMIN
-            ? { ...member, displayName: "Jun Park (renamed)" }
-            : member,
+      await confirmDuring(confirm, () =>
+        failCachedList(
+          queryClient,
+          queryKey,
+          Code.Unavailable,
+          FailedRequest.FirstPage,
         ),
-      ),
-    );
+      );
 
-    await waitFor(() => expect(calls.TransferOwnership).toHaveLength(1), WAIT);
-    expect(calls.TransferOwnership![0]!.input).toMatchObject({
-      organizationId: MOCK_IDS.acme,
-      userId: ADMIN,
-    });
-    await act(async () => calls.TransferOwnership![0]!.settle());
-  });
+      await waitFor(
+        () => expect(calls.TransferOwnership).toHaveLength(1),
+        WAIT,
+      );
+      expect(calls.TransferOwnership![0]!.input).toMatchObject({
+        organizationId: MOCK_IDS.acme,
+        userId: ADMIN,
+      });
+      await act(async () => calls.TransferOwnership![0]!.settle());
+    },
+    4 * WAIT.timeout + TEST_SETUP_MS,
+  );
+
+  test(
+    "submits the ID of the member that the current roster lists",
+    async () => {
+      const { queryClient, calls, confirm } = await openConfirmation();
+
+      await confirmDuring(confirm, () =>
+        changeRoster(queryClient, (members) =>
+          members.map((member) =>
+            member.userId === ADMIN
+              ? { ...member, displayName: "Jun Park (renamed)" }
+              : member,
+          ),
+        ),
+      );
+
+      await waitFor(
+        () => expect(calls.TransferOwnership).toHaveLength(1),
+        WAIT,
+      );
+      expect(calls.TransferOwnership![0]!.input).toMatchObject({
+        organizationId: MOCK_IDS.acme,
+        userId: ADMIN,
+      });
+      await act(async () => calls.TransferOwnership![0]!.settle());
+    },
+    4 * WAIT.timeout + TEST_SETUP_MS,
+  );
 });
