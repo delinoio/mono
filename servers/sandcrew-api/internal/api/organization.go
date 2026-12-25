@@ -1,0 +1,252 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package api
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"time"
+
+	"connectrpc.com/connect"
+	"github.com/jackc/pgx/v5"
+	"google.golang.org/protobuf/types/known/durationpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	pb "github.com/delinoio/mono/protos/delino/sandcrew/v1"
+	sandrunv1 "github.com/delinoio/mono/protos/delino/sandrun/v1"
+	"github.com/delinoio/mono/servers/sandcrew-api/internal/membership"
+	"github.com/delinoio/mono/servers/sandcrew-api/internal/sandrun"
+	"github.com/delinoio/mono/servers/sandcrew-api/internal/sessions"
+)
+
+type organizations struct{ *Service }
+
+// ListOrganizations always reads SandRun, because it grants nothing and shows
+// a new membership at once.
+func (s organizations) ListOrganizations(ctx context.Context, r *connect.Request[pb.ListOrganizationsRequest]) (*connect.Response[pb.ListOrganizationsResponse], error) {
+	size, err := pageSize(r.Msg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	res, err := s.SandRun.ListOrganizations(ctx, from(ctx).user, &sandrunv1.ListOrganizationsRequest{PageSize: int32(size), PageToken: r.Msg.PageToken})
+	if err != nil {
+		if sandrun.Code(err) == connect.CodeInvalidArgument {
+			return nil, invalidf("invalid page_token")
+		}
+		return nil, sessions.Upstream(err)
+	}
+	out := &pb.ListOrganizationsResponse{NextPageToken: res.NextPageToken}
+	// The enum numbers of both schemas are equal copies.
+	for _, o := range res.Organizations {
+		out.Organizations = append(out.Organizations, &pb.Organization{OrganizationId: o.OrganizationId, Name: o.Name, CallerRole: pb.Role(o.CallerRole)})
+	}
+	return connect.NewResponse(out), nil
+}
+
+type settings struct {
+	profiles  []string
+	pause     time.Duration
+	retention *int32 // days; nil is unlimited
+	updated   *time.Time
+}
+
+type querier interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}
+
+func loadSettings(ctx context.Context, q querier, org, lock string) (settings, error) {
+	days := int32(sessions.DefaultRetentionDays)
+	v := settings{pause: sessions.DefaultPauseDelay, retention: &days}
+	var seconds int64
+	err := q.QueryRow(ctx, `SELECT allowed_runner_profile_ids::text[],pause_delay_seconds,paused_session_retention_days,update_time
+ FROM organization_settings WHERE organization_id=$1`+lock, org).Scan(&v.profiles, &seconds, &v.retention, &v.updated)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return v, nil
+	}
+	v.pause = time.Duration(seconds) * time.Second
+	return v, err
+}
+func (v settings) proto(org string) *pb.OrganizationSettings {
+	p := &pb.OrganizationSettings{OrganizationId: org, AllowedRunnerProfileIds: v.profiles, PauseDelay: durationpb.New(v.pause),
+		PausedSessionRetention: &pb.PausedSessionRetention{Retention: &pb.PausedSessionRetention_Unlimited{Unlimited: true}}}
+	if v.retention != nil {
+		p.PausedSessionRetention.Retention = &pb.PausedSessionRetention_Duration{Duration: durationpb.New(time.Duration(*v.retention) * day)}
+	}
+	if v.updated != nil {
+		p.UpdateTime = timestamppb.New(*v.updated)
+	}
+	return p
+}
+
+const day = 24 * time.Hour
+
+func (s organizations) GetOrganizationSettings(ctx context.Context, r *connect.Request[pb.GetOrganizationSettingsRequest]) (*connect.Response[pb.GetOrganizationSettingsResponse], error) {
+	_, org, err := s.authorize(ctx, r.Msg.OrganizationId, membership.Member)
+	if err != nil {
+		return nil, err
+	}
+	v, err := loadSettings(ctx, s.DB.Pool, org, "")
+	if err != nil {
+		return nil, err
+	}
+	return connect.NewResponse(&pb.GetOrganizationSettingsResponse{Settings: v.proto(org)}), nil
+}
+
+// whole returns the duration when it is a multiple of unit in [low, high].
+func whole(d *durationpb.Duration, unit, low, high time.Duration) (time.Duration, bool) {
+	if !d.IsValid() {
+		return 0, false
+	}
+	v := d.AsDuration()
+	return v, v%unit == 0 && v >= low && v <= high
+}
+
+func (s organizations) UpdateOrganizationSettings(ctx context.Context, r *connect.Request[pb.UpdateOrganizationSettingsRequest]) (*connect.Response[pb.UpdateOrganizationSettingsResponse], error) {
+	user, org, err := s.authorize(ctx, r.Msg.OrganizationId, membership.Manager)
+	if err != nil {
+		return nil, err
+	}
+	in := r.Msg.Settings
+	if id := in.GetOrganizationId(); id != "" && !strings.EqualFold(id, org) {
+		return nil, invalidf("invalid settings.organization_id: must equal organization_id")
+	}
+	if len(r.Msg.UpdateMask.GetPaths()) == 0 {
+		return nil, invalidf("invalid update_mask: must name at least one path")
+	}
+	var change []func(*settings)
+	var requested []string
+	profiles := false
+	for _, path := range r.Msg.UpdateMask.GetPaths() {
+		switch path {
+		case "allowed_runner_profile_ids":
+			profiles = true
+			requested = nil
+			for _, id := range in.GetAllowedRunnerProfileIds() {
+				id, err := canonical("allowed_runner_profile_ids", id)
+				if err != nil {
+					return nil, err
+				}
+				if !slices.Contains(requested, id) {
+					requested = append(requested, id)
+				}
+			}
+			if len(requested) > 1000 {
+				return nil, invalidf("invalid allowed_runner_profile_ids: must have at most 1000 entries")
+			}
+			change = append(change, func(v *settings) { v.profiles = requested })
+		case "pause_delay":
+			delay := sessions.DefaultPauseDelay
+			if d := in.GetPauseDelay(); d != nil {
+				var ok bool
+				if delay, ok = whole(d, time.Second, time.Minute, day); !ok {
+					return nil, invalidf("invalid pause_delay: must be 1 minute to 24 hours in whole seconds")
+				}
+			}
+			change = append(change, func(v *settings) { v.pause = delay })
+		case "paused_session_retention":
+			days := int32(sessions.DefaultRetentionDays)
+			retention := &days
+			switch v := in.GetPausedSessionRetention().GetRetention().(type) {
+			case nil:
+			case *pb.PausedSessionRetention_Unlimited:
+				if !v.Unlimited {
+					return nil, invalidf("invalid paused_session_retention: unlimited must be true")
+				}
+				retention = nil
+			case *pb.PausedSessionRetention_Duration:
+				d, ok := whole(v.Duration, day, day, 365*day)
+				if !ok {
+					return nil, invalidf("invalid paused_session_retention: must be 1 to 365 days in whole days")
+				}
+				days = int32(d / day)
+			}
+			change = append(change, func(v *settings) { v.retention = retention })
+		default:
+			return nil, invalidf("invalid update_mask: must name only settings that can change")
+		}
+	}
+	var resolved []*sandrunv1.DevSessionProfile
+	if profiles {
+		if resolved, err = sandrun.Profiles(ctx, s.SandRun, user, org); err != nil {
+			return nil, sessions.Upstream(err)
+		}
+	}
+	var v settings
+	err = s.DB.InTx(ctx, func(tx pgx.Tx) error {
+		// The insert locks the row also when it exists.
+		if _, err := tx.Exec(ctx, `INSERT INTO organization_settings(organization_id,updated_by) VALUES($1,$2)
+ ON CONFLICT(organization_id) DO UPDATE SET organization_id=excluded.organization_id`, org, user); err != nil {
+			return err
+		}
+		var err error
+		if v, err = loadSettings(ctx, tx, org, " FOR UPDATE"); err != nil {
+			return err
+		}
+		if profiles {
+			if err := checkProfiles(v.profiles, requested, resolved); err != nil {
+				return err
+			}
+		}
+		for _, fn := range change {
+			fn(&v)
+		}
+		if v.profiles == nil {
+			v.profiles = []string{}
+		}
+		return tx.QueryRow(ctx, `UPDATE organization_settings SET allowed_runner_profile_ids=$2::text[]::uuid[],pause_delay_seconds=$3,paused_session_retention_days=$4,
+ updated_by=$5,update_time=clock_timestamp() WHERE organization_id=$1 RETURNING update_time`, org, v.profiles, int64(v.pause/time.Second), v.retention, user).Scan(&v.updated)
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.Log.InfoContext(ctx, "organization_settings_updated", "organization_id", org, "user_id", user, "paths", r.Msg.UpdateMask.GetPaths())
+	return connect.NewResponse(&pb.UpdateOrganizationSettingsResponse{Settings: v.proto(org)}), nil
+}
+
+// checkProfiles accepts selectable profiles and stored IDs that SandRun no
+// longer returns. An unknown new ID and a profile that is not selectable fail.
+func checkProfiles(stored, requested []string, resolved []*sandrunv1.DevSessionProfile) error {
+	for _, id := range requested {
+		i := slices.IndexFunc(resolved, func(p *sandrunv1.DevSessionProfile) bool { return strings.EqualFold(p.RunnerProfileId, id) })
+		switch {
+		case i < 0 && slices.Contains(stored, id):
+		case i < 0:
+			return invalidf("invalid allowed_runner_profile_ids: runner profile %s does not exist", id)
+		case len(sessions.Ineligibility(resolved[i])) > 0:
+			return invalidf("invalid allowed_runner_profile_ids: runner profile %s cannot be selected", id)
+		}
+	}
+	return nil
+}
+
+func (s organizations) ListRunnerProfiles(ctx context.Context, r *connect.Request[pb.ListRunnerProfilesRequest]) (*connect.Response[pb.ListRunnerProfilesResponse], error) {
+	user, org, err := s.authorize(ctx, r.Msg.OrganizationId, membership.Member)
+	if err != nil {
+		return nil, err
+	}
+	size, err := pageSize(r.Msg.PageSize)
+	if err != nil {
+		return nil, err
+	}
+	res, err := s.SandRun.ListDevSessionProfiles(ctx, user, &sandrunv1.ListDevSessionProfilesRequest{OrganizationId: org, PageSize: int32(size), PageToken: r.Msg.PageToken})
+	if err != nil {
+		if sandrun.Code(err) == connect.CodeInvalidArgument {
+			return nil, invalidf("invalid page_token")
+		}
+		return nil, sessions.Upstream(err)
+	}
+	v, err := loadSettings(ctx, s.DB.Pool, org, "")
+	if err != nil {
+		return nil, err
+	}
+	out := &pb.ListRunnerProfilesResponse{NextPageToken: res.NextPageToken}
+	for _, p := range res.Profiles {
+		reasons := sessions.Ineligibility(p)
+		out.Profiles = append(out.Profiles, &pb.RunnerProfile{RunnerProfileId: p.RunnerProfileId, Name: p.Name, GuestOs: pb.GuestOs(p.GuestOs),
+			VcpuCount: p.GetResources().GetVcpuCount(), MemoryMib: p.GetResources().GetMemoryMib(), DiskGib: p.GetResources().GetDiskGib(),
+			Allowed: slices.Contains(v.profiles, strings.ToLower(p.RunnerProfileId)), Selectable: len(reasons) == 0, Ineligibility: reasons})
+	}
+	return connect.NewResponse(out), nil
+}
