@@ -168,7 +168,7 @@ func (s *Service) settleResumeReservation(ctx context.Context, conn *hub.Conn, c
 			return err
 		}
 		if canonicalUUID(entry.GetSandboxId()) == sandboxID {
-			if applied, err = s.applySandboxEntry(ctx, tx, conn.DeviceID, entry, sandboxEntryFromCommandResult); err != nil {
+			if applied, err = s.applySandboxEntry(ctx, tx, conn.DeviceID, entry, sandboxEntryFromCommandResult, ""); err != nil {
 				return err
 			}
 			settlement.matched = settlement.matched || applied.known

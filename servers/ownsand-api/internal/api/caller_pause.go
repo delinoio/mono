@@ -170,7 +170,7 @@ func (s *Service) settleCallerPause(ctx context.Context, conn *hub.Conn, command
 			if !uuidv7.Valid(entry.GetSandboxId()) || canonicalUUID(entry.GetSandboxId()) != sandboxID {
 				return nil
 			}
-			applied, err = s.applySandboxEntry(ctx, tx, conn.DeviceID, entry, sandboxEntryFromCommandResult)
+			applied, err = s.applySandboxEntry(ctx, tx, conn.DeviceID, entry, sandboxEntryFromCommandResult, "")
 			if err != nil || !applied.known {
 				return err
 			}
