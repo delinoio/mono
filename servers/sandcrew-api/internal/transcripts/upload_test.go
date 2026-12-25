@@ -1,0 +1,245 @@
+// SPDX-License-Identifier: FSL-1.1-ALv2
+
+package transcripts
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/delinoio/mono/servers/sandcrew-api/internal/db/dbtest"
+)
+
+type memoryStore struct {
+	objects    map[string][]byte
+	duringPut  func(context.Context)
+	failDelete bool
+}
+
+func (s *memoryStore) PutObject(ctx context.Context, key string, data []byte) error {
+	if s.duringPut != nil {
+		s.duringPut(ctx)
+	}
+	s.objects[key] = bytes.Clone(data)
+	return nil
+}
+func (s *memoryStore) GetObject(_ context.Context, key string) ([]byte, error) {
+	return bytes.Clone(s.objects[key]), nil
+}
+func (s *memoryStore) DeleteObject(_ context.Context, key string) error {
+	if s.failDelete {
+		return errors.New("offline")
+	}
+	delete(s.objects, key)
+	return nil
+}
+
+func TestUploadRecovery(t *testing.T) {
+	for _, scenario := range []string{"success", "crash then retry", "crash then delete", "delete during put", "overlapping attempts"} {
+		t.Run(scenario, func(t *testing.T) {
+			d := dbtest.New(t)
+			ctx := t.Context()
+			org, id := dbtest.Session(t, d)
+			store := &memoryStore{objects: map[string][]byte{}}
+			u := ChunkUploader{DB: d, Store: store}
+			exec := func(sql string, args ...any) {
+				t.Helper()
+				if _, err := d.Pool.Exec(ctx, sql, args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			counts := func(tail, uploads, chunks, deletions int) {
+				t.Helper()
+				for name, want := range map[string]int{"transcript_tail": tail, "transcript_uploads": uploads, "transcript_chunks": chunks, "pending_object_deletions": deletions} {
+					var n int
+					if err := d.Pool.QueryRow(ctx, "select count(*) from "+name).Scan(&n); err != nil || n != want {
+						t.Fatalf("%s got %d want %d (%v)", name, n, want, err)
+					}
+				}
+			}
+			for i := 1; i <= 2; i++ {
+				line := []byte(fmt.Sprintf(`{"sequence":"%d","inputAccepted":{"inputId":"abc"}}`, i))
+				exec("insert into transcript_tail values($1,$2,$3,$4)", id, i, line, len(line))
+			}
+			flush := func() {
+				t.Helper()
+				if _, err := u.Flush(ctx, id); err != nil {
+					t.Fatal(err)
+				}
+			}
+			remove := func() { exec("delete from sessions where session_id=$1", id) }
+			sweep := func() {
+				t.Helper()
+				if err := u.Sweep(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			store.duringPut = func(ctx context.Context) {
+				if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > 30*time.Second {
+					t.Fatal("missing upload deadline")
+				}
+				counts(2, 1, 0, 0)
+				store.duringPut = nil
+				switch scenario {
+				case "delete during put":
+					remove()
+				case "overlapping attempts":
+					flush()
+				}
+			}
+			if strings.HasPrefix(scenario, "crash") {
+				attempt, cancel := context.WithCancel(ctx)
+				original := store.duringPut
+				store.duringPut = func(ctx context.Context) { original(ctx); cancel() }
+				if _, err := u.Flush(attempt, id); err == nil {
+					t.Fatal("commit after simulated exit")
+				}
+				counts(2, 1, 0, 0)
+				if ids, err := u.Interrupted(ctx); err != nil || len(ids) != 1 || ids[0] != id {
+					t.Fatal(ids, err)
+				}
+				u = ChunkUploader{DB: d, Store: store}
+				if scenario == "crash then delete" {
+					remove()
+				} else {
+					flush()
+				}
+			} else {
+				flush()
+			}
+			if strings.Contains(scenario, "delete") {
+				counts(0, 0, 0, 1)
+				flush()
+			} else {
+				queued := 1
+				if scenario == "success" {
+					queued = 0
+				}
+				counts(0, 0, 1, queued)
+				var key string
+				if err := d.Pool.QueryRow(ctx, "select object_key from transcript_chunks").Scan(&key); err != nil {
+					t.Fatal(err)
+				}
+				if !strings.HasPrefix(key, strings.TrimSuffix(ObjectKey(org, id, 1, 2, ""), ".jsonl")) {
+					t.Fatal(key)
+				}
+				data, _ := store.GetObject(ctx, key)
+				if events, err := DecodeJSONL(data); err != nil || len(events) != 2 {
+					t.Fatal(err)
+				}
+				remove()
+				counts(0, 0, 0, queued+1)
+			}
+			sweep()
+			if scenario == "success" {
+				if len(store.objects) != 0 {
+					t.Fatal("committed object retained")
+				}
+				return
+			}
+			counts(0, 0, 0, 1)
+			if len(store.objects) != 1 {
+				t.Fatal("in-flight object deleted early")
+			}
+			var delay float64
+			if err := d.Pool.QueryRow(ctx, "select extract(epoch from not_before-now()) from pending_object_deletions").Scan(&delay); err != nil || delay < 50 || delay > 60 {
+				t.Fatal(delay, err)
+			}
+			exec("update pending_object_deletions set not_before=now()")
+			store.failDelete = true
+			if err := u.Sweep(ctx); err == nil {
+				t.Fatal("lost deletion failure")
+			}
+			counts(0, 0, 0, 1)
+			store.failDelete = false
+			sweep()
+			counts(0, 0, 0, 0)
+			if len(store.objects) != 0 {
+				t.Fatal("leaked object")
+			}
+		})
+	}
+}
+
+func TestR2(t *testing.T) {
+	r := &R2Store{Bucket: "bucket", AccessKeyID: "test", SecretAccessKey: "secret"}
+	req, _ := http.NewRequest("PUT", "https://example.com/bucket/a%20b%2B", nil)
+	r.sign(req, []byte("body"), time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC))
+	if !strings.HasSuffix(req.Header.Get("Authorization"), "Signature=a30e217dd46d8ce01ce1134ab1c406dbfe0194b1a87ea2acc9a9b90944bd6e04") {
+		t.Fatal("signature mismatch")
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.RequestURI != "/bucket/a%20b%2B" || !strings.Contains(req.Header.Get("Authorization"), "/auto/s3/aws4_request") {
+			t.Error("invalid signed request")
+		}
+		switch req.Method {
+		case "PUT":
+			data, _ := io.ReadAll(req.Body)
+			if string(data) != "body" || req.Header.Get("X-Amz-Content-Sha256") != digest(data) {
+				t.Error("payload hash")
+			}
+		case "GET":
+			_, _ = io.WriteString(w, "body")
+		case "DELETE":
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+	r.Endpoint = srv.URL
+	ctx := t.Context()
+	if err := r.PutObject(ctx, "a b+", []byte("body")); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := r.GetObject(ctx, "a b+"); err != nil || string(data) != "body" {
+		t.Fatal(err)
+	}
+	if err := r.DeleteObject(ctx, "a b+"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCodec(t *testing.T) {
+	if ObjectKey("o", "s", 1, 23, "u") != "transcripts/o/s/00000000000000000001-00000000000000000023-u.jsonl" {
+		t.Fatal("wrong key")
+	}
+	data := []byte(`{"sequence":"1","userMessageChunk":{"content":{"text":"hello"}}}
+{"sequence":"2","agentMessageChunk":{"content":{"text":"reply"}}}
+{"sequence":"3","agentThoughtChunk":{"content":{"text":"private"}}}
+{"sequence":"4","toolCall":{"toolCallId":"call","title":"edit","status":1,"rawInput":"private","rawOutput":"private"}}
+{"sequence":"5","toolCallUpdate":{"toolCallId":"call","status":3,"content":{"items":[{"diff":{"path":"file","oldText":"old\n","newText":"new\n"}}]}}}
+{"sequence":"6","plan":{"entries":[{"content":"next"}]}}
+{"sequence":"7","permissionRequest":{"permissionRequestId":"id","toolCallId":"call"}}
+{"sequence":"8","permissionResponse":{"permissionRequestId":"id","autoApproved":true}}
+`)
+	events, err := DecodeJSONL(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := EncodeJSONL(events)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := DecodeJSONL(out)
+	if err != nil || len(again) != 8 {
+		t.Fatal(err)
+	}
+	md := Markdown(again)
+	if strings.Contains(md, "private") {
+		t.Fatal("private field rendered")
+	}
+	for _, part := range []string{"hello", "reply", "edit (COMPLETED)", "--- a/file\n+++ b/file\n@@ -1,1 +1,1 @@\n-old\n+new", "next", "Permission requested", "auto-approved=true"} {
+		if !strings.Contains(md, part) {
+			t.Errorf("missing %q in %s", part, md)
+		}
+	}
+	if _, err := DecodeJSONL(data[:len(data)-1]); err == nil {
+		t.Fatal("partial line accepted")
+	}
+}
