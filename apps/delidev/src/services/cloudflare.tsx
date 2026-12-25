@@ -30,7 +30,7 @@ import {
   WriteAccess,
 } from "../ui/change-button.tsx";
 import { useChoice } from "../ui/choice.ts";
-import { Empty, Loading, ServiceList } from "../ui/data.tsx";
+import { Empty, Loading, ServiceContent, ServiceList } from "../ui/data.tsx";
 import { Picker } from "../ui/picker.tsx";
 import { Facts, List, ListDetail, Row, Section, Tone } from "../ui/screen.tsx";
 import { serviceName } from "./catalog.ts";
@@ -193,14 +193,11 @@ function Deployments({
 }) {
   const { t } = useI18n();
   const accounts = useAccounts(connection);
-  const [chosen, choose] = useChoice(
-    connection.id,
-    "account",
-    accounts.data,
-    idOf,
-  );
-  const account =
-    accounts.data?.find(({ id }) => id === accountInRoute) ?? chosen;
+  const {
+    selected: account,
+    searching,
+    select,
+  } = useChoice(connection.id, "account", accounts, idOf, accountInRoute);
   return (
     <ListDetail
       detailLabel={t("cloudflare.deployments")}
@@ -220,7 +217,7 @@ function Deployments({
                 idOf={idOf}
                 nameOf={nameOf}
                 onSelect={(id) => {
-                  choose(id);
+                  select(id);
                   navigate(
                     hrefOf("c", connection.id, CloudflareView.Deployments, id),
                   );
@@ -241,6 +238,8 @@ function Deployments({
                 selected={kind === DeploymentKind.Worker ? name : undefined}
               />
             </>
+          ) : searching ? (
+            <Loading />
           ) : null}
         </>
       }
@@ -523,8 +522,11 @@ function ZoneView({
     {},
     numberedPages<Zone>(),
   );
-  const [chosen, choose] = useChoice(connection.id, "zone", zones.data, idOf);
-  const zone = zones.data?.find(({ id }) => id === zoneInRoute) ?? chosen;
+  const {
+    selected: zone,
+    searching: searchingZone,
+    select,
+  } = useChoice(connection.id, "zone", zones, idOf, zoneInRoute);
   const records = useServicePages(
     connection.id,
     "cloudflare_dns_records_list",
@@ -536,6 +538,13 @@ function ZoneView({
   const searching = usePageSearch(
     records,
     recordId !== undefined && recordId !== NEW_RECORD && !record,
+  );
+  // Another zone in its place could receive a change that the link does not
+  // name.
+  const missingZone = searchingZone ? (
+    <Loading />
+  ) : (
+    <Empty>{t("common.notFoundText")}</Empty>
   );
   const list = (
     <>
@@ -554,11 +563,13 @@ function ZoneView({
               idOf={idOf}
               nameOf={nameOf}
               onSelect={(id) => {
-                choose(id);
+                select(id);
                 navigate(hrefOf("c", connection.id, view, id));
               }}
             />
-            {zone === undefined ? null : view === CloudflareView.Cache ? (
+            {zone === undefined ? (
+              missingZone
+            ) : view === CloudflareView.Cache ? (
               <Cache key={zone.id} connection={connection} zone={zone} />
             ) : (
               <Records
@@ -580,21 +591,30 @@ function ZoneView({
       detailLabel={t("cloudflare.record")}
       list={list}
       detail={
-        zone === undefined || recordId === undefined ? null : recordId ===
-          NEW_RECORD ? (
+        recordId === undefined ? null : zone === undefined ? (
+          <ServiceContent view={zones} connection={connection} repeated>
+            {() => missingZone}
+          </ServiceContent>
+        ) : recordId === NEW_RECORD ? (
           <RecordForm key={zone.id} connection={connection} zone={zone} />
-        ) : record ? (
-          <RecordForm
-            // A record that changed at the service needs a new form.
-            key={JSON.stringify(record)}
-            connection={connection}
-            zone={zone}
-            record={record}
-          />
-        ) : searching ? (
-          <Loading />
         ) : (
-          <Empty>{t("common.notFoundText")}</Empty>
+          <ServiceContent view={records} connection={connection} repeated>
+            {() =>
+              record ? (
+                <RecordForm
+                  // A record that changed at the service needs a new form.
+                  key={JSON.stringify(record)}
+                  connection={connection}
+                  zone={zone}
+                  record={record}
+                />
+              ) : searching ? (
+                <Loading />
+              ) : (
+                <Empty>{t("common.notFoundText")}</Empty>
+              )
+            }
+          </ServiceContent>
         )
       }
     />
@@ -674,9 +694,9 @@ function Records({
 const shortName = (name: string, zone: string) =>
   name.endsWith(`.${zone}`) ? name.slice(0, -zone.length - 1) : name;
 
-/** Cloudflare needs the complete name of a record. */
+/** Cloudflare needs the complete name of a record. Names have no case. */
 export function completeName(input: string, zone: string): string {
-  const name = input.trim().replace(/\.$/, "");
+  const name = input.trim().replace(/\.$/, "").toLowerCase();
   if (name === "" || name === "@") return zone;
   return name === zone || name.endsWith(`.${zone}`) ? name : `${name}.${zone}`;
 }

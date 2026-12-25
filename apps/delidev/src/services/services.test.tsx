@@ -8,7 +8,7 @@ import {
   fresh,
   stale,
 } from "../testing/fake-backend.ts";
-import { renderApp } from "../testing/render.tsx";
+import { go, renderApp } from "../testing/render.tsx";
 import { Access, ServiceId, SignInMethod } from "../types.ts";
 import { completeName, type DnsRecord } from "./cloudflare.tsx";
 import { segmentsOf } from "../ui/chart.tsx";
@@ -148,6 +148,10 @@ describe("Cloudflare", () => {
     expect(completeName("@", "example.com")).toBe("example.com");
     expect(completeName("example.com", "example.com")).toBe("example.com");
     expect(completeName("a.example.com.", "example.com")).toBe("a.example.com");
+    expect(completeName("www.EXAMPLE.COM", "example.com")).toBe(
+      "www.example.com",
+    );
+    expect(completeName("EXAMPLE.COM.", "example.com")).toBe("example.com");
     expect(completeName("notexample.com", "example.com")).toBe(
       "notexample.com.example.com",
     );
@@ -222,6 +226,40 @@ describe("Cloudflare", () => {
         backend.argsOf("cloudflare_dns_records_list").length,
       ).toBeGreaterThan(reads),
     );
+  });
+
+  test("a link uses the zone that it names, also from a later page", async () => {
+    const { cloudflare, backend } = dns();
+    backend.on("cloudflare_zones_list", ({ page: number }) =>
+      number === 2
+        ? page({ ...zone, id: "z2", name: "late.test" })
+        : fresh({ items: [zone], nextPage: 2 }),
+    );
+    renderApp(backend, hrefOf("c", cloudflare.id, "dns", "z2", "new"));
+    expect(await screen.findByText(/Use @ for late.test/)).toBeTruthy();
+    expect(
+      backend
+        .argsOf("cloudflare_dns_records_list")
+        .every(({ zoneId }) => zoneId === "z2"),
+    ).toBe(true);
+  });
+
+  test("an unknown zone offers no change in another one", async () => {
+    const { cloudflare, backend } = dns();
+    renderApp(backend, hrefOf("c", cloudflare.id, "cache", "gone"));
+    expect(await screen.findByText(/does not exist any more/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
+  });
+
+  test("an open record says why the list failed", async () => {
+    const { cloudflare, backend } = dns();
+    backend.on("cloudflare_dns_records_list", () => stale(null, "timed-out"));
+    renderApp(backend, hrefOf("c", cloudflare.id, "dns", "z1", "r1"));
+    const detail = await screen.findByRole("region", { name: "DNS record" });
+    expect(
+      await within(detail).findByText(/did not answer in time/),
+    ).toBeTruthy();
+    expect(within(detail).queryByText(/does not exist/)).toBeNull();
   });
 
   test("read access cannot change records", async () => {
@@ -409,6 +447,29 @@ describe("PostHog", () => {
         hrefOf("c", product.id, "insights", "42"),
       ),
     );
+  });
+
+  test("a key for one project keeps the project and stays available", async () => {
+    const { product, backend } = posthog({ type: "unsupported" });
+    backend.on("posthog_organizations_list", () =>
+      stale(null, "permission-denied"),
+    );
+    window.localStorage.setItem(`delidev.choice.${product.id}.project`, "42");
+    renderApp(backend);
+    await screen.findByRole("list", { name: "Connections" });
+    await waitFor(() =>
+      expect(backend.argsOf("posthog_insights_list")).toEqual([
+        { connectionId: product.id, projectId: "42" },
+      ]),
+    );
+    expect(screen.queryByText("Not available")).toBeNull();
+
+    await go(hrefOf("c", product.id));
+    expect(await screen.findByText(/Project 42/)).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("link", { name: "Select another project" }),
+    );
+    expect(await screen.findByLabelText("Project ID")).toBeTruthy();
   });
 });
 

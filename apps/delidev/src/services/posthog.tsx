@@ -4,23 +4,19 @@ import { TextField } from "delino-ui/text-field";
 import { type FormEvent, useState } from "react";
 import { dateMs, formatAgo, formatNumber, formatPercent } from "../format.ts";
 import { useI18n } from "../i18n.ts";
-import {
-  numberedPages,
-  readService,
-  useServiceData,
-  useServicePages,
-} from "../queries.ts";
+import { call, ErrorCode } from "../ipc.ts";
+import { numberedPages, useServiceData, useServicePages } from "../queries.ts";
 import { hrefOf, Link, navigate } from "../router.tsx";
-import type { Connection, Page } from "../types.ts";
+import type { Connection, ServiceData } from "../types.ts";
 import { OpenLink, Segments } from "../ui/actions.tsx";
 import { type ChartSeries, LineChart } from "../ui/chart.tsx";
-import { useChoice } from "../ui/choice.ts";
+import { readChoice, useChoice } from "../ui/choice.ts";
 import { Empty, ServiceContent, ServiceList } from "../ui/data.tsx";
 import { Picker } from "../ui/picker.tsx";
 import { List, ListDetail, Row, Tone } from "../ui/screen.tsx";
 import { DataTable } from "../ui/table.tsx";
 import type { ServiceScreenProps } from "./screens.ts";
-import type { SummaryReader } from "./summary.ts";
+import { oldest, type SummaryReader } from "./summary.ts";
 
 export interface Named {
   id: string;
@@ -79,21 +75,28 @@ const views = [
   [PosthogView.Dashboards, "posthog.dashboards"],
 ] as const;
 
+/** The names of the remembered choices. */
+const ORGANIZATION = "organization";
+const PROJECT = "project";
+
 const idOf = ({ id }: Named) => id;
 const nameOf = ({ name }: Named) => name;
 
-/** Selects a project, also for a key that cannot list the organizations. */
-export function useProject(connection: Connection) {
+/**
+ * Selects a project. A key that cannot list the projects opens the one that the
+ * user entered last.
+ */
+export function useProject(connection: Connection, routedId?: string) {
   const organizations = useServicePages(
     connection.id,
     "posthog_organizations_list",
     {},
     numberedPages<Named>(),
   );
-  const [organization, selectOrganization] = useChoice(
+  const { selected: organization, select: selectOrganization } = useChoice(
     connection.id,
-    "organization",
-    organizations.data,
+    ORGANIZATION,
+    organizations,
     idOf,
   );
   const projects = useServicePages(
@@ -103,12 +106,18 @@ export function useProject(connection: Connection) {
     numberedPages<Named>(),
     organization !== undefined,
   );
-  const [project, selectProject] = useChoice(
-    connection.id,
-    "project",
-    projects.data,
-    idOf,
-  );
+  const {
+    selected: project,
+    searching,
+    storedId,
+    select: selectProject,
+  } = useChoice(connection.id, PROJECT, projects, idOf, routedId);
+  const cannotList =
+    organizations.failure !== null && organizations.data === undefined;
+  const projectId =
+    routedId ??
+    project?.id ??
+    (cannotList ? (storedId ?? undefined) : undefined);
   return {
     organizations,
     organization,
@@ -116,6 +125,15 @@ export function useProject(connection: Connection) {
     projects,
     project,
     selectProject,
+    /** A key that is limited to one project cannot list the organizations. */
+    cannotList,
+    projectId,
+    /** The project is in no list, because the user entered its ID. */
+    entered:
+      projectId !== undefined &&
+      project === undefined &&
+      !organizations.loading &&
+      !searching,
   };
 }
 
@@ -187,8 +205,8 @@ export function PosthogScreen({ connection, route }: ServiceScreenProps) {
     route[0] === PosthogView.Dashboards
       ? PosthogView.Dashboards
       : PosthogView.Insights;
-  const state = useProject(connection);
-  const projectId = route[1] ?? state.project?.id;
+  const state = useProject(connection, route[1]);
+  const { projectId } = state;
   const itemId = route[2];
   const content = (
     <>
@@ -223,9 +241,6 @@ export function PosthogScreen({ connection, route }: ServiceScreenProps) {
       )}
     </>
   );
-  const listed =
-    state.projects.data?.some(({ id }) => id === projectId) ?? false;
-  const entered = route[1] !== undefined && !listed;
   return (
     <ListDetail
       detailLabel={
@@ -234,11 +249,15 @@ export function PosthogScreen({ connection, route }: ServiceScreenProps) {
           : t("posthog.dashboard")
       }
       list={
-        entered ? (
+        state.entered ? (
           <>
             <p className="muted">
               {t("posthog.enteredProject", { id: projectId ?? "" })}{" "}
-              <Link className="text-link" to={hrefOf("c", connection.id, view)}>
+              <Link
+                className="text-link"
+                to={hrefOf("c", connection.id, view)}
+                onClick={() => state.selectProject(null)}
+              >
                 {t("posthog.otherProject")}
               </Link>
             </p>
@@ -255,9 +274,12 @@ export function PosthogScreen({ connection, route }: ServiceScreenProps) {
             >
               {content}
             </ProjectPicker>
-            {cannotList(state) ? (
+            {state.cannotList ? (
               <ProjectForm
-                onOpen={(id) => navigate(hrefOf("c", connection.id, view, id))}
+                onOpen={(id) => {
+                  state.selectProject(id);
+                  navigate(hrefOf("c", connection.id, view, id));
+                }}
               />
             ) : null}
           </>
@@ -281,13 +303,6 @@ export function PosthogScreen({ connection, route }: ServiceScreenProps) {
       }
     />
   );
-}
-
-/** A key that is limited to one project cannot list the organizations. */
-export function cannotList({
-  organizations,
-}: ReturnType<typeof useProject>): boolean {
-  return organizations.failure !== null && organizations.data === undefined;
 }
 
 export function ProjectForm({ onOpen }: { onOpen: (id: string) => void }) {
@@ -596,19 +611,32 @@ function DashboardDetail({
   );
 }
 
-/** PostHog reports no problems, so the summary only checks the access. */
+/**
+ * PostHog reports no problems, so the summary only checks the access. A key for
+ * one project has no access to the organizations, but to its project.
+ */
 export const readPosthogSummary: SummaryReader = async ({
   id: connectionId,
 }) => {
-  const { failure, fetchedAtMs } = await readService<Page<Named>>(
-    "posthog_organizations_list",
-    { connectionId },
-  );
+  let result = await call<ServiceData<unknown>>("posthog_organizations_list", {
+    connectionId,
+  });
+  if (result.failure?.code === ErrorCode.PermissionDenied) {
+    const projectId = readChoice(connectionId, PROJECT);
+    // PostHog rejects an invalid key in another way. Without a project, the
+    // screen asks for one.
+    result =
+      projectId === null
+        ? { data: null, fetchedAtMs: null, failure: null }
+        : await call<ServiceData<unknown>>("posthog_insights_list", {
+            connectionId,
+            projectId,
+          });
+  }
   return {
     status: null,
     tone: Tone.Neutral,
     attention: [],
-    failure,
-    fetchedAtMs,
+    ...oldest([result]),
   };
 };
