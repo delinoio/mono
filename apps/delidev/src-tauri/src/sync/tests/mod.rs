@@ -476,6 +476,53 @@ fn a_deleted_connection_disappears_on_the_other_device() {
 }
 
 #[test]
+fn a_merge_never_uses_a_credential_for_another_server() {
+    let drive = DriveFixture::new();
+    let (first, second) = pair(&drive);
+    let form = |host: &str, token: &str| {
+        json!({
+            "server": { "type": "url", "url": format!("https://{host}.test") },
+            "credential": { "type": "token", "token": token },
+        })
+    };
+    let mut new = form("old", "old-1");
+    new["serviceId"] = json!("grafana");
+    new["displayName"] = json!("Metrics");
+    let connections = |device: &Device| device.device.test.core.connections().clone();
+    let created = connections(&first)
+        .create(serde_json::from_value(new).unwrap())
+        .unwrap();
+    first.sync().unwrap();
+    second.sync().unwrap();
+    let update = |device: &Device, changes: Value| {
+        thread::sleep(Duration::from_millis(5));
+        connections(device)
+            .update(created.id, serde_json::from_value(changes).unwrap())
+            .unwrap();
+    };
+
+    // Both devices are offline. The later change is a new token for the old
+    // server.
+    update(&first, form("new", "new-1"));
+    update(&second, form("old", "old-2"));
+    first.sync().unwrap();
+    second.sync().unwrap();
+    first.sync().unwrap();
+
+    for device in [&first, &second] {
+        let contents = device.contents();
+        let (_, connection) = contents.connection(created.id).unwrap();
+        let server = serde_json::to_string(&connection.server).unwrap();
+        assert!(server.contains("new.test"), "{server}");
+        assert_eq!(contents.credential(created.id), None);
+    }
+    update(&first, form("new", "new-2"));
+    first.sync().unwrap();
+    second.sync().unwrap();
+    assert!(second.contents().credential(created.id).is_some());
+}
+
+#[test]
 fn two_devices_that_set_up_at_the_same_time_use_one_copy() {
     let drive = DriveFixture::new();
     let device = Device::new(&drive);

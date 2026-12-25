@@ -115,6 +115,11 @@ pub struct ConnectionBody {
 #[serde(rename_all = "camelCase")]
 pub struct CredentialBody {
     pub connection_id: Uuid,
+    /// The server that the user entered the credential for. The records merge
+    /// one at a time, so the connection can get another server than the one
+    /// that this credential belongs to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<Server>,
     pub credential: Credential,
 }
 
@@ -363,6 +368,11 @@ impl Contents {
         self.records.keys().filter_map(|id| self.connection(*id))
     }
 
+    fn server_of(&self, connection_id: Uuid) -> Option<&Server> {
+        self.connection(connection_id)
+            .and_then(|(_, body)| body.server.as_ref())
+    }
+
     fn credentials_of(
         &self,
         connection_id: Uuid,
@@ -395,8 +405,12 @@ impl Contents {
             })
     }
 
+    /// Skips a credential for another server than the current one, because a
+    /// request would send it to the wrong server.
     fn credential_record(&self, connection_id: Uuid) -> Option<(&Record, &CredentialBody)> {
+        let server = self.server_of(connection_id);
         self.credentials_of(connection_id)
+            .filter(|(_, body)| body.server.as_ref() == server)
             .max_by_key(|(record, _)| {
                 (
                     record.scope == RecordScope::Device,
@@ -433,6 +447,7 @@ impl Contents {
 
         let body = KnownBody::Credential(CredentialBody {
             connection_id,
+            server: self.server_of(connection_id).cloned(),
             credential,
         });
         self.put(reused.unwrap_or_else(Uuid::now_v7), scope, body, now_ms);
