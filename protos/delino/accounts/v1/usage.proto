@@ -282,6 +282,9 @@ message LinkedOrganization {
 message UsageSummaryRow {
   ServiceId service = 1;
   string organization_id = 2;
+  // Meter of the row. METER_UNSPECIFIED when the stored meter identifier of an
+  // older usage report is not a known meter; such a row still carries the
+  // summed quantity and amount of that stored identifier.
   Meter meter = 3;
   // Sum of the quantities, in the unit of the meter. A sum above
   // 9223372036854775807 is returned as 9223372036854775807.
