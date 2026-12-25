@@ -72,8 +72,8 @@ func TestMembershipEndWithSessionsAndKeys(t *testing.T) {
 		}
 		return false
 	})
-	eventually(t, "runner deleted", func() bool {
-		return w.runner(t, running.GetRunnerId()).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
+	w.eventuallyRunner(t, "runner deleted", running.GetRunnerId(), func(r *sandrunv1.Runner) bool {
+		return r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
 	})
 	_, err := member.DevSession.ListDevSessions(ctx, connect.NewRequest(&sandrunv1.ListDevSessionsRequest{OrganizationId: w.org.ID}))
 	wantCode(t, "revoked key", err, connect.CodeUnauthenticated)
@@ -565,8 +565,8 @@ func TestWarmReservationDuringProfileDeletion(t *testing.T) {
 			t.Fatalf("late reservation after profile deletion: %v", r)
 		}
 		w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.CreateResponseError = nil })
-		eventually(t, "late runner and its sandbox are deleted", func() bool {
-			return w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED && w.fake.Active(w.osOrg) == 0
+		w.eventuallyRunner(t, "late runner and its sandbox are deleted", runnerID, func(r *sandrunv1.Runner) bool {
+			return r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED && w.fake.Active(w.osOrg) == 0
 		})
 		if n := len(w.fake.Sandboxes(w.osOrg)); n != 1 {
 			t.Fatalf("got %d sandboxes, want one by idempotency key", n)
@@ -824,8 +824,8 @@ func TestColdCreateRejectionPersistsStartAttempt(t *testing.T) {
 			}
 			resumeCreate()
 			w.waitState(t, id, wantState)
-			eventually(t, "failed runner", func() bool {
-				return w.runner(t, runnerID).GetState() == failed
+			w.eventuallyRunner(t, "failed runner", runnerID, func(r *sandrunv1.Runner) bool {
+				return r.GetState() == failed
 			})
 			assertStored(wantState, wantReason, wantAttempts, failed)
 			if w.fake.Calls("CreateSandbox") != wantCalls || len(w.fake.Sandboxes(w.osOrg)) != 0 ||
@@ -1626,8 +1626,8 @@ func TestDeleteRunnerUsesLockedState(t *testing.T) {
 	}
 
 	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.DeleteError = nil })
-	eventually(t, "runner deleted", func() bool {
-		return w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
+	w.eventuallyRunner(t, "runner deleted", runnerID, func(r *sandrunv1.Runner) bool {
+		return r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
 	})
 	retry, err = admin.Work.DeleteRunner(ctx, connect.NewRequest(deleteRequest))
 	if err != nil || retry.Msg.GetRunner().GetState() != sandrunv1.RunnerState_RUNNER_STATE_DELETED ||
@@ -1997,9 +1997,11 @@ func TestDeleteAfterLostCreateResponse(t *testing.T) {
 	if _, err := w.env.User(w.org.Member).DevSession.DeleteDevSession(ctx, connect.NewRequest(&sandrunv1.DeleteDevSessionRequest{OrganizationId: w.org.ID, DevSessionId: s.GetDevSessionId()})); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "runner deleting", func() bool { return w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETING })
-	stays(t, "runner deleting while the creation is uncertain", func() bool {
-		return w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETING
+	w.eventuallyRunner(t, "runner deleting", runnerID, func(r *sandrunv1.Runner) bool {
+		return r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETING
+	})
+	w.staysRunner(t, "runner deleting while the creation is uncertain", runnerID, func(r *sandrunv1.Runner) bool {
+		return r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETING
 	})
 	blocked := connect.NewWireError(connect.CodeResourceExhausted, errors.New("billing blocked"))
 	detail, err := connect.NewErrorDetail(&ownsandv1.ErrorDetail{
@@ -2010,7 +2012,9 @@ func TestDeleteAfterLostCreateResponse(t *testing.T) {
 	}
 	blocked.AddDetail(detail)
 	w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.CreateAdmissionError = blocked })
-	eventually(t, "runner deleted", func() bool { return w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED })
+	w.eventuallyRunner(t, "runner deleted", runnerID, func(r *sandrunv1.Runner) bool {
+		return r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
+	})
 	sandboxes := w.fake.Sandboxes(w.osOrg)
 	if len(sandboxes) != 1 || sandboxes[0].GetSandboxId() != original.GetSandboxId() || sandboxes[0].GetState() != ownsandv1.SandboxState_SANDBOX_STATE_DELETED || w.runner(t, runnerID).GetOwnsandSandboxId() != sandboxes[0].GetSandboxId() {
 		t.Fatalf("sandboxes %v", sandboxes)
@@ -2099,8 +2103,8 @@ func TestDeleteAfterExpiredCreateKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Stop waiting at the first extra create so that the failure names it.
-	eventually(t, "runner deleted or an extra create", func() bool {
-		return createsAfterCutoff.Load() != 0 || w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
+	w.eventuallyRunner(t, "runner deleted or an extra create", runnerID, func(r *sandrunv1.Runner) bool {
+		return createsAfterCutoff.Load() != 0 || r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
 	})
 	if n := createsAfterCutoff.Load(); n != 0 {
 		t.Fatalf("recovery sent %d CreateSandbox RPCs after the replay cutoff, want 0", n)
@@ -2218,8 +2222,8 @@ func TestDeleteSandboxKeepsCleanupAfterIntermediaryUnauthenticated(t *testing.T)
 				t.Fatal(err)
 			}
 			if !tc.wantPending {
-				eventually(t, "the runner ends after the wire rejection", func() bool {
-					return w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
+				w.eventuallyRunner(t, "the runner ends after the wire rejection", runnerID, func(r *sandrunv1.Runner) bool {
+					return r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
 				})
 				if got := w.fake.Active(w.osOrg); got != tc.wantActive {
 					t.Fatalf("active sandboxes = %d, want %d", got, tc.wantActive)
@@ -2232,13 +2236,13 @@ func TestDeleteSandboxKeepsCleanupAfterIntermediaryUnauthenticated(t *testing.T)
 
 			// The driver keeps retrying while the intermediary answers 401.
 			eventually(t, "repeated DeleteSandbox attempts", func() bool { return w.fake.Calls("DeleteSandbox") >= 3 })
-			stays(t, "the runner stays DELETING with its sandbox and key", func() bool {
-				return w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETING &&
+			w.staysRunner(t, "the runner stays DELETING with its sandbox and key", runnerID, func(r *sandrunv1.Runner) bool {
+				return r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETING &&
 					w.fake.Active(w.osOrg) == 1 && linkState() == tc.wantLinkInfo
 			})
 			w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.DeleteError = nil })
-			eventually(t, "the retry deletes the sandbox", func() bool {
-				return w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
+			w.eventuallyRunner(t, "the retry deletes the sandbox", runnerID, func(r *sandrunv1.Runner) bool {
+				return r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
 			})
 			if got := w.fake.Active(w.osOrg); got != 0 {
 				t.Fatalf("active sandboxes after the retry = %d, want 0", got)
@@ -2338,8 +2342,8 @@ func TestDeleteSandboxAttemptTimeout(t *testing.T) {
 	assertRunner(w.runner(t, runnerID), sandrunv1.RunnerState_RUNNER_STATE_DELETING)
 
 	w.fake.SetDeleteHook(nil)
-	eventually(t, "the reconciler deletes the original sandbox", func() bool {
-		return w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED &&
+	w.eventuallyRunner(t, "the reconciler deletes the original sandbox", runnerID, func(r *sandrunv1.Runner) bool {
+		return r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED &&
 			w.fake.Active(w.osOrg) == 0
 	})
 	assertRunner(w.runner(t, runnerID), sandrunv1.RunnerState_RUNNER_STATE_DELETED)
@@ -2675,8 +2679,8 @@ func TestDeleteSandboxRetry(t *testing.T) {
 			}
 			w.fake.Update(w.osOrg, func(o *ownsandfake.Org) { o.DeleteError = nil })
 
-			eventually(t, "runner deleted by the reconciler", func() bool {
-				return w.runner(t, session.GetRunnerId()).GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
+			w.eventuallyRunner(t, "runner deleted by the reconciler", session.GetRunnerId(), func(r *sandrunv1.Runner) bool {
+				return r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_DELETED
 			})
 			after := w.runner(t, session.GetRunnerId())
 			if after.GetEndReason() != before.GetEndReason() || w.fake.Active(w.osOrg) != tc.activeAfter {
@@ -2732,8 +2736,8 @@ func TestStartFailureAfterSandboxStatusDeadline(t *testing.T) {
 		}
 		w.env.Clock.Advance(timing.StartTimeout)
 
-		eventually(t, "runner start failure at the status deadline", func() bool {
-			return w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_FAILED
+		w.eventuallyRunner(t, "runner start failure at the status deadline", runnerID, func(r *sandrunv1.Runner) bool {
+			return r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_FAILED
 		})
 		if reason := w.runner(t, runnerID).GetEndReason(); reason != sandrunv1.RunnerEndReason_RUNNER_END_REASON_START_FAILED {
 			t.Fatalf("runner end reason = %s", reason)
@@ -2798,8 +2802,8 @@ func TestStartFailureSandboxStatusBeforeDeadline(t *testing.T) {
 				o.CreateError = unavailable
 				o.GetError = connect.NewWireError(connect.CodeNotFound, errors.New("sandbox not found"))
 			})
-			eventually(t, "runner start failure without advancing the clock", func() bool {
-				return w.runner(t, runnerID).GetState() == sandrunv1.RunnerState_RUNNER_STATE_FAILED
+			w.eventuallyRunner(t, "runner start failure without advancing the clock", runnerID, func(r *sandrunv1.Runner) bool {
+				return r.GetState() == sandrunv1.RunnerState_RUNNER_STATE_FAILED
 			})
 			if reason := w.runner(t, runnerID).GetEndReason(); reason != sandrunv1.RunnerEndReason_RUNNER_END_REASON_START_FAILED {
 				t.Fatalf("runner end reason = %s", reason)
