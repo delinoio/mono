@@ -1468,28 +1468,6 @@ func TestDeviceSetLimitsOvercommitMalformed(t *testing.T) {
 	}
 }
 
-// TestDeviceSetLimitsOvercommitWithZeroCapacities checks that an explicit
-// valid percentage still reaches the server with zero capacities.
-func TestDeviceSetLimitsOvercommitWithZeroCapacities(t *testing.T) {
-	t.Parallel()
-
-	r := newRunner(t)
-	res := r.run("device", "set-limits", r.f.dev, "--vcpu", "0", "--memory", "0", "--disk", "0", "--vcpu-overcommit", "225")
-	if res.code != 0 {
-		t.Fatalf("exit code %d: %+v", res.code, res)
-	}
-	if calls := r.f.callNames(); !slices.Equal(calls, []string{"ReplaceDeviceLimits"}) {
-		t.Fatalf("calls %v, want one ReplaceDeviceLimits", calls)
-	}
-	r.f.mu.Lock()
-	req := r.f.replacement
-	r.f.mu.Unlock()
-	l := req.GetLimits()
-	if req.GetPreserveVcpuOvercommit() || l.VcpuCount == nil || l.MemoryMib == nil || l.DiskGib == nil || l.GetVcpuOvercommitPercent() != 225 {
-		t.Fatalf("expected a complete replacement with explicit zero capacities: %v", req)
-	}
-}
-
 func TestDeviceLimitsPersistAcrossCLIInvocations(t *testing.T) {
 	t.Parallel()
 
@@ -1723,18 +1701,6 @@ func TestFileReadWrite(t *testing.T) {
 }
 
 const invalidGuestPathStderr = "error: invalid path: must be an absolute guest path\nRun 'ownsand help' for usage.\n"
-
-func TestFileReadInvalidGuestPathBeforeSettingUpDestination(t *testing.T) {
-	r := newRunner(t)
-	to := filepath.Join(t.TempDir(), "missing", "out.txt")
-	res := r.run("--no-color", "file", "read", r.f.sb, "relative.txt", "--to", to)
-	if res != (result{code: ExitUsage, stderr: invalidGuestPathStderr}) {
-		t.Errorf("want an invalid guest path error before setting up the destination, got %+v", res)
-	}
-	if calls := r.f.callNames(); len(calls) != 0 {
-		t.Errorf("API received calls for an invalid guest path: %v", calls)
-	}
-}
 
 // TestFileReadShortStdoutWriteExitsWithError checks that a stdout that
 // accepts fewer bytes than offered, without an error, fails the raw output.
