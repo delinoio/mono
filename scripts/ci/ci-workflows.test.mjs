@@ -411,7 +411,7 @@ const expectedJobOutputs = {
     "rust-test": "rust",
     "rust-platforms": "rustPlatforms",
   },
-  e2e: { e2e: "e2e" },
+  e2e: { e2e: "e2e", "e2e-api": "e2eApi" },
   workspace: {
     "workspace-packages": "workspace",
     "workspace-servers": "workspace",

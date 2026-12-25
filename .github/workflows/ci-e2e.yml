@@ -8,17 +8,26 @@ on:
       head:
         required: true
         type: string
+      e2e:
+        required: true
+        type: boolean
+      e2eApi:
+        required: true
+        type: boolean
     secrets:
       AI_GATEWAY_API_KEY:
         required: false
     outputs:
       e2e:
         value: ${{ jobs.e2e.outputs.result || 'skipped' }}
+      e2e-api:
+        value: ${{ jobs.e2e-api.outputs.result || 'skipped' }}
 permissions:
   contents: read
 jobs:
   e2e:
     name: Browser tests (${{ matrix.suite }})
+    if: inputs.e2e
     strategy:
       fail-fast: false
       matrix:
@@ -147,4 +156,106 @@ jobs:
             echo "Turbo remote cache: ${REMOTE_CACHE}"
             echo "Result: $RESULT"
             echo 'Scope: development servers in headless Chromium. Production build, Cloudflare Pages, account and release acceptance: not performed.'
+          } >> "$GITHUB_STEP_SUMMARY"
+  e2e-api:
+    name: Browser tests with the real API (ownsand)
+    if: inputs.e2eApi
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      result: ${{ job.status }}
+    # The suite creates a uniquely named database. The credentials exist only
+    # inside this job.
+    services:
+      postgres:
+        image: postgres:17.11-alpine@sha256:e5d2edd28b1f8d40a0a6c0c9cdc545b19b56a0d5d88f94bc11a97d970d4700d0
+        env:
+          POSTGRES_PASSWORD: ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          # The go-test job owns the Go cache under the `go.sum` key. setup-go
+          # cannot restore without saving, so its cache would save an entry
+          # from every pull request under a key of its own.
+          cache: false
+      - name: Resolve Go cache paths and key
+        id: go-cache-key
+        shell: bash
+        env:
+          CACHE_INPUTS_HASH: ${{ hashFiles('go.sum') }}
+        run: |
+          set -euo pipefail
+          # The go-test job's key: this job only restores that cache.
+          prefix="go-test-$RUNNER_OS-$RUNNER_ARCH-${ImageOS:-unknown}-$(go env GOVERSION)-"
+          {
+            echo "prefix=$prefix"
+            echo "key=$prefix$CACHE_INPUTS_HASH"
+            echo 'paths<<EOF'
+            go env GOCACHE GOMODCACHE
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+      - name: Restore the go-test module and build caches
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go-cache-key.outputs.paths }}
+          key: ${{ steps.go-cache-key.outputs.key }}
+          restore-keys: ${{ steps.go-cache-key.outputs.prefix }}
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+          # Caches the pnpm store, keyed by the `pnpm-lock.yaml` hash.
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - name: Install Chromium
+        run: pnpm --filter @apps/ownsand exec e2e-web install chromium --with-deps
+      - name: Build the packages of the console
+        run: pnpm exec turbo run build --filter='@apps/ownsand^...'
+      - name: Run the console against the real control plane
+        env:
+          E2E_TELEMETRY_DISABLED: "1"
+          OWNSAND_CONSOLE_E2E: "1"
+          OWNSAND_E2E: "1"
+          OWNSAND_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres?sslmode=disable
+        # The timeout leaves room for the binary build before the browser
+        # suite, which has its own deadline of eight minutes.
+        run: go test -count=1 -timeout=15m -v -run '^TestConsole$' ./servers/ownsand-api/e2e
+      - name: Upload e2e results
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-results-ownsand-api
+          # The runner writes its output under the hidden `.e2e/` directory, and
+          # upload-artifact skips hidden paths unless this input is true.
+          include-hidden-files: true
+          path: |
+            apps/ownsand/.e2e/api/report.json
+            apps/ownsand/.e2e/api/junit.xml
+            apps/ownsand/.e2e/api/results
+            apps/ownsand/.e2e/api/logs
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Record validation result
+        if: always()
+        env:
+          RESULT: ${{ job.status }}
+          COMPARISON_BASE: ${{ inputs.base }}
+          COMPARISON_HEAD: ${{ inputs.head }}
+        run: |
+          {
+            echo "Comparison: $COMPARISON_BASE..$COMPARISON_HEAD"
+            echo "Command: OWNSAND_CONSOLE_E2E=1 OWNSAND_E2E=1 go test -run '^TestConsole$' ./servers/ownsand-api/e2e"
+            echo "Result: $RESULT"
+            echo 'Scope: the console development server in headless Chromium, the real control plane with Postgres and a device agent with the process test runtime. Logto and delino-accounts are fakes. Production build, sign-in redirect and release acceptance: not performed.'
           } >> "$GITHUB_STEP_SUMMARY"
