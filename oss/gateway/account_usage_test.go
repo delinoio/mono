@@ -112,6 +112,12 @@ func TestPlanSettings(t *testing.T) {
 	if p.s.space(p.ws).Credentials["go"].Plan.FeeUSD != "40" {
 		t.Fatal("a new key removed the plan")
 	}
+	// The preset of the plan can describe a further provider of the account.
+	p.must(p.alice, "provider.set", provider{Name: "vendor", BaseURL: "https://opencode.ai/other", RequiresKey: true})
+	p.must(p.alice, "credential.set", map[string]any{"Name": "wide", "Provider": "vendor", "Endpoints": []string{"opencode-go"}, "Secret": "s", "OwnAccount": true, "Plan": plans.Plan{Name: "Go"}})
+	if wide := p.s.space(p.ws).Credentials["wide"].Plan; wide.FeeUSD != "10" || len(wide.Windows) != 3 {
+		t.Fatalf("%+v", wide)
+	}
 	revision, epoch := p.s.space(p.ws).Credentials["go"].Revision, p.s.space(p.ws).Epoch
 	set := func(actor string, extra map[string]any) error {
 		in := map[string]any{"Name": "go", "Provider": "opencode-go"}

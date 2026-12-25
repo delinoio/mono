@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"maps"
 	"math"
+	"reflect"
 	"slices"
 	"time"
 
@@ -385,6 +386,17 @@ func blockedUntil(readings []plans.Reading, now time.Time) time.Time {
 	return until
 }
 
+// completePlan adds the documented facts of the vendor. The first provider can
+// have another base URL than the preset that describes the plan.
+func (c credential) completePlan(cfg settings, p plans.Plan) plans.Plan {
+	for _, name := range c.providers() {
+		if complete := catalog.CompletePlan(cfg.Providers[name].BaseURL, p); !reflect.DeepEqual(complete, p) {
+			return complete
+		}
+	}
+	return p
+}
+
 // setPlan applies the plan part of an input. An empty plan removes it.
 func (c *credential) setPlan(cfg settings, p *plans.Plan, expires *time.Time, now time.Time) error {
 	if (p != nil || expires != nil) && c.Owner == "" {
@@ -403,7 +415,7 @@ func (c *credential) setPlan(cfg settings, p *plans.Plan, expires *time.Time, no
 	if err := p.Validate(); err != nil {
 		return schema.At(errInvalid, "/Plan", err)
 	}
-	complete := catalog.CompletePlan(cfg.Providers[c.Provider].BaseURL, *p)
+	complete := c.completePlan(cfg, *p)
 	c.Plan = &complete
 	// Keep the start of each window that the previous plan also had. The account
 	// can already be in use, and its last use is the best known start of a new
