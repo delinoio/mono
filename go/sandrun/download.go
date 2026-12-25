@@ -593,8 +593,13 @@ func newDownloadPublication(local string) (*downloadPublication, error) {
 }
 
 // resolveExistingPrefix resolves symbolic links in the deepest existing
-// ancestor of path and appends the remaining components.
+// ancestor of path and appends the remaining components once each.
 func resolveExistingPrefix(path string) (string, error) {
+	if runtime.GOOS != "windows" {
+		return resolveExistingPrefixPOSIX(path)
+	}
+	// Windows resolves ".." lexically, and its parent has no trailing
+	// separator, so cleaning the path with filepath.Dir loses nothing.
 	var missing []string
 	for {
 		resolved, err := filepath.EvalSymlinks(path)
@@ -608,6 +613,54 @@ func resolveExistingPrefix(path string) (string, error) {
 		missing = append([]string{filepath.Base(path)}, missing...)
 		path = next
 	}
+}
+
+// resolveExistingPrefixPOSIX resolves the absolute path path in filesystem
+// order, as os.MkdirAll followed by filepath.EvalSymlinks does in
+// prepareDownloadDestination, but without creating anything. It walks the
+// components as written, so a ".." after a symbolic link reaches the parent
+// of the link target, and a trailing separator adds no component. Once a
+// component does not exist, it appends the remaining components once each;
+// a ".." then removes the last of them, because the download creates that
+// directory and leaves it again. It returns an error when an existing
+// component cannot be examined, such as a regular file used as a directory.
+func resolveExistingPrefixPOSIX(path string) (string, error) {
+	resolved := "/"
+	var missing []string
+	for _, component := range strings.Split(path, "/") {
+		switch {
+		case component == "" || component == ".":
+		case component == "..":
+			if len(missing) > 0 {
+				missing = missing[:len(missing)-1]
+			} else {
+				resolved = filepath.Dir(resolved)
+			}
+		case len(missing) > 0:
+			missing = append(missing, component)
+		default:
+			candidate := filepath.Join(resolved, component)
+			if _, err := os.Lstat(candidate); err != nil {
+				if !errors.Is(err, os.ErrNotExist) {
+					return "", err
+				}
+				missing = append(missing, component)
+				continue
+			}
+			target, err := filepath.EvalSymlinks(candidate)
+			switch {
+			case err == nil:
+				resolved = target
+			case errors.Is(err, os.ErrNotExist):
+				// A dangling symbolic link: creating the parents fails
+				// later, so any reservation is enough. Keep its name.
+				missing = append(missing, component)
+			default:
+				return "", err
+			}
+		}
+	}
+	return filepath.Join(append([]string{resolved}, missing...)...), nil
 }
 
 // downloadDestinationsConflict reports whether two reservations cannot be
