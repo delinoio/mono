@@ -156,7 +156,7 @@ func TestPlanSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	began := p.now
-	p.edit("go", func(c *credential) { *c = c.use(began).use(began.Add(2 * time.Hour)) })
+	p.edit("go", func(c *credential) { *c = c.use(began, began).use(began.Add(2*time.Hour), began.Add(2*time.Hour)) })
 	p.now = p.now.Add(3 * time.Hour)
 	if err := set(p.alice, map[string]any{"Plan": plans.Plan{Name: "own", FeeUSD: "9", Windows: []plans.Window{window(plans.FiveHour, "2"), window(plans.Weekly, "9")}}}); err != nil {
 		t.Fatal(err)
@@ -187,7 +187,7 @@ func TestAccountUsage(t *testing.T) {
 		t.Fatalf("%+v", rows)
 	}
 	p.now = p.now.Add(10 * time.Hour)
-	p.edit("a", func(c *credential) { *c = c.use(p.now) })
+	p.edit("a", func(c *credential) { *c = c.use(p.now, p.now) })
 	p.spend("a", p.alice, "2", registered.Add(time.Hour))
 	p.spend("a", p.alice, "3", p.now)
 	p.spend("a", p.alice, "0", p.now)
@@ -405,6 +405,38 @@ func TestPoolReset(t *testing.T) {
 	if u := p.overview(p.alice).Pools[0]; u.Available != 1 || u.NextReset == nil || !u.NextReset.Equal(want) {
 		t.Fatalf("the reset of a blocked account's short window counts: %+v", u)
 	}
+}
+
+// The usage record has the arrival of a request. A queue delays its admission.
+func TestOpeningRequestCounts(t *testing.T) {
+	p := newPeople(t)
+	p.account(p.alice, "a")
+	p.must(p.alice, "credential.set", map[string]any{"Name": "a", "Provider": "plan", "Plan": plans.Plan{Name: "Pro", Windows: []plans.Window{{Kind: plans.FiveHour, Anchor: plans.FirstUse, LimitUSD: "4"}}}})
+	check := func(percent float64, start time.Time) {
+		t.Helper()
+		p.s.refreshEstimates(p.ws, p.s.space(p.ws), p.now)
+		w := p.overview(p.alice).Accounts[0].Details.Windows
+		if len(w) != 1 || *w[0].PercentUsed != percent || !w[0].ResetsAt.Equal(start.Add(5*time.Hour)) {
+			t.Fatalf("%+v", w)
+		}
+	}
+	request := func(arrived, admitted time.Time) {
+		p.now = admitted
+		p.edit("a", func(c *credential) { *c = c.use(arrived, admitted) })
+		p.spend("a", p.alice, "1", arrived)
+	}
+	first := p.now.Add(time.Hour)
+	request(first, first.Add(time.Minute))
+	check(25, first)
+	// An earlier request can leave the queue later.
+	request(first.Add(-time.Second), first.Add(2*time.Minute))
+	check(50, first.Add(-time.Second))
+	request(first.Add(time.Hour), first.Add(time.Hour))
+	check(75, first.Add(-time.Second))
+	// The next window opens while the request waits.
+	next := first.Add(5*time.Hour - 10*time.Second)
+	request(next, next.Add(time.Minute))
+	check(25, next)
 }
 
 func TestDepletionWithBlockedAccounts(t *testing.T) {

@@ -69,11 +69,18 @@ func (u usagePoll) next(used, blocked time.Time) time.Time {
 	return u.LastAttempt.Add(idleUsageInterval)
 }
 
-// use records that a request selected the credential.
-func (c credential) use(now time.Time) credential {
+// use records that a request selected the credential. The usage record has the
+// time when the request arrived, before any queue or fallback, so the window
+// that the request belongs to begins there at the latest.
+func (c credential) use(arrived, now time.Time) credential {
 	c.LastUsed = now
 	if c.Plan != nil {
 		c.Starts = c.Plan.Use(c.Starts, now)
+		for kind, at := range c.Starts {
+			if arrived.Before(at) {
+				c.Starts[kind] = arrived
+			}
+		}
 	}
 	return c
 }
