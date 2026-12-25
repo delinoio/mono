@@ -22,6 +22,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/delinoio/mono/oss/gateway/internal/connect"
 	"github.com/delinoio/mono/oss/gateway/internal/login"
 )
 
@@ -748,11 +749,17 @@ func issueSetupKey(ctx context.Context, client setupClient, connection login.Con
 		name += " on " + host
 	}
 	var issued struct{ KeyID, Token string }
-	if err := call("key.issue", map[string]string{"Name": name}, &issued); err != nil {
-		return "", "", err
+	err := call("key.issue", map[string]string{"Name": name}, &issued)
+	var failed *rpcFailure
+	if errors.As(err, &failed) && (&connect.Problem{Code: failed.code}).Refused() {
+		return "", "", err // The gateway issued nothing.
 	}
-	if issued.Token == "" || issued.KeyID == "" {
-		return "", "", errors.New("the gateway returned an unexpected result for key.issue. Check key.list before you retry")
+	if err == nil && (issued.Token == "" || issued.KeyID == "") {
+		err = errors.New("the gateway returned an unexpected result for key.issue")
+	}
+	if err != nil {
+		// The name is not unique, so only the person can select the key.
+		return "", "", fmt.Errorf("%w. The gateway can have issued a virtual key with the name %q and without an expiry, which nothing uses. Before you run the command again, look for a new key with this name in the result of rpc key.list, and revoke it with rpc key.revoke", err, name)
 	}
 	return issued.Token, issued.KeyID, nil
 }
