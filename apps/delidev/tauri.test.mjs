@@ -1681,6 +1681,18 @@ function isAliveProcfs(pid) {
   }
 }
 
+// Report whether procfs still lists a process as an unreaped zombie. Only
+// Linux has procfs, so only Linux-only tests call this.
+function isUnreapedZombieProcfs(pid) {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    return stat[stat.lastIndexOf(")") + 2] === "Z";
+  } catch (error) {
+    if (error.code === "ENOENT" || error.code === "ESRCH") return false;
+    throw error;
+  }
+}
+
 // `ps -o stat= -p <pid>` prints the state and exits 0 for a listed process.
 // It prints nothing and exits 1 for an absent one.
 // spawnSync also blocks the test timeout, so the probe needs its own.
@@ -1968,7 +1980,16 @@ test(
       await waitUntilDead(pid);
       assert.equal(isAlive(pid), false);
     }
-    assert.deepEqual(readdirSync(fx.staging), []);
+    // The fixture CLI exits on SIGTERM, so the killed hooks are orphaned. Where
+    // PID 1 does not reap orphans (some containers), they stay zombies and the
+    // presence probe kill(-group, 0) keeps reporting the group. The hidden
+    // procfs gives the wrapper no way to tell them from live processes, so it
+    // correctly retains the staging directory after the verification deadline.
+    // The test's own procfs view is not hidden, so it can tell the cases apart.
+    const unreaped = ready.children.filter(isUnreapedZombieProcfs);
+    const staging = readdirSync(fx.staging);
+    if (unreaped.length === 0) assert.deepEqual(staging, []);
+    else assert.equal(staging.length, 1);
     fx.complete();
   },
 );
