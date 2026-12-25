@@ -86,6 +86,46 @@ pub struct Baseline {
     pub projects: BTreeMap<String, ProjectStatus>,
 }
 
+/// The part of a baseline that a problem replaced.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Previous {
+    SitemapErrors {
+        site: String,
+        url: String,
+        count: u64,
+    },
+    SitemapWarnings {
+        site: String,
+        url: String,
+        count: u64,
+    },
+    Project {
+        id: String,
+        status: ProjectStatus,
+    },
+}
+
+impl Baseline {
+    /// Makes the next check find a problem again.
+    pub fn restore(&mut self, previous: Previous) {
+        match previous {
+            Previous::SitemapErrors { site, url, count } => {
+                self.sitemap(site, url).errors = count;
+            }
+            Previous::SitemapWarnings { site, url, count } => {
+                self.sitemap(site, url).warnings = count;
+            }
+            Previous::Project { id, status } => {
+                self.projects.insert(id, status);
+            }
+        }
+    }
+
+    fn sitemap(&mut self, site: String, url: String) -> &mut SitemapCounts {
+        self.sites.entry(site).or_default().entry(url).or_default()
+    }
+}
+
 pub struct StateStore {
     directory: PathBuf,
     /// Serializes the changes of the handled events.

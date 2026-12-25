@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 use super::{
     message::clean,
-    state::{Baseline, NotificationTexts, SitemapCounts},
+    state::{Baseline, NotificationTexts, Previous, SitemapCounts},
 };
 use crate::{
     core::{Core, ServiceData, Target},
@@ -27,6 +27,8 @@ pub struct Problem {
     pub kind: ProblemKind,
     /// The URL of the sitemap or the name of the project.
     pub resource: String,
+    /// What the new baseline replaced.
+    pub previous: Previous,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,15 +161,33 @@ async fn check_sitemaps(
                     for sitemap in &sitemaps {
                         let before = old.get(&sitemap.url).copied().unwrap_or_default();
                         let now = counts(sitemap);
-                        let kinds = [
-                            (now.errors > before.errors, ProblemKind::SitemapErrors),
-                            (now.warnings > before.warnings, ProblemKind::SitemapWarnings),
-                        ];
-                        for (_, kind) in kinds.into_iter().filter(|(is_new, _)| *is_new) {
+                        let mut report = |kind, previous| {
                             checked.problems.push(Problem {
                                 kind,
                                 resource: clean(&sitemap.url),
+                                previous,
                             });
+                        };
+                        let (site, url) = (&site.id, &sitemap.url);
+                        if now.errors > before.errors {
+                            report(
+                                ProblemKind::SitemapErrors,
+                                Previous::SitemapErrors {
+                                    site: site.clone(),
+                                    url: url.clone(),
+                                    count: before.errors,
+                                },
+                            );
+                        }
+                        if now.warnings > before.warnings {
+                            report(
+                                ProblemKind::SitemapWarnings,
+                                Previous::SitemapWarnings {
+                                    site: site.clone(),
+                                    url: url.clone(),
+                                    count: before.warnings,
+                                },
+                            );
                         }
                     }
                 }
@@ -217,6 +237,10 @@ async fn check_projects(
             checked.problems.push(Problem {
                 kind,
                 resource: clean(&name),
+                previous: Previous::Project {
+                    id: id.clone(),
+                    status: old,
+                },
             });
         }
         if let Some(settled) = kind.map(|_| status).or(old) {

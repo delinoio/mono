@@ -1168,20 +1168,29 @@ impl Relay {
     ) -> Result<(), CommandError> {
         let last = self.0.state.baseline(connection_id);
         let checked = check::check(&self.0.core, connection_id, service_id, last).await?;
-        // The app shows the problems also when it cannot store the result. They
-        // then appear again after the next check.
-        let stored = self.0.state.set_baseline(connection_id, &checked.baseline);
         let texts = self.0.state.texts();
         let hidden = checked.problems.len().saturating_sub(MAX_PROBLEMS);
         if hidden > 0 {
             tracing::warn!(hidden, "a check found too many problems");
         }
+        let mut baseline = checked.baseline;
+        let mut failure = None;
         for problem in checked.problems.into_iter().take(MAX_PROBLEMS) {
-            let body = texts
-                .as_ref()
-                .map_or_else(|| name.clone(), |texts| problem.kind.text(texts).to_owned());
-            self.show(problem.resource, body).await?;
+            if failure.is_none() {
+                let body = texts
+                    .as_ref()
+                    .map_or_else(|| name.clone(), |texts| problem.kind.text(texts).to_owned());
+                failure = self.show(problem.resource, body).await.err();
+            }
+            // The next check then finds the problem again.
+            if failure.is_some() {
+                baseline.restore(problem.previous);
+            }
         }
+        // When the app cannot store the result, the problems appear again after
+        // the next check.
+        let stored = self.0.state.set_baseline(connection_id, &baseline);
+        failure.map_or(Ok(()), Err)?;
         stored.map_err(|_| ErrorCode::StorageFailed)?;
         checked.failure.map_or(Ok(()), Err)
     }

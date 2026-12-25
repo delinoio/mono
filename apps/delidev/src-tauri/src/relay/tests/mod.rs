@@ -548,6 +548,27 @@ fn a_check_shows_only_new_sitemap_problems() {
 }
 
 #[test]
+fn a_rejected_notification_appears_after_the_next_check() {
+    let relay = RelayFixture::new();
+    let broken = || [sites(&["a"]), sitemaps(&[("a/1", 3, 1), ("a/2", 1, 0)])];
+    let mut responses = vec![sites(&["a"]), sitemaps(&[("a/1", 2, 0)])];
+    for _ in 0..3 {
+        responses.extend(broken());
+    }
+    let service = Fixture::new(responses);
+    let device = checked(ServiceId::SearchConsole, &relay, &service);
+
+    *device.notifier.fails.lock().unwrap() = true;
+    device.check();
+    assert!(device.notifier.take().is_empty());
+    *device.notifier.fails.lock().unwrap() = false;
+    device.check();
+    assert_eq!(device.notifier.take().len(), 3);
+    device.check();
+    assert!(device.notifier.take().is_empty());
+}
+
+#[test]
 fn a_check_shows_a_changed_project_status() {
     let relay = RelayFixture::new();
     let projects = |items: &[(&str, &str)]| {
