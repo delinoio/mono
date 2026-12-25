@@ -21,7 +21,7 @@ In public text, use the name "BYOA by Delino". Another open source project also 
 A `planned` path changes to an actual path in the change that creates it.
 
 - `protos/delino/byoa/`: the protocol schemas in `v1/`, the committed Go bindings and the npm package `@delino/byoa-protocol`.
-- `oss/byoa/`: the Go command, the public Go packages, the Rust crate `tauri-plugin-byoa` and the npm packages `@delino/byoa-tauri` and `@delino/byoa-react`. The distribution tools are `planned` here.
+- `oss/byoa/`: the Go command, the public Go packages, the Rust crate `tauri-plugin-byoa` and the npm packages `@delino/byoa-tauri` and `@delino/byoa-react`.
 
 | Component ID    | Artifact                | Kind        | Responsibility                                                                         | Status |
 | --------------- | ----------------------- | ----------- | -------------------------------------------------------------------------------------- | ------ |
@@ -51,13 +51,14 @@ All components use Apache-2.0.
 - `@delino/byoa-tauri` and `@delino/byoa-react` never import each other. The application creates a `Transport` and gives it to the React provider.
 - `@delino/byoa-protocol` depends only on `@bufbuild/protobuf`.
 - `@delino/byoa-react` has React as a peer dependency. It does not depend on `delino-ui`, `@ui-sdk/core`, `@ui-sdk/react` or Tauri.
-- The three npm packages have the same version and are released together. The `byoa` command has its own version. The [protocol version](protos-byoa-contract.md#versions) decides whether they work together.
+- The three npm packages have the same version and are released together. The [deployment workflow](repository-workflow-contract.md#npm-packages) publishes them to npm. The `byoa` command has its own version. The [protocol version](protos-byoa-contract.md#versions) decides whether they work together.
 - The Go code that runs an agent is a public Go package, so that the [SandCrew bridge](cmds-sandcrew-bridge-foundation.md) can use it later. It must not import code from `servers/` or `cmds/`.
 
 ### Installation
 
 - The application developer, who uses BYOA as a library, installs `byoa` and the agents. The developer selects the method, for example a `byoa` executable in the application bundle and an installation of the agent from the application. The user of the application does not have to install them or know about `byoa`.
 - The application gives the installed executables to the plugin with [`command_path` and `agent_path`](crates-tauri-plugin-byoa-foundation.md#rust).
+- GitHub Releases is the distribution channel of the `byoa` command. See [Release](cmds-byoa-foundation.md#release).
 - The BYOA packages contain no installer. When a program is missing, `@delino/byoa-react` shows its installation command, a copy control and a control to check again.
 - A desktop application on macOS does not get the `PATH` of the user's shell. The plugin searches in this order: the path that the application sets, `PATH`, and the known installation directories. `byoa` uses the same order for the agents.
 - The UI separates these states, because each needs a different user action: `byoa` is missing, `byoa` is incompatible, the agent is missing, the agent is incompatible, the user is logged out, a login is in progress, and the agent is ready. The first two come from the plugin. The others come from the protocol.
@@ -109,8 +110,7 @@ This project does not change SandCrew. The [SandCrew contracts](project-sandcrew
 ### Open decisions
 
 - Support for Tauri 2. `tauri-plugin-byoa` supports the Tauri 3 alpha version that `delidev` uses. If another application uses Tauri 2, a shared Rust crate and one plugin for each major version are necessary.
-- The distribution channels of the `byoa` command.
-- The npm release workflow. The repository does not publish npm packages yet, so `@delino/byoa-protocol` stays private until that workflow exists.
+- The distribution of the Rust crate `tauri-plugin-byoa`.
 
 ## Change Policy
 

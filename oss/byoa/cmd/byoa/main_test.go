@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/delinoio/mono/oss/byoa/agent"
+	"github.com/delinoio/mono/oss/byoa/cmd/byoa/internal/version"
 	"github.com/delinoio/mono/oss/byoa/internal/fakeagent"
 	byoav1 "github.com/delinoio/mono/protos/delino/byoa/v1"
 )
@@ -87,6 +88,15 @@ func TestUsageErrors(t *testing.T) {
 	for _, arguments := range [][]string{{"--help"}, {"version"}, {"run", "--help"}} {
 		if code, _, _ := runApp(t, "", arguments...); code != exitOK {
 			t.Errorf("%q: code %d", arguments, code)
+		}
+	}
+}
+
+// The release build rejects an executable that prints anything else.
+func TestVersionPrintsOnlyTheVersion(t *testing.T) {
+	for _, argument := range []string{"version", "--version"} {
+		if code, stdout, stderr := runApp(t, "", argument); code != exitOK || stdout != version.Version+"\n" || stderr != "" {
+			t.Errorf("%s: code %d, stdout %q, stderr %q", argument, code, stdout, stderr)
 		}
 	}
 }

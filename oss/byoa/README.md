@@ -37,7 +37,7 @@ As the application developer, you install `byoa` and the agents for your applica
 - [`@delino/byoa-react`](../../docs/packages-byoa-react-foundation.md) has the list of agents with their setup and login, and the view of a run with its permission requests.
 - The Go packages `agent`, `codex`, `claude` and `acp` run the agents in a Go program.
 
-Build the command from a checkout of the repository:
+Download `byoa` for Linux, macOS or Windows from the [GitHub Releases](https://github.com/delinoio/mono/releases) named `byoa@<version>`, and check the file with `SHA256SUMS`. You can also build the command from a checkout of the repository:
 
 ```sh
 go build -o byoa ./oss/byoa/cmd/byoa

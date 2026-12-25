@@ -24,6 +24,7 @@ export const workspaceRoots = ["apps", "packages", "protos/delino", "servers"];
 // plan.test.mjs checks that they declare no scripts.
 export const releaseOnlyPackageDirs = [
   "oss/gateway/cmd/delino-gateway",
+  "oss/byoa/cmd/byoa",
   "cmds/ownsand",
   "cmds/ownsand-agent",
   "cmds/sandrun",

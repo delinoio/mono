@@ -7,7 +7,7 @@ This contract owns the protocol of [`byoa`](project-byoa.md) in the protobuf pac
 - `protos/delino/byoa/v1/`: `agent.proto` (installation, account and login), `run.proto` (runs and their events) and `wire.proto` (the message envelopes, errors and versions), with the committed Go bindings (Go package `byoav1`) and TypeScript bindings.
 - `protos/delino/byoa/`: the npm package `@delino/byoa-protocol`, with the generated messages and the `Transport` interface in `transport.ts`.
 
-The protocol is a draft. `byoa serve --stdio` implements it. It can change without compatibility until the first release of the `byoa` command or of `@delino/byoa-protocol`.
+The protocol is a draft. `byoa serve --stdio` implements it. It can change without compatibility until the first release of the `byoa` command or of `@delino/byoa-protocol`. Version `0.0.0` on npm only prepares the package for trusted publishing and does not end the draft.
 
 ## Runtime and Language
 

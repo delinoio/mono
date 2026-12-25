@@ -31,7 +31,7 @@ Go. The command runs on Linux, macOS and Windows. It has no configuration file a
 | `byoa logout <agent>`                | Logs the agent out for all programs.                                                                                                   |
 | `byoa run [flags] <prompt>`          | Runs one turn. The answer goes to stdout, and everything else goes to stderr. The prompt `-` reads stdin.                              |
 | `byoa serve --stdio [flags]`         | Serves the protocol. `--stdio` is required, so that another transport can be added.                                                    |
-| `byoa version`                       | Prints the version.                                                                                                                    |
+| `byoa version`                       | Prints only the version.                                                                                                               |
 
 - Agent names: `codex`, `claude-code`, `grok`, `antigravity` and `opencode`.
 - Flags of every command: `--agent-path <agent>=<path>` selects an executable, and `--log-level` sets the log level. The default is `info` for `serve` and `warn` for the other commands.
@@ -108,6 +108,15 @@ A run with `PERMISSION_MODE_AUTO_APPROVE` works in one of two ways. Codex gets i
 
 - `go test -race ./oss/byoa/...` runs all tests. The test binaries act as fake agents, so the tests need no installed agent, login or network.
 - Before a change of a driver or of a minimum version, check the real agent through `byoa serve --stdio`: a rejected, a permitted and an automatic action, a cancellation, a continued session, an unknown session and an unknown model. Record the agent versions in the pull request. CI does not do this check, because it needs the login of a user.
+
+## Release
+
+- `oss/byoa/cmd/byoa/package.json` is the release-only workspace package `byoa`. A changeset that names `byoa` selects the command for the [deployment workflow](repository-workflow-contract.md#binary-releases), which publishes the GitHub Release `byoa@<version>`.
+- The release has the bare executables `byoa-<GOOS>-<GOARCH>` (`.exe` for Windows) for Linux, macOS and Windows on `amd64` and `arm64`, `LICENSE`, `NOTICE`, `GO-LICENSE`, `THIRD-PARTY-LICENSES.txt` and `SHA256SUMS`. The workflow signs and notarizes the macOS executables. The Windows executables have no signature.
+- The release uses the credentials of the `releases` environment and needs no other secret.
+- The build sets the version in `oss/byoa/cmd/byoa/internal/version`. It fails when `byoa version` prints anything else.
+- An application that contains `byoa` must also ship these license files.
+- The first release ends the draft state of the [protocol](protos-byoa-contract.md#scope).
 
 ## Dependencies and Integrations
 

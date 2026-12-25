@@ -4,7 +4,9 @@
   "changelog": "@changesets/cli/changelog",
   "commit": false,
   "format": false,
-  "fixed": [],
+  "fixed": [
+    ["@delino/byoa-protocol", "@delino/byoa-react", "@delino/byoa-tauri"]
+  ],
   "linked": [],
   "ignore": ["@apps/delidev"],
   "updateInternalDependencies": "patch",
