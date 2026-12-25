@@ -47,6 +47,9 @@ type notice struct {
 	ID      string     `json:"id,omitempty"`
 	// Body is a WatchEventsResponse in the binary Protobuf format.
 	Body []byte `json:"body,omitempty"`
+	// Expires is when a message is too old, so that a late notice does not give it
+	// more time.
+	Expires time.Time `json:"expires,omitzero"`
 }
 
 // bus connects the hubs of all relay processes that share a database. The hub of
@@ -82,16 +85,16 @@ func (b *bus) send(devices []string, id string, body *delidevv1.WatchEventsRespo
 	if len(devices) == 0 {
 		return
 	}
+	m := message{id: id, body: body, expires: b.relay.now().Add(holdTime)}
 	// The other processes must learn of the message before a stream of this one
 	// can report its delivery, so enqueue it first.
 	if encoded, err := proto.Marshal(body); err != nil {
 		b.relay.log.LogAttrs(context.Background(), slog.LevelError, "relay_notice_failed", errorAttr(err))
 	} else {
 		for start := 0; start < len(devices); start += maxNoticeDevices {
-			b.enqueue(notice{Kind: noticeMessage, Devices: devices[start:min(start+maxNoticeDevices, len(devices))], ID: id, Body: encoded})
+			b.enqueue(notice{Kind: noticeMessage, Devices: devices[start:min(start+maxNoticeDevices, len(devices))], ID: id, Body: encoded, Expires: m.expires})
 		}
 	}
-	m := message{id: id, body: body, expires: b.relay.now().Add(holdTime)}
 	for _, device := range devices {
 		b.relay.hub.publish(device, m)
 	}
@@ -170,7 +173,7 @@ func (b *bus) receive(payload string) {
 			b.relay.log.Warn("relay_notice_invalid")
 			return
 		}
-		m := message{id: n.ID, body: body, expires: b.relay.now().Add(holdTime)}
+		m := message{id: n.ID, body: body, expires: n.Expires}
 		for _, device := range n.Devices {
 			b.relay.hub.publish(device, m)
 		}

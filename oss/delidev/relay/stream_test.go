@@ -4,12 +4,14 @@ package relay
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	"connectrpc.com/connect"
+	"google.golang.org/protobuf/proto"
 
 	delidevv1 "github.com/delinoio/mono/oss/delidev/proto/v1"
 	"github.com/delinoio/mono/oss/delidev/proto/v1/delidevv1connect"
@@ -154,6 +156,27 @@ func TestIdleStreamOutlivesTheWriteTimeout(t *testing.T) {
 	time.Sleep(400 * time.Millisecond)
 	h.wantStatus(e.GetEndpointSecret(), supabaseEvent("1"), http.StatusOK)
 	w.event()
+}
+
+func TestLateNoticeKeepsTheExpiry(t *testing.T) {
+	t.Parallel()
+	h := start(t, nil)
+	body, err := proto.Marshal(&delidevv1.WatchEventsResponse{Message: &delidevv1.WatchEventsResponse_Event{Event: &delidevv1.Event{Title: "old"}}})
+	must(t, err)
+	send := func(device string, expires time.Time) {
+		t.Helper()
+		payload, err := json.Marshal(notice{Origin: "other", Kind: noticeMessage, Devices: []string{device}, ID: "id", Body: body, Expires: expires})
+		must(t, err)
+		h.relay.bus.receive(string(payload))
+	}
+	send("late", h.clock.Now())
+	send("in time", h.clock.Now().Add(time.Second))
+	h.relay.hub.mu.Lock()
+	defer h.relay.hub.mu.Unlock()
+	held := h.relay.hub.held["in time"]
+	if len(h.relay.hub.held) != 1 || len(held) != 1 || !held[0].expires.Equal(h.clock.Now().Add(time.Second)) {
+		t.Errorf("got %+v", h.relay.hub.held)
+	}
 }
 
 func TestStreamTimesMatchTheContract(t *testing.T) {
