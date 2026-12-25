@@ -24,7 +24,11 @@
 // See docs/cmds-ownsand-agent-foundation.md.
 package hcsrt
 
-import "log/slog"
+import (
+	"log/slog"
+
+	"github.com/delinoio/mono/cmds/ownsand-agent/internal/vmruntime"
+)
 
 // Vsock ports of the guest. A Linux guest sees Hyper-V sockets as AF_VSOCK;
 // port N is the Hyper-V socket service ID {N:08x}-facb-11e6-bd58-64006a7986d3.
@@ -62,7 +66,7 @@ const (
 	checkNetwork      = "outbound-network"
 	// checkMemoryStatePause is present only when the runtime offers the
 	// memory-state pause (Options.MemoryStatePause).
-	checkMemoryStatePause = "memory-state-pause"
+	checkMemoryStatePause = vmruntime.CheckMemoryStatePause
 )
 
 // Windows guest helper installation of the Windows base image. The image
