@@ -6,6 +6,7 @@
 pub mod cloudflare;
 pub mod firebase;
 pub mod grafana;
+pub mod link;
 pub mod notifications;
 pub mod posthog;
 pub mod search_console;
