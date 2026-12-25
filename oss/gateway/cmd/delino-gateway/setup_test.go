@@ -261,6 +261,37 @@ func TestSetupMergesAndRestores(t *testing.T) {
 	}
 }
 
+func TestSetupContext(t *testing.T) {
+	for _, tt := range []struct {
+		client, path, before, set string
+	}{
+		{"claude-code", ".claude/settings.json", "{\n  \"env\": {\n    \"CLAUDE_CODE_MAX_CONTEXT_TOKENS\": \"5\"\n  }\n}\n", `"CLAUDE_CODE_MAX_CONTEXT_TOKENS": "100000"`},
+		{"codex", ".codex/config.toml", "model_context_window = 272_000 # mine\n", "model_context_window = 100000 # mine\n"},
+		{"codex", ".codex/config.toml", "approval_policy = \"never\"\n", "model_context_window = 100000\n"},
+		{"opencode", ".config/opencode/opencode.jsonc", "{}\n", `"context": 100000`},
+	} {
+		t.Run(tt.client, func(t *testing.T) {
+			path := filepath.Join(setupHome(t), tt.path)
+			setupWrite(t, path, tt.before)
+			setupRun(t, setupTestKey, tt.client, "--model", "coding")
+			without := setupRead(t, path)
+			setupRun(t, "", tt.client, "--model", "coding", "--context", "100000")
+			if got := setupRead(t, path); !strings.Contains(got, tt.set) {
+				t.Errorf("context not set:\n%s", got)
+			}
+			// Without the option, the previous value is active again.
+			if result := setupRun(t, "", tt.client, "--model", "coding"); len(result.Changes) != 1 || setupRead(t, path) != without {
+				t.Errorf("unexpected changes %v:\n%s", result.Changes, setupRead(t, path))
+			}
+			setupRun(t, "", tt.client, "--model", "coding", "--context", "100000")
+			setupRun(t, "", tt.client, "--undo")
+			if got := setupRead(t, path); got != tt.before {
+				t.Errorf("undo did not restore the file:\n%s", got)
+			}
+		})
+	}
+}
+
 func TestSetupUndoKeepsLaterChanges(t *testing.T) {
 	for _, tt := range setupFixtures {
 		t.Run(string(tt.client), func(t *testing.T) {
@@ -546,7 +577,7 @@ func TestSetupRefusesUnsafeConfiguration(t *testing.T) {
 		{"repeated key", "claude-code", ".claude/settings.json", `{"env":{},"env":{}}`, "not a valid JSON object"},
 		{"wrong type", "claude-code", ".claude/settings.json", `{"env":"x"}`, "object is expected"},
 		{"invalid TOML", "codex", ".codex/config.toml", `model = `, "not valid TOML"},
-		{"wrong TOML type", "codex", ".codex/config.toml", `model = 1`, "not a string"},
+		{"wrong TOML type", "codex", ".codex/config.toml", `model = true`, "not a string"},
 		{"foreign provider table", "codex", ".codex/config.toml", "[model_providers.delino-gateway]\nname = \"mine\"\n", "already defines"},
 		{"inline provider", "codex", ".codex/config.toml", `model_providers = { delino-gateway = { name = "mine" } }`, "cannot edit"},
 		{"inline providers", "codex", ".codex/config.toml", `model_providers = { other = { name = "mine" } }`, "Nothing was written"},

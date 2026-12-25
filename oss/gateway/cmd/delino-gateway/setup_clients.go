@@ -95,6 +95,9 @@ var setupClients = map[setupClient]clientSpec{
 				{[]string{"model_provider"}, text(jsonText(setupProvider))},
 				{[]string{"model"}, text(jsonText(t.model))},
 			}
+			if t.context > 0 {
+				edits = append(edits, setupEdit{[]string{"model_context_window"}, text(jsonText(t.context))})
+			}
 			table := "[model_providers." + setupProvider + "]\n" +
 				"name = \"Delino Gateway\"\n" +
 				"base_url = " + jsonText(t.url+"/v1") + "\n" +

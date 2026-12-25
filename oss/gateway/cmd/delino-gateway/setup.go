@@ -423,8 +423,16 @@ func (o options) runSetup(ctx context.Context, in io.Reader, spec clientSpec, fi
 	if state != nil {
 		for _, record := range state.Edits {
 			if !slices.ContainsFunc(wanted, func(w setupEdit) bool { return slices.Equal(w.path, record.Path) }) {
+				change := setupChange{Setting: strings.Join(record.Path, "."), Action: setupRestore}
+				if record.Previous == nil {
+					change.Action = setupRemove
+				}
+				before := edit.data
 				if _, err := edit.revert(record); err != nil {
 					return result, err
+				}
+				if !bytes.Equal(before, edit.data) {
+					result.Changes = append(result.Changes, change)
 				}
 			}
 		}

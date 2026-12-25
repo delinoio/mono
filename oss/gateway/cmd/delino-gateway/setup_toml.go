@@ -80,8 +80,8 @@ func (c tomlConfig) spans(data []byte, path []string) ([]tomlSpan, error) {
 		case unstable.KeyValue:
 			if root && len(path) == 1 && slices.Equal(keys, path) {
 				value := node.Value()
-				if value.Kind != unstable.String {
-					return nil, errors.New("the value of " + path[0] + " is not a string")
+				if value.Kind != unstable.String && value.Kind != unstable.Integer {
+					return nil, errors.New("the value of " + path[0] + " is not a string or an integer")
 				}
 				spans = append(spans, tomlSpan{int(value.Raw.Offset), int(value.Raw.Offset + value.Raw.Length)})
 			}
