@@ -60,7 +60,7 @@ The development API and console share <https://gateway.oss.localhost> with the d
 
 ### Health endpoints
 
-Use `GET /livez` for process health and `GET /readyz` before routing traffic. Both return HTTP 204 on success. HTTP 503 on readiness indicates a database or Hybrid policy problem. Scrape `GET /metrics` privately on each replica. Counters distinguish real and Mock traffic. `GET /status` exposes only the status fields selected for publication.
+Use `GET /livez` for process health and `GET /readyz` before routing traffic. Both return HTTP 204 on success. HTTP 503 on readiness indicates a database or Hybrid policy problem. Scrape `GET /metrics` privately on each replica. Counters distinguish real and Mock traffic. `GET /status` exposes only the status fields selected for publication. `GET /llms.txt` is a fixed public text for [AI agents](#ai-agents-that-operate-the-gateway).
 
 ## CLI and management API
 
@@ -353,6 +353,23 @@ Files and video bytes stay with the provider. Keep the authorized workspace, key
 - Set `TimeoutSeconds` in the workspace configuration and on the route above the length of a long answer, for example 1800. Each of them defaults to 120 seconds, and the shorter one also ends a stream in progress.
 - `GET /v1/models` returns the list of a provider and not the aliases of the workspace. Do not enable model discovery in the client.
 - The gateway replaces the body of a provider error. A client therefore cannot repair a request that names a capability that the provider does not support. Select a model that supports the request.
+
+### AI agents that operate the gateway
+
+An AI agent can operate the gateway for you in three ways:
+
+- The [MCP server](cmd/delino-gateway/README.md#let-an-ai-agent-operate-the-gateway) `delino-gateway mcp` offers tasks, such as finding out why requests fail or connecting an account. Register it with `delino-gateway mcp install CLIENT`. `--allow read` is the default.
+- The agent skill from `delino-gateway skill install CLIENT` describes the usual procedures and what always needs you.
+- [`action.describe`](#discover-actions-and-correct-inputs) returns the schema of every management action for other programs.
+
+`GET /llms.txt` on the gateway tells an agent about these ways and links the documentation. It needs no sign-in and contains nothing about your installation.
+
+Before you give an agent access, consider these limits:
+
+- Use the lowest `--allow` level, and a service account with only the necessary permissions. The level limits only the MCP server. An agent that can run commands as your user can also use your saved login.
+- The person whose account it is must state that the account is their own. Do not let an agent do this without your instruction.
+- Without a dialog in the client, the approval depends on the agent to show you the preview. Use the permission prompts of the client for the tools that change something.
+- An owned account serves a virtual key only if its token went to the owner. A service account counts as the person who created it.
 
 ### Request metadata and retries
 

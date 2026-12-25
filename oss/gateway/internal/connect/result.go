@@ -70,6 +70,8 @@ type Step struct {
 	Code    StepCode
 	Text    string
 	Command string `json:",omitempty"`
+	// Tool names the MCP tool for the step. Only the MCP server sets it.
+	Tool string `json:",omitempty"`
 }
 
 // Result is the final status of one account. It never contains a key.
@@ -100,7 +102,7 @@ func (r Result) Failure() string {
 }
 
 func (r *Result) step(code StepCode, text, command string) {
-	r.NextSteps = append(r.NextSteps, Step{code, text, command})
+	r.NextSteps = append(r.NextSteps, Step{Code: code, Text: text, Command: command})
 }
 
 // Commands writes the commands of a next step for the selected server.

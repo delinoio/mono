@@ -144,6 +144,38 @@ Add `--no-browser` to print an address without opening it.
 - `delino-gateway account reconnect NAME` replaces the key of an account and ends its block. It accepts the same ways to supply the key, except `--batch`. Add `--own-account` if the gateway asks you to confirm the account again.
 - `delino-gateway account remove NAME` deletes the key from the gateway and the account from its pools. It asks first, or needs `--yes`. The key stays valid at the provider until you delete it there.
 
+## Let an AI agent operate the gateway
+
+`delino-gateway mcp` is an MCP server over standard input and output. It works with an installation and, with `--cloud`, with Gateway Cloud. It uses your [saved login](#sign-in). Register it in the user-level configuration of your client, and restart the client:
+
+```sh
+delino-gateway mcp install claude-code --dry-run
+delino-gateway mcp install claude-code
+delino-gateway mcp install claude-code --undo
+```
+
+`CLIENT` is `claude-code`, `codex` or `opencode` (OpenCode 2). For another client, register the command `delino-gateway` with the argument `mcp`. The command changes only its own entry and keeps a backup. The entry contains no token.
+
+| Client      | Changed file                                                            | Entry                        |
+| ----------- | ----------------------------------------------------------------------- | ---------------------------- |
+| Claude Code | `~/.claude.json`, or in `CLAUDE_CONFIG_DIR`                             | `mcpServers.delino-gateway`  |
+| Codex       | `~/.codex/config.toml`, or in `CODEX_HOME`                              | `mcp_servers.delino-gateway` |
+| OpenCode    | `opencode.jsonc` or an existing `opencode.json` in `~/.config/opencode` | `mcp.servers.delino-gateway` |
+
+| Option                            | Behavior                                                                                                                                                 |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--allow read`                    | The default. The agent sees the overview, diagnosis, accounts, pools, aliases, models, prices, usage and configuration.                                  |
+| `--allow configure`               | Adds pools, aliases, price reviews, the policy and the configuration. You can change these settings back.                                                |
+| `--allow manage`                  | Adds accounts, client keys and deletion.                                                                                                                 |
+| `--cloud`, `--url`, `--workspace` | Select the gateway and the workspace, as for other commands. `mcp install` writes these options and `--allow` to the entry. Run it again to change them. |
+| `--no-browser`                    | Return the address of a page to the agent and do not open a browser.                                                                                     |
+
+The login still limits every call. For an agent, create a [service account](../../OPERATIONS.md#people-service-accounts-and-keys) with only the permissions that it needs, and save its token.
+
+The agent never sees a provider key. `connect_account` opens the same [local page](#supply-the-key) as `account connect`, and the agent waits for the result. A removal, a new key, a policy or a complete configuration needs your approval. If the client can show a dialog, it asks you. Otherwise the agent gets a preview with a confirmation value for exactly this change, and it must show you the preview first.
+
+`delino-gateway skill` prints an agent skill with the usual procedures. `delino-gateway skill install CLIENT` installs it for one client, and `--undo` removes it. The command does not replace a different skill with the same name.
+
 ## Run a management operation
 
 Use `delino-gateway rpc ACTION` for any v1 management action available to your account. The gateway checks permissions and audits the action. Without `--input`, the CLI sends an empty object. Pass one UTF-8 JSON object using `--input FILE` or `--input -` for standard input. Pipe secret values directly from a trusted source. Do not put credentials in shell history or CI logs.
