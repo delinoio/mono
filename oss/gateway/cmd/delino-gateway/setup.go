@@ -191,6 +191,32 @@ func (f setupFiles) store(name string, data []byte) error {
 	return replaceFile(name, data, 0o600)
 }
 
+// snapshot reads the private files and returns a function that brings them back.
+func (f setupFiles) snapshot() (func() error, error) {
+	names := []string{f.key, f.state, f.backup}
+	previous := make([][]byte, len(names))
+	for i, name := range names {
+		data, err := os.ReadFile(name)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return nil, errors.New("could not read " + name)
+		}
+		previous[i] = data
+	}
+	return func() error {
+		var failed error
+		for i, name := range names {
+			var err error
+			if previous[i] != nil {
+				err = f.store(name, previous[i])
+			} else if err = os.Remove(name); errors.Is(err, fs.ErrNotExist) {
+				err = nil
+			}
+			failed = errors.Join(failed, err)
+		}
+		return failed
+	}, nil
+}
+
 // replaceFile writes a complete file or changes nothing.
 func replaceFile(path string, data []byte, mode fs.FileMode) error {
 	temp, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".*")
@@ -437,6 +463,10 @@ func (o options) runSetup(ctx context.Context, in io.Reader, spec clientSpec, fi
 
 	// Reuse a stored key only for the gateway that it belongs to.
 	stored := state != nil && state.URL == base
+	rollback, err := files.snapshot()
+	if err != nil {
+		return result, err
+	}
 	key, keyID, err := o.setupKey(ctx, in, files, args, stored, next.KeyID)
 	if err != nil {
 		return result, err
@@ -448,9 +478,14 @@ func (o options) runSetup(ctx context.Context, in io.Reader, spec clientSpec, fi
 	if key == "" {
 		result.Notes = append(result.Notes, "The stored virtual key stays in use.")
 	}
+	// The configuration did not change, so it still needs the previous key,
+	// and only the previous record can undo it.
 	fail := func(message string) error {
-		if args.issueKey {
-			message += ". The gateway already issued the key " + keyID + ". Revoke it with rpc key.revoke if you do not run setup again"
+		if rollback() != nil {
+			message += ". Could not restore the previous files in " + files.directory
+		}
+		if args.issueKey && key != "" {
+			message += ". The gateway already issued the key " + keyID + ", which is not in use. Revoke it with rpc key.revoke"
 		}
 		return errors.New(message)
 	}

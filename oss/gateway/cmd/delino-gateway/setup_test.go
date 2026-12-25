@@ -391,6 +391,76 @@ func TestSetupIssuesKey(t *testing.T) {
 	}
 }
 
+func TestSetupFailureKeepsPreviousRecord(t *testing.T) {
+	for _, tt := range setupFixtures {
+		t.Run(string(tt.client), func(t *testing.T) {
+			home := setupHome(t)
+			path := filepath.Join(home, tt.path)
+			client := string(tt.client)
+			format := setupClients[tt.client].format
+			setupWrite(t, path, tt.before)
+			private := func() map[string]string {
+				files := map[string]string{}
+				entries, err := os.ReadDir(setupPrivate(t))
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, entry := range entries {
+					files[entry.Name()] = setupRead(t, filepath.Join(setupPrivate(t), entry.Name()))
+				}
+				return files
+			}
+			// The client changes its configuration while the gateway issues
+			// the key.
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				data, err := format.set([]byte(setupRead(t, path)), []string{"added"}, `"later"`)
+				if err == nil {
+					err = os.WriteFile(path, data, 0o600)
+				}
+				if err != nil {
+					t.Error(err)
+				}
+				_ = json.NewEncoder(w).Encode(map[string]string{"resultJson": `{"KeyID":"key-1","Token":"dgv_second"}`})
+			}))
+			defer server.Close()
+			t.Setenv("DELINO_GATEWAY_TOKEN", "management")
+			reject := func(model string) {
+				t.Helper()
+				_, err := command(t, "", nil, "setup", client, "--model", model, "--issue-key", "--workspace", "ws-1", "--url", server.URL)
+				if err == nil || !strings.Contains(err.Error(), "changed during setup") || !strings.Contains(err.Error(), "key-1") {
+					t.Fatalf("error %v", err)
+				}
+			}
+
+			// A rejected first setup leaves nothing to undo.
+			reject("coding")
+			if files := private(); len(files) != 1 {
+				t.Errorf("rejected setup left %d private files", len(files))
+			}
+			setupWrite(t, path, tt.before)
+			setupRun(t, setupTestKey, client, "--model", "coding")
+			want := private()
+			reject("other")
+			if !reflect.DeepEqual(private(), want) {
+				t.Error("rejected setup changed the private files")
+			}
+			setupRun(t, "", client, "--model", "other")
+			result := setupRun(t, "", client, "--undo")
+			if slices.ContainsFunc(result.Changes, func(c setupChange) bool { return c.Action == setupKeep }) {
+				t.Errorf("undo kept settings: %v", result.Changes)
+			}
+			settings, err := format.decode([]byte(tt.before))
+			if err != nil {
+				t.Fatal(err)
+			}
+			assign(settings, []string{"added"}, "later", false)
+			if got, err := format.decode([]byte(setupRead(t, path))); err != nil || !reflect.DeepEqual(got, settings) {
+				t.Errorf("unexpected settings after undo:\n%s", setupRead(t, path))
+			}
+		})
+	}
+}
+
 func TestSetupAddressAndKeySources(t *testing.T) {
 	home := setupHome(t)
 	t.Setenv("DELINO_GATEWAY_URL", "https://gateway.example.org/base/")
