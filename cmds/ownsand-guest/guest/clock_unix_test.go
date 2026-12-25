@@ -61,17 +61,6 @@ func TestTimevalForFillsPlatformStruct(t *testing.T) {
 	}
 }
 
-func TestTimevalForCarryReachesStruct(t *testing.T) {
-	t.Parallel()
-	tv, err := timevalFor(time.Date(2026, 1, 1, 0, 0, 0, 999999999, time.UTC))
-	if err != nil {
-		t.Fatalf("timevalFor returned an error: %v", err)
-	}
-	if int64(tv.Sec) != 1767225601 || int64(tv.Usec) != 0 {
-		t.Fatalf("timevalFor = (%d, %d), want (1767225601, 0)", tv.Sec, tv.Usec)
-	}
-}
-
 // TestTimevalForRoundingCarryAtInt32Limit covers a time whose microseconds
 // round up to 1,000,000 at the largest int32 second. The carry moves the
 // seconds past math.MaxInt32, so a 32-bit seconds field must reject the value

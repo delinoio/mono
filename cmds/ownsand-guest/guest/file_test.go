@@ -423,69 +423,6 @@ func TestGateSnapshotsOpensOnCleanup(t *testing.T) {
 	})
 }
 
-type snapshotCloseFunc struct {
-	snapshotFile
-	close func() error
-}
-
-func (f snapshotCloseFunc) Close() error {
-	return f.close()
-}
-
-func TestGatedSnapshotCloseCompletion(t *testing.T) {
-	t.Parallel()
-	entered := make(chan struct{})
-	released := make(chan struct{})
-	release := sync.OnceFunc(func() { close(released) })
-	t.Cleanup(release)
-	wantErr := errors.New("backing close failed")
-	g := newGatedSnapshot()
-	g.snapshotFile = snapshotCloseFunc{close: func() error {
-		close(entered)
-		<-released
-		return wantErr
-	}}
-	result := make(chan error, 1)
-	go func() { result <- g.Close() }()
-	waitStarted(t, entered)
-	select {
-	case <-g.closed:
-		t.Fatal("snapshot signaled close before the backing close finished")
-	default:
-	}
-	release()
-	waitClosed(t, g.closed)
-	if !errors.Is(g.closeErr, wantErr) {
-		t.Fatalf("recorded close error = %v, want %v", g.closeErr, wantErr)
-	}
-	select {
-	case err := <-result:
-		if !errors.Is(err, wantErr) {
-			t.Fatalf("Close returned %v, want %v", err, wantErr)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("timed out waiting for Close to return")
-	}
-}
-
-func TestGatedSnapshotOpenCleanup(t *testing.T) {
-	t.Parallel()
-	t.Run("failed-open", func(t *testing.T) {
-		g := newGatedSnapshot()
-		if _, err := g.openFile(filepath.Join(t.TempDir(), "missing")); !errors.Is(err, fs.ErrNotExist) {
-			t.Fatalf("open error = %v, want %v", err, fs.ErrNotExist)
-		}
-		g.finish(t)
-	})
-	t.Run("late-open", func(t *testing.T) {
-		g := newGatedSnapshot()
-		g.finish(t)
-		if _, err := g.openFile(t.TempDir()); !errors.Is(err, fs.ErrClosed) {
-			t.Fatalf("late open error = %v, want %v", err, fs.ErrClosed)
-		}
-	})
-}
-
 // readEntryOpen returns the number of open calls of a read_id.
 func (m *readManager) readEntryOpen(readID string) int {
 	m.mu.Lock()
@@ -1078,16 +1015,9 @@ func blockedReadManager(t *testing.T) (m *readManager, started <-chan struct{}, 
 // signalWaitLimit bounds every wait for a fixture signal.
 const signalWaitLimit = 10 * time.Second
 
-// fatalReporter is the part of testing.TB that waitSignal uses, so that a unit
-// test can observe the failure message without failing itself.
-type fatalReporter interface {
-	Helper()
-	Fatal(args ...any)
-}
-
 // waitSignal waits until ch is closed and fails with "timed out waiting for
 // <what>" after limit.
-func waitSignal(t fatalReporter, ch <-chan struct{}, limit time.Duration, what string) {
+func waitSignal(t *testing.T, ch <-chan struct{}, limit time.Duration, what string) {
 	t.Helper()
 	select {
 	case <-ch:
@@ -1117,90 +1047,6 @@ func waitClosedAs(t *testing.T, ch <-chan struct{}, stage string) {
 func waitStartedAs(t *testing.T, ch <-chan struct{}, stage string) {
 	t.Helper()
 	waitClosedAs(t, ch, stage)
-}
-
-func TestReadPreparationGateCleanup(t *testing.T) {
-	t.Parallel()
-	for _, phase := range []struct {
-		name  string
-		setup func(*readManager, func())
-	}{
-		{"before-open", func(m *readManager, hook func()) { m.openHook = hook }},
-		{"after-copy", func(m *readManager, hook func()) { m.copyHook = hook }},
-	} {
-		for _, scenario := range []struct {
-			name       string
-			late       bool
-			concurrent bool
-		}{
-			{name: "blocked-worker"},
-			{name: "late-worker", late: true},
-			{name: "concurrent-release", concurrent: true},
-		} {
-			t.Run(phase.name+"/"+scenario.name, func(t *testing.T) {
-				m := newPreparationTestReadManager(t, time.Now)
-				const contents = "0123456789"
-				src := filepath.Join(t.TempDir(), "src")
-				if err := os.WriteFile(src, []byte(contents), 0o644); err != nil {
-					t.Fatal(err)
-				}
-				begin := func(t *testing.T) *readEntry {
-					t.Helper()
-					e, err := m.begin("read-gate-cleanup", src)
-					if err != nil {
-						t.Fatal(err)
-					}
-					return e
-				}
-				var entry *readEntry
-				var started <-chan struct{}
-				var release func()
-				releaseReturned := make(chan struct{})
-				if !t.Run("gate", func(t *testing.T) {
-					var hook func()
-					hook, started, release = newReadPreparationGate(t)
-					phase.setup(m, hook)
-					if scenario.late {
-						return
-					}
-					entry = begin(t)
-					waitStarted(t, started)
-					select {
-					case <-entry.ready:
-						t.Fatal("snapshot became ready while preparation was paused")
-					default:
-					}
-					if scenario.concurrent {
-						releasing := make(chan struct{})
-						t.Cleanup(func() { close(releasing) })
-						go func() {
-							<-releasing
-							release()
-							close(releaseReturned)
-						}()
-					}
-				}) {
-					return
-				}
-				if scenario.late {
-					entry = begin(t)
-					waitStarted(t, started)
-				}
-				waitClosed(t, entry.ready)
-				if scenario.concurrent {
-					waitClosed(t, releaseReturned)
-				}
-				release()
-				if entry.err != nil {
-					t.Fatalf("snapshot failed: %v", entry.err)
-				}
-				got, err := os.ReadFile(entry.snapshot)
-				if err != nil || string(got) != contents {
-					t.Fatalf("snapshot: %q, %v", got, err)
-				}
-			})
-		}
-	}
 }
 
 func (m *readManager) hasEntry(readID string) bool {

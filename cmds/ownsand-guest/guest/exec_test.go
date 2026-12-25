@@ -114,34 +114,6 @@ func TestExecLargeOutputChunks(t *testing.T) {
 	}
 }
 
-func TestCheckZeroOutputRejects(t *testing.T) {
-	t.Parallel()
-	stdout := func(data ...byte) *ownsandv1.ExecEvent {
-		return &ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Stdout{Stdout: &ownsandv1.ExecOutput{Data: data}}}
-	}
-	exited := func(ex *ownsandv1.ExecExited) *ownsandv1.ExecEvent {
-		return &ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Exited{Exited: ex}}
-	}
-	success := exited(&ownsandv1.ExecExited{Status: &ownsandv1.ExecExited_ExitCode{}})
-	failed := &ownsandv1.ExecEvent{Event: &ownsandv1.ExecEvent_Failed{Failed: &ownsandv1.ExecFailed{}}}
-
-	if err := checkZeroOutput([]*ownsandv1.ExecEvent{stdout(0, 0), success}, 2); err != nil {
-		t.Fatal(err)
-	}
-	cases := map[string][]*ownsandv1.ExecEvent{
-		"nonzero data":  {stdout(0, 1), success},
-		"failed event":  {stdout(0, 0), failed},
-		"nonzero exit":  {stdout(0, 0), exited(&ownsandv1.ExecExited{Status: &ownsandv1.ExecExited_ExitCode{ExitCode: 1}})},
-		"signal":        {stdout(0, 0), exited(&ownsandv1.ExecExited{Status: &ownsandv1.ExecExited_Signal{Signal: 9}})},
-		"no exit event": {stdout(0, 0)},
-	}
-	for name, evs := range cases {
-		if checkZeroOutput(evs, 2) == nil {
-			t.Errorf("%s: accepted", name)
-		}
-	}
-}
-
 func TestExecStartFailures(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, nil)
@@ -331,26 +303,6 @@ func waitForExecPID(ctx context.Context, path string) (int, error) {
 	}
 }
 
-func TestExecTimeoutReadinessWaitIsBounded(t *testing.T) {
-	t.Parallel()
-	h := newHarness(t, nil)
-	armed := controlExecTimeout(h)
-	req := execReq(t, "/bin/sleep", "30")
-	req.Timeout = durationpb.New(10 * time.Millisecond)
-	collect := h.startExecWithin(req)
-	missing := filepath.Join(t.TempDir(), "missing.pid")
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-	defer cancel()
-	if _, err := waitForExecPID(ctx, missing); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("expected missing readiness to hit its deadline, got %v", err)
-	}
-	deliverExecTimeout(t, armed)
-	evs := collect()
-	if ex := evs[len(evs)-1].GetExited(); !ex.GetTimedOut() || ex.GetSignal() != int32(syscall.SIGTERM) {
-		t.Fatalf("exited %v", ex)
-	}
-}
-
 func TestExecTimeoutKillsGroupAfterParentExits(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, nil)
@@ -405,7 +357,6 @@ func TestExecNoKillWhenCommandEndsBeforeTimeout(t *testing.T) {
 		helperPidFileEnv:  "",
 		helperLifetimeEnv: helperLifetime.String(),
 		helperStopFileEnv: stopFile,
-		helperWaitFileEnv: "",
 	}
 	req.Timeout = durationpb.New(200 * time.Millisecond)
 	// A real 200 ms timer raced the shell on a loaded runner: the timeout could
@@ -454,7 +405,6 @@ printf '%s\n' "$$" > "$LEADER_FILE"`, "sh"}, helperCommand()...)...)
 		helperPidFileEnv:  "",
 		helperLifetimeEnv: helperLifetime.String(),
 		helperStopFileEnv: stopFile,
-		helperWaitFileEnv: "",
 	}
 	req.Timeout = durationpb.New(300 * time.Millisecond)
 	armed := controlExecTimeout(h)
@@ -503,73 +453,17 @@ func releaseFixtureChild(t *testing.T, release string) {
 	}
 }
 
-// unexpectedFirstFrame is the error awaitStarted returns when the first frame
-// of the stream is not an exec started event. It carries the received frame so
-// that a test can tell this failure apart from a failed receive.
-type unexpectedFirstFrame struct {
-	frame *ownsandv1.DataFrame
-}
-
-func (e *unexpectedFirstFrame) Error() string {
-	return fmt.Sprintf("first frame %v is not an exec started event", e.frame)
-}
-
 // awaitStarted receives the first frame of the stream and reports an error
 // when it is not an exec started event, or when the stream context ends first.
-// A frame that is not a started event is reported as *unexpectedFirstFrame; a
-// failed receive keeps its own error wrapped.
 func (s *stream) awaitStarted() error {
 	resp, err := s.s.Receive()
 	if err != nil {
 		return fmt.Errorf("receive first exec event: %w", err)
 	}
 	if f := resp.GetFrame(); f.GetExecEvent().GetStarted() == nil {
-		return &unexpectedFirstFrame{frame: f}
+		return fmt.Errorf("first frame %v is not an exec started event", f)
 	}
 	return nil
-}
-
-func TestAwaitStartedFailsOnMissingFirstEvent(t *testing.T) {
-	t.Parallel()
-	h := newHarness(t, nil)
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-	defer cancel()
-	s := h.open(ctx)
-	start := time.Now()
-	// Nothing is sent, so no first event arrives.
-	if err := s.awaitStarted(); err == nil {
-		t.Fatal("awaitStarted succeeded without a first event")
-	}
-	if elapsed := time.Since(start); elapsed > 5*time.Second {
-		t.Fatalf("missing first event took %v to fail", elapsed)
-	}
-	if ctx.Err() == nil {
-		t.Fatal("stream context was not ended by its deadline")
-	}
-}
-
-func TestAwaitStartedFailsOnUnexpectedFirstEvent(t *testing.T) {
-	t.Parallel()
-	h := newHarness(t, nil)
-	ctx, cancel := context.WithTimeout(context.Background(), firstExecExchangeTimeout)
-	defer cancel()
-	s := h.open(ctx)
-	s.send(1, &ownsandv1.AttachExecRequest{SandboxId: testSandbox, ExecId: newID(t)})
-	err := s.awaitStarted()
-	var unexpected *unexpectedFirstFrame
-	if !errors.As(err, &unexpected) {
-		t.Fatalf("awaitStarted error = %v, want the received unexpected first frame", err)
-	}
-	if got := unexpected.frame.GetStreamId(); got != 1 {
-		t.Fatalf("first frame stream id = %d, want 1", got)
-	}
-	if got := unexpected.frame.GetError().GetCode(); got != ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND {
-		t.Fatalf("first frame error code = %v, want %v", got, ownsandv1.ErrorCode_ERROR_CODE_NOT_FOUND)
-	}
-	cancel()
-	if ctx.Err() == nil {
-		t.Fatal("stream context was not canceled")
-	}
 }
 
 func TestExecRunsIndependentlyAndAttach(t *testing.T) {

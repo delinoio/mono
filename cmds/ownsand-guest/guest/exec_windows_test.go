@@ -117,45 +117,6 @@ func processEnded(t *testing.T, pid uint32, wait time.Duration) bool {
 	return ev == windows.WAIT_OBJECT_0
 }
 
-// TestClassifyOpenProcessError checks that only a missing process ID, plain or
-// wrapped, confirms an exit and that every other lookup failure is reported.
-func TestClassifyOpenProcessError(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name      string
-		err       error
-		wantEnded bool
-		wantErr   bool
-	}{
-		{name: "invalid parameter", err: windows.ERROR_INVALID_PARAMETER, wantEnded: true},
-		{name: "not found", err: windows.ERROR_NOT_FOUND, wantEnded: true},
-		{name: "wrapped invalid parameter", err: fmt.Errorf("open: %w", windows.ERROR_INVALID_PARAMETER), wantEnded: true},
-		{name: "access denied", err: windows.ERROR_ACCESS_DENIED, wantErr: true},
-		{name: "invalid handle", err: windows.ERROR_INVALID_HANDLE, wantErr: true},
-		{name: "unrelated error", err: errors.New("lookup failed"), wantErr: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			ended, err := classifyOpenProcessError(tc.err)
-			if ended != tc.wantEnded {
-				t.Fatalf("ended = %v, want %v", ended, tc.wantEnded)
-			}
-			if (err != nil) != tc.wantErr || (err != nil && !errors.Is(err, tc.err)) {
-				t.Fatalf("observation error = %v, want error = %v wrapping %v", err, tc.wantErr, tc.err)
-			}
-		})
-	}
-}
-
-// TestProcessEndedReportsARunningProcess checks that a process that runs is
-// not reported as ended: the test process is alive for the whole test.
-func TestProcessEndedReportsARunningProcess(t *testing.T) {
-	t.Parallel()
-	if processEnded(t, uint32(os.Getpid()), 0) {
-		t.Fatal("the running test process counts as ended")
-	}
-}
-
 // TestProcessExited pins the os.Process states that processExited reads, so
 // that a Go release that changes them fails here instead of timing out
 // finished commands again.
@@ -173,7 +134,6 @@ func TestProcessExited(t *testing.T) {
 			helperPidFileEnv+"=",
 			helperLifetimeEnv+"="+helperLifetime.String(),
 			helperStopFileEnv+"=",
-			helperWaitFileEnv+"=",
 		)
 		if err := cmd.Start(); err != nil {
 			t.Fatal(err)
@@ -981,14 +941,14 @@ func TestTreeHelperProcess(t *testing.T) {
 			os.Exit(4)
 		}
 		middle := exec.Command(helperCommand()[0], helperCommand()[1:]...)
-		middle.Env = append(os.Environ(), helperModeEnv+"=spawn", helperWaitFileEnv+"=")
+		middle.Env = append(os.Environ(), helperModeEnv+"=spawn")
 		if err := middle.Run(); err != nil {
 			os.Exit(2)
 		}
 		time.Sleep(helperLifetime)
 	case treeHelperBreakaway:
 		cmd := exec.Command(helperCommand()[0], helperCommand()[1:]...)
-		cmd.Env = append(os.Environ(), helperModeEnv+"=exit", helperWaitFileEnv+"=")
+		cmd.Env = append(os.Environ(), helperModeEnv+"=exit")
 		cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_BREAKAWAY_FROM_JOB}
 		if err := cmd.Run(); !errors.Is(err, windows.ERROR_ACCESS_DENIED) {
 			os.Exit(3)

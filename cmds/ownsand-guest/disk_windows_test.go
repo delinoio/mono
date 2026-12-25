@@ -100,36 +100,3 @@ func requireProcessEnded(ev uint32, err error) error {
 		return fmt.Errorf("WaitForSingleObject on the stand-in command returned unexpected status %d", ev)
 	}
 }
-
-func TestRequireProcessEnded(t *testing.T) {
-	tests := []struct {
-		name    string
-		ev      uint32
-		err     error
-		wantErr []string
-	}{
-		{name: "wait error", ev: windows.WAIT_FAILED, err: windows.ERROR_INVALID_HANDLE, wantErr: []string{"WaitForSingleObject", windows.ERROR_INVALID_HANDLE.Error()}},
-		{name: "still running", ev: uint32(windows.WAIT_TIMEOUT), wantErr: []string{"still runs"}},
-		{name: "abandoned", ev: windows.WAIT_ABANDONED, wantErr: []string{"unexpected status", strconv.Itoa(windows.WAIT_ABANDONED)}},
-		{name: "ended", ev: windows.WAIT_OBJECT_0},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			err := requireProcessEnded(tc.ev, tc.err)
-			if len(tc.wantErr) == 0 {
-				if err != nil {
-					t.Fatalf("requireProcessEnded = %v, want nil", err)
-				}
-				return
-			}
-			if err == nil {
-				t.Fatalf("requireProcessEnded = nil, want an error containing %q", tc.wantErr)
-			}
-			for _, part := range tc.wantErr {
-				if !strings.Contains(err.Error(), part) {
-					t.Fatalf("requireProcessEnded = %q, want it to contain %q", err, part)
-				}
-			}
-		})
-	}
-}

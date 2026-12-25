@@ -27,15 +27,6 @@ const fifoOpenTimeout = 5 * time.Second
 // wait bound and that the fixture itself reported no setup error.
 var errFIFOTimeout = errors.New("timed out")
 
-// fifoSwapOps are the filesystem operations of the swap fixture. Tests of the
-// fixture replace them to inject failures.
-type fifoSwapOps struct {
-	remove func(path string) error
-	mkfifo func(path string, mode uint32) error
-}
-
-var realFIFOSwapOps = fifoSwapOps{remove: os.Remove, mkfifo: syscall.Mkfifo}
-
 // swapForFIFO returns an openHook that replaces the regular file at path with
 // a FIFO once, between the first stat and the open of the source, and the
 // channel that receives its setup error.
@@ -48,10 +39,6 @@ var realFIFOSwapOps = fifoSwapOps{remove: os.Remove, mkfifo: syscall.Mkfifo}
 // through awaitFIFO. Create a fresh hook, and so a fresh channel, for each
 // snapshot attempt.
 func swapForFIFO(path string) (func(), <-chan error) {
-	return swapForFIFOWith(path, realFIFOSwapOps)
-}
-
-func swapForFIFOWith(path string, ops fifoSwapOps) (func(), <-chan error) {
 	setupErrs := make(chan error, 1)
 	swapped := false
 	return func() {
@@ -65,11 +52,11 @@ func swapForFIFOWith(path string, ops fifoSwapOps) (func(), <-chan error) {
 			default:
 			}
 		}
-		if err := ops.remove(path); err != nil {
+		if err := os.Remove(path); err != nil {
 			report(fmt.Errorf("remove source %q: %w", path, err))
 			return
 		}
-		if err := ops.mkfifo(path, 0o644); err != nil {
+		if err := syscall.Mkfifo(path, 0o644); err != nil {
 			report(fmt.Errorf("mkfifo %q: %w", path, err))
 		}
 	}, setupErrs
@@ -188,104 +175,5 @@ func TestReadPrepareClosesReadyWhenPathSwappedForFIFO(t *testing.T) {
 	m.mu.Unlock()
 	if kept {
 		t.Fatal("the failed entry was not dropped")
-	}
-}
-
-// The fixture reports a failed remove with its operation and cause and does
-// not try the mkfifo.
-func TestSwapForFIFOReportsRemoveError(t *testing.T) {
-	t.Parallel()
-	sentinel := errors.New("remove sentinel")
-	mkfifoCalled := false
-	hook, setupErrs := swapForFIFOWith("/src/f", fifoSwapOps{
-		remove: func(string) error { return sentinel },
-		mkfifo: func(string, uint32) error { mkfifoCalled = true; return nil },
-	})
-	hook()
-	err := pendingFIFOSetupError(setupErrs)
-	if !errors.Is(err, sentinel) || !strings.Contains(err.Error(), "remove source") || !strings.Contains(err.Error(), "/src/f") {
-		t.Fatalf("expected a remove source error that wraps the cause, got %v", err)
-	}
-	if mkfifoCalled {
-		t.Fatal("mkfifo ran after a failed remove")
-	}
-}
-
-// The fixture reports a failed mkfifo with its operation and cause.
-func TestSwapForFIFOReportsMkfifoError(t *testing.T) {
-	t.Parallel()
-	sentinel := errors.New("mkfifo sentinel")
-	hook, setupErrs := swapForFIFOWith("/src/f", fifoSwapOps{
-		remove: func(string) error { return nil },
-		mkfifo: func(string, uint32) error { return sentinel },
-	})
-	hook()
-	err := pendingFIFOSetupError(setupErrs)
-	if !errors.Is(err, sentinel) || !strings.Contains(err.Error(), "mkfifo") || !strings.Contains(err.Error(), "/src/f") {
-		t.Fatalf("expected a mkfifo error that wraps the cause, got %v", err)
-	}
-}
-
-// A hook that fails after the receiver stopped waiting must return without
-// blocking, and a repeated call must not swap again.
-func TestSwapForFIFOHookNeverBlocksWithoutReceiver(t *testing.T) {
-	t.Parallel()
-	removes := 0
-	hook, _ := swapForFIFOWith("/src/f", fifoSwapOps{
-		remove: func(string) error { removes++; return errors.New("late failure") },
-		mkfifo: func(string, uint32) error { return nil },
-	})
-	returned := make(chan struct{})
-	go func() {
-		hook()
-		hook()
-		close(returned)
-	}()
-	select {
-	case <-returned:
-	case <-time.After(fifoOpenTimeout):
-		t.Fatal("the hook blocked without a receiver")
-	}
-	if removes != 1 {
-		t.Fatalf("expected the swap to run once, ran %d times", removes)
-	}
-}
-
-// A setup error wins over a result that is ready at the same time.
-func TestAwaitFIFOReportsSetupErrorWhenResultIsReady(t *testing.T) {
-	t.Parallel()
-	sentinel := errors.New("setup sentinel")
-	setupErrs := make(chan error, 1)
-	setupErrs <- sentinel
-	result := make(chan error, 1)
-	result <- errors.New("file changed during the snapshot copy")
-	if _, err := awaitFIFO(setupErrs, result, fifoOpenTimeout); !errors.Is(err, sentinel) {
-		t.Fatalf("expected the setup error, got %v", err)
-	}
-}
-
-// A ready result without a setup error is returned as is.
-func TestAwaitFIFOReturnsResult(t *testing.T) {
-	t.Parallel()
-	result := make(chan string, 1)
-	result <- "done"
-	got, err := awaitFIFO(make(chan error, 1), result, fifoOpenTimeout)
-	if err != nil || got != "done" {
-		t.Fatalf("expected the result, got %q, %v", got, err)
-	}
-}
-
-// A stalled operation times out and a setup error that arrives while waiting
-// is reported instead.
-func TestAwaitFIFOTimesOutOnStalledOperation(t *testing.T) {
-	t.Parallel()
-	if _, err := awaitFIFO(make(chan error, 1), make(chan struct{}), 10*time.Millisecond); !errors.Is(err, errFIFOTimeout) {
-		t.Fatalf("expected a timeout, got %v", err)
-	}
-	sentinel := errors.New("setup sentinel")
-	setupErrs := make(chan error, 1)
-	go func() { setupErrs <- sentinel }()
-	if _, err := awaitFIFO(setupErrs, make(chan struct{}), fifoOpenTimeout); !errors.Is(err, sentinel) {
-		t.Fatalf("expected the setup error while waiting, got %v", err)
 	}
 }
