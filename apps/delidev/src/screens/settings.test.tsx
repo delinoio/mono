@@ -9,6 +9,7 @@ import {
 } from "@testing-library/react";
 import { connection, FakeBackend, stale } from "../testing/fake-backend.ts";
 import { renderApp } from "../testing/render.tsx";
+import { anyDashHref } from "../tools.ts";
 import { ServiceId } from "../types.ts";
 import type { SyncStatus } from "./sync-settings.tsx";
 
@@ -115,7 +116,7 @@ test("a sync in the background shows the connections of other devices", async ()
   const backend = new FakeBackend().on("sync_read", () =>
     status({ state: "on", lastSyncedAtMs: syncedAt }),
   );
-  renderApp(backend);
+  renderApp(backend, anyDashHref());
   await screen.findByText("Connect your first service");
   backend.connections = [connection(ServiceId.Grafana, "From my phone")];
   syncedAt = 2;
@@ -134,7 +135,7 @@ test("a sync that replaces a token drops the data of the old one", async () => {
   const backend = new FakeBackend([lab])
     .on("sync_read", () => status({ state: "on", lastSyncedAtMs: syncedAt }))
     .on("grafana_alerts_list", () => stale([], "credential-expired"));
-  renderApp(backend);
+  renderApp(backend, anyDashHref());
   await screen.findByRole("list", { name: "Needs attention" });
 
   // The new token works, but Grafana does not answer yet.

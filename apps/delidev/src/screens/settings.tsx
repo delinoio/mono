@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import { useQuery } from "@tanstack/react-query";
 import { Select, SelectOption } from "delino-ui/select";
-import { useState } from "react";
+import { type ComponentType, useState } from "react";
 import { loadAppInfo, PlatformFamily, WebviewRuntime } from "../app-info.ts";
 import { useI18n } from "../i18n.ts";
 import { createLatestSelection } from "../latest-selection.ts";
-import { Facts, Screen, Section } from "../ui/screen.tsx";
+import { ToolId, tools } from "../tools.ts";
+import { Facts, Screen, Section, Subsection } from "../ui/screen.tsx";
 import { TelemetrySettings } from "./consent.tsx";
 import { RelaySettings } from "./relay-settings.tsx";
 import { SyncSettings } from "./sync-settings.tsx";
@@ -17,19 +18,40 @@ export function SettingsScreen() {
       <Section title={t("settings.general")}>
         <LanguageSelect />
       </Section>
-      <Section title={t("sync.title")}>
-        <SyncSettings />
-      </Section>
-      <Section title={t("notify.title")}>
-        <RelaySettings />
-      </Section>
       <Section title={t("settings.privacy")}>
         <TelemetrySettings />
       </Section>
+      {tools.map(({ id, name }) => {
+        const Settings = toolSettings[id];
+        return (
+          <Section key={id} title={name}>
+            <Settings />
+          </Section>
+        );
+      })}
       <Section title={t("settings.about")}>
         <About />
       </Section>
     </Screen>
+  );
+}
+
+/** The settings that only one tool uses. */
+const toolSettings: Record<ToolId, ComponentType> = {
+  [ToolId.AnyDash]: AnyDashSettings,
+};
+
+function AnyDashSettings() {
+  const { t } = useI18n();
+  return (
+    <>
+      <Subsection title={t("sync.title")}>
+        <SyncSettings />
+      </Subsection>
+      <Subsection title={t("notify.title")}>
+        <RelaySettings />
+      </Subsection>
+    </>
   );
 }
 

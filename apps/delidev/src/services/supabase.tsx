@@ -2,7 +2,7 @@
 import { dateMs, formatAgo } from "../format.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
 import { readService, useServiceData } from "../queries.ts";
-import { hrefOf } from "../router.tsx";
+import { anyDashHref } from "../tools.ts";
 import type { Connection } from "../types.ts";
 import { OpenLink } from "../ui/actions.tsx";
 import { Empty, ServiceContent } from "../ui/data.tsx";
@@ -65,7 +65,7 @@ export function SupabaseScreen({ connection, route }: ServiceScreenProps) {
                     end={t(statusOf(status)[0])}
                     tone={statusOf(status)[1]}
                     selected={id === route[1]}
-                    to={hrefOf("c", connection.id, "project", id)}
+                    to={anyDashHref("c", connection.id, "project", id)}
                   />
                 ))}
               </List>

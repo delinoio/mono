@@ -8,7 +8,8 @@ import { formatTime } from "../format.ts";
 import { useI18n } from "../i18n.ts";
 import type { CommandFailure } from "../ipc.ts";
 import type { ServicePages, ServiceView } from "../queries.ts";
-import { hrefOf, Link } from "../router.tsx";
+import { Link } from "../router.tsx";
+import { anyDashHref } from "../tools.ts";
 import { serviceName } from "../services/catalog.ts";
 import type { Connection } from "../types.ts";
 
@@ -103,7 +104,7 @@ export function ServiceContent<T>({
             service={serviceName(connection.serviceId)}
             onRetry={view.refresh}
             retrying={view.fetching}
-            editHref={hrefOf("c", connection.id, "edit")}
+            editHref={anyDashHref("c", connection.id, "edit")}
           >
             {data !== undefined && fetchedAtMs !== null
               ? t("common.dataFrom", { time: formatTime(fetchedAtMs, lang) })

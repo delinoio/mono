@@ -2,7 +2,7 @@
 import { describe, expect, test } from "@rstest/core";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import type { ConnectionNotifications } from "../notifications/model.ts";
-import { hrefOf } from "../router.tsx";
+import { anyDashHref } from "../tools.ts";
 import {
   connection,
   FakeBackend,
@@ -46,7 +46,7 @@ function backendFor(
 }
 
 const screenOf = (target: Connection, ...rest: string[]) =>
-  hrefOf("c", target.id, "notifications", ...rest);
+  anyDashHref("c", target.id, "notifications", ...rest);
 
 const registration = {
   id: "g1",
@@ -332,7 +332,7 @@ describe("existing notifications", () => {
   test("are offered for removal before the connection is deleted", async () => {
     const shop = connection(ServiceId.Sentry, "Shop");
     const backend = backendFor(shop, { registrations: [registration] });
-    renderApp(backend, hrefOf("c", shop.id));
+    renderApp(backend, anyDashHref("c", shop.id));
     fireEvent.click(await screen.findByRole("button", { name: "More" }));
     fireEvent.click(
       await screen.findByRole("menuitem", { name: "Delete connection" }),
@@ -344,7 +344,7 @@ describe("existing notifications", () => {
 
 test("the texts of a check are translated for the Rust shell", async () => {
   const backend = new FakeBackend();
-  renderApp(backend);
+  renderApp(backend, anyDashHref());
   await waitFor(() =>
     expect(backend.argsOf("notification_texts_set").length).toBe(1),
   );

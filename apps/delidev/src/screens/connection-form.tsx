@@ -10,9 +10,10 @@ import { errorText, failureText } from "../errors.ts";
 import { useI18n } from "../i18n.ts";
 import { call, ErrorCode, failureOf } from "../ipc.ts";
 import { useConnectionsChanged, useServices } from "../queries.ts";
-import { hrefOf, navigate } from "../router.tsx";
+import { navigate } from "../router.tsx";
 import { serviceName, serviceText } from "../services/catalog.ts";
 import { record } from "../telemetry.ts";
+import { anyDashHref } from "../tools.ts";
 import {
   Access,
   type Connection,
@@ -36,7 +37,7 @@ export function AddConnectionScreen() {
     service.signInMethods.some((method) => method.available),
   );
   return (
-    <Screen title={t("add.title")} back={{ to: "#/" }}>
+    <Screen title={t("add.title")} back={{ to: anyDashHref() }}>
       {services.isLoading ? <Loading /> : null}
       {services.error ? (
         <FailureNotice failure={failureOf(services.error)} service="DeliDev" />
@@ -50,7 +51,7 @@ export function AddConnectionScreen() {
                 key={serviceId}
                 title={text.name}
                 detail={t(text.summary)}
-                to={hrefOf("add", serviceId)}
+                to={anyDashHref("add", serviceId)}
               />
             ) : null;
           })}
@@ -67,7 +68,7 @@ export function ConnectScreen({ serviceId }: { serviceId: string }) {
   return (
     <Screen
       title={t("connect.title", { service: serviceName(serviceId) })}
-      back={{ to: hrefOf("add") }}
+      back={{ to: anyDashHref("add") }}
     >
       {service ? (
         <ConnectionForm service={service} />
@@ -93,7 +94,7 @@ export function EditConnectionScreen({
   return (
     <Screen
       title={t("connection.edit")}
-      back={{ to: hrefOf("c", connection.id) }}
+      back={{ to: anyDashHref("c", connection.id) }}
     >
       {service ? (
         <ConnectionForm service={service} connection={connection} />
@@ -210,7 +211,7 @@ function ConnectionForm({
       record({ name: "connection-added", serviceId: result.serviceId });
     }
     await changed(result.id);
-    navigate(hrefOf("c", result.id), { replace: true });
+    navigate(anyDashHref("c", result.id), { replace: true });
   };
 
   /** Checks what the Rust shell cannot name as a field. */

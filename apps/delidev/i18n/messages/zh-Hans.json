@@ -19,6 +19,8 @@
   "common.tryAgain": "重试",
   "confirm.uncertain": "更改可能已经生效。请先检查当前状态，再重试。",
   "home.title": "首页",
+  "home.tools": "工具",
+  "tool.anydash": "服务的问题、告警和部署",
   "home.add": "添加",
   "home.attention": "需要关注",
   "home.connections": "连接",

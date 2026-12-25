@@ -23,7 +23,8 @@ import {
   useServiceData,
   useServicePages,
 } from "../queries.ts";
-import { hrefOf, navigate } from "../router.tsx";
+import { navigate } from "../router.tsx";
+import { anyDashHref } from "../tools.ts";
 import type { Connection } from "../types.ts";
 import { isUncertain, OpenLink, Segments } from "../ui/actions.tsx";
 import { Empty, ServiceContent, ServiceList } from "../ui/data.tsx";
@@ -101,7 +102,7 @@ export function GrafanaScreen({ connection, route }: ServiceScreenProps) {
       label={t("common.view")}
       value={view}
       options={views}
-      onSelect={(value) => navigate(hrefOf("c", connection.id, value))}
+      onSelect={(value) => navigate(anyDashHref("c", connection.id, value))}
     />
   );
   if (view === GrafanaView.Dashboards) {
@@ -182,7 +183,7 @@ function Alerts({
             detail={alert.annotations.summary}
             end={started === null ? null : formatAgo(started, lang)}
             selected={alert.fingerprint === selected}
-            to={hrefOf(
+            to={anyDashHref(
               "c",
               connection.id,
               GrafanaView.Alerts,
@@ -287,7 +288,7 @@ function SilenceButton({
       });
       setOpen(false);
       toast.success(t("grafana.silenced", { name: alert.name }));
-      navigate(hrefOf("c", connection.id, GrafanaView.Alerts));
+      navigate(anyDashHref("c", connection.id, GrafanaView.Alerts));
       await changed();
     } catch (failure) {
       setError(failure);
@@ -396,7 +397,7 @@ function Dashboards({
                 .filter(Boolean)
                 .join(", ")}
               selected={dashboard.uid === selected}
-              to={hrefOf(
+              to={anyDashHref(
                 "c",
                 connection.id,
                 GrafanaView.Dashboards,

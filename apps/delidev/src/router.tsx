@@ -81,9 +81,9 @@ export function useScreenFocus(hash: string) {
       return;
     }
     // Not the link back, which also names the screen that the user leaves.
-    const item = [...(main?.querySelectorAll<HTMLElement>("a.row") ?? [])].find(
-      (link) => link.getAttribute("href") === left && isVisible(link),
-    );
+    const item = [
+      ...(main?.querySelectorAll<HTMLElement>("a:is(.row, .tool)") ?? []),
+    ].find((link) => link.getAttribute("href") === left && isVisible(link));
     const title = [
       ...document.querySelectorAll<HTMLElement>("[data-screen-title]"),
     ]

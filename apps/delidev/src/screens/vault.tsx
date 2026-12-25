@@ -5,7 +5,7 @@ import { type MessageKey, useI18n } from "../i18n.ts";
 import { call } from "../ipc.ts";
 import { VaultState } from "../types.ts";
 import { ConfirmButton } from "../ui/actions.tsx";
-import { Screen, SettingsLink } from "../ui/screen.tsx";
+import { Screen, type ScreenBack } from "../ui/screen.tsx";
 
 const texts: Partial<Record<string, MessageKey>> = {
   [VaultState.Damaged]: "vault.damaged",
@@ -15,14 +15,20 @@ const texts: Partial<Record<string, MessageKey>> = {
 };
 
 /** Explains why the app cannot read the connections, and how to continue. */
-export function VaultScreen({ state }: { state: string }) {
+export function VaultScreen({
+  state,
+  back,
+}: {
+  state: string;
+  back: ScreenBack;
+}) {
   const { t } = useI18n();
   const client = useQueryClient();
   // Only these states can get better with an empty vault.
   const resettable =
     state === VaultState.Damaged || state === VaultState.KeyMissing;
   return (
-    <Screen title={t("vault.title")} actions={<SettingsLink />}>
+    <Screen title={t("vault.title")} back={back}>
       <p role="alert">{t(texts[state] ?? "vault.storageFailed")}</p>
       <div className="buttons">
         <Button

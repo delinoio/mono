@@ -2,7 +2,7 @@
 
 ## Scope
 
-This contract owns the `delidev-frontend` and `delidev-shell` components of [`delidev`](project-delidev.md). The [service connections contract](apps-delidev-services-contract.md) owns the service connections feature in the same paths:
+This contract owns the `delidev-frontend` and `delidev-shell` components of [`delidev`](project-delidev.md). The [service connections contract](apps-delidev-services-contract.md) owns the tool AnyDash with its service connections in the same paths:
 
 - `apps/delidev/package.json`: workspace package `@apps/delidev` with the frontend scripts and the `tauri` CLI script.
 - `apps/delidev/tauri.mjs`: the Tauri CLI entry point.
@@ -58,6 +58,18 @@ This contract owns the `delidev-frontend` and `delidev-shell` components of [`de
 - The frontend keeps its route in the URL fragment, because the webviews serve the app from different origins and without a fallback for unknown paths. The back button of Android follows the history of the webview.
 - Capabilities: `capabilities/default.json` grants `core:default` to the `main` window only. `capabilities/desktop.json` grants `byoa:default` to the same window on desktop.
 - Business flows with Delino services must use Connect RPC through `@connectrpc/connect-query` and React Query, not new Tauri commands. The [service connections](apps-delidev-services-contract.md) are an exception: the Rust shell calls the relay and the third-party services, and the frontend uses Tauri commands, because the frontend never receives their credentials.
+
+### App shell and tools
+
+DeliDev is a collection of tools. `src/tools.ts` lists them with their IDs, names and descriptions, and the [project index](project-delidev.md#goal) names their purposes.
+
+- The routes of the app shell are `#/` for the home screen and `#/settings` for the settings. Every route of a tool starts with its tool ID, for example `#/anydash`. The contract of the tool owns the routes below it.
+- The home screen lists the tools. It shows no data of a tool and starts no request to a third-party service. It does not announce tools that do not exist yet.
+- A window of at least 860 pixels shows a sidebar with the home screen, the tools and the settings. The sidebar contains no content of a tool. A narrower window has no sidebar: the home screen links to the settings, and the first screen of a tool links back to the home screen.
+- A failure of one tool, for example a vault that it cannot read, does not block the home screen, the settings or another tool.
+- The settings show the settings of the app first, which are the language and the choices for analytics and error reports. A section for each tool with the settings that only this tool uses follows, and then the information about the app.
+- A tool can continue its work while another screen is open, for example to receive notifications.
+- The names of the tools are product names, which no language translates.
 
 ### BYOA sidecar
 

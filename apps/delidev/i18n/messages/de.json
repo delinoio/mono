@@ -19,6 +19,8 @@
   "common.tryAgain": "Erneut versuchen",
   "confirm.uncertain": "Die Änderung wurde möglicherweise durchgeführt. Prüfen Sie den aktuellen Stand, bevor Sie es erneut versuchen.",
   "home.title": "Start",
+  "home.tools": "Tools",
+  "tool.anydash": "Issues, Alarme und Deployments Ihrer Dienste",
   "home.add": "Hinzufügen",
   "home.attention": "Erfordert Aufmerksamkeit",
   "home.connections": "Verbindungen",

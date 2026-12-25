@@ -19,6 +19,8 @@
   "common.tryAgain": "Try again",
   "confirm.uncertain": "The change may have been made. Check the current state before you try again.",
   "home.title": "Home",
+  "home.tools": "Tools",
+  "tool.anydash": "Issues, alerts and deployments of your services",
   "home.add": "Add",
   "home.attention": "Needs attention",
   "home.connections": "Connections",

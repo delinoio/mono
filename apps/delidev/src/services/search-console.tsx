@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
+import { anyDashHref } from "../tools.ts";
 import { DataTable } from "../ui/table.tsx";
 import { Select, SelectOption } from "delino-ui/select";
 import { useState } from "react";
 import { dateMs, formatAgo, formatNumber, formatPercent } from "../format.ts";
 import { type MessageKey, useI18n } from "../i18n.ts";
 import { readService, useServiceData } from "../queries.ts";
-import { hrefOf, navigate } from "../router.tsx";
+import { navigate } from "../router.tsx";
 import type { Connection } from "../types.ts";
 import { OpenLink, Segments } from "../ui/actions.tsx";
 import { LineChart } from "../ui/chart.tsx";
@@ -88,7 +89,7 @@ export function SearchConsoleScreen({ connection, route }: ServiceScreenProps) {
                         : null
                     }
                     selected={id === siteId}
-                    to={hrefOf("c", connection.id, view, id)}
+                    to={anyDashHref("c", connection.id, view, id)}
                   />
                 ))}
               </List>
@@ -111,7 +112,7 @@ export function SearchConsoleScreen({ connection, route }: ServiceScreenProps) {
                   value={view}
                   options={views}
                   onSelect={(value) =>
-                    navigate(hrefOf("c", connection.id, value, siteId))
+                    navigate(anyDashHref("c", connection.id, value, siteId))
                   }
                 />
                 {view === SiteView.Performance ? (
